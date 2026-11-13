@@ -120,6 +120,7 @@ const (
 	ExchangeEtherfiEETH                 = "etherfi-eeth"
 	ExchangeEtherfiLiquid               = "etherfi-liquid"
 	ExchangeEfraProp                    = "efra-prop"
+	ExchangeBoltProp                    = "bolt-prop"
 	ExchangeEtherfiVampire              = "etherfi-vampire"
 	ExchangeEtherfiWEETH                = "etherfi-weeth"
 	ExchangeEtherVista                  = "ether-vista"
@@ -516,6 +517,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeDaikonProp:         {},
 	ExchangeStelaxisProp:       {},
 	ExchangeEfraProp:           {},
+	ExchangeBoltProp:           {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {
