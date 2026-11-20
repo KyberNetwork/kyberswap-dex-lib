@@ -203,26 +203,29 @@ func newtonD(ANN *big.Int, gamma *big.Int, xUnsorted []*big.Int) (*big.Int, erro
 
 func newtonY(ann *big.Int, gamma *big.Int, x []*big.Int, D *big.Int, i int) (*big.Int, error) {
 	// Reference: https://github.com/curvefi/curve-crypto-contract/blob/master/contracts/two/CurveCryptoSwap2ETH.vy#L346-L349
-	if ann.Cmp(new(big.Int).Sub(MinA, bignumber.One)) <= 0 || ann.Cmp(new(big.Int).Add(MaxA, bignumber.One)) >= 0 {
+	// Same operations in the same order as before, on scratch values reused across the Newton iterations.
+	var t1, t2 big.Int
+	if ann.Cmp(t1.Sub(MinA, bignumber.One)) <= 0 || ann.Cmp(t1.Add(MaxA, bignumber.One)) >= 0 {
 		return nil, errors.New("unsafe values A")
 	}
 
-	if gamma.Cmp(new(big.Int).Sub(MinGamma, bignumber.One)) <= 0 || gamma.Cmp(new(big.Int).Add(MaxGamma, bignumber.One)) >= 0 {
+	if gamma.Cmp(t1.Sub(MinGamma, bignumber.One)) <= 0 || gamma.Cmp(t1.Add(MaxGamma, bignumber.One)) >= 0 {
 		return nil, errors.New("unsafe values gamma")
 	}
 
-	if D.Cmp(new(big.Int).Sub(bignumber.TenPowInt(17), bignumber.One)) <= 0 {
+	if D.Cmp(t1.Sub(bignumber.TenPowInt(17), bignumber.One)) <= 0 {
 		return nil, errors.New("unsafe values D")
 	}
-	if D.Cmp(new(big.Int).Add(new(big.Int).Mul(bignumber.TenPowInt(15), bignumber.TenPowInt(18)), bignumber.One)) >= 0 {
+	if D.Cmp(t1.Add(t2.Mul(bignumber.TenPowInt(15), bignumber.TenPowInt(18)), bignumber.One)) >= 0 {
 		return nil, errors.New("unsafe values D")
 	}
 
 	var nCoins = len(x)
-	var nCoinBi = big.NewInt(int64(nCoins))
-	var y = new(big.Int).Div(D, nCoinBi)
-	var K0i = bignumber.BONE
-	var Si = bignumber.ZeroBI
+	var nCoinBi big.Int
+	nCoinBi.SetInt64(int64(nCoins))
+	var y = new(big.Int).Div(D, &nCoinBi) // returned, so not shared with the scratch values below
+	var K0i = new(big.Int).Set(bignumber.BONE)
+	var Si = new(big.Int)
 
 	var xSorted = make([]*big.Int, nCoins)
 	for j := range nCoins {
@@ -231,101 +234,101 @@ func newtonY(ann *big.Int, gamma *big.Int, x []*big.Int, D *big.Int, i int) (*bi
 	xSorted[i] = bignumber.ZeroBI
 	xSorted = sortArray(xSorted)
 	var tenPow14 = bignumber.TenPowInt(14)
-	var convergenceLimit = new(big.Int).Div(xSorted[0], tenPow14)
-	var temp = new(big.Int).Div(D, tenPow14)
-	if temp.Cmp(convergenceLimit) > 0 {
-		convergenceLimit = temp
+	var convergenceLimit big.Int
+	convergenceLimit.Div(xSorted[0], tenPow14)
+	if t1.Div(D, tenPow14).Cmp(&convergenceLimit) > 0 {
+		convergenceLimit.Set(&t1)
 	}
-	if big.NewInt(100).Cmp(convergenceLimit) > 0 {
-		convergenceLimit = big.NewInt(100)
+	if t1.SetInt64(100).Cmp(&convergenceLimit) > 0 {
+		convergenceLimit.Set(&t1)
 	}
 
 	for j := 2; j < nCoins+1; j += 1 {
 		var _x = xSorted[nCoins-j]
-		if _x.Cmp(bignumber.ZeroBI) == 0 {
+		if _x.Sign() == 0 {
 			return nil, ErrDenominatorZero
 		}
-		y = new(big.Int).Div(new(big.Int).Mul(y, D), new(big.Int).Mul(_x, nCoinBi))
-		Si = new(big.Int).Add(Si, _x)
+		y.Mul(y, D)
+		y.Div(y, t1.Mul(_x, &nCoinBi))
+		Si.Add(Si, _x)
 	}
 	for j := 0; j < nCoins-1; j += 1 {
-		K0i = new(big.Int).Div(new(big.Int).Mul(new(big.Int).Mul(K0i, xSorted[j]), nCoinBi), D)
+		K0i.Mul(K0i, xSorted[j])
+		K0i.Mul(K0i, &nCoinBi)
+		K0i.Div(K0i, D)
 	}
+	var yPrev, K0, S, g1k0, mul1, mul2, yfprime, dyfprime, fprime, yMinus, yPlus, diff, t3 big.Int
 	for range 255 {
-		var yPrev = y
-		var K0 = new(big.Int).Div(new(big.Int).Mul(new(big.Int).Mul(K0i, y), nCoinBi), D)
-		var S = new(big.Int).Add(Si, y)
-		var _g1k0 = new(big.Int).Add(gamma, bignumber.BONE)
-		if _g1k0.Cmp(K0) > 0 {
-			_g1k0 = new(big.Int).Add(new(big.Int).Sub(_g1k0, K0), bignumber.One)
+		yPrev.Set(y)
+		K0.Mul(K0i, y)
+		K0.Mul(&K0, &nCoinBi)
+		K0.Div(&K0, D)
+		S.Add(Si, y)
+		g1k0.Add(gamma, bignumber.BONE)
+		if g1k0.Cmp(&K0) > 0 {
+			g1k0.Sub(&g1k0, &K0)
 		} else {
-			_g1k0 = new(big.Int).Add(new(big.Int).Sub(K0, _g1k0), bignumber.One)
+			g1k0.Sub(&K0, &g1k0)
 		}
-		var mul1 = new(big.Int).Div(
-			new(big.Int).Mul(
-				new(big.Int).Div(
-					new(big.Int).Mul(
-						new(big.Int).Div(new(big.Int).Mul(bignumber.BONE, D), gamma),
-						_g1k0,
-					), gamma,
-				),
-				new(big.Int).Mul(_g1k0, AMultiplier),
-			), ann,
-		)
-		var mul2 = new(big.Int).Add(
-			new(big.Int).Div(
-				new(big.Int).Mul(
-					new(big.Int).Mul(bignumber.Two, bignumber.BONE), K0,
-				), _g1k0,
-			), bignumber.BONE,
-		)
-		var yfprime = new(big.Int).Add(
-			new(big.Int).Add(new(big.Int).Mul(bignumber.BONE, y), new(big.Int).Mul(S, mul2)), mul1,
-		)
-		var _dyfprime = new(big.Int).Mul(D, mul2)
-		if yfprime.Cmp(_dyfprime) < 0 {
-			y = new(big.Int).Div(yPrev, bignumber.Two)
+		g1k0.Add(&g1k0, bignumber.One)
+		// mul1 = (((1e18 * D / gamma) * g1k0 / gamma) * (g1k0 * AMultiplier)) / ann
+		mul1.Mul(bignumber.BONE, D)
+		mul1.Div(&mul1, gamma)
+		mul1.Mul(&mul1, &g1k0)
+		mul1.Div(&mul1, gamma)
+		mul1.Mul(&mul1, t1.Mul(&g1k0, AMultiplier))
+		mul1.Div(&mul1, ann)
+		// mul2 = 2 * 1e18 * K0 / g1k0 + 1e18
+		mul2.Mul(bignumber.Two, bignumber.BONE)
+		mul2.Mul(&mul2, &K0)
+		mul2.Div(&mul2, &g1k0)
+		mul2.Add(&mul2, bignumber.BONE)
+		// yfprime = 1e18 * y + S * mul2 + mul1
+		yfprime.Mul(bignumber.BONE, y)
+		yfprime.Add(&yfprime, t1.Mul(&S, &mul2))
+		yfprime.Add(&yfprime, &mul1)
+		dyfprime.Mul(D, &mul2)
+		if yfprime.Cmp(&dyfprime) < 0 {
+			y.Div(&yPrev, bignumber.Two)
 			continue
-		} else {
-			yfprime = new(big.Int).Sub(yfprime, _dyfprime)
 		}
+		yfprime.Sub(&yfprime, &dyfprime)
 
-		if y.Cmp(bignumber.ZeroBI) == 0 {
+		if y.Sign() == 0 {
 			return nil, ErrDenominatorZero
 		}
 
-		var fprime = new(big.Int).Div(yfprime, y)
+		fprime.Div(&yfprime, y)
 
-		if fprime.Cmp(bignumber.ZeroBI) == 0 {
+		if fprime.Sign() == 0 {
 			return nil, ErrDenominatorZero
 		}
 
-		var yMinus = new(big.Int).Div(mul1, fprime)
-		var yPlus = new(big.Int).Add(
-			new(big.Int).Div(
-				new(big.Int).Add(yfprime, new(big.Int).Mul(bignumber.BONE, D)),
-				fprime,
-			),
-			new(big.Int).Div(new(big.Int).Mul(yMinus, bignumber.BONE), K0),
-		)
-		yMinus = new(big.Int).Add(yMinus, new(big.Int).Div(new(big.Int).Mul(bignumber.BONE, S), fprime))
-		if yPlus.Cmp(yMinus) < 0 {
-			y = new(big.Int).Div(yPrev, bignumber.Two)
+		yMinus.Div(&mul1, &fprime)
+		// yPlus = (yfprime + 1e18 * D) / fprime + yMinus * 1e18 / K0
+		yPlus.Mul(bignumber.BONE, D)
+		yPlus.Add(&yfprime, &yPlus)
+		yPlus.Div(&yPlus, &fprime)
+		yPlus.Add(&yPlus, t1.Div(t2.Mul(&yMinus, bignumber.BONE), &K0))
+		// yMinus += 1e18 * S / fprime
+		yMinus.Add(&yMinus, t1.Div(t2.Mul(bignumber.BONE, &S), &fprime))
+		if yPlus.Cmp(&yMinus) < 0 {
+			y.Div(&yPrev, bignumber.Two)
 		} else {
-			y = new(big.Int).Sub(yPlus, yMinus)
+			y.Sub(&yPlus, &yMinus)
 		}
-		var diff = bignumber.ZeroBI
-		if y.Cmp(yPrev) > 0 {
-			diff = new(big.Int).Sub(y, yPrev)
+		if y.Cmp(&yPrev) > 0 {
+			diff.Sub(y, &yPrev)
 		} else {
-			diff = new(big.Int).Sub(yPrev, y)
+			diff.Sub(&yPrev, y)
 		}
-		var t = new(big.Int).Div(y, tenPow14)
+		t3.Div(y, tenPow14)
+		var t = &t3
 		if convergenceLimit.Cmp(t) > 0 {
-			t = convergenceLimit
+			t = &convergenceLimit
 		}
 		if diff.Cmp(t) < 0 {
-			var frac = new(big.Int).Div(new(big.Int).Mul(y, bignumber.BONE), D)
+			var frac = t1.Div(t2.Mul(y, bignumber.BONE), D)
 			if frac.Cmp(bignumber.TenPowInt(16)) < 0 || frac.Cmp(bignumber.TenPowInt(20)) > 0 {
 				return nil, errors.New("unsafe value for y")
 			}
