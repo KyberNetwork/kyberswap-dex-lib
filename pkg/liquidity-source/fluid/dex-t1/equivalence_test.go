@@ -69,15 +69,19 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 }
 
 func BenchmarkCalcAmountOut(b *testing.B) {
-	p := equivalencePools()[0]
-	param := poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: p.Info.Tokens[0], Amount: big.NewInt(300_000_000_000_000_000)},
-		TokenOut:      p.Info.Tokens[1],
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, err := p.CalcAmountOut(param); err != nil {
-			b.Fatal(err)
+	for i, name := range []string{"both", "collateral", "debt"} {
+		p := equivalencePools()[i]
+		param := poolpkg.CalcAmountOutParams{
+			TokenAmountIn: poolpkg.TokenAmount{Token: p.Info.Tokens[0], Amount: big.NewInt(300_000_000_000_000_000)},
+			TokenOut:      p.Info.Tokens[1],
 		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := p.CalcAmountOut(param); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@ package dexT1
 import (
 	"math/big"
 
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -41,6 +42,7 @@ var (
 	TwoDecimals = big.NewInt(1e2)
 
 	bI1e18 = bignumber.TenPowInt(18)
+	u1e18  = uint256.NewInt(1e18)
 	bI1e27 = bignumber.TenPowInt(27)
 )
 
