@@ -3,6 +3,7 @@ package stable
 import (
 	"errors"
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
@@ -640,6 +641,25 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 
 func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {
 	return s.vault
+}
+
+// CloneState copies what UpdateBalance writes: the reserve slice (it stores new values into it) and the base pools
+// (it swaps through them). Every other field is read-only after construction. It returns nil, and so the caller's
+// deep copy, when a base pool has no CloneState of its own.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	if s.basePools != nil {
+		cloned.basePools = make(map[string]shared.IBasePool, len(s.basePools))
+		for addr, basePool := range s.basePools {
+			c, ok := basePool.CloneState().(shared.IBasePool)
+			if !ok {
+				return nil
+			}
+			cloned.basePools[addr] = c
+		}
+	}
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
