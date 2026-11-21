@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 )
 
 // cpPool is a constant-product pool whose UpdateBalance stores new reserve values into Info.Reserves; mode picks a
@@ -84,7 +85,7 @@ func TestCheckCloneIsolation(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			sim := newCPPool(tc.mode)
 			if tc.mode == "stale" { // the clone's fresh reserves differ only once the pool has moved
-				require.NoError(t, applySwaps(sim, cpSwaps()[:1]))
+				require.NoError(t, applySwaps(sim, cpSwaps()[:1], nil))
 			}
 			err := CheckCloneIsolation(sim, cpSwaps())
 			if tc.want == "" {
@@ -108,4 +109,33 @@ func TestCheckCloneIsolationEdges(t *testing.T) {
 
 func TestCloneCheckPasses(t *testing.T) {
 	TestCloneCheck(t, newCPPool("own"), cpSwaps())
+}
+
+// limPool quotes only against a swap limit and moves it on UpdateBalance.
+type limPool struct{ *cpPool }
+
+func (p limPool) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	if params.Limit == nil {
+		return nil, errors.New("no limit")
+	}
+	return p.cpPool.CalcAmountOut(params)
+}
+
+func (p limPool) UpdateBalance(params pool.UpdateBalanceParams) {
+	p.cpPool.UpdateBalance(params)
+	_, _, _ = params.SwapLimit.UpdateLimit(params.TokenAmountOut.Token, params.TokenAmountIn.Token,
+		params.TokenAmountOut.Amount, params.TokenAmountIn.Amount)
+}
+
+func (p limPool) CloneState() pool.IPoolSimulator { return limPool{p.cpPool.CloneState().(*cpPool)} }
+
+func TestCheckCloneIsolationLimit(t *testing.T) {
+	newLimit := func() pool.SwapLimit {
+		return swaplimit.NewInventory("cp", map[string]*big.Int{"a": big.NewInt(1e9), "b": big.NewInt(1e9)})
+	}
+	require.ErrorContains(t, CheckCloneIsolation(limPool{newCPPool("own")}, cpSwaps()), "no limit")
+	require.NoError(t, CheckCloneIsolationLimit(limPool{newCPPool("own")}, cpSwaps(), newLimit))
+	require.ErrorContains(t, CheckCloneIsolationLimit(limPool{newCPPool("shared")}, cpSwaps(), newLimit),
+		"changed the original")
+	TestCloneIsolationLimit(t, limPool{newCPPool("own")}, cpSwaps(), newLimit)
 }
