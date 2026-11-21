@@ -289,6 +289,8 @@ func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *s
 	reserves := slices.Clone(s.Info.Reserves)
+	// own keeps the sharing: NewPoolSimulator hands the pool's reserve slice to both simulators, so a simulator
+	// whose slice is the pool's gets the clone's one; a slice of its own (never built that way today) gets a copy.
 	own := func(r []*big.Int) []*big.Int {
 		if len(r) == len(reserves) && (len(r) == 0 || &r[0] == &s.Info.Reserves[0]) {
 			return reserves
