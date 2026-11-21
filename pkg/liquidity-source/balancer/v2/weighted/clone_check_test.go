@@ -1,0 +1,96 @@
+package weighted
+
+import (
+	"fmt"
+	"math/big"
+	"strings"
+	"testing"
+
+	"github.com/goccy/go-json"
+	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/shared"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+)
+
+const (
+	cloneTokA = "0x000000000000000000000000000000000000000a"
+	cloneTokB = "0x000000000000000000000000000000000000000b"
+	cloneTokC = "0x000000000000000000000000000000000000000c"
+	cloneBase = "0x00000000000000000000000000000000000000ba"
+)
+
+func cloneE18(n int64) *big.Int { return new(big.Int).Mul(big.NewInt(n), big.NewInt(1e18)) }
+
+// newCloneTestPool builds a 50/50 weighted pool through the factory path (entity.Pool JSON -> NewPoolSimulator).
+func newCloneTestPool(t *testing.T, addr string, ver int, tokens []string, reserves []*big.Int,
+	basePools map[string][]string, basePoolMap map[string]pool.IPoolSimulator) *PoolSimulator {
+	t.Helper()
+	scaling := "0x1"
+	if ver > 1 {
+		scaling = "0xde0b6b3a7640000"
+	}
+	ep := entity.Pool{Address: addr, Exchange: DexType, Type: DexType}
+	sf, w := make([]string, len(tokens)), make([]string, len(tokens))
+	for i, tok := range tokens {
+		ep.Tokens = append(ep.Tokens, &entity.PoolToken{Address: tok, Swappable: true})
+		ep.Reserves = append(ep.Reserves, reserves[i].String())
+		sf[i] = fmt.Sprintf("%q", scaling)
+		w[i] = fmt.Sprintf("%q", fmt.Sprintf("0x%x", new(big.Int).Div(cloneE18(1), big.NewInt(int64(len(tokens))))))
+	}
+	ep.Extra = `{"swapFeePercentage":"0x2386f26fc10000","protocolSwapFeePercentage":"0x0","totalSupply":"0x` +
+		fmt.Sprintf("%x", cloneE18(2_000_000)) + `","paused":false}`
+	bp, err := json.Marshal(basePools)
+	require.NoError(t, err)
+	ep.StaticExtra = fmt.Sprintf(`{"poolId":"%s0001","poolTypeVer":%d,"scalingFactors":[%s],"normalizedWeights":[%s],`+
+		`"vault":"0xba12222222228d8ba445958a75a0704d566bf2c8","batchSwapEnabled":true,"basePools":%s}`,
+		addr, ver, strings.Join(sf, ","), strings.Join(w, ","), bp)
+	sim, err := NewPoolSimulator(ep, basePoolMap)
+	require.NoError(t, err)
+	return sim
+}
+
+func TestCloneStateIsolatedCopy(t *testing.T) {
+	for _, ver := range []int{1, 2} {
+		t.Run(fmt.Sprintf("ver%d", ver), func(t *testing.T) {
+			sim := newCloneTestPool(t, "0x00000000000000000000000000000000000000f1", ver,
+				[]string{cloneTokA, cloneTokB}, []*big.Int{cloneE18(1_000_000), cloneE18(2_000_000)}, nil, nil)
+			testutil.TestCloneCheck(t, sim, []testutil.CloneSwap{
+				{TokenIn: cloneTokA, TokenOut: cloneTokB, AmountIn: cloneE18(1_000)},
+				{TokenIn: cloneTokB, TokenOut: cloneTokA, AmountIn: cloneE18(5_000)},
+				{TokenIn: cloneTokA, TokenOut: cloneTokB, AmountIn: cloneE18(20_000)},
+			})
+		})
+	}
+}
+
+// The main pool's swaps through a base pool update the base pool: a clone must carry its own base pools.
+func TestCloneStateIsolatedCopyNested(t *testing.T) {
+	base := newCloneTestPool(t, cloneBase, 2, []string{cloneTokA, cloneTokB},
+		[]*big.Int{cloneE18(1_000_000), cloneE18(1_000_000)}, nil, nil)
+	main := newCloneTestPool(t, "0x00000000000000000000000000000000000000f2", 2, []string{cloneBase, cloneTokC},
+		[]*big.Int{cloneE18(1_000_000), cloneE18(1_000_000)}, map[string][]string{cloneBase: {cloneTokA, cloneTokB}},
+		map[string]pool.IPoolSimulator{cloneBase: base})
+	require.Len(t, main.basePools, 1)
+	testutil.TestCloneCheck(t, main, []testutil.CloneSwap{
+		{TokenIn: cloneTokA, TokenOut: cloneTokC, AmountIn: cloneE18(1_000)},
+		{TokenIn: cloneTokC, TokenOut: cloneTokB, AmountIn: cloneE18(2_000)},
+		{TokenIn: cloneTokC, TokenOut: cloneTokA, AmountIn: cloneE18(3_000)},
+	})
+}
+
+// A base pool without a CloneState of its own makes the main pool's CloneState nil (the caller's deep copy).
+func TestCloneStateNilWhenBasePoolHasNone(t *testing.T) {
+	main := newCloneTestPool(t, "0x00000000000000000000000000000000000000f3", 2, []string{cloneBase, cloneTokC},
+		[]*big.Int{cloneE18(1_000_000), cloneE18(1_000_000)}, nil, nil)
+	main.basePools = map[string]shared.IBasePool{cloneBase: noCloneBasePool{&PoolSimulator{}}}
+	require.Nil(t, main.CloneState())
+	main.basePools = map[string]shared.IBasePool{}
+	require.NotNil(t, main.CloneState())
+}
+
+type noCloneBasePool struct{ *PoolSimulator }
+
+func (noCloneBasePool) CloneState() pool.IPoolSimulator { return nil }
