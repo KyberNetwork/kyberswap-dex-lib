@@ -2,6 +2,7 @@ package composablestable
 
 import (
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -79,4 +80,19 @@ func TestCloneStateKeepsSharedReserves(t *testing.T) {
 	cl := newCloneTestPool(t).CloneState().(*PoolSimulator)
 	require.Same(t, &cl.Info.Reserves[0], &cl.regularSimulator.Info.Reserves[0])
 	require.Same(t, &cl.Info.Reserves[0], &cl.bptSimulator.Info.Reserves[0])
+}
+
+// A simulator whose reserve slice is not the pool's (NewPoolSimulator never builds one) still gets a copy of its own.
+func TestCloneStateCopiesUnsharedReserves(t *testing.T) {
+	sim := newCloneTestPool(t)
+	sim.regularSimulator.Info.Reserves = slices.Clone(sim.Info.Reserves)
+	sim.bptSimulator.Info.Reserves = slices.Clone(sim.Info.Reserves)
+	cl := sim.CloneState().(*PoolSimulator)
+	require.NotSame(t, &sim.regularSimulator.Info.Reserves[0], &cl.regularSimulator.Info.Reserves[0])
+	require.NotSame(t, &sim.bptSimulator.Info.Reserves[0], &cl.bptSimulator.Info.Reserves[0])
+	testutil.TestCloneCheck(t, sim, []testutil.CloneSwap{
+		{TokenIn: cloneTok1, TokenOut: cloneTok3, AmountIn: cloneE(100, 18)}, // regular
+		{TokenIn: cloneUsdc, TokenOut: cloneBpt, AmountIn: cloneE(1_000, 6)}, // join (BPT out)
+		{TokenIn: cloneBpt, TokenOut: cloneTok3, AmountIn: cloneE(200, 18)},  // exit (BPT in)
+	})
 }
