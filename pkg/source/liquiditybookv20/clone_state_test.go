@@ -59,3 +59,14 @@ func TestCloneStateIsolatedCopy(t *testing.T) {
 		{TokenIn: cloneTokX, TokenOut: cloneTokY, AmountIn: e18(500)},
 	})
 }
+
+// A pool may carry a nil reserve (go-clone copies it as nil): CloneState must keep it nil, not panic.
+func TestCloneStateNilReserve(t *testing.T) {
+	sim := newCloneTestPool(t)
+	sim.Info.Reserves[1] = nil
+	cloned, ok := sim.CloneState().(*PoolSimulator)
+	require.True(t, ok)
+	require.Nil(t, cloned.Info.Reserves[1])
+	require.Equal(t, sim.Info.Reserves[0], cloned.Info.Reserves[0])
+	require.NotSame(t, sim.Info.Reserves[0], cloned.Info.Reserves[0])
+}
