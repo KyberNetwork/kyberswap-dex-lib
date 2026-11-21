@@ -163,7 +163,9 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *p
 	cloned.Info.Reserves = make([]*big.Int, len(p.Info.Reserves))
 	for i, r := range p.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
+		if r != nil {
+			cloned.Info.Reserves[i] = new(big.Int).Set(r)
+		}
 	}
 	return &cloned
 }
