@@ -79,7 +79,13 @@ func CheckCloneIsolationLimit(sim pool.IPoolSimulator, swaps []CloneSwap, newLim
 		return fmt.Errorf("CloneState of %T returned the pool itself", sim)
 	}
 	warmQuotes(sim, swaps, lim()) // a pool that caches on quote fills its caches before the snapshots
+	orig := goclone.Slowly(sim)
 	if err := cloneEquivalence(sim, swaps, lim(), lim()); err != nil {
+		return err
+	}
+	// The sweep swaps on a typed clone: a write it shares with sim, even one that sets the same value every time,
+	// shows here, before it could hide inside the snapshot below.
+	if err := sameGraph(orig, sim, "the equivalence sweep changed the original"); err != nil {
 		return err
 	}
 	before := goclone.Slowly(sim)

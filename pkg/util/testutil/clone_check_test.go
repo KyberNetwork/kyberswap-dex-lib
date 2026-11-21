@@ -13,16 +13,17 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 )
 
-// cpPool is a constant-product pool whose UpdateBalance stores new reserve values into Info.Reserves; mode picks a
-// right or wrong CloneState.
+// cpPool is a constant-product pool whose UpdateBalance stores new reserve values into Info.Reserves and marks the
+// input token as traded (the same value on every swap); mode picks a right or wrong CloneState.
 type cpPool struct {
 	pool.Pool
-	mode string
+	mode   string
+	traded []bool
 }
 
 func newCPPool(mode string) *cpPool {
 	return &cpPool{Pool: pool.Pool{Info: pool.PoolInfo{Address: "cp", Tokens: []string{"a", "b"},
-		Reserves: []*big.Int{big.NewInt(1_000_000), big.NewInt(2_000_000)}}}, mode: mode}
+		Reserves: []*big.Int{big.NewInt(1_000_000), big.NewInt(2_000_000)}}}, mode: mode, traded: make([]bool, 2)}
 }
 
 func (p *cpPool) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
@@ -44,6 +45,7 @@ func (p *cpPool) UpdateBalance(params pool.UpdateBalanceParams) {
 	in, out := p.GetTokenIndex(params.TokenAmountIn.Token), p.GetTokenIndex(params.TokenAmountOut.Token)
 	p.Info.Reserves[in] = new(big.Int).Add(p.Info.Reserves[in], params.TokenAmountIn.Amount)
 	p.Info.Reserves[out] = new(big.Int).Sub(p.Info.Reserves[out], params.TokenAmountOut.Amount)
+	p.traded[in] = true
 }
 
 func (p *cpPool) GetMetaInfo(string, string) any { return nil }
@@ -59,11 +61,15 @@ func (p *cpPool) CloneState() pool.IPoolSimulator {
 		return p
 	case "other":
 		return otherPool{&c}
-	case "shared": // the reserve slice shared with the original
+	case "shared": // the reserve and traded slices shared with the original
 	case "stale": // own reserves, but not the current ones
 		c.Info.Reserves = []*big.Int{big.NewInt(1_000_000), big.NewInt(2_000_000)}
+		c.traded = slices.Clone(p.traded)
+	case "sharedmark": // own reserves, the traded marks shared (an idempotent shared write)
+		c.Info.Reserves = slices.Clone(p.Info.Reserves)
 	default:
 		c.Info.Reserves = slices.Clone(p.Info.Reserves)
+		c.traded = slices.Clone(p.traded)
 	}
 	return &c
 }
@@ -81,6 +87,7 @@ func TestCheckCloneIsolation(t *testing.T) {
 		{"other", "returned a testutil.otherPool"},
 		{"shared", "changed the original"},
 		{"stale", "quote differently"},
+		{"sharedmark", "the equivalence sweep changed the original"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			sim := newCPPool(tc.mode)
