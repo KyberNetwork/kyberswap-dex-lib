@@ -156,6 +156,18 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOu
 	return &ret, nil
 }
 
+// CloneState copies what UpdateBalance writes in place: the reserves get big.Ints of their own (it adds into them).
+// bins are shared: UpdateBalance replaces the slice with bins of new big.Ints and never writes the old ones.
+// activeBinID and feeParams are values.
+func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *p
+	cloned.Info.Reserves = make([]*big.Int, len(p.Info.Reserves))
+	for i, r := range p.Info.Reserves {
+		cloned.Info.Reserves[i] = new(big.Int).Set(r)
+	}
+	return &cloned
+}
+
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
