@@ -3,6 +3,7 @@ package weighted
 import (
 	"errors"
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
@@ -778,6 +779,26 @@ func (s *PoolSimulator) validateMaxOutRatio(tokenIndex int, amountOut *uint256.I
 	}
 
 	return nil
+}
+
+// CloneState copies what UpdateBalance writes: the reserve and totalAmountsIn slices (it stores new values into
+// them) and the base pools (it swaps through them). Every other field is read-only after construction. It returns
+// nil, and so the caller's deep copy, when a base pool has no CloneState of its own.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	cloned.totalAmountsIn = slices.Clone(s.totalAmountsIn)
+	if s.basePools != nil {
+		cloned.basePools = make(map[string]shared.IBasePool, len(s.basePools))
+		for addr, basePool := range s.basePools {
+			c, ok := basePool.CloneState().(shared.IBasePool)
+			if !ok {
+				return nil
+			}
+			cloned.basePools[addr] = c
+		}
+	}
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
