@@ -2,6 +2,7 @@ package composablestable
 
 import (
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
@@ -280,6 +281,33 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 
 func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {
 	return s.vault
+}
+
+// CloneState copies what UpdateBalance writes: the reserve slice (it stores new values into it; the pool and its two
+// simulators share one slice, and so do their clones) and the BPT simulator's token rate caches (it moves each
+// Rate into OldRate). lastJoinExit is a value replaced whole; every other field is read-only after construction.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	reserves := slices.Clone(s.Info.Reserves)
+	own := func(r []*big.Int) []*big.Int {
+		if len(r) == len(reserves) && (len(r) == 0 || &r[0] == &s.Info.Reserves[0]) {
+			return reserves
+		}
+		return slices.Clone(r)
+	}
+	cloned.Info.Reserves = reserves
+	if s.regularSimulator != nil {
+		reg := *s.regularSimulator
+		reg.Info.Reserves = own(reg.Info.Reserves)
+		cloned.regularSimulator = &reg
+	}
+	if s.bptSimulator != nil {
+		bpt := *s.bptSimulator
+		bpt.Info.Reserves = own(bpt.Info.Reserves)
+		bpt.tokenRateCaches = slices.Clone(bpt.tokenRateCaches)
+		cloned.bptSimulator = &bpt
+	}
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
