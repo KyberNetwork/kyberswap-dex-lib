@@ -2,6 +2,7 @@ package balancerv1
 
 import (
 	"errors"
+	"maps"
 	"math/big"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -96,6 +97,15 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: big.NewInt(0)},
 		Gas:            s.gas.SwapExactAmountIn,
 	}, nil
+}
+
+// CloneState copies the two maps UpdateBalance stores new values into: records and totalAmountsIn. Their values
+// are replaced, never changed in place; every other field is read-only after construction.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.records = maps.Clone(s.records)
+	cloned.totalAmountsIn = maps.Clone(s.totalAmountsIn)
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
