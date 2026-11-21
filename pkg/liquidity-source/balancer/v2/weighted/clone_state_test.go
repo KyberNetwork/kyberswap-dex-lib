@@ -114,13 +114,20 @@ func TestCloneStateClonesBasePools(t *testing.T) {
 	require.Contains(t, clone.basePools, "bpt3")
 }
 
-// A base pool without its own CloneState (composable stable has none) can't be cloned here: CloneState returns nil
-// and the caller falls back to its generic clone, as for every weighted pool before.
+// A base pool without its own CloneState can't be cloned here: CloneState returns nil and the caller falls back to
+// its generic clone, as for every weighted pool before.
 func TestCloneStateFallsBackWhenABasePoolCannotClone(t *testing.T) {
 	orig := newNestedPools(false)
-	orig.basePools = map[string]shared.IBasePool{"bpt": &composablestable.PoolSimulator{}}
+	orig.basePools = map[string]shared.IBasePool{"bpt": uncloneableBase{&composablestable.PoolSimulator{}}}
 	require.Nil(t, orig.CloneState())
 }
+
+// uncloneableBase is a base pool whose CloneState returns nil.
+type uncloneableBase struct {
+	*composablestable.PoolSimulator
+}
+
+func (uncloneableBase) CloneState() pool.IPoolSimulator { return nil }
 
 func BenchmarkCloneState(b *testing.B) {
 	sim := newCloneTestSim(b)
