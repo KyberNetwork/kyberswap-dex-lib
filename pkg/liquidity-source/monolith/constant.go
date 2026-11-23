@@ -18,11 +18,18 @@ const (
 	lenderMethodImmutabilityDeadline   = "immutabilityDeadline"
 	lenderMethodFreePsmAssets          = "freePsmAssets"
 
+	vaultMethodSUsds       = "susds"
+	vaultMethodTin         = "tin"
+	vaultMethodTout        = "tout"
 	vaultMethodChi         = "chi"
 	vaultMethodRho         = "rho"
 	vaultMethodSsr         = "ssr"
 	vaultMethodTotalSupply = "totalSupply"
 	vaultMethodBalanceOf   = "balanceOf"
+
+	psmMethodPsm    = "psm"
+	psmMethodPocket = "pocket"
+	psmMethodDai    = "dai"
 
 	coinDecimals = 18
 
@@ -33,6 +40,7 @@ const (
 
 var (
 	ray = u256.TenPow(27)
+	wad = u256.TenPow(18)
 	bps = u256.TenPow(4)
 )
 
@@ -41,6 +49,7 @@ var (
 	ErrVaultSupplyTooLow     = errors.New("PSM vault total supply below minimum")
 	ErrZeroAmount            = errors.New("zero amount")
 	ErrInsufficientLiquidity = errors.New("insufficient PSM assets")
+	ErrPsmHalted             = errors.New("PSM halted")
 	ErrOverflow              = errors.New("overflow")
 	ErrInvalidToken          = errors.New("invalid token")
 	ErrInvalidSwapInfo       = errors.New("invalid swap info")

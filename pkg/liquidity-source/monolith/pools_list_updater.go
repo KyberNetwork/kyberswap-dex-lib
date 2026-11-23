@@ -77,15 +77,11 @@ func (u *PoolsListUpdater) getNewPool(ctx context.Context, lender string) (*enti
 
 	static := StaticExtra{AssetDecimals: uint8(decimals.Uint64()), DeployTimestamp: deployTs.Uint64()}
 	if !eth.IsZeroAddress(psmVault) {
-		// Fail early on a PSM vault that is not sUSDS-style.
-		var chi *big.Int
-		if _, err := u.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
-			ABI: sUsdsABI, Target: psmVault.Hex(), Method: vaultMethodChi,
-		}, []any{&chi}).Call(); err != nil {
-			return nil, err
-		}
 		static.Vault = hexutil.Encode(psmVault[:])
 		static.VaultMinTotalSupply = uint256.MustFromBig(minSupply)
+		if err := u.setVaultKind(ctx, &static, psmVault); err != nil {
+			return nil, err
+		}
 	}
 	staticBytes, err := json.Marshal(static)
 	if err != nil {
@@ -104,4 +100,40 @@ func (u *PoolsListUpdater) getNewPool(ctx context.Context, lender string) (*enti
 		},
 		StaticExtra: string(staticBytes),
 	}, nil
+}
+
+// setVaultKind detects a Spark UsdcVault (has susds()) or an sUSDS-style vault (has chi()), and
+// errors on any other vault, which the simulator cannot model.
+func (u *PoolsListUpdater) setVaultKind(ctx context.Context, static *StaticExtra, vault common.Address) error {
+	var susds, wrapper common.Address
+	if _, err := u.ethrpcClient.NewRequest().SetContext(ctx).
+		AddCall(&ethrpc.Call{ABI: sparkABI, Target: vault.Hex(), Method: vaultMethodSUsds}, []any{&susds}).
+		Call(); err != nil {
+		// Not a Spark vault: it must be an sUSDS-style vault.
+		var chi *big.Int
+		_, err = u.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
+			ABI: sUsdsABI, Target: vault.Hex(), Method: vaultMethodChi}, []any{&chi}).Call()
+		return err
+	}
+
+	var lite, pocket, dai common.Address
+	if _, err := u.ethrpcClient.NewRequest().SetContext(ctx).
+		AddCall(&ethrpc.Call{ABI: sparkABI, Target: vault.Hex(), Method: psmMethodPsm}, []any{&wrapper}).
+		Call(); err != nil {
+		return err
+	}
+	if _, err := u.ethrpcClient.NewRequest().SetContext(ctx).
+		AddCall(&ethrpc.Call{ABI: psmABI, Target: wrapper.Hex(), Method: psmMethodPsm}, []any{&lite}).
+		Call(); err != nil {
+		return err
+	}
+	if _, err := u.ethrpcClient.NewRequest().SetContext(ctx).
+		AddCall(&ethrpc.Call{ABI: psmABI, Target: lite.Hex(), Method: psmMethodPocket}, []any{&pocket}).
+		AddCall(&ethrpc.Call{ABI: psmABI, Target: lite.Hex(), Method: psmMethodDai}, []any{&dai}).
+		Aggregate(); err != nil {
+		return err
+	}
+	static.SUsds, static.LitePsm = hexutil.Encode(susds[:]), hexutil.Encode(lite[:])
+	static.Pocket, static.Dai = hexutil.Encode(pocket[:]), hexutil.Encode(dai[:])
+	return nil
 }

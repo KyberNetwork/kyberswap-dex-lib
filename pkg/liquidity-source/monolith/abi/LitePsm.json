@@ -1,0 +1,5 @@
+[
+{"type":"function","name":"psm","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
+{"type":"function","name":"pocket","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
+{"type":"function","name":"dai","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]}
+]

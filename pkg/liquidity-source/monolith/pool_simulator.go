@@ -100,7 +100,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	now := nowFn()
 	isBuy := idxIn == 1
-	var amountOut, fee, assets, shares uint256.Int
+	var amountOut, fee, assets, shares, psmAssets uint256.Int
+	var psmUsds uint256.Int
 	var err error
 	var chi uint256.Int
 	hasVault := s.Vault != ""
@@ -119,18 +120,14 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			if !s.VaultTotalSupply.Gt(s.VaultMinTotalSupply) {
 				return nil, ErrVaultSupplyTooLow
 			}
-			// vault.deposit: shares = assets * RAY / chi; redeemable = shares * chi / RAY.
-			if _, o := shares.MulOverflow(amountIn, ray); o {
-				return nil, ErrOverflow
+			if s.SUsds != "" {
+				if err = s.sparkDeposit(amountIn, &chi, &assets, &shares, &psmUsds); err != nil {
+					return nil, err
+				}
+				psmAssets.Set(amountIn)
+			} else if err = s.susdsDeposit(amountIn, &chi, &assets, &shares); err != nil {
+				return nil, err
 			}
-			shares.Div(&shares, &chi)
-			if shares.IsZero() {
-				return nil, ErrZeroAmount
-			}
-			if _, o := assets.MulOverflow(&shares, &chi); o {
-				return nil, ErrOverflow
-			}
-			assets.Div(&assets, ray)
 		}
 		if _, err = s.assetToCoin(&amountOut, &assets); err != nil {
 			return nil, err
@@ -151,18 +148,14 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		}
 		amountOut.Set(&assets)
 		if hasVault {
-			// vault.convertToShares(assets) rounds down; redeem pays shares * chi / RAY.
-			if _, o := shares.MulOverflow(&assets, ray); o {
-				return nil, ErrOverflow
+			if s.SUsds != "" {
+				if err = s.sparkRedeem(&assets, &chi, &amountOut, &shares, &psmUsds); err != nil {
+					return nil, err
+				}
+				psmAssets.Set(&amountOut)
+			} else if err = s.susdsRedeem(&assets, &chi, &amountOut, &shares); err != nil {
+				return nil, err
 			}
-			shares.Div(&shares, &chi)
-			if shares.Gt(s.LenderShares) {
-				return nil, ErrInsufficientLiquidity
-			}
-			if _, o := amountOut.MulOverflow(&shares, &chi); o {
-				return nil, ErrOverflow
-			}
-			amountOut.Div(&amountOut, ray)
 		}
 	}
 	if amountOut.IsZero() {
@@ -173,8 +166,110 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: fee.ToBig()},
 		Gas:            lo.Ternary(isBuy, buyGas, sellGas),
-		SwapInfo:       &SwapInfo{IsBuy: isBuy, Assets: &assets, Shares: &shares},
+		SwapInfo: &SwapInfo{IsBuy: isBuy, Assets: &assets, Shares: &shares, PsmUsds: &psmUsds,
+			PsmAssets: &psmAssets},
 	}, nil
+}
+
+// susdsDeposit mirrors Lender.buy with an sUSDS PSM vault: shares = assets * RAY / chi, then
+// the redeemable assets are shares * chi / RAY (sUSDS.previewRedeem).
+func (s *PoolSimulator) susdsDeposit(in, chi, redeemable, shares *uint256.Int) error {
+	if _, o := shares.MulOverflow(in, ray); o {
+		return ErrOverflow
+	}
+	shares.Div(shares, chi)
+	if shares.IsZero() {
+		return ErrZeroAmount
+	}
+	if _, o := redeemable.MulOverflow(shares, chi); o {
+		return ErrOverflow
+	}
+	redeemable.Div(redeemable, ray)
+	return nil
+}
+
+// susdsRedeem mirrors Lender.sell with an sUSDS PSM vault: convertToShares rounds down and
+// redeem pays shares * chi / RAY.
+func (s *PoolSimulator) susdsRedeem(assets, chi, out, shares *uint256.Int) error {
+	if _, o := shares.MulOverflow(assets, ray); o {
+		return ErrOverflow
+	}
+	shares.Div(shares, chi)
+	if shares.Gt(s.LenderShares) {
+		return ErrInsufficientLiquidity
+	}
+	if _, o := out.MulOverflow(shares, chi); o {
+		return ErrOverflow
+	}
+	out.Div(out, ray)
+	return nil
+}
+
+// sparkDeposit mirrors Lender.buy with a Spark UsdcVault: the vault sells USDC into the Lite PSM
+// for USDS (minus tin), deposits it into sUSDS, and the Lender values the shares with
+// UsdcVault.previewRedeem (falls back to convertToAssets when tout is halted).
+func (s *PoolSimulator) sparkDeposit(in, chi, redeemable, shares, usds *uint256.Int) error {
+	if !s.Tin.Lt(wad) {
+		return ErrPsmHalted
+	}
+	var fee uint256.Int
+	if _, o := usds.MulOverflow(in, u256.TenPow(12)); o {
+		return ErrOverflow
+	}
+	if _, o := fee.MulOverflow(usds, s.Tin); o {
+		return ErrOverflow
+	}
+	usds.Sub(usds, fee.Div(&fee, wad))
+	if usds.Gt(s.PsmDai) {
+		return ErrInsufficientLiquidity
+	}
+	if err := s.susdsDeposit(usds, chi, redeemable, shares); err != nil {
+		return err
+	}
+	// redeemable now holds USDS; convert it to USDC.
+	return s.usdsToGem(redeemable)
+}
+
+// sparkRedeem mirrors Lender.sell with a Spark UsdcVault: shares come from
+// sUSDS.convertToShares(assets * 1e12), redeem pays the sUSDS value converted to USDC at tout.
+func (s *PoolSimulator) sparkRedeem(assets, chi, out, shares, usds *uint256.Int) error {
+	if s.Tout.Eq(u256.UMax) {
+		return ErrPsmHalted
+	}
+	var assets18 uint256.Int
+	assets18.Mul(assets, u256.TenPow(12)) // assets <= freePsmAssets, far below 2^256 / 1e12
+	if err := s.susdsRedeem(&assets18, chi, usds, shares); err != nil {
+		return err
+	}
+	out.Set(usds)
+	if err := s.usdsToGem(out); err != nil {
+		return err
+	}
+	if out.Gt(s.PsmPocket) {
+		return ErrInsufficientLiquidity
+	}
+	// Lite PSM buyGem pulls assets * 1e12 plus the tout fee in USDS.
+	usds.Mul(out, u256.TenPow(12))
+	var fee uint256.Int
+	fee.Mul(usds, s.Tout)
+	usds.Add(usds, fee.Div(&fee, wad))
+	return nil
+}
+
+// usdsToGem mirrors UsdcVault._psmUsdsInToGemOut: floor(usds * 1e6 / (WAD + tout)); a halted
+// tout (max) only reaches here through the Lender's convertToAssets fallback: usds / 1e12.
+func (s *PoolSimulator) usdsToGem(v *uint256.Int) error {
+	if s.Tout.Eq(u256.UMax) {
+		v.Div(v, u256.TenPow(12))
+		return nil
+	}
+	var den uint256.Int
+	den.Add(wad, s.Tout)
+	if _, o := v.MulOverflow(v, u256.TenPow(6)); o {
+		return ErrOverflow
+	}
+	v.Div(v, &den)
+	return nil
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
@@ -199,6 +294,17 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			shares.Sub(s.LenderShares, info.Shares)
 		}
 		s.VaultTotalSupply, s.LenderShares = supply, shares
+	}
+	if s.SUsds != "" {
+		dai, pocket := new(uint256.Int), new(uint256.Int)
+		if info.IsBuy {
+			dai.Sub(s.PsmDai, info.PsmUsds)
+			pocket.Add(s.PsmPocket, info.PsmAssets)
+		} else {
+			dai.Add(s.PsmDai, info.PsmUsds)
+			pocket.Sub(s.PsmPocket, info.PsmAssets)
+		}
+		s.PsmDai, s.PsmPocket = dai, pocket
 	}
 }
 
