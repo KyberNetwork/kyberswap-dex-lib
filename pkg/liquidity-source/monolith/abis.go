@@ -1,0 +1,24 @@
+package monolith
+
+import (
+	"bytes"
+
+	"github.com/ethereum/go-ethereum/accounts/abi"
+)
+
+var (
+	lenderABI abi.ABI
+	sUsdsABI  abi.ABI
+)
+
+func init() {
+	for _, b := range []struct {
+		abi  *abi.ABI
+		data []byte
+	}{{&lenderABI, lenderBytes}, {&sUsdsABI, sUsdsBytes}} {
+		var err error
+		if *b.abi, err = abi.JSON(bytes.NewReader(b.data)); err != nil {
+			panic(err)
+		}
+	}
+}

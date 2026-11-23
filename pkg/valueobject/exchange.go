@@ -215,6 +215,7 @@ const (
 	ExchangeMiroMigrator                = "miro-migrator"
 	ExchangeMkrSky                      = "mkr-sky"
 	ExchangeMMF                         = "mmf"
+	ExchangeMonolith                    = "monolith"
 	ExchangeMooniswap                   = "mooniswap"
 	ExchangeMorpheus                    = "morpheus"
 	ExchangeMuteSwitch                  = "muteswitch"
