@@ -115,7 +115,6 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([
 		return nil, err
 	}
 
-	mode, _ := f.mode() // checked by validate
 	pools := make([]entity.Pool, 0, len(listings))
 	for _, l := range listings {
 		staticExtra, err := json.Marshal(StaticExtra{
@@ -124,7 +123,6 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([
 			Custody: hexutil.Encode(l.view.Pool[:]),
 			Door:    hexutil.Encode(l.door[:]),
 			Factory: factoryOf(l.factory),
-			Mode:    mode,
 		})
 		if err != nil {
 			return nil, err

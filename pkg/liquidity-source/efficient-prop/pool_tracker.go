@@ -349,15 +349,7 @@ func (t *PoolTracker) GetNewPoolState(
 		credit = f.creditListing(staticExtra.Listing)
 	}
 	creditOK := v.CreditMode == 0 || credit != nil && v.CreditMode <= creditModeAlways
-	// a pool keeps the fill mode it was listed under (StaticExtra.Mode): the adapter fills it through that entry, and
-	// every gas figure its front's config names is the configured mode's. Under a front set to the other mode since,
-	// it is not quoted until it is listed again
-	modeOK := false
-	if f != nil {
-		m, ok := f.mode()
-		modeOK = ok && m == staticExtra.Mode
-	}
-	quoted := v.Pool == custody && v.Token0 == tokens[0] && v.Token1 == tokens[1] && creditOK && modeOK &&
+	quoted := v.Pool == custody && v.Token0 == tokens[0] && v.Token1 == tokens[1] && creditOK &&
 		t.cfg.tipCapOK(extra.TipCapWei) && (v.Scopes>>1)&15 != tiedScopes
 	// the maker gate: only a listing whose desk's contract is approved
 	if quoted {
@@ -377,7 +369,7 @@ func (t *PoolTracker) GetNewPoolState(
 	if v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1 && v.CreditMode == 0 && extra.Gas == nil {
 		quoted = false
 	}
-	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its fill mode, its tip
+	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its tip
 	// cap, a credit mode its front does not name, a class with no gas figure), or not live
 	extra.Idle = !quoted || v.Flags&flagLive == 0
 	if builder {
@@ -393,10 +385,10 @@ func (t *PoolTracker) GetNewPoolState(
 		if !mapped {
 			o0 = override{}
 		}
-		// a class with no measured figure in the front's fill mode, or any class on a chain whose builder build was
+		// a class with no measured figure, or any class on a chain whose builder build was
 		// not measured, is quoted only with figures of its own
 		if v.CreditMode == 0 && extra.Gas == nil {
-			if _, _, ok := gasOfBuilder(staticExtra.Mode, extra.Print, false, extra.Past, extra.NoAsset,
+			if _, _, ok := gasOfBuilder(extra.Print, false, extra.Past, extra.NoAsset,
 				extra.AssetQuote); !ok || !clk.classGas {
 				quoted, extra.Idle = false, true
 			}

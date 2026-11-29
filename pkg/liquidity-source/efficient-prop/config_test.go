@@ -17,7 +17,6 @@ func TestConfigValidate(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
 		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
 		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
-		FillMode:        FillModeFront,
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 		BaseTime:        "0x4200000000000000000000000000000000000030",
 	}}}
@@ -35,12 +34,9 @@ func TestConfigValidate(t *testing.T) {
 			Address: "0x0000000000000000000000000000000000000000", DoorFactory: cfg.Fronts[0].DoorFactory}}},
 		"malformed": {ChainID: valueobject.ChainIDBase, Fronts: []Front{{Address: "front",
 			DoorFactory: cfg.Fronts[0].DoorFactory}}},
-		"front twice":       {ChainID: valueobject.ChainIDBase, Fronts: []Front{cfg.Fronts[0], cfg.Fronts[0]}},
-		"negative scans":    {ChainID: valueobject.ChainIDBase, Fronts: cfg.Fronts, MaxListings: -1},
-		"no fill mode":      {ChainID: valueobject.ChainIDBase, Fronts: []Front{withMode(cfg.Fronts[0], "")}},
-		"unknown fill mode": {ChainID: valueobject.ChainIDBase, Fronts: []Front{withMode(cfg.Fronts[0], "pool")}},
-		"fill mode in caps": {ChainID: valueobject.ChainIDBase, Fronts: []Front{withMode(cfg.Fronts[0], "Front")}},
-		"malformed source":  {ChainID: valueobject.ChainIDBase, Fronts: []Front{withSources(cfg.Fronts[0], "lane")}},
+		"front twice":      {ChainID: valueobject.ChainIDBase, Fronts: []Front{cfg.Fronts[0], cfg.Fronts[0]}},
+		"negative scans":   {ChainID: valueobject.ChainIDBase, Fronts: cfg.Fronts, MaxListings: -1},
+		"malformed source": {ChainID: valueobject.ChainIDBase, Fronts: []Front{withSources(cfg.Fronts[0], "lane")}},
 		"zero source": {ChainID: valueobject.ChainIDBase, Fronts: []Front{withSources(cfg.Fronts[0],
 			"0x0000000000000000000000000000000000000000")}},
 		"no implementation":        {ChainID: valueobject.ChainIDBase, Fronts: []Front{withImpls(cfg.Fronts[0])}},
@@ -81,7 +77,6 @@ func TestConfigApprovedSources(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
 		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
 		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
-		FillMode:        FillModeFront,
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 	}}}
 	require.NoError(t, cfg.validate())
@@ -108,7 +103,6 @@ func TestConfigImplementations(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
 		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
 		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
-		FillMode:        FillModeFront,
 		Implementations: []string{"0x6000000000000000000000000000000000000aBc", "0x6000000000000000000000000000000000000DEF"},
 	}}}
 	require.NoError(t, cfg.validate())
@@ -118,25 +112,6 @@ func TestConfigImplementations(t *testing.T) {
 	assert.True(t, cfg.Fronts[0].implements(common.HexToAddress("0x6000000000000000000000000000000000000def")))
 	assert.False(t, cfg.Fronts[0].implements(common.HexToAddress("0x6000000000000000000000000000000000000123")))
 	assert.False(t, cfg.Fronts[0].implements(common.Address{}))
-}
-
-func withMode(f Front, mode string) Front {
-	f.FillMode = mode
-	return f
-}
-
-// Each front names its fill mode, with no default: the adapter's mode word follows it.
-func TestConfigFillMode(t *testing.T) {
-	for mode, want := range map[string]uint8{FillModeDoor: modeDoor, FillModeFront: modeFront} {
-		f := Front{FillMode: mode}
-		got, ok := f.mode()
-		assert.True(t, ok, mode)
-		assert.Equal(t, want, got, mode)
-	}
-	assert.Equal(t, uint8(0), modeDoor, "the adapter's mode 0 fills through the door")
-	assert.Equal(t, uint8(1), modeFront, "the adapter's mode 1 fills through the front")
-	_, ok := Front{}.mode()
-	assert.False(t, ok, "no default")
 }
 
 // The inclusion allowance defaults to 1 s on a chain whose blocks are under a second apart (Base), where a routed fill
@@ -158,41 +133,32 @@ func TestConfigInclusionAllowance(t *testing.T) {
 	}
 }
 
-// ethFront is a front on Ethereum: the door's fill mode, and the /state read at urls.
+// ethFront is a front on Ethereum: the /state read at urls.
 func ethFront(urls ...string) Front {
 	return Front{
 		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
 		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
 		CellCodehash:    "0x9D1E3C1C5F0C7B0F6A2E4D7B8C3A5E1F2B4D6C8A0E9F1A3B5C7D9E0F2A4B6C8D",
 		Layout:          LayoutBuilder,
-		FillMode:        FillModeDoor,
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 		Titan:           &titan.Config{URLs: urls, Timeout: 2 * time.Second},
 	}
 }
 
-// On a builder chain (Ethereum) each front names the /state read (its titan block, at least one url) and fills in
-// either mode, through the door or through the front's own entries (the fill's Swapped, which a builder matches to
-// place the desk's update, is logged by the listing's quote contract in either mode). The titan block is refused on
+// On a builder chain (Ethereum) each front names the /state read (its titan block, at least one url) and fills
+// through the front's own entries (the fill's Swapped, which a builder matches to place the desk's update, is logged by
+// the listing's quote contract). The titan block is refused on
 // any other chain, whose blocks are not the beacon chain's slots.
 func TestConfigOnABuilderChain(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("https://state.example/v1/1/state")}}
 	require.NoError(t, cfg.validate())
 	assert.True(t, cfg.Fronts[0].builder())
-	inFront := Config{ChainID: valueobject.ChainIDEthereum,
-		Fronts: []Front{withMode(ethFront("https://state.example/v1/1/state"), FillModeFront)}}
-	require.NoError(t, inFront.validate(), "the front's mode on Ethereum")
-	m, ok := inFront.Fronts[0].mode()
-	assert.True(t, ok)
-	assert.Equal(t, modeFront, m)
 
 	noTitan := ethFront()
 	noTitan.Titan = nil
 	baseTitan := testConfig().Fronts[0]
 	baseTitan.Titan = &titan.Config{URLs: []string{"https://state.example/v1/8453/state"}}
 	for name, bad := range map[string]Config{
-		"no fill mode on Ethereum": {ChainID: valueobject.ChainIDEthereum,
-			Fronts: []Front{withMode(ethFront("https://state.example/v1/1/state"), "")}},
 		"no titan block on Ethereum": {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{noTitan}},
 		"no url":                     {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront()}},
 		"an empty url":               {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("")}},

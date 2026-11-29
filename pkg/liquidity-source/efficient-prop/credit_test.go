@@ -337,7 +337,7 @@ func creditPool(t *testing.T, from int, edit func(*Extra)) entity.Pool {
 	b, err := json.Marshal(e)
 	require.NoError(t, err)
 	p.Extra = string(b)
-	return withStatic(t, p, func(se *StaticExtra) { se.Mode = modeDoor })
+	return p
 }
 
 // The simulator takes a credit state, from a builder front or one read at the head, with each custody figure set, a

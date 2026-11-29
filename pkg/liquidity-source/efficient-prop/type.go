@@ -14,8 +14,6 @@ type StaticExtra struct {
 	// that holds the pool's spread and notional rates. Empty where that read failed, or on a pool listed before it
 	// was read: such a pool is read as taking a fee (takesFee).
 	Factory string `json:"factory,omitempty"`
-	// Mode is the adapter's fill mode, from the front's config: 0 the door, 1 the front (Front.FillMode).
-	Mode uint8 `json:"mode"`
 }
 
 // Point is one sampled quote: door.quote(tokenIn, tokenOut, Point[0]) answered Point[1] at the refresh block.
@@ -52,7 +50,7 @@ type Extra struct {
 	// state that predates them; on a front read at the head both are zero.
 	ValidUntilMs uint64 `json:"validUntilMs,omitempty"`
 	AllowanceMs  uint64 `json:"allowanceMs,omitempty"`
-	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved, its fill mode,
+	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved,
 	// its tip cap, its class or credit mode with no gas figure, not live): its refresh is asked for less often
 	// (NextUpdateAt).
 	Idle bool `json:"idle,omitempty"`
@@ -146,16 +144,13 @@ func (e *Extra) ladders() [2][]Point {
 	return e.Ladders
 }
 
-// PoolMeta is what the encoder needs: the executor data is abi.encode(door, front, listing, mode). In the door's mode
-// (0) the adapter approves the door, which pulls the input (swapFrom). In the front's (1) it pays the input to the
-// listing's pool and calls the front's paid entry, or where the front names no pool, approves the front and calls
-// its named entry. ApprovalAddress is the one contract the adapter may approve: the door, or the front.
+// PoolMeta is what the encoder needs: the executor data is abi.encode(front, listing). The adapter pays the input to
+// the listing's pool and calls the front's paid entry, or where the front names no pool, approves the front and calls
+// its named entry. ApprovalAddress is the one contract the adapter may approve: always the front.
 type PoolMeta struct {
 	BlockNumber     uint64 `json:"blockNumber"`
-	Door            string `json:"door"`
 	Front           string `json:"front"`
 	Listing         uint32 `json:"listing"`
-	Mode            uint8  `json:"mode"`
 	ApprovalAddress string `json:"approvalAddress"`
 	TipCapWei       uint64 `json:"tipCapWei,omitempty"`
 }

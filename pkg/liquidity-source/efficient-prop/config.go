@@ -73,9 +73,6 @@ type Front struct {
 	// (Ethereum, BNB Chain), where the only layout is LayoutBuilder: a front with another value, or none, is refused at
 	// load. Unset on any other chain.
 	Layout string `json:"layout"`
-	// FillMode is the entry the adapter fills this front's listings through, FillModeFront or FillModeDoor. It is
-	// required: neither is a default. Its pools carry it (StaticExtra.Mode) from their listing on.
-	FillMode string `json:"fillMode"`
 	// ApprovedSources are the price sources a listing of this front may read and still be quoted: a PRINT or SESSION
 	// listing is quoted only where every source it is bound to is one of them (a tied listing is never quoted). A
 	// source is any contract anyone registers with the front, and its code runs in the quote and in the fill; approve
@@ -123,7 +120,7 @@ type Front struct {
 	// ListingGas are listings charged their own measured gas in place of their class's figure (README, Execution and
 	// gas). A class's figure is the least of the listings it was measured on, and two listings of one class may differ
 	// by a few thousand gas (their tokens' own transfer costs), so the dearer one is under-charged by the class: name
-	// it here with its own figures. On a builder chain in the front's mode, where only some classes have a measured
+	// it here with its own figures. On a builder chain, where only some classes have a measured
 	// figure, a listing of a class with none is quoted only where it is named here. A listing with a credit mode takes
 	// its figures from CreditListings, never from here. None by default.
 	ListingGas []ListingGas `json:"listingGas,omitempty"`
@@ -139,7 +136,7 @@ func (f Front) oneFill(listing uint32) bool {
 }
 
 // ListingGas is one listing's own gas, with its base token in and with its quote token in: each the least first fill
-// of that input seen on the listing through the adapter in the front's configured fill mode, the adapter call frame's
+// of that input seen on the listing through the adapter, the adapter call frame's
 // gas less the refund the fill earns, as every figure of this source is stated (README, Execution and gas).
 type ListingGas struct {
 	Listing uint32 `json:"listing"`
@@ -158,9 +155,9 @@ func (f Front) listingGas(listing uint32) *ListingGas {
 }
 
 // CreditListing is a listing with a credit mode its front quotes, and its fills' gas: each the least first fill of its
-// class and input seen on the listing's own pool through the adapter in the front's configured fill mode, the adapter
+// class and input seen on the listing's own pool through the adapter, the adapter
 // call frame's gas less the refund the fill earns, as every figure of this source (README, Execution and gas). A
-// custody fill is one the front fills inside the pool's custody (through its named entry in either mode, since the
+// custody fill is one the front fills inside the pool's custody (through its named entry, since the
 // front names no paying pool for a listing with a credit mode); a route fill one the front sends to the pool's own
 // swap. Base in and quote in are the pair's base and quote token as the input. A route figure of 0 says that side's
 // route was never measured on the pool: its routed sizes are then not quoted, and its sizes inside the custody are (a
@@ -237,31 +234,6 @@ func (f Front) implements(impl common.Address) bool {
 // LayoutBuilder is the quote contract layout of the builder code, a desk contract with a pair slot for each listing
 // (Ethereum and BNB Chain run the same desk code): the only layout this source reads.
 const LayoutBuilder = "builder"
-
-// The fill modes a front may be configured with, and the adapter's mode word for each (its data's fourth word).
-//   - FillModeFront: the front's own entries. Where the front names the listing's pool (payPoolOf), the adapter pays
-//     the input to that pool and calls the front's paid entry; else it approves the front and calls its named entry.
-//   - FillModeDoor: the listing door's pull entry. The adapter approves the door. On a builder build the fill's Swapped
-//     is logged once in either mode, by the listing's quote contract; on a storage build (Base) the door logs it in its
-//     own mode, and a fill through the front's entries logs the front's PoolFill alone.
-const (
-	FillModeFront = "front"
-	FillModeDoor  = "door"
-
-	modeDoor  uint8 = 0
-	modeFront uint8 = 1
-)
-
-// mode is the adapter's mode word for the front's fill mode; ok is false where none is set or it is another.
-func (f Front) mode() (m uint8, ok bool) {
-	switch f.FillMode {
-	case FillModeFront:
-		return modeFront, true
-	case FillModeDoor:
-		return modeDoor, true
-	}
-	return 0, false
-}
 
 // validate checks that the chain and every address are set and well formed, and lowercases the addresses.
 func (c *Config) validate() error {
@@ -346,10 +318,6 @@ func (c *Config) validate() error {
 			}
 			f.BaseTime = strings.ToLower(f.BaseTime)
 		}
-		if _, ok := f.mode(); !ok {
-			return fmt.Errorf("%w: fronts[%d].fillMode=%q, want %q or %q", ErrInvalidConfig, i, f.FillMode,
-				FillModeFront, FillModeDoor)
-		}
 		if err := c.validateBuilder(i); err != nil {
 			return err
 		}
@@ -362,8 +330,7 @@ func (c *Config) validate() error {
 }
 
 // validateBuilder checks front i's /state read against its chain: on a builder chain a titan block with at least one
-// url, in either fill mode (the fill's Swapped, which a builder matches to place the desk's update, is the quote
-// contract's there in either mode, and the door's entries are the front's own, called with the listing); on any other
+// url (the fill's Swapped, which a builder matches to place the desk's update, is the quote contract's); on any other
 // chain none, since no builder there places a desk's update. On every chain, the front's listing gas, each a listing
 // id named once and by no credit listing, both figures measured, and its credit listings, each named once with both
 // custody figures measured.

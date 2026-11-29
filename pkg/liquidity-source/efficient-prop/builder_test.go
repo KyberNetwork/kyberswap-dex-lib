@@ -182,7 +182,6 @@ func ethConfig(url string) *Config {
 		DoorFactory:     hexutil.Encode(testFactory[:]),
 		CellCodehash:    hexutil.Encode(testCellHash[:]),
 		Layout:          LayoutBuilder,
-		FillMode:        FillModeDoor,
 		Implementations: []string{hexutil.Encode(testImpl[:])},
 		Titan:           &titan.Config{URLs: []string{url}, Timeout: 2 * time.Second},
 		ListingGas: []ListingGas{{Listing: 1, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn},
@@ -609,28 +608,26 @@ func TestEventParserOnABuilderChain(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {push, post}}, got)
 }
 
-// A listing read through /state is charged Ethereum's figures of its fill mode, by its pair's place (on its pool's
+// A listing read through /state is charged Ethereum's figures, by its pair's place (on its pool's
 // hook pair, past it with the pool's asset its base, or past it with neither token the asset) and by its input token:
-// the least first fill measured of its class on the deployed build. A class never measured there has no figure in
-// either mode: a listing that reads no price source, a pair past the hook pair whose quote is the pool's asset, and a
+// the least first fill measured of its class on the deployed build. A class never measured there has no figure: a listing that reads no price source, a pair past the hook pair whose quote is the pool's asset, and a
 // listing bound to a guarded entry. A state with a ladder of such a class is no pool, and one with no ladder is an
-// empty pool. A listing's own figures, where its state carries them, stand in place of its class's in either mode.
+// empty pool. A listing's own figures, where its state carries them, stand in place of its class's.
 func TestSimulatorChargesEthereumsGas(t *testing.T) {
-	type figures struct{ door, front [2]int64 }
-	want := map[[4]bool]figures{
+	want := map[[4]bool][2]int64{
 		// {print, past, noAsset, assetQuote}: base in, quote in
-		{true, false, false, false}: {door: [2]int64{134_808, 133_439}, front: [2]int64{123_100, 123_661}},
-		{true, true, false, false}:  {door: [2]int64{161_844, 153_433}, front: [2]int64{150_136, 142_407}},
-		{true, true, true, false}:   {door: [2]int64{167_896, 171_112}, front: [2]int64{158_011, 158_141}},
+		{true, false, false, false}: [2]int64{123_100, 123_661},
+		{true, true, false, false}:  [2]int64{150_136, 142_407},
+		{true, true, true, false}:   [2]int64{158_011, 158_141},
 		// noAsset sets nothing on the hook pair, whose base is the pool's asset
-		{true, false, true, false}: {door: [2]int64{134_808, 133_439}, front: [2]int64{123_100, 123_661}},
+		{true, false, true, false}: [2]int64{123_100, 123_661},
 	}
 	unmeasured := [][4]bool{
 		{true, true, false, true}, // past the hook pair, the quote the pool's asset
 		{false, false, false, false}, {false, true, false, false}, {false, true, false, true},
 		{false, true, true, false}, // no price source read
 	}
-	builderPool := func(k [4]bool, guarded, base1 bool, mode uint8) entity.Pool {
+	builderPool := func(k [4]bool, guarded, base1 bool) entity.Pool {
 		p := simPool(t, simLadders(), time.Now().Unix())
 		var e Extra
 		require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
@@ -639,37 +636,32 @@ func TestSimulatorChargesEthereumsGas(t *testing.T) {
 		b, err := json.Marshal(e)
 		require.NoError(t, err)
 		p.Extra = string(b)
-		return withStatic(t, p, func(se *StaticExtra) { se.Mode = mode })
+		return p
 	}
-	for k, f := range want {
-		for mode, w := range map[uint8][2]int64{modeDoor: f.door, modeFront: f.front} {
-			for _, base1 := range []bool{false, true} {
-				sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, false, base1, mode)})
-				require.NoError(t, err)
-				token0, token1 := w[0], w[1]
-				if base1 {
-					token0, token1 = token1, token0
-				}
-				res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
-				require.NoError(t, err)
-				assert.Equal(t, token0, res.Gas, "mode %d, token 0 in: %v, base token 1 %v", mode, k, base1)
-				res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
-				require.NoError(t, err)
-				assert.Equal(t, token1, res.Gas, "mode %d, token 1 in: %v, base token 1 %v", mode, k, base1)
+	for k, w := range want {
+		for _, base1 := range []bool{false, true} {
+			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, false, base1)})
+			require.NoError(t, err)
+			token0, token1 := w[0], w[1]
+			if base1 {
+				token0, token1 = token1, token0
 			}
-			_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, true, false, mode)})
-			assert.ErrorIs(t, err, ErrInvalidState, "no guarded class on a builder chain: %v", k)
+			res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
+			require.NoError(t, err)
+			assert.Equal(t, token0, res.Gas, "token 0 in: %v, base token 1 %v", k, base1)
+			res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
+			require.NoError(t, err)
+			assert.Equal(t, token1, res.Gas, "token 1 in: %v, base token 1 %v", k, base1)
 		}
-		assert.Less(t, f.front[0]+f.front[1], f.door[0]+f.door[1], "the front's mode is under the door's: %v", k)
+		_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, true, false)})
+		assert.ErrorIs(t, err, ErrInvalidState, "no guarded class on a builder chain: %v", k)
 	}
 	for _, k := range unmeasured {
-		for _, mode := range []uint8{modeDoor, modeFront} {
-			_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, false, false, mode)})
-			assert.ErrorIs(t, err, ErrInvalidState, "a class never measured, mode %d: %v", mode, k)
-		}
+		_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, false, false)})
+		assert.ErrorIs(t, err, ErrInvalidState, "a class never measured: %v", k)
 	}
 	// a class with no figure and no ladder is an empty pool, not an error
-	empty := builderPool([4]bool{false, false, false, false}, false, false, modeFront)
+	empty := builderPool([4]bool{false, false, false, false}, false, false)
 	var e Extra
 	require.NoError(t, json.Unmarshal([]byte(empty.Extra), &e))
 	e.Ladders = [2][]Point{}
@@ -678,10 +670,10 @@ func TestSimulatorChargesEthereumsGas(t *testing.T) {
 	empty.Extra = string(b)
 	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: empty})
 	require.NoError(t, err)
-	// a listing's own figures stand in place of its class's, by base and quote, in either mode
-	for _, mode := range []uint8{modeDoor, modeFront} {
+	// a listing's own figures stand in place of its class's, by base and quote
+	{
 		for _, base1 := range []bool{false, true} {
-			p := builderPool([4]bool{true, false, false, false}, false, base1, mode)
+			p := builderPool([4]bool{true, false, false, false}, false, base1)
 			var e Extra
 			require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
 			e.Gas = &[2]int64{145_430, 136_333}
@@ -696,13 +688,13 @@ func TestSimulatorChargesEthereumsGas(t *testing.T) {
 			}
 			res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
 			require.NoError(t, err)
-			assert.Equal(t, token0, res.Gas, "its own figure, token 0 in, mode %d, base token 1 %v", mode, base1)
+			assert.Equal(t, token0, res.Gas, "its own figure, token 0 in, base token 1 %v", base1)
 			res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
 			require.NoError(t, err)
-			assert.Equal(t, token1, res.Gas, "its own figure, token 1 in, mode %d, base token 1 %v", mode, base1)
+			assert.Equal(t, token1, res.Gas, "its own figure, token 1 in, base token 1 %v", base1)
 		}
 	}
-	bad := builderPool([4]bool{true, true, false, false}, false, false, modeDoor)
+	bad := builderPool([4]bool{true, true, false, false}, false, false)
 	e = Extra{}
 	require.NoError(t, json.Unmarshal([]byte(bad.Extra), &e))
 	e.Gas = &[2]int64{145_430, 0}
@@ -711,34 +703,31 @@ func TestSimulatorChargesEthereumsGas(t *testing.T) {
 	bad.Extra = string(b)
 	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: bad})
 	assert.ErrorIs(t, err, ErrInvalidState, "a figure of its own missing")
-	other := builderPool([4]bool{true, true, false, false}, false, false, 2)
-	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: other})
-	assert.ErrorIs(t, err, ErrInvalidState, "a mode the adapter does not take")
 }
 
 // A listing of a class with no measured figure (one reading no price source) is quoted only where its front's config
-// names its own gas, in either mode: then its state carries the figures, and in the front's mode its pool's meta
-// names the front as the one contract the adapter approves and the adapter's mode word is the front's.
-func TestBuilderFrontModeQuotesAListingWithItsOwnGas(t *testing.T) {
-	track := func(mode string, g ...ListingGas) entity.Pool {
+// names its own gas: then its state carries the figures, and its pool's meta names the front as the one contract the
+// adapter approves.
+func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
+	track := func(g ...ListingGas) entity.Pool {
 		chain := ethChain()
 		n := builderNode(t, chain, 1234)
 		st := newStateServer(t)
 		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 		cfg := ethConfig(st.URL)
-		cfg.Fronts[0].FillMode, cfg.Fronts[0].ListingGas = mode, g
+		cfg.Fronts[0].ListingGas = g
 		return ethTrack(t, n, cfg, ethListed(t, n, cfg))
 	}
 	own := ListingGas{Listing: 1, BaseIn: 141_000, QuoteIn: 133_000}
 
-	dark := track(FillModeFront)
+	dark := track()
 	e := extraOf(t, dark)
-	assert.Empty(t, e.Ladders[0], "no figure in the front's mode, none of its own: not quoted")
+	assert.Empty(t, e.Ladders[0], "no figure, none of its own: not quoted")
 	assert.Empty(t, e.Ladders[1])
 	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: dark})
 	require.NoError(t, err, "an empty pool")
 
-	lit := track(FillModeFront, own)
+	lit := track(own)
 	e = extraOf(t, lit)
 	require.NotEmpty(t, e.Ladders[0])
 	require.NotNil(t, e.Gas)
@@ -753,16 +742,9 @@ func TestBuilderFrontModeQuotesAListingWithItsOwnGas(t *testing.T) {
 	}
 	assert.Equal(t, base0, res.Gas)
 	meta := sim.GetMetaInfo("", "").(PoolMeta)
-	assert.Equal(t, modeFront, meta.Mode)
+	assert.Equal(t, uint32(1), meta.Listing)
 	assert.Equal(t, hexutil.Encode(testFront[:]), meta.ApprovalAddress, "the front is the one contract approved")
 
-	door := track(FillModeDoor)
-	e = extraOf(t, door)
-	assert.Empty(t, e.Ladders[0], "no figure in the door's mode either, none of its own: not quoted")
-	assert.Empty(t, e.Ladders[1])
-	named := track(FillModeDoor, own)
-	require.NotEmpty(t, extraOf(t, named).Ladders[0])
-	require.NotNil(t, extraOf(t, named).Gas)
 }
 
 // A pool that holds none of a token: the state says so (Extra.NoneHeld, from the pool's balance read, never from the
