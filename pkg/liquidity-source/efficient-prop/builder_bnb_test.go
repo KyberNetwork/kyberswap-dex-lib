@@ -345,7 +345,7 @@ func TestBNBQuotesOnlyAFrontWhoseRoutesAreBundles(t *testing.T) {
 }
 
 // bnbPrintChain is printChain on BNB Chain: listing 1 PRINT on its pool's hook pair, bound to two price contracts, a
-// class Ethereum's build has a figure for in either fill mode.
+// class Ethereum's build has a figure for.
 func bnbPrintChain() *fakeChain {
 	chain := printChain(false, false)
 	chain.clockMode, chain.ageSlackMs = clockPrecompile, 999

@@ -116,7 +116,6 @@ func testConfig() *Config {
 	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: testDesks(), Fronts: []Front{{
 		Address:     hexutil.Encode(testFront[:]),
 		DoorFactory: hexutil.Encode(testFactory[:]),
-		FillMode:    FillModeFront,
 		// the source the print-reading tests bind
 		ApprovedSources: []string{hexutil.Encode(testSource[:])},
 		Implementations: []string{hexutil.Encode(testImpl[:])},
@@ -155,7 +154,6 @@ func TestListerListsOpenedDoors(t *testing.T) {
 		assert.Equal(t, hexutil.Encode(testFront[:]), se.Front)
 		assert.Equal(t, id, se.Listing)
 		assert.Equal(t, p.Address, se.Door, "the door, as the adapter's data names it")
-		assert.Equal(t, modeFront, se.Mode, "the front's configured fill mode")
 		want := chain.listings[id].view.Pool
 		assert.Equal(t, hexutil.Encode(want[:]), se.Custody)
 	}
@@ -175,25 +173,6 @@ func TestListerListsOpenedDoors(t *testing.T) {
 	for _, c := range calls {
 		if c.to == testFront && len(c.data) == 36 {
 			assert.LessOrEqual(t, new(big.Int).SetBytes(c.data[4:]).Int64(), int64(scanBatch))
-		}
-	}
-}
-
-// A front configured to fill through its doors lists its pools with the door's mode.
-func TestListerCarriesTheFrontsFillMode(t *testing.T) {
-	for mode, want := range map[string]uint8{FillModeDoor: modeDoor, FillModeFront: modeFront} {
-		cfg := testConfig()
-		cfg.Fronts[0].FillMode = mode
-		u, err := NewPoolsListUpdater(cfg, testChain().node(t, 900).client())
-		require.NoError(t, err)
-		pools, _, err := u.GetNewPools(context.Background(), nil)
-		require.NoError(t, err)
-		require.NotEmpty(t, pools)
-		for _, p := range pools {
-			var se StaticExtra
-			require.NoError(t, json.Unmarshal([]byte(p.StaticExtra), &se))
-			assert.Equal(t, want, se.Mode, mode)
-			assert.Equal(t, p.Address, se.Door, mode)
 		}
 	}
 }

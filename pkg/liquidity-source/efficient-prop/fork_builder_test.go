@@ -54,9 +54,8 @@ var noWordSelector = hexutil.Encode(crypto.Keccak256([]byte("NoWord()"))[:4])
 // block, with no update of that desk in it, pays the state's output; with an 11 s life the next block refuses every
 // size, and the target block's ladder stands, valid to that block's second less the allowance.
 //
-// The fills go the way of the front's fill mode, EFFICIENT_PROP_FILL_MODE (default door): through the listing's door
-// (swapFrom, the adapter's door entry), or through the front's own named entry (swapSender, which the adapter calls
-// on a listing the front names no pool for, and which pays what its paid entry pays on any other). A listing with a
+// The fills go through the front's own named entry (swapSender, which the adapter calls on a listing the front names
+// no pool for, and which pays what its paid entry pays on any other). A listing with a
 // credit mode is quoted only where EFFICIENT_PROP_CREDIT_LISTINGS names it (listing:custodyBaseIn:custodyQuoteIn:
 // routeBaseIn:routeQuoteIn, comma separated): then each side's first size is filled, and its first routed size too
 // where the side steps from custody to the route, each paying the state's output; a side its pool fills no size of
@@ -299,14 +298,10 @@ type builderFork struct {
 	taker   common.Address
 }
 
-// config is the fork's front, read through /state at urls and filled in EFFICIENT_PROP_FILL_MODE (default the
-// door's), with the credit listings and the listings' own gas the environment names.
+// config is the fork's front, read through /state at urls and with the credit listings and the listings' own gas the environment names.
 func (b *builderFork) config(front, factory, codehash string, urls []string) *Config {
 	f := forkFront(front, factory)
-	f.FillMode, f.BaseTime, f.Layout, f.CellCodehash = FillModeDoor, "", LayoutBuilder, codehash
-	if m := os.Getenv("EFFICIENT_PROP_FILL_MODE"); m != "" {
-		f.FillMode = m
-	}
+	f.BaseTime, f.Layout, f.CellCodehash = "", LayoutBuilder, codehash
 	for _, s := range strings.FieldsFunc(os.Getenv("EFFICIENT_PROP_CREDIT_LISTINGS"), isComma) {
 		v := b.ints(s, 5)
 		f.CreditListings = append(f.CreditListings, CreditListing{Listing: uint32(v[0]), CustodyBaseIn: v[1],
@@ -484,8 +479,7 @@ func (b *builderFork) checkUnder(p entity.Pool, o override) {
 	}
 }
 
-// fillIn lands the next block: the desks' updates, then a fill of size from the taker, then the block. In the door's
-// mode the fill goes through p's door (swapFrom, the adapter's door entry); in the front's, through the front's named
+// fillIn lands the next block: the desks' updates, then a fill of size from the taker, then the block. The fill goes through the front's named
 // entry (swapSender with the listing, the taker's grant the front's). It answers what the taker received of the output
 // token; where ok is false the fill must revert with the error selector want, the taker's tokens unmoved.
 func (b *builderFork) fillIn(p entity.Pool, dir int, size *big.Int, ok bool, want string) *big.Int {
@@ -493,15 +487,11 @@ func (b *builderFork) fillIn(p entity.Pool, dir int, size *big.Int, ok bool, wan
 	tokenIn, tokenOut := common.HexToAddress(p.Tokens[dir].Address), common.HexToAddress(p.Tokens[1-dir].Address)
 	head := b.head()
 	word := func(x []byte) []byte { return common.LeftPadBytes(x, 32) }
-	to := common.HexToAddress(p.Address)
-	data := crypto.Keccak256([]byte("swapFrom(address,address,uint256,uint256,address,uint256)"))[:4]
+	se := b.static(p)
+	to := common.HexToAddress(se.Front)
+	data := crypto.Keccak256([]byte("swapSender(address,address,uint256,uint256,address,uint256,uint24)"))[:4]
 	args := [][]byte{tokenIn[:], tokenOut[:], size.Bytes(), {1}, b.taker[:],
-		new(big.Int).SetUint64(head.Time + 120).Bytes()}
-	if se := b.static(p); se.Mode == modeFront {
-		to = common.HexToAddress(se.Front)
-		data = crypto.Keccak256([]byte("swapSender(address,address,uint256,uint256,address,uint256,uint24)"))[:4]
-		args = append(args, new(big.Int).SetUint64(uint64(se.Listing)).Bytes())
-	}
+		new(big.Int).SetUint64(head.Time + 120).Bytes(), new(big.Int).SetUint64(uint64(se.Listing)).Bytes()}
 	for _, x := range args {
 		data = append(data, word(x)...)
 	}

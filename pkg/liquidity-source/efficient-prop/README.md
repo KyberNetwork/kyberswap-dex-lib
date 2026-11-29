@@ -31,7 +31,7 @@ Everything below holds on every chain unless a chain's section says otherwise.
 ## What is listed and quoted
 
 One pool per door: the pool address is the door, the tokens are `TOKEN0` and `TOKEN1`, and `StaticExtra` holds the
-front, the listing id, the listing's pool (`custody`) and the fill mode. Listing ids run from 1 in order, so the
+front, the listing id and the listing's pool (`custody`). Listing ids run from 1 in order, so the
 lister reads `front.doorView(id)` and `factory.doorOf(id)` in batches of 64 pinned to one block, at most `maxListings`
 (4,096) a poll. Only the front's state says a listing is live, so the whole list is read on every poll.
 
@@ -49,7 +49,7 @@ listed and quoted only where:
   Base's storage build fills nothing, so such a listing is idle there. A fill sent at a higher priority fee than its
   listing's cap reverts (`TipCapped`), and nothing in a route says what the taker will tip, so the cap is also in the
   pool meta (`tipCapWei`);
-- its gas class has a measured figure in the front's fill mode (Execution and gas), or `listingGas` names it. On BNB
+- its gas class has a measured figure (Execution and gas), or `listingGas` names it. On BNB
   Chain no class was measured: only a listing `listingGas` or `creditListings` names is quoted;
 - on Ethereum and BNB Chain, its maker's update for the next block is in a `/state` answer (Ethereum, BNB Chain).
 
@@ -129,7 +129,7 @@ block:
   from now, or at `validUntil` where that is sooner; on BNB Chain, whose second is two blocks and more, at once,
   including a state still waiting for its block's update. What that asks of the urls and the node is bounded by the
   router's scheduler tick and by the front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not
-  quoted for a standing reason (its desk not approved, its fill mode, its tip cap, no gas figure, not live, a BNB
+  quoted for a standing reason (its desk not approved, its tip cap, no gas figure, not live, a BNB
   Chain front without `bundleOnly`) is read every 5 s.
 - **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door: the front's
   logs naming a listing, a desk or a pair; a desk contract's `DeskPush` and `LaneFill`; an approved price lane's
@@ -158,32 +158,28 @@ block:
 
 ## Execution and gas
 
-Each front's config names its fill mode, `front` or `door`, with no default. Each pool carries it (`StaticExtra` and
-`PoolMeta`: `door`, `front`, `listing`, `mode`), and the consumer builds the adapter's data from them,
-`abi.encode(door, front, listing, mode)`:
+The adapter fills through the front only. Each pool carries the front, the listing and the pool's address
+(`StaticExtra` and `PoolMeta`: `front`, `listing`), and the consumer builds the adapter's data from them,
+`abi.encode(front, listing)`. The adapter reads `front.payPoolOf(listing)`: where it names a pool, it pays the input to
+that pool and calls the front's paid entry, `swapExactInPaid`; where it names none (a listing with a credit mode), it
+approves the front and calls `swapSender`.
 
-- Mode 1, `front`: the adapter reads `front.payPoolOf(listing)`. Where it names a pool, the adapter pays the input to
-  that pool and calls the front's paid entry, `swapExactInPaid`; where it names none (a listing with a credit mode),
-  it approves the front and calls `swapSender`.
-- Mode 0, `door`: the adapter approves the door and calls `swapFrom`.
+Quotes come from the door's `quote`, which answers what the front's fill pays. `PoolMeta.approvalAddress` is always the
+front, the one contract the adapter may approve. The door mode is gone: a door only forwards to the front's own entries
+and adds 9,885 to 13,031 gas a fill at the receipt, and both entries run the same fence and price checks.
 
-Quotes come from the door's `quote` in both modes and a fill pays the same in both: a door forwards to the front's own
-entries. `PoolMeta.approvalAddress` is the one contract the adapter may approve: the door in the door's mode, the
-front in the front's. The front's mode is the cheaper, by 9,885 to 13,031 gas a fill at the receipt. The door's mode
-stays for an executor that will only approve a contract that cannot change.
-
-Gas is one figure a mode, an input token and a class of listing: what the fill adds to its transaction's receipt, that
-is the adapter call frame's gas less the refund the fill earns through Kyber's executor (Refunds), the least first fill
+Gas is one figure an input token and a class of listing: what the fill adds to its transaction's receipt, that is the
+adapter call frame's gas less the refund the fill earns through Kyber's executor (Refunds), the least first fill
 measured of its class. On Ethereum, for a listing that reads a price source:
 
-| Class | Input | Door mode | Front mode |
-|---|---|---|---|
-| on the pool's hook pair | the base, the pool's asset | 134,808 | 123,100 |
-| on the pool's hook pair | the quote | 133,439 | 123,661 |
-| past the hook pair, the base the pool's asset | the asset | 161,844 | 150,136 |
-| past the hook pair, the base the pool's asset | the quote | 153,433 | 142,407 |
-| past the hook pair, neither token the pool's asset | the base | 167,896 | 158,011 |
-| past the hook pair, neither token the pool's asset | the quote | 171,112 | 158,141 |
+| Class | Input | Gas |
+|---|---|---|
+| on the pool's hook pair | the base, the pool's asset | 123,100 |
+| on the pool's hook pair | the quote | 123,661 |
+| past the hook pair, the base the pool's asset | the asset | 150,136 |
+| past the hook pair, the base the pool's asset | the quote | 142,407 |
+| past the hook pair, neither token the pool's asset | the base | 158,011 |
+| past the hook pair, neither token the pool's asset | the quote | 158,141 |
 
 Each was measured on a fork of Ethereum holding the deployed build, over wstETH, WETH, USDC and USDT pairs; a class's
 figure is the least of its listings, so a new listing of an approved desk in one of these classes is quoted with no
@@ -196,15 +192,15 @@ pair. The figures of a front read at the head (Base) are in `constant.go`: they 
 storage build on Base, a retired deployment, and not yet on the deployed one, whose desk is new code (the packed desk).
 Between the two builds the project's own gas pins of a storage-build fill (not through the adapter) rose 0.3 % to
 2.8 %, so these figures likely under-charge a Base fill by 1 % to 3 %.
-No class was measured on BNB Chain: a listing there is quoted only with figures of its own (`listingGas`,
+No class was measured on BNB Chain, in front mode or any other: its front-mode gas figures are not yet measured, and a listing there is quoted only with figures of its own (`listingGas`,
 `creditListings`).
 
 - **A pool holding none of the input.** Such a fill writes the pool's balance from zero and costs 17,044 more. The
   state marks it (`noneHeld`), and the simulator charges it until a fill of the route, through any listing of the
   pool, pays the pool some.
 - **Refunds.** Kyber's executor runs the adapter in its own frame and keeps one base unit of each token it has routed
-  (read on Ethereum, Base and BNB Chain). A fill returns the executor's input balance to that unit, which earns 2,800,
-  and in the door's mode clears the door's allowance, which earns 19,900. Every figure nets those. The fills were
+  (read on Ethereum, Base and BNB Chain). A fill returns the executor's input balance to that unit, which earns 2,800.
+  Every figure nets those. The fills were
   measured from a caller that held none of the input, whose cleared balance earns 19,900, so each figure is that
   receipt plus 17,100 (`dustRefundGap`). A token the executor has never routed earns the larger refund on its first
   route alone. A refund is paid up to one fifth of its transaction's gas, which held for every figure's refund behind
@@ -241,9 +237,9 @@ door refuses every size. So on chain 1 the source reads the state the next block
   in whole seconds, the end less the allowance, rounded down. Where both the listing and the quote carry, the next block
   is sampled too and the lower output of each size kept.
 - **The `NoWord` exposure.** A route that lands in a block without the maker's update reverts at the front (`NoWord`),
-  and the taker pays the reverted transaction's gas: about 83,500 to 87,100 in the adapter's frame through the door on
-  the price-source listings, and about 32,000 less through the front. The route's minimum output does not prevent it;
-  the allowance bounds how often it happens.
+  and the taker pays the reverted transaction's gas: about 51,500 to 55,100 in the adapter's frame on the price-source
+  listings (derived: 83,500 to 87,100 measured through the door, less about 32,000 through the front's entries). The
+  route's minimum output does not prevent it; the allowance bounds how often it happens.
 
 ### Credit-mode listings
 
@@ -315,7 +311,7 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
 - **Timings.** One `/state` fetch and one head probe serve a front's listings for 100 ms; a fetch waits 100 ms for the
   other urls once one answer holds an account, and times out at 400 ms unless `titan.timeout` says otherwise, at most
   450 ms, one block. A state that is not idle is asked for again at once (Refresh).
-- **Logs.** A fill's `Swapped` is the desk contract's in either mode, as on Ethereum. The builder's own door, which
+- **Logs.** A fill's `Swapped` is the desk contract's, as on Ethereum. The builder's own door, which
   settles the bundles it places, logs none.
 - **Urls.** Nothing on chain 56 is quoted until the front's `titan.urls` name a url that answers for chain 56.
 
@@ -329,8 +325,7 @@ every listing is read at the head and its window sampled by block overrides (Pri
   the OP Stack predeploy `0x4200000000000000000000000000000000000030`, whose stored sub-second a sample sets by an
   override.
 - **Refresh.** The packed desk logs `DeskPush` only where its record asks and never `LaneFill`, so a post it does not
-  log is quoted at the listing's next scheduled refresh, a second after its state's block. A fill through a door logs
-  the door's `Swapped`; one through the front's entries logs the front's `PoolFill` alone. Both map to the door.
+  log is quoted at the listing's next scheduled refresh, a second after its state's block. A fill through the front's entries logs the front's `PoolFill` alone, which maps to the door.
 - **Gas.** The class figures were measured on the front's earlier storage build on Base, a retired deployment
   (Execution and gas). Measure them again on the deployed build, or give a listing its own (`listingGas`).
 - **Tip cap.** A listing whose tip cap is 0 fills nothing on this build, so with no ladder it is idle.
@@ -352,7 +347,6 @@ Every address is a config field with no default. A front on Ethereum:
       "doorFactory": "0x39eD9993449C96503f6a629cCD2BB5F132D7cc93",
       "layout": "builder",
       "cellCodehash": "0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de",
-      "fillMode": "front",
       "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371"],
       "approvedSources": ["0xF166e802fb1994929b522f1ca5410a5f5BD1A366", "0xCa143657998DbeFb3AC6bb78342B8Cf3Db04dee8", "0xb9e048a763b0A6e57c8dEA7F53559b39B6c58949", "0x8f8F0f5c14F11024DBa87D3737Dd1c403F7d8D9B"],
       "titan": {"urls": ["https://<api host>/v1/1/state"]},
@@ -384,7 +378,6 @@ maker's desk contract (desk 1, the CREATE2 child of the front under the packed d
     {
       "address": "0x0000000000403aeB66691063CC2fD42E71d6AcD6",
       "doorFactory": "0x39eD9993449C96503f6a629cCD2BB5F132D7cc93",
-      "fillMode": "front",
       "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371"],
       "approvedSources": ["0xd42d07791f520d86ac827463e40D07101c5f2329"],
       "baseTime": "0x4200000000000000000000000000000000000030"
@@ -410,7 +403,6 @@ measured on its pool.
       "doorFactory": "0x39eD9993449C96503f6a629cCD2BB5F132D7cc93",
       "layout": "builder",
       "cellCodehash": "0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de",
-      "fillMode": "door",
       "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371"],
       "approvedSources": ["0xF166e802fb1994929b522f1ca5410a5f5BD1A366"],
       "titan": {"urls": ["https://<api host>/v1/56/state"]},
@@ -435,7 +427,6 @@ list had left out: a failing url never brings a desk in. A list is refused whole
 | Field | Meaning |
 |---|---|
 | `fronts[].address`, `doorFactory` | Required. No door code hash is configured: the source reads `DOOR_CODEHASH()` from the factory |
-| `fillMode` | Required, `front` or `door`. A pool is quoted only under the mode it was listed with |
 | `implementations` | Required. List a new one only after checking its storage layout, clock and pricing rules are the ones this source reads |
 | `approvedSources` | The price sources a listing may read and be quoted; none by default |
 | `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at most 10 s on Ethereum, 450 ms on BNB Chain) |

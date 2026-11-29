@@ -47,12 +47,12 @@ type forkCheck struct {
 //	  go test ./pkg/liquidity-source/efficient-prop -run TestFork -v
 //
 // EFFICIENT_PROP_CHAIN sets the chain id (default Base), EFFICIENT_PROP_MULTICALL the Multicall3 address,
-// EFFICIENT_PROP_FILL_MODE the front's fill mode (default front), EFFICIENT_PROP_SOURCES the front's approved price
+// EFFICIENT_PROP_SOURCES the front's approved price
 // sources (a comma list; default none, so a listing that reads a source quotes nothing), EFFICIENT_PROP_IMPLEMENTATIONS
 // the front's listed implementations (a comma list; default the one its proxy runs at the head),
 // EFFICIENT_PROP_CREDIT_LISTINGS the front's credit listings (the config's JSON list; default none, so a listing that
 // borrows on fill quotes nothing), and EFFICIENT_PROP_OUT a file the checks are written to. Each pool's meta must name
-// its door's front and listing, and in the front's mode the front must name the listing's pool (payPoolOf), so the
+// its door's front and listing, and the front must name the listing's pool (payPoolOf), so the
 // adapter takes the paid entry whose gas is declared.
 //
 // EFFICIENT_PROP_STATE names a file of refreshed pools. Where it holds an earlier run's, their simulators are first
@@ -182,18 +182,15 @@ func forkDesks() []string {
 	return out
 }
 
-// forkFront is the fork's front config: its fill mode, EFFICIENT_PROP_FILL_MODE (default front), its approved
+// forkFront is the fork's front config: its approved
 // sources, EFFICIENT_PROP_SOURCES (a comma list, default none), its implementations, EFFICIENT_PROP_IMPLEMENTATIONS
 // (a comma list, default the one the front's proxy runs at the head of EFFICIENT_PROP_RPC), its credit listings,
 // EFFICIENT_PROP_CREDIT_LISTINGS (the config's JSON list, default none), and the chain's millisecond-time contract,
 // EFFICIENT_PROP_BASE_TIME (forkBaseTime).
 func forkFront(front, factory string) Front {
 	bt := forkBaseTime()
-	f := Front{Address: front, DoorFactory: factory, FillMode: FillModeFront,
+	f := Front{Address: front, DoorFactory: factory,
 		BaseTime: hexutil.Encode(bt[:])}
-	if m := os.Getenv("EFFICIENT_PROP_FILL_MODE"); m != "" {
-		f.FillMode = m
-	}
 	if s := os.Getenv("EFFICIENT_PROP_SOURCES"); s != "" {
 		f.ApprovedSources = strings.Split(s, ",")
 	}
@@ -229,7 +226,7 @@ func forkImplementation(front string) common.Address {
 	return common.BytesToAddress(b)
 }
 
-// checkMeta checks the pool's meta against the chain: the door answers its front and listing, and in the front's mode
+// checkMeta checks the pool's meta against the chain: the door answers its front and listing, and
 // the front names the listing's pool (payPoolOf), the paid entry the declared gas was measured on.
 func (f *forkRun) checkMeta(p entity.Pool, se StaticExtra) {
 	t := f.t
@@ -242,13 +239,8 @@ func (f *forkRun) checkMeta(p entity.Pool, se StaticExtra) {
 		AddCall(&ethrpc.Call{ABI: doorABI, Target: p.Address, Method: "FRONT"}, []any{&doorFront}).
 		AddCall(&ethrpc.Call{ABI: doorABI, Target: p.Address, Method: "LISTING"}, []any{&doorListing}).Aggregate()
 	require.NoError(t, err)
-	require.Equal(t, p.Address, meta.Door)
 	require.Equal(t, hexutil.Encode(doorFront[:]), meta.Front, "the meta's front is the door's")
 	require.Equal(t, doorListing.Uint64(), uint64(meta.Listing), "the meta's listing is the door's")
-	if meta.Mode != modeFront {
-		require.Equal(t, p.Address, meta.ApprovalAddress)
-		return
-	}
 	require.Equal(t, meta.Front, meta.ApprovalAddress)
 	sel := crypto.Keccak256([]byte("payPoolOf(uint24)"))[:4]
 	out, err := f.client.GetETHClient().CallContract(f.ctx, ethereum.CallMsg{To: &doorFront,
@@ -257,8 +249,8 @@ func (f *forkRun) checkMeta(p entity.Pool, se StaticExtra) {
 	require.Len(t, out, 32)
 	payPool := common.BytesToAddress(out)
 	require.Equal(t, se.Custody, hexutil.Encode(payPool[:]), "the front pays a quoted listing's pool directly")
-	t.Logf("door %s: mode front, data door %s front %s listing %d, payPoolOf %s", p.Address, meta.Door, meta.Front,
-		meta.Listing, hexutil.Encode(payPool[:]))
+	t.Logf("door %s: data front %s listing %d, payPoolOf %s", p.Address, meta.Front, meta.Listing,
+		hexutil.Encode(payPool[:]))
 }
 
 // forkRun is one fork test's chain.

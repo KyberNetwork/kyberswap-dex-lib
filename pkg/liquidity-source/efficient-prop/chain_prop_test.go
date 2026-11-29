@@ -430,7 +430,7 @@ func chGenPool(rng *rand.Rand, l *chListing, askBase, bidQuote *big.Int) *chPool
 var chTokens = [2]string{simWETH, simUSDC}
 
 func chEntity(l *chListing) entity.Pool {
-	se, _ := json.Marshal(StaticExtra{Front: simFront, Listing: 1, Custody: simCustody, Door: simDoor, Mode: modeFront})
+	se, _ := json.Marshal(StaticExtra{Front: simFront, Listing: 1, Custody: simCustody, Door: simDoor})
 	d0, d1 := l.bd, l.qd
 	if !l.base0 {
 		d0, d1 = l.qd, l.bd

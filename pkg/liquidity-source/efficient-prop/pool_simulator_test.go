@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"math/rand"
 	"slices"
+	"sort"
 	"testing"
 	"time"
 
@@ -44,8 +45,7 @@ func simPool(t *testing.T, ladders [2][]Point, ts int64) entity.Pool {
 	t.Helper()
 	extra, err := json.Marshal(Extra{Ladders: ladders, TipCapWei: 1e8, ValidUntil: uint64(ts) + 20})
 	require.NoError(t, err)
-	staticExtra, err := json.Marshal(StaticExtra{Front: simFront, Listing: 1, Custody: simCustody, Door: simDoor,
-		Mode: modeFront})
+	staticExtra, err := json.Marshal(StaticExtra{Front: simFront, Listing: 1, Custody: simCustody, Door: simDoor})
 	require.NoError(t, err)
 	return entity.Pool{
 		Address: simDoor, Exchange: DexType, Type: DexType, BlockNumber: 77, Timestamp: ts,
@@ -90,12 +90,12 @@ func TestSimulatorIsExactAtSampledPoints(t *testing.T) {
 		res, err := calc(sim, simWETH, simUSDC, p[0].ToBig(), nil)
 		require.NoError(t, err)
 		assert.Equal(t, p[1].ToBig(), res.TokenAmountOut.Amount)
-		assert.Equal(t, int64(gasWordFrontBaseIn), res.Gas, "the base in, through the front")
+		assert.Equal(t, int64(gasWordBaseIn), res.Gas, "the base in, through the front")
 	}
 	res, err := calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "999000999000999000", res.TokenAmountOut.Amount.String())
-	assert.Equal(t, int64(gasWordFrontQuoteIn), res.Gas, "the quote in, through the front")
+	assert.Equal(t, int64(gasWordQuoteIn), res.Gas, "the quote in, through the front")
 }
 
 // withStatic is p with its static extra changed by edit.
@@ -110,7 +110,7 @@ func withStatic(t *testing.T, p entity.Pool, edit func(*StaticExtra)) entity.Poo
 	return p
 }
 
-// Each direction is charged its own figure, by the pool's fill mode, by whether its input is the pair's base or its
+// Each direction is charged its own figure, by whether its input is the pair's base or its
 // quote token, by whether the listing is on its pool's hook pair or past it, and by whether its fill reads a price
 // source and whether that source is guarded: a print-reading listing adds the measured print difference of its input
 // to the WORD figure of its class; a guarded one is charged its own measured figure on the hook pair and, past it, the
@@ -119,50 +119,33 @@ func TestSimulatorChargesEachDirectionsGas(t *testing.T) {
 	// the least first fill of each class on the counted clock, less its refund through Kyber's executor (dustRefundGap),
 	// the recipient holding the output
 	assert.Equal(t, 17_100, dustRefundGap)
-	assert.Equal(t, 118_764, gasWordFrontBaseIn)
-	assert.Equal(t, 110_670, gasWordFrontQuoteIn)
-	assert.Equal(t, 131_172, gasWordDoorBaseIn)
-	assert.Equal(t, 126_246, gasWordDoorQuoteIn)
-	assert.Equal(t, 146_438, gasWordFrontBaseInPast)
-	assert.Equal(t, 146_107, gasWordFrontQuoteInPast)
-	assert.Equal(t, 162_754, gasWordDoorBaseInPast)
-	assert.Equal(t, 161_623, gasWordDoorQuoteInPast)
+	assert.Equal(t, 118_764, gasWordBaseIn)
+	assert.Equal(t, 110_670, gasWordQuoteIn)
+	assert.Equal(t, 146_438, gasWordBaseInPast)
+	assert.Equal(t, 146_107, gasWordQuoteInPast)
 	assert.Equal(t, 12_562, gasPrintBaseIn)
 	assert.Equal(t, 12_806, gasPrintQuoteIn)
-	assert.Equal(t, 137_305, gasGuardedFrontBaseIn)
-	assert.Equal(t, 129_208, gasGuardedFrontQuoteIn)
-	assert.Equal(t, 149_460, gasGuardedDoorBaseIn)
-	assert.Equal(t, 144_778, gasGuardedDoorQuoteIn)
-	// base in, quote in, by mode, print, guarded and past
-	want := map[[4]bool][2]int{
-		// {door, print, guarded, past}
-		{false, false, false, false}: {118_764, 110_670},
-		{false, true, false, false}:  {131_326, 123_476}, // measured on the PRINT listing too
-		{false, false, false, true}:  {146_438, 146_107},
-		{false, true, false, true}:   {159_000, 158_913}, // a sum
-		{false, true, true, false}:   {137_305, 129_208}, // measured on the guarded PRINT listing
-		{false, true, true, true}:    {164_726, 164_392}, // a sum
-		{true, false, false, false}:  {131_172, 126_246},
-		{true, true, false, false}:   {143_734, 139_052}, // measured on the PRINT listing too
-		{true, false, false, true}:   {162_754, 161_623},
-		{true, true, false, true}:    {175_316, 174_429}, // a sum
-		{true, true, true, false}:    {149_460, 144_778}, // measured on the guarded PRINT listing
-		{true, true, true, true}:     {180_789, 179_902}, // a sum
+	assert.Equal(t, 137_305, gasGuardedBaseIn)
+	assert.Equal(t, 129_208, gasGuardedQuoteIn)
+	// base in, quote in, by print, guarded and past
+	want := map[[3]bool][2]int{
+		// {print, guarded, past}
+		{false, false, false}: {118_764, 110_670},
+		{true, false, false}:  {131_326, 123_476}, // measured on the PRINT listing too
+		{false, false, true}:  {146_438, 146_107},
+		{true, false, true}:   {159_000, 158_913}, // a sum
+		{true, true, false}:   {137_305, 129_208}, // measured on the guarded PRINT listing
+		{true, true, true}:    {164_726, 164_392}, // a sum
 	}
 	for k, w := range want {
 		for _, base1 := range []bool{false, true} {
 			p := simPool(t, simLadders(), time.Now().Unix())
 			var e Extra
 			require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-			e.BaseToken1, e.Print, e.Guarded, e.Past = base1, k[1], k[2], k[3]
+			e.BaseToken1, e.Print, e.Guarded, e.Past = base1, k[0], k[1], k[2]
 			b, err := json.Marshal(e)
 			require.NoError(t, err)
 			p.Extra = string(b)
-			mode := modeFront
-			if k[0] {
-				mode = modeDoor
-			}
-			p = withStatic(t, p, func(se *StaticExtra) { se.Mode = mode })
 			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 			require.NoError(t, err)
 			token0, token1 := int64(w[0]), int64(w[1])
@@ -171,21 +154,14 @@ func TestSimulatorChargesEachDirectionsGas(t *testing.T) {
 			}
 			res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
 			require.NoError(t, err)
-			assert.Equal(t, token0, res.Gas, "token 0 in: door %v, print %v, guarded %v, past %v, base token 1 %v", k[0],
-				k[1], k[2], k[3], base1)
+			assert.Equal(t, token0, res.Gas, "token 0 in: print %v, guarded %v, past %v, base token 1 %v", k[0],
+				k[1], k[2], base1)
 			res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
 			require.NoError(t, err)
-			assert.Equal(t, token1, res.Gas, "token 1 in: door %v, print %v, guarded %v, past %v, base token 1 %v", k[0],
-				k[1], k[2], k[3], base1)
+			assert.Equal(t, token1, res.Gas, "token 1 in: print %v, guarded %v, past %v, base token 1 %v", k[0],
+				k[1], k[2], base1)
 		}
 	}
-}
-
-// A pool whose static extra names a fill mode the adapter does not take is no pool.
-func TestSimulatorRefusesAnUnknownFillMode(t *testing.T) {
-	p := withStatic(t, simPool(t, simLadders(), time.Now().Unix()), func(se *StaticExtra) { se.Mode = 2 })
-	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-	assert.ErrorIs(t, err, ErrInvalidState)
 }
 
 // Between two points the chord, floored; under the first point and past the last nothing.
@@ -438,24 +414,26 @@ func TestSimulatorRefusesAMalformedLadder(t *testing.T) {
 	}
 }
 
-// The meta names what the adapter's data is built from, abi.encode(door, front, listing, mode), and what the adapter
-// may approve: the door in the door's mode, the front in the front's.
+// The meta names what the adapter's data is built from, abi.encode(front, listing), and what the adapter may approve:
+// always the front. The JSON keys are the encoder's contract: front and listing, no door or mode word.
 func TestGetMetaInfo(t *testing.T) {
 	sim := mustSim(t, simLadders())
-	assert.Equal(t, PoolMeta{BlockNumber: 77, Door: simDoor, Front: simFront, Listing: 1, Mode: modeFront,
-		ApprovalAddress: simFront, TipCapWei: 1e8}, sim.GetMetaInfo(simWETH, simUSDC))
+	assert.Equal(t, PoolMeta{BlockNumber: 77, Front: simFront, Listing: 1, ApprovalAddress: simFront, TipCapWei: 1e8},
+		sim.GetMetaInfo(simWETH, simUSDC))
 
-	p := withStatic(t, simPool(t, simLadders(), time.Now().Unix()), func(se *StaticExtra) { se.Mode = modeDoor })
-	door, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	b, err := json.Marshal(sim.GetMetaInfo(simWETH, simUSDC))
 	require.NoError(t, err)
-	assert.Equal(t, PoolMeta{BlockNumber: 77, Door: simDoor, Front: simFront, Listing: 1, Mode: modeDoor,
-		ApprovalAddress: simDoor, TipCapWei: 1e8}, door.GetMetaInfo(simWETH, simUSDC))
-
-	// the mode is always written, the door's 0 included, so the consumer never reads a missing field as a mode
-	b, err := json.Marshal(door.GetMetaInfo(simWETH, simUSDC))
-	require.NoError(t, err)
-	assert.Contains(t, string(b), `"mode":0`)
-	assert.Contains(t, string(b), `"listing":1`)
+	var keys map[string]any
+	require.NoError(t, json.Unmarshal(b, &keys))
+	got := make([]string, 0, len(keys))
+	for k := range keys {
+		got = append(got, k)
+	}
+	sort.Strings(got)
+	assert.Equal(t, []string{"approvalAddress", "blockNumber", "front", "listing", "tipCapWei"}, got)
+	assert.Equal(t, float64(1), keys["listing"])
+	assert.Equal(t, simFront, keys["front"])
+	assert.Equal(t, simFront, keys["approvalAddress"])
 }
 
 // The simulator is serialized field by field, unexported ones included, as pool-service ships it.

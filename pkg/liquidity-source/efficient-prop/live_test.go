@@ -99,7 +99,7 @@ func TestLiveFrontsOnBaseAndBNBChain(t *testing.T) {
 				}
 			}
 
-			f := Front{Address: liveFront, DoorFactory: liveFactory, FillMode: FillModeDoor,
+			f := Front{Address: liveFront, DoorFactory: liveFactory,
 				Implementations: []string{liveImpl.Hex()}}
 			// no /state url answers for chain 56 yet: a local one answers no update, so a refresh reads the head and
 			// quotes nothing

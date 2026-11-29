@@ -40,7 +40,7 @@ type PoolSimulator struct {
 
 	staticExtra StaticExtra
 	tipCapWei   uint64
-	// gas is each direction's (0: token0 in, 1: token1 in), by the fill mode, by whether the listing is past its pool's
+	// gas is each direction's (0: token0 in, 1: token1 in), by whether the listing is past its pool's
 	// hook pair, by whether its fill reads a price source or an asset module, and by whether its input is the base or
 	// the quote token (gasOf); on a listing with a credit mode, its fills' inside the custody (Credit)
 	gas [2]int64
@@ -103,14 +103,11 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(ep.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
-	if staticExtra.Mode != modeDoor && staticExtra.Mode != modeFront {
-		return nil, ErrInvalidState
-	}
 	// a listing's gas: its own figures where its front's config names them (Extra.Gas), its credit figures where it
 	// has a credit mode (below), else its class's
-	baseIn, quoteIn, ok := gasOf(staticExtra.Mode, extra.Print, extra.Guarded, extra.Past)
+	baseIn, quoteIn, ok := gasOf(extra.Print, extra.Guarded, extra.Past)
 	if extra.Builder {
-		baseIn, quoteIn, ok = gasOfBuilder(staticExtra.Mode, extra.Print, extra.Guarded, extra.Past, extra.NoAsset,
+		baseIn, quoteIn, ok = gasOfBuilder(extra.Print, extra.Guarded, extra.Past, extra.NoAsset,
 			extra.AssetQuote)
 	}
 	if g := extra.Gas; g != nil {
@@ -119,7 +116,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		}
 		baseIn, quoteIn, ok = g[0], g[1], true
 	}
-	// a class with no figure in the listing's mode: the tracker quotes no such listing, so a state with a ladder of
+	// a class with no figure: the tracker quotes no such listing, so a state with a ladder of
 	// one is not the tracker's (a credit listing's ladders ride in Credit, at its configured figures)
 	if !ok && (len(extra.Ladders[0]) > 0 || len(extra.Ladders[1]) > 0) {
 		return nil, ErrInvalidState
@@ -432,49 +429,33 @@ func (s *PoolSimulator) poolKey() string {
 	return strings.ToLower(s.staticExtra.Custody) + ":route"
 }
 
-// GetMetaInfo names what the executor data is built from, abi.encode(door, front, listing, mode), and the contract
-// the adapter may approve: the door in the door's mode, the front in the front's.
+// GetMetaInfo names what the executor data is built from, abi.encode(front, listing), and the contract the adapter may
+// approve: the front.
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
-	approval := s.Info.Address
-	if s.staticExtra.Mode == modeFront {
-		approval = strings.ToLower(s.staticExtra.Front)
-	}
+	front := strings.ToLower(s.staticExtra.Front)
 	return PoolMeta{
 		BlockNumber:     s.Info.BlockNumber,
-		Door:            s.Info.Address,
-		Front:           strings.ToLower(s.staticExtra.Front),
+		Front:           front,
 		Listing:         s.staticExtra.Listing,
-		Mode:            s.staticExtra.Mode,
-		ApprovalAddress: approval,
+		ApprovalAddress: front,
 		TipCapWei:       s.tipCapWei,
 	}
 }
 
-// gasOf is a fill's gas with the base in and with the quote in, by the pool's fill mode, whether the listing's fill
-// reads a price source or an asset module (print), whether a source it reads is guarded (guarded), and whether its
-// pair is past its pool's hook pair (past); ok is false for a mode the adapter does not take.
-func gasOf(mode uint8, print, guarded, past bool) (baseIn, quoteIn int64, ok bool) {
-	switch {
-	case mode == modeFront && !past:
-		baseIn, quoteIn = gasWordFrontBaseIn, gasWordFrontQuoteIn
-	case mode == modeFront:
-		baseIn, quoteIn = gasWordFrontBaseInPast, gasWordFrontQuoteInPast
-	case mode == modeDoor && !past:
-		baseIn, quoteIn = gasWordDoorBaseIn, gasWordDoorQuoteIn
-	case mode == modeDoor:
-		baseIn, quoteIn = gasWordDoorBaseInPast, gasWordDoorQuoteInPast
-	default:
-		return 0, 0, false
+// gasOf is a fill's gas with the base in and with the quote in, by whether the listing's fill reads a price source or an
+// asset module (print), whether a source it reads is guarded (guarded), and whether its pair is past its pool's hook
+// pair (past).
+func gasOf(print, guarded, past bool) (baseIn, quoteIn int64, ok bool) {
+	if past {
+		baseIn, quoteIn = gasWordBaseInPast, gasWordQuoteInPast
+	} else {
+		baseIn, quoteIn = gasWordBaseIn, gasWordQuoteIn
 	}
 	switch {
-	case guarded && !past && mode == modeFront:
-		baseIn, quoteIn = gasGuardedFrontBaseIn, gasGuardedFrontQuoteIn
 	case guarded && !past:
-		baseIn, quoteIn = gasGuardedDoorBaseIn, gasGuardedDoorQuoteIn
-	case guarded && mode == modeFront:
-		baseIn, quoteIn = baseIn+gasGuardedFrontBaseInDiff, quoteIn+gasGuardedFrontQuoteInDiff
+		baseIn, quoteIn = gasGuardedBaseIn, gasGuardedQuoteIn
 	case guarded:
-		baseIn, quoteIn = baseIn+gasGuardedDoorBaseInDiff, quoteIn+gasGuardedDoorQuoteInDiff
+		baseIn, quoteIn = baseIn+gasGuardedBaseInDiff, quoteIn+gasGuardedQuoteInDiff
 	case print:
 		baseIn, quoteIn = baseIn+gasPrintBaseIn, quoteIn+gasPrintQuoteIn
 	}
@@ -482,7 +463,7 @@ func gasOf(mode uint8, print, guarded, past bool) (baseIn, quoteIn int64, ok boo
 }
 
 // gasOfBuilder is the class figures of a listing read through /state, measured on Ethereum (the tracker quotes no class
-// figure on a chain whose build was not measured, builderClock.classGas), by its fill mode, whether its
+// figure on a chain whose build was not measured, builderClock.classGas), whether its
 // fill reads a price source (print), whether its pair is past its pool's hook pair (past) and, past it, whether
 // neither of its tokens is the pool's asset (noAsset). A class has a figure only where it was measured on the deployed
 // build, each the least first fill over the pairs measured (constant.go): a listing that reads a price source, on the
@@ -490,22 +471,16 @@ func gasOf(mode uint8, print, guarded, past bool) (baseIn, quoteIn int64, ok boo
 // other class, whose listings are quoted only with figures of their own (Front.ListingGas): a listing that reads no
 // price source (WORD or NONE), one past the hook pair whose quote is the pool's asset (assetQuote), and one bound to
 // a guarded entry, which is never quoted there (its sources are price contracts, never guarded).
-func gasOfBuilder(mode uint8, print, guarded, past, noAsset, assetQuote bool) (baseIn, quoteIn int64, ok bool) {
+func gasOfBuilder(print, guarded, past, noAsset, assetQuote bool) (baseIn, quoteIn int64, ok bool) {
 	if guarded || !print {
 		return 0, 0, false
 	}
 	switch {
-	case mode == modeFront && !past:
-		return gasEthFrontPrintBaseIn, gasEthFrontPrintQuoteIn, true
-	case mode == modeFront && noAsset:
-		return gasEthFrontPrintBaseInPastNoAsset, gasEthFrontPrintQuoteInPastNoAsset, true
-	case mode == modeFront && !assetQuote:
-		return gasEthFrontPrintAssetInPast, gasEthFrontPrintOtherInPast, true
-	case mode == modeDoor && !past:
+	case !past:
 		return gasEthPrintBaseIn, gasEthPrintQuoteIn, true
-	case mode == modeDoor && noAsset:
+	case noAsset:
 		return gasEthPrintBaseInPastNoAsset, gasEthPrintQuoteInPastNoAsset, true
-	case mode == modeDoor && !assetQuote:
+	case !assetQuote:
 		return gasEthPrintAssetInPast, gasEthPrintOtherInPast, true
 	}
 	return 0, 0, false
