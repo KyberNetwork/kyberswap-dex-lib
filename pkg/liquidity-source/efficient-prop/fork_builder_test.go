@@ -73,8 +73,9 @@ var noWordSelector = hexutil.Encode(crypto.Keccak256([]byte("NoWord()"))[:4])
 // the /state server follows: whose updates are left out, whose words carry, a word's life; every option left out is
 // reset), `send` (the next block's desk updates, sent and not mined) and `mine` (that block, on the chain's 12 s grid).
 // The taker is an account the node signs for (an impersonated one on a fork), holding both tokens of every listing
-// and approving every door. EFFICIENT_PROP_CHAIN sets the chain id (default Ethereum), EFFICIENT_PROP_MULTICALL the
-// Multicall3 address and EFFICIENT_PROP_IMPLEMENTATIONS the implementations (default the one the proxy runs).
+// and approving the front, whose named entry pulls each fill's input from it. EFFICIENT_PROP_CHAIN sets the chain id
+// (default Ethereum), EFFICIENT_PROP_MULTICALL the Multicall3 address and EFFICIENT_PROP_IMPLEMENTATIONS the
+// implementations (default the one the proxy runs).
 func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 	rpcURL, front, factory, codehash := os.Getenv("EFFICIENT_PROP_RPC"), os.Getenv("EFFICIENT_PROP_FRONT"),
 		os.Getenv("EFFICIENT_PROP_FACTORY"), os.Getenv("EFFICIENT_PROP_CELL_CODEHASH")
@@ -298,7 +299,8 @@ type builderFork struct {
 	taker   common.Address
 }
 
-// config is the fork's front, read through /state at urls and with the credit listings and the listings' own gas the environment names.
+// config is the fork's front, read through /state at urls, with the credit listings and the listings' own gas the
+// environment names.
 func (b *builderFork) config(front, factory, codehash string, urls []string) *Config {
 	f := forkFront(front, factory)
 	f.BaseTime, f.Layout, f.CellCodehash = "", LayoutBuilder, codehash
@@ -479,9 +481,10 @@ func (b *builderFork) checkUnder(p entity.Pool, o override) {
 	}
 }
 
-// fillIn lands the next block: the desks' updates, then a fill of size from the taker, then the block. The fill goes through the front's named
-// entry (swapSender with the listing, the taker's grant the front's). It answers what the taker received of the output
-// token; where ok is false the fill must revert with the error selector want, the taker's tokens unmoved.
+// fillIn lands the next block: the desks' updates, then a fill of size from the taker, then the block. The fill goes
+// through the front's named entry (swapSender with the listing, the taker's grant the front's). It answers what the
+// taker received of the output token; where ok is false the fill must revert with the error selector want, the
+// taker's tokens unmoved.
 func (b *builderFork) fillIn(p entity.Pool, dir int, size *big.Int, ok bool, want string) *big.Int {
 	t := b.t
 	tokenIn, tokenOut := common.HexToAddress(p.Tokens[dir].Address), common.HexToAddress(p.Tokens[1-dir].Address)
