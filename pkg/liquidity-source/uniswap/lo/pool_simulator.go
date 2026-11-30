@@ -145,6 +145,22 @@ func (p *PoolSimulator) GetAllAmountInToTake(tokenIn string) ([]*big.Int, error)
 	return results, nil
 }
 
+// GetOrders lists the unfilled orders that take tokenIn, for a caller choosing which to fill (pool.OrderSelector).
+// The orders are the pool's own: read only.
+func (p *PoolSimulator) GetOrders(tokenIn string) []*DutchOrder {
+	swapSide := p.getSwapSide(tokenIn)
+	if swapSide == SwapSideUnknown {
+		return nil
+	}
+	var orders []*DutchOrder
+	for _, order := range p.getOrdersBySwapSide(swapSide) {
+		if !order.Input.StartAmount.IsZero() {
+			orders = append(orders, order)
+		}
+	}
+	return orders
+}
+
 func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
@@ -152,6 +168,12 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	swapSide := p.getSwapSide(tokenAmountIn.Token)
 	if swapSide == SwapSideUnknown {
 		return nil, ErrTokenInNotSupported
+	}
+
+	if sel, ok := param.Limit.(pool.OrderSelector); ok {
+		if orderIDs, ok := sel.SelectedOrders(p.GetAddress()); ok {
+			return p.calcAmountOutByOrders(param, swapSide, orderIDs)
+		}
 	}
 
 	orders := p.getOrdersBySwapSide(swapSide)
@@ -255,6 +277,63 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			Token:  tokenAmountIn.Token,
 			Amount: remainingAmountIn.ToBig(),
 		},
+	}, nil
+}
+
+// calcAmountOutByOrders fills exactly the given orders (chosen by the caller, e.g. the router
+// optimizing which subset to take): full fills only, one order per swapper (Permit2 allowance),
+// and amountIn must equal the sum of their taking amounts.
+func (p *PoolSimulator) calcAmountOutByOrders(param pool.CalcAmountOutParams, swapSide SwapSide,
+	orderIDs []string) (*pool.CalcAmountOutResult, error) {
+	if len(orderIDs) == 0 {
+		return nil, ErrCannotFulfillAmountIn
+	}
+
+	orders, mapping := p.takeToken1Orders, p.takeToken1OrdersMapping
+	if swapSide == SwapSideTakeToken0 {
+		orders, mapping = p.takeToken0Orders, p.takeToken0OrdersMapping
+	}
+
+	remainingAmountIn := number.SetFromBig(param.TokenAmountIn.Amount)
+	totalAmountOut := number.Set(number.Zero)
+	filledOrders := make([]*DutchOrder, 0, len(orderIDs))
+	filledSwappers := make(map[common.Address]struct{}, len(orderIDs))
+	for _, id := range orderIDs {
+		idx, ok := mapping[id]
+		if !ok {
+			return nil, fmt.Errorf("%w: order %s not found", ErrInvalidOrderSelection, id)
+		}
+		order := orders[idx]
+		if order.Input.StartAmount.IsZero() {
+			return nil, fmt.Errorf("%w: order %s already filled", ErrInvalidOrderSelection, id)
+		}
+		if _, ok := filledSwappers[order.Swapper]; ok {
+			return nil, fmt.Errorf("%w: swapper of order %s already filled", ErrInvalidOrderSelection, id)
+		}
+		takingAmount := order.Outputs[0].StartAmount
+		if takingAmount.Gt(remainingAmountIn) {
+			return nil, fmt.Errorf("%w: orders take more than amountIn", ErrInvalidOrderSelection)
+		}
+		remainingAmountIn.Sub(remainingAmountIn, takingAmount)
+		totalAmountOut.Add(totalAmountOut, order.Input.StartAmount)
+		filledOrders = append(filledOrders, order)
+		filledSwappers[order.Swapper] = struct{}{}
+	}
+	if !remainingAmountIn.IsZero() {
+		return nil, fmt.Errorf("%w: orders take less than amountIn", ErrInvalidOrderSelection)
+	}
+
+	return &pool.CalcAmountOutResult{
+		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: totalAmountOut.ToBig()},
+		Fee:            &pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: integer.Zero()},
+		Gas:            p.estimateGas(len(filledOrders)),
+		SwapInfo: SwapInfo{
+			AmountIn:            param.TokenAmountIn.Amount.String(),
+			SwapSide:            swapSide,
+			FilledOrders:        filledOrders,
+			IsAmountInFulfilled: true,
+		},
+		RemainingTokenAmountIn: &pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: integer.Zero()},
 	}, nil
 }
 

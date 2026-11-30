@@ -36,6 +36,12 @@ type ISwapLimitMergePolicy interface {
 	GetLimitMergePolicy(key string) SwapLimitMergePolicy
 }
 
+// OrderSelector is an optional SwapLimit capability for order-book sources: it names
+// the orders a pool must fill in this request instead of letting the simulator pick.
+type OrderSelector interface {
+	SelectedOrders(poolAddress string) (orderIDs []string, ok bool)
+}
+
 // MergeSwapLimits combines a simulator's snapshot into shared limits without
 // mutating either snapshot's integers. Values must be non-nil and remain read-only.
 func MergeSwapLimits(limits map[string]*big.Int, simulator IPoolSimulator) {
