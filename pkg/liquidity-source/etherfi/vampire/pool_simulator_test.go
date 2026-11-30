@@ -42,6 +42,15 @@ func TestPoolSimulator(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "948595782312992510", weeth.TokenAmountOut.Amount.String())
 
+	// A pair the pool cannot swap must be rejected, not priced as eETH (stETH -> wstETH came out 1:1).
+	for _, out := range []string{common.WSTETH, common.STETH} {
+		_, err = calc(out)
+		assert.ErrorIs(t, err, ErrInvalidTokenPair)
+	}
+	_, err = simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: common.EETH, Amount: big.NewInt(1e18)}, TokenOut: common.WEETH})
+	assert.ErrorIs(t, err, ErrInvalidTokenPair)
+
 	// UpdateBalance must move both pooled ether and eETH shares; the old code left shares unchanged.
 	sharesBefore := new(big.Int).Set(simulator.EETH.TotalShares)
 	simulator.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: eeth.SwapInfo})
