@@ -42,6 +42,16 @@ func TestPoolSimulator(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "948595782312992510", weeth.TokenAmountOut.Amount.String())
 
+	// The guard must still let wstETH in: 1 wstETH unwraps to more than 1 stETH, so it yields more.
+	for out, stETHOut := range map[string]*big.Int{common.EETH: eeth.TokenAmountOut.Amount,
+		common.WEETH: weeth.TokenAmountOut.Amount} {
+		res, err := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: common.WSTETH, Amount: big.NewInt(1e18)}, TokenOut: out})
+		assert.NoError(t, err)
+		assert.Equal(t, out, res.TokenAmountOut.Token)
+		assert.Equal(t, 1, res.TokenAmountOut.Amount.Cmp(stETHOut))
+	}
+
 	// A pair the pool cannot swap must be rejected, not priced as eETH (stETH -> wstETH came out 1:1).
 	for _, out := range []string{common.WSTETH, common.STETH} {
 		_, err = calc(out)
