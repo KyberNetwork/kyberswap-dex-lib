@@ -148,59 +148,12 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrFeeExceedsMax
 	}
 
-	// Project the 4 VRs forward in time (port of previewVirtualReservesElapsed).
-	now := uint64(nowUnix())
-	vr0In, vr0Out, vr1In, vr1Out := s.projectVirtualReserves(now)
-
-	// Pick the effective reserves used by the AMM (port of getSwapInfo).
-	//
-	// isToken0Out is mapped from the route direction:
-	//   if indexOut == 0 -> token0 is output -> isToken0Out = true
-	isToken0Out := indexOut == 0
-	var effIn, effOut, realIn, realOut, totalBorrowedOut *uint256.Int
-	if isToken0Out {
-		// token1 in, token0 out
-		realIn, realOut = s.reserve1, s.reserve0
-		effIn = max256(vr1In, realIn)
-		effOut = min256(vr0Out, realOut)
-		totalBorrowedOut = s.totalBorrowed0
-	} else {
-		// token0 in, token1 out
-		realIn, realOut = s.reserve0, s.reserve1
-		effIn = max256(vr0In, realIn)
-		effOut = min256(vr1Out, realOut)
-		totalBorrowedOut = s.totalBorrowed1
-	}
+	// indexOut == 0 means token0 is the output (isToken0Out).
+	r := s.swapReservesAt(uint64(nowUnix()), indexOut == 0)
 
 	// Compute amountOut on the EFFECTIVE reserves (the curve the contract uses).
-	amountOut := getAmountOut(amountIn, effIn, effOut, totalFee)
-	if amountOut.Sign() <= 0 {
-		return nil, ErrInsufficientOutputAmount
-	}
-	if amountOut.Cmp(effOut) >= 0 {
-		return nil, ErrInsufficientSwapLiquidity
-	}
-
-	// Available liquidity cap: amountOut < realReserveOut - totalBorrowedOut.
-	// Borrowed tokens are physically lent out and cannot be transferred.
-	cap := new(uint256.Int)
-	if realOut.Cmp(totalBorrowedOut) <= 0 {
-		return nil, ErrInsufficientLiquidity
-	}
-	cap.Sub(realOut, totalBorrowedOut)
-	if amountOut.Cmp(cap) >= 0 {
-		return nil, ErrInsufficientSwapLiquidity
-	}
-
-	// Spread validation (port of UniPoolPairSwap._validateSpreads). The contract
-	// runs it with the post-swap reserves and the pre-swap projected VRs.
-	netAmountIn := poolFeeNetIn(amountIn, s.feePoolBps)
-	newReserveIn := new(uint256.Int).Add(realIn, netAmountIn)
-	newReserveOut := new(uint256.Int).Sub(realOut, amountOut)
-	if err := s.validateSpreads(
-		isToken0Out, newReserveIn, newReserveOut,
-		vr0In, vr0Out, vr1In, vr1Out,
-	); err != nil {
+	amountOut := getAmountOut(amountIn, r.effIn, r.effOut, totalFee)
+	if err := s.checkSwap(&r, amountIn, amountOut); err != nil {
 		return nil, err
 	}
 
@@ -211,19 +164,78 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
-// poolFeeNetIn returns amountIn * (BPS - feePoolBps) / BPS, mirroring the on-chain
-// `netAmountIn = amountIn - poolFeeAmount` computation.
-func poolFeeNetIn(amountIn, feePoolBps *uint256.Int) *uint256.Int {
-	one := new(uint256.Int).Sub(bpsDivisorU, feePoolBps)
-	out := new(uint256.Int).Mul(amountIn, one)
-	out.Div(out, bpsDivisorU)
-	return out
+// swapReserves is what UniPoolPairSwap.swap reads for one direction once State.updateState has
+// projected the virtual reserves to the current time (UniPoolPairSwap.sol:112-133).
+type swapReserves struct {
+	isToken0Out bool
+
+	// projected virtual reserves, read by _validateSpreads
+	vr0In, vr0Out, vr1In, vr1Out *uint256.Int
+
+	realIn, realOut *uint256.Int
+	// effIn = max(VR in, realIn) and effOut = min(VR out, realOut): the reserves the curve runs on
+	effIn, effOut    *uint256.Int
+	totalBorrowedOut *uint256.Int
 }
 
-// CalcAmountIn is the exact-out counterpart of CalcAmountOut: given a desired
-// amountOut, compute the minimum amountIn required. Port of UniPoolPairSwap's
-// `getAmountIn` (UniPoolPairSwap.sol) which rounds the division UP so
-// the user always supplies at least enough input on-chain.
+// swapReservesAt projects the virtual reserves to now (previewVirtualReservesElapsed) and picks the
+// direction's reserves as UniPoolPairSwap.swap does. The pointers are read-only views of the state.
+func (s *PoolSimulator) swapReservesAt(now uint64, isToken0Out bool) swapReserves {
+	r := swapReserves{isToken0Out: isToken0Out}
+	r.vr0In, r.vr0Out, r.vr1In, r.vr1Out = s.projectVirtualReserves(now)
+	if isToken0Out {
+		// token1 in, token0 out
+		r.realIn, r.realOut, r.totalBorrowedOut = s.reserve1, s.reserve0, s.totalBorrowed0
+		r.effIn, r.effOut = max256(r.vr1In, r.realIn), min256(r.vr0Out, r.realOut)
+	} else {
+		// token0 in, token1 out
+		r.realIn, r.realOut, r.totalBorrowedOut = s.reserve0, s.reserve1, s.totalBorrowed1
+		r.effIn, r.effOut = max256(r.vr0In, r.realIn), min256(r.vr1Out, r.realOut)
+	}
+	return r
+}
+
+// checkSwap runs the checks UniPoolPairSwap.swap applies to (amountIn, amountOut) (UniPoolPairSwap.sol:110,
+// 141-163). The K check that follows is not replayed: amountOut comes from getAmountOut on the same
+// effective reserves, which satisfies it.
+func (s *PoolSimulator) checkSwap(r *swapReserves, amountIn, amountOut *uint256.Int) error {
+	if amountOut.Sign() <= 0 {
+		return ErrInsufficientOutputAmount
+	}
+	if amountOut.Cmp(r.effOut) >= 0 {
+		return ErrInsufficientSwapLiquidity
+	}
+
+	// Borrowed tokens are lent out and cannot be transferred: amountOut < realOut - totalBorrowedOut.
+	if r.realOut.Cmp(r.totalBorrowedOut) <= 0 {
+		return ErrInsufficientLiquidity
+	}
+	var available uint256.Int
+	available.Sub(r.realOut, r.totalBorrowedOut)
+	if amountOut.Cmp(&available) >= 0 {
+		return ErrInsufficientSwapLiquidity
+	}
+
+	// _validateSpreads runs on the post-swap reserves and the pre-swap projected virtual reserves.
+	var newReserveIn, newReserveOut uint256.Int
+	newReserveIn.Add(r.realIn, poolFeeNetIn(amountIn, s.feePoolBps))
+	newReserveOut.Sub(r.realOut, amountOut)
+	return s.validateSpreads(r.isToken0Out, &newReserveIn, &newReserveOut, r.vr0In, r.vr0Out, r.vr1In, r.vr1Out)
+}
+
+// poolFeeNetIn returns the input the swap credits to the reserve, as UniPoolPairSwap.swap computes it:
+// poolFeeAmount = floor(amountIn * feePoolBps / BPS), netAmountIn = amountIn - poolFeeAmount. The pool
+// fee is rounded down, so the net input is rounded up.
+func poolFeeNetIn(amountIn, feePoolBps *uint256.Int) *uint256.Int {
+	var poolFee uint256.Int
+	poolFee.Mul(amountIn, feePoolBps).Div(&poolFee, bpsDivisorU)
+	return new(uint256.Int).Sub(amountIn, &poolFee)
+}
+
+// CalcAmountIn is the exact-out counterpart of CalcAmountOut: given a desired amountOut, it returns the
+// minimum amountIn whose CalcAmountOut covers it. amountIn is UniPoolPairSwap.getAmountIn on the effective
+// reserves, which rounds the division UP. The swap then executed is the exact-in swap of that amountIn, so
+// it must pass the same checks as CalcAmountOut, the spread check included.
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
@@ -241,39 +253,22 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrFeeExceedsMax
 	}
 
-	now := uint64(nowUnix())
-	vr0In, vr0Out, vr1In, vr1Out := s.projectVirtualReserves(now)
+	r := s.swapReservesAt(uint64(nowUnix()), indexOut == 0)
 
-	isToken0Out := indexOut == 0
-	var effIn, effOut, realOut, totalBorrowedOut *uint256.Int
-	if isToken0Out {
-		realOut = s.reserve0
-		effIn = max256(vr1In, s.reserve1)
-		effOut = min256(vr0Out, s.reserve0)
-		totalBorrowedOut = s.totalBorrowed0
-	} else {
-		realOut = s.reserve1
-		effIn = max256(vr0In, s.reserve0)
-		effOut = min256(vr1Out, s.reserve1)
-		totalBorrowedOut = s.totalBorrowed1
-	}
-
-	// Both bounds apply in exact-out: cannot consume more than the effective
-	// curve allows AND cannot transfer out more than reserve - borrowed.
-	if amountOut.Cmp(effOut) >= 0 {
+	// getAmountIn is only defined below the effective output reserve.
+	if amountOut.Cmp(r.effOut) >= 0 {
 		return nil, ErrInsufficientSwapLiquidity
 	}
-	if realOut.Cmp(totalBorrowedOut) <= 0 {
-		return nil, ErrInsufficientLiquidity
-	}
-	cap := new(uint256.Int).Sub(realOut, totalBorrowedOut)
-	if amountOut.Cmp(cap) >= 0 {
-		return nil, ErrInsufficientSwapLiquidity
-	}
-
-	amountIn := getAmountInRoundUp(amountOut, effIn, effOut, totalFee)
+	amountIn := getAmountInRoundUp(amountOut, r.effIn, r.effOut, totalFee)
 	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
+	}
+
+	// Replay CalcAmountOut on amountIn: its output covers amountOut (amountIn is rounded up) and goes
+	// through the same swap checks, so both accept and reject the same swaps. The spread check only
+	// tightens as amountOut grows, so passing it here also passes it for the requested amountOut.
+	if err := s.checkSwap(&r, amountIn, getAmountOut(amountIn, r.effIn, r.effOut, totalFee)); err != nil {
+		return nil, err
 	}
 
 	return &pool.CalcAmountInResult{
@@ -355,19 +350,16 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-// UpdateBalance applies a swap to local state so subsequent CalcAmountOut calls
-// on the same simulator see the post-swap reserves.
+// UpdateBalance applies a swap to local state so that the next quotes on the same simulator (the next
+// chunks of a split route) see the pair's storage after that swap. It ports, in order:
+//   - State.updateState: the four virtual reserves are stored at their value projected to now, then
+//     lastUpdateTimestamp becomes now, so later projections start from these values;
+//   - the storage update of UniPoolPairSwap.swap (UniPoolPairSwap.sol:212-221): reserveIn += netAmountIn,
+//     reserveOut -= amountOut, VRin = effIn + netAmountIn only if effIn != reserveIn, and
+//     VRout = effOut - amountOut only if effOut != reserveOut, compared with the PRE-swap reserves.
 //
-// We mirror the on-chain UniPoolPairSwap.swap finalization:
-//   - real reserves: in += netAmountIn (= amountIn * (BPS - feePoolBps)/BPS), out -= amountOut
-//   - virtualReserveIn  of input token  set to effectiveIn + netAmountIn  (if it was clamped up)
-//   - virtualReserveOut of output token set to effectiveOut - amountOut   (if it was clamped down)
-//
-// The "other" two VRs (in-side of output token, out-side of input token) are not
-// touched by the swap; they continue to decay normally.
-//
-// We also reset lastUpdateTimestamp to the wall clock so subsequent calls use
-// elapsed=0, matching the contract's State.updateState() behavior.
+// The other two virtual reserves (input side of the output token, output side of the input token) keep
+// their projected value.
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	indexOut := s.GetTokenIndex(params.TokenAmountOut.Token)
@@ -383,53 +375,32 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	netAmountIn := poolFeeNetIn(amtIn, s.feePoolBps)
 
+	// State.updateState: store the projected virtual reserves (fresh values), then the timestamp.
 	now := uint64(nowUnix())
-	vr0In, vr0Out, vr1In, vr1Out := s.projectVirtualReserves(now)
-
-	var reserveIn, reserveOut, effIn, effOut, newReserveIn, newReserveOut *uint256.Int
-	if indexOut == 0 {
-		reserveIn, reserveOut = s.reserve1, s.reserve0
-		effIn = max256(vr1In, reserveIn)
-		effOut = min256(vr0Out, reserveOut)
-	} else {
-		reserveIn, reserveOut = s.reserve0, s.reserve1
-		effIn = max256(vr0In, reserveIn)
-		effOut = min256(vr1Out, reserveOut)
-	}
-	newReserveIn = new(uint256.Int).Add(reserveIn, netAmountIn)
-	newReserveOut = new(uint256.Int).Sub(reserveOut, amtOut)
-
-	// Write back real reserves.
-	if indexOut == 0 {
-		s.reserve1.Set(newReserveIn)
-		s.reserve0.Set(newReserveOut)
-	} else {
-		s.reserve0.Set(newReserveIn)
-		s.reserve1.Set(newReserveOut)
-	}
-
-	// Update VR_in of input token if MEV protection was active on the in side.
-	if effIn.Cmp(reserveIn) != 0 {
-		newVRIn := new(uint256.Int).Add(effIn, netAmountIn)
-		if indexOut == 0 {
-			s.vr1In.Set(newVRIn)
-		} else {
-			s.vr0In.Set(newVRIn)
-		}
-	}
-	// Update VR_out of output token if MEV protection was active on the out side.
-	if effOut.Cmp(reserveOut) != 0 {
-		newVROut := new(uint256.Int).Sub(effOut, amtOut)
-		if indexOut == 0 {
-			s.vr0Out.Set(newVROut)
-		} else {
-			s.vr1Out.Set(newVROut)
-		}
-	}
-
-	// On-chain, every state-changing call refreshes lastUpdateTimestamp to
-	// block.timestamp. Mirror that so the next projection uses elapsed=0.
+	s.vr0In, s.vr0Out, s.vr1In, s.vr1Out = s.projectVirtualReserves(now)
 	s.lastUpdateTimestamp = now
+
+	reserveIn, reserveOut, vrIn, vrOut := s.reserve0, s.reserve1, s.vr0In, s.vr1Out
+	if indexOut == 0 {
+		reserveIn, reserveOut, vrIn, vrOut = s.reserve1, s.reserve0, s.vr1In, s.vr0Out
+	}
+
+	// swap reads the reserves by value before writing them; reserveIn and reserveOut point into the
+	// state written below, so compare against copies.
+	var oldReserveIn, oldReserveOut, effIn, effOut uint256.Int
+	oldReserveIn.Set(reserveIn)
+	oldReserveOut.Set(reserveOut)
+	effIn.Set(max256(vrIn, reserveIn))
+	effOut.Set(min256(vrOut, reserveOut))
+
+	reserveIn.Add(&oldReserveIn, netAmountIn)
+	reserveOut.Sub(&oldReserveOut, amtOut)
+	if !effIn.Eq(&oldReserveIn) {
+		vrIn.Add(&effIn, netAmountIn)
+	}
+	if !effOut.Eq(&oldReserveOut) {
+		vrOut.Sub(&effOut, amtOut)
+	}
 
 	// Update the parent reserves slice used by some router code paths.
 	s.Info.Reserves[0] = s.reserve0.ToBig()
