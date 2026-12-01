@@ -3,7 +3,6 @@ package unipool
 import (
 	"errors"
 	"math/big"
-	"slices"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -611,10 +610,8 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned.vr1Out = new(uint256.Int).Set(s.vr1Out)
 	cloned.totalBorrowed0 = new(uint256.Int).Set(s.totalBorrowed0)
 	cloned.totalBorrowed1 = new(uint256.Int).Set(s.totalBorrowed1)
-	// side and vault hold values, copied with the struct; the tick slices are not
-	for i := range cloned.side {
-		cloned.side[i].Ticks = slices.Clone(s.side[i].Ticks)
-	}
+	// side and vault hold values, copied with the struct. The tick lists are shared (copy-on-write): no tick is
+	// written in place, a liquidation re-slices the list and UpdateBalance assigns it whole.
 
 	// Deep-copy the embedded pool.Pool.Info.Reserves slice — `cloned := *s`
 	// only shallow-copies the slice header, so the backing array would

@@ -342,7 +342,8 @@ func TestLiquidation_Cascade(t *testing.T) {
 	})
 }
 
-// CloneState copies the loan book and the vault records: a clone's liquidating swap leaves the original as it was.
+// A clone's liquidating swap leaves the original as it was: CloneState copies the vault records, and the tick
+// lists it shares are re-sliced, never written in place.
 func TestLiquidation_CloneStateIsolation(t *testing.T) {
 	pinNow(t, arbTsBlock527135458)
 	sim := loadFixture(t, kyberTxFixture)
