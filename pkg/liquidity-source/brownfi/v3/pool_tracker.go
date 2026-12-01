@@ -120,10 +120,17 @@ func (d *PoolTracker) GetNewPoolState(
 					SetQueryString("ids[]=" + hexutil.Encode(staticExtra.PriceFeedIds[0][:]) +
 						"&ids[]=" + hexutil.Encode(staticExtra.PriceFeedIds[1][:])).
 					SetResult(&pythUpdateData).
-					Get(""); err != nil || !resp.IsSuccess() {
+					Get(""); err != nil || resp == nil || !resp.IsSuccess() {
 					if !errors.Is(context.Cause(ctx), ErrResponseRaced) {
-						l.Error().Err(err).Interface("resp", resp).
-							Str("url", d.pythClients[i].BaseURL).Msg("fail to fetch price feeds")
+						ev := l.Error().Err(err).Str("url", d.pythClients[i].BaseURL)
+						if resp != nil {
+							body := resp.String()
+							if len(body) > 512 {
+								body = body[:512]
+							}
+							ev = ev.Int("status_code", resp.StatusCode()).Str("resp_body", body)
+						}
+						ev.Msg("fail to fetch price feeds")
 					}
 					return
 				}

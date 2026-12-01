@@ -109,10 +109,22 @@ func (d *PoolTracker) GetNewPoolState(
 					SetQueryString("ids[]=" + hexutil.Encode(staticExtra.PriceFeedIds[0][:]) +
 						"&ids[]=" + hexutil.Encode(staticExtra.PriceFeedIds[1][:])).
 					SetResult(&pythUpdateData).
-					Get(""); err != nil || !resp.IsSuccess() {
+					Get(""); err != nil || resp == nil || !resp.IsSuccess() {
 					if !errors.Is(context.Cause(ctx), ErrResponseRaced) {
-						logger.WithFields(logger.Fields{"pool_id": p.Address, "err": err, "resp": resp,
-							"url": d.pythClients[i].BaseURL}).Error("fail to fetch price feeds")
+						fields := logger.Fields{
+							"pool_id": p.Address,
+							"err":     err,
+							"url":     d.pythClients[i].BaseURL,
+						}
+						if resp != nil {
+							body := resp.String()
+							if len(body) > 512 {
+								body = body[:512]
+							}
+							fields["status_code"] = resp.StatusCode()
+							fields["resp_body"] = body
+						}
+						logger.WithFields(fields).Error("fail to fetch price feeds")
 					}
 					return
 				}
