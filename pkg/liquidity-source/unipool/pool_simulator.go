@@ -214,7 +214,9 @@ func lendingFromExtra(l *Lending) ([2]lendingSide, [2]vaultAsset, error) {
 			InterestRateOptimalBps: uint64(e.InterestRateOptimalBps),
 			InterestRateAddBps:     uint64(e.InterestRateAddBps),
 		}
-		side.LowestTick = e.LowestTick
+		if err := side.setLowestTick(e.LowestTick); err != nil {
+			return sides, vault, err
+		}
 		side.Ticks = make([]loanTick, len(e.Ticks))
 		for i, t := range e.Ticks {
 			if t.Tick < minTick || t.Tick > maxTick || t.Tick < e.LowestTick ||

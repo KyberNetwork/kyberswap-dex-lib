@@ -37,8 +37,21 @@ type lendingSide struct {
 	Params             interestParams
 	// TokenStorage.lowestTick: no populated tick lies below it
 	LowestTick int16
+	// calcPriceAtTick(LowestTick), what pending compares the trigger price with; 0 for a LowestTick out of
+	// TickMath's range. setLowestTick sets both.
+	LowestPrice uint256.Int
 	// the populated ticks, ascending. Liquidation removes a prefix; the elements are never written in place.
 	Ticks []loanTick
+}
+
+// setLowestTick sets the lowest tick of the side and its price.
+func (side *lendingSide) setLowestTick(tick int16) error {
+	side.LowestTick = tick
+	if tick < minTick || tick > maxTick {
+		side.LowestPrice.Clear()
+		return nil
+	}
+	return calcPriceAtTick(&side.LowestPrice, int(tick))
 }
 
 // vaultAsset is the vault's record of one collateral asset (shared by every pair of the chain) and the Aave
@@ -444,9 +457,12 @@ func (st *pairState) liquidatePass(now uint64, execute bool) (int, error) {
 		}
 		side.Ticks = side.Ticks[eff[s].ticks:]
 		// State.findLowestTick(bitmap, lastLiquidatedTick): every tick left is above the last one liquidated
-		side.LowestTick = noTick
+		lowest := int16(noTick)
 		if len(side.Ticks) > 0 {
-			side.LowestTick = side.Ticks[0].Tick
+			lowest = side.Ticks[0].Tick
+		}
+		if err := side.setLowestTick(lowest); err != nil {
+			return 0, err
 		}
 		st.reserve = reserve
 	}
@@ -470,9 +486,10 @@ func (st *pairState) liquidateUntilStable(now uint64) error {
 // TickMath.calcTickAtPrice(price, Down) is the largest tick t with calcPriceAtTick(t) <= price, for any price it
 // accepts: the lnWad estimate is within one tick and the two exact comparisons that follow settle it (checked
 // against the deployed pair at every calcPriceAtTick(t), calcPriceAtTick(t) - 1 and midpoint). So the lowest tick
-// is at or below the current tick iff its price is at most the trigger price, which saves the lnWad.
+// is at or below the current tick iff its price, stored with it, is at most the trigger price: no lnWad, and no
+// expWad on the quote path.
 func (st *pairState) pending() (bool, error) {
-	var price, lowestPrice uint256.Int
+	var price uint256.Int
 	for s := range 2 {
 		side := &st.side[s]
 		if side.TotalLoans.IsZero() {
@@ -490,10 +507,7 @@ func (st *pairState) pending() (bool, error) {
 		if side.LowestTick < minTick {
 			return true, nil
 		}
-		if err := calcPriceAtTick(&lowestPrice, int(side.LowestTick)); err != nil {
-			return false, err
-		}
-		if !lowestPrice.Gt(&price) {
+		if !side.LowestPrice.Gt(&price) {
 			return true, nil
 		}
 	}

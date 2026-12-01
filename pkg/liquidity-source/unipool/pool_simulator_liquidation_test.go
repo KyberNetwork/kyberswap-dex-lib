@@ -379,11 +379,33 @@ func TestLiquidation_RouteKeepsTheBlockTime(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-// pending compares the lowest tick's price with the trigger price instead of converting the price to a tick: on
-// every fixture, at times around its liquidation, it agrees with the tick comparison of processLiquidation.
+// pending compares the lowest tick's price, stored with it, with the trigger price instead of converting the
+// price to a tick: on every fixture, at times around its liquidation, before and after the liquidations, it
+// agrees with the tick comparison of processLiquidation.
 func TestLiquidation_PendingMatchesCurrentTick(t *testing.T) {
 	t.Parallel()
 	var seen [2]int
+	check := func(st *pairState, msgAndArgs ...any) {
+		want := false
+		for s := range 2 {
+			side := &st.side[s]
+			if int(side.LowestTick) >= minTick && int(side.LowestTick) <= maxTick {
+				var price uint256.Int
+				require.NoError(t, calcPriceAtTick(&price, int(side.LowestTick)))
+				require.Equal(t, price.Dec(), side.LowestPrice.Dec(), msgAndArgs...)
+			}
+			if side.TotalLoans.IsZero() {
+				continue
+			}
+			current, err := st.currentTick(s, &st.reserve)
+			require.NoError(t, err)
+			want = want || int(side.LowestTick) <= current
+		}
+		got, err := st.pending()
+		require.NoError(t, err)
+		require.Equal(t, want, got, msgAndArgs...)
+		seen[boolIndex(got)]++
+	}
 	for _, f := range []struct {
 		path string
 		ts   uint64
@@ -396,19 +418,11 @@ func TestLiquidation_PendingMatchesCurrentTick(t *testing.T) {
 			}
 			st, err := sim.updatedState(now)
 			require.NoError(t, err)
-			want := false
-			for s := range 2 {
-				if st.side[s].TotalLoans.IsZero() {
-					continue
-				}
-				current, err := st.currentTick(s, &st.reserve)
-				require.NoError(t, err)
-				want = want || int(st.side[s].LowestTick) <= current
-			}
-			got, err := st.pending()
+			check(st, "%s at %d", f.path, now)
+			// the lowest ticks the liquidations leave
+			_, exec, err := sim.liquidations(now)
 			require.NoError(t, err)
-			require.Equal(t, want, got, "%s at %d", f.path, now)
-			seen[boolIndex(got)]++
+			check(exec, "%s at %d, liquidated", f.path, now)
 		}
 	}
 	// EV/USD₮0 is not pending until the price reaches tick 3677
