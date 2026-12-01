@@ -12,4 +12,25 @@ var (
 	ErrInsufficientSwapLiquidity = errors.New("INSUFFICIENT_SWAP_LIQUIDITY")
 	ErrFeeExceedsMax             = errors.New("FEE_EXCEEDS_MAX")
 	ErrExcessiveSpread           = errors.New("EXCESSIVE_SPREAD")
+
+	// ErrInvalidK is UniPoolPairInvalidK: the executor's amountOut, priced on the one-pass liquidation preview,
+	// breaks the constant product on the reserves a cascading liquidation leaves.
+	ErrInvalidK = errors.New("INVALID_K")
+	// ErrLendingStateMissing is a pool tracked without its loan book: its swaps cannot be replayed.
+	ErrLendingStateMissing = errors.New("lending state missing")
+	// ErrInvalidLendingState is a loan book that the pair cannot hold.
+	ErrInvalidLendingState = errors.New("invalid lending state")
+	// ErrVaultPaused is a vault that does not answer: updateState calls it on every swap.
+	ErrVaultPaused = errors.New("vault paused")
+	// The reverts of UniPoolVault.withdrawTick, TickMath and Aave a liquidation can hit.
+	ErrVaultInvalidTick          = errors.New("UniPoolVaultInvalidTick")
+	ErrVaultAssetIsPaused        = errors.New("UniPoolVaultAssetIsPaused")
+	ErrVaultNoLiquidityIndex     = errors.New("UniPoolVaultNoLiquidityIndex")
+	ErrTickMathInvalidPrice      = errors.New("TickMathInvalidPrice")
+	ErrTickMathInvalidTick       = errors.New("TickMathInvalidTick")
+	ErrAaveInsufficientBalance   = errors.New("aave: not enough balance")
+	ErrAaveInsufficientLiquidity = errors.New("aave: not enough available liquidity")
+
+	// errArithmetic is a checked operation of the pair, vault or Aave that reverts.
+	errArithmetic = errors.New("arithmetic revert")
 )

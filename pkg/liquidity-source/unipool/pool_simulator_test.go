@@ -48,12 +48,17 @@ func makeExtra(reserve0, reserve1 *big.Int) Extra {
 		TotalBorrowed0:        big.NewInt(0),
 		TotalBorrowed1:        big.NewInt(0),
 		SwapPriceToleranceBps: math.MaxUint16, // disabled
+		Lending:               noLoans(),
 	}
 }
 
-// makePool wraps the entity.Pool boilerplate and instantiates a simulator.
+// makePool wraps the entity.Pool boilerplate and instantiates a simulator. An extra without a loan book gets
+// noLoans: the deployed pairs below have no liquidation pending at their block, so their swaps do not read it.
 func makePool(t *testing.T, token0, token1 string, extra Extra) *PoolSimulator {
 	t.Helper()
+	if extra.Lending == nil {
+		extra.Lending = noLoans()
+	}
 	extraBytes, err := json.Marshal(extra)
 	require.NoError(t, err)
 	ep := entity.Pool{
@@ -652,10 +657,16 @@ func TestCloneState_G1_IndependentReserves(t *testing.T) {
 
 	cloned := sim.CloneState().(*PoolSimulator)
 
-	// Mutate clone via UpdateBalance.
+	// Mutate clone via UpdateBalance, with the swap its CalcAmountOut priced.
+	res, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
+		TokenOut:      tokenB,
+	})
+	require.NoError(t, err)
 	cloned.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
-		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: pow10(15)},
+		TokenAmountOut: *res.TokenAmountOut,
+		SwapInfo:       res.SwapInfo,
 	})
 
 	// Original must be untouched.
@@ -689,6 +700,7 @@ func TestUpdateBalance_G2_PostUpdateAffectsNextCalc(t *testing.T) {
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: res1.TokenAmountOut.Amount},
+		SwapInfo:       res1.SwapInfo,
 	})
 
 	// After the swap reserve0 grew and reserve1 shrank.
@@ -747,6 +759,20 @@ func TestNewPoolSimulator_H1_JSONRoundTrip(t *testing.T) {
 		TotalBorrowed0:        pow10(10),
 		TotalBorrowed1:        pow10(11),
 		SwapPriceToleranceBps: 250,
+		Lending: &Lending{
+			BorrowLimitBps: 8500,
+			Sides: [2]LendingSide{
+				{InterestMultiplier: uint256.MustFromDecimal("1001342267850675928677725418"),
+					TotalLoans: uint256.NewInt(1), OptimalPointBps: 9000, InterestRateOptimalBps: 1500,
+					InterestRateAddBps: 18500, LowestTick: -3604, Ticks: []Tick{{Tick: -3604, Version: uint256.NewInt(1),
+						Loans: uint256.NewInt(1), Amount: uint256.NewInt(85713177678), Shares: uint256.NewInt(99010)}}},
+				{LowestTick: noTick},
+			},
+			Vault: [2]VaultAsset{{}, {TotalBalance: uint256.NewInt(805796183), TotalShares: uint256.NewInt(982241648),
+				AaveSupported: true, LiquidityIndex: uint256.MustFromDecimal("1238566814372197739633730527"),
+				LiquidityRate: uint256.NewInt(5), AaveUpdatedAt: 1_700_000_000, ScaledBalance: uint256.NewInt(805796183),
+				AaveLiquidity: uint256.NewInt(10)}},
+		},
 	}
 	extraBytes, err := json.Marshal(extra)
 	require.NoError(t, err)
@@ -788,6 +814,16 @@ func TestNewPoolSimulator_H1_JSONRoundTrip(t *testing.T) {
 	assert.Equal(t, 0, sim.totalBorrowed1.ToBig().Cmp(pow10(11)))
 	assert.Equal(t, uint16(250), sim.swapPriceToleranceBps)
 	assert.Equal(t, int64(defaultGas), sim.gas)
+	assert.Equal(t, uint64(8500), sim.borrowLimitBps)
+	assert.Equal(t, "1001342267850675928677725418", sim.side[0].InterestMultiplier.Dec())
+	assert.Equal(t, interestParams{9000, 0, 1500, 18500}, sim.side[0].Params)
+	assert.Equal(t, []loanTick{{Tick: -3604, Loans: *uint256.NewInt(1), Amount: *uint256.NewInt(85713177678),
+		Shares: *uint256.NewInt(99010)}}, sim.side[0].Ticks)
+	assert.Equal(t, int16(noTick), sim.side[1].LowestTick)
+	assert.Equal(t, vaultAsset{TotalBalance: *uint256.NewInt(805796183), TotalShares: *uint256.NewInt(982241648),
+		AaveSupported: true, LiquidityIndex: *uint256.MustFromDecimal("1238566814372197739633730527"),
+		LiquidityRate: *uint256.NewInt(5), AaveUpdatedAt: 1_700_000_000, ScaledBalance: *uint256.NewInt(805796183),
+		AaveLiquidity: *uint256.NewInt(10)}, sim.vault[1])
 
 	// Info.Reserves slice mirrors the typed reserves.
 	require.Len(t, sim.Info.Reserves, 2)
@@ -821,7 +857,12 @@ func TestNewPoolSimulator_H1c_NullBigIntsTolerated(t *testing.T) {
 		"feePoolBps": 0,
 		"totalBorrowed0": null,
 		"totalBorrowed1": null,
-		"swapPriceToleranceBps": 65535
+		"swapPriceToleranceBps": 65535,
+		"lending": {
+			"sides": [{"interestMultiplier": null, "totalLoans": null, "lowestTick": 32767},
+				{"interestMultiplier": null, "totalLoans": null, "lowestTick": 32767}],
+			"vault": [{"totalBalance": null, "totalShares": null, "liquidityIndex": null}, {}]
+		}
 	}`
 	sim, err := NewPoolSimulator(entity.Pool{
 		Tokens: []*entity.PoolToken{{Address: tokenA}, {Address: tokenB}},
@@ -833,6 +874,21 @@ func TestNewPoolSimulator_H1c_NullBigIntsTolerated(t *testing.T) {
 	assert.Equal(t, uint64(0), sim.reserve1.Uint64())
 	assert.Equal(t, uint64(0), sim.totalBorrowed0.Uint64())
 	assert.Equal(t, uint64(0), sim.totalBorrowed1.Uint64())
+}
+
+// A pool stored before the tracker read its loan book cannot replay the liquidations of its swaps.
+func TestNewPoolSimulator_H1d_LendingStateMissing(t *testing.T) {
+	t.Parallel()
+	extra := makeExtra(pow10(18), pow10(18))
+	extra.Lending = nil
+	extraBytes, err := json.Marshal(extra)
+	require.NoError(t, err)
+	_, err = NewPoolSimulator(entity.Pool{
+		Tokens: []*entity.PoolToken{{Address: tokenA}, {Address: tokenB}},
+		Type:   DexType,
+		Extra:  string(extraBytes),
+	})
+	assert.ErrorIs(t, err, ErrLendingStateMissing)
 }
 
 // ---------------------------------------------------------------------------
