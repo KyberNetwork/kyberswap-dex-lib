@@ -1,6 +1,12 @@
 package unipool
 
-import "errors"
+import (
+	"errors"
+
+	pkgerrors "github.com/pkg/errors"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+)
 
 var (
 	ErrInvalidToken              = errors.New("invalid token")
@@ -8,10 +14,13 @@ var (
 	ErrInvalidAmountIn           = errors.New("invalid amount in")
 	ErrInvalidAmountOut          = errors.New("invalid amount out")
 	ErrInsufficientLiquidity     = errors.New("INSUFFICIENT_LIQUIDITY")
-	ErrInsufficientOutputAmount  = errors.New("INSUFFICIENT_OUTPUT_AMOUNT")
 	ErrInsufficientSwapLiquidity = errors.New("INSUFFICIENT_SWAP_LIQUIDITY")
 	ErrFeeExceedsMax             = errors.New("FEE_EXCEEDS_MAX")
 	ErrExcessiveSpread           = errors.New("EXCESSIVE_SPREAD")
+
+	// ErrInsufficientOutputAmount is an amountIn too small to buy 1 wei, which the pair reverts on
+	// (UniPoolPairInvalidAmount): a larger swap may succeed.
+	ErrInsufficientOutputAmount = pkgerrors.WithMessage(pool.ErrSwapAmountBelowMin, "INSUFFICIENT_OUTPUT_AMOUNT")
 
 	// ErrInvalidK is UniPoolPairInvalidK: the executor's amountOut, priced on the one-pass liquidation preview,
 	// breaks the constant product on the reserves a cascading liquidation leaves.

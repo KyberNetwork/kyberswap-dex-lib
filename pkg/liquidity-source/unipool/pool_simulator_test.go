@@ -56,12 +56,19 @@ func makeExtra(reserve0, reserve1 *big.Int) Extra {
 // noLoans: the deployed pairs below have no liquidation pending at their block, so their swaps do not read it.
 func makePool(t *testing.T, token0, token1 string, extra Extra) *PoolSimulator {
 	t.Helper()
+	sim, err := NewPoolSimulator(makeEntityPool(t, token0, token1, extra))
+	require.NoError(t, err)
+	return sim
+}
+
+func makeEntityPool(t *testing.T, token0, token1 string, extra Extra) entity.Pool {
+	t.Helper()
 	if extra.Lending == nil {
 		extra.Lending = noLoans()
 	}
 	extraBytes, err := json.Marshal(extra)
 	require.NoError(t, err)
-	ep := entity.Pool{
+	return entity.Pool{
 		Address:  "0xpool",
 		Exchange: "unipool",
 		Type:     DexType,
@@ -71,9 +78,6 @@ func makePool(t *testing.T, token0, token1 string, extra Extra) *PoolSimulator {
 		},
 		Extra: string(extraBytes),
 	}
-	sim, err := NewPoolSimulator(ep)
-	require.NoError(t, err)
-	return sim
 }
 
 // solidityAmountOut ports UniPoolPairSwap.getAmountOut for cross-checking.
@@ -126,8 +130,9 @@ func TestCalcAmountOut_A1_Token0ToToken1_EqualReserves(t *testing.T) {
 	want := solidityAmountOut(amountIn, r, r, 30)
 	assert.Equal(t, 0, out.Cmp(want), "want %s got %s", want, out)
 
-	// Fee is reported as zero (port note: pool only tracks Fee at zero today).
-	assert.Equal(t, 0, res.Fee.Amount.Sign())
+	// Fee is the input the curve does not price: amountIn * 30 / BPS, in the input token.
+	assert.Equal(t, tokenA, res.Fee.Token)
+	assert.Equal(t, "30000000000000", res.Fee.Amount.String())
 	assert.Equal(t, tokenB, res.TokenAmountOut.Token)
 	assert.Equal(t, int64(defaultGas), res.Gas)
 }
@@ -825,10 +830,10 @@ func TestNewPoolSimulator_H1_JSONRoundTrip(t *testing.T) {
 		LiquidityRate: *uint256.NewInt(5), AaveUpdatedAt: 1_700_000_000, ScaledBalance: *uint256.NewInt(805796183),
 		AaveLiquidity: *uint256.NewInt(10)}, sim.vault[1])
 
-	// Info.Reserves slice mirrors the typed reserves.
+	// Info.Reserves are what a swap can take out: the reserves less the borrowed tokens.
 	require.Len(t, sim.Info.Reserves, 2)
-	assert.Equal(t, 0, sim.Info.Reserves[0].Cmp(r0))
-	assert.Equal(t, 0, sim.Info.Reserves[1].Cmp(r1))
+	assert.Equal(t, new(big.Int).Sub(r0, pow10(10)).String(), sim.Info.Reserves[0].String())
+	assert.Equal(t, new(big.Int).Sub(r1, pow10(11)).String(), sim.Info.Reserves[1].String())
 }
 
 func TestNewPoolSimulator_H1b_InvalidJSON_Errors(t *testing.T) {
@@ -1154,7 +1159,11 @@ func pinNow(t *testing.T, ts int64) {
 // block 528886340 to block 528889170: virtual reserves written at 1796053295, priceDecay 120 s.
 func arbWethUsdt0At528889170(t *testing.T) *PoolSimulator {
 	t.Helper()
-	return makePool(t, arbWETHAddr, arbUSDTAddr, Extra{
+	return makePool(t, arbWETHAddr, arbUSDTAddr, arbWethUsdt0ExtraAt528889170())
+}
+
+func arbWethUsdt0ExtraAt528889170() Extra {
+	return Extra{
 		Reserve0:              bignumber.NewBig10("1418385710285920848"),
 		Reserve1:              bignumber.NewBig10("2317628345"),
 		VirtualReserve0In:     bignumber.NewBig10("1422130292389910008"),
@@ -1168,7 +1177,8 @@ func arbWethUsdt0At528889170(t *testing.T) *PoolSimulator {
 		TotalBorrowed0:        bignumber.NewBig10("33975678036858"),
 		TotalBorrowed1:        bignumber.NewBig10("3590697"),
 		SwapPriceToleranceBps: 1000,
-	})
+		Lending:               noLoans(),
+	}
 }
 
 func quoteOut(sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) (*big.Int, error) {
