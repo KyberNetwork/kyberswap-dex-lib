@@ -2,6 +2,7 @@ package ladder
 
 import (
 	"math/big"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,4 +83,26 @@ func TestPoolSimulator_QuoteAmountInAfterUpdateBalance(t *testing.T) {
 	assert.Equal(t, "1000000000000", in.String())
 	_, err = quoteIn(t, sim, "900001")
 	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
+}
+
+// The exact-out contract: CalcAmountOut(amountIn) never falls short of the
+// requested amountOut, not even by the 1 wei that float rounding loses.
+func TestPoolSimulator_QuoteAmountInNeverShort(t *testing.T) {
+	t.Parallel()
+	sim := newTestPool(t, `"{\"l\":[[[100000000000000000,180000000],[500000000000000000,895000000],`+
+		`[1000000000000000000,1780000000]],[[180000000,100000000000000000],[900000000,499000000000000000]]]}"`)
+	tokens := sim.GetTokens()
+	for d, maxOut := range []float64{1.78e9, 4.99e17} {
+		tokenIn, tokenOut := tokens[d], tokens[1-d]
+		for range 5000 {
+			amountOut, _ := big.NewFloat(1 + maxOut*rand.Float64()).Int(nil)
+			res, err := sim.QuoteAmountIn(pool.CalcAmountInParams{
+				TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut}, TokenIn: tokenIn,
+			})
+			require.NoError(t, err)
+			out, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, out.TokenAmountOut.Amount.Cmp(amountOut), 0, "short for %s", amountOut)
+		}
+	}
 }

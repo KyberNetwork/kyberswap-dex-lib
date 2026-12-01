@@ -164,15 +164,32 @@ func (s *PoolSimulator) QuoteAmountIn(params pool.CalcAmountInParams) (*pool.Cal
 		return nil, pool.ErrNotEnoughInventory
 	}
 
-	amountOutF, _ := amountOut.Float64()
-	totalIn, err := spline.QuoteAmountIn(s.consumedOut[indexIn] + amountOutF)
+	// Round the target up so reaching it in float means reaching amountOut in wei.
+	amountOutF, acc := amountOut.Float64()
+	if acc == big.Below {
+		amountOutF = math.Nextafter(amountOutF, math.Inf(1))
+	}
+	consumedIn, consumedOut := s.consumedIn[indexIn], s.consumedOut[indexIn]
+	totalIn, err := spline.QuoteAmountIn(consumedOut + amountOutF)
 	if err != nil {
 		return nil, err
 	}
-	// CalcAmountOut truncates its output, so round the input up.
-	amountInF := math.Ceil(totalIn - s.consumedIn[indexIn])
+	amountInF := math.Ceil(totalIn - consumedIn)
 	if amountInF <= 0 {
 		return nil, ErrNoQuote
+	}
+	// Float rounding and CalcAmountOut's truncation can leave the forward quote
+	// a wei short: nudge amountIn up, bounded, until the forward path reaches it.
+	for i, step := 0, max(1, amountInF*1e-15); ; i, step = i+1, step*4 {
+		totalOut, err := spline.QuoteAmountOut(consumedIn + amountInF)
+		if err != nil {
+			return nil, ErrInsufficientLiquidity
+		} else if totalOut-consumedOut >= amountOutF {
+			break
+		} else if i == 8 {
+			return nil, ErrNoQuote
+		}
+		amountInF = math.Ceil(amountInF + step)
 	}
 	amountIn, _ := big.NewFloat(amountInF).Int(nil)
 
