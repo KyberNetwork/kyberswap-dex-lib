@@ -93,7 +93,22 @@ func (d *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
-	if err := validateSnapshot(snapshot, len(p.Tokens)); err != nil {
+	nTokens := len(p.Tokens)
+	killed := killedFromLogs || killedRPC
+	if !killed && isEmptyUninitializedSnapshot(snapshot, nTokens) && !withKilledBackstop {
+		// Pools refreshed by interval can miss the Killed() event; check killed() on empty snapshots.
+		if killedRPC, err = d.fetchPoolKilled(ctx, p.Address, pinBlock, overrides); err != nil {
+			lg.WithFields(logger.Fields{"err": err}).Error("fetchPoolKilled failed")
+			return p, err
+		}
+		killed = killedRPC
+	}
+
+	if killed || isEmptyUninitializedSnapshot(snapshot, nTokens) {
+		return buildEmptyOrKilledPool(p, snapshot, killed, blockNumber)
+	}
+
+	if err := validateSnapshot(snapshot, nTokens); err != nil {
 		lg.WithFields(logger.Fields{"err": err}).Error("invalid snapshot")
 		return p, err
 	}
@@ -104,7 +119,7 @@ func (d *PoolTracker) getNewPoolState(
 		QInternal:       snapshot.QInternal,
 		Bases:           snapshot.Bases,
 		FeesPpm:         make([]uint64, len(snapshot.FeesPpm)),
-		Killed:          killedFromLogs || killedRPC,
+		Killed:          killed,
 	}
 	for i, fee := range snapshot.FeesPpm {
 		extra.FeesPpm[i] = fee.Uint64()
@@ -183,6 +198,88 @@ func (d *PoolTracker) fetchPoolState(
 	}
 
 	return &result.State, killed, blockNumber, nil
+}
+
+// fetchPoolKilled polls killed() when an already-seen pool unexpectedly returns an empty
+// uninitialized snapshot (e.g. an interval-polled pool whose Killed() log event was missed).
+func (d *PoolTracker) fetchPoolKilled(
+	ctx context.Context,
+	poolAddress string,
+	pinBlock uint64,
+	overrides map[common.Address]gethclient.OverrideAccount,
+) (bool, error) {
+	var killed bool
+	req := d.ethrpcClient.NewRequest().SetContext(ctx)
+	if overrides != nil {
+		req.SetOverrides(overrides)
+	}
+	req.AddCall(&ethrpc.Call{
+		ABI:    partyPoolABI,
+		Target: poolAddress,
+		Method: poolMethodKilled,
+	}, []any{&killed})
+	if pinBlock > 0 {
+		req.SetBlockNumber(new(big.Int).SetUint64(pinBlock))
+	}
+	_, err := req.Aggregate()
+	return killed, err
+}
+
+// isEmptyUninitializedSnapshot detects an uninitialized/settled/killed LMSR snapshot where
+// PartyInfo.fetchPoolState returns qInternal=[] and zero kappa/effectiveSigmaQ alongside
+// token-aligned bases, fees, and cachedBalances.
+func isEmptyUninitializedSnapshot(s *PoolStateSnapshotRPC, nTokens int) bool {
+	if s == nil || s.Kappa == nil || s.EffectiveSigmaQ == nil {
+		return false
+	}
+	if s.Kappa.Sign() != 0 || s.EffectiveSigmaQ.Sign() != 0 || len(s.QInternal) != 0 {
+		return false
+	}
+	return len(s.Bases) == nTokens && len(s.FeesPpm) == nTokens && len(s.CachedBalances) == nTokens
+}
+
+func buildEmptyOrKilledPool(p entity.Pool, snapshot *PoolStateSnapshotRPC, killed bool, blockNumber uint64) (entity.Pool, error) {
+	n := len(p.Tokens)
+	qInternal := make([]*big.Int, n)
+	bases := make([]*big.Int, n)
+	feesPpm := make([]uint64, n)
+	reserves := make(entity.PoolReserves, n)
+
+	for i := range n {
+		qInternal[i] = big.NewInt(0)
+		if snapshot != nil && len(snapshot.Bases) == n && snapshot.Bases[i] != nil {
+			bases[i] = snapshot.Bases[i]
+		} else {
+			bases[i] = big.NewInt(0)
+		}
+		if snapshot != nil && len(snapshot.FeesPpm) == n && snapshot.FeesPpm[i] != nil {
+			feesPpm[i] = snapshot.FeesPpm[i].Uint64()
+		}
+		if !killed && snapshot != nil && len(snapshot.CachedBalances) == n && snapshot.CachedBalances[i] != nil {
+			reserves[i] = snapshot.CachedBalances[i].String()
+		} else {
+			reserves[i] = "0"
+		}
+	}
+
+	extra := Extra{
+		Kappa:           big.NewInt(0),
+		EffectiveSigmaQ: big.NewInt(0),
+		QInternal:       qInternal,
+		Bases:           bases,
+		FeesPpm:         feesPpm,
+		Killed:          killed,
+	}
+	extraBytes, err := json.Marshal(&extra)
+	if err != nil {
+		return p, err
+	}
+
+	p.Extra = string(extraBytes)
+	p.Reserves = reserves
+	p.BlockNumber = blockNumber
+	p.Timestamp = time.Now().Unix()
+	return p, nil
 }
 
 // previousKilled reports the killed flag carried in the pool's prior Extra, and whether any prior
