@@ -141,6 +141,48 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
+// QuoteAmountIn is the exact-out inverse of CalcAmountOut. It is not named
+// CalcAmountIn on purpose: a promoted CalcAmountIn would enable exact-out for
+// every embedder, including ones that override CalcAmountOut. Embedders opt in
+// by defining CalcAmountIn themselves.
+func (s *PoolSimulator) QuoteAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	amountOut := params.TokenAmountOut.Amount
+	indexIn, indexOut := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token)
+	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
+		return nil, ErrInvalidToken
+	} else if amountOut == nil || amountOut.Sign() <= 0 {
+		return nil, ErrNoQuote
+	}
+
+	spline, reserveOut := s.splines[0], s.Reserve1
+	if indexIn == 1 {
+		spline, reserveOut = s.splines[1], s.Reserve0
+	}
+	if reserveOut != nil && reserveOut.CmpBig(amountOut) < 0 {
+		return nil, ErrInsufficientLiquidity
+	} else if limit := params.Limit; limit != nil && amountOut.Cmp(limit.GetLimit(params.TokenAmountOut.Token)) > 0 {
+		return nil, pool.ErrNotEnoughInventory
+	}
+
+	amountOutF, _ := amountOut.Float64()
+	totalIn, err := spline.QuoteAmountIn(s.consumedOut[indexIn] + amountOutF)
+	if err != nil {
+		return nil, err
+	}
+	// CalcAmountOut truncates its output, so round the input up.
+	amountInF := math.Ceil(totalIn - s.consumedIn[indexIn])
+	if amountInF <= 0 {
+		return nil, ErrNoQuote
+	}
+	amountIn, _ := big.NewFloat(amountInF).Int(nil)
+
+	return &pool.CalcAmountInResult{
+		TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn},
+		Fee:           &pool.TokenAmount{Token: params.TokenIn, Amount: bignum.ZeroBI},
+		Gas:           s.Gas,
+	}, nil
+}
+
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	if indexIn < 0 || indexIn > 1 {
