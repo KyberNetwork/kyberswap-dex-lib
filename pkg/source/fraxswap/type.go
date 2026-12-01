@@ -13,8 +13,11 @@ type Extra struct {
 }
 
 type ReserveAfterTwammOutput struct {
-	Reserve0 *big.Int
-	Reserve1 *big.Int
+	Reserve0                  *big.Int
+	Reserve1                  *big.Int
+	LastVirtualOrderTimestamp *big.Int
+	TwammReserve0             *big.Int
+	TwammReserve1             *big.Int
 }
 
 type FeeOutput struct {
