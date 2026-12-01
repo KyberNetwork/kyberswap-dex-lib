@@ -10,13 +10,14 @@ import (
 
 // binPrices keeps calcPriceFromID's prices by bin step and id: a bin's price depends on nothing else, and every
 // quote prices each bin it crosses with a 128.128 power. Callers never write to a price (pow already returns the
-// shared scale for the bin at 2^23). It stops taking new prices at maxBinPrices, about 20 MB.
+// shared scale for the bin at 2^23). Prices are never removed: it stops taking new ones at maxBinPrices, about
+// 7 MB at some 220 bytes a price, and computes the rest as before.
 var (
 	binPrices     sync.Map // uint64(binStep)<<32 | uint64(id) -> *big.Int
 	binPriceCount atomic.Int64
 )
 
-const maxBinPrices = 1 << 17
+const maxBinPrices = 1 << 15
 
 func getPriceFromID(id uint32, binStep uint16) (*big.Int, error) {
 	key := uint64(binStep)<<32 | uint64(id)

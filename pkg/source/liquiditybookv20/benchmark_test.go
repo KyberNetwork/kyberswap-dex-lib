@@ -1,6 +1,7 @@
 package liquiditybookv20
 
 import (
+	"errors"
 	"math/big"
 	"testing"
 
@@ -57,7 +58,8 @@ func BenchmarkCalcAmountOutOverLiquidity(b *testing.B) {
 	}
 
 	for i := 0; i < b.N; i++ {
-		_, err := simulator.CalcAmountOut(params)
-		assert.ErrorIs(b, err, ErrNotFoundBinID)
+		if _, err := simulator.CalcAmountOut(params); !errors.Is(err, ErrNotFoundBinID) {
+			b.Fatal(err)
+		}
 	}
 }
