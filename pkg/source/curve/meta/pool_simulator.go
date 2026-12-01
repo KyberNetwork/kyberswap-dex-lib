@@ -51,6 +51,9 @@ type PoolSimulator struct {
 	LpSupply       *uint256.Int
 	APrecision     *uint256.Int
 	gas            curve.Gas
+
+	dCache dCache       `msgpack:"-"` // own D of the current state (d_cache.go); a decoded simulator solves D per quote
+	now    func() int64 `msgpack:"-"` // test clock; nil means time.Now
 }
 
 var _ = pool.RegisterFactoryMeta(curve.PoolTypeMeta, NewPoolSimulator)
@@ -98,7 +101,7 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 		rateMultiplier.Div(extraStr.SnappedRedemptionPrice, big256.TenPow(9))
 	}
 
-	return &PoolSimulator{
+	sim := &PoolSimulator{
 		Info: pool.PoolInfo{
 			Address:     entityPool.Address,
 			SwapFee:     bignumber.NewBig10(extraStr.SwapFee),
@@ -121,7 +124,9 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 		LpSupply:       big256.New(entityPool.Reserves[numTokens]),
 		APrecision:     aPrecision,
 		gas:            DefaultGas,
-	}, nil
+	}
+	sim.cacheD()
+	return sim, nil
 }
 
 func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
@@ -143,6 +148,7 @@ func (t *PoolSimulator) GetBasePools() []pool.IPoolSimulator {
 func (t *PoolSimulator) SetBasePool(basePool pool.IPoolSimulator) {
 	if curveBasePool, ok := basePool.(ICurveBasePool); ok {
 		t.basePool = curveBasePool
+		t.cacheD()
 	}
 }
 
