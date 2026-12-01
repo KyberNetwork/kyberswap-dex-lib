@@ -1,0 +1,2350 @@
+[
+  {
+    "Name": "USDC/AMDc",
+    "Pool": {
+      "address": "0x6d8f2e1c96d6fa9a36bf8d9c50d2cbefdc90e1fe393144e500667856700cdcf6",
+      "exchange": "uniswap-v4-aero-slipstream-xstocks",
+      "type": "uniswap-v4",
+      "timestamp": 1796157858,
+      "reserves": [
+        "160083291998",
+        "35371623717"
+      ],
+      "tokens": [
+        {
+          "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "symbol": "USDC",
+          "decimals": 6,
+          "swappable": true
+        },
+        {
+          "address": "0xb2000000000000000000000d8ce462e99ee7a47b",
+          "symbol": "AMDc",
+          "decimals": 8,
+          "swappable": true
+        }
+      ],
+      "blockNumber": 64837413
+    },
+    "StaticExtra": {
+      "fee": 8388608,
+      "tS": 10,
+      "hooks": "0x3d6389e9f02afe379763b83ab619585c83582888"
+    },
+    "Extra": {
+      "hX": {
+        "p": "0x138cb591c4a7d854d796e1906af8228d84cb7642",
+        "s": {
+          "p": "36731817522874567190985368150",
+          "l": "4643740078426",
+          "tk": -15375,
+          "r": [
+            "160083291998",
+            "35371623717"
+          ]
+        },
+        "f": 525,
+        "af": 500,
+        "ts": 10,
+        "t": [
+          {
+            "index": -887270,
+            "liquidityGross": "3043661",
+            "liquidityNet": "3043661"
+          },
+          {
+            "index": -33320,
+            "liquidityGross": "2730869774",
+            "liquidityNet": "2730869774"
+          },
+          {
+            "index": -20250,
+            "liquidityGross": "1468988332",
+            "liquidityNet": "1468988332"
+          },
+          {
+            "index": -19070,
+            "liquidityGross": "23055983",
+            "liquidityNet": "23055983"
+          },
+          {
+            "index": -18850,
+            "liquidityGross": "2320525368",
+            "liquidityNet": "2320525368"
+          },
+          {
+            "index": -18500,
+            "liquidityGross": "18006776831",
+            "liquidityNet": "18006776831"
+          },
+          {
+            "index": -18260,
+            "liquidityGross": "142900666",
+            "liquidityNet": "142900666"
+          },
+          {
+            "index": -18210,
+            "liquidityGross": "5155491169",
+            "liquidityNet": "5155491169"
+          },
+          {
+            "index": -18090,
+            "liquidityGross": "387135327",
+            "liquidityNet": "387135327"
+          },
+          {
+            "index": -17960,
+            "liquidityGross": "1650525338",
+            "liquidityNet": "1650525338"
+          },
+          {
+            "index": -17930,
+            "liquidityGross": "114603449",
+            "liquidityNet": "114603449"
+          },
+          {
+            "index": -17880,
+            "liquidityGross": "4144660228",
+            "liquidityNet": "4144660228"
+          },
+          {
+            "index": -17640,
+            "liquidityGross": "443236299557",
+            "liquidityNet": "443236299557"
+          },
+          {
+            "index": -17600,
+            "liquidityGross": "9065894430",
+            "liquidityNet": "9065894430"
+          },
+          {
+            "index": -17570,
+            "liquidityGross": "443236299557",
+            "liquidityNet": "-443236299557"
+          },
+          {
+            "index": -17500,
+            "liquidityGross": "891971672",
+            "liquidityNet": "891971672"
+          },
+          {
+            "index": -17490,
+            "liquidityGross": "91853872",
+            "liquidityNet": "91853872"
+          },
+          {
+            "index": -17450,
+            "liquidityGross": "5639344314",
+            "liquidityNet": "5639344314"
+          },
+          {
+            "index": -17410,
+            "liquidityGross": "50395398874",
+            "liquidityNet": "50395398874"
+          },
+          {
+            "index": -17340,
+            "liquidityGross": "13065303383",
+            "liquidityNet": "13065303383"
+          },
+          {
+            "index": -17300,
+            "liquidityGross": "95749398",
+            "liquidityNet": "95749398"
+          },
+          {
+            "index": -17290,
+            "liquidityGross": "1829686664",
+            "liquidityNet": "1720874826"
+          },
+          {
+            "index": -17240,
+            "liquidityGross": "308611",
+            "liquidityNet": "308611"
+          },
+          {
+            "index": -17040,
+            "liquidityGross": "605736601",
+            "liquidityNet": "605736601"
+          },
+          {
+            "index": -16870,
+            "liquidityGross": "3445949306",
+            "liquidityNet": "3445949306"
+          },
+          {
+            "index": -16760,
+            "liquidityGross": "25429660",
+            "liquidityNet": "25429660"
+          },
+          {
+            "index": -16690,
+            "liquidityGross": "3619122464",
+            "liquidityNet": "3619122464"
+          },
+          {
+            "index": -16680,
+            "liquidityGross": "3619122464",
+            "liquidityNet": "-3619122464"
+          },
+          {
+            "index": -16670,
+            "liquidityGross": "4738737",
+            "liquidityNet": "4738737"
+          },
+          {
+            "index": -16610,
+            "liquidityGross": "18006776831",
+            "liquidityNet": "-18006776831"
+          },
+          {
+            "index": -16570,
+            "liquidityGross": "16588877097",
+            "liquidityNet": "16588877097"
+          },
+          {
+            "index": -16470,
+            "liquidityGross": "142900666",
+            "liquidityNet": "-142900666"
+          },
+          {
+            "index": -16450,
+            "liquidityGross": "562694721",
+            "liquidityNet": "562694721"
+          },
+          {
+            "index": -16300,
+            "liquidityGross": "38439695085",
+            "liquidityNet": "38439695085"
+          },
+          {
+            "index": -16270,
+            "liquidityGross": "5887857612",
+            "liquidityNet": "-5887857612"
+          },
+          {
+            "index": -16230,
+            "liquidityGross": "178939475604",
+            "liquidityNet": "178939475604"
+          },
+          {
+            "index": -16180,
+            "liquidityGross": "178939475604",
+            "liquidityNet": "-178939475604"
+          },
+          {
+            "index": -16170,
+            "liquidityGross": "47314924",
+            "liquidityNet": "47314924"
+          },
+          {
+            "index": -16150,
+            "liquidityGross": "25646957396",
+            "liquidityNet": "25646957396"
+          },
+          {
+            "index": -16100,
+            "liquidityGross": "904741950",
+            "liquidityNet": "904741950"
+          },
+          {
+            "index": -15980,
+            "liquidityGross": "284818418",
+            "liquidityNet": "284818418"
+          },
+          {
+            "index": -15950,
+            "liquidityGross": "87202864",
+            "liquidityNet": "87202864"
+          },
+          {
+            "index": -15920,
+            "liquidityGross": "114603449",
+            "liquidityNet": "-114603449"
+          },
+          {
+            "index": -15890,
+            "liquidityGross": "5687219560",
+            "liquidityNet": "5687219560"
+          },
+          {
+            "index": -15840,
+            "liquidityGross": "10559863821",
+            "liquidityNet": "10559863821"
+          },
+          {
+            "index": -15770,
+            "liquidityGross": "748229236",
+            "liquidityNet": "748229236"
+          },
+          {
+            "index": -15730,
+            "liquidityGross": "646948",
+            "liquidityNet": "646948"
+          },
+          {
+            "index": -15690,
+            "liquidityGross": "6283191914",
+            "liquidityNet": "6283191914"
+          },
+          {
+            "index": -15650,
+            "liquidityGross": "741668907",
+            "liquidityNet": "741668907"
+          },
+          {
+            "index": -15640,
+            "liquidityGross": "901069190",
+            "liquidityNet": "901069190"
+          },
+          {
+            "index": -15600,
+            "liquidityGross": "1953447415",
+            "liquidityNet": "1953447415"
+          },
+          {
+            "index": -15580,
+            "liquidityGross": "38025992",
+            "liquidityNet": "38025992"
+          },
+          {
+            "index": -15560,
+            "liquidityGross": "267714357",
+            "liquidityNet": "267714357"
+          },
+          {
+            "index": -15540,
+            "liquidityGross": "15550480921",
+            "liquidityNet": "15550480921"
+          },
+          {
+            "index": -15530,
+            "liquidityGross": "9065894430",
+            "liquidityNet": "-9065894430"
+          },
+          {
+            "index": -15510,
+            "liquidityGross": "17597669157",
+            "liquidityNet": "17597669157"
+          },
+          {
+            "index": -15500,
+            "liquidityGross": "157882169012",
+            "liquidityNet": "157882169012"
+          },
+          {
+            "index": -15480,
+            "liquidityGross": "7734523410044",
+            "liquidityNet": "7734523410044"
+          },
+          {
+            "index": -15460,
+            "liquidityGross": "2467758831",
+            "liquidityNet": "2467758831"
+          },
+          {
+            "index": -15450,
+            "liquidityGross": "136791187558",
+            "liquidityNet": "136791187558"
+          },
+          {
+            "index": -15440,
+            "liquidityGross": "948872193",
+            "liquidityNet": "948872193"
+          },
+          {
+            "index": -15430,
+            "liquidityGross": "7682016421",
+            "liquidityNet": "-3596672207"
+          },
+          {
+            "index": -15420,
+            "liquidityGross": "32494389550673",
+            "liquidityNet": "17025342730585"
+          },
+          {
+            "index": -15410,
+            "liquidityGross": "1247557966781",
+            "liquidityNet": "1247557966781"
+          },
+          {
+            "index": -15400,
+            "liquidityGross": "29506967968224",
+            "liquidityNet": "-19209249487442"
+          },
+          {
+            "index": -15390,
+            "liquidityGross": "3180010828281",
+            "liquidityNet": "-2176360795993"
+          },
+          {
+            "index": -15380,
+            "liquidityGross": "503437687631",
+            "liquidityNet": "-503437687631"
+          },
+          {
+            "index": -15370,
+            "liquidityGross": "358095288388",
+            "liquidityNet": "-20591318108"
+          },
+          {
+            "index": -15360,
+            "liquidityGross": "1468012049680",
+            "liquidityNet": "-1346899614656"
+          },
+          {
+            "index": -15350,
+            "liquidityGross": "25530582432856",
+            "liquidityNet": "20797826624078"
+          },
+          {
+            "index": -15330,
+            "liquidityGross": "30901061250360",
+            "liquidityNet": "-15427348423796"
+          },
+          {
+            "index": -15300,
+            "liquidityGross": "113419728255",
+            "liquidityNet": "-113419728255"
+          },
+          {
+            "index": -15290,
+            "liquidityGross": "46668738705",
+            "liquidityNet": "-46668738705"
+          },
+          {
+            "index": -15270,
+            "liquidityGross": "7743888130899",
+            "liquidityNet": "-7729824695665"
+          },
+          {
+            "index": -15260,
+            "liquidityGross": "2467758831",
+            "liquidityNet": "-2467758831"
+          },
+          {
+            "index": -15250,
+            "liquidityGross": "136791187558",
+            "liquidityNet": "-136791187558"
+          },
+          {
+            "index": -15220,
+            "liquidityGross": "345327836",
+            "liquidityNet": "345327836"
+          },
+          {
+            "index": -15210,
+            "liquidityGross": "17597669157",
+            "liquidityNet": "-17597669157"
+          },
+          {
+            "index": -15190,
+            "liquidityGross": "157882169012",
+            "liquidityNet": "-157882169012"
+          },
+          {
+            "index": -15150,
+            "liquidityGross": "60377134039",
+            "liquidityNet": "-60377134039"
+          },
+          {
+            "index": -15140,
+            "liquidityGross": "3871987225",
+            "liquidityNet": "-3871987225"
+          },
+          {
+            "index": -15060,
+            "liquidityGross": "46051990905",
+            "liquidityNet": "-46051990905"
+          },
+          {
+            "index": -14960,
+            "liquidityGross": "7895712",
+            "liquidityNet": "7895712"
+          },
+          {
+            "index": -14950,
+            "liquidityGross": "7895712",
+            "liquidityNet": "-7895712"
+          },
+          {
+            "index": -14900,
+            "liquidityGross": "27719894",
+            "liquidityNet": "27719894"
+          },
+          {
+            "index": -14890,
+            "liquidityGross": "42303449169",
+            "liquidityNet": "-42303449169"
+          },
+          {
+            "index": -14850,
+            "liquidityGross": "5527432149",
+            "liquidityNet": "5527432149"
+          },
+          {
+            "index": -14840,
+            "liquidityGross": "948872193",
+            "liquidityNet": "-948872193"
+          },
+          {
+            "index": -14820,
+            "liquidityGross": "748229236",
+            "liquidityNet": "-748229236"
+          },
+          {
+            "index": -14810,
+            "liquidityGross": "32551837473",
+            "liquidityNet": "-32551837473"
+          },
+          {
+            "index": -14790,
+            "liquidityGross": "9699689870",
+            "liquidityNet": "9699689870"
+          },
+          {
+            "index": -14750,
+            "liquidityGross": "5527432149",
+            "liquidityNet": "-5527432149"
+          },
+          {
+            "index": -14730,
+            "liquidityGross": "345974784",
+            "liquidityNet": "-345974784"
+          },
+          {
+            "index": -14720,
+            "liquidityGross": "668012035",
+            "liquidityNet": "-668012035"
+          },
+          {
+            "index": -14680,
+            "liquidityGross": "9699689870",
+            "liquidityNet": "-9699689870"
+          },
+          {
+            "index": -14660,
+            "liquidityGross": "1650525338",
+            "liquidityNet": "-1650525338"
+          },
+          {
+            "index": -14650,
+            "liquidityGross": "26209652117",
+            "liquidityNet": "-26209652117"
+          },
+          {
+            "index": -14610,
+            "liquidityGross": "654077289",
+            "liquidityNet": "654077289"
+          },
+          {
+            "index": -14580,
+            "liquidityGross": "10559863821",
+            "liquidityNet": "-10559863821"
+          },
+          {
+            "index": -14560,
+            "liquidityGross": "5895884039",
+            "liquidityNet": "-5895884039"
+          },
+          {
+            "index": -14520,
+            "liquidityGross": "13065303383",
+            "liquidityNet": "-13065303383"
+          },
+          {
+            "index": -14510,
+            "liquidityGross": "27719894",
+            "liquidityNet": "-27719894"
+          },
+          {
+            "index": -14500,
+            "liquidityGross": "360617827",
+            "liquidityNet": "-360617827"
+          },
+          {
+            "index": -14270,
+            "liquidityGross": "2042672107",
+            "liquidityNet": "-2042672107"
+          },
+          {
+            "index": -14170,
+            "liquidityGross": "77145094609",
+            "liquidityNet": "-77145094609"
+          },
+          {
+            "index": -14160,
+            "liquidityGross": "47314924",
+            "liquidityNet": "-47314924"
+          },
+          {
+            "index": -14130,
+            "liquidityGross": "1468988332",
+            "liquidityNet": "-1468988332"
+          },
+          {
+            "index": -13980,
+            "liquidityGross": "1775280745",
+            "liquidityNet": "-1775280745"
+          },
+          {
+            "index": -13970,
+            "liquidityGross": "1953447415",
+            "liquidityNet": "-1953447415"
+          },
+          {
+            "index": -13880,
+            "liquidityGross": "4144660228",
+            "liquidityNet": "-4144660228"
+          },
+          {
+            "index": -13870,
+            "liquidityGross": "53841348180",
+            "liquidityNet": "-53841348180"
+          },
+          {
+            "index": -13860,
+            "liquidityGross": "7637454218",
+            "liquidityNet": "-7637454218"
+          },
+          {
+            "index": -13610,
+            "liquidityGross": "5155491169",
+            "liquidityNet": "-5155491169"
+          },
+          {
+            "index": -13600,
+            "liquidityGross": "91853872",
+            "liquidityNet": "-91853872"
+          },
+          {
+            "index": -13580,
+            "liquidityGross": "111682864",
+            "liquidityNet": "-111682864"
+          },
+          {
+            "index": -13490,
+            "liquidityGross": "544124123",
+            "liquidityNet": "-544124123"
+          },
+          {
+            "index": -13360,
+            "liquidityGross": "87202864",
+            "liquidityNet": "-87202864"
+          },
+          {
+            "index": -13240,
+            "liquidityGross": "11678493696",
+            "liquidityNet": "-11678493696"
+          },
+          {
+            "index": -13180,
+            "liquidityGross": "15127771436",
+            "liquidityNet": "-15127771436"
+          },
+          {
+            "index": -13080,
+            "liquidityGross": "654077289",
+            "liquidityNet": "-654077289"
+          },
+          {
+            "index": -12870,
+            "liquidityGross": "23055983",
+            "liquidityNet": "-23055983"
+          },
+          {
+            "index": -12770,
+            "liquidityGross": "2269170",
+            "liquidityNet": "-2269170"
+          },
+          {
+            "index": -12760,
+            "liquidityGross": "25429660",
+            "liquidityNet": "-25429660"
+          },
+          {
+            "index": -12640,
+            "liquidityGross": "901069190",
+            "liquidityNet": "-901069190"
+          },
+          {
+            "index": -12480,
+            "liquidityGross": "332729408",
+            "liquidityNet": "-332729408"
+          },
+          {
+            "index": -12380,
+            "liquidityGross": "5687219560",
+            "liquidityNet": "-5687219560"
+          },
+          {
+            "index": -12280,
+            "liquidityGross": "95749398",
+            "liquidityNet": "-95749398"
+          },
+          {
+            "index": -12210,
+            "liquidityGross": "4738737",
+            "liquidityNet": "-4738737"
+          },
+          {
+            "index": -12170,
+            "liquidityGross": "284818418",
+            "liquidityNet": "-284818418"
+          },
+          {
+            "index": -11670,
+            "liquidityGross": "267714357",
+            "liquidityNet": "-267714357"
+          },
+          {
+            "index": -11570,
+            "liquidityGross": "2730869774",
+            "liquidityNet": "-2730869774"
+          },
+          {
+            "index": -11500,
+            "liquidityGross": "891971672",
+            "liquidityNet": "-891971672"
+          },
+          {
+            "index": -11240,
+            "liquidityGross": "2320525368",
+            "liquidityNet": "-2320525368"
+          },
+          {
+            "index": -9550,
+            "liquidityGross": "387307875",
+            "liquidityNet": "-387307875"
+          },
+          {
+            "index": 887270,
+            "liquidityGross": "3043661",
+            "liquidityNet": "-3043661"
+          }
+        ],
+        "pf": [
+          0,
+          0
+        ]
+      },
+      "liquidity": 0,
+      "pF": 0,
+      "sB": 64837413,
+      "sqrtPriceX96": 79228162514264337593543950336,
+      "tick": 0,
+      "tickSpacing": 10,
+      "ticks": []
+    },
+    "Quotes": [
+      {
+        "ZeroForOne": true,
+        "Amount": "100000000",
+        "Output": "21472176"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "5000000000",
+        "Output": "1073094869",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "25000000000",
+        "Output": "5358126239",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "100000000000",
+        "Output": "21388801210",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "100000000",
+        "Output": "464738770"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "5000000000",
+        "Output": "23192375820",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "25000000000",
+        "Output": "115609232647",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "100000000000",
+        "Output": "159818723677",
+        "MultiTick": true
+      }
+    ],
+    "ExactOutQuotes": [
+      {
+        "ZeroForOne": true,
+        "AmountOut": "100000000",
+        "AmountIn": "465735970"
+      },
+      {
+        "ZeroForOne": true,
+        "AmountOut": "5000000000",
+        "AmountIn": "23327438640",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "AmountOut": "25000000000",
+        "AmountIn": "116963439951",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "100000000",
+        "AmountIn": "21516682"
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "5000000000",
+        "AmountIn": "1076361576",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "25000000000",
+        "AmountIn": "5390092739",
+        "MultiTick": true
+      }
+    ]
+  },
+  {
+    "Name": "USDC/ORCLc",
+    "Pool": {
+      "address": "0xba7e60b5ba29a656c114576f9d9ed50b51dd7fa22be49d1971cd7073fc36d862",
+      "exchange": "uniswap-v4-aero-slipstream-xstocks",
+      "type": "uniswap-v4",
+      "timestamp": 1796157864,
+      "reserves": [
+        "21501021637",
+        "44836083794"
+      ],
+      "tokens": [
+        {
+          "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "symbol": "USDC",
+          "decimals": 6,
+          "swappable": true
+        },
+        {
+          "address": "0xb200000000000000000000347afba223d7b6b63c",
+          "symbol": "ORCLc",
+          "decimals": 8,
+          "swappable": true
+        }
+      ],
+      "blockNumber": 64837413
+    },
+    "StaticExtra": {
+      "fee": 8388608,
+      "tS": 10,
+      "hooks": "0x3d6389e9f02afe379763b83ab619585c83582888"
+    },
+    "Extra": {
+      "hX": {
+        "p": "0x62b5452e80e50b047dcf6dd3fb6a1d266c678eb5",
+        "s": {
+          "p": "75808837711200969910160320418",
+          "l": "4547188791555",
+          "tk": -883,
+          "r": [
+            "21501021637",
+            "44836083794"
+          ]
+        },
+        "f": 525,
+        "af": 500,
+        "ts": 10,
+        "t": [
+          {
+            "index": -887270,
+            "liquidityGross": "17363768",
+            "liquidityNet": "17363768"
+          },
+          {
+            "index": -10990,
+            "liquidityGross": "219842692",
+            "liquidityNet": "219842692"
+          },
+          {
+            "index": -9170,
+            "liquidityGross": "1176440291",
+            "liquidityNet": "1176440291"
+          },
+          {
+            "index": -7660,
+            "liquidityGross": "9894993563",
+            "liquidityNet": "9894993563"
+          },
+          {
+            "index": -7420,
+            "liquidityGross": "2528134902",
+            "liquidityNet": "2528134902"
+          },
+          {
+            "index": -6930,
+            "liquidityGross": "219842692",
+            "liquidityNet": "-219842692"
+          },
+          {
+            "index": -5870,
+            "liquidityGross": "1176440291",
+            "liquidityNet": "-1176440291"
+          },
+          {
+            "index": -5050,
+            "liquidityGross": "46291536",
+            "liquidityNet": "46291536"
+          },
+          {
+            "index": -4410,
+            "liquidityGross": "303302688",
+            "liquidityNet": "303302688"
+          },
+          {
+            "index": -3720,
+            "liquidityGross": "51328728",
+            "liquidityNet": "51328728"
+          },
+          {
+            "index": -3620,
+            "liquidityGross": "46267952838",
+            "liquidityNet": "46267952838"
+          },
+          {
+            "index": -3370,
+            "liquidityGross": "40021263256",
+            "liquidityNet": "40021263256"
+          },
+          {
+            "index": -3300,
+            "liquidityGross": "561324120",
+            "liquidityNet": "561324120"
+          },
+          {
+            "index": -2700,
+            "liquidityGross": "182376513877",
+            "liquidityNet": "182376513877"
+          },
+          {
+            "index": -2470,
+            "liquidityGross": "157499648865",
+            "liquidityNet": "157499648865"
+          },
+          {
+            "index": -2440,
+            "liquidityGross": "145128992517",
+            "liquidityNet": "-145128992517"
+          },
+          {
+            "index": -2420,
+            "liquidityGross": "3762865",
+            "liquidityNet": "3762865"
+          },
+          {
+            "index": -2260,
+            "liquidityGross": "182376513877",
+            "liquidityNet": "-182376513877"
+          },
+          {
+            "index": -2090,
+            "liquidityGross": "64677460445",
+            "liquidityNet": "64677460445"
+          },
+          {
+            "index": -1870,
+            "liquidityGross": "214926962",
+            "liquidityNet": "214926962"
+          },
+          {
+            "index": -1830,
+            "liquidityGross": "13618269005",
+            "liquidityNet": "13618269005"
+          },
+          {
+            "index": -1760,
+            "liquidityGross": "516588673",
+            "liquidityNet": "516588673"
+          },
+          {
+            "index": -1730,
+            "liquidityGross": "187705514",
+            "liquidityNet": "187705514"
+          },
+          {
+            "index": -1660,
+            "liquidityGross": "334148095974",
+            "liquidityNet": "334148095974"
+          },
+          {
+            "index": -1580,
+            "liquidityGross": "17116963565",
+            "liquidityNet": "17116963565"
+          },
+          {
+            "index": -1560,
+            "liquidityGross": "334148095974",
+            "liquidityNet": "-334148095974"
+          },
+          {
+            "index": -1520,
+            "liquidityGross": "6232134556",
+            "liquidityNet": "6232134556"
+          },
+          {
+            "index": -1450,
+            "liquidityGross": "15171990",
+            "liquidityNet": "15171990"
+          },
+          {
+            "index": -1440,
+            "liquidityGross": "15171990",
+            "liquidityNet": "-15171990"
+          },
+          {
+            "index": -1330,
+            "liquidityGross": "303302688",
+            "liquidityNet": "-303302688"
+          },
+          {
+            "index": -1290,
+            "liquidityGross": "99844046",
+            "liquidityNet": "99844046"
+          },
+          {
+            "index": -1280,
+            "liquidityGross": "10147682072",
+            "liquidityNet": "10147682072"
+          },
+          {
+            "index": -1240,
+            "liquidityGross": "9729691796",
+            "liquidityNet": "9729691796"
+          },
+          {
+            "index": -1230,
+            "liquidityGross": "12483220265",
+            "liquidityNet": "12475694535"
+          },
+          {
+            "index": -1180,
+            "liquidityGross": "49951831838",
+            "liquidityNet": "49951831838"
+          },
+          {
+            "index": -1120,
+            "liquidityGross": "13731345996",
+            "liquidityNet": "13731345996"
+          },
+          {
+            "index": -1100,
+            "liquidityGross": "553199832804",
+            "liquidityNet": "553199832804"
+          },
+          {
+            "index": -1090,
+            "liquidityGross": "49680798175",
+            "liquidityNet": "-42855107501"
+          },
+          {
+            "index": -1080,
+            "liquidityGross": "84437689489",
+            "liquidityNet": "84437689489"
+          },
+          {
+            "index": -1050,
+            "liquidityGross": "63390105459",
+            "liquidityNet": "63390105459"
+          },
+          {
+            "index": -1030,
+            "liquidityGross": "96824279882",
+            "liquidityNet": "96824279882"
+          },
+          {
+            "index": -990,
+            "liquidityGross": "468039648873",
+            "liquidityNet": "468039648873"
+          },
+          {
+            "index": -980,
+            "liquidityGross": "183837530095",
+            "liquidityNet": "183837530095"
+          },
+          {
+            "index": -970,
+            "liquidityGross": "921692799734",
+            "liquidityNet": "921692799734"
+          },
+          {
+            "index": -960,
+            "liquidityGross": "3412845337",
+            "liquidityNet": "-3412845337"
+          },
+          {
+            "index": -940,
+            "liquidityGross": "905036202002",
+            "liquidityNet": "905036202002"
+          },
+          {
+            "index": -930,
+            "liquidityGross": "2143648632716",
+            "liquidityNet": "2143648632716"
+          },
+          {
+            "index": -920,
+            "liquidityGross": "2834217195691",
+            "liquidityNet": "-2834217195691"
+          },
+          {
+            "index": -910,
+            "liquidityGross": "1142138493941",
+            "liquidityNet": "1142138493941"
+          },
+          {
+            "index": -900,
+            "liquidityGross": "950681513364",
+            "liquidityNet": "-950681513364"
+          },
+          {
+            "index": -890,
+            "liquidityGross": "1505647027526",
+            "liquidityNet": "1505647027526"
+          },
+          {
+            "index": -880,
+            "liquidityGross": "2812022424117",
+            "liquidityNet": "-2812022424117"
+          },
+          {
+            "index": -860,
+            "liquidityGross": "191456980577",
+            "liquidityNet": "-191456980577"
+          },
+          {
+            "index": -840,
+            "liquidityGross": "553199832804",
+            "liquidityNet": "-553199832804"
+          },
+          {
+            "index": -830,
+            "liquidityGross": "6232134556",
+            "liquidityNet": "-6232134556"
+          },
+          {
+            "index": -780,
+            "liquidityGross": "587083474",
+            "liquidityNet": "-587083474"
+          },
+          {
+            "index": -770,
+            "liquidityGross": "12479457400",
+            "liquidityNet": "-12479457400"
+          },
+          {
+            "index": -760,
+            "liquidityGross": "498463796019",
+            "liquidityNet": "-498290839001"
+          },
+          {
+            "index": -750,
+            "liquidityGross": "63390105459",
+            "liquidityNet": "-63390105459"
+          },
+          {
+            "index": -660,
+            "liquidityGross": "4871382378",
+            "liquidityNet": "-4871382378"
+          },
+          {
+            "index": -530,
+            "liquidityGross": "91952897504",
+            "liquidityNet": "-91952897504"
+          },
+          {
+            "index": -480,
+            "liquidityGross": "17116963565",
+            "liquidityNet": "-17116963565"
+          },
+          {
+            "index": -400,
+            "liquidityGross": "10147682072",
+            "liquidityNet": "-10147682072"
+          },
+          {
+            "index": -390,
+            "liquidityGross": "86478509",
+            "liquidityNet": "-86478509"
+          },
+          {
+            "index": -320,
+            "liquidityGross": "13731345996",
+            "liquidityNet": "-13731345996"
+          },
+          {
+            "index": -300,
+            "liquidityGross": "214926962",
+            "liquidityNet": "-214926962"
+          },
+          {
+            "index": -250,
+            "liquidityGross": "187705514",
+            "liquidityNet": "-187705514"
+          },
+          {
+            "index": -80,
+            "liquidityGross": "84437689489",
+            "liquidityNet": "-84437689489"
+          },
+          {
+            "index": 0,
+            "liquidityGross": "83604301933",
+            "liquidityNet": "-83604301933"
+          },
+          {
+            "index": 20,
+            "liquidityGross": "516588673",
+            "liquidityNet": "-516588673"
+          },
+          {
+            "index": 50,
+            "liquidityGross": "2905285727",
+            "liquidityNet": "-2905285727"
+          },
+          {
+            "index": 100,
+            "liquidityGross": "5781709687",
+            "liquidityNet": "-5781709687"
+          },
+          {
+            "index": 110,
+            "liquidityGross": "78300032710",
+            "liquidityNet": "-78300032710"
+          },
+          {
+            "index": 170,
+            "liquidityGross": "51328728",
+            "liquidityNet": "-51328728"
+          },
+          {
+            "index": 210,
+            "liquidityGross": "12370656348",
+            "liquidityNet": "-12370656348"
+          },
+          {
+            "index": 730,
+            "liquidityGross": "99844046",
+            "liquidityNet": "-99844046"
+          },
+          {
+            "index": 740,
+            "liquidityGross": "561324120",
+            "liquidityNet": "-561324120"
+          },
+          {
+            "index": 1150,
+            "liquidityGross": "46291536",
+            "liquidityNet": "-46291536"
+          },
+          {
+            "index": 1630,
+            "liquidityGross": "2528134902",
+            "liquidityNet": "-2528134902"
+          },
+          {
+            "index": 887270,
+            "liquidityGross": "17363768",
+            "liquidityNet": "-17363768"
+          }
+        ],
+        "pf": [
+          0,
+          0
+        ]
+      },
+      "liquidity": 0,
+      "pF": 0,
+      "sB": 64837413,
+      "sqrtPriceX96": 79228162514264337593543950336,
+      "tick": 0,
+      "tickSpacing": 10,
+      "ticks": []
+    },
+    "Quotes": [
+      {
+        "ZeroForOne": true,
+        "Amount": "100000000",
+        "Output": "91458928"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "5000000000",
+        "Output": "4567447387",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "25000000000",
+        "Output": "22667080020",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "100000000000",
+        "Output": "44349548094",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "100000000",
+        "Output": "109109923"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "5000000000",
+        "Output": "5439856987",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "25000000000",
+        "Output": "20982838720",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "100000000000",
+        "Output": "20982893394",
+        "MultiTick": true
+      }
+    ],
+    "ExactOutQuotes": [
+      {
+        "ZeroForOne": true,
+        "AmountOut": "100000000",
+        "AmountIn": "109338912"
+      },
+      {
+        "ZeroForOne": true,
+        "AmountOut": "5000000000",
+        "AmountIn": "5474187514",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "AmountOut": "25000000000",
+        "AmountIn": "27666805651",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "100000000",
+        "AmountIn": "91650518"
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "5000000000",
+        "AmountIn": "4594193037",
+        "MultiTick": true
+      }
+    ]
+  },
+  {
+    "Name": "USDC/NFLXc",
+    "Pool": {
+      "address": "0xc7905ac2edb809c73de6ab1a7ff4d9b0f254dc00de0c40638ab8956874b81ea3",
+      "exchange": "uniswap-v4-aero-slipstream-xstocks",
+      "type": "uniswap-v4",
+      "timestamp": 1796157869,
+      "reserves": [
+        "129652757633",
+        "229292195305"
+      ],
+      "tokens": [
+        {
+          "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "symbol": "USDC",
+          "decimals": 6,
+          "swappable": true
+        },
+        {
+          "address": "0xb20000000000000000000058b8c947e44011dfe6",
+          "symbol": "NFLXc",
+          "decimals": 8,
+          "swappable": true
+        }
+      ],
+      "blockNumber": 64837413
+    },
+    "StaticExtra": {
+      "fee": 8388608,
+      "tS": 10,
+      "hooks": "0x3d6389e9f02afe379763b83ab619585c83582888"
+    },
+    "Extra": {
+      "hX": {
+        "p": "0x67ba8dbedc6d7f93f0f5967aa2420715f1edc756",
+        "s": {
+          "p": "101450721791590455044568773152",
+          "l": "62072022064383",
+          "tk": 4945,
+          "r": [
+            "129652757633",
+            "229292195305"
+          ]
+        },
+        "f": 525,
+        "af": 500,
+        "ts": 10,
+        "t": [
+          {
+            "index": -887270,
+            "liquidityGross": "7994530",
+            "liquidityNet": "7994530"
+          },
+          {
+            "index": -3010,
+            "liquidityGross": "420258783",
+            "liquidityNet": "420258783"
+          },
+          {
+            "index": 0,
+            "liquidityGross": "13260276209",
+            "liquidityNet": "13260276209"
+          },
+          {
+            "index": 520,
+            "liquidityGross": "420258783",
+            "liquidityNet": "-420258783"
+          },
+          {
+            "index": 1950,
+            "liquidityGross": "268246592",
+            "liquidityNet": "268246592"
+          },
+          {
+            "index": 1970,
+            "liquidityGross": "270184884",
+            "liquidityNet": "270184884"
+          },
+          {
+            "index": 2120,
+            "liquidityGross": "579539566",
+            "liquidityNet": "579539566"
+          },
+          {
+            "index": 2230,
+            "liquidityGross": "2875437042",
+            "liquidityNet": "2875437042"
+          },
+          {
+            "index": 2280,
+            "liquidityGross": "735458031",
+            "liquidityNet": "735458031"
+          },
+          {
+            "index": 2360,
+            "liquidityGross": "614567436",
+            "liquidityNet": "614567436"
+          },
+          {
+            "index": 2370,
+            "liquidityGross": "7810959032",
+            "liquidityNet": "7810959032"
+          },
+          {
+            "index": 2880,
+            "liquidityGross": "131495141",
+            "liquidityNet": "131495141"
+          },
+          {
+            "index": 2930,
+            "liquidityGross": "16622104488",
+            "liquidityNet": "16622104488"
+          },
+          {
+            "index": 3170,
+            "liquidityGross": "142448331",
+            "liquidityNet": "142448331"
+          },
+          {
+            "index": 3230,
+            "liquidityGross": "9284518998",
+            "liquidityNet": "9284518998"
+          },
+          {
+            "index": 3330,
+            "liquidityGross": "145215047228",
+            "liquidityNet": "145215047228"
+          },
+          {
+            "index": 3410,
+            "liquidityGross": "118520418",
+            "liquidityNet": "118520418"
+          },
+          {
+            "index": 3520,
+            "liquidityGross": "183241064",
+            "liquidityNet": "183241064"
+          },
+          {
+            "index": 3700,
+            "liquidityGross": "22422902194",
+            "liquidityNet": "22422902194"
+          },
+          {
+            "index": 3820,
+            "liquidityGross": "439117248",
+            "liquidityNet": "439117248"
+          },
+          {
+            "index": 3900,
+            "liquidityGross": "869400265",
+            "liquidityNet": "869400265"
+          },
+          {
+            "index": 4030,
+            "liquidityGross": "869400265",
+            "liquidityNet": "-869400265"
+          },
+          {
+            "index": 4190,
+            "liquidityGross": "131313282",
+            "liquidityNet": "131313282"
+          },
+          {
+            "index": 4310,
+            "liquidityGross": "10658800025",
+            "liquidityNet": "10658800025"
+          },
+          {
+            "index": 4380,
+            "liquidityGross": "27960758662",
+            "liquidityNet": "27960758662"
+          },
+          {
+            "index": 4430,
+            "liquidityGross": "32375867957",
+            "liquidityNet": "32375867957"
+          },
+          {
+            "index": 4450,
+            "liquidityGross": "16622104488",
+            "liquidityNet": "-16622104488"
+          },
+          {
+            "index": 4530,
+            "liquidityGross": "9284518998",
+            "liquidityNet": "-9284518998"
+          },
+          {
+            "index": 4550,
+            "liquidityGross": "21698053",
+            "liquidityNet": "21698053"
+          },
+          {
+            "index": 4560,
+            "liquidityGross": "21698053",
+            "liquidityNet": "-21698053"
+          },
+          {
+            "index": 4580,
+            "liquidityGross": "1480207445",
+            "liquidityNet": "1480207445"
+          },
+          {
+            "index": 4620,
+            "liquidityGross": "13424089930",
+            "liquidityNet": "13424089930"
+          },
+          {
+            "index": 4630,
+            "liquidityGross": "378520601",
+            "liquidityNet": "378520601"
+          },
+          {
+            "index": 4640,
+            "liquidityGross": "23544542",
+            "liquidityNet": "23544542"
+          },
+          {
+            "index": 4650,
+            "liquidityGross": "23544542",
+            "liquidityNet": "-23544542"
+          },
+          {
+            "index": 4660,
+            "liquidityGross": "87294297237",
+            "liquidityNet": "86927815109"
+          },
+          {
+            "index": 4690,
+            "liquidityGross": "142448331",
+            "liquidityNet": "-142448331"
+          },
+          {
+            "index": 4700,
+            "liquidityGross": "145215047228",
+            "liquidityNet": "-145215047228"
+          },
+          {
+            "index": 4740,
+            "liquidityGross": "19436781656",
+            "liquidityNet": "19436781656"
+          },
+          {
+            "index": 4780,
+            "liquidityGross": "350452009",
+            "liquidityNet": "350452009"
+          },
+          {
+            "index": 4790,
+            "liquidityGross": "14958622290",
+            "liquidityNet": "14958622290"
+          },
+          {
+            "index": 4840,
+            "liquidityGross": "21376301016701",
+            "liquidityNet": "21376301016701"
+          },
+          {
+            "index": 4860,
+            "liquidityGross": "251116083283",
+            "liquidityNet": "251116083283"
+          },
+          {
+            "index": 4880,
+            "liquidityGross": "50199525951",
+            "liquidityNet": "50199525951"
+          },
+          {
+            "index": 4900,
+            "liquidityGross": "85377102164161",
+            "liquidityNet": "42624500130759"
+          },
+          {
+            "index": 4910,
+            "liquidityGross": "3436190898852",
+            "liquidityNet": "3436190898852"
+          },
+          {
+            "index": 4920,
+            "liquidityGross": "68878953066457",
+            "liquidityNet": "-59122649228463"
+          },
+          {
+            "index": 4930,
+            "liquidityGross": "2284683526496",
+            "liquidityNet": "2283982622478"
+          },
+          {
+            "index": 4940,
+            "liquidityGross": "55804067986217",
+            "liquidityNet": "50914579846469"
+          },
+          {
+            "index": 4950,
+            "liquidityGross": "51944058979708",
+            "liquidityNet": "-51944058979708"
+          },
+          {
+            "index": 4960,
+            "liquidityGross": "979346694158",
+            "liquidityNet": "979346694158"
+          },
+          {
+            "index": 4970,
+            "liquidityGross": "68053873661391",
+            "liquidityNet": "55707286342897"
+          },
+          {
+            "index": 4980,
+            "liquidityGross": "3337243214303",
+            "liquidityNet": "2953171792939"
+          },
+          {
+            "index": 4990,
+            "liquidityGross": "89009595694025",
+            "liquidityNet": "-47673303600863"
+          },
+          {
+            "index": 5010,
+            "liquidityGross": "1100053832023",
+            "liquidityNet": "-1099697070639"
+          },
+          {
+            "index": 5050,
+            "liquidityGross": "20668146046581",
+            "liquidityNet": "-20668146046581"
+          },
+          {
+            "index": 5060,
+            "liquidityGross": "119486924130",
+            "liquidityNet": "-119486924130"
+          },
+          {
+            "index": 5140,
+            "liquidityGross": "19436781656",
+            "liquidityNet": "-19436781656"
+          },
+          {
+            "index": 5230,
+            "liquidityGross": "13424089930",
+            "liquidityNet": "-13424089930"
+          },
+          {
+            "index": 5240,
+            "liquidityGross": "178380692",
+            "liquidityNet": "-178380692"
+          },
+          {
+            "index": 5270,
+            "liquidityGross": "1480207445",
+            "liquidityNet": "-1480207445"
+          },
+          {
+            "index": 5360,
+            "liquidityGross": "78160284613",
+            "liquidityNet": "-78160284613"
+          },
+          {
+            "index": 5420,
+            "liquidityGross": "131495141",
+            "liquidityNet": "-131495141"
+          },
+          {
+            "index": 5430,
+            "liquidityGross": "378520601",
+            "liquidityNet": "-378520601"
+          },
+          {
+            "index": 5470,
+            "liquidityGross": "28473508562",
+            "liquidityNet": "-16372295826"
+          },
+          {
+            "index": 5510,
+            "liquidityGross": "44409995914",
+            "liquidityNet": "-44409995914"
+          },
+          {
+            "index": 5800,
+            "liquidityGross": "7810959032",
+            "liquidityNet": "-7810959032"
+          },
+          {
+            "index": 6010,
+            "liquidityGross": "735458031",
+            "liquidityNet": "-735458031"
+          },
+          {
+            "index": 6210,
+            "liquidityGross": "131313282",
+            "liquidityNet": "-131313282"
+          },
+          {
+            "index": 6790,
+            "liquidityGross": "614567436",
+            "liquidityNet": "-614567436"
+          },
+          {
+            "index": 6810,
+            "liquidityGross": "579539566",
+            "liquidityNet": "-579539566"
+          },
+          {
+            "index": 6820,
+            "liquidityGross": "439117248",
+            "liquidityNet": "-439117248"
+          },
+          {
+            "index": 6930,
+            "liquidityGross": "13260276209",
+            "liquidityNet": "-13260276209"
+          },
+          {
+            "index": 6940,
+            "liquidityGross": "3145621926",
+            "liquidityNet": "-3145621926"
+          },
+          {
+            "index": 6960,
+            "liquidityGross": "268246592",
+            "liquidityNet": "-268246592"
+          },
+          {
+            "index": 7280,
+            "liquidityGross": "118520418",
+            "liquidityNet": "-118520418"
+          },
+          {
+            "index": 7770,
+            "liquidityGross": "6050606368",
+            "liquidityNet": "-6050606368"
+          },
+          {
+            "index": 887270,
+            "liquidityGross": "7994530",
+            "liquidityNet": "-7994530"
+          }
+        ],
+        "pf": [
+          0,
+          0
+        ]
+      },
+      "liquidity": 0,
+      "pF": 0,
+      "sB": 64837413,
+      "sqrtPriceX96": 79228162514264337593543950336,
+      "tick": 0,
+      "tickSpacing": 10,
+      "ticks": []
+    },
+    "Quotes": [
+      {
+        "ZeroForOne": true,
+        "Amount": "100000000",
+        "Output": "163796627"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "5000000000",
+        "Output": "8189004008"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "25000000000",
+        "Output": "40904866692",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "100000000000",
+        "Output": "163196454990",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "100000000",
+        "Output": "60926057"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "5000000000",
+        "Output": "3046115162"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "25000000000",
+        "Output": "15225596542",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "100000000000",
+        "Output": "60777875725",
+        "MultiTick": true
+      }
+    ],
+    "ExactOutQuotes": [
+      {
+        "ZeroForOne": true,
+        "AmountOut": "100000000",
+        "AmountIn": "61051270"
+      },
+      {
+        "ZeroForOne": true,
+        "AmountOut": "5000000000",
+        "AmountIn": "3052751758"
+      },
+      {
+        "ZeroForOne": true,
+        "AmountOut": "25000000000",
+        "AmountIn": "15268427665",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "100000000",
+        "AmountIn": "164133519"
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "5000000000",
+        "AmountIn": "8207505937"
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "25000000000",
+        "AmountIn": "41079070699",
+        "MultiTick": true
+      }
+    ]
+  },
+  {
+    "Name": "USDC/CRCLc",
+    "Pool": {
+      "address": "0x03f53daa3c8d12c801b3f9d1f2c84e0c243d20db6c781d7c4ae4df0195328454",
+      "exchange": "uniswap-v4-aero-slipstream-xstocks",
+      "type": "uniswap-v4",
+      "timestamp": 1796157875,
+      "reserves": [
+        "116050990053",
+        "247668169513"
+      ],
+      "tokens": [
+        {
+          "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "symbol": "USDC",
+          "decimals": 6,
+          "swappable": true
+        },
+        {
+          "address": "0xb20000000000000000000019f6e7c675b73c2e4d",
+          "symbol": "CRCLc",
+          "decimals": 8,
+          "swappable": true
+        }
+      ],
+      "blockNumber": 64837413
+    },
+    "StaticExtra": {
+      "fee": 8388608,
+      "tS": 10,
+      "hooks": "0x3d6389e9f02afe379763b83ab619585c83582888"
+    },
+    "Extra": {
+      "hX": {
+        "p": "0x294666ad6a415e8c33af801225c04079bb4f1133",
+        "s": {
+          "p": "112469546934944891205762849655",
+          "l": "286282690252",
+          "tk": 7007,
+          "r": [
+            "116050990053",
+            "247668169513"
+          ]
+        },
+        "f": 525,
+        "af": 500,
+        "ts": 10,
+        "t": [
+          {
+            "index": -887270,
+            "liquidityGross": "769999522",
+            "liquidityNet": "769999522"
+          },
+          {
+            "index": -2630,
+            "liquidityGross": "6318495513",
+            "liquidityNet": "6318495513"
+          },
+          {
+            "index": -1400,
+            "liquidityGross": "700942501",
+            "liquidityNet": "700942501"
+          },
+          {
+            "index": -300,
+            "liquidityGross": "1419136223",
+            "liquidityNet": "1419136223"
+          },
+          {
+            "index": 1270,
+            "liquidityGross": "19574439785",
+            "liquidityNet": "19574439785"
+          },
+          {
+            "index": 2870,
+            "liquidityGross": "1192047812",
+            "liquidityNet": "1192047812"
+          },
+          {
+            "index": 3560,
+            "liquidityGross": "1685884128",
+            "liquidityNet": "1685884128"
+          },
+          {
+            "index": 3770,
+            "liquidityGross": "3300447",
+            "liquidityNet": "3300447"
+          },
+          {
+            "index": 3800,
+            "liquidityGross": "3300447",
+            "liquidityNet": "-3300447"
+          },
+          {
+            "index": 4360,
+            "liquidityGross": "119115351",
+            "liquidityNet": "119115351"
+          },
+          {
+            "index": 4370,
+            "liquidityGross": "119115351",
+            "liquidityNet": "-119115351"
+          },
+          {
+            "index": 4630,
+            "liquidityGross": "50089328052",
+            "liquidityNet": "50089328052"
+          },
+          {
+            "index": 4740,
+            "liquidityGross": "46577124168",
+            "liquidityNet": "46577124168"
+          },
+          {
+            "index": 4780,
+            "liquidityGross": "47963888869",
+            "liquidityNet": "-47963888869"
+          },
+          {
+            "index": 4890,
+            "liquidityGross": "46577124168",
+            "liquidityNet": "-46577124168"
+          },
+          {
+            "index": 5090,
+            "liquidityGross": "10305442482",
+            "liquidityNet": "10305442482"
+          },
+          {
+            "index": 5340,
+            "liquidityGross": "13814506222",
+            "liquidityNet": "13814506222"
+          },
+          {
+            "index": 5350,
+            "liquidityGross": "11811709990",
+            "liquidityNet": "11811709990"
+          },
+          {
+            "index": 5430,
+            "liquidityGross": "2422237416",
+            "liquidityNet": "2422237416"
+          },
+          {
+            "index": 5610,
+            "liquidityGross": "1419136223",
+            "liquidityNet": "-1419136223"
+          },
+          {
+            "index": 5620,
+            "liquidityGross": "700942501",
+            "liquidityNet": "-700942501"
+          },
+          {
+            "index": 5830,
+            "liquidityGross": "12621874235",
+            "liquidityNet": "12621874235"
+          },
+          {
+            "index": 5910,
+            "liquidityGross": "132211796",
+            "liquidityNet": "132211796"
+          },
+          {
+            "index": 5970,
+            "liquidityGross": "178857774977",
+            "liquidityNet": "178857774977"
+          },
+          {
+            "index": 5980,
+            "liquidityGross": "12045914203",
+            "liquidityNet": "12045914203"
+          },
+          {
+            "index": 6110,
+            "liquidityGross": "101209379",
+            "liquidityNet": "101209379"
+          },
+          {
+            "index": 6160,
+            "liquidityGross": "43751232510",
+            "liquidityNet": "43751232510"
+          },
+          {
+            "index": 6370,
+            "liquidityGross": "11811709990",
+            "liquidityNet": "-11811709990"
+          },
+          {
+            "index": 6400,
+            "liquidityGross": "248415507",
+            "liquidityNet": "248415507"
+          },
+          {
+            "index": 6560,
+            "liquidityGross": "172135526494",
+            "liquidityNet": "132986646924"
+          },
+          {
+            "index": 6710,
+            "liquidityGross": "152561086709",
+            "liquidityNet": "-152561086709"
+          },
+          {
+            "index": 6740,
+            "liquidityGross": "1192047812",
+            "liquidityNet": "-1192047812"
+          },
+          {
+            "index": 6770,
+            "liquidityGross": "9500233840816",
+            "liquidityNet": "9500233840816"
+          },
+          {
+            "index": 6810,
+            "liquidityGross": "9054031300",
+            "liquidityNet": "9054031300"
+          },
+          {
+            "index": 6890,
+            "liquidityGross": "6312320244",
+            "liquidityNet": "-6312320244"
+          },
+          {
+            "index": 6920,
+            "liquidityGross": "151435225465180",
+            "liquidityNet": "132434757783548"
+          },
+          {
+            "index": 6930,
+            "liquidityGross": "156868049035676",
+            "liquidityNet": "-127001934213052"
+          },
+          {
+            "index": 6940,
+            "liquidityGross": "14934743295440",
+            "liquidityNet": "-14934743295440"
+          },
+          {
+            "index": 6980,
+            "liquidityGross": "26226251",
+            "liquidityNet": "26226251"
+          },
+          {
+            "index": 7030,
+            "liquidityGross": "21737495256",
+            "liquidityNet": "21737495256"
+          },
+          {
+            "index": 7040,
+            "liquidityGross": "14974382479824",
+            "liquidityNet": "14974382479824"
+          },
+          {
+            "index": 7050,
+            "liquidityGross": "156880639713609",
+            "liquidityNet": "127012127750041"
+          },
+          {
+            "index": 7060,
+            "liquidityGross": "150855791902553",
+            "liquidityNet": "-133036975561097"
+          },
+          {
+            "index": 7160,
+            "liquidityGross": "21763721507",
+            "liquidityNet": "-21763721507"
+          },
+          {
+            "index": 7170,
+            "liquidityGross": "2422237416",
+            "liquidityNet": "-2422237416"
+          },
+          {
+            "index": 7180,
+            "liquidityGross": "9054031300",
+            "liquidityNet": "-9054031300"
+          },
+          {
+            "index": 7200,
+            "liquidityGross": "248415507",
+            "liquidityNet": "-248415507"
+          },
+          {
+            "index": 7220,
+            "liquidityGross": "8909408170728",
+            "liquidityNet": "-8909408170728"
+          },
+          {
+            "index": 7350,
+            "liquidityGross": "42564402108",
+            "liquidityNet": "-42564402108"
+          },
+          {
+            "index": 7660,
+            "liquidityGross": "13814506222",
+            "liquidityNet": "-13814506222"
+          },
+          {
+            "index": 7850,
+            "liquidityGross": "40126498040",
+            "liquidityNet": "-40126498040"
+          },
+          {
+            "index": 7900,
+            "liquidityGross": "12045914203",
+            "liquidityNet": "-12045914203"
+          },
+          {
+            "index": 7910,
+            "liquidityGross": "132211796",
+            "liquidityNet": "-132211796"
+          },
+          {
+            "index": 7970,
+            "liquidityGross": "10304857801",
+            "liquidityNet": "-10304857801"
+          },
+          {
+            "index": 7990,
+            "liquidityGross": "148915247104",
+            "liquidityNet": "-148915247104"
+          },
+          {
+            "index": 8670,
+            "liquidityGross": "43751232510",
+            "liquidityNet": "-43751232510"
+          },
+          {
+            "index": 8990,
+            "liquidityGross": "101209379",
+            "liquidityNet": "-101209379"
+          },
+          {
+            "index": 9170,
+            "liquidityGross": "6175269",
+            "liquidityNet": "-6175269"
+          },
+          {
+            "index": 9630,
+            "liquidityGross": "2125439183",
+            "liquidityNet": "-2125439183"
+          },
+          {
+            "index": 10660,
+            "liquidityGross": "584681",
+            "liquidityNet": "-584681"
+          },
+          {
+            "index": 887270,
+            "liquidityGross": "769999522",
+            "liquidityNet": "-769999522"
+          }
+        ],
+        "pf": [
+          0,
+          0
+        ]
+      },
+      "liquidity": 0,
+      "pF": 0,
+      "sB": 64837413,
+      "sqrtPriceX96": 79228162514264337593543950336,
+      "tick": 0,
+      "tickSpacing": 10,
+      "ticks": []
+    },
+    "Quotes": [
+      {
+        "ZeroForOne": true,
+        "Amount": "100000000",
+        "Output": "201210330"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "5000000000",
+        "Output": "9999056531",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "25000000000",
+        "Output": "49943895126",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "100000000000",
+        "Output": "199088578644",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "100000000",
+        "Output": "49560675"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "5000000000",
+        "Output": "2470682885",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "25000000000",
+        "Output": "12343609538",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "100000000000",
+        "Output": "49346465289",
+        "MultiTick": true
+      }
+    ],
+    "ExactOutQuotes": [
+      {
+        "ZeroForOne": true,
+        "AmountOut": "100000000",
+        "AmountIn": "49686852"
+      },
+      {
+        "ZeroForOne": true,
+        "AmountOut": "5000000000",
+        "AmountIn": "2498528359",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": true,
+        "AmountOut": "25000000000",
+        "AmountIn": "12509838747",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "100000000",
+        "AmountIn": "201823393"
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "5000000000",
+        "AmountIn": "10122140141",
+        "MultiTick": true
+      },
+      {
+        "ZeroForOne": false,
+        "AmountOut": "25000000000",
+        "AmountIn": "50646617223",
+        "MultiTick": true
+      }
+    ]
+  }
+]
