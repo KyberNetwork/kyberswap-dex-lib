@@ -58,6 +58,13 @@ func TestPoolSimulator_QuoteAmountIn(t *testing.T) {
 	_, err = quoteIn(t, sim, "1900001")
 	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
 
+	// An empty ladder is no quote, not a liquidity failure, as in CalcAmountOut.
+	_, err = newTestPool(t, `"{}"`).QuoteAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: testToken1, Amount: bignumber.NewBig10("1")},
+		TokenIn:        testToken0,
+	})
+	assert.ErrorIs(t, err, ErrNoQuote)
+
 	// Reserve and inventory caps reject before the spline.
 	_, err = sim.QuoteAmountIn(pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1" + "0000000000000000000000")},

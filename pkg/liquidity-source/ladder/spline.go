@@ -141,7 +141,7 @@ func (s *Spline) QuoteAmountOut(amountIn float64) (float64, error) {
 // reaches amountOut. It takes the first segment that crosses amountOut (a noisy
 // probe can make y non-monotone) and solves the same Bezier with axes swapped.
 func (s *Spline) QuoteAmountIn(amountOut float64) (float64, error) {
-	if amountOut <= 0 {
+	if amountOut <= 0 || len(s.x) <= 1 {
 		return 0, ErrNoQuote
 	}
 	for hi := 1; hi < len(s.x); hi++ {
