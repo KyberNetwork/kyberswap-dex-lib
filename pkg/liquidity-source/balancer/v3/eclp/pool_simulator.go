@@ -29,13 +29,53 @@ func NewPoolSimulator(params pool.FactoryParams) (*base.PoolSimulator, error) {
 		return nil, err
 	}
 
-	return base.NewPoolSimulator(params, extra.Extra, &staticExtra, &PoolSimulator{
+	return base.NewPoolSimulator(params, extra.Extra, &staticExtra, newSwapper(extra), nil)
+}
+
+func newSwapper(extra Extra) *PoolSimulator {
+	return &PoolSimulator{
 		eclpParams: extra.ECLPParams,
-	}, nil)
+		inv:        newInvariantAt(extra.BalancesLiveScaled18, extra.ECLPParams),
+	}
 }
 
 type PoolSimulator struct {
 	eclpParams *ECLPParams
+
+	// inv is the invariant of the balances the pool was built with: every quote needs the invariant of its
+	// balances, and it depends on nothing else. Found by NewPoolSimulator, never written after, and used only for
+	// those balances. nil (after msgpack decoding) is unused.
+	inv *invariantAt `msgpack:"-"`
+}
+
+// invariantAt is CalculateInvariantWithError's result for one pair of balances: the invariant and its error, or
+// the error finding them.
+type invariantAt struct {
+	balances          [2]uint256.Int
+	invariant, invErr *int256.Int
+	err               error
+}
+
+func newInvariantAt(balances []*uint256.Int, params *ECLPParams) *invariantAt {
+	if params == nil || len(balances) != 2 || balances[0] == nil || balances[1] == nil {
+		return nil
+	}
+	at := &invariantAt{balances: [2]uint256.Int{*balances[0], *balances[1]}}
+	at.invariant, at.invErr, at.err = math.GyroECLPMath.CalculateInvariantWithError(balances, &params.Params, &params.D)
+	return at
+}
+
+// invariantOf is CalculateInvariantWithError for balances, taken from inv when they are its balances. The caller
+// gets its own copies.
+func (p *PoolSimulator) invariantOf(balances []*uint256.Int) (*int256.Int, *int256.Int, error) {
+	if at := p.inv; at != nil && len(balances) == 2 && balances[0] != nil && balances[1] != nil &&
+		balances[0].Eq(&at.balances[0]) && balances[1].Eq(&at.balances[1]) {
+		if at.err != nil {
+			return nil, nil, at.err
+		}
+		return at.invariant.Clone(), at.invErr.Clone(), nil
+	}
+	return math.GyroECLPMath.CalculateInvariantWithError(balances, &p.eclpParams.Params, &p.eclpParams.D)
 }
 
 func (p *PoolSimulator) BaseGas() int64 {
@@ -47,9 +87,7 @@ func (p *PoolSimulator) OnSwap(param shared.PoolSwapParams) (amountOutScaled18 *
 	eclpParams, derivedECLPParams := &p.eclpParams.Params, &p.eclpParams.D
 	invariant := &math.Vector2{}
 	{
-		currentInvariant, invErr, err := math.GyroECLPMath.CalculateInvariantWithError(
-			param.BalancesScaled18, eclpParams, derivedECLPParams,
-		)
+		currentInvariant, invErr, err := p.invariantOf(param.BalancesScaled18)
 		if err != nil {
 			return nil, err
 		}
