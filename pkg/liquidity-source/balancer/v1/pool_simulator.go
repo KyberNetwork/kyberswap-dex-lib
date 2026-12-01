@@ -135,6 +135,19 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.totalAmountsIn[params.TokenAmountIn.Token] = newTotalAmountIn
 }
 
+// CanSwapTo lists no tokens while public swaps are off: every swap then fails, with ErrSwapNotPublic (or
+// ErrNotBound first, for an unbound token).
+func (s *PoolSimulator) CanSwapTo(address string) []string {
+	if !s.publicSwap {
+		return nil
+	}
+	return s.Pool.CanSwapTo(address)
+}
+
+func (s *PoolSimulator) CanSwapFrom(address string) []string {
+	return s.CanSwapTo(address)
+}
+
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return PoolMeta{
 		BlockNumber: s.Info.BlockNumber,

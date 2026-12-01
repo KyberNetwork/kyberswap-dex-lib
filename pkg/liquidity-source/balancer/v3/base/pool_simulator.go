@@ -453,6 +453,11 @@ func (p *PoolSimulator) GetTokens() []string {
 }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
+	// A paused pool lists no tokens: CalcAmountOut fails every swap with ErrPoolIsPaused, buffer swaps included.
+	if p.paused {
+		return nil
+	}
+
 	// Check if address exists in pool tokens
 	poolTokenIndex := p.GetTokenIndex(address)
 	// Check if address exists in buffer tokens
