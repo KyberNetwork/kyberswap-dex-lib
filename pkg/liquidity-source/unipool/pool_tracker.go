@@ -34,6 +34,12 @@ type PoolTracker struct {
 
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
 
+// pool-service finds the schedule and the vault dependency by type assertion: a signature drift must not compile.
+var (
+	_ pool.IPoolTrackerWithSchedule     = (*PoolTracker)(nil)
+	_ pool.IPoolTrackerWithDependencies = (*PoolTracker)(nil)
+)
+
 func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, error) {
 	if err := config.validate(); err != nil {
 		return nil, err

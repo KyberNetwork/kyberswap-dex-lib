@@ -16,9 +16,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
 
-// NOTE: The tracker's main path (fetchState) hits an RPC node, so these tests
-// focus on the pieces that DON'T require network: instantiation and the
-// Extra ↔ JSON ↔ simulator round-trip the tracker is expected to produce.
+// These tests cover instantiation and the Extra ↔ JSON ↔ simulator round-trip the tracker is expected to produce.
+// The tracker's RPC path runs offline in pool_tracker_replay_test.go, on recorded node answers.
 
 func TestNewPoolTracker_Smoke(t *testing.T) {
 	t.Parallel()
