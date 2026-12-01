@@ -170,6 +170,11 @@ func (p *PoolSimulator) CanSwapFrom(address string) []string {
 }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
+	// With swaps disabled, the vault lists no tokens: every swap fails with ErrVaultSwapsNotEnabled.
+	if !p.vault.IsSwapEnabled {
+		return nil
+	}
+
 	whitelistedTokens := p.vault.WhitelistedTokens
 
 	isTokenExists := false
