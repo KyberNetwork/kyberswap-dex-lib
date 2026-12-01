@@ -1,6 +1,7 @@
 package stableng
 
 import (
+	"errors"
 	"math/big"
 	"math/rand/v2"
 	"sync"
@@ -118,6 +119,13 @@ func TestDCacheUsedByLiquidityReads(t *testing.T) {
 	require.NotEqual(t, vWant, vGot)
 	require.NoError(t, s.CalculateTokenAmountU256(amounts, false, &mGot, fees))
 	require.NotEqual(t, burnWant, mGot)
+
+	planted := errors.New("planted")
+	s.dCache.err = planted
+	require.ErrorIs(t, s.GetVirtualPriceU256(&vGot, &dGot), planted)
+	require.ErrorIs(t, s.CalculateWithdrawOneCoinU256(burn, 0, &dy, &dyFee), planted)
+	require.ErrorIs(t, s.CalculateTokenAmountU256(amounts, true, &mGot, fees), planted)
+	s.dCache.err = nil
 
 	s.dCache.d.Sub(&d, shift) // a smaller D0: deposits mint more, one-coin withdrawals change
 	require.NoError(t, s.CalculateWithdrawOneCoinU256(burn, 0, &dy, &dyFee))

@@ -119,16 +119,14 @@ func (t *PoolSimulator) cachedD(xp []uint256.Int) (*uint256.Int, error) {
 	return &c.d, nil
 }
 
-// currentD sets D to D of xp at amp, taken from the cache when it holds them. Use it only for the current
-// reserves' xp (D0 of the liquidity functions, virtual price), never for trial balances.
+// currentD sets D to D of xp at amp (the current A), taken from the cache when it holds xp. Use it for the current
+// reserves' xp (D0 of the liquidity functions, virtual price); trial balances only miss the cache.
 func (t *PoolSimulator) currentD(xp []uint256.Int, amp *uint256.Int, D *uint256.Int) error {
-	if amp.Eq(&t.dCache.amp) {
-		if d, err := t.cachedD(xp); err != nil {
-			return err
-		} else if d != nil {
-			D.Set(d)
-			return nil
-		}
+	if d, err := t.cachedD(xp); err != nil {
+		return err
+	} else if d != nil {
+		D.Set(d)
+		return nil
 	}
 	return t.getD(xp, amp, D)
 }
