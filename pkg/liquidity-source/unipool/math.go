@@ -1,6 +1,7 @@
 package unipool
 
 import (
+	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 	"github.com/holiman/uint256"
 )
 
@@ -65,20 +66,14 @@ func fullMulDiv(z, x, y, d *uint256.Int) error {
 }
 
 // fullMulDivUp is solady FixedPointMathLib.fullMulDivUp: fullMulDiv plus one when mulmod(x, y, d) != 0,
-// reverting when that wraps to zero.
+// reverting when that wraps to zero. MulDivRoundingUpV2 divides the 512-bit product once for the quotient and the
+// remainder, and fails where solady reverts: a quotient above 256 bits, or one that rounding up would wrap.
 func fullMulDivUp(z, x, y, d *uint256.Int) error {
 	if d.IsZero() {
 		return errArithmetic
 	}
-	var r uint256.Int
-	r.MulMod(x, y, d)
-	if _, overflow := z.MulDivOverflow(x, y, d); overflow {
+	if v3Utils.MulDivRoundingUpV2(x, y, d, z) != nil {
 		return errArithmetic
-	}
-	if !r.IsZero() {
-		if z.Add(z, oneU).IsZero() {
-			return errArithmetic
-		}
 	}
 	return nil
 }

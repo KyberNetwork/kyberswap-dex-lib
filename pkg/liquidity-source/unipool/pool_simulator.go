@@ -164,15 +164,16 @@ func swappableReserve(reserve, totalBorrowed *uint256.Int, vaultPaused bool) *bi
 	return new(uint256.Int).Sub(reserve, totalBorrowed).ToBig()
 }
 
+// fromBig reads a value the pair stores as a uint128 (TokenStorage.reserve, virtualReserveIn, virtualReserveOut,
+// totalBorrowed), nil being 0. The simulator's math relies on that bound.
 func fromBig(v *big.Int) (*uint256.Int, error) {
 	if v == nil {
 		return new(uint256.Int), nil
 	}
-	out, overflow := uint256.FromBig(v)
-	if overflow {
+	if v.Sign() < 0 || v.BitLen() > 128 {
 		return nil, ErrInvalidReserve
 	}
-	return out, nil
+	return uint256.MustFromBig(v), nil
 }
 
 // u256 reads an optional Extra value, nil being 0.
@@ -533,7 +534,7 @@ func (s *PoolSimulator) executorAmountIn(preview, exec *pairState, isToken0Out b
 		return nil, nil, ErrInsufficientSwapLiquidity
 	}
 	execIn, execOut := exec.effectiveReserves(isToken0Out)
-	amountIn = getAmountInRoundUp(amountOut, effIn, effOut, totalFee)
+	amountIn = getAmountInRoundUp(new(uint256.Int), amountOut, effIn, effOut, totalFee)
 	var twoAbove uint256.Int
 	for range maxAmountInSearch {
 		if amountIn.Sign() <= 0 {
@@ -551,54 +552,31 @@ func (s *PoolSimulator) executorAmountIn(preview, exec *pairState, isToken0Out b
 			return nil, nil, ErrInvalidK
 		}
 		// executorOut < execOut here: checkSwap checks it before K
-		amountIn = getAmountInRoundUp(executorOut, execIn, execOut, totalFee)
+		amountIn = getAmountInRoundUp(new(uint256.Int), executorOut, execIn, execOut, totalFee)
 	}
 	return nil, nil, ErrInvalidK
 }
 
-// getAmountInRoundUp ports UniPoolPairSwap.getAmountIn (fullMulDivUpChecked):
+// getAmountInRoundUp ports UniPoolPairSwap.getAmountIn, rounded up by its fullMulDivUpChecked:
 //
-//	amountIn = ⌈(reserveIn * amountOut * BPS) / ((reserveOut - amountOut) * (BPS - totalFee))⌉
+//	amountIn = ⌈reserveIn * (amountOut * BPS) / ((reserveOut - amountOut) * (BPS - totalFee))⌉
 //
-// On-chain reserves and amountOut are uint128, so reserveIn * amountOut fits in
-// uint256 (2 * 128 bits). Multiplying by BPS (~14 bits) can push the
-// intermediate above 2^256 in adversarial inputs. We do the rounded-up
-// 3-factor multiplication in math/big to stay precision-correct in all cases;
-// the cost is negligible since this runs once per CalcAmountIn call.
-func getAmountInRoundUp(amountOut, reserveIn, reserveOut, totalFee *uint256.Int) *uint256.Int {
+// It writes amountIn to z, or 0, which the caller rejects, when amountOut >= reserveOut or amountIn does not fit
+// 256 bits. The reserves and amountOut are uint128 (NewPoolSimulator, swapAmount) and totalFee is below BPS, so
+// both products fit 256 bits; fullMulDivUp takes the product by reserveIn on 512 bits.
+func getAmountInRoundUp(z, amountOut, reserveIn, reserveOut, totalFee *uint256.Int) *uint256.Int {
 	if reserveOut.Cmp(amountOut) <= 0 {
-		// amountOut >= reserveOut: undefined output, return 0 (caller rejects).
-		return new(uint256.Int)
+		return z.Clear()
 	}
-
-	rIn := reserveIn.ToBig()
-	aOut := amountOut.ToBig()
-	rOut := reserveOut.ToBig()
-	fee := totalFee.ToBig()
-	bps := big.NewInt(int64(bpsDivisor))
-
-	numerator := new(big.Int).Mul(rIn, aOut)
-	numerator.Mul(numerator, bps)
-
-	denominator := new(big.Int).Sub(rOut, aOut)
-	denominator.Mul(denominator, new(big.Int).Sub(bps, fee))
-	if denominator.Sign() == 0 {
-		return new(uint256.Int)
+	var num, den, feeFactor uint256.Int
+	_, numOverflow := num.MulOverflow(amountOut, bpsDivisorU)
+	feeFactor.Sub(bpsDivisorU, totalFee)
+	den.Sub(reserveOut, amountOut)
+	_, denOverflow := den.MulOverflow(&den, &feeFactor)
+	if numOverflow || denOverflow || fullMulDivUp(z, reserveIn, &num, &den) != nil {
+		return z.Clear()
 	}
-
-	// ceil(num / den) = (num + den - 1) / den
-	tmp := new(big.Int).Sub(denominator, big.NewInt(1))
-	tmp.Add(tmp, numerator)
-	tmp.Quo(tmp, denominator)
-
-	out, overflow := uint256.FromBig(tmp)
-	if overflow {
-		// amountIn that overflows uint256 is unreachable on-chain anyway
-		// (the contract caps amounts to uint128). Return 0 so the caller's
-		// `Sign() <= 0` guard kicks in and rejects the request.
-		return new(uint256.Int)
-	}
-	return out
+	return z
 }
 
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {

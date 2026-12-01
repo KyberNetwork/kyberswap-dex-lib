@@ -2,6 +2,7 @@ package unipool
 
 import (
 	"math/big"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -121,6 +122,74 @@ func TestHelpers_GetAmountOut_Uint128Domain(t *testing.T) {
 				uint256.MustFromBig(tc.reserveOut), uint256.NewInt(fee))
 			want := solidityAmountOut(tc.amountIn, tc.reserveIn, tc.reserveOut, fee)
 			assert.Equal(t, want.String(), got.Dec(), "%v fee %d", tc, fee)
+		}
+	}
+}
+
+// getAmountInRoundUp is the ceiling of the exact quotient over the uint128 domain, at its bounds and on random
+// operands, and 0 where that quotient does not fit 256 bits or amountOut >= reserveOut.
+func TestHelpers_GetAmountIn_Uint128Domain(t *testing.T) {
+	t.Parallel()
+	u128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+	two256 := new(big.Int).Lsh(big.NewInt(1), 256)
+	check := func(amountOut, reserveIn, reserveOut *big.Int, fee uint64) {
+		t.Helper()
+		want := big.NewInt(0)
+		if reserveOut.Cmp(amountOut) > 0 {
+			want = solidityAmountIn(amountOut, reserveIn, reserveOut, fee)
+			if want.Cmp(two256) >= 0 {
+				want.SetInt64(0)
+			}
+		}
+		got := getAmountInRoundUp(new(uint256.Int), uint256.MustFromBig(amountOut), uint256.MustFromBig(reserveIn),
+			uint256.MustFromBig(reserveOut), uint256.NewInt(fee))
+		require.Equal(t, want.String(), got.Dec(), "out %s in %s reserveOut %s fee %d", amountOut, reserveIn,
+			reserveOut, fee)
+	}
+	one := big.NewInt(1)
+	uMinus1 := new(big.Int).Sub(u128, one)
+	for _, fee := range []uint64{0, 30, bpsDivisor - 1} {
+		check(uMinus1, u128, u128, fee) // the largest quotient: past 2^256 unless the fee is 0
+		check(one, u128, u128, fee)
+		check(uMinus1, one, u128, fee)
+		check(one, one, big.NewInt(2), fee)
+		check(u128, u128, u128, fee) // amountOut = reserveOut
+		check(big.NewInt(0), u128, u128, fee)
+		check(big.NewInt(0), big.NewInt(0), one, fee)
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	random := func() *big.Int {
+		v := new(big.Int).SetUint64(rng.Uint64())
+		v.Lsh(v, 64).Or(v, new(big.Int).SetUint64(rng.Uint64()))
+		return v.Rsh(v, uint(rng.IntN(128)))
+	}
+	for range 2000 {
+		check(random(), random(), random(), uint64(rng.IntN(bpsDivisor)))
+	}
+}
+
+// The pair stores its reserves, virtual reserves and totalBorrowed as uint128: a pool outside that range is not
+// one the pair can hold, and the simulator's math relies on the bound.
+func TestNewPoolSimulator_StorageIsUint128(t *testing.T) {
+	t.Parallel()
+	u128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+	_, err := NewPoolSimulator(makeEntityPool(t, tokenA, tokenB, makeExtra(u128, u128)))
+	require.NoError(t, err)
+	for name, set := range map[string]func(*Extra, *big.Int){
+		"reserve0":       func(e *Extra, v *big.Int) { e.Reserve0 = v },
+		"reserve1":       func(e *Extra, v *big.Int) { e.Reserve1 = v },
+		"vr0In":          func(e *Extra, v *big.Int) { e.VirtualReserve0In = v },
+		"vr0Out":         func(e *Extra, v *big.Int) { e.VirtualReserve0Out = v },
+		"vr1In":          func(e *Extra, v *big.Int) { e.VirtualReserve1In = v },
+		"vr1Out":         func(e *Extra, v *big.Int) { e.VirtualReserve1Out = v },
+		"totalBorrowed0": func(e *Extra, v *big.Int) { e.TotalBorrowed0 = v },
+		"totalBorrowed1": func(e *Extra, v *big.Int) { e.TotalBorrowed1 = v },
+	} {
+		for _, v := range []*big.Int{new(big.Int).Add(u128, big.NewInt(1)), big.NewInt(-1)} {
+			extra := makeExtra(u128, u128)
+			set(&extra, v)
+			_, err := NewPoolSimulator(makeEntityPool(t, tokenA, tokenB, extra))
+			assert.ErrorIs(t, err, ErrInvalidReserve, "%s = %s", name, v)
 		}
 	}
 }
