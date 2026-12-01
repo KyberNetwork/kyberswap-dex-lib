@@ -327,11 +327,11 @@ func TestProjectVR_C1_ElapsedZero_ReturnsStored(t *testing.T) {
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000 // in the future
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(uint64(time.Now().Unix()))
-	assert.Equal(t, 0, v0In.ToBig().Cmp(pow10(20)))
-	assert.Equal(t, 0, v0Out.ToBig().Cmp(pow10(19)))
-	assert.Equal(t, 0, v1In.ToBig().Cmp(pow10(17)))
-	assert.Equal(t, 0, v1Out.ToBig().Cmp(pow10(16)))
+	vr := sim.projectVirtualReserves(uint64(time.Now().Unix()))
+	assert.Equal(t, 0, vr[vr0In].ToBig().Cmp(pow10(20)))
+	assert.Equal(t, 0, vr[vr0Out].ToBig().Cmp(pow10(19)))
+	assert.Equal(t, 0, vr[vr1In].ToBig().Cmp(pow10(17)))
+	assert.Equal(t, 0, vr[vr1Out].ToBig().Cmp(pow10(16)))
 }
 
 func TestProjectVR_C2_ElapsedExceedsDecay_EqualsReserves(t *testing.T) {
@@ -346,11 +346,11 @@ func TestProjectVR_C2_ElapsedExceedsDecay_EqualsReserves(t *testing.T) {
 	extra.PriceDecay = 300
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(uint64(time.Now().Unix()))
-	assert.Equal(t, 0, v0In.ToBig().Cmp(r0))
-	assert.Equal(t, 0, v0Out.ToBig().Cmp(r0))
-	assert.Equal(t, 0, v1In.ToBig().Cmp(r1))
-	assert.Equal(t, 0, v1Out.ToBig().Cmp(r1))
+	vr := sim.projectVirtualReserves(uint64(time.Now().Unix()))
+	assert.Equal(t, 0, vr[vr0In].ToBig().Cmp(r0))
+	assert.Equal(t, 0, vr[vr0Out].ToBig().Cmp(r0))
+	assert.Equal(t, 0, vr[vr1In].ToBig().Cmp(r1))
+	assert.Equal(t, 0, vr[vr1Out].ToBig().Cmp(r1))
 }
 
 func TestProjectVR_C3_PartialInterpolation(t *testing.T) {
@@ -368,18 +368,18 @@ func TestProjectVR_C3_PartialInterpolation(t *testing.T) {
 	extra.LastUpdateTimestamp = now - 100
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(now)
+	vr := sim.projectVirtualReserves(now)
 
 	// formula: VR = (stored * (decay-elapsed) + reserve * elapsed) / decay
 	// elapsed=100, decay=200, diff=100
 	// vr0In = (2_000_000*100 + 1_000_000*100) / 200 = 300_000_000/200 = 1_500_000
-	assert.Equal(t, "1500000", v0In.ToBig().String())
+	assert.Equal(t, "1500000", vr[vr0In].ToBig().String())
 	// vr0Out = (500_000*100 + 1_000_000*100)/200 = 150_000_000/200 = 750_000
-	assert.Equal(t, "750000", v0Out.ToBig().String())
+	assert.Equal(t, "750000", vr[vr0Out].ToBig().String())
 	// vr1In = (8_000_000*100 + 4_000_000*100)/200 = 1_200_000_000/200 = 6_000_000
-	assert.Equal(t, "6000000", v1In.ToBig().String())
+	assert.Equal(t, "6000000", vr[vr1In].ToBig().String())
 	// vr1Out = (1_000_000*100 + 4_000_000*100)/200 = 500_000_000/200 = 2_500_000
-	assert.Equal(t, "2500000", v1Out.ToBig().String())
+	assert.Equal(t, "2500000", vr[vr1Out].ToBig().String())
 }
 
 // priceDecay == 0 with positive elapsed mirrors the contract's `elapsed >= decay`
@@ -396,11 +396,11 @@ func TestProjectVR_C4_DecayZero_Elapsed_SnapsToReal(t *testing.T) {
 	extra.PriceDecay = 0
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(uint64(time.Now().Unix()))
-	assert.Equal(t, 0, v0In.ToBig().Cmp(r0))
-	assert.Equal(t, 0, v0Out.ToBig().Cmp(r0))
-	assert.Equal(t, 0, v1In.ToBig().Cmp(r1))
-	assert.Equal(t, 0, v1Out.ToBig().Cmp(r1))
+	vr := sim.projectVirtualReserves(uint64(time.Now().Unix()))
+	assert.Equal(t, 0, vr[vr0In].ToBig().Cmp(r0))
+	assert.Equal(t, 0, vr[vr0Out].ToBig().Cmp(r0))
+	assert.Equal(t, 0, vr[vr1In].ToBig().Cmp(r1))
+	assert.Equal(t, 0, vr[vr1Out].ToBig().Cmp(r1))
 }
 
 // priceDecay == 0 AND elapsed == 0: contract's early-return path takes precedence.
@@ -416,11 +416,11 @@ func TestProjectVR_C4b_DecayZero_NoElapsed_KeepsStored(t *testing.T) {
 	extra.PriceDecay = 0
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(uint64(time.Now().Unix()))
-	assert.Equal(t, 0, v0In.ToBig().Cmp(pow10(20)))
-	assert.Equal(t, 0, v0Out.ToBig().Cmp(pow10(19)))
-	assert.Equal(t, 0, v1In.ToBig().Cmp(pow10(17)))
-	assert.Equal(t, 0, v1Out.ToBig().Cmp(pow10(16)))
+	vr := sim.projectVirtualReserves(uint64(time.Now().Unix()))
+	assert.Equal(t, 0, vr[vr0In].ToBig().Cmp(pow10(20)))
+	assert.Equal(t, 0, vr[vr0Out].ToBig().Cmp(pow10(19)))
+	assert.Equal(t, 0, vr[vr1In].ToBig().Cmp(pow10(17)))
+	assert.Equal(t, 0, vr[vr1Out].ToBig().Cmp(pow10(16)))
 }
 
 // ---------------------------------------------------------------------------
@@ -983,7 +983,7 @@ func TestHelpers_PoolFeeNetIn(t *testing.T) {
 		{10_000, 1, 9_999},      // no remainder: pool fee 1
 		{1_000, 0, 1_000},       // zero pool fee
 	} {
-		got := poolFeeNetIn(uint256.NewInt(tc.amountIn), uint256.NewInt(tc.feePoolBps))
+		got := poolFeeNetIn(new(uint256.Int), uint256.NewInt(tc.amountIn), uint256.NewInt(tc.feePoolBps))
 		assert.Equal(t, tc.want, got.Uint64(), "poolFeeNetIn(%d, %d)", tc.amountIn, tc.feePoolBps)
 	}
 }
@@ -995,7 +995,7 @@ func TestHelpers_GetAmountOut_MatchesSolidity(t *testing.T) {
 	rOut := uint256.MustFromDecimal("10066716097576")
 	totalFee := uint256.NewInt(30) // 0.3%
 
-	got := getAmountOut(in, rIn, rOut, totalFee)
+	got := getAmountOut(new(uint256.Int), in, rIn, rOut, totalFee)
 	want := solidityAmountOut(in.ToBig(), rIn.ToBig(), rOut.ToBig(), 30)
 	assert.Equal(t, 0, got.ToBig().Cmp(want),
 		"port mismatch: want %s got %s", want, got.ToBig())

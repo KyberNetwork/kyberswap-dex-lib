@@ -122,7 +122,8 @@ func TestTrackerLive_ReplaysTheExecutorPreview(t *testing.T) {
 				_, err = req.Aggregate()
 				require.NoError(t, err, p.Address)
 
-				preview, exec, err := sim.liquidations(now)
+				var exec pairState
+				preview, err := sim.liquidations(&exec, now)
 				require.NoError(t, err, p.Address)
 				require.Equal(t, m0.String(), preview.multiplier[0].Dec(), "%s multiplier 0", p.Address)
 				require.Equal(t, m1.String(), preview.multiplier[1].Dec(), "%s multiplier 1", p.Address)

@@ -98,7 +98,8 @@ func TestLiquidation_KyberTx(t *testing.T) {
 	assert.Equal(t, int64(liquidateGas), res.Gas)
 
 	// updateState at the swap: the pair's previewInterestMultiplier0/1 and previewYieldAccumulator
-	preview, exec, err := sim.liquidations(arbTsBlock527135458)
+	var exec pairState
+	preview, err := sim.liquidations(&exec, arbTsBlock527135458)
 	require.NoError(t, err)
 	assert.Equal(t, "1001342268626324191792468566", preview.multiplier[0].Dec())
 	assert.Equal(t, "1072414442210703676113340848", preview.multiplier[1].Dec())
@@ -229,7 +230,7 @@ func TestLiquidation_WithdrawAllFromAave(t *testing.T) {
 	usdt, btcb := bscUSDTAddr, bscBTCBAddr
 	require.True(t, sim.side[0].Ticks[0].Shares.Eq(&sim.vault[1].TotalShares))
 
-	preview, _, err := sim.liquidations(bscTsBlock134719109)
+	preview, err := sim.liquidations(new(pairState), bscTsBlock134719109)
 	require.NoError(t, err)
 	assert.Equal(t, "1088308550193639120730811757", preview.multiplier[0].Dec())
 	assert.Equal(t, "1000070044269344632319561050", preview.multiplier[1].Dec())
@@ -269,7 +270,8 @@ func TestLiquidation_Cascade(t *testing.T) {
 	sim := loadFixture(t, cascadeFixture)
 	weth, usdt0 := arbWETHAddr, arbUSDTAddr
 
-	preview, exec, err := sim.liquidations(cascadeSwapTs)
+	var exec pairState
+	preview, err := sim.liquidations(&exec, cascadeSwapTs)
 	require.NoError(t, err)
 	assert.Equal(t, [6]string{"1409990159557320277", "2337487056", "1437785619707973163", "1408216232217087712",
 		"2334390925", "2290128830"}, [6]string{preview.reserve[0].Dec(), preview.reserve[1].Dec(),
@@ -416,13 +418,13 @@ func TestLiquidation_PendingMatchesCurrentTick(t *testing.T) {
 			if now < sim.lastUpdateTimestamp {
 				continue
 			}
-			st, err := sim.updatedState(now)
-			require.NoError(t, err)
-			check(st, "%s at %d", f.path, now)
+			var st, exec pairState
+			require.NoError(t, sim.updatedState(&st, now))
+			check(&st, "%s at %d", f.path, now)
 			// the lowest ticks the liquidations leave
-			_, exec, err := sim.liquidations(now)
+			_, err := sim.liquidations(&exec, now)
 			require.NoError(t, err)
-			check(exec, "%s at %d, liquidated", f.path, now)
+			check(&exec, "%s at %d, liquidated", f.path, now)
 		}
 	}
 	// EV/USD₮0 is not pending until the price reaches tick 3677

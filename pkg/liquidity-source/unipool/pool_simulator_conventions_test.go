@@ -118,7 +118,7 @@ func TestHelpers_GetAmountOut_Uint128Domain(t *testing.T) {
 		{new(big.Int).Lsh(big.NewInt(1), 115), new(big.Int).Lsh(big.NewInt(1), 127), u128},
 	} {
 		for _, fee := range []uint64{0, 5, 50} {
-			got := getAmountOut(uint256.MustFromBig(tc.amountIn), uint256.MustFromBig(tc.reserveIn),
+			got := getAmountOut(new(uint256.Int), uint256.MustFromBig(tc.amountIn), uint256.MustFromBig(tc.reserveIn),
 				uint256.MustFromBig(tc.reserveOut), uint256.NewInt(fee))
 			want := solidityAmountOut(tc.amountIn, tc.reserveIn, tc.reserveOut, fee)
 			assert.Equal(t, want.String(), got.Dec(), "%v fee %d", tc, fee)

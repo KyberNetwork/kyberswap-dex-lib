@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var bpsDivisorU = uint256.NewInt(bpsDivisor)
@@ -184,20 +185,20 @@ func u256(v *uint256.Int) uint256.Int {
 	return *v
 }
 
-// swapAmount reads a swap amount as UniPoolPairSwap.SwapParams holds it: a uint128 above 0.
-func swapAmount(v *big.Int) (*uint256.Int, bool) {
+// swapAmount reads into z a swap amount as UniPoolPairSwap.SwapParams holds it: a uint128 above 0.
+func swapAmount(z *uint256.Int, v *big.Int) bool {
 	if v == nil || v.Sign() <= 0 || v.BitLen() > 128 {
-		return nil, false
+		return false
 	}
-	return uint256.MustFromBig(v), true
+	z.SetFromBig(v)
+	return true
 }
 
-// swapFee is the part of amountIn the curve does not price: getAmountOut prices amountIn * (BPS - fee), so the fee
-// is amountIn * (feeLpBps + feePoolBps) / BPS, of which floor(amountIn * feePoolBps / BPS) goes to the pair's pool
-// fee accumulator. amountIn is a uint128 and the fee below BPS: the product fits.
-func swapFee(amountIn, totalFee *uint256.Int) *big.Int {
-	var fee uint256.Int
-	return fee.Mul(amountIn, totalFee).Div(&fee, bpsDivisorU).ToBig()
+// swapFee writes to z the part of amountIn the curve does not price: getAmountOut prices amountIn * (BPS - fee),
+// so the fee is amountIn * (feeLpBps + feePoolBps) / BPS, of which floor(amountIn * feePoolBps / BPS) goes to the
+// pair's pool fee accumulator. amountIn is a uint128 and the fee below BPS: the product fits.
+func swapFee(z, amountIn, totalFee *uint256.Int) *uint256.Int {
+	return z.Mul(amountIn, totalFee).Div(z, bpsDivisorU)
 }
 
 // lendingFromExtra checks the loan book the tracker read against what the pair can hold: populated ticks within
@@ -268,18 +269,17 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, ok := swapAmount(tokenAmountIn.Amount)
-	if !ok {
+	var amountIn, totalFee uint256.Int
+	if !swapAmount(&amountIn, tokenAmountIn.Amount) {
 		return nil, ErrInvalidAmountIn
 	}
-
-	totalFee := new(uint256.Int).Add(s.feeLpBps, s.feePoolBps)
-	if totalFee.Cmp(bpsDivisorU) >= 0 {
+	if totalFee.Add(s.feeLpBps, s.feePoolBps).Cmp(bpsDivisorU) >= 0 {
 		return nil, ErrFeeExceedsMax
 	}
 
 	now := s.now()
-	preview, exec, err := s.liquidations(now)
+	var exec pairState
+	preview, err := s.liquidations(&exec, now)
 	if err != nil {
 		return nil, err
 	}
@@ -288,78 +288,87 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	isToken0Out := indexOut == 0
 	// the executor prices the swap on getReservesAndFees, then pair.swap checks it on its own state
 	effIn, effOut := preview.effectiveReserves(isToken0Out)
-	amountOut := getAmountOut(amountIn, effIn, effOut, totalFee)
-	if err := s.checkSwap(exec, isToken0Out, amountIn, amountOut); err != nil {
+	var amountOut uint256.Int
+	getAmountOut(&amountOut, &amountIn, effIn, effOut, &totalFee)
+	if err := s.checkSwap(&exec, isToken0Out, &amountIn, &amountOut, &totalFee); err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: swapFee(amountIn, totalFee)},
-		Gas:            s.swapGas(exec),
-		SwapInfo: &SwapInfo{state: exec, now: now, isToken0Out: isToken0Out, amountIn: *amountIn,
-			amountOut: *amountOut},
-	}, nil
+	var fee uint256.Int
+	b := &calcAmountOutBacking{state: exec}
+	b.info = SwapInfo{state: &b.state, now: now, isToken0Out: isToken0Out, amountIn: amountIn, amountOut: amountOut}
+	b.out = pool.TokenAmount{Token: s.Info.Tokens[indexOut],
+		Amount: big256.ToBigBacked(&b.outBI, &b.outWords, &amountOut)}
+	b.fee = pool.TokenAmount{Token: s.Info.Tokens[indexIn],
+		Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, swapFee(&fee, &amountIn, &totalFee))}
+	b.res = pool.CalcAmountOutResult{TokenAmountOut: &b.out, Fee: &b.fee, Gas: s.swapGas(&exec), SwapInfo: &b.info}
+	return &b.res, nil
 }
 
-// liquidations returns the two states a swap at now sees: preview is what the executor prices on
-// (pair.getReservesAndFees = UniPoolPairGetters.previewReserves(block.timestamp): previewUpdateState, then
+// calcAmountOutBacking is a CalcAmountOut result and all it points to, the swap info and the state it carries
+// included, so that a quote allocates once, and only once it succeeds.
+type calcAmountOutBacking struct {
+	res                pool.CalcAmountOutResult
+	out, fee           pool.TokenAmount
+	outBI, feeBI       big.Int
+	outWords, feeWords [4]big.Word
+	info               SwapInfo
+	state              pairState
+}
+
+// liquidations writes to exec the state pair.swap checks the swap on at now (updateState, then
+// liquidateUntilStable with the vault withdrawals in sequence), and returns preview, the state the executor prices
+// on (pair.getReservesAndFees = UniPoolPairGetters.previewReserves(block.timestamp): previewUpdateState, then
 // previewLiquidation, one pass of computeLiquidation per side with each tick's collateral previewed
-// independently), and exec is the state pair.swap checks the swap on (updateState, then liquidateUntilStable with
-// the vault withdrawals in sequence). They differ only when a liquidation is pending.
-func (s *PoolSimulator) liquidations(now uint64) (preview, exec *pairState, err error) {
-	st, err := s.updatedState(now)
-	if err != nil {
-		return nil, nil, err
+// independently). preview is exec unless a liquidation is pending.
+func (s *PoolSimulator) liquidations(exec *pairState, now uint64) (preview *pairState, err error) {
+	if err := s.updatedState(exec, now); err != nil {
+		return nil, err
 	}
-	pending, err := st.pending()
+	pending, err := exec.pending()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !pending {
-		return st, st, nil
+		return exec, nil
 	}
-	previewState, execState := *st, *st
-	if _, err := previewState.liquidatePass(now, false); err != nil {
-		return nil, nil, err
+	preview = new(pairState)
+	*preview = *exec
+	if _, err := preview.liquidatePass(now, false); err != nil {
+		return nil, err
 	}
-	if err := execState.liquidateUntilStable(now); err != nil {
-		return nil, nil, err
+	if err := exec.liquidateUntilStable(now); err != nil {
+		return nil, err
 	}
-	return &previewState, &execState, nil
+	return preview, nil
 }
 
-// updatedState ports UniPoolPairState.updateState at now: the four virtual reserves projected
+// updatedState writes to st UniPoolPairState.updateState at now: the four virtual reserves projected
 // (Getters.previewVirtualReservesElapsed), the interest multipliers grown by the elapsed time
 // (calcInterestMultiplier) and the yield accumulators read from the vault (vault.getYieldAccumulator).
-func (s *PoolSimulator) updatedState(now uint64) (*pairState, error) {
+func (s *PoolSimulator) updatedState(st *pairState, now uint64) error {
 	if s.vaultPaused {
-		return nil, ErrVaultPaused
+		return ErrVaultPaused
 	}
-	st := &pairState{side: s.side, vault: s.vault}
+	*st = pairState{side: s.side, vault: s.vault, vr: s.projectVirtualReserves(now)}
 	st.reserve[0].Set(s.reserve0)
 	st.reserve[1].Set(s.reserve1)
 	st.totalBorrowed[0].Set(s.totalBorrowed0)
 	st.totalBorrowed[1].Set(s.totalBorrowed1)
-	v0In, v0Out, v1In, v1Out := s.projectVirtualReserves(now)
-	st.vr[vr0In].Set(v0In)
-	st.vr[vr0Out].Set(v0Out)
-	st.vr[vr1In].Set(v1In)
-	st.vr[vr1Out].Set(v1Out)
 
 	elapsed := now - min(now, s.lastUpdateTimestamp)
 	for i := range 2 {
 		side := &s.side[i]
 		if err := calcInterestMultiplier(&st.multiplier[i], elapsed, s.borrowLimitBps, &st.totalBorrowed[i],
 			&st.reserve[i], &side.InterestMultiplier, &side.Params); err != nil {
-			return nil, err
+			return err
 		}
 		// the loans of token i are collateralised in token 1-i
 		if err := st.vault[1-i].yieldAccumulator(&st.yieldAcc[i], now); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return st, nil
+	return nil
 }
 
 // effectiveReserves are the reserves UniPoolPairSwap.swap prices a direction on: effIn = max(VR in of the input
@@ -372,8 +381,9 @@ func (st *pairState) effectiveReserves(isToken0Out bool) (effIn, effOut *uint256
 }
 
 // checkSwap runs the checks UniPoolPairSwap.swap applies to (amountIn, amountOut) on the state left by
-// updateState and liquidateUntilStable, in the same order: the swap reverts on any of them.
-func (s *PoolSimulator) checkSwap(st *pairState, isToken0Out bool, amountIn, amountOut *uint256.Int) error {
+// updateState and liquidateUntilStable, in the same order: the swap reverts on any of them. totalFee is
+// feeLpBps + feePoolBps.
+func (s *PoolSimulator) checkSwap(st *pairState, isToken0Out bool, amountIn, amountOut, totalFee *uint256.Int) error {
 	// SwapParams.amountIn is a uint128
 	if amountIn.Gt(u128Max) {
 		return ErrInvalidAmountIn
@@ -402,9 +412,9 @@ func (s *PoolSimulator) checkSwap(st *pairState, isToken0Out bool, amountIn, amo
 	}
 
 	// _validateSpreads runs on the post-swap reserves and the virtual reserves left by the liquidations.
-	var newReserveIn, newReserveOut uint256.Int
-	netAmountIn := poolFeeNetIn(amountIn, s.feePoolBps)
-	if err := addU128(&newReserveIn, realIn, netAmountIn); err != nil {
+	var newReserveIn, newReserveOut, netAmountIn uint256.Int
+	poolFeeNetIn(&netAmountIn, amountIn, s.feePoolBps)
+	if err := addU128(&newReserveIn, realIn, &netAmountIn); err != nil {
 		return err
 	}
 	newReserveOut.Sub(realOut, amountOut)
@@ -412,13 +422,13 @@ func (s *PoolSimulator) checkSwap(st *pairState, isToken0Out bool, amountIn, amo
 		&st.vr[vr0In], &st.vr[vr0Out], &st.vr[vr1In], &st.vr[vr1Out]); err != nil {
 		return err
 	}
-	if err := checkK(effIn, effOut, amountIn, amountOut, new(uint256.Int).Add(s.feeLpBps, s.feePoolBps)); err != nil {
+	if err := checkK(effIn, effOut, amountIn, amountOut, totalFee); err != nil {
 		return err
 	}
 	// the storage update of swap writes VRin = effIn + netAmountIn, a checked uint128 add, when effIn != reserveIn
 	if !effIn.Eq(realIn) {
 		var vrIn uint256.Int
-		return addU128(&vrIn, effIn, netAmountIn)
+		return addU128(&vrIn, effIn, &netAmountIn)
 	}
 	return nil
 }
@@ -463,13 +473,13 @@ func (s *PoolSimulator) swapGas(st *pairState) int64 {
 	return s.gas + liquidationFirstTickGas + liquidationNextTickGas*int64(st.liquidatedTicks-1)
 }
 
-// poolFeeNetIn returns the input the swap credits to the reserve, as UniPoolPairSwap.swap computes it:
+// poolFeeNetIn writes to z the input the swap credits to the reserve, as UniPoolPairSwap.swap computes it:
 // poolFeeAmount = floor(amountIn * feePoolBps / BPS), netAmountIn = amountIn - poolFeeAmount. The pool
 // fee is rounded down, so the net input is rounded up.
-func poolFeeNetIn(amountIn, feePoolBps *uint256.Int) *uint256.Int {
+func poolFeeNetIn(z, amountIn, feePoolBps *uint256.Int) *uint256.Int {
 	var poolFee uint256.Int
 	poolFee.Mul(amountIn, feePoolBps).Div(&poolFee, bpsDivisorU)
-	return new(uint256.Int).Sub(amountIn, &poolFee)
+	return z.Sub(amountIn, &poolFee)
 }
 
 // CalcAmountIn is the exact-out counterpart of CalcAmountOut: given a desired amountOut, it returns the
@@ -483,42 +493,53 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrInvalidToken
 	}
 
-	amountOut, ok := swapAmount(tokenAmountOut.Amount)
-	if !ok {
+	var amountOut, totalFee uint256.Int
+	if !swapAmount(&amountOut, tokenAmountOut.Amount) {
 		return nil, ErrInvalidAmountOut
 	}
-
-	totalFee := new(uint256.Int).Add(s.feeLpBps, s.feePoolBps)
-	if totalFee.Cmp(bpsDivisorU) >= 0 {
+	if totalFee.Add(s.feeLpBps, s.feePoolBps).Cmp(bpsDivisorU) >= 0 {
 		return nil, ErrFeeExceedsMax
 	}
 
 	now := s.now()
-	preview, exec, err := s.liquidations(now)
+	var exec pairState
+	preview, err := s.liquidations(&exec, now)
 	if err != nil {
 		return nil, err
 	}
 	isToken0Out := indexOut == 0
-	amountIn, executorOut, err := s.executorAmountIn(preview, exec, isToken0Out, amountOut, totalFee)
-	if err != nil {
+	var amountIn, executorOut uint256.Int
+	if err := s.executorAmountIn(&amountIn, &executorOut, preview, &exec, isToken0Out, &amountOut,
+		&totalFee); err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: swapFee(amountIn, totalFee)},
-		Gas:           s.swapGas(exec),
-		SwapInfo: &SwapInfo{state: exec, now: now, isToken0Out: isToken0Out, amountIn: *amountIn,
-			amountOut: *executorOut},
-	}, nil
+	var fee uint256.Int
+	b := &calcAmountInBacking{state: exec}
+	b.info = SwapInfo{state: &b.state, now: now, isToken0Out: isToken0Out, amountIn: amountIn, amountOut: executorOut}
+	b.in = pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: big256.ToBigBacked(&b.inBI, &b.inWords, &amountIn)}
+	b.fee = pool.TokenAmount{Token: s.Info.Tokens[indexIn],
+		Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, swapFee(&fee, &amountIn, &totalFee))}
+	b.res = pool.CalcAmountInResult{TokenAmountIn: &b.in, Fee: &b.fee, Gas: s.swapGas(&exec), SwapInfo: &b.info}
+	return &b.res, nil
+}
+
+// calcAmountInBacking is calcAmountOutBacking for CalcAmountIn.
+type calcAmountInBacking struct {
+	res               pool.CalcAmountInResult
+	in, fee           pool.TokenAmount
+	inBI, feeBI       big.Int
+	inWords, feeWords [4]big.Word
+	info              SwapInfo
+	state             pairState
 }
 
 // maxAmountInSearch bounds the steps of executorAmountIn. Each step raises a strict lower bound of the answer,
 // so stopping only ever reports an exact-out swap as impossible.
 const maxAmountInSearch = 64
 
-// executorAmountIn returns the least amountIn whose CalcAmountOut covers amountOut, with that output: the
-// executor pays executorOut = getAmountOut(amountIn) on the preview, and pair.swap accepts it.
+// executorAmountIn writes to amountIn the least input whose CalcAmountOut covers amountOut, and to executorOut
+// that output: the executor pays executorOut = getAmountOut(amountIn) on the preview, and pair.swap accepts it.
 //
 // It starts at getAmountIn of amountOut on the preview (UniPoolPairSwap.getAmountIn, rounded up: the least
 // input whose executor output covers amountOut). Every check of pair.swap but K only tightens as the input and
@@ -526,35 +547,35 @@ const maxAmountInSearch = 64
 // after the liquidations (both are the same inequality on effIn*BPS + in*(BPS-fee)); when it fails for the
 // executor's out, no input below getAmountIn(out) on that state passes, which is the next candidate. Without a
 // pending cascade the two states give the same reserves and the first candidate passes K.
-func (s *PoolSimulator) executorAmountIn(preview, exec *pairState, isToken0Out bool,
-	amountOut, totalFee *uint256.Int) (amountIn, executorOut *uint256.Int, err error) {
+func (s *PoolSimulator) executorAmountIn(amountIn, executorOut *uint256.Int, preview, exec *pairState,
+	isToken0Out bool, amountOut, totalFee *uint256.Int) error {
 	effIn, effOut := preview.effectiveReserves(isToken0Out)
 	// getAmountIn is only defined below the effective output reserve.
 	if amountOut.Cmp(effOut) >= 0 {
-		return nil, nil, ErrInsufficientSwapLiquidity
+		return ErrInsufficientSwapLiquidity
 	}
 	execIn, execOut := exec.effectiveReserves(isToken0Out)
-	amountIn = getAmountInRoundUp(new(uint256.Int), amountOut, effIn, effOut, totalFee)
+	getAmountInRoundUp(amountIn, amountOut, effIn, effOut, totalFee)
 	var twoAbove uint256.Int
 	for range maxAmountInSearch {
 		if amountIn.Sign() <= 0 {
-			return nil, nil, ErrInvalidAmountIn
+			return ErrInvalidAmountIn
 		}
-		executorOut = getAmountOut(amountIn, effIn, effOut, totalFee)
-		if err = s.checkSwap(exec, isToken0Out, amountIn, executorOut); !errors.Is(err, ErrInvalidK) {
-			return amountIn, executorOut, err
+		getAmountOut(executorOut, amountIn, effIn, effOut, totalFee)
+		if err := s.checkSwap(exec, isToken0Out, amountIn, executorOut, totalFee); !errors.Is(err, ErrInvalidK) {
+			return err
 		}
 		// With p(in) and x(in) the real-valued outputs on the preview and on the liquidated state, p - x >= 1
 		// is a quadratic in in that is negative at 0; when the preview's out reserve is the larger,
 		// it has a single positive root, so once p - x > 1 (outputs 2 apart) K fails for every larger input.
 		if effOut.Gt(execOut) &&
-			executorOut.Cmp(twoAbove.AddUint64(getAmountOut(amountIn, execIn, execOut, totalFee), 2)) >= 0 {
-			return nil, nil, ErrInvalidK
+			executorOut.Cmp(getAmountOut(&twoAbove, amountIn, execIn, execOut, totalFee).AddUint64(&twoAbove, 2)) >= 0 {
+			return ErrInvalidK
 		}
 		// executorOut < execOut here: checkSwap checks it before K
-		amountIn = getAmountInRoundUp(new(uint256.Int), executorOut, execIn, execOut, totalFee)
+		getAmountInRoundUp(amountIn, executorOut, execIn, execOut, totalFee)
 	}
-	return nil, nil, ErrInvalidK
+	return ErrInvalidK
 }
 
 // getAmountInRoundUp ports UniPoolPairSwap.getAmountIn, rounded up by its fullMulDivUpChecked:
@@ -631,18 +652,19 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	if info.isToken0Out {
 		in, out, vrIn, vrOut = 1, 0, vr1In, vr0Out
 	}
-	netAmountIn := poolFeeNetIn(&info.amountIn, s.feePoolBps)
+	var netAmountIn uint256.Int
+	poolFeeNetIn(&netAmountIn, &info.amountIn, s.feePoolBps)
 	// swap compares with the pre-swap reserves: take the effective reserves by value before writing
-	effIn, effOut := st.effectiveReserves(info.isToken0Out)
-	effIn, effOut = new(uint256.Int).Set(effIn), new(uint256.Int).Set(effOut)
+	effInP, effOutP := st.effectiveReserves(info.isToken0Out)
+	effIn, effOut := *effInP, *effOutP
 	oldReserveIn, oldReserveOut := st.reserve[in], st.reserve[out]
-	st.reserve[in].Add(&oldReserveIn, netAmountIn)
+	st.reserve[in].Add(&oldReserveIn, &netAmountIn)
 	st.reserve[out].Sub(&oldReserveOut, &info.amountOut)
 	if !effIn.Eq(&oldReserveIn) {
-		st.vr[vrIn].Add(effIn, netAmountIn)
+		st.vr[vrIn].Add(&effIn, &netAmountIn)
 	}
 	if !effOut.Eq(&oldReserveOut) {
-		st.vr[vrOut].Sub(effOut, &info.amountOut)
+		st.vr[vrOut].Sub(&effOut, &info.amountOut)
 	}
 
 	s.reserve0 = new(uint256.Int).Set(&st.reserve[0])
@@ -675,41 +697,48 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 //	if elapsed >= decay : VR  = reserve
 //	else                : VR  = (VR_stored*(decay-elapsed) + reserve*elapsed) / decay
 //
-// We use *uint256.Int to stay within the contract's domain (uint128 reserves,
-// uint128 VRs, decay <= a few minutes — no overflow risk in the multiplications).
-func (s *PoolSimulator) projectVirtualReserves(now uint64) (vr0In, vr0Out, vr1In, vr1Out *uint256.Int) {
+// The reserves and virtual reserves are uint128 and the decay a uint64, so the products fit 256 bits. The four
+// virtual reserves are returned by value, indexed by vr0In, vr0Out, vr1In and vr1Out.
+func (s *PoolSimulator) projectVirtualReserves(now uint64) (vr [4]uint256.Int) {
 	// Match the contract's three-way split in previewVirtualReservesElapsed:
 	//   elapsed == 0          -> stored VRs (no time passed)
 	//   elapsed >= priceDecay -> VR == reserve (fully converged; covers decay==0)
 	//   else                  -> linear interpolation
 	if now <= s.lastUpdateTimestamp {
-		return new(uint256.Int).Set(s.vr0In), new(uint256.Int).Set(s.vr0Out),
-			new(uint256.Int).Set(s.vr1In), new(uint256.Int).Set(s.vr1Out)
+		vr[vr0In].Set(s.vr0In)
+		vr[vr0Out].Set(s.vr0Out)
+		vr[vr1In].Set(s.vr1In)
+		vr[vr1Out].Set(s.vr1Out)
+		return vr
 	}
 	elapsed := now - s.lastUpdateTimestamp
 	if s.priceDecay == 0 || elapsed >= s.priceDecay {
-		return new(uint256.Int).Set(s.reserve0), new(uint256.Int).Set(s.reserve0),
-			new(uint256.Int).Set(s.reserve1), new(uint256.Int).Set(s.reserve1)
+		vr[vr0In].Set(s.reserve0)
+		vr[vr0Out].Set(s.reserve0)
+		vr[vr1In].Set(s.reserve1)
+		vr[vr1Out].Set(s.reserve1)
+		return vr
 	}
 
-	decay := uint256.NewInt(s.priceDecay)
-	elapsedU := uint256.NewInt(elapsed)
-	diffU := new(uint256.Int).Sub(decay, elapsedU)
+	var decay, elapsedU, diff, r0Elapsed, r1Elapsed uint256.Int
+	decay.SetUint64(s.priceDecay)
+	elapsedU.SetUint64(elapsed)
+	diff.Sub(&decay, &elapsedU)
+	r0Elapsed.Mul(&elapsedU, s.reserve0)
+	r1Elapsed.Mul(&elapsedU, s.reserve1)
 
-	r0Elapsed := new(uint256.Int).Mul(elapsedU, s.reserve0)
-	r1Elapsed := new(uint256.Int).Mul(elapsedU, s.reserve1)
-
-	vr0In = interpolate(s.vr0In, diffU, r0Elapsed, decay)
-	vr0Out = interpolate(s.vr0Out, diffU, r0Elapsed, decay)
-	vr1In = interpolate(s.vr1In, diffU, r1Elapsed, decay)
-	vr1Out = interpolate(s.vr1Out, diffU, r1Elapsed, decay)
-	return
+	interpolate(&vr[vr0In], s.vr0In, &diff, &r0Elapsed, &decay)
+	interpolate(&vr[vr0Out], s.vr0Out, &diff, &r0Elapsed, &decay)
+	interpolate(&vr[vr1In], s.vr1In, &diff, &r1Elapsed, &decay)
+	interpolate(&vr[vr1Out], s.vr1Out, &diff, &r1Elapsed, &decay)
+	return vr
 }
 
-func interpolate(vrStored, diff, reserveElapsed, decay *uint256.Int) *uint256.Int {
-	tmp := new(uint256.Int).Mul(vrStored, diff)
-	tmp.Add(tmp, reserveElapsed)
-	return tmp.Div(tmp, decay)
+// interpolate writes (vrStored * diff + reserveElapsed) / decay to z.
+func interpolate(z, vrStored, diff, reserveElapsed, decay *uint256.Int) {
+	z.Mul(vrStored, diff)
+	z.Add(z, reserveElapsed)
+	z.Div(z, decay)
 }
 
 // getAmountOut is the port of UniPoolPairSwap.getAmountOut (CPMM with bps fees):
@@ -718,17 +747,16 @@ func interpolate(vrStored, diff, reserveElapsed, decay *uint256.Int) *uint256.In
 //	amountOut       = reserveOut.fullMulDivChecked(amountInWithFee, reserveIn * BPS + amountInWithFee)
 //
 // amountIn and the reserves are uint128, so amountInWithFee and the denominator fit 256 bits and the product takes
-// the 512-bit path, as fullMulDiv does; the result is below reserveOut.
-func getAmountOut(amountIn, reserveIn, reserveOut, totalFee *uint256.Int) *uint256.Int {
+// the 512-bit path, as fullMulDiv does; the result, written to z, is below reserveOut.
+func getAmountOut(z, amountIn, reserveIn, reserveOut, totalFee *uint256.Int) *uint256.Int {
 	var amountInWithFee, denominator uint256.Int
 	amountInWithFee.Sub(bpsDivisorU, totalFee).Mul(&amountInWithFee, amountIn)
 	denominator.Mul(reserveIn, bpsDivisorU).Add(&denominator, &amountInWithFee)
-	amountOut := new(uint256.Int)
 	if denominator.IsZero() {
-		return amountOut
+		return z.Clear()
 	}
-	amountOut.MulDivOverflow(reserveOut, &amountInWithFee, &denominator)
-	return amountOut
+	z.MulDivOverflow(reserveOut, &amountInWithFee, &denominator)
+	return z
 }
 
 func max256(a, b *uint256.Int) *uint256.Int {

@@ -213,7 +213,8 @@ func (a *liveArbitrum) executorAmountOut(pair string, block uint64, isToken0Out 
 	if isToken0Out {
 		effIn, effOut = max256(u(vr.VirtualReserve1In), u(rf.Reserve1)), min256(u(vr.VirtualReserve0Out), u(rf.Reserve0))
 	}
-	return getAmountOut(u(amountIn), effIn, effOut, uint256.NewInt(uint64(rf.FeeLpBps)+uint64(rf.FeePoolBps))).ToBig()
+	return getAmountOut(new(uint256.Int), u(amountIn), effIn, effOut,
+		uint256.NewInt(uint64(rf.FeeLpBps)+uint64(rf.FeePoolBps))).ToBig()
 }
 
 // trackAt tracks pool and pins the simulator's clock to the timestamp of the block it read.
