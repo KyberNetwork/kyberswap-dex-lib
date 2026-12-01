@@ -1,0 +1,178 @@
+[
+  {
+    "Name": "AERO/USDC",
+    "Pool": {
+      "address": "0x92e2956836548476bf613bb12b80350f22d715075003ee261800e9484ad83e2c",
+      "exchange": "uniswap-v4-aero-metadex03-volatile",
+      "type": "uniswap-v4",
+      "timestamp": 1796148954,
+      "reserves": [
+        "28341721106315362745480926",
+        "11403510298320"
+      ],
+      "tokens": [
+        {
+          "address": "0x3f5bf3edac59d650d8fdf9657a71f2f904a3a4ee",
+          "symbol": "AERO",
+          "decimals": 18,
+          "swappable": true
+        },
+        {
+          "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "symbol": "USDC",
+          "decimals": 6,
+          "swappable": true
+        }
+      ],
+      "blockNumber": 64792893
+    },
+    "StaticExtra": {
+      "fee": 8388608,
+      "tS": 1,
+      "hooks": "0x2ea1e1cdced53281397ed8a7d768b97bbe6b2888"
+    },
+    "Extra": {
+      "liquidity": 0,
+      "sqrtPriceX96": 79228162514264337593543950336,
+      "tickSpacing": 1,
+      "tick": 0,
+      "ticks": [],
+      "sB": 64792893,
+      "pF": 0,
+      "hX": {
+        "p": "0xf634058dc94e6bf8e828e27621320c423bc8b18e",
+        "s": {
+          "r": [
+            "28341721106315362745480926",
+            "11403510298320"
+          ]
+        },
+        "f": 100,
+        "bf": [
+          31,
+          31
+        ]
+      }
+    },
+    "Quotes": [
+      {
+        "ZeroForOne": true,
+        "Amount": "28341721106315362745",
+        "Output": "11367012"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "2834172110631536274548",
+        "Output": "1136588953"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "283417211063153627454809",
+        "Output": "112548232673"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "11403510",
+        "Output": "28251009671593179968"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "1140351029",
+        "Output": "2824822030373545676928"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "114035102983",
+        "Output": "279721817053003484328857"
+      }
+    ]
+  },
+  {
+    "Name": "WETH/VVV",
+    "Pool": {
+      "address": "0x13962fc6b01d2894daacb9e6979fa50a97abf71a4b2fd4726e49085eae08597e",
+      "exchange": "uniswap-v4-aero-metadex03-volatile",
+      "type": "uniswap-v4",
+      "timestamp": 1796148954,
+      "reserves": [
+        "2276851887683379329636",
+        "153503507895633614806063"
+      ],
+      "tokens": [
+        {
+          "address": "0x4200000000000000000000000000000000000006",
+          "symbol": "WETH",
+          "decimals": 18,
+          "swappable": true
+        },
+        {
+          "address": "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf",
+          "symbol": "VVV",
+          "decimals": 18,
+          "swappable": true
+        }
+      ],
+      "blockNumber": 64792893
+    },
+    "StaticExtra": {
+      "fee": 8388608,
+      "tS": 1,
+      "hooks": "0x2ea1e1cdced53281397ed8a7d768b97bbe6b2888"
+    },
+    "Extra": {
+      "liquidity": 0,
+      "sqrtPriceX96": 79228162514264337593543950336,
+      "tickSpacing": 1,
+      "tick": 0,
+      "ticks": [],
+      "sB": 64792893,
+      "pF": 0,
+      "hX": {
+        "p": "0xcfc7dc24e9d302976f0b1efb90a4d9b22b54b2a5",
+        "s": {
+          "r": [
+            "2276851887683379329636",
+            "153503507895633614806063"
+          ]
+        },
+        "f": 100,
+        "bf": [
+          30,
+          30
+        ]
+      }
+    },
+    "Quotes": [
+      {
+        "ZeroForOne": true,
+        "Amount": "2276851887683379",
+        "Output": "153027540503751624"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "227685188768337932",
+        "Output": "15301243773216762207"
+      },
+      {
+        "ZeroForOne": true,
+        "Amount": "22768518876833793296",
+        "Output": "1515170679051947278571"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "153503507895633614",
+        "Output": "2269792066904436"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "15350350789563361480",
+        "Output": "226956805395214813"
+      },
+      {
+        "ZeroForOne": false,
+        "Amount": "1535035078956336148060",
+        "Output": "22473878727953574450"
+      }
+    ]
+  }
+]
