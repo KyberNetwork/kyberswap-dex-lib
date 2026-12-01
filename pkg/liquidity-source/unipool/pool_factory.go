@@ -25,7 +25,7 @@ type PoolFactory struct {
 }
 
 func NewPoolFactory(config *Config) (*PoolFactory, error) {
-	if err := config.validate(false); err != nil {
+	if err := config.validate(); err != nil {
 		return nil, err
 	}
 	return &PoolFactory{config: config, factory: common.HexToAddress(config.FactoryAddress)}, nil

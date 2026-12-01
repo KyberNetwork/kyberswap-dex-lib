@@ -30,7 +30,7 @@ type (
 var _ = poollist.RegisterFactoryCE1(DexType, NewPoolsListUpdater)
 
 func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolsListUpdater, error) {
-	if err := cfg.validate(true); err != nil {
+	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
 	return &PoolsListUpdater{config: cfg, ethrpcClient: ethrpcClient}, nil
@@ -53,7 +53,11 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		logger.WithFields(logger.Fields{"dex_id": dexID, "err": err}).Warn("getOffset failed")
 	}
 
-	batchSize := u.getBatchSize(allPairsLength, u.config.NewPoolLimit, offset)
+	limit := u.config.NewPoolLimit
+	if limit <= 0 {
+		limit = defaultNewPoolLimit
+	}
+	batchSize := u.getBatchSize(allPairsLength, limit, offset)
 
 	pairAddresses, err := u.listPairAddresses(ctx, offset, batchSize)
 	if err != nil {

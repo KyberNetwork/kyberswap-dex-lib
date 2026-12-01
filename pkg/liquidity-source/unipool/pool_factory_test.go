@@ -189,7 +189,8 @@ func TestPoolFactory_SupportedEventTopics(t *testing.T) {
 }
 
 // Every address comes from the consumer's properties: a missing or malformed factory address fails the
-// construction of the decoder, the lister and the tracker, and the lister needs a positive page size.
+// construction of the decoder, the lister and the tracker. A missing page size does not: the lister then reads
+// pages of defaultNewPoolLimit pairs (TestPoolsListUpdater_DefaultPage).
 func TestConfig_Validated(t *testing.T) {
 	t.Parallel()
 	for _, factory := range []string{"", "0x1234", "factory", "0x0000000000000000000000000000000000000000",
@@ -204,7 +205,7 @@ func TestConfig_Validated(t *testing.T) {
 	for _, limit := range []int{0, -1} {
 		_, err := NewPoolsListUpdater(&Config{DexID: testDexID, FactoryAddress: testFactoryAddress,
 			NewPoolLimit: limit}, nil)
-		assert.ErrorIs(t, err, ErrInvalidConfig, "newPoolLimit %d", limit)
+		assert.NoError(t, err, "newPoolLimit %d", limit)
 	}
 	lister, err := NewPoolsListUpdater(&Config{DexID: testDexID, FactoryAddress: strings.ToUpper(testFactoryAddress),
 		NewPoolLimit: 1}, nil)

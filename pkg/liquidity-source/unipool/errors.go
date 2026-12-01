@@ -32,7 +32,7 @@ var (
 	// ErrVaultPaused is a vault whose getYieldAccumulator reverts, as every vault call does once the vault is
 	// upgraded to UniPoolPause: updateState calls it on every swap, so every swap reverts.
 	ErrVaultPaused = errors.New("vault paused")
-	// ErrInvalidConfig is a Config without a well-formed factory address, or a lister without a positive page.
+	// ErrInvalidConfig is a Config without a well-formed factory address.
 	ErrInvalidConfig = errors.New("invalid config")
 	// ErrInvalidPair is a factory index below getAllPairsLength that returned no pair.
 	ErrInvalidPair = errors.New("invalid pair")

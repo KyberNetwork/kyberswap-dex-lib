@@ -99,3 +99,19 @@ func TestPoolsListUpdater_FailedIndexKeepsTheOffset(t *testing.T) {
 	assert.Empty(t, listed)
 	assert.Equal(t, 2, offset)
 }
+
+// A config without a positive newPoolLimit lists the factory's pairs by pages of defaultNewPoolLimit, instead of
+// listing nothing.
+func TestPoolsListUpdater_DefaultPage(t *testing.T) {
+	t.Parallel()
+	stub := testutil.NewMulticallStub(t, testutil.RecordedCalls(t, arbFactoryAt528996196(t))).At(528996196, 1796080000)
+	for _, limit := range []int{0, -1} {
+		lister, err := NewPoolsListUpdater(&Config{DexID: DexType, FactoryAddress: uniPoolArbFactoryAddr,
+			NewPoolLimit: limit}, stub.Client())
+		require.NoError(t, err)
+		listed, offset, err := listPage(t, lister, 0)
+		require.NoError(t, err)
+		assert.Len(t, listed, 2, "newPoolLimit %d", limit)
+		assert.Equal(t, 2, offset, "newPoolLimit %d", limit)
+	}
+}

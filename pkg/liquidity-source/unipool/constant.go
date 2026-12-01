@@ -53,6 +53,9 @@ const (
 
 	// maxCallsPerMulticall bounds the per-tick reads of one multicall.
 	maxCallsPerMulticall = 300
+
+	// defaultNewPoolLimit is the page of factory pairs the lister reads when the config sets none.
+	defaultNewPoolLimit = 100
 )
 
 // Pair storage the tracker reads without a getter (IUniPoolPair.Storage at UniPoolPairUtils.STORAGE_MAIN).
