@@ -33,7 +33,8 @@ type PoolSimulator struct {
 	extra       Extra
 	staticExtra StaticExtra
 
-	dMemo *dMemo `msgpack:"-"` // last current-state D (d_memo.go); not encoded, a decoded simulator runs without it
+	dCache dCache       `msgpack:"-"` // D of the current state (d_cache.go); a decoded simulator solves D per quote
+	now    func() int64 `msgpack:"-"` // test clock; nil means time.Now
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -155,7 +156,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 	sim.numTokens = numTokens
 	sim.numTokensU256.SetUint64(uint64(numTokens))
-	sim.dMemo = &dMemo{}
+	sim.cacheD()
 	return sim, nil
 }
 
@@ -274,6 +275,7 @@ func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			t.reserves[i].Sub(&t.reserves[i], number.SetFromBig(outputAmount))
 		}
 	}
+	t.cacheD()
 }
 
 func (t *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
