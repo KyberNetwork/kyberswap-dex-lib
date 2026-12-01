@@ -1,6 +1,7 @@
 package plain
 
 import (
+	"slices"
 	"sync/atomic"
 
 	"github.com/holiman/uint256"
@@ -24,15 +25,7 @@ type dMemo struct {
 }
 
 func (e *dMemoEntry) matches(xp []uint256.Int, a, aPrecision *uint256.Int) bool {
-	if len(e.xp) != len(xp) || !e.a.Eq(a) || !e.aPrecision.Eq(aPrecision) {
-		return false
-	}
-	for i := range xp {
-		if !e.xp[i].Eq(&xp[i]) {
-			return false
-		}
-	}
-	return true
+	return e.a == *a && e.aPrecision == *aPrecision && slices.Equal(e.xp, xp)
 }
 
 // getDCurrent is getD for the pool's current-state xp, memoized. Use it only where xp is built from the current
@@ -49,11 +42,6 @@ func (t *PoolSimulator) getDCurrent(xp []uint256.Int, a *uint256.Int, D *uint256
 	if err := t.getD(xp, a, D); err != nil {
 		return err
 	}
-	e := &dMemoEntry{xp: make([]uint256.Int, len(xp))}
-	copy(e.xp, xp)
-	e.a.Set(a)
-	e.aPrecision.Set(aPrecision)
-	e.d.Set(D)
-	t.dMemo.last.Store(e)
+	t.dMemo.last.Store(&dMemoEntry{xp: slices.Clone(xp), a: *a, aPrecision: *aPrecision, d: *D})
 	return nil
 }
