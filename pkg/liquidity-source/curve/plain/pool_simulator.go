@@ -69,6 +69,9 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &sim.staticExtra); err != nil {
 		return nil, err
 	}
+	if sim.staticExtra.APrecision == nil || sim.staticExtra.APrecision.IsZero() {
+		return nil, ErrInvalidAPrecision
+	}
 
 	if err := json.Unmarshal([]byte(entityPool.Extra), &sim.extra); err != nil {
 		return nil, err

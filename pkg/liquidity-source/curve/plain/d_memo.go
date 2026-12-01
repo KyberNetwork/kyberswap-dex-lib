@@ -31,10 +31,10 @@ func (e *dMemoEntry) matches(xp []uint256.Int, a, aPrecision *uint256.Int) bool 
 // getDCurrent is getD for the pool's current-state xp, memoized. Use it only where xp is built from the current
 // reserves, so that varying trial balances (D1, D2) do not evict the shared entry.
 func (t *PoolSimulator) getDCurrent(xp []uint256.Int, a *uint256.Int, D *uint256.Int) error {
-	if t.dMemo == nil || a == nil {
+	aPrecision := t.staticExtra.APrecision
+	if t.dMemo == nil || a == nil || aPrecision == nil {
 		return t.getD(xp, a, D)
 	}
-	aPrecision := t.staticExtra.APrecision
 	if e := t.dMemo.last.Load(); e != nil && e.matches(xp, a, aPrecision) {
 		D.Set(&e.d)
 		return nil
