@@ -32,6 +32,8 @@ type PoolSimulator struct {
 
 	extra       Extra
 	staticExtra StaticExtra
+
+	dMemo *dMemo // last current-state D; see d_memo.go
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -150,6 +152,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 	sim.numTokens = numTokens
 	sim.numTokensU256.SetUint64(uint64(numTokens))
+	sim.dMemo = &dMemo{}
 	return sim, nil
 }
 

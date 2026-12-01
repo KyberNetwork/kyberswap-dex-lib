@@ -172,7 +172,7 @@ func (t *PoolSimulator) getY(
 	if dCached != nil {
 		d.Set(dCached)
 	} else {
-		err := t.getD(xp, a, &d)
+		err := t.getDCurrent(xp, a, &d)
 		if err != nil {
 			return err
 		}
@@ -477,7 +477,7 @@ func (t *PoolSimulator) CalculateWithdrawOneCoinU256(
 	var amp = t._A()
 	var xp = xpMem(t.extra.RateMultipliers, t.reserves)
 	var D0, newY, newYD uint256.Int
-	err := t.getD(xp, amp, &D0)
+	err := t.getDCurrent(xp, amp, &D0)
 	if err != nil {
 		return err
 	}
@@ -543,7 +543,7 @@ func (t *PoolSimulator) CalculateTokenAmountU256(
 	var numTokens = len(t.Info.Tokens)
 	var a = t._A()
 	var d0, d1, d2 uint256.Int
-	err := t.get_D_mem(t.extra.RateMultipliers, t.reserves, a, &d0)
+	err := t.getDCurrent(xpMem(t.extra.RateMultipliers, t.reserves), a, &d0)
 	if err != nil {
 		return err
 	}
@@ -616,7 +616,7 @@ func (t *PoolSimulator) AddLiquidityU256(amounts []uint256.Int) (*uint256.Int, e
 		old_balances[i].Set(&t.reserves[i])
 	}
 	var D0, D1, D2 uint256.Int
-	err := t.get_D_mem(t.extra.RateMultipliers, old_balances, amp, &D0)
+	err := t.getDCurrent(xpMem(t.extra.RateMultipliers, old_balances), amp, &D0)
 	if err != nil {
 		return nil, err
 	}
@@ -719,7 +719,7 @@ func (t *PoolSimulator) GetVirtualPriceU256(vPrice, D *uint256.Int) error {
 	}
 	var xp = xpMem(t.extra.RateMultipliers, t.reserves)
 	var A = t._A()
-	var err = t.getD(xp, A, D)
+	var err = t.getDCurrent(xp, A, D)
 	if err != nil {
 		return err
 	}
