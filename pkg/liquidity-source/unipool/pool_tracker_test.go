@@ -133,7 +133,7 @@ func readFixturePool(t *testing.T, path string) entity.Pool {
 // alone in a way the simulator projects.
 func TestPoolTracker_NextUpdateAt(t *testing.T) {
 	t.Parallel()
-	tracker, err := NewPoolTracker(&Config{}, nil)
+	tracker, err := NewPoolTracker(&Config{FactoryAddress: uniPoolArbFactoryAddr}, nil)
 	require.NoError(t, err)
 
 	// EV/USD₮0: EV loans collateralised in USD₮0, held on Aave
@@ -161,7 +161,7 @@ func TestPoolTracker_NextUpdateAt(t *testing.T) {
 // The vault is the pool's dependency; its registration survives the refreshes.
 func TestPoolTracker_Dependencies(t *testing.T) {
 	t.Parallel()
-	tracker, err := NewPoolTracker(&Config{}, nil)
+	tracker, err := NewPoolTracker(&Config{FactoryAddress: uniPoolArbFactoryAddr}, nil)
 	require.NoError(t, err)
 	p := readFixturePool(t, kyberTxFixture)
 

@@ -51,7 +51,8 @@ type Lending struct {
 	Sides [2]LendingSide `json:"sides"`
 	// Vault[i] is the vault record of token i, the collateral of the loans of token 1-i
 	Vault [2]VaultAsset `json:"vault"`
-	// VaultPaused is set when the vault does not answer (upgraded to UniPoolPause): every swap reverts then.
+	// VaultPaused is set when the vault's getYieldAccumulator reverts, as every vault call does once the vault is
+	// upgraded to UniPoolPause: every swap reverts then. The vault records are not read.
 	VaultPaused bool `json:"vaultPaused,omitempty"`
 }
 

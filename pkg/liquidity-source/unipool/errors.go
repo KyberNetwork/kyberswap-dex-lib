@@ -29,8 +29,13 @@ var (
 	ErrLendingStateMissing = errors.New("lending state missing")
 	// ErrInvalidLendingState is a loan book that the pair cannot hold.
 	ErrInvalidLendingState = errors.New("invalid lending state")
-	// ErrVaultPaused is a vault that does not answer: updateState calls it on every swap.
+	// ErrVaultPaused is a vault whose getYieldAccumulator reverts, as every vault call does once the vault is
+	// upgraded to UniPoolPause: updateState calls it on every swap, so every swap reverts.
 	ErrVaultPaused = errors.New("vault paused")
+	// ErrInvalidConfig is a Config without a well-formed factory address, or a lister without a positive page.
+	ErrInvalidConfig = errors.New("invalid config")
+	// ErrInvalidPair is a factory index below getAllPairsLength that returned no pair.
+	ErrInvalidPair = errors.New("invalid pair")
 	// The reverts of UniPoolVault.withdrawTick, TickMath and Aave a liquidation can hit.
 	ErrVaultInvalidTick          = errors.New("UniPoolVaultInvalidTick")
 	ErrVaultAssetIsPaused        = errors.New("UniPoolVaultAssetIsPaused")

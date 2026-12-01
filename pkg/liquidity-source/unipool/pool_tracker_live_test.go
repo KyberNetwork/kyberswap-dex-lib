@@ -15,6 +15,8 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	utilabi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Live checks of the tracker and of the liquidation replay against the deployed pairs. They need an archive
@@ -82,9 +84,12 @@ func TestTrackerLive_ReplaysTheExecutorPreview(t *testing.T) {
 		t.Run(chain.env, func(t *testing.T) {
 			client := liveClient(t, chain.env)
 			cfg := &Config{DexID: DexType, FactoryAddress: chain.factory, NewPoolLimit: 100}
-			pools, _, err := NewPoolsListUpdater(cfg, client).GetNewPools(context.Background(), nil)
+			lister, err := NewPoolsListUpdater(cfg, client)
 			require.NoError(t, err)
-			tracker, _ := NewPoolTracker(cfg, client)
+			pools, _, err := lister.GetNewPools(context.Background(), nil)
+			require.NoError(t, err)
+			tracker, err := NewPoolTracker(cfg, client)
+			require.NoError(t, err)
 			for _, p := range pools {
 				p, err := tracker.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
 				require.NoError(t, err, p.Address)
@@ -153,15 +158,18 @@ func TestTrackerLive_RecordFixtures(t *testing.T) {
 		{"BSC_RPC_URL", liveChains[2].factory, bscUSDTBTCBPair, bscWithdrawAllFixture, 134719108},
 	} {
 		client := liveClient(t, f.env)
-		cfg := &Config{DexID: DexType, FactoryAddress: f.factory}
-		pools, err := NewPoolsListUpdater(cfg, client).initPools(context.Background(),
-			[]common.Address{common.HexToAddress(f.pair)})
+		cfg := &Config{DexID: DexType, FactoryAddress: f.factory, NewPoolLimit: 1}
+		lister, err := NewPoolsListUpdater(cfg, client)
+		require.NoError(t, err)
+		pools, err := lister.initPools(context.Background(), []common.Address{common.HexToAddress(f.pair)})
 		require.NoError(t, err)
 		p := pools[0]
-		tracker, _ := NewPoolTracker(cfg, client)
-		static, err := tracker.staticExtra(context.Background(), p)
+		tracker, err := NewPoolTracker(cfg, client)
 		require.NoError(t, err)
-		state, err := tracker.fetchState(context.Background(), p, static, new(big.Int).SetUint64(f.block))
+		block := new(big.Int).SetUint64(f.block)
+		static, err := tracker.staticExtra(context.Background(), p, block)
+		require.NoError(t, err)
+		state, err := tracker.fetchState(context.Background(), p, static, block)
 		require.NoError(t, err)
 		require.NoError(t, writePoolState(&p, state, static))
 		p.BlockNumber, p.Timestamp = f.block, 0
@@ -169,6 +177,41 @@ func TestTrackerLive_RecordFixtures(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(f.file, append(b, '\n'), 0o600))
 	}
+}
+
+// TestTrackerLive_RecordRPC writes testdata/arbitrum_weth_usdt0_rpc.json: what the arbitrum node answers to the
+// refresh of the WETH/USD₮0 pair found from its PairCreated log, through Multicall3. Run with UNIPOOL_RECORD=1.
+func TestTrackerLive_RecordRPC(t *testing.T) {
+	if os.Getenv("UNIPOOL_RECORD") == "" {
+		t.Skip("UNIPOOL_RECORD not set")
+	}
+	url := testutil.LiveURL(t, "ARBITRUM_RPC_URL")
+	recorder := &rpcRecorder{rec: &rpcRecording{Calls: map[string]string{}, Storage: map[string]string{}}}
+	live := testutil.DialLiveVia(t, url, recorder)
+	tracker, err := NewPoolTracker(&Config{DexID: DexType, FactoryAddress: uniPoolArbFactoryAddr}, live.Ethrpc)
+	require.NoError(t, err)
+	p, err := tracker.GetNewPoolState(context.Background(), *pairCreatedWethUsdt0(t), pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	require.NoError(t, recorder.err)
+
+	rec := recorder.rec
+	rec.Head = p.BlockNumber
+	head := new(big.Int).SetUint64(rec.Head)
+	plain := testutil.DialLive(t, url)
+	header, err := plain.Eth.HeaderByNumber(context.Background(), head)
+	require.NoError(t, err)
+	rec.Timestamp = header.Time
+	var multicallBlock *big.Int
+	_, err = plain.Ethrpc.NewRequest().SetBlockNumber(head).AddCall(&ethrpc.Call{ABI: utilabi.Multicall3ABI,
+		Target: testutil.Multicall3.Hex(), Method: "getBlockNumber"}, []any{&multicallBlock}).Call()
+	require.NoError(t, err)
+	rec.MulticallBlock = multicallBlock.Uint64()
+
+	b, err := json.MarshalIndent(rec, "", " ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(wethUsdt0RPCFixture, append(b, '\n'), 0o600))
+	t.Logf("head %d (multicall block %d): %d calls, %d storage reads", rec.Head, rec.MulticallBlock,
+		len(rec.Calls), len(rec.Storage))
 }
 
 // tickHash must be the vault's calcTickHash, which keys the tick shares the tracker reads.

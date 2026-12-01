@@ -35,6 +35,9 @@ type PoolTracker struct {
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
 
 func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, error) {
+	if err := config.validate(false); err != nil {
+		return nil, err
+	}
 	return &PoolTracker{config: config, ethrpcClient: ethrpcClient}, nil
 }
 
@@ -65,10 +68,6 @@ func (t *PoolTracker) GetNewPoolState(
 	start := time.Now()
 	logger.WithFields(logger.Fields{"pool_id": p.Address}).Info("Started getting new pool state")
 
-	staticExtra, err := t.staticExtra(ctx, p)
-	if err != nil {
-		return p, err
-	}
 	// eth_blockNumber, not the multicall's block.number, which is the L1 block on Arbitrum: every read below is
 	// pinned to it, storage reads included
 	blockNumber, err := t.ethrpcClient.GetBlockNumber(ctx)
@@ -83,8 +82,13 @@ func (t *PoolTracker) GetNewPoolState(
 		}).Info("skip update: data block number is less than current pool block number")
 		return p, nil
 	}
+	block := new(big.Int).SetUint64(blockNumber)
+	staticExtra, err := t.staticExtra(ctx, p, block)
+	if err != nil {
+		return p, err
+	}
 
-	state, err := t.fetchState(ctx, p, staticExtra, new(big.Int).SetUint64(blockNumber))
+	state, err := t.fetchState(ctx, p, staticExtra, block)
 	if err != nil {
 		return p, err
 	}
@@ -134,9 +138,10 @@ func writePoolState(p *entity.Pool, state *rpcState, staticExtra StaticExtra) er
 	if err != nil {
 		return err
 	}
+	paused := state.lending.VaultPaused
 	p.Reserves = entity.PoolReserves{
-		state.reserves.Reserve0.String(),
-		state.reserves.Reserve1.String(),
+		swappableReserve(bigToU256(state.reserves.Reserve0), bigToU256(state.totalBorrowed0), paused).String(),
+		swappableReserve(bigToU256(state.reserves.Reserve1), bigToU256(state.totalBorrowed1), paused).String(),
 	}
 	p.Extra = string(extraBytes)
 	p.StaticExtra = string(staticBytes)
@@ -144,8 +149,9 @@ func writePoolState(p *entity.Pool, state *rpcState, staticExtra StaticExtra) er
 }
 
 // staticExtra returns the pool's StaticExtra with the vault (factory.getVault()) and its Aave pool
-// (vault.getAavePool()), reading them once: the factory sets its vault once and the vault its pool at init.
-func (t *PoolTracker) staticExtra(ctx context.Context, p entity.Pool) (StaticExtra, error) {
+// (vault.getAavePool()), reading them once, at block: the factory sets its vault once and the vault its pool at
+// init.
+func (t *PoolTracker) staticExtra(ctx context.Context, p entity.Pool, block *big.Int) (StaticExtra, error) {
 	var static StaticExtra
 	if p.StaticExtra != "" {
 		if err := json.Unmarshal([]byte(p.StaticExtra), &static); err != nil {
@@ -159,12 +165,12 @@ func (t *PoolTracker) staticExtra(ctx context.Context, p entity.Pool) (StaticExt
 		return static, nil
 	}
 	var vault, aavePool common.Address
-	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
+	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block).AddCall(&ethrpc.Call{
 		ABI: uniPoolFactoryABI, Target: static.FactoryAddress, Method: factoryMethodGetVault,
 	}, []any{&vault}).Call(); err != nil {
 		return static, err
 	}
-	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
+	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block).AddCall(&ethrpc.Call{
 		ABI: uniPoolVaultABI, Target: vault.Hex(), Method: vaultMethodGetAavePool,
 	}, []any{&aavePool}).Call(); err != nil {
 		return static, err
@@ -244,40 +250,66 @@ type reserveDataABI struct {
 	}
 }
 
-// pinnedCalls runs calls in multicalls pinned to block and reports which succeeded.
-func (t *PoolTracker) pinnedCalls(ctx context.Context, block *big.Int, calls []*ethrpc.Call,
-	outputs [][]any) ([]bool, error) {
-	ok := make([]bool, 0, len(calls))
+// pinnedCalls runs calls in multicalls pinned to block, each of which must answer: a call that reverts, or whose
+// answer its ABI cannot decode (RequireSuccess makes ethrpc fail on it), fails the read, so that no receiver keeps
+// its zero value and the pool keeps its last state.
+func (t *PoolTracker) pinnedCalls(ctx context.Context, block *big.Int, calls []*ethrpc.Call, outputs [][]any) error {
 	for from := 0; from < len(calls); from += maxCallsPerMulticall {
 		to := min(from+maxCallsPerMulticall, len(calls))
-		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
+		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block).SetRequireSuccess(true)
 		for i := from; i < to; i++ {
 			req.AddCall(calls[i], outputs[i])
 		}
 		resp, err := req.TryAggregate()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if len(resp.Result) != to-from {
-			return nil, fmt.Errorf("%w: %d results for %d calls", errTrackerCall, len(resp.Result), to-from)
+			return fmt.Errorf("%w: %d results for %d calls", errTrackerCall, len(resp.Result), to-from)
 		}
-		ok = append(ok, resp.Result...)
-	}
-	return ok, nil
-}
-
-// requireAll fails unless every call in [from, to) succeeded.
-func requireAll(ok []bool, from, to int, calls []*ethrpc.Call) error {
-	for i := from; i < to; i++ {
-		if !ok[i] {
-			return fmt.Errorf("%w: %s.%s", errTrackerCall, calls[i].Target, calls[i].Method)
+		for i, ok := range resp.Result {
+			if !ok {
+				return fmt.Errorf("%w: %s.%s reverted", errTrackerCall, calls[from+i].Target, calls[from+i].Method)
+			}
 		}
 	}
 	return nil
 }
 
+// vaultReverts reads, at block, the vault's getYieldAccumulator of both tokens, which every swap calls in
+// updateState (UniPoolPairState.sol:312-319). It reports whether one of them reverts, as every vault call does
+// once the vault is upgraded to UniPoolPause: every swap reverts then, which is the pool's state, not a failed
+// read. An answer that does not decode fails the read.
+func (t *PoolTracker) vaultReverts(ctx context.Context, block *big.Int, vault string,
+	tokens [2]common.Address) (bool, error) {
+	var yieldAcc [2]*big.Int
+	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
+	for i, token := range tokens {
+		req.AddCall(&ethrpc.Call{ABI: uniPoolVaultABI, Target: vault, Method: vaultMethodGetYieldAccumulator,
+			Params: []any{token}}, []any{&yieldAcc[i]})
+	}
+	resp, err := req.TryAggregate()
+	if err != nil {
+		return false, err
+	}
+	if len(resp.Result) != len(tokens) {
+		return false, fmt.Errorf("%w: %d results for %d calls", errTrackerCall, len(resp.Result), len(tokens))
+	}
+	for i, ok := range resp.Result {
+		if !ok {
+			return true, nil
+		}
+		if yieldAcc[i] == nil {
+			return false, fmt.Errorf("%w: undecoded %s of %s", errTrackerCall, vaultMethodGetYieldAccumulator,
+				tokens[i])
+		}
+	}
+	return false, nil
+}
+
 // fetchState reads everything the simulator replays at block: the pair getters, the vault and Aave records of
 // both tokens, the tick bitmaps (no getter: storage), then each populated tick's version, data and vault shares.
+// Every read must answer, except the vault's when it reverts every swap: the vault records are then not read.
 func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static StaticExtra,
 	block *big.Int) (*rpcState, error) {
 	if len(p.Tokens) != 2 {
@@ -286,6 +318,11 @@ func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static Stat
 	pairAddress := p.Address
 	tokens := [2]common.Address{common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)}
 	state := &rpcState{}
+
+	paused, err := t.vaultReverts(ctx, block, static.Vault, tokens)
+	if err != nil {
+		return nil, err
+	}
 
 	// getVirtualReserves returns a single tuple. go-ethereum's abi.copyAtomic
 	// (accounts/abi/argument.go:131-138) takes `dst.Field(0)` when the receiver
@@ -300,7 +337,6 @@ func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static Stat
 		borrowLimitBps uint16
 		totalLoans     totalLoansABI
 		lowestTick     [2]int16
-		yieldAcc       [2]*big.Int
 		assetData      [2]assetDataABI
 		aaveSupport    [2]aaveSupportABI
 		reserveData    [2]reserveDataABI
@@ -323,23 +359,16 @@ func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static Stat
 		{&state.totalBorrowed0}, {&state.totalBorrowed1}, {&state.swapPriceToleranceBps}, {&multiplier[0]},
 		{&multiplier[1]}, {&params}, {&borrowLimitBps}, {&totalLoans}, {&lowestTick[0]}, {&lowestTick[1]},
 	}
-	nPair := len(calls)
-	// every swap calls getYieldAccumulator in updateState (UniPoolPairState.sol:315-316)
-	for i, token := range tokens {
-		calls = append(calls, &ethrpc.Call{ABI: uniPoolVaultABI, Target: static.Vault,
-			Method: vaultMethodGetYieldAccumulator, Params: []any{token}})
-		outputs = append(outputs, []any{&yieldAcc[i]})
+	if !paused {
+		for i, token := range tokens {
+			calls = append(calls,
+				&ethrpc.Call{ABI: uniPoolVaultABI, Target: static.Vault, Method: vaultMethodGetAssetData,
+					Params: []any{token}},
+				&ethrpc.Call{ABI: uniPoolVaultABI, Target: static.Vault, Method: vaultMethodGetAaveTokenSupport,
+					Params: []any{token}})
+			outputs = append(outputs, []any{&assetData[i]}, []any{&aaveSupport[i]})
+		}
 	}
-	nYield := len(calls)
-	for i, token := range tokens {
-		calls = append(calls,
-			&ethrpc.Call{ABI: uniPoolVaultABI, Target: static.Vault, Method: vaultMethodGetAssetData,
-				Params: []any{token}},
-			&ethrpc.Call{ABI: uniPoolVaultABI, Target: static.Vault, Method: vaultMethodGetAaveTokenSupport,
-				Params: []any{token}})
-		outputs = append(outputs, []any{&assetData[i]}, []any{&aaveSupport[i]})
-	}
-	nVault := len(calls)
 	for i, token := range tokens {
 		calls = append(calls,
 			&ethrpc.Call{ABI: aavePoolABI, Target: static.AavePool, Method: aaveMethodGetReserveData,
@@ -348,36 +377,11 @@ func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static Stat
 				Params: []any{token}})
 		outputs = append(outputs, []any{&reserveData[i]}, []any{&aaveLiquidity[i]})
 	}
-	ok, err := t.pinnedCalls(ctx, block, calls, outputs)
-	if err != nil {
+	if err := t.pinnedCalls(ctx, block, calls, outputs); err != nil {
 		return nil, err
 	}
-	if err := requireAll(ok, 0, nPair, calls); err != nil {
-		return nil, err
-	}
-	lending := &Lending{BorrowLimitBps: borrowLimitBps}
-	// a paused vault (UUPS upgrade to UniPoolPause) has no function left: every swap reverts in updateState
-	lending.VaultPaused = !ok[nPair] || !ok[nPair+1]
-	if !lending.VaultPaused {
-		if err := requireAll(ok, nYield, nVault, calls); err != nil {
-			return nil, err
-		}
-	}
-	if err := requireAll(ok, nVault, len(calls), calls); err != nil {
-		return nil, err
-	}
+	lending := &Lending{BorrowLimitBps: borrowLimitBps, VaultPaused: paused}
 	state.virtualReserves = vrRecv.Reserves
-	// a call that succeeded but did not decode leaves its receiver nil
-	for _, v := range []*big.Int{state.reserves.Reserve0, state.reserves.Reserve1,
-		state.virtualReserves.VirtualReserve0In, state.virtualReserves.VirtualReserve0Out,
-		state.virtualReserves.VirtualReserve1In, state.virtualReserves.VirtualReserve1Out, state.lastUpdateTimestamp,
-		state.priceDecay, state.totalBorrowed0, state.totalBorrowed1, multiplier[0], multiplier[1],
-		totalLoans.TotalLoans0, totalLoans.TotalLoans1, reserveData[0].Data.LiquidityIndex,
-		reserveData[1].Data.LiquidityIndex, aaveLiquidity[0], aaveLiquidity[1]} {
-		if v == nil {
-			return nil, fmt.Errorf("%w: undecoded result of %s", errTrackerCall, pairAddress)
-		}
-	}
 
 	for s, pp := range [2]interestParamsABI{params.ParamsToken0, params.ParamsToken1} {
 		lending.Sides[s] = LendingSide{
@@ -534,28 +538,15 @@ func (t *PoolTracker) readTicks(ctx context.Context, pairAddress string, static 
 			Method: aTokenMethodScaledBalanceOf, Params: []any{vault}})
 		outputs = append(outputs, []any{&scaled[i]})
 	}
-	ok, err := t.pinnedCalls(ctx, block, calls, outputs)
-	if err != nil {
-		return err
-	}
-	if err := requireAll(ok, 0, len(calls), calls); err != nil {
+	if err := t.pinnedCalls(ctx, block, calls, outputs); err != nil {
 		return err
 	}
 	for i := range scaled {
-		if aTokens[i] != (common.Address{}) && scaled[i] == nil {
-			return fmt.Errorf("%w: undecoded scaled balance of %s", errTrackerCall, aTokens[i])
-		}
+		// 0 for a token Aave does not list
 		lending.Vault[i].ScaledBalance = bigToU256(scaled[i])
 	}
 	if nVersions == 0 {
 		return nil
-	}
-	for s := range versions {
-		for i, v := range versions[s] {
-			if v == nil {
-				return fmt.Errorf("%w: undecoded version of tick %d", errTrackerCall, ticks[s][i])
-			}
-		}
 	}
 
 	data := [2][]tickDataABI{make([]tickDataABI, len(ticks[0])), make([]tickDataABI, len(ticks[1]))}
@@ -579,20 +570,14 @@ func (t *PoolTracker) readTicks(ctx context.Context, pairAddress string, static 
 			}
 		}
 	}
-	if ok, err = t.pinnedCalls(ctx, block, calls, outputs); err != nil {
-		return err
-	}
-	if err := requireAll(ok, 0, len(calls), calls); err != nil {
+	if err := t.pinnedCalls(ctx, block, calls, outputs); err != nil {
 		return err
 	}
 	for s := range 2 {
 		side := &lending.Sides[s]
 		side.Ticks = make([]Tick, len(ticks[s]))
 		for i, tick := range ticks[s] {
-			if data[s][i].Data.Loans == nil || data[s][i].Data.Amount == nil ||
-				!lending.VaultPaused && shares[s][i] == nil {
-				return fmt.Errorf("%w: undecoded data of tick %d", errTrackerCall, tick)
-			}
+			// the shares are not read while the vault reverts: no swap runs then
 			side.Ticks[i] = Tick{
 				Tick:    tick,
 				Version: bigToU256(versions[s][i]),

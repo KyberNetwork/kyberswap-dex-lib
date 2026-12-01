@@ -66,7 +66,9 @@ func (ts *PoolListTrackerIntegrationSuite) SetupSuite() {
 		FactoryAddress: uniPoolArbFactoryAddr,
 		NewPoolLimit:   50,
 	}
-	ts.lister = NewPoolsListUpdater(cfg, rpcClient)
+	lister, err := NewPoolsListUpdater(cfg, rpcClient)
+	ts.Require().NoError(err)
+	ts.lister = lister
 
 	tracker, err := NewPoolTracker(cfg, rpcClient)
 	ts.Require().NoError(err)
