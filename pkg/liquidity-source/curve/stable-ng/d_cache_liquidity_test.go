@@ -192,3 +192,15 @@ func BenchmarkLiquidityDCache(b *testing.B) {
 		})
 	}
 }
+
+// currentD serves the cache only for the cached A: D at another A is solved.
+func TestDCacheCurrentDOtherAmp(t *testing.T) {
+	t.Parallel()
+	s := newDCacheTestPool(t, dCacheTestPools[0], nil)
+	xp := XpMem(s.Extra.RateMultipliers, s.Reserves)
+	amp := new(uint256.Int).Mul(s.Extra.FutureA, uint256.NewInt(3))
+	var want, got uint256.Int
+	require.NoError(t, s.getD(xp, amp, &want))
+	require.NoError(t, s.currentD(xp, amp, &got))
+	require.Equal(t, want, got)
+}
