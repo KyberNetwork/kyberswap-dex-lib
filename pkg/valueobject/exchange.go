@@ -305,6 +305,7 @@ const (
 	ExchangeSonicMarket                 = "sonic-market"
 	ExchangeSPendle                     = "spendle"
 	ExchangeSlyngFun                    = "slyng-fun"
+	ExchangeBaiBaiV2                    = "baibai-v2"
 	ExchangeSpireProp                   = "spire-prop"
 	ExchangeSpookySwap                  = "spookyswap"
 	ExchangeSquadSwapBin                = "squadswap-bin"
@@ -524,6 +525,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeStelaxisProp:       {},
 	ExchangeEfraProp:           {},
 	ExchangeNightlyProp:        {},
+	ExchangeBaiBaiV2:           {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {

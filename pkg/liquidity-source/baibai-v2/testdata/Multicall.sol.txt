@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+/// @notice Multicall2-compatible `aggregate`, the only method ethrpc's Aggregate uses.
+contract Multicall {
+  struct Call {
+    address target;
+    bytes callData;
+  }
+
+  function aggregate(Call[] calldata calls) external returns (uint256 blockNumber, bytes[] memory returnData) {
+    blockNumber = block.number;
+    returnData = new bytes[](calls.length);
+    for (uint256 i; i < calls.length; ++i) {
+      (bool ok, bytes memory ret) = calls[i].target.call(calls[i].callData);
+      require(ok, 'Multicall aggregate: call failed');
+      returnData[i] = ret;
+    }
+  }
+}

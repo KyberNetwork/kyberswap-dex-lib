@@ -16,6 +16,7 @@ import (
 	arberazap "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/arbera/zap"
 	arcadecurve "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/arcade/curve"
 	arenabc "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/arena-bc"
+	baibaiv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/baibai-v2"
 	balancerv1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v1"
 	balancerv2composablestable "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/composable-stable"
 	balancerv2stable "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/stable"
@@ -510,6 +511,7 @@ type Types struct {
 	KipseliProp                string
 	SomeswapV1                 string
 	SomeswapV2                 string
+	BaiBaiV2                   string
 	SpireProp                  string
 	WasabiProp                 string
 	Whlp                       string
@@ -786,6 +788,7 @@ var (
 		KipseliProp:                kipseliprop.DexType,
 		SomeswapV1:                 someswapv1.DexType,
 		SomeswapV2:                 someswapv2.DexType,
+		BaiBaiV2:                   baibaiv2.DexType,
 		SpireProp:                  spireprop.DexType,
 		WasabiProp:                 wasabiprop.DexType,
 		Whlp:                       whlp.DexType,
