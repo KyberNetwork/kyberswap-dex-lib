@@ -63,7 +63,7 @@ func (d *PoolTracker) GetNewPoolState(
 
 	dynBps, err := d.getDynamicFee(ctx, p.Address)
 	if err != nil {
-		dynBps = 0
+		return p, err
 	}
 
 	extraBytes, err := json.Marshal(Extra{
@@ -95,7 +95,10 @@ func (d *PoolTracker) getDynamicFee(ctx context.Context, poolAddress string) (ui
 		return 0, fmt.Errorf("failed to call dynamic-fee API: %w", err)
 	}
 
-	if !resp.IsSuccess() {
+	if resp == nil || !resp.IsSuccess() {
+		if resp == nil {
+			return 0, fmt.Errorf("dynamic-fee API returned nil response")
+		}
 		return 0, fmt.Errorf("dynamic-fee API returned status %v", resp.Status())
 	}
 
