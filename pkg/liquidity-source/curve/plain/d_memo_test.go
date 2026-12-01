@@ -45,8 +45,8 @@ func randMemoState(r *rand.Rand) memoState {
 	}
 	s.a = fmt.Sprint(aBase)
 	s.futureA = s.a
-	if r.Intn(3) == 0 { // a ramp still running: _A depends on the clock
-		s.futureA = fmt.Sprint(aBase * 2)
+	if r.Intn(3) == 0 { // a ramp still running: _A reads the clock; a ramp of 1 over ~127 years keeps A fixed in a run
+		s.futureA = fmt.Sprint(aBase + 1)
 		s.futureTime = 4_000_000_000
 	}
 	return s
@@ -178,7 +178,7 @@ func TestDMemoServesCurrentStateD(t *testing.T) {
 	require.True(t, e.d.Eq(&d1))
 
 	// poison the stored D: a hit must return it, which proves the Newton loop was skipped
-	poisoned := &dMemoEntry{xp: e.xp, a: e.a, aPrecision: e.aPrecision}
+	poisoned := &dMemoEntry{xp: append([]uint256.Int(nil), e.xp...), a: e.a, aPrecision: e.aPrecision}
 	poisoned.d.AddUint64(&d1, 7)
 	p.dMemo.last.Store(poisoned)
 	var vp2, d2 uint256.Int
@@ -210,6 +210,22 @@ func TestDMemoTrialBalancesKeepEntry(t *testing.T) {
 		amounts[i] = big.NewInt(1_000_000)
 	}
 	_, err := p.CalculateTokenAmount(amounts, true)
+	require.NoError(t, err)
+	require.Same(t, e, p.dMemo.last.Load())
+}
+
+// AddLiquidityU256 memoizes its D0 (current reserves) but not D1/D2 (the balances after the deposit).
+func TestDMemoAddLiquidityKeepsCurrentEntry(t *testing.T) {
+	p := newClonePool(t)
+	amounts := make([]uint256.Int, 3)
+	amounts[0].SetUint64(1_000_000)
+	var mint uint256.Int
+	fees := make([]uint256.Int, 3)
+	require.NoError(t, p.CalculateTokenAmountU256(amounts, true, &mint, fees))
+	e := p.dMemo.last.Load()
+	require.NotNil(t, e)
+	// AddLiquidityU256 changes the reserves after computing; its D0 is a hit on e and D1/D2 must not replace e
+	_, err := p.AddLiquidityU256(amounts)
 	require.NoError(t, err)
 	require.Same(t, e, p.dMemo.last.Load())
 }

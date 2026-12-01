@@ -33,7 +33,7 @@ type PoolSimulator struct {
 	extra       Extra
 	staticExtra StaticExtra
 
-	dMemo *dMemo // last current-state D; see d_memo.go
+	dMemo *dMemo `msgpack:"-"` // last current-state D (d_memo.go); not encoded, a decoded simulator runs without it
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
