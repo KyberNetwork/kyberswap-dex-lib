@@ -6,8 +6,8 @@ import (
 	"github.com/holiman/uint256"
 )
 
-// What UniPoolPairSwap.swap does before pricing (UniPoolPairSwap.sol:112-113): State.updateState, then
-// Liquidate.liquidateUntilStable. Every swap reads the reserves, virtual reserves and totalBorrowed these leave.
+// What UniPoolPairSwap.swap does before pricing: State.updateState, then Liquidate.liquidateUntilStable. Every
+// swap reads the reserves, virtual reserves and totalBorrowed these leave.
 
 // Indices of the four virtual reserves in pairState.vr.
 const (
@@ -66,7 +66,7 @@ type pairState struct {
 	// vault[i] is the asset of token i, the collateral of the loans of side 1-i
 	vault [2]vaultAsset
 
-	// updateState values, fixed for the whole liquidateUntilStable (UniPoolPairLiquidate.sol:102-117)
+	// updateState values, fixed for the whole UniPoolPairLiquidate.liquidateUntilStable
 	multiplier [2]uint256.Int
 	yieldAcc   [2]uint256.Int
 
@@ -89,7 +89,7 @@ func (a *vaultAsset) normalizedIncome(z *uint256.Int, now uint64) error {
 	return rayMul(z, &lin, &a.LiquidityIndex)
 }
 
-// yieldAccumulator ports UniPoolVault.getYieldAccumulator (UniPoolVault.sol:194-209).
+// yieldAccumulator ports UniPoolVault.getYieldAccumulator.
 func (a *vaultAsset) yieldAccumulator(z *uint256.Int, now uint64) error {
 	if a.TotalShares.IsZero() {
 		z.Set(rayU)
@@ -110,12 +110,12 @@ func (a *vaultAsset) yieldAccumulator(z *uint256.Int, now uint64) error {
 	return rayDivFloor(z, &totalAssets, &a.TotalShares)
 }
 
-// migrate is AaveAssetSupport.migrateAsset of UniPoolVault._checkTokenStatus (UniPoolVault.sol:610-629).
+// migrate is AaveAssetSupport.migrateAsset of UniPoolVault._checkTokenStatus.
 func (a *vaultAsset) migrate() bool {
 	return !a.TotalShares.IsZero() && a.IsIdle == a.AaveSupported
 }
 
-// redeem ports UniPoolVault._calcWithdrawalAmount and _previewRedeem (UniPoolVault.sol:542-597) on a context.
+// redeem ports UniPoolVault._calcWithdrawalAmount and _previewRedeem on a context.
 func redeem(amount, shares, totalBalance, totalShares, totalAssets, index *uint256.Int, isIdle bool) (bool, error) {
 	if shares.Eq(totalShares) {
 		amount.Set(totalAssets)
@@ -131,8 +131,8 @@ func redeem(amount, shares, totalBalance, totalShares, totalAssets, index *uint2
 	return false, rayMulFloor(amount, &scaled, index)
 }
 
-// previewWithdraw ports UniPoolVault.previewWithdrawTick (UniPoolVault.sol:182-191, 514-535): what the
-// executor's getReservesAndFees credits for a tick, each tick on the vault state as it is.
+// previewWithdraw ports UniPoolVault.previewWithdrawTick, with _computeWithdrawContext: what the executor's
+// getReservesAndFees credits for a tick, each tick on the vault state as it is.
 func (a *vaultAsset) previewWithdraw(amount, shares *uint256.Int, now uint64) error {
 	totalBalance, totalAssets := a.TotalBalance, a.TotalBalance
 	var index uint256.Int
@@ -153,8 +153,8 @@ func (a *vaultAsset) previewWithdraw(amount, shares *uint256.Int, now uint64) er
 	return err
 }
 
-// withdraw ports UniPoolVault.withdrawTick (UniPoolVault.sol:405-433) with its pre and post migrations
-// (:460-507, :683-719): it updates the asset record and Aave balances and returns the amount the pair receives.
+// withdraw ports UniPoolVault.withdrawTick with _migratePreAction, _migratePostAction and _handleMigration: it
+// updates the asset record and Aave balances and returns the amount the pair receives.
 func (a *vaultAsset) withdraw(received, shares *uint256.Int, now uint64) error {
 	if shares.IsZero() {
 		return ErrVaultInvalidTick
@@ -296,8 +296,8 @@ func (a *vaultAsset) aaveWithdrawAll(paid, index *uint256.Int) error {
 	return nil
 }
 
-// currentTick ports UniPoolPairLiquidate._calcCurrentTick (UniPoolPairLiquidate.sol:280-312): the tick of the
-// price of side s's collateral in its borrowed token, on the reserves a pump of the borrowed token does not move.
+// currentTick ports UniPoolPairLiquidate._calcCurrentTick: the tick of the price of side s's collateral in its
+// borrowed token, on the reserves a pump of the borrowed token does not move.
 func (st *pairState) currentTick(s int, reserve *[2]uint256.Int) (int, error) {
 	var price uint256.Int
 	if err := st.triggerPrice(&price, s, reserve); err != nil {
@@ -328,9 +328,9 @@ type liquidationEffects struct {
 	ticks                     int
 }
 
-// liquidateSide ports processLiquidation (UniPoolPairLiquidate.sol:167-216) when execute is set, and
-// computeLiquidation (:227-271) otherwise: it liquidates the ticks of side s at or below the current tick, and
-// returns false when the side is skipped before the effects are applied.
+// liquidateSide ports UniPoolPairLiquidate.processLiquidation when execute is set, and computeLiquidation
+// otherwise: it liquidates the ticks of side s at or below the current tick, and returns false when the side is
+// skipped before the effects are applied.
 func (st *pairState) liquidateSide(s int, reserve *[2]uint256.Int, now uint64, execute bool,
 	eff *liquidationEffects) (bool, error) {
 	side := &st.side[s]
@@ -376,9 +376,9 @@ func (st *pairState) liquidateSide(s int, reserve *[2]uint256.Int, now uint64, e
 	return true, st.applyEffects(s, reserve, eff)
 }
 
-// applyEffects ports UniPoolPairLiquidate._updateStateAndResult (UniPoolPairLiquidate.sol:323-371): the
-// borrowed reserve loses the principal, the collateral reserve gains the collateral, and the virtual reserves on
-// the side of the move scale with them unless they equal their reserve.
+// applyEffects ports UniPoolPairLiquidate._updateStateAndResult: the borrowed reserve loses the principal, the
+// collateral reserve gains the collateral, and the virtual reserves on the side of the move scale with them
+// unless they equal their reserve.
 func (st *pairState) applyEffects(s int, reserve *[2]uint256.Int, eff *liquidationEffects) error {
 	borrowedOut, collateralIn := vr0Out, vr1In
 	if s == 1 {
@@ -414,10 +414,10 @@ func (st *pairState) applyEffects(s int, reserve *[2]uint256.Int, eff *liquidati
 	return addU128(&reserve[1-s], &reserve[1-s], &eff.collateral)
 }
 
-// liquidatePass ports one UniPoolPairLiquidate.liquidate(type(uint256).max, state) (UniPoolPairLiquidate.sol:76-93)
-// when execute is set, or the two computeLiquidation of Getters.previewLiquidation (UniPoolPairGetters.sol:207-220)
-// otherwise. Side 0 runs first and side 1 sees its effects. With execute, the pass then writes the storage of
-// updateLiquidationStorage (:129-153). It returns the number of ticks liquidated.
+// liquidatePass ports one UniPoolPairLiquidate.liquidate(type(uint256).max, state) when execute is set, or the
+// two computeLiquidation of UniPoolPairGetters.previewLiquidation otherwise. Side 0 runs first and side 1 sees its
+// effects. With execute, the pass then writes the storage of updateLiquidationStorage. It returns the number of
+// ticks liquidated.
 func (st *pairState) liquidatePass(now uint64, execute bool) (int, error) {
 	reserve := st.reserve
 	var eff [2]liquidationEffects
@@ -454,7 +454,7 @@ func (st *pairState) liquidatePass(now uint64, execute bool) (int, error) {
 	return n, nil
 }
 
-// liquidateUntilStable ports UniPoolPairLiquidate.liquidateUntilStable (UniPoolPairLiquidate.sol:102-117).
+// liquidateUntilStable ports UniPoolPairLiquidate.liquidateUntilStable.
 func (st *pairState) liquidateUntilStable(now uint64) error {
 	for {
 		n, err := st.liquidatePass(now, true)

@@ -155,7 +155,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 }
 
 // swappableReserve is the reserve of a token as Kyber reads it, the most a swap can take out: the pair's reserve
-// less the tokens lent out of it (amountOut < reserveOut - totalBorrowedOut, UniPoolPairSwap.sol:146-149), and
+// less the tokens lent out of it (UniPoolPairSwap.swap requires amountOut < reserveOut - totalBorrowedOut), and
 // nothing while the vault reverts every swap. The simulator prices on the reserve itself.
 func swappableReserve(reserve, totalBorrowed *uint256.Int, vaultPaused bool) *big.Int {
 	if vaultPaused || !reserve.Gt(totalBorrowed) {
@@ -183,7 +183,7 @@ func u256(v *uint256.Int) uint256.Int {
 	return *v
 }
 
-// swapAmount reads a swap amount as SwapParams holds it: a uint128 above 0 (UniPoolPairSwap.sol:110).
+// swapAmount reads a swap amount as UniPoolPairSwap.SwapParams holds it: a uint128 above 0.
 func swapAmount(v *big.Int) (*uint256.Int, bool) {
 	if v == nil || v.Sign() <= 0 || v.BitLen() > 128 {
 		return nil, false
@@ -300,10 +300,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 }
 
 // liquidations returns the two states a swap at now sees: preview is what the executor prices on
-// (pair.getReservesAndFees = Getters.previewReserves(block.timestamp): previewUpdateState, then one pass of
-// computeLiquidation per side with each tick's collateral previewed independently, UniPoolPairGetters.sol:121-138,
-// 207-220), and exec is the state pair.swap checks the swap on (updateState, then liquidateUntilStable with the
-// vault withdrawals in sequence). They differ only when a liquidation is pending.
+// (pair.getReservesAndFees = UniPoolPairGetters.previewReserves(block.timestamp): previewUpdateState, then
+// previewLiquidation, one pass of computeLiquidation per side with each tick's collateral previewed
+// independently), and exec is the state pair.swap checks the swap on (updateState, then liquidateUntilStable with
+// the vault withdrawals in sequence). They differ only when a liquidation is pending.
 func (s *PoolSimulator) liquidations(now uint64) (preview, exec *pairState, err error) {
 	st, err := s.updatedState(now)
 	if err != nil {
@@ -326,9 +326,9 @@ func (s *PoolSimulator) liquidations(now uint64) (preview, exec *pairState, err 
 	return &previewState, &execState, nil
 }
 
-// updatedState ports State.updateState at now (UniPoolPairState.sol:98-105): the four virtual reserves
-// projected (Getters.previewVirtualReservesElapsed), the interest multipliers grown by the elapsed time
-// (calcInterestMultiplier) and the yield accumulators read from the vault (State.sol:312-319).
+// updatedState ports UniPoolPairState.updateState at now: the four virtual reserves projected
+// (Getters.previewVirtualReservesElapsed), the interest multipliers grown by the elapsed time
+// (calcInterestMultiplier) and the yield accumulators read from the vault (vault.getYieldAccumulator).
 func (s *PoolSimulator) updatedState(now uint64) (*pairState, error) {
 	if s.vaultPaused {
 		return nil, ErrVaultPaused
@@ -359,8 +359,8 @@ func (s *PoolSimulator) updatedState(now uint64) (*pairState, error) {
 	return st, nil
 }
 
-// effectiveReserves are the reserves UniPoolPairSwap.swap prices a direction on (UniPoolPairSwap.sol:121-133):
-// effIn = max(VR in of the input token, its reserve), effOut = min(VR out of the output token, its reserve).
+// effectiveReserves are the reserves UniPoolPairSwap.swap prices a direction on: effIn = max(VR in of the input
+// token, its reserve), effOut = min(VR out of the output token, its reserve).
 func (st *pairState) effectiveReserves(isToken0Out bool) (effIn, effOut *uint256.Int) {
 	if isToken0Out {
 		return max256(&st.vr[vr1In], &st.reserve[1]), min256(&st.vr[vr0Out], &st.reserve[0])
@@ -369,7 +369,7 @@ func (st *pairState) effectiveReserves(isToken0Out bool) (effIn, effOut *uint256
 }
 
 // checkSwap runs the checks UniPoolPairSwap.swap applies to (amountIn, amountOut) on the state left by
-// updateState and liquidateUntilStable (UniPoolPairSwap.sol:110, 141-209): the swap reverts on any of them.
+// updateState and liquidateUntilStable, in the same order: the swap reverts on any of them.
 func (s *PoolSimulator) checkSwap(st *pairState, isToken0Out bool, amountIn, amountOut *uint256.Int) error {
 	// SwapParams.amountIn is a uint128
 	if amountIn.Gt(u128Max) {
@@ -412,8 +412,7 @@ func (s *PoolSimulator) checkSwap(st *pairState, isToken0Out bool, amountIn, amo
 	if err := checkK(effIn, effOut, amountIn, amountOut, new(uint256.Int).Add(s.feeLpBps, s.feePoolBps)); err != nil {
 		return err
 	}
-	// the storage update writes VRin = effIn + netAmountIn, a checked uint128 add, when effIn != reserveIn
-	// (UniPoolPairSwap.sol:216-218)
+	// the storage update of swap writes VRin = effIn + netAmountIn, a checked uint128 add, when effIn != reserveIn
 	if !effIn.Eq(realIn) {
 		var vrIn uint256.Int
 		return addU128(&vrIn, effIn, netAmountIn)
@@ -421,8 +420,8 @@ func (s *PoolSimulator) checkSwap(st *pairState, isToken0Out bool, amountIn, amo
 	return nil
 }
 
-// checkK ports the K check of UniPoolPairSwap.swap (UniPoolPairSwap.sol:166-209). The executor's amountOut is
-// getAmountOut on its preview: on the reserves of a cascade that the preview does not see, it can break K.
+// checkK ports the K check of UniPoolPairSwap.swap. The executor's amountOut is getAmountOut on its preview: on
+// the reserves of a cascade that the preview does not see, it can break K.
 func checkK(effIn, effOut, amountIn, amountOut, totalFee *uint256.Int) error {
 	// reserveInAdjusted = (effIn + amountIn) * BPS - amountIn * fee < 2^143 for uint128 inputs
 	var inAdj, outAdj, t, lhs, product uint256.Int
@@ -633,10 +632,9 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 // split route, in the same block) see the pair's storage after that swap. The state in SwapInfo is the pair
 // after State.updateState and Liquidate.liquidateUntilStable (virtual reserves, interest multipliers and
 // lastUpdateTimestamp; reserves, totalBorrowed, loan counts, ticks and lowest ticks of the liquidations; the
-// vault and Aave balances their withdrawals moved). On it, the storage update of UniPoolPairSwap.swap
-// (UniPoolPairSwap.sol:212-221): reserveIn += netAmountIn, reserveOut -= amountOut, VRin = effIn + netAmountIn
-// only if effIn != reserveIn, and VRout = effOut - amountOut only if effOut != reserveOut, compared with the
-// PRE-swap reserves.
+// vault and Aave balances their withdrawals moved). On it, the storage update of UniPoolPairSwap.swap:
+// reserveIn += netAmountIn, reserveOut -= amountOut, VRin = effIn + netAmountIn only if effIn != reserveIn, and
+// VRout = effOut - amountOut only if effOut != reserveOut, compared with the PRE-swap reserves.
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	info, ok := params.SwapInfo.(*SwapInfo)
 	if !ok || info == nil || info.state == nil {

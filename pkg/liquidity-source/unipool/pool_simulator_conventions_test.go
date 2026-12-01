@@ -51,7 +51,7 @@ func TestPoolSimulator_ReservesAreSwappable(t *testing.T) {
 		[]string{sim.GetReserves()[0].String(), sim.GetReserves()[1].String()})
 }
 
-// SwapParams holds uint128 amounts above 0 (UniPoolPairSwap.sol:110); an input too small to buy 1 wei reverts,
+// UniPoolPairSwap.SwapParams holds uint128 amounts above 0; an input too small to buy 1 wei reverts,
 // and wraps pool.ErrSwapAmountBelowMin, on which the router retries a larger amount.
 func TestPoolSimulator_SwapAmounts(t *testing.T) {
 	pinNow(t, arbTsBlock528889170)

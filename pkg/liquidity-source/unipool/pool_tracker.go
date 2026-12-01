@@ -277,7 +277,7 @@ func (t *PoolTracker) pinnedCalls(ctx context.Context, block *big.Int, calls []*
 }
 
 // vaultReverts reads, at block, the vault's getYieldAccumulator of both tokens, which every swap calls in
-// updateState (UniPoolPairState.sol:312-319). It reports whether one of them reverts, as every vault call does
+// UniPoolPairState.updateState. It reports whether one of them reverts, as every vault call does
 // once the vault is upgraded to UniPoolPause: every swap reverts then, which is the pool's state, not a failed
 // read. An answer that does not decode fails the read.
 func (t *PoolTracker) vaultReverts(ctx context.Context, block *big.Int, vault string,

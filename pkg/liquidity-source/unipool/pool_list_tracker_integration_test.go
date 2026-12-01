@@ -32,7 +32,7 @@ import (
 // Live checks of the lister, the tracker and the simulator against the deployed arbitrum pairs, skipped on CI.
 // They need ARBITRUM_RPC_URL (an archive node). The oracle is the pair itself: pair.swap run by eth_call at the
 // block the tracker read, from a caller whose swap callback reverts with a marker once every check of the swap
-// passed (UniPoolPairSwap.swap runs them all before it calls back for the input, UniPoolPairSwap.sol:110-230).
+// passed (UniPoolPairSwap.swap runs them all before it calls back for the input).
 // The UniPoolQuoter is not one: it applies neither the spread check nor the borrowed cap.
 
 const (

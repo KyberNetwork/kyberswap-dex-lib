@@ -172,7 +172,7 @@ type interestParams struct {
 	InterestRateAddBps     uint64
 }
 
-// calcInterestRate ports UniPoolPairState.calcInterestRate (State.sol:131-167).
+// calcInterestRate ports UniPoolPairState.calcInterestRate.
 func calcInterestRate(z, totalBorrowed, maxBorrowable *uint256.Int, p *interestParams) error {
 	if maxBorrowable.IsZero() {
 		z.Set(maxInterestRateRayU)
@@ -216,8 +216,8 @@ func calcInterestRate(z, totalBorrowed, maxBorrowable *uint256.Int, p *interestP
 	return nil
 }
 
-// calcInterestMultiplier ports UniPoolPairState.calcInterestMultiplier (State.sol:220-239): the multiplier is
-// reset to RAY when nothing is borrowed, and otherwise grows by the interest rate scaled to the elapsed time.
+// calcInterestMultiplier ports UniPoolPairState.calcInterestMultiplier: the multiplier is reset to RAY when
+// nothing is borrowed, and otherwise grows by the interest rate scaled to the elapsed time.
 func calcInterestMultiplier(z *uint256.Int, elapsed uint64, borrowLimitBps uint64, totalBorrowed, reserve,
 	multiplier *uint256.Int, p *interestParams) error {
 	if totalBorrowed.IsZero() {
@@ -302,8 +302,8 @@ var (
 	expS     = uint256.MustFromDecimal("3822833074963236453042738258902158003155416615667")
 )
 
-// lnWad ports solady 0.1.17 FixedPointMathLib.lnWad (FixedPointMathLib.sol:277-347): z = ln(x / 1e18) * 1e18
-// as a two's complement int256, for x > 0 as an int256.
+// lnWad ports solady 0.1.17 FixedPointMathLib.lnWad: z = ln(x / 1e18) * 1e18 as a two's complement int256, for
+// x > 0 as an int256.
 func lnWad(z, x *uint256.Int) error {
 	if x.Sign() <= 0 {
 		return errArithmetic // LnWadUndefined
@@ -340,8 +340,7 @@ func lnWad(z, x *uint256.Int) error {
 	return nil
 }
 
-// expWad ports solady 0.1.17 FixedPointMathLib.expWad (FixedPointMathLib.sol:207-272): z = exp(x / 1e18) * 1e18
-// for a two's complement int256 x.
+// expWad ports solady 0.1.17 FixedPointMathLib.expWad: z = exp(x / 1e18) * 1e18 for a two's complement int256 x.
 func expWad(z, x *uint256.Int) error {
 	if !x.Sgt(expMin) {
 		z.Clear()
@@ -398,7 +397,7 @@ func setInt64(z *uint256.Int, v int64) *uint256.Int {
 	return z.Neg(z)
 }
 
-// calcPriceAtTick ports TickMath.calcPriceAtTick (TickMath.sol:64-69): expWad(tick * LN_BASE + LN_WAD_TO_RAY).
+// calcPriceAtTick ports TickMath.calcPriceAtTick: expWad(tick * LN_BASE + LN_WAD_TO_RAY).
 func calcPriceAtTick(z *uint256.Int, tick int) error {
 	if tick > maxTick || tick < minTick {
 		return ErrTickMathInvalidTick
@@ -409,8 +408,8 @@ func calcPriceAtTick(z *uint256.Int, tick int) error {
 	return expWad(z, &x)
 }
 
-// calcTickAtPriceDown ports TickMath.calcTickAtPrice(price, Rounding.Down) (TickMath.sol:78-136): the largest
-// tick whose calcPriceAtTick is at most price.
+// calcTickAtPriceDown ports TickMath.calcTickAtPrice(price, Rounding.Down): the largest tick whose
+// calcPriceAtTick is at most price.
 func calcTickAtPriceDown(price *uint256.Int) (int, error) {
 	if price.Lt(minPriceU) || price.Gt(maxPriceU) {
 		return 0, ErrTickMathInvalidPrice
