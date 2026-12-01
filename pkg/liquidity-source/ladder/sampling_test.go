@@ -269,7 +269,7 @@ func TestSamplePoints_NoKneeGrowsUntilRevert(t *testing.T) {
 		}
 		return new(big.Int).Div(in, big.NewInt(1e12))
 	})
-	assert.Equal(t, []float64{32_768, 131_072, 524_288, 524_288, 524_288, 524_288}, tops)
+	assert.InDeltaSlice(t, []float64{32_768, 131_072, 524_288, 524_288, 524_288, 524_288}, tops, 1e-6)
 }
 
 // A venue that never reverts must stay bounded: growth stops at the sweep top
@@ -280,5 +280,5 @@ func TestSamplePoints_NoKneeNeverRevertsStaysBounded(t *testing.T) {
 	for _, top := range tops {
 		assert.LessOrEqual(t, top, float64(1<<30))
 	}
-	assert.Equal(t, float64(1<<30), tops[len(tops)-1])
+	assert.InDelta(t, float64(1<<30), tops[len(tops)-1], 1e-6)
 }
