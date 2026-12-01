@@ -137,6 +137,26 @@ func (s *Spline) QuoteAmountOut(amountIn float64) (float64, error) {
 	return rationalBezier(s.y[lo], s.controlY[lo], s.y[hi], t), nil
 }
 
+// QuoteAmountIn inverts QuoteAmountOut: the smallest amountIn whose quote
+// reaches amountOut. It takes the first segment that crosses amountOut (a noisy
+// probe can make y non-monotone) and solves the same Bezier with axes swapped.
+func (s *Spline) QuoteAmountIn(amountOut float64) (float64, error) {
+	if amountOut <= 0 || len(s.x) <= 1 {
+		return 0, ErrNoQuote
+	}
+	for hi := 1; hi < len(s.x); hi++ {
+		if s.y[hi] < amountOut {
+			continue
+		} else if s.y[hi] == amountOut {
+			return s.x[hi], nil
+		}
+		lo := hi - 1
+		t := solveBezierT(s.y[lo], s.controlY[lo], s.y[hi], amountOut)
+		return rationalBezier(s.x[lo], s.controlX[lo], s.x[hi], t), nil
+	}
+	return 0, ErrInsufficientLiquidity
+}
+
 // solveBezierT finds t in [0,1] such that the rational quadratic Bezier
 // x(t) (with control point xInt, weight bezierWeight) equals xj. Clearing
 // the rational form's denominator leaves a plain quadratic in t.
