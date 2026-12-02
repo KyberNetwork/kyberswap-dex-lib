@@ -12,8 +12,9 @@ const (
 	// price-too-old window, so a ladder past maxAge may price a price that no longer lands.
 	maxAge = 2 * time.Minute
 
-	// defaultGas is a placeholder until e2e measurements exist; see NOTES.md.
-	defaultGas int64 = 0
+	// defaultGas is the integer average of two test-dex swap measurements on Robinhood (NVDA/USDG):
+	// sell 159090, buy 163584, both stable across 5 runs; (159090+163584)/2 = 161337.
+	defaultGas int64 = 161_337
 )
 
 var (

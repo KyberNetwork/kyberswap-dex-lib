@@ -134,3 +134,12 @@ func TestLiveSnapshot_StaleGate(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
+
+// TestGas_Measured: a zero gas estimate makes the router favour this pool, so the simulator must
+// report the measured average of the sell (159090) and buy (163584) swaps through the executor.
+func TestGas_Measured(t *testing.T) {
+	sim := newSim(t, liveLadders(), time.Now().Unix())
+	res, err := quoteLive(t, sim, liveNVDA, liveUSDG, liveSellSize)
+	require.NoError(t, err)
+	assert.Equal(t, (159090+163584)/2, int(res.Gas))
+}
