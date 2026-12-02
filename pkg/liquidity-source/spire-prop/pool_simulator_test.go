@@ -210,3 +210,18 @@ func TestSharedQuoteLimit(t *testing.T) {
 		TokenOut: b.Info.Tokens[1], Limit: limit})
 	require.Error(t, err)
 }
+
+// The executor calls vault.swap directly, and the vault pulls tokenIn with transferFrom, so
+// the vault is the allowance target and the meta the encoder reads.
+func TestMetaTargetsTheVault(t *testing.T) {
+	t.Parallel()
+	for _, pf := range loadFixture(t) {
+		sim := simOf(t, pf.Pool, nil)
+		meta, ok := sim.GetMetaInfo("", "").(PoolMeta)
+		require.True(t, ok)
+		require.Equal(t, sim.StaticExtra.Vault, meta.Vault)
+		require.Equal(t, meta.Vault, meta.ApprovalAddress)
+		require.Equal(t, meta.Vault, sim.GetApprovalAddress("", ""))
+		require.Equal(t, sim.Info.Tokens[0], meta.Base)
+	}
+}

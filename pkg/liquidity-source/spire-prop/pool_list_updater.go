@@ -83,7 +83,6 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadata []byte) ([]
 
 	var pools []entity.Pool
 	now := time.Now().Unix()
-	entrypoint := strings.ToLower(u.config.Entrypoint)
 	for i, vault := range vaults {
 		if !approved[i] {
 			continue
@@ -92,7 +91,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadata []byte) ([]
 			return nil, metadata, ErrInvalidToken
 		}
 		quote := hexutil.Encode(quotes[i][:])
-		static, err := json.Marshal(StaticExtra{Entrypoint: entrypoint, Vault: hexutil.Encode(vault[:])})
+		static, err := json.Marshal(StaticExtra{Vault: hexutil.Encode(vault[:])})
 		if err != nil {
 			return nil, metadata, err
 		}

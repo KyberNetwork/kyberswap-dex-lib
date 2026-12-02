@@ -49,7 +49,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	if s.StaleCheck && isStale(s.Extra.BlockTimestamp, s.trackedAt, time.Now()) {
 		return nil, ErrStale
 	}
-	for _, a := range []string{s.StaticExtra.Vault, s.StaticExtra.Entrypoint, p.Tokens[0].Address, p.Tokens[1].Address} {
+	for _, a := range []string{s.StaticExtra.Vault, p.Tokens[0].Address, p.Tokens[1].Address} {
 		if !validAddress(a) {
 			return nil, ErrInvalidState
 		}
@@ -63,7 +63,6 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 
 	s.StaticExtra.Vault = strings.ToLower(s.StaticExtra.Vault)
-	s.StaticExtra.Entrypoint = strings.ToLower(s.StaticExtra.Entrypoint)
 	s.Info = pool.PoolInfo{
 		Address: strings.ToLower(p.Address), Exchange: p.Exchange, Type: p.Type, BlockNumber: p.BlockNumber,
 		Tokens:   []string{base, quote},
@@ -512,9 +511,9 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return PoolMeta{
-		BlockNumber: s.Info.BlockNumber, Entrypoint: s.StaticExtra.Entrypoint, Vault: s.StaticExtra.Vault,
-		Base: s.Info.Tokens[0], ApprovalAddress: s.StaticExtra.Entrypoint,
+		BlockNumber: s.Info.BlockNumber, Vault: s.StaticExtra.Vault,
+		Base: s.Info.Tokens[0], ApprovalAddress: s.StaticExtra.Vault,
 	}
 }
 
-func (s *PoolSimulator) GetApprovalAddress(_, _ string) string { return s.StaticExtra.Entrypoint }
+func (s *PoolSimulator) GetApprovalAddress(_, _ string) string { return s.StaticExtra.Vault }

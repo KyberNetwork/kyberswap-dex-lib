@@ -5,15 +5,13 @@ import (
 )
 
 type StaticExtra struct {
-	Entrypoint string `json:"entrypoint"`
-	Vault      string `json:"vault"`
+	Vault string `json:"vault"`
 }
 
-// PoolMeta feeds the encoder: it calls entrypoint.swapVault(vault, base, ...), and the
-// entrypoint (router) pulls tokenIn from the executor, so it is also the approval target.
+// PoolMeta feeds the encoder: it calls vault.swap(base, ...), and the vault pulls tokenIn
+// from the executor with transferFrom, so the vault is also the approval target.
 type PoolMeta struct {
 	BlockNumber     uint64 `json:"blockNumber"`
-	Entrypoint      string `json:"entrypoint"`
 	Vault           string `json:"vault"`
 	Base            string `json:"base"`
 	ApprovalAddress string `json:"approvalAddress"`

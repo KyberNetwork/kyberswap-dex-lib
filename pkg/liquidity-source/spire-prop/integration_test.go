@@ -20,9 +20,8 @@ import (
 )
 
 const (
-	liveEntrypoint = "0x98c1d9e102eb2806d902b13186bdc7892ac4ffba"
-	liveFactory    = "0x2363121350056E9E278E457a543CA3BE65FfDa0C"
-	liveExecutor   = "0x8F10B468b06c6FD214B65F87778827F7D113f996"
+	liveFactory  = "0x2363121350056E9E278E457a543CA3BE65FfDa0C"
+	liveExecutor = "0x8F10B468b06c6FD214B65F87778827F7D113f996"
 )
 
 type quoteAtResult struct{ AmountOut, Fee *big.Int }
@@ -50,7 +49,7 @@ func TestLiveParity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	client := ethrpc.New(endpoint).SetMulticallContract(common.HexToAddress("0xca11bde05977b3631167028862be2a173976ca11"))
-	cfg := &Config{DexID: DexType, Entrypoint: liveEntrypoint, Factory: liveFactory, Executor: liveExecutor, ExecutionLagBlocks: 2}
+	cfg := &Config{DexID: DexType, Factory: liveFactory, Executor: liveExecutor, ExecutionLagBlocks: 2}
 	lister, err := NewPoolsListUpdater(cfg, client)
 	require.NoError(t, err)
 	listed, metadata, err := lister.GetNewPools(ctx, nil)

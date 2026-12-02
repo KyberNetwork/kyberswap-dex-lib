@@ -1,19 +1,18 @@
 # Spire proprietary AMM (`spire-prop`)
 
-Spire (BaiBai) v2.2 on Base: makers run `PropVault`s created by a `PropVaultFactory`. The long-lived entrypoint proxy (`BaibaiRouterV2`) keeps the v1 taker ABI and adds `swapVault(vault, base, tokenIn, amountIn, minOut, to)` for any factory vault. The earlier CurveBook entrypoint no longer exists on chain, so this package replaces that integration.
+Spire (BaiBai) v2.2 on Base: makers run `PropVault`s created by a `PropVaultFactory`. Each `PropVault` has a public `swap(base, tokenIn, amountIn, minAmountOut, to)` that pulls tokenIn from the caller. The earlier CurveBook entrypoint (now `BaibaiRouterV2`) no longer exists as a book, so this package replaces that integration.
 
 Protocol documentation: [overview](https://docs.baibai.cx/takers/overview), [quoting and swapping](https://docs.baibai.cx/takers/quoting-and-swapping), [deployments](https://docs.baibai.cx/takers/deployments).
 
 | Contract | Base |
 |---|---|
-| Entrypoint / approval target | `0x98c1D9E102Eb2806D902b13186BDc7892aC4fFBa` |
 | PropVaultFactory | `0x2363121350056E9E278E457a543CA3BE65FfDa0C` |
 
 ## Discovery
 
 `factory.vaults()`, keep `isApprovedVault`, enumerate `vault.listedBases()`. One pool per `(vault, base)`; several vaults can list the same base. New vaults and bases need no configuration. The tracker re-checks approval and the default pricer on every refresh and marks the pair unquotable otherwise. Pool id is the low 20 bytes of `keccak256(vault || base)`.
 
-Config: `entrypoint`, `factory`, `executor` (the `msg.sender` the router sees), `executionLagBlocks` (default 2).
+Config: `factory`, `executor` (the `msg.sender` the vault sees), `executionLagBlocks` (default 2).
 
 ## Pricing
 
@@ -23,7 +22,7 @@ Ported from the verified `PropVaultMath`/`PropVaultBase` (default `KinkedCurvePr
 
 ## Execution
 
-The executor runs `executeGeneric`: approve the entrypoint (it pulls tokenIn with `pullFromTaker`), then `entrypoint.swapVault(vault, base, tokenIn, amountIn, 0, recipient)` with the amountIn patched in. The caller the vault sees is the executor, as in the surcharge read. The enclosing router enforces the final minimum output.
+The executor runs `executeGeneric`: approve the vault (it pulls tokenIn with `transferFrom`), then `vault.swap(base, tokenIn, amountIn, 1, recipient)` with amountIn patched in and amountOut read from the return data. The vault sees the executor as caller, as in the surcharge read. The enclosing router enforces the final minimum output.
 
 ## Validation
 

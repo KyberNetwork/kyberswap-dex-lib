@@ -106,8 +106,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	if err := json.Unmarshal([]byte(p.StaticExtra), &static); err != nil {
 		return p, err
 	}
-	if !validAddress(static.Vault) || !validAddress(static.Entrypoint) {
-		return p, fmt.Errorf("%w: vault/entrypoint address", ErrInvalidState)
+	if !validAddress(static.Vault) {
+		return p, fmt.Errorf("%w: vault address", ErrInvalidState)
 	}
 	vault := common.HexToAddress(static.Vault)
 	base, quote := common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)
