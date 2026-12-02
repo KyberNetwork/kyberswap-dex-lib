@@ -301,8 +301,7 @@ func (s *PoolSimulator) quotePrepared(
 			return nil, ErrOverflow
 		}
 	} else {
-		var inI int256.Int
-		inI = int256.Int(*amountIn) // amountIn < 2^128
+		inI := int256.Int(*amountIn) // amountIn < 2^128
 		if _, ov := cum.SubOverflow(&e.CumAtoms, &inI); ov {
 			return nil, ErrOverflow
 		}

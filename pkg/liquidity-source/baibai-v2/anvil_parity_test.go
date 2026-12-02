@@ -95,7 +95,7 @@ func freePort(t testing.TB) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port
 }
 
@@ -547,8 +547,6 @@ type swapOutcome struct {
 	gasUsed  uint64
 	event    []any
 }
-
-var swapEventABI abi.Event
 
 // swap executes PropVault.swap from the executor in the next block (timestamp pinned).
 func (d *v2Deployment) swap(p *anvilPair, buy bool, amountIn, minOut *big.Int, tipWei uint64, ts uint64) swapOutcome {

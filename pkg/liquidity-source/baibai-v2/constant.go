@@ -9,8 +9,8 @@ const (
 	DexType = "baibai-v2"
 	// BaibaiV2Adapter execution estimate from live Base mainnet cold-account
 	// fork measurements (~148.5k buy / ~147.2k sell).
-	defaultGas                int64 = 150_000
-	defaultExecutionLagBlocks       = 2
+	defaultGas                = 150_000
+	defaultExecutionLagBlocks = 2
 
 	// maxStateAge is the wall-clock bound past which a StaleCheck simulator
 	// rejects a snapshot, measured from the snapshot block's timestamp. It
