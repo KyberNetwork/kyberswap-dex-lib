@@ -221,6 +221,11 @@ func (s *PoolSimulator) getRateLegacy(zeroToOne bool, amountIn *big.Int) (*big.I
 	var enoughLiquidity bool
 
 	for i, bin := range bins {
+		if bin.Price == nil || bin.Price.Sign() <= 0 {
+			// Converting the bin's volume to the taker token divides by its price.
+			return nil, ErrUnavailableQuote
+		}
+
 		var volumeInThisBin big.Int
 
 		if i == 0 {
@@ -286,6 +291,10 @@ func (s *PoolSimulator) getRateLegacy(zeroToOne bool, amountIn *big.Int) (*big.I
 	}
 
 	fillPrice.Div(&finalFillPriceNumerator, &finalFillPriceDenominator)
+	if fillPrice.Sign() <= 0 {
+		// The ask side divides by the fill price; a zero fill price pays nothing on the bid side.
+		return nil, ErrUnavailableQuote
+	}
 
 	amountOut := s.calculateAmountFromPrice(zeroToOne, amountIn, &fillPrice)
 
