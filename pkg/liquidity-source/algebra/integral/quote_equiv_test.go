@@ -1,7 +1,6 @@
 package integral
 
 import (
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,13 +19,10 @@ import (
 
 // ethereumFixturePools loads pool states captured from Ethereum mainnet on 2026-10-24.
 func ethereumFixturePools(t testing.TB) []entity.Pool {
-	f, err := os.Open("testdata/ethereum_pools_20261024.json.gz")
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-	zr, err := gzip.NewReader(f)
+	data, err := os.ReadFile("testdata/ethereum_pools_20261024.json")
 	require.NoError(t, err)
 	var pools []entity.Pool
-	require.NoError(t, json.NewDecoder(zr).Decode(&pools))
+	require.NoError(t, json.Unmarshal(data, &pools))
 	require.NotEmpty(t, pools)
 	return pools
 }
