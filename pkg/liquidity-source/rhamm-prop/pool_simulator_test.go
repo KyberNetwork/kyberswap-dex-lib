@@ -13,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Live snapshot: Robinhood (4663), vault 0xDbFB…36ee, NVDA = assetId 16, block 127908362.
@@ -94,6 +95,12 @@ func TestLiveSnapshot_BothDirections(t *testing.T) {
 	res, err = quoteLive(t, sim, liveNVDA, liveUSDG, liveSellSize)
 	require.NoError(t, err)
 	assert.Equal(t, liveSellOut, res.TokenAmountOut.Amount.String(), "sell 1 NVDA for USDG")
+}
+
+// TestCalcAmountIn_RoundTrip: exact-out must invert exact-in across the live ladders, both directions.
+func TestCalcAmountIn_RoundTrip(t *testing.T) {
+	sim := newSim(t, liveLadders(), time.Now().Unix())
+	testutil.TestCalcAmountIn(t, sim)
 }
 
 // TestLiveSnapshot_PausedHasNoLadder checks the tracker's pause handling: a paused asset has

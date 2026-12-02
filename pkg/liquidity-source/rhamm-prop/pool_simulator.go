@@ -47,6 +47,11 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
+// CalcAmountIn enables exact-out routing; the ladder base only has QuoteAmountIn.
+func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	return s.QuoteAmountIn(params)
+}
+
 // GetMetaInfo returns the vault and asset id the encoder needs, plus the approval target.
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return PoolMeta{
