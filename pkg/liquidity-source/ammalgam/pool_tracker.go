@@ -18,6 +18,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
+	dexabi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 )
 
 const (
@@ -101,14 +102,8 @@ func (t *PoolTracker) GetNewPoolState(
 
 	blockNumber := new(big.Int).Set(beaconResponse.BlockNumber)
 	snapshot := trackerSnapshot{BlockNumber: blockNumber.Uint64(), Beacon: beacon}
-	blockTimestamp, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber).
-		GetCurrentBlockTimestamp()
-	if err != nil {
-		return p, fmt.Errorf("read Ammalgam block timestamp: %w", err)
-	}
-	snapshot.BlockTimestamp = blockTimestamp
-
-	stateResponse, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber).
+	var blockTimestamp *big.Int
+	stateRequest := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber).
 		AddCall(&ethrpc.Call{
 			ABI: pairABI, Target: p.Address, Method: "getReserves",
 		}, []any{&snapshot.Reserves}).
@@ -120,13 +115,35 @@ func (t *PoolTracker) GetNewPoolState(
 		}, []any{&snapshot.RawTotals}).
 		AddCall(&ethrpc.Call{
 			ABI: pairABI, Target: p.Address, Method: "totalAssetsAndShares", Params: []any{true},
-		}, []any{&snapshot.AccruedTotals}).
-		TryAggregate()
+		}, []any{&snapshot.AccruedTotals})
+	expected := 4
+	if t.config.MulticallAddress != "" {
+		expected = 5
+		stateRequest.AddCall(&ethrpc.Call{
+			ABI: dexabi.Multicall3ABI, Target: t.config.MulticallAddress, Method: ethrpc.MethodGetCurrentBlockTimestamp,
+		}, []any{&blockTimestamp})
+	}
+	stateResponse, err := stateRequest.TryBlockAndAggregate()
 	if err != nil {
 		return p, fmt.Errorf("read Ammalgam pool state: %w", err)
 	}
-	if err := requireAllCallsSucceeded(stateResponse, 4); err != nil {
+	if stateResponse.BlockNumber == nil || stateResponse.BlockNumber.Cmp(blockNumber) != 0 {
+		return p, errors.New("ammalgam pool state read at an unpinned block")
+	}
+	if err := requireAllCallsSucceeded(stateResponse, expected); err != nil {
 		return p, err
+	}
+	if blockTimestamp == nil {
+		ts, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber).GetCurrentBlockTimestamp()
+		if err != nil {
+			return p, fmt.Errorf("read Ammalgam block timestamp: %w", err)
+		}
+		snapshot.BlockTimestamp = ts
+	} else {
+		if !blockTimestamp.IsUint64() {
+			return p, errors.New("invalid Ammalgam block timestamp")
+		}
+		snapshot.BlockTimestamp = blockTimestamp.Uint64()
 	}
 
 	return updatePoolFromSnapshot(p, t.config, staticExtra, snapshot, time.Now().Unix(), activityTimestamp(p, params))

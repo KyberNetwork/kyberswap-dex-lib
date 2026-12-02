@@ -54,13 +54,14 @@ type trackerMulticallResult struct {
 }
 
 type trackerRPCFixture struct {
-	t               *testing.T
-	header          *ethtypes.Header
-	beacon          common.Address
-	callBlocks      []string
-	rawAssets       [6]*big.Int
-	accruedAssets   [6]*big.Int
-	assetsAndShares [6]*big.Int
+	t                        *testing.T
+	header                   *ethtypes.Header
+	beacon                   common.Address
+	callBlocks               []string
+	standaloneTimestampReads int
+	rawAssets                [6]*big.Int
+	accruedAssets            [6]*big.Int
+	assetsAndShares          [6]*big.Int
 }
 
 func (m *trackerRPCFixture) Call(_ context.Context, arg map[string]json.RawMessage, block string) (hexutil.Bytes, error) {
@@ -71,6 +72,9 @@ func (m *trackerRPCFixture) Call(_ context.Context, arg map[string]json.RawMessa
 		payload = arg["data"]
 	}
 	require.NoError(m.t, json.Unmarshal(payload, &data))
+	if bytes.Equal(data, trackerTimestampCallData) {
+		m.standaloneTimestampReads++
+	}
 	return m.execute(data)
 }
 
@@ -166,6 +170,42 @@ func TestPoolTrackerPinsGetterSnapshotAndTimestampToOneBlock(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
 	require.Equal(t, "40", extra.MissingAssets[0].String())
 	require.Equal(t, []string{"latest", "0x2a", "0x2a"}, fixture.callBlocks)
+}
+
+func TestPoolTrackerReadsTimestampInTheSnapshotBatch(t *testing.T) {
+	zeroes := [6]*big.Int{}
+	for i := range zeroes {
+		zeroes[i] = big.NewInt(0)
+	}
+	fixture := &trackerRPCFixture{
+		t: t, header: &ethtypes.Header{
+			Number: big.NewInt(42), Difficulty: big.NewInt(0), Time: 1_000 + 86_399, GasLimit: 30_000_000,
+		},
+		beacon:          common.HexToAddress("0x2222222222222222222222222222222222222222"),
+		rawAssets:       zeroes,
+		accruedAssets:   zeroes,
+		assetsAndShares: zeroes,
+	}
+	server := rpc.NewServer()
+	require.NoError(t, server.RegisterName("eth", fixture))
+	client := rpc.DialInProc(server)
+	t.Cleanup(client.Close)
+	t.Cleanup(server.Stop)
+	rpcClient := ethrpc.NewWithClient(ethclient.NewClient(client)).
+		SetMulticallContract(common.HexToAddress("0xca11bde05977b3631167028862be2a173976ca11"))
+	tracker, err := NewPoolTracker(&Config{
+		FactoryAddress:   "0x1111111111111111111111111111111111111111",
+		MulticallAddress: "0xca11bde05977b3631167028862be2a173976ca11",
+	}, rpcClient)
+	require.NoError(t, err)
+
+	got, err := tracker.GetNewPoolState(t.Context(), entity.Pool{
+		Address: testPair, Reserves: entity.PoolReserves{"1", "2"}, StaticExtra: `{}`,
+	}, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	require.Equal(t, uint64(42), got.BlockNumber)
+	require.Equal(t, []string{"latest", "0x2a"}, fixture.callBlocks)
+	require.Equal(t, 0, fixture.standaloneTimestampReads)
 }
 
 func TestUpdatePoolFromSnapshotDerivesMissingAssets(t *testing.T) {
