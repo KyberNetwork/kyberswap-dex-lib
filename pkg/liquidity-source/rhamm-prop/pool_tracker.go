@@ -37,17 +37,16 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		return p, err
 	}
 	vault := common.HexToAddress(static.Vault)
-	paused, err := t.paused(ctx, vault, static.AssetID)
-	if err != nil {
-		return p, err
-	}
-
 	var balances [2]*big.Int
+	var all, one bool
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "bestand",
 		Params: []any{common.HexToAddress(p.Tokens[0].Address)}}, []any{&balances[0]})
 	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "bestand",
 		Params: []any{common.HexToAddress(p.Tokens[1].Address)}}, []any{&balances[1]})
+	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "allesPausiert"}, []any{&all})
+	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "pausiert",
+		Params: []any{static.AssetID}}, []any{&one})
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
 		return p, err
@@ -55,6 +54,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	if resp.BlockNumber == nil {
 		return p, ErrNoBlockNumber
 	}
+	paused := all || one
 
 	points := [2][]*big.Int{
 		ladder.SamplePoints(p, 0, balances[0], balances[1]),
@@ -82,17 +82,6 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	p.BlockNumber = resp.BlockNumber.Uint64()
 	p.Timestamp = time.Now().Unix()
 	return p, nil
-}
-
-func (t *PoolTracker) paused(ctx context.Context, vault common.Address, assetID uint8) (bool, error) {
-	var all, one bool
-	req := t.ethrpcClient.NewRequest().SetContext(ctx)
-	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "allesPausiert"}, []any{&all})
-	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "pausiert", Params: []any{assetID}}, []any{&one})
-	if _, err := req.TryAggregate(); err != nil {
-		return false, err
-	}
-	return all || one, nil
 }
 
 // probeQuotes pins every probe to one block: a ladder built from two different prices mixes
