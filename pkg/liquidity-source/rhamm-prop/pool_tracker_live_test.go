@@ -16,6 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 const (
@@ -28,6 +29,7 @@ const (
 // samples. A wrong direction map, decimal scale or fee in the ladder fails it. Skipped under
 // -short, and when the vault is paused or its price is stale (it reverts every quote then).
 func TestLive_TrackerMatchesVault(t *testing.T) {
+	test.SkipCI(t)
 	if testing.Short() {
 		t.Skip("live-network test, skipped under -short")
 	}
