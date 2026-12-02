@@ -1,6 +1,7 @@
 package ammalgam
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	multicall3ABI "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 )
 
 var trackerMulticallABI = func() abi.ABI {
@@ -31,6 +33,14 @@ var trackerMulticallABI = func() abi.ABI {
 		panic(err)
 	}
 	return parsed
+}()
+
+var trackerTimestampCallData = func() []byte {
+	data, err := multicall3ABI.Multicall3ABI.Pack("getCurrentBlockTimestamp")
+	if err != nil {
+		panic(err)
+	}
+	return data
 }()
 
 type trackerMulticall struct {
@@ -48,15 +58,9 @@ type trackerRPCFixture struct {
 	header          *ethtypes.Header
 	beacon          common.Address
 	callBlocks      []string
-	headerBlock     string
 	rawAssets       [6]*big.Int
 	accruedAssets   [6]*big.Int
 	assetsAndShares [6]*big.Int
-}
-
-func (m *trackerRPCFixture) GetBlockByNumber(_ context.Context, block string, _ bool) (*ethtypes.Header, error) {
-	m.headerBlock = block
-	return m.header, nil
 }
 
 func (m *trackerRPCFixture) Call(_ context.Context, arg map[string]json.RawMessage, block string) (hexutil.Bytes, error) {
@@ -93,6 +97,9 @@ func (m *trackerRPCFixture) execute(data []byte) ([]byte, error) {
 	if method, err := factoryABI.MethodById(data[:4]); err == nil && method.Name == "pairBeacon" {
 		return method.Outputs.Pack(m.beacon)
 	}
+	if bytes.Equal(data, trackerTimestampCallData) {
+		return common.LeftPadBytes(new(big.Int).SetUint64(m.header.Time).Bytes(), 32), nil
+	}
 	method, err := pairABI.MethodById(data[:4])
 	if err != nil {
 		return nil, err
@@ -117,7 +124,7 @@ func (m *trackerRPCFixture) execute(data []byte) ([]byte, error) {
 	}
 }
 
-func TestPoolTrackerPinsGetterSnapshotAndHeaderToOneBlock(t *testing.T) {
+func TestPoolTrackerPinsGetterSnapshotAndTimestampToOneBlock(t *testing.T) {
 	zeroes := [6]*big.Int{}
 	for i := range zeroes {
 		zeroes[i] = big.NewInt(0)
@@ -158,8 +165,7 @@ func TestPoolTrackerPinsGetterSnapshotAndHeaderToOneBlock(t *testing.T) {
 	var extra Extra
 	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
 	require.Equal(t, "40", extra.MissingAssets[0].String())
-	require.Equal(t, []string{"latest", "0x2a"}, fixture.callBlocks)
-	require.Equal(t, "0x2a", fixture.headerBlock)
+	require.Equal(t, []string{"latest", "0x2a", "0x2a"}, fixture.callBlocks)
 }
 
 func TestUpdatePoolFromSnapshotDerivesMissingAssets(t *testing.T) {

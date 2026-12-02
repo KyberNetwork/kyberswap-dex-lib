@@ -101,14 +101,12 @@ func (t *PoolTracker) GetNewPoolState(
 
 	blockNumber := new(big.Int).Set(beaconResponse.BlockNumber)
 	snapshot := trackerSnapshot{BlockNumber: blockNumber.Uint64(), Beacon: beacon}
-	header, err := t.ethrpcClient.GetETHClient().HeaderByNumber(ctx, blockNumber)
+	blockTimestamp, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber).
+		GetCurrentBlockTimestamp()
 	if err != nil {
-		return p, fmt.Errorf("read Ammalgam snapshot header: %w", err)
+		return p, fmt.Errorf("read Ammalgam block timestamp: %w", err)
 	}
-	if header == nil || header.Number == nil || header.Number.Cmp(blockNumber) != 0 {
-		return p, errors.New("invalid Ammalgam snapshot header")
-	}
-	snapshot.BlockTimestamp = header.Time
+	snapshot.BlockTimestamp = blockTimestamp
 
 	stateResponse, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber).
 		AddCall(&ethrpc.Call{
