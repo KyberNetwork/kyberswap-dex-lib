@@ -2,6 +2,7 @@ package balancerv1
 
 import (
 	"errors"
+	"maps"
 	"math/big"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -146,6 +147,16 @@ func (s *PoolSimulator) CanSwapTo(address string) []string {
 
 func (s *PoolSimulator) CanSwapFrom(address string) []string {
 	return s.CanSwapTo(address)
+}
+
+// CloneState copies what UpdateBalance writes: it stores new entries in records and totalAmountsIn and never
+// changes a number in place (BAdd and BSub return new ones), so copies of the two maps are enough. Without it,
+// the generic clone fallback copied the whole simulator by reflection.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.records = maps.Clone(s.records)
+	cloned.totalAmountsIn = maps.Clone(s.totalAmountsIn)
+	return &cloned
 }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
