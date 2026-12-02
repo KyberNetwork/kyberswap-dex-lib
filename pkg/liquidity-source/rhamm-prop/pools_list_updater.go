@@ -25,8 +25,9 @@ func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client) *PoolsListUpd
 	return &PoolsListUpdater{cfg: cfg, ethrpcClient: ethrpcClient}
 }
 
-// GetNewPools lists one pool per configured asset against the vault's USDG. Each asset's token
-// address comes from the vault, so the config carries only assetIds.
+// GetNewPools probes token(assetId) for every assetId from 1 to 255 and lists one pool per
+// registered asset against the vault's USDG. The vault keeps no asset list, and setzeAsset rejects
+// id 0, so unregistered ids return the zero address and are skipped.
 func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
 	var usdg common.Address
 	if _, err := u.ethrpcClient.NewRequest().SetContext(ctx).
@@ -38,16 +39,14 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, ErrNoUSDG
 	}
 
-	tokens := make([]common.Address, len(u.cfg.AssetIDs))
+	tokens := make([]common.Address, maxAssetID)
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
-	for i, id := range u.cfg.AssetIDs {
-		req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: u.cfg.Vault, Method: "token", Params: []any{id}},
+	for i := range tokens {
+		req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: u.cfg.Vault, Method: "token", Params: []any{uint8(i + 1)}},
 			[]any{&tokens[i]})
 	}
-	if len(tokens) > 0 {
-		if _, err := req.Aggregate(); err != nil {
-			return nil, metadataBytes, err
-		}
+	if _, err := req.Aggregate(); err != nil {
+		return nil, metadataBytes, err
 	}
 
 	pools, err := u.buildPools(usdg, tokens, time.Now().Unix())
@@ -59,12 +58,12 @@ func (u *PoolsListUpdater) buildPools(usdg common.Address, tokens []common.Addre
 	pools := make([]entity.Pool, 0, len(tokens))
 	for i, token := range tokens {
 		if token == (common.Address{}) {
-			return nil, ErrInvalidToken
+			continue
 		}
 		tokenAddr := hexutil.Encode(token[:])
 		staticExtra, err := json.Marshal(StaticExtra{
 			Vault:   strings.ToLower(u.cfg.Vault),
-			AssetID: u.cfg.AssetIDs[i],
+			AssetID: uint8(i + 1),
 		})
 		if err != nil {
 			return nil, err

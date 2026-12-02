@@ -3,6 +3,7 @@ package rhammprop
 import (
 	"context"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
@@ -33,10 +35,17 @@ func TestLive_TrackerMatchesVault(t *testing.T) {
 	defer cancel()
 
 	client := ethrpc.New(liveRPC).SetMulticallContract(common.HexToAddress(liveMulticall))
-	cfg := &Config{DexID: DexType, Vault: liveVault, AssetIDs: []uint8{16}}
+	cfg := &Config{DexID: DexType, Vault: liveVault}
 	pools, _, err := NewPoolsListUpdater(cfg, client).GetNewPools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, pools, 1)
+	var nvda []entity.Pool
+	for _, p := range pools {
+		if strings.Contains(p.StaticExtra, `"assetId":16`) {
+			nvda = append(nvda, p)
+		}
+	}
+	require.Len(t, nvda, 1)
+	pools = nvda
 
 	// pool-service fills token decimals after listing; the tracker's sample sizes depend on them.
 	pools[0].Tokens[0].Decimals, pools[0].Tokens[1].Decimals = 18, 6

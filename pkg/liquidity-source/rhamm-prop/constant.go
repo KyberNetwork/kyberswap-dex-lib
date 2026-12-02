@@ -8,6 +8,9 @@ import (
 const (
 	DexType = "rhamm-prop"
 
+	// maxAssetID is the highest uint8 assetId the vault can register (0 is reserved).
+	maxAssetID = 255
+
 	// maxAge bounds a probed ladder. quote() reverts once the price is older than its
 	// price-too-old window, so a ladder past maxAge may price a price that no longer lands.
 	maxAge = 2 * time.Minute
