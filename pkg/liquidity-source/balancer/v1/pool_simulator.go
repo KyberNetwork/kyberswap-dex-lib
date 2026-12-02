@@ -136,6 +136,19 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.totalAmountsIn[params.TokenAmountIn.Token] = newTotalAmountIn
 }
 
+// CanSwapTo lists no tokens while public swaps are off: every swap then fails, with ErrSwapNotPublic (or
+// ErrNotBound first, for an unbound token).
+func (s *PoolSimulator) CanSwapTo(address string) []string {
+	if !s.publicSwap {
+		return nil
+	}
+	return s.Pool.CanSwapTo(address)
+}
+
+func (s *PoolSimulator) CanSwapFrom(address string) []string {
+	return s.CanSwapTo(address)
+}
+
 // CloneState copies what UpdateBalance writes: it stores new entries in records and totalAmountsIn and never
 // changes a number in place (BAdd and BSub return new ones), so copies of the two maps are enough. Without it,
 // the generic clone fallback copied the whole simulator by reflection.
