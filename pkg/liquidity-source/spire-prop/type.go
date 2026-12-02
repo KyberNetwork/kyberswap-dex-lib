@@ -1,7 +1,6 @@
 package spireprop
 
 import (
-	"github.com/KyberNetwork/int256"
 	"github.com/holiman/uint256"
 )
 
@@ -36,13 +35,13 @@ type Extra struct {
 	AgeSlopePipsPerBlock uint16      `json:"ageSlopePipsPerBlock"`
 	ProtocolFeePips      uint16      `json:"protocolFeePips"`
 	CallerSurchargePips  uint32      `json:"callerSurchargePips"`
-	PriorityPips         uint32      `json:"priorityPips"`
 	ExecutionLagBlocks   uint64      `json:"executionLagBlocks"`
 	// Paused covers pair paused/unlisted, a custom pricer, and a vault the factory no
 	// longer approves.
-	Paused           bool        `json:"paused"`
-	B20Paused        bool        `json:"b20Paused"`
-	CumAtoms         int256.Int  `json:"cumAtoms"`
+	Paused    bool `json:"paused"`
+	B20Paused bool `json:"b20Paused"`
+	// CumAtoms is the vault's signed int128 position; JSON holds its two's complement.
+	CumAtoms         uint256.Int `json:"cumAtoms"`
 	FreeBaseBalance  uint256.Int `json:"freeBaseBalance"`
 	FreeQuoteBalance uint256.Int `json:"freeQuoteBalance"`
 	BaseBucketAvail  uint256.Int `json:"baseBucketAvail"`
@@ -52,7 +51,7 @@ type Extra struct {
 type swapInfo struct {
 	poolAddress                   string
 	swapSeq                       uint64
-	cumAtoms                      int256.Int
+	cumAtoms                      uint256.Int
 	amountIn, amountOut, protoFee uint256.Int
 	buy                           bool
 }

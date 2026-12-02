@@ -1,7 +1,6 @@
 package spireprop
 
 import (
-	"github.com/KyberNetwork/int256"
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 	"github.com/holiman/uint256"
 
@@ -16,11 +15,11 @@ var (
 	uMaxUint128  = new(uint256.Int).Sub(new(uint256.Int).Lsh(uOne, 128), uOne)
 	uMaxUint256  = new(uint256.Int).SetAllOne()
 
-	iOne         = int256.NewInt(1)
-	iMaxPosition = new(int256.Int).Lsh(iOne, 126)
-	iMinPosition = new(int256.Int).Neg(iMaxPosition)
-	i128Limit    = new(int256.Int).Lsh(iOne, 127)
-	iMinInt128   = new(int256.Int).Neg(i128Limit)
+	u7           = uint256.NewInt(7)
+	iMaxPosition = new(uint256.Int).Lsh(uOne, 126)
+	iMinPosition = new(uint256.Int).Neg(iMaxPosition)
+	i128Limit    = new(uint256.Int).Lsh(uOne, 127)
+	iMinInt128   = new(uint256.Int).Neg(i128Limit)
 )
 
 type QuoteWord struct {
@@ -69,32 +68,18 @@ func UnpackWord(word *uint256.Int) QuoteWord {
 	}
 }
 
-func NetAtomsFromAck(cumAtoms *int256.Int, ackCumLots int64, lot *uint256.Int) int256.Int {
-	// Solidity's signed quotient and remainder truncate toward zero.
-	// Extracting the low 64 bits of two's-complement q gives the exact int64
-	// wraparound even when cumAtoms/lot is negative or > 64 bits.
-	var absCum, uQ, uR uint256.Int
-	var r, nl, lotI, prod, out int256.Int
-	var qLow64 uint64
-	if cumAtoms.Sign() < 0 {
-		var neg int256.Int
-		neg.Neg(cumAtoms)
-		absCum = uint256.Int(neg)
-		uQ.DivMod(&absCum, lot, &uR)
-		qLow64 = -uQ[0]
-		r.Neg((*int256.Int)(&uR))
-	} else {
-		absCum = uint256.Int(*cumAtoms)
-		uQ.DivMod(&absCum, lot, &uR)
-		qLow64 = uQ[0]
-		r = int256.Int(uR)
-	}
-	netLots := int64(qLow64 - uint64(ackCumLots))
-	nl.SetInt64(netLots)
-	lotI = int256.Int(*lot) // lot is uint96 < 2^96
-	prod.Mul(&nl, &lotI)
-	out.Add(&r, &prod)
-	return out
+// NetAtomsFromAck mirrors PropVaultMath.netAtomsFromAck with the EVM's signed ops:
+// netLots = signextend(7, sdiv(c, l) - signextend(7, ack)); net = netLots*l + smod(c, l).
+func NetAtomsFromAck(cumAtoms *uint256.Int, ackCumLots int64, lot *uint256.Int) uint256.Int {
+	var q, ack, net, r uint256.Int
+	q.SDiv(cumAtoms, lot)
+	ack.SetUint64(uint64(ackCumLots))
+	ack.ExtendSign(&ack, u7)
+	q.Sub(&q, &ack)
+	q.ExtendSign(&q, u7)
+	// |netLots| < 2^63 and lot < 2^96, so the product cannot wrap.
+	net.Mul(&q, lot)
+	return *net.Add(&net, r.SMod(cumAtoms, lot))
 }
 
 func mulDivDownOverflow(res, a, b, d *uint256.Int) bool {
@@ -112,18 +97,22 @@ func mulDivUpOverflow(res, a, b, d *uint256.Int) bool {
 	return v3Utils.MulDivRoundingUpV2(a, b, d, res) != nil
 }
 
-func keep(amount *uint256.Int, fee uint32) uint256.Int {
-	var keepPips, res uint256.Int
-	keepPips.SetUint64(uint64(feeDenominator - fee))
-	big256.MulDivDown(&res, amount, &keepPips, uFeeScale)
-	return res
+// mulDivFee mirrors Solidity's checked `amount * factor / 1e6`: overflow of the
+// 256-bit product reverts on chain, so it is an error here.
+func mulDivFee(amount *uint256.Int, factor uint64) (res uint256.Int, err error) {
+	var f uint256.Int
+	if _, ov := res.MulOverflow(amount, f.SetUint64(factor)); ov {
+		return res, ErrOverflow
+	}
+	return *res.Div(&res, uFeeScale), nil
 }
 
-func protocolFee(amount *uint256.Int, fee uint16) uint256.Int {
-	var feeU, res uint256.Int
-	feeU.SetUint64(uint64(fee))
-	big256.MulDivDown(&res, amount, &feeU, uFeeScale)
-	return res
+func keep(amount *uint256.Int, fee uint32) (uint256.Int, error) {
+	return mulDivFee(amount, uint64(feeDenominator-fee))
+}
+
+func protocolFee(amount *uint256.Int, fee uint16) (uint256.Int, error) {
+	return mulDivFee(amount, uint64(fee))
 }
 
 func uMin(a, b uint256.Int) uint256.Int {
@@ -140,34 +129,34 @@ func uMax(a, b uint256.Int) uint256.Int {
 	return b
 }
 
-func iMin(a, b int256.Int) int256.Int {
-	if a.Cmp(&b) <= 0 {
-		return a
+// Positions are two's-complement int256 values held in uint256.Int, compared with S* ops.
+func iMin(a, b uint256.Int) uint256.Int {
+	if b.Slt(&a) {
+		return b
 	}
-	return b
+	return a
 }
 
-func iMax(a, b int256.Int) int256.Int {
-	if a.Cmp(&b) >= 0 {
-		return a
+func iMax(a, b uint256.Int) uint256.Int {
+	if a.Slt(&b) {
+		return b
 	}
-	return b
+	return a
 }
 
-func i256SubToU256(hi, lo *int256.Int) uint256.Int {
-	var d int256.Int
-	d.Sub(hi, lo)
-	return uint256.Int(d)
+func i256SubToU256(hi, lo *uint256.Int) uint256.Int {
+	var d uint256.Int
+	return *d.Sub(hi, lo)
 }
 
 type anchor struct {
-	position  int256.Int
+	position  uint256.Int
 	sqrt      uint256.Int
 	liquidity uint256.Int
 	n         uint256.Int
 }
 
-func newAnchor(position int256.Int, sqrt, liquidity uint256.Int) anchor {
+func newAnchor(position uint256.Int, sqrt, liquidity uint256.Int) anchor {
 	var n uint256.Int
 	n.Lsh(&liquidity, 96)
 	return anchor{position: position, sqrt: sqrt, liquidity: liquidity, n: n}
@@ -178,7 +167,7 @@ type CurveV2 struct {
 	anchors            [3]anchor
 	minSqrt, maxSqrt   uint256.Int
 	minPrice, maxPrice uint256.Int
-	posMin, posMax     int256.Int
+	posMin, posMax     uint256.Int
 }
 
 func NewCurveV2(refSqrt *uint256.Int, bandPpm, stepPpb uint32, word QuoteWord) (*CurveV2, error) {
@@ -207,7 +196,7 @@ func NewCurveV2(refSqrt *uint256.Int, bandPpm, stepPpb uint32, word QuoteWord) (
 	if center.IsZero() || center.BitLen() > 128 {
 		return nil, ErrInvalidQuote
 	}
-	inner := newAnchor(int256.Int{}, center, l1)
+	inner := newAnchor(uint256.Int{}, center, l1)
 
 	var kinkCenter, twiceKinkCenter uint256.Int
 	if _, ov := kinkCenter.MulOverflow(&kink, &center); ov || kinkCenter.BitLen() > 255 {
@@ -232,14 +221,18 @@ func NewCurveV2(refSqrt *uint256.Int, bandPpm, stepPpb uint32, word QuoteWord) (
 	if minSqrt.IsZero() || !minSqrt.Lt(&maxSqrt) || maxSqrt.BitLen() > 128 {
 		return nil, ErrInvalidQuote
 	}
-	big256.MulDivDown(&minPrice, &minSqrt, &minSqrt, uQ96)
+	// pMinQ96 = (refMin * refMin) >> 96 uses a checked multiply on chain.
+	if _, ov := minPrice.MulOverflow(&minSqrt, &minSqrt); ov {
+		return nil, ErrInvalidQuote
+	}
+	minPrice.Rsh(&minPrice, 96)
 	big256.MulDivUp(&maxPrice, &maxSqrt, &maxSqrt, uQ96)
 	if minPrice.IsZero() {
 		return nil, ErrInvalidQuote // the chain panics dividing by it in buys
 	}
 
-	var kinkPos, negKinkPos int256.Int
-	kinkPos = int256.Int(kink) // kink < 2^128
+	var kinkPos, negKinkPos uint256.Int
+	kinkPos = uint256.Int(kink) // kink < 2^128
 	negKinkPos.Neg(&kinkPos)
 
 	c := &CurveV2{
@@ -258,15 +251,15 @@ func NewCurveV2(refSqrt *uint256.Int, bandPpm, stepPpb uint32, word QuoteWord) (
 
 // Price returns the exact floored sqrt price, or ErrOutOfBand if the
 // coordinate would make the Solidity denominator invalid.
-func (c *CurveV2) Price(pos *int256.Int) (uint256.Int, error) {
+func (c *CurveV2) Price(pos *uint256.Int) (uint256.Int, error) {
 	side := 0
-	if pos.Gt(&c.anchors[2].position) {
+	if pos.Sgt(&c.anchors[2].position) {
 		side = 1
-	} else if pos.Lt(&c.anchors[0].position) {
+	} else if pos.Slt(&c.anchors[0].position) {
 		side = -1
 	}
 	a := &c.anchors[side+1]
-	var delta int256.Int
+	var delta uint256.Int
 	delta.Sub(pos, &a.position)
 
 	var absDelta, prod, den, out uint256.Int
@@ -277,7 +270,7 @@ func (c *CurveV2) Price(pos *int256.Int) (uint256.Int, error) {
 		}
 		den.Sub(&a.n, &prod)
 	} else {
-		var neg int256.Int
+		var neg uint256.Int
 		neg.Neg(&delta)
 		absDelta = uint256.Int(neg)
 		if _, ov := prod.MulOverflow(&absDelta, &a.sqrt); ov {
@@ -294,62 +287,62 @@ func (c *CurveV2) Price(pos *int256.Int) (uint256.Int, error) {
 }
 
 // floorDivI floors num/d for a positive d, as the chain's `f = num / d; if (num < 0 && num % d != 0) --f`.
-func floorDivI(num, d *int256.Int) int256.Int {
-	var q, r int256.Int
-	q.Quo(num, d)
-	if num.Sign() < 0 && !r.Rem(num, d).IsZero() {
-		q.Sub(&q, iOne)
+func floorDivI(num, d *uint256.Int) uint256.Int {
+	var q, r uint256.Int
+	q.SDiv(num, d)
+	if num.Sign() < 0 && !r.SMod(num, d).IsZero() {
+		q.Sub(&q, uOne)
 	}
 	return q
 }
 
 // lastLe mirrors PropVaultMath._lastLe: the last position on one segment whose
 // price is <= limit. Every revert condition on-chain is an error here.
-func lastLe(o *int256.Int, p, n, limit *uint256.Int) (int256.Int, error) {
+func lastLe(o *uint256.Int, p, n, limit *uint256.Int) (uint256.Int, error) {
 	var limitPlus1, q, nm1 uint256.Int
-	var num, d, out int256.Int
+	var num, d, out uint256.Int
 	if _, ov := limitPlus1.AddOverflow(limit, uOne); ov || mulDivDownOverflow(&q, n, p, &limitPlus1) || q.BitLen() > 255 {
 		return out, ErrOverflow
 	}
 	nm1.SubUint64(n, 1)
-	num = int256.Int(nm1) // n = l << 96 < 2^224
-	num.Sub(&num, (*int256.Int)(&q))
-	d = int256.Int(*p) // p < 2^128
+	num = uint256.Int(nm1) // n = l << 96 < 2^224
+	num.Sub(&num, (*uint256.Int)(&q))
+	d = uint256.Int(*p) // p < 2^128
 	f := floorDivI(&num, &d)
 	return *out.Add(o, &f), nil
 }
 
 // firstGe mirrors PropVaultMath._firstGe: the first position on one segment
 // whose price is >= limit.
-func firstGe(o *int256.Int, p, n, limit *uint256.Int) (int256.Int, error) {
+func firstGe(o *uint256.Int, p, n, limit *uint256.Int) (uint256.Int, error) {
 	var q uint256.Int
-	var neg, d, out int256.Int
+	var neg, d, out uint256.Int
 	if mulDivDownOverflow(&q, n, p, limit) || q.BitLen() > 255 {
 		return out, ErrOverflow
 	}
-	neg = int256.Int(q)
-	nI := int256.Int(*n)
+	neg = uint256.Int(q)
+	nI := uint256.Int(*n)
 	neg.Sub(&neg, &nI)
-	d = int256.Int(*p)
+	d = uint256.Int(*p)
 	f := floorDivI(&neg, &d)
 	return *out.Sub(o, &f), nil
 }
 
 // LastLe inverts floor(N*p / (N - (pos-o)*p)) <= limit on side -1, 0 or 1.
-func (c *CurveV2) LastLe(side int, limit *uint256.Int) (int256.Int, error) {
+func (c *CurveV2) LastLe(side int, limit *uint256.Int) (uint256.Int, error) {
 	a := &c.anchors[side+1]
 	return lastLe(&a.position, &a.sqrt, &a.n, limit)
 }
 
 // FirstGe inverts floor(N*p / (N - (pos-o)*p)) >= limit on side -1, 0 or 1.
-func (c *CurveV2) FirstGe(side int, limit *uint256.Int) (int256.Int, error) {
+func (c *CurveV2) FirstGe(side int, limit *uint256.Int) (uint256.Int, error) {
 	a := &c.anchors[side+1]
 	return firstGe(&a.position, &a.sqrt, &a.n, limit)
 }
 
-func (c *CurveV2) domainBounds() (posMin, posMax int256.Int, err error) {
+func (c *CurveV2) domainBounds() (posMin, posMax uint256.Int, err error) {
 	lo, hi := &c.anchors[0], &c.anchors[2]
-	var v int256.Int
+	var v uint256.Int
 	switch {
 	case c.maxSqrt.Lt(&lo.sqrt):
 		if v, err = c.LastLe(-1, &c.maxSqrt); err == nil {
@@ -384,16 +377,16 @@ func (c *CurveV2) domainBounds() (posMin, posMax int256.Int, err error) {
 	return iMax(posMin, *iMinPosition), iMin(posMax, *iMaxPosition), err
 }
 
-func (c *CurveV2) DomainBounds() (int256.Int, int256.Int) {
+func (c *CurveV2) DomainBounds() (uint256.Int, uint256.Int) {
 	return c.posMin, c.posMax
 }
 
 type span struct {
 	side   int
-	lo, hi int256.Int
+	lo, hi uint256.Int
 }
 
-func (c *CurveV2) spans(left, right *int256.Int) [3]span {
+func (c *CurveV2) spans(left, right *uint256.Int) [3]span {
 	lo, hi := c.anchors[0].position, c.anchors[2].position
 	return [3]span{
 		{-1, *left, iMin(*right, lo)},
@@ -427,10 +420,10 @@ func (c *CurveV2) segmentValue(s span, buy bool) (value, sqrtLo uint256.Int, err
 	return value, lo, nil
 }
 
-func (c *CurveV2) spanValue(left, right *int256.Int, buy bool) (uint256.Int, error) {
+func (c *CurveV2) spanValue(left, right *uint256.Int, buy bool) (uint256.Int, error) {
 	var total uint256.Int
 	for _, s := range c.spans(left, right) {
-		if !s.lo.Lt(&s.hi) {
+		if !s.lo.Slt(&s.hi) {
 			continue
 		}
 		value, _, err := c.segmentValue(s, buy)
@@ -444,7 +437,7 @@ func (c *CurveV2) spanValue(left, right *int256.Int, buy bool) (uint256.Int, err
 	return total, nil
 }
 
-func (c *CurveV2) buyCost(start, end *int256.Int) (uint256.Int, error) {
+func (c *CurveV2) buyCost(start, end *uint256.Int) (uint256.Int, error) {
 	value, err := c.spanValue(start, end, true)
 	if err != nil {
 		return value, err
@@ -459,11 +452,11 @@ func (c *CurveV2) buyCost(start, end *int256.Int) (uint256.Int, error) {
 
 type Trade struct {
 	Out, TotalFee, ProtoFee uint256.Int
-	EndNet                  int256.Int
+	EndNet                  uint256.Int
 }
 
-func (c *CurveV2) validateTrade(start *int256.Int, amount *uint256.Int, fee uint32, proto uint16) error {
-	if start == nil || start.Lt(&c.posMin) || start.Gt(&c.posMax) {
+func (c *CurveV2) validateTrade(start *uint256.Int, amount *uint256.Int, fee uint32, proto uint16) error {
+	if start == nil || start.Slt(&c.posMin) || start.Sgt(&c.posMax) {
 		return ErrOutOfBand
 	}
 	// The reference math also accepts zero input; swap entry points reject it.
@@ -476,41 +469,60 @@ func (c *CurveV2) validateTrade(start *int256.Int, amount *uint256.Int, fee uint
 	return nil
 }
 
-func (c *CurveV2) SellBase(start *int256.Int, baseIn *uint256.Int, fee uint32, proto uint16) (Trade, error) {
+func (c *CurveV2) SellBase(start *uint256.Int, baseIn *uint256.Int, fee uint32, proto uint16) (Trade, error) {
 	if err := c.validateTrade(start, baseIn, fee, proto); err != nil {
 		return Trade{}, err
 	}
-	var baseInI, end int256.Int
-	baseInI = int256.Int(*baseIn) // baseIn < 2^128
+	var baseInI, end uint256.Int
+	baseInI = uint256.Int(*baseIn) // baseIn < 2^128
 	end.Sub(start, &baseInI)
-	if end.Lt(&c.posMin) {
+	if end.Slt(&c.posMin) {
 		return Trade{}, ErrOutOfBand
 	}
 	value, err := c.spanValue(&end, start, false)
 	if err != nil {
 		return Trade{}, err
 	}
+	// sellGrossCollared: min(curve value, mulDiv(baseIn, pMaxQ96, Q)); the chain's full-precision
+	// mulDiv reverts only when its result exceeds 256 bits.
 	var collarGross uint256.Int
 	gross := value
-	if !mulDivDownOverflow(&collarGross, baseIn, &c.maxPrice, uQ96) && collarGross.Lt(&gross) {
+	if mulDivDownOverflow(&collarGross, baseIn, &c.maxPrice, uQ96) {
+		return Trade{}, ErrOverflow
+	}
+	if collarGross.Lt(&gross) {
 		gross = collarGross
 	}
-	out := keep(&gross, fee)
+	out, err := keep(&gross, fee)
+	if err != nil {
+		return Trade{}, err
+	}
+	pf, err := protocolFee(&gross, proto)
+	if err != nil {
+		return Trade{}, err
+	}
 	var totalFee uint256.Int
 	totalFee.Sub(&gross, &out)
-	return Trade{Out: out, TotalFee: totalFee, ProtoFee: protocolFee(&gross, proto), EndNet: end}, nil
+	return Trade{Out: out, TotalFee: totalFee, ProtoFee: pf, EndNet: end}, nil
 }
 
-func (c *CurveV2) BuyBase(start *int256.Int, quoteIn *uint256.Int, fee uint32, proto uint16) (Trade, error) {
+func (c *CurveV2) BuyBase(start *uint256.Int, quoteIn *uint256.Int, fee uint32, proto uint16) (Trade, error) {
 	if err := c.validateTrade(start, quoteIn, fee, proto); err != nil {
 		return Trade{}, err
 	}
-	net := keep(quoteIn, fee)
+	net, err := keep(quoteIn, fee)
+	if err != nil {
+		return Trade{}, err
+	}
+	pf, err := protocolFee(quoteIn, proto)
+	if err != nil {
+		return Trade{}, err
+	}
 	pos := *start
 	rem := net
 	walkedAll := true
 	for _, s := range c.spans(start, &c.posMax) {
-		if !s.lo.Lt(&s.hi) {
+		if !s.lo.Slt(&s.hi) {
 			continue
 		}
 		cost, sqrtLo, err := c.segmentValue(s, true)
@@ -521,8 +533,10 @@ func (c *CurveV2) BuyBase(start *int256.Int, quoteIn *uint256.Int, fee uint32, p
 			walkedAll = false
 			if !rem.IsZero() {
 				var target uint256.Int
-				// rem <= net <= quoteIn < 2^128, so rem << 96 < 2^224 fits in uint256.
-				target.Lsh(&rem, 96)
+				// (rem * Q - 1) / l with a checked multiply, as on chain.
+				if _, ov := target.MulOverflow(&rem, uQ96); ov {
+					return Trade{}, ErrOverflow
+				}
 				target.SubUint64(&target, 1)
 				target.Div(&target, &c.anchors[s.side+1].liquidity)
 				// The chain's `sLo + ...` is a checked add.
@@ -544,7 +558,7 @@ func (c *CurveV2) BuyBase(start *int256.Int, quoteIn *uint256.Int, fee uint32, p
 		// Every span was affordable, so only the collar term can still cover net.
 		span := i256SubToU256(&c.posMax, start)
 		var collarCost uint256.Int
-		if c.posMax.Lte(start) || mulDivUpOverflow(&collarCost, &span, &c.minPrice, uQ96) {
+		if !start.Slt(&c.posMax) || mulDivUpOverflow(&collarCost, &span, &c.minPrice, uQ96) {
 			return Trade{}, ErrInsufficientLiquidity
 		}
 		if net.Gt(&collarCost) {
@@ -552,24 +566,22 @@ func (c *CurveV2) BuyBase(start *int256.Int, quoteIn *uint256.Int, fee uint32, p
 		}
 	}
 	end := pos
-	var collar uint256.Int
-	// pos - start <= 2^127, so if collar overflows uint256 or exceeds 2^128, pos is always smaller.
-	if !mulDivDownOverflow(&collar, &net, uQ96, &c.minPrice) && collar.BitLen() <= 128 {
-		var collarI, collarEnd int256.Int
-		collarI = int256.Int(collar)
-		collarEnd.Add(start, &collarI)
-		end = iMin(pos, collarEnd)
+	// _buyEnd: min(pos, start + toInt256(mulDiv(net, Q, pMinQ96))); both steps revert on overflow.
+	var collar, collarEnd uint256.Int
+	if mulDivDownOverflow(&collar, &net, uQ96, &c.minPrice) || collar.BitLen() > 255 {
+		return Trade{}, ErrOverflow
 	}
+	end = iMin(pos, *collarEnd.Add(start, &collar))
 	out := i256SubToU256(&end, start)
 	var totalFee uint256.Int
 	totalFee.Sub(quoteIn, &net)
-	return Trade{Out: out, TotalFee: totalFee, ProtoFee: protocolFee(quoteIn, proto), EndNet: end}, nil
+	return Trade{Out: out, TotalFee: totalFee, ProtoFee: pf, EndNet: end}, nil
 }
 
 // MinInForOut returns the exact minimal uint128 input whose BuyBase/SellBase
 // output covers targetOut on the curve (ignoring vault inventory and buckets).
 // ok is false when targetOut exceeds the curve's reachable uint128 output.
-func (c *CurveV2) MinInForOut(start *int256.Int, targetOut *uint256.Int, buy bool, fee uint32, proto uint16) (uint256.Int, bool, error) {
+func (c *CurveV2) MinInForOut(start *uint256.Int, targetOut *uint256.Int, buy bool, fee uint32, proto uint16) (uint256.Int, bool, error) {
 	var zero uint256.Int
 	if err := c.validateTrade(start, &zero, fee, proto); err != nil {
 		return zero, false, err
@@ -585,8 +597,8 @@ func (c *CurveV2) MinInForOut(start *int256.Int, targetOut *uint256.Int, buy boo
 		if targetOut.Gt(&maxCurveOut) {
 			return zero, false, nil
 		}
-		var targetI, end int256.Int
-		targetI = int256.Int(*targetOut) // targetOut <= posMax - start <= 2^127
+		var targetI, end uint256.Int
+		targetI = uint256.Int(*targetOut) // targetOut <= posMax - start <= 2^127
 		end.Add(start, &targetI)
 		netMin, err := c.buyCost(start, &end)
 		if err != nil {
@@ -617,10 +629,10 @@ func (c *CurveV2) MinInForOut(start *int256.Int, targetOut *uint256.Int, buy boo
 	spans := c.spans(&c.posMin, start)
 	rem := grossMin
 	found := false
-	var curveEnd int256.Int
+	var curveEnd uint256.Int
 	for i := 2; i >= 0; i-- {
 		s := spans[i]
-		if !s.lo.Lt(&s.hi) {
+		if !s.lo.Slt(&s.hi) {
 			continue
 		}
 		val, _, err := c.segmentValue(s, false)
@@ -666,7 +678,7 @@ func (c *CurveV2) MinInForOut(start *int256.Int, targetOut *uint256.Int, buy boo
 }
 
 // maxCurveBuyIn returns min(maxUint128, greatest quoteIn with keep(quoteIn, fee) <= buyCost(start, posMax)).
-func (c *CurveV2) maxCurveBuyIn(start *int256.Int, fee uint32) (uint256.Int, error) {
+func (c *CurveV2) maxCurveBuyIn(start *uint256.Int, fee uint32) (uint256.Int, error) {
 	cost, err := c.buyCost(start, &c.posMax)
 	if err != nil {
 		if err == ErrOverflow {
@@ -690,7 +702,7 @@ func (c *CurveV2) maxCurveBuyIn(start *int256.Int, fee uint32) (uint256.Int, err
 // MaxIn returns the greatest uint128 input reaching a positive output within
 // the curve, outflow bucket and free outgoing balance. The free quote balance
 // on a sell must also cover the newly accrued protocol fee.
-func (c *CurveV2) MaxIn(start *int256.Int, buy bool, fee uint32, proto uint16, bucket, free *uint256.Int) (uint256.Int, error) {
+func (c *CurveV2) MaxIn(start *uint256.Int, buy bool, fee uint32, proto uint16, bucket, free *uint256.Int) (uint256.Int, error) {
 	var zero uint256.Int
 	if err := c.validateTrade(start, &zero, fee, proto); err != nil {
 		return zero, err

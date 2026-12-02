@@ -133,7 +133,9 @@ func TestRejectsUnexecutableStates(t *testing.T) {
 		"expired by the lag projection": func(e *Extra) {
 			e.ExecutionLagBlocks = uint64(e.MaxAgeBlocks) + 1000
 		},
-		"fee at the 50% ceiling": func(e *Extra) { e.CallerSurchargePips = maxCallerSurchargePips; e.PriorityPips = 400_000 },
+		"fee at the 50% ceiling": func(e *Extra) {
+			e.MaxAgeBlocks, e.AgeStepPips, e.AgeSlopePipsPerBlock, e.ExecutionLagBlocks = 1000, 65535, 65535, 40
+		},
 		"quote bucket empty (sell)": func(e *Extra) {
 			e.QuoteBucketAvail.Clear()
 		},

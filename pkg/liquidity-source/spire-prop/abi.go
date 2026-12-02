@@ -24,8 +24,6 @@ var (
 		{"type":"function","name":"QUOTE_TOKEN","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
 		{"type":"function","name":"callerSurchargePips","stateMutability":"view",
 			"inputs":[{"name":"caller","type":"address"},{"name":"base","type":"address"}],"outputs":[{"type":"uint32"}]},
-		{"type":"function","name":"priorityFeePips","stateMutability":"view",
-			"inputs":[{"name":"base","type":"address"},{"name":"tip","type":"uint256"}],"outputs":[{"type":"uint256"}]},
 		{"type":"function","name":"quoteAt","stateMutability":"view","inputs":[
 			{"name":"base","type":"address"},{"name":"tokenIn","type":"address"},{"name":"amountIn","type":"uint256"},
 			{"name":"taker","type":"address"},{"name":"blockNumber","type":"uint256"},{"name":"tip","type":"uint256"}],

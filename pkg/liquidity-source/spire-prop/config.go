@@ -11,10 +11,8 @@ type Config struct {
 	Factory string `json:"factory"`
 	// Executor is the msg.sender the router sees; caller surcharges depend on it.
 	Executor string `json:"executor"`
-	// PriorityTipWei is the executor's effective tip (gasprice - basefee). Zero means
-	// below every vault's priority floor.
-	PriorityTipWei uint64 `json:"priorityTipWei"`
-	// ExecutionLagBlocks projects the quote age to the block the swap lands in.
+	// ExecutionLagBlocks projects the quote age to the block the swap lands in: the vault
+	// charges an age fee past the quote's cliff and rejects an expired quote.
 	ExecutionLagBlocks uint64 `json:"executionLagBlocks"`
 }
 

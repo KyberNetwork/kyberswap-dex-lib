@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -102,8 +101,8 @@ func validAddress(s string) bool {
 	return common.IsHexAddress(s) && common.HexToAddress(s) != (common.Address{})
 }
 
-func validCumAtoms(x *int256.Int) bool {
-	return !x.Lt(iMinInt128) && x.Lt(i128Limit)
+func validCumAtoms(x *uint256.Int) bool {
+	return !x.Slt(iMinInt128) && x.Slt(i128Limit)
 }
 
 func (e *Extra) validate() error {
@@ -154,7 +153,7 @@ func (e *Extra) totalFee(w QuoteWord, block uint64, buy bool) (uint32, error) {
 		return 0, ErrExpired
 	}
 	cliff := uint32(max(w.CliffBlocks, e.MinCliffBlocks))
-	fee := uint64(sideFee) + uint64(e.CallerSurchargePips) + uint64(e.ProtocolFeePips) + uint64(e.PriorityPips)
+	fee := uint64(sideFee) + uint64(e.CallerSurchargePips) + uint64(e.ProtocolFeePips)
 	if age >= cliff {
 		fee += uint64(e.AgeStepPips) + uint64(age-cliff)*uint64(e.AgeSlopePipsPerBlock)
 	}
@@ -208,7 +207,7 @@ func (s *PoolSimulator) QuoteAt(params pool.CalcAmountOutParams, block uint64) (
 }
 
 func (s *PoolSimulator) prepareQuote(in int, block uint64, limit pool.SwapLimit) (
-	buy bool, curve *CurveV2, start int256.Int, fee uint32, inventory *quoteInventory, err error,
+	buy bool, curve *CurveV2, start uint256.Int, fee uint32, inventory *quoteInventory, err error,
 ) {
 	e := &s.Extra
 	buy = in == 1
@@ -229,7 +228,7 @@ func (s *PoolSimulator) prepareQuote(in int, block uint64, limit pool.SwapLimit)
 }
 
 func (s *PoolSimulator) quotePrepared(
-	buy bool, out int, amountIn *uint256.Int, curve *CurveV2, start *int256.Int, fee uint32, inventory *quoteInventory,
+	buy bool, out int, amountIn *uint256.Int, curve *CurveV2, start *uint256.Int, fee uint32, inventory *quoteInventory,
 ) (*pool.CalcAmountOutResult, error) {
 	e := &s.Extra
 	quote := curve.SellBase
@@ -246,16 +245,13 @@ func (s *PoolSimulator) quotePrepared(
 
 	// Mirrors PropVaultBase._fill: outflow bucket, then free balance (the sell side
 	// also reserves the protocol fee), then the int128 cumAtoms cast.
-	var cum int256.Int
+	var cum uint256.Int
 	if buy {
-		var outI int256.Int
+		// cum + out: out < 2^255, so any int256 wrap lands outside int128 and fails validCumAtoms.
 		if trade.Out.BitLen() > 255 {
 			return nil, ErrOverflow
 		}
-		outI = int256.Int(trade.Out)
-		if _, ov := cum.AddOverflow(&e.CumAtoms, &outI); ov {
-			return nil, ErrOverflow
-		}
+		cum.Add(&e.CumAtoms, &trade.Out)
 		if trade.Out.Gt(&e.BaseBucketAvail) {
 			return nil, ErrOutflowBucket
 		}
@@ -263,10 +259,7 @@ func (s *PoolSimulator) quotePrepared(
 			return nil, pool.ErrNotEnoughInventory
 		}
 	} else {
-		inI := int256.Int(*amountIn) // amountIn < 2^128
-		if _, ov := cum.SubOverflow(&e.CumAtoms, &inI); ov {
-			return nil, ErrOverflow
-		}
+		cum.Sub(&e.CumAtoms, amountIn) // amountIn < 2^128
 		if trade.Out.Gt(&inventory.bucket) {
 			return nil, ErrOutflowBucket
 		}
@@ -384,7 +377,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 
 // maxValidIn binary-searches the greatest input that quotes successfully.
 func (s *PoolSimulator) maxValidIn(
-	buy bool, out int, curve *CurveV2, start *int256.Int, fee uint32, inventory *quoteInventory, upperBound *uint256.Int,
+	buy bool, out int, curve *CurveV2, start *uint256.Int, fee uint32, inventory *quoteInventory, upperBound *uint256.Int,
 ) (uint256.Int, *pool.CalcAmountOutResult, error) {
 	hi := *uMaxUint128
 	if upperBound != nil && upperBound.Lt(&hi) {

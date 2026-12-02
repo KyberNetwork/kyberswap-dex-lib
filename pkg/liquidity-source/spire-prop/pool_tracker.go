@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -93,7 +92,8 @@ func bigToU256(dst *uint256.Int, src *big.Int) bool {
 	return src != nil && src.Sign() >= 0 && !dst.SetFromBig(src)
 }
 
-func bigToI256(dst *int256.Int, src *big.Int) bool {
+// bigToI256 stores a signed value in two's complement.
+func bigToI256(dst *uint256.Int, src *big.Int) bool {
 	return src != nil && !dst.SetFromBig(src)
 }
 
@@ -125,21 +125,18 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	executor := common.HexToAddress(t.config.Executor)
 	var result struct{ State rpcPairState }
 	var surcharge uint32
-	var priority, defaultPricer = new(big.Int), common.Address{}
+	var defaultPricer common.Address
 	var approved bool
 	req := t.client.NewRequest().SetContext(ctx).SetBlockHash(header.Hash())
 	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: static.Vault, Method: "getPairState", Params: []any{base}}, []any{&result})
 	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: static.Vault, Method: "callerSurchargePips", Params: []any{executor, base}}, []any{&surcharge})
-	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: static.Vault, Method: "priorityFeePips",
-		Params: []any{base, new(big.Int).SetUint64(t.config.PriorityTipWei)}}, []any{&priority})
 	req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: t.config.Factory, Method: "DEFAULT_PRICER"}, []any{&defaultPricer})
 	req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: t.config.Factory, Method: "isApprovedVault", Params: []any{vault}}, []any{&approved})
 	response, err := req.Aggregate()
 	if err != nil {
 		return p, err
 	}
-	if response.BlockNumber == nil || response.BlockNumber.Cmp(header.Number) != 0 || !priority.IsUint64() ||
-		priority.Uint64() >= maxTotalFeePips {
+	if response.BlockNumber == nil || response.BlockNumber.Cmp(header.Number) != 0 {
 		return p, ErrInvalidState
 	}
 
@@ -158,7 +155,6 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		AgeSlopePipsPerBlock: cfg.AgeSlopePipsPerBlock,
 		ProtocolFeePips:      cfg.ProtocolFeePips,
 		CallerSurchargePips:  surcharge,
-		PriorityPips:         uint32(priority.Uint64()),
 		ExecutionLagBlocks:   t.config.ExecutionLagBlocks,
 		Paused:               cfg.Paused || !cfg.Listed || cfg.Pricer != defaultPricer || !approved,
 		B20Paused:            state.B20Paused,
