@@ -113,7 +113,7 @@ func TestQuoteEquivalenceEthereumFixtures(t *testing.T) {
 	for _, line := range lines {
 		h.Write([]byte(line + "\n"))
 	}
-	require.Equal(t, "4e16a0f981cb6ff64bc8c896c023554441bd7d81a2f7287169f86685073e24fb", hex.EncodeToString(h.Sum(nil)))
+	require.Equal(t, "22767eb555e8aa66bd43a00570a9e505294d4f3f45d07467cc17c1ec8aa321a1", hex.EncodeToString(h.Sum(nil)))
 }
 
 // TestCloneStateSharesBins pins CloneState to the simulator and its reserves slice, whatever the

@@ -218,7 +218,8 @@ func (s *PoolSimulator) getRateLegacy(zeroToOne bool, amountIn *big.Int) (*big.I
 		// So pass !zeroToOne to calculateAmountFromPrice.
 		convertedVolume.Set(s.calculateAmountFromPrice(!zeroToOne, &volumeInThisBin, bin.Price))
 
-		if remainingVolume.Cmp(&convertedVolume) <= 0 {
+		// An empty bin holds nothing to interpolate over: it is passed like a used-up bin.
+		if convertedVolume.Sign() > 0 && remainingVolume.Cmp(&convertedVolume) <= 0 {
 			var exitPrice, fillPrice big.Int
 			exitPrice.Sub(bin.Price, &currentPrice)
 			exitPrice.Mul(&exitPrice, &remainingVolume)
