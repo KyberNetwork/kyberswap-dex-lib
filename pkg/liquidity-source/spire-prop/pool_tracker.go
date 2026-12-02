@@ -2,148 +2,185 @@ package spireprop
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
+	pooltracker "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 )
 
-type rawSide struct {
-	SpreadBps int16
-	DepthBps  uint16
-	Filled    *big.Int
-	KnotCount uint8
+type rpcPairConfig struct {
+	QuoteStore             common.Address
+	RefSqrtX96             *big.Int
+	RefEpoch               uint8
+	BandPpm                uint32
+	OffsetStepPpb          uint32
+	Lot                    *big.Int
+	AgeStepPips            uint16
+	AgeSlopePipsPerBlock   uint16
+	ProtocolFeePips        uint16
+	Oracle                 common.Address
+	OracleKind             uint8
+	OracleMaxAge           uint32
+	B20Registry            common.Address
+	CachedMultiplier       *big.Int
+	BaseDecimals           uint8
+	QuoteDecimals          uint8
+	Listed                 bool
+	Paused                 bool
+	MinCliffBlocks         uint16
+	MaxAgeBlocks           uint16
+	PriorityTipFloorMwei   uint16
+	PriorityPipsPerMwei    uint16
+	PriorityCapPips        uint16
+	PendingProtocolFeePips uint16
+	HasPendingProtocolFee  bool
+	LastRefUpdateTs        *big.Int
+	Pricer                 common.Address
+	PricerVersion          uint16
 }
-type rawPair struct {
-	Seq          uint64
-	FillSeq      uint64
-	LastUpdateAt uint64
-	Mid          *big.Int
-	QUnit        *big.Int
-	Ask          rawSide
-	Bid          rawSide
-}
-type rawKnot struct {
-	Q     *big.Int
-	Extra *big.Int
-}
-type PoolTracker struct{ client *ethrpc.Client }
 
-var _ = pooltrack.RegisterFactoryE0(DexType, NewPoolTracker)
+type rpcTokenState struct {
+	CumAtoms         *big.Int
+	ProtocolFeesOwed *big.Int
+	BucketAvail      *big.Int
+	BucketCap        *big.Int
+	RefillRatePerSec uint64
+	LastRefillTs     *big.Int
+}
 
-func NewPoolTracker(client *ethrpc.Client) *PoolTracker { return &PoolTracker{client} }
+type rpcPairState struct {
+	Config           rpcPairConfig
+	BaseState        rpcTokenState
+	QuoteState       rpcTokenState
+	Word             *big.Int
+	NetAtoms         *big.Int
+	FreeBaseBalance  *big.Int
+	FreeQuoteBalance *big.Int
+	B20Paused        bool
+	QuoteData        []byte
+}
+
+type PoolTracker struct {
+	config Config
+	client *ethrpc.Client
+}
+
+var (
+	_                   = pooltracker.RegisterFactoryCE(DexType, NewPoolTracker)
+	_ pool.IPoolTracker = (*PoolTracker)(nil)
+)
+
+func NewPoolTracker(config *Config, client *ethrpc.Client) (*PoolTracker, error) {
+	if config == nil {
+		return nil, fmt.Errorf("%w: config required", ErrInvalidState)
+	}
+	if err := config.validate(); err != nil {
+		return nil, err
+	}
+	return &PoolTracker{config: *config, client: client}, nil
+}
+
+func bigToU256(dst *uint256.Int, src *big.Int) bool {
+	return src != nil && src.Sign() >= 0 && !dst.SetFromBig(src)
+}
+
+func bigToI256(dst *int256.Int, src *big.Int) bool {
+	return src != nil && !dst.SetFromBig(src)
+}
 
 func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool.GetNewPoolStateParams) (entity.Pool, error) {
-	if len(p.Tokens) != 2 || p.Tokens[0] == nil || p.Tokens[1] == nil {
-		return p, ErrInvalidState
+	if len(p.Tokens) != 2 || p.Tokens[0] == nil || p.Tokens[1] == nil ||
+		!validAddress(p.Tokens[0].Address) || !validAddress(p.Tokens[1].Address) {
+		return p, ErrInvalidToken
 	}
 	var static StaticExtra
 	if err := json.Unmarshal([]byte(p.StaticExtra), &static); err != nil {
 		return p, err
 	}
-	for _, addr := range []string{static.Entrypoint, static.CurveBook, static.Custodian, p.Tokens[0].Address, p.Tokens[1].Address} {
-		if !validAddress(addr) {
-			return p, ErrInvalidState
-		}
+	if !validAddress(static.Vault) || !validAddress(static.Entrypoint) {
+		return p, fmt.Errorf("%w: vault/entrypoint address", ErrInvalidState)
 	}
+	vault := common.HexToAddress(static.Vault)
+	base, quote := common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)
+	if base == quote || p.Address != pairAddress(vault, base) {
+		return p, ErrInvalidState
+	}
+
 	header, err := t.client.GetETHClient().HeaderByNumber(ctx, nil)
 	if err != nil {
 		return p, err
 	}
-	base, quote := common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)
-	var wrapped struct{ V rawPair }
-	var extra Extra
-	var cUnit *big.Int
-	var reserves [2]*big.Int
-	var curveEntry, curveQuote, entryCurve, entryCustody, entryQuote, custEntry, custCurve common.Address
+	if !header.Number.IsUint64() || header.Number.Sign() <= 0 {
+		return p, ErrInvalidState
+	}
+	executor := common.HexToAddress(t.config.Executor)
+	var result struct{ State rpcPairState }
+	var surcharge uint32
+	var priority, defaultPricer = new(big.Int), common.Address{}
+	var approved bool
 	req := t.client.NewRequest().SetContext(ctx).SetBlockHash(header.Hash())
-	req.AddCall(&ethrpc.Call{ABI: curveBookABI, Target: static.CurveBook, Method: "pair", Params: []any{base}}, []any{&wrapped})
-	req.AddCall(&ethrpc.Call{ABI: curveBookABI, Target: static.CurveBook, Method: "validUntil", Params: []any{base}}, []any{&extra.ValidUntil})
-	req.AddCall(&ethrpc.Call{ABI: curveBookABI, Target: static.CurveBook, Method: "ttl"}, []any{&extra.TTL})
-	req.AddCall(&ethrpc.Call{ABI: curveBookABI, Target: static.CurveBook, Method: "cUnit"}, []any{&cUnit})
-	for i, token := range []common.Address{base, quote} {
-		req.AddCall(&ethrpc.Call{ABI: custodianABI, Target: static.Custodian, Method: "availableLiquidity", Params: []any{token}}, []any{&reserves[i]})
-	}
-	req.AddCall(&ethrpc.Call{ABI: curveBookABI, Target: static.CurveBook, Method: "entrypoint"}, []any{&curveEntry})
-	req.AddCall(&ethrpc.Call{ABI: curveBookABI, Target: static.CurveBook, Method: "quoteToken"}, []any{&curveQuote})
-	req.AddCall(&ethrpc.Call{ABI: entrypointABI, Target: static.Entrypoint, Method: "curveBook"}, []any{&entryCurve})
-	req.AddCall(&ethrpc.Call{ABI: entrypointABI, Target: static.Entrypoint, Method: "custodian"}, []any{&entryCustody})
-	req.AddCall(&ethrpc.Call{ABI: entrypointABI, Target: static.Entrypoint, Method: "quoteToken"}, []any{&entryQuote})
-	req.AddCall(&ethrpc.Call{ABI: custodianABI, Target: static.Custodian, Method: "entrypoint"}, []any{&custEntry})
-	req.AddCall(&ethrpc.Call{ABI: custodianABI, Target: static.Custodian, Method: "curveBook"}, []any{&custCurve})
-	result, err := req.Aggregate()
+	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: static.Vault, Method: "getPairState", Params: []any{base}}, []any{&result})
+	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: static.Vault, Method: "callerSurchargePips", Params: []any{executor, base}}, []any{&surcharge})
+	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: static.Vault, Method: "priorityFeePips",
+		Params: []any{base, new(big.Int).SetUint64(t.config.PriorityTipWei)}}, []any{&priority})
+	req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: t.config.Factory, Method: "DEFAULT_PRICER"}, []any{&defaultPricer})
+	req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: t.config.Factory, Method: "isApprovedVault", Params: []any{vault}}, []any{&approved})
+	response, err := req.Aggregate()
 	if err != nil {
 		return p, err
 	}
-	if result.BlockNumber == nil || result.BlockNumber.Cmp(header.Number) != 0 {
+	if response.BlockNumber == nil || response.BlockNumber.Cmp(header.Number) != 0 || !priority.IsUint64() ||
+		priority.Uint64() >= maxTotalFeePips {
 		return p, ErrInvalidState
 	}
-	if curveEntry != common.HexToAddress(static.Entrypoint) || curveQuote != quote || entryCurve != common.HexToAddress(static.CurveBook) || entryCustody != common.HexToAddress(static.Custodian) || entryQuote != quote || custEntry != curveEntry || custCurve != entryCurve {
+
+	state := result.State
+	cfg := state.Config
+	// The extension marks a pair custom exactly when its pricer is not DEFAULT_PRICER;
+	// only the default pricer's math is ported.
+	extra := Extra{
+		BlockTimestamp:       header.Time,
+		BandPpm:              cfg.BandPpm,
+		OffsetStepPpb:        cfg.OffsetStepPpb,
+		RefEpoch:             cfg.RefEpoch,
+		MinCliffBlocks:       cfg.MinCliffBlocks,
+		MaxAgeBlocks:         uint32(cfg.MaxAgeBlocks),
+		AgeStepPips:          cfg.AgeStepPips,
+		AgeSlopePipsPerBlock: cfg.AgeSlopePipsPerBlock,
+		ProtocolFeePips:      cfg.ProtocolFeePips,
+		CallerSurchargePips:  surcharge,
+		PriorityPips:         uint32(priority.Uint64()),
+		ExecutionLagBlocks:   t.config.ExecutionLagBlocks,
+		Paused:               cfg.Paused || !cfg.Listed || cfg.Pricer != defaultPricer || !approved,
+		B20Paused:            state.B20Paused,
+	}
+	if !bigToU256(&extra.Word, state.Word) ||
+		!bigToU256(&extra.RefSqrtX96, cfg.RefSqrtX96) ||
+		!bigToU256(&extra.Lot, cfg.Lot) ||
+		!bigToI256(&extra.CumAtoms, state.BaseState.CumAtoms) ||
+		!bigToU256(&extra.FreeBaseBalance, state.FreeBaseBalance) ||
+		!bigToU256(&extra.FreeQuoteBalance, state.FreeQuoteBalance) ||
+		!bigToU256(&extra.BaseBucketAvail, state.BaseState.BucketAvail) ||
+		!bigToU256(&extra.QuoteBucketAvail, state.QuoteState.BucketAvail) {
 		return p, ErrInvalidState
 	}
-	raw := wrapped.V
-	extra.Seq, extra.FillSeq, extra.LastUpdateAt, extra.BlockTimestamp = raw.Seq, raw.FillSeq, raw.LastUpdateAt, header.Time
-	inputs := []*big.Int{raw.Mid, raw.QUnit, cUnit, raw.Ask.Filled, raw.Bid.Filled}
-	outputs := []*uint256.Int{&extra.Mid, &extra.QUnit, &extra.CUnit, &extra.Ask.Filled, &extra.Bid.Filled}
-	for i, value := range inputs {
-		if value == nil || value.Sign() < 0 || outputs[i].SetFromBig(value) {
-			return p, ErrInvalidState
-		}
-	}
-	for _, reserve := range reserves {
-		if reserve == nil || reserve.Sign() < 0 || reserve.BitLen() > 256 {
-			return p, ErrInvalidState
-		}
-	}
-	extra.Ask.SpreadBps, extra.Ask.DepthBps = raw.Ask.SpreadBps, raw.Ask.DepthBps
-	extra.Bid.SpreadBps, extra.Bid.DepthBps = raw.Bid.SpreadBps, raw.Bid.DepthBps
-	if raw.Ask.KnotCount > 36 || raw.Bid.KnotCount > 36 {
-		return p, ErrInvalidState
-	}
-	knots := [2][]rawKnot{make([]rawKnot, int(raw.Ask.KnotCount)), make([]rawKnot, int(raw.Bid.KnotCount))}
-	req = t.client.NewRequest().SetContext(ctx).SetBlockHash(header.Hash())
-	for side := range knots {
-		for i := range knots[side] {
-			k := &knots[side][i]
-			req.AddCall(&ethrpc.Call{ABI: curveBookABI, Target: static.CurveBook, Method: "knot", Params: []any{base, uint8(side), big.NewInt(int64(i))}}, []any{k})
-		}
-	}
-	if len(req.Calls) > 0 {
-		if _, err := req.Aggregate(); err != nil {
-			return p, err
-		}
-	}
-	for i, side := range []*Side{&extra.Ask, &extra.Bid} {
-		side.Knots = make([]Knot, len(knots[i]))
-		for j, k := range knots[i] {
-			if k.Q == nil || k.Extra == nil || k.Q.Sign() < 0 || k.Extra.Sign() < 0 || side.Knots[j].Q.SetFromBig(k.Q) || side.Knots[j].Extra.SetFromBig(k.Extra) {
-				return p, ErrInvalidState
-			}
-		}
-	}
-	// Hash-pinned calls remain internally coherent through a reorg; reject an
-	// orphaned snapshot before exposing it to routing.
-	canonical, err := t.client.GetETHClient().HeaderByNumber(ctx, header.Number)
-	if err != nil {
-		return p, err
-	}
-	if canonical.Hash() != header.Hash() {
-		return p, ErrInvalidState
-	}
-	if err := (&PoolSimulator{Extra: extra}).validate(); err != nil {
+	if err = extra.validate(); err != nil {
 		return p, err
 	}
 	encoded, err := json.Marshal(&extra)
 	if err != nil {
 		return p, err
 	}
+	reserves := extra.reserves()
 	p.Extra, p.BlockNumber, p.Timestamp = string(encoded), header.Number.Uint64(), time.Now().Unix()
 	p.Reserves = entity.PoolReserves{reserves[0].String(), reserves[1].String()}
 	return p, nil

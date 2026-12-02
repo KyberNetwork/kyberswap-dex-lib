@@ -1,208 +1,741 @@
 package spireprop
 
 import (
+	"github.com/KyberNetwork/int256"
+	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-var wad = uint256.NewInt(1_000_000_000_000_000_000)
-var bps = uint256.NewInt(10_000)
+var (
+	uOne         = uint256.NewInt(1)
+	uQ96         = new(uint256.Int).Lsh(uOne, 96)
+	uFeeScale    = uint256.NewInt(feeDenominator)
+	uOffsetScale = uint256.NewInt(1_000_000_000)
+	uMaxUint128  = new(uint256.Int).Sub(new(uint256.Int).Lsh(uOne, 128), uOne)
+	uMaxUint256  = new(uint256.Int).SetAllOne()
 
-func mul(a, b *uint256.Int) (uint256.Int, error) {
+	iOne         = int256.NewInt(1)
+	iMaxPosition = new(int256.Int).Lsh(iOne, 126)
+	iMinPosition = new(int256.Int).Neg(iMaxPosition)
+	i128Limit    = new(int256.Int).Lsh(iOne, 127)
+	iMinInt128   = new(int256.Int).Neg(i128Limit)
+)
+
+type QuoteWord struct {
+	BlockStamp  uint32
+	SqrtOffset  int16
+	AskFeePips  uint16
+	BidFeePips  uint16
+	L1Float     uint16
+	L2Float     uint16
+	KinkFloat   uint16
+	CliffBlocks uint16
+	AckCumLots  int64
+	RefEpoch    uint8
+	Flags       uint8
+	Reserved    uint32
+}
+
+func DecodeFloat16(f uint16) (uint256.Int, error) {
 	var z uint256.Int
-	if _, overflow := z.MulOverflow(a, b); overflow {
-		return z, ErrOverflow
+	if f == 0 {
+		return z, nil
 	}
+	exp := uint(f >> 9)
+	if exp > 118 {
+		return z, ErrInvalidFloat
+	}
+	z.SetUint64(uint64((f & 0x1ff) | 0x200))
+	z.Lsh(&z, exp)
 	return z, nil
 }
 
-func add(a, b *uint256.Int) (uint256.Int, error) {
-	var z uint256.Int
-	if _, overflow := z.AddOverflow(a, b); overflow {
-		return z, ErrOverflow
+func UnpackWord(word *uint256.Int) QuoteWord {
+	return QuoteWord{
+		BlockStamp:  uint32(word[3] >> 32),
+		SqrtOffset:  int16(word[3] >> 16),
+		AskFeePips:  uint16(word[3]),
+		BidFeePips:  uint16(word[2] >> 48),
+		L1Float:     uint16(word[2] >> 32),
+		L2Float:     uint16(word[2] >> 16),
+		KinkFloat:   uint16(word[2]),
+		CliffBlocks: uint16(word[1] >> 48),
+		AckCumLots:  int64(word[1]<<16 | word[0]>>48),
+		RefEpoch:    uint8(word[0] >> 40),
+		Flags:       uint8(word[0] >> 32),
+		Reserved:    uint32(word[0]),
 	}
-	return z, nil
 }
 
-// Solidity's ceilDiv(a,b), including the no-overflow operation order.
-func ceilDiv(a, b *uint256.Int) uint256.Int {
-	if a.IsZero() {
-		return uint256.Int{}
+func NetAtomsFromAck(cumAtoms *int256.Int, ackCumLots int64, lot *uint256.Int) int256.Int {
+	// Solidity's signed quotient and remainder truncate toward zero.
+	// Extracting the low 64 bits of two's-complement q gives the exact int64
+	// wraparound even when cumAtoms/lot is negative or > 64 bits.
+	var absCum, uQ, uR uint256.Int
+	var r, nl, lotI, prod, out int256.Int
+	var qLow64 uint64
+	if cumAtoms.Sign() < 0 {
+		var neg int256.Int
+		neg.Neg(cumAtoms)
+		absCum = uint256.Int(neg)
+		uQ.DivMod(&absCum, lot, &uR)
+		qLow64 = -uQ[0]
+		r.Neg((*int256.Int)(&uR))
+	} else {
+		absCum = uint256.Int(*cumAtoms)
+		uQ.DivMod(&absCum, lot, &uR)
+		qLow64 = uQ[0]
+		r = int256.Int(uR)
 	}
-	var z uint256.Int
-	z.SubUint64(a, 1).Div(&z, b).AddUint64(&z, 1)
-	return z
+	netLots := int64(qLow64 - uint64(ackCumLots))
+	nl.SetInt64(netLots)
+	lotI = int256.Int(*lot) // lot is uint96 < 2^96
+	prod.Mul(&nl, &lotI)
+	out.Add(&r, &prod)
+	return out
 }
 
-func (s *PoolSimulator) sidePrice(side *Side) uint256.Int {
-	var scale, price uint256.Int
-	scale.SetUint64(uint64(10_000 + int32(side.SpreadBps)))
-	// Mid is uint80 and scale <= 42767; validated state cannot overflow.
-	price.Mul(&s.Extra.Mid, &scale).Div(&price, bps)
-	return price
+func mulDivDownOverflow(res, a, b, d *uint256.Int) bool {
+	if d.IsZero() {
+		return true
+	}
+	_, ov := res.MulDivOverflow(a, b, d)
+	return ov
 }
 
-func (s *PoolSimulator) atomic(knot *Knot) (q, c uint256.Int, err error) {
-	q, err = mul(&knot.Q, &s.Extra.QUnit)
+func mulDivUpOverflow(res, a, b, d *uint256.Int) bool {
+	if d.IsZero() {
+		return true
+	}
+	return v3Utils.MulDivRoundingUpV2(a, b, d, res) != nil
+}
+
+func keep(amount *uint256.Int, fee uint32) uint256.Int {
+	var keepPips, res uint256.Int
+	keepPips.SetUint64(uint64(feeDenominator - fee))
+	big256.MulDivDown(&res, amount, &keepPips, uFeeScale)
+	return res
+}
+
+func protocolFee(amount *uint256.Int, fee uint16) uint256.Int {
+	var feeU, res uint256.Int
+	feeU.SetUint64(uint64(fee))
+	big256.MulDivDown(&res, amount, &feeU, uFeeScale)
+	return res
+}
+
+func uMin(a, b uint256.Int) uint256.Int {
+	if a.Cmp(&b) <= 0 {
+		return a
+	}
+	return b
+}
+
+func uMax(a, b uint256.Int) uint256.Int {
+	if a.Cmp(&b) >= 0 {
+		return a
+	}
+	return b
+}
+
+func iMin(a, b int256.Int) int256.Int {
+	if a.Cmp(&b) <= 0 {
+		return a
+	}
+	return b
+}
+
+func iMax(a, b int256.Int) int256.Int {
+	if a.Cmp(&b) >= 0 {
+		return a
+	}
+	return b
+}
+
+func i256SubToU256(hi, lo *int256.Int) uint256.Int {
+	var d int256.Int
+	d.Sub(hi, lo)
+	return uint256.Int(d)
+}
+
+type anchor struct {
+	position  int256.Int
+	sqrt      uint256.Int
+	liquidity uint256.Int
+	n         uint256.Int
+}
+
+func newAnchor(position int256.Int, sqrt, liquidity uint256.Int) anchor {
+	var n uint256.Int
+	n.Lsh(&liquidity, 96)
+	return anchor{position: position, sqrt: sqrt, liquidity: liquidity, n: n}
+}
+
+// CurveV2 is immutable after construction and can be shared between snapshots.
+type CurveV2 struct {
+	anchors            [3]anchor
+	minSqrt, maxSqrt   uint256.Int
+	minPrice, maxPrice uint256.Int
+	posMin, posMax     int256.Int
+}
+
+func NewCurveV2(refSqrt *uint256.Int, bandPpm, stepPpb uint32, word QuoteWord) (*CurveV2, error) {
+	l1, err := DecodeFloat16(word.L1Float)
+	if err != nil {
+		return nil, err
+	}
+	if l1.IsZero() {
+		return nil, ErrNoQuote
+	}
+	l2, err := DecodeFloat16(word.L2Float)
+	if err != nil {
+		return nil, err
+	}
+	kink, err := DecodeFloat16(word.KinkFloat)
+	if err != nil {
+		return nil, err
+	}
+	if refSqrt == nil || refSqrt.BitLen() > 128 || bandPpm >= feeDenominator || l2.IsZero() || l2.Gt(&l1) {
+		return nil, ErrInvalidQuote
+	}
+
+	var offsetFactor, center uint256.Int
+	offsetFactor.SetUint64(uint64(1_000_000_000 + int64(word.SqrtOffset)*int64(stepPpb)))
+	big256.MulDivDown(&center, refSqrt, &offsetFactor, uOffsetScale)
+	if center.IsZero() || center.BitLen() > 128 {
+		return nil, ErrInvalidQuote
+	}
+	inner := newAnchor(int256.Int{}, center, l1)
+
+	var kinkCenter, twiceKinkCenter uint256.Int
+	if _, ov := kinkCenter.MulOverflow(&kink, &center); ov || kinkCenter.BitLen() > 255 {
+		return nil, ErrInvalidQuote
+	}
+	twiceKinkCenter.Lsh(&kinkCenter, 1)
+	if twiceKinkCenter.Gt(&inner.n) {
+		return nil, ErrInvalidQuote
+	}
+
+	var denLo, denHi, sqrtLo, sqrtHi uint256.Int
+	denLo.Add(&inner.n, &kinkCenter)
+	denHi.Sub(&inner.n, &kinkCenter)
+	big256.MulDivDown(&sqrtLo, &inner.n, &center, &denLo)
+	big256.MulDivDown(&sqrtHi, &inner.n, &center, &denHi)
+
+	var loBand, hiBand, minSqrt, maxSqrt, minPrice, maxPrice uint256.Int
+	loBand.SetUint64(uint64(feeDenominator - bandPpm))
+	hiBand.SetUint64(uint64(feeDenominator + bandPpm))
+	big256.MulDivDown(&minSqrt, refSqrt, &loBand, uFeeScale)
+	big256.MulDivDown(&maxSqrt, refSqrt, &hiBand, uFeeScale)
+	if minSqrt.IsZero() || !minSqrt.Lt(&maxSqrt) || maxSqrt.BitLen() > 128 {
+		return nil, ErrInvalidQuote
+	}
+	big256.MulDivDown(&minPrice, &minSqrt, &minSqrt, uQ96)
+	big256.MulDivUp(&maxPrice, &maxSqrt, &maxSqrt, uQ96)
+	if minPrice.IsZero() {
+		return nil, ErrInvalidQuote // the chain panics dividing by it in buys
+	}
+
+	var kinkPos, negKinkPos int256.Int
+	kinkPos = int256.Int(kink) // kink < 2^128
+	negKinkPos.Neg(&kinkPos)
+
+	c := &CurveV2{
+		anchors:  [3]anchor{newAnchor(negKinkPos, sqrtLo, l2), inner, newAnchor(kinkPos, sqrtHi, l2)},
+		minSqrt:  minSqrt,
+		maxSqrt:  maxSqrt,
+		minPrice: minPrice,
+		maxPrice: maxPrice,
+	}
+	var err2 error
+	if c.posMin, c.posMax, err2 = c.domainBounds(); err2 != nil {
+		return nil, ErrInvalidQuote
+	}
+	return c, nil
+}
+
+// Price returns the exact floored sqrt price, or ErrOutOfBand if the
+// coordinate would make the Solidity denominator invalid.
+func (c *CurveV2) Price(pos *int256.Int) (uint256.Int, error) {
+	side := 0
+	if pos.Gt(&c.anchors[2].position) {
+		side = 1
+	} else if pos.Lt(&c.anchors[0].position) {
+		side = -1
+	}
+	a := &c.anchors[side+1]
+	var delta int256.Int
+	delta.Sub(pos, &a.position)
+
+	var absDelta, prod, den, out uint256.Int
+	if delta.Sign() >= 0 {
+		absDelta = uint256.Int(delta)
+		if _, ov := prod.MulOverflow(&absDelta, &a.sqrt); ov || !prod.Lt(&a.n) {
+			return out, ErrOutOfBand
+		}
+		den.Sub(&a.n, &prod)
+	} else {
+		var neg int256.Int
+		neg.Neg(&delta)
+		absDelta = uint256.Int(neg)
+		if _, ov := prod.MulOverflow(&absDelta, &a.sqrt); ov {
+			return out, ErrOutOfBand
+		}
+		if _, ov := den.AddOverflow(&a.n, &prod); ov {
+			return out, ErrOutOfBand
+		}
+	}
+	if mulDivDownOverflow(&out, &a.n, &a.sqrt, &den) {
+		return out, ErrOutOfBand
+	}
+	return out, nil
+}
+
+// floorDivI floors num/d for a positive d, as the chain's `f = num / d; if (num < 0 && num % d != 0) --f`.
+func floorDivI(num, d *int256.Int) int256.Int {
+	var q, r int256.Int
+	q.Quo(num, d)
+	if num.Sign() < 0 && !r.Rem(num, d).IsZero() {
+		q.Sub(&q, iOne)
+	}
+	return q
+}
+
+// lastLe mirrors PropVaultMath._lastLe: the last position on one segment whose
+// price is <= limit. Every revert condition on-chain is an error here.
+func lastLe(o *int256.Int, p, n, limit *uint256.Int) (int256.Int, error) {
+	var limitPlus1, q, nm1 uint256.Int
+	var num, d, out int256.Int
+	if _, ov := limitPlus1.AddOverflow(limit, uOne); ov || mulDivDownOverflow(&q, n, p, &limitPlus1) || q.BitLen() > 255 {
+		return out, ErrOverflow
+	}
+	nm1.SubUint64(n, 1)
+	num = int256.Int(nm1) // n = l << 96 < 2^224
+	num.Sub(&num, (*int256.Int)(&q))
+	d = int256.Int(*p) // p < 2^128
+	f := floorDivI(&num, &d)
+	return *out.Add(o, &f), nil
+}
+
+// firstGe mirrors PropVaultMath._firstGe: the first position on one segment
+// whose price is >= limit.
+func firstGe(o *int256.Int, p, n, limit *uint256.Int) (int256.Int, error) {
+	var q uint256.Int
+	var neg, d, out int256.Int
+	if mulDivDownOverflow(&q, n, p, limit) || q.BitLen() > 255 {
+		return out, ErrOverflow
+	}
+	neg = int256.Int(q)
+	nI := int256.Int(*n)
+	neg.Sub(&neg, &nI)
+	d = int256.Int(*p)
+	f := floorDivI(&neg, &d)
+	return *out.Sub(o, &f), nil
+}
+
+// LastLe inverts floor(N*p / (N - (pos-o)*p)) <= limit on side -1, 0 or 1.
+func (c *CurveV2) LastLe(side int, limit *uint256.Int) (int256.Int, error) {
+	a := &c.anchors[side+1]
+	return lastLe(&a.position, &a.sqrt, &a.n, limit)
+}
+
+// FirstGe inverts floor(N*p / (N - (pos-o)*p)) >= limit on side -1, 0 or 1.
+func (c *CurveV2) FirstGe(side int, limit *uint256.Int) (int256.Int, error) {
+	a := &c.anchors[side+1]
+	return firstGe(&a.position, &a.sqrt, &a.n, limit)
+}
+
+func (c *CurveV2) domainBounds() (posMin, posMax int256.Int, err error) {
+	lo, hi := &c.anchors[0], &c.anchors[2]
+	var v int256.Int
+	switch {
+	case c.maxSqrt.Lt(&lo.sqrt):
+		if v, err = c.LastLe(-1, &c.maxSqrt); err == nil {
+			posMax = iMin(lo.position, v)
+		}
+	case c.maxSqrt.Lt(&hi.sqrt):
+		if v, err = c.LastLe(0, &c.maxSqrt); err == nil {
+			posMax = iMin(hi.position, iMax(lo.position, v))
+		}
+	default:
+		if v, err = c.LastLe(1, &c.maxSqrt); err == nil {
+			posMax = iMax(hi.position, v)
+		}
+	}
 	if err != nil {
 		return
 	}
-	c, err = mul(&knot.Extra, &s.Extra.CUnit)
-	return
+	switch {
+	case c.minSqrt.Gt(&hi.sqrt):
+		if v, err = c.FirstGe(1, &c.minSqrt); err == nil {
+			posMin = iMax(hi.position, v)
+		}
+	case c.minSqrt.Gt(&lo.sqrt):
+		if v, err = c.FirstGe(0, &c.minSqrt); err == nil {
+			posMin = iMax(lo.position, iMin(hi.position, v))
+		}
+	default:
+		if v, err = c.FirstGe(-1, &c.minSqrt); err == nil {
+			posMin = iMin(lo.position, v)
+		}
+	}
+	return iMax(posMin, *iMinPosition), iMin(posMax, *iMaxPosition), err
 }
 
-func (s *PoolSimulator) effectiveMax(side *Side) (uint256.Int, error) {
-	if len(side.Knots) == 0 || side.DepthBps == 0 {
-		return uint256.Int{}, nil
+func (c *CurveV2) DomainBounds() (int256.Int, int256.Int) {
+	return c.posMin, c.posMax
+}
+
+type span struct {
+	side   int
+	lo, hi int256.Int
+}
+
+func (c *CurveV2) spans(left, right *int256.Int) [3]span {
+	lo, hi := c.anchors[0].position, c.anchors[2].position
+	return [3]span{
+		{-1, *left, iMin(*right, lo)},
+		{0, iMax(*left, lo), iMin(*right, hi)},
+		{1, iMax(*left, hi), *right},
 	}
-	q, _, err := s.atomic(&side.Knots[len(side.Knots)-1])
+}
+
+func (c *CurveV2) segmentValue(s span, buy bool) (value, sqrtLo uint256.Int, err error) {
+	l := &c.anchors[s.side+1].liquidity
+	lo, err := c.Price(&s.lo)
 	if err != nil {
-		return q, err
+		return value, sqrtLo, err
 	}
-	var scale uint256.Int
-	scale.SetUint64(uint64(side.DepthBps))
-	q, err = mul(&q, &scale)
-	q.Div(&q, bps)
-	return q, err
-}
-
-func interp(prevQ, prevC, qA, cA, x *uint256.Int) (uint256.Int, error) {
-	var dc, dx, dq uint256.Int
-	dc.Sub(cA, prevC)
-	dx.Sub(x, prevQ)
-	dq.Sub(qA, prevQ)
-	product, err := mul(&dc, &dx)
+	hi, err := c.Price(&s.hi)
 	if err != nil {
-		return uint256.Int{}, err
+		return value, sqrtLo, err
 	}
-	extra := ceilDiv(&product, &dq)
-	return add(prevC, &extra)
+	var diff uint256.Int
+	diff.Sub(&hi, &lo)
+	// The chain computes (l * diff) >> 96 with a checked multiply.
+	if _, ov := value.MulOverflow(l, &diff); ov {
+		return value, sqrtLo, ErrOverflow
+	}
+	value.Rsh(&value, 96)
+	if buy {
+		if _, ov := value.AddOverflow(&value, uOne); ov {
+			return value, sqrtLo, ErrOverflow
+		}
+	}
+	return value, lo, nil
 }
 
-func (s *PoolSimulator) extraAt(side *Side, x *uint256.Int) (uint256.Int, error) {
-	var prevQ, prevC uint256.Int
-	for i := range side.Knots {
-		qA, cA, err := s.atomic(&side.Knots[i])
+func (c *CurveV2) spanValue(left, right *int256.Int, buy bool) (uint256.Int, error) {
+	var total uint256.Int
+	for _, s := range c.spans(left, right) {
+		if !s.lo.Lt(&s.hi) {
+			continue
+		}
+		value, _, err := c.segmentValue(s, buy)
 		if err != nil {
-			return uint256.Int{}, err
+			return total, err
 		}
-		if x.Cmp(&qA) <= 0 {
-			return interp(&prevQ, &prevC, &qA, &cA, x)
+		if _, ov := total.AddOverflow(&total, &value); ov {
+			return total, ErrOverflow
 		}
-		prevQ, prevC = qA, cA
 	}
-	return prevC, nil
+	return total, nil
 }
 
-func (s *PoolSimulator) sell(amount *uint256.Int) (out, cursor uint256.Int, err error) {
-	side := &s.Extra.Bid
-	cursor, err = add(&side.Filled, amount)
+func (c *CurveV2) buyCost(start, end *int256.Int) (uint256.Int, error) {
+	value, err := c.spanValue(start, end, true)
 	if err != nil {
-		// BaibaiCurveBook._sellBase uses Math.tryAdd and maps a failed add
-		// to Fail.BeyondDepth. Preserve that result; the multiplication below
-		// instead uses Solidity checked arithmetic and remains ErrOverflow.
-		return out, cursor, ErrDepth
+		return value, err
 	}
-	maxQ, err := s.effectiveMax(side)
-	if err != nil {
-		return out, cursor, err
+	span := i256SubToU256(end, start)
+	var collarCost uint256.Int
+	if mulDivUpOverflow(&collarCost, &span, &c.minPrice, uQ96) {
+		return value, ErrOverflow
 	}
-	if cursor.Gt(&maxQ) {
-		return out, cursor, ErrDepth
-	}
-	price := s.sidePrice(side)
-	mid, err := mul(&price, amount)
-	if err != nil {
-		return out, cursor, err
-	}
-	mid.Div(&mid, wad)
-	end, err := s.extraAt(side, &cursor)
-	if err != nil {
-		return out, cursor, err
-	}
-	start, err := s.extraAt(side, &side.Filled)
-	if err != nil {
-		return out, cursor, err
-	}
-	end.Sub(&end, &start)
-	if end.Cmp(&mid) >= 0 {
-		return out, cursor, ErrDepth
-	}
-	out.Sub(&mid, &end)
-	return
+	return uMax(value, collarCost), nil
 }
 
-func (s *PoolSimulator) buy(amount *uint256.Int) (out, cursor uint256.Int, err error) {
-	side := &s.Extra.Ask
-	cursor = side.Filled
-	maxQ, err := s.effectiveMax(side)
+type Trade struct {
+	Out, TotalFee, ProtoFee uint256.Int
+	EndNet                  int256.Int
+}
+
+func (c *CurveV2) validateTrade(start *int256.Int, amount *uint256.Int, fee uint32, proto uint16) error {
+	if start == nil || start.Lt(&c.posMin) || start.Gt(&c.posMax) {
+		return ErrOutOfBand
+	}
+	// The reference math also accepts zero input; swap entry points reject it.
+	if amount == nil || amount.BitLen() > 128 {
+		return ErrInvalidAmount
+	}
+	if fee >= maxTotalFeePips || uint32(proto) > fee {
+		return ErrFee
+	}
+	return nil
+}
+
+func (c *CurveV2) SellBase(start *int256.Int, baseIn *uint256.Int, fee uint32, proto uint16) (Trade, error) {
+	if err := c.validateTrade(start, baseIn, fee, proto); err != nil {
+		return Trade{}, err
+	}
+	var baseInI, end int256.Int
+	baseInI = int256.Int(*baseIn) // baseIn < 2^128
+	end.Sub(start, &baseInI)
+	if end.Lt(&c.posMin) {
+		return Trade{}, ErrOutOfBand
+	}
+	value, err := c.spanValue(&end, start, false)
 	if err != nil {
-		return out, cursor, err
+		return Trade{}, err
 	}
-	if cursor.Cmp(&maxQ) >= 0 {
-		return out, cursor, ErrDepth
+	var collarGross uint256.Int
+	gross := value
+	if !mulDivDownOverflow(&collarGross, baseIn, &c.maxPrice, uQ96) && collarGross.Lt(&gross) {
+		gross = collarGross
 	}
-	price, remaining := s.sidePrice(side), *amount
-	var prevQ, prevC uint256.Int
-	for i := range side.Knots {
-		if remaining.IsZero() {
+	out := keep(&gross, fee)
+	var totalFee uint256.Int
+	totalFee.Sub(&gross, &out)
+	return Trade{Out: out, TotalFee: totalFee, ProtoFee: protocolFee(&gross, proto), EndNet: end}, nil
+}
+
+func (c *CurveV2) BuyBase(start *int256.Int, quoteIn *uint256.Int, fee uint32, proto uint16) (Trade, error) {
+	if err := c.validateTrade(start, quoteIn, fee, proto); err != nil {
+		return Trade{}, err
+	}
+	net := keep(quoteIn, fee)
+	pos := *start
+	rem := net
+	walkedAll := true
+	for _, s := range c.spans(start, &c.posMax) {
+		if !s.lo.Lt(&s.hi) {
+			continue
+		}
+		cost, sqrtLo, err := c.segmentValue(s, true)
+		if err != nil {
+			return Trade{}, err
+		}
+		if rem.Lt(&cost) {
+			walkedAll = false
+			if !rem.IsZero() {
+				var target uint256.Int
+				// rem <= net <= quoteIn < 2^128, so rem << 96 < 2^224 fits in uint256.
+				target.Lsh(&rem, 96)
+				target.SubUint64(&target, 1)
+				target.Div(&target, &c.anchors[s.side+1].liquidity)
+				// The chain's `sLo + ...` is a checked add.
+				if _, ov := target.AddOverflow(&target, &sqrtLo); ov {
+					return Trade{}, ErrOverflow
+				}
+				last, err := c.LastLe(s.side, &target)
+				if err != nil {
+					return Trade{}, err
+				}
+				pos = iMin(s.hi, iMax(s.lo, last))
+			}
 			break
 		}
-		qA, cA, e := s.atomic(&side.Knots[i])
-		if e != nil {
-			return out, cursor, e
+		pos = s.hi
+		rem.Sub(&rem, &cost)
+	}
+	if walkedAll && !rem.IsZero() {
+		// Every span was affordable, so only the collar term can still cover net.
+		span := i256SubToU256(&c.posMax, start)
+		var collarCost uint256.Int
+		if c.posMax.Lte(start) || mulDivUpOverflow(&collarCost, &span, &c.minPrice, uQ96) {
+			return Trade{}, ErrInsufficientLiquidity
 		}
-		if qA.Gt(&cursor) {
-			endQ := qA
-			if maxQ.Lt(&endQ) {
-				endQ = maxQ
+		if net.Gt(&collarCost) {
+			return Trade{}, ErrInsufficientLiquidity
+		}
+	}
+	end := pos
+	var collar uint256.Int
+	// pos - start <= 2^127, so if collar overflows uint256 or exceeds 2^128, pos is always smaller.
+	if !mulDivDownOverflow(&collar, &net, uQ96, &c.minPrice) && collar.BitLen() <= 128 {
+		var collarI, collarEnd int256.Int
+		collarI = int256.Int(collar)
+		collarEnd.Add(start, &collarI)
+		end = iMin(pos, collarEnd)
+	}
+	out := i256SubToU256(&end, start)
+	var totalFee uint256.Int
+	totalFee.Sub(quoteIn, &net)
+	return Trade{Out: out, TotalFee: totalFee, ProtoFee: protocolFee(quoteIn, proto), EndNet: end}, nil
+}
+
+// MinInForOut returns the exact minimal uint128 input whose BuyBase/SellBase
+// output covers targetOut on the curve (ignoring vault inventory and buckets).
+// ok is false when targetOut exceeds the curve's reachable uint128 output.
+func (c *CurveV2) MinInForOut(start *int256.Int, targetOut *uint256.Int, buy bool, fee uint32, proto uint16) (uint256.Int, bool, error) {
+	var zero uint256.Int
+	if err := c.validateTrade(start, &zero, fee, proto); err != nil {
+		return zero, false, err
+	}
+	if targetOut == nil || targetOut.IsZero() {
+		return zero, false, ErrInvalidAmount
+	}
+	var keepPips uint256.Int
+	keepPips.SetUint64(uint64(feeDenominator - fee))
+
+	if buy {
+		maxCurveOut := i256SubToU256(&c.posMax, start)
+		if targetOut.Gt(&maxCurveOut) {
+			return zero, false, nil
+		}
+		var targetI, end int256.Int
+		targetI = int256.Int(*targetOut) // targetOut <= posMax - start <= 2^127
+		end.Add(start, &targetI)
+		netMin, err := c.buyCost(start, &end)
+		if err != nil {
+			if err == ErrOverflow {
+				return zero, false, nil
 			}
-			var delta uint256.Int
-			delta.Sub(&endQ, &cursor)
-			product, e := mul(&price, &delta)
-			if e != nil {
-				return out, cursor, e
-			}
-			cost := ceilDiv(&product, wad)
-			endExtra, e := interp(&prevQ, &prevC, &qA, &cA, &endQ)
-			if e != nil {
-				return out, cursor, e
-			}
-			startExtra, e := interp(&prevQ, &prevC, &qA, &cA, &cursor)
-			if e != nil {
-				return out, cursor, e
-			}
-			// Preserve Solidity's left-to-right checked addition before subtracting.
-			cost, e = add(&cost, &endExtra)
-			if e != nil {
-				return out, cursor, e
-			}
-			cost.Sub(&cost, &startExtra)
-			if remaining.Lt(&cost) {
-				var dq uint256.Int
-				if _, overflow := dq.MulDivOverflow(&remaining, &delta, &cost); overflow {
-					return out, cursor, ErrOverflow
-				}
-				if dq.IsZero() {
-					return out, cursor, ErrDepth
-				}
-				cursor.Add(&cursor, &dq)
-				remaining.Clear()
-			} else {
-				remaining.Sub(&remaining, &cost)
-				cursor = endQ
-			}
-			if cursor.Eq(&maxQ) {
-				break
+			return zero, false, err
+		}
+		var candIn uint256.Int
+		if mulDivUpOverflow(&candIn, &netMin, uFeeScale, &keepPips) || candIn.Gt(uMaxUint128) {
+			return zero, false, nil
+		}
+		return candIn, true, nil
+	}
+
+	maxCurveIn := i256SubToU256(start, &c.posMin)
+	if maxCurveIn.Gt(uMaxUint128) {
+		maxCurveIn = *uMaxUint128
+	}
+	var grossMin, collarMinIn uint256.Int
+	if mulDivUpOverflow(&grossMin, targetOut, uFeeScale, &keepPips) {
+		return zero, false, nil
+	}
+	if mulDivUpOverflow(&collarMinIn, &grossMin, uQ96, &c.maxPrice) || collarMinIn.Gt(&maxCurveIn) {
+		return zero, false, nil
+	}
+
+	spans := c.spans(&c.posMin, start)
+	rem := grossMin
+	found := false
+	var curveEnd int256.Int
+	for i := 2; i >= 0; i-- {
+		s := spans[i]
+		if !s.lo.Lt(&s.hi) {
+			continue
+		}
+		val, _, err := c.segmentValue(s, false)
+		if err != nil {
+			return zero, false, err
+		}
+		if rem.Gt(&val) {
+			rem.Sub(&rem, &val)
+			continue
+		}
+		if rem.IsZero() {
+			curveEnd = s.hi
+			found = true
+			break
+		}
+		hiSqrt, err := c.Price(&s.hi)
+		if err != nil {
+			return zero, false, err
+		}
+		var deltaSqrt uint256.Int
+		if mulDivUpOverflow(&deltaSqrt, &rem, uQ96, &c.anchors[s.side+1].liquidity) || deltaSqrt.Gt(&hiSqrt) {
+			return zero, false, nil
+		}
+		var targetSqrt uint256.Int
+		targetSqrt.Sub(&hiSqrt, &deltaSqrt)
+		last, err := c.LastLe(s.side, &targetSqrt)
+		if err != nil {
+			return zero, false, nil
+		}
+		curveEnd = iMin(s.hi, iMax(s.lo, last))
+		found = true
+		break
+	}
+	if !found {
+		return zero, false, nil
+	}
+	curveMinIn := i256SubToU256(start, &curveEnd)
+	candIn := uMax(collarMinIn, curveMinIn)
+	if candIn.Gt(&maxCurveIn) {
+		return zero, false, nil
+	}
+	return candIn, true, nil
+}
+
+// maxCurveBuyIn returns min(maxUint128, greatest quoteIn with keep(quoteIn, fee) <= buyCost(start, posMax)).
+func (c *CurveV2) maxCurveBuyIn(start *int256.Int, fee uint32) (uint256.Int, error) {
+	cost, err := c.buyCost(start, &c.posMax)
+	if err != nil {
+		if err == ErrOverflow {
+			return *uMaxUint128, nil
+		}
+		return uint256.Int{}, err
+	}
+	var costPlus1 uint256.Int
+	if _, ov := costPlus1.AddOverflow(&cost, uOne); ov || !costPlus1.Lt(uMaxUint128) {
+		return *uMaxUint128, nil
+	}
+	// costPlus1 < 2^128, so costPlus1 * feeScale < 2^148 fits in uint256.
+	var num, keepPips, hi uint256.Int
+	num.Mul(&costPlus1, uFeeScale)
+	num.SubUint64(&num, 1)
+	keepPips.SetUint64(uint64(feeDenominator - fee))
+	hi.Div(&num, &keepPips)
+	return uMin(hi, *uMaxUint128), nil
+}
+
+// MaxIn returns the greatest uint128 input reaching a positive output within
+// the curve, outflow bucket and free outgoing balance. The free quote balance
+// on a sell must also cover the newly accrued protocol fee.
+func (c *CurveV2) MaxIn(start *int256.Int, buy bool, fee uint32, proto uint16, bucket, free *uint256.Int) (uint256.Int, error) {
+	var zero uint256.Int
+	if err := c.validateTrade(start, &zero, fee, proto); err != nil {
+		return zero, err
+	}
+	if bucket == nil || free == nil {
+		return zero, ErrInvalidState
+	}
+	var hi uint256.Int
+	quote := c.SellBase
+	if buy {
+		var err error
+		hi, err = c.maxCurveBuyIn(start, fee)
+		if err != nil {
+			return zero, err
+		}
+		quote = c.BuyBase
+	} else {
+		hi = uMin(i256SubToU256(start, &c.posMin), *uMaxUint128)
+	}
+
+	var lo, mid, outAtLo uint256.Int
+	for lo.Lt(&hi) {
+		mid.Add(&lo, &hi)
+		mid.AddUint64(&mid, 1)
+		mid.Rsh(&mid, 1)
+		trade, err := quote(start, &mid, fee, proto)
+		if err != nil {
+			return zero, err
+		}
+		debit := trade.Out
+		if !buy {
+			if _, ov := debit.AddOverflow(&debit, &trade.ProtoFee); ov {
+				hi.SubUint64(&mid, 1)
+				continue
 			}
 		}
-		prevQ, prevC = qA, cA
+		if trade.Out.Gt(bucket) || debit.Gt(free) {
+			hi.SubUint64(&mid, 1)
+		} else {
+			lo = mid
+			outAtLo = trade.Out
+		}
 	}
-	if !remaining.IsZero() {
-		return out, cursor, ErrDepth
+	if outAtLo.IsZero() {
+		return zero, nil
 	}
-	out.Sub(&cursor, &side.Filled)
-	if out.IsZero() {
-		return out, cursor, ErrDepth
-	}
-	return
+	return lo, nil
 }
