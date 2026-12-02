@@ -4,9 +4,9 @@ import "errors"
 
 const (
 	DexType = "ammalgam-dlex"
-	// Average of 12 executeAmmalgam helper-frame gas measurements (6 mainnet pairs x 2 directions,
-	// Tenderly sims). It includes validateOnUpdate's unthrottled lending checkpoint (~350k).
-	defaultGas = int64(402_047)
+	// Average of 16 gasleft() measurements on an Ethereum fork (8 pairs x 2 directions, tokenIn
+	// transfer + v1.1.1 pair.swap, includes lending accrual when due). 4_203_673 / 16, rounded.
+	defaultGas = int64(262_730)
 )
 
 var (
