@@ -3,6 +3,7 @@ package v2
 import (
 	"context"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +22,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/v2/hooks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -69,41 +69,14 @@ func (d *PoolTracker) getNewPoolState(
 		"handler":     "EulerSwapV2.PoolTracker",
 	})
 
-	var staticExtra StaticExtra
-	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
+	staticExtra, vaults, err := poolVaults(p)
+	if err != nil {
 		l.Error("failed to unmarshal staticExtra")
 		return p, err
 	}
 
-	vaults := []shared.VaultInfo{
-		{
-			VaultAddress: staticExtra.SupplyVault0,
-			AssetAddress: p.Tokens[0].Address,
-			QuoteAmount:  bignumber.TenPowInt(p.Tokens[0].Decimals),
-		},
-		{
-			VaultAddress: staticExtra.SupplyVault1,
-			AssetAddress: p.Tokens[1].Address,
-			QuoteAmount:  bignumber.TenPowInt(p.Tokens[1].Decimals),
-		},
-	}
-	if staticExtra.BorrowVault0 != "" && staticExtra.BorrowVault0 != staticExtra.SupplyVault0 && staticExtra.BorrowVault0 != valueobject.ZeroAddress {
-		vaults = append(vaults, shared.VaultInfo{
-			VaultAddress: staticExtra.BorrowVault0,
-			AssetAddress: p.Tokens[0].Address,
-			QuoteAmount:  bignumber.TenPowInt(p.Tokens[0].Decimals),
-		})
-	}
-	if staticExtra.BorrowVault1 != "" && staticExtra.BorrowVault1 != staticExtra.SupplyVault1 && staticExtra.BorrowVault1 != valueobject.ZeroAddress {
-		vaults = append(vaults, shared.VaultInfo{
-			VaultAddress: staticExtra.BorrowVault1,
-			AssetAddress: p.Tokens[1].Address,
-			QuoteAmount:  bignumber.TenPowInt(p.Tokens[1].Decimals),
-		})
-	}
-
 	rpcData, blockNumber, err := d.getPoolData(ctx, p.Address, staticExtra.EulerAccount,
-		staticExtra.EVC, vaults, overrides)
+		staticExtra.EVC, vaults, overrides, nil, rpcRoundExec)
 	if err != nil {
 		l.Error("failed to getPoolData")
 		return p, err
@@ -118,6 +91,70 @@ func (d *PoolTracker) getNewPoolState(
 	return newPool, nil
 }
 
+// poolVaults reads the pool's static extra and lists the vaults its state is read from: both
+// supply vaults, then any borrow vault that is set and is not the supply vault already listed.
+func poolVaults(p entity.Pool) (StaticExtra, []shared.VaultInfo, error) {
+	var staticExtra StaticExtra
+	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
+		return staticExtra, nil, err
+	}
+
+	vaults := []shared.VaultInfo{
+		{
+			VaultAddress: staticExtra.SupplyVault0,
+			AssetAddress: p.Tokens[0].Address,
+		},
+		{
+			VaultAddress: staticExtra.SupplyVault1,
+			AssetAddress: p.Tokens[1].Address,
+		},
+	}
+	if staticExtra.BorrowVault0 != "" && staticExtra.BorrowVault0 != staticExtra.SupplyVault0 && staticExtra.BorrowVault0 != valueobject.ZeroAddress {
+		vaults = append(vaults, shared.VaultInfo{
+			VaultAddress: staticExtra.BorrowVault0,
+			AssetAddress: p.Tokens[0].Address,
+		})
+	}
+	if staticExtra.BorrowVault1 != "" && staticExtra.BorrowVault1 != staticExtra.SupplyVault1 && staticExtra.BorrowVault1 != valueobject.ZeroAddress {
+		vaults = append(vaults, shared.VaultInfo{
+			VaultAddress: staticExtra.BorrowVault1,
+			AssetAddress: p.Tokens[1].Address,
+		})
+	}
+
+	return staticExtra, vaults, nil
+}
+
+// uniqueVaults is the vault list getPoolData reads, deduplicated case-insensitively in order.
+func uniqueVaults(vaultList []shared.VaultInfo) []shared.VaultInfo {
+	return lo.UniqBy(vaultList, func(v shared.VaultInfo) string {
+		return strings.ToLower(v.VaultAddress)
+	})
+}
+
+// roundExec runs one round of getPoolData's reads into the round's call outputs. Round 0 returns
+// the block it read at; later rounds are pinned to that block, or to the pin when there is one,
+// and return nil.
+//
+// rpcRoundExec makes each round a multicall. A lens-backed executor instead fills the same outputs
+// from results the lens recorded, so both decode, and post-process, through the code below.
+type roundExec func(req *ethrpc.Request, round int) (*big.Int, error)
+
+func rpcRoundExec(req *ethrpc.Request, round int) (*big.Int, error) {
+	if round <= 1 {
+		resp, err := req.TryBlockAndAggregate()
+		if err != nil {
+			return nil, err
+		}
+		return resp.BlockNumber, nil
+	}
+
+	_, err := req.TryAggregate()
+	return nil, err
+}
+
+// getPoolData reads a pool in up to four rounds, each built from the last one's results. pin, when
+// set, fixes the first round's block; the later rounds always follow the first.
 func (d *PoolTracker) getPoolData(
 	ctx context.Context,
 	poolAddress,
@@ -125,10 +162,10 @@ func (d *PoolTracker) getPoolData(
 	evcAddr string,
 	vaultList []shared.VaultInfo,
 	overrides map[common.Address]gethclient.OverrideAccount,
+	pin *big.Int,
+	exec roundExec,
 ) (*TrackerData, uint64, error) {
-	uniqueVaultAddresses := lo.Map(lo.UniqBy(vaultList, func(v shared.VaultInfo) string {
-		return strings.ToLower(v.VaultAddress)
-	}), func(v shared.VaultInfo, _ int) string {
+	uniqueVaultAddresses := lo.Map(uniqueVaults(vaultList), func(v shared.VaultInfo, _ int) string {
 		return v.VaultAddress
 	})
 
@@ -219,17 +256,23 @@ func (d *PoolTracker) getPoolData(
 		}, []any{&vaults[i].IsControllerEnabled})
 	}
 
-	resp, err := req.TryBlockAndAggregate()
+	if pin != nil {
+		req.SetBlockNumber(pin)
+	}
+	blockNumber, err := exec(req, 0)
 	if err != nil {
 		return nil, 0, errors.WithMessage(err, "1st rt")
 	}
+	if pin != nil {
+		// A multicall's own block is not the one it is pinned to on every chain: Etherlink's
+		// reports the next, which its nodes do not have yet for the later rounds.
+		blockNumber = pin
+	}
 
 	var (
-		controllerDecimals  uint8
 		controllerAsset     common.Address
 		collatTotalAssets   = make([]*big.Int, len(collaterals))
 		collatTotalSupplies = make([]*big.Int, len(collaterals))
-		collateralDecimals  = make([]uint8, len(collaterals))
 		collateralAssets    = make([]common.Address, len(collaterals))
 	)
 
@@ -251,17 +294,13 @@ func (d *PoolTracker) getPoolData(
 			uniqueVaultAddresses = append(uniqueVaultAddresses, data.Controller)
 
 			idx := len(vaults) - 1
-			req = d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(resp.BlockNumber)
+			req = d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 			req.AddCall(&ethrpc.Call{
 				ABI:    vaultABI,
 				Target: data.Controller,
 				Method: shared.VaultMethodDebtOf,
 				Params: []any{eulerAcctAddr},
 			}, []any{&vaults[idx].Debt}).AddCall(&ethrpc.Call{
-				ABI:    vaultABI,
-				Target: data.Controller,
-				Method: shared.VaultMethodDecimals,
-			}, []any{&controllerDecimals}).AddCall(&ethrpc.Call{
 				ABI:    vaultABI,
 				Target: data.Controller,
 				Method: shared.VaultMethodAsset,
@@ -275,7 +314,7 @@ func (d *PoolTracker) getPoolData(
 				Method: shared.VaultMethodUnitOfAccount,
 			}, []any{&unitOfAccounts[idx]})
 
-			if resp, err = req.TryBlockAndAggregate(); err != nil {
+			if _, err = exec(req, 1); err != nil {
 				return nil, 0, err
 			}
 			vaults[idx].EulerAccountBalance = big.NewInt(0)
@@ -285,6 +324,7 @@ func (d *PoolTracker) getPoolData(
 	data.UniqueVaultAddresses = uniqueVaultAddresses
 	data.Vaults = vaults
 
+	data.Collaterals = collaterals
 	data.CollatAmounts = make([]*big.Int, len(collaterals))
 	fullVaultList := lo.Map(uniqueVaultAddresses, func(addr string, _ int) shared.VaultInfo {
 		if v, ok := lo.Find(vaultList, func(v shared.VaultInfo) bool {
@@ -295,7 +335,6 @@ func (d *PoolTracker) getPoolData(
 		return shared.VaultInfo{
 			VaultAddress: addr,
 			AssetAddress: hexutil.Encode(controllerAsset[:]),
-			QuoteAmount:  bignumber.TenPowInt(controllerDecimals),
 		}
 	})
 
@@ -308,7 +347,7 @@ func (d *PoolTracker) getPoolData(
 		fullVaultAddrMap[addr] = idx
 	}
 
-	req = d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(resp.BlockNumber)
+	req = d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 	for i, collateral := range collaterals {
 		if _, ok := fullVaultAddrMap[collateral]; ok {
 			continue
@@ -330,24 +369,25 @@ func (d *PoolTracker) getPoolData(
 		}, []any{&collatTotalSupplies[i]}).AddCall(&ethrpc.Call{
 			ABI:    vaultABI,
 			Target: collateralStr,
-			Method: shared.VaultMethodDecimals,
-		}, []any{&collateralDecimals[i]}).AddCall(&ethrpc.Call{
-			ABI:    vaultABI,
-			Target: collateralStr,
 			Method: shared.VaultMethodAsset,
 		}, []any{&collateralAssets[i]})
 	}
 
 	if len(req.Calls) > 0 {
-		if _, err = req.TryAggregate(); err != nil {
+		if _, err = exec(req, 2); err != nil {
 			return nil, 0, errors.WithMessage(err, "2nd rt")
 		}
 	}
 
-	req = d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(resp.BlockNumber)
-	collatQuoteAmts := make([]*big.Int, len(collaterals))
-	data.CollatPrices = make([][][2]*big.Int, len(collaterals))
-	data.CollatLtvs = make([][]uint16, len(collaterals))
+	req = d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
+	// One entry per vault, controller included, whether or not the vault has an oracle: the
+	// post-processing below visits every vault.
+	data.CollatPrices = lo.Times(len(collaterals), func(_ int) [][2]*big.Int {
+		return make([][2]*big.Int, len(uniqueVaultAddresses))
+	})
+	data.CollatLtvs = lo.Times(len(collaterals), func(_ int) []uint16 {
+		return make([]uint16, len(uniqueVaultAddresses))
+	})
 
 	data.VaultPrices = lo.Times(len(fullVaultList), func(_ int) [][2]*big.Int {
 		return make([][2]*big.Int, len(uniqueVaultAddresses))
@@ -367,7 +407,7 @@ func (d *PoolTracker) getPoolData(
 				ABI:    routerABI,
 				Target: oracleStr,
 				Method: shared.RouterMethodGetQuotes,
-				Params: []any{otherV.QuoteAmount, common.HexToAddress(otherV.AssetAddress), unitOfAccounts[i]},
+				Params: []any{shared.QuoteAmount, common.HexToAddress(otherV.AssetAddress), unitOfAccounts[i]},
 			}, []any{&data.VaultPrices[j][i]})
 
 			if uniqueVaultAddresses[i] != otherV.VaultAddress {
@@ -380,28 +420,16 @@ func (d *PoolTracker) getPoolData(
 			}
 		}
 		for j, collateral := range collaterals {
-			if len(data.CollatPrices[j]) <= i {
-				for len(data.CollatPrices[j]) <= i {
-					data.CollatPrices[j] = append(data.CollatPrices[j], [2]*big.Int{})
-				}
-			}
-			if len(data.CollatLtvs[j]) <= i {
-				for len(data.CollatLtvs[j]) <= i {
-					data.CollatLtvs[j] = append(data.CollatLtvs[j], 0)
-				}
-			}
-
 			if idx, ok := fullVaultAddrMap[collateral]; ok {
 				data.CollatPrices[j][i] = data.VaultPrices[idx][i]
 				data.CollatLtvs[j][i] = data.VaultLtvs[idx][i]
 				continue
 			}
-			collatQuoteAmts[j] = bignumber.TenPowInt(collateralDecimals[j])
 			req.AddCall(&ethrpc.Call{
 				ABI:    routerABI,
 				Target: oracleStr,
 				Method: shared.RouterMethodGetQuotes,
-				Params: []any{collatQuoteAmts[j], collateralAssets[j], unitOfAccounts[i]},
+				Params: []any{shared.QuoteAmount, collateralAssets[j], unitOfAccounts[i]},
 			}, []any{&data.CollatPrices[j][i]}).AddCall(&ethrpc.Call{
 				ABI:    vaultABI,
 				Target: uniqueVaultAddresses[i],
@@ -411,18 +439,14 @@ func (d *PoolTracker) getPoolData(
 		}
 	}
 
-	if _, err = req.TryAggregate(); err != nil {
+	if _, err = exec(req, 3); err != nil {
 		return nil, 0, errors.WithMessage(err, "3rd rt")
 	}
 
 	for i := range uniqueVaultAddresses {
-		for j, v := range fullVaultList {
+		for j := range fullVaultList {
 			for k, q := range data.VaultPrices[j][i] {
-				if q != nil {
-					data.VaultPrices[j][i][k] = new(big.Int).Div(q, v.QuoteAmount)
-				} else {
-					data.VaultPrices[j][i][k] = big.NewInt(0)
-				}
+				data.VaultPrices[j][i][k] = shared.QuotePrice(q)
 			}
 		}
 		for j, collatAddr := range collaterals {
@@ -431,11 +455,7 @@ func (d *PoolTracker) getPoolData(
 				continue
 			}
 			for k, q := range data.CollatPrices[j][i] {
-				if q != nil {
-					data.CollatPrices[j][i][k] = new(big.Int).Div(q, collatQuoteAmts[j])
-				} else {
-					data.CollatPrices[j][i][k] = big.NewInt(0)
-				}
+				data.CollatPrices[j][i][k] = shared.QuotePrice(q)
 			}
 		}
 	}
@@ -452,7 +472,7 @@ func (d *PoolTracker) getPoolData(
 		}
 	}
 
-	return &data, resp.BlockNumber.Uint64(), nil
+	return &data, blockNumber.Uint64(), nil
 }
 
 func (d *PoolTracker) updatePool(
@@ -475,6 +495,8 @@ func (d *PoolTracker) updatePool(
 	idx0 := uniqueVaultAddrMap[strings.ToLower(staticExtra.SupplyVault0)]
 	idx1 := uniqueVaultAddrMap[strings.ToLower(staticExtra.SupplyVault1)]
 
+	isCollateral0 := slices.Contains(data.Collaterals, common.HexToAddress(staticExtra.SupplyVault0))
+	isCollateral1 := slices.Contains(data.Collaterals, common.HexToAddress(staticExtra.SupplyVault1))
 	vaultMap := make(map[string]*shared.VaultState, len(data.Vaults))
 	for idx, v := range data.Vaults {
 		addr := strings.ToLower(data.UniqueVaultAddresses[idx])
@@ -498,9 +520,12 @@ func (d *PoolTracker) updatePool(
 				uint256.MustFromBig(data.VaultPrices[idx1][idx][0]),
 			}
 			state.LTVs = lo.Map(data.CollatLtvs, func(l []uint16, _ int) uint64 { return uint64(l[idx]) })
+			// The debt vault counts a supply vault only when the account enabled it as collateral: a deposit
+			// into any other vault adds nothing, and a swap that borrows against it reverts with
+			// E_AccountLiquidity.
 			state.VaultLTVs = [2]uint64{
-				uint64(data.VaultLtvs[idx0][idx]),
-				uint64(data.VaultLtvs[idx1][idx]),
+				lo.Ternary(isCollateral0, uint64(data.VaultLtvs[idx0][idx]), 0),
+				lo.Ternary(isCollateral1, uint64(data.VaultLtvs[idx1][idx]), 0),
 			}
 		}
 		vaultMap[addr] = state

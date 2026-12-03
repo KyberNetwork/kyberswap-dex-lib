@@ -77,6 +77,46 @@ type FeeAmount = uniswapv3.FeeAmount
 
 const FeeMax = uniswapv3.FeeMax
 
+// OverrideFeeFlag is LPFeeLibrary.OVERRIDE_FEE_FLAG. A BeforeSwapResult.SwapFee carrying it
+// overrides the pool's LP fee even when the fee bits are 0. A SwapFee without the flag
+// overrides only when it is non-zero.
+const OverrideFeeFlag FeeAmount = 0x400000
+
+// lpFeeOverride returns the LP fee a BeforeSwap SwapFee overrides the pool's with, if any.
+func lpFeeOverride(swapFee FeeAmount) (FeeAmount, bool) {
+	if swapFee&OverrideFeeFlag != 0 {
+		return swapFee &^ OverrideFeeFlag, true
+	}
+	return swapFee, swapFee != 0
+}
+
+// CalculateSwapFee is ProtocolFeeLibrary.calculateSwapFee for a single direction's protocol fee:
+// the protocol fee is taken first and the LP fee on the remainder.
+func CalculateSwapFee(protocolFee, lpFee FeeAmount) FeeAmount {
+	return protocolFee + lpFee - protocolFee*lpFee/1_000_000
+}
+
+// DirectionalSwapFee is the fee PoolManager.swap charges on a tracked pool in the given direction.
+// SwapFee is the zeroForOne fee; oneForZero combines slot0's LP fee with the oneForZero protocol
+// fee from Extra.pF. Without pF it is SwapFee in both directions.
+func DirectionalSwapFee(p *entity.Pool, zeroForOne bool) FeeAmount {
+	var extra struct {
+		Fees uint64 `json:"pF"`
+	}
+	if zeroForOne || p.Extra == "" || json.Unmarshal([]byte(p.Extra), &extra) != nil || extra.Fees == 0 {
+		return FeeAmount(p.SwapFee)
+	}
+	return CalculateSwapFee(directionalProtocolFee(uint32(extra.Fees&0xffffff), false), FeeAmount(extra.Fees>>24))
+}
+
+// directionalProtocolFee is ProtocolFeeLibrary.getZeroForOneFee / getOneForZeroFee.
+func directionalProtocolFee(protocolFee uint32, zeroForOne bool) FeeAmount {
+	if zeroForOne {
+		return FeeAmount(protocolFee & _MASK12)
+	}
+	return FeeAmount(protocolFee >> 12 & _MASK12)
+}
+
 // HookOption represents different hook operation types
 type HookOption int
 
@@ -185,6 +225,14 @@ type HookFactory func(param *HookParam) Hook
 
 var HookFactories = map[common.Address]HookFactory{}
 
+// deniedHooks are never quoted, even by the fallback factory: GetHook reports them
+// unsupported, so their swap-permission pools fail with shared.ErrUnsupportedHook.
+var deniedHooks = map[common.Address]struct{}{
+	// Few v2 shell hooks (ethereum)
+	common.HexToAddress("0xbebc5239e446bc78b46654ad943b0fc19a31e088"): {},
+	common.HexToAddress("0xb39aa0fea3d8940c1106059460934ccfb0212088"): {},
+}
+
 // fallbackHookFactory is called when a hook address is not in HookFactories.
 // It is set by SetFallbackHookFactory (typically from the auto package init).
 var fallbackHookFactory HookFactory
@@ -216,6 +264,9 @@ func GetHook(hookAddress common.Address, param *HookParam) (hook Hook, ok bool) 
 		param = &HookParam{}
 	}
 	param.HookAddress = hookAddress
+	if _, denied := deniedHooks[hookAddress]; denied {
+		return (*BaseHook)(nil), false
+	}
 	hookFactory, ok := HookFactories[hookAddress]
 	if ok && hookFactory != nil {
 		hook = hookFactory(param)

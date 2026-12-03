@@ -264,7 +264,8 @@ func BuildSamplePointsFrom(nearCapacityAmount *big.Int, n int) []*big.Int {
 // p.Extra / p.Reserves (no extra RPC calls needed -- just unmarshalling),
 // via EstimateNearCapacityAmount, and falls back to a decimals-anchored
 // sweep (firstProbePoints) when there's nothing to guide from (a pool's
-// first probe, or a previous ladder that never showed a depletion knee).
+// first probe, or a previous ladder that never showed a depletion knee; the
+// latter also re-probes and grows past its farthest point).
 //
 // p.Extra is expected to already hold a JSON-marshaled Extra from the same
 // pool tracker (i.e. dir indexes p.Extra's Ladders the same way it indexes
@@ -282,12 +283,13 @@ func BuildSamplePointsFrom(nearCapacityAmount *big.Int, n int) []*big.Int {
 func SamplePoints(p entity.Pool, dir int, currentInputReserve, currentOutputReserve *big.Int) []*big.Int {
 	prevLadder, prevOutputReserve, ok := prevLadderAndReserve(p, dir)
 	if !ok {
-		return firstProbePoints(p, dir)
+		return firstProbePoints(p, dir, nil)
 	}
 
 	nearCap := EstimateNearCapacityAmount(prevLadder, prevOutputReserve, currentOutputReserve)
 	if nearCap == nil {
-		return firstProbePoints(p, dir)
+		farthest := EstimateFarthestProbedAmount(prevLadder, prevOutputReserve, currentOutputReserve)
+		return firstProbePoints(p, dir, farthest)
 	}
 
 	points := withGrowthCanaries(BuildSamplePointsFrom(nearCap, SampleSize), nearCap, currentInputReserve)
@@ -298,15 +300,36 @@ func SamplePoints(p entity.Pool, dir int, currentInputReserve, currentOutputRese
 }
 
 // firstProbePoints sizes a direction's probe grid when there's no prior
-// ladder to guide from. Every ladder embedder quotes via an opaque on-chain
+// knee to guide from. Every ladder embedder quotes via an opaque on-chain
 // call, not a reserve-ratio formula, so the input-side reserve is never a
 // reliable basis -- sweep by decimals instead and let on-chain revert/success
-// define the real curve.
-func firstProbePoints(p entity.Pool, dir int) []*big.Int {
+// define the real curve (see BuildNoKneePoints for farthest).
+func firstProbePoints(p entity.Pool, dir int, farthest *big.Int) []*big.Int {
 	if dir < 0 || dir >= len(p.Tokens) {
 		return nil
 	}
-	return BuildDecimalsSweep(p.Tokens[dir].Decimals)
+	return BuildNoKneePoints(p.Tokens[dir].Decimals, farthest)
+}
+
+// noKneeGrowthSteps is how many decimalsSweepStepMultiplier steps a no-knee
+// grid may grow past the sweep top (10^decimals * 32^3 -> 10^decimals * 32^6).
+const noKneeGrowthSteps = decimalsSweepSteps
+
+// BuildNoKneePoints is the grid for a direction whose last ladder showed no
+// knee: the decimals sweep plus farthest (its last quoted amountIn) and growth
+// canaries past it, capped at the sweep top * 32^noKneeGrowthSteps. Reverted
+// canaries drop out of the ladder, so a venue that quotes linearly until it
+// reverts climbs 4x per refresh up to its limit. The input reserve does not cap
+// a sell, so it is not a bound here.
+func BuildNoKneePoints(decimals uint8, farthest *big.Int) []*big.Int {
+	points := BuildDecimalsSweep(decimals)
+	if farthest == nil || farthest.Sign() <= 0 {
+		return points
+	}
+	ceil := new(big.Int).Exp(big.NewInt(decimalsSweepStepMultiplier), big.NewInt(noKneeGrowthSteps), nil)
+	ceil.Mul(ceil, points[len(points)-1])
+	points = appendClamped(points, farthest, ceil)
+	return withGrowthCanaries(points, farthest, ceil)
 }
 
 // decimalsSweepSteps is how many multiplier steps on each side of

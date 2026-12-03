@@ -3,6 +3,7 @@ package ringswap
 import (
 	"fmt"
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -212,6 +213,14 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 			IsUnwrapOut: isUnwrapOut,
 		},
 	}, nil
+}
+
+// CloneState copies only the reserves slice: UpdateBalance replaces its elements with new values
+// and writes nothing else.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
