@@ -13,6 +13,7 @@ import (
 	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // pinNow makes the simulator quote at a block timestamp.
@@ -179,7 +180,8 @@ func TestPoolSimulator_RefusesBadInput(t *testing.T) {
 }
 
 // smallestInput on a quote with a dust floor (inputs below 100 revert), a price of 3 out per 2 in, and a capacity
-// (inputs above 10^6 revert): the smallest input delivering each output, and none past the capacity.
+// (inputs above 10^6 revert): the smallest input delivering each output; past the capacity, the largest input the
+// pair accepts and the output it leaves unfilled.
 func TestSmallestInput(t *testing.T) {
 	t.Parallel()
 	quote := func(in *uint256.Int) (sdk.SwapResult, error) {
@@ -191,19 +193,57 @@ func TestSmallestInput(t *testing.T) {
 		out.Div(&out, uint256.NewInt(2))
 		return sdk.SwapResult{AmountOut: out}, nil
 	}
-	for _, c := range []struct{ want, in uint64 }{{1, 100}, {150, 100}, {151, 101}, {152, 102}, {999_999, 666_666},
-		{1_500_000, 1_000_000}, {1_400_000, 933_334}} {
-		in, res, err := smallestInput(uint256.NewInt(c.want), quote)
+	for _, c := range []struct{ want, in, remaining uint64 }{{1, 100, 0}, {150, 100, 0}, {151, 101, 0},
+		{152, 102, 0}, {999_999, 666_666, 0}, {1_500_000, 1_000_000, 0}, {1_400_000, 933_334, 0},
+		{1_500_001, 1_000_000, 1}, {3_000_017, 1_000_000, 1_500_017}, {1 << 62, 1_000_000, 1<<62 - 1_500_000}} {
+		in, res, remaining, err := smallestInput(uint256.NewInt(c.want), quote)
 		require.NoError(t, err, c.want)
 		assert.Equal(t, c.in, in.Uint64(), c.want)
-		assert.False(t, res.AmountOut.Lt(uint256.NewInt(c.want)))
+		assert.Equal(t, c.remaining, remaining.Uint64(), c.want)
+		var filled uint256.Int
+		filled.Sub(uint256.NewInt(c.want), &remaining)
+		assert.False(t, res.AmountOut.Lt(&filled), c.want)
 	}
-	_, _, err := smallestInput(uint256.NewInt(1_500_001), quote)
+
+	// no input the pair accepts, or none that delivers anything
+	refuseAll := func(*uint256.Int) (sdk.SwapResult, error) {
+		return sdk.SwapResult{}, revert.ErrUniPoolPairInsufficientSwapLiquidity
+	}
+	_, _, _, err := smallestInput(uint256.NewInt(1_000), refuseAll)
+	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
+	deliverNothing := func(in *uint256.Int) (sdk.SwapResult, error) {
+		if in.CmpUint64(1_000_000) > 0 {
+			return sdk.SwapResult{}, revert.ErrUniPoolPairInsufficientSwapLiquidity
+		}
+		return sdk.SwapResult{}, nil
+	}
+	_, _, _, err = smallestInput(uint256.NewInt(1_000), deliverNothing)
 	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
 
 	stop := errors.New("not a refusal")
-	_, _, err = smallestInput(uint256.NewInt(10), func(*uint256.Int) (sdk.SwapResult, error) { return sdk.SwapResult{}, stop })
+	_, _, _, err = smallestInput(uint256.NewInt(10), func(*uint256.Int) (sdk.SwapResult, error) {
+		return sdk.SwapResult{}, stop
+	})
 	assert.ErrorIs(t, err, stop)
+}
+
+// testutil.TestCalcAmountIn on the live states, quoted at their block's timestamp. It needs quotes: until the swap's
+// commit is vendored every quote is refused as not yet supported, and the test is skipped saying so.
+func TestPoolSimulator_CalcAmountIn(t *testing.T) {
+	t.Parallel()
+	for _, name := range chainFixtures[:3] {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sim, err := NewPoolSimulator(poolOf(t, loadChainFixture(t, name)))
+			require.NoError(t, err)
+			sim.quoteAt = sim.state.ReadAt.Timestamp
+			_, err = sim.CalcAmountOut(amountParams(sim.Info.Tokens[0], sim.Info.Tokens[1], "1000000"))
+			if errors.Is(err, ErrSwapNotYetSupported) {
+				t.Skip("every quote is refused until the swap's commit is vendored")
+			}
+			testutil.TestCalcAmountIn(t, sim)
+		})
+	}
 }
 
 func TestPoolSimulator_GetMetaInfo(t *testing.T) {

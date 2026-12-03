@@ -176,8 +176,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 }
 
 // CalcAmountIn returns the smallest input whose exact-in quote delivers at least TokenAmountOut, searched on the
-// exact-in simulation itself, so the answer is its inverse by construction: the input returned delivers the output
-// (its quote is re-run and checked), and one unit less does not.
+// exact-in simulation itself (the pair has no exact-out swap), so the answer is its inverse by construction: the
+// input returned delivers the output (its quote is re-run and checked), and one unit less does not. When the pair's
+// capacity caps the fill, it returns the largest input the pair accepts and the part of TokenAmountOut it leaves
+// unfilled in RemainingTokenAmountOut.
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
@@ -192,7 +194,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	isToken0Out := indexOut == 0
 	quote := func(in *uint256.Int) (sdk.SwapResult, error) { return s.swap(s.request(isToken0Out, in, now)) }
 
-	in, res, err := smallestInput(&want, quote)
+	in, res, remaining, err := smallestInput(&want, quote)
 	if err != nil {
 		return nil, err
 	}
@@ -200,12 +202,16 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	var fee uint256.Int
 	fee.Add(&res.Flow.LpFee, &res.Flow.MakerFee)
 	fee.Add(&fee, &res.Flow.ProtocolFee)
-	return &pool.CalcAmountInResult{
+	result := &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: in.ToBig()},
 		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: fee.ToBig()},
 		Gas:           gas,
 		SwapInfo:      &SwapInfo{KStar: kStar, post: &res.Post, now: now},
-	}, nil
+	}
+	if !remaining.IsZero() {
+		result.RemainingTokenAmountOut = &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: remaining.ToBig()}
+	}
+	return result, nil
 }
 
 // maxSwapInput is the largest SwapParams.amountIn, a uint128.
@@ -222,11 +228,13 @@ const (
 // inputs (a dust leg) and inputs past its capacity, so the search first finds an input the pair accepts (want, then
 // halving, then doubling), then brackets: from an input that falls short it doubles until a quote delivers, and a
 // refusal above an input that fell short is the capacity, bisected down to a delivering input. It ends bisecting
-// between the last input that does not deliver and the first that does. The result is the quote of the input
-// returned, so the caller never reports a number the simulation did not produce. An error that is not a refusal of
-// the pair (the swap path not supported yet, a defect of the port) stops the search and is returned as is.
+// between the last input that does not deliver and the first that does. When no input up to the capacity (or up to
+// 2^128-1) delivers want, it returns the largest accepted input found below the capacity and the part of want its
+// quote leaves unfilled. The result is the quote of the input returned, so the caller never reports a number the
+// simulation did not produce. An error that is not a refusal of the pair (the swap path not supported yet, a defect
+// of the port) stops the search and is returned as is.
 func smallestInput(want *uint256.Int, quote func(*uint256.Int) (sdk.SwapResult, error)) (uint256.Int,
-	sdk.SwapResult, error) {
+	sdk.SwapResult, uint256.Int, error) {
 	probe := func(in *uint256.Int) (sdk.SwapResult, int, error) {
 		res, err := quote(in)
 		if err != nil {
@@ -259,14 +267,14 @@ func smallestInput(want *uint256.Int, quote func(*uint256.Int) (sdk.SwapResult, 
 	}
 	res, got, err := probe(&x)
 	if err != nil {
-		return uint256.Int{}, sdk.SwapResult{}, err
+		return uint256.Int{}, sdk.SwapResult{}, uint256.Int{}, err
 	}
 	if got == refused {
 		found := false
 		start := x
 		for y := new(uint256.Int).Rsh(&start, 1); !y.IsZero() && !found; y.Rsh(y, 1) {
 			if res, got, err = probe(y); err != nil {
-				return uint256.Int{}, sdk.SwapResult{}, err
+				return uint256.Int{}, sdk.SwapResult{}, uint256.Int{}, err
 			}
 			if got != refused {
 				x.Set(y)
@@ -276,7 +284,7 @@ func smallestInput(want *uint256.Int, quote func(*uint256.Int) (sdk.SwapResult, 
 		for y := start; !found && !y.Eq(maxSwapInput); {
 			double(&y)
 			if res, got, err = probe(&y); err != nil {
-				return uint256.Int{}, sdk.SwapResult{}, err
+				return uint256.Int{}, sdk.SwapResult{}, uint256.Int{}, err
 			}
 			if got != refused {
 				x.Set(&y)
@@ -284,26 +292,37 @@ func smallestInput(want *uint256.Int, quote func(*uint256.Int) (sdk.SwapResult, 
 			}
 		}
 		if !found {
-			return uint256.Int{}, sdk.SwapResult{}, ErrInsufficientLiquidity
+			return uint256.Int{}, sdk.SwapResult{}, uint256.Int{}, ErrInsufficientLiquidity
 		}
 	}
 
-	// lo never delivers (0 is not an input), hi delivers
+	// lo never delivers (0 is not an input), hi delivers; loRes is lo's quote once lo is an accepted input
 	var lo, hi, mid uint256.Int
+	var loRes sdk.SwapResult
 	best := res
+	// capped: no input delivers want; lo is the largest accepted input found below the capacity
+	capped := func() (uint256.Int, sdk.SwapResult, uint256.Int, error) {
+		if loRes.AmountOut.IsZero() {
+			return uint256.Int{}, sdk.SwapResult{}, uint256.Int{}, ErrInsufficientLiquidity
+		}
+		var remaining uint256.Int
+		remaining.Sub(want, &loRes.AmountOut)
+		return lo, loRes, remaining, nil
+	}
 	if got == enough {
 		hi.Set(&x)
 	} else {
 		lo.Set(&x)
+		loRes = res
 	bracket:
 		for y := x; ; {
 			if y.Eq(maxSwapInput) {
-				return uint256.Int{}, sdk.SwapResult{}, ErrInsufficientLiquidity
+				return capped()
 			}
 			double(&y)
 			r, g, err := probe(&y)
 			if err != nil {
-				return uint256.Int{}, sdk.SwapResult{}, err
+				return uint256.Int{}, sdk.SwapResult{}, uint256.Int{}, err
 			}
 			switch g {
 			case enough:
@@ -312,20 +331,22 @@ func smallestInput(want *uint256.Int, quote func(*uint256.Int) (sdk.SwapResult, 
 				break bracket
 			case short:
 				lo.Set(&y)
+				loRes = r
 				continue
 			}
-			// refused above an input that fell short: past the capacity; a delivering input lies in (lo, y)
+			// refused above an input that fell short: past the capacity; bisect (lo, y) down to a delivering input,
+			// or to the capacity when none delivers
 			tooBig := y
 			for {
 				mid.Sub(&tooBig, &lo)
 				if mid.Eq(&one) {
-					return uint256.Int{}, sdk.SwapResult{}, ErrInsufficientLiquidity
+					return capped()
 				}
 				mid.Rsh(&mid, 1)
 				mid.Add(&mid, &lo)
 				r, g, err := probe(&mid)
 				if err != nil {
-					return uint256.Int{}, sdk.SwapResult{}, err
+					return uint256.Int{}, sdk.SwapResult{}, uint256.Int{}, err
 				}
 				switch g {
 				case enough:
@@ -334,6 +355,7 @@ func smallestInput(want *uint256.Int, quote func(*uint256.Int) (sdk.SwapResult, 
 					break bracket
 				case short:
 					lo.Set(&mid)
+					loRes = r
 				default:
 					tooBig.Set(&mid)
 				}
@@ -343,13 +365,13 @@ func smallestInput(want *uint256.Int, quote func(*uint256.Int) (sdk.SwapResult, 
 	for {
 		mid.Sub(&hi, &lo)
 		if mid.Eq(&one) {
-			return hi, best, nil
+			return hi, best, uint256.Int{}, nil
 		}
 		mid.Rsh(&mid, 1)
 		mid.Add(&mid, &lo)
 		r, g, err := probe(&mid)
 		if err != nil {
-			return uint256.Int{}, sdk.SwapResult{}, err
+			return uint256.Int{}, sdk.SwapResult{}, uint256.Int{}, err
 		}
 		if g == enough {
 			hi.Set(&mid)
