@@ -3,6 +3,7 @@ package limitorder
 import (
 	"fmt"
 	"math/big"
+	"sync"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -1547,6 +1548,48 @@ func TestPool_CloneState(t *testing.T) {
 		Limit:         swaplimit.NewInventory("", sim.CalculateLimit()),
 	}
 	testutil.TestCloneState(t, sim, params, params.Limit)
+}
+
+// Clones share the original's orders, so clones swapping on several goroutines may only read them:
+// -race reports any write to a shared order, and the original's quote must not move meanwhile.
+func TestPool_CloneStateConcurrent(t *testing.T) {
+	t.Parallel()
+	orig := newSimWithBuyOrders(t, 3)
+	// A fresh inventory per swap: goroutines must not share or drain one.
+	params := func() pool.CalcAmountOutParams {
+		return pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
+			TokenOut:      "B",
+			Limit:         swaplimit.NewInventory("", orig.CalculateLimit()),
+		}
+	}
+	want, err := orig.CalcAmountOut(params())
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			for range 50 {
+				// The second swap fills an order the first one has already copied.
+				testutil.SwapOp(params(), params())(t, orig.CloneState())
+			}
+		})
+	}
+	wg.Go(func() {
+		for range 200 {
+			got, err := orig.CalcAmountOut(params())
+			if err != nil {
+				t.Errorf("the original failed to quote while clones swapped: %v", err)
+				return
+			}
+			if got.TokenAmountOut.Amount.Cmp(want.TokenAmountOut.Amount) != 0 {
+				t.Errorf("the original quoted %v while clones swapped, want %v", got.TokenAmountOut.Amount,
+					want.TokenAmountOut.Amount)
+				return
+			}
+		}
+	})
+	wg.Wait()
 }
 
 func BenchmarkPool_CloneState(b *testing.B) {
