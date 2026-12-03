@@ -45,7 +45,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	idIn, idOut := s.Info.GetTokenIndex(params.TokenAmountIn.Token), s.Info.GetTokenIndex(params.TokenOut)
-	if idIn == len(s.Tokens)-1 || idOut != len(s.Tokens)-1 {
+	if idIn < 0 || idIn == len(s.Tokens)-1 || idOut != len(s.Tokens)-1 {
 		return nil, ErrUnsupportedSwap
 	}
 
