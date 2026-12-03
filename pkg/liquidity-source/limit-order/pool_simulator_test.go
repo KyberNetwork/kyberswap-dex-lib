@@ -1504,3 +1504,59 @@ func TestFallbackThreshold_MatchesBigFloatCompare(t *testing.T) {
 	threshold := fallbackThreshold(ten)
 	assert.Equal(t, uint64(14), threshold.Uint64())
 }
+
+// newSimWithBuyOrders builds a pool of n buy orders, best first: order i sells 100 B for 1000*i A.
+func newSimWithBuyOrders(t testing.TB, n int) *PoolSimulator {
+	orders := make([]*order, n)
+	for i := range orders {
+		orders[i] = &order{
+			ID:                    int64(i + 1),
+			Maker:                 fmt.Sprintf("maker%d", i),
+			MakerAsset:            "B",
+			TakerAsset:            "A",
+			MakingAmount:          big.NewInt(100),
+			TakingAmount:          big.NewInt(int64(1000 * (i + 1))),
+			AvailableMakingAmount: big.NewInt(100),
+			MakerBalanceAllowance: big.NewInt(1e18),
+			FilledMakingAmount:    big.NewInt(0),
+			FilledTakingAmount:    big.NewInt(0),
+		}
+	}
+	extra, err := json.Marshal(Extra{BuyOrders: orders})
+	require.NoError(t, err)
+	sim, err := NewPoolSimulator(entity.Pool{
+		Tokens:      []*entity.PoolToken{{Address: "A"}, {Address: "B"}},
+		Reserves:    entity.PoolReserves{"0", "0"},
+		StaticExtra: `{"ContractAddress":""}`,
+		Extra:       string(extra),
+	})
+	require.NoError(t, err)
+	return sim
+}
+
+// The router backs a pool up with CloneState before each swap and restores the backup when the route is
+// dropped, so filling orders on a clone must leave the original's orders, and so its quotes, as they were:
+// the swap fills the best order, and a filled order shared with the original would push its next quote to
+// the worse second order.
+func TestPool_CloneState(t *testing.T) {
+	t.Parallel()
+	sim := newSimWithBuyOrders(t, 3)
+	params := pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
+		TokenOut:      "B",
+		Limit:         swaplimit.NewInventory("", sim.CalculateLimit()),
+	}
+	testutil.TestCloneState(t, sim, params, params.Limit)
+}
+
+func BenchmarkPool_CloneState(b *testing.B) {
+	for _, n := range []int{10, 100, 1000} {
+		sim := newSimWithBuyOrders(b, n)
+		b.Run(fmt.Sprintf("orders=%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = sim.CloneState()
+			}
+		})
+	}
+}
