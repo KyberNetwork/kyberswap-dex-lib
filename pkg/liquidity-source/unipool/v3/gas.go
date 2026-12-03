@@ -20,9 +20,9 @@ import (
 // worst relative error 57.7% unhinted.
 //
 // The hint never changes the output or the state the swap leaves, only the boundary search's gas: the hinted call
-// (kStar = the plan) costs more than the unhinted one for a plan of 1 on every measured case, about the same for 2,
-// and less for 3 and more (452 of 455 cases). The simulator hints from a plan of 2 (464 of 500 measured pairs of
-// calls picked right).
+// (kStar = the plan) costs more than the unhinted one for a plan of 1 on every measured case (149), less for 2 in 35
+// of 67 cases, and less for 3 and more in 280 of 284. The simulator hints from a plan of 2 (464 of 500 measured pairs
+// of calls picked right).
 
 // gas features, in the coefficient tables' order.
 const (
