@@ -17,6 +17,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
 var (
@@ -45,11 +46,6 @@ const (
 //	for (i = 0; i < calldatasize; i += 32) mstore(i, sload(calldataload(i))); return(0, calldatasize)
 var sloadCode = hexutil.MustDecode("0x5f5b8035548152602001368110600157365ff3")
 
-// Client is the part of go-ethereum's rpc.Client a read needs.
-type Client interface {
-	BatchCallContext(ctx context.Context, b []rpc.BatchElem) error
-}
-
 // Pair is a pair as its creation log names it.
 type Pair struct {
 	Address       common.Address
@@ -64,7 +60,7 @@ type Snapshot struct {
 
 // Reader reads the pairs of one beacon.
 type Reader struct {
-	client   Client
+	client   *rpc.Client
 	beacon   common.Address
 	codehash common.Hash
 	// checked is the last implementation whose code hash was found to be codehash: an address's code never changes.
@@ -72,7 +68,7 @@ type Reader struct {
 }
 
 // NewReader returns a reader of the pairs proxying through beacon, which must serve the code codehash names.
-func NewReader(client Client, beacon common.Address, codehash common.Hash) *Reader {
+func NewReader(client *rpc.Client, beacon common.Address, codehash common.Hash) *Reader {
 	return &Reader{client: client, beacon: beacon, codehash: codehash}
 }
 
@@ -120,7 +116,9 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 		at: map[string]any{"blockHash": head.Hash, "requireCanonical": true}}
 	walk := tickWalk{cands: union(ticks, named)}
 	var implementation hexutil.Bytes
-	if err := w.fetch(ctx, append(scalarSlots(), walk.slots(w)...), w.view(r.beacon, "0x5c60da1b", &implementation)); err != nil { // implementation()
+	err = w.fetch(ctx, append(scalarSlots(), walk.slots(w)...),
+		w.view(r.beacon, "0x5c60da1b", &implementation)) // implementation()
+	if err != nil {
 		return nil, err
 	}
 	if err := r.checkImplementation(ctx, w, common.BytesToAddress(implementation)); err != nil {
@@ -176,7 +174,7 @@ func (r *Reader) checkImplementation(ctx context.Context, w *words, implementati
 }
 
 func (r *Reader) batch(ctx context.Context, calls []rpc.BatchElem) error {
-	if err := r.client.BatchCallContext(ctx, calls); err != nil {
+	if err := eth.BatchCallWithRetry(ctx, r.client, calls, eth.DefaultBatchRetry); err != nil {
 		return err
 	}
 	for _, c := range calls {
@@ -202,7 +200,7 @@ func (r *Reader) namedTicks(ctx context.Context, pair common.Address, from uint6
 			calls[i] = rpc.BatchElem{Method: "eth_getLogs", Result: &logs[i], Args: []any{map[string]any{"address": pair,
 				"topics": []any{tickTopics()}, "fromBlock": hexutil.Uint64(s[0]), "toBlock": hexutil.Uint64(s[1])}}}
 		}
-		if err := r.client.BatchCallContext(ctx, calls); err != nil {
+		if err := eth.BatchCallWithRetry(ctx, r.client, calls, eth.DefaultBatchRetry); err != nil {
 			return nil, err
 		}
 		for i, s := range asked {
