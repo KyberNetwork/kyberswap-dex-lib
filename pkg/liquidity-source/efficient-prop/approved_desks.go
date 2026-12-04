@@ -49,7 +49,8 @@ var secp256k1HalfOrder = new(big.Int).Rsh(crypto.S256().Params().N, 1)
 
 // deskListAnswer is the answer a desk list url gives: the owner's signed list of the desk contracts approved on a
 // chain. Every member but expired is signed (deskListText). Where the api holds the list past its validUntil it
-// answers it expired: desks empty and the signed rows in expiredDesks.
+// answers it expired: desks empty and the signed rows in expiredDesks. Since expired is not signed, an answer flagged
+// expired is taken only once this reader's own clock is past its validUntil too (verify).
 type deskListAnswer struct {
 	ChainID      uint64   `json:"chainId"`
 	UpdatedAt    uint64   `json:"updatedAt"`
@@ -75,13 +76,15 @@ type deskList struct {
 // its desk's contract is approved.
 //
 // The static set is Config.ApprovedDesks. Where Config.ApprovedDesksURL is set, its list is fetched in the background
-// (never on the caller's path, which goes on with the list held, or the static set where none was taken yet) every
-// deskListEvery at most. A list is taken only where one of Config.ApprovedDesksSigners signed it (verify), and only
-// where it is a later version stamped later than the list held, or the same list again (heldRefuses). The list held
-// rules while its fetch is at most maxAge old; once it is older (the url failing, or answering a list that is
-// refused) the static set rules, less every desk that list left out. Once this reader's clock is at or past the held
-// list's validUntil, no desk is approved at all, whatever the fetches since. So a failing url never brings a desk in,
-// and a list held never outlives its expiry.
+// (never on the caller's path, which goes on with what is held) every deskListEvery at most, the first fetch started
+// when the gate is made (newApprovedDesks). With a url, no desk is approved before a list is taken: not the static set
+// either, so a url that is blocked or failing from the start approves nobody. A list is taken only where one of
+// Config.ApprovedDesksSigners signed it (verify), and only where it is a later version stamped later than the list
+// held, or the same list again (heldRefuses). The list held rules while its fetch is at most maxAge old; once it is
+// older (the url failing, or answering a list that is refused) the static set rules, less every desk that list left
+// out. Once this reader's clock is at or past the held list's validUntil, no desk is approved at all, whatever the
+// fetches since. So a failing url never brings a desk in, a list held never outlives its expiry, and only this
+// reader's clock against the signed validUntil ends a list: never the unsigned expired flag.
 type approvedDesks struct {
 	static  map[common.Address]struct{}
 	url     string
@@ -103,7 +106,16 @@ type approvedDesks struct {
 	nextAt    time.Time
 }
 
+// newApprovedDesks is the maker gate of cfg, its first fetch of the list started at once where cfg names a url, so the
+// first pass after a start sees nobody for that one fetch alone.
 func newApprovedDesks(cfg *Config) *approvedDesks {
+	d := approvedDesksOf(cfg)
+	d.refresh()
+	return d
+}
+
+// approvedDesksOf is the maker gate of cfg, no fetch started.
+func approvedDesksOf(cfg *Config) *approvedDesks {
 	d := &approvedDesks{static: make(map[common.Address]struct{}, len(cfg.ApprovedDesks)), url: cfg.ApprovedDesksURL,
 		chainID: uint64(cfg.ChainID), signers: make(map[common.Address]struct{}, len(cfg.ApprovedDesksSigners)),
 		maxAge: defaultDeskListMaxAge, now: time.Now,
@@ -143,7 +155,8 @@ func (d *approvedDesks) approved(_ context.Context, desk common.Address) bool {
 	defer d.mu.Unlock()
 	_, static := d.static[desk]
 	if d.held == nil {
-		return static
+		// with a url, nobody until a list is taken: a url that fails or is blocked never stands in for one
+		return d.url == "" && static
 	}
 	now := d.now()
 	if d.held.expiredAt(now) {
@@ -260,11 +273,12 @@ func (d *approvedDesks) fetch(ctx context.Context) (a deskListAnswer, err error)
 
 // verify is a, checked with this reader's clock reading now, or why it is refused whole: a member missing; another
 // chain's; a version, updatedAt or validUntil not a whole number from 1 to 2^53 - 1; a validUntil not after updatedAt
-// or more than 30 days after it; an updatedAt more than deskListAheadS ahead of now; rows in both desks and
-// expiredDesks; more than maxDeskListDesks rows, or one that is not a lower-case non-zero address, out of order or
-// named again; a signer member that is not a lower-case address; or a signature that is not one of the pinned
-// signers' over the text the owner signed (deskListText), the signer member naming the address it recovers to. The
-// rows are desks, or expiredDesks where the list was answered expired, which then approves no desk.
+// or more than 30 days after it; an updatedAt more than deskListAheadS ahead of now; an answer flagged expired while
+// now is before its validUntil, since the flag is not signed; rows in both desks and expiredDesks; more than
+// maxDeskListDesks rows, or one that is not a lower-case non-zero address, out of order or named again; a signer
+// member that is not a lower-case address; or a signature that is not one of the pinned signers' over the text the
+// owner signed (deskListText), the signer member naming the address it recovers to. The rows are desks, or
+// expiredDesks where the list was answered expired, at or past its validUntil, which then approves no desk.
 func (d *approvedDesks) verify(a deskListAnswer, now time.Time) (*deskList, error) {
 	if a.ChainID != d.chainID {
 		return nil, fmt.Errorf("the list is chain %d's, not chain %d's", a.ChainID, d.chainID)
@@ -287,6 +301,10 @@ func (d *approvedDesks) verify(a deskListAnswer, now time.Time) (*deskList, erro
 	if clock := unixOf(now); a.UpdatedAt > clock+deskListAheadS {
 		return nil, fmt.Errorf("the list is stamped %d, over %d s ahead of the clock's %d", a.UpdatedAt,
 			deskListAheadS, clock)
+	}
+	if clock := unixOf(now); *a.Expired && clock < a.ValidUntil {
+		return nil, fmt.Errorf("the list is answered expired before its validUntil %d by the clock's %d: the flag is "+
+			"not signed, so only the clock ends a list", a.ValidUntil, clock)
 	}
 	rows, other := a.Desks, a.ExpiredDesks
 	if *a.Expired {
@@ -333,6 +351,11 @@ func (d *approvedDesks) verify(a deskListAnswer, now time.Time) (*deskList, erro
 // where it holds none, a later version stamped later, or the same list again: the same version and stamp, and then
 // the same validUntil and rows, only whether it is answered expired differing. It refuses every other, an older list
 // answered again included. A list taken again live never approves past its validUntil (approved).
+//
+// Two edges are bounded, not closed. Two lists of one version, stamped apart, split readers: one holding either
+// refuses the other until a later version joins them or the version's validUntil ends both (the api's tool seals one
+// list a version, so only a hand-copied file makes a twin). A list stamped up to deskListAheadS ahead of this reader's
+// clock holds off the owner's next list until that list is stamped later than it: deskListAheadS + 1 s at most.
 func heldRefuses(held, next *deskList) error {
 	switch {
 	case held == nil, next.version > held.version && next.updatedAt > held.updatedAt:
