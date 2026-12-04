@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -113,6 +114,13 @@ func TestPoolsListUpdater_LegacyCursor(t *testing.T) {
 	assertBoundTo(t, pools[0], testContract1)
 	assert.Equal(t, map[common.Address]int64{
 		common.HexToAddress(testContract0): 2, common.HexToAddress(testContract1): 0}, offsets)
+}
+
+func TestNewPoolsListUpdater_DeduplicatesAddresses(t *testing.T) {
+	l, err := NewPoolsListUpdater(&Config{Address: testContract0,
+		Addresses: []string{"0x" + strings.ToUpper(testContract0[2:]), testContract1}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{testContract0, testContract1}, l.addresses)
 }
 
 func TestNewPoolsListUpdater_InvalidConfig(t *testing.T) {

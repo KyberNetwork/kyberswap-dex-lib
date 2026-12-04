@@ -39,6 +39,7 @@ func NewPoolsListUpdater(cfg *Config, client *ethrpc.Client) (*PoolsListUpdater,
 			return nil, fmt.Errorf("caliber-prop: invalid contract address %q", address)
 		}
 	}
+	addresses = lo.UniqBy(addresses, common.HexToAddress)
 	return &PoolsListUpdater{config: cfg, ethrpcClient: client, addresses: addresses}, nil
 }
 
