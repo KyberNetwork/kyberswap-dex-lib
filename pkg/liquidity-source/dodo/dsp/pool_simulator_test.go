@@ -183,3 +183,41 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		})
 	}
 }
+
+func TestPoolSimulator_UnsyncedBalance(t *testing.T) {
+	t.Parallel()
+
+	// R = BELOW_ONE with B0 = 0: once the input crosses backToOne, sellQuote
+	// calls SolveQuadraticFunctionForTrade with B0 as target.
+	const extra = `{"i":"1000000","K":"100000000000000000","B":"400020000000000000","Q":"400020",` +
+		`"B0":"0","Q0":"800040","R":"2","mtFeeRate":"0","lpFeeRate":"3000000000000000"}`
+	tokens := [2]string{"0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270", "0x99a57e6c8558bc6689f894e068733adf83c19725"}
+
+	newSim := func(extra string) *PoolSimulator {
+		sim, err := NewPoolSimulator(entity.Pool{
+			Tokens:      []*entity.PoolToken{{Address: tokens[0]}, {Address: tokens[1]}},
+			Extra:       extra,
+			StaticExtra: `{"type":"DSP"}`,
+		})
+		require.NoError(t, err)
+		return sim
+	}
+	sell := func(sim *PoolSimulator, amountIn int64) (*pool.CalcAmountOutResult, error) {
+		return sim.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(amountIn)},
+			TokenOut:      tokens[0],
+		})
+	}
+
+	_, err := sell(newSim(`{"i":"1000000","K":"100000000000000000","B":"400020000000000000","Q":"400020",`+
+		`"B0":"0","Q0":"800040","R":"2","mtFeeRate":"0","lpFeeRate":"3000000000000000","qB":"7770590"}`), 113203)
+	require.ErrorIs(t, err, libv2.ErrTargetIsZero)
+
+	want, err := sell(newSim(extra), 113203)
+	require.NoError(t, err)
+	got, err := sell(newSim(`{"i":"1000000","K":"100000000000000000","B":"400020000000000000","Q":"400020",`+
+		`"B0":"0","Q0":"800040","R":"2","mtFeeRate":"0","lpFeeRate":"3000000000000000","bB":"400020000000000000","qB":"400020"}`), 113203)
+	require.NoError(t, err)
+	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
+	assert.Equal(t, want.Fee.Amount, got.Fee.Amount)
+}

@@ -4,6 +4,8 @@ import (
 	"math/big"
 
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/libv2"
 )
 
 type (
@@ -95,6 +97,8 @@ type (
 		LpFeeRate          *uint256.Int `json:"lpFeeRate"`
 		MinBaseSwapAmount  *uint256.Int `json:"mB,omitempty"`
 		MinQuoteSwapAmount *uint256.Int `json:"mQ,omitempty"`
+		BaseBalance        *uint256.Int `json:"bB,omitempty"`
+		QuoteBalance       *uint256.Int `json:"qB,omitempty"`
 	}
 
 	V2Meta struct {
@@ -108,4 +112,31 @@ type (
 		SellBase  int64
 		SellQuote int64
 	}
+
+	// V2SwapInfo is what a DODO V2 sellBase/sellQuote quote leaves for UpdateBalance besides the amounts.
+	V2SwapInfo struct {
+		// PayAmount is the amount the contract swaps: balance - reserve, i.e. the user's amount plus the
+		// unsynced surplus of the token sold.
+		PayAmount *uint256.Int `json:"payAmount"`
+		// MtFee leaves the pool with the receive amount; the lp fee stays in the pool.
+		MtFee *uint256.Int `json:"mtFee"`
+		// NewR is the R state after the swap. DPP and DSP store it, and the target of the token sold
+		// (NewTarget, the adjusted target before the swap), only when it differs from R.
+		NewR      libv2.RState `json:"newR"`
+		NewTarget *uint256.Int `json:"newTarget"`
+	}
 )
+
+// BaseSurplus is the unsynced base balance that sellBase swaps together with the user's amount
+// (the contract takes balance - reserve as the input).
+func (e V2Extra) BaseSurplus() *uint256.Int { return surplus(e.BaseBalance, e.B) }
+
+// QuoteSurplus is the unsynced quote balance that sellQuote swaps together with the user's amount.
+func (e V2Extra) QuoteSurplus() *uint256.Int { return surplus(e.QuoteBalance, e.Q) }
+
+func surplus(balance, reserve *uint256.Int) *uint256.Int {
+	if balance == nil || reserve == nil || balance.Cmp(reserve) <= 0 {
+		return new(uint256.Int)
+	}
+	return new(uint256.Int).Sub(balance, reserve)
+}
