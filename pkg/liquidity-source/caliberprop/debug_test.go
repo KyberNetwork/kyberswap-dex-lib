@@ -10,6 +10,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -93,8 +94,11 @@ var liveChains = []liveChain{
 		rpcDefault: "https://bsc.kyberengineering.io",
 		multicall:  defaultMulticallAddr,
 		cfg: Config{
-			DexID:   DexType,
-			Address: "0x74dec7df10f026884c757445671b9e5137ce36e5",
+			DexID: DexType,
+			Addresses: []string{
+				"0x74dec7df10f026884c757445671b9e5137ce36e5",
+				"0x5ebcee186821704aeac480d51b539ba4ede1fdf9",
+			},
 		},
 	},
 	{
@@ -223,15 +227,17 @@ func TestCaliberLiveQuoteParity(t *testing.T) {
 			client := ethrpc.New(rpcURL).
 				SetMulticallContract(common.HexToAddress(lc.multicall))
 
-			lister := NewPoolsListUpdater(&lc.cfg, client)
+			lister, err := NewPoolsListUpdater(&lc.cfg, client)
+			require.NoError(t, err)
 			pools, _, err := lister.GetNewPools(context.Background(), nil)
 			require.NoError(t, err)
 
 			tracker, err := NewPoolTracker(&lc.cfg, client)
 			require.NoError(t, err)
 
-			xors := common.HexToAddress(lc.cfg.Address)
 			for _, ep := range pools {
+				var staticExtra StaticExtra
+				require.NoError(t, json.Unmarshal([]byte(ep.StaticExtra), &staticExtra))
 				p, err := tracker.GetNewPoolState(context.Background(), ep, pool.GetNewPoolStateParams{})
 				require.NoError(t, err)
 				t.Logf("[%s] pair %s reserves=%v block=%d extra=%s",
@@ -245,13 +251,13 @@ func TestCaliberLiveQuoteParity(t *testing.T) {
 				dec0 := p.Tokens[0].Decimals
 				dec1 := p.Tokens[1].Decimals
 				pairID := common.HexToHash(p.Address)
-				for i, xor := range xors {
+				for i, xor := range common.HexToAddress(staticExtra.Address) {
 					pairID[i] ^= xor
 				}
 
-				checkDirection(t, client, sim, p.BlockNumber, lc.cfg.Address, pairID,
+				checkDirection(t, client, sim, p.BlockNumber, staticExtra.Address, pairID,
 					token0, token1, dec0, []int64{1, 5, 20, 100})
-				checkDirection(t, client, sim, p.BlockNumber, lc.cfg.Address, pairID,
+				checkDirection(t, client, sim, p.BlockNumber, staticExtra.Address, pairID,
 					token1, token0, dec1, []int64{1000, 5000, 20000, 100000})
 			}
 		})
