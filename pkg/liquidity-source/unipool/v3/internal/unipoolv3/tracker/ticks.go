@@ -147,9 +147,9 @@ func (t *tickWalk) bitmaps(w *words) (slots []uint256.Int) {
 		for kind := range 2 {
 			base := bitmapBase(side, kind == 0)
 			t.bits[side][kind] = nil
-			for _, region := range append(bits(bitmapTopSlot(&base)), homeRegion) {
-				for _, mid := range bits(bitmapMidSlot(&base, region)) {
-					for _, bit := range bits(bitmapMapSlot(&base, region<<8|mid)) {
+			for _, region := range append(bits(add(&base, bitmapSlotTop)), homeRegion) {
+				for _, mid := range bits(add(&base, bitmapSlotMid+region)) {
+					for _, bit := range bits(element(&base, 0, *uint256.NewInt(region<<8 | mid))) {
 						t.bits[side][kind] = append(t.bits[side][kind], tickOfIndex(region<<16|mid<<8|bit))
 					}
 				}

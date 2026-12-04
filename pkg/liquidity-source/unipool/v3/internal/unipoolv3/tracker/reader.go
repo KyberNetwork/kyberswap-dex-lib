@@ -33,8 +33,8 @@ const (
 	// logOverlap is how many blocks up to the last read the next one queries the logs of again: a node may not have
 	// indexed them yet when it answered.
 	logOverlap = 64
-	// maxSlotsPerCall keeps a storage call (2,100 gas a slot) under the 50M gas nodes cap an eth_call at.
-	maxSlotsPerCall = 8192
+	// maxSlotsPerCall keeps a storage call (2,100 gas a slot) far under the gas nodes cap an eth_call at.
+	maxSlotsPerCall = 4096
 	// maxLogQueries is the most eth_getLogs sent in one batch.
 	maxLogQueries = 50
 )
@@ -126,12 +126,12 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 	if err := r.checkImplementation(ctx, w, common.BytesToAddress(implementation)); err != nil {
 		return nil, err
 	}
-	decodePair(w.at0(storageMain), &st.Pair)
+	decodePair(w.from(storageMain), &st.Pair)
 	var balances [2]hexutil.Bytes
 	views := make([]rpc.BatchElem, 2)
 	for side := range 2 {
 		base := tokenBase(side)
-		decodeToken(w.at0(&base), &st.Token[side])
+		decodeToken(w.from(&base), &st.Token[side])
 		data := "0x70a08231" + common.Bytes2Hex(common.LeftPadBytes(pair.Address[:], 32)) // balanceOf(address)
 		views[side] = w.view(st.Token[side].TokenAddress, data, &balances[side])
 	}
@@ -164,7 +164,8 @@ func (r *Reader) checkImplementation(ctx context.Context, w *words, implementati
 		return nil
 	}
 	var code hexutil.Bytes
-	if err := r.batch(ctx, []rpc.BatchElem{{Method: "eth_getCode", Args: []any{implementation, w.at}, Result: &code}}); err != nil {
+	call := rpc.BatchElem{Method: "eth_getCode", Args: []any{implementation, w.at}, Result: &code}
+	if err := r.batch(ctx, []rpc.BatchElem{call}); err != nil {
 		return err
 	}
 	if hash := crypto.Keccak256Hash(code); hash != r.codehash {
@@ -280,8 +281,8 @@ func (w *words) word(s *uint256.Int) *uint256.Int {
 	return &v
 }
 
-// at0 gives a struct's words by their offset from its first slot.
-func (w *words) at0(base *uint256.Int) func(uint64) *uint256.Int {
+// from gives a struct's words by their offset from its first slot.
+func (w *words) from(base *uint256.Int) func(uint64) *uint256.Int {
 	return func(k uint64) *uint256.Int {
 		s := add(base, k)
 		return w.word(&s)
