@@ -28,11 +28,16 @@ type Config struct {
 	// contract (the front's deskCellOf of its doorView's desk) is named here. EMPTY BY DEFAULT, AND EMPTY MEANS NOTHING
 	// IS LISTED OR QUOTED (unless ApprovedDesksURL's list names a desk).
 	ApprovedDesks []string `json:"approvedDesks,omitempty"`
-	// ApprovedDesksURL, where set, is an https url answering the approved desks of this chain as
-	// {"chainId":1,"updatedAt":<unix s>,"desks":["0x…"]}. Its list is fetched every 15 s at most and rules while its
+	// ApprovedDesksURL, where set, is an https url answering the owner's signed list of this chain's approved desks.
+	// A list is taken only where one of ApprovedDesksSigners signed it, and only where it is a later version stamped
+	// later than the list held, or the same list again. Its list is fetched every 15 s at most and rules while its
 	// last fetch taken is at most ApprovedDesksMaxAge old, so a desk it drops is quoted no more within one fetch. Once
 	// it is older, ApprovedDesks rules, less the desks that list had left out: a failing url never brings a desk in.
+	// Once the clock reaches the list's validUntil, no desk is approved, whatever the fetches since.
 	ApprovedDesksURL string `json:"approvedDesksURL,omitempty"`
+	// ApprovedDesksSigners are the owner's addresses that sign ApprovedDesksURL's list. Required with
+	// ApprovedDesksURL, and refused without it.
+	ApprovedDesksSigners []string `json:"approvedDesksSigners,omitempty"`
 	// ApprovedDesksMaxAge is how long a fetched list rules, seconds; zero: 600.
 	ApprovedDesksMaxAge uint64 `json:"approvedDesksMaxAge,omitempty"`
 
@@ -275,6 +280,24 @@ func (c *Config) validate() error {
 		if u, err := neturl.Parse(c.ApprovedDesksURL); err != nil || u.Scheme != "https" || u.Host == "" {
 			return fmt.Errorf("%w: approvedDesksURL is not an https url", ErrInvalidConfig)
 		}
+		if len(c.ApprovedDesksSigners) == 0 {
+			return fmt.Errorf("%w: approvedDesksURL is set without approvedDesksSigners: a list is taken only where "+
+				"one of the owner's addresses signed it", ErrInvalidConfig)
+		}
+	} else if len(c.ApprovedDesksSigners) != 0 {
+		return fmt.Errorf("%w: approvedDesksSigners is set without approvedDesksURL", ErrInvalidConfig)
+	}
+	signers := make(map[string]struct{}, len(c.ApprovedDesksSigners))
+	for k, s := range c.ApprovedDesksSigners {
+		if !common.IsHexAddress(s) || common.HexToAddress(s) == (common.Address{}) {
+			return fmt.Errorf("%w: approvedDesksSigners[%d]=%q", ErrInvalidConfig, k, s)
+		}
+		s = strings.ToLower(s)
+		if _, again := signers[s]; again {
+			return fmt.Errorf("%w: approvedDesksSigners[%d] names %s again", ErrInvalidConfig, k, s)
+		}
+		signers[s] = struct{}{}
+		c.ApprovedDesksSigners[k] = s
 	}
 	seen := make(map[string]struct{}, len(c.Fronts))
 	for i := range c.Fronts {

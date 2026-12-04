@@ -2,16 +2,23 @@ package efficientprop
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	neturl "net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
 )
 
@@ -27,14 +34,40 @@ const (
 	// maxDeskListBytes and maxDeskListDesks bound a list: a longer answer is refused whole.
 	maxDeskListBytes = 64 << 10
 	maxDeskListDesks = 1024
+	// deskListAheadS is how far ahead of this reader's clock a list's updatedAt may be, seconds.
+	deskListAheadS = 60
+	// maxDeskListValidS is the longest a list may be valid, seconds: 30 days from its updatedAt, as the api allows.
+	maxDeskListValidS = 30 * 86_400
+	// maxDeskListWhole is the largest version, updatedAt and validUntil read: 2^53 - 1, the api's bound.
+	maxDeskListWhole = 1<<53 - 1
+	// deskListTextHead is the first line of the text the owner signs.
+	deskListTextHead = "Efficient approved desks"
 )
 
-// deskListAnswer is the list a desk list url answers: the chain it is for, when it was last changed (unix seconds)
-// and the desk contracts approved on that chain.
+// secp256k1HalfOrder is half the curve's order: a signature whose s is above it is the high twin of another, refused.
+var secp256k1HalfOrder = new(big.Int).Rsh(crypto.S256().Params().N, 1)
+
+// deskListAnswer is the answer a desk list url gives: the owner's signed list of the desk contracts approved on a
+// chain. Every member but expired is signed (deskListText). Where the api holds the list past its validUntil it
+// answers it expired: desks empty and the signed rows in expiredDesks.
 type deskListAnswer struct {
-	ChainID   uint64   `json:"chainId"`
-	UpdatedAt uint64   `json:"updatedAt"`
-	Desks     []string `json:"desks"`
+	ChainID      uint64   `json:"chainId"`
+	UpdatedAt    uint64   `json:"updatedAt"`
+	Desks        []string `json:"desks"`
+	Version      uint64   `json:"version"`
+	ValidUntil   uint64   `json:"validUntil"`
+	Expired      *bool    `json:"expired"`
+	ExpiredDesks []string `json:"expiredDesks"`
+	Signer       string   `json:"signer"`
+	Signature    string   `json:"signature"`
+}
+
+// deskList is an answer verified: its signed members, and the desks it approves, none where it was answered expired.
+type deskList struct {
+	version, updatedAt, validUntil uint64
+	expired                        bool
+	rows                           []string
+	listed                         map[common.Address]struct{}
 }
 
 // approvedDesks is the maker gate: the desk contracts whose listings are listed and quoted. A listing's maker is its
@@ -42,17 +75,18 @@ type deskListAnswer struct {
 // its desk's contract is approved.
 //
 // The static set is Config.ApprovedDesks. Where Config.ApprovedDesksURL is set, its list is fetched in the background
-// (never on the caller's path, which goes on with the list held, or the static set where none was accepted yet) every
-// deskListEvery at most, and the last list accepted rules while its fetch is at most maxAge old; once it is older (the
-// url failing, or answering a list that is refused) the static set rules, less every desk that list left out. So a
-// failing url never brings a desk in: not one of the list's that the static set does not name, and not one of the
-// static set's that the list had dropped. A list is refused whole where its status is not 200, its body is above
-// maxDeskListBytes, it names another chain, an address that is not one, more than maxDeskListDesks desks, no
-// updatedAt, or an updatedAt before the held list's (an older list served again).
+// (never on the caller's path, which goes on with the list held, or the static set where none was taken yet) every
+// deskListEvery at most. A list is taken only where one of Config.ApprovedDesksSigners signed it (verify), and only
+// where it is a later version stamped later than the list held, or the same list again (heldRefuses). The list held
+// rules while its fetch is at most maxAge old; once it is older (the url failing, or answering a list that is
+// refused) the static set rules, less every desk that list left out. Once this reader's clock is at or past the held
+// list's validUntil, no desk is approved at all, whatever the fetches since. So a failing url never brings a desk in,
+// and a list held never outlives its expiry.
 type approvedDesks struct {
 	static  map[common.Address]struct{}
 	url     string
 	chainID uint64
+	signers map[common.Address]struct{}
 	maxAge  time.Duration
 	client  *http.Client
 	now     func() time.Time
@@ -64,15 +98,15 @@ type approvedDesks struct {
 	fetching  bool
 	warnedAt  time.Time
 	warned    bool
-	listed    map[common.Address]struct{} // the last list accepted; nil where none was
+	held      *deskList // the last list taken; nil where none was
 	fetchedAt time.Time
-	updatedAt uint64
 	nextAt    time.Time
 }
 
 func newApprovedDesks(cfg *Config) *approvedDesks {
 	d := &approvedDesks{static: make(map[common.Address]struct{}, len(cfg.ApprovedDesks)), url: cfg.ApprovedDesksURL,
-		chainID: uint64(cfg.ChainID), maxAge: defaultDeskListMaxAge, now: time.Now,
+		chainID: uint64(cfg.ChainID), signers: make(map[common.Address]struct{}, len(cfg.ApprovedDesksSigners)),
+		maxAge: defaultDeskListMaxAge, now: time.Now,
 		client: &http.Client{Timeout: deskListTimeout, CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 			if req.URL.Scheme != "https" {
 				return errors.New("redirected off https")
@@ -81,6 +115,9 @@ func newApprovedDesks(cfg *Config) *approvedDesks {
 		}}}
 	for _, a := range cfg.ApprovedDesks {
 		d.static[common.HexToAddress(a)] = struct{}{}
+	}
+	for _, a := range cfg.ApprovedDesksSigners {
+		d.signers[common.HexToAddress(a)] = struct{}{}
 	}
 	if cfg.ApprovedDesksMaxAge != 0 {
 		d.maxAge = time.Duration(cfg.ApprovedDesksMaxAge) * time.Second
@@ -105,11 +142,15 @@ func (d *approvedDesks) approved(_ context.Context, desk common.Address) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, static := d.static[desk]
-	if d.listed == nil {
+	if d.held == nil {
 		return static
 	}
-	_, listed := d.listed[desk]
-	if d.now().Sub(d.fetchedAt) <= d.maxAge {
+	now := d.now()
+	if d.held.expiredAt(now) {
+		return false
+	}
+	_, listed := d.held.listed[desk]
+	if now.Sub(d.fetchedAt) <= d.maxAge {
 		return listed
 	}
 	return static && listed
@@ -145,29 +186,30 @@ func (d *approvedDesks) refresh() {
 	go run()
 }
 
-// fetchAndHold fetches the list and holds it where it is accepted; a refused or failed one is logged (failed) and
-// leaves the held list as it was.
+// fetchAndHold fetches the list and holds it where it is taken; a refused or failed one is logged and leaves the held
+// list as it was. A held list past its validUntil is logged too: it approves no desk.
 func (d *approvedDesks) fetchAndHold() {
-	d.mu.Lock()
-	held := d.updatedAt
-	d.mu.Unlock()
 	a, err := d.fetch(context.Background())
-	if err == nil && a.UpdatedAt < held {
-		err = fmt.Errorf("its updatedAt %d is before the held list's %d", a.UpdatedAt, held)
+	now := d.now()
+	var l *deskList
+	if err == nil {
+		l, err = d.verify(a, now)
+	}
+	d.mu.Lock()
+	if err == nil {
+		if err = heldRefuses(d.held, l); err == nil {
+			d.held, d.fetchedAt = l, now
+		}
+	}
+	held := d.held
+	d.mu.Unlock()
+	if held != nil && held.expiredAt(now) {
+		err = errors.Join(err, fmt.Errorf("the list held, version %d, expired at %d: no desk is approved",
+			held.version, held.validUntil))
 	}
 	if err != nil {
 		d.failed(err)
-		return
 	}
-	listed := make(map[common.Address]struct{}, len(a.Desks))
-	for _, s := range a.Desks {
-		listed[common.HexToAddress(s)] = struct{}{}
-	}
-	d.mu.Lock()
-	if a.UpdatedAt >= d.updatedAt {
-		d.listed, d.updatedAt, d.fetchedAt = listed, a.UpdatedAt, d.now()
-	}
-	d.mu.Unlock()
 }
 
 // failed logs a failed fetch, once every deskListWarnEvery at most.
@@ -184,7 +226,7 @@ func (d *approvedDesks) failed(err error) {
 	}
 }
 
-// fetch is the url's list, checked.
+// fetch is the url's answer, read: status 200, at most maxDeskListBytes, the answer's shape.
 func (d *approvedDesks) fetch(ctx context.Context) (a deskListAnswer, err error) {
 	u, err := neturl.Parse(d.url)
 	if err != nil || u.Scheme != "https" {
@@ -212,22 +254,167 @@ func (d *approvedDesks) fetch(ctx context.Context) (a deskListAnswer, err error)
 	if len(body) > maxDeskListBytes {
 		return a, fmt.Errorf("the list is above %d bytes", maxDeskListBytes)
 	}
-	if err := json.Unmarshal(body, &a); err != nil {
-		return a, err
-	}
+	err = json.Unmarshal(body, &a)
+	return a, err
+}
+
+// verify is a, checked with this reader's clock reading now, or why it is refused whole: a member missing; another
+// chain's; a version, updatedAt or validUntil not a whole number from 1 to 2^53 - 1; a validUntil not after updatedAt
+// or more than 30 days after it; an updatedAt more than deskListAheadS ahead of now; rows in both desks and
+// expiredDesks; more than maxDeskListDesks rows, or one that is not a lower-case non-zero address, out of order or
+// named again; a signer member that is not a lower-case address; or a signature that is not one of the pinned
+// signers' over the text the owner signed (deskListText), the signer member naming the address it recovers to. The
+// rows are desks, or expiredDesks where the list was answered expired, which then approves no desk.
+func (d *approvedDesks) verify(a deskListAnswer, now time.Time) (*deskList, error) {
 	if a.ChainID != d.chainID {
-		return a, fmt.Errorf("the list is chain %d's, not chain %d's", a.ChainID, d.chainID)
+		return nil, fmt.Errorf("the list is chain %d's, not chain %d's", a.ChainID, d.chainID)
 	}
-	if a.UpdatedAt == 0 {
-		return a, errors.New("the list names no updatedAt")
+	if a.Expired == nil || a.Desks == nil || a.ExpiredDesks == nil {
+		return nil, errors.New("the list names no expired, desks or expiredDesks")
 	}
-	if len(a.Desks) > maxDeskListDesks {
-		return a, fmt.Errorf("the list names %d desks, above %d", len(a.Desks), maxDeskListDesks)
-	}
-	for _, s := range a.Desks {
-		if !common.IsHexAddress(s) || common.HexToAddress(s) == (common.Address{}) {
-			return a, fmt.Errorf("the list names %q, which is no address", s)
+	for _, n := range []struct {
+		name  string
+		value uint64
+	}{{"version", a.Version}, {"updatedAt", a.UpdatedAt}, {"validUntil", a.ValidUntil}} {
+		if n.value == 0 || n.value > maxDeskListWhole {
+			return nil, fmt.Errorf("the list's %s is not a whole number from 1 to 2^53 - 1", n.name)
 		}
 	}
-	return a, nil
+	if a.ValidUntil <= a.UpdatedAt || a.ValidUntil > a.UpdatedAt+maxDeskListValidS {
+		return nil, fmt.Errorf("the list's validUntil %d is not after its updatedAt %d and within 30 days of it",
+			a.ValidUntil, a.UpdatedAt)
+	}
+	if clock := unixOf(now); a.UpdatedAt > clock+deskListAheadS {
+		return nil, fmt.Errorf("the list is stamped %d, over %d s ahead of the clock's %d", a.UpdatedAt,
+			deskListAheadS, clock)
+	}
+	rows, other := a.Desks, a.ExpiredDesks
+	if *a.Expired {
+		rows, other = other, rows
+	}
+	if len(other) > 0 {
+		return nil, errors.New("the list serves rows in both desks and expiredDesks")
+	}
+	if len(rows) > maxDeskListDesks {
+		return nil, fmt.Errorf("the list names %d desks, above %d", len(rows), maxDeskListDesks)
+	}
+	l := &deskList{version: a.Version, updatedAt: a.UpdatedAt, validUntil: a.ValidUntil, expired: *a.Expired,
+		rows: rows, listed: make(map[common.Address]struct{}, len(rows))}
+	for i, row := range rows {
+		if !isLowerHex(row, 2*common.AddressLength) || common.HexToAddress(row) == (common.Address{}) {
+			return nil, fmt.Errorf("the list names %q, which is no lower-case non-zero address", row)
+		}
+		if i > 0 && row <= rows[i-1] {
+			return nil, fmt.Errorf("the list names %s after %s: the desks are in order, each once", row, rows[i-1])
+		}
+		if !l.expired {
+			l.listed[common.HexToAddress(row)] = struct{}{}
+		}
+	}
+	if !isLowerHex(a.Signer, 2*common.AddressLength) {
+		return nil, errors.New("the list's signer is no lower-case address")
+	}
+	signer, err := deskListSigner(deskListText(a.ChainID, a.Version, a.UpdatedAt, a.ValidUntil, rows), a.Signature)
+	if err != nil {
+		return nil, err
+	}
+	if signer != common.HexToAddress(a.Signer) {
+		return nil, fmt.Errorf("the list's signature recovers to %s, not its signer %s: the text signed is not this "+
+			"list's", hexutil.Encode(signer[:]), a.Signer)
+	}
+	if _, ok := d.signers[signer]; !ok {
+		return nil, fmt.Errorf("the list is signed by %s, which is not one of approvedDesksSigners",
+			hexutil.Encode(signer[:]))
+	}
+	return l, nil
+}
+
+// heldRefuses is why a reader holding held refuses next, both verified, or nil where it takes it. It takes any list
+// where it holds none, a later version stamped later, or the same list again: the same version and stamp, and then
+// the same validUntil and rows, only whether it is answered expired differing. It refuses every other, an older list
+// answered again included. A list taken again live never approves past its validUntil (approved).
+func heldRefuses(held, next *deskList) error {
+	switch {
+	case held == nil, next.version > held.version && next.updatedAt > held.updatedAt:
+		return nil
+	case next.version == held.version && next.updatedAt == held.updatedAt:
+		if next.validUntil != held.validUntil || !slices.Equal(next.rows, held.rows) {
+			return fmt.Errorf("the list is version %d stamped %d, as the list held is, but not the same list",
+				next.version, next.updatedAt)
+		}
+		return nil
+	}
+	return fmt.Errorf("the list is version %d stamped %d: not a later version stamped later than the held list's "+
+		"version %d stamped %d", next.version, next.updatedAt, held.version, held.updatedAt)
+}
+
+// expiredAt is whether the clock, reading now, is at or past the list's validUntil.
+func (l *deskList) expiredAt(now time.Time) bool {
+	return !now.Before(time.Unix(int64(l.validUntil), 0))
+}
+
+// deskListText is the text the owner signs for a list, one line each and no line ending after the last, its rows
+// each on a line of its own, as the api writes it:
+//
+//	Efficient approved desks
+//	chain 1
+//	version 3
+//	updated_at 1796400000
+//	valid_until 1797609600
+//	desks 2
+//	desk 0x…
+//	desk 0x…
+func deskListText(chainID, version, updatedAt, validUntil uint64, rows []string) string {
+	var b strings.Builder
+	_, _ = fmt.Fprintf(&b, "%s\nchain %d\nversion %d\nupdated_at %d\nvalid_until %d\ndesks %d", deskListTextHead,
+		chainID, version, updatedAt, validUntil, len(rows))
+	for _, row := range rows {
+		b.WriteString("\ndesk ")
+		b.WriteString(row)
+	}
+	return b.String()
+}
+
+// deskListSigner is the address whose EIP-191 personal signature over text signature is, or why there is none:
+// signature is 0x and 130 lower-case hex digits (r, s and v), its s at most half the curve's order and its v 27 or
+// 28, each checked before recovery, as the api checks a signed list.
+func deskListSigner(text, signature string) (common.Address, error) {
+	if !isLowerHex(signature, 2*crypto.SignatureLength) {
+		return common.Address{}, errors.New("the list's signature is not 65 bytes, 0x and 130 lower-case hex digits")
+	}
+	sig, _ := hex.DecodeString(signature[2:])
+	r, s, v := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64]), sig[64]
+	if s.Cmp(secp256k1HalfOrder) > 0 {
+		return common.Address{}, errors.New("the list's signature has a high s: the low form is the one taken")
+	}
+	if v != 27 && v != 28 {
+		return common.Address{}, fmt.Errorf("the list's signature's v is %d, not 27 or 28", v)
+	}
+	if !crypto.ValidateSignatureValues(v-27, r, s, true) {
+		return common.Address{}, errors.New("the list's signature is no secp256k1 signature")
+	}
+	hash := crypto.Keccak256([]byte("\x19Ethereum Signed Message:\n" + strconv.Itoa(len(text)) + text))
+	pub, err := crypto.SigToPub(hash, append(sig[:64:64], v-27))
+	if err != nil {
+		return common.Address{}, fmt.Errorf("the list's signature recovers to no address: %w", err)
+	}
+	return crypto.PubkeyToAddress(*pub), nil
+}
+
+// isLowerHex is whether s is 0x and digits lower-case hex digits.
+func isLowerHex(s string, digits int) bool {
+	if len(s) != 2+digits || s[:2] != "0x" {
+		return false
+	}
+	for _, c := range s[2:] {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// unixOf is now in whole Unix seconds, zero before 1970.
+func unixOf(now time.Time) uint64 {
+	return uint64(max(now.Unix(), 0))
 }

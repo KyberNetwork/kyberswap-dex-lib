@@ -1,0 +1,163 @@
+{
+ "made": "desk-list-readers-1204/gen/make-vectors.mjs",
+ "apiHead": "f792f85564ee777956f428b103cf9079676304b5",
+ "toolSha256": "a850c538b04131320319ccfd7cec821fbfedb30655c669e5beec7b19199819f8",
+ "viem": "2.40.0",
+ "chainId": 1,
+ "now": 1796403600,
+ "signer": "0x2312fba0bb694ccaa8a17db924de82a033438a03",
+ "stranger": "0x520a0e76e202c8f920eb75833ce5222b82d0a949",
+ "apiBodies": [
+  {
+   "file": "next.json",
+   "copiedAs": "api_live.json",
+   "bytesSha256": "5312816f5103fcbccafe2dbf20abab31838826e42a1098ba1945c2e75e013b94",
+   "now": 1793901600,
+   "signer": "0x392a7d36fd4a2641a862f4926e55b7bcb362b745",
+   "rows": 512,
+   "textSha256": "1991c890e0ab571186dd306b124f83b83bf1a44818d0d8d87fa7cc956426c8f6",
+   "verifyAnswer": []
+  },
+  {
+   "file": "expired.json",
+   "copiedAs": "api_expired.json",
+   "bytesSha256": "15cd08bf40f293867fb55257bb47403414d1db03169526e8a9ac6465b35ba4db",
+   "now": 1795110293,
+   "signer": "0x392a7d36fd4a2641a862f4926e55b7bcb362b745",
+   "rows": 512,
+   "textSha256": "1991c890e0ab571186dd306b124f83b83bf1a44818d0d8d87fa7cc956426c8f6",
+   "verifyAnswer": []
+  }
+ ],
+ "vectors": [
+  {
+   "name": "live",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "23dc9ec2deac9af0eea35aa4c957454f0360a4f7da1bc0e908747f5100a13af8",
+   "verifyAnswer": []
+  },
+  {
+   "name": "expired",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[],\"version\":3,\"validUntil\":1797609600,\"expired\":true,\"expiredDesks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "23dc9ec2deac9af0eea35aa4c957454f0360a4f7da1bc0e908747f5100a13af8",
+   "verifyAnswer": []
+  },
+  {
+   "name": "next",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400100,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\"],\"version\":4,\"validUntil\":1797609700,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0x9a3cc502d621608f7a4c129effa19679acbce1b3d296da87b033743523a8efce4a47cdb04f4987b6f39048ea262ef7594602d7e6fd5b328406d6c5a36dd0f32c1c\"}",
+   "textSha256": "51de9cc7be8fe84cd30cbba5db903fb6c7f59faa899cb10f78adfcba7ea810c5",
+   "verifyAnswer": []
+  },
+  {
+   "name": "v_0_or_1",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c000\"}",
+   "textSha256": "23dc9ec2deac9af0eea35aa4c957454f0360a4f7da1bc0e908747f5100a13af8",
+   "verifyAnswer": []
+  },
+  {
+   "name": "high_s_twin",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626ded74ef17eefe88a6361e78ed40d6e8962386c8a3dd5cdd62ac4887219c5db3a811c\"}",
+   "textSha256": "23dc9ec2deac9af0eea35aa4c957454f0360a4f7da1bc0e908747f5100a13af8",
+   "verifyAnswer": []
+  },
+  {
+   "name": "stranger",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x520a0e76e202c8f920eb75833ce5222b82d0a949\",\"signature\":\"0xfb8f6a6ba5dc0df3c54dec817cb84f5dfa229c52cf78a90faac835d290103a837cde3178dcbfefc0269f519ffb8c6f0dffe438b4383e2b3b4dd12bdf9b0746cd1c\"}",
+   "textSha256": "23dc9ec2deac9af0eea35aa4c957454f0360a4f7da1bc0e908747f5100a13af8",
+   "verifyAnswer": [
+    "its signer 0x520a0e76e202c8f920eb75833ce5222b82d0a949 is not one of the owner's addresses given"
+   ]
+  },
+  {
+   "name": "signer_forged",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x520a0e76e202c8f920eb75833ce5222b82d0a949\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "23dc9ec2deac9af0eea35aa4c957454f0360a4f7da1bc0e908747f5100a13af8",
+   "verifyAnswer": [
+    "the text made again from it recovers to 0x2312fba0bb694ccaa8a17db924de82a033438a03, not its signer"
+   ]
+  },
+  {
+   "name": "signer_checksummed",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312Fba0bb694cCAa8A17db924De82a033438A03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "23dc9ec2deac9af0eea35aa4c957454f0360a4f7da1bc0e908747f5100a13af8",
+   "verifyAnswer": []
+  },
+  {
+   "name": "desks_edited",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x000000000000000000000000000000000000e111\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "d76bd03f786330d2b95e09a7af199376c839dc3aa75c41e69e9745d85091ea85",
+   "verifyAnswer": [
+    "the text made again from it recovers to 0x12f28cdfcf5fbd3f1e853ed88843ef46207ddf09, not its signer",
+    "its signer 0x12f28cdfcf5fbd3f1e853ed88843ef46207ddf09 is not one of the owner's addresses given"
+   ]
+  },
+  {
+   "name": "version_edited",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":4,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "8fdce7ce89d30cd8246fbf608f65ec61636e07953a1549fa079f9b6fe130af53",
+   "verifyAnswer": [
+    "the text made again from it recovers to 0x4356c13e34b6963df74091d04493f6b9fb85ce71, not its signer",
+    "its signer 0x4356c13e34b6963df74091d04493f6b9fb85ce71 is not one of the owner's addresses given"
+   ]
+  },
+  {
+   "name": "valid_until_edited",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609601,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "251dc242203eb2d664b6007e6d0f7580d03bd9051e6e664807ec641373061192",
+   "verifyAnswer": [
+    "the text made again from it recovers to 0x9f0e3669526db4f3e91f18829434dabedce450e8, not its signer",
+    "its signer 0x9f0e3669526db4f3e91f18829434dabedce450e8 is not one of the owner's addresses given"
+   ]
+  },
+  {
+   "name": "chain_edited",
+   "body": "{\"chainId\":56,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "d9cdc206503337062242ca00ee2f01d09a804d8d6f0e489d1a4a1a2a5e91983e",
+   "verifyAnswer": [
+    "its chainId is 56, not 1",
+    "the text made again from it recovers to 0x9558b1c7054d4b976c565afe0d507893656799fe, not its signer",
+    "its signer 0x9558b1c7054d4b976c565afe0d507893656799fe is not one of the owner's addresses given"
+   ]
+  },
+  {
+   "name": "updated_at_edited",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400001,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "60bcc45c25a86aa1b7e35aa030012116c6b94fa85909bf4d1846e23199e68143",
+   "verifyAnswer": [
+    "the text made again from it recovers to 0x51cae6e80dfae4fad81a318e5f586d275dbf01c0, not its signer",
+    "its signer 0x51cae6e80dfae4fad81a318e5f586d275dbf01c0 is not one of the owner's addresses given"
+   ]
+  },
+  {
+   "name": "expired_rows_dropped",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[],\"version\":3,\"validUntil\":1797609600,\"expired\":true,\"expiredDesks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\"],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xc7a270c02e17aa1db017b4ab6fc071b2efece94f9619cdc039356ed80e4626de28b10e811017759c9e18712bf291769c824252a8d97aca10fb49ec730a5b06c01b\"}",
+   "textSha256": "b3b6b8eec6dd05dc1ec069c531f3474a60fd2b2264e61f359aef035f6b4cc719",
+   "verifyAnswer": [
+    "the text made again from it recovers to 0xc0900616d88d20a2be1ef7a3855a9585f10ac347, not its signer",
+    "its signer 0xc0900616d88d20a2be1ef7a3855a9585f10ac347 is not one of the owner's addresses given"
+   ]
+  },
+  {
+   "name": "desks_upper_case",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000D00A1\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0x494dc1e43ce626a77434bab2ad9fd911a04b24be0ed787fd5fd830644ef0b8fa6d58d82a245c1389d76857865209b85c0d7664b17b714d9d7e1b93f4d9292e751c\"}",
+   "textSha256": "17bbb1b31cf23318d504f273bb2c03f507f370c4c33fc25ed029b0f86060eb92",
+   "verifyAnswer": [
+    "its desks or expiredDesks is not a list of lower-case addresses"
+   ]
+  },
+  {
+   "name": "desks_unsorted",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00a1\"],\"version\":3,\"validUntil\":1797609600,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0x62dd49aef1bf9c3ba9529f96b390af4b232cb8f007392e70fd2b7e9c3dfb7c355c8021792e448e63dc19c8cab2986eecea38ffaa5a2084575e27d623b28bad8c1b\"}",
+   "textSha256": "e57c869677d5a27654ff0ffb46b969f2993be7144121167815ef3415b86549d7",
+   "verifyAnswer": []
+  },
+  {
+   "name": "valid_31_days",
+   "body": "{\"chainId\":1,\"updatedAt\":1796400000,\"desks\":[\"0x00000000000000000000000000000000000d00a1\",\"0x00000000000000000000000000000000000d00b2\",\"0x00000000000000000000000000000000000d00c3\"],\"version\":3,\"validUntil\":1799078400,\"expired\":false,\"expiredDesks\":[],\"signer\":\"0x2312fba0bb694ccaa8a17db924de82a033438a03\",\"signature\":\"0xfd1c64e5723e6d2e2f634e3a7f758f014977ea9152ab17bd71df26be1df7fa7926326f1c06f1ed805aeb29c457b52770ab6a270f010687fe26b4a7c8d7b531bc1b\"}",
+   "textSha256": "533ee694df214c8720ec99fcd922acc6615c1bcd520017588a675ee37a091f5a",
+   "verifyAnswer": [
+    "its validUntil 1799078400 is not after its updatedAt and within 30 days of it"
+   ]
+  }
+ ]
+}
