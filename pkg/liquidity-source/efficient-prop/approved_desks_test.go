@@ -871,26 +871,32 @@ func TestApprovedDesksTakesTheApisOwnBodies(t *testing.T) {
 			Now         uint64   `json:"now"`
 			Rows        int      `json:"rows"`
 			TextSha256  string   `json:"textSha256"`
+			TextKeccak  string   `json:"textKeccak256"`
 			Verify      []string `json:"verifyAnswer"`
 		} `json:"apiBodies"`
 		Vectors []struct {
 			Name       string   `json:"name"`
 			Body       string   `json:"body"`
 			TextSha256 string   `json:"textSha256"`
+			TextKeccak string   `json:"textKeccak256"`
 			Verify     []string `json:"verifyAnswer"`
 		} `json:"vectors"`
 	}
 	raw, err := os.ReadFile(filepath.Join("testdata", "desk_list", "vectors.json"))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &manifest))
-	textSha := func(a deskListAnswer) string {
+	textOfAnswer := func(a deskListAnswer) []byte {
 		rows := a.Desks
 		if a.Expired != nil && *a.Expired {
 			rows = a.ExpiredDesks
 		}
-		sum := sha256.Sum256([]byte(deskListText(a.ChainID, a.Version, a.UpdatedAt, a.ValidUntil, rows)))
+		return []byte(deskListText(a.ChainID, a.Version, a.UpdatedAt, a.ValidUntil, rows))
+	}
+	textSha := func(a deskListAnswer) string {
+		sum := sha256.Sum256(textOfAnswer(a))
 		return hex.EncodeToString(sum[:])
 	}
+	textKeccak := func(a deskListAnswer) string { return hex.EncodeToString(crypto.Keccak256(textOfAnswer(a))) }
 	ctx := context.Background()
 
 	// the api's service bodies, verified and held
@@ -907,6 +913,7 @@ func TestApprovedDesksTakesTheApisOwnBodies(t *testing.T) {
 		var a deskListAnswer
 		require.NoError(t, json.Unmarshal(body, &a))
 		require.Equal(t, b.TextSha256, textSha(a), "%s: the text made again is the api's", b.CopiedAs)
+		require.Equal(t, b.TextKeccak, textKeccak(a), "%s: the text made again is the api's", b.CopiedAs)
 		now = time.Unix(int64(b.Now), 0)
 		l, err := d.verify(a, now)
 		require.NoError(t, err, b.CopiedAs)
@@ -931,6 +938,7 @@ func TestApprovedDesksTakesTheApisOwnBodies(t *testing.T) {
 		var a deskListAnswer
 		require.NoError(t, json.Unmarshal([]byte(v.Body), &a), v.Name)
 		require.Equal(t, v.TextSha256, textSha(a), "%s: the text made again is the api tool's", v.Name)
+		require.Equal(t, v.TextKeccak, textKeccak(a), "%s: the text made again is the api tool's", v.Name)
 		_, err := d.verify(a, now)
 		verdict := "taken"
 		if err != nil {
