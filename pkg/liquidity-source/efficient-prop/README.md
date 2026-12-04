@@ -25,8 +25,11 @@ have one address on every chain, each chain's own code behind it:
 | Ethereum (1) | builder build: a maker's update lands only in a block a builder builds with it | `/state` (Ethereum) |
 | Base (8453) | storage build with the packed desk: a maker's word stands in storage | the head (Base) |
 | BNB Chain (56) | builder build, Ethereum's desk code | `/state` (BNB Chain) |
+| Arbitrum One (42161) | storage build with the packed desk, on the seal clock | the head (Arbitrum One and Robinhood) |
+| Robinhood (4663) | storage build with the packed desk, on the seal clock | the head (Arbitrum One and Robinhood) |
 
-Everything below holds on every chain unless a chain's section says otherwise.
+Everything below holds on every chain unless a chain's section says otherwise. A config for any other chain is refused
+at load: the source mirrors each chain's clock, block numbers and gas, and was checked on these five alone.
 
 ## What is listed and quoted
 
@@ -46,11 +49,11 @@ listed and quoted only where:
 - the front's implementation (its proxy's ERC-1967 slot, read at every refresh) is in `implementations`: the source
   reads the front's storage by its layout, which an upgrade may change;
 - its tip cap is at least `minTipCapWei`, or 0, which on a builder build (Ethereum, BNB Chain) means no cap and on
-  Base's storage build fills nothing, so such a listing is idle there. A fill sent at a higher priority fee than its
-  listing's cap reverts (`TipCapped`), and nothing in a route says what the taker will tip, so the cap is also in the
-  pool meta (`tipCapWei`);
-- its gas class has a measured figure (Execution and gas), or `listingGas` names it. On BNB
-  Chain no class was measured: only a listing `listingGas` or `creditListings` names is quoted;
+  the storage build (Base, Arbitrum One, Robinhood) fills nothing, so such a listing is idle there. A fill sent at a
+  higher priority fee than its listing's cap reverts (`TipCapped`), and nothing in a route says what the taker will
+  tip, so the cap is also in the pool meta (`tipCapWei`);
+- its gas class has a measured figure (Execution and gas), or `listingGas` names it. On BNB Chain, Arbitrum One and
+  Robinhood no class was measured: only a listing `listingGas` or `creditListings` names is quoted;
 - on Ethereum and BNB Chain, its maker's update for the next block is in a `/state` answer (Ethereum, BNB Chain).
 
 Not quoted at all: a SESSION listing in a closed phase, a tied listing, a listing with a credit mode that
@@ -134,8 +137,9 @@ block:
 - **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door: the front's
   logs naming a listing, a desk or a pair; a desk contract's `DeskPush` and `LaneFill`; an approved price lane's
   `Posted`; and a fill's `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. A `Swapped` from
-  an address the parser does not know maps to nothing. Base's packed desk logs `DeskPush` only where its record asks
-  and no `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh.
+  an address the parser does not know maps to nothing. The packed desk (Base, Arbitrum One, Robinhood) logs `DeskPush`
+  only where its record asks and no `LaneFill`, so a post it does not log is quoted at the listing's next scheduled
+  refresh.
 - **Node load.** The tracker keeps, a listing, what the chain's head fixes, under the head's hash (never its number, so
   a head replaced at the same height reads again), and the result priced under the bytes of the listing's own override.
   The head's hash is asked of the node once a front per 250 ms, 100 ms on BNB Chain (`eth_getBlockByNumber`), whatever
@@ -193,7 +197,8 @@ storage build on Base, a retired deployment, and not yet on the deployed one, wh
 Between the two builds the project's own gas pins of a storage-build fill (not through the adapter) rose 0.3 % to
 2.8 %, so these figures likely under-charge a Base fill by 1 % to 3 %.
 No class was measured on BNB Chain, in front mode or any other: its front-mode gas figures are not yet measured, and a listing there is quoted only with figures of its own (`listingGas`,
-`creditListings`).
+`creditListings`). The same holds on Arbitrum One and Robinhood: no fill of either chain's build was measured, and
+Base's figures are not taken for them (Arbitrum One and Robinhood, Gas).
 
 - **A pool holding none of the input.** Such a fill writes the pool's balance from zero and costs 17,044 more. The
   state marks it (`noneHeld`), and the simulator charges it until a fill of the route, through any listing of the
@@ -269,10 +274,11 @@ adapter fills both; the gas differs several times over. So such a listing is quo
   every state and path the route may take: it is the least, so a dearer fill is under-charged (the repaying one by
   112,700), and `routeLimitBaseIn` and `routeLimitQuoteIn` state the gas limit the dearest needs. Measure the figures
   again on the live pool after any change of its settings.
-- **Not measured** on Base or BNB Chain. A route's gas is its pool's (its lending venue, its tokens), so a credit
-  listing there is named with figures measured on its own pool once it is live. On a BNB Chain fork of a rehearsal, a
-  route fill of QQQB into a pool that borrows USD1 at Lista paid the simulator's output to the wei, in a transaction of
-  1,227,913 gas sent by an account straight to the door (`TestForkBNBFillsTheSampledQuote`): not an adapter figure.
+- **Not measured** on Base, BNB Chain, Arbitrum One or Robinhood. A route's gas is its pool's (its lending venue, its
+  tokens), so a credit listing there is named with figures measured on its own pool once it is live. On a BNB Chain
+  fork of a rehearsal, a route fill of QQQB into a pool that borrows USD1 at Lista paid the simulator's output to the
+  wei, in a transaction of 1,227,913 gas sent by an account straight to the door (`TestForkBNBFillsTheSampledQuote`):
+  not an adapter figure.
   On Base no credit fill has run end to end on the deployed build: on a fork of its rehearsal the desk had no word,
   and the door refused every size. Enabling a Base credit listing means measuring its figures on its pool, and that
   measurement is also the first proof that a Base route fills as quoted.
@@ -331,6 +337,40 @@ every listing is read at the head and its window sampled by block overrides (Pri
 - **Tip cap.** A listing whose tip cap is 0 fills nothing on this build, so with no ladder it is idle.
 - **Credit listings** are quoted where `creditListings` names them (Credit-mode listings).
 
+## Arbitrum One and Robinhood
+
+Both fronts are Base's storage build with the packed desk, read at the head as on Base, every listing's window
+sampled by block overrides. Robinhood's contract source is Base's; Arbitrum One's differs in its tip cap alone (Tip
+cap). Each chain's implementation is its own code at the one address, as on every chain. `layout`, `cellCodehash`,
+`titan`, `bundleOnly` and `inclusionAllowanceMs` are refused, and `baseTime` is not read.
+
+- **The clock.** The front's clock is the seal time (mode 0): a block's second, the age clock that second plus 999 ms
+  (`clock()` on both chains). The build deploys the seal clock wherever BaseTime does not answer, and neither chain
+  has it. A sample in a later second is a time override alone, so the 200 ms block count of Base's clock never
+  enters.
+- **Block numbers.** Both are Arbitrum (Nitro) chains: a contract's `block.number` is Ethereum's, and so is the block
+  Multicall3 answers (`getBlockNumber`, `tryBlockAndAggregate`). The chain's own number is ArbSys's
+  (`0x0000000000000000000000000000000000000064`, `arbBlockNumber()`). The lister and the head read ask it as one more
+  call of their first multicall and pin every later read to it, and each window sample reads it beside its block's
+  time, so a sample in another block is caught as on Base. A node whose ArbSys answers nothing gives no state (no
+  block), rather than reads pinned to Ethereum's number. Either multicall serves: Multicall3, or Offchain Labs'
+  ArbMulticall2 (`0x842eC2c7D803033Edf55E478F461FC547Bc54EB2` on Arbitrum One,
+  `0x2cAC2D899eCC914d704FeaAE33ac1bF36277DaD1` on Robinhood), whose block is the chain's own.
+- **Blocks.** Under a second apart, so `inclusionAllowance` defaults to 1 s: 271.7 ms on average on Arbitrum One over
+  the 1,000,000 blocks to 530,121,667, and 102.8 ms on Robinhood over the 1,000,000 blocks to 129,868,646. Several
+  blocks share a second on both.
+- **Gas.** No class figure: none was measured on either chain's build, which differs from Base's (Arbitrum One's
+  untipped fill also reads ArbRetryableTx, below). A listing is quoted only where `listingGas` or `creditListings`
+  names it with figures measured on its own pool, and is idle otherwise. A receipt's gas on these chains also counts
+  the transaction's L1 data (`gasUsedForL1`), which belongs to the whole transaction: a listing's figures are its
+  fill's execution gas alone, the adapter frame's as in Execution and gas.
+- **Tip cap.** On Arbitrum One a taker's tip is charged and the sequencer orders each round by it, so a listing's cap
+  binds as on Base. The build also refuses (`TipCapped`) an untipped fill inside a retryable's redeem: an untipped
+  fill reads ArbRetryableTx (`0x6e`, `getCurrentRedeemer()`) to tell. An `eth_call` runs in no retry (the read
+  answers zero there), so a quote is as on Base. Robinhood's sequencer orders by arrival and drops every tip, so a cap
+  there never refuses a fill. On both, as on Base, a cap of 0 fills nothing, and `minTipCapWei` has no default.
+- **Credit listings** are quoted where `creditListings` names them (Credit-mode listings).
+
 ## Config
 
 Every address is a config field with no default. A front on Ethereum:
@@ -386,6 +426,46 @@ maker's desk contract (desk 1, the CREATE2 child of the front under the packed d
 }
 ```
 
+A front on Arbitrum One, read at the head: its deployed front, door factory and implementation at the same addresses
+as Base's, its price lane (source 1 on its front) and its first maker's desk contract (desk 1, the same packed desk
+code under the same front, so Base's address). No `baseTime`: the clock is the seal time. No class figure was measured
+there, so no listing is quoted until `listingGas` (or `creditListings`) names it with figures measured on its own pool:
+
+```json
+{
+  "dexID": "efficient-prop",
+  "chainID": 42161,
+  "approvedDesks": ["0x2b347C8e89520aF26d30e6932f6273B699Ae746A"],
+  "fronts": [
+    {
+      "address": "0x0000000000403aeB66691063CC2fD42E71d6AcD6",
+      "doorFactory": "0x39eD9993449C96503f6a629cCD2BB5F132D7cc93",
+      "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371"],
+      "approvedSources": ["0xd42d07791f520d86ac827463e40D07101c5f2329"]
+    }
+  ]
+}
+```
+
+A front on Robinhood, the same in all but its chain: the same addresses, its own price lane registration (source 1)
+at the same lane address, and the same rule for gas.
+
+```json
+{
+  "dexID": "efficient-prop",
+  "chainID": 4663,
+  "approvedDesks": ["0x2b347C8e89520aF26d30e6932f6273B699Ae746A"],
+  "fronts": [
+    {
+      "address": "0x0000000000403aeB66691063CC2fD42E71d6AcD6",
+      "doorFactory": "0x39eD9993449C96503f6a629cCD2BB5F132D7cc93",
+      "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371"],
+      "approvedSources": ["0xd42d07791f520d86ac827463e40D07101c5f2329"]
+    }
+  ]
+}
+```
+
 A front on BNB Chain, read through `/state`: its deployed front and door factory at the same addresses, its desk code
 hash and desk 1 (both Ethereum's: the same desk code under the same front), its first price contract (QQQB/USD1), and
 `bundleOnly`, which only an integrator that sends every route on chain 56 to the builder as a bundle may set. The
@@ -435,7 +515,7 @@ list had left out: a failing url never brings a desk in. A list is refused whole
 | `oneFillListings` | Listings that take one fill a route in each direction whatever their pool's fee, as an override of the fee read. A listing id in 1 to 2^24 - 1, named once. None by default |
 | `listingGas` | A listing with no credit mode and its own `baseIn` and `quoteIn` figures, in place of its class's |
 | `minTipCapWei` | The least nonzero tip cap listed. Unset, 2 gwei on Ethereum, 0.1 gwei on BNB Chain and none elsewhere; `1` lists every listing |
-| `inclusionAllowance` | Seconds a routed fill takes to land: 1 on Ethereum and on chains with sub-second blocks (Base), 3 elsewhere |
+| `inclusionAllowance` | Seconds a routed fill takes to land: 1 on Ethereum and on chains with sub-second blocks (Base, Arbitrum One, Robinhood), 3 elsewhere |
 | `inclusionAllowanceMs` | Builder chains alone, in place of `inclusionAllowance`: the same in milliseconds, under one block and at least 1,000 on Ethereum, 50 on BNB Chain. Unset, 1,000 on Ethereum and 100 on BNB Chain |
 | `baseTime` | Head chains with a block-count clock: the chain's millisecond-time predeploy |
 
@@ -452,15 +532,22 @@ The unit tests run offline: the lister and the tracker against a fake chain whos
 simulator against the door at random sizes, and the Ethereum and BNB Chain paths against fake `/state` servers and a
 fake node (`TestBNB*`: the head's milliseconds, the late and carried blocks, the precompile's mode, gas of a listing's
 own and no class figure, the tip floor and a cap of 0, `bundleOnly`, the fetch's merge window and timeout, the
-whole-second end, the refresh schedule and the log of an empty window). The fork and live tests (`TestFork*`,
-`TestLive*`) are skipped unless their `EFFICIENT_PROP_*` variables are set.
+whole-second end, the refresh schedule and the log of an empty window). The Arbitrum chains' rules run on a fake node
+whose multicall answers Ethereum's block number and whose ArbSys answers its own (`TestArbitrumChains*`: every read
+pinned to the chain's own block, a node with no ArbSys giving no state, and no listing quoted without gas of its own),
+and `TestConfigHeadChains` checks each chain's config rules and refuses a chain no table names. The fork and live tests
+(`TestFork*`, `TestLive*`) are skipped unless their `EFFICIENT_PROP_*` variables are set.
 
-`TestLiveFrontsOnBaseAndBNBChain` (`EFFICIENT_PROP_LIVE=1`) reads the deployed front on Base and on BNB Chain from a
-public node and checks it against each chain's deployment record: its desk and door code hashes, its implementation
-and that implementation's code, desk 1's contract, its clock mode, and on BNB Chain that the millisecond precompile
-answers nothing. It then lists every listing of desk 1 from the chain and refreshes each. A chain where the front, its
-implementation, its door factory or desk 1's contract holds no code yet (not deployed, or deployed in part) is
-skipped with a note. `EFFICIENT_PROP_LIVE_RPC_<chain id>` points a chain at another node, such as a rehearsal's fork.
+`TestLiveFronts` (`EFFICIENT_PROP_LIVE=1`) reads the deployed front on Base, BNB Chain, Arbitrum One and Robinhood
+from a public node and checks it against each chain's deployment record: its desk and door code hashes, its
+implementation and that implementation's code, desk 1's contract, its clock mode, and on BNB Chain that the
+millisecond precompile answers nothing. It then lists every listing of desk 1 from the chain and refreshes each; on a
+chain read at the head each state's block must lie between the chain's heads read before and after. Its client's
+multicall is Multicall3 on every chain, so on Arbitrum One and Robinhood the scan runs only because it pins its reads
+to ArbSys's number: pinned to Multicall3's, Ethereum's, the public node refuses the read as an archive one. A chain
+where the front, its implementation, its door factory or desk 1's contract holds no code yet (not deployed, or
+deployed in part) is skipped with a note. `EFFICIENT_PROP_LIVE_RPC_<chain id>` points a chain at another node, such as
+a rehearsal's fork.
 
 `TestForkBNBFillsTheSampledQuote` (`EFFICIENT_PROP_BNB_FORK`, `EFFICIENT_PROP_TAKER`) runs on a local fork of BNB
 Chain holding a rehearsal's deployment of its build with a listing of desk 1. It lists the listing from the front,
