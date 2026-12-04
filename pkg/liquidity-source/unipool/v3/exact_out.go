@@ -13,6 +13,9 @@ type quoted struct {
 	res *sdk.SwapResult
 }
 
+// maxTries bounds each half of a search: by then the output hardly moves with the input.
+const maxTries = 32
+
 func (q *quoted) delivers(want *uint256.Int) bool { return q.res != nil && !q.res.AmountOut.Lt(want) }
 
 // exactOut finds an input that delivers want on the exact-in swap quote, the only one the pair has, starting from guess:
@@ -25,7 +28,10 @@ func exactOut(want, guess *uint256.Int, quote func(in *uint256.Int) *sdk.SwapRes
 		return x
 	}
 	refused := *u256.U2Pow128 // the smallest input found refused past x
-	for !x.delivers(want) {
+	for tries := 0; !x.delivers(want); tries++ {
+		if tries > maxTries {
+			return x
+		}
 		// what is missing at x's price, and an eighth more; then less and less of it, short of what is refused
 		var missing, least, step uint256.Int
 		missing.MulDivOverflow(&x.in, step.Sub(want, &x.res.AmountOut), &x.res.AmountOut)
@@ -68,7 +74,7 @@ func exactOut(want, guess *uint256.Int, quote func(in *uint256.Int) *sdk.SwapRes
 			excess.SetOne()
 		}
 		step.MulDivOverflow(step.Sub(&x.in, &short.in), &excess, rise.Sub(&x.res.AmountOut, &shortOut))
-		if half.Rsh(&gap, 1); step.Gt(&half) || probes > 32 {
+		if half.Rsh(&gap, 1); step.Gt(&half) || probes > maxTries {
 			step = half
 		} else if step.IsZero() {
 			step.SetOne()
@@ -86,14 +92,14 @@ func exactOut(want, guess *uint256.Int, quote func(in *uint256.Int) *sdk.SwapRes
 	}
 }
 
-// accepted is guess, or the nearest input the pair accepts among its halves and doubles.
+// accepted is guess, or the nearest input the pair accepts among its halves and first doubles.
 func accepted(guess *uint256.Int, quote func(in *uint256.Int) *sdk.SwapResult) quoted {
 	x := quoted{in: *guess, res: quote(guess)}
 	for shift := uint(1); x.res == nil && shift < 128; shift++ {
 		if x.in.Rsh(guess, shift); !x.in.IsZero() {
 			x.res = quote(&x.in)
 		}
-		if x.res == nil {
+		if x.res == nil && shift < 32 {
 			if x.in.Lsh(guess, shift); x.in.BitLen() <= 128 {
 				x.res = quote(&x.in)
 			}
