@@ -1,7 +1,6 @@
 package unipoolv3
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"testing"
@@ -69,9 +68,6 @@ func TestPoolFactory_DecodePoolCreated(t *testing.T) {
 		var static StaticExtra
 		require.NoError(t, json.Unmarshal([]byte(p.StaticExtra), &static))
 		assert.Equal(t, want[i].block, static.CreationBlock)
-		addrs, err := f.DecodePoolAddressesFromFactoryLog(context.Background(), log)
-		require.NoError(t, err)
-		assert.Equal(t, []string{want[i].pair}, addrs)
 	}
 	assert.Equal(t, []common.Hash{logs[0].Topics[0]}, f.SupportedEventTopics())
 

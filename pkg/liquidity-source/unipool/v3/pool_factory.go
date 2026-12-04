@@ -3,7 +3,6 @@ package unipoolv3
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -42,8 +41,18 @@ func (f *PoolFactory) SupportedEventTopics() []common.Hash {
 	return []common.Hash{factoryABI.Events[factoryEventPairCreated].ID}
 }
 
+// DecodePoolCreated decodes
+//
+//	event PairCreated(address indexed token0, address indexed token1, address pair, uint24 tier, uint256 salt,
+//	    uint256 totalPairs)
+//
+// token0 and token1 are in the pair's own order: it stores them as created, not sorted.
 func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
-	created, err := f.parsePairCreated(event)
+	ev := factoryABI.Events[factoryEventPairCreated]
+	if event.Address != f.factory || len(event.Topics) != 3 || event.Topics[0] != ev.ID {
+		return nil, errors.New("event is not supported")
+	}
+	values, err := ev.Inputs.NonIndexed().Unpack(event.Data)
 	if err != nil {
 		return nil, err
 	}
@@ -51,15 +60,16 @@ func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
+	pair := values[0].(common.Address)
 	return &entity.Pool{
-		Address:   hexutil.Encode(created.pair[:]),
+		Address:   hexutil.Encode(pair[:]),
 		Exchange:  f.config.DexID,
 		Type:      DexType,
 		Timestamp: time.Now().Unix(),
 		Reserves:  entity.PoolReserves{"0", "0"},
 		Tokens: []*entity.PoolToken{
-			{Address: hexutil.Encode(created.token0[:]), Swappable: true},
-			{Address: hexutil.Encode(created.token1[:]), Swappable: true},
+			{Address: hexutil.Encode(event.Topics[1][12:]), Swappable: true},
+			{Address: hexutil.Encode(event.Topics[2][12:]), Swappable: true},
 		},
 		Extra:       "{}",
 		StaticExtra: string(staticExtra),
@@ -67,48 +77,7 @@ func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
 	}, nil
 }
 
-// DecodePoolAddressesFromFactoryLog returns the pair a factory log creates. The factory emits no other log that
-// concerns a pair's state.
-func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, event types.Log) ([]string, error) {
-	created, err := f.parsePairCreated(event)
-	if err != nil {
-		return nil, err
-	}
-	return []string{hexutil.Encode(created.pair[:])}, nil
-}
-
-type pairCreated struct {
-	token0, token1, pair common.Address
-}
-
-// parsePairCreated decodes
-//
-//	event PairCreated(address indexed token0, address indexed token1, address pair, uint24 tier, uint256 salt,
-//	    uint256 totalPairs)
-//
-// token0 and token1 in the pair's own order (the pair stores them as created, not sorted).
-func (f *PoolFactory) parsePairCreated(event types.Log) (pairCreated, error) {
-	ev := factoryABI.Events[factoryEventPairCreated]
-	if event.Address != f.factory || len(event.Topics) != 3 || event.Topics[0] != ev.ID {
-		return pairCreated{}, errors.New("event is not supported")
-	}
-	values, err := ev.Inputs.NonIndexed().Unpack(event.Data)
-	if err != nil {
-		return pairCreated{}, err
-	}
-	if len(values) != 4 {
-		return pairCreated{}, errors.New("malformed PairCreated event data")
-	}
-	pair, ok := values[0].(common.Address)
-	if !ok || pair == (common.Address{}) {
-		return pairCreated{}, errors.New("malformed PairCreated event pair field")
-	}
-	if _, ok := values[3].(*big.Int); !ok {
-		return pairCreated{}, errors.New("malformed PairCreated event totalPairs field")
-	}
-	return pairCreated{
-		token0: common.BytesToAddress(event.Topics[1].Bytes()),
-		token1: common.BytesToAddress(event.Topics[2].Bytes()),
-		pair:   pair,
-	}, nil
+// DecodePoolAddressesFromFactoryLog returns nothing: the factory emits no log that changes a pair's state.
+func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, _ types.Log) ([]string, error) {
+	return nil, nil
 }
