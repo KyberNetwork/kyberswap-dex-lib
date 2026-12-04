@@ -365,10 +365,15 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 	return p, nil
 }
 
-// netOfFee returns balance - fee, or nil when the balance was not read or is below the fee.
+// netOfFee returns balance - fee, nil when the balance was not read, and 0 when it is below the fee: the GSP's
+// balanceOf - _MT_FEE_* then reverts, and a zero balance makes the simulator refuse any swap paying out this token
+// or selling less than its reserve.
 func netOfFee(ok bool, balance, fee *big.Int) *big.Int {
-	if !ok || balance == nil || balance.Cmp(fee) < 0 {
+	if !ok || balance == nil {
 		return nil
+	}
+	if balance.Cmp(fee) < 0 {
+		return new(big.Int)
 	}
 	return new(big.Int).Sub(balance, fee)
 }

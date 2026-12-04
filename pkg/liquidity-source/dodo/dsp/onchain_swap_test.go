@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
@@ -185,7 +186,86 @@ func TestPoolSimulator_UnsyncedSurplus(t *testing.T) {
 			require.Equal(t, wantReserves, sim.Info.Reserves)
 			require.Equal(t, wantReserves, []*big.Int{sim.B.ToBig(), sim.Q.ToBig()})
 			require.Equal(t, synced.R, sim.R)
-			require.True(t, sim.baseSurplus.IsZero() && sim.quoteSurplus.IsZero(), "a swap syncs both surpluses")
+			require.Equal(t, shared.V2Unsynced{}, sim.unsynced, "a swap syncs both balances")
 		})
 	}
+}
+
+// With a balance below its reserve (e.g. a token rebasing down) the contract's input is amount - deficit, and its
+// balanceOf - reserve reverts when that is not positive; the swap then syncs the other reserve down to its balance.
+func TestPoolSimulator_UnsyncedDeficit(t *testing.T) {
+	t.Parallel()
+	tc := onchainSwaps[0]
+	reserves := []*big.Int{bignumber.NewBig10(tc.pre.B), bignumber.NewBig10(tc.pre.Q)}
+	deficit := []*big.Int{
+		new(big.Int).Div(reserves[0], big.NewInt(1000)), new(big.Int).Div(reserves[1], big.NewInt(1000)),
+	}
+	balances := []string{
+		new(big.Int).Sub(reserves[0], deficit[0]).String(), new(big.Int).Sub(reserves[1], deficit[1]).String(),
+	}
+
+	for in := range 2 {
+		t.Run(fmt.Sprintf("sell token %d", in), func(t *testing.T) {
+			sim := newOnchainSim(t, tc.pool, tc.pre, tc.lpFeeRate, tc.mtFeeRate, balances...)
+			synced := newOnchainSim(t, tc.pool, tc.pre, tc.lpFeeRate, tc.mtFeeRate)
+			quote := func(amount *big.Int) (*pool.CalcAmountOutResult, error) {
+				return sim.CalcAmountOut(pool.CalcAmountOutParams{
+					TokenAmountIn: pool.TokenAmount{Token: onchainTokens[in], Amount: amount},
+					TokenOut:      onchainTokens[1-in],
+				})
+			}
+
+			_, err := quote(deficit[in])
+			require.ErrorIs(t, err, shared.ErrBalanceBelowReserve, "balanceOf - reserve is zero")
+
+			amount := new(big.Int).Mul(deficit[in], big.NewInt(3))
+			tokenAmountIn := pool.TokenAmount{Token: onchainTokens[in], Amount: amount}
+			got, err := quote(amount)
+			require.NoError(t, err)
+			syncedAmountIn := pool.TokenAmount{Token: onchainTokens[in], Amount: new(big.Int).Sub(amount, deficit[in])}
+			want, err := synced.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: syncedAmountIn, TokenOut: onchainTokens[1-in]})
+			require.NoError(t, err)
+			require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
+
+			sim.UpdateBalance(pool.UpdateBalanceParams{
+				TokenAmountIn: tokenAmountIn, TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee, SwapInfo: got.SwapInfo,
+			})
+			synced.UpdateBalance(pool.UpdateBalanceParams{
+				TokenAmountIn: syncedAmountIn, TokenAmountOut: *want.TokenAmountOut, Fee: *want.Fee, SwapInfo: want.SwapInfo,
+			})
+			wantReserves := []*big.Int{synced.Info.Reserves[0], synced.Info.Reserves[1]}
+			wantReserves[1-in] = new(big.Int).Sub(wantReserves[1-in], deficit[1-in])
+			require.Equal(t, wantReserves, sim.Info.Reserves)
+			require.Equal(t, shared.V2Unsynced{}, sim.unsynced)
+		})
+	}
+
+	t.Run("the balance of token out cannot pay", func(t *testing.T) {
+		for in := range 2 {
+			empty := []string{tc.pre.B, tc.pre.Q}
+			empty[1-in] = "0"
+			sim := newOnchainSim(t, tc.pool, tc.pre, tc.lpFeeRate, tc.mtFeeRate, empty...)
+			_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				TokenAmountIn: pool.TokenAmount{Token: onchainTokens[in], Amount: new(big.Int).Div(reserves[in], big.NewInt(100))},
+				TokenOut:      onchainTokens[1-in],
+			})
+			require.ErrorIs(t, err, shared.ErrBalanceBelowReserve)
+		}
+	})
+}
+
+// At R = ONE the contract prices against the targets, which sync() leaves in place when a reserve rebases down: the
+// output can exceed the reserve, and the transfer out reverts. The simulator must refuse it, not wrap the reserve.
+func TestPoolSimulator_OutputAboveReserve(t *testing.T) {
+	t.Parallel()
+	tc := onchainSwaps[0]
+	s := tc.pre
+	s.R, s.B0, s.Q0 = 0, s.B, new(big.Int).Mul(bignumber.NewBig10(s.Q), big.NewInt(2)).String()
+	sim := newOnchainSim(t, tc.pool, s, tc.lpFeeRate, tc.mtFeeRate)
+
+	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: onchainTokens[0], Amount: new(big.Int).Mul(bignumber.NewBig10(s.B), big.NewInt(10))},
+		TokenOut:      onchainTokens[1],
+	})
+	require.ErrorIs(t, err, shared.ErrBalanceBelowReserve)
 }

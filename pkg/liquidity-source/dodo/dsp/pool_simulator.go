@@ -26,11 +26,9 @@ type PoolSimulator struct {
 	// adjusted is PMMState with its target adjusted, cached per state by refreshAdjusted (nil: not cached). It is
 	// not encoded, so the msgpack layout stays as before; AfterMsgpackUnmarshal fills it again.
 	adjusted *libv2.PMMState `msgpack:"-"`
-	// baseSurplus and quoteSurplus are the unsynced balances (balance - reserve): the contract swaps the one of the
-	// token sold together with the user's amount, and a swap syncs both into the reserves. They are not encoded
+	// unsynced is the pool's balanceOf - reserve per token, which the contract swaps and syncs. It is not encoded
 	// either, to keep the msgpack layout: a decoded simulator has none and quotes the user's amount alone.
-	baseSurplus  uint256.Int `msgpack:"-"`
-	quoteSurplus uint256.Int `msgpack:"-"`
+	unsynced shared.V2Unsynced `msgpack:"-"`
 }
 
 var _ = pool.RegisterFactory0(PoolType, NewPoolSimulator)
@@ -86,12 +84,11 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	sim := &PoolSimulator{
-		Info:         info,
-		PMMState:     poolState,
-		Meta:         meta,
-		gas:          shared.V2DefaultGas,
-		baseSurplus:  *extra.BaseSurplus(),
-		quoteSurplus: *extra.QuoteSurplus(),
+		Info:     info,
+		PMMState: poolState,
+		Meta:     meta,
+		gas:      shared.V2DefaultGas,
+		unsynced: extra.Unsynced(),
 	}
 	sim.refreshAdjusted()
 
@@ -108,22 +105,33 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		receiveAmount, lpFee, mtFee *uint256.Int
 		swapInfo                    = shared.V2SwapInfo{NewR: p.R}
 		gas                         int64
+		out                         int
+		reserveOut                  *uint256.Int
 		err                         error
 	)
-	// the contract swaps balance - reserve: the unsynced surplus of the token sold joins the user's amount
+	// the contract swaps balanceOf - reserve: the user's amount plus the unsynced surplus (or less the deficit)
 	switch tokenAmountIn.Token {
 	case p.Info.Tokens[0]: // tokenIn is base token
-		swapInfo.PayAmount = number.Add(amountIn, &p.baseSurplus)
+		if swapInfo.PayAmount, err = p.unsynced.PayAmount(0, amountIn); err != nil {
+			return nil, err
+		}
+		out, reserveOut = 1, p.Q
 		receiveAmount, lpFee, mtFee, swapInfo.NewR, swapInfo.NewTarget, err = p.querySellBase(swapInfo.PayAmount)
 		gas = p.gas.SellBase
 	case p.Info.Tokens[1]: // tokenIn is quote token
-		swapInfo.PayAmount = number.Add(amountIn, &p.quoteSurplus)
+		if swapInfo.PayAmount, err = p.unsynced.PayAmount(1, amountIn); err != nil {
+			return nil, err
+		}
+		out, reserveOut = 0, p.B
 		receiveAmount, lpFee, mtFee, swapInfo.NewR, swapInfo.NewTarget, err = p.querySellQuote(swapInfo.PayAmount)
 		gas = p.gas.SellQuote
 	default:
 		return &pool.CalcAmountOutResult{}, shared.ErrInvalidToken
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err = p.unsynced.CheckOut(out, reserveOut, receiveAmount, mtFee); err != nil {
 		return nil, err
 	}
 	swapInfo.MtFee = mtFee

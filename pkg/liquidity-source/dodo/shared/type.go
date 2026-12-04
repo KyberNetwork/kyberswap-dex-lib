@@ -127,16 +127,64 @@ type (
 	}
 )
 
-// BaseSurplus is the unsynced base balance that sellBase swaps together with the user's amount
-// (the contract takes balance - reserve as the input).
-func (e V2Extra) BaseSurplus() *uint256.Int { return surplus(e.BaseBalance, e.B) }
+// V2Unsynced is a pool's unsynced balances, balanceOf - reserve per token (0: base, 1: quote), as a surplus or a
+// deficit. The contract takes balanceOf - reserve of the token sold as the input, and a swap then sets both reserves
+// to the balances. The zero value is a synced pool.
+type V2Unsynced struct {
+	Surplus [2]uint256.Int
+	Deficit [2]uint256.Int
+}
 
-// QuoteSurplus is the unsynced quote balance that sellQuote swaps together with the user's amount.
-func (e V2Extra) QuoteSurplus() *uint256.Int { return surplus(e.QuoteBalance, e.Q) }
+// Unsynced returns the unsynced balances of the pool; none for a token whose balance was not read.
+func (e V2Extra) Unsynced() V2Unsynced {
+	var u V2Unsynced
+	u.set(0, e.BaseBalance, e.B)
+	u.set(1, e.QuoteBalance, e.Q)
+	return u
+}
 
-func surplus(balance, reserve *uint256.Int) *uint256.Int {
-	if balance == nil || reserve == nil || balance.Cmp(reserve) <= 0 {
-		return new(uint256.Int)
+func (u *V2Unsynced) set(i int, balance, reserve *uint256.Int) {
+	if balance == nil || reserve == nil {
+		return
 	}
-	return new(uint256.Int).Sub(balance, reserve)
+	if balance.Gt(reserve) {
+		u.Surplus[i].Sub(balance, reserve)
+	} else {
+		u.Deficit[i].Sub(reserve, balance)
+	}
+}
+
+// PayAmount is the input the contract takes when amount of token in is sent: amount + surplus - deficit. It fails
+// where the contract's balanceOf - reserve underflows (reverts) or is zero.
+func (u *V2Unsynced) PayAmount(in int, amount *uint256.Int) (*uint256.Int, error) {
+	if amount.Cmp(&u.Deficit[in]) <= 0 {
+		return nil, ErrBalanceBelowReserve
+	}
+	pay, overflow := new(uint256.Int).AddOverflow(amount, &u.Surplus[in])
+	if overflow {
+		return nil, ErrBalanceBelowReserve
+	}
+	return pay.Sub(pay, &u.Deficit[in]), nil
+}
+
+// CheckOut fails when the pool's balance of token out (reserve + surplus - deficit) cannot cover receive + mtFee:
+// the contract's transfer out (or, in a GSP, its reserve update) would revert. Pricing can exceed the reserve: at
+// R = ONE it prices against the target, which sync() leaves above a reserve that rebased down.
+func (u *V2Unsynced) CheckOut(out int, reserve, receive, mtFee *uint256.Int) error {
+	var need, balance uint256.Int
+	need.Add(receive, mtFee)
+	balance.Add(reserve, &u.Surplus[out])
+	balance.Sub(&balance, &u.Deficit[out])
+	if need.Gt(&balance) {
+		return ErrBalanceBelowReserve
+	}
+	return nil
+}
+
+// OutReserve is the reserve of token out after a swap: its balance (reserve + surplus - deficit) less what left the
+// pool, receive + mtFee (a GSP keeps mtFee but out of its reserve, and its balances are net of its fees).
+func (u *V2Unsynced) OutReserve(out int, reserve, receive, mtFee *uint256.Int) *uint256.Int {
+	r := new(uint256.Int).Add(reserve, &u.Surplus[out])
+	r.Sub(r, &u.Deficit[out])
+	return r.Sub(r, new(uint256.Int).Add(receive, mtFee))
 }

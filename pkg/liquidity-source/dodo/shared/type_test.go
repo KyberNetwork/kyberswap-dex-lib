@@ -17,17 +17,44 @@ func TestGasSavingSurplusExcludesAccruedFees(t *testing.T) {
 
 	net := netOfFee(true, balance, accruedFee)
 	extra := V2Extra{B: uint256.MustFromBig(reserve), BaseBalance: uint256.MustFromBig(net)}
-	require.Equal(t, uint256.MustFromBig(surplus), extra.BaseSurplus())
+	require.Equal(t, *uint256.MustFromBig(surplus), extra.Unsynced().Surplus[0])
 
 	require.Nil(t, netOfFee(false, balance, accruedFee), "an unread balance gives no surplus")
-	require.Nil(t, netOfFee(true, big.NewInt(2_999), accruedFee), "a balance below the fee gives no surplus")
+	require.Equal(t, new(big.Int), netOfFee(true, big.NewInt(2_999), accruedFee), "a balance below the fee is 0")
 }
 
-func TestSurplus(t *testing.T) {
+func TestUnsynced(t *testing.T) {
 	t.Parallel()
 	extra := V2Extra{B: uint256.NewInt(100), Q: uint256.NewInt(100)}
-	require.True(t, extra.BaseSurplus().IsZero(), "no balance read")
+	require.Equal(t, V2Unsynced{}, extra.Unsynced(), "no balance read")
+
 	extra.BaseBalance, extra.QuoteBalance = uint256.NewInt(90), uint256.NewInt(130)
-	require.True(t, extra.BaseSurplus().IsZero(), "a balance below the reserve is no surplus")
-	require.Equal(t, uint256.NewInt(30), extra.QuoteSurplus())
+	u := extra.Unsynced()
+	require.Equal(t, [2]uint256.Int{{}, *uint256.NewInt(30)}, u.Surplus)
+	require.Equal(t, [2]uint256.Int{*uint256.NewInt(10), {}}, u.Deficit)
+
+	_, err := u.PayAmount(0, uint256.NewInt(10))
+	require.ErrorIs(t, err, ErrBalanceBelowReserve)
+	pay, err := u.PayAmount(0, uint256.NewInt(15))
+	require.NoError(t, err)
+	require.Equal(t, uint256.NewInt(5), pay)
+	pay, err = u.PayAmount(1, uint256.NewInt(15))
+	require.NoError(t, err)
+	require.Equal(t, uint256.NewInt(45), pay)
+
+	require.NoError(t, u.CheckOut(0, uint256.NewInt(100), uint256.NewInt(85), uint256.NewInt(5)))
+	require.ErrorIs(t, u.CheckOut(0, uint256.NewInt(100), uint256.NewInt(86), uint256.NewInt(5)), ErrBalanceBelowReserve)
+	require.Equal(t, uint256.NewInt(0), u.OutReserve(0, uint256.NewInt(100), uint256.NewInt(85), uint256.NewInt(5)))
+	require.Equal(t, uint256.NewInt(120), u.OutReserve(1, uint256.NewInt(100), uint256.NewInt(5), uint256.NewInt(5)))
+
+	// the balance of token out bounds the output also without a deficit, and includes a surplus
+	require.NoError(t, u.CheckOut(1, uint256.NewInt(100), uint256.NewInt(125), uint256.NewInt(5)))
+	require.ErrorIs(t, u.CheckOut(1, uint256.NewInt(100), uint256.NewInt(126), uint256.NewInt(5)), ErrBalanceBelowReserve)
+	var synced V2Unsynced
+	require.ErrorIs(t, synced.CheckOut(0, uint256.NewInt(100), uint256.NewInt(100), uint256.NewInt(1)), ErrBalanceBelowReserve)
+
+	var max V2Unsynced
+	max.Surplus[0].SetUint64(1)
+	_, err = max.PayAmount(0, new(uint256.Int).SetAllOne())
+	require.ErrorIs(t, err, ErrBalanceBelowReserve, "amount + surplus overflows")
 }

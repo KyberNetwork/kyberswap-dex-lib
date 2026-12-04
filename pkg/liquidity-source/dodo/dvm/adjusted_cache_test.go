@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/libv2"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -268,14 +269,14 @@ func TestAdjustedCache_Msgpack(t *testing.T) {
 		uncached := *sim
 		uncached.adjusted = nil
 		withSurplus := *sim
-		withSurplus.baseSurplus.SetUint64(7)
-		withSurplus.quoteSurplus.SetUint64(9)
+		withSurplus.unsynced.Surplus[0].SetUint64(7)
+		withSurplus.unsynced.Deficit[1].SetUint64(9)
 		encoded, decoded := msgpackRoundTrip(t, sim)
 		encodedUncached, _ := msgpackRoundTrip(t, &uncached)
 		encodedWithSurplus, decodedWithSurplus := msgpackRoundTrip(t, &withSurplus)
 		require.Equal(t, encodedUncached, encoded, "the cache must not change the encoding")
-		require.Equal(t, encoded, encodedWithSurplus, "the surpluses must not change the encoding")
-		require.True(t, decodedWithSurplus.baseSurplus.IsZero() && decodedWithSurplus.quoteSurplus.IsZero())
+		require.Equal(t, encoded, encodedWithSurplus, "the unsynced balances must not change the encoding")
+		require.Equal(t, shared.V2Unsynced{}, decodedWithSurplus.unsynced)
 
 		require.NotNil(t, decoded.adjusted, "AfterMsgpackUnmarshal caches the adjusted state")
 		for in := range 2 {

@@ -34,13 +34,12 @@ func (p *PoolSimulator) AfterMsgpackUnmarshal() error {
 
 // updateStateSellBase writes the state sellBase leaves
 // (https://github.com/DODOEX/contractV2/blob/c58c067c4038437610a9cc8aef8f8025e2af4f63/contracts/DODOStablePool/impl/DSPTrader.sol#L37):
-// both reserves set to the balances after the transfers out (so both unsynced surpluses are taken in; the lp fee
+// both reserves set to the balances after the transfers out (so both unsynced balances are taken in; the lp fee
 // stays in the pool, the mt fee leaves it) and, when R changes, R and the target of the token sold.
 func (p *PoolSimulator) updateStateSellBase(swapInfo shared.V2SwapInfo, receiveQuoteAmount *uint256.Int) {
 	p.B = number.Add(p.B, swapInfo.PayAmount)
-	p.Q = number.Sub(number.Add(p.Q, &p.quoteSurplus), number.Add(receiveQuoteAmount, swapInfo.MtFee))
-	p.baseSurplus.Clear()
-	p.quoteSurplus.Clear()
+	p.Q = p.unsynced.OutReserve(1, p.Q, receiveQuoteAmount, swapInfo.MtFee)
+	p.unsynced = shared.V2Unsynced{}
 	if p.R != swapInfo.NewR {
 		p.B0 = new(uint256.Int).Set(swapInfo.NewTarget)
 		p.R = swapInfo.NewR
@@ -52,10 +51,9 @@ func (p *PoolSimulator) updateStateSellBase(swapInfo shared.V2SwapInfo, receiveQ
 // updateStateSellQuote is updateStateSellBase for sellQuote:
 // https://github.com/DODOEX/contractV2/blob/c58c067c4038437610a9cc8aef8f8025e2af4f63/contracts/DODOStablePool/impl/DSPTrader.sol#L68
 func (p *PoolSimulator) updateStateSellQuote(swapInfo shared.V2SwapInfo, receiveBaseAmount *uint256.Int) {
-	p.B = number.Sub(number.Add(p.B, &p.baseSurplus), number.Add(receiveBaseAmount, swapInfo.MtFee))
+	p.B = p.unsynced.OutReserve(0, p.B, receiveBaseAmount, swapInfo.MtFee)
 	p.Q = number.Add(p.Q, swapInfo.PayAmount)
-	p.baseSurplus.Clear()
-	p.quoteSurplus.Clear()
+	p.unsynced = shared.V2Unsynced{}
 	if p.R != swapInfo.NewR {
 		p.Q0 = new(uint256.Int).Set(swapInfo.NewTarget)
 		p.R = swapInfo.NewR
