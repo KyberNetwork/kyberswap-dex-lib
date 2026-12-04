@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/libv2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
@@ -236,4 +237,18 @@ func TestPoolSimulator_UnsyncedDeficit(t *testing.T) {
 			require.ErrorIs(t, err, shared.ErrBalanceBelowReserve)
 		}
 	})
+}
+
+// TestPoolSimulator_EmptySideAtKZero: with k = 0 and no base, DVM 0x790b4a80 (arbitrum) adjusts the base target to
+// 0 and reverts TARGET_IS_ZERO on a sellBase, while DVM 0x8319b708 adjusts it to Q/i and completes it. The
+// simulator quotes neither.
+func TestPoolSimulator_EmptySideAtKZero(t *testing.T) {
+	t.Parallel()
+	s := onchainState{I: "1000000000000000000", K: "0", B: "0", Q: "1000000", B0: "0", Q0: "0", R: 1}
+	sim := newOnchainSim(t, "0x8e0dbba493a4b7d54d431351d85b07b0ff5035bb", s, "0", "0")
+	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: onchainTokens[0], Amount: big.NewInt(1000)},
+		TokenOut:      onchainTokens[1],
+	})
+	require.ErrorIs(t, err, libv2.ErrEmptySideAtKZero)
 }

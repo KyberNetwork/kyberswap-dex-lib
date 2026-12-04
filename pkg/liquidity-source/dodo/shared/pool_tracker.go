@@ -330,10 +330,10 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 		extra.MinQuoteSwapAmount = number.SetFromBig(minQuoteSwapAmount)
 	}
 	if len(resp.Result) > 6 {
-		if isGasSaving { // balances net of the accrued maintainer fees, as the GSP takes them; none if unread
+		if isGasSaving { // a GSP keeps its accrued maintainer fees in the pool: its balances count only with them
 			if len(resp.Result) > 8 && resp.Result[7] && resp.Result[8] && mtFeeBase != nil && mtFeeQuote != nil {
-				baseBalance = netOfFee(resp.Result[5], baseBalance, mtFeeBase)
-				quoteBalance = netOfFee(resp.Result[6], quoteBalance, mtFeeQuote)
+				extra.MtFeeBase = number.SetFromBig(mtFeeBase)
+				extra.MtFeeQuote = number.SetFromBig(mtFeeQuote)
 			} else {
 				baseBalance, quoteBalance = nil, nil
 			}
@@ -363,17 +363,4 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 	logger.Infof("[%v] Finish updating state of pool: %v", p.Type, p.Address)
 
 	return p, nil
-}
-
-// netOfFee returns balance - fee, nil when the balance was not read, and 0 when it is below the fee: the GSP's
-// balanceOf - _MT_FEE_* then reverts, and a zero balance makes the simulator refuse any swap paying out this token
-// or selling less than its reserve.
-func netOfFee(ok bool, balance, fee *big.Int) *big.Int {
-	if !ok || balance == nil {
-		return nil
-	}
-	if balance.Cmp(fee) < 0 {
-		return new(big.Int)
-	}
-	return new(big.Int).Sub(balance, fee)
 }

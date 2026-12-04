@@ -1,7 +1,6 @@
 package shared
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -9,18 +8,34 @@ import (
 )
 
 // A GSP keeps its maintainer fees in the pool and takes balanceOf - _MT_FEE_* - reserve as the input: the
-// surplus must not count the accrued fees.
-func TestGasSavingSurplusExcludesAccruedFees(t *testing.T) {
+// unsynced balance is balance - (reserve + accrued fee), a surplus or a deficit.
+func TestGasSavingUnsyncedCountsAccruedFees(t *testing.T) {
 	t.Parallel()
-	reserve, accruedFee, surplus := big.NewInt(1_000_000), big.NewInt(3_000), big.NewInt(500)
-	balance := new(big.Int).Add(new(big.Int).Add(reserve, accruedFee), surplus)
+	reserve, accruedFee := uint256.NewInt(1_000_000), uint256.NewInt(3_000)
+	extra := V2Extra{
+		B: reserve, Q: reserve, MtFeeBase: accruedFee, MtFeeQuote: accruedFee,
+		BaseBalance: uint256.NewInt(1_003_500), QuoteBalance: uint256.NewInt(2_000),
+	}
+	u := extra.Unsynced()
+	require.Equal(t, [2]uint256.Int{*uint256.NewInt(500), {}}, u.Surplus)
+	require.Equal(t, [2]uint256.Int{{}, *uint256.NewInt(1_001_000)}, u.Deficit, "reserve + fee - balance")
 
-	net := netOfFee(true, balance, accruedFee)
-	extra := V2Extra{B: uint256.MustFromBig(reserve), BaseBalance: uint256.MustFromBig(net)}
-	require.Equal(t, *uint256.MustFromBig(surplus), extra.Unsynced().Surplus[0])
+	// selling quote: balanceOf - _MT_FEE_QUOTE_ - reserve > 0 needs amount > reserve + fee - balance
+	_, err := u.PayAmount(1, uint256.NewInt(1_001_000))
+	require.ErrorIs(t, err, ErrBalanceBelowReserve)
+	pay, err := u.PayAmount(1, uint256.NewInt(1_001_007))
+	require.NoError(t, err)
+	require.Equal(t, uint256.NewInt(7), pay)
+	// after sellQuote the base reserve is balance - receive - (fee + mtFee)
+	require.Equal(t, uint256.NewInt(1_000_400), u.OutReserve(0, reserve, uint256.NewInt(90), uint256.NewInt(10)))
 
-	require.Nil(t, netOfFee(false, balance, accruedFee), "an unread balance gives no surplus")
-	require.Equal(t, new(big.Int), netOfFee(true, big.NewInt(2_999), accruedFee), "a balance below the fee is 0")
+	// a balance below the accrued fee pays nothing out: the GSP's balanceOf - _MT_FEE_QUOTE_ underflows
+	u = V2Extra{Q: reserve, MtFeeQuote: uint256.NewInt(500), QuoteBalance: uint256.NewInt(400)}.Unsynced()
+	require.Equal(t, *uint256.NewInt(1_000_100), u.Deficit[1])
+	require.ErrorIs(t, u.CheckOut(1, reserve, uint256.NewInt(1), uint256.NewInt(0)), ErrBalanceBelowReserve)
+
+	extra.MtFeeBase, extra.MtFeeQuote = nil, nil
+	require.Equal(t, [2]uint256.Int{*uint256.NewInt(3_500), {}}, extra.Unsynced().Surplus, "no fee read: none counted")
 }
 
 func TestUnsynced(t *testing.T) {

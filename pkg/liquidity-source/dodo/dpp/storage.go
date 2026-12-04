@@ -26,12 +26,6 @@ func (p *PoolSimulator) refreshAdjusted() {
 	p.adjusted = libv2.AdjustedState(p.PMMState)
 }
 
-// AfterMsgpackUnmarshal caches the adjusted state of a decoded simulator, as the cache is not encoded.
-func (p *PoolSimulator) AfterMsgpackUnmarshal() error {
-	p.refreshAdjusted()
-	return nil
-}
-
 // updateStateSellBase writes the state sellBase leaves
 // (https://github.com/DODOEX/contractV2/blob/c58c067c4038437610a9cc8aef8f8025e2af4f63/contracts/DODOPrivatePool/impl/DPPTrader.sol#L42):
 // both reserves set to the balances after the transfers out (so both unsynced balances are taken in; the lp fee

@@ -23,12 +23,10 @@ type PoolSimulator struct {
 	libv2.PMMState
 	Meta shared.V2Meta
 	gas  shared.V2Gas
-	// adjusted is PMMState with its target adjusted, cached per state by refreshAdjusted (nil: not cached). It is
-	// not encoded, so the msgpack layout stays as before; AfterMsgpackUnmarshal fills it again.
-	adjusted *libv2.PMMState `msgpack:"-"`
-	// unsynced is the pool's balanceOf - reserve per token, which the contract swaps and syncs. It is not encoded
-	// either, to keep the msgpack layout: a decoded simulator has none and quotes the user's amount alone.
-	unsynced shared.V2Unsynced `msgpack:"-"`
+	// adjusted is PMMState with its target adjusted, cached per state by refreshAdjusted (nil: not cached).
+	adjusted *libv2.PMMState
+	// unsynced is the pool's balanceOf - reserve per token, which the contract swaps and syncs.
+	unsynced shared.V2Unsynced
 }
 
 var _ = pool.RegisterFactory0(PoolType, NewPoolSimulator)

@@ -261,32 +261,34 @@ func msgpackRoundTrip(t *testing.T, sim *PoolSimulator) ([]byte, *PoolSimulator)
 	return encoded, &decoded
 }
 
-// TestAdjustedCache_Msgpack: the cache is not part of the encoding (a snapshot written or read by another version
-// still decodes, as structs are positional arrays), and a decoded simulator caches again and quotes the same.
+// TestAdjustedCache_Msgpack: a decoded simulator keeps the cache and the unsynced balances, and quotes the same.
 func TestAdjustedCache_Msgpack(t *testing.T) {
 	t.Parallel()
 	for _, sim := range newAdjustedCacheSims(t) {
-		uncached := *sim
-		uncached.adjusted = nil
-		withSurplus := *sim
-		withSurplus.unsynced.Surplus[0].SetUint64(7)
-		withSurplus.unsynced.Deficit[1].SetUint64(9)
-		encoded, decoded := msgpackRoundTrip(t, sim)
-		encodedUncached, _ := msgpackRoundTrip(t, &uncached)
-		encodedWithSurplus, decodedWithSurplus := msgpackRoundTrip(t, &withSurplus)
-		require.Equal(t, encodedUncached, encoded, "the cache must not change the encoding")
-		require.Equal(t, encoded, encodedWithSurplus, "the unsynced balances must not change the encoding")
-		require.Equal(t, shared.V2Unsynced{}, decodedWithSurplus.unsynced)
-
-		require.NotNil(t, decoded.adjusted, "AfterMsgpackUnmarshal caches the adjusted state")
-		for in := range 2 {
-			params := pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in], 50)},
-				TokenOut:      sim.Info.Tokens[1-in],
+		for _, unsynced := range []shared.V2Unsynced{{}, unsyncedOf(sim)} {
+			sim := sim.CloneState().(*PoolSimulator)
+			sim.unsynced = unsynced
+			_, decoded := msgpackRoundTrip(t, sim)
+			require.Equal(t, sim.unsynced, decoded.unsynced)
+			require.NotNil(t, decoded.adjusted)
+			require.Equal(t, *sim.adjusted, *decoded.adjusted)
+			for in := range 2 {
+				params := pool.CalcAmountOutParams{
+					TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in], 50)},
+					TokenOut:      sim.Info.Tokens[1-in],
+				}
+				want, wantErr := sim.CalcAmountOut(params)
+				got, gotErr := decoded.CalcAmountOut(params)
+				requireSameQuote(t, want, got, wantErr, gotErr, fmt.Sprintf("%s in %d", sim.Info.Address, in))
 			}
-			want, wantErr := sim.CalcAmountOut(params)
-			got, gotErr := decoded.CalcAmountOut(params)
-			requireSameQuote(t, want, got, wantErr, gotErr, fmt.Sprintf("%s in %d", sim.Info.Address, in))
 		}
 	}
+}
+
+// unsyncedOf is a surplus of base and a deficit of quote of a thousandth of the reserves.
+func unsyncedOf(sim *PoolSimulator) shared.V2Unsynced {
+	var u shared.V2Unsynced
+	u.Surplus[0].SetFromBig(fraction(sim.Info.Reserves[0], 1000))
+	u.Deficit[1].SetFromBig(fraction(sim.Info.Reserves[1], 1000))
+	return u
 }

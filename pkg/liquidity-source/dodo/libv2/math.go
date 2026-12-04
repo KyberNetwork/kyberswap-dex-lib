@@ -65,18 +65,25 @@ func GeneralIntegrate(V0, V1, V2, i, k *uint256.Int) *uint256.Int {
 //	[round down]
 //
 // https://github.com/DODOEX/contractV2/blob/c58c067c4038437610a9cc8aef8f8025e2af4f63/contracts/lib/DODOMath.sol#L65
+//
+// Deployed templates order the first two checks differently, which matters only for V1 == 0 with k == 0: some
+// (e.g. DVM 0x790b4a80 and DSP 0xd0751f77 on arbitrum) return 0, the others V1 + i*delta. Either target, applied
+// to a pool of the other kind, quotes trades that revert or pay less than quoted, and the pool does not tell which
+// it is, so that state is refused (ErrEmptySideAtKZero).
 func SolveQuadraticFunctionForTarget(V1, delta, i, k *uint256.Int) *uint256.Int {
-	if k.Cmp(number.Zero) == 0 {
+	if k.Sign() == 0 {
+		if V1.Sign() == 0 {
+			panic(ErrEmptySideAtKZero)
+		}
 		return SafeAdd(V1, DecimalMathMulFloor(i, delta))
+	}
+	if V1.Sign() == 0 {
+		return new(uint256.Int)
 	}
 	// V0 = V1*(1+(sqrt-1)/2k)
 	// sqrt = √(1+4kidelta/V1)
 	// premium = 1+(sqrt-1)/2k
 	// uint256 sqrt = (4 * k).mul(i).mul(delta).div(V1).add(DecimalMath.ONE2).sqrt();
-
-	if V1.Cmp(number.Zero) == 0 {
-		return number.Zero
-	}
 
 	var sqrt *uint256.Int
 	ki := SafeMul(SafeMul(k, number.Number_4), i)
@@ -216,6 +223,8 @@ func SolveQuadraticFunctionForTrade(V0, V1, delta, i, k *uint256.Int) *uint256.I
 	var numerator *uint256.Int
 	if bSig {
 		numerator = SafeSub(squareRoot, bAbs)
+		// Some deployed templates (e.g. DSP 0x585245f7, DVM 0x8319b708, DPP 0xacf0cc10 on arbitrum) go on and
+		// pay out all of V1 here; the others revert. Reverting on all of them never quotes a trade that reverts.
 		if numerator.Cmp(number.Zero) == 0 {
 			panic(ErrShouldNotBeZero)
 		}

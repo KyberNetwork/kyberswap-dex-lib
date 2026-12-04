@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/libv2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
@@ -268,4 +269,23 @@ func TestPoolSimulator_OutputAboveReserve(t *testing.T) {
 		TokenOut:      onchainTokens[1],
 	})
 	require.ErrorIs(t, err, shared.ErrBalanceBelowReserve)
+}
+
+// TestPoolSimulator_EmptySideAtKZero: with k = 0, one side empty and the other above its target, the templates
+// that check k == 0 first (e.g. DSP 0x585245f7 on arbitrum) pay i*amount for the empty side, while those that
+// check V1 == 0 first (DSP 0xd0751f77) first pay back to the target, here 1,001,000 for 1000. The pool does not
+// tell which it is, so the simulator quotes neither.
+func TestPoolSimulator_EmptySideAtKZero(t *testing.T) {
+	t.Parallel()
+	for in, s := range []onchainState{
+		{I: "1000000000000000000", K: "0", B: "0", Q: "2000000", B0: "1000000", Q0: "1000000", R: 1},
+		{I: "1000000000000000000", K: "0", B: "2000000", Q: "0", B0: "1000000", Q0: "1000000", R: 2},
+	} {
+		sim := newOnchainSim(t, "0xabe47b36913935479557528440a7e9f0435f555f", s, "0", "0")
+		_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: onchainTokens[in], Amount: big.NewInt(1000)},
+			TokenOut:      onchainTokens[1-in],
+		})
+		require.ErrorIs(t, err, libv2.ErrEmptySideAtKZero, "sell token %d", in)
+	}
 }
