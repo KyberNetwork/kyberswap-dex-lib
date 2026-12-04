@@ -14,9 +14,7 @@ var (
 	ErrUniPoolPairVirtualPriceDecreased     = &Error{Name: "UniPoolPairVirtualPriceDecreased"}
 	ErrCryptoSwapConvergence                = &Error{Name: "CryptoSwapConvergence"}  // a Newton solve did not settle within its cap
 	ErrCryptoSwapInvalidInput               = &Error{Name: "CryptoSwapInvalidInput"} // inputs outside the curve's safe domain
-	ErrCryptoSwapInvalidCoin                = &Error{Name: "CryptoSwapInvalidCoin"}
 	ErrTickMathInvalidTick                  = &Error{Name: "TickMathInvalidTick"}
-	ErrTickMathInvalidPrice                 = &Error{Name: "TickMathInvalidPrice"}
 	ErrFullMulDivFailed                     = &Error{Name: "FullMulDivFailed"} // a 512-bit quotient past 2^256, or d == 0
 	ErrMulDivFailed                         = &Error{Name: "MulDivFailed"}     // x·y past 2^256, or d == 0
 	ErrDivFailed                            = &Error{Name: "DivFailed"}        // a division by zero

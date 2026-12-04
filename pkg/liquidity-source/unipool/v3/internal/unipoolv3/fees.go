@@ -24,52 +24,29 @@ type feeParams struct {
 	PriceSell             uint256.Int
 }
 
-// feeSnapshot is UniPoolPairFees.FillFeeSnapshot: the pre-sweep rate inputs. Curve is zero
-// on the static path, which never reads it.
-type feeSnapshot struct {
-	Fees  feeParams
-	Curve curve.State
-}
-
 // swapFeePips is the total fee rate a swap charges on its gross input, resolved once on the pre-swap state.
 //
-// port of UniPoolPairFees.swapFeePips; amountIn is a uint128.
+// port of UniPoolPairFees.swapFeePips and fillFeeSnapshot.
 func (x *call) swapFeePips(isToken0Out bool, amountIn *uint256.Int) uint32 {
-	rate, _ := x.fillFeeSnapshot(isToken0Out, amountIn)
-	return rate
-}
-
-// fillFeeSnapshot is swapFeePips plus the snapshot a partial fill re-rates its charge on.
-//
-// port of UniPoolPairFees.fillFeeSnapshot; amountIn is a uint128.
-func (x *call) fillFeeSnapshot(isToken0Out bool, amountIn *uint256.Int) (uint32, feeSnapshot) {
-	var snapshot feeSnapshot
-	snapshot.Fees = x.feeParams()
-	x.projectRateBand(&snapshot.Fees)
+	fees := x.feeParams()
 	var i uint8
 	if isToken0Out {
 		i = 1
 	}
-	if !isStaticRate(&snapshot.Fees) {
-		snapshot.Curve = x.curveState()
+	// the static path reads no curve
+	var c curve.State
+	if !isStaticRate(&fees) {
+		c = x.curveState()
 	}
-	rate := totalSwapFeePips(&snapshot.Curve, i, amountIn, &snapshot.Fees)
-	return rate, snapshot
+	return totalSwapFeePips(&c, i, amountIn, &fees)
 }
 
 // committedPriceable reports whether a fresh solve of the committed pricing reserves succeeds (the solved checkpoint
 // verified in place of a cold solve).
 //
-// port of UniPoolPairFees.committedPriceable and _committedPriceable: the public twin only names the pair's storage.
+// port of UniPoolPairFees.committedPriceable.
 func (x *call) committedPriceable() bool {
-	p := &x.s.Pair
-	// value0 = uint256(s.token0.pricingReserve) * s.precision0
-	precision0 := word(p.Precision0)
-	value0 := fp.Mul(&x.s.Token[0].PricingReserve, &precision0)
-	// value1 = (uint256(s.token1.pricingReserve) * s.precision1).fullMulDiv(s.priceScale, WAD)
-	precision1 := word(p.Precision1)
-	value1 := fp.Mul(&x.s.Token[1].PricingReserve, &precision1)
-	value1 = fp.FullMulDiv(&value1, &p.PriceScale, fp.WAD)
+	value0, value1 := x.committedValues()
 	hi := fp.Max(&value0, &value1)
 	if hi.Lt(curve.MinX) || hi.Gt(curve.MaxX) {
 		return false
@@ -106,18 +83,11 @@ func (x *call) requireSpreadWithinTolerance(isToken0Out bool, pReal *uint256.Int
 // port of UniPoolPairFees._feeParams.
 func (x *call) feeParams() feeParams {
 	fees := x.staticFeeParams()
-	x.readFreeReserves(&fees)
-	return fees
-}
-
-// readFreeReserves reads both sides' free reserves into fees, only when the surcharge is on.
-//
-// port of UniPoolPairFees._readFreeReserves.
-func (x *call) readFreeReserves(fees *feeParams) {
 	if fees.UtilizationFeeMaxPips != 0 {
 		fees.FreeReserve0 = x.freeReserve(0)
 		fees.FreeReserve1 = x.freeReserve(1)
 	}
+	return fees
 }
 
 // totalSwapFeePips is the LP rate (static or dynamic) plus the OUT side's utilization surcharge plus the protocol
@@ -136,7 +106,7 @@ func totalSwapFeePips(c *curve.State, i uint8, amountIn *uint256.Int, fees *feeP
 
 // curveState is the Curve V2 pricing state from storage, ramp-aware.
 //
-// port of UniPoolPairFees._curveState.
+// port of UniPoolPairFees._curveState and UniPoolPairSweep._curveState.
 func (x *call) curveState() curve.State {
 	ann, gamma, d := x.currentAGammaAndD()
 	p := &x.s.Pair
@@ -149,16 +119,6 @@ func (x *call) curveState() curve.State {
 		Precision1: word(p.Precision1),
 		Reserve0:   x.s.Token[0].PricingReserve,
 		Reserve1:   x.s.Token[1].PricingReserve,
-	}
-}
-
-// projectRateBand moves fees' band anchors to the ones the trade's own preamble advances to, when the surcharge
-// reads them and the band has not been advanced in this block.
-//
-// port of UniPoolPairFees._projectRateBand.
-func (x *call) projectRateBand(fees *feeParams) {
-	if fees.UtilizationFeeMaxPips != 0 && x.now != x.s.Pair.LastUpdateTimestamp {
-		fees.PriceBuy, fees.PriceSell = x.previewBand()
 	}
 }
 
@@ -240,7 +200,7 @@ func drainBound(c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams)
 		return fp.FullMulDivUp(&in, &fees.PriceSell, &den)
 	}
 	if fees.PriceBuy.IsZero() {
-		return maxUint256
+		return fp.MaxUint256
 	}
 	// (amountIn * curve.precision0).fullMulDivUp(WAD, fees.priceBuy * curve.precision1)
 	in := fp.Mul(amountIn, &c.Precision0)

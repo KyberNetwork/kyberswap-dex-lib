@@ -26,7 +26,7 @@ var (
 	ErrImplementation = errors.New("pair implementation not supported")
 	// ErrBehind: the node's latest block is older than the snapshot to resume from.
 	ErrBehind = errors.New("node behind the last read")
-	// ErrIncomplete: a tick holds storage that no bitmap, cell or log names, so the state would miss ticks.
+	// ErrIncomplete: a tick holds storage that no bitmap or log names, so the state would miss ticks.
 	ErrIncomplete = errors.New("pair ticks incomplete")
 )
 
@@ -155,7 +155,7 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 // checkImplementation requires the pair to proxy through the reader's beacon, and the beacon to serve the code
 // unipoolv3 ports.
 func (r *Reader) checkImplementation(ctx context.Context, w *words, implementation common.Address) error {
-	if beacon := wordAddress(w.word(beaconSlot), 0); beacon != r.beacon {
+	if beacon := wordAddress(w.word(beaconSlot)); beacon != r.beacon {
 		return fmt.Errorf("%w: proxy of beacon %s", ErrImplementation, beacon)
 	}
 	if known := r.checked.Load(); known != nil && *known == implementation {

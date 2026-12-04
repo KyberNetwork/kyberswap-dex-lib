@@ -68,9 +68,3 @@ const (
 	// OutOfBounds: absolute scale outside [MinX, MaxX] or [MinD, MaxD] (no drain orientation).
 	OutOfBounds
 )
-
-// Ramp is the A/gamma ramp window as UniPoolPairRamp._currentAGamma reads it.
-type Ramp struct {
-	InitialAnn, InitialGamma, InitialTime uint64
-	FutureAnn, FutureGamma, FutureTime    uint64
-}

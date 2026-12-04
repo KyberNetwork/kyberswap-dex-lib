@@ -1,3 +1,4 @@
+// Package tickmath ports the pair's tick grid math (TickMath and UniPoolPairTicks): price = e^(tick·lnBase).
 package tickmath
 
 import (
@@ -7,191 +8,89 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 )
 
-// Grid is UniPoolTypes.TickGrid, the packed uint128 the pair stores, unpacked: bits 0-63
-// lnBase, 64-87 minTick and 88-111 maxTick (both sign-extended from 24 bits), 112-127 rangeSize (TickMath._lnBase
-// _minTick, _maxTick, _rangeSize). Its fields are unipoolv3.TickGrid's, in the same order, so
-// one converts to the other.
+// Grid is the pair's packed TickGrid (UniPoolTypes, TickMath._buildGrid), unpacked, but the range size no swap reads.
 type Grid struct {
-	LnBase    uint64
-	MinTick   int32 // int24
-	MaxTick   int32 // int24
-	RangeSize uint16
+	LnBase  uint64
+	MinTick int32 // int24
+	MaxTick int32 // int24
 }
 
-// MaxPrice is TickMath.MAX_PRICE, the highest price of every grid.
-var MaxPrice = *uint256.MustFromDecimal("57815022151131386756303782211187007940748075867886491464141064982387492939866")
-
-// priceDivisor is TickMath.PRICE_DIVISOR, WAD.
-var priceDivisor = *uint256.NewInt(1_000_000_000_000_000_000)
-
-// The int24 range Solidity checks an int24 operation against (Panic(0x11) outside it).
-const (
-	int24Min = -1 << 23
-	int24Max = 1<<23 - 1
-)
-
-// signExtend24 is the int24 of a word's low 24 bits (the EVM's signextend(2, ·), or Solidity's cleanup of an int24).
-func signExtend24(v uint64) int32 {
-	return int32(int64(v<<40) >> 40)
-}
-
-// MinTick is the grid's lowest tick.
-//
-// port of TickMath._minTick: bits 64-87 sign-extended, which Grid holds unpacked.
-func MinTick(g Grid) int32 {
-	return g.MinTick
-}
-
-// MaxTick is the grid's highest tick.
-//
-// port of TickMath._maxTick: bits 88-111 sign-extended, which Grid holds unpacked.
-func MaxTick(g Grid) int32 {
-	return g.MaxTick
-}
-
-// MinPrice is the grid's lowest price, PRICE_DIVISOR / lnBase (0 for lnBase 0: the assembly's div).
-//
-// port of TickMath._minPrice.
-func MinPrice(g Grid) uint256.Int {
-	var p uint256.Int
-	// div(1000000000000000000, and(grid, 0xffffffffffffffff)): the EVM's div, 0 on a zero divisor
-	if g.LnBase != 0 {
-		var ln uint256.Int
-		ln.SetUint64(g.LnBase)
-		p.Div(&priceDivisor, &ln)
-	}
-	return p
-}
+// maxPrice is TickMath.MAX_PRICE, the highest price of every grid.
+var maxPrice = *uint256.MustFromDecimal("57815022151131386756303782211187007940748075867886491464141064982387492939866")
 
 // PriceAtTick is e^(tick·lnBase) (WAD). Reverts TickMathInvalidTick outside [minTick, maxTick].
 //
 // port of TickMath._calcPriceAtTick.
 func PriceAtTick(tick int32, g Grid) uint256.Int {
-	// outside := or(sgt(tick, maxTick), slt(tick, minTick)); lnBase := and(grid, 0xffffffffffffffff)
-	outside := tick > g.MaxTick || tick < g.MinTick
-	var lnBase uint256.Int
-	lnBase.SetUint64(g.LnBase)
-	if outside {
+	if tick > g.MaxTick || tick < g.MinTick {
 		revert.Throw(revert.ErrTickMathInvalidTick)
 	}
-	// price_ = uint256(FixedPointMathLib.expWad(tick * lnBase)): the int24 widened to int256, a checked product
-	t := int256(int64(tick))
-	x := fixedpoint.SMul(&t, &lnBase)
-	return fixedpoint.ExpWad(&x)
+	return expAt(tick, g.LnBase)
 }
 
-// TickAtPrice is the tick of a price, ln(price)/lnBase rounded up when roundUp (TickMath.Rounding.Up) and down
-// otherwise (Rounding.Down), within [minTick, maxTick]. Reverts TickMathInvalidPrice outside [minPrice, MAX_PRICE].
+// TickAtPrice is the tick, rounded down, of a liquidation price on a loan side whose interest multiplier is
+// interestMultiplier: the tick of price·M/RAY, maxTick above MAX_PRICE, minTick − 1 below the grid's lowest price.
 //
-// port of TickMath._calcTickAtPrice.
-func TickAtPrice(price *uint256.Int, roundUp bool, g Grid) int32 {
-	var lnBase uint256.Int
-	lnBase.SetUint64(g.LnBase)
-	minTick, maxTick := g.MinTick, g.MaxTick
-	minPrice := MinPrice(g)
-	if price.Lt(&minPrice) || price.Gt(&MaxPrice) {
-		revert.Throw(revert.ErrTickMathInvalidPrice)
+// port of UniPoolPairTicks._calcTickAtPrice and TickMath._calcTickAtPrice.
+func TickAtPrice(price, interestMultiplier *uint256.Int, g Grid) int32 {
+	ceiling := fixedpoint.FullMulDiv(&maxPrice, fixedpoint.RAY, interestMultiplier)
+	if price.Gt(&ceiling) {
+		return g.MaxTick
+	}
+	unadjusted := fixedpoint.FullMulDiv(price, interestMultiplier, fixedpoint.RAY)
+	// TickMath._minPrice: WAD / lnBase
+	lnBase := uint256.NewInt(g.LnBase)
+	var minPrice uint256.Int
+	if unadjusted.Lt(minPrice.Div(fixedpoint.WAD, lnBase)) {
+		return g.MinTick - 1
 	}
 
-	// int256 ln = FixedPointMathLib.lnWad(int256(price)): price <= MAX_PRICE < 2^255, the same word
-	ln := fixedpoint.LnWad(price)
-
+	ln := fixedpoint.LnWad(&unadjusted)
 	var tick int32
 	if ln.Sign() >= 0 {
-		// int256 estimate = ln / lnBase (checked, truncating toward zero)
-		estimate := fixedpoint.SDiv(&ln, &lnBase)
-		// tick_ = estimate > maxTick ? maxTick : int24(estimate)
-		maxW := int256(int64(maxTick))
-		if estimate.Sgt(&maxW) {
-			tick = maxTick
-		} else {
-			tick = signExtend24(estimate[0])
+		estimate := fixedpoint.SDiv(&ln, lnBase)
+		tick = g.MaxTick
+		if maxTick := int256(g.MaxTick); !estimate.Sgt(&maxTick) {
+			tick = int32(estimate.Uint64())
 		}
 	} else {
-		// int256 estimate = -int256(FixedPointMathLib.divUp(uint256(-ln), uint256(lnBase)))
-		negLn := fixedpoint.Neg(&ln)
-		q := fixedpoint.DivUp(&negLn, &lnBase)
-		estimate := fixedpoint.Neg(&q)
-		// tick_ = estimate < minTick ? minTick : int24(estimate)
-		minW := int256(int64(minTick))
-		if estimate.Slt(&minW) {
-			tick = minTick
-		} else {
-			tick = signExtend24(estimate[0])
+		// -int256(divUp(uint256(-ln), lnBase))
+		ln = fixedpoint.Neg(&ln)
+		estimate := fixedpoint.DivUp(&ln, lnBase)
+		estimate = fixedpoint.Neg(&estimate)
+		tick = g.MinTick
+		if minTick := int256(g.MinTick); !estimate.Slt(&minTick) {
+			tick = int32(estimate.Uint64())
 		}
 	}
 
-	priceAtTick := expAtTick(tick, &lnBase)
-	if priceAtTick.Gt(price) {
-		if tick > minTick {
-			tick = subInt24(tick, 1)
-			if !roundUp {
-				return tick
-			}
-			priceAtTick = expAtTick(tick, &lnBase)
-			if priceAtTick.Lt(price) {
-				tick = addInt24(tick, 1)
-			}
+	// the estimate can be one tick off either way
+	if at := expAt(tick, g.LnBase); at.Gt(&unadjusted) {
+		return max(tick-1, g.MinTick)
+	}
+	if tick < g.MaxTick {
+		if next := expAt(tick+1, g.LnBase); !next.Gt(&unadjusted) {
+			tick++
 		}
-		return tick
-	}
-
-	if tick == maxTick {
-		return tick
-	}
-	nextPrice := expAtTick(addInt24(tick, 1), &lnBase)
-	if !nextPrice.Gt(price) {
-		tick = addInt24(tick, 1)
-		if tick == maxTick {
-			return tick
-		}
-		priceAtTick = nextPrice
-	}
-
-	if roundUp && priceAtTick.Lt(price) {
-		tick = addInt24(tick, 1)
 	}
 	return tick
 }
 
-// expAtTick is expAt on an int24 tick widened to int256.
-func expAtTick(tick int32, lnBase *uint256.Int) uint256.Int {
-	t := int256(int64(tick))
-	return expAt(&t, lnBase)
-}
-
-// expAt is e^(tick·lnBase), unchecked against the grid's bounds; tick and lnBase are int256 words.
+// expAt is e^(tick·lnBase), unchecked against the grid's bounds.
 //
 // port of TickMath._expAt.
-func expAt(tick, lnBase *uint256.Int) uint256.Int {
-	x := fixedpoint.SMul(tick, lnBase)
+func expAt(tick int32, lnBase uint64) uint256.Int {
+	t := int256(tick)
+	x := fixedpoint.SMul(&t, uint256.NewInt(lnBase))
 	return fixedpoint.ExpWad(&x)
 }
 
 // int256 is v as an int256 two's-complement word.
-func int256(v int64) uint256.Int {
+func int256(v int32) uint256.Int {
 	var z uint256.Int
 	z.SetUint64(uint64(v))
 	if v < 0 {
 		z[1], z[2], z[3] = ^uint64(0), ^uint64(0), ^uint64(0)
 	}
 	return z
-}
-
-// addInt24 is Solidity's checked int24 `a + b`: Panic(0x11) outside the int24 range.
-func addInt24(a, b int32) int32 {
-	r := int64(a) + int64(b)
-	if r < int24Min || r > int24Max {
-		revert.Throw(revert.Panic(revert.PanicOverflow))
-	}
-	return int32(r)
-}
-
-// subInt24 is Solidity's checked int24 `a - b`: Panic(0x11) outside the int24 range.
-func subInt24(a, b int32) int32 {
-	r := int64(a) - int64(b)
-	if r < int24Min || r > int24Max {
-		revert.Throw(revert.Panic(revert.PanicOverflow))
-	}
-	return int32(r)
 }

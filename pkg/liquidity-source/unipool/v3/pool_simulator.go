@@ -98,18 +98,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	gas, kStar := swapGas(res)
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: res.AmountOut.ToBig()},
-		Fee:            s.fee(indexIn, res),
+		Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: res.Fee.ToBig()},
 		Gas:            gas,
 		SwapInfo:       &SwapInfo{KStar: kStar, post: &res.Post, now: now},
 	}, nil
-}
-
-// fee is the whole-input fee, in the token sold.
-func (s *PoolSimulator) fee(indexIn int, res *sdk.SwapResult) *pool.TokenAmount {
-	var fee uint256.Int
-	fee.Add(&res.Flow.LpFee, &res.Flow.MakerFee)
-	fee.Add(&fee, &res.Flow.ProtocolFee)
-	return &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: fee.ToBig()}
 }
 
 // CalcAmountIn quotes an input whose swap delivers at least TokenAmountOut, found on the exact-in swap (see exactOut).
@@ -139,7 +131,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	gas, kStar := swapGas(found.res)
 	result := &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: found.in.ToBig()},
-		Fee:           s.fee(indexIn, found.res),
+		Fee:           &pool.TokenAmount{Token: tokenIn, Amount: found.res.Fee.ToBig()},
 		Gas:           gas,
 		SwapInfo:      &SwapInfo{KStar: kStar, post: &found.res.Post, now: now},
 	}

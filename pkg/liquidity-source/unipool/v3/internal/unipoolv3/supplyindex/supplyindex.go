@@ -223,7 +223,7 @@ func CapLentAccrual(step, reserveShares, totalSupplyShares, lendBudget, lentTota
 	reserveStep := fixedpoint.Sub(&countedStep, &lentStep)
 	// saturates at the reserve fold's uint128 domain
 	credit := fixedpoint.FullMulDiv(reserveShares, &reserveStep, fixedpoint.RAY)
-	reserveCredit = fixedpoint.Min(&credit, &maxUint128)
+	reserveCredit = fixedpoint.Min(&credit, &fixedpoint.MaxUint128)
 	reserveCreditFraction.MulMod(reserveShares, &reserveStep, fixedpoint.RAY)
 	return lentStep, reserveCredit, reserveCreditFraction
 }
@@ -243,7 +243,7 @@ func AggregateDebt(scaledBorrow, m *uint256.Int) uint256.Int {
 func BookInterestCut(protocolFeesAccumulated, unrealizedInterestCut, protocolCut *uint256.Int) (pot, cut uint256.Int) {
 	// pot_ = min(protocolFeesAccumulated + protocolCut, type(uint128).max), the sum checked
 	sum := fixedpoint.Add(protocolFeesAccumulated, protocolCut)
-	pot = fixedpoint.Min(&sum, &maxUint128)
+	pot = fixedpoint.Min(&sum, &fixedpoint.MaxUint128)
 	// cut_ = pot_ - _realizedFeeReserve(protocolFeesAccumulated, unrealizedInterestCut), checked
 	realized := RealizedFeeReserve(protocolFeesAccumulated, unrealizedInterestCut)
 	cut = fixedpoint.Sub(&pot, &realized)
@@ -296,12 +296,6 @@ var (
 
 	// rayPipsOverCutFractionScale is RAY * PIPS / CUT_FRACTION_SCALE = 1e33 / 1e21 = 1e12.
 	rayPipsOverCutFractionScale = *uint256.NewInt(1_000_000_000_000)
-	// maxUint128 is type(uint128).max.
-	maxUint128 = func() uint256.Int {
-		var m uint256.Int
-		m[0], m[1] = ^uint64(0), ^uint64(0)
-		return m
-	}()
 	// zero is the literal 0 of _reserveValue(shares, L, 0, 0).
 	zero uint256.Int
 )

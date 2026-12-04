@@ -1,56 +1,30 @@
 package unipoolv3
 
 import (
-	"github.com/holiman/uint256"
-
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/curve"
 )
 
 // UniPoolPairLiquidatePreview: the projection that lets a liquidation walk run only if the curve still prices after it.
 
-// planLiquidation previews the walk it guards (the bounded preamble convergence, or the keeper's single pass) and
-// classifies every projected commit: planned is whether an armed walk previewed work, admits whether every
-// projected commit stays in the curve's priceable domain; a refused plan names the sides it parks (a tick the
-// projection walked, or one due at entry); solves are what the admitted commit reuses.
+// planLiquidation previews, from the storage reserves, the walk it guards and classifies every projected commit: planned is
+// whether an armed walk previewed work, admits whether every projected commit stays in the curve's priceable domain; a
+// refused plan names the sides it parks (a tick the projection walked, or one due at entry); solves are what the admitted
+// commit reuses.
 //
-// port of UniPoolPairLiquidatePreview.planLiquidation: an external library
-// function, so entry and state arrive as the ABI's copies. budget is the uint256 the walks compare against.
-func (x *call) planLiquidation(budget *uint256.Int, state *updatedState, untilStable bool, entry entryTicks) (planned,
-	admits, work0, work1 bool, solves planSolves) {
-	_, pass, planned, admits, work0, work1 := x.planWalk(budget, state, untilStable, entry)
-	return planned, admits, work0, work1, pass.Solves
-}
-
-// planWalk runs the preview the plan classifies, from the storage reserves: the walk's result and projections, the
-// verdict, and on a refusal the parked sides at the untouched reserves with the projections re-seeded unwalked.
-//
-// port of UniPoolPairLiquidatePreview._planWalk.
-func (x *call) planWalk(budget *uint256.Int, state *updatedState, untilStable bool, entry entryTicks) (
-	result liquidationResult, pass previewPass, planned, admits, work0, work1 bool) {
-	result.Reserve0 = x.s.Token[0].PricingReserve
-	result.Reserve1 = x.s.Token[1].PricingReserve
-	if !entry.Known {
-		entry, _ = x.entryTicks(state, &result)
-	}
-	if untilStable {
-		pass = x.computeStableLiquidation(budget, state, &result, entry)
-	} else {
-		pass = x.computeSinglePass(budget, state, &result, entry)
-	}
+// port of UniPoolPairLiquidatePreview.planLiquidation and _planWalk, and UniPoolPairLiquidate._parkTicksDue.
+func (x *call) planLiquidation(entry entryTicks) (planned, admits, work0, work1 bool, solves planSolves) {
+	result := liquidationResult{Reserve0: x.s.Token[0].PricingReserve, Reserve1: x.s.Token[1].PricingReserve}
+	pass := x.computeStableLiquidation(&result, entry)
 	planned = pass.ArmedWork
 	admits = !planned || (!pass.LeftDomain && x.settlesPriced(&result, &pass.Solves))
 	if !admits {
-		var parked liquidationResult
-		parked.Reserve0 = x.s.Token[0].PricingReserve
-		parked.Reserve1 = x.s.Token[1].PricingReserve
-		x.parkTicksDue(state, &parked, maxInt24, maxInt24)
-		work0 = pass.Last0 != maxInt24 || parked.Parked0
-		work1 = pass.Last1 != maxInt24 || parked.Parked1
-		parked.Parked0, parked.Parked1 = work0, work1
-		result = parked
-		pass = x.seedPreview(state)
+		stored := liquidationResult{Reserve0: x.s.Token[0].PricingReserve, Reserve1: x.s.Token[1].PricingReserve}
+		due, _ := x.entryTicks(&stored)
+		work0 = pass.Last0 != maxInt24 || len(x.s.Loans[0].due(maxInt24, due.Tick0)) != 0
+		work1 = pass.Last1 != maxInt24 || len(x.s.Loans[1].due(maxInt24, due.Tick1)) != 0
+		x.work.Accruals += 2 // the pair seeds the projections again
 	}
-	return result, pass, planned, admits, work0, work1
+	return planned, admits, work0, work1, pass.Solves
 }
 
 // settlesPriced is whether the walk's final reserves solve inside the priceable domain, off the walk's latest solve

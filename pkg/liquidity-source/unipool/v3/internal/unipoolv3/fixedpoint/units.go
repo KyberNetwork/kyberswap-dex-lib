@@ -17,6 +17,9 @@ var (
 	PIPS = uint256.NewInt(1_000_000)
 	// AccScale is 1e39, the reward-debt accumulators' scale.
 	AccScale = uint256.MustFromDecimal("1000000000000000000000000000000000000000")
+	// MaxUint128 and MaxUint256 are type(uint128).max and type(uint256).max.
+	MaxUint128 = uint256.Int{^uint64(0), ^uint64(0)}
+	MaxUint256 = uint256.Int{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}
 	// CutFractionScale is 1e21, the protocol interest cut remainder's scale.
 	CutFractionScale = uint256.MustFromDecimal("1000000000000000000000")
 )

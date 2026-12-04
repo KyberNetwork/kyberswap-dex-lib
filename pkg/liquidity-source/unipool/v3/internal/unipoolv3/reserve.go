@@ -42,12 +42,12 @@ func (x *call) creditProtocolFee(side uint8, fee *uint256.Int) {
 	t := &x.s.Token[side]
 	// uint256 pot = uint256(token.protocolFeesAccumulated) + fee
 	pot := fp.Add(&t.ProtocolFeesAccumulated, fee)
-	if pot.Gt(&maxUint128) {
+	if pot.Gt(&fp.MaxUint128) {
 		// token.unrealizedInterestCut -= uint128(pot - type(uint128).max): a checked uint128 subtraction
-		excess := fp.Sub(&pot, &maxUint128)
+		excess := fp.Sub(&pot, &fp.MaxUint128)
 		excess = low128(&excess)
 		t.UnrealizedInterestCut = fp.Sub(&t.UnrealizedInterestCut, &excess)
-		pot = maxUint128
+		pot = fp.MaxUint128
 	}
 	t.ProtocolFeesAccumulated = low128(&pot)
 }
@@ -57,24 +57,17 @@ func (x *call) creditProtocolFee(side uint8, fee *uint256.Int) {
 //
 // port of UniPoolPairUtils._collateralFoldWithinDomain.
 func (x *call) collateralFoldWithinDomain(priceScale *uint256.Int) bool {
-	return x.collateralFoldWithinDomainAt(priceScale, &x.s.Token[0].PricingReserve, &x.s.Token[1].PricingReserve)
-}
-
-// collateralFoldWithinDomainAt is collateralFoldWithinDomain on the given pricing reserves.
-//
-// port of UniPoolPairUtils._collateralFoldWithinDomainAt.
-func (x *call) collateralFoldWithinDomainAt(priceScale, reserve0, reserve1 *uint256.Int) bool {
 	p := &x.s.Pair
 	// uint256 fold0 = (reserve0 + s.token0.collateralBalance) * s.precision0
-	fold0 := fp.Add(reserve0, &x.s.Token[0].CollateralBalance)
+	fold0 := fp.Add(&x.s.Token[0].PricingReserve, &x.s.Token[0].CollateralBalance)
 	precision0 := word(p.Precision0)
 	fold0 = fp.Mul(&fold0, &precision0)
 	if fold0.Gt(curve.MaxD) {
 		return false
 	}
 	// uint256 fold1 = reserve1 + s.token1.collateralBalance
-	fold1 := fp.Add(reserve1, &x.s.Token[1].CollateralBalance)
-	if fold1.Gt(&maxUint128) {
+	fold1 := fp.Add(&x.s.Token[1].PricingReserve, &x.s.Token[1].CollateralBalance)
+	if fold1.Gt(&fp.MaxUint128) {
 		return false
 	}
 	// ok_ = fold1 * s.precision1 <= (MAX_D - fold0) * WAD / priceScale

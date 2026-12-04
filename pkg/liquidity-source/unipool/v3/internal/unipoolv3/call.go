@@ -12,15 +12,10 @@ type call struct {
 	now uint64 // block.timestamp
 
 	work *Work
-
-	ownsCells bool // s.Cells is the call's own copy (cellAt)
 }
 
-// Read-only words of the storage-bound ports. Never the receiver of a uint256 operation.
-var (
-	zero       uint256.Int
-	maxUint256 = func() uint256.Int { var z uint256.Int; z.SetAllOne(); return z }()
-)
+// zero is read only.
+var zero uint256.Int
 
 // word widens a storage integer narrower than 64 bits to the uint256 Solidity computes it in.
 func word(v uint64) uint256.Int {

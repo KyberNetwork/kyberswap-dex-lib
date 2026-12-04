@@ -5,12 +5,11 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/curve"
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
-// UniPoolPairSweepPlan: how many of the walls in the swap's path fill, and where the curve leg stops. Subtractions of
-// counts and indices are checked as in the source.
+// UniPoolPairSweepPlan: how many of the walls in the swap's path fill, and where the curve leg stops. The branches of the
+// exact-out walk, which a swap never takes, are not ported.
 
 // posSolve and posSnap are SplitPlan.mode's two values.
 const (
@@ -18,18 +17,13 @@ const (
 	posSnap  uint8 = 1
 )
 
-// splitPlan is UniPoolPairSweepPlan.SplitPlan. Prices, CumW and CumF are the source's
-// memory arrays; planSplit backs the first two by its own stack buffers when they fit.
+// splitPlan is UniPoolPairSweepPlan.SplitPlan. Prices and CumW are backed by planSplit's stack buffers.
 type splitPlan struct {
-	Start      uint64
 	Count      uint64
 	Projected  uint64
 	CumW       []uint256.Int
 	Proj       sweepPass
 	Memo       curve.Bracket
-	Inverse    bool
-	Target     uint256.Int
-	CumF       []uint256.Int
 	Good       uint64
 	GoodNeed   uint256.Int
 	Bad        uint64
@@ -49,36 +43,21 @@ type planLocator struct {
 	Reach uint256.Int
 }
 
-// subIdx is the checked uint256 `a - b` of two counts: Panic(0x11) below zero.
-func subIdx(a, b uint64) uint64 {
-	if a < b {
-		revert.Throw(revert.Panic(revert.PanicOverflow))
-	}
-	return a - b
-}
-
 // planSplit is the in-path split: how many in-path walls fill (kStar), the curve input positioning the spot at the
 // boundary one, and, when the whole book fills, the final residual's get_y and the residual it was solved for. ctx
 // and p are the caller's by value (an ABI copy: the bracket the plan writes into ctx stays here).
 //
 // port of UniPoolPairSweepPlan.planSplit.
-func (x *call) planSplit(ctx sweepCtx, side uint8, ticks []int32, start, nTicks uint64, p sweepPass) (kStar uint64,
+func (x *call) planSplit(ctx sweepCtx, side uint8, ticks []int32, p sweepPass) (kStar uint64,
 	posInput, yFinal, netFinal uint256.Int) {
-	var plan splitPlan
-	// _openPlan's two memory arrays, prices (nTicks − start long) and cumW (count long, count <= nTicks − start), on
-	// this frame's stack when they fit: assigned here, where plan is a local, so neither buffer escapes. They go in
-	// whole; openPlan sizes them after its _liveCert, in the source's order (UniPoolPairSweepPlan, then):
-	// where start > nTicks, a certificate that reverts answers its own revert, and the checked nTicks − start
-	// (Panic(0x11)) answers only past a certificate that returns. Neither array is read before openPlan sizes it, and
-	// planSplit reads them only through the plan openPlan leaves.
 	var pricesBuf, cumWBuf [hardMaxFillTicks]uint256.Int
-	plan.Prices, plan.CumW = pricesBuf[:], cumWBuf[:]
-	openPlan(&ctx, ticks, start, nTicks, &p, &plan)
+	plan := splitPlan{Prices: pricesBuf[:], CumW: cumWBuf[:]}
+	openPlan(&ctx, ticks, &p, &plan)
 	if plan.Count == 0 {
 		return 0, zero, zero, zero
 	}
 	loc := planLocator{K0: 1, Bad: plan.Bad}
-	k0 := x.locate(&ctx, side, ticks, &plan, &p, &loc, 2, 2)
+	k0 := x.locate(&ctx, side, ticks, &plan, &p, &loc)
 	if k0 == plan.Count {
 		yFinal, netFinal = x.fillsWholeBook(&ctx, side, ticks, &plan, &p)
 		if !yFinal.IsZero() {
@@ -100,7 +79,7 @@ func (x *call) fillsWholeBook(ctx *sweepCtx, side uint8, ticks []int32, plan *sp
 	if p.ReserveD.IsZero() || !p.ReserveD.Eq(&c.D) {
 		return zero, zero
 	}
-	last := subIdx(plan.Count, 1)
+	last := plan.Count - 1
 	x.projectTo(ctx, side, ticks, plan, last)
 	if plan.Projected != last {
 		return zero, zero
@@ -120,15 +99,15 @@ func (x *call) fillsWholeBook(ctx *sweepCtx, side uint8, ticks []int32, plan *sp
 			mean := fp.Div(&funded, &lastW)
 			left = fp.ZeroFloorSub(&left, &mean)
 		}
-		end := endBalance(c, coin0, &left, false)
-		hi := fp.Mul(&c.D, &bracketHiMul)
+		end := endBalance(c, coin0, &left)
+		hi := fp.Mul(&c.D, &curve.BracketHiMul)
 		if end.Gt(&hi) {
 			return zero, zero
 		}
 	}
 	b := plan.Prices[last]
 	plan.Proj.UnderFilled = false
-	x.quoteFillTick(ctx, side, tickAt(ticks, plan.Start+last), &b, &plan.Proj)
+	x.quoteFillTick(ctx, side, ticks[last], &b, &plan.Proj)
 	plan.CumW[last] = fp.Sub(&unboundedFlow, &plan.Proj.InRemaining)
 	plan.Projected = plan.Count
 	if plan.Proj.UnderFilled || !p.InRemaining.Gt(&plan.CumW[last]) {
@@ -149,12 +128,12 @@ func (x *call) fillsWholeBook(ctx *sweepCtx, side uint8, ticks []int32, plan *sp
 func endsPast(ctx *sweepCtx, c *curve.State, net, b *uint256.Int) uint256.Int {
 	coin0 := ctx.InCoin == 0
 	// tryGetDyOn's own IN balance and get_y for this input: the solve the residual reuses
-	xIn := endBalance(c, coin0, net, false)
-	lo := fp.Div(&c.D, &bracketLoDiv)
+	xIn := endBalance(c, coin0, net)
+	lo := fp.Div(&c.D, &curve.BracketLoDiv)
 	if xIn.Lt(&lo) {
 		return zero
 	}
-	hi := fp.Mul(&c.D, &bracketHiMul)
+	hi := fp.Mul(&c.D, &curve.BracketHiMul)
 	if xIn.Gt(&hi) {
 		return zero
 	}
@@ -185,24 +164,17 @@ func endsPast(ctx *sweepCtx, c *curve.State, net, b *uint256.Int) uint256.Int {
 	return zero
 }
 
-// openPlan opens the plan: the planning curve's near certificate, the candidate cutoff (the caller's bound, the
-// budget's reach, the bracket's far end; a near prefix between the spot and the bracket), the prefix sums and the
-// projection pass on the pass's budgets under the unbounded flow. plan.Prices and plan.CumW come in as the caller's
-// zeroed buffers of one length (planSplit's, or none), sized after _liveCert (sizeArrays): CumW leaves count long.
+// openPlan opens the plan on the in-path ticks: the planning curve's near certificate, the candidate cutoff (the
+// budget's reach, the bracket's far end; a near prefix between the spot and the bracket) and the projection pass on the
+// pass's budgets under the unbounded flow.
 //
 // port of UniPoolPairSweepPlan._openPlan.
-func openPlan(ctx *sweepCtx, ticks []int32, start, nTicks uint64, p *sweepPass, plan *splitPlan) {
+func openPlan(ctx *sweepCtx, ticks []int32, p *sweepPass, plan *splitPlan) {
 	// each bracket end is solved at most once per pass
 	liveCert(ctx, p)
-	plan.Start = start
-	plan.sizeArrays(subIdx(nTicks, start)) // plan_.prices = new uint256[](nTicks - start), after _liveCert
-	grid := unitGrid(ctx.Grid)
-	for start+plan.Count < nTicks {
-		b := tickmath.PriceAtTick(tickAt(ticks, start+plan.Count), grid)
+	for _, tick := range ticks {
+		b := tickmath.PriceAtTick(tick, ctx.Grid)
 		plan.Prices[plan.Count] = b
-		if clamped := clampToBound(ctx, &b); !clamped.Eq(&b) {
-			break // beyond the caller's bound: out of reach by policy
-		}
 		// bridge WAD spot → WAD pre-scale get_p for the bracket range gate
 		target := targetPwad(&b, &p.Curve.PriceScale)
 		// past the whole budget's own curve end by the stop-short margin: every count misses it and the ones after
@@ -230,8 +202,6 @@ func openPlan(ctx *sweepCtx, ticks []int32, start, nTicks uint64, p *sweepPass, 
 		return
 	}
 
-	// plan_.cumW = new uint256[](plan_.count): the caller's array, cut to the count
-	plan.CumW = plan.CumW[:plan.Count]
 	plan.Bad = plan.Count + 1
 	plan.Proj = sweepPass{
 		InRemaining:     unboundedFlow,
@@ -252,37 +222,27 @@ func openPlan(ctx *sweepCtx, ticks []int32, start, nTicks uint64, p *sweepPass, 
 	}
 }
 
-// locate narrows the boundary's bracket from count c (a gallop by step, then bisection) on the curve's reach alone; it
-// decides nothing, and arms the memo at the last priced curve end.
+// locate narrows the boundary's bracket from count 2 (a gallop, then bisection) on the curve's reach alone; it decides
+// nothing, and arms the memo at the last priced curve end.
 //
 // port of UniPoolPairSweepPlan._locate.
-func (x *call) locate(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, loc *planLocator, c,
-	step0 uint64) uint64 {
-	var step uint256.Int
-	step.SetUint64(step0)
+func (x *call) locate(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, loc *planLocator) uint64 {
+	c, step := uint64(2), uint64(2)
 	for loc.K0+1 < loc.Bad {
 		switch x.located(ctx, side, ticks, plan, p, loc, c) {
 		case 2:
 			if jumpsToLast(ctx, plan, p, loc, c) {
-				step.SetUint64(loc.Bad)
+				step = loc.Bad
 			}
 		case 0:
-			step.Clear()
+			step = 0
 		}
-		if !step.IsZero() {
-			// c = min(loc.k0 + step, loc.bad - 1)
-			var reach uint256.Int
-			reach.SetUint64(loc.K0)
-			reach = fp.Add(&reach, &step)
-			c = subIdx(loc.Bad, 1)
-			if reach.IsUint64() && reach.Uint64() < c {
-				c = reach.Uint64()
-			}
+		if step != 0 {
+			c = min(loc.K0+step, loc.Bad-1)
 		} else {
-			// c = loc.k0 + (loc.bad - loc.k0) / 2
-			c = loc.K0 + subIdx(loc.Bad, loc.K0)/2
+			c = loc.K0 + (loc.Bad-loc.K0)/2
 		}
-		step.Lsh(&step, 1) // step <<= 1, wrapping
+		step <<= 1
 	}
 	k0 := loc.K0
 	// the last curve end lies next to the boundary: the first deciding solve starts there, its point canonical
@@ -297,19 +257,18 @@ func (x *call) locate(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan,
 //
 // port of UniPoolPairSweepPlan._jumpsToLast.
 func jumpsToLast(ctx *sweepCtx, plan *splitPlan, p *sweepPass, loc *planLocator, k uint64) bool {
-	if plan.Inverse || k < 2 || loc.Reach.IsZero() {
+	if loc.Reach.IsZero() {
 		return true
 	}
-	top := subIdx(loc.Bad, 1)
+	top := loc.Bad - 1
 	funded := plan.CumW[k-2]
 	left := fp.Sub(&p.InRemaining, &funded)
 	// walls = funded * (top - k + 1) / (k - 1)
-	span := word(subIdx(top, k))
-	span = fp.AddU(&span, 1)
+	span := word(top - k + 1)
 	walls := fp.Mul(&funded, &span)
 	prior := word(k - 1)
 	walls = fp.Div(&walls, &prior)
-	last := plan.Prices[subIdx(top, 1)]
+	last := plan.Prices[top-1]
 	spot := ctx.Spot0
 	toLast := fp.Dist(&spot, &last)
 	toReach := fp.Dist(&spot, &loc.Reach)
@@ -335,13 +294,13 @@ func jumpsToLast(ctx *sweepCtx, plan *splitPlan, p *sweepPass, loc *planLocator,
 // port of UniPoolPairSweepPlan._located.
 func (x *call) located(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, loc *planLocator,
 	k uint64) uint8 {
-	x.projectTo(ctx, side, ticks, plan, subIdx(k, 1))
+	x.projectTo(ctx, side, ticks, plan, k-1)
 	left, rem := planLeft(plan, p, k)
 	if !left {
 		loc.Bad = k
 		return 0
 	}
-	priced, reach := planReach(ctx, &p.Curve, &rem, plan.Inverse, loc)
+	priced, reach := planReach(ctx, &p.Curve, &rem, loc)
 	if !priced {
 		loc.K0 = k
 		return 1
@@ -350,25 +309,13 @@ func (x *call) located(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan
 	return planBound(ctx, plan, loc, k, &reach)
 }
 
-// planLeft is what the first k − 1 full fills leave of the budget (forward) or the target output (inverse), and
-// whether anything is left.
+// planLeft is what the first k − 1 full fills leave of the budget, and whether they fit it.
 //
 // port of UniPoolPairSweepPlan._left.
 func planLeft(plan *splitPlan, p *sweepPass, k uint64) (bool, uint256.Int) {
-	total := &p.InRemaining
-	if plan.Inverse {
-		total = &plan.Target
-	}
-	var funded uint256.Int
-	if k >= 2 {
-		if plan.Inverse {
-			funded = plan.CumF[k-2]
-		} else {
-			funded = plan.CumW[k-2]
-		}
-	}
-	if !total.Lt(&funded) {
-		return true, fp.Sub(total, &funded)
+	funded := &plan.CumW[k-2]
+	if !p.InRemaining.Lt(funded) {
+		return true, fp.Sub(&p.InRemaining, funded)
 	}
 	return false, zero
 }
@@ -417,23 +364,18 @@ func within(ctx *sweepCtx, b, reach *uint256.Int) bool {
 	return !b.Gt(reach)
 }
 
-// planReach is the spot where the planning curve ends when amount alone is fed (forward) or drawn (inverse), its end
-// point recorded on loc; false where the end leaves the bracket's caps or get_y refuses it.
+// planReach is the spot where the planning curve ends when amount alone is fed, its end point recorded on loc; false
+// where the end leaves the bracket's caps or get_y refuses it.
 //
 // port of UniPoolPairSweepPlan._reach.
-func planReach(ctx *sweepCtx, c *curve.State, amount *uint256.Int, inverse bool, loc *planLocator) (bool,
-	uint256.Int) {
-	coin := ctx.InCoin
-	if inverse {
-		coin = ctx.OutCoin
-	}
-	coin0 := coin == 0
-	xv := endBalance(c, coin0, amount, inverse)
-	lo := fp.Div(&c.D, &bracketLoDiv)
+func planReach(ctx *sweepCtx, c *curve.State, amount *uint256.Int, loc *planLocator) (bool, uint256.Int) {
+	coin0 := ctx.InCoin == 0
+	xv := endBalance(c, coin0, amount)
+	lo := fp.Div(&c.D, &curve.BracketLoDiv)
 	if xv.Lt(&lo) {
 		return false, zero
 	}
-	hi := fp.Mul(&c.D, &bracketHiMul)
+	hi := fp.Mul(&c.D, &curve.BracketHiMul)
 	if xv.Gt(&hi) {
 		return false, zero
 	}
@@ -449,32 +391,21 @@ func planReach(ctx *sweepCtx, c *curve.State, amount *uint256.Int, inverse bool,
 	return true, endSpot(c, loc)
 }
 
-// endBalance is the moved coin's value balance after amount is fed (or drawn): zero when the draw drains it,
-// 2^256 − 1 past the bracket's ceiling (coin1).
+// endBalance is the sold coin's value balance after amount is fed, 2^256 − 1 past the bracket's ceiling (coin1).
 //
 // port of UniPoolPairSweepPlan._endBalance.
-func endBalance(c *curve.State, coin0 bool, amount *uint256.Int, inverse bool) uint256.Int {
-	raw := c.Reserve1
+func endBalance(c *curve.State, coin0 bool, amount *uint256.Int) uint256.Int {
 	if coin0 {
-		raw = c.Reserve0
-	}
-	if inverse {
-		if !amount.Lt(&raw) {
-			return zero
-		}
-		raw = fp.Sub(&raw, amount)
-	} else {
-		raw = fp.Add(&raw, amount)
-	}
-	if coin0 {
+		raw := fp.Add(&c.Reserve0, amount)
 		return fp.Mul(&raw, &c.Precision0)
 	}
+	raw := fp.Add(&c.Reserve1, amount)
 	// the bracket ceiling is checked before the scale-up
 	scaled := fp.Mul(&raw, &c.Precision1)
-	hi := fp.Mul(&c.D, &bracketHiMul)
+	hi := fp.Mul(&c.D, &curve.BracketHiMul)
 	ceiling := fp.FullMulDiv(&hi, fp.WAD, &c.PriceScale)
 	if scaled.Gt(&ceiling) {
-		return maxUint256
+		return fp.MaxUint256
 	}
 	return fp.FullMulDiv(&scaled, &c.PriceScale, fp.WAD)
 }
@@ -510,48 +441,25 @@ func (x *call) boundaryFrom(ctx *sweepCtx, side uint8, ticks []int32, plan *spli
 	if k0 > plan.Good && k0 < plan.Bad {
 		x.probeDet(ctx, side, ticks, plan, p, k0, false)
 	}
-	var step, k0w uint256.Int
-	step.SetOne()
-	k0w.SetUint64(k0)
+	step := uint64(1)
 	if plan.Good >= k0 {
 		for plan.Good+1 < plan.Bad {
-			// c = k0 + step, clamped into (good, bad)
-			sum := fp.Add(&k0w, &step)
-			c := ^uint64(0)
-			if sum.IsUint64() {
-				c = sum.Uint64()
-			}
-			if c <= plan.Good {
-				c = plan.Good + 1
-			}
-			if c >= plan.Bad {
-				c = plan.Bad - 1
-			}
+			c := min(max(k0+step, plan.Good+1), plan.Bad-1)
 			if !x.probeDet(ctx, side, ticks, plan, p, c, true) {
 				break
 			}
-			step.Lsh(&step, 1)
+			step <<= 1
 		}
 	} else {
 		for plan.Good+1 < plan.Bad {
-			// c = k0 > step ? k0 - step : 0, clamped into (good, bad)
-			var c uint64
-			if k0w.Gt(&step) {
-				c = k0 - step.Uint64()
-			}
-			if c <= plan.Good {
-				c = plan.Good + 1
-			}
-			if c >= plan.Bad {
-				c = plan.Bad - 1
-			}
+			c := min(max(k0-min(k0, step), plan.Good+1), plan.Bad-1)
 			if x.probeDet(ctx, side, ticks, plan, p, c, false) {
 				break
 			}
-			step.Lsh(&step, 1)
+			step <<= 1
 		}
 	}
-	for subIdx(plan.Bad, plan.Good) > 1 {
+	for plan.Good+1 < plan.Bad {
 		x.probeDet(ctx, side, ticks, plan, p, plan.Good+(plan.Bad-plan.Good)/2, false)
 	}
 	return plan.Good, plan.GoodNeed
@@ -564,7 +472,7 @@ func (x *call) boundaryFrom(ctx *sweepCtx, side uint8, ticks []int32, plan *spli
 func (x *call) probeDet(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, k uint64,
 	quick bool) bool {
 	// a miss decided without positioning is the same miss at the last count too
-	if quick && k >= 2 && !plan.Inverse && x.missesPastGood(ctx, side, ticks, plan, p, k) {
+	if quick && k >= 2 && x.missesPastGood(ctx, side, ticks, plan, p, k) {
 		if k < plan.Bad {
 			plan.Bad = k
 		}
@@ -589,7 +497,7 @@ func (x *call) probeDet(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPla
 // port of UniPoolPairSweepPlan._missesPastGood.
 func (x *call) missesPastGood(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass,
 	k uint64) bool {
-	x.projectTo(ctx, side, ticks, plan, subIdx(k, 1))
+	x.projectTo(ctx, side, ticks, plan, k-1)
 	if k == plan.Good+1 {
 		need := fp.Add(&plan.CumW[k-2], &plan.GoodNeed)
 		if p.InRemaining.Lt(&need) {
@@ -603,7 +511,7 @@ func (x *call) missesPastGood(ctx *sweepCtx, side uint8, ticks []int32, plan *sp
 //
 // port of UniPoolPairSweepPlan._quickShort.
 func (x *call) quickShort(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, k uint64) bool {
-	x.projectTo(ctx, side, ticks, plan, subIdx(k, 1))
+	x.projectTo(ctx, side, ticks, plan, k-1)
 	funded := plan.CumW[k-2]
 	if p.InRemaining.Lt(&funded) {
 		return true
@@ -613,42 +521,29 @@ func (x *call) quickShort(ctx *sweepCtx, side uint8, ticks []int32, plan *splitP
 }
 
 // reachable is the reachability predicate at count k: the budget covers the first k − 1 candidates' full fills plus
-// the curve input positioning the spot at the count positionedAt names (on the inverse walk, the target covers what
-// that budget delivers); with that positioning input (zero out of the bracket).
+// the curve input positioning the spot at the count positionedAt names; with that positioning input (zero out of the
+// bracket).
 //
 // port of UniPoolPairSweepPlan._reachable.
 func (x *call) reachable(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, k uint64) (bool,
 	uint256.Int) {
-	x.projectTo(ctx, side, ticks, plan, subIdx(k, 1))
+	x.projectTo(ctx, side, ticks, plan, k-1)
 	inRange := true
 	var needIn uint256.Int
 	// a near candidate the planning curve already lies past needs no positioning
 	if k > plan.Near || !plan.NearBehind {
-		b := plan.Prices[subIdx(positionedAt(plan, k), 1)]
+		b := plan.Prices[positionedAt(plan, k)-1]
 		needIn, inRange = curveInputToPrice(ctx, &p.Curve, &b, &plan.Memo, plan.Mode)
 	}
 	if !inRange {
 		return false, needIn
 	}
-	if !plan.Inverse {
-		var funded uint256.Int
-		if k >= 2 {
-			funded = plan.CumW[k-2]
-		}
-		need := fp.Add(&funded, &needIn)
-		return !p.InRemaining.Lt(&need), needIn
-	}
-	// the inverse walk tests the OUTPUT axis on the same probe sequence
-	curveOut, priced := curveOutAt(ctx, p, &needIn)
-	if !priced {
-		return false, needIn
-	}
-	var filled uint256.Int
+	var funded uint256.Int
 	if k >= 2 {
-		filled = plan.CumF[k-2]
+		funded = plan.CumW[k-2]
 	}
-	delivered := fp.Add(&filled, &curveOut)
-	return !plan.Target.Lt(&delivered), needIn
+	need := fp.Add(&funded, &needIn)
+	return !p.InRemaining.Lt(&need), needIn
 }
 
 // positionedAt is the count the probe at k positions at: k, or the first count past a near prefix not yet passed.
@@ -661,27 +556,14 @@ func positionedAt(plan *splitPlan, k uint64) uint64 {
 	return k
 }
 
-// curveOutAt is the curve's output for a residual net as the sweep prices it: nothing for nothing.
-//
-// port of UniPoolPairSweepPlan._curveOutAt.
-func curveOutAt(ctx *sweepCtx, p *sweepPass, net *uint256.Int) (uint256.Int, bool) {
-	if net.IsZero() {
-		return zero, true
-	}
-	return curve.TryGetDy(&p.Curve, ctx.InCoin, ctx.OutCoin, net)
-}
-
 // projectTo extends the full-fill projection to count candidates through quoteFillTick under the unbounded flow.
 //
 // port of UniPoolPairSweepPlan._projectTo.
 func (x *call) projectTo(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, count uint64) {
 	for plan.Projected < count {
 		j := plan.Projected
-		x.quoteFillTick(ctx, side, tickAt(ticks, plan.Start+j), &plan.Prices[j], &plan.Proj)
+		x.quoteFillTick(ctx, side, ticks[j], &plan.Prices[j], &plan.Proj)
 		plan.CumW[j] = fp.Sub(&unboundedFlow, &plan.Proj.InRemaining)
-		if plan.Inverse {
-			plan.CumF[j] = plan.Proj.Res.TakerOut
-		}
 		plan.Projected++
 	}
 }
@@ -690,19 +572,18 @@ func (x *call) projectTo(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPl
 //
 // port of UniPoolPairSweepPlan._quoteFillTick.
 func (x *call) quoteFillTick(ctx *sweepCtx, side uint8, tick int32, b *uint256.Int, p *sweepPass) {
-	versions := x.s.Exec[side].load(tick)
-	x.quoteSubBucket(&versions, ctx, side, tick, b, p, false)
-	x.quoteSubBucket(&versions, ctx, side, tick, b, p, true)
+	t := x.s.Exec[side].at(tick)
+	x.quoteSubBucket(ctx, side, &t.Dead, b, p, false)
+	x.quoteSubBucket(ctx, side, &t.Lent, b, p, true)
 }
 
-// quoteSubBucket is fillSubBucket's view twin: the shared priceSubBucket decisions, then the pass bookkeeping alone
-// (the budgets consumed as the fill consumes them, the custody, principal and growth carried on the result).
+// quoteSubBucket is fillSubBucket's view twin: the shared priceSubBucket decisions, then the budgets consumed as the fill
+// consumes them.
 //
 // port of UniPoolPairSweepPlan._quoteSubBucket.
-func (x *call) quoteSubBucket(versions *uint256.Int, ctx *sweepCtx, side uint8, tick int32, b *uint256.Int,
-	p *sweepPass, isLent bool) {
+func (x *call) quoteSubBucket(ctx *sweepCtx, side uint8, sb *SubBucket, b *uint256.Int, p *sweepPass, isLent bool) {
 	var o orderFill
-	bucket, f, _ := x.priceSubBucket(versions, ctx, side, tick, b, p, isLent, &o)
+	f := x.priceSubBucket(ctx, side, sb, b, p, isLent, &o)
 	// a sub-bucket filled whole, or empty, fills alike under any flow at or above its cost
 	if !f.Filled {
 		if !f.Empty {
@@ -713,13 +594,8 @@ func (x *call) quoteSubBucket(versions *uint256.Int, ctx *sweepCtx, side uint8, 
 	if !o.FilledInput.Eq(&o.Combined) {
 		p.UnderFilled = true
 	}
-	custodyDebit, yieldPrincipalFilled, growthBooked, _ := consumeFillBudgets(bucket, &o, p, isLent)
-	p.Res.CustodyDebit = fp.Add(&p.Res.CustodyDebit, &custodyDebit)
-	p.Res.LentPrincipalFilled = fp.Add(&p.Res.LentPrincipalFilled, &yieldPrincipalFilled)
-	p.Res.GrowthBooked = fp.Add(&p.Res.GrowthBooked, &growthBooked)
-	p.Res.TakerOut = fp.Add(&p.Res.TakerOut, &o.FilledInput)
+	consumeFillBudgets(&sb.Bucket, &o, p, isLent)
 	p.InRemaining = fp.Sub(&p.InRemaining, &f.FlowUsed)
-	p.Res.MakerFeeReserved = fp.Add(&p.Res.MakerFeeReserved, &o.MakerFee)
 }
 
 // curveInputToPrice is the net raw IN input that moves the planning curve's spot to b (zero when already past it), and
@@ -908,14 +784,14 @@ func adoptBracket(memo *curve.Bracket, solved curve.Bracket) {
 //
 // port of UniPoolPairSweepPlan._setBracketLo.
 func setBracketLo(ctx *sweepCtx, c *curve.State) {
-	ctx.BracketLo, _, ctx.PLoPwad = curve.BracketLo(&c.Ann, &c.Gamma, &c.D)
+	ctx.BracketLo, ctx.PLoPwad = curve.BracketLo(&c.Ann, &c.Gamma, &c.D)
 }
 
 // setBracketHi writes the bracket's upper end and its price into ctx.
 //
 // port of UniPoolPairSweepPlan._setBracketHi.
 func setBracketHi(ctx *sweepCtx, c *curve.State) {
-	ctx.BracketHi, _, ctx.PHiPwad = curve.BracketHi(&c.Ann, &c.Gamma, &c.D)
+	ctx.BracketHi, ctx.PHiPwad = curve.BracketHi(&c.Ann, &c.Gamma, &c.D)
 }
 
 // inBracket reports pLo <= target <= pHi, solving a bracket end only when no certificate places the target past it.
@@ -996,7 +872,7 @@ func beyondReach(ctx *sweepCtx, target *uint256.Int) bool {
 // port of UniPoolPairSweepPlan._liveCert.
 func liveCert(ctx *sweepCtx, p *sweepPass) {
 	c := &p.Curve
-	if p.ReserveD.IsZero() || !p.ReserveD.Eq(&c.D) || ctx.Spot0.IsZero() || ctx.Spot0.Eq(&maxUint256) {
+	if p.ReserveD.IsZero() || !p.ReserveD.Eq(&c.D) || ctx.Spot0.IsZero() || ctx.Spot0.Eq(&fp.MaxUint256) {
 		return
 	}
 	x0 := fp.Mul(&c.Reserve0, &c.Precision0)
@@ -1006,7 +882,7 @@ func liveCert(ctx *sweepCtx, p *sweepPass) {
 	// in-path targets lie past spot0 in the travel direction: its own target bounds them on the near side
 	spotTarget := targetPwad(&ctx.Spot0, &c.PriceScale)
 	if ctx.IsToken0Out {
-		hi := fp.Mul(&c.D, &bracketHiMul)
+		hi := fp.Mul(&c.D, &curve.BracketHiMul)
 		margin := fp.Div(&hi, &certMarginDiv)
 		bound := fp.Sub(&hi, &margin)
 		if !x0.Gt(&bound) {
@@ -1017,7 +893,7 @@ func liveCert(ctx *sweepCtx, p *sweepPass) {
 			}
 		}
 	} else {
-		dl := fp.Div(&c.D, &bracketLoDiv)
+		dl := fp.Div(&c.D, &curve.BracketLoDiv)
 		lo := fp.Max(&dl, &floor)
 		margin := fp.Div(&lo, &certMarginDiv)
 		bound := fp.Add(&lo, &margin)
@@ -1025,31 +901,4 @@ func liveCert(ctx *sweepCtx, p *sweepPass) {
 			ctx.CertAbove = spotTarget
 		}
 	}
-}
-
-// clampToBound clamps a candidate price to the sweep's bound: a falling sweep floors at it, a rising one caps at it.
-//
-// port of UniPoolPairSweepPlan._clampToBound.
-func clampToBound(ctx *sweepCtx, targetPrice *uint256.Int) uint256.Int {
-	if ctx.IsToken0Out {
-		if targetPrice.Lt(&ctx.BoundPrice) {
-			return ctx.BoundPrice
-		}
-		return *targetPrice
-	}
-	if targetPrice.Gt(&ctx.BoundPrice) {
-		return ctx.BoundPrice
-	}
-	return *targetPrice
-}
-
-// sizeArrays is _openPlan's `plan_.prices = new uint256[](n)` with cumW's room (the
-// count openPlan cuts cumW to never exceeds n): the caller's two zeroed buffers of one length, cut to n where they
-// hold it (a re-slice of the plan's own fields, so planSplit's stack buffers do not escape), else two new zero arrays.
-func (plan *splitPlan) sizeArrays(n uint64) {
-	if n <= uint64(len(plan.Prices)) {
-		plan.Prices, plan.CumW = plan.Prices[:n], plan.CumW[:n]
-		return
-	}
-	plan.Prices, plan.CumW = make([]uint256.Int, n), make([]uint256.Int, n)
 }

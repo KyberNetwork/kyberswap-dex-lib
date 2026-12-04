@@ -6,9 +6,8 @@ import (
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 )
 
-// The pure part of UniPoolPairPriceEma: the swap's execution
-// basis (effective reserves reconstructed at the consumed band anchor, fast tier then bisection), the walk-end
-// spot and anchor, and the classified solve of a reserve pair. No `unchecked` block: every operator is checked.
+// The pure part of UniPoolPairPriceEma: the swap's execution basis (effective reserves reconstructed at the consumed band
+// anchor), the walk-end spot and anchor, and the classified solve of a reserve pair.
 
 // SpotFromGetP is the marginal spot in the band's orientation, getP·priceScale/WAD, rounded up or down.
 //
@@ -25,7 +24,7 @@ func SpotFromGetP(getPWad, priceScale *uint256.Int, roundUp bool) uint256.Int {
 //
 // port of UniPoolPairPriceEma._walkEndSpot.
 func WalkEndSpot(c *State, isToken0Out bool) uint256.Int {
-	p := getPOnCachedD(c)
+	p := GetPOnCachedD(c)
 	return SpotFromGetP(&p, &c.PriceScale, !isToken0Out)
 }
 
@@ -54,10 +53,10 @@ func BasisInDomain(c *State) bool {
 	return !c.D.Lt(MinD) && !c.D.Gt(MaxD) && !c.Reserve0.IsZero() && !c.Reserve1.IsZero()
 }
 
-// getPOnCachedD is the value-unit get_p of c's raw reserves on its cached d.
+// GetPOnCachedD is the value-unit get_p of c's raw reserves on its cached d.
 //
 // port of UniPoolPairPriceEma._getPOnCachedD.
-func getPOnCachedD(c *State) uint256.Int {
+func GetPOnCachedD(c *State) uint256.Int {
 	v0, v1 := ValueBalances(c)
 	return GetP(&c.Ann, &c.Gamma, &v0, &v1, &c.D)
 }
@@ -100,15 +99,13 @@ func ApplyExecutionBasis(c *State, isToken0Out bool, pick *uint256.Int) (rebased
 	r0 := fp.Div(&x0, &c.Precision0)
 	r1 := fp.FullMulDiv(&x1, wad, &c.PriceScale)
 	r1 = fp.Div(&r1, &c.Precision1)
-	if r0.IsZero() || r1.IsZero() || r0.Gt(&maxUint128) || r1.Gt(&maxUint128) {
+	if r0.IsZero() || r1.IsZero() || r0.Gt(&fp.MaxUint128) || r1.Gt(&fp.MaxUint128) {
 		return false
 	}
 	c.Reserve0 = r0
 	c.Reserve1 = r1
 	return true
 }
-
-var maxUint128 = func() uint256.Int { var z uint256.Int; z.Sub(&twoPow128, &one); return z }()
 
 // ReconstructBasis is the effective value-unit reserves at targetP on the live D: the fast tier warm-started from
 // the live balance product, the canonical bisection on a miss.
@@ -123,10 +120,7 @@ func ReconstructBasis(c *State, favorCredit bool, targetP *uint256.Int) (bool, u
 	if ok, x0, x1, _ := TryFastReconstruct(&c.Ann, &c.Gamma, &c.D, targetP, favorCredit, &uWarm); ok {
 		return ok, x0, x1
 	}
-	if favorCredit {
-		return TryReconstructForCredit(&c.Ann, &c.Gamma, &c.D, targetP)
-	}
-	return TryReconstructForDebt(&c.Ann, &c.Gamma, &c.D, targetP)
+	return tryReconstruct(&c.Ann, &c.Gamma, &c.D, targetP, favorCredit)
 }
 
 // ValueBalances is c's reserves in the value unit: (reserve0·precision0, reserve1·precision1·priceScale/WAD).
@@ -161,10 +155,4 @@ func SolveDAndSpot(ann, gamma, value0, value1, dCandidate *uint256.Int) (status 
 		return OutOfBounds, zero, zero
 	}
 	return Priced, d, GetP(ann, gamma, value0, value1, &d)
-}
-
-// GetPOnCachedD is getPOnCachedD for the storage-bound callers outside this package (sweepBasis,
-// UniPoolPairPriceEma). It adds no arithmetic: the port is getPOnCachedD above.
-func GetPOnCachedD(c *State) uint256.Int {
-	return getPOnCachedD(c)
 }

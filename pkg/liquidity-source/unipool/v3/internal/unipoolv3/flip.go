@@ -1,29 +1,21 @@
 package unipoolv3
 
 import (
-	"slices"
-	"sort"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/execmath"
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
 // UniPoolPairFlip: a filled order that rests again, flipped, on the other grid at the same tick.
 
-// flipLeg is UniPoolPairFlip.Leg: one cell leg as a flip books into it. Value is left zero
-// by every swap path (_readPotLeg); the deposit path that fills it is not ported.
+// flipLeg is UniPoolPairFlip.Leg: one cell leg as a flip books into it.
 type flipLeg struct {
-	Value     uint256.Int
 	PotNorm   uint256.Int
 	Factor    uint256.Int
-	Version   uint64 // uint232, a 60-bit leg
 	FreshOpen bool
 	Tag       uint8
 	IsToken0  bool
-	KeepIdle  bool
 }
 
 // flipOnFill splits a dead fill's reserved output (makerOutput + makerFee) by norm between the cell's pot and the
@@ -50,19 +42,14 @@ func (x *call) flipOnFill(b *ExecBucket, isToken0Out bool, tick int32, reservedO
 	leg := x.readPotLeg(!isToken0Out, tick)
 	norm := x.normFor(&leg, &flipped)
 	x.book(tick, &leg, &flipped, &norm)
-	// uint128 value = flipped_.toUint128(): the OrderFlipped event's, checked
-	fp.ToUint128(&flipped)
 	return flipped, kept
 }
 
-// normFor is the pot norm amount books on leg at its factor; zero parks it in idle: a leg kept idle, or a pot opened
-// below the side's minimum.
+// normFor is the pot norm amount books on leg at its factor; zero leaves it idle in the cell: a pot opened below the
+// side's minimum.
 //
 // port of UniPoolPairFlip._normFor.
 func (x *call) normFor(leg *flipLeg, amount *uint256.Int) uint256.Int {
-	if leg.KeepIdle {
-		return zero
-	}
 	// round down: the pot never rests above what entered
 	norm := execmath.Normalize(amount, &leg.Factor)
 	if leg.PotNorm.IsZero() {
@@ -75,20 +62,18 @@ func (x *call) normFor(leg *flipLeg, amount *uint256.Int) uint256.Int {
 }
 
 // readPotLeg reads one cell leg's pot (on the side's dead sub-bucket at its current version) and the factor a booking
-// would normalize at, its Value left zero.
+// would normalize at.
 //
 // port of UniPoolPairFlip._readPotLeg.
 func (x *call) readPotLeg(isToken0 bool, tick int32) (leg flipLeg) {
-	g := &x.s.Exec[sideOf(isToken0)]
-	leg.IsToken0 = isToken0
-	leg.Version, leg.Tag = g.read(tick, false)
+	dead := &x.s.Exec[sideOf(isToken0)].at(tick).Dead
+	leg.IsToken0, leg.Tag = isToken0, dead.Tag
 	// an untagged slot registered nothing at its version, a drained one holds no member nor pot: both open at RAY
 	if leg.Tag == 0 || leg.Tag&execmath.SlotDrained != 0 {
 		leg.FreshOpen, leg.Factor = true, *fp.RAY
 		return leg
 	}
-	// a tagged leg is a tick the grid holds (its version word is not zero)
-	b := &g.sub(tick, false).Bucket
+	b := &dead.Bucket
 	if leg.Tag&execmath.SlotPot != 0 {
 		leg.PotNorm = b.PotNorm
 	}
@@ -103,62 +88,36 @@ func (x *call) readPotLeg(isToken0 bool, tick int32) (leg flipLeg) {
 	return leg
 }
 
-// book books amount into the leg's pot (norm) on its side's dead sub-bucket, or into the cell's idle when norm is zero,
-// with its custody in orderBalance; a pot booking re-tags the slot and sets the tick's bitmap bit.
+// book books amount into the leg's pot (norm) on its side's dead sub-bucket, with its custody in orderBalance, re-tags the
+// slot and sets the tick's bitmap bit. A zero norm leaves amount idle in the cell, which no swap reads.
 //
 // port of UniPoolPairFlip._book.
 func (x *call) book(tick int32, leg *flipLeg, amount, norm *uint256.Int) {
-	if amount.IsZero() {
-		return
-	}
 	side := sideOf(leg.IsToken0)
 	t := &x.s.Token[side]
 	// side.orderBalance = (uint256(side.orderBalance) + amount).toUint128()
 	ob := fp.Add(&t.OrderBalance, amount)
 	t.OrderBalance = fp.ToUint128(&ob)
 	if norm.IsZero() {
-		cell := x.cellAt(tick)
-		if leg.IsToken0 {
-			idle := fp.Add(&cell.Idle0, amount)
-			cell.Idle0 = fp.ToUint128(&idle)
-		} else {
-			idle := fp.Add(&cell.Idle1, amount)
-			cell.Idle1 = fp.ToUint128(&idle)
-		}
 		return
 	}
-	g := &x.s.Exec[side]
-	b := &g.sub(tick, false).Bucket
+	e := x.s.Exec[side].edit(tick)
+	b := &e.Dead.Bucket
 	// an untagged or drained slot opens FRESH and a FRESH one stays so
 	fresh := leg.Tag == 0 || leg.Tag&(execmath.SlotDrained|execmath.SlotFresh) != 0
 	if !fresh && leg.FreshOpen {
 		b.RemainingFactor = fp.ToUint128(&leg.Factor)
 	}
-	// `leg.potNorm` is this transaction's read of the same slot, and no fill (so no rescale) runs in between
-	potNorm := fp.Add(&leg.PotNorm, norm)
-	b.PotNorm = potNorm
+	b.PotNorm = fp.Add(&leg.PotNorm, norm)
+	e.Populated = true
+	e.Dead.Tag = execmath.SlotOpen | execmath.SlotPot
 	if fresh {
-		b.assertLiveSlot()
+		e.Dead.Tag |= execmath.SlotFresh
 		// a drained slot's stale accumulator and plain norm are zeroed, unless it drained FRESH: both are zero
-		if leg.Tag == execmath.SlotDrained {
-			b.clearDrained()
-		}
+		b.YieldFillAcc.Clear()
+		b.OrderFixedNorm.Clear()
 	} else {
-		b.joinPot(amount)
-	}
-	tag := execmath.SlotOpen | execmath.SlotPot
-	if fresh {
-		tag |= execmath.SlotFresh
-	}
-	if leg.Tag != tag {
-		g.setTag(tick, false, tag)
-	}
-	bitmapSet(g, tickmath.BitmapIndex(tick))
-	if !fresh {
-		// State.emitExecBucket's reads that can revert (Slot._bucketData, UniPoolPairSlot): the live-slot
-		// assert and the checked orderFixedNorm + potNorm; the event itself is not modelled
-		b.assertLiveSlot()
-		fp.Add(&b.OrderFixedNorm, &b.PotNorm)
+		b.FilledYieldValue = fp.Add(&b.FilledYieldValue, amount)
 	}
 }
 
@@ -170,22 +129,6 @@ func (x *call) minTokenAmount(inputIsToken0 bool) uint256.Int {
 		return x.s.Pair.MinTokenAmount0
 	}
 	return x.s.Pair.MinTokenAmount1
-}
-
-// cellAt is s.flipCell[tick] as a storage pointer: the cell, inserted in tick order when absent (a mapping read of an
-// absent key is the zero cell). The pointer is valid until the next insertion into Cells.
-func (x *call) cellAt(tick int32) *FlipCell {
-	if !x.ownsCells {
-		x.s.Cells, x.ownsCells = slices.Clone(x.s.Cells), true
-	}
-	cells := x.s.Cells
-	i := sort.Search(len(cells), func(i int) bool { return cells[i].Tick >= tick })
-	if i == len(cells) || cells[i].Tick != tick {
-		x.s.Cells = append(x.s.Cells, CellAt{})
-		copy(x.s.Cells[i+1:], x.s.Cells[i:])
-		x.s.Cells[i] = CellAt{Tick: tick}
-	}
-	return &x.s.Cells[i].Cell
 }
 
 // sideOf is the side index of an isToken0 flag.

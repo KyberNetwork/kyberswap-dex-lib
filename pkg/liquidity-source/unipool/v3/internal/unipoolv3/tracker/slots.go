@@ -102,8 +102,6 @@ func tickDataSlot(side int, tick int32, version uint64) uint256.Int {
 	return element(&base, tokenSlotTick, tickID(tick, version))
 }
 
-func flipCellSlot(tick int32) uint256.Int { return element(storageMain, slotFlipCell, tickKey(tick)) }
-
 // leg is a bucket's part of its versions word: a 60-bit version over a 4-bit tag.
 func leg(word *uint256.Int, tick int32, lent bool) (version uint64, tag uint8) {
 	l := word[2*(tick&1)]
@@ -132,12 +130,6 @@ func integer(w *uint256.Int, off, nb int) uint64 {
 	return v.Uint64()
 }
 
-func signedInteger(w *uint256.Int, off, nb int) int64 {
-	v := signed(w, off, nb)
-	return int64(v.Uint64())
-}
+func int24(w *uint256.Int, off int) int32 { return int32(integer(w, off, 3)<<8) >> 8 }
 
-func wordAddress(w *uint256.Int, off int) common.Address {
-	v := field(w, off, 20)
-	return v.Bytes20()
-}
+func wordAddress(w *uint256.Int) common.Address { return w.Bytes20() }

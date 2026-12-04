@@ -12,7 +12,7 @@ import (
 // cache.
 
 // curveSolve is UniPoolPairPriceEma.CurveSolve: one raw solve of a reserve pair. Key is
-// the spot-cache key it ran cold under, its preimage (Set false: the cache served it, the contract's zero key).
+// the spot-cache key it ran cold under (Set false: the cache served it).
 type curveSolve struct {
 	Known       bool
 	Reserve0    uint256.Int // uint128
@@ -20,14 +20,7 @@ type curveSolve struct {
 	Status      curve.Priceability
 	D           uint256.Int
 	LiveSpotWad uint256.Int
-	Key         spotKey
-}
-
-// spotKey is a spot-cache key, keccak256(abi.encode(value0, value1, ann, gamma)) on chain, carried as its preimage:
-// two keys are equal exactly when their preimages are. Set false is the zero key no solve is cached under.
-type spotKey struct {
-	Set                        bool
-	Value0, Value1, Ann, Gamma uint256.Int
+	Key         SpotKey
 }
 
 // calcDecayedPrice is a band anchor decayed linearly toward pSpot over elapsed of a decay window, rounded down.
@@ -36,9 +29,6 @@ type spotKey struct {
 func calcDecayedPrice(price, pSpot, elapsed, decay *uint256.Int) uint256.Int {
 	if !elapsed.Lt(decay) {
 		return *pSpot
-	}
-	if elapsed.IsZero() {
-		return *price
 	}
 	// pSpot > price ? price + (pSpot - price).fullMulDiv(elapsed, decay) : price - (price - pSpot).fullMulDiv(…)
 	if pSpot.Gt(price) {
@@ -52,67 +42,23 @@ func calcDecayedPrice(price, pSpot, elapsed, decay *uint256.Int) uint256.Int {
 }
 
 // advanceBand decays both anchors toward the committed spot and clamps them one way, once per block: skipped at
-// elapsed 0 or before the first mint (classified false), and on an unpriceable curve (spot 0). It writes
-// s.priceBuy and s.priceSell, and the spot cache through its one solve.
+// elapsed 0 or before the first mint, and on an unpriceable curve. It writes s.priceBuy and s.priceSell, and the spot
+// cache through its one solve.
 //
 // port of UniPoolPairPriceEma._advanceBand.
-func (x *call) advanceBand(elapsed *uint256.Int) (classified bool, status curve.Priceability, spot uint256.Int) {
+func (x *call) advanceBand(elapsed *uint256.Int) {
 	p := &x.s.Pair
 	if elapsed.IsZero() || p.InvariantD.IsZero() {
-		return false, curve.Priced, zero
+		return
 	}
 	c := x.curveFromStorage()
-	solved, _, getP := x.solveCommittedCached(&c)
-	status, spot = spotOf(solved, &getP, &c.PriceScale, false)
-	classified = true
+	status, getP := x.solveCommittedCached(&c)
+	status, spot := spotOf(status, &getP, &c.PriceScale, false)
 	if status != curve.Priced {
-		return classified, status, zero
+		return
 	}
 	decay := word(p.PriceDecay)
 	p.PriceBuy, p.PriceSell = decayBand(&p.PriceBuy, &p.PriceSell, &spot, elapsed, &decay)
-	return classified, status, spot
-}
-
-// previewBand is the band as advanceBand would leave it at block.timestamp.
-//
-// port of UniPoolPairPriceEma.previewBand.
-func (x *call) previewBand() (priceBuy, priceSell uint256.Int) {
-	p := &x.s.Pair
-	priceBuy, priceSell = p.PriceBuy, p.PriceSell
-	// uint256 elapsed = block.timestamp - s.lastUpdateTimestamp
-	now, last := word(x.now), word(p.LastUpdateTimestamp)
-	elapsed := fp.Sub(&now, &last)
-	if elapsed.IsZero() || p.InvariantD.IsZero() {
-		return priceBuy, priceSell
-	}
-	status, spot := x.trySpotCommitted(false)
-	if status != curve.Priced {
-		return priceBuy, priceSell
-	}
-	decay := word(p.PriceDecay)
-	return decayBand(&priceBuy, &priceSell, &spot, &elapsed, &decay)
-}
-
-// previewBandAndGrid is previewBand plus the pair's tick grid.
-//
-// port of UniPoolPairPriceEma._previewBandAndGrid.
-func (x *call) previewBandAndGrid() (priceBuy, priceSell uint256.Int, grid TickGrid) {
-	p := &x.s.Pair
-	priceBuy, priceSell = p.PriceBuy, p.PriceSell
-	last := word(p.LastUpdateTimestamp)
-	grid = p.TickGrid
-	now := word(x.now)
-	elapsed := fp.Sub(&now, &last)
-	if elapsed.IsZero() || p.InvariantD.IsZero() {
-		return priceBuy, priceSell, grid
-	}
-	status, spot := x.trySpotCommitted(false)
-	if status != curve.Priced {
-		return priceBuy, priceSell, grid
-	}
-	decay := word(p.PriceDecay)
-	priceBuy, priceSell = decayBand(&priceBuy, &priceSell, &spot, &elapsed, &decay)
-	return priceBuy, priceSell, grid
 }
 
 // decayBand is the band advance's arithmetic: each anchor decayed toward spot, then priceBuy raised to at least it
@@ -135,8 +81,8 @@ func decayBand(priceBuy, priceSell, spot, elapsed, decay *uint256.Int) (uint256.
 // and the pre-swap spot or a one-sided drain's sentinel.
 //
 // port of UniPoolPairPriceEma.sweepBasis, with _copyRaw as a value copy.
-func (x *call) sweepBasis(c *curve.State, isToken0Out bool, priceBuy, priceSell *uint256.Int) (basis curve.State,
-	reserveD uint256.Int, spotOk bool, spot uint256.Int) {
+func (x *call) sweepBasis(c *curve.State, isToken0Out bool) (basis curve.State, reserveD uint256.Int, spotOk bool,
+	spot uint256.Int) {
 	basis = *c
 	status, d, liveSpotWad := x.trySolveDAndSpot(c)
 	spotOk, spot = spotOrDrainSentinel(c, status, &liveSpotWad)
@@ -152,9 +98,9 @@ func (x *call) sweepBasis(c *curve.State, isToken0Out bool, priceBuy, priceSell 
 	if !c.D.Eq(&d) {
 		getP = curve.GetPOnCachedD(c)
 	}
-	anchor := priceBuy
+	anchor := &x.s.Pair.PriceBuy
 	if isToken0Out {
-		anchor = priceSell
+		anchor = &x.s.Pair.PriceSell
 	}
 	pick := curve.ExecutionPick(&getP, &c.PriceScale, isToken0Out, anchor)
 	if !pick.IsZero() && curve.ApplyExecutionBasis(&basis, isToken0Out, &pick) {
@@ -163,25 +109,22 @@ func (x *call) sweepBasis(c *curve.State, isToken0Out bool, priceBuy, priceSell 
 	return basis, reserveD, spotOk, spot
 }
 
-// spotWadAndD is the live marginal spot on the committed reserves and the D the same solve produced; it reverts
-// CryptoSwapInvalidInput on an unpriceable curve.
+// spotWad is the live marginal spot on the committed reserves, rounded down; it reverts CryptoSwapInvalidInput on an
+// unpriceable curve.
 //
 // port of UniPoolPairPriceEma.spotWadAndD.
-func (x *call) spotWadAndD(roundUp bool) (spot, d uint256.Int) {
-	c := x.curveFromStorage()
-	solved, solvedD, liveSpotWad := x.trySolveCommitted(&c)
-	status, spot := spotOf(solved, &liveSpotWad, &c.PriceScale, roundUp)
+func (x *call) spotWad() uint256.Int {
+	status, spot := x.trySpotCommitted()
 	if status != curve.Priced {
 		revert.Throw(revert.ErrCryptoSwapInvalidInput)
 	}
-	return spot, solvedD
+	return spot
 }
 
 // projectedSolve is the raw solve of hypothetical pricing reserves, served from the spot cache when that state was
 // already solved; its Key is set only when it ran cold.
 //
-// port of UniPoolPairPriceEma.projectedSolve and _projectedSolve: the public twin only names the pair's storage.
-// reserve0 and reserve1 are uint128.
+// port of UniPoolPairPriceEma.projectedSolve.
 func (x *call) projectedSolve(reserve0, reserve1 *uint256.Int) (solve curveSolve) {
 	c := x.projectedCurve(reserve0, reserve1)
 	value0, value1 := curve.ValueBalances(&c)
@@ -213,13 +156,20 @@ func (x *call) projectedCurve(reserve0, reserve1 *uint256.Int) curve.State {
 	}
 }
 
-// trySpotCommitted is the committed reserves' spot, their solved checkpoint verified in place of a re-solve.
+// trySpotCommitted is the committed reserves' spot, rounded down, their solved checkpoint verified in place of a
+// re-solve.
 //
-// port of UniPoolPairPriceEma._trySpotCommitted.
-func (x *call) trySpotCommitted(roundUp bool) (curve.Priceability, uint256.Int) {
+// port of UniPoolPairPriceEma._trySpotCommitted and _trySolveCommitted.
+func (x *call) trySpotCommitted() (curve.Priceability, uint256.Int) {
 	c := x.curveFromStorage()
-	solved, _, liveSpotWad := x.trySolveCommitted(&c)
-	return spotOf(solved, &liveSpotWad, &c.PriceScale, roundUp)
+	value0, value1 := curve.ValueBalances(&c)
+	key := spotCacheKey(&c.Ann, &c.Gamma, &value0, &value1)
+	hit, status, _, liveSpotWad := x.cachedSpotSolve(&key)
+	if !hit {
+		candidate := x.solvedCheckpoint(&c.Ann, &c.Gamma)
+		status, _, liveSpotWad = curve.SolveDAndSpot(&c.Ann, &c.Gamma, &value0, &value1, &candidate)
+	}
+	return spotOf(status, &liveSpotWad, &c.PriceScale, false)
 }
 
 // spotOf is a solved state's band-orientation spot: zero unless Priced, and OutOfBounds for a priced state whose
@@ -249,7 +199,7 @@ func spotOrDrainSentinel(c *curve.State, status curve.Priceability, liveSpotWad 
 		if c.Reserve0.IsZero() {
 			return true, zero
 		}
-		return true, maxUint256
+		return true, fp.MaxUint256
 	}
 	return false, zero
 }
@@ -258,17 +208,7 @@ func spotOrDrainSentinel(c *curve.State, status curve.Priceability, liveSpotWad 
 //
 // port of UniPoolPairPriceEma._curveFromStorage.
 func (x *call) curveFromStorage() curve.State {
-	ann, gamma := x.currentAGamma()
-	p := &x.s.Pair
-	return curve.State{
-		Ann:        ann,
-		Gamma:      gamma,
-		PriceScale: p.PriceScale,
-		Precision0: word(p.Precision0),
-		Precision1: word(p.Precision1),
-		Reserve0:   x.s.Token[0].PricingReserve,
-		Reserve1:   x.s.Token[1].PricingReserve,
-	}
+	return x.projectedCurve(&x.s.Token[0].PricingReserve, &x.s.Token[1].PricingReserve)
 }
 
 // solveValuesCached is the classified cold solve of value-unit balances, from the spot cache on a hit, written to
@@ -318,68 +258,43 @@ func (x *call) trySolveDAndSpot(c *curve.State) (curve.Priceability, uint256.Int
 	return status, d, liveSpotWad
 }
 
-// trySolveCommitted is trySolveDAndSpot on the committed reserves: a miss verifies the solved checkpoint instead of
-// re-solving.
-//
-// port of UniPoolPairPriceEma._trySolveCommitted.
-func (x *call) trySolveCommitted(c *curve.State) (curve.Priceability, uint256.Int, uint256.Int) {
-	value0, value1 := curve.ValueBalances(c)
-	key := spotCacheKey(&c.Ann, &c.Gamma, &value0, &value1)
-	if hit, status, d, liveSpotWad := x.cachedSpotSolve(&key); hit {
-		return status, d, liveSpotWad
-	}
-	candidate := x.solvedCheckpoint(&c.Ann, &c.Gamma)
-	return curve.SolveDAndSpot(&c.Ann, &c.Gamma, &value0, &value1, &candidate)
-}
-
-// solveCommittedCached is trySolveCommitted writing a miss into the spot cache.
+// solveCommittedCached is the classified solve of the committed reserves, their solved checkpoint verified in place of a
+// re-solve, from the spot cache on a hit, written to it on a miss.
 //
 // port of UniPoolPairPriceEma._solveCommittedCached.
-func (x *call) solveCommittedCached(c *curve.State) (curve.Priceability, uint256.Int, uint256.Int) {
+func (x *call) solveCommittedCached(c *curve.State) (curve.Priceability, uint256.Int) {
 	x.work.SpotReads++
 	value0, value1 := curve.ValueBalances(c)
 	key := spotCacheKey(&c.Ann, &c.Gamma, &value0, &value1)
-	if hit, status, d, liveSpotWad := x.cachedSpotSolve(&key); hit {
-		return status, d, liveSpotWad
+	if hit, status, _, liveSpotWad := x.cachedSpotSolve(&key); hit {
+		return status, liveSpotWad
 	}
 	candidate := x.solvedCheckpoint(&c.Ann, &c.Gamma)
 	status, d, liveSpotWad := curve.SolveDAndSpot(&c.Ann, &c.Gamma, &value0, &value1, &candidate)
 	x.setSpotCache(&key, status, &d, &liveSpotWad)
-	return status, d, liveSpotWad
+	return status, liveSpotWad
 }
 
-// setSpotCache writes the transaction's spot cache (the four SPOT_CACHE_*_TSLOT words, UniPoolPairPriceEma).
+// setSpotCache writes the transaction's spot cache.
 //
 // port of UniPoolPairPriceEma._setSpotCache.
-func (x *call) setSpotCache(key *spotKey, status curve.Priceability, d, liveSpotWad *uint256.Int) {
-	x.s.Tx.SpotCache = SpotCache{
-		Set:         true,
-		Value0:      key.Value0,
-		Value1:      key.Value1,
-		Ann:         key.Ann,
-		Gamma:       key.Gamma,
-		Status:      status,
-		D:           *d,
-		LiveSpotWad: *liveSpotWad,
-	}
+func (x *call) setSpotCache(key *SpotKey, status curve.Priceability, d, liveSpotWad *uint256.Int) {
+	x.s.Tx.SpotCache = SpotCache{Key: *key, Status: status, D: *d, LiveSpotWad: *liveSpotWad}
 }
 
-// spotCacheKey is the spot cache's key: the solve's complete input, as its preimage.
+// spotCacheKey is the spot cache's key.
 //
-// port of UniPoolPairPriceEma._spotCacheKey: keccak256(abi.encode(value0, value1,
-// ann, gamma)) is kept as (value0, value1, ann, gamma), equal exactly when the hash is.
-func spotCacheKey(ann, gamma, value0, value1 *uint256.Int) spotKey {
-	return spotKey{Set: true, Value0: *value0, Value1: *value1, Ann: *ann, Gamma: *gamma}
+// port of UniPoolPairPriceEma._spotCacheKey.
+func spotCacheKey(ann, gamma, value0, value1 *uint256.Int) SpotKey {
+	return SpotKey{Set: true, Value0: *value0, Value1: *value1, Ann: *ann, Gamma: *gamma}
 }
 
 // cachedSpotSolve reads the spot cache: a hit only when it holds exactly key's state.
 //
 // port of UniPoolPairPriceEma._cachedSpotSolve.
-func (x *call) cachedSpotSolve(key *spotKey) (hit bool, status curve.Priceability, d, liveSpotWad uint256.Int) {
+func (x *call) cachedSpotSolve(key *SpotKey) (hit bool, status curve.Priceability, d, liveSpotWad uint256.Int) {
 	sc := &x.s.Tx.SpotCache
-	// an empty cache holds the zero key, which no keccak256 of a preimage equals
-	if !sc.Set || !key.Set || !sc.Value0.Eq(&key.Value0) || !sc.Value1.Eq(&key.Value1) || !sc.Ann.Eq(&key.Ann) ||
-		!sc.Gamma.Eq(&key.Gamma) {
+	if sc.Key != *key {
 		return false, curve.Priced, zero, zero
 	}
 	return true, sc.Status, sc.D, sc.LiveSpotWad

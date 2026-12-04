@@ -35,11 +35,6 @@ var tickSources = [...]tickSource{
 	{event: "ExecBucketPotUpdated", topic0: common.HexToHash("0x858216cbc382e424c492c3b39a45dbfd27887bcc82930bb50ae28978f529702a"), topic: 1, tickID: true},
 	{event: "ExecBucketRescaled", topic0: common.HexToHash("0xac7a3699988146912f9166691bdff07bcfeab5c1772b38d01f2379f38f9eae6f"), topic: 1, tickID: true},
 	{event: "OutputOwedUpdated", topic0: common.HexToHash("0xf86e391df3a663b688d609739c387bbbb6ee22aa5df83c2cfd7370502324f555"), topic: 1, tickID: true},
-	{event: "Loan", topic0: common.HexToHash("0x4cc7f6c42ec84b62c3057f7f9ed115f8aaa209b70cd7bdcd3adc058c5577c76a"), word: 1, tickID: true},
-	{event: "LoanTickMoved", topic0: common.HexToHash("0xe77b445d07825d0f3788917f7b407cbcac7d5e66a8b53a2a2b86c82978fb7f9b"), word: 1, tickID: true},
-	{event: "LoanTickMoved", topic0: common.HexToHash("0xe77b445d07825d0f3788917f7b407cbcac7d5e66a8b53a2a2b86c82978fb7f9b"), word: 2, tickID: true},
-	{event: "LiquidatedTick", topic0: common.HexToHash("0x8387e95489ab43aa5cd9a263a3f786386f79ce27a123e4cffce8615a61f33bec"), topic: 1, tickID: true},
-	{event: "TickDataUpdated", topic0: common.HexToHash("0x98bfd36fcc5b1ec045bb0a24b74faf8335a033487788d7608722bd00380fc4fc"), topic: 1, tickID: true},
 }
 
 // tickTopics are the topics of the tick-naming events, each once.
@@ -77,28 +72,27 @@ func tickOfLog(l *types.Log) ([]int32, error) {
 	return ticks, nil
 }
 
-// tickWalk is what a read knows of the ticks: the candidates, and from the words read so far, each bitmap's set ticks.
+// tickWalk is what a read knows of the ticks: the candidates for limit orders, and from the words read so far, the ticks
+// set in each side's two bitmaps.
 type tickWalk struct {
-	cands []int32
-	bits  [2][2][]int32 // per side: the exec bitmap's set ticks, then the loan bitmap's
+	cands       []int32
+	exec, loans [2][]int32
 }
 
-// ticks are the ticks known so far, whose cells and loans are read on both sides, and exec those whose exec buckets
-// are: the same ones and the ticks sharing their version words.
-func (t *tickWalk) ticks() (ticks, exec []int32) {
-	ticks = union(t.cands, t.bits[0][0], t.bits[0][1], t.bits[1][0], t.bits[1][1])
+// ticks are the limit-order ticks known so far, and those ones with the ticks sharing their version words.
+func (t *tickWalk) ticks() (ticks, shared []int32) {
+	ticks = union(t.cands, t.exec[0], t.exec[1])
 	for _, tick := range ticks {
-		exec = append(exec, tick, tick^1)
+		shared = append(shared, tick, tick^1)
 	}
-	return ticks, union(exec)
+	return ticks, union(shared)
 }
 
-// slots are the slots to read next: the bitmap words below the ones read, and for every tick known, its first reads
-// (the exec version word of both sides, the cell, the loan version of each side), then, once those are read, its
-// buckets and loan data at the versions they hold.
+// slots are the slots to read next: the bitmap words below the ones read, and for every tick known, its version word,
+// then, once it is read, its buckets or its loans at the version they are at.
 func (t *tickWalk) slots(w *words) []uint256.Int {
 	out := t.bitmaps(w)
-	ticks, exec := t.ticks()
+	_, exec := t.ticks()
 	span := func(first uint256.Int, n uint64) {
 		for k := range n {
 			out = append(out, add(&first, k))
@@ -115,16 +109,13 @@ func (t *tickWalk) slots(w *words) []uint256.Int {
 				span(execBucketSlot(side, false, tick, dead), bucketWords)
 			}
 		}
-		for _, tick := range ticks {
+		for _, tick := range t.loans[side] {
 			version := tickVersionSlot(side, tick)
 			span(version, 1)
 			if w.has(&version) {
 				span(tickDataSlot(side, tick, w.word(&version).Uint64()), tickDataWords)
 			}
 		}
-	}
-	for _, tick := range ticks {
-		span(flipCellSlot(tick), cellWords)
 	}
 	slices.SortFunc(out, func(a, b uint256.Int) int { return a.Cmp(&b) })
 	return slices.DeleteFunc(slices.Compact(out), func(s uint256.Int) bool { return w.has(&s) })
@@ -143,54 +134,37 @@ func (t *tickWalk) bitmaps(w *words) (slots []uint256.Int) {
 		}
 		return set
 	}
-	for side := range 2 {
-		for kind := range 2 {
-			base := bitmapBase(side, kind == 0)
-			t.bits[side][kind] = nil
-			for _, region := range append(bits(add(&base, bitmapSlotTop)), homeRegion) {
-				for _, mid := range bits(add(&base, bitmapSlotMid+region)) {
-					for _, bit := range bits(element(&base, 0, *uint256.NewInt(region<<8 | mid))) {
-						t.bits[side][kind] = append(t.bits[side][kind], tickOfIndex(region<<16|mid<<8|bit))
-					}
+	ticks := func(base uint256.Int) (set []int32) {
+		for _, region := range append(bits(add(&base, bitmapSlotTop)), homeRegion) {
+			for _, mid := range bits(add(&base, bitmapSlotMid+region)) {
+				for _, bit := range bits(element(&base, 0, *uint256.NewInt(region<<8 | mid))) {
+					set = append(set, tickOfIndex(region<<16|mid<<8|bit))
 				}
 			}
 		}
+		return union(set)
+	}
+	for side := range 2 {
+		t.exec[side], t.loans[side] = ticks(bitmapBase(side, true)), ticks(bitmapBase(side, false))
 	}
 	return slots
 }
 
-// assemble builds the grids and the cells from the words read (every slot slots named is read), ascending by tick. It
-// keeps the ticks a later swap can read: the populated ones, those of a cell and those whose storage is not zero.
+// assemble builds the grids from the words read (every slot slots named is read), ascending by tick.
 func (t *tickWalk) assemble(w *words, st *unipoolv3.State) error {
+	from := func(first uint256.Int) func(uint64) *uint256.Int { return w.from(&first) }
 	ticks, exec := t.ticks()
-	// zero clears once a nonzero word is decoded
-	var zero bool
-	at := func(first uint256.Int) func(uint64) *uint256.Int {
-		return func(k uint64) *uint256.Int {
-			s := add(&first, k)
-			v := w.word(&s)
-			zero = zero && v.IsZero()
-			return v
-		}
-	}
-	for _, tick := range ticks {
-		cell := unipoolv3.CellAt{Tick: tick}
-		zero = true
-		if decodeCell(at(flipCellSlot(tick)), &cell.Cell); !zero {
-			st.Cells = append(st.Cells, cell)
-		}
-	}
 	for side := range 2 {
 		for _, tick := range exec {
 			versions := execVersionsSlot(side, tick)
-			e := unipoolv3.ExecTick{Tick: tick, Populated: slices.Contains(t.bits[side][0], tick)}
-			e.Lent.Version, e.Lent.Tag = leg(w.word(&versions), tick, true)
-			e.Dead.Version, e.Dead.Tag = leg(w.word(&versions), tick, false)
-			zero = e.Lent.Version == 0 && e.Lent.Tag == 0 && e.Dead.Version == 0 && e.Dead.Tag == 0
-			decodeBucket(at(execBucketSlot(side, true, tick, e.Lent.Version)), &e.Lent.Bucket)
-			decodeBucket(at(execBucketSlot(side, false, tick, e.Dead.Version)), &e.Dead.Bucket)
-			isCell := slices.ContainsFunc(st.Cells, func(c unipoolv3.CellAt) bool { return c.Tick == tick })
-			if zero && !e.Populated && !isCell {
+			e := unipoolv3.ExecTick{Tick: tick, Populated: slices.Contains(t.exec[side], tick)}
+			lent, tag := leg(w.word(&versions), tick, true)
+			e.Lent.Tag = tag
+			decodeBucket(from(execBucketSlot(side, true, tick, lent)), &e.Lent.Bucket)
+			dead, tag := leg(w.word(&versions), tick, false)
+			e.Dead.Tag = tag
+			decodeBucket(from(execBucketSlot(side, false, tick, dead)), &e.Dead.Bucket)
+			if (e == unipoolv3.ExecTick{Tick: tick}) {
 				continue
 			}
 			if !slices.Contains(ticks, tick) {
@@ -198,31 +172,22 @@ func (t *tickWalk) assemble(w *words, st *unipoolv3.State) error {
 			}
 			st.Exec[side].Ticks = append(st.Exec[side].Ticks, e)
 		}
-		for _, tick := range ticks {
+		for _, tick := range t.loans[side] {
 			version := tickVersionSlot(side, tick)
-			l := unipoolv3.LoanTick{Tick: tick, Populated: slices.Contains(t.bits[side][1], tick),
-				Version: w.word(&version).Uint64()}
-			zero = l.Version == 0
-			if decodeTickData(at(tickDataSlot(side, tick, l.Version)), &l.Data); !zero || l.Populated {
-				st.Loans[side].Ticks = append(st.Loans[side].Ticks, l)
-			}
+			l := unipoolv3.LoanTick{Tick: tick}
+			decodeTickData(from(tickDataSlot(side, tick, w.word(&version).Uint64())), &l.Data)
+			st.Loans[side] = append(st.Loans[side], l)
 		}
 	}
 	return nil
 }
 
-// heldTicks are the ticks a state holds.
+// heldTicks are the limit-order ticks a state holds.
 func heldTicks(st *unipoolv3.State) (ticks []int32) {
 	for side := range 2 {
 		for _, t := range st.Exec[side].Ticks {
 			ticks = append(ticks, t.Tick)
 		}
-		for _, t := range st.Loans[side].Ticks {
-			ticks = append(ticks, t.Tick)
-		}
-	}
-	for _, c := range st.Cells {
-		ticks = append(ticks, c.Tick)
 	}
 	return ticks
 }

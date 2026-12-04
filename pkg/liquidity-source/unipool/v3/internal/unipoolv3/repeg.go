@@ -38,13 +38,6 @@ type repegCandidate struct {
 	Ok                              bool
 }
 
-// profitBaseline is UniPoolPairRepeg.ProfitBaseline: the profit checkpoint an accrual is
-// measured against.
-type profitBaseline struct {
-	VirtualPrice, XcpProfit uint256.Int
-	RampDebtOpen            bool
-}
-
 // tweakPriceGuarded runs _tweakPrice, then the spread guard on the spot it committed; it returns whether the
 // committed reserves price.
 //
@@ -71,7 +64,7 @@ func (x *call) tweakPrice() (priceable bool, liveSpotWad, priceScale uint256.Int
 	// uint256 margin = p.virtualPrice.zeroFloorSub(s.allowedExtraProfit)
 	allowedExtraProfit := word(p.AllowedExtraProfit)
 	margin := fp.ZeroFloorSub(&pre.VirtualPrice, &allowedExtraProfit)
-	if p.LastStepTimestamp < x.now && !x.parked(true) && !x.parked(false) &&
+	if p.LastStepTimestamp < x.now && x.s.Tx.Parked == [2]bool{} &&
 		profitGatePassed(&margin, &pre.XcpProfit) {
 		var committed bool
 		committed, liveSpotWad, priceScale = x.tryRepeg(&pre)
@@ -93,13 +86,7 @@ func (x *call) runPreamble(pre *repegPreamble) {
 	p := &x.s.Pair
 	pre.PriceScale = p.PriceScale
 	pre.Ann, pre.Gamma = x.currentAGamma()
-	// p_.x0 = uint256(s.token0.pricingReserve) * s.precision0
-	precision0 := word(p.Precision0)
-	pre.X0 = fp.Mul(&x.s.Token[0].PricingReserve, &precision0)
-	// p_.x1 = (uint256(s.token1.pricingReserve) * s.precision1).fullMulDiv(p_.priceScale, WAD)
-	precision1 := word(p.Precision1)
-	x1 := fp.Mul(&x.s.Token[1].PricingReserve, &precision1)
-	pre.X1 = fp.FullMulDiv(&x1, &pre.PriceScale, fp.WAD)
+	pre.X0, pre.X1 = x.committedValues()
 	var status curve.Priceability
 	status, pre.DGiven, pre.LiveSpotWad = x.solveValuesCached(&pre.Ann, &pre.Gamma, &pre.X0, &pre.X1)
 	if status != curve.Priced {
@@ -109,43 +96,31 @@ func (x *call) runPreamble(pre *repegPreamble) {
 	pre.PriceOracle = x.updateOracle(&pre.PriceScale)
 	// s.lastPrices = p_.liveSpotWad.fullMulDiv(p_.priceScale, WAD)
 	p.LastPrices = fp.FullMulDiv(&pre.LiveSpotWad, &pre.PriceScale, fp.WAD)
-	pre.Supply = x.lpSupply()
-	rampDebt := p.FutureAGammaTime
-	pre.VirtualPrice, pre.XcpProfit = x.accrueProfit(&pre.DGiven, &pre.Supply, rampDebt != 0)
+	pre.Supply = p.LpSupply
+	pre.VirtualPrice, pre.XcpProfit = x.accrueProfit(&pre.DGiven, &pre.Supply)
 	p.XcpProfit = pre.XcpProfit
 	x.dischargeRampDebt()
 	pre.Priceable = true
 }
 
-// accrueProfit is accrueProfitFrom against the stored checkpoint, at the committed price scale.
+// accrueProfit is the LP virtual price WAD·xcp(D)/supply + 1 and the profit scaled by its move since the stored
+// checkpoint; it reverts UniPoolPairVirtualPriceDecreased on a decrease while no ramp debt is open.
 //
 // port of UniPoolPairRepeg._accrueProfit.
-func (x *call) accrueProfit(dGiven, supply *uint256.Int, rampDebtOpen bool) (virtualPrice, xcpProfit uint256.Int) {
+func (x *call) accrueProfit(dGiven, supply *uint256.Int) (virtualPrice, xcpProfit uint256.Int) {
 	p := &x.s.Pair
-	base := profitBaseline{VirtualPrice: p.VirtualPrice, XcpProfit: p.XcpProfit, RampDebtOpen: rampDebtOpen}
-	return accrueProfitFrom(&base, &p.PriceScale, dGiven, supply)
-}
-
-// accrueProfitFrom is the LP virtual price WAD·xcp(D)/supply + 1 and the profit scaled by its move; it reverts
-// UniPoolPairVirtualPriceDecreased on a decrease while no ramp debt is open.
-//
-// port of UniPoolPairRepeg._accrueProfitFrom.
-func accrueProfitFrom(base *profitBaseline, priceScale, dGiven, supply *uint256.Int) (virtualPrice,
-	xcpProfit uint256.Int) {
-	oldVirtualPrice := base.VirtualPrice
-	if oldVirtualPrice.IsZero() {
+	if p.VirtualPrice.IsZero() {
 		return *fp.WAD, *fp.WAD
 	}
-	rampDebtOpen := base.RampDebtOpen
 	// virtualPrice_ = WAD * CryptoSwapMath._getXcp(dGiven, priceScale) / supply + 1
-	xcp := curve.GetXcp(dGiven, priceScale)
+	xcp := curve.GetXcp(dGiven, &p.PriceScale)
 	virtualPrice = fp.Mul(fp.WAD, &xcp)
 	virtualPrice = fp.Div(&virtualPrice, supply)
 	virtualPrice = fp.AddU(&virtualPrice, 1)
-	// xcpProfit_ = base.xcpProfit.fullMulDiv(virtualPrice_, oldVirtualPrice)
-	xcpProfit = fp.FullMulDiv(&base.XcpProfit, &virtualPrice, &oldVirtualPrice)
+	// xcpProfit_ = s.xcpProfit.fullMulDiv(virtualPrice_, oldVirtualPrice)
+	xcpProfit = fp.FullMulDiv(&p.XcpProfit, &virtualPrice, &p.VirtualPrice)
 	// require(virtualPrice_ >= oldVirtualPrice || rampDebtOpen, UniPoolPairVirtualPriceDecreased())
-	if virtualPrice.Lt(&oldVirtualPrice) && !rampDebtOpen {
+	if virtualPrice.Lt(&p.VirtualPrice) && p.FutureAGammaTime == 0 {
 		revert.Throw(revert.ErrUniPoolPairVirtualPriceDecreased)
 	}
 	return virtualPrice, xcpProfit
@@ -155,30 +130,12 @@ func accrueProfitFrom(base *profitBaseline, priceScale, dGiven, supply *uint256.
 //
 // port of UniPoolPairRepeg._profitGatePassed.
 func profitGatePassed(value, xcpProfit *uint256.Int) bool {
-	squareHi, squareLo := fullMul(value, value)
-	boundHi, boundLo := fullMul(xcpProfit, fp.WAD)
+	squareHi, squareLo := fp.FullMul(value, value)
+	boundHi, boundLo := fp.FullMul(xcpProfit, fp.WAD)
 	if squareHi.Eq(&boundHi) {
 		return squareLo.Gt(&boundLo)
 	}
 	return squareHi.Gt(&boundHi)
-}
-
-// fullMul is the exact 512-bit product of x and y, Uniswap V3 FullMath's: the residue modulo 2^256 − 1 minus the
-// low limb recovers the high limb, with a borrow when it wrapped.
-//
-// port of UniPoolPairRepeg._fullMul: an `unchecked` block, every operator wrapping.
-func fullMul(x, y *uint256.Int) (hi, lo uint256.Int) {
-	var mm uint256.Int
-	// uint256 mm = mulmod(x, y, type(uint256).max)
-	mm.MulMod(x, y, &maxUint256)
-	// lo_ = x * y
-	lo.Mul(x, y)
-	// hi_ = mm - lo_ - (mm < lo_ ? 1 : 0)
-	hi.Sub(&mm, &lo)
-	if mm.Lt(&lo) {
-		hi.SubUint64(&hi, 1)
-	}
-	return hi, lo
 }
 
 // tryRepeg solves the bounded step toward the oracle and commits it only above break-even with the reserved LP
@@ -195,18 +152,10 @@ func (x *call) tryRepeg(pre *repegPreamble) (committed bool, liveSpotWad, priceS
 	// commit only above break-even AND with the reserved LP profit intact
 	if c.NewVirtualPrice.Gt(fp.WAD) && profitGatePassed(&c.NewVirtualPrice, &pre.XcpProfit) {
 		liveSpotWad = x.commitRepeg(pre, &c)
-		// _emitRepegCommitted(s, priceScaleOld, c.pNew, c.newD, c.newVirtualPrice, p.xcpProfit): event only
 		committed = true
 		priceScale = c.PNew
 	}
 	return committed, liveSpotWad, priceScale
-}
-
-// solveRepegCandidate is solveCandidateFrom on the committed reserves.
-//
-// port of UniPoolPairRepeg._solveRepegCandidate. c is zero on entry, filled in place.
-func (x *call) solveRepegCandidate(pre *repegPreamble, c *repegCandidate) {
-	x.solveCandidateFrom(pre, &x.s.Token[0].PricingReserve, &x.s.Token[1].PricingReserve, c)
 }
 
 // candidatePNew is the bounded step's target scale: a fraction adjustmentStep/norm of the way from the scale to the
@@ -256,7 +205,7 @@ func (x *call) candidatePNew(pre *repegPreamble) uint256.Int {
 // port of UniPoolPairRepeg._maxStep.
 func maxStep(swapPriceToleranceBps uint16) uint256.Int {
 	if swapPriceToleranceBps == maxUint16 {
-		return maxUint256
+		return fp.MaxUint256
 	}
 	// maxStep_ = uint256(swapPriceToleranceBps) * (WAD / BPS) / 2
 	tol := word(uint64(swapPriceToleranceBps))
@@ -277,19 +226,19 @@ func (x *call) validateSpreads(isToken0Out bool, liveSpotWad, priceScale *uint25
 	x.requireSpreadWithinTolerance(isToken0Out, &spot, tolBps)
 }
 
-// solveCandidateFrom solves the step on the given reserves: the candidate scale, the fold domain at it, coin1's
+// solveRepegCandidate solves the step on the committed reserves: the candidate scale, the fold domain at it, coin1's
 // value-unit balance at it from the raw reserve, D re-solved there and the virtual price at it. c.Ok false when no
 // step exists.
 //
-// port of UniPoolPairRepeg._solveCandidateFrom. c is zero on entry, filled in place.
-func (x *call) solveCandidateFrom(pre *repegPreamble, reserve0, reserve1 *uint256.Int, c *repegCandidate) {
+// port of UniPoolPairRepeg._solveRepegCandidate. c is zero on entry, filled in place.
+func (x *call) solveRepegCandidate(pre *repegPreamble, c *repegCandidate) {
 	pNew := x.candidatePNew(pre)
-	if pNew.IsZero() || !x.collateralFoldWithinDomainAt(&pNew, reserve0, reserve1) {
+	if pNew.IsZero() || !x.collateralFoldWithinDomain(&pNew) {
 		return
 	}
 	// x1Candidate = (reserve1 * s.precision1).fullMulDiv(pNew, WAD)
 	precision1 := word(x.s.Pair.Precision1)
-	x1Candidate := fp.Mul(reserve1, &precision1)
+	x1Candidate := fp.Mul(&x.s.Token[1].PricingReserve, &precision1)
 	x1Candidate = fp.FullMulDiv(&x1Candidate, &pNew, fp.WAD)
 	newD, okD := curve.TryGetD(&pre.Ann, &pre.Gamma, &pre.X0, &x1Candidate)
 	if !okD {
@@ -318,4 +267,84 @@ func (x *call) commitRepeg(pre *repegPreamble, c *repegCandidate) uint256.Int {
 	now := word(x.now)
 	p.LastStepTimestamp = fp.ToUint40(&now)
 	return x.cacheSolvedValues(&pre.Ann, &pre.Gamma, &pre.X0, &c.X1, &c.NewD)
+}
+
+// refreshCheckpoint re-solves D at the committed reserves into the spot cache and re-bases the checkpoint and the
+// profit baseline on it, gate-free: the stamp, the oracle advance at the held price, the spot re-anchor, the virtual
+// price and the xcpProfit scaled by its move, then the ramp debt's discharge. An unpriceable solve keeps the checkpoint's
+// values, flags it unsolved and returns false.
+//
+// port of UniPoolPairRepeg.refreshCheckpoint.
+func (x *call) refreshCheckpoint() bool {
+	p := &x.s.Pair
+	ann, gamma := x.currentAGamma()
+	value0, value1 := x.committedValues()
+	status, d, liveSpotWad := x.solveValuesCached(&ann, &gamma, &value0, &value1)
+	if status != curve.Priced || d.Lt(curve.MinD) || d.Gt(curve.MaxD) {
+		p.InvariantDGamma |= checkpointUnsolved
+		return false
+	}
+	x.checkpointD(&d, &ann, &gamma)
+	priceScale := p.PriceScale
+	x.updateOracle(&priceScale)
+	p.LastPrices = fp.FullMulDiv(&liveSpotWad, &p.PriceScale, fp.WAD)
+	oldVirtualPrice := p.VirtualPrice
+	if oldVirtualPrice.IsZero() {
+		return true
+	}
+	// newVirtualPrice = WAD * CryptoSwapMath._getXcp(dGiven, s.priceScale) / supply + 1
+	xcp := curve.GetXcp(&d, &p.PriceScale)
+	newVirtualPrice := fp.Mul(fp.WAD, &xcp)
+	newVirtualPrice = fp.Div(&newVirtualPrice, &p.LpSupply)
+	newVirtualPrice = fp.AddU(&newVirtualPrice, 1)
+	p.XcpProfit = fp.FullMulDiv(&p.XcpProfit, &newVirtualPrice, &oldVirtualPrice)
+	p.VirtualPrice = newVirtualPrice
+	x.dischargeRampDebt()
+	return true
+}
+
+// updateOracle EMA-advances s.priceOracle toward s.lastPrices over the time since s.priceTimestamp and stamps
+// block.timestamp, once per block: a later call of the same block returns the stored oracle.
+//
+// port of UniPoolPairRepeg._updateOracle.
+func (x *call) updateOracle(priceScale *uint256.Int) uint256.Int {
+	p := &x.s.Pair
+	lastTS := p.PriceTimestamp
+	if lastTS >= x.now {
+		return p.PriceOracle
+	}
+	oracle := x.emaOracle(priceScale, lastTS)
+	p.PriceOracle = oracle
+	now := word(x.now)
+	p.PriceTimestamp = fp.ToUint40(&now)
+	return oracle
+}
+
+// emaOracle is the oracle EMA-advanced from lastTS to block.timestamp: alpha = e^(−dt/maTime), the spot fed in
+// capped at twice priceScale.
+//
+// port of UniPoolPairRepeg._emaOracle.
+func (x *call) emaOracle(priceScale *uint256.Int, lastTS uint64) uint256.Int {
+	p := &x.s.Pair
+	// alpha = uint256(expWad(-int256((block.timestamp - lastTs) * WAD / s.maTime))): the int256 and uint256 casts
+	// reinterpret the word, the unary minus is checked
+	now, last := word(x.now), word(lastTS)
+	t := fp.Sub(&now, &last)
+	t = fp.Mul(&t, fp.WAD)
+	maTime := word(p.MaTime)
+	t = fp.Div(&t, &maTime)
+	t = fp.Neg(&t)
+	alpha := fp.ExpWad(&t)
+	// cap = 2 * priceScale
+	capPrice := fp.MulU(priceScale, 2)
+	lastP := p.LastPrices
+	if lastP.Gt(&capPrice) {
+		lastP = capPrice
+	}
+	// (lastP * (WAD - alpha) + s.priceOracle * alpha) / WAD
+	keep := fp.Sub(fp.WAD, &alpha)
+	held := fp.Mul(&lastP, &keep)
+	prior := fp.Mul(&p.PriceOracle, &alpha)
+	sum := fp.Add(&held, &prior)
+	return fp.Div(&sum, fp.WAD)
 }

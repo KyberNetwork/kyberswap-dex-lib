@@ -4,7 +4,8 @@
 // be simulated with it.
 //
 // Each file ports the part of one Solidity library a swap runs (fees.go UniPoolPairFees, sweep.go UniPoolPairSweep, …),
-// and each function names its counterpart and keeps its order, rounding and reverts. The pure libraries are packages of
+// and each function names its counterpart and keeps its order, rounding and reverts. What no swap of a route reads or
+// reaches is left out: the events, the exact-out walk, the pair's own flash loans. The pure libraries are packages of
 // their own: curve (CryptoSwapMath and UniPoolPairEffectiveState), tickmath, execmath, supplyindex and fixedpoint (solady
 // and checked arithmetic). tracker reads the state from a node.
 package unipoolv3

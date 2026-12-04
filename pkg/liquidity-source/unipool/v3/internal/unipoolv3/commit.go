@@ -19,13 +19,10 @@ func sides(isToken0Out bool) (out, in uint8) {
 }
 
 // applyFeesAndResidual splits the whole-input fee and commits the sweep's residual: the free-reserve gate on the
-// curve leg, the protocol fee to the in side's pot, then _commitInLeg. It returns the retained LP fee and the
-// protocol fee (uint128 words).
+// curve leg, the protocol fee to the in side's pot, then _commitInLeg. net is amountIn less that fee.
 //
-// port of UniPoolPairSwap._applyFeesAndResidual. amountIn is the uint128 swap input and
-// totalSwapFeePips the uint24 rate _swap resolved.
-func (x *call) applyFeesAndResidual(isToken0Out bool, amountIn *uint256.Int, totalSwapFeePips uint32,
-	sw *sweepResult) (lpFee, protocolFee uint256.Int) {
+// port of UniPoolPairSwap._applyFeesAndResidual.
+func (x *call) applyFeesAndResidual(isToken0Out bool, amountIn, net *uint256.Int, sw *sweepResult) {
 	outSide, inSide := sides(isToken0Out)
 
 	// uint128 residualOut = sw.residualOut.toUint128()
@@ -41,17 +38,11 @@ func (x *call) applyFeesAndResidual(isToken0Out bool, amountIn *uint256.Int, tot
 
 	// protocolFee_ = amountIn.mulDivUnchecked(s.protocolSwapFeePips, PIPS)
 	protocolSwapFeePips := word(uint64(x.s.Pair.ProtocolSwapFeePips))
-	protocolFee = fp.MulDivUnchecked(amountIn, &protocolSwapFeePips, fp.PIPS)
-	// uint256 net = uint256(amountIn) * (PIPS - totalSwapFeePips) / PIPS
-	fee := word(uint64(totalSwapFeePips))
-	keep := fp.Sub(fp.PIPS, &fee)
-	net := fp.Mul(amountIn, &keep)
-	net = fp.Div(&net, fp.PIPS)
+	protocolFee := fp.MulDivUnchecked(amountIn, &protocolSwapFeePips, fp.PIPS)
 	// lpFee_ = (uint256(amountIn) - protocolFee_ - net - sw.makerFeeReserved).toUint128()
-	lp := fp.Sub(amountIn, &protocolFee)
-	lp = fp.Sub(&lp, &net)
-	lp = fp.Sub(&lp, &sw.MakerFeeReserved)
-	lpFee = fp.ToUint128(&lp)
+	lpFee := fp.Sub(amountIn, &protocolFee)
+	lpFee = fp.Sub(&lpFee, net)
+	lpFee = fp.Sub(&lpFee, &sw.MakerFeeReserved)
 
 	// uint128 reserveInDelta = (sw.residualNetIn + lpFee_).toUint128()
 	delta := fp.Add(&sw.ResidualNetIn, &lpFee)
@@ -61,12 +52,10 @@ func (x *call) applyFeesAndResidual(isToken0Out bool, amountIn *uint256.Int, tot
 	// runs only for a fee-bearing zero-residual swap, on the reserves before the commit
 	preOk := sw.ResidualNetIn.IsZero() && residualOut.IsZero() && !lpFee.IsZero() && x.committedPriceable()
 
-	// the fee pot moves only by a nonzero fee (the SYNC_SHARES0 | SYNC_SHARES1 | SYNC_FEE tags: events only)
 	if !protocolFee.IsZero() {
 		x.creditProtocolFee(inSide, &protocolFee)
 	}
 	x.commitInLeg(isToken0Out, sw, &reserveInDelta, &residualOut, preOk)
-	return lpFee, protocolFee
 }
 
 // commitInLeg moves both pricing reserves (the out side down by the residual, the in side up by reserveInDelta
@@ -107,7 +96,6 @@ func (x *call) tweakPriceGated(isToken0Out bool, sw *sweepResult, residualOut *u
 		// require(priceable, UniPoolPairInsufficientSwapLiquidity())
 		revert.Throw(revert.ErrUniPoolPairInsufficientSwapLiquidity)
 	}
-	// if (priceable) State._tagSync(State.SYNC_RESERVE | State.SYNC_ORACLE): events only
 	if !sw.WalkEnd.IsZero() {
 		x.advanceAnchorToWalkEnd(isToken0Out, &sw.WalkEnd)
 	}
@@ -123,8 +111,7 @@ func (x *call) advanceAnchorToWalkEnd(isToken0Out bool, walkEnd *uint256.Int) {
 	if isToken0Out {
 		anchor = p.PriceSell
 	}
-	// (uint256 spot,) = PriceEma.spotWadAndD(s, false): the committed spot, from the transaction's spot cache
-	spot, _ := x.spotWadAndD(false)
+	spot := x.spotWad()
 	walked := curve.WalkedAnchor(&anchor, walkEnd, &spot, isToken0Out)
 	if walked.Eq(&anchor) {
 		return
@@ -134,7 +121,6 @@ func (x *call) advanceAnchorToWalkEnd(isToken0Out bool, walkEnd *uint256.Int) {
 	} else {
 		p.PriceBuy = walked
 	}
-	// State._tagSync(State.SYNC_ACCRUAL): events only
 }
 
 // mirrorSwapShares folds both reserve deltas into the share ledger: deltaIn credited to inSide, deltaOut debited
@@ -142,8 +128,6 @@ func (x *call) advanceAnchorToWalkEnd(isToken0Out bool, walkEnd *uint256.Int) {
 //
 // port of UniPoolPairSwap._mirrorSwapShares. deltaIn and deltaOut are uint128.
 func (x *call) mirrorSwapShares(inSide, outSide uint8, deltaIn, deltaOut *uint256.Int) {
-	// State._creditReserveInflow(tokenIn, deltaIn, 0)
 	x.creditReserveInflow(inSide, deltaIn, &zero)
-	// State._debitReserveOutflow(tokenOut, deltaOut)
 	x.debitReserveOutflow(outSide, deltaOut)
 }

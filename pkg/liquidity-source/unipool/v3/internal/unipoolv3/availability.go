@@ -8,13 +8,10 @@ import (
 
 // UniPoolPairAvailability: what a side can still lend or deliver.
 
-// calcMaxBorrowable is the reserve-only borrow cap reserve·borrowLimitBps/BPS.
+// calcMaxBorrowable is the reserve-only borrow cap reserve·borrowLimitBps/BPS, rounded down.
 //
 // port of UniPoolPairAvailability._calcMaxBorrowable.
-func calcMaxBorrowable(reserve, borrowLimitBps *uint256.Int, roundUp bool) uint256.Int {
-	if roundUp {
-		return fp.FullMulDivUp(reserve, borrowLimitBps, fp.BPS)
-	}
+func calcMaxBorrowable(reserve, borrowLimitBps *uint256.Int) uint256.Int {
 	return fp.FullMulDiv(reserve, borrowLimitBps, fp.BPS)
 }
 
@@ -25,25 +22,6 @@ func calcCountedLent(reserve, lendFactorBps, lentTotal *uint256.Int) uint256.Int
 	// min(lentTotal, lendFactorBps.fullMulDiv(reserve, BPS))
 	budget := fp.FullMulDiv(lendFactorBps, reserve, fp.BPS)
 	return fp.Min(lentTotal, &budget)
-}
-
-// calcSideCap is one side's total borrow capacity borrowLimitBps·reserve + lendBorrowBps·counted lent.
-//
-// port of UniPoolPairAvailability._calcSideCap.
-func calcSideCap(reserve, borrowLimitBps, lendBorrowBps, lendFactorBps, lentOrderTotal, lentCollatTotal,
-	supplyBalance *uint256.Int, roundUp bool) uint256.Int {
-	capTotal := calcMaxBorrowable(reserve, borrowLimitBps, roundUp)
-	// _calcCountedLent(reserve, lendFactorBps, lentOrderTotal + lentCollatTotal + supplyBalance)
-	sum := fp.Add(lentOrderTotal, lentCollatTotal)
-	sum = fp.Add(&sum, supplyBalance)
-	lentTotal := calcCountedLent(reserve, lendFactorBps, &sum)
-	var lent uint256.Int
-	if roundUp {
-		lent = fp.FullMulDivUp(&lentTotal, lendBorrowBps, fp.BPS)
-	} else {
-		lent = fp.FullMulDiv(&lentTotal, lendBorrowBps, fp.BPS)
-	}
-	return fp.Add(&capTotal, &lent)
 }
 
 // posFront is max(frontedYield, 0): the debt-like slice of the signed front ledger.
@@ -58,16 +36,25 @@ func (x *call) posFront(side uint8) uint256.Int {
 	return zero
 }
 
-// sideCap is calcSideCap on the side's ledger and the pair's two bucket knobs.
-//
-// port of UniPoolPairAvailability._sideCap.
-func (x *call) sideCap(side uint8, roundUp bool) uint256.Int {
+// countedLent is calcCountedLent on the side's lent orders, lent collateral and supply.
+func (x *call) countedLent(side uint8) uint256.Int {
 	t := &x.s.Token[side]
+	sum := fp.Add(&t.LentOrderTotal, &t.LentCollatTotal)
+	sum = fp.Add(&sum, &t.SupplyBalance)
+	lendFactorBps := word(uint64(t.LendFactorBps))
+	return calcCountedLent(&t.PricingReserve, &lendFactorBps, &sum)
+}
+
+// sideCap is one side's total borrow capacity borrowLimitBps·reserve + lendBorrowBps·counted lent, rounded down.
+//
+// port of UniPoolPairAvailability._sideCap and _calcSideCap.
+func (x *call) sideCap(side uint8) uint256.Int {
 	borrowLimitBps := word(uint64(x.s.Pair.BorrowLimitBps))
 	lendBorrowBps := word(uint64(x.s.Pair.LendBorrowBps))
-	lendFactorBps := word(uint64(t.LendFactorBps))
-	return calcSideCap(&t.PricingReserve, &borrowLimitBps, &lendBorrowBps, &lendFactorBps, &t.LentOrderTotal,
-		&t.LentCollatTotal, &t.SupplyBalance, roundUp)
+	capTotal := calcMaxBorrowable(&x.s.Token[side].PricingReserve, &borrowLimitBps)
+	counted := x.countedLent(side)
+	lent := fp.FullMulDiv(&counted, &lendBorrowBps, fp.BPS)
+	return fp.Add(&capTotal, &lent)
 }
 
 // withinSideCap reports whether totalBorrowed + max(frontedYield, 0) fits the side cap rounded down.
@@ -76,7 +63,7 @@ func (x *call) sideCap(side uint8, roundUp bool) uint256.Int {
 func (x *call) withinSideCap(side uint8) bool {
 	front := x.posFront(side)
 	debt := fp.Add(&x.s.Token[side].TotalBorrowed, &front)
-	capTotal := x.sideCap(side, false)
+	capTotal := x.sideCap(side)
 	return !debt.Gt(&capTotal)
 }
 
@@ -127,8 +114,7 @@ func (x *call) lendBudget(side uint8, pricingReserve *uint256.Int) uint256.Int {
 func calcEscrowAttribution(debt, pricingReserve, borrowLimitBps, lendBorrowBps, lentTotal,
 	lendableTotal *uint256.Int) uint256.Int {
 	capLent := fp.FullMulDiv(lentTotal, lendBorrowBps, fp.BPS)
-	// capTotal = _calcMaxBorrowable(pricingReserve, borrowLimitBps, false) + capLent
-	capTotal := calcMaxBorrowable(pricingReserve, borrowLimitBps, false)
+	capTotal := calcMaxBorrowable(pricingReserve, borrowLimitBps)
 	capTotal = fp.Add(&capTotal, &capLent)
 	var share uint256.Int
 	if !capTotal.IsZero() {
@@ -152,11 +138,7 @@ func (x *call) escrowAttribution(side uint8) uint256.Int {
 	}
 	borrowLimitBps := word(uint64(x.s.Pair.BorrowLimitBps))
 	lendBorrowBps := word(uint64(x.s.Pair.LendBorrowBps))
-	// _calcCountedLent(token.pricingReserve, token.lendFactorBps, lentOrderTotal + lentCollatTotal + supplyBalance)
-	lendFactorBps := word(uint64(t.LendFactorBps))
-	sum := fp.Add(&t.LentOrderTotal, &t.LentCollatTotal)
-	sum = fp.Add(&sum, &t.SupplyBalance)
-	counted := calcCountedLent(&t.PricingReserve, &lendFactorBps, &sum)
+	counted := x.countedLent(side)
 	// min(lentOrderTotal, orderBalance) + min(lentCollatTotal, collateralBalance) + supplyBalance
 	orders := fp.Min(&t.LentOrderTotal, &t.OrderBalance)
 	collateral := fp.Min(&t.LentCollatTotal, &t.CollateralBalance)

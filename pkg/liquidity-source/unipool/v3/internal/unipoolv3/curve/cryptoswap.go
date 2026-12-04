@@ -7,9 +7,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 )
 
-// The port of CryptoSwapMath. CryptoSwapMath has no
-// `unchecked` block: every + − * / below is checked (fp.Add … fp.Div), in the source's operation order. The only
-// assembly, {RootResidual}, wraps as the EVM does.
+// CryptoSwapMath: every + − * / is checked (fp.Add … fp.Div), in the source's order.
 
 func u64(v uint64) uint256.Int { return *uint256.NewInt(v) }
 
@@ -73,16 +71,6 @@ func belowRatio(hi, lo *uint256.Int) bool {
 	return t.Lt(MinXRatio)
 }
 
-// absDiff is `a > b ? a - b : b - a`.
-func absDiff(a, b *uint256.Int) (z uint256.Int) {
-	if a.Gt(b) {
-		z.Sub(a, b)
-	} else {
-		z.Sub(b, a)
-	}
-	return z
-}
-
 // TryGetD is the cold Newton solve of D. Relative geometry fails as (0, false), the [MinD, MaxD] band as
 // (d, false); the parameter range, the largest balance's scale and non-convergence revert.
 //
@@ -120,7 +108,7 @@ func TryGetD(ann, gamma, x0, x1 *uint256.Int) (d uint256.Int, ok bool) {
 
 // converged is the D loop's test `diff * 10**14 < max(10**16, d_)`.
 func converged(d, dPrev *uint256.Int) bool {
-	diff := absDiff(d, dPrev)
+	diff := fp.Dist(d, dPrev)
 	lhs := fp.Mul(&diff, &tenPow14)
 	rhs := fp.Max(&tenPow16, d)
 	return lhs.Lt(&rhs)
@@ -281,7 +269,7 @@ func convergenceLimitOf(x, d *uint256.Int) uint256.Int {
 // yConverged is the get_y loop's convergence test `diff < max(convergenceLimit, y_ / 10**14)` and, once it
 // passes (done), the y/D band's verdict on y (accepted).
 func yConverged(y, yPrev, convergenceLimit, d, limMul *uint256.Int) (accepted, done bool) {
-	diff := absDiff(y, yPrev)
+	diff := fp.Dist(y, yPrev)
 	yt := fp.Div(y, &tenPow14)
 	lim := fp.Max(convergenceLimit, &yt)
 	if !diff.Lt(&lim) {
@@ -491,12 +479,15 @@ func cardanoRoot(b, c, e *uint256.Int) uint256.Int {
 	pp = fp.Div(&pp, &twentySeven)
 	pp = fp.FullMulDiv(&pp, &pAbs, &wadSq)
 	delta := fp.Add(&qq, &pp)
-	s := fp.SqrtWad(&delta)
+	// sqrtWad(delta) and cbrtWad(qAbs / 2 + s): both products fit by far over the domain of (ann, gamma, xr)
+	dw := fp.Mul(&delta, wad)
+	s := fp.Sqrt(&dw)
 
 	// u = toInt256(cbrtWad(qAbs / 2 + s)); if (q > 0) u = -u
 	qh := fp.Div(&qAbs, &two)
 	qh = fp.Add(&qh, &s)
-	cr := fp.CbrtWad(&qh)
+	qh = fp.Mul(&qh, &wadSq)
+	cr := fp.Cbrt(&qh)
 	u := fp.ToInt256(&cr)
 	if q.Sign() > 0 {
 		u = fp.Neg(&u)
@@ -661,22 +652,11 @@ func GetFeeRate(midFeePips, outFeePips, feeGamma, x0, x1 *uint256.Int) uint256.I
 	return fp.Div(&n, wad)
 }
 
-// idx is a `uint256[2] memory` index: Panic(0x32) past the array.
-func idx(i uint8) uint8 {
-	if i > 1 {
-		revert.Throw(revert.Panic(revert.PanicArrayIndex))
-	}
-	return i
-}
-
 // GetDynamicFeePips is the dynamic fee for a gross exact-in dx of coin i, on the fee-free post-swap balances at
 // the cached d; an unpriceable post-state is outFeePips.
 //
 // port of CryptoSwapMath._getDynamicFeePips.
 func GetDynamicFeePips(st *State, i uint8, dx, midFeePips, outFeePips, feeGamma *uint256.Int) uint256.Int {
-	if i > 1 {
-		revert.Throw(revert.ErrCryptoSwapInvalidCoin)
-	}
 	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
 	bal[i] = fp.Add(&bal[i], dx)
 	xi := toValueUnit(&bal[i], i, st)
@@ -687,63 +667,37 @@ func GetDynamicFeePips(st *State, i uint8, dx, midFeePips, outFeePips, feeGamma 
 	return GetFeeRate(midFeePips, outFeePips, feeGamma, &xi, &y)
 }
 
-// checkCoins is `if (i == j || i > 1 || j > 1) revert CryptoSwapInvalidCoin()`.
-func checkCoins(i, j uint8) {
-	if i == j || i > 1 || j > 1 {
-		revert.Throw(revert.ErrCryptoSwapInvalidCoin)
-	}
-}
-
 // TryGetDy is the fee-free exact-in leg priced on a D freshly solved from st's reserves (never st.D).
 //
 // port of CryptoSwapMath.tryGetDy.
 func TryGetDy(st *State, i, j uint8, dx *uint256.Int) (uint256.Int, bool) {
-	checkCoins(i, j)
 	d, solved := TrySolveReserveD(st)
 	if !solved {
 		return zero, false
 	}
-	return tryGetDyAtD(st, i, j, dx, &d)
+	return TryGetDyOn(st, i, j, dx, &d)
 }
 
 // TryGetDyOn is TryGetDy on an invariant the caller already solved from st's reserves.
 //
-// port of CryptoSwapMath.tryGetDyOn.
-func TryGetDyOn(st *State, i, j uint8, dx, reserveD *uint256.Int) (uint256.Int, bool) {
-	checkCoins(i, j)
-	return tryGetDyAtD(st, i, j, dx, reserveD)
-}
-
-// tryGetDyAtD is TryGetDy's pricing on a caller-solved d.
-//
-// port of CryptoSwapMath._tryGetDyAtD.
-func tryGetDyAtD(st *State, i, j uint8, dx, d *uint256.Int) (uint256.Int, bool) {
+// port of CryptoSwapMath.tryGetDyOn and _tryGetDyAtD.
+func TryGetDyOn(st *State, i, j uint8, dx, d *uint256.Int) (uint256.Int, bool) {
 	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
-	bal[idx(i)] = fp.Add(&bal[i], dx)
-	xi := toValueUnit(&bal[i], i, st)
-	xj := toValueUnit(&bal[idx(j)], j, st)
-	y, okY := TryGetY(&st.Ann, &st.Gamma, &xi, d)
-	if !okY {
+	xi := fp.Add(&bal[i], dx)
+	xi = toValueUnit(&xi, i, st)
+	y, ok := TryGetY(&st.Ann, &st.Gamma, &xi, d)
+	if !ok {
 		return zero, false
 	}
-	if y.Gt(&xj) {
-		return zero, false
-	}
-	diff := fp.Sub(&xj, &y)
-	if diff.IsZero() {
-		return zero, true
-	}
-	dm := fp.Sub(&diff, &one)
-	return fromValueUnit(&dm, j, st), true
+	return TryDyAtY(st, j, &y)
 }
 
-// TryDyAtY is tryGetDyAtD on a y the caller solved for the post-leg IN balance and invariant.
+// TryDyAtY is the output in coin j of a leg that leaves it at the value balance y.
 //
 // port of CryptoSwapMath._tryDyAtY.
-func TryDyAtY(st *State, i, j uint8, dx, y *uint256.Int) (uint256.Int, bool) {
+func TryDyAtY(st *State, j uint8, y *uint256.Int) (uint256.Int, bool) {
 	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
-	bal[idx(i)] = fp.Add(&bal[i], dx)
-	xj := toValueUnit(&bal[idx(j)], j, st)
+	xj := toValueUnit(&bal[j], j, st)
 	if y.Gt(&xj) {
 		return zero, false
 	}

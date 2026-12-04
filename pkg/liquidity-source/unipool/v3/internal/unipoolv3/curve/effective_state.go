@@ -6,16 +6,11 @@ import (
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 )
 
-// The port of UniPoolPairEffectiveState: the price → reserves
-// inversion on the live invariant (the fast closed-probe tier, the canonical lattice, the bisection tier). No
-// `unchecked` block: every + − * / is checked, in the source's order.
+// UniPoolPairEffectiveState: the price → reserves inversion on the live invariant (the fast closed-probe tier, the
+// canonical lattice, the bisection tier).
 
 // The tier constants.
 const (
-	bracketLoDiv     = 64
-	bracketHiMul     = 4
-	bracketFloorNum  = 3
-	bracketFloorDen  = 2
 	maxBisect        = 256
 	fastWalkCap      = 32
 	fastBracketCap   = 32
@@ -35,69 +30,50 @@ var (
 	fortyNinetySix    = u64(4096)                // the walk-down step divisor
 	fiveTwelve        = u64(512)                 // the bracketing step divisor
 	five              = u64(5)
-	maxUint256        = func() uint256.Int { var z uint256.Int; z.SetAllOne(); return z }()
-	bracketLoDivW     = u64(bracketLoDiv)
-	bracketHiMulW     = u64(bracketHiMul)
-	bracketFloorNumW  = u64(bracketFloorNum)
-	bracketFloorDenW  = u64(bracketFloorDen)
+	BracketLoDiv      = u64(64) // BRACKET_LO_DIV
+	BracketHiMul      = u64(4)  // BRACKET_HI_MUL
+	bracketFloorNum   = u64(3)
+	bracketFloorDen   = u64(2)
 	fourAMul          = u64(40_000) // 4 * A_MULTIPLIER
 )
 
-// TryReconstructForCredit is the effective reserves on the live D at get_p = targetP, clamped so the implied price
-// is >= targetP; an unbracketed target is ok == false.
-//
-// port of UniPoolPairEffectiveState._tryReconstructForCredit.
-func TryReconstructForCredit(ann, gamma, d, targetP *uint256.Int) (bool, uint256.Int, uint256.Int) {
-	return tryReconstruct(ann, gamma, d, targetP, true)
-}
-
-// TryReconstructForDebt is TryReconstructForCredit clamped the other way (implied price <= targetP).
-//
-// port of UniPoolPairEffectiveState._tryReconstructForDebt.
-func TryReconstructForDebt(ann, gamma, d, targetP *uint256.Int) (bool, uint256.Int, uint256.Int) {
-	return tryReconstruct(ann, gamma, d, targetP, false)
-}
-
-// BracketLo is BracketOf's lower end alone, computed as BracketOf computes it.
+// BracketLo is the lower end of the x0 the reconstruction solves in, and its price.
 //
 // port of UniPoolPairEffectiveState.bracketLo.
-func BracketLo(ann, gamma, d *uint256.Int) (lo, yLo, pLo uint256.Int) {
-	dl := fp.Div(d, &bracketLoDivW)
+func BracketLo(ann, gamma, d *uint256.Int) (lo, pLo uint256.Int) {
+	dl := fp.Div(d, &BracketLoDiv)
 	floor := BracketFloor(gamma, d)
 	lo = fp.Max(&dl, &floor)
 	seed := CardanoYSeed(ann, gamma, &lo, d)
-	yLo = GetYSeeded(ann, gamma, &lo, d, &seed)
-	pLo = GetP(ann, gamma, &lo, &yLo, d)
-	return lo, yLo, pLo
+	yLo := GetYSeeded(ann, gamma, &lo, d, &seed)
+	return lo, GetP(ann, gamma, &lo, &yLo, d)
 }
 
-// BracketHi is BracketOf's upper end alone, computed as BracketOf computes it.
+// BracketHi is the upper end of the x0 the reconstruction solves in, and its price.
 //
 // port of UniPoolPairEffectiveState.bracketHi.
-func BracketHi(ann, gamma, d *uint256.Int) (hi, yHi, pHi uint256.Int) {
+func BracketHi(ann, gamma, d *uint256.Int) (hi, pHi uint256.Int) {
 	floor := BracketFloor(gamma, d)
-	hi = fp.Mul(d, &bracketHiMulW)
-	var ok bool
-	yHi, ok = TryGetYAnalytic(ann, gamma, &hi, d)
+	hi = fp.Mul(d, &BracketHiMul)
+	yHi, ok := TryGetYAnalytic(ann, gamma, &hi, d)
 	if !ok || yHi.Lt(&floor) {
 		seedF := CardanoYSeed(ann, gamma, &floor, d)
 		hi = GetYSeeded(ann, gamma, &floor, d, &seedF)
 		seedH := CardanoYSeed(ann, gamma, &hi, d)
 		yHi = GetYSeeded(ann, gamma, &hi, d, &seedH)
 	}
-	pHi = GetP(ann, gamma, &hi, &yHi, d)
-	return hi, yHi, pHi
+	return hi, GetP(ann, gamma, &hi, &yHi, d)
 }
 
-// CanonicalBracket is BracketOf priced on the cold get_y the canonical bisection probes with.
+// CanonicalBracket is both ends priced on the cold get_y the canonical bisection probes with.
 //
 // port of UniPoolPairEffectiveState._canonicalBracket.
 func CanonicalBracket(ann, gamma, d *uint256.Int) (lo, hi, pLo, pHi uint256.Int) {
 	floor := BracketFloor(gamma, d)
-	dl := fp.Div(d, &bracketLoDivW)
+	dl := fp.Div(d, &BracketLoDiv)
 	lo = fp.Max(&dl, &floor)
 	pLo = priceAt(ann, gamma, d, &lo)
-	hi = fp.Mul(d, &bracketHiMulW)
+	hi = fp.Mul(d, &BracketHiMul)
 	yHi, ok := TryGetY(ann, gamma, &hi, d)
 	if !ok || yHi.Lt(&floor) {
 		hi = GetY(ann, gamma, &floor, d)
@@ -115,8 +91,8 @@ func BracketFloor(gamma, d *uint256.Int) uint256.Int {
 	limMul := LimMul(gamma)
 	f := fp.Div(&wadSq, &two)
 	f = fp.Div(&f, &limMul)
-	f = fp.Mul(&bracketFloorNumW, &f)
-	den := fp.Mul(&bracketFloorDenW, wad)
+	f = fp.Mul(&bracketFloorNum, &f)
+	den := fp.Mul(&bracketFloorDen, wad)
 	return fp.FullMulDiv(d, &f, &den)
 }
 
@@ -216,9 +192,9 @@ func TryFastReconstruct(ann, gamma, d, targetP *uint256.Int, favorCredit bool, u
 		return false, zero, zero, zero
 	}
 	floor := BracketFloor(gamma, d)
-	dl := fp.Div(d, &bracketLoDivW)
+	dl := fp.Div(d, &BracketLoDiv)
 	lo := fp.Max(&dl, &floor)
-	hi := fp.Mul(d, &bracketHiMulW)
+	hi := fp.Mul(d, &BracketHiMul)
 	if xr.Lt(&lo) || xr.Gt(&hi) {
 		return false, zero, zero, zero
 	}
@@ -551,7 +527,7 @@ func fastPoint(c *fastCtx, u *uint256.Int) (r fastPt) {
 		if !c.targetP.Lt(wad) {
 			dp := fp.Sub(&c.targetP, wad)
 			if !dp.IsZero() {
-				lim := fp.Div(&maxUint256, &dp)
+				lim := fp.Div(&fp.MaxUint256, &dp)
 				if !mg.Lt(&lim) {
 					return r
 				}
@@ -590,11 +566,11 @@ func CanonicalPoint(ann, gamma, d, targetP *uint256.Int, favorCredit bool, xGues
 	var dq uint256.Int
 	dq.Rsh(d, canonShift)
 	l := lattice{ann: ann, gamma: gamma, d: d, targetP: targetP, favorCredit: favorCredit, q: fp.Max(&dq, &one)}
-	dl := fp.Div(d, &bracketLoDivW)
+	dl := fp.Div(d, &BracketLoDiv)
 	floor := BracketFloor(gamma, d)
 	lo := fp.Max(&dl, &floor)
 	l.jMin = fp.DivUp(&lo, &l.q)
-	hi := fp.Mul(d, &bracketHiMulW)
+	hi := fp.Mul(d, &BracketHiMul)
 	l.jMax = fp.Div(&hi, &l.q)
 	if l.jMin.Gt(&l.jMax) {
 		return false, zero, zero

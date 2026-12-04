@@ -18,7 +18,7 @@ import (
 // port of UniPoolPairClaim.sweepBudgets.
 func (x *call) sweepBudgets(side uint8) (deadBudget, lentBudget, surplus, frontable, headroom, receivableRoom uint256.Int) {
 	t := &x.s.Token[side]
-	backing := x.backingBalance(side)
+	backing := t.BalanceOf // no flash loan of the pair is out while a route swaps
 	nonLentOrder := fp.ZeroFloorSub(&t.OrderBalance, &t.LentOrderTotal)
 	// fixedClaims = side.fillClaimsOwed + _realizedFeeReserve(side)
 	feeReserve := x.realizedFeeReserve(side)
@@ -41,17 +41,12 @@ func (x *call) sweepBudgets(side uint8) (deadBudget, lentBudget, surplus, fronta
 	return deadBudget, lentBudget, surplus, frontable, headroom, receivableRoom
 }
 
-// backingBalance is the side's physical balance (no flash loan of the pair is out while a route swaps).
-//
-// port of UniPoolPairClaim._backingBalance.
-func (x *call) backingBalance(side uint8) uint256.Int { return x.s.Token[side].BalanceOf }
-
 // bookInterestLeg books leg onto the signed front ledger: a negative ledger absorbs it whole, a positive excursion
 // stops at the positive front ceiling, the int128 edge saturates; growth paid past the booking, or a rising front while
-// a surplus advance stands, settles the advance. legBooked is a uint128, frontedAfter an int128 word.
+// a surplus advance stands, settles the advance.
 //
 // port of UniPoolPairClaim._bookInterestLeg.
-func (x *call) bookInterestLeg(side uint8, leg, paid *uint256.Int) (legBooked, frontedAfter uint256.Int) {
+func (x *call) bookInterestLeg(side uint8, leg, paid *uint256.Int) {
 	t := &x.s.Token[side]
 	current := t.FrontedYield
 	booked := current
@@ -60,20 +55,17 @@ func (x *call) bookInterestLeg(side uint8, leg, paid *uint256.Int) (legBooked, f
 	if !leg.IsZero() {
 		booked, advanceStands = x.frontAfter(side, leg)
 	}
-	// frontedAfter_ = int128(booked): `current <= booked <= max(current, the caps)`, inside int128
-	frontedAfter = booked
-	t.FrontedYield = frontedAfter
+	// int128(booked): `current <= booked <= max(current, the caps)`, inside int128
+	t.FrontedYield = booked
 	// legBooked_ = uint128(uint256(booked - current)): booked − current is a checked int256 subtraction
 	rise := fp.SSub(&booked, &current)
-	legBooked = rise
-	legBooked[2], legBooked[3] = 0, 0
+	legBooked := low128(&rise)
 	// if (paid > legBooked_ || (advanceStands && booked > current)) settleSurplusAdvance(side, paid - legBooked_,
 	// booked)
 	if paid.Gt(&legBooked) || (advanceStands && booked.Sgt(&current)) {
 		unbooked := fp.Sub(paid, &legBooked)
 		x.settleSurplusAdvance(side, &unbooked, &booked)
 	}
-	return legBooked, frontedAfter
 }
 
 // settleSurplusAdvance grows the side's surplus advance by unbooked, then keeps it inside the receivable the front
@@ -81,30 +73,26 @@ func (x *call) bookInterestLeg(side uint8, leg, paid *uint256.Int) (legBooked, f
 //
 // port of UniPoolPairClaim.settleSurplusAdvance.
 func (x *call) settleSurplusAdvance(side uint8, unbooked, frontedAfter *uint256.Int) {
-	isToken0 := isToken0Side(side)
-	before := x.surplusAdvanceOf(side, isToken0)
+	before := x.surplusAdvanceOf(side)
 	// a parked side advances too: the write-down that erases its dead interest drops the part that interest backed
 	advance := fp.SaturatingAdd(&before, unbooked)
-	// _advanceRoom(side, side.interestMultiplier, frontedAfter > 0 ? uint256(frontedAfter) : 0)
 	var posFront uint256.Int
 	if frontedAfter.Sign() > 0 {
 		posFront = *frontedAfter
 	}
-	room := x.advanceRoom(side, &x.s.Token[side].InterestMultiplier, &posFront)
+	room := x.advanceRoom(side, &posFront)
 	kept := fp.Min(&advance, &room)
-	x.setSurplusAdvance(side, isToken0, &before, &kept)
+	x.setSurplusAdvance(side, &before, &kept)
 }
 
-// clampSurplusAdvance lowers the side's surplus advance to room and returns what it dropped (the liquidation's
-// write-down calls it; ported here with the advance's other writers).
+// clampSurplusAdvance lowers the side's surplus advance to room and returns what it dropped.
 //
 // port of UniPoolPairClaim.clampSurplusAdvance.
 func (x *call) clampSurplusAdvance(side uint8, room *uint256.Int) (dropped uint256.Int) {
-	isToken0 := isToken0Side(side)
-	advance := x.surplusAdvanceOf(side, isToken0)
+	advance := x.surplusAdvanceOf(side)
 	if advance.Gt(room) {
 		dropped = fp.Sub(&advance, room)
-		x.setSurplusAdvance(side, isToken0, &advance, room)
+		x.setSurplusAdvance(side, &advance, room)
 	}
 	return dropped
 }
@@ -112,11 +100,11 @@ func (x *call) clampSurplusAdvance(side uint8, room *uint256.Int) (dropped uint2
 // surplusAdvanceOf is the side's surplus advance: zero unless its surplusAdvanced flag is set.
 //
 // port of UniPoolPairClaim._surplusAdvanceOf.
-func (x *call) surplusAdvanceOf(side uint8, isToken0 bool) uint256.Int {
+func (x *call) surplusAdvanceOf(side uint8) uint256.Int {
 	if !x.s.Token[side].SurplusAdvanced {
 		return zero
 	}
-	if isToken0 {
+	if side == 0 {
 		return x.s.Pair.SurplusAdvance0
 	}
 	return x.s.Pair.SurplusAdvance1
@@ -126,13 +114,13 @@ func (x *call) surplusAdvanceOf(side uint8, isToken0 bool) uint256.Int {
 // nothing.
 //
 // port of UniPoolPairClaim._setSurplusAdvance.
-func (x *call) setSurplusAdvance(side uint8, isToken0 bool, before, advance *uint256.Int) {
+func (x *call) setSurplusAdvance(side uint8, before, advance *uint256.Int) {
 	if advance.Eq(before) {
 		return
 	}
 	// uint128(min(advance, type(uint128).max))
-	stored := fp.Min(advance, &maxUint128)
-	if isToken0 {
+	stored := fp.Min(advance, &fp.MaxUint128)
+	if side == 0 {
 		x.s.Pair.SurplusAdvance0 = stored
 	} else {
 		x.s.Pair.SurplusAdvance1 = stored
@@ -140,15 +128,15 @@ func (x *call) setSurplusAdvance(side uint8, isToken0 bool, before, advance *uin
 	x.s.Token[side].SurplusAdvanced = !stored.IsZero()
 }
 
-// advanceRoom is the supplier-net receivable at interestMultiplier past posFront; zero once the side has no debt.
+// advanceRoom is the supplier-net receivable past posFront; zero once the side has no debt.
 //
 // port of UniPoolPairClaim._advanceRoom.
-func (x *call) advanceRoom(side uint8, interestMultiplier, posFront *uint256.Int) uint256.Int {
+func (x *call) advanceRoom(side uint8, posFront *uint256.Int) uint256.Int {
 	t := &x.s.Token[side]
 	if t.TotalBorrowed.IsZero() {
 		return zero
 	}
-	unpaid := supplyindex.SupplierUnpaidInterest(&t.ScaledBorrow, interestMultiplier, &t.TotalBorrowed,
+	unpaid := supplyindex.SupplierUnpaidInterest(&t.ScaledBorrow, &t.InterestMultiplier, &t.TotalBorrowed,
 		&t.UnrealizedInterestCut, &t.InterestCutFraction)
 	return fp.ZeroFloorSub(&unpaid, posFront)
 }
@@ -183,7 +171,7 @@ func (x *call) frontAfter(side uint8, leg *uint256.Int) (booked uint256.Int, adv
 func (x *call) positiveFrontCeiling(side uint8, current *uint256.Int) uint256.Int {
 	receivable := x.supplierReceivable(side)
 	// round the cap DOWN (borrow-gate side): the envelope never overstates the headroom
-	capTotal := x.sideCap(side, false)
+	capTotal := x.sideCap(side)
 	envelope := fp.ZeroFloorSub(&capTotal, &x.s.Token[side].TotalBorrowed)
 	// ceiling_ = int256(min(receivable, envelope)): an unchecked conversion of a uint256
 	ceiling := fp.Min(&receivable, &envelope)
@@ -197,19 +185,12 @@ func (x *call) positiveFrontCeiling(side uint8, current *uint256.Int) uint256.In
 //
 // port of UniPoolPairClaim._supplierReceivable.
 func (x *call) supplierReceivable(side uint8) uint256.Int {
-	if x.parked(isToken0Side(side)) {
+	if x.s.Tx.Parked[side] {
 		return zero
 	}
 	t := &x.s.Token[side]
 	return supplyindex.SupplierUnpaidInterest(&t.ScaledBorrow, &t.InterestMultiplier, &t.TotalBorrowed,
 		&t.UnrealizedInterestCut, &t.InterestCutFraction)
-}
-
-// isToken0Side reports whether side is the token0 ledger.
-//
-// port of UniPoolPairClaim._isToken0Side: the storage-slot identity is the side index.
-func isToken0Side(side uint8) bool {
-	return side == 0
 }
 
 // realizedFeeReserve is the physically present slice of the side's protocol fee pot.
@@ -220,9 +201,8 @@ func (x *call) realizedFeeReserve(side uint8) uint256.Int {
 	return supplyindex.RealizedFeeReserve(&t.ProtocolFeesAccumulated, &t.UnrealizedInterestCut)
 }
 
-// rescaleBucket lifts a partially filled sub-bucket whose factor fell under RESCALE_FLOOR by SCALE_STEP, opens its next
-// scale and floors its norms by the step. The ended scale's accumulator goes to execScaleAcc, which no swap reads: that
-// write and the event are not modelled.
+// rescaleBucket lifts a partially filled sub-bucket whose factor fell under RESCALE_FLOOR by SCALE_STEP and floors its
+// norms by the step. No swap reads the scale's number nor the ended scale's accumulator.
 //
 // port of UniPoolPairClaim.rescaleBucket.
 func rescaleBucket(b *ExecBucket, isLent bool) {
@@ -233,33 +213,23 @@ func rescaleBucket(b *ExecBucket, isLent bool) {
 	if factor.Lt(&floor) || !factor.Lt(fp.RAY) {
 		revert.Throw(revert.Panic(revert.PanicAssert))
 	}
-	ended := b.Scale
-	// d.scale = ended + 1: a checked uint64 addition
-	if ended == ^uint64(0) {
-		revert.Throw(revert.Panic(revert.PanicOverflow))
-	}
-	// d.scaleEndAcc = Slot._acc(bucket, isLent): the execScaleAcc word and the event's, neither modelled
-	_ = b.acc(isLent)
 	b.RemainingFactor = fp.ToUint128(&factor)
-	b.Scale = ended + 1
 	b.rescaleNorms(isLent)
 }
 
 // applyFillCustody is one fill's custody legs: the delivered growth's booking, then the orderBalance and
-// lentOrderTotal debits, each floored at zero. legBooked is a uint128.
+// lentOrderTotal debits, each floored at zero.
 //
 // port of UniPoolPairClaim._applyFillCustody.
-func (x *call) applyFillCustody(side uint8, growthPaid, growth, custodyDebit, yieldPrincipalFilled *uint256.Int) (
-	legBooked uint256.Int) {
+func (x *call) applyFillCustody(side uint8, growthPaid, growth, custodyDebit, yieldPrincipalFilled *uint256.Int) {
 	x.work.Fills++
 	if !growthPaid.IsZero() {
-		legBooked, _ = x.bookInterestLeg(side, growth, growthPaid)
+		x.bookInterestLeg(side, growth, growthPaid)
 	}
 	t := &x.s.Token[side]
 	// uint128(uint256(side.orderBalance).zeroFloorSub(custodyDebit)): never above the uint128 it came from
 	t.OrderBalance = fp.ZeroFloorSub(&t.OrderBalance, custodyDebit)
 	t.LentOrderTotal = fp.ZeroFloorSub(&t.LentOrderTotal, yieldPrincipalFilled)
-	return legBooked
 }
 
 // backingSurplus is backing plus gross debt less every booked claim on the side, zero-floored, and the same with the
@@ -284,58 +254,24 @@ func (x *call) backingSurplus(side uint8, backing, nonLentOrder, fixedClaims *ui
 	return surplus, deadCover
 }
 
-// frontableAndHeadroom is frontableAndHeadroomAt on the transaction's recorded verdict alone.
+// frontableAndHeadroom is the side's fronting ceiling min(envelope, receivable, physical), the envelope sideCap less the
+// gross debt and the receivable past the positive front.
 //
-// port of UniPoolPairClaim._frontableAndHeadroom.
+// port of UniPoolPairClaim._frontableAndHeadroom and _frontableAndHeadroomAt.
 func (x *call) frontableAndHeadroom(side uint8, physical *uint256.Int) (frontable, envelope, receivable uint256.Int) {
-	return x.frontableAndHeadroomAt(side, physical, false)
-}
-
-// frontableAndHeadroomAt is the side's fronting ceiling min(envelope, receivable, physical), the envelope sideCap less
-// the gross debt and the receivable past the positive front, the receivable also zero on parked.
-//
-// port of UniPoolPairClaim._frontableAndHeadroomAt.
-func (x *call) frontableAndHeadroomAt(side uint8, physical *uint256.Int, parked bool) (frontable, envelope,
-	receivable uint256.Int) {
 	posFront := x.posFront(side)
 	grossBorrowed := fp.Add(&x.s.Token[side].TotalBorrowed, &posFront)
-	capTotal := x.sideCap(side, false)
+	capTotal := x.sideCap(side)
 	envelope = fp.ZeroFloorSub(&capTotal, &grossBorrowed)
-	// (parked ? 0 : _supplierReceivable(side)).zeroFloorSub(posFront)
-	var supplier uint256.Int
-	if !parked {
-		supplier = x.supplierReceivable(side)
-	}
+	supplier := x.supplierReceivable(side)
 	receivable = fp.ZeroFloorSub(&supplier, &posFront)
 	inner := fp.Min(&receivable, physical)
 	frontable = fp.Min(&envelope, &inner)
 	return frontable, envelope, receivable
 }
 
-// parked reports whether the transaction's last liquidation walk left the side parked.
-//
-// port of UniPoolPairUtils._parked: PARKED_TSLOT is s.Tx.Parked.
-func (x *call) parked(isToken0 bool) bool {
-	if isToken0 {
-		return x.s.Tx.Parked[0]
-	}
-	return x.s.Tx.Parked[1]
-}
-
 // Read-only words of the claim ledger. Never the receiver of a uint256 operation.
 var (
-	// maxUint128 is type(uint128).max.
-	maxUint128 = func() uint256.Int { var z uint256.Int; z[0], z[1] = ^uint64(0), ^uint64(0); return z }()
 	// maxInt128 is type(int128).max as an int256 word (and uint256(uint128(type(int128).max))).
 	maxInt128 = func() uint256.Int { var z uint256.Int; z[0], z[1] = ^uint64(0), ^uint64(0)>>1; return z }()
 )
-
-// setParked records the preamble's parked verdict for the rest of the transaction: PARKED_TSLOT holds bit 0 for
-// token0 and bit 1 for token1, which s.Tx.Parked keeps as two flags.
-//
-// port of UniPoolPairUtils._setParked.
-func (x *call) setParked(parked0, parked1 bool) {
-	// uint256 verdict = (parked0 ? 1 : 0) | (parked1 ? 2 : 0); tstore(PARKED_TSLOT, verdict): both bits written
-	x.s.Tx.Parked[0] = parked0
-	x.s.Tx.Parked[1] = parked1
-}

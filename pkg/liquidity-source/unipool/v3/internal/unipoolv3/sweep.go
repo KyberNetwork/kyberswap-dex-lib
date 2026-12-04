@@ -27,10 +27,6 @@ var (
 	stopShortMarginDiv = word(1_000_000)
 	// certMarginDiv is CERT_MARGIN_DIV, 1e6.
 	certMarginDiv = word(1_000_000)
-	// bracketLoDiv is UniPoolPairEffectiveState.BRACKET_LO_DIV, 64.
-	bracketLoDiv = word(64)
-	// bracketHiMul is UniPoolPairEffectiveState.BRACKET_HI_MUL, 4.
-	bracketHiMul = word(4)
 	// uint16Max is type(uint16).max, _lentValueCharge's per-fill ceil allowance.
 	uint16Max = word(65_535)
 	// twoBps is 2 * BPS, _headroomGrowthCap's two-unit margin.
@@ -40,7 +36,6 @@ var (
 // sweepResult is UniPoolPairSweep.SweepResult.
 type sweepResult struct {
 	TakerOut, ResidualNetIn, ResidualOut, MakerFeeReserved uint256.Int
-	CustodyDebit, LentPrincipalFilled, GrowthBooked        uint256.Int // quote-only, zero on the swap
 	Plan                                                   uint64
 	WalkEnd                                                uint256.Int
 }
@@ -63,7 +58,6 @@ type sweepPass struct {
 	Curve           curve.State
 	ReserveD        uint256.Int
 	Res             sweepResult
-	FrontBooked     uint256.Int
 	UnderFilled     bool
 }
 
@@ -72,7 +66,6 @@ type sweepCtx struct {
 	IsToken0Out           bool
 	InCoin, OutCoin       uint8
 	Spot0                 uint256.Int
-	BoundPrice            uint256.Int
 	BracketLo, BracketHi  uint256.Int
 	PLoPwad, PHiPwad      uint256.Int
 	Precision0            uint256.Int
@@ -81,7 +74,7 @@ type sweepCtx struct {
 	MakerFeeLentPips      uint256.Int
 	MakerFeeNonLentPips   uint256.Int
 	MinResidual           uint256.Int
-	Grid                  TickGrid
+	Grid                  tickmath.Grid
 	CertAbove, CertBelow  uint256.Int
 	Anchored              bool
 }
@@ -112,55 +105,32 @@ type wallFillSplit struct {
 
 // subBucketFill is UniPoolPairSweep.SubBucketFill: one sub-bucket fill's decisions.
 type subBucketFill struct {
-	Version       uint64 // uint232, a 60-bit leg
 	Empty         bool
 	Filled        bool
 	FullyConsumed bool
-	Closed        bool
-	Fresh         bool
+	Fresh, HasPot bool
 	Factor        uint256.Int
 	NewFactor     uint256.Int
 	FlowUsed      uint256.Int
-}
-
-// unitGrid is the state's tick grid as package tickmath takes it.
-func unitGrid(g TickGrid) tickmath.Grid {
-	return tickmath.Grid{LnBase: g.LnBase, MinTick: g.MinTick, MaxTick: g.MaxTick, RangeSize: g.RangeSize}
-}
-
-// otherSide is the side index across from side.
-func otherSide(side uint8) uint8 { return 1 - side }
-
-// tickAt is the memory array read ticks[i], Panic(0x32) past its length as Solidity's bounds check reverts.
-func tickAt(ticks []int32, i uint64) int32 {
-	if i >= uint64(len(ticks)) {
-		revert.Throw(revert.Panic(revert.PanicArrayIndex))
-	}
-	return ticks[i]
 }
 
 // sweep fills the better-priced resting walls of the OUT grid at their static B (the stale prefix, then the in-path
 // walls the split plan picks) on the taker's net budget, and prices the rest on the curve; it writes the fills into the
 // state and returns the result the swap commits.
 //
-// port of UniPoolPairSweep.sweep; lpSwapFeePips is the uint256 lpSwapFeePipsResolved the
-// swap passes (s.lpSwapFeePips, a uint24).
-func (x *call) sweep(isToken0Out bool, net, boundPrice *uint256.Int, maxFillTicks uint64, lpSwapFeePips uint32) sweepResult {
+// port of UniPoolPairSweep.sweep, with no bound on the price, as a swap calls it.
+func (x *call) sweep(isToken0Out bool, net *uint256.Int) sweepResult {
 	// the crossed exec grid is the taker OUT side (== the maker INPUT side)
 	side := sideOf(isToken0Out)
 	var ctx sweepCtx
 	var p sweepPass
 	var buf [hardMaxFillTicks]int32
-	fee := word(uint64(lpSwapFeePips))
-	ticks, nTicks := x.preparePass(side, isToken0Out, net, boundPrice, maxFillTicks, &fee, &ctx, &p, buf[:])
-
-	if nTicks != 0 {
-		x.runFillLoop(&ctx, side, ticks, nTicks, &p)
-		// State._emitFillLedgers when takerOut != residualOut: events only
+	if ticks := x.preparePass(side, isToken0Out, net, &ctx, &p, &buf); len(ticks) != 0 {
+		x.runFillLoop(&ctx, side, ticks, &p)
 	}
 
 	if !p.InRemaining.IsZero() {
-		advanceFinalResidual(&ctx, &p)
+		applyCurveSegment(&ctx, &p)
 	}
 
 	if ctx.Anchored && !p.Res.ResidualNetIn.IsZero() {
@@ -173,8 +143,7 @@ func (x *call) sweep(isToken0Out bool, net, boundPrice *uint256.Int, maxFillTick
 // escrow rests on the side.
 //
 // port of UniPoolPairSweep._prepareFillContext.
-func (x *call) prepareFillContext(side uint8, isToken0Out bool, net, lpSwapFeePips *uint256.Int, ctx *sweepCtx,
-	p *sweepPass) bool {
+func (x *call) prepareFillContext(side uint8, isToken0Out bool, net *uint256.Int, ctx *sweepCtx, p *sweepPass) bool {
 	ctx.IsToken0Out = isToken0Out
 	if isToken0Out {
 		ctx.InCoin, ctx.OutCoin = 1, 0
@@ -183,7 +152,7 @@ func (x *call) prepareFillContext(side uint8, isToken0Out bool, net, lpSwapFeePi
 	}
 	ctx.Precision0 = word(x.s.Pair.Precision0)
 	ctx.Precision1 = word(x.s.Pair.Precision1)
-	ctx.LpSwapFeePipsResolved = *lpSwapFeePips
+	ctx.LpSwapFeePipsResolved = word(uint64(x.s.Pair.LpSwapFeePips))
 	p.InRemaining = *net
 	// zero-order-escrow short-circuit
 	return !x.s.Token[side].OrderBalance.IsZero()
@@ -202,23 +171,20 @@ func (x *call) prepareDeliveryBudgets(side uint8, ctx *sweepCtx, p *sweepPass) b
 	}
 	pr := &x.s.Pair
 	p.LendBorrowBps = word(uint64(pr.LendBorrowBps))
+	// the source's zero budget after a loan booked earlier in the transaction is not ported: a route only swaps
 	if !p.LentBudget.IsZero() {
-		switch {
-		case p.LendBorrowBps.IsZero():
+		if p.LendBorrowBps.IsZero() {
 			if x.withinSideCap(side) {
-				p.CapacityBudget = maxUint256
+				p.CapacityBudget = fp.MaxUint256
 			} else {
 				p.CapacityBudget = zero
 			}
-		case x.debtBookedOn(ctx.IsToken0Out):
-			// a loan of this token booked earlier in this transaction: the lent sub-buckets stay resting
-			p.CapacityBudget = zero
-		default:
+		} else {
 			// round DOWN (favour the pool): a lower bound of the exit room, enough to decide the lift
 			lifted := fp.FullMulDiv(&p.CapacityBudget, fp.BPS, &p.LendBorrowBps)
 			charge := x.lentValueCharge(side, &p.LendBorrowBps)
 			if !lifted.Lt(&charge) {
-				p.CapacityBudget = maxUint256
+				p.CapacityBudget = fp.MaxUint256
 			} else {
 				borrowLimitBps := word(uint64(pr.BorrowLimitBps))
 				p.CapacityBudget, p.UncountedBudget, p.CountedLent, p.Headroom = x.lentExitRoom(side,
@@ -236,35 +202,28 @@ func (x *call) prepareDeliveryBudgets(side uint8, ctx *sweepCtx, p *sweepPass) b
 	// wall-pricing fields, read past the zero-budget short-circuit
 	ctx.MakerFeeLentPips = word(uint64(pr.MakerFeeLentPips))
 	ctx.MakerFeeNonLentPips = word(uint64(pr.MakerFeeNonLentPips))
-	if ctx.IsToken0Out {
-		ctx.MinResidual = pr.MinTokenAmount0
-	} else {
-		ctx.MinResidual = pr.MinTokenAmount1
-	}
+	ctx.MinResidual = x.minTokenAmount(ctx.IsToken0Out)
 	return true
 }
 
 // preparePass prepares the sweep: the execution basis and the stale classifier's spot, the fill context, and the
-// populated ticks collected from the grid edge (into buf when they fit); nTicks 0 on a short-circuit.
+// populated ticks collected from the grid edge, none on a short-circuit.
 //
 // port of UniPoolPairSweep._preparePass.
-func (x *call) preparePass(side uint8, isToken0Out bool, net, boundPrice *uint256.Int, maxFillTicks uint64,
-	lpSwapFeePips *uint256.Int, ctx *sweepCtx, p *sweepPass, buf []int32) (ticks []int32, nTicks uint64) {
-	ctx.BoundPrice = *boundPrice
+func (x *call) preparePass(side uint8, isToken0Out bool, net *uint256.Int, ctx *sweepCtx, p *sweepPass,
+	buf *[hardMaxFillTicks]int32) (ticks []int32) {
 	// curve legs price on the band execution basis
 	spotOk := x.readBasis(isToken0Out, ctx, p)
-	if !x.prepareFillContext(side, isToken0Out, net, lpSwapFeePips, ctx, p) {
-		return nil, 0
+	if !x.prepareFillContext(side, isToken0Out, net, ctx, p) {
+		return nil
 	}
 	// an unclassifiable curve skips the wall pass, walls stay resting AND senior
 	if !spotOk {
-		return nil, 0
+		return nil
 	}
 	// best-price-first from the grid edge: the stale prefix first, then the in-path region in crossing order
 	ctx.Grid = x.s.Pair.TickGrid
-	ticks, nTicks = x.collectCrossedTicks(side, !isToken0Out, maxFillTicks, ctx.Grid, buf)
-	// the assembly shortens the array to the nTicks entries written
-	return ticks[:nTicks], nTicks
+	return x.collectCrossedTicks(side, !isToken0Out, buf)
 }
 
 // readBasis is the pass's one read of the pre-swap curve: the execution basis, the invariant its residual prices on,
@@ -272,10 +231,9 @@ func (x *call) preparePass(side uint8, isToken0Out bool, net, boundPrice *uint25
 //
 // port of UniPoolPairSweep._readBasis.
 func (x *call) readBasis(isToken0Out bool, ctx *sweepCtx, p *sweepPass) bool {
-	priceBuy, priceSell := x.previewBand()
-	raw := x.sweepCurveState()
+	raw := x.curveState()
 	var spotOk bool
-	p.Curve, p.ReserveD, spotOk, ctx.Spot0 = x.sweepBasis(&raw, isToken0Out, &priceBuy, &priceSell)
+	p.Curve, p.ReserveD, spotOk, ctx.Spot0 = x.sweepBasis(&raw, isToken0Out)
 	ctx.Anchored = !p.Curve.Reserve0.Eq(&raw.Reserve0) || !p.Curve.Reserve1.Eq(&raw.Reserve1)
 	return spotOk
 }
@@ -295,15 +253,14 @@ func isStale(ctx *sweepCtx, b *uint256.Int) bool {
 // curve residual (priced on the plan's own get_y when the whole book filled).
 //
 // port of UniPoolPairSweep._runFillLoop.
-func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, nTicks uint64, p *sweepPass) {
-	grid := unitGrid(ctx.Grid)
-	var k uint64
+func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, p *sweepPass) {
+	var k int
 	var b uint256.Int
-	for ; k < nTicks; k++ {
+	for ; k < len(ticks); k++ {
 		if p.InRemaining.IsZero() {
 			return // budget spent: the remaining collected walls stay resting
 		}
-		b = tickmath.PriceAtTick(tickAt(ticks, k), grid)
+		b = tickmath.PriceAtTick(ticks[k], ctx.Grid)
 		if !isStale(ctx, &b) {
 			break
 		}
@@ -311,17 +268,17 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, nTicks uint
 		if k == 0 && !x.prepareDeliveryBudgets(side, ctx, p) {
 			return
 		}
-		x.fillTick(ctx, side, tickAt(ticks, k), &b, p)
+		x.fillTick(ctx, side, ticks[k], &b, p)
 	}
-	if k == nTicks || p.InRemaining.IsZero() {
+	if k == len(ticks) || p.InRemaining.IsZero() {
 		return
 	}
 
 	if !x.planCleared(ctx, side, &b, k, p) {
 		return
 	}
-	// planSplit is a public library function: ctx and p reach it as ABI copies
-	kStar, posInput, yFinal, netFinal := x.planSplit(*ctx, side, ticks, k, nTicks, *p)
+	ticks = ticks[k:]
+	kStar, posInput, yFinal, netFinal := x.planSplit(*ctx, side, ticks, *p)
 	if kStar == 0 {
 		return
 	}
@@ -329,14 +286,14 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, nTicks uint
 	trueBudget := p.InRemaining
 	// flow sentinel: pre-boundary fills reproduce the projection's UNBOUNDED_FLOW exactly
 	p.InRemaining = unboundedFlow
-	for j := uint64(0); j+1 < kStar; j++ {
-		x.fillTickAtB(ctx, side, tickAt(ticks, k+j), p)
+	for _, tick := range ticks[:kStar-1] {
+		x.fillTickAtB(ctx, side, tick, p)
 	}
 	// p.inRemaining = trueBudget - (UNBOUNDED_FLOW - p.inRemaining) - posInput
 	used := fp.Sub(&unboundedFlow, &p.InRemaining)
 	rest := fp.Sub(&trueBudget, &used)
 	p.InRemaining = fp.Sub(&rest, &posInput)
-	x.fillTickAtB(ctx, side, tickAt(ticks, k+kStar-1), p)
+	x.fillTickAtB(ctx, side, ticks[kStar-1], p)
 	p.InRemaining = fp.Add(&p.InRemaining, &posInput)
 	// the plan solved this very residual's get_y on p.reserveD: the leg prices on that solve
 	if !yFinal.IsZero() && p.InRemaining.Eq(&netFinal) {
@@ -348,7 +305,7 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, nTicks uint
 //
 // port of UniPoolPairSweep._applyCurveSegmentAtY.
 func applyCurveSegmentAtY(ctx *sweepCtx, p *sweepPass, net, y *uint256.Int) {
-	outAmt, ok := curve.TryDyAtY(&p.Curve, ctx.InCoin, ctx.OutCoin, net, y) // DOWN
+	outAmt, ok := curve.TryDyAtY(&p.Curve, ctx.OutCoin, y) // DOWN
 	if !ok {
 		revert.Throw(revert.ErrUniPoolPairInsufficientSwapLiquidity)
 	}
@@ -359,7 +316,7 @@ func applyCurveSegmentAtY(ctx *sweepCtx, p *sweepPass, net, y *uint256.Int) {
 // and an empty stale prefix's budget read finding nothing to deliver.
 //
 // port of UniPoolPairSweep._planCleared.
-func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, start uint64, p *sweepPass) bool {
+func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, start int, p *sweepPass) bool {
 	x.work.Plans++
 	if stopsShort(ctx, p, startPrice) {
 		return false
@@ -382,7 +339,7 @@ func stopsShort(ctx *sweepCtx, p *sweepPass, b *uint256.Int) bool {
 	floor := curve.BracketFloor(&c.Gamma, &c.D)
 	if ctx.InCoin == 1 {
 		// lo = max(c.d / BRACKET_LO_DIV, floor); if (x0 >= lo + lo / CERT_MARGIN_DIV) ctx.certAbove = pEnd
-		dl := fp.Div(&c.D, &bracketLoDiv)
+		dl := fp.Div(&c.D, &curve.BracketLoDiv)
 		lo := fp.Max(&dl, &floor)
 		margin := fp.Div(&lo, &certMarginDiv)
 		bound := fp.Add(&lo, &margin)
@@ -391,7 +348,7 @@ func stopsShort(ctx *sweepCtx, p *sweepPass, b *uint256.Int) bool {
 		}
 	} else {
 		// hi = c.d * BRACKET_HI_MUL; if (x0 <= hi - hi / CERT_MARGIN_DIV && x1 >= floor + floor / CERT_MARGIN_DIV)
-		hi := fp.Mul(&c.D, &bracketHiMul)
+		hi := fp.Mul(&c.D, &curve.BracketHiMul)
 		margin := fp.Div(&hi, &certMarginDiv)
 		bound := fp.Sub(&hi, &margin)
 		if !x0.Gt(&bound) {
@@ -432,7 +389,7 @@ func stopsShortEnd(ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) (short
 		} else {
 			// the bracket ceiling is checked before the scale-up
 			scaled := fp.Mul(&rawIn, &c.Precision1)
-			hi := fp.Mul(&c.D, &bracketHiMul)
+			hi := fp.Mul(&c.D, &curve.BracketHiMul)
 			ceiling := fp.FullMulDiv(&hi, fp.WAD, &c.PriceScale)
 			if scaled.Gt(&ceiling) {
 				return false, zero, zero, zero
@@ -441,11 +398,11 @@ func stopsShortEnd(ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) (short
 		}
 	}
 	// outside the bracket's caps, or where get_y refuses the end state, the solve decides
-	lo := fp.Div(&c.D, &bracketLoDiv)
+	lo := fp.Div(&c.D, &curve.BracketLoDiv)
 	if xIn.Lt(&lo) {
 		return false, zero, zero, zero
 	}
-	hi := fp.Mul(&c.D, &bracketHiMul)
+	hi := fp.Mul(&c.D, &curve.BracketHiMul)
 	if xIn.Gt(&hi) {
 		return false, zero, zero, zero
 	}
@@ -475,88 +432,69 @@ func stopsShortEnd(ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) (short
 	return short, x0, x1, pEnd
 }
 
-// priceSubBucket makes every decision one sub-bucket fill makes, writing nothing: the versioned bucket read, the
-// priced wall, the leg's consumption and both skip guards. bucket is nil where the leg's tag has no OPEN bit (an
-// untagged or drained leg: empty, unread).
+// priceSubBucket makes every decision one sub-bucket fill makes, writing nothing: the priced wall, the leg's consumption
+// and both skip guards.
 //
 // port of UniPoolPairSweep._priceSubBucket.
-func (x *call) priceSubBucket(versions *uint256.Int, ctx *sweepCtx, side uint8, tick int32, b *uint256.Int,
-	p *sweepPass, isLent bool, o *orderFill) (bucket *ExecBucket, f subBucketFill, hasPot bool) {
-	{
-		var tag uint8
-		f.Version, tag = leg(versions, tick, isLent)
-		// an untagged or drained sub-bucket holds no norm at this version: empty without reading it
-		if tag&execmath.SlotOpen == 0 {
-			f.Empty = true
-			return nil, f, false
-		}
-		// an OPEN leg is a tick the grid holds
-		bucket = &x.s.Exec[side].sub(tick, isLent).Bucket
-		hasPot = tag&execmath.SlotPot != 0
-		f.Fresh = tag&execmath.SlotFresh != 0
+func (x *call) priceSubBucket(ctx *sweepCtx, side uint8, sb *SubBucket, b *uint256.Int, p *sweepPass, isLent bool,
+	o *orderFill) (f subBucketFill) {
+	// an untagged or drained sub-bucket holds no norm at this version: empty without reading it
+	if sb.Tag&execmath.SlotOpen == 0 {
+		f.Empty = true
+		return f
 	}
-	f.Factor = x.readResting(bucket, side, isLent, hasPot, f.Fresh, o)
+	bucket := &sb.Bucket
+	f.HasPot, f.Fresh = sb.Tag&execmath.SlotPot != 0, sb.Tag&execmath.SlotFresh != 0
+	f.Factor = x.readResting(bucket, side, isLent, f.HasPot, f.Fresh, o)
 	if o.Combined.IsZero() {
 		f.Empty = true
-		return bucket, f, hasPot
+		return f
 	}
 
-	{
-		w := x.wallFill(ctx, bucket, b, o, p, isLent, &f.Factor)
-		if w.FilledInput.IsZero() {
-			// a resting worth under one raw IN unit at B is valueless to the sweep, like an empty sub-bucket
-			worth := outToIn(ctx.IsToken0Out, &o.Combined, b, &ctx.Precision0, &ctx.Precision1)
-			f.Empty = worth.IsZero()
-			return bucket, f, hasPot
-		}
-		o.FilledInput = w.FilledInput
-		o.MakerOutput = w.MakerOutput
-		f.FlowUsed = w.FlowUsed
+	w := x.wallFill(ctx, bucket, b, o, p, isLent, &f.Factor)
+	if w.FilledInput.IsZero() {
+		// a resting worth under one raw IN unit at B is valueless to the sweep, like an empty sub-bucket
+		worth := outToIn(ctx.IsToken0Out, &o.Combined, b, &ctx.Precision0, &ctx.Precision1)
+		f.Empty = worth.IsZero()
+		return f
 	}
+	o.FilledInput = w.FilledInput
+	o.MakerOutput = w.MakerOutput
+	f.FlowUsed = w.FlowUsed
 
 	// post-fill factor + factor-derived share consumption, BEFORE any storage write
 	f.NewFactor, f.FullyConsumed = computeLegConsumption(bucket, o, isLent, &f.Factor)
 	// a LENT sub-bucket consumed whole leaves no member resting: its whole custody mirror leaves with the fill
 	if isLent && f.FullyConsumed {
-		o.CustodyDebit = bucket.custody()
+		o.CustodyDebit = bucket.FilledYieldValue
 	}
 	// SUB-QUANTUM GUARD: a LENT dust fill consuming no whole supply share is skipped
 	if isLent && o.SharesConsumed.IsZero() {
-		return bucket, f, hasPot
+		return f
 	}
 
 	o.MakerFee = makerFee(ctx, &o.MakerOutput, isLent)
 	f.Filled = true
-	return bucket, f, hasPot
+	return f
 }
 
-// advanceFinalResidual dumps the whole remaining net budget on the curve as one leg.
+// applyCurveSegment prices the whole remaining net budget on the moving curve as one leg (on p.reserveD when it holds the
+// current reserves' solve, else a fresh one) and advances it; InsufficientSwapLiquidity where the curve refuses.
 //
-// port of UniPoolPairSweep._advanceFinalResidual.
-func advanceFinalResidual(ctx *sweepCtx, p *sweepPass) {
+// port of UniPoolPairSweep._advanceFinalResidual and _applyCurveSegment.
+func applyCurveSegment(ctx *sweepCtx, p *sweepPass) {
 	net := p.InRemaining
-	applyCurveSegment(ctx, p, &net)
-}
-
-// applyCurveSegment prices net on the moving curve (on p.reserveD when it holds the current reserves' solve, else a
-// fresh one) and advances it; InsufficientSwapLiquidity where the curve refuses.
-//
-// port of UniPoolPairSweep._applyCurveSegment.
-func applyCurveSegment(ctx *sweepCtx, p *sweepPass, net *uint256.Int) {
-	if net.IsZero() {
-		return
-	}
 	var outAmt uint256.Int
 	var ok bool
 	if p.ReserveD.IsZero() {
-		outAmt, ok = curve.TryGetDy(&p.Curve, ctx.InCoin, ctx.OutCoin, net)
+		outAmt, ok = curve.TryGetDy(&p.Curve, ctx.InCoin, ctx.OutCoin, &net)
 	} else {
-		outAmt, ok = curve.TryGetDyOn(&p.Curve, ctx.InCoin, ctx.OutCoin, net, &p.ReserveD) // DOWN
+		outAmt, ok = curve.TryGetDyOn(&p.Curve, ctx.InCoin, ctx.OutCoin, &net, &p.ReserveD) // DOWN
 	}
 	if !ok {
 		revert.Throw(revert.ErrUniPoolPairInsufficientSwapLiquidity)
 	}
-	advanceCurve(ctx, p, net, &outAmt)
+	advanceCurve(ctx, p, &net, &outAmt)
 }
 
 // advanceCurve moves the memory curve and the residual accumulators by one priced leg.
@@ -660,7 +598,7 @@ func (x *call) wallFill(ctx *sweepCtx, bucket *ExecBucket, b *uint256.Int, o *or
 // port of UniPoolPairSweep._growthFundedCap.
 func growthFundedCap(orderResting, restingGrowth, fundable *uint256.Int) uint256.Int {
 	if restingGrowth.IsZero() || !fundable.Lt(restingGrowth) {
-		return maxUint256
+		return fp.MaxUint256
 	}
 	// round DOWN
 	return fp.FullMulDiv(fundable, orderResting, restingGrowth)
@@ -686,7 +624,7 @@ func makerFee(ctx *sweepCtx, makerOutput *uint256.Int, isLent bool) uint256.Int 
 //
 // port of UniPoolPairSweep._fillTickAtB.
 func (x *call) fillTickAtB(ctx *sweepCtx, side uint8, tick int32, p *sweepPass) {
-	b := tickmath.PriceAtTick(tick, unitGrid(ctx.Grid))
+	b := tickmath.PriceAtTick(tick, ctx.Grid)
 	x.fillTick(ctx, side, tick, &b, p)
 }
 
@@ -695,12 +633,10 @@ func (x *call) fillTickAtB(ctx *sweepCtx, side uint8, tick int32, p *sweepPass) 
 //
 // port of UniPoolPairSweep._fillTick.
 func (x *call) fillTick(ctx *sweepCtx, side uint8, tick int32, b *uint256.Int, p *sweepPass) {
-	restingDead := x.fillSubBucket(ctx, side, tick, b, p, false)
-	restingLent := x.fillSubBucket(ctx, side, tick, b, p, true)
-	// un-set the shared bitmap bit only once BOTH sub-buckets are empty
-	if !restingDead && !restingLent {
-		bitmapUnset(&x.s.Exec[side], tickmath.BitmapIndex(tick))
-	}
+	t := x.s.Exec[side].edit(tick)
+	restingDead := x.fillSubBucket(ctx, side, tick, &t.Dead, b, p, false)
+	restingLent := x.fillSubBucket(ctx, side, tick, &t.Lent, b, p, true)
+	t.Populated = restingDead || restingLent
 }
 
 // fillSubBucket fills one sub-bucket of the wall at tick under the pass's budgets and flow: the flip of its pot's
@@ -708,24 +644,23 @@ func (x *call) fillTick(ctx *sweepCtx, side uint8, tick int32, b *uint256.Int, p
 // rescaled under the floor); it reports whether the sub-bucket still rests at its current version.
 //
 // port of UniPoolPairSweep._fillSubBucket.
-func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, b *uint256.Int, p *sweepPass, isLent bool) (
-	resting bool) {
+func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, sb *SubBucket, b *uint256.Int, p *sweepPass,
+	isLent bool) (resting bool) {
 	var o orderFill
-	g := &x.s.Exec[side]
-	versions := g.load(tick)
-	bucket, f, hasPot := x.priceSubBucket(&versions, ctx, side, tick, b, p, isLent, &o)
+	bucket := &sb.Bucket
+	f := x.priceSubBucket(ctx, side, sb, b, p, isLent, &o)
 	if f.Empty {
 		// a valueless sub-bucket keeps no bitmap bit, pot or not
 		return false
 	}
 	// a FRESH slot has no member
 	if !f.Filled {
-		return (!f.Fresh && bucket.Count != 0) || (hasPot && !bucket.PotNorm.IsZero())
+		return (!f.Fresh && bucket.Count != 0) || (f.HasPot && !bucket.PotNorm.IsZero())
 	}
 
 	// the flip cell's pot re-routes its tranche of the reserved output to the opposite grid at the same tick
 	o.KeptProceeds = fp.Add(&o.MakerOutput, &o.MakerFee)
-	if hasPot && !bucket.PotNorm.IsZero() {
+	if f.HasPot && !bucket.PotNorm.IsZero() {
 		reserved := o.KeptProceeds
 		o.FlippedProceeds, o.KeptProceeds = x.flipOnFill(bucket, ctx.IsToken0Out, tick, &reserved, f.Fresh)
 	}
@@ -734,29 +669,25 @@ func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, b *uint256.I
 
 	// a whole consume closes the slot, except a memberless non-lent one whose fill flipped a tranche: it drains in
 	// place
-	out := otherSide(side)
+	out := 1 - side
 	switch {
 	case f.FullyConsumed && (isLent || o.FlippedProceeds.IsZero() || (!f.Fresh && bucket.Count != 0)):
-		f.Closed = true
-		// the bump moves the leg to the next version, whose slot is zero; _close writes the retired slot, which the
-		// state drops: it works on the words read before the bump
-		retired := *bucket
-		g.bump(tick, isLent, f.Version)
-		x.closeSlot(side, out, &retired, &o.KeptProceeds, &o.CustodyDebit, isLent)
+		// the tick moves to its next version, whose slot is zero
+		x.closeSlot(side, out, bucket, &o.KeptProceeds, &o.CustodyDebit, isLent)
+		*sb = SubBucket{}
 	case f.FullyConsumed:
 		// a slot drained FRESH keeps the bit: its plain norm and accumulator stay zero for its reopen
-		tag := execmath.SlotDrained
+		sb.Tag = execmath.SlotDrained
 		if f.Fresh {
-			tag |= execmath.SlotFresh
+			sb.Tag |= execmath.SlotFresh
 		}
-		g.setTag(tick, false, tag)
 		x.drainSlot(side, out, bucket, &o.KeptProceeds, &o.CustodyDebit, f.Fresh)
 	default:
 		if f.Fresh {
-			// a FRESH pot keeps no proceeds: the fill writes the custody, factor and scale its tag carried
-			bucket.writeFreshCustody(&o.CustodyDebit)
-			bucket.RemainingFactor, bucket.Scale = fp.ToUint128(&f.NewFactor), 0
-			g.setTag(tick, false, execmath.SlotOpen|execmath.SlotPot)
+			// a FRESH pot keeps no proceeds: the fill writes the custody and factor its tag carried
+			bucket.FilledYieldValue = fp.ZeroFloorSub(&bucket.PotNorm, &o.CustodyDebit)
+			bucket.RemainingFactor = fp.ToUint128(&f.NewFactor)
+			sb.Tag = execmath.SlotOpen | execmath.SlotPot
 		} else {
 			bucket.bookFill(&o.KeptProceeds, &o.CustodyDebit, isLent)
 			bucket.RemainingFactor = fp.ToUint128(&f.NewFactor)
@@ -764,7 +695,6 @@ func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, b *uint256.I
 		resting = true // a partial fill leaves the bucket populated
 	}
 
-	// State._emitOrderFilled: events only
 	if resting && f.NewFactor.Lt(&execmath.RescaleFloor) {
 		rescaleBucket(bucket, isLent)
 	}
@@ -785,15 +715,14 @@ func lentDeliveryCap(bucket *ExecBucket, o *orderFill, p *sweepPass, factor *uin
 	restingGrowth := fp.ZeroFloorSub(&o.YieldValue, &restingPrincipal)
 	deliveryCap := fp.Add(&p.LentBudget, &p.FrontBudget)
 	budget := p.CapacityBudget
-	if !budget.Eq(&maxUint256) {
+	if !budget.Eq(&fp.MaxUint256) {
 		// a growing wall's value tops its principal: its whole consume charges the custody past the principal
 		var capacityCap uint256.Int
 		if restingGrowth.IsZero() {
 			room := fp.Add(&budget, &p.UncountedBudget)
 			capacityCap = growthFreeCapacityCap(bucket, &o.YieldValue, &room)
 		} else {
-			custody := bucket.custody()
-			residue := fp.ZeroFloorSub(&custody, &restingPrincipal)
+			residue := fp.ZeroFloorSub(&bucket.FilledYieldValue, &restingPrincipal)
 			capacityCap = lentCapacityCap(o, p, &restingGrowth, &residue)
 		}
 		deliveryCap = fp.Min(&deliveryCap, &capacityCap)
@@ -881,7 +810,7 @@ func consumeFillBudgets(bucket *ExecBucket, o *orderFill, p *sweepPass, isLent b
 	// a LENT sub-bucket consumed whole sheds its whole custody mirror
 	yieldPrincipalFilled = fp.Max(&yieldPrincipalFilled, &o.CustodyDebit)
 	// two-bucket capacity charge, as a hand cancel meets the exit capacity gate
-	if isLent && !p.CapacityBudget.Eq(&maxUint256) {
+	if isLent && !p.CapacityBudget.Eq(&fp.MaxUint256) {
 		uncounted := fp.Min(&yieldPrincipalFilled, &p.UncountedBudget)
 		p.UncountedBudget = fp.Sub(&p.UncountedBudget, &uncounted)
 		counted := fp.Sub(&yieldPrincipalFilled, &uncounted)
@@ -905,20 +834,13 @@ func consumeFillBudgets(bucket *ExecBucket, o *orderFill, p *sweepPass, isLent b
 //
 // port of UniPoolPairSweep._fillOrderLegs.
 func (x *call) fillOrderLegs(ctx *sweepCtx, side uint8, o *orderFill, p *sweepPass, bucket *ExecBucket, isLent bool) {
-	if o.FilledInput.IsZero() && o.MakerOutput.IsZero() {
-		return
-	}
-	{
-		custodyDebit, yieldPrincipalFilled, growthBooked, growthPaid := consumeFillBudgets(bucket, o, p, isLent)
-		booked := x.applyFillCustody(side, &growthPaid, &growthBooked, &custodyDebit, &yieldPrincipalFilled)
-		p.FrontBooked = fp.Add(&p.FrontBooked, &booked)
-		o.CustodyDebit = custodyDebit
-	}
+	custodyDebit, yieldPrincipalFilled, growthBooked, growthPaid := consumeFillBudgets(bucket, o, p, isLent)
+	x.applyFillCustody(side, &growthPaid, &growthBooked, &custodyDebit, &yieldPrincipalFilled)
+	o.CustodyDebit = custodyDebit
 	if isLent {
 		// SHARES: release the factor-derived consumption
 		x.burnSupplyShares(side, &o.SharesConsumed)
 		bucket.RestingShares = fp.Sub(&bucket.RestingShares, &o.SharesConsumed)
-		// State._tagSharesSync: the SYNC_DIRTY transient slot only
 	}
 	// RESERVE the maker output + fee on the OUTPUT side
 	outputSide := &x.s.Token[sideOf(!ctx.IsToken0Out)]
@@ -1082,95 +1004,30 @@ func targetPwad(b, priceScale *uint256.Int) uint256.Int {
 		h.AddUint64(&h, 1) // unchecked: H < 2^256 − 1 for a product with WAD
 	}
 	if !h.Lt(priceScale) {
-		return maxUint256
+		return fp.MaxUint256
 	}
 	return fp.FullMulDiv(b, fp.WAD, priceScale)
 }
 
 // collectCrossedTicks collects the populated ticks of the side's grid from the grid edge, best price first (ascending
-// from minTick when rising, descending from maxTick when falling), at most maxFillTicks; into buf when they fit.
+// from minTick when rising, descending from maxTick when falling), at most maxFillTicks, into buf.
 //
 // port of UniPoolPairSweep._collectCrossedTicks.
-func (x *call) collectCrossedTicks(side uint8, rising bool, maxFillTicks uint64, grid TickGrid, buf []int32) (
-	ticks []int32, count uint64) {
-	// ticks_ = new int24[](maxFillTicks)
-	if maxFillTicks <= uint64(len(buf)) {
-		ticks = buf[:maxFillTicks]
-	} else {
-		ticks = make([]int32, maxFillTicks)
-	}
-	if maxFillTicks == 0 {
-		return ticks, 0
-	}
-	g := unitGrid(grid)
-	minTick := tickmath.MinTick(g)
-	maxTick := tickmath.MaxTick(g)
-	minTickIndex := tickmath.BitmapIndex(minTick)
-	maxTickIndex := tickmath.BitmapIndex(maxTick)
-	bitmap := &x.s.Exec[side]
-	// inverted tick→index map: the rising walk runs down the indices from minTick's, the falling one up from
-	// maxTick's; the first search starts where the summaries place it
-	var start uint64
-	if rising {
-		start = searchStart(bitmap, minTickIndex, maxTickIndex, true)
-	} else {
-		start = searchStart(bitmap, maxTickIndex, minTickIndex, false)
-	}
-	if start == bitmapNotFound {
-		return ticks, 0
-	}
-	if rising {
-		// ASCENDING from the minTick edge: lowest B first
-		for count < maxFillTicks {
-			index := findLastSet(bitmap, start, maxTickIndex)
-			if index == bitmapNotFound {
-				break
-			}
-			found := tickmath.TickFromIndex(index)
-			ticks[count] = found
-			count++
-			if found == maxTick {
-				break // can't advance past the top tick
-			}
-			start = tickmath.BitmapIndex(found + 1)
+func (x *call) collectCrossedTicks(side uint8, rising bool, buf *[hardMaxFillTicks]int32) (ticks []int32) {
+	grid := x.s.Exec[side].Ticks
+	ticks = buf[:0:x.s.Pair.MaxFillTicks]
+	for k := range grid {
+		if !rising {
+			k = len(grid) - 1 - k
 		}
-	} else {
-		// DESCENDING from the maxTick edge: highest B first
-		for count < maxFillTicks {
-			index := findFirstSet(bitmap, start, minTickIndex)
-			if index == bitmapNotFound {
-				break
-			}
-			found := tickmath.TickFromIndex(index)
-			ticks[count] = found
-			count++
-			if found == minTick {
-				break // can't drop below the bottom tick
-			}
-			start = tickmath.BitmapIndex(found - 1)
+		if len(ticks) == cap(ticks) {
+			break
+		}
+		if grid[k].Populated {
+			ticks = append(ticks, grid[k].Tick)
 		}
 	}
-	return ticks, count
-}
-
-// sweepCurveState is the Curve V2 pricing state from storage, ramp-aware: the raw pricing reserves and the current
-// (ann, gamma, D).
-//
-// port of UniPoolPairSweep._curveState, identical to UniPoolPairFees._curveState
-// (curveState).
-func (x *call) sweepCurveState() curve.State {
-	ann, gamma, d := x.currentAGammaAndD()
-	p := &x.s.Pair
-	return curve.State{
-		Ann:        ann,
-		Gamma:      gamma,
-		PriceScale: p.PriceScale,
-		D:          d,
-		Precision0: word(p.Precision0),
-		Precision1: word(p.Precision1),
-		Reserve0:   x.s.Token[0].PricingReserve,
-		Reserve1:   x.s.Token[1].PricingReserve,
-	}
+	return ticks
 }
 
 // lentExitRoom is the principal room the side cap leaves lent exits, the lent principal past the lend budget, the lent
@@ -1188,7 +1045,7 @@ func (x *call) lentExitRoom(side uint8, borrowLimitBps, lendBorrowBps *uint256.I
 	front := x.posFront(side)
 	gross := fp.Add(&t.TotalBorrowed, &front)
 	// round DOWN, as _calcSideCap floors both buckets for the exit gate
-	maxBorrowable := calcMaxBorrowable(&reserve, borrowLimitBps, false)
+	maxBorrowable := calcMaxBorrowable(&reserve, borrowLimitBps)
 	lentTerm := fp.FullMulDiv(&counted, lendBorrowBps, fp.BPS)
 	capTotal := fp.Add(&maxBorrowable, &lentTerm)
 	if gross.Gt(&capTotal) {
@@ -1221,8 +1078,7 @@ func growthFreeCapacityCap(bucket *ExecBucket, value, room *uint256.Int) uint256
 	if room.Lt(value) {
 		return *room
 	}
-	custody := bucket.custody()
-	if !room.Lt(&custody) {
+	if !room.Lt(&bucket.FilledYieldValue) {
 		return *room
 	}
 	return fp.SubU(value, 1)
@@ -1248,7 +1104,7 @@ func lentCapacityCap(o *orderFill, p *sweepPass, restingGrowth, residue *uint256
 			posRise := fp.Min(&rising, &room)
 			unbooked := fp.Sub(restingGrowth, &posRise)
 			if !unbooked.Gt(&p.UnbookedBudget) {
-				return maxUint256
+				return fp.MaxUint256
 			}
 		}
 	}
@@ -1302,7 +1158,7 @@ func headroomGrowthCap(o *orderFill, p *sweepPass, restingGrowth, principal *uin
 		return fillCap
 	}
 	// round DOWN: up to this fill every principal unit is uncounted
-	uncountedFill := maxUint256
+	uncountedFill := fp.MaxUint256
 	if !principal.IsZero() {
 		uncountedFill = fp.FullMulDiv(&uncounted, &o.YieldValue, principal)
 	}
@@ -1326,14 +1182,4 @@ func (x *call) burnSupplyShares(side uint8, shares *uint256.Int) {
 	t := &x.s.Token[side]
 	// uint160(uint256(token.totalSupplyShares).zeroFloorSub(shares)): never above the uint160 it came from
 	t.TotalSupplyShares = fp.ZeroFloorSub(&t.TotalSupplyShares, shares)
-}
-
-// debtBookedOn reports whether a borrow or a loan move booked the side's principal earlier in this transaction.
-//
-// port of UniPoolPairUtils._debtBookedOn: DEBT_BOOKED_TSLOT is s.Tx.DebtBooked.
-func (x *call) debtBookedOn(isToken0 bool) bool {
-	if isToken0 {
-		return x.s.Tx.DebtBooked[0]
-	}
-	return x.s.Tx.DebtBooked[1]
 }

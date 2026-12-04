@@ -23,12 +23,10 @@ import (
 
 // node is a JSON-RPC node holding one pair's state at one block.
 type node struct {
-	Pair          common.Address
-	CreationBlock uint64
-	Head          struct{ Number, Timestamp hexutil.Uint64 }
-	Balances      map[common.Address]hexutil.U256
-	Storage       map[common.Hash]hexutil.U256
-	Logs          []map[string]any
+	Head     struct{ Number, Timestamp hexutil.Uint64 }
+	Balances map[common.Address]hexutil.U256
+	Storage  map[common.Hash]hexutil.U256
+	Logs     []map[string]any
 
 	code    hexutil.Bytes // of the implementation
 	hash    common.Hash   // of the latest block
