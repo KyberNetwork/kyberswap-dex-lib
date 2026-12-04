@@ -544,17 +544,22 @@ desks <the number of rows>
 desk <each row, in order>
 ```
 
-The list is fetched in the background every 15 s at most, the first fetch started when the source is built. A failure
-is logged once a minute at most, and no refresh waits for the fetch. Any other status than 200 is a failed fetch, and a
+The list is fetched in the background every 15 s at most, the first fetch started when the source is built, and no
+refresh waits for the fetch. Each kind of failure is logged once a minute at most, on a gate of its own, so one kind
+never hides another (a 503 at each minute never hides a list a stranger signed): the fetch failed, the body's form or
+bounds, the signature or signer (the line names the address the signature recovers to, never the signature or the
+body), the order rule, a stamp ahead of the clock, `expired` answered early, and the held list past `validUntil`. The
+log line's `kind` field names it. Any other status than 200 is a failed fetch, and a
 refused list leaves the held one as it was. The list held rules while its last fetch is at most `approvedDesksMaxAge`
 old (seconds, 600 by default), so a desk it drops is quoted no more within one fetch. An empty list approves nobody.
 Once the list is older, `approvedDesks` rules, less the desks the list left out: a failing url never brings a desk in.
 Once the source's clock reaches the held list's `validUntil`, no desk is approved at all, whatever the fetches since,
 until a later list is taken.
 
-With `approvedDesksURL` set, nobody is approved before the first list is taken, `approvedDesks` not either. **The cost:
-after a restart no Efficient listing is listed or quoted until the first list is taken, one fetch; if the url is down
-at the start, none until it answers.** In a test on a loopback https server, that first fetch took about 1.5 ms.
+**With `approvedDesksURL` set, `approvedDesks` is only a ceiling on a stale list and approves no desk by itself, and a
+start lists and quotes no Efficient listing until the first verified list is taken, which the first fetch brings
+within its 3 s timeout, or, where the url is down, slower than that or answers a list that is refused, not until it
+answers one.** In a test on a loopback https server, that first fetch took about 1.5 ms.
 
 `expired` is not signed, so it never switches a desk off by itself. An answer with `expired` true is refused while the
 source's clock is before its `validUntil`, and the held list stands. At or past `validUntil` it is taken for its

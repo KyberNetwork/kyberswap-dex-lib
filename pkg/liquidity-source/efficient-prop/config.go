@@ -26,7 +26,8 @@ type Config struct {
 	// ApprovedDesks are the desk contracts whose listings are listed and quoted, the maker gate. A listing's maker is
 	// its desk, and anyone may open a desk and a listing on a front, so a listing is quoted only where its desk's
 	// contract (the front's deskCellOf of its doorView's desk) is named here. EMPTY BY DEFAULT, AND EMPTY MEANS NOTHING
-	// IS LISTED OR QUOTED (unless ApprovedDesksURL's list names a desk).
+	// IS LISTED OR QUOTED (unless ApprovedDesksURL's list names a desk). With ApprovedDesksURL set it is only a ceiling
+	// on a stale list: it approves no desk by itself, and a start approves nobody until the first verified list.
 	ApprovedDesks []string `json:"approvedDesks,omitempty"`
 	// ApprovedDesksURL, where set, is an https url answering the owner's signed list of this chain's approved desks.
 	// A list is taken only where one of ApprovedDesksSigners signed it, and only where it is a later version stamped
