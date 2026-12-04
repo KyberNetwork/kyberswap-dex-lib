@@ -47,11 +47,7 @@ func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	staticExtra, err := json.Marshal(StaticExtra{Factory: f.config.FactoryAddress, CreationBlock: event.BlockNumber})
-	if err != nil {
-		return nil, err
-	}
-	extra, err := json.Marshal(Extra{})
+	staticExtra, err := json.Marshal(StaticExtra{CreationBlock: event.BlockNumber})
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +61,7 @@ func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
 			{Address: hexutil.Encode(created.token0[:]), Swappable: true},
 			{Address: hexutil.Encode(created.token1[:]), Swappable: true},
 		},
-		Extra:       string(extra),
+		Extra:       "{}",
 		StaticExtra: string(staticExtra),
 		BlockNumber: event.BlockNumber,
 	}, nil

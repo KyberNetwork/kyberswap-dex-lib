@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 )
 
@@ -20,16 +21,29 @@ func testConfig() *Config {
 		BeaconAddress: "0xFB483815CE5c3eE47D5c0159c4949cB730db8560"}
 }
 
-// pair_created_logs.json holds every PairCreated log of the factory on Ethereum and Arbitrum (eth_getLogs from the
-// factory's deployment to blocks 26 552 245 and 529 893 310).
-func TestPoolFactory_DecodePoolCreated(t *testing.T) {
-	t.Parallel()
+// pairCreatedLogs are the factory's PairCreated logs on Ethereum and Arbitrum.
+func pairCreatedLogs(t *testing.T) (logs []types.Log) {
 	raw, err := os.ReadFile("testdata/pair_created_logs.json")
 	require.NoError(t, err)
-	var logs []types.Log
 	require.NoError(t, json.Unmarshal(raw, &logs))
 	require.Len(t, logs, 3)
+	return logs
+}
 
+func createdPools(t *testing.T) (pools []entity.Pool) {
+	f, err := NewPoolFactory(poolfactory.PoolsDecoderParams[Config]{Cfg: testConfig()})
+	require.NoError(t, err)
+	for _, log := range pairCreatedLogs(t) {
+		p, err := f.DecodePoolCreated(log)
+		require.NoError(t, err)
+		pools = append(pools, *p)
+	}
+	return pools
+}
+
+func TestPoolFactory_DecodePoolCreated(t *testing.T) {
+	t.Parallel()
+	logs := pairCreatedLogs(t)
 	f, err := NewPoolFactory(poolfactory.PoolsDecoderParams[Config]{Cfg: testConfig()})
 	require.NoError(t, err)
 	want := []struct {

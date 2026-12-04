@@ -11,14 +11,12 @@ import (
 type Extra struct {
 	State *sdk.State `json:"state,omitempty"`
 	// BlockHash is the hash of the block State was read at: the next read resumes from it.
-	BlockHash common.Hash `json:"blockHash"`
+	BlockHash common.Hash `json:"blockHash,omitzero"`
 	// Codehash is the code hash of the implementation State was read for.
 	Codehash string `json:"codehash,omitempty"`
 }
 
-// StaticExtra is what the pair's creation log fixes.
 type StaticExtra struct {
-	Factory string `json:"factory"`
 	// CreationBlock is the first block whose logs can name a tick of the pair.
 	CreationBlock uint64 `json:"creationBlock"`
 }

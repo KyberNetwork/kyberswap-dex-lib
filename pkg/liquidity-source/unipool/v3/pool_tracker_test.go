@@ -26,7 +26,7 @@ type node struct {
 	Pair          common.Address
 	CreationBlock uint64
 	Head          struct{ Number, Timestamp hexutil.Uint64 }
-	Balances      []hexutil.U256
+	Balances      map[common.Address]hexutil.U256
 	Storage       map[common.Hash]hexutil.U256
 	Logs          []map[string]any
 
@@ -77,11 +77,7 @@ func (n *node) Call(msg struct {
 	case len(msg.Data) == 4: // implementation()
 		out = common.LeftPadBytes([]byte{0xaa}, 32)
 	default: // balanceOf(pair)
-		i := 0
-		if msg.To == common.HexToAddress("0xdac17f958d2ee523a2206206994597c13d831ec7") {
-			i = 1
-		}
-		out = word(n.Balances[i])
+		out = word(n.Balances[msg.To])
 	}
 	return out, nil
 }
