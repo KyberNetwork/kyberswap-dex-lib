@@ -174,6 +174,7 @@ import (
 	rangev3weighted "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/range/weighted"
 	_ "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/range/weighted/lazy"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/renzo/ezeth"
+	rhammprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/rhamm-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ringswap"
 	_ "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ringswap/lazy"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/rocketpool/reth"
@@ -531,6 +532,7 @@ type Types struct {
 	BiconomyProp               string
 	DaikonProp                 string
 	EfraProp                   string
+	RhammProp                  string
 	FermiProp                  string
 	Machima                    string
 	MetronomeSwap              string
@@ -808,6 +810,7 @@ var (
 		BiconomyProp:               biconomyprop.DexType,
 		DaikonProp:                 daikonprop.DexType,
 		EfraProp:                   efraprop.DexType,
+		RhammProp:                  rhammprop.DexType,
 		FermiProp:                  valueobject.ExchangeFermiProp,
 		Machima:                    machima.DexType,
 		MetronomeSwap:              metronomeswap.DexType,

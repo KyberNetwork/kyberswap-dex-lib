@@ -119,6 +119,20 @@ func (t *PoolSimulator) cachedD(xp []uint256.Int) (*uint256.Int, error) {
 	return &c.d, nil
 }
 
+// currentD sets D to D of xp at amp, taken from the cache when it holds both. Use it for the current reserves' xp
+// (D0 of the liquidity functions, virtual price); trial balances or another amp only miss the cache.
+func (t *PoolSimulator) currentD(xp []uint256.Int, amp *uint256.Int, D *uint256.Int) error {
+	if amp != nil && amp.Eq(&t.dCache.amp) {
+		if d, err := t.cachedD(xp); err != nil {
+			return err
+		} else if d != nil {
+			D.Set(d)
+			return nil
+		}
+	}
+	return t.getD(xp, amp, D)
+}
+
 // D invariant calculation in non-overflowing integer operations iteratively
 // - `D`: output
 func (t *PoolSimulator) getD(xp []uint256.Int, amp *uint256.Int, D *uint256.Int) error {
@@ -478,7 +492,7 @@ func (t *PoolSimulator) CalculateTokenAmountU256(
 	var xp = XpMem(t.Extra.RateMultipliers, t.Reserves)
 
 	// Initial invariant
-	err := t.getD(xp, a, &d0)
+	err := t.currentD(xp, a, &d0)
 	if err != nil {
 		return err
 	}
@@ -573,7 +587,7 @@ func (t *PoolSimulator) CalculateWithdrawOneCoinU256(tokenAmount *uint256.Int, i
 	// * Get current D
 	// * Solve Eqn against y_i for D - _token_amount
 	var D0, D1, newY, newYD uint256.Int
-	err := t.getD(xp, amp, &D0)
+	err := t.currentD(xp, amp, &D0)
 	if err != nil {
 		return err
 	}
@@ -722,7 +736,7 @@ func (t *PoolSimulator) ApplyAddLiquidity(amounts, feeAmounts []uint256.Int, min
 func (t *PoolSimulator) GetVirtualPriceU256(vPrice *uint256.Int, D *uint256.Int) error {
 	var xp = XpMem(t.Extra.RateMultipliers, t.Reserves)
 	var A = t._A()
-	var err = t.getD(xp, A, D)
+	var err = t.currentD(xp, A, D)
 	if err != nil {
 		return err
 	}

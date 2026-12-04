@@ -17,6 +17,7 @@ var (
 	ErrInvalidPrevInitialized        = errors.New("previous observation must be initialized")
 	ErrInvalidPeriod                 = errors.New("invalid period")
 	ErrInvalidSrcSynth               = errors.New("src synth rate invalid")
+	ErrInvalidToken                  = errors.New("invalid token")
 	ErrInvalidDestSynth              = errors.New("dest synth rate invalid")
 	ErrExchangeRatesTooVolatile      = errors.New("exchange rates too volatile")
 	ErrAmountExceedsTotalSupply      = errors.New("amount exceeds total supply")

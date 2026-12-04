@@ -23,13 +23,14 @@ const (
 )
 
 func (pf *VaultPriceFeed) GetPrice(token string, maximise bool) (*big.Int, error) {
-	var price *big.Int
-
+	prices := pf.MinPrices
 	if maximise {
-		price = new(big.Int).Set(pf.MaxPrices[token])
-	} else {
-		price = new(big.Int).Set(pf.MinPrices[token])
+		prices = pf.MaxPrices
+	}
+	price, ok := prices[token]
+	if !ok || price == nil {
+		return nil, ErrVaultPriceFeedCouldNotFetchPrice
 	}
 
-	return price, nil
+	return new(big.Int).Set(price), nil
 }

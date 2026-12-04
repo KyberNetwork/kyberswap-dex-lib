@@ -2,6 +2,7 @@ package ekubov3
 
 import (
 	"math/big"
+	"sync"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -605,4 +606,29 @@ func TestOraclePool(t *testing.T) {
 func TestPoolSimulatorTestSuite(t *testing.T) {
 	t.Parallel()
 	suite.Run(t, new(PoolSimulatorTestSuite))
+}
+
+// Router shares one simulator across concurrent requests, so GetMetaInfo must be race-free
+// and return the on-chain config: extension(20) | fee(8) | typeConfig(4).
+func (ts *PoolSimulatorTestSuite) TestGetMetaInfoConcurrent() {
+	for name, want := range map[string]string{
+		"lvlUSD-USDC-base":              "0x00000000000000000000000000000000000000000000000000000000800000c8",
+		"USDC-USDT-corrupted-liquidity": "0x0000000000000000000000000000000000000000000064a9cdc4439180000032",
+		"ETH-USDC-oracle":               "0x51d02a5948496a67827242eabc5725531342527c000000000000000000000000",
+	} {
+		var ep entity.Pool
+		ts.Require().NoError(json.Unmarshal([]byte(ts.pools[name]), &ep))
+		sim, err := NewPoolSimulator(ep)
+		ts.Require().NoError(err)
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ts.Equal(common.HexToHash(want), sim.GetMetaInfo("", "").(Meta).PoolKey.Config, name)
+			}()
+		}
+		wg.Wait()
+	}
 }

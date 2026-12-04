@@ -227,3 +227,58 @@ func TestZeroUnquotedReserves(t *testing.T) {
 	assert.Equal(t, entity.PoolReserves{"0", "0"},
 		ZeroUnquotedReserves(entity.PoolReserves{"10", "20"}, [2][]Point{}))
 }
+
+// refreshNoKnee runs n refreshes of direction 0 (18 decimals) through
+// SamplePoints -> quote -> CollectLadder and returns each ladder's top
+// amountIn in whole tokens. No refresh may probe more than 3 points past the sweep.
+func refreshNoKnee(t *testing.T, n int, quote func(in *big.Int) *big.Int) []float64 {
+	p := entity.Pool{
+		Tokens:   []*entity.PoolToken{{Decimals: 18}, {Decimals: 6}},
+		Reserves: entity.PoolReserves{"0", "1"},
+	}
+	maxProbes := len(BuildDecimalsSweep(18)) + 3
+	tops := make([]float64, 0, n)
+	for range n {
+		// A small input reserve must not cap a sell's growth.
+		points := SamplePoints(p, 0, big.NewInt(1e18), big.NewInt(1))
+		assert.LessOrEqual(t, len(points), maxProbes)
+		outs := make([]*big.Int, len(points))
+		for i, pt := range points {
+			outs[i] = quote(pt)
+		}
+		l := CollectLadder(points, outs)
+		_, knee := DepletionAmountIn(l)
+		assert.False(t, knee, "linear venue must stay on the no-knee path")
+		extra, err := json.Marshal(Extra{Ladders: [2][]Point{l, nil}})
+		assert.NoError(t, err)
+		p.Extra = string(extra)
+		tops = append(tops, l[len(l)-1].AmountIn()/1e18)
+	}
+	return tops
+}
+
+// A venue that quotes linearly until it runs out of inventory never shows a
+// knee. The sweep alone tops at 32,768 tokens; the ladder must grow past it
+// (4x per refresh) and stop at the last amount that quoted, never past the revert.
+func TestSamplePoints_NoKneeGrowsUntilRevert(t *testing.T) {
+	t.Parallel()
+	limit := new(big.Int).Mul(big.NewInt(645_000), big.NewInt(1e18))
+	tops := refreshNoKnee(t, 6, func(in *big.Int) *big.Int {
+		if in.Cmp(limit) > 0 {
+			return nil // venue reverts: inventory exhausted
+		}
+		return new(big.Int).Div(in, big.NewInt(1e12))
+	})
+	assert.InDeltaSlice(t, []float64{32_768, 131_072, 524_288, 524_288, 524_288, 524_288}, tops, 1e-6)
+}
+
+// A venue that never reverts must stay bounded: growth stops at the sweep top
+// * 32^noKneeGrowthSteps (2^30 tokens at 18 decimals) however many refreshes run.
+func TestSamplePoints_NoKneeNeverRevertsStaysBounded(t *testing.T) {
+	t.Parallel()
+	tops := refreshNoKnee(t, 20, func(in *big.Int) *big.Int { return new(big.Int).Set(in) })
+	for _, top := range tops {
+		assert.LessOrEqual(t, top, float64(1<<30))
+	}
+	assert.InDelta(t, float64(1<<30), tops[len(tops)-1], 1e-6)
+}

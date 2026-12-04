@@ -15,6 +15,7 @@ import (
 )
 
 var (
+	ErrInvalidTokenIn             = errors.New("invalid tokenIn")
 	ErrInvalidTokenOut            = errors.New("invalid tokenOut")
 	ErrInvalidAmountToDeposit     = errors.New("invalid amount to deposit")
 	ErrMaximumDepositLimitReached = errors.New("maximum deposit limit reached")
@@ -65,6 +66,12 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 }
 
 func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	// Only deposit assets have an entry in these maps; rsETH (Tokens[0]) does not.
+	tokenIn := param.TokenAmountIn.Token
+	if s.totalDepositByAsset[tokenIn] == nil || s.depositLimitByAsset[tokenIn] == nil || s.priceByAsset[tokenIn] == nil {
+		return nil, ErrInvalidTokenIn
+	}
+
 	if param.TokenOut != s.Info.Tokens[0] {
 		return nil, ErrInvalidTokenOut
 	}
