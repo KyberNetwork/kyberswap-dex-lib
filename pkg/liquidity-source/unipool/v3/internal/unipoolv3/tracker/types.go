@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -93,13 +94,25 @@ type Snapshot struct {
 	Implementation Implementation
 	// State is the pair's state at Block: State.ReadAt is {Block.Number, Block.Timestamp}, State.Tx is empty.
 	State unipoolv3.State
+	// Scan is what the read learnt from the pair's logs up to Block: handed to the next ReadSince, it spares that
+	// read the logs it covers.
+	Scan LogScan
 }
 
 // Clone returns a deep copy.
 func (s *Snapshot) Clone() *Snapshot {
 	c := *s
 	c.State = s.State.Clone()
+	c.Scan.Ticks = slices.Clone(s.Scan.Ticks)
 	return &c
+}
+
+// LogScan is what a read learnt from the pair's tick-naming logs: Ticks are every tick those logs name from the
+// pair's creation block up to block Block, whose hash is Hash, ascending, each once.
+type LogScan struct {
+	Block uint64
+	Hash  Hash
+	Ticks []int32
 }
 
 // Stats counts what a read cost: JSON-RPC calls (each call of a batch counts one, as providers bill them), the
@@ -109,6 +122,9 @@ type Stats struct {
 	Rounds int
 	Slots  int
 	Logs   int
+	// LogsFrom is the first block the candidate query covered: the pair's creation block when the read covered its
+	// whole history.
+	LogsFrom uint64
 }
 
 // Errors the tracker returns (wrapped with context; errors.Is matches them).
@@ -128,6 +144,9 @@ var (
 	// ErrReorg: the block a refresh starts from is no longer canonical (a header's ParentHash or a
 	// requireCanonical read says so).
 	ErrReorg = errors.New("tracker: reorg")
+	// ErrBehindScan: the block a ReadSince resolves is below the block its log scan ends at (the node is behind the
+	// one the scan was read from); no storage is read.
+	ErrBehindScan = errors.New("tracker: block below the log scan's")
 	// ErrRange: a stored field does not fit its State field (a tickVersion past 2^64).
 	ErrRange = errors.New("tracker: value out of range")
 	// ErrNotBuilt marks an API declared and not built yet.

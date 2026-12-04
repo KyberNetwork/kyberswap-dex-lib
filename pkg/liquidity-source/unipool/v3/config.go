@@ -75,5 +75,6 @@ func (c *Config) trackerConfig() (*tracker.Config, error) {
 		Implementations: []tracker.Implementation{{Address: impl, Codehash: tracker.MustHash(sdk.ImplementationCodehash)}},
 		Method:          tracker.ReadStorageAt,
 		MaxLogRange:     c.MaxLogRange,
+		LogOverlap:      logOverlapBlocks,
 	}, nil
 }

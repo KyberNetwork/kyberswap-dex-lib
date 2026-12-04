@@ -20,16 +20,67 @@ import (
 // scalars, the bitmaps' top and HOME words and the candidate ticks from the pair's logs; the other mid words, the
 // map words and both balanceOf; the remaining map words; every candidate tick's version word, cell and loan
 // version; the buckets and TickData at those versions. It keeps exactly the ticks whose storage is not zero, ascending.
+// The candidate ticks come from the pair's logs since its creation block.
 func Read(ctx context.Context, rpc RPC, cfg *Config, pair PairRef, at BlockID) (*Snapshot, Stats, error) {
+	return ReadSince(ctx, rpc, cfg, pair, at, nil)
+}
+
+// ReadSince is Read resuming since, the log scan of an earlier read of the pair (its Snapshot.Scan; nil: none). The
+// header of the block since ends at is read with the target's, in the same round. When the chain still holds
+// since.Hash at since.Block, the logs up to it are the ones the scan read (a block's logs change only with its hash,
+// and a block's hash commits to every block below it): the candidate query covers only the blocks after
+// since.Block, less Config.LogOverlap blocks, and since.Ticks are kept. Otherwise (no scan, or a reorg took that
+// block back) it covers the pair's whole history, as Read does. The candidates then hold Read's (more only if a node
+// served the earlier scan logs of another fork); a tick enters the State by its storage, not by being a candidate,
+// so the State is Read's. A target below since.Block is ErrBehindScan, before any storage read.
+func ReadSince(ctx context.Context, rpc RPC, cfg *Config, pair PairRef, at BlockID, since *LogScan) (*Snapshot, Stats,
+	error) {
 	r := &reader{rpc: rpc, cfg: cfg, pair: pair.Address, words: map[[32]byte]uint256.Int{}}
-	blk, err := r.header(ctx, at)
+	calls := []Call{headerCall(at)}
+	if since != nil {
+		calls = append(calls, headerCall(AtNumber(since.Block)))
+	}
+	if err := r.round(ctx, calls); err != nil {
+		return nil, r.stats, err
+	}
+	blk, err := headerOf(calls[0], at)
 	if err != nil {
 		return nil, r.stats, err
 	}
+	from, known := pair.CreationBlock, []int32(nil)
+	if since != nil {
+		if blk.Number < since.Block {
+			return nil, r.stats, fmt.Errorf("%w: block %d, scan up to %d", ErrBehindScan, blk.Number, since.Block)
+		}
+		held, err := holds(calls[1], since)
+		if err != nil {
+			return nil, r.stats, err
+		}
+		if held {
+			start := since.Block + 1
+			start -= min(start, cfg.LogOverlap)
+			from, known = max(from, start), since.Ticks
+		}
+	}
 	r.block = blk
 	r.ref = map[string]any{"blockHash": blk.Hash.String(), "requireCanonical": true}
-	snap, err := r.read(ctx, pair)
+	snap, err := r.read(ctx, pair, from, known)
 	return snap, r.stats, err
+}
+
+// holds reports whether the header call c answered (the block at since.Block on the node's chain) is since's block.
+func holds(c Call, since *LogScan) (bool, error) {
+	if c.Err != nil {
+		return false, c.Err
+	}
+	if string(c.Result) == "null" {
+		return false, nil
+	}
+	b, err := headerOf(c, AtNumber(since.Block))
+	if err != nil {
+		return false, err
+	}
+	return b.Hash == since.Hash, nil
 }
 
 type reader struct {
@@ -74,28 +125,28 @@ func (h header) ref() (BlockRef, error) {
 	return b, err
 }
 
-func (r *reader) header(ctx context.Context, at BlockID) (BlockRef, error) {
-	var c Call
+// headerCall is the call that reads the header of block at.
+func headerCall(at BlockID) Call {
 	switch {
 	case at.Tag != "":
-		c = Call{Method: "eth_getBlockByNumber", Params: []any{at.Tag, false}}
+		return Call{Method: "eth_getBlockByNumber", Params: []any{at.Tag, false}}
 	case at.Hash != (Hash{}):
-		c = Call{Method: "eth_getBlockByHash", Params: []any{at.Hash.String(), false}}
+		return Call{Method: "eth_getBlockByHash", Params: []any{at.Hash.String(), false}}
 	default:
-		c = Call{Method: "eth_getBlockByNumber", Params: []any{hexQuantity(at.Number), false}}
+		return Call{Method: "eth_getBlockByNumber", Params: []any{hexQuantity(at.Number), false}}
 	}
-	calls := []Call{c}
-	if err := r.round(ctx, calls); err != nil {
-		return BlockRef{}, err
+}
+
+// headerOf reads the answer to headerCall(at).
+func headerOf(c Call, at BlockID) (BlockRef, error) {
+	if c.Err != nil {
+		return BlockRef{}, c.Err
 	}
-	if calls[0].Err != nil {
-		return BlockRef{}, calls[0].Err
-	}
-	if string(calls[0].Result) == "null" {
+	if string(c.Result) == "null" {
 		return BlockRef{}, fmt.Errorf("block %+v: unknown to the node", at)
 	}
 	var h header
-	if err := json.Unmarshal(calls[0].Result, &h); err != nil {
+	if err := json.Unmarshal(c.Result, &h); err != nil {
 		return BlockRef{}, err
 	}
 	b, err := h.ref()
@@ -233,7 +284,7 @@ var (
 	selBalanceOf      = "0x70a08231" // balanceOf(address)
 )
 
-func (r *reader) read(ctx context.Context, pair PairRef) (*Snapshot, error) {
+func (r *reader) read(ctx context.Context, pair PairRef, from uint64, known []int32) (*Snapshot, error) {
 	st := unipoolv3.State{ReadAt: unipoolv3.Block{Number: r.block.Number, Timestamp: r.block.Timestamp}}
 	var bases [2][2]uint256.Int // per side: the exec bitmap's base, then the loan bitmap's
 	for side := 0; side < 2; side++ {
@@ -267,7 +318,7 @@ func (r *reader) read(ctx context.Context, pair PairRef) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	cands, err := r.candidates(ctx, pair.CreationBlock)
+	cands, err := r.candidates(ctx, from, known)
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +495,8 @@ func (r *reader) read(ctx context.Context, pair PairRef) (*Snapshot, error) {
 			st.Loans[side].Ticks = append(st.Loans[side].Ticks, lt)
 		}
 	}
-	return &Snapshot{ChainID: r.cfg.ChainID, Pair: pair, Block: r.block, Implementation: impl, State: st}, nil
+	return &Snapshot{ChainID: r.cfg.ChainID, Pair: pair, Block: r.block, Implementation: impl, State: st,
+		Scan: LogScan{Block: r.block.Number, Hash: r.block.Hash, Ticks: cands}}, nil
 }
 
 // checkPins requires a pair proxy of the configured beacon, serving a supported implementation with its codehash.
@@ -589,8 +641,12 @@ func (r *reader) bitmaps(ctx context.Context, bases *[2][2]uint256.Int, bits *[2
 	return nil
 }
 
-// candidates are the ticks the pair's tick-naming logs name, from its creation block to the read block. The span is split in halves when the node refuses it as too wide or too large.
-func (r *reader) candidates(ctx context.Context, from uint64) ([]int32, error) {
+// candidates are the known ticks and the ticks the pair's tick-naming logs name from block from to the read block. The span is split in halves when the node refuses it as too wide or too large.
+func (r *reader) candidates(ctx context.Context, from uint64, known []int32) ([]int32, error) {
+	r.stats.LogsFrom = from
+	if from > r.block.Number {
+		return union(known), nil
+	}
 	topics := make([]string, len(tickSources))
 	for i, s := range tickSources {
 		topics[i] = s.topic0.String()
@@ -605,7 +661,11 @@ func (r *reader) candidates(ctx context.Context, from uint64) ([]int32, error) {
 			return nil, fmt.Errorf("the candidate query returned a log naming no tick (block %d, log %d)", l.BlockNumber, l.LogIndex)
 		}
 	}
-	return TicksOfLogs(r.pair, logs)
+	named, err := TicksOfLogs(r.pair, logs)
+	if err != nil {
+		return nil, err
+	}
+	return union(known, named), nil
 }
 
 func isTickTopic(t Hash) bool {

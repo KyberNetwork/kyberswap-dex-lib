@@ -13,6 +13,16 @@ type Extra struct {
 	// Codehash is extcodehash of the beacon's implementation at the block read; the simulator quotes only the code
 	// it ports.
 	Codehash string `json:"codehash,omitempty"`
+	// LogScan is how far the tracker has read the pair's logs: its next read queries only the blocks after it.
+	LogScan *logScanDoc `json:"logScan,omitempty"`
+}
+
+// logScanDoc is the block the tracker read the pair's tick-naming logs up to, that block's hash, and every tick
+// those logs name since the pair's creation block, ascending.
+type logScanDoc struct {
+	Block uint64  `json:"block"`
+	Hash  string  `json:"hash"`
+	Ticks []int32 `json:"ticks"`
 }
 
 // StaticExtra is what the pair's creation log fixes.

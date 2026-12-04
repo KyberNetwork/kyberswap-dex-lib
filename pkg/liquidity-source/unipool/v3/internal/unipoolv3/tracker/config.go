@@ -41,6 +41,9 @@ type Config struct {
 	// MaxLogRange is the widest block span of one eth_getLogs (0: the whole span, split in halves on a node's
 	// range or result-size refusal).
 	MaxLogRange uint64
+	// LogOverlap is how many blocks up to the end of the log scan a ReadSince queries again: the blocks whose logs
+	// a node had not indexed yet, or served from another fork, when the scan was read.
+	LogOverlap uint64
 }
 
 func (c *Config) supported(impl unipoolv3.Address) (Implementation, bool) {
