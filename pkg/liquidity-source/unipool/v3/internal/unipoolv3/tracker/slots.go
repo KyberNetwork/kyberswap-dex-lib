@@ -1,11 +1,12 @@
 package tracker
 
 import (
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
-)
 
-// Slot is a storage slot key of the pair (a 256-bit word).
-type Slot = uint256.Int
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
+)
 
 // storageMain is UniPoolPairUtils.STORAGE_MAIN: the ERC-7201 base of
 // IUniPoolPairCore.Storage, the only storage of the pair a swap reads (the emitters' prestateTracer read checks: every
@@ -34,9 +35,8 @@ func mappingSlot(key, slot *uint256.Int) uint256.Int {
 	s := slot.Bytes32()
 	copy(buf[:32], k[:])
 	copy(buf[32:], s[:])
-	h := keccak256(buf[:])
 	var out uint256.Int
-	out.SetBytes32(h[:])
+	out.SetBytes32(crypto.Keccak256(buf[:]))
 	return out
 }
 
@@ -62,9 +62,6 @@ func tickID(tick int32, version uint64) uint256.Int {
 	id.Or(&id, &v)
 	return id
 }
-
-// bitmapIndex is UniPoolPairUtils._calcBitmapIndex: (0x807fff − tick) mod 2^24.
-func bitmapIndex(tick int32) uint64 { return uint64(0x807fff-int64(tick)) & 0xffffff }
 
 // tickOfIndex inverts bitmapIndex: tick = int24(0x807fff − index).
 func tickOfIndex(index uint64) int32 {
@@ -158,4 +155,84 @@ func leg(word *uint256.Int, tick int32, lent bool) (version uint64, tag uint8) {
 	l.Rsh(word, shift)
 	x := l.Uint64()
 	return (x >> 4) & (1<<60 - 1), uint8(x & 0xf)
+}
+
+// The field extractors of the generated decoders (layout_gen.go). A storage field of nb bytes at byte offset off
+// (counted from the word's least significant byte, solc's storageLayout convention) is (word >> 8·off) & (2^(8·nb) −
+// 1).
+
+func field(w *uint256.Int, off, nb int) uint256.Int {
+	var v uint256.Int
+	v.Rsh(w, uint(8*off))
+	if nb < 32 {
+		var mask uint256.Int
+		mask.Lsh(uint256.NewInt(1), uint(8*nb))
+		mask.SubUint64(&mask, 1)
+		v.And(&v, &mask)
+	}
+	return v
+}
+
+func wordUint64(w *uint256.Int, off, nb int) uint64 {
+	v := field(w, off, nb)
+	return v.Uint64()
+}
+
+// wordInt64 sign-extends an intN field (N ≤ 64).
+func wordInt64(w *uint256.Int, off, nb int) int64 {
+	u := wordUint64(w, off, nb)
+	shift := uint(64 - 8*nb)
+	return int64(u<<shift) >> shift
+}
+
+func wordUint128(w *uint256.Int, off, nb int) uint256.Int { return field(w, off, nb) }
+
+func wordBool(w *uint256.Int, off int) bool { return wordUint64(w, off, 1) != 0 }
+
+func wordAddress(w *uint256.Int, off int) common.Address {
+	v := field(w, off, 20)
+	b := v.Bytes32()
+	var a common.Address
+	copy(a[:], b[12:])
+	return a
+}
+
+func wordBig(dst *uint256.Int, w *uint256.Int, off, nb int) { *dst = field(w, off, nb) }
+
+// wordSigned stores an intN field (N > 64, frontedYield's int128) as its sign-extended two's-complement word, the
+// State's encoding of a wide signed field.
+func wordSigned(dst *uint256.Int, w *uint256.Int, off, nb int) {
+	v := field(w, off, nb)
+	dst.ExtendSign(&v, uint256.NewInt(uint64(nb-1)))
+}
+
+// unpackTickGrid is TickMath's TickGrid unpacking: lnBase bits 0-63, minTick 64-87 and maxTick 88-111 (int24,
+// sign-extended), rangeSize 112-127.
+func unpackTickGrid(g uint256.Int) unipoolv3.TickGrid {
+	lo := g.Uint64()
+	var hi uint256.Int
+	hi.Rsh(&g, 64)
+	h := hi.Uint64()
+	sext24 := func(x uint64) int32 { return int32(int64(x<<40) >> 40) }
+	return unipoolv3.TickGrid{
+		LnBase:    lo,
+		MinTick:   sext24(h & 0xffffff),
+		MaxTick:   sext24((h >> 24) & 0xffffff),
+		RangeSize: uint16(h >> 48),
+	}
+}
+
+// scalarSlots are the slots of every scalar the state carries, and the ERC-1967 beacon slot.
+func scalarSlots() []uint256.Int {
+	out := []uint256.Int{*beaconSlot}
+	for _, k := range pairSlots {
+		out = append(out, add(storageMain, k))
+	}
+	for side := range 2 {
+		base := tokenBase(side)
+		for _, k := range tokenSlots {
+			out = append(out, add(&base, k))
+		}
+	}
+	return out
 }

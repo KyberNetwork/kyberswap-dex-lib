@@ -1,65 +1,42 @@
 package unipoolv3
 
 import (
-	"errors"
-
 	"github.com/holiman/uint256"
 
+	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 )
 
-// Entry is the pair entry point a swap goes through. All three run the same _swap and
-// book the same result; they differ in the tick-fill cap and in where the boundary search starts.
-type Entry uint8
+// The swap entry of UniPoolPairSwap: swapWithHint, its pause check, _swap and the SwapFlowData of _emitSwap. The commit
+// _swap calls (_applyFeesAndResidual and below) is commit.go's.
+//
+// Not modelled, since none of it changes a number: the recipient check, the callback, the events and their transient
+// marks, and the reentrancy guard. The tokens move exactly the amounts the pair transfers.
 
-const (
-	// EntrySwapWithHint is swapWithHint(SwapParams, uint16 kStar): the cap is
-	// maxFillTicks, the search starts at KStar (0 is the unhinted search), and it returns amountOut.
-	EntrySwapWithHint Entry = iota
-	// EntrySwap is swap(SwapParams): unhinted, the cap is maxFillTicks.
-	EntrySwap
-	// EntrySwapCapped is swap(SwapParams, uint16 maxFillTicks): unhinted, the cap is
-	// MaxFillTicks clamped to [minFillTicks, maxFillTicks].
-	EntrySwapCapped
-)
-
-// SwapRequest is one exact-in swap: SwapParams plus the entry point and the block it is mined in. The recipient
-// and the callback data of SwapParams change no number the pair computes (the recipient only has to be nonzero),
-// so they are not modelled.
-type SwapRequest struct {
-	// IsToken0Out is SwapParams.isToken0Out: token0 is the output, token1 the input.
-	IsToken0Out bool
-	// AmountIn is SwapParams.amountIn, the gross input (a uint128 on chain; a larger one is ErrAmountTooLarge).
-	AmountIn uint256.Int
-	// AmountOutMin is SwapParams.amountOut, the caller's floor on the output (uint128); 0 asks for none beyond
-	// the pair's own nonzero-output check.
-	AmountOutMin uint256.Int
-	// Entry is the entry point.
-	Entry Entry
-	// KStar is swapWithHint's hint (EntrySwapWithHint only). It moves where the boundary search starts, never
-	// what the swap books; it changes only the gas.
-	KStar uint16
-	// MaxFillTicks is the requested cap of EntrySwapCapped.
-	MaxFillTicks uint16
-	// Timestamp is block.timestamp of the transaction the swap runs in. It must not precede the state's
-	// lastUpdateTimestamp (the chain never runs a block earlier than one it already ran).
-	Timestamp uint64
-	// BlockNumber is block.number of that transaction; it becomes the post-state's ReadAt.Number.
-	BlockNumber uint64
-}
-
-// SwapResult is what one simulated swap returns. Every field is a copy: none aliases the input state.
+// SwapResult is what one simulated swap returns.
 type SwapResult struct {
 	// AmountOut is the output delivered: swapWithHint's return value.
 	AmountOut uint256.Int
-	// KStar is Sweep.SweepResult.plan: the in-path walls the swap filled, the hint for swapWithHint.
+	// KStar is how many in-path walls the swap filled, swapWithHint's best hint.
 	KStar uint16
 	// Flow is the Swap event's SwapFlowData, each leg of the output and of the fee.
 	Flow SwapFlow
-	// Counters are the work the swap did, the inputs of a gas model.
-	Counters Counters
-	// Post is the state after the swap, in the same transaction (its Tx scratch is the swap's).
+	// Post is the state after the swap, in the same transaction.
 	Post State
+	// Work is what the swap ran, for gas estimates.
+	Work Work
+}
+
+// Work counts the steps a swap ran whose gas varies between swaps.
+type Work struct {
+	TickLiquidations uint32 // loan ticks liquidated
+	Accruals         uint32 // sides whose interest accrued to lent orders
+	CurveReads       uint32 // reads of the curve parameters
+	SpotReads        uint32 // reads of the committed spot
+	Plans            uint32 // walls split from the curve
+	Boundaries       uint32 // searches of the boundary between them
+	Fills            uint32 // wall fills
+	RepegTries       uint32 // repeg steps solved
 }
 
 // SwapFlow is UniPoolTypes.SwapFlowData as the Swap event carries it.
@@ -73,46 +50,93 @@ type SwapFlow struct {
 	ResidualOut      uint256.Int
 }
 
-// Counters count the work a swap did, for the gas model. They never decide a number.
-type Counters struct {
-	AccrualRan        bool      // updateState ran past its same-block fast path
-	LiquidatedTicks   [2]uint32 // ticks the preamble settled per side
-	LiquidationPasses uint32    // passes of liquidateUntilStable
-	TicksCollected    uint32    // order-bearing ticks _collectCrossedTicks returned
-	StaleFills        uint32    // walls filled at or past the spot
-	SubBucketFills    uint32    // sub-buckets a fill touched
-	SlotsClosed       uint32    // sub-buckets consumed whole (version bumped)
-	Flips             uint32    // flipOnFill bookings
-	Rescales          uint32    // rescaleBucket calls
-	PlanProbes        uint32    // deciding probes of the split plan
-	DSolves           uint32    // Newton solves of D, cold or warm
-	YSolves           uint32    // Newton solves of y
-	Reconstructions   uint32    // EffectiveState reconstructions
-	CurveLeg          bool      // a residual priced on the curve
-	RepegCommitted    bool      // tweakPrice committed a new priceScale
-	AnchorAdvanced    bool      // the consumed band anchor moved to walkEnd
+// pauseSwap is UniPoolPairConstants.PAUSE_SWAP, the swap entries' pausedMask bit.
+const pauseSwap uint64 = 1 << 0
+
+// SwapExactIn simulates swapWithHint({amountIn, 0, isToken0Out, …}, 0) on st in a block at timestamp now, exactly as
+// the deployed pair executes it. amountIn is a uint128 and now at least st.ReadAt.Timestamp. The hint only moves where
+// the pair's search starts: any other one gives the same result.
+//
+// It never writes st: the result's Post is the state after the swap. On a swap the pair refuses, the error is the
+// *revert.Error the pair reverts with; revert.ErrInternal wraps a defect of the port, never a refusal of the pair.
+func SwapExactIn(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64) (_ *SwapResult, err error) {
+	defer revert.Recover(&err)
+	res := &SwapResult{Post: *st} // shares st's slices until it writes one
+	post := &res.Post
+	x := &call{s: post, now: now, work: &res.Work}
+	// Utils._requireNotPaused(Constants.PAUSE_SWAP)
+	if post.Pair.PausedMask&pauseSwap != 0 {
+		revert.Throw(&revert.Error{Name: "UniPoolPairPaused", Args: []uint256.Int{word(pauseSwap)}})
+	}
+	x.swap(isToken0Out, amountIn, res)
+	for side := range 2 {
+		post.Exec[side].owned, post.Loans[side].owned = false, false
+	}
+	post.ReadAt.Timestamp = now
+	return res, nil
 }
 
-// ErrAmountTooLarge refuses an input or a floor past uint128: SwapParams cannot encode it, so no call exists to
-// simulate. Not a contract error.
-var ErrAmountTooLarge = errors.New("unipoolv3: amount does not fit SwapParams' uint128")
-
-// errNotPorted is the answer while the swap's commit is not ported.
-var errNotPorted = errors.New("unipoolv3: swap path not ported yet")
-
-// SwapExactIn is the entry of the swap simulation. Today it simulates nothing: the swap's commit (shares, repeg,
-// oracle, spread guard) and the anchor walk are not ported, so it refuses every swap, with ErrAmountTooLarge for an
-// input or a floor SwapParams cannot encode and with errNotPorted ("swap path not ported yet") for any other.
+// swap runs one exact-in swap on x's state: the zero-input check, the preamble and its parked fence, the whole-input
+// fee resolved once, the wall sweep and curve residual on the net budget, the output check, the commit, the two balance
+// moves and the Swap event's flow.
 //
-// Once they are ported, it simulates req on st exactly as the pinned pair executes it: the preamble (accrual,
-// liquidations, parked fence), the whole-input fee, the wall sweep and the curve residual, the commit and the anchor
-// walk. It never mutates st; the result's Post is the state after the swap. On a swap the pair refuses, the error is
-// the *revert.Error the pair reverts with (errors.Is against the revert.Err* sentinels); revert.ErrInternal wraps a
-// defect of the port, never a refusal of the pair.
-func SwapExactIn(st *State, req SwapRequest) (res SwapResult, err error) {
-	defer revert.Recover(&err)
-	if req.AmountIn.BitLen() > 128 || req.AmountOutMin.BitLen() > 128 {
-		return SwapResult{}, ErrAmountTooLarge
+// port of UniPoolPairSwap._swap.
+func (x *call) swap(isToken0Out bool, amountIn *uint256.Int, res *SwapResult) {
+	// require(params.amountIn > 0, IUniPoolPairCore.UniPoolPairInvalidAmount())
+	if amountIn.IsZero() {
+		revert.Throw(revert.ErrUniPoolPairInvalidAmount)
 	}
-	return SwapResult{}, errNotPorted
+	// settle the liquidation backlog first; parked fence on the OUT side only
+	x.stabilizeEntryFencedOut(isToken0Out)
+	out, in := sideOf(isToken0Out), sideOf(!isToken0Out)
+
+	// uint24 totalSwapFeePips = Fees.swapFeePips(s, params.isToken0Out, params.amountIn)
+	totalSwapFeePips := x.swapFeePips(isToken0Out, amountIn)
+	// uint256 net = uint256(params.amountIn) * (PIPS - totalSwapFeePips) / PIPS
+	rate := word(uint64(totalSwapFeePips))
+	keep := fp.Sub(fp.PIPS, &rate)
+	net := fp.Mul(amountIn, &keep)
+	net = fp.Div(&net, fp.PIPS)
+	// Sweep.sweep(s, params.isToken0Out, net, params.isToken0Out ? 0 : type(uint256).max, maxFillTicks,
+	// s.lpSwapFeePips, planHint)
+	boundPrice := zero
+	if !isToken0Out {
+		boundPrice = maxUint256
+	}
+	sw := x.sweep(isToken0Out, &net, &boundPrice, uint64(x.s.Pair.MaxFillTicks), x.s.Pair.LpSwapFeePips)
+
+	// amountOut_ = sw.takerOut.toUint128(); require(amountOut_ > 0, UniPoolPairInsufficientOutput())
+	res.AmountOut = fp.ToUint128(&sw.TakerOut)
+	if res.AmountOut.IsZero() {
+		revert.Throw(revert.ErrUniPoolPairInsufficientOutput)
+	}
+
+	lpFee, protocolFee := x.applyFeesAndResidual(isToken0Out, amountIn, totalSwapFeePips, &sw)
+
+	// the output leaves the pair and the input reaches it
+	x.s.Token[out].BalanceOf.Sub(&x.s.Token[out].BalanceOf, &res.AmountOut)
+	x.s.Token[in].BalanceOf.Add(&x.s.Token[in].BalanceOf, amountIn)
+
+	res.Flow = emitSwap(totalSwapFeePips, &lpFee, &protocolFee, &sw)
+	// the plan counts in-path walls filled, at most maxFillTicks (a uint16): the cast keeps it whole
+	res.KStar = uint16(sw.Plan)
+}
+
+// emitSwap is the Swap event's SwapFlowData: the fee legs and the wall/curve split of the output. The event is not
+// modelled; its two checked expressions are, in their order (the maker fee's cast, then wallOut's subtraction).
+// isToken0Out, amountIn and amountOut, its other fields, are the request's and the result's own.
+//
+// port of UniPoolPairSwap._emitSwap.
+func emitSwap(totalSwapFeePips uint32, lpFee, protocolFee *uint256.Int, sw *sweepResult) SwapFlow {
+	var d SwapFlow
+	d.TotalSwapFeePips = totalSwapFeePips
+	d.LpFee = *lpFee
+	// d.makerFee = sw.makerFeeReserved.toUint128()
+	d.MakerFee = fp.ToUint128(&sw.MakerFeeReserved)
+	d.ProtocolFee = *protocolFee
+	// d.wallOut = sw.takerOut - sw.residualOut
+	d.WallOut = fp.Sub(&sw.TakerOut, &sw.ResidualOut)
+	d.ResidualNetIn = sw.ResidualNetIn
+	d.ResidualOut = sw.ResidualOut
+	return d
 }

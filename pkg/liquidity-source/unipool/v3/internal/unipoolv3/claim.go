@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -10,11 +9,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/supplyindex"
 )
 
-// The swap-reached part of UniPoolPairClaim: a sweep's delivery budgets, the front booking of a lent fill's growth and the surplus advance
-// it settles, the fill custody legs and the rescale; plus the three transient reads of UniPoolPairUtils the claim
-// ledger and the sweep make. The exits' payout bases, the admission gate and the projected twins are reached by no swap
-// and are not ported. A `TokenStorage storage side` is the side index (0 token0, 1 token1); `frontedYield` and every
-// signed value are int256 two's-complement words. No `unchecked` block: every operator is checked.
+// UniPoolPairClaim: a sweep's delivery budgets, what a lent order's fill earned, and the custody of a fill.
 
 // sweepBudgets is a sweep pass's delivery budgets off one balance read: the non-lent order floor, the physical
 // collective lent exits may draw, the backing surplus funding delivered growth, and, when the lent budget is not zero,
@@ -46,15 +41,10 @@ func (x *call) sweepBudgets(side uint8) (deadBudget, lentBudget, surplus, fronta
 	return deadBudget, lentBudget, surplus, frontable, headroom, receivableRoom
 }
 
-// backingBalance is the side's physical balance plus the principal a flash loan of its token has out.
+// backingBalance is the side's physical balance (no flash loan of the pair is out while a route swaps).
 //
-// port of UniPoolPairClaim._backingBalance: `side.tokenAddress.balanceOf(address(this))`
-// is the state's BalanceOf.
-func (x *call) backingBalance(side uint8) uint256.Int {
-	t := &x.s.Token[side]
-	out := x.flashOutstanding(t.TokenAddress)
-	return fp.Add(&t.BalanceOf, &out)
-}
+// port of UniPoolPairClaim._backingBalance.
+func (x *call) backingBalance(side uint8) uint256.Int { return x.s.Token[side].BalanceOf }
 
 // bookInterestLeg books leg onto the signed front ledger: a negative ledger absorbs it whole, a positive excursion
 // stops at the positive front ceiling, the int128 edge saturates; growth paid past the booking, or a rising front while
@@ -77,7 +67,8 @@ func (x *call) bookInterestLeg(side uint8, leg, paid *uint256.Int) (legBooked, f
 	rise := fp.SSub(&booked, &current)
 	legBooked = rise
 	legBooked[2], legBooked[3] = 0, 0
-	// if (paid > legBooked_ || (advanceStands && booked > current)) settleSurplusAdvance(side, paid - legBooked_, booked)
+	// if (paid > legBooked_ || (advanceStands && booked > current)) settleSurplusAdvance(side, paid - legBooked_,
+	// booked)
 	if paid.Gt(&legBooked) || (advanceStands && booked.Sgt(&current)) {
 		unbooked := fp.Sub(paid, &legBooked)
 		x.settleSurplusAdvance(side, &unbooked, &booked)
@@ -104,8 +95,8 @@ func (x *call) settleSurplusAdvance(side uint8, unbooked, frontedAfter *uint256.
 	x.setSurplusAdvance(side, isToken0, &before, &kept)
 }
 
-// clampSurplusAdvance lowers the side's surplus advance to room and returns what it dropped (the liquidation's write-down
-// calls it; ported here with the advance's other writers).
+// clampSurplusAdvance lowers the side's surplus advance to room and returns what it dropped (the liquidation's
+// write-down calls it; ported here with the advance's other writers).
 //
 // port of UniPoolPairClaim.clampSurplusAdvance.
 func (x *call) clampSurplusAdvance(side uint8, room *uint256.Int) (dropped uint256.Int) {
@@ -229,8 +220,9 @@ func (x *call) realizedFeeReserve(side uint8) uint256.Int {
 	return supplyindex.RealizedFeeReserve(&t.ProtocolFeesAccumulated, &t.UnrealizedInterestCut)
 }
 
-// rescaleBucket lifts a partially filled sub-bucket whose factor fell under RESCALE_FLOOR by SCALE_STEP, opens its
-// next scale and floors its norms by the step. The ended scale's accumulator goes to execScaleAcc, which no swap reads: that write and the event are not modelled.
+// rescaleBucket lifts a partially filled sub-bucket whose factor fell under RESCALE_FLOOR by SCALE_STEP, opens its next
+// scale and floors its norms by the step. The ended scale's accumulator goes to execScaleAcc, which no swap reads: that
+// write and the event are not modelled.
 //
 // port of UniPoolPairClaim.rescaleBucket.
 func rescaleBucket(b *ExecBucket, isLent bool) {
@@ -259,6 +251,7 @@ func rescaleBucket(b *ExecBucket, isLent bool) {
 // port of UniPoolPairClaim._applyFillCustody.
 func (x *call) applyFillCustody(side uint8, growthPaid, growth, custodyDebit, yieldPrincipalFilled *uint256.Int) (
 	legBooked uint256.Int) {
+	x.work.Fills++
 	if !growthPaid.IsZero() {
 		legBooked, _ = x.bookInterestLeg(side, growth, growthPaid)
 	}
@@ -319,17 +312,6 @@ func (x *call) frontableAndHeadroomAt(side uint8, physical *uint256.Int, parked 
 	return frontable, envelope, receivable
 }
 
-// flashOutstanding is the principal of token a flash loan of the pair has out in this transaction, 0 for another
-// token or when none runs.
-//
-// port of UniPoolPairUtils._flashOutstanding: the two FLASH_OUT_* slots are s.Tx.Flash.
-func (x *call) flashOutstanding(token Address) uint256.Int {
-	if x.s.Tx.Flash.Token != token {
-		return zero
-	}
-	return x.s.Tx.Flash.Amount
-}
-
 // parked reports whether the transaction's last liquidation walk left the side parked.
 //
 // port of UniPoolPairUtils._parked: PARKED_TSLOT is s.Tx.Parked.
@@ -347,3 +329,13 @@ var (
 	// maxInt128 is type(int128).max as an int256 word (and uint256(uint128(type(int128).max))).
 	maxInt128 = func() uint256.Int { var z uint256.Int; z[0], z[1] = ^uint64(0), ^uint64(0)>>1; return z }()
 )
+
+// setParked records the preamble's parked verdict for the rest of the transaction: PARKED_TSLOT holds bit 0 for
+// token0 and bit 1 for token1, which s.Tx.Parked keeps as two flags.
+//
+// port of UniPoolPairUtils._setParked.
+func (x *call) setParked(parked0, parked1 bool) {
+	// uint256 verdict = (parked0 ? 1 : 0) | (parked1 ? 2 : 0); tstore(PARKED_TSLOT, verdict): both bits written
+	x.s.Tx.Parked[0] = parked0
+	x.s.Tx.Parked[1] = parked1
+}

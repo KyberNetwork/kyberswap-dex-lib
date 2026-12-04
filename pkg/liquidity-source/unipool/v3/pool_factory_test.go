@@ -16,13 +16,8 @@ import (
 
 // The deployment the tests read: the factory and beacon have the same addresses on Ethereum and Arbitrum.
 func testConfig() *Config {
-	return &Config{
-		DexID:                 DexType,
-		FactoryAddress:        "0x4bD8A625EcF080Ba815bAeC7107CCc0021A25b85",
-		BeaconAddress:         "0xFB483815CE5c3eE47D5c0159c4949cB730db8560",
-		ImplementationAddress: "0xE9A6BEc51b484f5eB55B0528616e4378fA3080D7",
-		PairProxyCodehash:     "0x9d04950d274719d6657428f13a4015a3764c70a3e8e3848fdde4c38182d445d2",
-	}
+	return &Config{DexID: DexType, FactoryAddress: "0x4bD8A625EcF080Ba815bAeC7107CCc0021A25b85",
+		BeaconAddress: "0xFB483815CE5c3eE47D5c0159c4949cB730db8560"}
 }
 
 // pair_created_logs.json holds every PairCreated log of the factory on Ethereum and Arbitrum (eth_getLogs from the
@@ -87,9 +82,7 @@ func TestConfigValidate(t *testing.T) {
 	for _, edit := range []func(*Config){
 		func(c *Config) { c.FactoryAddress = "" },
 		func(c *Config) { c.BeaconAddress = "0x0000000000000000000000000000000000000000" },
-		func(c *Config) { c.ImplementationAddress = "0x1234" },
-		func(c *Config) { c.PairProxyCodehash = "0x1234" },
-		func(c *Config) { c.PairProxyCodehash = "0x" + string(make([]byte, 64)) },
+		func(c *Config) { c.BeaconAddress = "0x1234" },
 	} {
 		c := testConfig()
 		edit(c)

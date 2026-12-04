@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -7,9 +6,7 @@ import (
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 )
 
-// The swap-reached part of UniPoolPairAvailability: the two-bucket side cap, the escrow attribution, the free reserve and the utilization
-// surcharge ramp. The borrow and lent-order gates, the escrow availability and the projected partition are reached
-// by no swap and are not ported. No `unchecked` block: every operator is checked.
+// UniPoolPairAvailability: what a side can still lend or deliver.
 
 // calcMaxBorrowable is the reserve-only borrow cap reserve·borrowLimitBps/BPS.
 //

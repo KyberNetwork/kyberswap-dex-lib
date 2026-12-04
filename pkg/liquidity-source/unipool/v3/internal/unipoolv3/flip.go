@@ -1,7 +1,7 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/holiman/uint256"
@@ -11,11 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
-// The swap-reached part of UniPoolPairFlip: a dead fill's flip of its pot's tranche onto the other grid at the same tick, and the cell
-// leg it books into; plus UniPoolPairLimitOrder._minTokenAmount, the one field read of that library the flip makes.
-// The deposits, redemptions, transfers and previews are reached by no swap and are not ported; the events
-// (_emitFreshPot, _emitCell, State.emitExecBucket) are not modelled, emitExecBucket's two revert-capable reads kept.
-// No `unchecked` block: every operator is checked.
+// UniPoolPairFlip: a filled order that rests again, flipped, on the other grid at the same tick.
 
 // flipLeg is UniPoolPairFlip.Leg: one cell leg as a flip books into it. Value is left zero
 // by every swap path (_readPotLeg); the deposit path that fills it is not ported.
@@ -179,6 +175,9 @@ func (x *call) minTokenAmount(inputIsToken0 bool) uint256.Int {
 // cellAt is s.flipCell[tick] as a storage pointer: the cell, inserted in tick order when absent (a mapping read of an
 // absent key is the zero cell). The pointer is valid until the next insertion into Cells.
 func (x *call) cellAt(tick int32) *FlipCell {
+	if !x.ownsCells {
+		x.s.Cells, x.ownsCells = slices.Clone(x.s.Cells), true
+	}
 	cells := x.s.Cells
 	i := sort.Search(len(cells), func(i int) bool { return cells[i].Tick >= tick })
 	if i == len(cells) || cells[i].Tick != tick {

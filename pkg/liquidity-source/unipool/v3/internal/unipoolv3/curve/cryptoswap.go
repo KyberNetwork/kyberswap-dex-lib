@@ -83,17 +83,6 @@ func absDiff(a, b *uint256.Int) (z uint256.Int) {
 	return z
 }
 
-// GetD is the invariant D of (x0, x1); CryptoSwapInvalidInput where TryGetD fails as a value.
-//
-// port of CryptoSwapMath._getD.
-func GetD(ann, gamma, x0, x1 *uint256.Int) uint256.Int {
-	d, ok := TryGetD(ann, gamma, x0, x1)
-	if !ok {
-		revert.Throw(revert.ErrCryptoSwapInvalidInput)
-	}
-	return d
-}
-
 // TryGetD is the cold Newton solve of D. Relative geometry fails as (0, false), the [MinD, MaxD] band as
 // (d, false); the parameter range, the largest balance's scale and non-convergence revert.
 //
@@ -135,44 +124,6 @@ func converged(d, dPrev *uint256.Int) bool {
 	lhs := fp.Mul(&diff, &tenPow14)
 	rhs := fp.Max(&tenPow16, d)
 	return lhs.Lt(&rhs)
-}
-
-// TryGetDSeeded is TryGetD warm-started at dSeed (0: cold), the seed clamped into [2·√(x0·x1), x0 + x1]; a warm
-// attempt that misses within SeededMaxIter or settles outside the domain re-solves cold.
-//
-// port of CryptoSwapMath._tryGetDSeeded.
-func TryGetDSeeded(ann, gamma, x0, x1, dSeed *uint256.Int) (d uint256.Int, ok bool) {
-	if !dSeed.IsZero() {
-		checkParams(ann, gamma)
-		hi, lo := sortDesc(x0, x1)
-		if hi.Lt(MinX) || hi.Gt(MaxX) {
-			revert.Throw(revert.ErrCryptoSwapInvalidInput)
-		}
-		if belowRatio(hi, lo) {
-			return zero, false
-		}
-		// d_ = min(max(dSeed, 2 * sqrt(hi * lo)), hi + lo)
-		p := fp.Mul(hi, lo)
-		s := fp.Sqrt(&p)
-		cold := fp.Mul(&two, &s)
-		mx := fp.Max(dSeed, &cold)
-		sum := fp.Add(hi, lo)
-		d = fp.Min(&mx, &sum)
-		for range SeededMaxIter {
-			dPrev := d
-			if d.IsZero() {
-				break
-			}
-			d = newtonDStep(ann, gamma, hi, lo, &d)
-			if converged(&d, &dPrev) {
-				if _, inDomain := classifyD(gamma, hi, lo, &d); inDomain {
-					return d, true
-				}
-				break
-			}
-		}
-	}
-	return TryGetD(ann, gamma, x0, x1)
 }
 
 // classifyD is the verdict on a settled iterate: the x/D band (0, false), then the [MinD, MaxD] band (d, false).
@@ -670,32 +621,6 @@ func GetP(ann, gamma, x0, x1, d *uint256.Int) uint256.Int {
 	return fp.FullMulDiv(&p, wad, &denominator)
 }
 
-// GetPUnit is GetP on a point given per unit of D, with its K0 and 4·A·gamma² already held.
-//
-// port of CryptoSwapMath._getPUnit.
-func GetPUnit(gamma, nnag2, k0, u0, u1 *uint256.Int) uint256.Int {
-	k36 := fp.Mul(k0, wad)
-	k2 := fp.FullMulDiv(&k36, &k36, &wadSq)
-	// gk0 = (2 * k2).fullMulDiv(k36, WAD_SQ) + (gamma + WAD) * (gamma + WAD) - k2.fullMulDiv(2 * gamma + 3 * WAD, WAD)
-	k22 := fp.Mul(&two, &k2)
-	a := fp.FullMulDiv(&k22, &k36, &wadSq)
-	gw := fp.Add(gamma, wad)
-	gw2 := fp.Add(gamma, wad)
-	g2 := fp.Mul(&gw, &gw2)
-	gk0 := fp.Add(&a, &g2)
-	tg := fp.Mul(&two, gamma)
-	tg = fp.Add(&tg, &threeWad)
-	sq := fp.FullMulDiv(&k2, &tg, wad)
-	gk0 = fp.Sub(&gk0, &sq)
-	nnag2k0 := fp.FullMulDiv(nnag2, &k36, &wadSq)
-	dn := fp.FullMulDiv(&nnag2k0, u0, wad)
-	denominator := fp.Add(&gk0, &dn)
-	nm := fp.FullMulDiv(&nnag2k0, u1, wad)
-	numeratorInner := fp.Add(&gk0, &nm)
-	p := fp.FullMulDiv(u0, &numeratorInner, u1)
-	return fp.FullMulDiv(&p, wad, &denominator)
-}
-
 // GetXcp is D / (2·√priceScale) in WAD: Curve get_xcp.
 //
 // port of CryptoSwapMath._getXcp.
@@ -760,17 +685,6 @@ func GetDynamicFeePips(st *State, i uint8, dx, midFeePips, outFeePips, feeGamma 
 		return *outFeePips
 	}
 	return GetFeeRate(midFeePips, outFeePips, feeGamma, &xi, &y)
-}
-
-// GetDy is TryGetDy reverting CryptoSwapInvalidSolve where it refuses.
-//
-// port of CryptoSwapMath._getDy.
-func GetDy(st *State, i, j uint8, dx *uint256.Int) uint256.Int {
-	dy, ok := TryGetDy(st, i, j, dx)
-	if !ok {
-		revert.Throw(revert.ErrCryptoSwapInvalidSolve)
-	}
-	return dy
 }
 
 // checkCoins is `if (i == j || i > 1 || j > 1) revert CryptoSwapInvalidCoin()`.
@@ -853,26 +767,6 @@ func TrySolveReserveD(st *State) (uint256.Int, bool) {
 		return zero, false
 	}
 	return TryGetD(&st.Ann, &st.Gamma, &x0, &x1)
-}
-
-// GetDx is the floored raw input of coin i for a raw output dy of coin j, on st.D as given (Curve get_dx).
-//
-// port of CryptoSwapMath._getDx.
-func GetDx(st *State, i, j uint8, dy *uint256.Int) uint256.Int {
-	checkCoins(i, j)
-	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
-	if !dy.Lt(&bal[j]) {
-		revert.Throw(revert.ErrCryptoSwapInvalidSolve)
-	}
-	bal[j] = fp.Sub(&bal[j], dy)
-	xi := toValueUnit(&bal[i], i, st)
-	xj := toValueUnit(&bal[j], j, st)
-	y := GetY(&st.Ann, &st.Gamma, &xj, &st.D)
-	if y.Lt(&xi) {
-		revert.Throw(revert.ErrCryptoSwapInvalidSolve)
-	}
-	v := fp.Sub(&y, &xi)
-	return fromValueUnit(&v, i, st)
 }
 
 // toValueUnit scales a raw balance of coin into the WAD value unit (coin 1 by the price scale; floor).

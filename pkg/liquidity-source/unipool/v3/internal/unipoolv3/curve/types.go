@@ -5,11 +5,9 @@ import "github.com/holiman/uint256"
 // The curve's safe domain, transcribed from CryptoSwapConstants. Read only:
 // never pass one as the receiver of a uint256 operation.
 var (
-	// AMultiplier is the factor A is pre-multiplied by: ann = A·4·AMultiplier.
-	AMultiplier = uint256.NewInt(10_000)
-	// MinA is the minimum ann, 4·AMultiplier/10.
+	// MinA is the minimum ann, 4·1e4/10.
 	MinA = uint256.NewInt(4_000)
-	// MaxA is the maximum ann, 4·AMultiplier·10_000.
+	// MaxA is the maximum ann, 4·1e4·10_000.
 	MaxA = uint256.NewInt(400_000_000)
 	// MinGamma is the minimum gamma, 1e10.
 	MinGamma = uint256.NewInt(10_000_000_000)
@@ -27,8 +25,6 @@ var (
 	MaxX = uint256.MustFromDecimal("1000000000000000000000000000000000")
 	// MinXRatio is the minimum balance ratio x_small·WAD/x_large, 1e14.
 	MinXRatio = uint256.NewInt(100_000_000_000_000)
-	// MaxFeeGamma is the maximum dynamic-fee fee_gamma, 1e18.
-	MaxFeeGamma = uint256.NewInt(1_000_000_000_000_000_000)
 )
 
 const (
@@ -41,7 +37,7 @@ const (
 // State is CryptoSwapMath.CurveState: a 2-coin curve in raw token units plus its
 // parameters. D is the cached invariant; the legs that must price on a fresh one re-solve it.
 type State struct {
-	Ann        uint256.Int // A·4·AMultiplier
+	Ann        uint256.Int // A·4·1e4
 	Gamma      uint256.Int // WAD
 	PriceScale uint256.Int // coin 0 per coin 1, WAD
 	D          uint256.Int // WAD value unit

@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -7,10 +6,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/curve"
 )
 
-// The swap-reached part of UniPoolPairLiquidatePreview: the plan-first domain gate the preamble's walk delegatecalls. The twin's bodies are in
-// liquidate.go, as they are in UniPoolPairLiquidate; this library only hosts the entry. Not ported, reached by no
-// swap: previewReserves, previewMintBasis, projectSide, projectSideWithPreamble, projectPreamble, previewPreamble,
-// _previewLiquidation and _projectFrom (the views).
+// UniPoolPairLiquidatePreview: the projection that lets a liquidation walk run only if the curve still prices after it.
 
 // planLiquidation previews the walk it guards (the bounded preamble convergence, or the keeper's single pass) and
 // classifies every projected commit: planned is whether an armed walk previewed work, admits whether every

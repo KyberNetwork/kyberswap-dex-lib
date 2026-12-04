@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -10,11 +9,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
-// The entry accrual of UniPoolPairState: updateState and its closure (the interest multipliers, the supply indices with their
-// protocol cut and lend-budget cap, the band advance, lastUpdateTimestamp), the reserve inflow fold the cap credits
-// through (_creditReserveInflow), the loan grid's lowest tick and the side's loan test;
-// and UniPoolPairUtils._lpSupply. The SYNC_DIRTY_TSLOT tags and ACCRUAL_SPOT_TSLOT feed events only and are not
-// modelled. No `unchecked` block: every operator is checked.
+// UniPoolPairState's entry accrual: interest multipliers, supply indices, the protocol's cut, the price band's advance.
 
 // updatedState is UniPoolPairState.UpdatedState: both interest multipliers and both
 // loans' yield accumulators (token0 loans read token1's supply index, and the reverse).
@@ -141,6 +136,7 @@ func (x *call) previewUncappedAccrual(side uint8, mNew *uint256.Int) (uncappedL,
 //
 // port of UniPoolPairState._capLentAccrual.
 func (x *call) capLentAccrual(side uint8, index, uncappedL *uint256.Int) (newL, credit, creditFraction uint256.Int) {
+	x.work.Accruals++
 	if uncappedL.Eq(index) {
 		return *uncappedL, zero, zero
 	}

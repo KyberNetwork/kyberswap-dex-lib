@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -9,9 +8,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 )
 
-// The swap-reached part of UniPoolPairFees: the whole-input fee rate a swap resolves once on its pre-sweep state, the committed-curve
-// priceability gate and the spread guard's bound. The exact-out and fill-charge amounts, the quote-side commit gate
-// and the fee preview are reached by no swap and are not ported. No `unchecked` block: every operator is checked.
+// UniPoolPairFees: the whole-input fee rate, the gate on the committed curve's price and the spread guard.
 
 // feeParams is FeeParams.
 type feeParams struct {

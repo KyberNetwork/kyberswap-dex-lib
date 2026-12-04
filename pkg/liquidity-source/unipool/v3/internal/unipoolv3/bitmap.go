@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -10,14 +9,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
-// UniPoolBitmap over a grid's Populated bits, and solady's
-// LibBit.fls/ffs it searches with.
-//
-// A pair keeps one UniPoolBitmap per grid (TokenStorage.execBitmap, tickBitmap): the flat map words
-// map[index >> 8], the region summaries mid[index >> 16] and the region mask top, at index
-// tickmath.BitmapIndex(tick). The state holds none of the three: they are a function of which ticks are Populated. The ports below read them as that function (mapWord, midWord, topWord) and
-// otherwise follow the assembly line by line, so a search returns what the pair's returns on the same Populated
-// set. Every index is below 2^24, the domain the callers keep (an index from BitmapIndex, or a search's result).
+// UniPoolBitmap over a grid's Populated bits. The pair keeps three levels: the flat map words, a summary per region (mid)
+// and a mask of the regions (top). The state holds none of them: they are read off the ticks that are Populated.
 
 // bitmapNotFound is UniPoolBitmap.NOT_FOUND, type(uint256).max: an index is below 2^24, so
 // the uint64 maximum stands for it.
@@ -68,7 +61,8 @@ func findLastSet(b bitmap, upTo, floorIndex uint64) uint64 {
 	mask.Rsh(&mask, uint(^upTo&0xff))
 	word.And(&word, &mask)
 	if word.IsZero() {
-		// mid[region], keeping the region's words strictly below wordIndex: and(mid, sub(shl(and(wordIndex, 0xff), 1), 1))
+		// mid[region], keeping the region's words strictly below wordIndex: and(mid, sub(shl(and(wordIndex, 0xff), 1),
+		// 1))
 		region = upTo >> 16
 		mid = midWord(b, region)
 		var below uint256.Int
@@ -145,7 +139,8 @@ func findFirstSet(b bitmap, from, ceilIndex uint64) uint64 {
 			if ceilRegion <= region {
 				return bitmapNotFound
 			}
-			// regions = (b.top | HOME_BIT) & (type(uint256).max << (region + 1)) & (type(uint256).max >> (255 - ceilRegion))
+			// regions = (b.top | HOME_BIT) & (type(uint256).max << (region + 1)) & (type(uint256).max >> (255 -
+			// ceilRegion))
 			regions := topWord(b)
 			setBit(&regions, homeRegion)
 			var m uint256.Int
@@ -211,7 +206,7 @@ func searchStart(b bitmap, from, to uint64, down bool) uint64 {
 			lo = hi
 			hi = near
 		}
-		if !(lo > hi) { //nolint:staticcheck // the source's own condition
+		if lo <= hi {
 			regions = topWord(b)
 			setBit(&regions, homeRegion)
 			var span, m uint256.Int
@@ -381,6 +376,7 @@ func (g *ExecGrid) setPopulated(tick int32, populated bool) {
 		}
 		g.insert(i, tick)
 	}
+	g.own()
 	g.Ticks[i].Populated = populated
 }
 
@@ -402,10 +398,12 @@ func (g *LoanGrid) setPopulated(tick int32, populated bool) {
 		if !populated {
 			return
 		}
+		g.own()
 		g.Ticks = append(g.Ticks, LoanTick{})
 		copy(g.Ticks[lo+1:], g.Ticks[lo:])
 		g.Ticks[lo] = LoanTick{Tick: tick}
 	}
+	g.own()
 	g.Ticks[lo].Populated = populated
 }
 

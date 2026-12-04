@@ -15,14 +15,8 @@ var (
 	BPSToRAY = uint256.MustFromDecimal("100000000000000000000000")
 	// PIPS is 1e6, the divisor of every fee.
 	PIPS = uint256.NewInt(1_000_000)
-	// BPSToPIPS is PIPS / BPS = 100.
-	BPSToPIPS = uint256.NewInt(100)
 	// AccScale is 1e39, the reward-debt accumulators' scale.
 	AccScale = uint256.MustFromDecimal("1000000000000000000000000000000000000000")
 	// CutFractionScale is 1e21, the protocol interest cut remainder's scale.
 	CutFractionScale = uint256.MustFromDecimal("1000000000000000000000")
-	// MinScaledDebt is 1e3.
-	MinScaledDebt = uint256.NewInt(1_000)
-	// MinCollateralRawUnits is 1e3.
-	MinCollateralRawUnits = uint256.NewInt(1_000)
 )

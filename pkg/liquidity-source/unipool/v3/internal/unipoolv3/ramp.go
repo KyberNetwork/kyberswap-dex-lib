@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -7,8 +6,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/curve"
 )
 
-// The storage reads of UniPoolPairRamp: the arithmetic is package curve's
-// (curve.CurrentAGamma, curve.CurrentAGammaAndD, curve.SolvedCheckpoint); these methods feed it the pair's fields.
+// UniPoolPairRamp's reads of the curve parameters.
 
 // ramp is the A/gamma ramp window as UniPoolPairRamp._currentAGamma reads it.
 func (x *call) ramp() curve.Ramp {
@@ -23,6 +21,7 @@ func (x *call) ramp() curve.Ramp {
 //
 // port of UniPoolPairRamp._currentAGamma: its storage reads.
 func (x *call) currentAGamma() (ann, gamma uint256.Int) {
+	x.work.CurveReads++
 	return curve.CurrentAGamma(x.ramp(), x.now)
 }
 

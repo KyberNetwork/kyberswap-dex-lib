@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -11,21 +10,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
-// The swap-reached part of UniPoolPairLiquidate: the swap preamble's liquidation walk. stabilizeEntryFencedOut is the swap's entry: the accrual, then liquidateUntilStable (the idle check, the plan, the bounded passes, the
-// park verdict), then the parked fence on the OUT side. The exec walk (_processLiquidation and its tick loop, the
-// domain gate, the per-tick ledger settle) commits through liquidate_commit.go; its view twin (_computeStableLiquidation
-// and the projections) runs in the plan, liquidate_preview.go.
+// UniPoolPairLiquidate: the liquidations due before a swap. stabilizeEntryFencedOut is the swap's entry: the accrual, the
+// bounded liquidation passes, then the refusal of an output side left with parked liquidations.
 //
-// Not ported, reached by no swap: liquidateExternal, stabilize, distributeProtocolFees, stabilizeEntry,
-// stabilizeEntryFenced, stabilizeEntryWithState, _computeFencedOut (the keeper's and the other doors' entries). Not modelled: _emitLiquidatedTick (the LiquidatedTick event) and State._tagSync (the SYNC_DIRTY
-// transient slot, events only); neither can revert.
-//
-// The Solidity memory structs are Go structs passed by pointer where an internal call shares them (the result
-// accumulator, the effects, the gate context, the preview's cross-pass state), and by value where the Solidity copies
-// them: across an external library call (LiquidateCommit.commit, LiquidatePreview.planLiquidation, whose arguments
-// and returns the ABI copies) and where a callee only rebinds its parameter (_liquidate's `entry`). Every operator is
-// checked except the two `unchecked` increments of _computeTicksLoop and the walk's rawAdd, which wrap as on chain;
-// a narrowing cast truncates as the EVM does (low128, low96, signExtend128).
+// The Solidity memory structs are passed by pointer where an internal call shares them, and by value where the source
+// copies them.
 
 // The preamble's bounds.
 const (
@@ -1203,6 +1192,7 @@ func (x *call) computeTickLiquidation(side uint8, gate *gateContext, tick int32,
 // port of UniPoolPairLiquidate._processTickLiquidation.
 func (x *call) processTickLiquidation(side uint8, gate *gateContext, tick int32, index uint64,
 	effects *liquidationEffects) bool {
+	x.work.TickLiquidations++
 	g := &x.s.Loans[side]
 	i, ok := g.find(tick)
 	if !ok {
@@ -1218,6 +1208,7 @@ func (x *call) processTickLiquidation(side uint8, gate *gateContext, tick int32,
 	if g.Ticks[i].Version == ^uint64(0) {
 		panic("unipoolv3: a loan tick version past 2^64 - 1 leaves the state model")
 	}
+	g.own()
 	g.Ticks[i].Version++
 	g.Ticks[i].Data = TickData{}
 	bitmapUnset(g, index)

@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -8,10 +7,7 @@ import (
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 )
 
-// The checkpoint writers of UniPoolPairRamp that the swap's
-// preamble reaches through the liquidation's checkpoint refresh (UniPoolPairRepeg.refreshCheckpoint).
-// The reads are package curve's and ramp.go's; _checkpointD's two-argument
-// overload, _checkpointScaledD and the ramp setters are reached by no swap's preamble.
+// UniPoolPairRamp's checkpoint of D.
 
 // checkpointD writes s.invariantD and stamps it with the (ann, gamma) it was solved under.
 //

@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -8,10 +7,7 @@ import (
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 )
 
-// The liquidation's checkpoint refresh of UniPoolPairRepeg:
-// the part the swap's preamble reaches. The repeg itself (tweakPrice
-// and its closure, _capVirtualPrice) is the swap commit's. No `unchecked` block: every operator is checked. The
-// CurveCheckpointRefreshed event is not modelled.
+// UniPoolPairRepeg's checkpoint refresh after a liquidation.
 
 // refreshCheckpoint re-solves D at the committed reserves into the spot cache and re-bases the checkpoint and the
 // profit baseline on it, gate-free: the stamp, the oracle advance at the held price, the spot re-anchor, the virtual

@@ -46,55 +46,6 @@ func WalkedAnchor(anchor, walkEnd, spot *uint256.Int, isToken0Out bool) uint256.
 	return *anchor
 }
 
-// ExecutionBasis is the curve leg's pricing state: a copy of c with effective reserves at the consumed-side
-// anchor (priceSell for token0-out, priceBuy otherwise), or a copy of c when inactive or unpriceable.
-//
-// port of UniPoolPairPriceEma.executionBasis.
-func ExecutionBasis(c *State, isToken0Out bool, priceBuy, priceSell *uint256.Int) State {
-	anchor := priceBuy
-	if isToken0Out {
-		anchor = priceSell
-	}
-	return executionBasis(c, isToken0Out, anchor, false, &zero)
-}
-
-// ExecutionBasisAtSolvedD is ExecutionBasis for a caller that already solved c's raw reserves (solvedD nonzero iff
-// they priced): that solve stands in for the priceability probe.
-//
-// port of UniPoolPairPriceEma.executionBasisAtSolvedD.
-func ExecutionBasisAtSolvedD(c *State, isToken0Out bool, priceBuy, priceSell, solvedD *uint256.Int) State {
-	anchor := priceBuy
-	if isToken0Out {
-		anchor = priceSell
-	}
-	return executionBasis(c, isToken0Out, anchor, true, solvedD)
-}
-
-// executionBasis is the body of both entry points.
-//
-// port of UniPoolPairPriceEma._executionBasis.
-func executionBasis(c *State, isToken0Out bool, anchor *uint256.Int, solved bool, solvedD *uint256.Int) State {
-	// _copyRaw: a field-wise copy; the caller's state keeps its raw reserves
-	out := *c
-	if !BasisInDomain(c) {
-		return out
-	}
-	priceable := !solvedD.IsZero()
-	if !solved {
-		_, priceable = TrySolveReserveD(c)
-	}
-	if !priceable {
-		return out
-	}
-	p := getPOnCachedD(c)
-	pick := ExecutionPick(&p, &c.PriceScale, isToken0Out, anchor)
-	if pick.IsZero() {
-		return out
-	}
-	ApplyExecutionBasis(&out, isToken0Out, &pick)
-	return out
-}
-
 // BasisInDomain reports whether the cached d and the reserves admit a basis at all (d in [MinD, MaxD], both
 // reserves nonzero); false prices the leg raw.
 //

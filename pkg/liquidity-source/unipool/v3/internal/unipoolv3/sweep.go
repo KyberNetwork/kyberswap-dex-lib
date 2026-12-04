@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -12,19 +11,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
-// The port of UniPoolPairSweep: the swap's wall sweep, its fills, budgets and caps, and the curve residual; plus the swap-reached
-// UniPoolPairState._burnSupplyShares and UniPoolPairUtils._debtBookedOn. The quote twins' helpers reached by no swap
-// (_parkDeliveryBudgets, _outToInUp) and the test seams are not ported; the events (State._emitOrderFilled,
-// _emitFillLedgers, _tagSharesSync: logs and the SYNC_DIRTY transient slot) are not modelled, none of them can revert.
-// fillAtTick, the deployed per-tick twin no swap reaches, is ported unexported as the state-unit oracle of the fill.
+// UniPoolPairSweep: the resting walls a swap fills, their budgets and caps, and the curve leg of the rest.
 //
-// The Solidity memory structs (Ctx, Pass, OrderFill, …) are Go structs passed by pointer where an internal call
-// shares them, and by value across UniPoolPairSweepPlan.planSplit, a public library function whose arguments the ABI
-// copies. A storage pointer (`ExecBucket storage`) is a pointer into the state's grid, never held across an insertion
-// into the same grid. No `unchecked` block but _targetPwad's high word: every other operator is checked.
+// The Solidity memory structs are Go structs passed by pointer where an internal call shares them, and by value across
+// UniPoolPairSweepPlan.planSplit, an external library call that copies its arguments.
 
-// hardMaxFillTicks is UniPoolPairConstants.HARD_MAX_FILL_TICKS, the largest tick cap a
-// swap passes: the walk's buffers hold that many on the stack, a larger cap (a state-unit ladder) allocates.
+// hardMaxFillTicks is UniPoolPairConstants.HARD_MAX_FILL_TICKS, the most ticks a swap fills.
 const hardMaxFillTicks = 64
 
 // The sweep's constants. Read only.
@@ -90,7 +82,6 @@ type sweepCtx struct {
 	MakerFeeNonLentPips   uint256.Int
 	MinResidual           uint256.Int
 	Grid                  TickGrid
-	PlanHint              uint64
 	CertAbove, CertBelow  uint256.Int
 	Anchored              bool
 }
@@ -154,8 +145,7 @@ func tickAt(ticks []int32, i uint64) int32 {
 //
 // port of UniPoolPairSweep.sweep; lpSwapFeePips is the uint256 lpSwapFeePipsResolved the
 // swap passes (s.lpSwapFeePips, a uint24).
-func (x *call) sweep(isToken0Out bool, net, boundPrice *uint256.Int, maxFillTicks uint64, lpSwapFeePips uint32,
-	planHint uint64) sweepResult {
+func (x *call) sweep(isToken0Out bool, net, boundPrice *uint256.Int, maxFillTicks uint64, lpSwapFeePips uint32) sweepResult {
 	// the crossed exec grid is the taker OUT side (== the maker INPUT side)
 	side := sideOf(isToken0Out)
 	var ctx sweepCtx
@@ -163,7 +153,6 @@ func (x *call) sweep(isToken0Out bool, net, boundPrice *uint256.Int, maxFillTick
 	var buf [hardMaxFillTicks]int32
 	fee := word(uint64(lpSwapFeePips))
 	ticks, nTicks := x.preparePass(side, isToken0Out, net, boundPrice, maxFillTicks, &fee, &ctx, &p, buf[:])
-	ctx.PlanHint = planHint
 
 	if nTicks != 0 {
 		x.runFillLoop(&ctx, side, ticks, nTicks, &p)
@@ -178,38 +167,6 @@ func (x *call) sweep(isToken0Out bool, net, boundPrice *uint256.Int, maxFillTick
 		p.Res.WalkEnd = curve.WalkEndSpot(&p.Curve, isToken0Out)
 	}
 	return p.Res
-}
-
-// fillAtTick fills the one wall at tick at its static B from an external counterparty's net budget, wherever the spot
-// sits: the per-tick fill of the sweep, off-curve. No swap reaches it; it answers the fill's state-unit files.
-//
-// port of UniPoolPairSweep.fillAtTick; lpSwapFeePips is its uint256 lpSwapFeePipsResolved.
-func (x *call) fillAtTick(isToken0Out bool, tick int32, net *uint256.Int, lpSwapFeePips uint32) (takerOut, netUsed,
-	makerFee uint256.Int) {
-	// domain-validate the tick BEFORE the side short-circuits
-	b := tickmath.PriceAtTick(tick, unitGrid(x.s.Pair.TickGrid))
-	side := sideOf(isToken0Out)
-	var ctx sweepCtx
-	var p sweepPass
-	fee := word(uint64(lpSwapFeePips))
-	if !x.prepareTickFill(side, isToken0Out, net, &fee, &ctx, &p) {
-		return zero, zero, zero
-	}
-	x.fillTick(&ctx, side, tick, &b, &p)
-	// State._emitFillLedgers when takerOut != 0: events only
-	takerOut = p.Res.TakerOut
-	netUsed = fp.Sub(net, &p.InRemaining)
-	makerFee = p.Res.MakerFeeReserved
-	return takerOut, netUsed, makerFee
-}
-
-// prepareTickFill builds fillAtTick's context and delivery budgets; false on the zero-escrow or zero-budget
-// short-circuit.
-//
-// port of UniPoolPairSweep._prepareTickFill.
-func (x *call) prepareTickFill(side uint8, isToken0Out bool, net, lpSwapFeePips *uint256.Int, ctx *sweepCtx,
-	p *sweepPass) bool {
-	return x.prepareFillContext(side, isToken0Out, net, lpSwapFeePips, ctx, p) && x.prepareDeliveryBudgets(side, ctx, p)
 }
 
 // prepareFillContext fills the context's direction, precisions and fee rate and the pass's budget; false when no order
@@ -399,11 +356,12 @@ func applyCurveSegmentAtY(ctx *sweepCtx, p *sweepPass, net, y *uint256.Int) {
 }
 
 // planCleared runs the split plan's two early exits: a budget whose curve end stops short of the first in-path B
-// (skipped for a hint of kStar >= 1), and an empty stale prefix's budget read finding nothing to deliver.
+// and an empty stale prefix's budget read finding nothing to deliver.
 //
 // port of UniPoolPairSweep._planCleared.
 func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, start uint64, p *sweepPass) bool {
-	if ctx.PlanHint < 2 && stopsShort(ctx, p, startPrice) {
+	x.work.Plans++
+	if stopsShort(ctx, p, startPrice) {
 		return false
 	}
 	// the projection reads the delivery budgets: a stale fill has read them, so an empty prefix reads them here
@@ -774,7 +732,8 @@ func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, b *uint256.I
 
 	x.fillOrderLegs(ctx, side, &o, p, bucket, isLent)
 
-	// a whole consume closes the slot, except a memberless non-lent one whose fill flipped a tranche: it drains in place
+	// a whole consume closes the slot, except a memberless non-lent one whose fill flipped a tranche: it drains in
+	// place
 	out := otherSide(side)
 	switch {
 	case f.FullyConsumed && (isLent || o.FlippedProceeds.IsZero() || (!f.Fresh && bucket.Count != 0)):
@@ -1281,7 +1240,8 @@ func lentCapacityCap(o *orderFill, p *sweepPass, restingGrowth, residue *uint256
 		whole := fp.Add(&principal, residue)
 		counted := fp.ZeroFloorSub(&whole, &uncounted)
 		if !counted.Gt(&p.CapacityBudget) {
-			// posRise = min(restingGrowth.zeroFloorSub(p.frontCredit), min(p.receivableRoom, _headroomAfter(p, counted)))
+			// posRise = min(restingGrowth.zeroFloorSub(p.frontCredit), min(p.receivableRoom, _headroomAfter(p,
+			// counted)))
 			rising := fp.ZeroFloorSub(restingGrowth, &p.FrontCredit)
 			after := headroomAfter(p, &counted)
 			room := fp.Min(&p.ReceivableRoom, &after)
@@ -1349,7 +1309,8 @@ func headroomGrowthCap(o *orderFill, p *sweepPass, restingGrowth, principal *uin
 	if fillCap.Gt(&uncountedFill) {
 		return fillCap
 	}
-	// round DOWN, one unit under: cover == 0 ? 0 : min(uncountedFill, (cover - 1).fullMulDiv(o.yieldValue, restingGrowth))
+	// round DOWN, one unit under: cover == 0 ? 0 : min(uncountedFill, (cover - 1).fullMulDiv(o.yieldValue,
+	// restingGrowth))
 	if cover.IsZero() {
 		return zero
 	}

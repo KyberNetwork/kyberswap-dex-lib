@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -9,11 +8,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 )
 
-// UniPoolPairSlot on one ExecBucket's raw words: the only
-// reader and writer of outputOwed, yieldFillAcc, filledYieldValue and the two norm words. A close parks a slot (its
-// pot under the PARKED bit of filledYieldValue, its accumulator in the norm word); the ports below are those a swap
-// reaches. _pot, _viewForTest, _drawPot, _releaseResidue, _join, _leave, _leavePot, _clearNorm, _placedData and
-// _currentView serve the order and liquidity exits and the getters; _bucketData only feeds an event. None is ported.
+// UniPoolPairSlot on one ExecBucket's raw words. A close parks a slot: its pot under the PARKED bit of filledYieldValue,
+// its accumulator in the norm word.
 
 // slotParked is UniPoolPairSlot.PARKED, 1 << 255.
 var slotParked = func() uint256.Int { var z uint256.Int; z.SetOne(); z.Lsh(&z, 255); return z }()
@@ -59,24 +55,6 @@ func (b *ExecBucket) custody() uint256.Int {
 		c = word
 	}
 	return c
-}
-
-// words is the slot's pot, custody and accumulator, on either layout.
-//
-// port of UniPoolPairSlot._words.
-func (b *ExecBucket) words(isLent bool) (pot, custody, acc uint256.Int) {
-	word := b.FilledYieldValue
-	if !parked(&word) {
-		return b.OutputOwed, word, b.YieldFillAcc
-	}
-	// (pot_, acc_) = (word ^ PARKED, isLent ? bucket.orderNormShares : bucket.orderFixedNorm)
-	pot.Xor(&word, &slotParked)
-	if isLent {
-		acc = b.OrderNormShares
-	} else {
-		acc = b.OrderFixedNorm
-	}
-	return pot, custody, acc
 }
 
 // advance is the accumulator advance one fill books on the slot: its kept proceeds per unit of the members' norm,

@@ -1,17 +1,19 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import "github.com/holiman/uint256"
 
 // call is one entry point's execution on a private copy of the state: the receiver of every
 // storage-bound function. A Solidity `IUniPoolPairCore.Storage storage s` parameter is x.s, a `TokenStorage storage`
-// parameter is a side index (0 token0, 1 token1), block.timestamp is x.now and block.number x.num. A revert is a
+// parameter is a side index (0 token0, 1 token1), block.timestamp is x.now. A revert is a
 // revert.Throw that unwinds the whole call; only an exported entry point recovers it, on a state the call owns
 // alone, so a refused call leaves the caller's state as the EVM does.
 type call struct {
 	s   *State // IUniPoolPairCore.Storage storage s, plus the transaction's transient storage (s.Tx)
 	now uint64 // block.timestamp
-	num uint64 // block.number
+
+	work *Work
+
+	ownsCells bool // s.Cells is the call's own copy (cellAt)
 }
 
 // Read-only words of the storage-bound ports. Never the receiver of a uint256 operation.

@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -10,11 +9,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
-// The forward part of UniPoolPairSweepPlan: planSplit and its closure, the candidate cutoff, the lazy full-fill projection, the locator,
-// the deciding probes and the positioning seam. planInverse (the exact-out walk) and _searchBoundary are not ported; the
-// closure's inverse branches are kept as the source writes them, unreached until then. The test seams are not ported.
-// Counts and indices (the source's uint256 k, count, good, bad, …) are uint64, every subtraction of them checked;
-// the gallops' steps stay uint256 words, shifted with the EVM's wrap. No `unchecked` block.
+// UniPoolPairSweepPlan: how many of the walls in the swap's path fill, and where the curve leg stops. Subtractions of
+// counts and indices are checked as in the source.
 
 // posSolve and posSnap are SplitPlan.mode's two values.
 const (
@@ -70,35 +66,19 @@ func (x *call) planSplit(ctx sweepCtx, side uint8, ticks []int32, start, nTicks 
 	posInput, yFinal, netFinal uint256.Int) {
 	var plan splitPlan
 	// _openPlan's two memory arrays, prices (nTicks − start long) and cumW (count long, count <= nTicks − start), on
-	// this frame's stack when they fit: assigned here, where plan is a local, so neither buffer escapes
+	// this frame's stack when they fit: assigned here, where plan is a local, so neither buffer escapes. They go in
+	// whole; openPlan sizes them after its _liveCert, in the source's order (UniPoolPairSweepPlan, then):
+	// where start > nTicks, a certificate that reverts answers its own revert, and the checked nTicks − start
+	// (Panic(0x11)) answers only past a certificate that returns. Neither array is read before openPlan sizes it, and
+	// planSplit reads them only through the plan openPlan leaves.
 	var pricesBuf, cumWBuf [hardMaxFillTicks]uint256.Int
-	if n := subIdx(nTicks, start); n <= hardMaxFillTicks {
-		plan.Prices, plan.CumW = pricesBuf[:n], cumWBuf[:n]
-	} else {
-		plan.Prices, plan.CumW = make([]uint256.Int, n), make([]uint256.Int, n)
-	}
+	plan.Prices, plan.CumW = pricesBuf[:], cumWBuf[:]
 	openPlan(&ctx, ticks, start, nTicks, &p, &plan)
 	if plan.Count == 0 {
 		return 0, zero, zero, zero
 	}
-	var k0 uint64
-	// a hint of kStar == 0 ran the unreached short-circuit (UniPoolPairSweep._planCleared): it is unhinted
-	if ctx.PlanHint > 1 {
-		k := min(ctx.PlanHint-1, plan.Count)
-		loc := planLocator{K0: 0, Bad: plan.Bad}
-		first := k
-		if k == 0 {
-			first = 1
-		}
-		k0 = x.locate(&ctx, side, ticks, &plan, &p, &loc, first, 1)
-		// the unreached short-circuit a hint skips: its own verdict books nothing
-		if k0 == 0 && stopsShortAt(&ctx, &p.Curve, &p.InRemaining, &plan.Prices[0]) {
-			return 0, zero, zero, zero
-		}
-	} else {
-		loc := planLocator{K0: 1, Bad: plan.Bad}
-		k0 = x.locate(&ctx, side, ticks, &plan, &p, &loc, 2, 2)
-	}
+	loc := planLocator{K0: 1, Bad: plan.Bad}
+	k0 := x.locate(&ctx, side, ticks, &plan, &p, &loc, 2, 2)
 	if k0 == plan.Count {
 		yFinal, netFinal = x.fillsWholeBook(&ctx, side, ticks, &plan, &p)
 		if !yFinal.IsZero() {
@@ -207,15 +187,15 @@ func endsPast(ctx *sweepCtx, c *curve.State, net, b *uint256.Int) uint256.Int {
 
 // openPlan opens the plan: the planning curve's near certificate, the candidate cutoff (the caller's bound, the
 // budget's reach, the bracket's far end; a near prefix between the spot and the bracket), the prefix sums and the
-// projection pass on the pass's budgets under the unbounded flow. plan.Prices comes in nTicks − start long and
-// plan.CumW at least as long (the caller's arrays, planSplit), zero: CumW leaves count long.
+// projection pass on the pass's budgets under the unbounded flow. plan.Prices and plan.CumW come in as the caller's
+// zeroed buffers of one length (planSplit's, or none), sized after _liveCert (sizeArrays): CumW leaves count long.
 //
 // port of UniPoolPairSweepPlan._openPlan.
 func openPlan(ctx *sweepCtx, ticks []int32, start, nTicks uint64, p *sweepPass, plan *splitPlan) {
 	// each bracket end is solved at most once per pass
 	liveCert(ctx, p)
 	plan.Start = start
-	// plan_.prices = new uint256[](nTicks - start): the caller's
+	plan.sizeArrays(subIdx(nTicks, start)) // plan_.prices = new uint256[](nTicks - start), after _liveCert
 	grid := unitGrid(ctx.Grid)
 	for start+plan.Count < nTicks {
 		b := tickmath.PriceAtTick(tickAt(ticks, start+plan.Count), grid)
@@ -281,12 +261,12 @@ func (x *call) locate(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan,
 	var step uint256.Int
 	step.SetUint64(step0)
 	for loc.K0+1 < loc.Bad {
-		verdict := x.located(ctx, side, ticks, plan, p, loc, c)
-		if verdict == 2 { //nolint:staticcheck // the source's own branch order
+		switch x.located(ctx, side, ticks, plan, p, loc, c) {
+		case 2:
 			if jumpsToLast(ctx, plan, p, loc, c) {
 				step.SetUint64(loc.Bad)
 			}
-		} else if verdict == 0 {
+		case 0:
 			step.Clear()
 		}
 		if !step.IsZero() {
@@ -526,6 +506,7 @@ func planRecord(plan *splitPlan, k uint64, ok bool, needIn *uint256.Int) {
 // port of UniPoolPairSweepPlan._boundaryFrom.
 func (x *call) boundaryFrom(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, k0 uint64) (
 	uint64, uint256.Int) {
+	x.work.Boundaries++
 	if k0 > plan.Good && k0 < plan.Bad {
 		x.probeDet(ctx, side, ticks, plan, p, k0, false)
 	}
@@ -1060,4 +1041,15 @@ func clampToBound(ctx *sweepCtx, targetPrice *uint256.Int) uint256.Int {
 		return ctx.BoundPrice
 	}
 	return *targetPrice
+}
+
+// sizeArrays is _openPlan's `plan_.prices = new uint256[](n)` with cumW's room (the
+// count openPlan cuts cumW to never exceeds n): the caller's two zeroed buffers of one length, cut to n where they
+// hold it (a re-slice of the plan's own fields, so planSplit's stack buffers do not escape), else two new zero arrays.
+func (plan *splitPlan) sizeArrays(n uint64) {
+	if n <= uint64(len(plan.Prices)) {
+		plan.Prices, plan.CumW = plan.Prices[:n], plan.CumW[:n]
+		return
+	}
+	plan.Prices, plan.CumW = make([]uint256.Int, n), make([]uint256.Int, n)
 }

@@ -1,16 +1,4 @@
-// Package supplyindex is the exact port of UniPoolPairSupplyIndex, the pure lending-ledger math of a token side:
-// share ↔ underlying at the supply index, the pricing reserve's value and its folds, the accrual step and its lend
-// cap, the aggregate debt, the protocol's interest cut and fee reserve, the supplier-net unpaid interest.
-//
-// It ports the three functions the wall sweep reaches and the eleven
-// the swap preamble reaches. _toShares, _priceOfShares, _sharesToBurnFor, _scaledDebt,
-// _cashedInterestCut, _lpMintBasis, _claim, _principal and _decomposeClaim serve the other doors (mint, burn,
-// borrow, repay, lend, supply): no swap reaches them, and they are not ported. Every function names its Solidity
-// counterpart in the deployed implementation and keeps its operation order, its rounding and its reverts
-// (FullMulDivFailed, SafeCastLib.Overflow, Panic(0x11), Panic(0x12)).
-//
-// Proof: the unit vectors of UniPoolPairSupplyIndex (TestUnitVectors),
-// computed by the pinned sources compiled by forge.
+// Package supplyindex ports the part of UniPoolPairSupplyIndex a swap reaches: the lending ledger of a token side.
 package supplyindex
 
 import (

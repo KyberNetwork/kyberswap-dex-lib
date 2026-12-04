@@ -58,30 +58,6 @@ func TryReconstructForDebt(ann, gamma, d, targetP *uint256.Int) (bool, uint256.I
 	return tryReconstruct(ann, gamma, d, targetP, false)
 }
 
-// BracketOf is UniPoolPairEffectiveState.bracket: the x0 in
-// [D/64, 4·D] where both balances clear the bracket floor, with its endpoint get_y and get_p on the analytic-seeded
-// solve; the solver weights zero.
-func BracketOf(ann, gamma, d *uint256.Int) (b Bracket) {
-	floor := BracketFloor(gamma, d)
-	dl := fp.Div(d, &bracketLoDivW)
-	b.Lo = fp.Max(&dl, &floor)
-	seed := CardanoYSeed(ann, gamma, &b.Lo, d)
-	b.YLo = GetYSeeded(ann, gamma, &b.Lo, d, &seed)
-	b.PLo = GetP(ann, gamma, &b.Lo, &b.YLo, d)
-
-	b.Hi = fp.Mul(d, &bracketHiMulW)
-	var ok bool
-	b.YHi, ok = TryGetYAnalytic(ann, gamma, &b.Hi, d)
-	if !ok || b.YHi.Lt(&floor) {
-		seedF := CardanoYSeed(ann, gamma, &floor, d)
-		b.Hi = GetYSeeded(ann, gamma, &floor, d, &seedF)
-		seedH := CardanoYSeed(ann, gamma, &b.Hi, d)
-		b.YHi = GetYSeeded(ann, gamma, &b.Hi, d, &seedH)
-	}
-	b.PHi = GetP(ann, gamma, &b.Hi, &b.YHi, d)
-	return b
-}
-
 // BracketLo is BracketOf's lower end alone, computed as BracketOf computes it.
 //
 // port of UniPoolPairEffectiveState.bracketLo.

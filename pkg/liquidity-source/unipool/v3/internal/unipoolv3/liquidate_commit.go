@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -8,13 +7,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/supplyindex"
 )
 
-// The port of UniPoolPairLiquidateCommit: a finished walk's commit, in its phases (both reserves and settled ledgers, both seizure
-// credits, both junior write-downs). Not modelled: the events (_emitLiquidationCommitted, FrontingUnwound) and the
-// SYNC_DIRTY tags (State._tagSync, _tagDebtSync: events only); none of them can revert but the
-// FrontingUnwound argument `heldReserve.toUint128()`, which _bookHeldReserve evaluates (kept). The WriteDownLegs
-// struct only carries the absorbed shares to the events, so the port keeps the front losses alone.
-//
-// _advanceRoom is liquidationAdvanceRoom: UniPoolPairClaim._advanceRoom is advanceRoom already (claim.go).
+// UniPoolPairLiquidateCommit: what a finished liquidation walk writes.
 
 // commitLiquidation writes a finished walk's totals into the pair and folds each side's front loss into result.
 //

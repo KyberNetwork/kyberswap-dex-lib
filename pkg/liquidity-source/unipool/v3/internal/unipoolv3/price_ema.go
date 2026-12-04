@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -9,11 +8,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 )
 
-// The storage-bound, swap-reached part of UniPoolPairPriceEma: the band (decay, advance, preview), the spot and solves on the committed and
-// projected reserves, and the transaction's spot cache. Its pure part (execution basis, walk end, the classified
-// solve) is in package curve; the lending ticks are in lending_ticks.go. The views reached by no swap (spotWad, spotWadAt,
-// spotWadAndDAt, committedStatus, spreadWithinTolerance, _tryProjectedSpot, _trySpot, _spotPriceWad) are not
-// ported. No `unchecked` block: every operator is checked.
+// UniPoolPairPriceEma: the price band, the spot and the curve solves on the committed reserves, and the transaction's spot
+// cache.
 
 // curveSolve is UniPoolPairPriceEma.CurveSolve: one raw solve of a reserve pair. Key is
 // the spot-cache key it ran cold under, its preimage (Set false: the cache served it, the contract's zero key).
@@ -181,18 +177,11 @@ func (x *call) spotWadAndD(roundUp bool) (spot, d uint256.Int) {
 	return spot, solvedD
 }
 
-// trySpotWad is the committed spot, ok false on an unpriceable curve.
-//
-// port of UniPoolPairPriceEma._trySpotWad.
-func (x *call) trySpotWad(roundUp bool) (ok bool, spot uint256.Int) {
-	status, spot := x.trySpotCommitted(roundUp)
-	return status == curve.Priced, spot
-}
-
 // projectedSolve is the raw solve of hypothetical pricing reserves, served from the spot cache when that state was
 // already solved; its Key is set only when it ran cold.
 //
-// port of UniPoolPairPriceEma.projectedSolve and _projectedSolve: the public twin only names the pair's storage. reserve0 and reserve1 are uint128.
+// port of UniPoolPairPriceEma.projectedSolve and _projectedSolve: the public twin only names the pair's storage.
+// reserve0 and reserve1 are uint128.
 func (x *call) projectedSolve(reserve0, reserve1 *uint256.Int) (solve curveSolve) {
 	c := x.projectedCurve(reserve0, reserve1)
 	value0, value1 := curve.ValueBalances(&c)
@@ -347,6 +336,7 @@ func (x *call) trySolveCommitted(c *curve.State) (curve.Priceability, uint256.In
 //
 // port of UniPoolPairPriceEma._solveCommittedCached.
 func (x *call) solveCommittedCached(c *curve.State) (curve.Priceability, uint256.Int, uint256.Int) {
+	x.work.SpotReads++
 	value0, value1 := curve.ValueBalances(c)
 	key := spotCacheKey(&c.Ann, &c.Gamma, &value0, &value1)
 	if hit, status, d, liveSpotWad := x.cachedSpotSolve(&key); hit {

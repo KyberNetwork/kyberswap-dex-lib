@@ -127,7 +127,7 @@ func SMul(x, y *uint256.Int) (z uint256.Int) {
 		revert.Throw(revert.Panic(revert.PanicOverflow))
 	}
 	negative := isNeg(x) != isNeg(y)
-	if isNeg(&p) && !(negative && p.Eq(&minInt256)) { //nolint:staticcheck // the source's own condition
+	if isNeg(&p) && (!negative || !p.Eq(&minInt256)) {
 		revert.Throw(revert.Panic(revert.PanicOverflow))
 	}
 	if negative {
@@ -159,9 +159,6 @@ func Neg(x *uint256.Int) (z uint256.Int) {
 	return z
 }
 
-// SLt is the signed `x < y` on int256 words.
-func SLt(x, y *uint256.Int) bool { return x.Slt(y) }
-
 // allOnes is 2^256 - 1, also the int256 -1.
 var allOnes = func() uint256.Int {
 	var m uint256.Int
@@ -184,6 +181,3 @@ func sdiv(x, y *uint256.Int) (z uint256.Int) {
 	}
 	return z
 }
-
-// SDivRaw is the EVM's SDIV (an unchecked int256 division or the `sdiv` opcode of an assembly block).
-func SDivRaw(x, y *uint256.Int) uint256.Int { return sdiv(x, y) }

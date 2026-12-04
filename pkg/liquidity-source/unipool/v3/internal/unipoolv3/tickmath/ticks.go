@@ -32,19 +32,6 @@ func TickAtPriceAdjusted(price, interestMultiplier, yieldAccumulator *uint256.In
 	return TickAtPrice(&unadjustedPrice, roundUp, g)
 }
 
-// TickID is the TickId that keys a tick's bucket at a version: the tick's 24-bit two's complement in the top 24
-// bits, the version (a uint232) in the low 232.
-//
-// port of UniPoolPairTicks._calcTickId: `or(shl(232, tickNumber), tickVersion)`. The
-// shift keeps the tick's low 24 bits only, which its 64-bit two's complement holds as its 256-bit one does.
-func TickID(tick int32, version *uint256.Int) uint256.Int {
-	var id uint256.Int
-	id.SetUint64(uint64(int64(tick)))
-	id.Lsh(&id, 232)
-	id.Or(&id, version)
-	return id
-}
-
 // BitmapIndex is a tick's index in a UniPoolBitmap, range-inverted: (0x807fff − tick) mod 2^24, strictly
 // decreasing on [−8 355 840, 8 388 607], so a rising walk of ticks runs down the indices.
 //

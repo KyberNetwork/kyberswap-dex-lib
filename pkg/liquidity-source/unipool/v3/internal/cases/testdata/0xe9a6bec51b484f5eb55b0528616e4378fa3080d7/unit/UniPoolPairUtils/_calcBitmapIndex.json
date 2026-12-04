@@ -1,1 +1,0 @@
-{"function":"UniPoolPairUtils._calcBitmapIndex","vectors":[{"in":{"tick":"-8388608"},"out":{"index":"32767"}},{"in":{"tick":"-61"},"out":{"index":"8421436"}},{"in":{"tick":"24"},"out":{"index":"8421351"}},{"in":{"tick":"122"},"out":{"index":"8421253"}},{"in":{"tick":"3732"},"out":{"index":"8417643"}},{"in":{"tick":"-8317503"},"out":{"index":"16738878"}}]}

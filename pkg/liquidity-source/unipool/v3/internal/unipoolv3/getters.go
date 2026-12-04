@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -7,8 +6,7 @@ import (
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 )
 
-// The part of UniPoolPairGetters the swap's preamble reaches: a side's interest parameters and its multiplier previewed over an elapsed time. The
-// views a swap never calls are not ported. No `unchecked` block: every operator is checked.
+// UniPoolPairGetters: a side's interest parameters and its multiplier over an elapsed time.
 
 // getInterestParams is the side's interest model as storage holds it.
 //

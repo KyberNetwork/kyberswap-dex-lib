@@ -1,33 +1,39 @@
 package unipoolv3_test
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	unipoolv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-// The router receives simulators through pkg/msgpack: every fixture state, with its transient storage and route
-// time, decodes to the same simulator and encodes again to the same bytes.
-func TestMsgpackRoundTrip(t *testing.T) {
+// A simulator and the one a swap left come back whole from pkg/msgpack, which the router receives them through.
+func TestPoolSimulator_Msgpack(t *testing.T) {
 	t.Parallel()
-	sims := unipoolv3.FixtureSimulators(t)
-	for i, sim := range sims {
-		enc, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"p": sim})
-		require.NoError(t, err)
-		dec, err := msgpack.DecodePoolSimulatorsMap(enc)
-		require.NoError(t, err)
-		got, ok := dec["p"].(*unipoolv3.PoolSimulator)
-		require.True(t, ok)
-		assert.True(t, sim.SameState(got), "state %d", i)
-		assert.Equal(t, sim.GetReserves(), got.GetReserves(), "state %d", i)
-		again, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"p": got})
-		require.NoError(t, err)
-		assert.Equal(t, enc, again, "state %d", i)
-	}
-	t.Logf("%d states", len(sims))
+	raw, err := os.Open("testdata/swaps.jsonl")
+	require.NoError(t, err)
+	defer func() { _ = raw.Close() }()
+	var c struct{ Pool entity.Pool }
+	require.NoError(t, json.NewDecoder(raw).Decode(&c))
+	sim, err := unipoolv3.NewPoolSimulator(c.Pool)
+	require.NoError(t, err)
+
+	swapped := sim.CloneState()
+	in := pool.TokenAmount{Token: c.Pool.Tokens[0].Address, Amount: sim.GetReserves()[0].Rsh(sim.GetReserves()[0], 12)}
+	res, err := swapped.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: c.Pool.Tokens[1].Address})
+	require.NoError(t, err)
+	swapped.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+
+	want := map[string]pool.IPoolSimulator{"read": sim, "swapped": swapped}
+	encoded, err := msgpack.EncodePoolSimulatorsMap(want)
+	require.NoError(t, err)
+	got, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }

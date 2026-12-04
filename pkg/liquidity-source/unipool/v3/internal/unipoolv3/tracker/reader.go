@@ -1,0 +1,289 @@
+// Package tracker reads a pair's exact state (unipoolv3.State) from a node: every storage word a later swap can read
+// and the pair's two token balances, all at one block.
+package tracker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync/atomic"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
+)
+
+var (
+	// ErrImplementation: the pair is not served by the implementation unipoolv3 ports, so its state must not be
+	// simulated.
+	ErrImplementation = errors.New("pair implementation not supported")
+	// ErrBehind: the node's latest block is older than the snapshot to resume from.
+	ErrBehind = errors.New("node behind the last read")
+	// ErrIncomplete: a tick holds storage that no bitmap, cell or log names, so the state would miss ticks.
+	ErrIncomplete = errors.New("pair ticks incomplete")
+)
+
+const (
+	// logOverlap is how many blocks up to the last read the next one queries the logs of again: a node may not have
+	// indexed them yet when it answered.
+	logOverlap = 64
+	// maxSlotsPerCall keeps a storage call (2,100 gas a slot) under the 50M gas nodes cap an eth_call at.
+	maxSlotsPerCall = 8192
+	// maxLogQueries is the most eth_getLogs sent in one batch.
+	maxLogQueries = 50
+)
+
+// sloadCode returns the storage words its calldata lists. Run at the pair's address by a state override, it reads the
+// pair's storage in one eth_call:
+//
+//	for (i = 0; i < calldatasize; i += 32) mstore(i, sload(calldataload(i))); return(0, calldatasize)
+var sloadCode = hexutil.MustDecode("0x5f5b8035548152602001368110600157365ff3")
+
+// Client is the part of go-ethereum's rpc.Client a read needs.
+type Client interface {
+	BatchCallContext(ctx context.Context, b []rpc.BatchElem) error
+}
+
+// Pair is a pair as its creation log names it.
+type Pair struct {
+	Address       common.Address
+	CreationBlock uint64
+}
+
+// Snapshot is a pair's state and the hash of the block it was read at (State.ReadAt).
+type Snapshot struct {
+	State     unipoolv3.State
+	BlockHash common.Hash
+}
+
+// Reader reads the pairs of one beacon.
+type Reader struct {
+	client   Client
+	beacon   common.Address
+	codehash common.Hash
+	// checked is the last implementation whose code hash was found to be codehash: an address's code never changes.
+	checked atomic.Pointer[common.Address]
+}
+
+// NewReader returns a reader of the pairs proxying through beacon, which must serve the code codehash names.
+func NewReader(client Client, beacon common.Address, codehash common.Hash) *Reader {
+	return &Reader{client: client, beacon: beacon, codehash: codehash}
+}
+
+type header struct {
+	Number    hexutil.Uint64 `json:"number"`
+	Hash      common.Hash    `json:"hash"`
+	Timestamp hexutil.Uint64 `json:"timestamp"`
+}
+
+func headerCall(block string, out **header) rpc.BatchElem {
+	return rpc.BatchElem{Method: "eth_getBlockByNumber", Args: []any{block, false}, Result: out}
+}
+
+// Read reads the pair's state at the node's latest block: every read names that block's hash, so the state is one
+// block's or an error. A tick enters the state by its storage; the ticks to look at are the populated ones, those prev
+// holds and those the pair's logs name since prev's block (since the pair's creation when prev is nil or a reorg took
+// its block back).
+func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot, error) {
+	var head, last *header
+	calls := []rpc.BatchElem{headerCall("latest", &head)}
+	if prev != nil {
+		calls = append(calls, headerCall(hexutil.EncodeUint64(prev.State.ReadAt.Number), &last))
+	}
+	if err := r.batch(ctx, calls); err != nil {
+		return nil, err
+	}
+	if head == nil {
+		return nil, errors.New("eth_getBlockByNumber: no latest block")
+	}
+	if prev != nil && uint64(head.Number) < prev.State.ReadAt.Number {
+		return nil, fmt.Errorf("%w: block %d, read at %d", ErrBehind, head.Number, prev.State.ReadAt.Number)
+	}
+	from, ticks := pair.CreationBlock, []int32(nil)
+	if last != nil && last.Hash == prev.BlockHash {
+		next := prev.State.ReadAt.Number + 1
+		from, ticks = max(from, next-min(next, logOverlap)), heldTicks(&prev.State)
+	}
+	named, err := r.namedTicks(ctx, pair.Address, from, head)
+	if err != nil {
+		return nil, err
+	}
+
+	st := unipoolv3.State{ReadAt: unipoolv3.Block{Number: uint64(head.Number), Timestamp: uint64(head.Timestamp)}}
+	w := &words{reader: r, pair: pair.Address, read: map[uint256.Int]uint256.Int{},
+		at: map[string]any{"blockHash": head.Hash, "requireCanonical": true}}
+	walk := tickWalk{cands: union(ticks, named)}
+	var implementation hexutil.Bytes
+	if err := w.fetch(ctx, append(scalarSlots(), walk.slots(w)...), w.view(r.beacon, "0x5c60da1b", &implementation)); err != nil { // implementation()
+		return nil, err
+	}
+	if err := r.checkImplementation(ctx, w, common.BytesToAddress(implementation)); err != nil {
+		return nil, err
+	}
+	decodePair(w.at0(storageMain), &st.Pair)
+	var balances [2]hexutil.Bytes
+	views := make([]rpc.BatchElem, 2)
+	for side := range 2 {
+		base := tokenBase(side)
+		decodeToken(w.at0(&base), &st.Token[side])
+		data := "0x70a08231" + common.Bytes2Hex(common.LeftPadBytes(pair.Address[:], 32)) // balanceOf(address)
+		views[side] = w.view(st.Token[side].TokenAddress, data, &balances[side])
+	}
+	// the bitmaps are walked down from their roots, then each tick found is read as soon as what it needs is known
+	for slots := walk.slots(w); len(slots) > 0 || len(views) > 0; slots = walk.slots(w) {
+		if err := w.fetch(ctx, slots, views...); err != nil {
+			return nil, err
+		}
+		views = nil
+	}
+	for side := range 2 {
+		if len(balances[side]) != 32 {
+			return nil, fmt.Errorf("balanceOf: %d bytes", len(balances[side]))
+		}
+		st.Token[side].BalanceOf.SetBytes32(balances[side])
+	}
+	if err := walk.assemble(w, &st); err != nil {
+		return nil, err
+	}
+	return &Snapshot{State: st, BlockHash: head.Hash}, nil
+}
+
+// checkImplementation requires the pair to proxy through the reader's beacon, and the beacon to serve the code
+// unipoolv3 ports.
+func (r *Reader) checkImplementation(ctx context.Context, w *words, implementation common.Address) error {
+	if beacon := wordAddress(w.word(beaconSlot), 0); beacon != r.beacon {
+		return fmt.Errorf("%w: proxy of beacon %s", ErrImplementation, beacon)
+	}
+	if known := r.checked.Load(); known != nil && *known == implementation {
+		return nil
+	}
+	var code hexutil.Bytes
+	if err := r.batch(ctx, []rpc.BatchElem{{Method: "eth_getCode", Args: []any{implementation, w.at}, Result: &code}}); err != nil {
+		return err
+	}
+	if hash := crypto.Keccak256Hash(code); hash != r.codehash {
+		return fmt.Errorf("%w: %s, code hash %s", ErrImplementation, implementation, hash)
+	}
+	r.checked.Store(&implementation)
+	return nil
+}
+
+func (r *Reader) batch(ctx context.Context, calls []rpc.BatchElem) error {
+	if err := r.client.BatchCallContext(ctx, calls); err != nil {
+		return err
+	}
+	for _, c := range calls {
+		if c.Error != nil {
+			return fmt.Errorf("%s: %w", c.Method, c.Error)
+		}
+	}
+	return nil
+}
+
+// namedTicks are the ticks the pair's logs name from block from to head. A span of blocks the node refuses as too wide
+// or too large is asked again in halves.
+func (r *Reader) namedTicks(ctx context.Context, pair common.Address, from uint64, head *header) ([]int32, error) {
+	var ticks []int32
+	spans := [][2]uint64{{from, uint64(head.Number)}}
+	for len(spans) > 0 {
+		n := min(len(spans), maxLogQueries)
+		asked := slices.Clone(spans[len(spans)-n:])
+		spans = spans[:len(spans)-n]
+		logs := make([][]types.Log, n)
+		calls := make([]rpc.BatchElem, n)
+		for i, s := range asked {
+			calls[i] = rpc.BatchElem{Method: "eth_getLogs", Result: &logs[i], Args: []any{map[string]any{"address": pair,
+				"topics": []any{tickTopics()}, "fromBlock": hexutil.Uint64(s[0]), "toBlock": hexutil.Uint64(s[1])}}}
+		}
+		if err := r.client.BatchCallContext(ctx, calls); err != nil {
+			return nil, err
+		}
+		for i, s := range asked {
+			if err := calls[i].Error; err != nil {
+				var refused rpc.Error
+				if !errors.As(err, &refused) || s[0] >= s[1] {
+					return nil, fmt.Errorf("eth_getLogs: %w", err)
+				}
+				mid := s[0] + (s[1]-s[0])/2
+				spans = append(spans, [2]uint64{s[0], mid}, [2]uint64{mid + 1, s[1]})
+				continue
+			}
+			for _, l := range logs[i] {
+				if l.BlockNumber == uint64(head.Number) && l.BlockHash != head.Hash {
+					return nil, fmt.Errorf("eth_getLogs: block %d was replaced", l.BlockNumber)
+				}
+				tick, err := tickOfLog(&l)
+				if err != nil {
+					return nil, err
+				}
+				ticks = append(ticks, tick...)
+			}
+		}
+	}
+	return union(ticks), nil
+}
+
+// words are the pair's storage words read so far, at one block.
+type words struct {
+	reader *Reader
+	pair   common.Address
+	at     map[string]any // the block, by hash
+	read   map[uint256.Int]uint256.Int
+}
+
+// view is an eth_call at the block.
+func (w *words) view(to common.Address, data string, out *hexutil.Bytes) rpc.BatchElem {
+	return rpc.BatchElem{Method: "eth_call", Args: []any{map[string]any{"to": to, "data": data}, w.at}, Result: out}
+}
+
+// fetch reads slots, and runs calls in the same batch.
+func (w *words) fetch(ctx context.Context, slots []uint256.Int, calls ...rpc.BatchElem) error {
+	chunks := slices.Collect(slices.Chunk(slots, maxSlotsPerCall))
+	answers := make([]hexutil.Bytes, len(chunks))
+	for i, chunk := range chunks {
+		data := make(hexutil.Bytes, 0, 32*len(chunk))
+		for _, s := range chunk {
+			key := s.Bytes32()
+			data = append(data, key[:]...)
+		}
+		calls = append(calls, rpc.BatchElem{Method: "eth_call", Result: &answers[i], Args: []any{
+			map[string]any{"to": w.pair, "data": data}, w.at,
+			map[common.Address]any{w.pair: map[string]any{"code": hexutil.Bytes(sloadCode)}}}})
+	}
+	if err := w.reader.batch(ctx, calls); err != nil {
+		return err
+	}
+	for i, chunk := range chunks {
+		if len(answers[i]) != 32*len(chunk) {
+			return fmt.Errorf("%d bytes of storage for %d slots", len(answers[i]), len(chunk))
+		}
+		for j, s := range chunk {
+			w.read[s] = *new(uint256.Int).SetBytes32(answers[i][32*j:])
+		}
+	}
+	return nil
+}
+
+func (w *words) has(s *uint256.Int) bool {
+	_, ok := w.read[*s]
+	return ok
+}
+
+func (w *words) word(s *uint256.Int) *uint256.Int {
+	v := w.read[*s]
+	return &v
+}
+
+// at0 gives a struct's words by their offset from its first slot.
+func (w *words) at0(base *uint256.Int) func(uint64) *uint256.Int {
+	return func(k uint64) *uint256.Int {
+		s := add(base, k)
+		return w.word(&s)
+	}
+}

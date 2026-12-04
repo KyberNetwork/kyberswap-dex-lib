@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -7,12 +6,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 )
 
-// UniPoolPairExecVersions on an exec grid.
-//
-// The pair keeps execVersions[tick >> 1].legs, one word for two ticks (2k and 2k + 1, the shift flooring below zero
-// too): four 64-bit legs from the low bits, the even tick's lent and non-lent sub-buckets, then the odd tick's; a leg
-// is the sub-bucket's 60-bit version over its 4-bit tag. The state holds each leg as its SubBucket's Version and Tag;
-// versionWord and storeVersionWord turn the two ticks' legs into the word and back.
+// UniPoolPairExecVersions: one storage word holds the versions and tags of two ticks (2k, 2k + 1), lent and non-lent.
 
 // maxVersion is UniPoolPairExecVersions.MAX_VERSION, (1 << 60) − 1.
 const maxVersion = 1<<60 - 1
@@ -143,6 +137,7 @@ func (g *ExecGrid) storeLegs(tick int32, lent, dead uint64) {
 		}
 		g.insert(i, tick)
 	}
+	g.own()
 	t := &g.Ticks[i]
 	setLeg(&t.Lent, lent)
 	setLeg(&t.Dead, dead)
@@ -178,6 +173,7 @@ func (g *ExecGrid) find(tick int32) (int, bool) {
 
 // insert puts tick, all zero, at position i of the ascending grid.
 func (g *ExecGrid) insert(i int, tick int32) {
+	g.own()
 	g.Ticks = append(g.Ticks, ExecTick{})
 	copy(g.Ticks[i+1:], g.Ticks[i:])
 	g.Ticks[i] = ExecTick{Tick: tick}
@@ -191,6 +187,7 @@ func (g *ExecGrid) sub(tick int32, isLent bool) *SubBucket {
 	if !ok {
 		g.insert(i, tick)
 	}
+	g.own()
 	if isLent {
 		return &g.Ticks[i].Lent
 	}

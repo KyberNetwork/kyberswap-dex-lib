@@ -30,20 +30,6 @@ const (
 	int24Max = 1<<23 - 1
 )
 
-// Unpack is the grid a packed TickGrid word holds, read as TickMath's getters read it: lnBase `and(grid,
-// 0xffffffffffffffff)`, minTick `signextend(2, shr(64, grid))`, maxTick `signextend(2, shr(88, grid))`, rangeSize the low 16 bits of `shr(112, grid)` (a uint16 return).
-func Unpack(word *uint256.Int) Grid {
-	var w uint256.Int
-	g := Grid{LnBase: word[0]}
-	w.Rsh(word, 64)
-	g.MinTick = signExtend24(w[0])
-	w.Rsh(word, 88)
-	g.MaxTick = signExtend24(w[0])
-	w.Rsh(word, 112)
-	g.RangeSize = uint16(w[0])
-	return g
-}
-
 // signExtend24 is the int24 of a word's low 24 bits (the EVM's signextend(2, ·), or Solidity's cleanup of an int24).
 func signExtend24(v uint64) int32 {
 	return int32(int64(v<<40) >> 40)

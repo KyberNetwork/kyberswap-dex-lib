@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -7,10 +6,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 )
 
-// The pure interest math of UniPoolPairState: the utilization rate and the
-// compounding of a side's borrow multiplier. On the swap path, State.updateState
-// calls UniPoolPairGetters._previewInterestMultiplierElapsed, the only caller of calcInterestMultiplier, which calls calcInterestRate; the rate's other caller,
-// UniPoolPairGetters, is a view.
+// UniPoolPairState's interest math: the utilization rate and the compounding of a side's borrow multiplier.
 
 // interestParams is UniPoolTypes.InterestParams: a token side's interest model, as
 // UniPoolPairGetters._getInterestParams copies it from storage.

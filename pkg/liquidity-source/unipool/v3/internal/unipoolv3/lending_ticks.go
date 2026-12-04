@@ -1,4 +1,3 @@
-//nolint:unused // reached through SwapExactIn once the swap commit is ported
 package unipoolv3
 
 import (
@@ -9,10 +8,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/tickmath"
 )
 
-// The lending ticks of UniPoolPairPriceEma: each loan side's borrower-favoring lending price and its tick, off one solve of the committed
-// or projected reserves. The band, the spot and the solves they read are in price_ema.go. _lendingPrice
-// serves the borrow and order doors and is reached by no swap: not ported. No `unchecked` block: every operator is
-// checked.
+// UniPoolPairPriceEma's lending ticks: the tick each loan side is liquidated from.
 
 // The int24 bounds, the sentinels of the loan grid: lowestTick is int24Max while a side has no loan
 // (UniPoolPairState._hasLoans, UniPoolPairState), and a lending tick not priced is int24Min

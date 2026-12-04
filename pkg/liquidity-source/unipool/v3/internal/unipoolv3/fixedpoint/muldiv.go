@@ -109,18 +109,6 @@ func DivUp(x, d *uint256.Int) (z uint256.Int) {
 	return z
 }
 
-// MathFullMulDiv is MathUtils.fullMulDiv(uint128 x, uint256 y, uint256 d): fullMulDiv on a
-// uint128 first operand. The caller holds x below 2^128 (a uint128 storage field).
-func MathFullMulDiv(x, y, d *uint256.Int) uint256.Int {
-	return FullMulDiv(x, y, d)
-}
-
-// MulDivChecked is MathUtils.mulDivChecked: mulDiv, then SafeCastLib.toUint128 of the result.
-func MulDivChecked(x, y, d *uint256.Int) uint256.Int {
-	z := MulDiv(x, y, d)
-	return ToUint128(&z)
-}
-
 // MulDivUnchecked is MathUtils.mulDivUnchecked: mulDiv, then the result truncated to its low
 // 128 bits (`uint128(...)`, no check).
 func MulDivUnchecked(x, y, d *uint256.Int) uint256.Int {

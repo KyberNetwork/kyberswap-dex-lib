@@ -61,41 +61,6 @@ func DWithin(ann, gamma, x0, x1, d, below, above *uint256.Int) bool {
 	return rLo.Sign() >= 0
 }
 
-// YWithin reports whether y lies in [y* − below, y* + above] around the exact solved balance y* at (x, d),
-// inside TryGetY's domain gates: an accepted y always does; a true one may still be refused.
-//
-// port of CryptoSwapMath._yWithin.
-func YWithin(ann, gamma, x, d, y, below, above *uint256.Int) bool {
-	if ann.Lt(MinA) || ann.Gt(MaxA) || gamma.Lt(MinGamma) || gamma.Gt(MaxGamma) {
-		return false
-	}
-	// if (d < MIN_D || d > MAX_D || y <= above || y + below > d << 6) return false
-	if d.Lt(MinD) || d.Gt(MaxD) || !y.Gt(above) {
-		return false
-	}
-	yPlus := fp.Add(y, below)
-	var d64 uint256.Int
-	d64.Lsh(d, 6)
-	if yPlus.Gt(&d64) {
-		return false
-	}
-	limMul := LimMul(gamma)
-	k0i := fp.FullMulDiv(&twoWad, x, d)
-	if k0iOut(&k0i, &limMul) {
-		return false
-	}
-	k := RootK(&d64)
-	// within_ = H⁻(y + below) >= 0 && H⁺(y − above) <= 0
-	yHi := fp.Add(y, below)
-	rHi := RootResidual(ann, gamma, x, &yHi, d, false, k)
-	if rHi.Sign() < 0 {
-		return false
-	}
-	yLo := fp.Sub(y, above)
-	rLo := RootResidual(ann, gamma, x, &yLo, d, true, k)
-	return rLo.Sign() <= 0
-}
-
 // RootK is the staging exponent of RootResidual for balances bounded by bound: 253 − log2(bound), capped at 195.
 //
 // port of CryptoSwapMath._rootK.

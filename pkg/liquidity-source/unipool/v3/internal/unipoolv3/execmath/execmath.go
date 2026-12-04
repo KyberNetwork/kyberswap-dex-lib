@@ -1,14 +1,4 @@
-// Package execmath is the exact port of UniPoolPairExecMath, the pure math of an exec (limit-order) sub-bucket: the
-// normalized norm a join registers, the bucket's resting quantity, a fill's new remaining factor and the residual a
-// partial fill keeps, with the constants and occupancy tags the sweep reads.
-//
-// It ports the four functions a swap reaches; _fullFactor, _memberAccrual,
-// _normAccrual, _translate, _untranslate and _memberResting serve the order exits and are not ported. Every
-// function names its Solidity counterpart in the deployed implementation and keeps its rounding and its reverts
-// (FullMulDivFailed).
-//
-// Proof: the unit vectors of UniPoolPairExecMath (TestUnitVectors), computed
-// by the pinned sources compiled by forge.
+// Package execmath ports the part of UniPoolPairExecMath a swap reaches: the math of a limit-order bucket.
 package execmath
 
 import (
