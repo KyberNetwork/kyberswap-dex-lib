@@ -642,6 +642,22 @@ func TestApprovedDesksLogsEachKindOnItsOwnGate(t *testing.T) {
 		assert.NotContains(t, line, forgedAnswer.Signature[2:], "no line holds a signature")
 		assert.NotContains(t, line, "<html>", "no line holds a body")
 	}
+	assert.Equal(t, "the list is not JSON (at byte 1)", lines[1], "the form line: where, not what")
+	digits := strings.Repeat("9", 400)
+	for body, want := range map[string]string{
+		`{"chainId":1.` + digits + `}`: "the list's chainId is not a uint64",
+		`{"chainId":` + digits + `}`:   "the list's chainId is not a uint64",
+		`{"desks":"` + digits + `"}`:   "the list's desks is not a []string",
+		`{"chainId":1,` + digits:       "the list is not JSON",
+	} {
+		srv.set(func(s *deskListServer) { s.status, s.body = 0, body })
+		_, err := d.fetch(context.Background())
+		require.Error(t, err)
+		assert.Equal(t, failForm, failureOf(err), want)
+		assert.Contains(t, err.Error(), want)
+		assert.NotContains(t, err.Error(), digits[:40], "%s: no line quotes the body", want)
+	}
+	srv.set(func(s *deskListServer) { s.body = "" })
 	now = now.Add(deskListWarnEvery - time.Second)
 	assert.Empty(t, round(), "each kind again within the minute: none")
 	now = now.Add(time.Second)

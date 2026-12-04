@@ -341,9 +341,21 @@ func (d *approvedDesks) fetch(ctx context.Context) (a deskListAnswer, err error)
 		return a, refusedAs(failForm, fmt.Errorf("the list is above %d bytes", maxDeskListBytes))
 	}
 	if err = json.Unmarshal(body, &a); err != nil {
-		return a, refusedAs(failForm, err)
+		return a, refusedAs(failForm, notTheAnswer(err))
 	}
 	return a, nil
+}
+
+// notTheAnswer is why a body is not the answer's JSON, from err, json.Unmarshal's: its kind and place, and the member
+// it names, never the text it quotes from the body (a number's digits, say), which is never logged.
+func notTheAnswer(err error) error {
+	if e, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return fmt.Errorf("the list's %s is not a %s (at byte %d)", e.Field, e.Type, e.Offset)
+	}
+	if e, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return fmt.Errorf("the list is not JSON (at byte %d)", e.Offset)
+	}
+	return errors.New("the list is not the answer's JSON")
 }
 
 // verify is a, checked with this reader's clock reading now, or why it is refused whole: a member missing; another
