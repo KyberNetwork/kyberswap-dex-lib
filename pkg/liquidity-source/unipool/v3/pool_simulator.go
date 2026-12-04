@@ -136,7 +136,7 @@ func (s *PoolSimulator) swap(req sdk.SwapRequest) (sdk.SwapResult, error) {
 	if errors.As(err, &re) {
 		return res, re
 	}
-	return res, fmt.Errorf("unipool-v3: %w", err)
+	return res, err
 }
 
 // isNotPorted reports the vendored simulator's answer for a swap path it does not port yet.
