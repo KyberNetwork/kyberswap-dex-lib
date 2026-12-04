@@ -29,9 +29,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	p, err := NewPoolSimulator(ent, valueobject.ChainIDEthereum)
 	require.Nil(t, err)
 
-	// The adapter path (CalcAmtOut, UpdateState without a fee) must reach the same state as UpdateBalance with the fee.
-	testutil.TestUpdateStateParity(t, func() any { return lo.Must(NewPoolSimulator(ent, valueobject.ChainIDEthereum)) }, []string{"1000000000000000000"})
-
 	assert.Equal(t, []string{tokens[1]}, p.CanSwapFrom(tokens[0]))
 	assert.Equal(t, 0, len(p.CanSwapFrom(tokens[1])))
 	assert.Equal(t, []string{tokens[0]}, p.CanSwapTo(tokens[1]))

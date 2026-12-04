@@ -21,6 +21,13 @@ type onchainDy struct {
 	dx, dy string
 }
 
+func mustU256(t *testing.T, b *big.Int) (z uint256.Int) {
+	t.Helper()
+	v, err := toU256(b)
+	require.NoError(t, err)
+	return v
+}
+
 type twoState struct {
 	pool                                                     string
 	block, timestamp                                         int64

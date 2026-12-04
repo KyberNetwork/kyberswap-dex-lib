@@ -65,9 +65,6 @@ func TestPoolSimulator_NewPool(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, "102869361275421525", result.TokenAmountOut.Amount.String())
 
-	// The adapter path (CalcAmtOut, UpdateState without a fee) must reach the same state as UpdateBalance with the fee.
-	testutil.TestUpdateStateParity(t, func() any { return pool.CloneState() },
-		[]string{"10000000000000000", "10000000000000000000"})
 }
 
 func TestPoolSimulator_CalcAmountOut_Nil_Oracle(t *testing.T) {

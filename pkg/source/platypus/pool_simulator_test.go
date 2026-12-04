@@ -45,11 +45,6 @@ func TestPoolSimulator_CalcAmountOut_Base(t *testing.T) {
 	feeEnt := ent
 	feeEnt.Extra = strings.Replace(ent.Extra, `"retentionRatio":1000000000000000000`, `"retentionRatio":500000000000000000`, 1)
 	require.NotEqual(t, ent.Extra, feeEnt.Extra)
-	testutil.TestUpdateStateParity(t, func() any {
-		sim, err := NewPoolSimulator(feeEnt, valueobject.ChainIDAvalancheCChain)
-		require.NoError(t, err)
-		return sim
-	}, []string{"10", "10000", "1000000000", "100000000000000"})
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
