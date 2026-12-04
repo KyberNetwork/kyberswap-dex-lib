@@ -29,7 +29,8 @@ const (
 	// most; deskListTimeout bounds one fetch.
 	deskListEvery   = 15 * time.Second
 	deskListTimeout = 3 * time.Second
-	// deskListWarnEvery is how often a failed fetch is logged at most, a gate each.
+	// deskListWarnEvery is how often a failure of one kind (deskListFailure) is logged at most: a gate each kind, so a
+	// failure of one kind logged never hides another's.
 	deskListWarnEvery = time.Minute
 	// maxDeskListBytes and maxDeskListDesks bound a list: a longer answer is refused whole.
 	maxDeskListBytes = 64 << 10
@@ -46,6 +47,73 @@ const (
 
 // secp256k1HalfOrder is half the curve's order: a signature whose s is above it is the high twin of another, refused.
 var secp256k1HalfOrder = new(big.Int).Rsh(crypto.S256().Params().N, 1)
+
+// deskListFailure is a kind of failed fetch or refused list. Each kind is logged once every deskListWarnEvery at most,
+// on a gate of its own (failed), so a benign failure logged at each minute, a 503 say, never hides a list a stranger
+// signed between them.
+type deskListFailure int
+
+const (
+	// failFetch: the url is not https, the request fails, the status is not 200 or the body is not read.
+	failFetch deskListFailure = iota
+	// failForm: the body is over maxDeskListBytes or not the answer's JSON, another chain's, a member missing, a number
+	// out of bounds, a validUntil not after updatedAt and within 30 days of it, or a row bad, out of order or too many.
+	failForm
+	// failSignature: the signer member is no lower-case address, the signature is malformed, high s, v not 27 or 28,
+	// recovers to no address or to another than the signer member, or recovers to a signer not pinned. Its line names
+	// the address recovered, where there is one.
+	failSignature
+	// failOrder: neither a later version stamped later than the list held nor the same list again (heldRefuses).
+	failOrder
+	// failAhead: stamped more than deskListAheadS ahead of this reader's clock.
+	failAhead
+	// failEarlyFlag: answered expired before its validUntil by this reader's clock.
+	failEarlyFlag
+	// failHeldExpired: the list held is at or past its validUntil, so no desk is approved.
+	failHeldExpired
+	deskListFailures
+)
+
+// String is the kind's name, as logged.
+func (k deskListFailure) String() string {
+	switch k {
+	case failFetch:
+		return "fetch failed"
+	case failForm:
+		return "form or bounds refused"
+	case failSignature:
+		return "signature refused"
+	case failOrder:
+		return "order refused"
+	case failAhead:
+		return "ahead of the clock"
+	case failEarlyFlag:
+		return "expired flag early"
+	case failHeldExpired:
+		return "held list expired"
+	}
+	return "unknown"
+}
+
+// deskListRefusal is an error of a known kind.
+type deskListRefusal struct {
+	kind deskListFailure
+	err  error
+}
+
+func (r *deskListRefusal) Error() string { return r.err.Error() }
+func (r *deskListRefusal) Unwrap() error { return r.err }
+
+// refusedAs is err of kind.
+func refusedAs(kind deskListFailure, err error) error { return &deskListRefusal{kind: kind, err: err} }
+
+// failureOf is err's kind: failFetch where none is given.
+func failureOf(err error) deskListFailure {
+	if r, ok := errors.AsType[*deskListRefusal](err); ok {
+		return r.kind
+	}
+	return failFetch
+}
 
 // deskListAnswer is the answer a desk list url gives: the owner's signed list of the desk contracts approved on a
 // chain. Every member but expired is signed (deskListText). Where the api holds the list past its validUntil it
@@ -93,15 +161,16 @@ type approvedDesks struct {
 	maxAge  time.Duration
 	client  *http.Client
 	now     func() time.Time
-	warn    func(err error)
+	// warn logs a failure of kind, once every deskListWarnEvery at most for each kind (failed).
+	warn func(kind deskListFailure, err error)
 	// spawn runs a fetch; go where nil. A test sets it to run the fetch in line.
 	spawn func(func())
 
 	mu        sync.Mutex
 	fetching  bool
-	warnedAt  time.Time
-	warned    bool
-	held      *deskList // the last list taken; nil where none was
+	warnedAt  [deskListFailures]time.Time // when each kind was last logged
+	warned    [deskListFailures]bool      // whether each kind was logged
+	held      *deskList                   // the last list taken; nil where none was
 	fetchedAt time.Time
 	nextAt    time.Time
 }
@@ -134,9 +203,9 @@ func approvedDesksOf(cfg *Config) *approvedDesks {
 	if cfg.ApprovedDesksMaxAge != 0 {
 		d.maxAge = time.Duration(cfg.ApprovedDesksMaxAge) * time.Second
 	}
-	d.warn = func(err error) {
-		logger.WithFields(logger.Fields{"dexId": cfg.dexID(), "url": shownURL(d.url), "error": err.Error()}).
-			Warn("efficient-prop: the approved desks list was not taken")
+	d.warn = func(kind deskListFailure, err error) {
+		logger.WithFields(logger.Fields{"dexId": cfg.dexID(), "url": shownURL(d.url), "kind": kind.String(),
+			"error": err.Error()}).Warn("efficient-prop: the approved desks list was not taken")
 	}
 	if len(d.static) == 0 && d.url == "" {
 		logger.WithFields(logger.Fields{"dexId": cfg.dexID()}).
@@ -199,8 +268,9 @@ func (d *approvedDesks) refresh() {
 	go run()
 }
 
-// fetchAndHold fetches the list and holds it where it is taken; a refused or failed one is logged and leaves the held
-// list as it was. A held list past its validUntil is logged too: it approves no desk.
+// fetchAndHold fetches the list and holds it where it is taken; a refused or failed one is logged, by its kind, and
+// leaves the held list as it was. A held list past its validUntil is logged too, as a kind of its own: it approves no
+// desk.
 func (d *approvedDesks) fetchAndHold() {
 	a, err := d.fetch(context.Background())
 	now := d.now()
@@ -210,32 +280,35 @@ func (d *approvedDesks) fetchAndHold() {
 	}
 	d.mu.Lock()
 	if err == nil {
-		if err = heldRefuses(d.held, l); err == nil {
+		if refused := heldRefuses(d.held, l); refused != nil {
+			err = refusedAs(failOrder, refused)
+		} else {
 			d.held, d.fetchedAt = l, now
 		}
 	}
 	held := d.held
 	d.mu.Unlock()
-	if held != nil && held.expiredAt(now) {
-		err = errors.Join(err, fmt.Errorf("the list held, version %d, expired at %d: no desk is approved",
-			held.version, held.validUntil))
-	}
 	if err != nil {
-		d.failed(err)
+		d.failed(failureOf(err), err)
+	}
+	if held != nil && held.expiredAt(now) {
+		d.failed(failHeldExpired, fmt.Errorf("the list held, version %d, expired at %d: no desk is approved",
+			held.version, held.validUntil))
 	}
 }
 
-// failed logs a failed fetch, once every deskListWarnEvery at most.
-func (d *approvedDesks) failed(err error) {
+// failed logs a failure of kind, once every deskListWarnEvery at most for each kind: one kind logged never holds back
+// another's line. The kind is taken before shownError, which keeps the text alone.
+func (d *approvedDesks) failed(kind deskListFailure, err error) {
 	d.mu.Lock()
 	now := d.now()
-	due := !d.warned || now.Sub(d.warnedAt) >= deskListWarnEvery
+	due := !d.warned[kind] || now.Sub(d.warnedAt[kind]) >= deskListWarnEvery
 	if due {
-		d.warned, d.warnedAt = true, now
+		d.warned[kind], d.warnedAt[kind] = true, now
 	}
 	d.mu.Unlock()
 	if due && d.warn != nil {
-		d.warn(shownError(err))
+		d.warn(kind, shownError(err))
 	}
 }
 
@@ -265,10 +338,12 @@ func (d *approvedDesks) fetch(ctx context.Context) (a deskListAnswer, err error)
 		return a, err
 	}
 	if len(body) > maxDeskListBytes {
-		return a, fmt.Errorf("the list is above %d bytes", maxDeskListBytes)
+		return a, refusedAs(failForm, fmt.Errorf("the list is above %d bytes", maxDeskListBytes))
 	}
-	err = json.Unmarshal(body, &a)
-	return a, err
+	if err = json.Unmarshal(body, &a); err != nil {
+		return a, refusedAs(failForm, err)
+	}
+	return a, nil
 }
 
 // verify is a, checked with this reader's clock reading now, or why it is refused whole: a member missing; another
@@ -281,68 +356,71 @@ func (d *approvedDesks) fetch(ctx context.Context) (a deskListAnswer, err error)
 // expiredDesks where the list was answered expired, at or past its validUntil, which then approves no desk.
 func (d *approvedDesks) verify(a deskListAnswer, now time.Time) (*deskList, error) {
 	if a.ChainID != d.chainID {
-		return nil, fmt.Errorf("the list is chain %d's, not chain %d's", a.ChainID, d.chainID)
+		return nil, refusedAs(failForm, fmt.Errorf("the list is chain %d's, not chain %d's", a.ChainID, d.chainID))
 	}
 	if a.Expired == nil || a.Desks == nil || a.ExpiredDesks == nil {
-		return nil, errors.New("the list names no expired, desks or expiredDesks")
+		return nil, refusedAs(failForm, errors.New("the list names no expired, desks or expiredDesks"))
 	}
 	for _, n := range []struct {
 		name  string
 		value uint64
 	}{{"version", a.Version}, {"updatedAt", a.UpdatedAt}, {"validUntil", a.ValidUntil}} {
 		if n.value == 0 || n.value > maxDeskListWhole {
-			return nil, fmt.Errorf("the list's %s is not a whole number from 1 to 2^53 - 1", n.name)
+			return nil, refusedAs(failForm, fmt.Errorf("the list's %s is not a whole number from 1 to 2^53 - 1", n.name))
 		}
 	}
 	if a.ValidUntil <= a.UpdatedAt || a.ValidUntil > a.UpdatedAt+maxDeskListValidS {
-		return nil, fmt.Errorf("the list's validUntil %d is not after its updatedAt %d and within 30 days of it",
-			a.ValidUntil, a.UpdatedAt)
+		return nil, refusedAs(failForm, fmt.Errorf("the list's validUntil %d is not after its updatedAt %d and "+
+			"within 30 days of it", a.ValidUntil, a.UpdatedAt))
 	}
 	if clock := unixOf(now); a.UpdatedAt > clock+deskListAheadS {
-		return nil, fmt.Errorf("the list is stamped %d, over %d s ahead of the clock's %d", a.UpdatedAt,
-			deskListAheadS, clock)
+		return nil, refusedAs(failAhead, fmt.Errorf("the list is stamped %d, over %d s ahead of the clock's %d",
+			a.UpdatedAt, deskListAheadS, clock))
 	}
 	if clock := unixOf(now); *a.Expired && clock < a.ValidUntil {
-		return nil, fmt.Errorf("the list is answered expired before its validUntil %d by the clock's %d: the flag is "+
-			"not signed, so only the clock ends a list", a.ValidUntil, clock)
+		return nil, refusedAs(failEarlyFlag, fmt.Errorf("the list is answered expired before its validUntil %d by "+
+			"the clock's %d: the flag is not signed, so only the clock ends a list", a.ValidUntil, clock))
 	}
 	rows, other := a.Desks, a.ExpiredDesks
 	if *a.Expired {
 		rows, other = other, rows
 	}
 	if len(other) > 0 {
-		return nil, errors.New("the list serves rows in both desks and expiredDesks")
+		return nil, refusedAs(failForm, errors.New("the list serves rows in both desks and expiredDesks"))
 	}
 	if len(rows) > maxDeskListDesks {
-		return nil, fmt.Errorf("the list names %d desks, above %d", len(rows), maxDeskListDesks)
+		return nil, refusedAs(failForm, fmt.Errorf("the list names %d desks, above %d", len(rows), maxDeskListDesks))
 	}
 	l := &deskList{version: a.Version, updatedAt: a.UpdatedAt, validUntil: a.ValidUntil, expired: *a.Expired,
 		rows: rows, listed: make(map[common.Address]struct{}, len(rows))}
 	for i, row := range rows {
 		if !isLowerHex(row, 2*common.AddressLength) || common.HexToAddress(row) == (common.Address{}) {
-			return nil, fmt.Errorf("the list names %q, which is no lower-case non-zero address", row)
+			// its place, not the row: the row is the body's text, never logged
+			return nil, refusedAs(failForm, fmt.Errorf("the list's row %d is no lower-case non-zero address", i))
 		}
 		if i > 0 && row <= rows[i-1] {
-			return nil, fmt.Errorf("the list names %s after %s: the desks are in order, each once", row, rows[i-1])
+			return nil, refusedAs(failForm, fmt.Errorf("the list names %s after %s: the desks are in order, each once",
+				row, rows[i-1]))
 		}
 		if !l.expired {
 			l.listed[common.HexToAddress(row)] = struct{}{}
 		}
 	}
 	if !isLowerHex(a.Signer, 2*common.AddressLength) {
-		return nil, errors.New("the list's signer is no lower-case address")
+		return nil, refusedAs(failSignature, errors.New("the list's signer is no lower-case address"))
 	}
 	signer, err := deskListSigner(deskListText(a.ChainID, a.Version, a.UpdatedAt, a.ValidUntil, rows), a.Signature)
 	if err != nil {
-		return nil, err
+		return nil, refusedAs(failSignature, err)
 	}
+	// the address recovered is named, and the signer member checked to be one; the signature and body never are
 	if signer != common.HexToAddress(a.Signer) {
-		return nil, fmt.Errorf("the list's signature recovers to %s, not its signer %s: the text signed is not this "+
-			"list's", hexutil.Encode(signer[:]), a.Signer)
+		return nil, refusedAs(failSignature, fmt.Errorf("the list's signature recovers to %s, not its signer %s: the "+
+			"text signed is not this list's", hexutil.Encode(signer[:]), a.Signer))
 	}
 	if _, ok := d.signers[signer]; !ok {
-		return nil, fmt.Errorf("the list is signed by %s, which is not one of approvedDesksSigners",
-			hexutil.Encode(signer[:]))
+		return nil, refusedAs(failSignature, fmt.Errorf("the list is signed by %s, which is not one of "+
+			"approvedDesksSigners", hexutil.Encode(signer[:])))
 	}
 	return l, nil
 }

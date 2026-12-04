@@ -185,7 +185,7 @@ func gateOf(srv *deskListServer, clock *time.Time, static ...common.Address) *ap
 	}
 	d := approvedDesksOf(cfg)
 	d.now = func() time.Time { return *clock }
-	d.warn = func(error) {}
+	d.warn = func(deskListFailure, error) {}
 	d.spawn = func(f func()) { f() }
 	if srv != nil {
 		d.client = srv.Client()
@@ -286,12 +286,19 @@ func TestApprovedDesksRefusesABadList(t *testing.T) {
 		"an older list": func(s *deskListServer) { s.list = liveList(1, testStamp-1, deskB) },
 		"not json":      func(s *deskListServer) { s.body = "<html>" },
 	} {
+		kind := failForm
+		if name == "an older list" {
+			kind = failOrder
+		}
 		now := time.Unix(testStamp, 0)
 		srv := newDeskListServer(t, 1)
 		srv.set(func(s *deskListServer) { s.list = held })
 		d := gateOf(srv, &now)
 		var warned int
-		d.warn = func(error) { warned++ }
+		d.warn = func(got deskListFailure, _ error) {
+			warned++
+			assert.Equal(t, kind, got, name)
+		}
 		require.True(t, d.approved(ctx, deskA), name)
 		srv.set(bad)
 		now = now.Add(deskListEvery)
@@ -310,7 +317,7 @@ func TestApprovedDesksIgnoresUnknownFields(t *testing.T) {
 	srv.set(func(s *deskListServer) { s.body = bodyOf(a) })
 	d := gateOf(srv, &now)
 	var warned int
-	d.warn = func(error) { warned++ }
+	d.warn = func(deskListFailure, error) { warned++ }
 	assert.True(t, d.approved(context.Background(), deskB))
 	assert.Zero(t, warned)
 }
@@ -342,7 +349,7 @@ func TestApprovedDesksA503IsAFailedFetch(t *testing.T) {
 		srv.set(func(s *deskListServer) { s.status = status })
 		d := gateOf(srv, &now, deskA)
 		var warned int
-		d.warn = func(error) { warned++ }
+		d.warn = func(deskListFailure, error) { warned++ }
 		assert.False(t, d.approved(ctx, deskA), "%d: no list taken yet: nobody, the config's set not either", status)
 		assert.False(t, d.approved(ctx, deskB), "%d: no desk the config does not name", status)
 		assert.Equal(t, 1, warned, "%d: the failed fetch is reported once a fetch", status)
@@ -369,7 +376,7 @@ func TestApprovedDesksAnEmptyListApprovesNobody(t *testing.T) {
 	srv := newDeskListServer(t, 1)
 	d := gateOf(srv, &now, deskA)
 	var warned int
-	d.warn = func(error) { warned++ }
+	d.warn = func(deskListFailure, error) { warned++ }
 	assert.False(t, d.approved(ctx, deskA), "the empty list rules")
 	assert.Zero(t, warned, "an empty list is no bad list")
 	srv.set(func(s *deskListServer) { s.status = http.StatusServiceUnavailable })
@@ -546,7 +553,7 @@ func TestApprovedDesksUnservedURLNeverHoldsTheCaller(t *testing.T) {
 	cfg := &Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesks: []string{hexutil.Encode(deskA[:])},
 		ApprovedDesksURL: srv.URL, ApprovedDesksSigners: []string{owner.Hex()}}
 	d := approvedDesksOf(cfg)
-	d.client, d.now, d.warn = srv.Client(), func() time.Time { return now }, func(error) {}
+	d.client, d.now, d.warn = srv.Client(), func() time.Time { return now }, func(deskListFailure, error) {}
 
 	start := time.Now()
 	d.refresh() // the first fetch, as newApprovedDesks starts it
@@ -570,7 +577,7 @@ func TestApprovedDesksLogsAFailedFetchOnceAMinute(t *testing.T) {
 	srv.set(func(s *deskListServer) { s.status = http.StatusNotFound })
 	d := gateOf(srv, &now, deskA)
 	var warned int
-	d.warn = func(error) { warned++ }
+	d.warn = func(deskListFailure, error) { warned++ }
 	for k := 0; k < 9; k++ {
 		require.False(t, d.approved(ctx, deskA), "no list taken: nobody")
 		now = now.Add(deskListEvery)
@@ -581,6 +588,132 @@ func TestApprovedDesksLogsAFailedFetchOnceAMinute(t *testing.T) {
 	now = now.Add(deskListWarnEvery)
 	d.approved(ctx, deskA)
 	assert.Equal(t, 4, warned, "a minute after the last")
+}
+
+// Each kind of failure is logged on a gate of its own (REVIEW.v6 ADR6-01): one of each at one instant is a line each;
+// the same again within the minute, none; a minute on, a line each again; and at the held list's validUntil its expiry
+// is a line of its own beside the fetch that failed. The signature line names the address recovered, never the
+// signature or the body.
+func TestApprovedDesksLogsEachKindOnItsOwnGate(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(testStamp, 0)
+	srv := newDeskListServer(t, 1)
+	held := liveList(2, testStamp, deskA)
+	srv.set(func(s *deskListServer) { s.list = held })
+	d := gateOf(srv, &now)
+	var kinds []deskListFailure
+	var lines []string
+	d.warn = func(kind deskListFailure, err error) {
+		kinds, lines = append(kinds, kind), append(lines, err.Error())
+	}
+	require.True(t, d.approved(ctx, deskA))
+	flagged := held
+	flagged.expired = true
+	forged := signedBody(liveList(3, testStamp+1, deskA, deskB), strangerKey)
+	var forgedAnswer deskListAnswer
+	require.NoError(t, json.Unmarshal([]byte(forged), &forgedAnswer))
+	answers := []func(s *deskListServer){
+		func(s *deskListServer) { s.status = http.StatusServiceUnavailable },
+		func(s *deskListServer) { s.body = "<html>" },
+		func(s *deskListServer) { s.body = forged },
+		func(s *deskListServer) { s.body = signedBody(liveList(1, testStamp-1, deskB), ownerKey) },
+		func(s *deskListServer) {
+			s.body = signedBody(liveList(3, unixOf(now)+deskListAheadS+1, deskB), ownerKey)
+		},
+		func(s *deskListServer) { s.body = signedBody(flagged, ownerKey) },
+	}
+	round := func() []deskListFailure {
+		kinds, lines = nil, nil
+		for _, answer := range answers {
+			srv.set(func(s *deskListServer) {
+				s.status, s.body = 0, ""
+				answer(s)
+			})
+			d.fetchAndHold()
+		}
+		return kinds
+	}
+	each := []deskListFailure{failFetch, failForm, failSignature, failOrder, failAhead, failEarlyFlag}
+	assert.Equal(t, each, round(), "one line each kind")
+	stranger := addressOf(strangerKey)
+	assert.Equal(t, fmt.Sprintf("the list is signed by %s, which is not one of approvedDesksSigners",
+		hexutil.Encode(stranger[:])), lines[2], "the signature line names the signer recovered")
+	for _, line := range lines {
+		assert.NotContains(t, line, forgedAnswer.Signature[2:], "no line holds a signature")
+		assert.NotContains(t, line, "<html>", "no line holds a body")
+	}
+	now = now.Add(deskListWarnEvery - time.Second)
+	assert.Empty(t, round(), "each kind again within the minute: none")
+	now = now.Add(time.Second)
+	assert.Equal(t, each, round(), "a minute on: one line each kind again")
+	d.mu.Lock()
+	assert.Equal(t, held.version, d.held.version, "the held list stands through all of them")
+	d.mu.Unlock()
+	now = time.Unix(int64(held.validUntil), 0)
+	kinds = nil
+	srv.set(func(s *deskListServer) { s.status, s.body = http.StatusServiceUnavailable, "" })
+	d.fetchAndHold()
+	assert.Equal(t, []deskListFailure{failFetch, failHeldExpired}, kinds, "the expiry beside the failed fetch")
+	t.Logf("kinds %v; the last round's lines, then at validUntil: %q", each, lines)
+}
+
+// The review's case K4 (REVIEW.v6 ADR6-01, review-scratch/r6x-go/r6x_kyber_test.go): ten minutes of reads every 15 s,
+// a 503 at each minute's due instant and a list a stranger signed at every other read. With one gate for every
+// failure, the 30 forgeries were never logged: the 503s took all ten lines. With a gate each kind, the stranger is
+// named once a minute beside them. The first forgery read, stamped over 60 s ahead of the clock then, is refused for
+// that, a line of its own.
+func TestApprovedDesksReviewR6WarnGate(t *testing.T) {
+	const S = uint64(1_793_900_000)
+	d1 := common.HexToAddress("0x00000000000000000000000000000000ce110001")
+	evil := common.HexToAddress("0x000000000000000000000000000000000000e111")
+	var now time.Time
+	srv := newDeskListServer(t, 1)
+	now = time.Unix(int64(S+100), 0)
+	d := gateOf(srv, &now, d1)
+	type line struct {
+		kind deskListFailure
+		text string
+	}
+	var logged []line
+	d.warn = func(kind deskListFailure, err error) { logged = append(logged, line{kind, err.Error()}) }
+	srv.set(func(s *deskListServer) { s.body = signedBody(liveList(1, S, d1), ownerKey) })
+	d.refresh()
+	forged := signedBody(liveList(2, S+200, d1, evil), strangerKey)
+	stranger := addressOf(strangerKey)
+	named := fmt.Sprintf("the list is signed by %s, which is not one of approvedDesksSigners", hexutil.Encode(stranger[:]))
+	forgeries := 0
+	for k := 1; k <= 40; k++ {
+		now = now.Add(deskListEvery)
+		if k%4 == 1 {
+			srv.set(func(s *deskListServer) { s.status, s.body = http.StatusServiceUnavailable, "" })
+		} else {
+			srv.set(func(s *deskListServer) { s.status, s.body = 0, forged })
+			forgeries++
+		}
+		d.refresh()
+		require.False(t, d.approved(context.Background(), evil), "read %d", k)
+	}
+	count := map[deskListFailure]int{}
+	for _, l := range logged {
+		count[l.kind]++
+		switch l.kind {
+		case failFetch:
+			assert.Equal(t, "status 503", l.text)
+		case failSignature:
+			assert.Equal(t, named, l.text)
+		case failAhead:
+			assert.Contains(t, l.text, "ahead of the clock")
+		default:
+			t.Errorf("a line of kind %s: %s", l.kind, l.text)
+		}
+	}
+	t.Logf("10 min: %d forged answers signed by a stranger, %d lines: %d status 503, %d naming the stranger "+
+		"(%s), %d ahead", forgeries, len(logged), count[failFetch], count[failSignature], hexutil.Encode(stranger[:]),
+		count[failAhead])
+	assert.Equal(t, 30, forgeries)
+	assert.Equal(t, 10, count[failFetch], "the 503s, once a minute")
+	assert.Equal(t, 10, count[failSignature], "the stranger named once a minute")
+	assert.Equal(t, 1, count[failAhead], "the first forgery read, stamped over 60 s ahead then")
 }
 
 // The review's cases K1, K2 and K5 (REVIEW.v4.md ADR4-01, review-scratch/r4-go/r4_kyber_test.go), with the static set
@@ -712,7 +845,7 @@ func TestApprovedDesksReviewR5(t *testing.T) {
 	now = time.Unix(int64(S)+100, 0)
 	d := gateOf(srv, &now, d1, d7)
 	var warned []string
-	d.warn = func(err error) { warned = append(warned, err.Error()) }
+	d.warn = func(_ deskListFailure, err error) { warned = append(warned, err.Error()) }
 	step(d, 0, signedBody(v1, ownerKey), 0)
 	require.Equal(t, seen{true, true}, show("v1 live", d))
 	step(d, 0, signedBody(flagged, ownerKey), deskListEvery)
@@ -743,7 +876,7 @@ func TestApprovedDesksReviewR5(t *testing.T) {
 	now = time.Unix(int64(S)+100, 0)
 	d = gateOf(srv, &now, d1, d7)
 	warned = nil
-	d.warn = func(err error) { warned = append(warned, err.Error()) }
+	d.warn = func(_ deskListFailure, err error) { warned = append(warned, err.Error()) }
 	step(d, 0, signedBody(edge, ownerKey), 0)
 	var trace []string
 	for k := range 8 {
@@ -835,7 +968,7 @@ func TestApprovedDesksFirstListGap(t *testing.T) {
 	for range starts {
 		d := approvedDesksOf(cfg)
 		transport := srv.Client().Transport.(*http.Transport).Clone()
-		d.client, d.warn = &http.Client{Timeout: deskListTimeout, Transport: transport}, func(error) {}
+		d.client, d.warn = &http.Client{Timeout: deskListTimeout, Transport: transport}, func(deskListFailure, error) {}
 		start := time.Now()
 		d.refresh() // the first fetch, as newApprovedDesks starts it
 		if !d.approved(ctx, deskA) {
@@ -1019,7 +1152,7 @@ func TestApprovedDesksNobodyPastValidUntil(t *testing.T) {
 	srv := newDeskListServer(t, 1, deskA, deskB)
 	d := gateOf(srv, &now, deskA, deskC)
 	var warnings []string
-	d.warn = func(err error) { warnings = append(warnings, err.Error()) }
+	d.warn = func(_ deskListFailure, err error) { warnings = append(warnings, err.Error()) }
 	require.True(t, d.approved(ctx, deskB))
 	srv.set(func(s *deskListServer) { s.status = http.StatusServiceUnavailable })
 	now = time.Unix(testStamp+testValidS-1, 0)
@@ -1055,17 +1188,24 @@ func TestApprovedDesksNobodyPastValidUntil(t *testing.T) {
 
 // The api's own bodies (testdata/desk_list: api_live.json and api_expired.json, made by the api's built service at
 // f792f85, signed by its test owner) and fresh answers signed with the api's tool (vectors.json, made by
-// desk-list-readers-1204/gen/make-vectors.mjs): the text this reader makes again from each is the api's, byte for
-// byte, and its verdict is the api's verifyAnswer's but for the forms the api's file rule refuses, and an answer
-// flagged expired before its validUntil, which this reader refuses (REVIEW.v5 ADR5-01) and verifyAnswer at f792f85
-// took.
+// desk-list-readers-1204/gen/make-vectors.mjs with tools/approved-desks.mjs as committed at
+// deskVectorsAPICommit): the text this reader makes again from each is the api's, byte for byte, and its verdict is
+// the api's verifyAnswer's on every one, with no exception.
 func TestApprovedDesksTakesTheApisOwnBodies(t *testing.T) {
 	const apiTestSigner = "0x392a7d36fd4a2641a862f4926e55b7bcb362b745"
+	// vectors.json was made from the api's branch approved-desks-signed-list-v4 at this commit, whose
+	// tools/approved-desks.mjs has this sha256 (REVIEW.v6 ADR6-05)
+	const (
+		deskVectorsAPICommit  = "098d7d60ee04fd84e49f73e27b9240414c67b156"
+		deskVectorsToolSha256 = "3b8130e3bdf967b8199e9a2082d2e3171a7d3800237129dbc7168d5792f017f5"
+	)
 	var manifest struct {
-		Now       uint64 `json:"now"`
-		Signer    string `json:"signer"`
-		APIHead   string `json:"apiHead"`
-		APIBodies []struct {
+		Now        uint64 `json:"now"`
+		Signer     string `json:"signer"`
+		APIHead    string `json:"apiHead"`
+		APIBranch  string `json:"apiBranch"`
+		ToolSha256 string `json:"toolSha256"`
+		APIBodies  []struct {
 			CopiedAs    string   `json:"copiedAs"`
 			BytesSha256 string   `json:"bytesSha256"`
 			Now         uint64   `json:"now"`
@@ -1085,6 +1225,9 @@ func TestApprovedDesksTakesTheApisOwnBodies(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "desk_list", "vectors.json"))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &manifest))
+	require.Equal(t, deskVectorsAPICommit, manifest.APIHead)
+	require.Equal(t, "approved-desks-signed-list-v4", manifest.APIBranch)
+	require.Equal(t, deskVectorsToolSha256, manifest.ToolSha256)
 	textOfAnswer := func(a deskListAnswer) []byte {
 		rows := a.Desks
 		if a.Expired != nil && *a.Expired {
@@ -1136,11 +1279,7 @@ func TestApprovedDesksTakesTheApisOwnBodies(t *testing.T) {
 		}
 	}
 
-	// fresh answers signed with the api's tool, against verifyAnswer's verdict
-	refusedByTheFileRule := map[string]string{"v_0_or_1": "not 27 or 28", "high_s_twin": "high s",
-		"signer_checksummed": "signer is no lower-case address", "desks_unsorted": "in order, each once"}
-	// flagged expired before its validUntil at the vectors' clock: refused here whatever verifyAnswer said
-	refusedForTheFlag := map[string]string{"expired": "answered expired before its validUntil"}
+	// fresh answers signed with the api's tool, against verifyAnswer's verdict: the same on each
 	d = gateOf(srv, &now)
 	d.signers = map[common.Address]struct{}{common.HexToAddress(manifest.Signer): {}}
 	now = time.Unix(int64(manifest.Now), 0)
@@ -1152,21 +1291,10 @@ func TestApprovedDesksTakesTheApisOwnBodies(t *testing.T) {
 		_, err := d.verify(a, now)
 		verdict := "taken"
 		if err != nil {
-			verdict = "refused: " + err.Error()
+			verdict = fmt.Sprintf("refused (%s): %v", failureOf(err), err)
 		}
 		t.Logf("%-20s text sha256 %s… = api's | verifyAnswer %-7s | reader %s", v.Name, v.TextSha256[:12],
 			map[bool]string{true: "takes", false: "refuses"}[len(v.Verify) == 0], verdict)
-		if want, ok := refusedByTheFileRule[v.Name]; ok {
-			assert.Empty(t, v.Verify, v.Name)
-			require.Error(t, err, v.Name)
-			assert.Contains(t, err.Error(), want, v.Name)
-			continue
-		}
-		if want, ok := refusedForTheFlag[v.Name]; ok {
-			require.Error(t, err, v.Name)
-			assert.Contains(t, err.Error(), want, v.Name)
-			continue
-		}
 		assert.Equal(t, len(v.Verify) == 0, err == nil, "%s: verifyAnswer %v, reader %v", v.Name, v.Verify, err)
 	}
 }
