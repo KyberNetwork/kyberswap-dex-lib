@@ -155,7 +155,7 @@ type ExecGrid struct {
 // own gives a swap a copy of the ticks it may write: the state it started from keeps the ones it shares.
 func (g *ExecGrid) own() {
 	if !g.owned {
-		g.Ticks, g.owned = slices.Clone(g.Ticks), true
+		g.Ticks, g.owned = append(make([]ExecTick, 0, len(g.Ticks)+4), g.Ticks...), true
 	}
 }
 
