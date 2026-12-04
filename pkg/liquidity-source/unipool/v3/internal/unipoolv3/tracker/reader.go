@@ -162,7 +162,7 @@ func (r *Reader) checkImplementation(ctx context.Context, w *words, implementati
 		return nil
 	}
 	var code hexutil.Bytes
-	call := rpc.BatchElem{Method: "eth_getCode", Args: []any{implementation, w.at}, Result: &code}
+	call := rpc.BatchElem{Method: "eth_getCode", Args: []any{implementation, "latest"}, Result: &code}
 	if err := r.batch(ctx, []rpc.BatchElem{call}); err != nil {
 		return err
 	}

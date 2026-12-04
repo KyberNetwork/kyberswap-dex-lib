@@ -48,7 +48,7 @@ func (n *node) GetBlockByNumber(string, bool) map[string]any {
 	return map[string]any{"number": n.Head.Number, "timestamp": n.Head.Timestamp, "hash": n.hash}
 }
 
-func (n *node) GetCode(common.Address, map[string]any) hexutil.Bytes { return n.code }
+func (n *node) GetCode(common.Address, string) hexutil.Bytes { return n.code }
 
 func (n *node) GetLogs(q struct{ FromBlock, ToBlock hexutil.Uint64 }) ([]map[string]any, error) {
 	if n.maxSpan > 0 && q.ToBlock-q.FromBlock >= n.maxSpan {
