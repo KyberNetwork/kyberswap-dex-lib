@@ -6,6 +6,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/libv2"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type (
@@ -196,6 +197,26 @@ func (u *V2Unsynced) CheckOut(out int, reserve, receive, mtFee *uint256.Int) err
 	balance.Sub(&balance, &u.Deficit[out])
 	if need.Gt(&balance) {
 		return ErrBalanceBelowReserve
+	}
+	return nil
+}
+
+// CheckSwap fails where the contract's swap reverts after pricing: CheckOut, or OVERFLOW where it stores a reserve
+// after the swap (_setReserve) or, on an R change, the new target (newTarget non-nil) above uint112. The reserve of
+// token in becomes reserveIn + pay, of token out OutReserve.
+func (u *V2Unsynced) CheckSwap(out int, reserveIn, reserveOut, pay, receive, mtFee, newTarget *uint256.Int) error {
+	if err := u.CheckOut(out, reserveOut, receive, mtFee); err != nil {
+		return err
+	}
+	var v, need uint256.Int
+	if _, overflow := v.AddOverflow(reserveIn, pay); overflow || v.Gt(big256.UMaxU112) {
+		return ErrReserveOverflow
+	}
+	need.Add(receive, mtFee)
+	v.Add(reserveOut, &u.Surplus[out])
+	v.Sub(&v, &u.Deficit[out])
+	if v.Sub(&v, &need).Gt(big256.UMaxU112) || newTarget != nil && newTarget.Gt(big256.UMaxU112) {
+		return ErrReserveOverflow
 	}
 	return nil
 }

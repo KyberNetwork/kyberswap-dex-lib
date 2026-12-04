@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/libv2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
@@ -251,4 +252,22 @@ func TestPoolSimulator_EmptySideAtKZero(t *testing.T) {
 		TokenOut:      onchainTokens[1],
 	})
 	require.ErrorIs(t, err, libv2.ErrEmptySideAtKZero)
+}
+
+// TestPoolSimulator_ReserveOverflow: the contract stores the reserves after a swap as uint112 and reverts OVERFLOW
+// above it, while its pricing (k = 0 at R = ONE: out = min(i * amount, Q0)) takes any amount.
+func TestPoolSimulator_ReserveOverflow(t *testing.T) {
+	t.Parallel()
+	s := onchainState{I: "1000000000000000000", K: "0", B: "1000", Q: "1000", B0: "1000", Q0: "1000", R: 0}
+	sim := newOnchainSim(t, onchainSwaps[0].pool, s, "0", "0")
+	quote := func(amount *big.Int) error {
+		_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: onchainTokens[0], Amount: amount},
+			TokenOut:      onchainTokens[1],
+		})
+		return err
+	}
+	maxIn := new(big.Int).Sub(big256.UMaxU112.ToBig(), big.NewInt(1000))
+	require.NoError(t, quote(maxIn), "base reserve at the maximum")
+	require.ErrorIs(t, quote(new(big.Int).Add(maxIn, big.NewInt(1))), shared.ErrReserveOverflow)
 }

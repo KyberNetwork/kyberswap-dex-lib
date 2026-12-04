@@ -90,7 +90,8 @@ func fraction(r *big.Int, den int64) *big.Int {
 
 // TestAdjustedCache_MatchesUncached walks each fixture through a chain of swaps (small and large, both ways, and
 // ones that pay past the adjusted target, which moves R in dpp) and checks every quote against the per-quote
-// adjustment, including states whose adjustment fails. It fails if a state write does not refresh the cache.
+// adjustment (quotes that fail included; a state whose adjustment fails is TestAdjustedCache_FailedAdjustment). It
+// fails if a state write does not refresh the cache.
 func TestAdjustedCache_MatchesUncached(t *testing.T) {
 	t.Parallel()
 	totalSwaps := 0
@@ -178,22 +179,35 @@ func TestAdjustedCache_CloneState(t *testing.T) {
 func TestAdjustedCache_ConcurrentQuotes(t *testing.T) {
 	t.Parallel()
 	for _, sim := range newAdjustedCacheSims(t) {
-		var wg sync.WaitGroup
-		for g := range 8 {
+		type quote struct {
+			res *pool.CalcAmountOutResult
+			err error
+		}
+		var (
+			wg     sync.WaitGroup
+			params [2]pool.CalcAmountOutParams
+			got    [8][50]quote
+		)
+		for in := range 2 {
+			params[in] = pool.CalcAmountOutParams{
+				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in], 100)},
+				TokenOut:      sim.Info.Tokens[1-in],
+			}
+		}
+		for g := range got {
 			wg.Go(func() {
-				in := g % 2
-				params := pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in], 100)},
-					TokenOut:      sim.Info.Tokens[1-in],
-				}
-				want, wantErr := quoteUncached(sim, params)
-				for range 50 {
-					got, gotErr := sim.CalcAmountOut(params)
-					requireSameQuote(t, want, got, wantErr, gotErr, sim.Info.Address)
+				for i := range got[g] {
+					got[g][i].res, got[g][i].err = sim.CalcAmountOut(params[g%2])
 				}
 			})
 		}
 		wg.Wait()
+		for g := range got { // compared here: require must not run in the goroutines
+			want, wantErr := quoteUncached(sim, params[g%2])
+			for _, q := range got[g] {
+				requireSameQuote(t, want, q.res, wantErr, q.err, sim.Info.Address)
+			}
+		}
 	}
 }
 

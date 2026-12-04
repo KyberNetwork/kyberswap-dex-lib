@@ -114,7 +114,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		swapInfo                    = shared.V2SwapInfo{NewR: p.R}
 		gas                         int64
 		out                         int
-		reserveOut                  *uint256.Int
+		reserveIn, reserveOut       *uint256.Int
 		err                         error
 	)
 	// the contract swaps balanceOf - reserve: the user's amount plus the unsynced surplus (or less the deficit)
@@ -123,7 +123,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		if swapInfo.PayAmount, err = p.unsynced.PayAmount(0, amountIn); err != nil {
 			return nil, err
 		}
-		out, reserveOut = 1, p.Q
+		out, reserveIn, reserveOut = 1, p.B, p.Q
 		if swapInfo.PayAmount.Cmp(p.MinBaseSwapAmount) < 0 {
 			return nil, shared.ErrBaseSwapAmountTooSmall
 		}
@@ -133,7 +133,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		if swapInfo.PayAmount, err = p.unsynced.PayAmount(1, amountIn); err != nil {
 			return nil, err
 		}
-		out, reserveOut = 0, p.B
+		out, reserveIn, reserveOut = 0, p.Q, p.B
 		if swapInfo.PayAmount.Cmp(p.MinQuoteSwapAmount) < 0 {
 			return nil, shared.ErrQuoteSwapAmountTooSmall
 		}
@@ -145,7 +145,8 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if err != nil {
 		return nil, err
 	}
-	if err = p.unsynced.CheckOut(out, reserveOut, receiveAmount, mtFee); err != nil {
+	if err = p.unsynced.CheckSwap(out, reserveIn, reserveOut, swapInfo.PayAmount, receiveAmount, mtFee,
+		swapInfo.NewTarget); err != nil {
 		return nil, err
 	}
 	swapInfo.MtFee = mtFee

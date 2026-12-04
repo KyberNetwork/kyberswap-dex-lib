@@ -223,7 +223,7 @@ func SolveQuadraticFunctionForTrade(V0, V1, delta, i, k *uint256.Int) *uint256.I
 	var numerator *uint256.Int
 	if bSig {
 		numerator = SafeSub(squareRoot, bAbs)
-		// Some deployed templates (e.g. DSP 0x585245f7, DVM 0x8319b708, DPP 0xacf0cc10 on arbitrum) go on and
+		// Some deployed templates (e.g. DPP 0x8dd0fea5, DVM 0x790b4a80, DSP 0xd0751f77 on arbitrum) go on and
 		// pay out all of V1 here; the others revert. Reverting on all of them never quotes a trade that reverts.
 		if numerator.Cmp(number.Zero) == 0 {
 			panic(ErrShouldNotBeZero)

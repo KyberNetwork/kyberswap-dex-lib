@@ -5,6 +5,8 @@ import (
 
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // A GSP keeps its maintainer fees in the pool and takes balanceOf - _MT_FEE_* - reserve as the input: the
@@ -72,4 +74,26 @@ func TestUnsynced(t *testing.T) {
 	max.Surplus[0].SetUint64(1)
 	_, err = max.PayAmount(0, new(uint256.Int).SetAllOne())
 	require.ErrorIs(t, err, ErrBalanceBelowReserve, "amount + surplus overflows")
+}
+
+// The contract stores both reserves after a swap, and on an R change the new target, as uint112 (OVERFLOW).
+func TestCheckSwapOverflow(t *testing.T) {
+	t.Parallel()
+	maxU112 := big256.UMaxU112
+	one, ten := uint256.NewInt(1), uint256.NewInt(10)
+	var synced V2Unsynced
+	require.NoError(t, synced.CheckSwap(1, ten, ten, new(uint256.Int).Sub(maxU112, ten), one, one, maxU112),
+		"reserves and target at the maximum")
+	require.ErrorIs(t, synced.CheckSwap(1, ten, ten, new(uint256.Int).Sub(maxU112, uint256.NewInt(9)), one, one, nil),
+		ErrReserveOverflow, "reserve of token in above uint112")
+	require.ErrorIs(t, synced.CheckSwap(1, ten, ten, new(uint256.Int).SetAllOne(), one, one, nil),
+		ErrReserveOverflow, "reserve + pay wraps uint256")
+	require.ErrorIs(t, synced.CheckSwap(1, ten, ten, one, one, one, new(uint256.Int).Add(maxU112, one)),
+		ErrReserveOverflow, "new target above uint112")
+
+	var surplus V2Unsynced // the balance of token out (reserve + surplus) above uint112 after paying out
+	surplus.Surplus[1].Set(maxU112)
+	require.ErrorIs(t, surplus.CheckSwap(1, ten, ten, one, one, one, nil), ErrReserveOverflow)
+	require.NoError(t, surplus.CheckSwap(1, ten, ten, one, ten, one, nil), "reserve of token out back at the maximum")
+	require.ErrorIs(t, synced.CheckSwap(1, ten, ten, one, ten, one, nil), ErrBalanceBelowReserve, "CheckOut first")
 }
