@@ -33,7 +33,10 @@ type Config struct {
 	// later than the list held, or the same list again. Its list is fetched every 15 s at most and rules while its
 	// last fetch taken is at most ApprovedDesksMaxAge old, so a desk it drops is quoted no more within one fetch. Once
 	// it is older, ApprovedDesks rules, less the desks that list had left out: a failing url never brings a desk in.
-	// Once the clock reaches the list's validUntil, no desk is approved, whatever the fetches since.
+	// Once the clock reaches the list's validUntil, no desk is approved, whatever the fetches since. Before the first
+	// list is taken no desk is approved either, ApprovedDesks not either: after a restart no listing is listed or
+	// quoted until the first list is taken (one fetch, started when the source is built), and if the url is down
+	// at the start, none until it answers.
 	ApprovedDesksURL string `json:"approvedDesksURL,omitempty"`
 	// ApprovedDesksSigners are the owner's addresses that sign ApprovedDesksURL's list. Required with
 	// ApprovedDesksURL, and refused without it.

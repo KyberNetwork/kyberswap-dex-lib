@@ -525,6 +525,7 @@ A list is taken only where all of these hold:
 - `version`, `updatedAt` and `validUntil` are whole numbers from 1. `validUntil` is after `updatedAt` and at most 30
   days after it;
 - `updatedAt` is at most 60 s ahead of the source's clock;
+- where `expired` is true, the source's clock is at or past `validUntil`;
 - the rows are lower-case non-zero addresses, in order, each once, at most 1,024. The rows are `desks`, or
   `expiredDesks` where `expired` is true; the other one is empty;
 - `signature` is the EIP-191 personal signature (a wallet's "sign message") of one of `approvedDesksSigners` over the
@@ -543,13 +544,29 @@ desks <the number of rows>
 desk <each row, in order>
 ```
 
-The list is fetched in the background every 15 s at most. A failure is logged once a minute at most, and no refresh
-waits for the fetch. Any other status than 200 is a failed fetch, and a refused list leaves the held one as it was. The
-list held rules while its last fetch is at most `approvedDesksMaxAge` old (seconds, 600 by default), so a desk it drops
-is quoted no more within one fetch. An empty list, or one answered `expired`, approves nobody. Once the list is older,
-`approvedDesks` rules, less the desks the list left out: a failing url never brings a desk in. Once the source's clock
-reaches the held list's `validUntil`, no desk is approved at all, whatever the fetches since, until a later list is
-taken.
+The list is fetched in the background every 15 s at most, the first fetch started when the source is built. A failure
+is logged once a minute at most, and no refresh waits for the fetch. Any other status than 200 is a failed fetch, and a
+refused list leaves the held one as it was. The list held rules while its last fetch is at most `approvedDesksMaxAge`
+old (seconds, 600 by default), so a desk it drops is quoted no more within one fetch. An empty list approves nobody.
+Once the list is older, `approvedDesks` rules, less the desks the list left out: a failing url never brings a desk in.
+Once the source's clock reaches the held list's `validUntil`, no desk is approved at all, whatever the fetches since,
+until a later list is taken.
+
+With `approvedDesksURL` set, nobody is approved before the first list is taken, `approvedDesks` not either. **The cost:
+after a restart no Efficient listing is listed or quoted until the first list is taken, one fetch; if the url is down
+at the start, none until it answers.** In a test on a loopback https server, that first fetch took about 1.5 ms.
+
+`expired` is not signed, so it never switches a desk off by itself. An answer with `expired` true is refused while the
+source's clock is before its `validUntil`, and the held list stands. At or past `validUntil` it is taken for its
+version, its rows checked from `expiredDesks`, and it approves nobody, as the clock already does.
+
+Two edges of the order rule are bounded, not closed:
+
+- Two lists of one version, stamped apart, split readers: one holding either refuses the other until a later version
+  is taken, or that version's `validUntil` ends both. The api's tool seals one list a version, so only a hand-copied
+  file makes a twin.
+- A list stamped up to 60 s ahead of the source's clock holds off the owner's next list until that list is stamped
+  later than it: 61 s at most.
 
 | Field | Meaning |
 |---|---|
