@@ -3,6 +3,8 @@ package unipoolv3
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 
 	"github.com/ethereum/go-ethereum/rpc"
 
@@ -32,8 +34,26 @@ func (b batchRPC) BatchCall(ctx context.Context, calls []tracker.Call) error {
 			return err
 		}
 		for i := range chunk {
-			chunk[i].Result, chunk[i].Err = results[i], elems[i].Error
+			chunk[i].Result, chunk[i].Err = results[i], callError(chunk[i].Method, elems[i].Error)
 		}
 	}
 	return nil
+}
+
+// callError is a call's error as the state reader takes it: the error object a node answered for the call becomes a
+// *tracker.RPCError, as the reader's own HTTP client returns it (the reader splits an eth_getLogs span the node
+// refuses on one); any other error (no answer to the call, an undecodable result) is kept as it is.
+func callError(method string, err error) error {
+	var nodeErr rpc.Error
+	if !errors.As(err, &nodeErr) {
+		return err
+	}
+	out := &tracker.RPCError{Code: nodeErr.ErrorCode(), Message: nodeErr.Error()}
+	var dataErr rpc.DataError
+	if errors.As(err, &dataErr) && dataErr.ErrorData() != nil {
+		if data, mErr := json.Marshal(dataErr.ErrorData()); mErr == nil {
+			out.Data = data
+		}
+	}
+	return fmt.Errorf("%s: %w", method, out)
 }
