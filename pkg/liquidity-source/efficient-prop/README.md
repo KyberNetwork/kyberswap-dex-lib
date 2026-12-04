@@ -173,30 +173,43 @@ front, the one contract the adapter may approve. The door mode is gone: a door o
 and adds 9,885 to 13,031 gas a fill at the receipt, and both entries run the same fence and price checks.
 
 Gas is one figure an input token and a class of listing: what the fill adds to its transaction's receipt, that is the
-adapter call frame's gas less the refund the fill earns through Kyber's executor (Refunds), the least first fill
-measured of its class. On Ethereum, for a listing that reads a price source:
+adapter call frame's gas less the refund the fill earns through Kyber's executor (Refunds), the least fill measured of
+its class. A class is what moves a fill's gas in the front, never the listing or its tokens: whether the fill reads a
+price source (a PRINT or SESSION listing) or its word alone (WORD or NONE), and where its pair sits in its pool. On
+Ethereum:
 
-| Class | Input | Gas |
+| Class | Input | Reads a price source | Reads its word alone |
+|---|---|---|---|
+| on the pool's hook pair | the base, the pool's asset | 122,358 | 112,412 |
+| on the pool's hook pair | the quote | 122,990 | 112,844 |
+| past the hook pair, the base the pool's asset | the asset | 138,370 | 128,424 |
+| past the hook pair, the base the pool's asset | the quote | 139,147 | 129,001 |
+| past the hook pair, neither token the pool's asset | the base | 142,221 | 132,275 |
+| past the hook pair, neither token the pool's asset | the quote | 142,806 | 132,660 |
+
+Each was measured on forks of Ethereum holding the deployed build, on its pool of wstETH, WETH, USDC and USDT: the hook
+pair on wstETH/WETH, past it on wstETH/USDC and wstETH/USDT, neither token the asset on USDT/USDC, each in both
+directions at two sizes, in a fresh block and a block after an earlier fill of its side, and each with its tokens as
+deployed and with their code replaced by WETH's; a listing that reads its word alone on the same listings moved to WORD.
+A class's figure is the least of all those, so a new listing of an approved desk in one of these classes is quoted with
+no config change, and no listing is charged more than it spends, whatever its tokens. The tokens' own transfers are what
+part listings of one class: USDC and USDT spend up to 15,631 gas a fill more than WETH's code (a cold transfer of USDC
+out of the pool costs 23,552 against WETH's 12,862), so a listing of them fills up to that much over its class figure,
+and `listingGas` gives a listing its own figures. The dearest fill seen of each class, on its listings' own tokens:
+
+| Class | Reads a price source | Reads its word alone |
 |---|---|---|
-| on the pool's hook pair | the base, the pool's asset | 123,100 |
-| on the pool's hook pair | the quote | 123,661 |
-| past the hook pair, the base the pool's asset | the asset | 150,136 |
-| past the hook pair, the base the pool's asset | the quote | 142,407 |
-| past the hook pair, neither token the pool's asset | the base | 158,011 |
-| past the hook pair, neither token the pool's asset | the quote | 158,141 |
+| on the pool's hook pair | 123,323 | 113,177 |
+| past the hook pair, the base the pool's asset | 150,657 | 140,711 |
+| past the hook pair, neither token the pool's asset | 157,982 | 147,906 |
 
-Each was measured on a fork of Ethereum holding the deployed build, over wstETH, WETH, USDC and USDT pairs; a class's
-figure is the least of its listings, so a new listing of an approved desk in one of these classes is quoted with no
-config change. Same-size first fills vary by up to about 500 gas from run to run, and a listing whose token transfers
-cheaper than these may fill a little under its class figure. Two listings of one class differ by their tokens'
-transfer costs, by up to 2,005 gas, and `listingGas` gives a listing its own figures. A class never measured on the
-deployed build has no figure and is quoted only where `listingGas` names the listing with its own two figures: a
-listing that reads no price source, a pair past the hook pair whose quote is the pool's asset, and an asset-module
-pair. The figures of a front read at the head (Base) are in `constant.go`: they were measured on the front's earlier
-storage build on Base, a retired deployment, and not yet on the deployed one, whose desk is new code (the packed desk).
-Between the two builds the project's own gas pins of a storage-build fill (not through the adapter) rose 0.3 % to
-2.8 %, so these figures likely under-charge a Base fill by 1 % to 3 %.
-No class was measured on BNB Chain, in front mode or any other: its front-mode gas figures are not yet measured, and a listing there is quoted only with figures of its own (`listingGas`,
+A class never measured on the deployed build has no figure and is quoted only where `listingGas` names the listing with
+its own two figures: a pair past the hook pair whose quote is the pool's asset, and an asset-module pair. The figures of
+a front read at the head (Base) are in `constant.go`: they were measured on the front's earlier storage build on Base, a
+retired deployment, and not yet on the deployed one, whose desk is new code (the packed desk). Between the two builds
+the project's own gas pins of a storage-build fill (not through the adapter) rose 0.3 % to 2.8 %, so these figures
+likely under-charge a Base fill by 1 % to 3 %. No class was measured on BNB Chain, in front mode or any other: its
+front-mode gas figures are not yet measured, and a listing there is quoted only with figures of its own (`listingGas`,
 `creditListings`). The same holds on Arbitrum One and Robinhood: no fill of either chain's build was measured, and
 Base's figures are not taken for them (Arbitrum One and Robinhood, Gas).
 
@@ -212,7 +225,8 @@ Base's figures are not taken for them (Arbitrum One and Robinhood, Gas).
   a bare test hop.
 - **Gas limits.** Every figure is what a fill adds to a receipt, never a limit: the least gas limit that let a fill
   through the adapter was 21% to 29% above its receipt's gas, since each call forwards at most 63/64 of the gas left.
-  Set a route's limit at 1.3 times its expected gas or more.
+  Set a route's limit at 1.3 times its class's dearest fill (above) or more: a class figure is its least, and a
+  listing whose tokens transfer dearer spends up to 15,631 more, so 1.3 times its expected gas alone may not carry it.
 
 ## Ethereum
 
