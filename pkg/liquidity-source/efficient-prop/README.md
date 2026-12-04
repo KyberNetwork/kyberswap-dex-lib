@@ -41,7 +41,8 @@ lister reads `front.doorView(id)` and `factory.doorOf(id)` in batches of 64 pinn
 Anyone may open a desk, a listing and a price source on the front, so nothing is quoted for being there. A listing is
 listed and quoted only where:
 
-- **its maker is approved**: its desk's contract is one `approvedDesks` names (Config). The set is empty by default;
+- **its maker is approved**: its desk's contract is one `approvedDesks` names, or one the owner's signed list at
+  `approvedDesksURL` names (Config). The set is empty by default;
 - its door is genuine: the CREATE2 child of the configured factory under the factory's own `DOOR_CODEHASH()`, with
   immutables naming the configured front, the listing and its pair;
 - every price source it reads is in `approvedSources`, read from the front's storage at each refresh, so a listing
@@ -413,8 +414,8 @@ Every address is a config field with no default. A front on Ethereum:
 }
 ```
 
-The sample leaves `approvedDesksURL` out: it is added when the api serves the path, and until then `approvedDesks`
-rules.
+The sample leaves `approvedDesksURL` and `approvedDesksSigners` out: they are added together when the api serves the
+path, and until then `approvedDesks` rules.
 
 These are Ethereum's deployed front (proxy and implementation), its door factory, its `CELL_CODEHASH()`, its four
 price contracts and its first maker's desk contract (desk 1). The `creditListings` entry is the fork measurement above
@@ -508,15 +509,47 @@ measured on its pool.
 
 **`approvedDesks` is empty by default, and empty means nothing is listed or quoted.** A listing's maker is its desk, and
 a desk's contract is the front's `deskCellOf` of the listing's desk; a listing bound to no desk is never quoted.
-`approvedDesksURL` (optional, https only) answers the chain's approved desks as
-`{"chainId":1,"updatedAt":<unix s>,"version":<n>,"bundleSha256":"0x…","desks":["0x…"]}`: `chainId`, `updatedAt` and
-`desks` are read, any other field is ignored, an address is taken in either case, and an empty `desks` is a list that
-approves nobody. Any other status than 200 is a failed fetch. It is fetched in the background every 15 s at most (a
-failure is logged once a minute at most, and no refresh waits for the fetch), and its list rules while its last fetch is
-at most `approvedDesksMaxAge` old (seconds, 600 by default), so a desk it drops is quoted no more within one fetch. Once
-the list is older (the url failing, or answering a list that is refused), `approvedDesks` rules, less the desks that
-list had left out: a failing url never brings a desk in. A list is refused whole where it names another chain, is above
-64 KiB or 1,024 desks, names a bad address or no `updatedAt`, or is older than the one held.
+`approvedDesksURL` (optional, https only) serves the owner's signed list of the chain's approved desks.
+`approvedDesksSigners` are the owner's addresses that sign it. Set both or neither: a url without signers, or signers
+without a url, is refused when the source is built. The answer is:
+
+```json
+{"chainId":1,"updatedAt":1796400000,"desks":["0x…"],"version":3,"validUntil":1797609600,"expired":false,
+ "expiredDesks":[],"signer":"0x…","signature":"0x…"}
+```
+
+A list is taken only where all of these hold:
+
+- the status is 200 and the body is at most 64 KiB;
+- `chainId` is this chain;
+- `version`, `updatedAt` and `validUntil` are whole numbers from 1. `validUntil` is after `updatedAt` and at most 30
+  days after it;
+- `updatedAt` is at most 60 s ahead of the source's clock;
+- the rows are lower-case non-zero addresses, in order, each once, at most 1,024. The rows are `desks`, or
+  `expiredDesks` where `expired` is true; the other one is empty;
+- `signature` is the EIP-191 personal signature (a wallet's "sign message") of one of `approvedDesksSigners` over the
+  text below. Its `s` is low, its `v` is 27 or 28, and `signer` names the address it recovers to, in lower case;
+- it is a later `version` with a later `updatedAt` than the list held, or the same list again.
+
+The signed text is made from the answer, one line each, with no line ending after the last:
+
+```text
+Efficient approved desks
+chain <chainId>
+version <version>
+updated_at <updatedAt>
+valid_until <validUntil>
+desks <the number of rows>
+desk <each row, in order>
+```
+
+The list is fetched in the background every 15 s at most. A failure is logged once a minute at most, and no refresh
+waits for the fetch. Any other status than 200 is a failed fetch, and a refused list leaves the held one as it was. The
+list held rules while its last fetch is at most `approvedDesksMaxAge` old (seconds, 600 by default), so a desk it drops
+is quoted no more within one fetch. An empty list, or one answered `expired`, approves nobody. Once the list is older,
+`approvedDesks` rules, less the desks the list left out: a failing url never brings a desk in. Once the source's clock
+reaches the held list's `validUntil`, no desk is approved at all, whatever the fetches since, until a later list is
+taken.
 
 | Field | Meaning |
 |---|---|
