@@ -23,6 +23,9 @@ var (
 	laneABI = mustABI([]byte(`[{"type":"function","name":"HOLD_MS","stateMutability":"view","inputs":[],` +
 		`"outputs":[{"name":"","type":"uint256"}]},{"type":"event","name":"Posted","anonymous":false,` +
 		`"inputs":[{"name":"stored","type":"uint256","indexed":false}]}]`))
+	// arbSysABI is ArbSys's arbBlockNumber(), an Arbitrum chain's own block number (headChain.arbNumber)
+	arbSysABI = mustABI([]byte(`[{"type":"function","name":"arbBlockNumber","stateMutability":"view","inputs":[],` +
+		`"outputs":[{"name":"","type":"uint256"}]}]`))
 )
 
 func mustABI(j []byte) abi.ABI {

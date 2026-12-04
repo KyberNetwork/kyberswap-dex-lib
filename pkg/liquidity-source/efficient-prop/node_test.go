@@ -117,6 +117,9 @@ type node struct {
 	ms uint64
 	// requests is how many JSON-RPC requests of each method the node answered, a batch's each counted
 	requests map[string]int
+	// parent, where set, is the block number the multicall answers beside its calls (tryBlockAndAggregate's), its
+	// block.number: an Arbitrum chain's parent chain's block, not the node's own
+	parent uint64
 }
 
 // requestCounts is a copy of how many requests of each method the node has answered.
@@ -373,6 +376,9 @@ func (n *node) multicall(data []byte, tag string, priced bool, at, number uint64
 		results[k] = innerResult{Success: ok, ReturnData: ret}
 	}
 	block := new(big.Int).SetUint64(n.block)
+	if n.parent != 0 {
+		block.SetUint64(n.parent)
+	}
 	switch method.Name {
 	case "aggregate":
 		rets := make([][]byte, len(results))
@@ -645,6 +651,10 @@ type fakeChain struct {
 	baseTime common.Address
 	// holdMs is each price lane's HOLD_MS(), by its address; a lane not in it reverts the call
 	holdMs map[common.Address]int64
+	// parentNumber, where set, makes the chain an Arbitrum one: its block.number, which Multicall3 answers (the block
+	// of its tryBlockAndAggregate and its getBlockNumber, an override's number or none), is that number, the parent
+	// chain's, and ArbSys (arbSys) answers arbBlockNumber() with the block's own. Where unset ArbSys holds no code
+	parentNumber uint64
 	// the front's clock (clock()): clockMode 2, Base's, reads clockMs0 at block clockBlock0 and 200 ms a block on,
 	// where that agrees with the block's second, else BaseTime, the block's second plus the sub-second it stores,
 	// subMs on the head's state; mode 0 the block's second, plus ageSlackMs on the age clock. node anchors mode 2 at
@@ -784,8 +794,18 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		switch {
 		case err == nil && m.Name == "getCurrentBlockTimestamp":
 			return true, packOut(abiutil.Multicall3ABI, m.Name, new(big.Int).SetUint64(at))
+		case err == nil && m.Name == "getBlockNumber" && c.parentNumber != 0:
+			return true, packOut(abiutil.Multicall3ABI, m.Name, new(big.Int).SetUint64(c.parentNumber))
 		case err == nil && m.Name == "getBlockNumber":
 			return true, packOut(abiutil.Multicall3ABI, m.Name, new(big.Int).SetUint64(number))
+		}
+		return false, nil
+	case arbSys:
+		if c.parentNumber == 0 {
+			return true, nil // no code: the call succeeds with no data
+		}
+		if m, err := arbSysABI.MethodById(data[:4]); err == nil && m.Name == "arbBlockNumber" {
+			return true, packOut(arbSysABI, m.Name, new(big.Int).SetUint64(number))
 		}
 		return false, nil
 	case c.baseTimeAt():
@@ -1062,7 +1082,7 @@ func zeroView() DoorView {
 // node is the chain behind a node at block, its clock anchored there where no test anchored it.
 func (c *fakeChain) node(t testing.TB, block uint64) *node {
 	n := newNode(t, block, c.respond, c.code, c.storage)
-	n.baseTime = c.baseTimeAt()
+	n.baseTime, n.parent = c.baseTimeAt(), c.parentNumber
 	if c.clockBlock0 == 0 {
 		c.clockBlock0, c.clockMs0 = block, n.time*1000+c.subMs
 	}

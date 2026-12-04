@@ -48,11 +48,12 @@ type listing struct {
 // reserved (a zero pool), and factory.doorOf(id) beside it. It keeps the live listings (doorView's flags bit 0): a
 // retired one never fills again, and a reserved one is listed once it goes live. A door exists only once someone
 // opened it, so it keeps the doors whose immutables name that front, that listing and its pair (a door never opened
-// has no code and answers none). Every read of one front is pinned to one block. Doors open at any time, so the full
-// list is read on every poll, at most Config.MaxListings ids a front (logged when reached): the caller skips pools it
-// already has. The scan, not the factory's ListingDoorOpened log, decides: a door is listed only while its listing is
-// live, which the front's state says and no creation log does. A front whose factory cannot be read is skipped and
-// logged; the poll fails only when every front does.
+// has no code and answers none). Every read of one front is pinned to one block (on an Arbitrum chain, ArbSys's
+// number: Config.arbNumber). Doors open at any time, so the full list is read on every poll, at most
+// Config.MaxListings ids a front (logged when reached): the caller skips pools it already has. The scan, not the
+// factory's ListingDoorOpened log, decides: a door is listed only while its listing is live, which the front's state
+// says and no creation log does. A front whose factory cannot be read is skipped and logged; the poll fails only when
+// every front does.
 func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
 	var pools []entity.Pool
 	var errs []error
@@ -83,12 +84,24 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "FRONT"}, []any{&factoryFront}).
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "DOOR_CODEHASH"}, []any{&codehash}).
 		AddCall(&ethrpc.Call{ABI: frontABI, Target: f.Address, Method: "CELL_CODEHASH"}, []any{&cell})
+	// on an Arbitrum chain the block the reads are pinned to is ArbSys's: the multicall's is the parent chain's
+	var own *big.Int
+	if u.cfg.arbNumber() {
+		req.AddCall(&ethrpc.Call{ABI: arbSysABI, Target: arbSys.Hex(), Method: "arbBlockNumber"}, []any{&own})
+	}
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
 		return nil, err
 	}
 	if resp.BlockNumber == nil {
 		return nil, ErrNoBlockNumber
+	}
+	block := resp.BlockNumber
+	if u.cfg.arbNumber() {
+		if len(resp.Result) != 4 || !resp.Result[3] || own == nil || own.Sign() == 0 {
+			return nil, fmt.Errorf("%w: ArbSys answers no block number on chain %d", ErrNoBlockNumber, u.cfg.ChainID)
+		}
+		block, resp.Result = own, resp.Result[:3]
 	}
 	if factoryFront != front {
 		return nil, fmt.Errorf("%w: factory %s answers front %s", ErrFrontMismatch, f.DoorFactory,
@@ -104,7 +117,6 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([
 		return nil, fmt.Errorf("%w: front %s answers %s, the config names %s", ErrCellCodehash, f.Address,
 			hexutil.Encode(cell[:]), f.CellCodehash)
 	}
-	block := resp.BlockNumber
 
 	listings, err := u.scanListings(ctx, f, codehash, cell, block)
 	if err != nil {

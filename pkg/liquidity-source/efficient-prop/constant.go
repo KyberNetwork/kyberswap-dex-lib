@@ -114,9 +114,9 @@ const (
 
 	// defaultInclusionAllowance is the time a routed fill takes to land, s, where no allowance is configured
 	// (Config.InclusionAllowance), and subSecondInclusionAllowance the same on a chain whose blocks are under a second
-	// apart (subSecondChains), where a route sent lands within about a second. A shorter allowance quotes a state for
-	// longer: a listing whose print or word ends a few seconds after its post stays quotable, and a fill landing later
-	// than the allowance is covered by the lane's or the desk's next post (a refresh) and the route's own minimum
+	// apart (headChain.subSecond), where a route sent lands within about a second. A shorter allowance quotes a state
+	// for longer: a listing whose print or word ends a few seconds after its post stays quotable, and a fill landing
+	// later than the allowance is covered by the lane's or the desk's next post (a refresh) and the route's own minimum
 	// output, not by the state's window.
 	defaultInclusionAllowance   = 3
 	subSecondInclusionAllowance = 1
@@ -144,9 +144,40 @@ const (
 	defaultHoldMs = 2_000
 )
 
-// subSecondChains are the chains whose blocks are under a second apart, where the inclusion allowance defaults to
-// subSecondInclusionAllowance.
-var subSecondChains = map[valueobject.ChainID]bool{valueobject.ChainIDBase: true}
+// headChain is a chain whose fronts are read at the head: the storage build's, where a maker's word stands in its
+// desk's storage until it ends. A chain this table and builderChains both leave out is refused (Config.validate): the
+// source mirrors each chain's clock, block numbers and gas, and was checked on no other.
+type headChain struct {
+	// subSecond: its blocks are under a second apart, so the inclusion allowance defaults to
+	// subSecondInclusionAllowance
+	subSecond bool
+	// classGas: the storage build's class figures (gasOf) were measured for its fills. Elsewhere a listing is quoted
+	// only with figures of its own (Front.ListingGas, Front.CreditListings)
+	classGas bool
+	// arbNumber: an Arbitrum (Nitro) chain, whose block.number is its parent chain's block, as is a multicall's
+	// (Multicall3's getBlockNumber and tryBlockAndAggregate answer it). Its own number, which every read after the head
+	// read is pinned to and every window sample is checked against, is ArbSys's arbBlockNumber() (arbSys)
+	arbNumber bool
+}
+
+// headChains are the chains read at the head. Base: 200 ms blocks, which its front's block-count clock counts (mode 2,
+// blockMs), and the class figures above. Arbitrum One: 271.7 ms a block on average over the 1,000,000 blocks to
+// 530,121,667, 261.8 ms over the last 30,000 of them; Robinhood: 102.8 ms over the 1,000,000 blocks to 129,868,646
+// (both read from a public node, 4 Dec 2026). On both the front's clock is the seal time, mode 0 (read on chain at
+// blocks 530,120,998 and 129,867,053; PropAMMBaseFront deploys the seal clock wherever BaseTime does not answer), so
+// no block number enters a clock read there, and block.number is Ethereum's: Multicall3's getBlockNumber answered
+// 26,557,182 at Arbitrum's block 530,121,286 and 26,557,168 at Robinhood's 129,867,676, where ArbSys answered the block
+// itself. Neither has a class figure: no listing was reserved on either front on 4 Dec 2026, so no fill was measured,
+// and Base's figures are no other build's (Arbitrum One's tip cap also reads ArbRetryableTx on an untipped fill).
+var headChains = map[valueobject.ChainID]headChain{
+	valueobject.ChainIDBase:        {subSecond: true, classGas: true},
+	valueobject.ChainIDArbitrumOne: {subSecond: true, arbNumber: true},
+	valueobject.ChainIDRobinhood:   {subSecond: true, arbNumber: true},
+}
+
+// arbSys is ArbOS's ArbSys precompile, whose arbBlockNumber() answers an Arbitrum chain's own block number, a block
+// override's number included.
+var arbSys = common.HexToAddress("0x0000000000000000000000000000000000000064")
 
 // defaultMinTipCapWei is each chain's tip cap floor where the config names none (Config.MinTipCapWei): a listing
 // whose cap is under it reverts fills an ordinary transaction would send, at the taker's gas, so it is not quoted.

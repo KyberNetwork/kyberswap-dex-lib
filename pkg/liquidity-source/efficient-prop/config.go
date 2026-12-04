@@ -48,8 +48,8 @@ type Config struct {
 
 	// InclusionAllowance is the time a routed fill takes to land, seconds: route finding quotes a listing only where a
 	// fill landing that much later still finds its word standing. Zero: 1 s on a chain whose blocks are under a second
-	// apart (Base), 3 s on any other (README, Config); on a front read through /state (Front.Titan), the chain's
-	// allowance before its target block's time (InclusionAllowanceMs).
+	// apart (Base, Arbitrum One, Robinhood), 3 s on any other (README, Config); on a front read through /state
+	// (Front.Titan), the chain's allowance before its target block's time (InclusionAllowanceMs).
 	InclusionAllowance uint64 `json:"inclusionAllowance,omitempty"`
 	// InclusionAllowanceMs is the same on a builder chain in milliseconds, which it takes in place of
 	// InclusionAllowance: how long before a state's target block a route quoted from it must reach the block's
@@ -239,6 +239,10 @@ const LayoutBuilder = "builder"
 func (c *Config) validate() error {
 	if c.ChainID == 0 {
 		return fmt.Errorf("%w: chainID is not set", ErrInvalidConfig)
+	}
+	if _, head := headChains[c.ChainID]; !head && !builderChains[c.ChainID] {
+		return fmt.Errorf("%w: chain %d is in no chain table of this source (headChains, builderChains): its "+
+			"clock, block numbers and gas were checked on none", ErrInvalidConfig, c.ChainID)
 	}
 	if clk, ok := builderClocks[c.ChainID]; ok {
 		if c.InclusionAllowance != 0 && c.InclusionAllowanceMs != 0 {
@@ -452,7 +456,7 @@ func (c *Config) inclusionAllowance() uint64 {
 	switch {
 	case c.InclusionAllowance != 0:
 		return c.InclusionAllowance
-	case subSecondChains[c.ChainID]:
+	case headChains[c.ChainID].subSecond:
 		return subSecondInclusionAllowance
 	}
 	return defaultInclusionAllowance
@@ -472,6 +476,10 @@ func (c *Config) builderAllowanceMs() uint64 {
 
 // clock is the chain's block clock where it is a builder chain (builderClocks); the zero clock elsewhere.
 func (c *Config) clock() builderClock { return builderClocks[c.ChainID] }
+
+// arbNumber is whether the chain's own block number is ArbSys's, its block.number its parent chain's
+// (headChain.arbNumber).
+func (c *Config) arbNumber() bool { return headChains[c.ChainID].arbNumber }
 
 func (c *Config) dexID() string {
 	if c.DexID == "" {

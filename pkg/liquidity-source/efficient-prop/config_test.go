@@ -114,8 +114,9 @@ func TestConfigImplementations(t *testing.T) {
 	assert.False(t, cfg.Fronts[0].implements(common.Address{}))
 }
 
-// The inclusion allowance defaults to 1 s on a chain whose blocks are under a second apart (Base), where a routed fill
-// lands within about a second, and to 3 s on any other; a configured allowance stands on every chain.
+// The inclusion allowance defaults to 1 s on a chain whose blocks are under a second apart (Base, Arbitrum One,
+// Robinhood), where a routed fill lands within about a second, and to 3 s on any other; a configured allowance stands
+// on every chain.
 func TestConfigInclusionAllowance(t *testing.T) {
 	for _, c := range []struct {
 		chain      valueobject.ChainID
@@ -123,6 +124,9 @@ func TestConfigInclusionAllowance(t *testing.T) {
 		want       uint64
 	}{
 		{valueobject.ChainIDBase, 0, 1},
+		{valueobject.ChainIDArbitrumOne, 0, 1},
+		{valueobject.ChainIDRobinhood, 0, 1},
+		{valueobject.ChainIDRobinhood, 2, 2},
 		{valueobject.ChainIDEthereum, 0, 3},
 		{valueobject.ChainIDBSC, 0, 3},
 		{valueobject.ChainIDBase, 3, 3},
@@ -130,6 +134,52 @@ func TestConfigInclusionAllowance(t *testing.T) {
 	} {
 		cfg := Config{ChainID: c.chain, InclusionAllowance: c.configured}
 		assert.Equal(t, c.want, cfg.inclusionAllowance(), "chain %d, configured %d", c.chain, c.configured)
+	}
+}
+
+// Arbitrum One and Robinhood are read at the head, as Base is: a front there names no layout, desk code hash, titan
+// block or bundleOnly, and no millisecond allowance, and needs no BaseTime (its clock is the seal time). Their own block
+// number is ArbSys's; Base's is its block.number. A chain no table names (neither read at the head nor a builder
+// chain) is refused whatever its front: the source was checked on no other.
+func TestConfigHeadChains(t *testing.T) {
+	head := func(id valueobject.ChainID) Config {
+		cfg := *testConfig()
+		cfg.ChainID, cfg.Fronts = id, []Front{testConfig().Fronts[0]}
+		cfg.Fronts[0].BaseTime = ""
+		return cfg
+	}
+	for _, id := range []valueobject.ChainID{valueobject.ChainIDArbitrumOne, valueobject.ChainIDRobinhood} {
+		cfg := head(id)
+		require.NoError(t, cfg.validate(), "chain %d", id)
+		assert.False(t, cfg.builder(), "chain %d is read at the head", id)
+		assert.False(t, cfg.Fronts[0].builder())
+		assert.True(t, cfg.arbNumber(), "chain %d: its own number is ArbSys's", id)
+		assert.False(t, headChains[id].classGas, "chain %d: no class was measured there", id)
+
+		titanFront := head(id)
+		titanFront.Fronts[0].Titan = &titan.Config{URLs: []string{"https://state.example/v1/42161/state"}}
+		layoutFront := head(id)
+		layoutFront.Fronts[0].Layout = LayoutBuilder
+		cellFront := head(id)
+		cellFront.Fronts[0].CellCodehash = "0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1"
+		bundleFront := head(id)
+		bundleFront.Fronts[0].BundleOnly = true
+		msAllowance := head(id)
+		msAllowance.InclusionAllowanceMs = 500
+		for name, bad := range map[string]Config{"a titan block": titanFront, "a layout": layoutFront,
+			"a desk code hash": cellFront, "bundleOnly": bundleFront, "a millisecond allowance": msAllowance} {
+			assert.ErrorIs(t, bad.validate(), ErrInvalidConfig, "chain %d: %s", id, name)
+		}
+	}
+	base := head(valueobject.ChainIDBase)
+	require.NoError(t, base.validate())
+	assert.False(t, base.arbNumber(), "Base's own number is its block.number")
+	assert.True(t, headChains[valueobject.ChainIDBase].classGas)
+
+	for _, id := range []valueobject.ChainID{valueobject.ChainIDOptimism, valueobject.ChainIDPolygon,
+		valueobject.ChainIDArbitrumRinkeby, 999} {
+		cfg := head(id)
+		assert.ErrorIs(t, cfg.validate(), ErrInvalidConfig, "chain %d is in no table", id)
 	}
 }
 

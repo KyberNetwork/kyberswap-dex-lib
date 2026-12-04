@@ -369,6 +369,11 @@ func (t *PoolTracker) GetNewPoolState(
 	if v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1 && v.CreditMode == 0 && extra.Gas == nil {
 		quoted = false
 	}
+	// a chain read at the head on whose build no class was measured (headChain.classGas): a listing is quoted only with
+	// figures of its own, as on a builder chain with none (below)
+	if !builder && v.CreditMode == 0 && extra.Gas == nil && !headChains[t.cfg.ChainID].classGas {
+		quoted = false
+	}
 	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its tip
 	// cap, a credit mode its front does not name, a class with no gas figure), or not live
 	extra.Idle = !quoted || v.Flags&flagLive == 0
@@ -643,8 +648,9 @@ func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (
 	return t.desks.approved(ctx, deskContractOf(common.HexToAddress(f.Address), cell, desk)), nil
 }
 
-// readHead is a listing's head read at the head, in one multicall: its block, the front's clock, the listing as it
-// stands there and the words its rung boundaries are read from.
+// readHead is a listing's head read at the head, in one multicall: its block (on an Arbitrum chain ArbSys's number,
+// one more inner call), the front's clock, the listing as it stands there and the words its rung boundaries are read
+// from.
 func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtra, tokens [2]common.Address,
 	custody common.Address, maxIn *big.Int) (h headRead, err error) {
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).
@@ -667,6 +673,11 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 	req.AddCall(&ethrpc.Call{ABI: feeFactoryABI, Target: common.HexToAddress(se.Factory).Hex(), Method: "spreadFeeRatesOf",
 		Params: []any{custody}}, []any{&ratesOut})
 	req.AddCall(&ethrpc.Call{ABI: poolFeeABI, Target: custody.Hex(), Method: "operatorShare"}, []any{&shareRead})
+	// on an Arbitrum chain the state's block is ArbSys's: the multicall's is the parent chain's
+	var own *big.Int
+	if t.cfg.arbNumber() {
+		req.AddCall(&ethrpc.Call{ABI: arbSysABI, Target: arbSys.Hex(), Method: "arbBlockNumber"}, []any{&own})
+	}
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
 		return h, err
@@ -675,6 +686,12 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 		return h, ErrNoBlockNumber
 	}
 	h.result, h.block = resp.Result, resp.BlockNumber
+	if t.cfg.arbNumber() {
+		if len(h.result) != headReads+1 || !h.result[headReads] || own == nil || own.Sign() == 0 {
+			return h, fmt.Errorf("%w: ArbSys answers no block number on chain %d", ErrNoBlockNumber, t.cfg.ChainID)
+		}
+		h.result, h.block = h.result[:headReads], own
+	}
 	if len(h.result) == headReads && h.result[6] {
 		h.rungs = rungReadOf(words)
 	}
@@ -856,7 +873,7 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	timed := len(calls)
 	// in a block override's block (o), its number too, so a sample run elsewhere is caught
 	if o.time != 0 {
-		calls = append(calls, call{abi: &abi.Multicall3ABI, target: multicall, method: "getBlockNumber"})
+		calls = append(calls, numberCall(multicall, t.cfg.arbNumber()))
 	}
 	holds := len(calls)
 	for _, lane := range lanes {
@@ -1182,7 +1199,7 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 	raws := make([]hexutil.Bytes, len(probes))
 	batch := make([]rpc.BatchElem, len(probes))
 	for k, pr := range probes {
-		calls := append(blockCalls(multicall, pr.o), quoteCalls(door, tokens, pr.sized)...)
+		calls := append(blockCalls(multicall, t.cfg.arbNumber(), pr.o), quoteCalls(door, tokens, pr.sized)...)
 		if batch[k], err = multicallElem(multicall, calls, block, pr.o, &raws[k]); err != nil {
 			return life, err
 		}
@@ -1195,7 +1212,7 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 	for k, pr := range probes {
 		var rets [][]byte
 		if batch[k].Error == nil {
-			head := len(blockCalls(multicall, pr.o))
+			head := len(blockCalls(multicall, false, pr.o))
 			if rets, err = unpackTry(raws[k], head+len(pr.sized[0])+len(pr.sized[1])); err != nil {
 				return life, err
 			}
@@ -1207,7 +1224,7 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 		read := batch[k].Error == nil && readsBlock(rets, pr.o, number)
 		var outs [2][]*big.Int
 		if read {
-			outs = readQuotes(rets[len(blockCalls(multicall, pr.o)):], pr.sized)
+			outs = readQuotes(rets[len(blockCalls(multicall, false, pr.o)):], pr.sized)
 		}
 		for dir := range 2 {
 			if done[dir] || len(pr.sized[dir]) == 0 {
@@ -1410,7 +1427,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			served[k] = rets
 			continue
 		}
-		calls := append(blockCalls(multicall, o), quoteCalls(door, tokens, sized)...)
+		calls := append(blockCalls(multicall, t.cfg.arbNumber(), o), quoteCalls(door, tokens, sized)...)
 		calls = append(calls, plan.calls(door, tokens, sized)...)
 		elem, err := multicallElem(multicall, calls, block, o, &raws[k])
 		if err != nil {
@@ -1441,7 +1458,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 		}
 		rets := served[k]
 		if rets == nil && !failed[k] {
-			head := len(blockCalls(multicall, blocks[k]))
+			head := len(blockCalls(multicall, false, blocks[k]))
 			if rets, err = unpackTry(raws[k], head+perSize*(len(sized[0])+len(sized[1]))); err != nil {
 				return outputs, caps, samples, err
 			}
@@ -1460,7 +1477,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			}
 			continue
 		}
-		head := len(blockCalls(multicall, blocks[k]))
+		head := len(blockCalls(multicall, false, blocks[k]))
 		quotes := head + len(sized[0]) + len(sized[1])
 		later := readQuotes(rets[head:quotes], sized)
 		// the sizes' classes there: a kept direction's refusal is the door's, before any size is classed
@@ -1492,20 +1509,30 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 }
 
 // blockCalls read the block's time and number, the block a sample in o ran in, and where o sets BaseTime, BaseTime.
-func blockCalls(multicall common.Address, o override) []call {
+// The number is the multicall's block.number, or ArbSys's on an Arbitrum chain (arb, Config.arbNumber), whose
+// block.number is its parent chain's; either answers one word.
+func blockCalls(multicall common.Address, arb bool, o override) []call {
 	calls := []call{{abi: &abi.Multicall3ABI, target: multicall, method: "getCurrentBlockTimestamp"},
-		{abi: &abi.Multicall3ABI, target: multicall, method: "getBlockNumber"}}
+		numberCall(multicall, arb)}
 	if o.baseTimeMs != 0 {
 		calls = append(calls, call{abi: &baseTimeABI, target: o.baseTime, method: "timestampMs"})
 	}
 	return calls
 }
 
+// numberCall reads the block's number: the multicall's getBlockNumber, or ArbSys's arbBlockNumber where arb.
+func numberCall(multicall common.Address, arb bool) call {
+	if arb {
+		return call{abi: &arbSysABI, target: arbSys, method: "arbBlockNumber"}
+	}
+	return call{abi: &abi.Multicall3ABI, target: multicall, method: "getBlockNumber"}
+}
+
 // readsBlock is whether blockCalls' answers, the first of rets, are o's block time, number (the pinned block's where
 // o names none) and BaseTime's reading: a node that takes an override and ignores it, the block's or the state's,
 // ran the sample elsewhere.
 func readsBlock(rets [][]byte, o override, number uint64) bool {
-	if len(rets) < len(blockCalls(common.Address{}, o)) {
+	if len(rets) < len(blockCalls(common.Address{}, false, o)) {
 		return false
 	}
 	ts := unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", rets[0])

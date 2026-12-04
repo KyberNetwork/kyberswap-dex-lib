@@ -539,7 +539,7 @@ func (pf *prefetch) sample(multicall common.Address, o override, sized [2][]*big
 	if k < 0 || !pf.ok[k] {
 		return nil, false
 	}
-	head := len(blockCalls(multicall, o))
+	head := len(blockCalls(multicall, false, o))
 	per := 1
 	if pf.plan {
 		per = 2
@@ -890,7 +890,7 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	calls := headCalls(front, door, se.Listing, tokens, common.HexToAddress(se.Custody), maxIn)
 	calls = append(calls, feeCalls(common.HexToAddress(se.Factory), common.HexToAddress(se.Custody))...)
 	ha.head = len(calls)
-	calls = append(calls, blockCalls(multicall, o)...)
+	calls = append(calls, blockCalls(multicall, false, o)...)
 	ha.slotsAt = len(calls)
 	ha.again, ha.againHolder = rule.read(front, hp.b)
 	calls = append(calls, ha.again)
@@ -922,7 +922,8 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	ha.batch = []rpc.BatchElem{elem}
 	if ha.pf != nil {
 		for k, at := range ha.pf.at {
-			e, err := multicallElem(multicall, append(blockCalls(multicall, at), asks...), block, at, &ha.pf.raws[k])
+			e, err := multicallElem(multicall, append(blockCalls(multicall, false, at), asks...), block, at,
+				&ha.pf.raws[k])
 			if err != nil {
 				return nil, err
 			}
