@@ -1,6 +1,8 @@
 package unipoolv3
 
 import (
+	"slices"
+
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/curve"
@@ -283,16 +285,17 @@ type SpotCache struct {
 	D, LiveSpotWad             uint256.Int
 }
 
-// Clone returns a deep copy of s: no slice of the copy aliases one of s.
+// Clone returns a deep copy of s: no slice of the copy aliases one of s, and each slice of the copy is nil exactly
+// when the one of s is (an empty grid stays empty, not nil).
 func (s *State) Clone() State {
 	c := *s
 	for i := range c.Exec {
-		c.Exec[i].Ticks = append([]ExecTick(nil), s.Exec[i].Ticks...)
+		c.Exec[i].Ticks = slices.Clone(s.Exec[i].Ticks)
 	}
 	for i := range c.Loans {
-		c.Loans[i].Ticks = append([]LoanTick(nil), s.Loans[i].Ticks...)
+		c.Loans[i].Ticks = slices.Clone(s.Loans[i].Ticks)
 	}
-	c.Cells = append([]CellAt(nil), s.Cells...)
+	c.Cells = slices.Clone(s.Cells)
 	return c
 }
 

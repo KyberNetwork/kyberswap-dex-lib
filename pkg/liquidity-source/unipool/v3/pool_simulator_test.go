@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math/big"
+	"reflect"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -129,15 +130,20 @@ func TestPoolSimulator_UpdateBalanceAppliesThePostState(t *testing.T) {
 	assert.Equal(t, canonical(t, post), canonical(t, docOf(&clone.state)))
 }
 
-// CloneState copies every slice UpdateBalance replaces: writing the clone's grids never reaches the original.
+// CloneState copies every slice UpdateBalance replaces: the clone equals the original field for field
+// (reflect.DeepEqual: an empty grid stays empty, a nil one nil), and writing the clone's grids never reaches the
+// original.
 func TestPoolSimulator_CloneState(t *testing.T) {
 	t.Parallel()
 	for _, name := range chainFixtures {
 		fx := loadChainFixture(t, name)
 		sim, err := NewPoolSimulator(poolOf(t, fx))
 		require.NoError(t, err)
+		fresh, err := NewPoolSimulator(poolOf(t, fx))
+		require.NoError(t, err)
 		before := canonical(t, docOf(&sim.state))
 		clone := sim.CloneState().(*PoolSimulator)
+		require.True(t, sim.SameState(clone), name)
 		for side := range 2 {
 			for i := range clone.state.Exec[side].Ticks {
 				clone.state.Exec[side].Ticks[i].Lent.Bucket.PotNorm.SetUint64(7)
@@ -151,8 +157,32 @@ func TestPoolSimulator_CloneState(t *testing.T) {
 		}
 		clone.Info.Reserves[0].SetInt64(1)
 		assert.Equal(t, before, canonical(t, docOf(&sim.state)), name)
+		assert.True(t, reflect.DeepEqual(fresh.state, sim.state), name)
 		assert.NotEqual(t, sim.GetReserves()[0], clone.GetReserves()[0], name)
+
+		// UpdateBalance takes a copy of the state the swap left, equal to it field for field
+		post := fresh.state.Clone()
+		post.Tx.Parked[1] = true
+		applied := sim.CloneState().(*PoolSimulator)
+		applied.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: &SwapInfo{post: &post, now: post.ReadAt.Timestamp}})
+		assert.True(t, reflect.DeepEqual(post, applied.state), name)
 	}
+
+	// a nil grid stays nil and an empty one empty, whichever grid it is
+	sim, err := NewPoolSimulator(poolOf(t, loadChainFixture(t, chainFixtures[0])))
+	require.NoError(t, err)
+	sim.state.Exec[0].Ticks, sim.state.Exec[1].Ticks = nil, []sdk.ExecTick{}
+	sim.state.Loans[0].Ticks, sim.state.Loans[1].Ticks = []sdk.LoanTick{}, nil
+	sim.state.Cells = []sdk.CellAt{}
+	clone := sim.CloneState().(*PoolSimulator)
+	require.True(t, sim.SameState(clone))
+	assert.Nil(t, clone.state.Exec[0].Ticks)
+	assert.NotNil(t, clone.state.Exec[1].Ticks)
+	assert.NotNil(t, clone.state.Loans[0].Ticks)
+	assert.Nil(t, clone.state.Loans[1].Ticks)
+	assert.NotNil(t, clone.state.Cells)
+	sim.state.Cells = nil
+	assert.Nil(t, sim.CloneState().(*PoolSimulator).state.Cells)
 }
 
 func TestPoolSimulator_RefusesBadInput(t *testing.T) {
