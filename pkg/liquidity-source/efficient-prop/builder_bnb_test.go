@@ -534,6 +534,9 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 		bnb  bool
 		gate func(cfg *Config, tr *PoolTracker, precompile *bool)
 		idle bool
+		// unmeasured: after the first refresh the listing's pair is past its pool's hook pair, its quote the pool's
+		// asset, a class with no figure
+		unmeasured bool
 		// the config's inclusionAllowanceMs (0: the chain's), and a quoted state's allowance and end in whole seconds
 		// (allow 0: a gate refuses the listing)
 		set, allow, until uint64
@@ -546,7 +549,7 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 			gate: func(cfg *Config, _ *PoolTracker, _ *bool) { cfg.Fronts[0].ListingGas = nil }},
 		{name: "BNB Chain, the precompile answers", bnb: true,
 			gate: func(_ *Config, _ *PoolTracker, precompile *bool) { *precompile = true }},
-		{name: "Ethereum, a class with no figure", idle: true,
+		{name: "Ethereum, a class with no figure", idle: true, unmeasured: true,
 			gate: func(cfg *Config, _ *PoolTracker, _ *bool) { cfg.Fronts[0].ListingGas = nil }},
 		{name: "Ethereum, the desk not approved", idle: true,
 			gate: func(_ *Config, tr *PoolTracker, _ *bool) { tr.desks.static = map[common.Address]struct{}{} }},
@@ -591,6 +594,9 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 
 		if c.gate != nil {
 			c.gate(cfg, tr, &precompile)
+		}
+		if c.unmeasured {
+			chain.listings[1].view.BaseIndex, chain.listings[1].view.QuoteIndex = 2, 0
 		}
 		post(2)
 		got, calls, asked := refresh(tr, last)

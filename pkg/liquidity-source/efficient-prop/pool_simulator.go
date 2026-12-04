@@ -463,25 +463,29 @@ func gasOf(print, guarded, past bool) (baseIn, quoteIn int64, ok bool) {
 }
 
 // gasOfBuilder is the class figures of a listing read through /state, measured on Ethereum (the tracker quotes no class
-// figure on a chain whose build was not measured, builderClock.classGas), whether its
-// fill reads a price source (print), whether its pair is past its pool's hook pair (past) and, past it, whether
-// neither of its tokens is the pool's asset (noAsset). A class has a figure only where it was measured on the deployed
-// build, each the least first fill over the pairs measured (constant.go): a listing that reads a price source, on the
-// hook pair, past it with the pool's asset its base, or past it with neither token the asset. ok is false for every
-// other class, whose listings are quoted only with figures of their own (Front.ListingGas): a listing that reads no
-// price source (WORD or NONE), one past the hook pair whose quote is the pool's asset (assetQuote), and one bound to
-// a guarded entry, which is never quoted there (its sources are price contracts, never guarded).
+// figure on a chain whose build was not measured, builderClock.classGas): by whether its fill reads a price source
+// (print: PRINT or SESSION; WORD or NONE reads its word alone), whether its pair is past its pool's hook pair (past)
+// and, past it, whether neither of its tokens is the pool's asset (noAsset). Each is the least fill seen of its class
+// on the deployed build, over its listings, both sizes, a fill in a fresh block and one a block after an earlier fill,
+// and tokens of the plainest transfer code (constant.go), so no listing of the class is charged more than it spends. ok
+// is false for a class never measured, whose listings are quoted only with figures of their own (Front.ListingGas): one
+// past the hook pair whose quote is the pool's asset (assetQuote), and one bound to a guarded entry, which is never
+// quoted there (its sources are price contracts, never guarded).
 func gasOfBuilder(print, guarded, past, noAsset, assetQuote bool) (baseIn, quoteIn int64, ok bool) {
-	if guarded || !print {
+	if guarded || past && !noAsset && assetQuote {
 		return 0, 0, false
 	}
 	switch {
-	case !past:
+	case print && !past:
 		return gasEthPrintBaseIn, gasEthPrintQuoteIn, true
-	case noAsset:
+	case print && noAsset:
 		return gasEthPrintBaseInPastNoAsset, gasEthPrintQuoteInPastNoAsset, true
-	case !assetQuote:
+	case print:
 		return gasEthPrintAssetInPast, gasEthPrintOtherInPast, true
+	case !past:
+		return gasEthWordBaseIn, gasEthWordQuoteIn, true
+	case noAsset:
+		return gasEthWordBaseInPastNoAsset, gasEthWordQuoteInPastNoAsset, true
 	}
-	return 0, 0, false
+	return gasEthWordAssetInPast, gasEthWordOtherInPast, true
 }

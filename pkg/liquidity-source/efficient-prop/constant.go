@@ -51,32 +51,41 @@ const (
 	gasGuardedBaseInDiff  = 18_288
 	gasGuardedQuoteInDiff = 18_285
 
-	// Ethereum's figures, by the input token and by the pair's place: on its pool's hook pair (the base the pool's asset,
-	// token 0, in; or the quote in); past it, with the pool's asset one of its tokens (the asset in, on whichever side it
-	// is; or the other token in); or past it with neither token the pool's asset (the base in; or the quote in). A
-	// listing that reads a price source (PRINT or SESSION): the least first fill of its side seen across runs through
-	// the adapter and the front's own entries (the paid entry where the front names the listing's pool), less its
-	// refund, the recipient holding the output token, the fill behind the quote contracts' updates in their block, the
-	// front's clock the block's second. Same-size first fills vary by up to about 500 gas from run to run, so a later
-	// run may see a fill a little under its figure. The four figures past the hook pair were measured on a fork of
-	// Ethereum holding the deployed build (front 0x0000000000403aeB66691063CC2fD42E71d6AcD6) and a pool of wstETH, WETH,
-	// USDC and USDT: the asset in on wstETH/USDC (150,136; wstETH/USDT 150,822), the other token in on wstETH/USDC
-	// (142,407; wstETH/USDT 143,548), and both sides of USDT/USDC. A class's figure is the least of its listings, so the
-	// class's other listing may spend a little more than it is charged. The two hook-pair figures were measured on the
-	// same build on a pool of two tokens, wstETH and WETH, its listing with no credit mode: wstETH in and WETH in. The
-	// pool had no lender; the same pool with a lender bound and unused spent the same within 16 gas. A hook-pair listing
-	// with a credit mode is charged its configured figures instead (Front.CreditListings), which are higher: its fill
-	// reads its pool's room.
-	gasEthPrintBaseIn             = 123_100
-	gasEthPrintQuoteIn            = 123_661
-	gasEthPrintAssetInPast        = 150_136
-	gasEthPrintOtherInPast        = 142_407
-	gasEthPrintBaseInPastNoAsset  = 158_011
-	gasEthPrintQuoteInPastNoAsset = 158_141
-	// No listing that reads no price source (WORD or NONE) was measured on the deployed build, nor a pair past the hook
-	// pair whose quote is the pool's asset: those classes have no figure, and such a listing is quoted only with figures
-	// of its own (Front.ListingGas). Nothing was measured on BNB Chain's build in front mode: its figures are not yet
-	// measured, so every listing there is quoted only with figures of its own (builderClock.classGas).
+	// Ethereum's figures, by whether the fill reads a price source (Print: PRINT or SESSION; WORD or NONE reads its word
+	// alone), by the input token and by the pair's place: on its pool's hook pair (the base the pool's asset, token 0, in;
+	// or the quote in); past it with the pool's asset its base (the asset in; or the quote in); or past it with neither
+	// token the pool's asset (the base in; or the quote in). Each is the least fill of its side seen of its class through
+	// the adapter and the front's paid entry, less its refund, the recipient holding the output token, the fill behind the
+	// maker's update in its block, the front's clock the block's second: over the class's listings, two sizes each way, a
+	// fill in a fresh block and one a block after an earlier fill of its side, and each listing's tokens as deployed and
+	// with their code replaced by WETH's, the plainest transfer a standard token makes. So no listing of a class is
+	// charged more than it spends, whatever its tokens; one whose tokens transfer dearer spends more (USDC's or USDT's
+	// code, up to 15,631 more a fill than WETH's: README, Execution and gas). The two sizes each way, inside one rung of
+	// the maker's ladder, cost within 20 gas of each other, and a fill a block after an earlier one of its side within 270
+	// of a first; a size crossing rungs costs more, which is not charged. Measured on 4 Dec 2026 on forks of Ethereum near
+	// the head (blocks 26557314 to 26557431) holding the deployed build (front 0x0000000000403aeB66691063CC2fD42E71d6AcD6)
+	// and its pool of wstETH, WETH, USDC and USDT: the hook pair on its wstETH/WETH listing put in no credit mode on the
+	// fork, past it on wstETH/USDC and wstETH/USDT, neither token the asset on USDT/USDC, and a listing that reads no
+	// price source on the same listings moved to WORD on the fork by their operator's own call (bindListing, after the
+	// pool's delay). A fill reading a price source costs 9,946 to 10,146 more than one reading its word alone, at every
+	// place. A hook-pair listing with a credit mode is charged its configured figures instead (Front.CreditListings),
+	// which are higher: its fill reads its pool's room.
+	gasEthPrintBaseIn             = 122_358
+	gasEthPrintQuoteIn            = 122_990
+	gasEthPrintAssetInPast        = 138_370
+	gasEthPrintOtherInPast        = 139_147
+	gasEthPrintBaseInPastNoAsset  = 142_221
+	gasEthPrintQuoteInPastNoAsset = 142_806
+	gasEthWordBaseIn              = 112_412
+	gasEthWordQuoteIn             = 112_844
+	gasEthWordAssetInPast         = 128_424
+	gasEthWordOtherInPast         = 129_001
+	gasEthWordBaseInPastNoAsset   = 132_275
+	gasEthWordQuoteInPastNoAsset  = 132_660
+	// A pair past the hook pair whose quote is the pool's asset was not measured (no listing of the deployed build sits
+	// there): that class has no figure, and such a listing is quoted only with figures of its own (Front.ListingGas).
+	// Nothing was measured on BNB Chain's build in front mode: its figures are not yet measured, so every listing there is
+	// quoted only with figures of its own (builderClock.classGas).
 
 	// dustRefundGap is what each figure above adds to its measured receipt: the refund of an input balance cleared to
 	// zero (19,900, as measured) less that of one returned to the one base unit Kyber's executor keeps (2,800). A token

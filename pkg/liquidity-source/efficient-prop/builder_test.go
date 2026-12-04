@@ -174,8 +174,8 @@ func builderNode(t *testing.T, chain *fakeChain, block uint64) *node {
 	return n
 }
 
-// ethConfig is the test front on Ethereum, read through the /state server at url. Its test listings read no price
-// source (WORD), a class with no figure on Ethereum, so the config names listings 1 and 4 with gas of their own.
+// ethConfig is the test front on Ethereum, read through the /state server at url. Its config names listings 1 and 4
+// with gas of their own, which they are charged in place of their class's figures (WORD, on the hook pair).
 func ethConfig(url string) *Config {
 	return &Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesks: testDesks(), Fronts: []Front{{
 		Address:         hexutil.Encode(testFront[:]),
@@ -608,25 +608,28 @@ func TestEventParserOnABuilderChain(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {push, post}}, got)
 }
 
-// A listing read through /state is charged Ethereum's figures, by its pair's place (on its pool's
-// hook pair, past it with the pool's asset its base, or past it with neither token the asset) and by its input token:
-// the least first fill measured of its class on the deployed build. A class never measured there has no figure: a listing that reads no price source, a pair past the hook pair whose quote is the pool's asset, and a
-// listing bound to a guarded entry. A state with a ladder of such a class is no pool, and one with no ladder is an
-// empty pool. A listing's own figures, where its state carries them, stand in place of its class's.
+// A listing read through /state is charged Ethereum's figures, by whether its fill reads a price source, by its pair's
+// place (on its pool's hook pair, past it with the pool's asset its base, or past it with neither token the asset) and
+// by its input token: the least first fill measured of its class on the deployed build. A class never measured there
+// has no figure: a pair past the hook pair whose quote is the pool's asset, and a listing bound to a guarded entry. A
+// state with a ladder of such a class is no pool, and one with no ladder is an empty pool. A listing's own figures,
+// where its state carries them, stand in place of its class's.
 func TestSimulatorChargesEthereumsGas(t *testing.T) {
 	want := map[[4]bool][2]int64{
 		// {print, past, noAsset, assetQuote}: base in, quote in
-		{true, false, false, false}: [2]int64{123_100, 123_661},
-		{true, true, false, false}:  [2]int64{150_136, 142_407},
-		{true, true, true, false}:   [2]int64{158_011, 158_141},
+		{true, false, false, false}: [2]int64{122_358, 122_990},
+		{true, true, false, false}:  [2]int64{138_370, 139_147},
+		{true, true, true, false}:   [2]int64{142_221, 142_806},
 		// noAsset sets nothing on the hook pair, whose base is the pool's asset
-		{true, false, true, false}: [2]int64{123_100, 123_661},
+		{true, false, true, false}: [2]int64{122_358, 122_990},
+		// no price source read (WORD or NONE)
+		{false, false, false, false}: [2]int64{112_412, 112_844},
+		{false, true, false, false}:  [2]int64{128_424, 129_001},
+		{false, true, true, false}:   [2]int64{132_275, 132_660},
+		{false, false, true, false}:  [2]int64{112_412, 112_844},
 	}
-	unmeasured := [][4]bool{
-		{true, true, false, true}, // past the hook pair, the quote the pool's asset
-		{false, false, false, false}, {false, true, false, false}, {false, true, false, true},
-		{false, true, true, false}, // no price source read
-	}
+	// past the hook pair, the quote the pool's asset
+	unmeasured := [][4]bool{{true, true, false, true}, {false, true, false, true}}
 	builderPool := func(k [4]bool, guarded, base1 bool) entity.Pool {
 		p := simPool(t, simLadders(), time.Now().Unix())
 		var e Extra
@@ -661,7 +664,7 @@ func TestSimulatorChargesEthereumsGas(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidState, "a class never measured: %v", k)
 	}
 	// a class with no figure and no ladder is an empty pool, not an error
-	empty := builderPool([4]bool{false, false, false, false}, false, false)
+	empty := builderPool([4]bool{true, true, false, true}, false, false)
 	var e Extra
 	require.NoError(t, json.Unmarshal([]byte(empty.Extra), &e))
 	e.Ladders = [2][]Point{}
@@ -705,12 +708,13 @@ func TestSimulatorChargesEthereumsGas(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidState, "a figure of its own missing")
 }
 
-// A listing of a class with no measured figure (one reading no price source) is quoted only where its front's config
-// names its own gas: then its state carries the figures, and its pool's meta names the front as the one contract the
-// adapter approves.
+// A listing of a class with no measured figure (one past its pool's hook pair whose quote is the pool's asset) is
+// quoted only where its front's config names its own gas: then its state carries the figures, and its pool's meta names
+// the front as the one contract the adapter approves.
 func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
 	track := func(g ...ListingGas) entity.Pool {
 		chain := ethChain()
+		chain.listings[1].view.BaseIndex, chain.listings[1].view.QuoteIndex = 2, 0
 		n := builderNode(t, chain, 1234)
 		st := newStateServer(t)
 		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
