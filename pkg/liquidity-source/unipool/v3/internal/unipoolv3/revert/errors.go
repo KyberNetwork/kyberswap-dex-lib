@@ -23,4 +23,5 @@ var (
 	ErrExpOverflow                          = &Error{Name: "ExpOverflow"}
 	ErrLnWadUndefined                       = &Error{Name: "LnWadUndefined"}
 	ErrSafeCastOverflow                     = &Error{Name: "Overflow"}
+	ErrOutputNotHeld                        = &Error{Name: "OutputNotHeld"} // the output token's refusal, under the token's own error
 )

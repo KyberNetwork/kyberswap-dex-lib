@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -171,9 +172,22 @@ func TestPoolSimulator_Refusals(t *testing.T) {
 		assert.Error(t, err)
 	}
 
+	// a pair that holds less than the output cannot pay it
+	params := amountOutParams(sim, true, "1000000")
+	res, err := sim.CalcAmountOut(params)
+	require.NoError(t, err)
+	short := *sim.state
+	short.Token[0].BalanceOf.SetFromBig(res.TokenAmountOut.Amount)
+	sim.state = &short
+	_, err = sim.CalcAmountOut(params)
+	assert.NoError(t, err)
+	short.Token[0].BalanceOf.SubUint64(&short.Token[0].BalanceOf, 1)
+	_, err = sim.CalcAmountOut(params)
+	assert.ErrorIs(t, err, revert.ErrOutputNotHeld)
+
 	p := c.Pool
 	p.Extra = strings.Replace(p.Extra, `"codehash":"0xd1`, `"codehash":"0xd2`, 1)
-	_, err := NewPoolSimulator(p)
+	_, err = NewPoolSimulator(p)
 	assert.ErrorIs(t, err, ErrUnsupportedImplementation)
 	p.Extra = "{}"
 	_, err = NewPoolSimulator(p)

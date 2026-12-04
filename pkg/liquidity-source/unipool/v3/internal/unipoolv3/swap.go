@@ -113,7 +113,11 @@ func (x *call) swap(isToken0Out bool, amountIn *uint256.Int, res *SwapResult) {
 
 	lpFee, protocolFee := x.applyFeesAndResidual(isToken0Out, amountIn, totalSwapFeePips, &sw)
 
-	// the output leaves the pair and the input reaches it
+	// the output leaves the pair, whose balance can be below what its ledger holds (an issuer can destroy tokens), and the
+	// input reaches it
+	if x.s.Token[out].BalanceOf.Lt(&res.AmountOut) {
+		revert.Throw(revert.ErrOutputNotHeld)
+	}
 	x.s.Token[out].BalanceOf.Sub(&x.s.Token[out].BalanceOf, &res.AmountOut)
 	x.s.Token[in].BalanceOf.Add(&x.s.Token[in].BalanceOf, amountIn)
 
