@@ -21,11 +21,16 @@ import (
 // package var so tests can pin it to a block's timestamp.
 var nowUnix = func() int64 { return time.Now().Unix() }
 
-// PoolSimulator quotes a UniPool V3 pair exactly as the deployed pair executes swapWithHint: the entry accrual and
-// the liquidations due, the whole-input fee, the walls (limit orders and liquidity cells) collected from the grid
-// edge, the curve residual and the commit. The state is the pair's whole swap-reachable storage, both token
-// balances of the pair and the transaction's transient storage, so the second swap of a route split over the same
-// pair is exact too.
+// PoolSimulator holds a UniPool V3 pair's state: the pair's whole swap-reachable storage, both token balances of the
+// pair and the transaction's transient storage, as the tracker read them at one block.
+//
+// What it does today: it loads that state, clones it (CloneState) and applies the state a swap left (UpdateBalance).
+// It does not quote yet: the swap's commit (fees and residual, shares, repeg, anchor walk) is not vendored, so
+// CalcAmountOut and CalcAmountIn refuse every swap with ErrSwapNotYetSupported once they have checked their inputs,
+// never with an estimated amount. Once it is vendored, a quote is the pair's swapWithHint to the wei (the entry
+// accrual and the liquidations due, the whole-input fee, the walls collected from the grid edge, the curve residual
+// and the commit) or the pair's own revert, and the state UpdateBalance applies, transient storage included, keeps the
+// second swap of a route split over the same pair exact.
 type PoolSimulator struct {
 	pool.Pool
 
@@ -144,6 +149,8 @@ func isNotPorted(err error) bool {
 	return err != nil && err.Error() == "unipoolv3: swap path not ported yet"
 }
 
+// CalcAmountOut quotes the pair's swapWithHint for TokenAmountIn at the block time the swap runs at. Until the swap's
+// commit is vendored, it refuses every swap with ErrSwapNotYetSupported once it has checked its inputs.
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
@@ -177,9 +184,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 // CalcAmountIn returns the smallest input whose exact-in quote delivers at least TokenAmountOut, searched on the
 // exact-in simulation itself (the pair has no exact-out swap), so the answer is its inverse by construction: the
-// input returned delivers the output (its quote is re-run and checked), and one unit less does not. When the pair's
-// capacity caps the fill, it returns the largest input the pair accepts and the part of TokenAmountOut it leaves
-// unfilled in RemainingTokenAmountOut.
+// input returned delivers the output (the result is that input's own quote), and one unit less does not. When the
+// pair's capacity caps the fill, it returns the largest input the pair accepts and the part of TokenAmountOut it
+// leaves unfilled in RemainingTokenAmountOut. Until the swap's commit is vendored every quote is refused, and so it
+// returns ErrSwapNotYetSupported once it has checked its inputs.
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)

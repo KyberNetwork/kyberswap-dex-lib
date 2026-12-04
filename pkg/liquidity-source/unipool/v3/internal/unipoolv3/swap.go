@@ -100,12 +100,15 @@ var ErrAmountTooLarge = errors.New("unipoolv3: amount does not fit SwapParams' u
 // errNotPorted is the answer while the swap's commit is not ported.
 var errNotPorted = errors.New("unipoolv3: swap path not ported yet")
 
-// SwapExactIn simulates req on st exactly as the pinned pair executes it: the preamble (accrual, liquidations,
-// parked fence), the whole-input fee, the wall sweep and the curve residual, the commit (shares, repeg, oracle,
-// spread guard) and the anchor walk. It never mutates st; the result's Post is the state after the swap.
+// SwapExactIn is the entry of the swap simulation. Today it simulates nothing: the swap's commit (shares, repeg,
+// oracle, spread guard) and the anchor walk are not ported, so it refuses every swap, with ErrAmountTooLarge for an
+// input or a floor SwapParams cannot encode and with errNotPorted ("swap path not ported yet") for any other.
 //
-// On a swap the pair refuses, the error is the *revert.Error the pair reverts with (errors.Is against the
-// revert.Err* sentinels); revert.ErrInternal wraps a defect of the port, never a refusal of the pair.
+// Once they are ported, it simulates req on st exactly as the pinned pair executes it: the preamble (accrual,
+// liquidations, parked fence), the whole-input fee, the wall sweep and the curve residual, the commit and the anchor
+// walk. It never mutates st; the result's Post is the state after the swap. On a swap the pair refuses, the error is
+// the *revert.Error the pair reverts with (errors.Is against the revert.Err* sentinels); revert.ErrInternal wraps a
+// defect of the port, never a refusal of the pair.
 func SwapExactIn(st *State, req SwapRequest) (res SwapResult, err error) {
 	defer revert.Recover(&err)
 	if req.AmountIn.BitLen() > 128 || req.AmountOutMin.BitLen() > 128 {
