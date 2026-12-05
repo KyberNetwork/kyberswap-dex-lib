@@ -1,0 +1,10 @@
+[
+  {"type":"function","name":"token0","inputs":[],"outputs":[{"name":"","type":"address"}],"stateMutability":"view"},
+  {"type":"function","name":"token1","inputs":[],"outputs":[{"name":"","type":"address"}],"stateMutability":"view"},
+  {"type":"function","name":"fee","inputs":[],"outputs":[{"name":"","type":"uint24"}],"stateMutability":"view"},
+  {"type":"function","name":"tickSpacing","inputs":[],"outputs":[{"name":"","type":"int24"}],"stateMutability":"view"},
+  {"type":"function","name":"liquidity","inputs":[],"outputs":[{"name":"","type":"uint128"}],"stateMutability":"view"},
+  {"type":"function","name":"slot0","inputs":[],"outputs":[{"name":"sqrtPriceX96","type":"uint160"},{"name":"tick","type":"int24"},{"name":"observationIndex","type":"uint16"},{"name":"observationCardinality","type":"uint16"},{"name":"observationCardinalityNext","type":"uint16"},{"name":"unlocked","type":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"tickBitmap","inputs":[{"name":"","type":"int16"}],"outputs":[{"name":"","type":"uint256"}],"stateMutability":"view"},
+  {"type":"function","name":"ticks","inputs":[{"name":"","type":"int24"}],"outputs":[{"name":"liquidityGross","type":"uint128"},{"name":"liquidityNet","type":"int128"},{"name":"stakedLiquidityNet","type":"int128"},{"name":"feeGrowthOutside0X128","type":"uint256"},{"name":"feeGrowthOutside1X128","type":"uint256"},{"name":"rewardGrowthOutsideX128","type":"uint256"},{"name":"tickCumulativeOutside","type":"int56"},{"name":"secondsPerLiquidityOutsideX128","type":"uint160"},{"name":"secondsOutside","type":"uint32"},{"name":"initialized","type":"bool"}],"stateMutability":"view"}
+]
