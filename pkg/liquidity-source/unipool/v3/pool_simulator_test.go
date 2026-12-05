@@ -110,11 +110,12 @@ func TestPoolSimulator_MatchesTheDeployedPair(t *testing.T) {
 }
 
 // The gas estimate against what a route paid for each swap, on states of the three pairs none of which the estimate was
-// fitted on: half of the estimates are within 4% of the gas paid, their median reads at most 1% high and 3% low, one
-// more than 10% high or 15% low is rare, and none is more than 30% high or half low.
+// fitted on, the first swaps of the transactions and the later ones apart: on this fixture, each median reads at most 1%
+// high and 3% low, half of the estimates are within 3% of the gas paid, at most 2% read more than 10% high and 3% more
+// than 15% low, and none is 30% off.
 func TestPoolSimulator_Gas(t *testing.T) {
 	t.Parallel()
-	var errs, misses []float64
+	var first, later []float64
 	for _, c := range casesIn(t, "testdata/gas.jsonl") {
 		orig := c.simulator(t)
 		for i, tx := range c.Txs {
@@ -127,29 +128,38 @@ func TestPoolSimulator_Gas(t *testing.T) {
 				require.NoError(t, err, at)
 				require.Equal(t, swap.AmountOut, res.TokenAmountOut.Amount.String(), at)
 				e := float64(res.Gas)/float64(swap.Gas) - 1
-				assert.True(t, -0.5 < e && e < 0.3, "%s: estimated %d, paid %d", at, res.Gas, swap.Gas)
-				errs, misses = append(errs, e), append(misses, math.Abs(e))
+				assert.True(t, -0.3 < e && e < 0.3, "%s: estimated %d, paid %d", at, res.Gas, swap.Gas)
+				if j == 0 {
+					first = append(first, e)
+				} else {
+					later = append(later, e)
+				}
 				sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 			}
 		}
 	}
-	slices.Sort(errs)
-	slices.Sort(misses)
-	share := func(beyond func(e float64) bool) float64 {
-		n := 0
-		for _, e := range errs {
-			if beyond(e) {
-				n++
+	for name, errs := range map[string][]float64{"first swaps": first, "later swaps": later} {
+		misses := make([]float64, len(errs))
+		var high, low int
+		for i, e := range errs {
+			misses[i] = math.Abs(e)
+			if e > 0.10 {
+				high++
+			} else if e < -0.15 {
+				low++
 			}
 		}
-		return float64(n) / float64(len(errs))
+		slices.Sort(errs)
+		slices.Sort(misses)
+		median, n := errs[len(errs)/2], float64(len(errs))
+		t.Logf("%s: %d, median %.4f, median miss %.4f, %.4f more than 10%% high, %.4f more than 15%% low", name, len(errs),
+			median, misses[len(misses)/2], float64(high)/n, float64(low)/n)
+		assert.True(t, -0.03 <= median && median <= 0.01, "%s: median error %.4f", name, median)
+		assert.Less(t, misses[len(misses)/2], 0.03, "%s: median miss", name)
+		assert.LessOrEqual(t, float64(high)/n, 0.02, "%s: more than 10%% high", name)
+		assert.LessOrEqual(t, float64(low)/n, 0.03, "%s: more than 15%% low", name)
 	}
-	median := errs[len(errs)/2]
-	assert.True(t, -0.03 <= median && median <= 0.01, "median error %.4f", median)
-	assert.Less(t, misses[len(misses)/2], 0.04, "median miss")
-	assert.LessOrEqual(t, share(func(e float64) bool { return e > 0.10 }), 0.05, "more than 10% high")
-	assert.LessOrEqual(t, share(func(e float64) bool { return e < -0.15 }), 0.05, "more than 15% low")
 }
 
 // stateValues is the simulator's state as values by path, ticks named by their number.

@@ -27,6 +27,9 @@ type PoolSimulator struct {
 	// quoteAt is the block time the swaps run at: the pool's snapshot time when indexing, the time of the swaps already
 	// applied once a route swapped here. 0 is now.
 	quoteAt uint64
+
+	// tx is what the swaps applied by UpdateBalance did in their transaction, for the gas of the next ones.
+	tx txSeen
 }
 
 var _ = pool.RegisterFactory(DexType, func(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -95,12 +98,13 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if err != nil {
 		return nil, err
 	}
-	gas, kStar := swapGas(s.state, res)
+	gas, kStar := swapGas(s.state, &s.tx, uint8(indexOut), res)
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: res.AmountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: res.Fee.ToBig()},
 		Gas:            gas,
-		SwapInfo:       &SwapInfo{KStar: kStar, post: &res.Post, now: now},
+		SwapInfo: &SwapInfo{KStar: kStar, post: &res.Post, now: now, out: uint8(indexOut),
+			walls: res.Work.Walls},
 	}, nil
 }
 
@@ -128,12 +132,13 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if found.res == nil {
 		return nil, ErrInsufficientLiquidity
 	}
-	gas, kStar := swapGas(s.state, found.res)
+	gas, kStar := swapGas(s.state, &s.tx, uint8(indexOut), found.res)
 	result := &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: found.in.ToBig()},
 		Fee:           &pool.TokenAmount{Token: tokenIn, Amount: found.res.Fee.ToBig()},
 		Gas:           gas,
-		SwapInfo:      &SwapInfo{KStar: kStar, post: &found.res.Post, now: now},
+		SwapInfo: &SwapInfo{KStar: kStar, post: &found.res.Post, now: now, out: uint8(indexOut),
+			walls: found.res.Work.Walls},
 	}
 	if found.res.AmountOut.Lt(want) {
 		result.RemainingTokenAmountOut = &pool.TokenAmount{Token: s.Info.Tokens[indexOut],
@@ -160,7 +165,8 @@ func (s *PoolSimulator) inputAtSpot(indexIn int, want *uint256.Int) *uint256.Int
 	return in
 }
 
-// CloneState is shallow: UpdateBalance replaces the state and the reserves, it never writes them in place.
+// CloneState is shallow: UpdateBalance replaces the state, the reserves and the walls the transaction wrote, it never
+// writes them in place.
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *s
 	return &cloned
@@ -175,6 +181,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	s.state, s.quoteAt = info.post, info.now
 	s.Info.Reserves = balances(s.state)
+	s.tx.add(info)
 }
 
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {

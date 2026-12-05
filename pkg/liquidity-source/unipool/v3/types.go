@@ -30,4 +30,7 @@ type SwapInfo struct {
 	// post is the pair's state after the swap, in the same transaction, and now the block time the swap ran at.
 	post *sdk.State
 	now  uint64
+	// out is the OUT token's index and walls the walls the swap wrote, for the gas of the transaction's next swaps.
+	out   uint8
+	walls []sdk.Wall
 }
