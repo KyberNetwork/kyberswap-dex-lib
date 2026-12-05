@@ -11,19 +11,21 @@ import (
 
 // Members' slots from their struct's first, and structs' sizes.
 const (
-	slotToken0            = 22  // IUniPoolPairCore.Storage.token0
-	slotToken1            = 556 // IUniPoolPairCore.Storage.token1
-	tokenSlotTick         = 13  // TokenStorage.tick
-	tokenSlotTickVersion  = 14  // TokenStorage.tickVersion
-	tokenSlotTickBitmap   = 15  // TokenStorage.tickBitmap
-	tokenSlotExecTick     = 273 // TokenStorage.execTick
-	tokenSlotExecVersions = 274 // TokenStorage.execVersions
-	tokenSlotExecBitmap   = 275 // TokenStorage.execBitmap
-	tokenSlotExecTickDead = 533 // TokenStorage.execTickDead
-	bitmapSlotTop         = 1   // UniPoolBitmap.Bitmap.top
-	bitmapSlotMid         = 2   // UniPoolBitmap.Bitmap.mid
-	bucketWords           = 9   // struct ExecBucket
-	tickDataWords         = 3   // struct TickData
+	slotToken0            = 22   // IUniPoolPairCore.Storage.token0
+	slotToken1            = 556  // IUniPoolPairCore.Storage.token1
+	slotFlipCell          = 1092 // IUniPoolPairCore.Storage.flipCell
+	tokenSlotTick         = 13   // TokenStorage.tick
+	tokenSlotTickVersion  = 14   // TokenStorage.tickVersion
+	tokenSlotTickBitmap   = 15   // TokenStorage.tickBitmap
+	tokenSlotExecTick     = 273  // TokenStorage.execTick
+	tokenSlotExecVersions = 274  // TokenStorage.execVersions
+	tokenSlotExecBitmap   = 275  // TokenStorage.execBitmap
+	tokenSlotExecTickDead = 533  // TokenStorage.execTickDead
+	bitmapSlotTop         = 1    // UniPoolBitmap.Bitmap.top
+	bitmapSlotMid         = 2    // UniPoolBitmap.Bitmap.mid
+	bucketWords           = 9    // struct ExecBucket
+	tickDataWords         = 3    // struct TickData
+	cellIdleSlot          = 1    // FlipCell.idle0 and idle1, from the struct's first slot
 )
 
 // pairSlots are the slots of struct IUniPoolPairCore.Storage the State carries, relative to its first slot.
@@ -116,6 +118,7 @@ func decodeBucket(w func(uint64) *uint256.Int, b *unipoolv3.ExecBucket) {
 	b.OrderNormShares = field(w(0), 0, 32)
 	b.RemainingFactor = field(w(1), 0, 16)
 	b.Count = integer(w(1), 16, 8)
+	b.Scale = integer(w(1), 24, 8)
 	b.OutputOwed = field(w(2), 0, 32)
 	b.FilledYieldValue = field(w(3), 0, 32)
 	b.OrderFixedNorm = field(w(4), 0, 32)
@@ -132,4 +135,10 @@ func decodeTickData(w func(uint64) *uint256.Int, d *unipoolv3.TickData) {
 	d.Collateral = field(w(1), 16, 16)
 	d.LentCollateral = field(w(2), 0, 16)
 	d.CollateralShares = field(w(2), 16, 16)
+}
+
+// decodeCell decodes struct FlipCell's idle legs from its raw words: w(k) is the word at its first slot + k.
+func decodeCell(w func(uint64) *uint256.Int, c *unipoolv3.FlipCell) {
+	c.Idle0 = field(w(cellIdleSlot), 0, 16)
+	c.Idle1 = field(w(cellIdleSlot), 16, 16)
 }

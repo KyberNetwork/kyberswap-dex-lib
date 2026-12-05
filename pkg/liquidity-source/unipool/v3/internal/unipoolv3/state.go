@@ -23,6 +23,9 @@ type State struct {
 	Exec [2]ExecGrid
 	// Loans are the two loan grids: Loans[0] the token0-borrowed loans' ticks, Loans[1] token1's.
 	Loans [2]LoanGrid
+	// Cells are Storage.flipCell entries, ascending by tick: the cells holding idle tokens at the limit-order ticks
+	// the state holds.
+	Cells []CellAt
 	// ReadAt is the block the state was read at (or, after a simulated swap, the block that swap ran in).
 	ReadAt Block
 	// Tx is empty in a state read from the chain.
@@ -145,12 +148,13 @@ type ExecTick struct {
 	Dead      SubBucket `json:",omitzero"`
 }
 
-// SubBucket is one exec sub-bucket: its tag in the execVersions word (UniPoolPairExecVersions) and its ExecBucket, in
-// execTick (lent) or execTickDead (non-lent). Bucket holds the raw storage words: a FRESH slot's stay unwritten and its tag
-// stands for them.
+// SubBucket is one exec sub-bucket: its leg of the execVersions word (UniPoolPairExecVersions) and its ExecBucket at
+// that version, in execTick (lent) or execTickDead (non-lent). Bucket holds the raw storage words: a FRESH slot's stay
+// unwritten and its tag stands for them.
 type SubBucket struct {
-	Tag    uint8      `json:",omitzero"`
-	Bucket ExecBucket `json:",omitzero"`
+	Version uint64     `json:",omitzero"` // 60 bits
+	Tag     uint8      `json:",omitzero"` // 4 bits
+	Bucket  ExecBucket `json:",omitzero"`
 }
 
 // ExecBucket is UniPoolTypes.ExecBucket, raw storage words.
@@ -158,8 +162,9 @@ type ExecBucket struct {
 	OrderNormShares         uint256.Int `json:",omitzero"`
 	RemainingFactor         uint256.Int `json:",omitzero"` // uint128
 	Count                   uint64      `json:",omitzero"`
+	Scale                   uint64      `json:",omitzero"`
 	OutputOwed              uint256.Int `json:",omitzero"`
-	FilledYieldValue        uint256.Int `json:",omitzero"`
+	FilledYieldValue        uint256.Int `json:",omitzero"` // bit 255 is UniPoolPairSlot.PARKED
 	OrderFixedNorm          uint256.Int `json:",omitzero"`
 	RestingShares           uint256.Int `json:",omitzero"`
 	OrderYieldPrincipalNorm uint256.Int `json:",omitzero"`
@@ -183,6 +188,18 @@ type TickData struct {
 	Collateral       uint256.Int `json:",omitzero"` // uint128
 	LentCollateral   uint256.Int `json:",omitzero"` // uint128
 	CollateralShares uint256.Int `json:",omitzero"` // uint128
+}
+
+// CellAt is one Storage.flipCell entry.
+type CellAt struct {
+	Tick int32 // int24
+	Cell FlipCell
+}
+
+// FlipCell is UniPoolTypes.FlipCell, but the shares and generation no swap reads.
+type FlipCell struct {
+	Idle0 uint256.Int `json:",omitzero"` // uint128
+	Idle1 uint256.Int `json:",omitzero"` // uint128
 }
 
 // TxScratch is the pair's transient storage that one swap of a transaction leaves to the next: the spot cache and the

@@ -12,6 +12,8 @@ type call struct {
 	now uint64 // block.timestamp
 
 	work *Work
+
+	ownsCells bool // s.Cells is the call's own copy (cellAt)
 }
 
 // zero is read only.

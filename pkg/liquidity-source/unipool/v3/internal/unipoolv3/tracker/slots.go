@@ -102,6 +102,9 @@ func tickDataSlot(side int, tick int32, version uint64) uint256.Int {
 	return element(&base, tokenSlotTick, tickID(tick, version))
 }
 
+// flipCellSlot is the first slot of a tick's flip cell.
+func flipCellSlot(tick int32) uint256.Int { return element(storageMain, slotFlipCell, tickKey(tick)) }
+
 // leg is a bucket's part of its versions word: a 60-bit version over a 4-bit tag.
 func leg(word *uint256.Int, tick int32, lent bool) (version uint64, tag uint8) {
 	l := word[2*(tick&1)]

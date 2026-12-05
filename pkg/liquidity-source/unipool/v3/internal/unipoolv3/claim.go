@@ -201,8 +201,9 @@ func (x *call) realizedFeeReserve(side uint8) uint256.Int {
 	return supplyindex.RealizedFeeReserve(&t.ProtocolFeesAccumulated, &t.UnrealizedInterestCut)
 }
 
-// rescaleBucket lifts a partially filled sub-bucket whose factor fell under RESCALE_FLOOR by SCALE_STEP and floors its
-// norms by the step. No swap reads the scale's number nor the ended scale's accumulator.
+// rescaleBucket lifts a partially filled sub-bucket whose factor fell under RESCALE_FLOOR by SCALE_STEP, opens its next
+// scale and floors its norms by the step. The ended scale's accumulator goes to execScaleAcc, which no swap reads: that
+// write and the event are not modelled.
 //
 // port of UniPoolPairClaim.rescaleBucket.
 func rescaleBucket(b *ExecBucket, isLent bool) {
@@ -213,9 +214,15 @@ func rescaleBucket(b *ExecBucket, isLent bool) {
 	if factor.Lt(&floor) || !factor.Lt(fp.RAY) {
 		revert.Throw(revert.Panic(revert.PanicAssert))
 	}
+	ended := b.Scale
+	// d.scale = ended + 1: a checked uint64 addition
+	if ended == ^uint64(0) {
+		revert.Throw(revert.Panic(revert.PanicOverflow))
+	}
 	// d.scaleEndAcc = Slot._acc(bucket, isLent): the execScaleAcc word and the event's, neither modelled
 	_ = b.acc(isLent)
 	b.RemainingFactor = fp.ToUint128(&factor)
+	b.Scale = ended + 1
 	b.rescaleNorms(isLent)
 }
 

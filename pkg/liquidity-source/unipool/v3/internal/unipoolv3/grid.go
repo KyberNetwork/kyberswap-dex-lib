@@ -1,9 +1,27 @@
 package unipoolv3
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
+)
 
 // The tick grids. The pair finds its ticks in a bitmap and keeps a version of each limit-order tick, bumped when a fill
 // consumes it; the state holds every tick in order, at its current version.
+
+// maxVersion is UniPoolPairExecVersions.MAX_VERSION, (1 << 60) − 1.
+const maxVersion = 1<<60 - 1
+
+// bump moves the sub-bucket to version + 1, untagged, whose slot is zero; it reverts SafeCastLib.Overflow() at
+// MAX_VERSION.
+//
+// port of UniPoolPairExecVersions._bump.
+func (sb *SubBucket) bump() {
+	if sb.Version >= maxVersion {
+		revert.Throw(revert.ErrSafeCastOverflow)
+	}
+	*sb = SubBucket{Version: sb.Version + 1}
+}
 
 func (g *ExecGrid) find(tick int32) (int, bool) {
 	return slices.BinarySearchFunc(g.Ticks, tick, func(t ExecTick, tick int32) int { return int(t.Tick - tick) })

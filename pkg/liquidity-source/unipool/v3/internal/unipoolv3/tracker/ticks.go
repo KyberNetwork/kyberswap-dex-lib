@@ -88,15 +88,19 @@ func (t *tickWalk) ticks() (ticks, shared []int32) {
 	return ticks, union(shared)
 }
 
-// slots are the slots to read next: the bitmap words below the ones read, and for every tick known, its version word,
-// then, once it is read, its buckets or its loans at the version they are at.
+// slots are the slots to read next: the bitmap words below the ones read, and for every tick known, its cell's idle
+// word and its version word, then, once it is read, its buckets or its loans at the version they are at.
 func (t *tickWalk) slots(w *words) []uint256.Int {
 	out := t.bitmaps(w)
-	_, exec := t.ticks()
+	ticks, exec := t.ticks()
 	span := func(first uint256.Int, n uint64) {
 		for k := range n {
 			out = append(out, add(&first, k))
 		}
+	}
+	for _, tick := range ticks {
+		cell := flipCellSlot(tick)
+		span(add(&cell, cellIdleSlot), 1)
 	}
 	for side := range 2 {
 		for _, tick := range exec {
@@ -150,20 +154,24 @@ func (t *tickWalk) bitmaps(w *words) (slots []uint256.Int) {
 	return slots
 }
 
-// assemble builds the grids from the words read (every slot slots named is read), ascending by tick.
+// assemble builds the grids and the cells from the words read (every slot slots named is read), ascending by tick.
 func (t *tickWalk) assemble(w *words, st *unipoolv3.State) error {
 	from := func(first uint256.Int) func(uint64) *uint256.Int { return w.from(&first) }
 	ticks, exec := t.ticks()
+	for _, tick := range ticks {
+		c := unipoolv3.CellAt{Tick: tick}
+		if decodeCell(from(flipCellSlot(tick)), &c.Cell); c.Cell != (unipoolv3.FlipCell{}) {
+			st.Cells = append(st.Cells, c)
+		}
+	}
 	for side := range 2 {
 		for _, tick := range exec {
 			versions := execVersionsSlot(side, tick)
 			e := unipoolv3.ExecTick{Tick: tick, Populated: slices.Contains(t.exec[side], tick)}
-			lent, tag := leg(w.word(&versions), tick, true)
-			e.Lent.Tag = tag
-			decodeBucket(from(execBucketSlot(side, true, tick, lent)), &e.Lent.Bucket)
-			dead, tag := leg(w.word(&versions), tick, false)
-			e.Dead.Tag = tag
-			decodeBucket(from(execBucketSlot(side, false, tick, dead)), &e.Dead.Bucket)
+			e.Lent.Version, e.Lent.Tag = leg(w.word(&versions), tick, true)
+			decodeBucket(from(execBucketSlot(side, true, tick, e.Lent.Version)), &e.Lent.Bucket)
+			e.Dead.Version, e.Dead.Tag = leg(w.word(&versions), tick, false)
+			decodeBucket(from(execBucketSlot(side, false, tick, e.Dead.Version)), &e.Dead.Bucket)
 			if (e == unipoolv3.ExecTick{Tick: tick}) {
 				continue
 			}
@@ -182,12 +190,15 @@ func (t *tickWalk) assemble(w *words, st *unipoolv3.State) error {
 	return nil
 }
 
-// heldTicks are the limit-order ticks a state holds.
+// heldTicks are the limit-order and cell ticks a state holds.
 func heldTicks(st *unipoolv3.State) (ticks []int32) {
 	for side := range 2 {
 		for _, t := range st.Exec[side].Ticks {
 			ticks = append(ticks, t.Tick)
 		}
+	}
+	for _, c := range st.Cells {
+		ticks = append(ticks, c.Tick)
 	}
 	return ticks
 }

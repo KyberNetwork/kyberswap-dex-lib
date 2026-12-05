@@ -1,6 +1,8 @@
 package unipoolv3
 
 import (
+	"slices"
+
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/execmath"
@@ -90,8 +92,8 @@ func (x *call) readPotLeg(isToken0 bool, tick int32) (leg flipLeg) {
 	return leg
 }
 
-// book books amount into the leg's pot (norm) on its side's dead sub-bucket, with its custody in orderBalance, re-tags the
-// slot and sets the tick's bitmap bit. A zero norm leaves amount idle in the cell, which no swap reads.
+// book books amount into the leg's pot (norm) on its side's dead sub-bucket, or into the cell's idle when norm is zero,
+// with its custody in orderBalance; a pot booking re-tags the slot and sets the tick's bitmap bit.
 //
 // port of UniPoolPairFlip._book.
 func (x *call) book(tick int32, leg *flipLeg, amount, norm *uint256.Int) {
@@ -104,6 +106,14 @@ func (x *call) book(tick int32, leg *flipLeg, amount, norm *uint256.Int) {
 	ob := fp.Add(&t.OrderBalance, amount)
 	t.OrderBalance = fp.ToUint128(&ob)
 	if norm.IsZero() {
+		cell := x.cellAt(tick)
+		if leg.IsToken0 {
+			idle := fp.Add(&cell.Idle0, amount)
+			cell.Idle0 = fp.ToUint128(&idle)
+		} else {
+			idle := fp.Add(&cell.Idle1, amount)
+			cell.Idle1 = fp.ToUint128(&idle)
+		}
 		return
 	}
 	e := x.s.Exec[side].edit(tick)
@@ -130,6 +140,19 @@ func (x *call) book(tick int32, leg *flipLeg, amount, norm *uint256.Int) {
 		b.assertLiveSlot()
 		fp.Add(&b.OrderFixedNorm, &b.PotNorm)
 	}
+}
+
+// cellAt is s.flipCell[tick] as a storage pointer: the cell, inserted in tick order when absent (a mapping read of an
+// absent key is the zero cell). The pointer is valid until the next insertion into Cells.
+func (x *call) cellAt(tick int32) *FlipCell {
+	if !x.ownsCells {
+		x.s.Cells, x.ownsCells = slices.Clone(x.s.Cells), true
+	}
+	i, ok := slices.BinarySearchFunc(x.s.Cells, tick, func(c CellAt, tick int32) int { return int(c.Tick - tick) })
+	if !ok {
+		x.s.Cells = slices.Insert(x.s.Cells, i, CellAt{Tick: tick})
+	}
+	return &x.s.Cells[i].Cell
 }
 
 // minTokenAmount is the raw minimum position size of the side an order sells.

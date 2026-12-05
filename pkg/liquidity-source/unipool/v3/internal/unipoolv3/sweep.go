@@ -682,10 +682,10 @@ func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, sb *SubBucke
 	out := 1 - side
 	switch {
 	case f.FullyConsumed && (isLent || o.FlippedProceeds.IsZero() || (!f.Fresh && bucket.Count != 0)):
-		// the tick moves to its next version, whose slot is zero; _close writes the retired slot, which the state drops: it
-		// works on the words read before
+		// the bump moves the leg to the next version, whose slot is zero; _close writes the retired slot, which the
+		// state drops: it works on the words read before the bump
 		retired := *bucket
-		*sb = SubBucket{}
+		sb.bump()
 		x.closeSlot(side, out, &retired, &o.KeptProceeds, &o.CustodyDebit, isLent)
 	case f.FullyConsumed:
 		// a slot drained FRESH keeps the bit: its plain norm and accumulator stay zero for its reopen
@@ -696,9 +696,9 @@ func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, sb *SubBucke
 		x.drainSlot(side, out, bucket, &o.KeptProceeds, &o.CustodyDebit, f.Fresh)
 	default:
 		if f.Fresh {
-			// a FRESH pot keeps no proceeds: the fill writes the custody and factor its tag carried
+			// a FRESH pot keeps no proceeds: the fill writes the custody, factor and scale its tag carried
 			bucket.writeFreshCustody(&o.CustodyDebit)
-			bucket.RemainingFactor = fp.ToUint128(&f.NewFactor)
+			bucket.RemainingFactor, bucket.Scale = fp.ToUint128(&f.NewFactor), 0
 			sb.Tag = execmath.SlotOpen | execmath.SlotPot
 		} else {
 			bucket.bookFill(&o.KeptProceeds, &o.CustodyDebit, isLent)
