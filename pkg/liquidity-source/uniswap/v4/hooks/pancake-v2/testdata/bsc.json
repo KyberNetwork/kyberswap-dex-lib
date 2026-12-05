@@ -1,0 +1,84 @@
+{
+  "Pool": {
+    "address": "0x1666a12b1e297ed26e74758f2b6bd75cf9218ae3a2be38729b7797ab4b065618",
+    "exchange": "uniswap-v4-pancake-v2",
+    "type": "uniswap-v4",
+    "timestamp": 1796162200,
+    "reserves": [
+      "7443557825400365275828250",
+      "13200536651597660224632"
+    ],
+    "tokens": [
+      {
+        "address": "0x55d398326f99059ff775485246999027b3197955",
+        "symbol": "USDT",
+        "decimals": 18,
+        "swappable": true
+      },
+      {
+        "address": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+        "symbol": "WBNB",
+        "decimals": 18,
+        "swappable": true
+      }
+    ],
+    "blockNumber": 136857958
+  },
+  "StaticExtra": {
+    "fee": 8388608,
+    "tS": 1,
+    "hooks": "0x3f9d7e91f1883058b44287c9c2d3ec0009982888"
+  },
+  "Extra": {
+    "liquidity": 0,
+    "sqrtPriceX96": 79228162514264337593543950336,
+    "tickSpacing": 1,
+    "tick": 0,
+    "ticks": [],
+    "sB": 136857958,
+    "pF": 0,
+    "hX": {
+      "p": "0x16b9a82891338f9ba80e2d6970fdda79d1eb0dae",
+      "s": {
+        "r": [
+          "7443557825400365275828250",
+          "13200536651597660224632"
+        ]
+      },
+      "f": 300,
+      "n": 9975
+    }
+  },
+  "Quotes": [
+    {
+      "ZeroForOne": true,
+      "Amount": "744355782540036527582",
+      "Output": "1316227211273243042"
+    },
+    {
+      "ZeroForOne": true,
+      "Amount": "37217789127001826379141",
+      "Output": "65491287450717921737"
+    },
+    {
+      "ZeroForOne": true,
+      "Amount": "372177891270018263791412",
+      "Output": "626912015686423406322"
+    },
+    {
+      "ZeroForOne": false,
+      "Amount": "1320053665159766022",
+      "Output": "742198110354253493286"
+    },
+    {
+      "ZeroForOne": false,
+      "Amount": "66002683257988301123",
+      "Output": "36929421739860512211903"
+    },
+    {
+      "ZeroForOne": false,
+      "Amount": "660026832579883011231",
+      "Output": "353505009937259831090533"
+    }
+  ]
+}
