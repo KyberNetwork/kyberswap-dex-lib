@@ -12,7 +12,7 @@ import (
 
 // gasModel is the gas a swapWithHint call adds to a route by the work the swap counts on the path the pair takes with
 // the hint the route sends. It is fitted on swaps of the deployed pairs traced through a route contract, those with each
-// input pulled just before its swap weighing three times those with every input pulled first, an over-estimate counted
+// input pulled just before its swap weighing four times those with every input pulled first, an over-estimate counted
 // twice an under-estimate: where it misses, it reads slightly low.
 type gasModel struct {
 	base, logWalls, tickLiquidation, curveRead, spotRead, dynamicFee, collected, plan, boundary float64
@@ -24,18 +24,18 @@ type gasModel struct {
 }
 
 var (
-	gasUnhinted = gasModel{base: 218_829, logWalls: 47_168, tickLiquidation: 42_397, curveRead: 29_245,
-		spotRead: -16_965, dynamicFee: 3_169, collected: 992, plan: 16_387, boundary: 48_425, fill: 65_688,
-		freshFill: 28_049, newtonStep: 2_557, fastPoint: 5_033, flip: 13_337, newSlotFlip: 10_011,
-		warmWall: -80_332, firstWarmWall: 22_865}
-	gasHinted = gasModel{base: 341_561, tickLiquidation: 47_210, curveRead: 21_397, spotRead: -6_347,
-		dynamicFee: 5_554, collected: 3_711, boundary: 41_969, fill: 42_041, freshFill: -17_304, newtonStep: 2_308,
-		fastPoint: 5_301, flip: 27_366, newSlotFlip: 23_721, warmWall: -21_891, firstWarmWall: -38_356}
+	gasUnhinted = gasModel{base: 219_821, logWalls: 45_137, tickLiquidation: 42_358, curveRead: 26_622,
+		spotRead: -14_332, dynamicFee: 2_863, collected: 994, plan: 17_004, boundary: 48_859, fill: 66_545,
+		freshFill: 29_659, newtonStep: 2_568, fastPoint: 5_006, flip: 11_962, newSlotFlip: 9_976,
+		warmWall: -81_970, firstWarmWall: 26_915}
+	gasHinted = gasModel{base: 341_187, tickLiquidation: 47_754, curveRead: 18_237, spotRead: -3_454,
+		dynamicFee: 6_083, collected: 3_662, boundary: 42_668, fill: 41_912, freshFill: -17_514, newtonStep: 2_373,
+		fastPoint: 5_178, flip: 27_701, newSlotFlip: 23_199, warmWall: -21_858, firstWarmWall: -37_524}
 )
 
 // accrualGas is what the interest accrual adds to either model's gas, fitted with them: once when any side's interest
 // accrued, each side whose interest accrued, and each side a liquidation plan projected from the accrued state.
-var accrualGas = struct{ once, side, projection float64 }{once: -9_289, side: 20_693, projection: 34_337}
+var accrualGas = struct{ once, side, projection float64 }{once: -7_880, side: 20_171, projection: 35_951}
 
 // feeGas is what the fee pots add, measured on the pair's frame: each protocol cut of the interest an accrual books,
 // each of those cuts that writes its side's fee word from zero, and the FeeSync event the pair emits once when the
@@ -44,10 +44,11 @@ var feeGas = struct{ cut, newPot, sync float64 }{cut: 3_457, newPot: 17_100, syn
 
 // laterGas is what a later swap of the transaction on the pair adds to its model's gas, besides the walls the earlier
 // swaps left warm: base for the rest of the storage they left warm, and newWay when none of them swapped this way.
-var laterGas = struct{ base, newWay float64 }{base: -167_643, newWay: 12_152}
+var laterGas = struct{ base, newWay float64 }{base: -166_212, newWay: 12_552}
 
-// priceScaleGas is what either model adds when the swap moves the curve's price scale, fitted with them.
-const priceScaleGas = 6_607
+// curveWriteGas is what either model adds for the curve words the swap rewrites, fitted with them: the price scale
+// when the swap moves it, and each of the band's buy and sell prices it moves.
+var curveWriteGas = struct{ priceScale, bandWord float64 }{priceScale: 7_469, bandWord: 2_314}
 
 // maxWarmWalls is the most warm walls the traced later swaps wrote: the discount per warm wall stops there.
 const maxWarmWalls = 20
@@ -111,8 +112,15 @@ func swapGas(st *sdk.State, tx *txSeen, tokens []string, out uint8, amountIn *ui
 	if w.FeeSyncs > 0 {
 		g += feeGas.sync
 	}
-	if !res.Post.Pair.PriceScale.Eq(&st.Pair.PriceScale) {
-		g += priceScaleGas
+	pre, post := &st.Pair, &res.Post.Pair
+	if !post.PriceScale.Eq(&pre.PriceScale) {
+		g += curveWriteGas.priceScale
+	}
+	if !post.PriceBuy.Eq(&pre.PriceBuy) {
+		g += curveWriteGas.bandWord
+	}
+	if !post.PriceSell.Eq(&pre.PriceSell) {
+		g += curveWriteGas.bandWord
 	}
 	g += skew(tokens, out, later)
 	if later {
