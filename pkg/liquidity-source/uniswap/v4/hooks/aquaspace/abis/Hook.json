@@ -1,0 +1,6 @@
+[
+  {"type":"function","name":"pollTokenJar","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"quote","inputs":[{"name":"zeroToOne","type":"bool","internalType":"bool"},{"name":"amountSpecified","type":"int256","internalType":"int256"},{"name":"poolId","type":"bytes32","internalType":"PoolId"}],"outputs":[{"name":"amountUnspecified","type":"uint256","internalType":"uint256"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"tokenJar","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
+  {"type":"function","name":"venueForPool","inputs":[{"name":"","type":"bytes32","internalType":"PoolId"}],"outputs":[{"name":"","type":"address","internalType":"contract IAquaPool"}],"stateMutability":"view"}
+]
