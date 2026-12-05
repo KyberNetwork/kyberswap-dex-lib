@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +34,7 @@ type chainCase struct {
 			AmountOut string            // empty when the pair reverts
 			Revert    string            // the pair's error
 			State     map[string]string // the state's values the swap changed, by path
+			Gas       int64             // what a route paid for the swap, its executor's hop included; 0 when not measured
 		}
 	}
 }
@@ -43,8 +46,10 @@ func (c *chainCase) simulator(t testing.TB) *PoolSimulator {
 	return sim
 }
 
-func chainCases(t testing.TB) (cases []*chainCase) {
-	raw, err := os.ReadFile("testdata/swaps.jsonl")
+func chainCases(t testing.TB) []*chainCase { return casesIn(t, "testdata/swaps.jsonl") }
+
+func casesIn(t testing.TB, file string) (cases []*chainCase) {
+	raw, err := os.ReadFile(file)
 	require.NoError(t, err)
 	for dec := json.NewDecoder(bytes.NewReader(raw)); ; {
 		var c chainCase
@@ -102,6 +107,49 @@ func TestPoolSimulator_MatchesTheDeployedPair(t *testing.T) {
 			assert.Equal(t, start, stateValues(t, orig), "a swap on a clone changed the original")
 		})
 	}
+}
+
+// The gas estimate against what a route paid for each swap, on states of the three pairs none of which the estimate was
+// fitted on: half of the estimates are within 4% of the gas paid, their median reads at most 1% high and 3% low, one
+// more than 10% high or 15% low is rare, and none is more than 30% high or half low.
+func TestPoolSimulator_Gas(t *testing.T) {
+	t.Parallel()
+	var errs, misses []float64
+	for _, c := range casesIn(t, "testdata/gas.jsonl") {
+		orig := c.simulator(t)
+		for i, tx := range c.Txs {
+			sim := orig.CloneState().(*PoolSimulator)
+			sim.quoteAt = tx.Time
+			for j, swap := range tx.Swaps {
+				at := fmt.Sprintf("%s, transaction %d swap %d", c.Name, i, j)
+				params := amountOutParams(sim, swap.Token0Out, swap.AmountIn)
+				res, err := sim.CalcAmountOut(params)
+				require.NoError(t, err, at)
+				require.Equal(t, swap.AmountOut, res.TokenAmountOut.Amount.String(), at)
+				e := float64(res.Gas)/float64(swap.Gas) - 1
+				assert.True(t, -0.5 < e && e < 0.3, "%s: estimated %d, paid %d", at, res.Gas, swap.Gas)
+				errs, misses = append(errs, e), append(misses, math.Abs(e))
+				sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+			}
+		}
+	}
+	slices.Sort(errs)
+	slices.Sort(misses)
+	share := func(beyond func(e float64) bool) float64 {
+		n := 0
+		for _, e := range errs {
+			if beyond(e) {
+				n++
+			}
+		}
+		return float64(n) / float64(len(errs))
+	}
+	median := errs[len(errs)/2]
+	assert.True(t, -0.03 <= median && median <= 0.01, "median error %.4f", median)
+	assert.Less(t, misses[len(misses)/2], 0.04, "median miss")
+	assert.LessOrEqual(t, share(func(e float64) bool { return e > 0.10 }), 0.05, "more than 10% high")
+	assert.LessOrEqual(t, share(func(e float64) bool { return e < -0.15 }), 0.05, "more than 15% low")
 }
 
 // stateValues is the simulator's state as values by path, ticks named by their number.

@@ -36,7 +36,6 @@ type Work struct {
 	Plans            uint32 // walls split from the curve
 	Boundaries       uint32 // searches of the boundary between them
 	Fills            uint32 // wall fills
-	RepegTries       uint32 // repeg steps solved
 	CurveSteps       uint32 // newton steps of the curve solves
 	Flips            uint32 // fills booked again on the other grid
 }

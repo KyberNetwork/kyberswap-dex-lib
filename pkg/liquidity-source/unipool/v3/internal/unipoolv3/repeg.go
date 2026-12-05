@@ -143,7 +143,6 @@ func profitGatePassed(value, xcpProfit *uint256.Int) bool {
 //
 // port of UniPoolPairRepeg._tryRepeg.
 func (x *call) tryRepeg(pre *repegPreamble) (committed bool, liveSpotWad, priceScale uint256.Int) {
-	x.work.RepegTries++
 	var c repegCandidate
 	x.solveRepegCandidate(pre, &c)
 	if !c.Ok {
