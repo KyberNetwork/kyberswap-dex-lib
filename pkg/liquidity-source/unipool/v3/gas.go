@@ -57,7 +57,7 @@ func swapGas(st *sdk.State, tx *txSeen, out uint8, res *sdk.SwapResult) (gas int
 	}
 	w := &res.Work
 	g := m.base + m.logWalls*math.Log2(float64(res.KStar)+1) + m.tickLiquidation*float64(w.TickLiquidations) +
-		m.accrual*float64(w.Accruals) + m.curveRead*float64(w.CurveReads) + m.spotRead*float64(w.SpotReads) +
+		m.accrual*float64(w.Accruals+w.Projections) + m.curveRead*float64(w.CurveReads) + m.spotRead*float64(w.SpotReads) +
 		m.dynamicFee*float64(w.DynamicFees) + m.collected*float64(w.Collected) + m.plan*float64(w.Plans) +
 		m.boundary*float64(w.Boundaries) + m.fill*float64(w.Fills) + m.freshFill*float64(w.FreshFills) +
 		m.newtonStep*float64(w.CurveSteps.Newton) + m.fastPoint*float64(w.CurveSteps.Fast) + m.flip*float64(w.Flips) +

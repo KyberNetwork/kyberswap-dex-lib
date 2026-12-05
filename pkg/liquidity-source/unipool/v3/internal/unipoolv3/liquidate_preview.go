@@ -22,7 +22,7 @@ func (x *call) planLiquidation(entry entryTicks) (planned, admits, work0, work1 
 		due, _ := x.entryTicks(&stored)
 		work0 = pass.Last0 != maxInt24 || len(x.s.Loans[0].due(maxInt24, due.Tick0)) != 0
 		work1 = pass.Last1 != maxInt24 || len(x.s.Loans[1].due(maxInt24, due.Tick1)) != 0
-		x.work.Accruals += 2 // the pair seeds the projections again
+		x.work.Projections += 2 // the pair seeds the projections again
 	}
 	return planned, admits, work0, work1, pass.Solves
 }

@@ -55,6 +55,7 @@ func (x *call) applyFeesAndResidual(isToken0Out bool, amountIn, net *uint256.Int
 
 	if !protocolFee.IsZero() {
 		x.creditProtocolFee(inSide, &protocolFee)
+		x.work.FeeSyncs++
 	}
 	x.commitInLeg(isToken0Out, sw, &reserveInDelta, &residualOut, preOk)
 }

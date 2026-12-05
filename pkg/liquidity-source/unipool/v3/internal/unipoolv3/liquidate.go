@@ -784,7 +784,7 @@ func previewCommit(result *liquidationResult, pass *previewPass, effects0, effec
 //
 // port of UniPoolPairLiquidate._seedProjection.
 func (x *call) seedProjection(side uint8) (p sideProjection) {
-	x.work.Accruals++
+	x.work.Projections++
 	t := &x.s.Token[side]
 	p.SupplyIndex, p.InterestMultiplier = t.SupplyIndex, t.InterestMultiplier
 	p.UnrealizedInterestCut = fp.Min(&t.UnrealizedInterestCut, &t.ProtocolFeesAccumulated)

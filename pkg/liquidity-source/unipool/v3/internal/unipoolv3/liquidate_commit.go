@@ -36,6 +36,7 @@ func (x *call) commitLiquidation(lastLiqTick0, lastLiqTick1 int32, result *liqui
 		frontLoss := x.commitJuniorWriteDown(1, &result.DebtBefore1, &result.TotalAmount1)
 		result.FrontLoss1 = add128(&result.FrontLoss1, &frontLoss)
 	}
+	x.work.FeeSyncs++
 }
 
 // settleBorrowedSide settles one borrowed side's loan ledger for a pass: totalBorrowed less the removed principal,

@@ -32,6 +32,10 @@ type SwapResult struct {
 type Work struct {
 	TickLiquidations uint32      // loan ticks liquidated
 	Accruals         uint32      // sides whose interest accrued to lent orders
+	InterestCuts     uint32      // of their accruals, those that booked a protocol cut of the interest
+	NewPotCuts       uint32      // of those, the ones onto a side whose fee pot and booked cut were both zero
+	FeeSyncs         uint32      // marks of the fee pots for the FeeSync event, which the pair emits once if any
+	Projections      uint32      // sides a liquidation plan projected from the accrued state
 	CurveReads       uint32      // reads of the curve parameters
 	SpotReads        uint32      // reads of the committed spot
 	DynamicFees      uint32      // fee rates resolved on the curve

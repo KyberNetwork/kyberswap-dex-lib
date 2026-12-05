@@ -43,6 +43,7 @@ func (x *call) accrueSupplyIndex(side uint8, mNew *uint256.Int) {
 				&t.UnrealizedInterestCut)
 			t.UnrealizedInterestCut = zero
 			t.ScaledBorrow = zero
+			x.work.FeeSyncs++
 		}
 		return
 	}
@@ -58,6 +59,11 @@ func (x *call) accrueSupplyIndex(side uint8, mNew *uint256.Int) {
 	t.InterestMultiplier = *mNew
 	t.InterestCutFraction = cutFraction
 	if !protocolCut.IsZero() {
+		x.work.InterestCuts++
+		x.work.FeeSyncs++
+		if t.ProtocolFeesAccumulated.IsZero() && t.UnrealizedInterestCut.IsZero() {
+			x.work.NewPotCuts++
+		}
 		pot, cut := supplyindex.BookInterestCut(&t.ProtocolFeesAccumulated, &t.UnrealizedInterestCut, &protocolCut)
 		// uint128(pot), uint128(cut): cut <= pot <= type(uint128).max, the casts keep them
 		t.ProtocolFeesAccumulated = pot
