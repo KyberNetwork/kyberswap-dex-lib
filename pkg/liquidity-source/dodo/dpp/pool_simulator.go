@@ -23,6 +23,8 @@ type PoolSimulator struct {
 	Meta               shared.V2Meta
 	MinBaseSwapAmount  *uint256.Int
 	MinQuoteSwapAmount *uint256.Int
+	baseSurplus        *uint256.Int
+	quoteSurplus       *uint256.Int
 	gas                shared.V2Gas
 }
 
@@ -90,6 +92,8 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		Meta:               meta,
 		MinBaseSwapAmount:  extra.MinBaseSwapAmount,
 		MinQuoteSwapAmount: extra.MinQuoteSwapAmount,
+		baseSurplus:        extra.BaseSurplus(),
+		quoteSurplus:       extra.QuoteSurplus(),
 		gas:                shared.V2DefaultGas,
 	}, nil
 }
@@ -106,7 +110,8 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			return nil, shared.ErrBaseSwapAmountTooSmall
 		}
 
-		receiveQuoteAmount, lpFee, mtFee, err := p.querySellBase(amountIn)
+		// the contract swaps balance - reserve, i.e. the unsynced surplus too
+		receiveQuoteAmount, lpFee, mtFee, err := p.querySellBase(number.Add(amountIn, p.baseSurplus))
 		if err != nil {
 			return nil, err
 		}
@@ -133,7 +138,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			return nil, shared.ErrQuoteSwapAmountTooSmall
 		}
 
-		receiveBaseAmount, lpFee, mtFee, err := p.querySellQuote(amountIn)
+		receiveBaseAmount, lpFee, mtFee, err := p.querySellQuote(number.Add(amountIn, p.quoteSurplus))
 		if err != nil {
 			return nil, err
 		}
@@ -174,26 +179,34 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	} else {
 		isSellBase = false
 	}
-	inputAmount := input.Amount
+	inputAmount := number.SetFromBig(input.Amount)
 	// output.Amount was already fee-deducted in CalcAmountOut above, need to add back to update balances
 	outputAmount := new(big.Int).Add(output.Amount, params.Fee.Amount)
 
 	if isSellBase {
+		// the swap consumes the unsynced surplus and syncs reserves to balances
+		inputAmount = number.Add(inputAmount, p.baseSurplus)
+		p.baseSurplus = number.Zero
+
 		// p.Info.Reserves[0] = p.Info.Reserves[0] + inputAmount
 		// p.Info.Reserves[1] = p.Info.Reserves[1] - outputAmount - mtFee
-		p.Info.Reserves[0] = new(big.Int).Add(p.Info.Reserves[0], inputAmount)
+		p.Info.Reserves[0] = new(big.Int).Add(p.Info.Reserves[0], inputAmount.ToBig())
 		p.Info.Reserves[1] = new(big.Int).Sub(p.Info.Reserves[1], outputAmount)
 
 		// Update p.Storage
-		p.UpdateStateSellBase(number.SetFromBig(inputAmount), number.SetFromBig(outputAmount))
+		p.UpdateStateSellBase(inputAmount, number.SetFromBig(outputAmount))
 	} else {
+		// the swap consumes the unsynced surplus and syncs reserves to balances
+		inputAmount = number.Add(inputAmount, p.quoteSurplus)
+		p.quoteSurplus = number.Zero
+
 		// p.Info.Reserves[0] = p.Info.Reserves[0] - outputAmount - mtFee
 		// p.Info.Reserves[1] = p.Info.Reserves[1] + inputAmount
 		p.Info.Reserves[0] = new(big.Int).Sub(p.Info.Reserves[0], outputAmount)
-		p.Info.Reserves[1] = new(big.Int).Add(p.Info.Reserves[1], inputAmount)
+		p.Info.Reserves[1] = new(big.Int).Add(p.Info.Reserves[1], inputAmount.ToBig())
 
 		// Update p.Storage
-		p.UpdateStateSellQuote(number.SetFromBig(inputAmount), number.SetFromBig(outputAmount))
+		p.UpdateStateSellQuote(inputAmount, number.SetFromBig(outputAmount))
 	}
 }
 
