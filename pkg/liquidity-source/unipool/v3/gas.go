@@ -8,35 +8,39 @@ import (
 )
 
 // gasModel is the gas a swapWithHint call adds to a route by the work the swap counts. It is fitted on swaps of the
-// deployed pairs traced through a route contract, an over-estimate counted twice an under-estimate: where it misses, it
-// reads slightly low.
+// deployed pairs traced through a route contract, with each input pulled just before its swap and with every input
+// pulled first alike, an over-estimate counted twice an under-estimate: where it misses, it reads slightly low.
 type gasModel struct {
 	base, logWalls, tickLiquidation, curveRead, spotRead, dynamicFee, collected, plan, boundary float64
 	fill, freshFill, newtonStep, fastPoint, flip, newSlotFlip                                   float64
+
+	// warmWall is what a later swap of the transaction adds for each wall it writes that an earlier swap wrote, and
+	// firstWarmWall what it adds once more when it writes any of them.
+	warmWall, firstWarmWall float64
 }
 
 var (
-	gasUnhinted = gasModel{base: 213_739, logWalls: 56_294, tickLiquidation: 42_336, curveRead: 29_354,
-		spotRead: -18_285, dynamicFee: 7_318, collected: 1_160, plan: 15_209, boundary: 51_005, fill: 63_459,
-		freshFill: 14_505, newtonStep: 2_574, fastPoint: 5_065, flip: 9_976, newSlotFlip: 20_565}
-	gasHinted = gasModel{base: 343_755, tickLiquidation: 22_736, curveRead: 65_499, spotRead: -45_771,
-		dynamicFee: -3_847, collected: 7_499, boundary: 31_364, fill: 39_307, freshFill: -19_446, newtonStep: 1_326,
-		fastPoint: 4_251, flip: 31_929, newSlotFlip: 21_904}
+	gasUnhinted = gasModel{base: 215_380, logWalls: 52_620, tickLiquidation: 43_100, curveRead: 30_651,
+		spotRead: -19_176, dynamicFee: 6_703, collected: 1_180, plan: 15_215, boundary: 54_669, fill: 59_770,
+		freshFill: 18_736, newtonStep: 2_555, fastPoint: 5_017, flip: 8_583, newSlotFlip: 18_314,
+		warmWall: -58_020, firstWarmWall: 7_214}
+	gasHinted = gasModel{base: 361_259, tickLiquidation: 27_992, curveRead: 52_584, spotRead: -37_482,
+		dynamicFee: -5_179, collected: 7_859, boundary: 20_141, fill: 38_684, freshFill: -18_790, newtonStep: 1_543,
+		fastPoint: 4_244, flip: 29_492, newSlotFlip: 22_775, warmWall: -23_025, firstWarmWall: -44_623}
 )
 
 // accrualGas is what the interest accrual adds to either model's gas, fitted with them: each side whose interest
 // accrued, and each side a liquidation plan projected from the accrued state.
-var accrualGas = struct{ side, projection float64 }{side: 15_738, projection: 34_100}
+var accrualGas = struct{ side, projection float64 }{side: 16_214, projection: 31_214}
 
 // feeGas is what the fee pots add, measured on the pair's frame: each protocol cut of the interest an accrual books,
 // each of those cuts that writes its side's fee word from zero, and the FeeSync event the pair emits once when the
 // swap marked the pots.
 var feeGas = struct{ cut, newPot, sync float64 }{cut: 3_457, newPot: 17_100, sync: 6_118}
 
-// laterGas is what a later swap of the transaction on the pair adds to its model's gas: base for the storage the
-// earlier swaps left warm, newWay when none of them swapped this way, and warmWall for each wall it writes that one of
-// them wrote.
-var laterGas = struct{ base, newWay, warmWall float64 }{base: -166_223, newWay: 11_423, warmWall: -52_680}
+// laterGas is what a later swap of the transaction on the pair adds to its model's gas, besides the walls the earlier
+// swaps left warm: base for the rest of the storage they left warm, and newWay when none of them swapped this way.
+var laterGas = struct{ base, newWay float64 }{base: -168_282, newWay: 11_492}
 
 // minHint is the fewest walls a hint saves gas for: below it, checking the hint costs more than the search it spares.
 const minHint = 2
@@ -80,10 +84,14 @@ func swapGas(st *sdk.State, tx *txSeen, out uint8, res *sdk.SwapResult) (gas int
 		if !tx.swapped[out] {
 			g += laterGas.newWay
 		}
+		var warm float64
 		for _, wall := range w.Walls {
 			if wall.Grid == out && slices.Contains(tx.walls, wall) {
-				g += laterGas.warmWall
+				warm++
 			}
+		}
+		if warm > 0 {
+			g += m.firstWarmWall + m.warmWall*warm
 		}
 	}
 	return executorGas + int64(g), kStar
