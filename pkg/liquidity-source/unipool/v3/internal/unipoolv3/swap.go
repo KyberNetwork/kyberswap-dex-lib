@@ -37,6 +37,8 @@ type Work struct {
 	Boundaries       uint32 // searches of the boundary between them
 	Fills            uint32 // wall fills
 	RepegTries       uint32 // repeg steps solved
+	CurveSteps       uint32 // newton steps of the curve solves
+	Flips            uint32 // fills booked again on the other grid
 }
 
 // pauseSwap is UniPoolPairConstants.PAUSE_SWAP, the swap entries' pausedMask bit.

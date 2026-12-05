@@ -138,7 +138,7 @@ func (x *call) sweep(isToken0Out bool, net *uint256.Int) sweepResult {
 	}
 
 	if !p.InRemaining.IsZero() {
-		applyCurveSegment(&ctx, &p)
+		applyCurveSegment(&x.work.CurveSteps, &ctx, &p)
 	}
 
 	if ctx.Anchored && !p.Res.ResidualNetIn.IsZero() {
@@ -328,7 +328,7 @@ func applyCurveSegmentAtY(ctx *sweepCtx, p *sweepPass, net, y *uint256.Int) {
 // port of UniPoolPairSweep._planCleared.
 func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, start uint64, p *sweepPass) bool {
 	x.work.Plans++
-	if stopsShort(ctx, p, startPrice) {
+	if stopsShort(&x.work.CurveSteps, ctx, p, startPrice) {
 		return false
 	}
 	// the projection reads the delivery budgets: a stale fill has read them, so an empty prefix reads them here
@@ -339,8 +339,8 @@ func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, s
 // b's margin; a priced end inside the bracket by the margin is recorded as a certificate on ctx.
 //
 // port of UniPoolPairSweep._stopsShort.
-func stopsShort(ctx *sweepCtx, p *sweepPass, b *uint256.Int) bool {
-	short, x0, x1, pEnd := stopsShortEnd(ctx, &p.Curve, &p.InRemaining, b)
+func stopsShort(steps *uint32, ctx *sweepCtx, p *sweepPass, b *uint256.Int) bool {
+	short, x0, x1, pEnd := stopsShortEnd(steps, ctx, &p.Curve, &p.InRemaining, b)
 	if short || pEnd.IsZero() {
 		return short
 	}
@@ -375,8 +375,8 @@ func stopsShort(ctx *sweepCtx, p *sweepPass, b *uint256.Int) bool {
 // stopsShortAt is stopsShort's verdict for a budget other than the pass's.
 //
 // port of UniPoolPairSweep._stopsShortAt.
-func stopsShortAt(ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) bool {
-	short, _, _, _ := stopsShortEnd(ctx, c, budget, b)
+func stopsShortAt(steps *uint32, ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) bool {
+	short, _, _, _ := stopsShortEnd(steps, ctx, c, budget, b)
 	return short
 }
 
@@ -384,7 +384,7 @@ func stopsShortAt(ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) bool {
 // stops short of b by more than b's margin, with the end point (zero when the bracket's caps or get_y refuse it).
 //
 // port of UniPoolPairSweep._stopsShortEnd.
-func stopsShortEnd(ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) (short bool, x0, x1, pEnd uint256.Int) {
+func stopsShortEnd(steps *uint32, ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) (short bool, x0, x1, pEnd uint256.Int) {
 	var xIn uint256.Int
 	{
 		// rawIn = (ctx.inCoin == 0 ? c.reserve0 : c.reserve1) + budget + 1
@@ -416,7 +416,7 @@ func stopsShortEnd(ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) (short
 	if xIn.Gt(&hi) {
 		return false, zero, zero, zero
 	}
-	xOut, inDomain := curve.TryGetYAnalytic(&c.Ann, &c.Gamma, &xIn, &c.D)
+	xOut, inDomain := curve.TryGetYAnalytic(steps, &c.Ann, &c.Gamma, &xIn, &c.D)
 	if !inDomain {
 		return false, zero, zero, zero
 	}
@@ -492,14 +492,14 @@ func (x *call) priceSubBucket(ctx *sweepCtx, side uint8, sb *SubBucket, b *uint2
 // current reserves' solve, else a fresh one) and advances it; InsufficientSwapLiquidity where the curve refuses.
 //
 // port of UniPoolPairSweep._advanceFinalResidual and _applyCurveSegment.
-func applyCurveSegment(ctx *sweepCtx, p *sweepPass) {
+func applyCurveSegment(steps *uint32, ctx *sweepCtx, p *sweepPass) {
 	net := p.InRemaining
 	var outAmt uint256.Int
 	var ok bool
 	if p.ReserveD.IsZero() {
-		outAmt, ok = curve.TryGetDy(&p.Curve, ctx.InCoin, ctx.OutCoin, &net)
+		outAmt, ok = curve.TryGetDy(steps, &p.Curve, ctx.InCoin, ctx.OutCoin, &net)
 	} else {
-		outAmt, ok = curve.TryGetDyOn(&p.Curve, ctx.InCoin, ctx.OutCoin, &net, &p.ReserveD) // DOWN
+		outAmt, ok = curve.TryGetDyOn(steps, &p.Curve, ctx.InCoin, ctx.OutCoin, &net, &p.ReserveD) // DOWN
 	}
 	if !ok {
 		revert.Throw(revert.ErrUniPoolPairInsufficientSwapLiquidity)

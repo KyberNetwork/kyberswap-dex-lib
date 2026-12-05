@@ -103,7 +103,7 @@ func (x *call) sweepBasis(c *curve.State, isToken0Out bool) (basis curve.State, 
 		anchor = &x.s.Pair.PriceSell
 	}
 	pick := curve.ExecutionPick(&getP, &c.PriceScale, isToken0Out, anchor)
-	if !pick.IsZero() && curve.ApplyExecutionBasis(&basis, isToken0Out, &pick) {
+	if !pick.IsZero() && curve.ApplyExecutionBasis(&x.work.CurveSteps, &basis, isToken0Out, &pick) {
 		reserveD = zero
 	}
 	return basis, reserveD, spotOk, spot
@@ -132,7 +132,7 @@ func (x *call) projectedSolve(reserve0, reserve1 *uint256.Int) (solve curveSolve
 	var hit bool
 	hit, solve.Status, solve.D, solve.LiveSpotWad = x.cachedSpotSolve(&key)
 	if !hit {
-		solve.Status, solve.D, solve.LiveSpotWad = curve.SolveDAndSpot(&c.Ann, &c.Gamma, &value0, &value1, &zero)
+		solve.Status, solve.D, solve.LiveSpotWad = curve.SolveDAndSpot(&x.work.CurveSteps, &c.Ann, &c.Gamma, &value0, &value1, &zero)
 		solve.Key = key
 	}
 	solve.Known, solve.Reserve0, solve.Reserve1 = true, *reserve0, *reserve1
@@ -167,7 +167,7 @@ func (x *call) trySpotCommitted() (curve.Priceability, uint256.Int) {
 	hit, status, _, liveSpotWad := x.cachedSpotSolve(&key)
 	if !hit {
 		candidate := x.solvedCheckpoint(&c.Ann, &c.Gamma)
-		status, _, liveSpotWad = curve.SolveDAndSpot(&c.Ann, &c.Gamma, &value0, &value1, &candidate)
+		status, _, liveSpotWad = curve.SolveDAndSpot(&x.work.CurveSteps, &c.Ann, &c.Gamma, &value0, &value1, &candidate)
 	}
 	return spotOf(status, &liveSpotWad, &c.PriceScale, false)
 }
@@ -221,7 +221,7 @@ func (x *call) solveValuesCached(ann, gamma, value0, value1 *uint256.Int) (curve
 	if hit, status, d, liveSpotWad := x.cachedSpotSolve(&key); hit {
 		return status, d, liveSpotWad
 	}
-	status, d, liveSpotWad := curve.SolveDAndSpot(ann, gamma, value0, value1, &zero)
+	status, d, liveSpotWad := curve.SolveDAndSpot(&x.work.CurveSteps, ann, gamma, value0, value1, &zero)
 	x.setSpotCache(&key, status, &d, &liveSpotWad)
 	return status, d, liveSpotWad
 }
@@ -253,7 +253,7 @@ func (x *call) trySolveDAndSpot(c *curve.State) (curve.Priceability, uint256.Int
 	key := spotCacheKey(&c.Ann, &c.Gamma, &value0, &value1)
 	hit, status, d, liveSpotWad := x.cachedSpotSolve(&key)
 	if !hit {
-		status, d, liveSpotWad = curve.SolveDAndSpot(&c.Ann, &c.Gamma, &value0, &value1, &zero)
+		status, d, liveSpotWad = curve.SolveDAndSpot(&x.work.CurveSteps, &c.Ann, &c.Gamma, &value0, &value1, &zero)
 	}
 	return status, d, liveSpotWad
 }
@@ -270,7 +270,7 @@ func (x *call) solveCommittedCached(c *curve.State) (curve.Priceability, uint256
 		return status, liveSpotWad
 	}
 	candidate := x.solvedCheckpoint(&c.Ann, &c.Gamma)
-	status, d, liveSpotWad := curve.SolveDAndSpot(&c.Ann, &c.Gamma, &value0, &value1, &candidate)
+	status, d, liveSpotWad := curve.SolveDAndSpot(&x.work.CurveSteps, &c.Ann, &c.Gamma, &value0, &value1, &candidate)
 	x.setSpotCache(&key, status, &d, &liveSpotWad)
 	return status, liveSpotWad
 }

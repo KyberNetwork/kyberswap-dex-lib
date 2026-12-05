@@ -63,7 +63,7 @@ func (x *call) currentAGammaAndD() (ann, gamma, d uint256.Int) {
 	if hi.Lt(curve.MinX) || hi.Gt(curve.MaxX) {
 		return ann, gamma, d
 	}
-	if solved, ok := curve.TryGetD(&ann, &gamma, &value0, &value1); ok {
+	if solved, ok := curve.TryGetD(&x.work.CurveSteps, &ann, &gamma, &value0, &value1); ok {
 		d = solved
 	}
 	return ann, gamma, d

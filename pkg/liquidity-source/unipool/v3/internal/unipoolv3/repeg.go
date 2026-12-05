@@ -240,7 +240,7 @@ func (x *call) solveRepegCandidate(pre *repegPreamble, c *repegCandidate) {
 	precision1 := word(x.s.Pair.Precision1)
 	x1Candidate := fp.Mul(&x.s.Token[1].PricingReserve, &precision1)
 	x1Candidate = fp.FullMulDiv(&x1Candidate, &pNew, fp.WAD)
-	newD, okD := curve.TryGetD(&pre.Ann, &pre.Gamma, &pre.X0, &x1Candidate)
+	newD, okD := curve.TryGetD(&x.work.CurveSteps, &pre.Ann, &pre.Gamma, &pre.X0, &x1Candidate)
 	if !okD {
 		return
 	}

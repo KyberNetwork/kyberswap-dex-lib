@@ -41,6 +41,7 @@ func (x *call) flipOnFill(b *ExecBucket, isToken0Out bool, tick int32, reservedO
 	if flipped.IsZero() {
 		return zero, kept
 	}
+	x.work.Flips++
 	leg := x.readPotLeg(!isToken0Out, tick)
 	norm := x.normFor(&leg, &flipped)
 	x.book(tick, &leg, &flipped, &norm)

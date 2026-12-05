@@ -75,7 +75,7 @@ func belowRatio(hi, lo *uint256.Int) bool {
 // (d, false); the parameter range, the largest balance's scale and non-convergence revert.
 //
 // port of CryptoSwapMath._tryGetD.
-func TryGetD(ann, gamma, x0, x1 *uint256.Int) (d uint256.Int, ok bool) {
+func TryGetD(steps *uint32, ann, gamma, x0, x1 *uint256.Int) (d uint256.Int, ok bool) {
 	checkParams(ann, gamma)
 	hi, lo := sortDesc(x0, x1)
 	if hi.Lt(MinX) || hi.Gt(MaxX) {
@@ -93,6 +93,7 @@ func TryGetD(ann, gamma, x0, x1 *uint256.Int) (d uint256.Int, ok bool) {
 		if d.IsZero() {
 			return zero, false
 		}
+		*steps++
 		d = newtonDStep(ann, gamma, hi, lo, &d)
 		if converged(&d, &dPrev) {
 			return classifyD(gamma, hi, lo, &d)
@@ -200,8 +201,8 @@ func newtonDStep(ann, gamma, hi, lo, d *uint256.Int) uint256.Int {
 // as a value.
 //
 // port of CryptoSwapMath._getY.
-func GetY(ann, gamma, x, d *uint256.Int) uint256.Int {
-	y, ok := TryGetY(ann, gamma, x, d)
+func GetY(steps *uint32, ann, gamma, x, d *uint256.Int) uint256.Int {
+	y, ok := TryGetY(steps, ann, gamma, x, d)
 	if !ok {
 		revert.Throw(revert.ErrCryptoSwapInvalidInput)
 	}
@@ -212,7 +213,7 @@ func GetY(ann, gamma, x, d *uint256.Int) uint256.Int {
 // parameter range and non-convergence revert.
 //
 // port of CryptoSwapMath._tryGetY.
-func TryGetY(ann, gamma, x, d *uint256.Int) (y uint256.Int, ok bool) {
+func TryGetY(steps *uint32, ann, gamma, x, d *uint256.Int) (y uint256.Int, ok bool) {
 	checkParams(ann, gamma)
 	if d.Lt(MinD) || d.Gt(MaxD) {
 		return zero, false
@@ -229,6 +230,7 @@ func TryGetY(ann, gamma, x, d *uint256.Int) (y uint256.Int, ok bool) {
 	for range MaxIter {
 		yPrev := y
 		var skip bool
+		*steps++
 		y, skip = newtonYStep(ann, gamma, x, d, &k0i, &y)
 		if skip {
 			continue
@@ -295,8 +297,8 @@ func LimMul(gamma *uint256.Int) uint256.Int {
 // GetYSeeded is TryGetYSeeded reverting CryptoSwapInvalidInput where it fails as a value.
 //
 // port of CryptoSwapMath._getYSeeded.
-func GetYSeeded(ann, gamma, x, d, ySeed *uint256.Int) uint256.Int {
-	y, ok := TryGetYSeeded(ann, gamma, x, d, ySeed)
+func GetYSeeded(steps *uint32, ann, gamma, x, d, ySeed *uint256.Int) uint256.Int {
+	y, ok := TryGetYSeeded(steps, ann, gamma, x, d, ySeed)
 	if !ok {
 		revert.Throw(revert.ErrCryptoSwapInvalidInput)
 	}
@@ -307,7 +309,7 @@ func GetYSeeded(ann, gamma, x, d, ySeed *uint256.Int) uint256.Int {
 // K0 = 1 + gamma/2, re-solves cold.
 //
 // port of CryptoSwapMath._tryGetYSeeded.
-func TryGetYSeeded(ann, gamma, x, d, ySeed *uint256.Int) (y uint256.Int, ok bool) {
+func TryGetYSeeded(steps *uint32, ann, gamma, x, d, ySeed *uint256.Int) (y uint256.Int, ok bool) {
 	checkParams(ann, gamma)
 	if d.Lt(MinD) || d.Gt(MaxD) {
 		return zero, false
@@ -324,12 +326,13 @@ func TryGetYSeeded(ann, gamma, x, d, ySeed *uint256.Int) (y uint256.Int, ok bool
 		k0 := fp.FullMulDiv(&k2, ySeed, d)
 		cap := halfGammaCap(gamma)
 		if k0.Gt(&cap) {
-			return TryGetY(ann, gamma, x, d)
+			return TryGetY(steps, ann, gamma, x, d)
 		}
 		y = *ySeed
 		for range SeededMaxIter {
 			yPrev := y
 			var skip bool
+			*steps++
 			y, skip = newtonYStep(ann, gamma, x, d, &k0i, &y)
 			if skip {
 				continue
@@ -342,7 +345,7 @@ func TryGetYSeeded(ann, gamma, x, d, ySeed *uint256.Int) (y uint256.Int, ok bool
 			}
 		}
 	}
-	return TryGetY(ann, gamma, x, d)
+	return TryGetY(steps, ann, gamma, x, d)
 }
 
 // halfGammaCap is `WAD + gamma / 2`, the K0 ceiling of a get_y iterate.
@@ -354,17 +357,17 @@ func halfGammaCap(gamma *uint256.Int) uint256.Int {
 // GetYAnalytic is GetYSeeded from the Cardano analytic root.
 //
 // port of CryptoSwapMath.getYAnalytic.
-func GetYAnalytic(ann, gamma, x, d *uint256.Int) uint256.Int {
+func GetYAnalytic(steps *uint32, ann, gamma, x, d *uint256.Int) uint256.Int {
 	seed := CardanoYSeed(ann, gamma, x, d)
-	return GetYSeeded(ann, gamma, x, d, &seed)
+	return GetYSeeded(steps, ann, gamma, x, d, &seed)
 }
 
 // TryGetYAnalytic is TryGetYSeeded from the Cardano analytic root.
 //
 // port of CryptoSwapMath.tryGetYAnalytic and _tryGetYAnalytic.
-func TryGetYAnalytic(ann, gamma, x, d *uint256.Int) (uint256.Int, bool) {
+func TryGetYAnalytic(steps *uint32, ann, gamma, x, d *uint256.Int) (uint256.Int, bool) {
 	seed := CardanoYSeed(ann, gamma, x, d)
-	return TryGetYSeeded(ann, gamma, x, d, &seed)
+	return TryGetYSeeded(steps, ann, gamma, x, d, &seed)
 }
 
 // CardanoYSeed is the Cardano root of the fixed-D get_y cubic as a Newton seed, 0 on any gate.
@@ -661,14 +664,14 @@ func idx(i uint8) uint8 {
 // the cached d; an unpriceable post-state is outFeePips.
 //
 // port of CryptoSwapMath._getDynamicFeePips.
-func GetDynamicFeePips(st *State, i uint8, dx, midFeePips, outFeePips, feeGamma *uint256.Int) uint256.Int {
+func GetDynamicFeePips(steps *uint32, st *State, i uint8, dx, midFeePips, outFeePips, feeGamma *uint256.Int) uint256.Int {
 	if i > 1 {
 		revert.Throw(revert.ErrCryptoSwapInvalidCoin)
 	}
 	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
 	bal[i] = fp.Add(&bal[i], dx)
 	xi := toValueUnit(&bal[i], i, st)
-	y, ok := TryGetY(&st.Ann, &st.Gamma, &xi, &st.D)
+	y, ok := TryGetY(steps, &st.Ann, &st.Gamma, &xi, &st.D)
 	if !ok {
 		return *outFeePips
 	}
@@ -685,32 +688,32 @@ func checkCoins(i, j uint8) {
 // TryGetDy is the fee-free exact-in leg priced on a D freshly solved from st's reserves (never st.D).
 //
 // port of CryptoSwapMath.tryGetDy.
-func TryGetDy(st *State, i, j uint8, dx *uint256.Int) (uint256.Int, bool) {
+func TryGetDy(steps *uint32, st *State, i, j uint8, dx *uint256.Int) (uint256.Int, bool) {
 	checkCoins(i, j)
-	d, solved := TrySolveReserveD(st)
+	d, solved := TrySolveReserveD(steps, st)
 	if !solved {
 		return zero, false
 	}
-	return tryGetDyAtD(st, i, j, dx, &d)
+	return tryGetDyAtD(steps, st, i, j, dx, &d)
 }
 
 // TryGetDyOn is TryGetDy on an invariant the caller already solved from st's reserves.
 //
 // port of CryptoSwapMath.tryGetDyOn.
-func TryGetDyOn(st *State, i, j uint8, dx, reserveD *uint256.Int) (uint256.Int, bool) {
+func TryGetDyOn(steps *uint32, st *State, i, j uint8, dx, reserveD *uint256.Int) (uint256.Int, bool) {
 	checkCoins(i, j)
-	return tryGetDyAtD(st, i, j, dx, reserveD)
+	return tryGetDyAtD(steps, st, i, j, dx, reserveD)
 }
 
 // tryGetDyAtD is TryGetDy's pricing on a caller-solved d.
 //
 // port of CryptoSwapMath._tryGetDyAtD.
-func tryGetDyAtD(st *State, i, j uint8, dx, d *uint256.Int) (uint256.Int, bool) {
+func tryGetDyAtD(steps *uint32, st *State, i, j uint8, dx, d *uint256.Int) (uint256.Int, bool) {
 	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
 	bal[idx(i)] = fp.Add(&bal[i], dx)
 	xi := toValueUnit(&bal[i], i, st)
 	xj := toValueUnit(&bal[idx(j)], j, st)
-	y, okY := TryGetY(&st.Ann, &st.Gamma, &xi, d)
+	y, okY := TryGetY(steps, &st.Ann, &st.Gamma, &xi, d)
 	if !okY {
 		return zero, false
 	}
@@ -747,14 +750,14 @@ func TryDyAtY(st *State, i, j uint8, dx, y *uint256.Int) (uint256.Int, bool) {
 // value.
 //
 // port of CryptoSwapMath._trySolveReserveD.
-func TrySolveReserveD(st *State) (uint256.Int, bool) {
+func TrySolveReserveD(steps *uint32, st *State) (uint256.Int, bool) {
 	x0 := toValueUnit(&st.Reserve0, 0, st)
 	x1 := toValueUnit(&st.Reserve1, 1, st)
 	hi := fp.Max(&x0, &x1)
 	if hi.Lt(MinX) || hi.Gt(MaxX) {
 		return zero, false
 	}
-	return TryGetD(&st.Ann, &st.Gamma, &x0, &x1)
+	return TryGetD(steps, &st.Ann, &st.Gamma, &x0, &x1)
 }
 
 // toValueUnit scales a raw balance of coin into the WAD value unit (coin 1 by the price scale; floor).

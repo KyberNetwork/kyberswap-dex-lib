@@ -38,7 +38,7 @@ func (x *call) swapFeePips(isToken0Out bool, amountIn *uint256.Int) uint32 {
 	if !isStaticRate(&fees) {
 		c = x.curveState()
 	}
-	return totalSwapFeePips(&c, i, amountIn, &fees)
+	return totalSwapFeePips(&x.work.CurveSteps, &c, i, amountIn, &fees)
 }
 
 // committedPriceable reports whether a fresh solve of the committed pricing reserves succeeds (the solved checkpoint
@@ -53,7 +53,7 @@ func (x *call) committedPriceable() bool {
 	}
 	ann, gamma := x.currentAGamma()
 	candidate := x.solvedCheckpoint(&ann, &gamma)
-	_, ok := curve.TryGetDVerified(&ann, &gamma, &value0, &value1, &candidate)
+	_, ok := curve.TryGetDVerified(&x.work.CurveSteps, &ann, &gamma, &value0, &value1, &candidate)
 	return ok
 }
 
@@ -94,9 +94,9 @@ func (x *call) feeParams() feeParams {
 // fee, checked below PIPS. i is the input coin.
 //
 // port of UniPoolPairFees._totalSwapFeePips.
-func totalSwapFeePips(c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams) uint32 {
+func totalSwapFeePips(steps *uint32, c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams) uint32 {
 	// _checkedRate(_lpFeePips(…) + _utilizationFeeOutPips(…) + fees.protocolSwapFeePips), left to right
-	lp := lpFeePips(c, i, amountIn, fees)
+	lp := lpFeePips(steps, c, i, amountIn, fees)
 	surcharge := utilizationFeeOutPips(c, i, amountIn, fees)
 	rate := fp.Add(&lp, &surcharge)
 	protocol := word(uint64(fees.ProtocolSwapFeePips))
@@ -149,14 +149,14 @@ func (x *call) staticFeeParams() feeParams {
 // lpFeePips is the static LP fee (swapFeeGamma 0) or the Curve V2 dynamic rate at amountIn on the raw reserves.
 //
 // port of UniPoolPairFees._lpFeePips.
-func lpFeePips(c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams) uint256.Int {
+func lpFeePips(steps *uint32, c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams) uint256.Int {
 	if fees.SwapFeeGamma == 0 {
 		return word(uint64(fees.LpSwapFeePips))
 	}
 	mid := word(uint64(fees.LpSwapFeePips))
 	out := word(uint64(fees.LpSwapOutFeePips))
 	feeGamma := word(fees.SwapFeeGamma)
-	return curve.GetDynamicFeePips(c, i, amountIn, &mid, &out, &feeGamma)
+	return curve.GetDynamicFeePips(steps, c, i, amountIn, &mid, &out, &feeGamma)
 }
 
 // utilizationFeeOutPips is the OUT side's surcharge over the swap's own drain: the ceiled mean of the ramp before

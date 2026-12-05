@@ -70,7 +70,7 @@ func (x *call) planSplit(ctx sweepCtx, side uint8, ticks []int32, start, nTicks 
 	// returns. Neither array is read before openPlan sizes it.
 	var pricesBuf, cumWBuf [hardMaxFillTicks]uint256.Int
 	plan.Prices, plan.CumW = pricesBuf[:], cumWBuf[:]
-	openPlan(&ctx, ticks, start, nTicks, &p, &plan)
+	openPlan(&x.work.CurveSteps, &ctx, ticks, start, nTicks, &p, &plan)
 	if plan.Count == 0 {
 		return 0, zero, zero, zero
 	}
@@ -132,7 +132,7 @@ func (x *call) fillsWholeBook(ctx *sweepCtx, side uint8, ticks []int32, plan *sp
 		return zero, zero
 	}
 	netFinal = fp.Sub(&p.InRemaining, &plan.CumW[last])
-	yFinal = endsPast(ctx, c, &netFinal, &b)
+	yFinal = endsPast(&x.work.CurveSteps, ctx, c, &netFinal, &b)
 	if yFinal.IsZero() {
 		netFinal = zero
 	}
@@ -143,7 +143,7 @@ func (x *call) fillsWholeBook(ctx *sweepCtx, side uint8, ticks []int32, plan *sp
 // residual's own solve; zero otherwise.
 //
 // port of UniPoolPairSweepPlan._endsPast.
-func endsPast(ctx *sweepCtx, c *curve.State, net, b *uint256.Int) uint256.Int {
+func endsPast(steps *uint32, ctx *sweepCtx, c *curve.State, net, b *uint256.Int) uint256.Int {
 	coin0 := ctx.InCoin == 0
 	// tryGetDyOn's own IN balance and get_y for this input: the solve the residual reuses
 	xIn := endBalance(c, coin0, net)
@@ -155,7 +155,7 @@ func endsPast(ctx *sweepCtx, c *curve.State, net, b *uint256.Int) uint256.Int {
 	if xIn.Gt(&hi) {
 		return zero
 	}
-	y, ok := curve.TryGetY(&c.Ann, &c.Gamma, &xIn, &c.D)
+	y, ok := curve.TryGetY(steps, &c.Ann, &c.Gamma, &xIn, &c.D)
 	if !ok {
 		return zero
 	}
@@ -188,7 +188,7 @@ func endsPast(ctx *sweepCtx, c *curve.State, net, b *uint256.Int) uint256.Int {
 // as the caller's zeroed buffers of one length, sized after _liveCert (sizeArrays): CumW leaves count long.
 //
 // port of UniPoolPairSweepPlan._openPlan.
-func openPlan(ctx *sweepCtx, ticks []int32, start, nTicks uint64, p *sweepPass, plan *splitPlan) {
+func openPlan(steps *uint32, ctx *sweepCtx, ticks []int32, start, nTicks uint64, p *sweepPass, plan *splitPlan) {
 	// each bracket end is solved at most once per pass
 	liveCert(ctx, p)
 	plan.Start = start
@@ -200,10 +200,10 @@ func openPlan(ctx *sweepCtx, ticks []int32, start, nTicks uint64, p *sweepPass, 
 		target := targetPwad(&b, &p.Curve.PriceScale)
 		// past the whole budget's own curve end by the stop-short margin: every count misses it and the ones after
 		if beyondReach(ctx, &target) {
-			plan.Truncated = inBracket(ctx, &p.Curve, &target)
+			plan.Truncated = inBracket(steps, ctx, &p.Curve, &target)
 			break
 		}
-		if !inBracket(ctx, &p.Curve, &target) {
+		if !inBracket(steps, ctx, &p.Curve, &target) {
 			// past the NEAR end the tick lies between the spot and the bracket
 			if !pastNearEnd(ctx, &target) {
 				break
@@ -334,7 +334,7 @@ func (x *call) located(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan
 		loc.Bad = k
 		return 0
 	}
-	priced, reach := planReach(ctx, &p.Curve, &rem, loc)
+	priced, reach := planReach(&x.work.CurveSteps, ctx, &p.Curve, &rem, loc)
 	if !priced {
 		loc.K0 = k
 		return 1
@@ -405,7 +405,7 @@ func within(ctx *sweepCtx, b, reach *uint256.Int) bool {
 // where the end leaves the bracket's caps or get_y refuses it.
 //
 // port of UniPoolPairSweepPlan._reach.
-func planReach(ctx *sweepCtx, c *curve.State, amount *uint256.Int, loc *planLocator) (bool, uint256.Int) {
+func planReach(steps *uint32, ctx *sweepCtx, c *curve.State, amount *uint256.Int, loc *planLocator) (bool, uint256.Int) {
 	coin0 := ctx.InCoin == 0
 	xv := endBalance(c, coin0, amount)
 	lo := fp.Div(&c.D, &curve.BracketLoDiv)
@@ -416,7 +416,7 @@ func planReach(ctx *sweepCtx, c *curve.State, amount *uint256.Int, loc *planLoca
 	if xv.Gt(&hi) {
 		return false, zero
 	}
-	y, inDomain := curve.TryGetYAnalytic(&c.Ann, &c.Gamma, &xv, &c.D)
+	y, inDomain := curve.TryGetYAnalytic(steps, &c.Ann, &c.Gamma, &xv, &c.D)
 	if !inDomain {
 		return false, zero
 	}
@@ -577,7 +577,7 @@ func (x *call) quickShort(ctx *sweepCtx, side uint8, ticks []int32, plan *splitP
 		return true
 	}
 	rest := fp.Sub(&p.InRemaining, &funded)
-	return stopsShortAt(ctx, &p.Curve, &rest, &plan.Prices[k-1])
+	return stopsShortAt(&x.work.CurveSteps, ctx, &p.Curve, &rest, &plan.Prices[k-1])
 }
 
 // reachable is the reachability predicate at count k: the budget covers the first k − 1 candidates' full fills plus
@@ -593,7 +593,7 @@ func (x *call) reachable(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPl
 	// a near candidate the planning curve already lies past needs no positioning
 	if k > plan.Near || !plan.NearBehind {
 		b := plan.Prices[subIdx(positionedAt(plan, k), 1)]
-		needIn, inRange = curveInputToPrice(ctx, &p.Curve, &b, &plan.Memo, plan.Mode)
+		needIn, inRange = curveInputToPrice(&x.work.CurveSteps, ctx, &p.Curve, &b, &plan.Memo, plan.Mode)
 	}
 	if !inRange {
 		return false, needIn
@@ -663,11 +663,11 @@ func (x *call) quoteSubBucket(ctx *sweepCtx, side uint8, sb *SubBucket, b *uint2
 // bracketed Illinois solve seeded from it; on the canonical point in POS_SNAP mode.
 //
 // port of UniPoolPairSweepPlan._curveInputToPrice.
-func curveInputToPrice(ctx *sweepCtx, c *curve.State, b *uint256.Int, memo *curve.Bracket, mode uint8) (
+func curveInputToPrice(steps *uint32, ctx *sweepCtx, c *curve.State, b *uint256.Int, memo *curve.Bracket, mode uint8) (
 	netIn uint256.Int, ok bool) {
 	target := targetPwad(b, &c.PriceScale)
 	// hoisted range gate: outside the bracket the sweep cannot POSITION the wall
-	if !inBracket(ctx, c, &target) {
+	if !inBracket(steps, ctx, c, &target) {
 		return zero, false
 	}
 	ok = true
@@ -675,23 +675,23 @@ func curveInputToPrice(ctx *sweepCtx, c *curve.State, b *uint256.Int, memo *curv
 	var x0, x1 uint256.Int
 	var fastOk bool
 	if mode == posSnap {
-		fastOk, x0, x1 = tryFastCanonical(ctx, c, memo, &target)
+		fastOk, x0, x1 = tryFastCanonical(steps, ctx, c, memo, &target)
 		if fastOk {
 			mode = posSolve
 		}
 	} else {
-		fastOk, x0, x1 = tryFastPositioning(ctx, c, memo, &target)
+		fastOk, x0, x1 = tryFastPositioning(steps, ctx, c, memo, &target)
 	}
 	if !fastOk {
 		// TIER 2: the bracketed Illinois solver seeded from the memo, its bracket adopted back into it
 		if ctx.PLoPwad.IsZero() {
-			setBracketLo(ctx, c)
+			setBracketLo(steps, ctx, c)
 		}
 		if ctx.PHiPwad.IsZero() {
-			setBracketHi(ctx, c)
+			setBracketHi(steps, ctx, c)
 		}
 		seedPositioning(ctx, memo, &target)
-		adoptBracket(memo, curve.SolvePositioning(&c.Ann, &c.Gamma, &c.D, &target, *memo))
+		adoptBracket(memo, curve.SolvePositioning(steps, &c.Ann, &c.Gamma, &c.D, &target, *memo))
 		if ctx.IsToken0Out {
 			x0, x1 = memo.Lo, memo.YLo
 		} else {
@@ -700,7 +700,7 @@ func curveInputToPrice(ctx *sweepCtx, c *curve.State, b *uint256.Int, memo *curv
 	}
 	if mode != posSolve {
 		// the canonical point is a function of the target alone
-		if !snap(ctx, c, memo, &target, &x0) {
+		if !snap(steps, ctx, c, memo, &target, &x0) {
 			return zero, false
 		}
 		x0, x1 = memo.Lo, memo.YLo
@@ -714,7 +714,7 @@ func curveInputToPrice(ctx *sweepCtx, c *curve.State, b *uint256.Int, memo *curv
 		}
 	} else {
 		if x1.IsZero() {
-			x1 = curve.GetYAnalytic(&c.Ann, &c.Gamma, &x0, &c.D)
+			x1 = curve.GetYAnalytic(steps, &c.Ann, &c.Gamma, &x0, &c.D)
 		}
 		value := fp.FullMulDiv(&x1, fp.WAD, &c.PriceScale)
 		targetRaw1 := fp.Div(&value, &c.Precision1)
@@ -729,8 +729,8 @@ func curveInputToPrice(ctx *sweepCtx, c *curve.State, b *uint256.Int, memo *curv
 // clamp side inside the bracket.
 //
 // port of UniPoolPairSweepPlan._snap.
-func snap(ctx *sweepCtx, c *curve.State, memo *curve.Bracket, target, xLanding *uint256.Int) bool {
-	ok, x0, x1 := curve.CanonicalPoint(&c.Ann, &c.Gamma, &c.D, target, !ctx.IsToken0Out, xLanding)
+func snap(steps *uint32, ctx *sweepCtx, c *curve.State, memo *curve.Bracket, target, xLanding *uint256.Int) bool {
+	ok, x0, x1 := curve.CanonicalPoint(steps, &c.Ann, &c.Gamma, &c.D, target, !ctx.IsToken0Out, xLanding)
 	armPoint(memo, &x0, &x1)
 	return ok
 }
@@ -738,10 +738,10 @@ func snap(ctx *sweepCtx, c *curve.State, memo *curve.Bracket, target, xLanding *
 // tryFastCanonical is the fast tier snapped to its canonical point; a hit arms the memo.
 //
 // port of UniPoolPairSweepPlan._tryFastCanonical.
-func tryFastCanonical(ctx *sweepCtx, c *curve.State, memo *curve.Bracket, target *uint256.Int) (bool, uint256.Int,
+func tryFastCanonical(steps *uint32, ctx *sweepCtx, c *curve.State, memo *curve.Bracket, target *uint256.Int) (bool, uint256.Int,
 	uint256.Int) {
 	warm := uWarm(c, memo)
-	ok, x0, x1 := curve.TryFastCanonical(&c.Ann, &c.Gamma, &c.D, target, !ctx.IsToken0Out, &warm)
+	ok, x0, x1 := curve.TryFastCanonical(steps, &c.Ann, &c.Gamma, &c.D, target, !ctx.IsToken0Out, &warm)
 	if ok {
 		armPoint(memo, &x0, &x1)
 	}
@@ -764,10 +764,10 @@ func armPoint(memo *curve.Bracket, x0, x1 *uint256.Int) {
 // bracket at the anchored point.
 //
 // port of UniPoolPairSweepPlan._tryFastPositioning.
-func tryFastPositioning(ctx *sweepCtx, c *curve.State, memo *curve.Bracket, target *uint256.Int) (bool, uint256.Int,
+func tryFastPositioning(steps *uint32, ctx *sweepCtx, c *curve.State, memo *curve.Bracket, target *uint256.Int) (bool, uint256.Int,
 	uint256.Int) {
 	warm := uWarm(c, memo)
-	ok, x0, x1, price := curve.TryFastReconstruct(&c.Ann, &c.Gamma, &c.D, target, !ctx.IsToken0Out, &warm)
+	ok, x0, x1, price := curve.TryFastReconstruct(steps, &c.Ann, &c.Gamma, &c.D, target, !ctx.IsToken0Out, &warm)
 	if !ok {
 		return false, zero, zero
 	}
@@ -843,24 +843,24 @@ func adoptBracket(memo *curve.Bracket, solved curve.Bracket) {
 // setBracketLo writes the bracket's lower end and its price into ctx.
 //
 // port of UniPoolPairSweepPlan._setBracketLo.
-func setBracketLo(ctx *sweepCtx, c *curve.State) {
-	ctx.BracketLo, ctx.PLoPwad = curve.BracketLo(&c.Ann, &c.Gamma, &c.D)
+func setBracketLo(steps *uint32, ctx *sweepCtx, c *curve.State) {
+	ctx.BracketLo, ctx.PLoPwad = curve.BracketLo(steps, &c.Ann, &c.Gamma, &c.D)
 }
 
 // setBracketHi writes the bracket's upper end and its price into ctx.
 //
 // port of UniPoolPairSweepPlan._setBracketHi.
-func setBracketHi(ctx *sweepCtx, c *curve.State) {
-	ctx.BracketHi, ctx.PHiPwad = curve.BracketHi(&c.Ann, &c.Gamma, &c.D)
+func setBracketHi(steps *uint32, ctx *sweepCtx, c *curve.State) {
+	ctx.BracketHi, ctx.PHiPwad = curve.BracketHi(steps, &c.Ann, &c.Gamma, &c.D)
 }
 
 // inBracket reports pLo <= target <= pHi, solving a bracket end only when no certificate places the target past it.
 //
 // port of UniPoolPairSweepPlan._inBracket.
-func inBracket(ctx *sweepCtx, c *curve.State, target *uint256.Int) bool {
+func inBracket(steps *uint32, ctx *sweepCtx, c *curve.State, target *uint256.Int) bool {
 	if ctx.CertAbove.IsZero() || target.Lt(&ctx.CertAbove) {
 		if ctx.PLoPwad.IsZero() {
-			setBracketLo(ctx, c)
+			setBracketLo(steps, ctx, c)
 		}
 		if target.Lt(&ctx.PLoPwad) {
 			return false
@@ -868,7 +868,7 @@ func inBracket(ctx *sweepCtx, c *curve.State, target *uint256.Int) bool {
 	}
 	if ctx.CertBelow.IsZero() || target.Gt(&ctx.CertBelow) {
 		if ctx.PHiPwad.IsZero() {
-			setBracketHi(ctx, c)
+			setBracketHi(steps, ctx, c)
 		}
 		if target.Gt(&ctx.PHiPwad) {
 			return false

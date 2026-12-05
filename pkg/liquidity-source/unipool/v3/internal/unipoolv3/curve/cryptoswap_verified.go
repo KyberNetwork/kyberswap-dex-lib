@@ -14,7 +14,7 @@ import (
 // (dCandidate >> 60) + 16; any other candidate solves cold. Same verdict, same failure surface.
 //
 // port of CryptoSwapMath._tryGetDVerified.
-func TryGetDVerified(ann, gamma, x0, x1, dCandidate *uint256.Int) (uint256.Int, bool) {
+func TryGetDVerified(steps *uint32, ann, gamma, x0, x1, dCandidate *uint256.Int) (uint256.Int, bool) {
 	if !dCandidate.IsZero() {
 		checkParams(ann, gamma)
 		hi, lo := sortDesc(x0, x1)
@@ -32,7 +32,7 @@ func TryGetDVerified(ann, gamma, x0, x1, dCandidate *uint256.Int) (uint256.Int, 
 			return classifyD(gamma, hi, lo, dCandidate)
 		}
 	}
-	return TryGetD(ann, gamma, x0, x1)
+	return TryGetD(steps, ann, gamma, x0, x1)
 }
 
 // DWithin reports whether d lies in [D* − below, D* + above] around the exact invariant D* of (x0, x1), on the
