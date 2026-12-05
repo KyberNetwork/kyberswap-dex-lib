@@ -43,6 +43,7 @@ func (x *call) applyFeesAndResidual(isToken0Out bool, amountIn, net *uint256.Int
 	lpFee := fp.Sub(amountIn, &protocolFee)
 	lpFee = fp.Sub(&lpFee, net)
 	lpFee = fp.Sub(&lpFee, &sw.MakerFeeReserved)
+	lpFee = fp.ToUint128(&lpFee)
 
 	// uint128 reserveInDelta = (sw.residualNetIn + lpFee_).toUint128()
 	delta := fp.Add(&sw.ResidualNetIn, &lpFee)

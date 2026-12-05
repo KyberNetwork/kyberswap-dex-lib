@@ -213,6 +213,8 @@ func rescaleBucket(b *ExecBucket, isLent bool) {
 	if factor.Lt(&floor) || !factor.Lt(fp.RAY) {
 		revert.Throw(revert.Panic(revert.PanicAssert))
 	}
+	// d.scaleEndAcc = Slot._acc(bucket, isLent): the execScaleAcc word and the event's, neither modelled
+	_ = b.acc(isLent)
 	b.RemainingFactor = fp.ToUint128(&factor)
 	b.rescaleNorms(isLent)
 }

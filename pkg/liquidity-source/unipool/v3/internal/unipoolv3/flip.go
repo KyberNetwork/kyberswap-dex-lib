@@ -42,6 +42,8 @@ func (x *call) flipOnFill(b *ExecBucket, isToken0Out bool, tick int32, reservedO
 	leg := x.readPotLeg(!isToken0Out, tick)
 	norm := x.normFor(&leg, &flipped)
 	x.book(tick, &leg, &flipped, &norm)
+	// uint128 value = flipped_.toUint128(): the OrderFlipped event's, checked
+	fp.ToUint128(&flipped)
 	return flipped, kept
 }
 
@@ -93,6 +95,9 @@ func (x *call) readPotLeg(isToken0 bool, tick int32) (leg flipLeg) {
 //
 // port of UniPoolPairFlip._book.
 func (x *call) book(tick int32, leg *flipLeg, amount, norm *uint256.Int) {
+	if amount.IsZero() {
+		return
+	}
 	side := sideOf(leg.IsToken0)
 	t := &x.s.Token[side]
 	// side.orderBalance = (uint256(side.orderBalance) + amount).toUint128()
@@ -112,12 +117,18 @@ func (x *call) book(tick int32, leg *flipLeg, amount, norm *uint256.Int) {
 	e.Populated = true
 	e.Dead.Tag = execmath.SlotOpen | execmath.SlotPot
 	if fresh {
+		b.assertLiveSlot()
 		e.Dead.Tag |= execmath.SlotFresh
 		// a drained slot's stale accumulator and plain norm are zeroed, unless it drained FRESH: both are zero
-		b.YieldFillAcc.Clear()
-		b.OrderFixedNorm.Clear()
+		if leg.Tag == execmath.SlotDrained {
+			b.clearDrained()
+		}
 	} else {
-		b.FilledYieldValue = fp.Add(&b.FilledYieldValue, amount)
+		b.joinPot(amount)
+		// State.emitExecBucket's reads that can revert (Slot._bucketData): the live-slot assert and the checked
+		// orderFixedNorm + potNorm; the event itself is not modelled
+		b.assertLiveSlot()
+		fp.Add(&b.OrderFixedNorm, &b.PotNorm)
 	}
 }
 

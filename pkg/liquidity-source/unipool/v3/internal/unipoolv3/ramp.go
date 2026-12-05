@@ -53,7 +53,9 @@ func (x *call) currentAGammaAndD() (ann, gamma, d uint256.Int) {
 	p := &x.s.Pair
 	ann, gamma = x.rampedAGamma()
 	d = p.InvariantD
-	if d.IsZero() || (ann.Uint64() == p.InvariantDAnn && gamma.Uint64() == p.InvariantDGamma&^checkpointUnsolved) {
+	// if (d_ == 0 || (ann_ == s.invariantDAnn && gamma_ == (s.invariantDGamma & ~CHECKPOINT_UNSOLVED))): uint256 compares
+	stampAnn, stampGamma := word(p.InvariantDAnn), word(p.InvariantDGamma&^checkpointUnsolved)
+	if d.IsZero() || (ann.Eq(&stampAnn) && gamma.Eq(&stampGamma)) {
 		return ann, gamma, d
 	}
 	value0, value1 := x.committedValues()
@@ -82,7 +84,8 @@ func (x *call) committedValues() (value0, value1 uint256.Int) {
 // port of UniPoolPairRamp._solvedCheckpoint.
 func (x *call) solvedCheckpoint(ann, gamma *uint256.Int) uint256.Int {
 	p := &x.s.Pair
-	if ann.Uint64() == p.InvariantDAnn && gamma.Uint64() == p.InvariantDGamma {
+	stampAnn, stampGamma := word(p.InvariantDAnn), word(p.InvariantDGamma)
+	if ann.Eq(&stampAnn) && gamma.Eq(&stampGamma) {
 		return p.InvariantD
 	}
 	return zero

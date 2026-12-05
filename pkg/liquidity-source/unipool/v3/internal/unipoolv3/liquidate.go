@@ -17,8 +17,8 @@ import (
 
 // The preamble's bounds.
 const (
-	// liquidationBudget is PREAMBLE_LIQUIDATION_ITER: the tick budget of the preamble's settle.
-	liquidationBudget uint64 = 64
+	// preambleLiquidationIter is PREAMBLE_LIQUIDATION_ITER: the tick budget of the preamble's settle.
+	preambleLiquidationIter = 64
 	// preambleLiquidationPasses is PREAMBLE_LIQUIDATION_PASSES: the passes of the bounded convergence.
 	preambleLiquidationPasses = 8
 )
@@ -29,14 +29,18 @@ const (
 	minInt24 int32 = -1 << 23
 )
 
-// liquidationResult is UniPoolTypes.LiquidationResult. The uint128 fields are uint256.Int
-// below 2^128; their `+=` are checked at 128 bits (add128).
+// liquidationBudget is the preamble's tick budget as the uint256 the walks compare against. Read only.
+var liquidationBudget = word(preambleLiquidationIter)
+
+// liquidationResult is UniPoolTypes.LiquidationResult, but the position counts no swap reads. The uint128 fields are
+// uint256.Int below 2^128; their `+=` are checked at 128 bits (add128).
 type liquidationResult struct {
-	LiquidatedTicks                                                                  uint64      // both sides'
+	LiquidatedTicks0, LiquidatedTicks1                                               uint256.Int
 	TotalAmount0, TotalAmount1, TotalCollateral0, TotalCollateral1                   uint256.Int // uint128
 	TotalLentCollateral0, TotalLentCollateral1, CollateralShares0, CollateralShares1 uint256.Int // uint128
 	Reserve0, Reserve1                                                               uint256.Int // uint128
 	DebtBefore0, DebtBefore1                                                         uint256.Int
+	FrontLoss0, FrontLoss1                                                           uint256.Int // uint128
 	Parked0, Parked1                                                                 bool
 }
 
@@ -124,7 +128,8 @@ type planSolves struct {
 func (x *call) stabilizeEntryFencedOut(isToken0Out bool) {
 	x.updateState()
 	res := x.liquidateUntilStable()
-	if res.LiquidatedTicks >= liquidationBudget {
+	spent := fp.Add(&res.LiquidatedTicks0, &res.LiquidatedTicks1)
+	if !spent.Lt(&liquidationBudget) {
 		res.Parked0, res.Parked1 = false, false
 		x.parkTicksDueAtCommit(&res)
 	}
@@ -143,7 +148,7 @@ func (x *call) stabilizeEntryFencedOut(isToken0Out bool) {
 // the re-solve.
 //
 // port of UniPoolPairLiquidate._liquidate.
-func (x *call) liquidate(maxIter uint64, entry entryTicks, settled *curveSolve) (result liquidationResult,
+func (x *call) liquidate(maxIter *uint256.Int, entry entryTicks, settled *curveSolve) (result liquidationResult,
 	unpriceable bool) {
 	result.Reserve0 = x.s.Token[0].PricingReserve
 	result.Reserve1 = x.s.Token[1].PricingReserve
@@ -188,20 +193,24 @@ func (x *call) settleUntilStable(entry entryTicks) (result liquidationResult) {
 		result.Parked0, result.Parked1 = work0, work1
 		return result
 	}
-	result, unpriceable := x.liquidate(liquidationBudget, entry, &solves.Settled)
-	if result.LiquidatedTicks >= liquidationBudget {
+	budget := &liquidationBudget
+	result, unpriceable := x.liquidate(budget, entry, &solves.Settled)
+	spent := fp.Add(&result.LiquidatedTicks0, &result.LiquidatedTicks1)
+	if !spent.Lt(budget) {
 		result.Parked0, result.Parked1 = true, true
-	} else if result.LiquidatedTicks != 0 {
+	} else if !spent.IsZero() {
 		idle := false
 		for pass := 1; pass < preambleLiquidationPasses; pass++ {
-			admitted := result.LiquidatedTicks
-			passUnpriceable := x.foldPass(&result, liquidationBudget-admitted, &solves)
-			if result.LiquidatedTicks == admitted {
+			admitted := spent
+			left := fp.Sub(budget, &spent)
+			passUnpriceable := x.foldPass(&result, &left, &solves)
+			spent = fp.Add(&result.LiquidatedTicks0, &result.LiquidatedTicks1)
+			if spent.Eq(&admitted) {
 				idle = true
 				break
 			}
 			unpriceable = passUnpriceable
-			if result.LiquidatedTicks >= liquidationBudget {
+			if !spent.Lt(budget) {
 				break
 			}
 		}
@@ -218,13 +227,24 @@ func (x *call) settleUntilStable(entry entryTicks) (result liquidationResult) {
 }
 
 // foldPass runs one further pass at the plan's second-pass thresholds (where the commit holds their reserves) and
-// folds its tick counts into the running accumulator; the park flags are the last walk's. It reports whether that pass's
+// folds its legs into the running accumulator; the park flags are the last walk's. It reports whether that pass's
 // committed state failed the re-solve (meaningful only when it settled a tick).
 //
 // port of UniPoolPairLiquidate._foldPass.
-func (x *call) foldPass(result *liquidationResult, maxIter uint64, solves *planSolves) bool {
+func (x *call) foldPass(result *liquidationResult, maxIter *uint256.Int, solves *planSolves) bool {
 	second, unpriceable := x.liquidate(maxIter, x.rebasedEntry(solves), &solves.Settled)
-	result.LiquidatedTicks += second.LiquidatedTicks
+	result.LiquidatedTicks0 = fp.Add(&result.LiquidatedTicks0, &second.LiquidatedTicks0)
+	result.LiquidatedTicks1 = fp.Add(&result.LiquidatedTicks1, &second.LiquidatedTicks1)
+	result.TotalAmount0 = add128(&result.TotalAmount0, &second.TotalAmount0)
+	result.TotalAmount1 = add128(&result.TotalAmount1, &second.TotalAmount1)
+	result.TotalCollateral0 = add128(&result.TotalCollateral0, &second.TotalCollateral0)
+	result.TotalCollateral1 = add128(&result.TotalCollateral1, &second.TotalCollateral1)
+	result.TotalLentCollateral0 = add128(&result.TotalLentCollateral0, &second.TotalLentCollateral0)
+	result.TotalLentCollateral1 = add128(&result.TotalLentCollateral1, &second.TotalLentCollateral1)
+	result.CollateralShares0 = add128(&result.CollateralShares0, &second.CollateralShares0)
+	result.CollateralShares1 = add128(&result.CollateralShares1, &second.CollateralShares1)
+	result.FrontLoss0 = add128(&result.FrontLoss0, &second.FrontLoss0)
+	result.FrontLoss1 = add128(&result.FrontLoss1, &second.FrontLoss1)
 	result.Parked0 = second.Parked0
 	result.Parked1 = second.Parked1
 	return unpriceable
@@ -429,7 +449,7 @@ func seniorGrowth(reserveShares, totalSupplyShares, supplyIndex, seniorPrincipal
 // the walk's ledger; it returns the last tick it settled, int24.max when none.
 //
 // port of UniPoolPairLiquidate._processLiquidation.
-func (x *call) processLiquidation(isToken0 bool, maxIter uint64, currentTick int32, armed bool,
+func (x *call) processLiquidation(isToken0 bool, maxIter *uint256.Int, currentTick int32, armed bool,
 	result *liquidationResult) (lastLiquidatedTick int32) {
 	lastLiquidatedTick = maxInt24
 	side := sideOf(isToken0)
@@ -597,20 +617,27 @@ func projectedFrontLoss(gate *gateContext, principalRemoved, scaledDebtRemoved *
 // folds the walk into result.
 //
 // port of UniPoolPairLiquidate._liquidateTicksLoop.
-func (x *call) liquidateTicksLoop(side uint8, gate *gateContext, maxIter uint64, due LoanGrid,
+func (x *call) liquidateTicksLoop(side uint8, gate *gateContext, maxIter *uint256.Int, due LoanGrid,
 	effects *liquidationEffects, result *liquidationResult) (lastLiquidatedTick int32) {
 	lastLiquidatedTick = maxInt24
 	parked := false
-	var n uint64
+	var iterations uint256.Int
+	settled := 0
 	for i := range due {
-		if (n != 0 && n >= maxIter) || !x.processTickLiquidation(gate, &due[i].Data, effects) {
+		if !iterations.IsZero() && !iterations.Lt(maxIter) {
+			parked = true
+			break
+		}
+		if !x.processTickLiquidation(gate, &due[i].Data, effects) {
 			parked = true
 			break
 		}
 		lastLiquidatedTick = due[i].Tick
-		n++
+		// iterations.rawAdd(1): unchecked
+		iterations.AddUint64(&iterations, 1)
+		settled = i + 1
 	}
-	x.s.Loans[side] = x.s.Loans[side][n:]
+	x.s.Loans[side] = x.s.Loans[side][settled:]
 	if parked {
 		if gate.IsToken0 {
 			result.Parked0 = true
@@ -618,7 +645,7 @@ func (x *call) liquidateTicksLoop(side uint8, gate *gateContext, maxIter uint64,
 			result.Parked1 = true
 		}
 	}
-	updateStateAndResult(gate.IsToken0, n, effects, result)
+	updateStateAndResult(gate.IsToken0, &iterations, effects, result)
 	return lastLiquidatedTick
 }
 
@@ -628,23 +655,27 @@ func (x *call) liquidateTicksLoop(side uint8, gate *gateContext, maxIter uint64,
 //
 // port of UniPoolPairLiquidate._computeStableLiquidation.
 func (x *call) computeStableLiquidation(result *liquidationResult, entry entryTicks) (pass previewPass) {
+	maxIter := &liquidationBudget
 	pass = x.seedPreview()
-	x.computePreviewPass(liquidationBudget, entry, result, &pass)
+	x.computePreviewPass(maxIter, entry, result, &pass)
 	if pass.Last0 == maxInt24 && pass.Last1 == maxInt24 {
 		return pass
 	}
-	if result.LiquidatedTicks >= liquidationBudget {
+	spent := fp.Add(&result.LiquidatedTicks0, &result.LiquidatedTicks1)
+	if !spent.Lt(maxIter) {
 		return pass
 	}
 	idle := false
 	for p := 1; p < preambleLiquidationPasses; p++ {
-		admitted := result.LiquidatedTicks
-		x.computePreviewPass(liquidationBudget-admitted, x.rebasedEntryTicks(result, &pass, p == 1), result, &pass)
-		if result.LiquidatedTicks == admitted {
+		admitted := spent
+		left := fp.Sub(maxIter, &spent)
+		x.computePreviewPass(&left, x.rebasedEntryTicks(result, &pass, p == 1), result, &pass)
+		spent = fp.Add(&result.LiquidatedTicks0, &result.LiquidatedTicks1)
+		if spent.Eq(&admitted) {
 			idle = true
 			break
 		}
-		if result.LiquidatedTicks >= liquidationBudget {
+		if !spent.Lt(maxIter) {
 			break
 		}
 	}
@@ -680,7 +711,7 @@ func (x *call) seedPreview() (pass previewPass) {
 // computePreviewPass is one previewed pass: both walks, then the commit's twin.
 //
 // port of UniPoolPairLiquidate._computePreviewPass.
-func (x *call) computePreviewPass(maxIter uint64, entry entryTicks, result *liquidationResult, pass *previewPass) {
+func (x *call) computePreviewPass(maxIter *uint256.Int, entry entryTicks, result *liquidationResult, pass *previewPass) {
 	effects0, effects1 := x.computePreviewWalks(maxIter, entry, result, pass)
 	previewCommit(result, pass, &effects0, &effects1)
 }
@@ -690,7 +721,7 @@ func (x *call) computePreviewPass(maxIter uint64, entry entryTicks, result *liqu
 // nothing. A side previewing nothing carries its resume point.
 //
 // port of UniPoolPairLiquidate._computePreviewWalks.
-func (x *call) computePreviewWalks(maxIter uint64, entry entryTicks, result *liquidationResult,
+func (x *call) computePreviewWalks(maxIter *uint256.Int, entry entryTicks, result *liquidationResult,
 	pass *previewPass) (effects0, effects1 liquidationEffects) {
 	if pass.ArmedWork && !entry.Priced0 && !entry.Priced1 {
 		pass.LeftDomain = true
@@ -715,7 +746,7 @@ func (x *call) computePreviewWalks(maxIter uint64, entry entryTicks, result *liq
 }
 
 // previewCommit is the view twin of the commit's phases 2 and 3: both sides' settle and seizure credits, then both
-// junior write-downs, on the previewed reserves and the carried projections.
+// junior write-downs, on the previewed reserves and the carried projections; the front write-offs land in result.
 //
 // port of UniPoolPairLiquidate._previewCommit.
 func previewCommit(result *liquidationResult, pass *previewPass, effects0, effects1 *liquidationEffects) {
@@ -736,11 +767,16 @@ func previewCommit(result *liquidationResult, pass *previewPass, effects0, effec
 		projectSettledSide(&pass.P1, effects1)
 		projectSeizedCollateral(&pass.P0, effects1)
 	}
+	var frontLoss uint256.Int
 	if liq0 {
-		result.Reserve0 = previewWriteDown(&pass.P0, &result.Reserve0, &debtBefore0, &effects0.DecreaseBorrowedReserve)
+		result.Reserve0, frontLoss = previewWriteDown(&pass.P0, &result.Reserve0, &debtBefore0,
+			&effects0.DecreaseBorrowedReserve)
+		result.FrontLoss0 = add128(&result.FrontLoss0, &frontLoss)
 	}
 	if liq1 {
-		result.Reserve1 = previewWriteDown(&pass.P1, &result.Reserve1, &debtBefore1, &effects1.DecreaseBorrowedReserve)
+		result.Reserve1, frontLoss = previewWriteDown(&pass.P1, &result.Reserve1, &debtBefore1,
+			&effects1.DecreaseBorrowedReserve)
+		result.FrontLoss1 = add128(&result.FrontLoss1, &frontLoss)
 	}
 }
 
@@ -796,22 +832,24 @@ func projectSeizedCollateral(p *sideProjection, effects *liquidationEffects) {
 }
 
 // previewWriteDown is the view twin of the commit's junior write-down: the reserve after the dead-interest charge,
-// the front write-off and the claim cap; it settles the projection's cut, shares, dust and front for the next pass.
+// the front write-off and the claim cap, and the front written off; it settles the projection's cut, shares, dust
+// and front for the next pass.
 //
 // port of UniPoolPairLiquidate._previewWriteDown.
-func previewWriteDown(p *sideProjection, reserve, debtBefore, principalRemoved *uint256.Int) uint256.Int {
+func previewWriteDown(p *sideProjection, reserve, debtBefore, principalRemoved *uint256.Int) (reserve_,
+	frontLoss uint256.Int) {
 	pricingReserve, surviving, loss := previewCharge(p, reserve, debtBefore, principalRemoved)
 	retainable := projectedRetainableFront(p, &surviving)
 	frontedAfter := fp.Min(&p.FrontedYield, &retainable)
 	written := fp.Sub(&p.FrontedYield, &frontedAfter)
-	frontLoss := fp.ToUint128(&written)
+	frontLoss = fp.ToUint128(&written)
 	afterFront := fp.ZeroFloorSub(&pricingReserve, &frontLoss)
 	capped := projectJuniorLoss(p, &afterFront, &loss)
-	after := fp.ToUint128(&capped)
-	moved := fp.Sub(reserve, &after)
+	reserve_ = fp.ToUint128(&capped)
+	moved := fp.Sub(reserve, &reserve_)
 	moved = fp.ZeroFloorSub(&moved, &frontLoss)
 	p.FrontedYield = fp.ZeroFloorSub(&frontedAfter, &moved)
-	return after
+	return reserve_, frontLoss
 }
 
 // projectedRetainableFront is retainableFront off a side projection.
@@ -870,7 +908,7 @@ func projectJuniorLoss(p *sideProjection, pricingReserve, loss *uint256.Int) uin
 // last previewed tick (int24.max when none) and its effects.
 //
 // port of UniPoolPairLiquidate._computeLiquidation.
-func (x *call) computeLiquidation(isToken0 bool, maxIter uint64, currentTick int32, armed bool,
+func (x *call) computeLiquidation(isToken0 bool, maxIter *uint256.Int, currentTick int32, armed bool,
 	result *liquidationResult, pass *previewPass) (lastTick int32, effects liquidationEffects) {
 	lastTick = maxInt24
 	side := sideOf(isToken0)
@@ -891,18 +929,22 @@ func (x *call) computeLiquidation(isToken0 bool, maxIter uint64, currentTick int
 // computeTicksLoop is the view twin of liquidateTicksLoop, stop for stop.
 //
 // port of UniPoolPairLiquidate._computeTicksLoop.
-func computeTicksLoop(gate *gateContext, maxIter uint64, due LoanGrid, effects *liquidationEffects,
+func computeTicksLoop(gate *gateContext, maxIter *uint256.Int, due LoanGrid, effects *liquidationEffects,
 	result *liquidationResult) (lastTick int32) {
 	lastTick = maxInt24
-	var n uint64
+	var iterations uint256.Int
 	for i := range due {
-		if (n != 0 && n >= maxIter) || !computeTickLiquidation(gate, &due[i].Data, effects) {
+		if !iterations.IsZero() && !iterations.Lt(maxIter) {
+			break
+		}
+		if !computeTickLiquidation(gate, &due[i].Data, effects) {
 			break
 		}
 		lastTick = due[i].Tick
-		n++
+		// unchecked { iterations++; }: wraps
+		iterations.AddUint64(&iterations, 1)
 	}
-	updateStateAndResult(gate.IsToken0, n, effects, result)
+	updateStateAndResult(gate.IsToken0, &iterations, effects, result)
 	return lastTick
 }
 
@@ -945,9 +987,8 @@ func (x *call) outOfRatioOrientationTick(isToken0 bool, result *liquidationResul
 // collateral reserve credited (checked), the tick count.
 //
 // port of UniPoolPairLiquidate._updateStateAndResult.
-func updateStateAndResult(isToken0 bool, liquidatedTicks uint64, effects *liquidationEffects,
+func updateStateAndResult(isToken0 bool, liquidatedTicks *uint256.Int, effects *liquidationEffects,
 	result *liquidationResult) {
-	result.LiquidatedTicks += liquidatedTicks
 	if isToken0 {
 		result.TotalAmount0 = add128(&result.TotalAmount0, &effects.DecreaseBorrowedReserve)
 		result.TotalCollateral1 = add128(&result.TotalCollateral1, &effects.IncreaseCollateralReserve)
@@ -957,6 +998,7 @@ func updateStateAndResult(isToken0 bool, liquidatedTicks uint64, effects *liquid
 		clamped := fp.ZeroFloorSub(&result.Reserve0, &effects.DecreaseBorrowedReserve)
 		result.Reserve0 = low128(&clamped)
 		result.Reserve1 = add128(&result.Reserve1, &effects.IncreaseCollateralReserve)
+		result.LiquidatedTicks0 = fp.Add(&result.LiquidatedTicks0, liquidatedTicks)
 		return
 	}
 	result.TotalAmount1 = add128(&result.TotalAmount1, &effects.DecreaseBorrowedReserve)
@@ -966,6 +1008,7 @@ func updateStateAndResult(isToken0 bool, liquidatedTicks uint64, effects *liquid
 	clamped := fp.ZeroFloorSub(&result.Reserve1, &effects.DecreaseBorrowedReserve)
 	result.Reserve1 = low128(&clamped)
 	result.Reserve0 = add128(&result.Reserve0, &effects.IncreaseCollateralReserve)
+	result.LiquidatedTicks1 = fp.Add(&result.LiquidatedTicks1, liquidatedTicks)
 }
 
 // computeTickLiquidation accumulates one tick's effects once the gate admits it (the view twin of
@@ -1021,7 +1064,9 @@ func settleTickLedger(tickScaledDebt *uint256.Int, effects *liquidationEffects) 
 			&unpaidInterestAfter)
 	}
 	floor := fp.Add(&effects.RealizedFeeBefore, &unrealizedCutAfter)
-	effects.ProtocolFeesAccumulated = fp.Min(&effects.ProtocolFeesAccumulated, &floor)
+	// effects.protocolFeesAccumulated = uint128(min(uint256(feeBefore), effects.realizedFeeBefore + unrealizedCutAfter))
+	kept := fp.Min(&effects.ProtocolFeesAccumulated, &floor)
+	effects.ProtocolFeesAccumulated = low128(&kept)
 }
 
 // writeWalkLedger stores the walk's running ledger once, at its end: the borrowed side's scaledBorrow and fee pot,
@@ -1037,15 +1082,24 @@ func (x *call) writeWalkLedger(side, collateralSide uint8, effects *liquidationE
 	c.CollateralBalance = low128(&released)
 }
 
-// add128 is Solidity's checked `a + b` on two uint128 operands.
-func add128(a, b *uint256.Int) uint256.Int { return addBits(a, b, 128) }
-
-// addBits is Solidity's checked `a + b` on two operands of bits bits: Panic(0x11) past the type.
-func addBits(a, b *uint256.Int, bits int) (z uint256.Int) {
-	if z.Add(a, b).BitLen() > bits {
+// add128 is Solidity's checked `a + b` on two uint128 operands: Panic(0x11) past type(uint128).max.
+func add128(a, b *uint256.Int) uint256.Int {
+	var z uint256.Int
+	z.Add(a, b)
+	if z[2] != 0 || z[3] != 0 {
 		revert.Throw(revert.Panic(revert.PanicOverflow))
 	}
 	return z
+}
+
+// checkedAddBits is Solidity's checked `a + b` in a uintN type (N = bits < 256): Panic(0x11) when the sum needs more
+// than bits bits. a and b are values of that type.
+func checkedAddBits(a, b *uint256.Int, bits int) uint256.Int {
+	sum := fp.Add(a, b)
+	if sum.BitLen() > bits {
+		revert.Throw(revert.Panic(revert.PanicOverflow))
+	}
+	return sum
 }
 
 // low128 is the explicit `uint128(x)`: the low 128 bits.

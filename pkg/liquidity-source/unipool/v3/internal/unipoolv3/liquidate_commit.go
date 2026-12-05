@@ -10,9 +10,11 @@ import (
 // UniPoolPairLiquidateCommit: what a finished liquidation walk writes.
 
 // commitLiquidation commits a pass in phases: both sides' reserves, then each walking side's settled ledger and the
-// seizure credit on the other side, then each walking side's junior write-down off the settled ledger.
+// seizure credit on the other side, then each walking side's junior write-down off the settled ledger, its front loss
+// folded into result.
 //
-// port of UniPoolPairLiquidateCommit.commit.
+// port of UniPoolPairLiquidateCommit.commit: an external library function, whose returned copy of result its caller
+// assigns back; writing result in place is the same.
 func (x *call) commitLiquidation(lastLiqTick0, lastLiqTick1 int32, result *liquidationResult) {
 	liq0 := lastLiqTick0 != maxInt24
 	liq1 := lastLiqTick1 != maxInt24
@@ -27,10 +29,12 @@ func (x *call) commitLiquidation(lastLiqTick0, lastLiqTick1 int32, result *liqui
 		x.creditSeizedCollateral(0, &result.TotalCollateral0, &result.TotalLentCollateral0, &result.CollateralShares0)
 	}
 	if liq0 {
-		x.commitJuniorWriteDown(0, &result.DebtBefore0, &result.TotalAmount0)
+		frontLoss := x.commitJuniorWriteDown(0, &result.DebtBefore0, &result.TotalAmount0)
+		result.FrontLoss0 = add128(&result.FrontLoss0, &frontLoss)
 	}
 	if liq1 {
-		x.commitJuniorWriteDown(1, &result.DebtBefore1, &result.TotalAmount1)
+		frontLoss := x.commitJuniorWriteDown(1, &result.DebtBefore1, &result.TotalAmount1)
+		result.FrontLoss1 = add128(&result.FrontLoss1, &frontLoss)
 	}
 }
 
@@ -62,24 +66,25 @@ func (x *call) creditSeizedCollateral(side uint8, seizedCollateral, lentSeized, 
 }
 
 // commitJuniorWriteDown is one side's phase-3 commit on the settled ledger: the cut settled first, then the front
-// write-off, the dead-interest charge and the junior write-down.
+// write-off, the dead-interest charge and the junior write-down. It returns the front loss.
 //
 // port of UniPoolPairLiquidateCommit._commitJuniorWriteDown.
-func (x *call) commitJuniorWriteDown(side uint8, debtBefore, principalRemoved *uint256.Int) {
+func (x *call) commitJuniorWriteDown(side uint8, debtBefore, principalRemoved *uint256.Int) (frontLoss uint256.Int) {
 	t := &x.s.Token[side]
 	debtAfter := supplyindex.AggregateDebt(&t.ScaledBorrow, &t.InterestMultiplier)
 	deadCut := x.settleUnrealizedCut(side, &debtAfter, debtBefore, principalRemoved)
-	x.chargeAndWriteDown(side, &debtAfter, debtBefore, principalRemoved, &deadCut)
+	return x.chargeAndWriteDown(side, &debtAfter, debtBefore, principalRemoved, &deadCut)
 }
 
 // chargeAndWriteDown is the front write-off, the dead-interest charge and the junior write-down, then the booking of
-// the reserve they moved off the curve beyond the front loss.
+// the reserve they moved off the curve beyond the front loss. It returns the front loss.
 //
 // port of UniPoolPairLiquidateCommit._chargeAndWriteDown.
-func (x *call) chargeAndWriteDown(side uint8, debtAfter, debtBefore, principalRemoved, deadCut *uint256.Int) {
+func (x *call) chargeAndWriteDown(side uint8, debtAfter, debtBefore, principalRemoved, deadCut *uint256.Int) (
+	frontLoss uint256.Int) {
 	t := &x.s.Token[side]
 	reserveBefore := t.PricingReserve
-	frontLoss := x.writeOffFront(side, debtAfter)
+	frontLoss = x.writeOffFront(side, debtAfter)
 	x.chargeDeadSupplierInterest(side, debtAfter, debtBefore, principalRemoved, deadCut, &frontLoss)
 	pricingReserve := fp.ZeroFloorSub(&t.PricingReserve, &frontLoss)
 	loss := passLoss(debtBefore, debtAfter, &t.TotalBorrowed, principalRemoved, deadCut)
@@ -87,6 +92,7 @@ func (x *call) chargeAndWriteDown(side uint8, debtAfter, debtBefore, principalRe
 	moved := fp.Sub(&reserveBefore, &t.PricingReserve)
 	held := fp.ZeroFloorSub(&moved, &frontLoss)
 	x.bookHeldReserve(side, &held)
+	return frontLoss
 }
 
 // absorbJuniorLoss commits juniorLoss to one side's reserve, share and dust ledgers.

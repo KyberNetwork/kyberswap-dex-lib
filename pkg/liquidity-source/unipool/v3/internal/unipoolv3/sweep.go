@@ -114,6 +114,14 @@ type subBucketFill struct {
 	FlowUsed      uint256.Int
 }
 
+// tickAt is the memory array read ticks[i], Panic(0x32) past its length as Solidity's bounds check reverts.
+func tickAt(ticks []int32, i uint64) int32 {
+	if i >= uint64(len(ticks)) {
+		revert.Throw(revert.Panic(revert.PanicArrayIndex))
+	}
+	return ticks[i]
+}
+
 // sweep fills the better-priced resting walls of the OUT grid at their static B (the stale prefix, then the in-path
 // walls the split plan picks) on the taker's net budget, and prices the rest on the curve; it writes the fills into the
 // state and returns the result the swap commits.
@@ -254,13 +262,15 @@ func isStale(ctx *sweepCtx, b *uint256.Int) bool {
 //
 // port of UniPoolPairSweep._runFillLoop.
 func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, p *sweepPass) {
-	var k int
+	// the ticks the collection wrote: the assembly shortens the array to them
+	nTicks := uint64(len(ticks))
+	var k uint64
 	var b uint256.Int
-	for ; k < len(ticks); k++ {
+	for ; k < nTicks; k++ {
 		if p.InRemaining.IsZero() {
 			return // budget spent: the remaining collected walls stay resting
 		}
-		b = tickmath.PriceAtTick(ticks[k], ctx.Grid)
+		b = tickmath.PriceAtTick(tickAt(ticks, k), ctx.Grid)
 		if !isStale(ctx, &b) {
 			break
 		}
@@ -268,17 +278,17 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, p *sweepPas
 		if k == 0 && !x.prepareDeliveryBudgets(side, ctx, p) {
 			return
 		}
-		x.fillTick(ctx, side, ticks[k], &b, p)
+		x.fillTick(ctx, side, tickAt(ticks, k), &b, p)
 	}
-	if k == len(ticks) || p.InRemaining.IsZero() {
+	if k == nTicks || p.InRemaining.IsZero() {
 		return
 	}
 
 	if !x.planCleared(ctx, side, &b, k, p) {
 		return
 	}
-	ticks = ticks[k:]
-	kStar, posInput, yFinal, netFinal := x.planSplit(*ctx, side, ticks, *p)
+	// planSplit is a public library function: ctx and p reach it as ABI copies
+	kStar, posInput, yFinal, netFinal := x.planSplit(*ctx, side, ticks, k, nTicks, *p)
 	if kStar == 0 {
 		return
 	}
@@ -286,14 +296,14 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, p *sweepPas
 	trueBudget := p.InRemaining
 	// flow sentinel: pre-boundary fills reproduce the projection's UNBOUNDED_FLOW exactly
 	p.InRemaining = unboundedFlow
-	for _, tick := range ticks[:kStar-1] {
-		x.fillTickAtB(ctx, side, tick, p)
+	for j := uint64(0); j+1 < kStar; j++ {
+		x.fillTickAtB(ctx, side, tickAt(ticks, k+j), p)
 	}
 	// p.inRemaining = trueBudget - (UNBOUNDED_FLOW - p.inRemaining) - posInput
 	used := fp.Sub(&unboundedFlow, &p.InRemaining)
 	rest := fp.Sub(&trueBudget, &used)
 	p.InRemaining = fp.Sub(&rest, &posInput)
-	x.fillTickAtB(ctx, side, ticks[kStar-1], p)
+	x.fillTickAtB(ctx, side, tickAt(ticks, k+kStar-1), p)
 	p.InRemaining = fp.Add(&p.InRemaining, &posInput)
 	// the plan solved this very residual's get_y on p.reserveD: the leg prices on that solve
 	if !yFinal.IsZero() && p.InRemaining.Eq(&netFinal) {
@@ -316,7 +326,7 @@ func applyCurveSegmentAtY(ctx *sweepCtx, p *sweepPass, net, y *uint256.Int) {
 // and an empty stale prefix's budget read finding nothing to deliver.
 //
 // port of UniPoolPairSweep._planCleared.
-func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, start int, p *sweepPass) bool {
+func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, start uint64, p *sweepPass) bool {
 	x.work.Plans++
 	if stopsShort(ctx, p, startPrice) {
 		return false
@@ -466,7 +476,7 @@ func (x *call) priceSubBucket(ctx *sweepCtx, side uint8, sb *SubBucket, b *uint2
 	f.NewFactor, f.FullyConsumed = computeLegConsumption(bucket, o, isLent, &f.Factor)
 	// a LENT sub-bucket consumed whole leaves no member resting: its whole custody mirror leaves with the fill
 	if isLent && f.FullyConsumed {
-		o.CustodyDebit = bucket.FilledYieldValue
+		o.CustodyDebit = bucket.custody()
 	}
 	// SUB-QUANTUM GUARD: a LENT dust fill consuming no whole supply share is skipped
 	if isLent && o.SharesConsumed.IsZero() {
@@ -672,9 +682,11 @@ func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, sb *SubBucke
 	out := 1 - side
 	switch {
 	case f.FullyConsumed && (isLent || o.FlippedProceeds.IsZero() || (!f.Fresh && bucket.Count != 0)):
-		// the tick moves to its next version, whose slot is zero
-		x.closeSlot(side, out, bucket, &o.KeptProceeds, &o.CustodyDebit, isLent)
+		// the tick moves to its next version, whose slot is zero; _close writes the retired slot, which the state drops: it
+		// works on the words read before
+		retired := *bucket
 		*sb = SubBucket{}
+		x.closeSlot(side, out, &retired, &o.KeptProceeds, &o.CustodyDebit, isLent)
 	case f.FullyConsumed:
 		// a slot drained FRESH keeps the bit: its plain norm and accumulator stay zero for its reopen
 		sb.Tag = execmath.SlotDrained
@@ -685,7 +697,7 @@ func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, sb *SubBucke
 	default:
 		if f.Fresh {
 			// a FRESH pot keeps no proceeds: the fill writes the custody and factor its tag carried
-			bucket.FilledYieldValue = fp.ZeroFloorSub(&bucket.PotNorm, &o.CustodyDebit)
+			bucket.writeFreshCustody(&o.CustodyDebit)
 			bucket.RemainingFactor = fp.ToUint128(&f.NewFactor)
 			sb.Tag = execmath.SlotOpen | execmath.SlotPot
 		} else {
@@ -722,7 +734,8 @@ func lentDeliveryCap(bucket *ExecBucket, o *orderFill, p *sweepPass, factor *uin
 			room := fp.Add(&budget, &p.UncountedBudget)
 			capacityCap = growthFreeCapacityCap(bucket, &o.YieldValue, &room)
 		} else {
-			residue := fp.ZeroFloorSub(&bucket.FilledYieldValue, &restingPrincipal)
+			custody := bucket.custody()
+			residue := fp.ZeroFloorSub(&custody, &restingPrincipal)
 			capacityCap = lentCapacityCap(o, p, &restingGrowth, &residue)
 		}
 		deliveryCap = fp.Min(&deliveryCap, &capacityCap)
@@ -1010,11 +1023,14 @@ func targetPwad(b, priceScale *uint256.Int) uint256.Int {
 }
 
 // collectCrossedTicks collects the populated ticks of the side's grid from the grid edge, best price first (ascending
-// from minTick when rising, descending from maxTick when falling), at most maxFillTicks, into buf.
+// from minTick when rising, descending from maxTick when falling), at most maxFillTicks, into buf. The bitmap the pair
+// walks maps a tick to 0x807fff − tick, strictly decreasing over the ±TICK_CAP every grid lies in (TickMath._buildGrid),
+// so its walk visits the populated ticks in this order.
 //
 // port of UniPoolPairSweep._collectCrossedTicks.
 func (x *call) collectCrossedTicks(side uint8, rising bool, buf *[hardMaxFillTicks]int32) (ticks []int32) {
 	grid := x.s.Exec[side].Ticks
+	// ticks_ = new int24[](maxFillTicks): the pair's setters keep maxFillTicks within HARD_MAX_FILL_TICKS, buf's length
 	ticks = buf[:0:x.s.Pair.MaxFillTicks]
 	for k := range grid {
 		if !rising {
@@ -1078,7 +1094,8 @@ func growthFreeCapacityCap(bucket *ExecBucket, value, room *uint256.Int) uint256
 	if room.Lt(value) {
 		return *room
 	}
-	if !room.Lt(&bucket.FilledYieldValue) {
+	custody := bucket.custody()
+	if !room.Lt(&custody) {
 		return *room
 	}
 	return fp.SubU(value, 1)

@@ -22,7 +22,8 @@ func (x *call) updateState() {
 	x.accrueSupplyIndex(0, &multiplier0)
 	x.accrueSupplyIndex(1, &multiplier1)
 	x.advanceBand(&elapsed)
-	p.LastUpdateTimestamp = x.now
+	// s.lastUpdateTimestamp = block.timestamp.toUint64()
+	p.LastUpdateTimestamp = fp.ToUint64(&now)
 }
 
 // accrueSupplyIndex books one accrual step of a side: the reset at mNew under the stored multiplier, nothing at an equal
@@ -114,11 +115,12 @@ func (x *call) creditReserveInflow(side uint8, amount, addedFraction *uint256.In
 	t := &x.s.Token[side]
 	shares, newDust, newFraction := supplyindex.FoldReserveInflow(amount, addedFraction, &t.ReserveDust,
 		&t.ReserveDustFraction, &t.SupplyIndex)
-	// uint128 reserveSharesAfter = token.reserveShares + shares.toUint128()
-	shares = fp.ToUint128(&shares)
-	reserveSharesAfter := addBits(&t.ReserveShares, &shares, 128)
-	// uint160 totalSupplySharesAfter = token.totalSupplyShares + uint160(shares)
-	totalSupplySharesAfter := addBits(&t.TotalSupplyShares, &shares, 160)
+	// uint128 reserveSharesAfter = token.reserveShares + shares.toUint128(): a checked uint128 addition
+	shares128 := fp.ToUint128(&shares)
+	reserveSharesAfter := checkedAddBits(&t.ReserveShares, &shares128, 128)
+	// uint160 totalSupplySharesAfter = token.totalSupplyShares + uint160(shares): shares is below 2^128 (checked
+	// above), so the cast keeps it; a checked uint160 addition
+	totalSupplySharesAfter := checkedAddBits(&t.TotalSupplyShares, &shares, 160)
 	reserveDustAfter := fp.ToUint128(&newDust)
 	t.ReserveShares = reserveSharesAfter
 	t.ReserveDust = reserveDustAfter

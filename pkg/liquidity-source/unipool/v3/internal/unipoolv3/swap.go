@@ -103,6 +103,18 @@ func (x *call) swap(isToken0Out bool, amountIn *uint256.Int, res *SwapResult) {
 	x.s.Token[out].BalanceOf.Sub(&x.s.Token[out].BalanceOf, &res.AmountOut)
 	x.s.Token[in].BalanceOf.Add(&x.s.Token[in].BalanceOf, amountIn)
 
+	emitSwap(&sw)
 	// the plan counts in-path walls filled, at most maxFillTicks (a uint16): the cast keeps it whole
 	res.KStar = uint16(sw.Plan)
+}
+
+// emitSwap is the Swap event's two checked expressions, in their order: the maker fee's cast, then wallOut's
+// subtraction. The event is not modelled.
+//
+// port of UniPoolPairSwap._emitSwap.
+func emitSwap(sw *sweepResult) {
+	// d.makerFee = sw.makerFeeReserved.toUint128()
+	fp.ToUint128(&sw.MakerFeeReserved)
+	// d.wallOut = sw.takerOut - sw.residualOut
+	fp.Sub(&sw.TakerOut, &sw.ResidualOut)
 }

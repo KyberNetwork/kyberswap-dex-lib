@@ -32,7 +32,8 @@ func (g *ExecGrid) edit(tick int32) *ExecTick {
 	return &g.Ticks[i]
 }
 
-// due are the ticks up to currentTick, past the last one walked when one was (int24.max: none).
+// due are the ticks up to currentTick, past the last one walked when one was (int24.max: none): the pair's walk searches
+// its bitmap from lastTick + 1, which never wraps (a stored tick is below maxTick, within TICK_CAP < int24.max).
 func (g LoanGrid) due(last, currentTick int32) LoanGrid {
 	for len(g) > 0 && last != maxInt24 && g[0].Tick <= last {
 		g = g[1:]
