@@ -3,35 +3,39 @@ package unipoolv3
 import (
 	"math"
 	"slices"
+	"strings"
+
+	"github.com/holiman/uint256"
 
 	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 )
 
-// gasModel is the gas a swapWithHint call adds to a route by the work the swap counts. It is fitted on swaps of the
-// deployed pairs traced through a route contract, with each input pulled just before its swap and with every input
-// pulled first alike, an over-estimate counted twice an under-estimate: where it misses, it reads slightly low.
+// gasModel is the gas a swapWithHint call adds to a route by the work the swap counts on the path the pair takes with
+// the hint the route sends. It is fitted on swaps of the deployed pairs traced through a route contract, those with each
+// input pulled just before its swap weighing three times those with every input pulled first, an over-estimate counted
+// twice an under-estimate: where it misses, it reads slightly low.
 type gasModel struct {
 	base, logWalls, tickLiquidation, curveRead, spotRead, dynamicFee, collected, plan, boundary float64
 	fill, freshFill, newtonStep, fastPoint, flip, newSlotFlip                                   float64
 
-	// warmWall is what a later swap of the transaction adds for each wall it writes that an earlier swap wrote, and
-	// firstWarmWall what it adds once more when it writes any of them.
+	// warmWall is what a later swap of the transaction adds for each wall it writes that an earlier swap wrote, up to
+	// maxWarmWalls, and firstWarmWall what it adds once more when it writes any of them.
 	warmWall, firstWarmWall float64
 }
 
 var (
-	gasUnhinted = gasModel{base: 215_380, logWalls: 52_620, tickLiquidation: 43_100, curveRead: 30_651,
-		spotRead: -19_176, dynamicFee: 6_703, collected: 1_180, plan: 15_215, boundary: 54_669, fill: 59_770,
-		freshFill: 18_736, newtonStep: 2_555, fastPoint: 5_017, flip: 8_583, newSlotFlip: 18_314,
-		warmWall: -58_020, firstWarmWall: 7_214}
-	gasHinted = gasModel{base: 361_259, tickLiquidation: 27_992, curveRead: 52_584, spotRead: -37_482,
-		dynamicFee: -5_179, collected: 7_859, boundary: 20_141, fill: 38_684, freshFill: -18_790, newtonStep: 1_543,
-		fastPoint: 4_244, flip: 29_492, newSlotFlip: 22_775, warmWall: -23_025, firstWarmWall: -44_623}
+	gasUnhinted = gasModel{base: 221_563, logWalls: 48_561, tickLiquidation: 42_248, curveRead: 28_342,
+		spotRead: -15_974, dynamicFee: 5_208, collected: 987, plan: 16_596, boundary: 47_945, fill: 65_874,
+		freshFill: 25_619, newtonStep: 2_525, fastPoint: 5_126, flip: 14_476, newSlotFlip: 9_864,
+		warmWall: -78_848, firstWarmWall: 20_999}
+	gasHinted = gasModel{base: 345_252, tickLiquidation: 45_463, curveRead: 24_849, spotRead: -8_964,
+		dynamicFee: 5_419, collected: 3_847, boundary: 44_107, fill: 42_720, freshFill: -17_166, newtonStep: 2_138,
+		fastPoint: 5_304, flip: 26_650, newSlotFlip: 24_882, warmWall: -20_587, firstWarmWall: -41_412}
 )
 
-// accrualGas is what the interest accrual adds to either model's gas, fitted with them: each side whose interest
-// accrued, and each side a liquidation plan projected from the accrued state.
-var accrualGas = struct{ side, projection float64 }{side: 16_214, projection: 31_214}
+// accrualGas is what the interest accrual adds to either model's gas, fitted with them: once when any side's interest
+// accrued, each side whose interest accrued, and each side a liquidation plan projected from the accrued state.
+var accrualGas = struct{ once, side, projection float64 }{once: -9_796, side: 20_799, projection: 35_036}
 
 // feeGas is what the fee pots add, measured on the pair's frame: each protocol cut of the interest an accrual books,
 // each of those cuts that writes its side's fee word from zero, and the FeeSync event the pair emits once when the
@@ -40,7 +44,22 @@ var feeGas = struct{ cut, newPot, sync float64 }{cut: 3_457, newPot: 17_100, syn
 
 // laterGas is what a later swap of the transaction on the pair adds to its model's gas, besides the walls the earlier
 // swaps left warm: base for the rest of the storage they left warm, and newWay when none of them swapped this way.
-var laterGas = struct{ base, newWay float64 }{base: -168_282, newWay: 11_492}
+var laterGas = struct{ base, newWay float64 }{base: -169_947, newWay: 12_321}
+
+// maxWarmWalls is the most warm walls the traced later swaps wrote: the discount per warm wall stops there.
+const maxWarmWalls = 20
+
+// tokenSkew is, by token, what the pair's transfer of it out costs over its pull of it in with its two balance reads,
+// on the transaction's first swap on the pair and on a later one; measured on the deployed pairs' tokens. A swap is
+// charged half the skew of its OUT token less half that of its IN token: what both ways cost alike is in the models'
+// base. A pair with a token not listed is charged no skew.
+var tokenSkew = map[string][2]float64{
+	"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": {4_725, -3_775}, // USDC, Ethereum
+	"0xdac17f958d2ee523a2206206994597c13d831ec7": {8_709, -2_091}, // USDT, Ethereum
+	"0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9": {894, -5_606},   // USD₮0, Arbitrum
+	"0x82af49447d8a07e3bd95bd0d56f35241523fbab1": {1_228, -5_272}, // WETH, Arbitrum
+	"0xe7e7e741c23a4767831a56a8c99f522c5ac1e7e7": {4_649, -2_651}, // EV, Arbitrum
+}
 
 // minHint is the fewest walls a hint saves gas for: below it, checking the hint costs more than the search it spares.
 const minHint = 2
@@ -61,14 +80,21 @@ func (t *txSeen) add(info *SwapInfo) {
 	t.walls = append(t.walls[:len(t.walls):len(t.walls)], info.walls...)
 }
 
-// swapGas is the hint to pass to the swap of st, 0 for none, and the hop's gas with it. out is the OUT token's index and
-// tx what the transaction did on the pair before.
-func swapGas(st *sdk.State, tx *txSeen, out uint8, res *sdk.SwapResult) (gas int64, kStar uint16) {
-	m := &gasUnhinted
+// swapGas is the hint to pass to the swap res of amountIn on st at now, 0 for none, and the hop's gas with it: the work
+// of the path the pair takes with that hint. tokens are the pair's two tokens, out the OUT token's index and tx what the
+// transaction did on the pair before.
+func swapGas(st *sdk.State, tx *txSeen, tokens []string, out uint8, amountIn *uint256.Int, now uint64,
+	res *sdk.SwapResult) (gas int64, kStar uint16) {
+	m, w := &gasUnhinted, &res.Work
 	if res.KStar >= minHint {
-		m, kStar = &gasHinted, res.KStar
+		// the hinted swap returns what the unhinted one returns (the tests check it on every recorded swap); a hint whose
+		// path could not be run is not sent
+		if h, err := sdk.SwapExactInHint(st, out == 0, amountIn, now, res.KStar); err == nil &&
+			h.AmountOut.Eq(&res.AmountOut) {
+			m, w, kStar = &gasHinted, &h.Work, res.KStar
+		}
 	}
-	w := &res.Work
+	later := st.Tx.SpotCache.Key.Set
 	g := m.base + m.logWalls*math.Log2(float64(res.KStar)+1) + m.tickLiquidation*float64(w.TickLiquidations) +
 		m.curveRead*float64(w.CurveReads) + m.spotRead*float64(w.SpotReads) + m.dynamicFee*float64(w.DynamicFees) +
 		m.collected*float64(w.Collected) + m.plan*float64(w.Plans) + m.boundary*float64(w.Boundaries) +
@@ -76,10 +102,14 @@ func swapGas(st *sdk.State, tx *txSeen, out uint8, res *sdk.SwapResult) (gas int
 		m.fastPoint*float64(w.CurveSteps.Fast) + m.flip*float64(w.Flips) + m.newSlotFlip*float64(w.NewSlotFlips) +
 		accrualGas.side*float64(w.Accruals) + accrualGas.projection*float64(w.Projections) +
 		feeGas.cut*float64(w.InterestCuts) + feeGas.newPot*float64(w.NewPotCuts)
+	if w.Accruals > 0 {
+		g += accrualGas.once
+	}
 	if w.FeeSyncs > 0 {
 		g += feeGas.sync
 	}
-	if st.Tx.SpotCache.Key.Set {
+	g += skew(tokens, out, later)
+	if later {
 		g += laterGas.base
 		if !tx.swapped[out] {
 			g += laterGas.newWay
@@ -91,8 +121,22 @@ func swapGas(st *sdk.State, tx *txSeen, out uint8, res *sdk.SwapResult) (gas int
 			}
 		}
 		if warm > 0 {
-			g += m.firstWarmWall + m.warmWall*warm
+			g += m.firstWarmWall + m.warmWall*min(warm, maxWarmWalls)
 		}
 	}
 	return executorGas + int64(g), kStar
+}
+
+// skew is half the token skew of the OUT token less half that of the IN token, on a first or a later swap.
+func skew(tokens []string, out uint8, later bool) float64 {
+	o, okOut := tokenSkew[strings.ToLower(tokens[out])]
+	i, okIn := tokenSkew[strings.ToLower(tokens[1-out])]
+	if !okOut || !okIn {
+		return 0
+	}
+	k := 0
+	if later {
+		k = 1
+	}
+	return (o[k] - i[k]) / 2
 }

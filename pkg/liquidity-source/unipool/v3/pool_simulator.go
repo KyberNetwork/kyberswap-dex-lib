@@ -98,7 +98,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if err != nil {
 		return nil, err
 	}
-	gas, kStar := swapGas(s.state, &s.tx, uint8(indexOut), res)
+	gas, kStar := swapGas(s.state, &s.tx, s.Info.Tokens, uint8(indexOut), amountIn, now, res)
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: res.AmountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: res.Fee.ToBig()},
@@ -132,7 +132,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if found.res == nil {
 		return nil, ErrInsufficientLiquidity
 	}
-	gas, kStar := swapGas(s.state, &s.tx, uint8(indexOut), found.res)
+	gas, kStar := swapGas(s.state, &s.tx, s.Info.Tokens, uint8(indexOut), &found.in, now, found.res)
 	result := &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: found.in.ToBig()},
 		Fee:           &pool.TokenAmount{Token: tokenIn, Amount: found.res.Fee.ToBig()},
