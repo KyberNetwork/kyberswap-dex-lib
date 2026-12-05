@@ -1,0 +1,3 @@
+[
+  {"inputs":[{"name":"_pool","type":"address"},{"name":"_sender","type":"address"},{"name":"_amount0In","type":"uint256"},{"name":"_amount1In","type":"uint256"},{"name":"_reserve0","type":"uint256"},{"name":"_reserve1","type":"uint256"}],"name":"getFee","outputs":[{"name":"_fee","type":"uint256"},{"name":"_mevFee","type":"uint256"},{"name":"_toxic","type":"bool"}],"stateMutability":"view","type":"function"}
+]
