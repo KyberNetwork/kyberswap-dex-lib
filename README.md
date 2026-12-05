@@ -40,3 +40,5 @@ and its settings, so an unchanged contract builds to the same file on every mach
 The command also records in `pkg/util/ephemeral/contracts/sources.json` the SHA-256 of each file it
 wrote and of each file the contract was built from. A test checks it without `forge`, so a contract
 file edited by hand, or Solidity changed without a rebuild, fails `go test ./...`.
+
+<!-- probe: fork-PR copilot gate test 2026-12-05 -->
