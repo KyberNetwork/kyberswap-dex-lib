@@ -24,18 +24,18 @@ type gasModel struct {
 }
 
 var (
-	gasUnhinted = gasModel{base: 221_563, logWalls: 48_561, tickLiquidation: 42_248, curveRead: 28_342,
-		spotRead: -15_974, dynamicFee: 5_208, collected: 987, plan: 16_596, boundary: 47_945, fill: 65_874,
-		freshFill: 25_619, newtonStep: 2_525, fastPoint: 5_126, flip: 14_476, newSlotFlip: 9_864,
-		warmWall: -78_848, firstWarmWall: 20_999}
-	gasHinted = gasModel{base: 345_252, tickLiquidation: 45_463, curveRead: 24_849, spotRead: -8_964,
-		dynamicFee: 5_419, collected: 3_847, boundary: 44_107, fill: 42_720, freshFill: -17_166, newtonStep: 2_138,
-		fastPoint: 5_304, flip: 26_650, newSlotFlip: 24_882, warmWall: -20_587, firstWarmWall: -41_412}
+	gasUnhinted = gasModel{base: 218_829, logWalls: 47_168, tickLiquidation: 42_397, curveRead: 29_245,
+		spotRead: -16_965, dynamicFee: 3_169, collected: 992, plan: 16_387, boundary: 48_425, fill: 65_688,
+		freshFill: 28_049, newtonStep: 2_557, fastPoint: 5_033, flip: 13_337, newSlotFlip: 10_011,
+		warmWall: -80_332, firstWarmWall: 22_865}
+	gasHinted = gasModel{base: 341_561, tickLiquidation: 47_210, curveRead: 21_397, spotRead: -6_347,
+		dynamicFee: 5_554, collected: 3_711, boundary: 41_969, fill: 42_041, freshFill: -17_304, newtonStep: 2_308,
+		fastPoint: 5_301, flip: 27_366, newSlotFlip: 23_721, warmWall: -21_891, firstWarmWall: -38_356}
 )
 
 // accrualGas is what the interest accrual adds to either model's gas, fitted with them: once when any side's interest
 // accrued, each side whose interest accrued, and each side a liquidation plan projected from the accrued state.
-var accrualGas = struct{ once, side, projection float64 }{once: -9_796, side: 20_799, projection: 35_036}
+var accrualGas = struct{ once, side, projection float64 }{once: -9_289, side: 20_693, projection: 34_337}
 
 // feeGas is what the fee pots add, measured on the pair's frame: each protocol cut of the interest an accrual books,
 // each of those cuts that writes its side's fee word from zero, and the FeeSync event the pair emits once when the
@@ -44,7 +44,10 @@ var feeGas = struct{ cut, newPot, sync float64 }{cut: 3_457, newPot: 17_100, syn
 
 // laterGas is what a later swap of the transaction on the pair adds to its model's gas, besides the walls the earlier
 // swaps left warm: base for the rest of the storage they left warm, and newWay when none of them swapped this way.
-var laterGas = struct{ base, newWay float64 }{base: -169_947, newWay: 12_321}
+var laterGas = struct{ base, newWay float64 }{base: -167_643, newWay: 12_152}
+
+// priceScaleGas is what either model adds when the swap moves the curve's price scale, fitted with them.
+const priceScaleGas = 6_607
 
 // maxWarmWalls is the most warm walls the traced later swaps wrote: the discount per warm wall stops there.
 const maxWarmWalls = 20
@@ -107,6 +110,9 @@ func swapGas(st *sdk.State, tx *txSeen, tokens []string, out uint8, amountIn *ui
 	}
 	if w.FeeSyncs > 0 {
 		g += feeGas.sync
+	}
+	if !res.Post.Pair.PriceScale.Eq(&st.Pair.PriceScale) {
+		g += priceScaleGas
 	}
 	g += skew(tokens, out, later)
 	if later {
