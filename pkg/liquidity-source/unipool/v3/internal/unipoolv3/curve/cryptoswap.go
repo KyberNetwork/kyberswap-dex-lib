@@ -479,15 +479,12 @@ func cardanoRoot(b, c, e *uint256.Int) uint256.Int {
 	pp = fp.Div(&pp, &twentySeven)
 	pp = fp.FullMulDiv(&pp, &pAbs, &wadSq)
 	delta := fp.Add(&qq, &pp)
-	// sqrtWad(delta) and cbrtWad(qAbs / 2 + s): both products fit by far over the domain of (ann, gamma, xr)
-	dw := fp.Mul(&delta, wad)
-	s := fp.Sqrt(&dw)
+	s := fp.SqrtWad(&delta)
 
 	// u = toInt256(cbrtWad(qAbs / 2 + s)); if (q > 0) u = -u
 	qh := fp.Div(&qAbs, &two)
 	qh = fp.Add(&qh, &s)
-	qh = fp.Mul(&qh, &wadSq)
-	cr := fp.Cbrt(&qh)
+	cr := fp.CbrtWad(&qh)
 	u := fp.ToInt256(&cr)
 	if q.Sign() > 0 {
 		u = fp.Neg(&u)
@@ -652,11 +649,22 @@ func GetFeeRate(midFeePips, outFeePips, feeGamma, x0, x1 *uint256.Int) uint256.I
 	return fp.Div(&n, wad)
 }
 
+// idx is a `uint256[2] memory` index: Panic(0x32) past the array.
+func idx(i uint8) uint8 {
+	if i > 1 {
+		revert.Throw(revert.Panic(revert.PanicArrayIndex))
+	}
+	return i
+}
+
 // GetDynamicFeePips is the dynamic fee for a gross exact-in dx of coin i, on the fee-free post-swap balances at
 // the cached d; an unpriceable post-state is outFeePips.
 //
 // port of CryptoSwapMath._getDynamicFeePips.
 func GetDynamicFeePips(st *State, i uint8, dx, midFeePips, outFeePips, feeGamma *uint256.Int) uint256.Int {
+	if i > 1 {
+		revert.Throw(revert.ErrCryptoSwapInvalidCoin)
+	}
 	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
 	bal[i] = fp.Add(&bal[i], dx)
 	xi := toValueUnit(&bal[i], i, st)
@@ -667,37 +675,63 @@ func GetDynamicFeePips(st *State, i uint8, dx, midFeePips, outFeePips, feeGamma 
 	return GetFeeRate(midFeePips, outFeePips, feeGamma, &xi, &y)
 }
 
+// checkCoins is `if (i == j || i > 1 || j > 1) revert CryptoSwapInvalidCoin()`.
+func checkCoins(i, j uint8) {
+	if i == j || i > 1 || j > 1 {
+		revert.Throw(revert.ErrCryptoSwapInvalidCoin)
+	}
+}
+
 // TryGetDy is the fee-free exact-in leg priced on a D freshly solved from st's reserves (never st.D).
 //
 // port of CryptoSwapMath.tryGetDy.
 func TryGetDy(st *State, i, j uint8, dx *uint256.Int) (uint256.Int, bool) {
+	checkCoins(i, j)
 	d, solved := TrySolveReserveD(st)
 	if !solved {
 		return zero, false
 	}
-	return TryGetDyOn(st, i, j, dx, &d)
+	return tryGetDyAtD(st, i, j, dx, &d)
 }
 
 // TryGetDyOn is TryGetDy on an invariant the caller already solved from st's reserves.
 //
-// port of CryptoSwapMath.tryGetDyOn and _tryGetDyAtD.
-func TryGetDyOn(st *State, i, j uint8, dx, d *uint256.Int) (uint256.Int, bool) {
-	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
-	xi := fp.Add(&bal[i], dx)
-	xi = toValueUnit(&xi, i, st)
-	y, ok := TryGetY(&st.Ann, &st.Gamma, &xi, d)
-	if !ok {
-		return zero, false
-	}
-	return TryDyAtY(st, j, &y)
+// port of CryptoSwapMath.tryGetDyOn.
+func TryGetDyOn(st *State, i, j uint8, dx, reserveD *uint256.Int) (uint256.Int, bool) {
+	checkCoins(i, j)
+	return tryGetDyAtD(st, i, j, dx, reserveD)
 }
 
-// TryDyAtY is the output in coin j of a leg that leaves it at the value balance y.
+// tryGetDyAtD is TryGetDy's pricing on a caller-solved d.
+//
+// port of CryptoSwapMath._tryGetDyAtD.
+func tryGetDyAtD(st *State, i, j uint8, dx, d *uint256.Int) (uint256.Int, bool) {
+	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
+	bal[idx(i)] = fp.Add(&bal[i], dx)
+	xi := toValueUnit(&bal[i], i, st)
+	xj := toValueUnit(&bal[idx(j)], j, st)
+	y, okY := TryGetY(&st.Ann, &st.Gamma, &xi, d)
+	if !okY {
+		return zero, false
+	}
+	if y.Gt(&xj) {
+		return zero, false
+	}
+	diff := fp.Sub(&xj, &y)
+	if diff.IsZero() {
+		return zero, true
+	}
+	dm := fp.Sub(&diff, &one)
+	return fromValueUnit(&dm, j, st), true
+}
+
+// TryDyAtY is tryGetDyAtD on a y the caller solved for the post-leg IN balance and invariant.
 //
 // port of CryptoSwapMath._tryDyAtY.
-func TryDyAtY(st *State, j uint8, y *uint256.Int) (uint256.Int, bool) {
+func TryDyAtY(st *State, i, j uint8, dx, y *uint256.Int) (uint256.Int, bool) {
 	bal := [2]uint256.Int{st.Reserve0, st.Reserve1}
-	xj := toValueUnit(&bal[j], j, st)
+	bal[idx(i)] = fp.Add(&bal[i], dx)
+	xj := toValueUnit(&bal[idx(j)], j, st)
 	if y.Gt(&xj) {
 		return zero, false
 	}

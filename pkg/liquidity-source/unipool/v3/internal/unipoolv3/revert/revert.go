@@ -55,7 +55,8 @@ func Panic(code uint64) *Error {
 
 // The Panic codes the ported paths can raise.
 const (
-	PanicAssert    = 0x01
-	PanicOverflow  = 0x11
-	PanicDivByZero = 0x12
+	PanicAssert     = 0x01
+	PanicOverflow   = 0x11
+	PanicDivByZero  = 0x12
+	PanicArrayIndex = 0x32
 )

@@ -60,6 +60,13 @@ func FullMulDivUp(x, y, d *uint256.Int) (z uint256.Int) {
 	return z
 }
 
+// fullMulDivUnchecked is FixedPointMathLib.fullMulDivUnchecked: the 512-bit quotient
+// modulo 2^256, with no check. Its callers (sqrtWad, cbrtWad) pass a nonzero d and a quotient that fits.
+func fullMulDivUnchecked(x, y, d *uint256.Int) (z uint256.Int) {
+	z.MulDivOverflow(x, y, d)
+	return z
+}
+
 // MulDiv is floor(x·y/d) on a 256-bit product.
 //
 // port of FixedPointMathLib.mulDiv: MulDivFailed when x·y overflows or d == 0.

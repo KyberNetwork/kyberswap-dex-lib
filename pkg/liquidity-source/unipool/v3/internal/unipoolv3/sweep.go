@@ -305,7 +305,7 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, p *sweepPas
 //
 // port of UniPoolPairSweep._applyCurveSegmentAtY.
 func applyCurveSegmentAtY(ctx *sweepCtx, p *sweepPass, net, y *uint256.Int) {
-	outAmt, ok := curve.TryDyAtY(&p.Curve, ctx.OutCoin, y) // DOWN
+	outAmt, ok := curve.TryDyAtY(&p.Curve, ctx.InCoin, ctx.OutCoin, net, y) // DOWN
 	if !ok {
 		revert.Throw(revert.ErrUniPoolPairInsufficientSwapLiquidity)
 	}
