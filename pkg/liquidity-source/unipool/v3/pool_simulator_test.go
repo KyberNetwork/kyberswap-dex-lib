@@ -109,10 +109,10 @@ func TestPoolSimulator_MatchesTheDeployedPair(t *testing.T) {
 	}
 }
 
-// The gas estimate against what a route paid for each swap, on states of the three pairs none of which the estimate was
-// fitted on, the first swaps of the transactions and the later ones apart: on this fixture, each median reads at most 1%
-// high and 3% low, half of the estimates are within 3% of the gas paid, at most 2% read more than 10% high and 3% more
-// than 15% low, and none is 30% off.
+// The gas estimate against what a route paid for each swap, each input pulled just before its swap, on states of the
+// three pairs none of which the estimate was fitted on, the first swaps of the transactions and the later ones apart: on
+// this fixture, each median reads at most 1% high and 3% low, half of the estimates are within 3% of the gas paid, at
+// most 2% read more than 10% high and 3% more than 15% low, and none is 30% off.
 func TestPoolSimulator_Gas(t *testing.T) {
 	t.Parallel()
 	var first, later []float64
