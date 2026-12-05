@@ -120,6 +120,9 @@ func (x *call) book(tick int32, leg *flipLeg, amount, norm *uint256.Int) {
 	e := x.s.Exec[side].edit(tick)
 	b := &e.Dead.Bucket
 	x.work.wrote(side, tick)
+	if leg.Tag == 0 {
+		x.work.NewSlotFlips++
+	}
 	// an untagged or drained slot opens FRESH and a FRESH one stays so
 	fresh := leg.Tag == 0 || leg.Tag&(execmath.SlotDrained|execmath.SlotFresh) != 0
 	if !fresh && leg.FreshOpen {

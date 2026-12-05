@@ -42,6 +42,7 @@ type Work struct {
 	FreshFills       uint32      // fills of a FRESH slot
 	CurveSteps       curve.Steps // iterations of the curve solves
 	Flips            uint32      // fills booked again on the other grid
+	NewSlotFlips     uint32      // of them, those booked onto a slot unwritten at its version
 	// Walls are the walls the swap wrote, each once: the ticks it filled on the OUT grid and those its fills flipped
 	// onto the other grid. A later swap of the transaction finds their storage warm.
 	Walls []Wall

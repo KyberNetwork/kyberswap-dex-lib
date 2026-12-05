@@ -463,7 +463,6 @@ func absInt(h *uint256.Int) uint256.Int {
 //
 // port of UniPoolPairEffectiveState._fastPoint.
 func fastPoint(c *fastCtx, u *uint256.Int) (r fastPt) {
-	c.steps.Fast++
 	if u.IsZero() || u.Gt(&c.dSq4) {
 		return r
 	}
@@ -493,6 +492,7 @@ func fastPoint(c *fastCtx, u *uint256.Int) (r fastPt) {
 		gk0 = fp.Sub(&add, &sq)
 	}
 
+	c.steps.Fast++ // the point is priced from here on: the guards above are cheap
 	// m = nnag2.fullMulDiv(u, d).fullMulDiv(k36, 1e36)
 	m := fp.FullMulDiv(&c.nnag2, u, &c.d)
 	m = fp.FullMulDiv(&m, &k36, &wadSq)
