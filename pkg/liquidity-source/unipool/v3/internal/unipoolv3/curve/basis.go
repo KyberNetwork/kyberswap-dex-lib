@@ -85,7 +85,7 @@ func ExecutionPick(getP, priceScale *uint256.Int, isToken0Out bool, anchor *uint
 // uint128-overflowing reserve, leaves it raw. rebased reports whether c now carries the effective reserves.
 //
 // port of UniPoolPairPriceEma._applyExecutionBasis.
-func ApplyExecutionBasis(steps *uint32, c *State, isToken0Out bool, pick *uint256.Int) (rebased bool) {
+func ApplyExecutionBasis(steps *Steps, c *State, isToken0Out bool, pick *uint256.Int) (rebased bool) {
 	var targetP uint256.Int
 	if isToken0Out {
 		targetP = fp.FullMulDiv(pick, wad, &c.PriceScale)
@@ -111,7 +111,7 @@ func ApplyExecutionBasis(steps *uint32, c *State, isToken0Out bool, pick *uint25
 // the live balance product, the canonical bisection on a miss.
 //
 // port of UniPoolPairPriceEma._reconstructBasis.
-func ReconstructBasis(steps *uint32, c *State, favorCredit bool, targetP *uint256.Int) (bool, uint256.Int, uint256.Int) {
+func ReconstructBasis(steps *Steps, c *State, favorCredit bool, targetP *uint256.Int) (bool, uint256.Int, uint256.Int) {
 	// uWarm = (reserve0 * precision0) * (reserve1 * precision1).fullMulDiv(priceScale, WAD)
 	a := fp.Mul(&c.Reserve0, &c.Precision0)
 	b := fp.Mul(&c.Reserve1, &c.Precision1)
@@ -137,7 +137,7 @@ func ValueBalances(c *State) (value0, value1 uint256.Int) {
 // spot get_p; any domain failure is a status: OutOfBounds for absolute scale, OutOfRatio for relative geometry.
 //
 // port of UniPoolPairPriceEma._solveDAndSpot.
-func SolveDAndSpot(steps *uint32, ann, gamma, value0, value1, dCandidate *uint256.Int) (status Priceability, d, liveSpotWad uint256.Int) {
+func SolveDAndSpot(steps *Steps, ann, gamma, value0, value1, dCandidate *uint256.Int) (status Priceability, d, liveSpotWad uint256.Int) {
 	hi := fp.Max(value0, value1)
 	if hi.Lt(MinX) || hi.Gt(MaxX) {
 		return OutOfBounds, zero, zero

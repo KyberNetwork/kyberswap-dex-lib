@@ -39,7 +39,7 @@ func swapGas(st *sdk.State, res *sdk.SwapResult) (gas int64, kStar uint16) {
 	w := &res.Work
 	gas = executorGas + int64(m.base+m.logWalls*math.Log2(float64(res.KStar)+1)+
 		m.tickLiquidation*float64(w.TickLiquidations)+m.accrual*float64(w.Accruals)+m.curveRead*float64(w.CurveReads)+
-		m.spotRead*float64(w.SpotReads)+m.curveStep*float64(w.CurveSteps)+m.plan*float64(w.Plans)+
+		m.spotRead*float64(w.SpotReads)+m.curveStep*float64(w.CurveSteps.Newton)+m.plan*float64(w.Plans)+
 		m.boundary*float64(w.Boundaries)+m.fill*float64(w.Fills)+m.flip*float64(w.Flips))
 	if st.Tx.SpotCache.Key.Set {
 		gas -= laterSaving

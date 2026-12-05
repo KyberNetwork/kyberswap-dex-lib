@@ -3,6 +3,7 @@ package unipoolv3
 import (
 	"github.com/holiman/uint256"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/curve"
 	fp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/fixedpoint"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 )
@@ -29,15 +30,37 @@ type SwapResult struct {
 
 // Work counts the steps a swap ran whose gas varies between swaps.
 type Work struct {
-	TickLiquidations uint32 // loan ticks liquidated
-	Accruals         uint32 // sides whose interest accrued to lent orders
-	CurveReads       uint32 // reads of the curve parameters
-	SpotReads        uint32 // reads of the committed spot
-	Plans            uint32 // walls split from the curve
-	Boundaries       uint32 // searches of the boundary between them
-	Fills            uint32 // wall fills
-	CurveSteps       uint32 // newton steps of the curve solves
-	Flips            uint32 // fills booked again on the other grid
+	TickLiquidations uint32      // loan ticks liquidated
+	Accruals         uint32      // sides whose interest accrued to lent orders
+	CurveReads       uint32      // reads of the curve parameters
+	SpotReads        uint32      // reads of the committed spot
+	DynamicFees      uint32      // fee rates resolved on the curve
+	Collected        uint32      // walls the sweep collected from the grid edge
+	Plans            uint32      // walls split from the curve
+	Boundaries       uint32      // searches of the boundary between them
+	Fills            uint32      // wall fills
+	FreshFills       uint32      // fills of a FRESH slot
+	CurveSteps       curve.Steps // iterations of the curve solves
+	Flips            uint32      // fills booked again on the other grid
+	// Walls are the walls the swap wrote, each once: the ticks it filled on the OUT grid and those its fills flipped
+	// onto the other grid. A later swap of the transaction finds their storage warm.
+	Walls []Wall
+}
+
+// Wall is a tick of an exec grid: Grid is the Exec index.
+type Wall struct {
+	Grid uint8
+	Tick int32
+}
+
+// wrote records that the swap wrote the wall at tick of grid, once.
+func (w *Work) wrote(grid uint8, tick int32) {
+	for _, v := range w.Walls {
+		if v.Grid == grid && v.Tick == tick {
+			return
+		}
+	}
+	w.Walls = append(w.Walls, Wall{Grid: grid, Tick: tick})
 }
 
 // pauseSwap is UniPoolPairConstants.PAUSE_SWAP, the swap entries' pausedMask bit.

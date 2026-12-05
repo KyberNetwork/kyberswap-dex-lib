@@ -14,7 +14,7 @@ import (
 // (dCandidate >> 60) + 16; any other candidate solves cold. Same verdict, same failure surface.
 //
 // port of CryptoSwapMath._tryGetDVerified.
-func TryGetDVerified(steps *uint32, ann, gamma, x0, x1, dCandidate *uint256.Int) (uint256.Int, bool) {
+func TryGetDVerified(steps *Steps, ann, gamma, x0, x1, dCandidate *uint256.Int) (uint256.Int, bool) {
 	if !dCandidate.IsZero() {
 		checkParams(ann, gamma)
 		hi, lo := sortDesc(x0, x1)

@@ -34,6 +34,12 @@ const (
 	SeededMaxIter = 16
 )
 
+// Steps counts the iterations of the solvers a call ran, for gas estimates.
+type Steps struct {
+	Newton uint32 // Newton steps of get_D and get_y
+	Fast   uint32 // points the fast reconstruction priced
+}
+
 // State is CryptoSwapMath.CurveState: a 2-coin curve in raw token units plus its
 // parameters. D is the cached invariant; the legs that must price on a fresh one re-solve it.
 type State struct {

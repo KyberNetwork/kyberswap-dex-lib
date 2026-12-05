@@ -36,6 +36,7 @@ func (x *call) swapFeePips(isToken0Out bool, amountIn *uint256.Int) uint32 {
 	// the static path reads no curve
 	var c curve.State
 	if !isStaticRate(&fees) {
+		x.work.DynamicFees++
 		c = x.curveState()
 	}
 	return totalSwapFeePips(&x.work.CurveSteps, &c, i, amountIn, &fees)
@@ -94,7 +95,7 @@ func (x *call) feeParams() feeParams {
 // fee, checked below PIPS. i is the input coin.
 //
 // port of UniPoolPairFees._totalSwapFeePips.
-func totalSwapFeePips(steps *uint32, c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams) uint32 {
+func totalSwapFeePips(steps *curve.Steps, c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams) uint32 {
 	// _checkedRate(_lpFeePips(…) + _utilizationFeeOutPips(…) + fees.protocolSwapFeePips), left to right
 	lp := lpFeePips(steps, c, i, amountIn, fees)
 	surcharge := utilizationFeeOutPips(c, i, amountIn, fees)
@@ -149,7 +150,7 @@ func (x *call) staticFeeParams() feeParams {
 // lpFeePips is the static LP fee (swapFeeGamma 0) or the Curve V2 dynamic rate at amountIn on the raw reserves.
 //
 // port of UniPoolPairFees._lpFeePips.
-func lpFeePips(steps *uint32, c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams) uint256.Int {
+func lpFeePips(steps *curve.Steps, c *curve.State, i uint8, amountIn *uint256.Int, fees *feeParams) uint256.Int {
 	if fees.SwapFeeGamma == 0 {
 		return word(uint64(fees.LpSwapFeePips))
 	}

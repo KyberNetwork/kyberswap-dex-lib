@@ -339,7 +339,7 @@ func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, s
 // b's margin; a priced end inside the bracket by the margin is recorded as a certificate on ctx.
 //
 // port of UniPoolPairSweep._stopsShort.
-func stopsShort(steps *uint32, ctx *sweepCtx, p *sweepPass, b *uint256.Int) bool {
+func stopsShort(steps *curve.Steps, ctx *sweepCtx, p *sweepPass, b *uint256.Int) bool {
 	short, x0, x1, pEnd := stopsShortEnd(steps, ctx, &p.Curve, &p.InRemaining, b)
 	if short || pEnd.IsZero() {
 		return short
@@ -375,7 +375,7 @@ func stopsShort(steps *uint32, ctx *sweepCtx, p *sweepPass, b *uint256.Int) bool
 // stopsShortAt is stopsShort's verdict for a budget other than the pass's.
 //
 // port of UniPoolPairSweep._stopsShortAt.
-func stopsShortAt(steps *uint32, ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) bool {
+func stopsShortAt(steps *curve.Steps, ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) bool {
 	short, _, _, _ := stopsShortEnd(steps, ctx, c, budget, b)
 	return short
 }
@@ -384,7 +384,7 @@ func stopsShortAt(steps *uint32, ctx *sweepCtx, c *curve.State, budget, b *uint2
 // stops short of b by more than b's margin, with the end point (zero when the bracket's caps or get_y refuse it).
 //
 // port of UniPoolPairSweep._stopsShortEnd.
-func stopsShortEnd(steps *uint32, ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) (short bool, x0, x1, pEnd uint256.Int) {
+func stopsShortEnd(steps *curve.Steps, ctx *sweepCtx, c *curve.State, budget, b *uint256.Int) (short bool, x0, x1, pEnd uint256.Int) {
 	var xIn uint256.Int
 	{
 		// rawIn = (ctx.inCoin == 0 ? c.reserve0 : c.reserve1) + budget + 1
@@ -492,7 +492,7 @@ func (x *call) priceSubBucket(ctx *sweepCtx, side uint8, sb *SubBucket, b *uint2
 // current reserves' solve, else a fresh one) and advances it; InsufficientSwapLiquidity where the curve refuses.
 //
 // port of UniPoolPairSweep._advanceFinalResidual and _applyCurveSegment.
-func applyCurveSegment(steps *uint32, ctx *sweepCtx, p *sweepPass) {
+func applyCurveSegment(steps *curve.Steps, ctx *sweepCtx, p *sweepPass) {
 	net := p.InRemaining
 	var outAmt uint256.Int
 	var ok bool
@@ -644,9 +644,13 @@ func (x *call) fillTickAtB(ctx *sweepCtx, side uint8, tick int32, p *sweepPass) 
 // port of UniPoolPairSweep._fillTick.
 func (x *call) fillTick(ctx *sweepCtx, side uint8, tick int32, b *uint256.Int, p *sweepPass) {
 	t := x.s.Exec[side].edit(tick)
+	fills, populated := x.work.Fills, t.Populated
 	restingDead := x.fillSubBucket(ctx, side, tick, &t.Dead, b, p, false)
 	restingLent := x.fillSubBucket(ctx, side, tick, &t.Lent, b, p, true)
 	t.Populated = restingDead || restingLent
+	if x.work.Fills != fills || t.Populated != populated {
+		x.work.wrote(side, tick)
+	}
 }
 
 // fillSubBucket fills one sub-bucket of the wall at tick under the pass's budgets and flow: the flip of its pot's
@@ -666,6 +670,9 @@ func (x *call) fillSubBucket(ctx *sweepCtx, side uint8, tick int32, sb *SubBucke
 	// a FRESH slot has no member
 	if !f.Filled {
 		return (!f.Fresh && bucket.Count != 0) || (f.HasPot && !bucket.PotNorm.IsZero())
+	}
+	if f.Fresh {
+		x.work.FreshFills++
 	}
 
 	// the flip cell's pot re-routes its tranche of the reserved output to the opposite grid at the same tick
@@ -1043,6 +1050,7 @@ func (x *call) collectCrossedTicks(side uint8, rising bool, buf *[hardMaxFillTic
 			ticks = append(ticks, grid[k].Tick)
 		}
 	}
+	x.work.Collected += uint32(len(ticks))
 	return ticks
 }
 

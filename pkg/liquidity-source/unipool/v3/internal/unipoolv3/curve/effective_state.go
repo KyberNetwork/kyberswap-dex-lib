@@ -40,7 +40,7 @@ var (
 // BracketLo is the lower end of the x0 the reconstruction solves in, and its price.
 //
 // port of UniPoolPairEffectiveState.bracketLo.
-func BracketLo(steps *uint32, ann, gamma, d *uint256.Int) (lo, pLo uint256.Int) {
+func BracketLo(steps *Steps, ann, gamma, d *uint256.Int) (lo, pLo uint256.Int) {
 	dl := fp.Div(d, &BracketLoDiv)
 	floor := BracketFloor(gamma, d)
 	lo = fp.Max(&dl, &floor)
@@ -52,7 +52,7 @@ func BracketLo(steps *uint32, ann, gamma, d *uint256.Int) (lo, pLo uint256.Int) 
 // BracketHi is the upper end of the x0 the reconstruction solves in, and its price.
 //
 // port of UniPoolPairEffectiveState.bracketHi.
-func BracketHi(steps *uint32, ann, gamma, d *uint256.Int) (hi, pHi uint256.Int) {
+func BracketHi(steps *Steps, ann, gamma, d *uint256.Int) (hi, pHi uint256.Int) {
 	floor := BracketFloor(gamma, d)
 	hi = fp.Mul(d, &BracketHiMul)
 	yHi, ok := TryGetYAnalytic(steps, ann, gamma, &hi, d)
@@ -68,7 +68,7 @@ func BracketHi(steps *uint32, ann, gamma, d *uint256.Int) (hi, pHi uint256.Int) 
 // CanonicalBracket is both ends priced on the cold get_y the canonical bisection probes with.
 //
 // port of UniPoolPairEffectiveState._canonicalBracket.
-func CanonicalBracket(steps *uint32, ann, gamma, d *uint256.Int) (lo, hi, pLo, pHi uint256.Int) {
+func CanonicalBracket(steps *Steps, ann, gamma, d *uint256.Int) (lo, hi, pLo, pHi uint256.Int) {
 	floor := BracketFloor(gamma, d)
 	dl := fp.Div(d, &BracketLoDiv)
 	lo = fp.Max(&dl, &floor)
@@ -100,7 +100,7 @@ func BracketFloor(gamma, d *uint256.Int) uint256.Int {
 // falsi, every 4th step a bisection), to POSITIONING_TOL. The weight subtractions underflow on an invalid bracket.
 //
 // port of UniPoolPairEffectiveState.solvePositioning.
-func SolvePositioning(steps *uint32, ann, gamma, d, targetP *uint256.Int, b Bracket) Bracket {
+func SolvePositioning(steps *Steps, ann, gamma, d, targetP *uint256.Int, b Bracket) Bracket {
 	b.FLo = fp.Sub(targetP, &b.PLo)
 	b.FHi = fp.Sub(&b.PHi, targetP)
 	b.Side = 0
@@ -122,7 +122,7 @@ func SolvePositioning(steps *uint32, ann, gamma, d, targetP *uint256.Int, b Brac
 // illinoisStep is one safeguarded falsi step: probe the secant (or the midpoint), replace the endpoint on its side.
 //
 // port of UniPoolPairEffectiveState._illinoisStep.
-func illinoisStep(steps *uint32, ann, gamma, d, targetP *uint256.Int, b *Bracket, bisect bool) {
+func illinoisStep(steps *Steps, ann, gamma, d, targetP *uint256.Int, b *Bracket, bisect bool) {
 	var mid uint256.Int
 	span := fp.Sub(&b.Hi, &b.Lo)
 	if bisect || b.FLo.IsZero() || b.FHi.IsZero() {
@@ -186,8 +186,8 @@ func interpY(b *Bracket, mid *uint256.Int) uint256.Int {
 // caller falls back), never out-of-range. p is the anchored point's canonical get_p.
 //
 // port of UniPoolPairEffectiveState.tryFastReconstruct.
-func TryFastReconstruct(steps *uint32, ann, gamma, d, targetP *uint256.Int, favorCredit bool, uWarm *uint256.Int) (ok bool, x0, x1, p uint256.Int) {
-	found, xr := fastSolve(ann, gamma, d, targetP, uWarm, &fastTolDiv)
+func TryFastReconstruct(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, uWarm *uint256.Int) (ok bool, x0, x1, p uint256.Int) {
+	found, xr := fastSolve(steps, ann, gamma, d, targetP, uWarm, &fastTolDiv)
 	if !found {
 		return false, zero, zero, zero
 	}
@@ -209,7 +209,7 @@ func TryFastReconstruct(steps *uint32, ann, gamma, d, targetP *uint256.Int, favo
 // side of the target.
 //
 // port of UniPoolPairEffectiveState._anchorSide.
-func anchorSide(steps *uint32, ann, gamma, d, targetP *uint256.Int, favorCredit bool, x0In *uint256.Int) (bool, uint256.Int, uint256.Int, uint256.Int) {
+func anchorSide(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, x0In *uint256.Int) (bool, uint256.Int, uint256.Int, uint256.Int) {
 	x0 := *x0In
 	ySeed := CardanoYSeed(ann, gamma, &x0, d)
 	for range fastNudgeCap {
@@ -236,6 +236,8 @@ func anchorSide(steps *uint32, ann, gamma, d, targetP *uint256.Int, favorCredit 
 // fastCtx is UniPoolPairEffectiveState.FastCtx.
 type fastCtx struct {
 	gamma, d, dSq4, nnag2, kw1, targetP, tolDiv uint256.Int
+
+	steps *Steps // the caller's count of the points priced, not in the source
 }
 
 // fastPt is UniPoolPairEffectiveState.FastPt; h is an int256 word.
@@ -256,12 +258,13 @@ type fastSolveState struct {
 // falsi.
 //
 // port of UniPoolPairEffectiveState._fastSolve.
-func fastSolve(ann, gamma, d, targetP, uWarm, tolDiv *uint256.Int) (bool, uint256.Int) {
+func fastSolve(steps *Steps, ann, gamma, d, targetP, uWarm, tolDiv *uint256.Int) (bool, uint256.Int) {
 	if ann.Lt(MinA) || ann.Gt(MaxA) || gamma.Lt(MinGamma) || gamma.Gt(MaxGamma) || d.Lt(MinD) || d.Gt(MaxD) {
 		return false, zero
 	}
 	gg := fp.Mul(gamma, gamma)
 	c := fastCtx{
+		steps:   steps,
 		gamma:   *gamma,
 		d:       *d,
 		dSq4:    fp.FullMulDiv(d, d, &four),
@@ -460,6 +463,7 @@ func absInt(h *uint256.Int) uint256.Int {
 //
 // port of UniPoolPairEffectiveState._fastPoint.
 func fastPoint(c *fastCtx, u *uint256.Int) (r fastPt) {
+	c.steps.Fast++
 	if u.IsZero() || u.Gt(&c.dSq4) {
 		return r
 	}
@@ -562,7 +566,7 @@ func fastPoint(c *fastCtx, u *uint256.Int) (r fastPt) {
 // priced >= the target, debt the greatest j priced <= it.
 //
 // port of UniPoolPairEffectiveState.canonicalPoint.
-func CanonicalPoint(steps *uint32, ann, gamma, d, targetP *uint256.Int, favorCredit bool, xGuess *uint256.Int) (bool, uint256.Int, uint256.Int) {
+func CanonicalPoint(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, xGuess *uint256.Int) (bool, uint256.Int, uint256.Int) {
 	var dq uint256.Int
 	dq.Rsh(d, canonShift)
 	l := lattice{ann: ann, gamma: gamma, d: d, targetP: targetP, favorCredit: favorCredit, q: fp.Max(&dq, &one)}
@@ -663,8 +667,8 @@ func CanonicalPoint(steps *uint32, ann, gamma, d, targetP *uint256.Int, favorCre
 // TryFastCanonical is CanonicalPoint of the tier-1 fast root, in place of its anchor.
 //
 // port of UniPoolPairEffectiveState.tryFastCanonical.
-func TryFastCanonical(steps *uint32, ann, gamma, d, targetP *uint256.Int, favorCredit bool, uWarm *uint256.Int) (bool, uint256.Int, uint256.Int) {
-	found, x0 := fastSolve(ann, gamma, d, targetP, uWarm, &canonGuessTolDiv)
+func TryFastCanonical(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, uWarm *uint256.Int) (bool, uint256.Int, uint256.Int) {
+	found, x0 := fastSolve(steps, ann, gamma, d, targetP, uWarm, &canonGuessTolDiv)
 	if !found {
 		return false, zero, zero
 	}
@@ -681,7 +685,7 @@ type lattice struct {
 // onSide reports whether lattice point j prices on the clamp side.
 //
 // port of UniPoolPairEffectiveState._onSide.
-func (l *lattice) onSide(steps *uint32, j *uint256.Int) (on bool, y uint256.Int, priced bool) {
+func (l *lattice) onSide(steps *Steps, j *uint256.Int) (on bool, y uint256.Int, priced bool) {
 	x0 := fp.Mul(j, &l.q)
 	var p uint256.Int
 	p, y, priced = LatticePrice(steps, l.ann, l.gamma, l.d, &x0)
@@ -697,7 +701,7 @@ func (l *lattice) onSide(steps *uint32, j *uint256.Int) (on bool, y uint256.Int,
 // LatticePrice is a lattice point's price get_p(x0, get_y(x0)), get_y polished from the Cardano seed.
 //
 // port of UniPoolPairEffectiveState._latticePrice.
-func LatticePrice(steps *uint32, ann, gamma, d, x0 *uint256.Int) (p, y uint256.Int, priced bool) {
+func LatticePrice(steps *Steps, ann, gamma, d, x0 *uint256.Int) (p, y uint256.Int, priced bool) {
 	y, priced = TryGetYAnalytic(steps, ann, gamma, x0, d)
 	if priced {
 		p = GetP(ann, gamma, x0, &y, d)
@@ -726,7 +730,7 @@ func (l *lattice) step(j, step *uint256.Int, toClampSide bool) uint256.Int {
 // tryReconstruct is the canonical bisection: ok == false when targetP is not bracketed.
 //
 // port of UniPoolPairEffectiveState._tryReconstruct.
-func tryReconstruct(steps *uint32, ann, gamma, d, targetP *uint256.Int, favorCredit bool) (bool, uint256.Int, uint256.Int) {
+func tryReconstruct(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool) (bool, uint256.Int, uint256.Int) {
 	lo, hi, pLo, pHi := CanonicalBracket(steps, ann, gamma, d)
 	if targetP.Lt(&pLo) || targetP.Gt(&pHi) {
 		return false, zero, zero
@@ -763,7 +767,7 @@ func tryReconstruct(steps *uint32, ann, gamma, d, targetP *uint256.Int, favorCre
 // priceAt is the canonical spot get_p at (x0, get_y(x0)) on the fixed-D curve.
 //
 // port of UniPoolPairEffectiveState._priceAt.
-func priceAt(steps *uint32, ann, gamma, d, x0 *uint256.Int) uint256.Int {
+func priceAt(steps *Steps, ann, gamma, d, x0 *uint256.Int) uint256.Int {
 	x1 := GetY(steps, ann, gamma, x0, d)
 	return GetP(ann, gamma, x0, &x1, d)
 }
