@@ -77,6 +77,7 @@ type sweepCtx struct {
 	Grid                  tickmath.Grid
 	CertAbove, CertBelow  uint256.Int
 	Anchored              bool
+	PlanHint              uint64 // the caller's kStar + 1 (1 or less: unhinted)
 }
 
 // orderFill is UniPoolTypes.OrderFill: one sub-bucket fill's working amounts.
@@ -133,7 +134,9 @@ func (x *call) sweep(isToken0Out bool, net *uint256.Int) sweepResult {
 	var ctx sweepCtx
 	var p sweepPass
 	var buf [hardMaxFillTicks]int32
-	if ticks := x.preparePass(side, isToken0Out, net, &ctx, &p, &buf); len(ticks) != 0 {
+	ticks := x.preparePass(side, isToken0Out, net, &ctx, &p, &buf)
+	ctx.PlanHint = x.planHint
+	if len(ticks) != 0 {
 		x.runFillLoop(&ctx, side, ticks, &p)
 	}
 
@@ -323,12 +326,13 @@ func applyCurveSegmentAtY(ctx *sweepCtx, p *sweepPass, net, y *uint256.Int) {
 }
 
 // planCleared runs the split plan's two early exits: a budget whose curve end stops short of the first in-path B
-// and an empty stale prefix's budget read finding nothing to deliver.
+// (unhinted only: a hint skips the check, the plan returns 0 on such a budget too) and an empty stale prefix's budget
+// read finding nothing to deliver.
 //
 // port of UniPoolPairSweep._planCleared.
 func (x *call) planCleared(ctx *sweepCtx, side uint8, startPrice *uint256.Int, start uint64, p *sweepPass) bool {
 	x.work.Plans++
-	if stopsShort(&x.work.CurveSteps, ctx, p, startPrice) {
+	if ctx.PlanHint < 2 && stopsShort(&x.work.CurveSteps, ctx, p, startPrice) {
 		return false
 	}
 	// the projection reads the delivery budgets: a stale fill has read them, so an empty prefix reads them here

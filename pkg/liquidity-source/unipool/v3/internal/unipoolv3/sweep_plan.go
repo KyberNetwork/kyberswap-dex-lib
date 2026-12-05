@@ -58,6 +58,7 @@ func subIdx(a, b uint64) uint64 {
 // planSplit is the in-path split over ticks[start:nTicks]: how many in-path walls fill (kStar), the curve input
 // positioning the spot at the boundary one, and, when the whole book fills, the final residual's get_y and the residual
 // it was solved for. ctx and p are the caller's by value (an ABI copy: the bracket the plan writes into ctx stays here).
+// A hint moves where the boundary search starts, not what it finds.
 //
 // port of UniPoolPairSweepPlan.planSplit.
 func (x *call) planSplit(ctx sweepCtx, side uint8, ticks []int32, start, nTicks uint64, p sweepPass) (kStar uint64,
@@ -74,8 +75,23 @@ func (x *call) planSplit(ctx sweepCtx, side uint8, ticks []int32, start, nTicks 
 	if plan.Count == 0 {
 		return 0, zero, zero, zero
 	}
-	loc := planLocator{K0: 1, Bad: plan.Bad}
-	k0 := x.locate(&ctx, side, ticks, &plan, &p, &loc)
+	var k0 uint64
+	// a hint of kStar == 0 ran the unreached short-circuit (planCleared): it is unhinted
+	if ctx.PlanHint > 1 {
+		k := min(ctx.PlanHint-1, plan.Count)
+		if k == 0 {
+			k = 1
+		}
+		loc := planLocator{K0: 0, Bad: plan.Bad}
+		k0 = x.locate(&ctx, side, ticks, &plan, &p, &loc, k, 1)
+		// the unreached short-circuit a hint skips (planCleared): its own verdict books nothing
+		if k0 == 0 && stopsShortAt(&x.work.CurveSteps, &ctx, &p.Curve, &p.InRemaining, &plan.Prices[0]) {
+			return 0, zero, zero, zero
+		}
+	} else {
+		loc := planLocator{K0: 1, Bad: plan.Bad}
+		k0 = x.locate(&ctx, side, ticks, &plan, &p, &loc, 2, 2)
+	}
 	if k0 == plan.Count {
 		yFinal, netFinal = x.fillsWholeBook(&ctx, side, ticks, &plan, &p)
 		if !yFinal.IsZero() {
@@ -245,14 +261,14 @@ func openPlan(steps *curve.Steps, ctx *sweepCtx, ticks []int32, start, nTicks ui
 	}
 }
 
-// locate narrows the boundary's bracket from count 2 (a gallop, then bisection) on the curve's reach alone; it decides
-// nothing, and arms the memo at the last priced curve end.
+// locate narrows the boundary's bracket from count c, first stepping by step (a gallop, then bisection), on the curve's
+// reach alone; it decides nothing, and arms the memo at the last priced curve end.
 //
 // port of UniPoolPairSweepPlan._locate.
-func (x *call) locate(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, loc *planLocator) uint64 {
-	c := uint64(2)
+func (x *call) locate(ctx *sweepCtx, side uint8, ticks []int32, plan *splitPlan, p *sweepPass, loc *planLocator, c,
+	firstStep uint64) uint64 {
 	var step uint256.Int
-	step.SetUint64(2)
+	step.SetUint64(firstStep)
 	for loc.K0+1 < loc.Bad {
 		switch x.located(ctx, side, ticks, plan, p, loc, c) {
 		case 2:

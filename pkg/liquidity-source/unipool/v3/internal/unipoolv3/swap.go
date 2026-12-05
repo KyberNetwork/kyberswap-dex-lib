@@ -77,11 +77,21 @@ const pauseSwap uint64 = 1 << 0
 //
 // It never writes st: the result's Post is the state after the swap. On a swap the pair refuses, the error is the
 // *revert.Error the pair reverts with; revert.ErrInternal wraps a defect of the port, never a refusal of the pair.
-func SwapExactIn(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64) (_ *SwapResult, err error) {
+func SwapExactIn(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64) (*SwapResult, error) {
+	return SwapExactInHint(st, isToken0Out, amountIn, now, 0)
+}
+
+// SwapExactInHint is SwapExactIn with swapWithHint's hint kStar: the same result, and the Work of the path the pair
+// takes with that hint (its split plan skips the reach check and starts its boundary search at kStar).
+//
+// port of UniPoolPairSwap.swapWithHint.
+func SwapExactInHint(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64, kStar uint16) (_ *SwapResult,
+	err error) {
 	defer revert.Recover(&err)
 	res := &SwapResult{Post: *st} // shares st's slices until it writes one
 	post := &res.Post
-	x := &call{s: post, now: now, work: &res.Work}
+	// _swap(params, maxFillTicks, uint256(kStar) + 1)
+	x := &call{s: post, now: now, work: &res.Work, planHint: uint64(kStar) + 1}
 	// Utils._requireNotPaused(Constants.PAUSE_SWAP)
 	if post.Pair.PausedMask&pauseSwap != 0 {
 		revert.Throw(&revert.Error{Name: "UniPoolPairPaused", Args: []uint256.Int{word(pauseSwap)}})

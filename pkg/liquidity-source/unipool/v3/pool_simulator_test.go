@@ -12,10 +12,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
@@ -86,6 +88,7 @@ func TestPoolSimulator_MatchesTheDeployedPair(t *testing.T) {
 				for j, swap := range tx.Swaps {
 					at := fmt.Sprintf("transaction %d swap %d", i, j)
 					params := amountOutParams(sim, swap.Token0Out, swap.AmountIn)
+					hintChangesNothing(t, sim, swap.Token0Out, swap.AmountIn, at)
 					res, err := sim.CalcAmountOut(params)
 					if swap.Revert != "" {
 						require.EqualError(t, err, swap.Revert, at)
@@ -107,6 +110,26 @@ func TestPoolSimulator_MatchesTheDeployedPair(t *testing.T) {
 			assert.Equal(t, start, stateValues(t, orig), "a swap on a clone changed the original")
 		})
 	}
+}
+
+// hintChangesNothing checks that the swap with the hint of the walls it fills returns what the unhinted one returns:
+// the same output, fee, hint and state after, or the same revert.
+func hintChangesNothing(t *testing.T, sim *PoolSimulator, token0Out bool, amountIn, at string) {
+	in := uint256.MustFromDecimal(amountIn)
+	unhinted, err := sdk.SwapExactIn(sim.state, token0Out, in, sim.blockTime())
+	if err != nil {
+		return
+	}
+	hinted, err := sdk.SwapExactInHint(sim.state, token0Out, in, sim.blockTime(), unhinted.KStar)
+	require.NoError(t, err, at)
+	require.Equal(t, unhinted.AmountOut, hinted.AmountOut, at)
+	require.Equal(t, unhinted.Fee, hinted.Fee, at)
+	require.Equal(t, unhinted.KStar, hinted.KStar, at)
+	a, err := json.Marshal(&unhinted.Post)
+	require.NoError(t, err, at)
+	b, err := json.Marshal(&hinted.Post)
+	require.NoError(t, err, at)
+	require.JSONEq(t, string(a), string(b), at)
 }
 
 // The gas estimate against what a route paid for each swap, each input pulled just before its swap, on states of the

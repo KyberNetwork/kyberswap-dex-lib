@@ -13,6 +13,8 @@ type call struct {
 
 	work *Work
 
+	planHint uint64 // swapWithHint's kStar + 1: where the split plan's boundary search starts (1 or less: unhinted)
+
 	ownsCells bool // s.Cells is the call's own copy (cellAt)
 }
 
