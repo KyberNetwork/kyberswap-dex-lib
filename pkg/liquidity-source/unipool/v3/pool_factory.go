@@ -17,8 +17,7 @@ import (
 var _ = poolfactory.RegisterFactory(DexType, NewPoolFactory)
 
 // PoolFactory decodes the factory's PairCreated logs into pools, purely from log data (live discovery and
-// backfill alike). The factory keeps no list of its pairs to page through: its logs are the list. Reserves and
-// state are left empty; the tracker fills them on its first pass.
+// backfill alike). Reserves and state are left empty; the tracker fills them on its first pass.
 type PoolFactory struct {
 	config  *Config
 	factory common.Address
