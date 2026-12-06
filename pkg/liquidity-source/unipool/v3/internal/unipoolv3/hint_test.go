@@ -1,9 +1,10 @@
 package unipoolv3
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"testing"
 
@@ -33,12 +34,9 @@ func recordedSwaps(t *testing.T) (swaps []recordedSwap) {
 }
 
 func recordedSwapsIn(t *testing.T, file string) (swaps []recordedSwap) {
-	f, err := os.Open(file)
+	raw, err := os.ReadFile(file)
 	require.NoError(t, err)
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 1<<24)
-	for sc.Scan() {
+	for dec := json.NewDecoder(bytes.NewReader(raw)); ; {
 		var c struct {
 			Name string
 			Pool struct{ Extra string }
@@ -50,7 +48,11 @@ func recordedSwapsIn(t *testing.T, file string) (swaps []recordedSwap) {
 				}
 			}
 		}
-		require.NoError(t, json.Unmarshal(sc.Bytes(), &c))
+		err := dec.Decode(&c)
+		if err == io.EOF {
+			return swaps
+		}
+		require.NoError(t, err)
 		var extra struct{ State *State }
 		require.NoError(t, json.Unmarshal([]byte(c.Pool.Extra), &extra))
 		for i, tx := range c.Txs {
@@ -66,8 +68,6 @@ func recordedSwapsIn(t *testing.T, file string) (swaps []recordedSwap) {
 			}
 		}
 	}
-	require.NoError(t, sc.Err())
-	return swaps
 }
 
 // A swap counting its hinted path returns what the plain swap returns, whatever that count meets: the same output, fee,
