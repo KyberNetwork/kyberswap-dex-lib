@@ -232,6 +232,32 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	}
 }
 
+// An output past what the pair can deliver is filled up to the end of a run of inputs the pair accepts: the input after
+// the one returned is refused, or delivers no more.
+func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
+	t.Parallel()
+	for _, c := range chainCases(t)[:3] { // the three live pairs
+		sim := c.simulator(t)
+		for out := range 2 {
+			tokenIn, tokenOut, all := sim.Info.Tokens[1-out], sim.Info.Tokens[out], sim.GetReserves()[out]
+			res, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: all},
+				TokenIn: tokenIn})
+			require.NoError(t, err, c.Name)
+			require.NotNil(t, res.RemainingTokenAmountOut, c.Name)
+			filled := new(big.Int).Sub(all, res.RemainingTokenAmountOut.Amount)
+			at, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
+			require.NoError(t, err, c.Name)
+			require.Equal(t, filled, at.TokenAmountOut.Amount, c.Name)
+			next, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenOut, TokenAmountIn: pool.TokenAmount{
+				Token: tokenIn, Amount: new(big.Int).Add(res.TokenAmountIn.Amount, big.NewInt(1))}})
+			if err == nil {
+				assert.LessOrEqual(t, next.TokenAmountOut.Amount.Cmp(filled), 0, "%s: one unit more delivers %s, %s filled", c.Name,
+					next.TokenAmountOut.Amount, filled)
+			}
+		}
+	}
+}
+
 func TestPoolSimulator_CloneIsolation(t *testing.T) {
 	t.Parallel()
 	sim := chainCases(t)[0].simulator(t)
