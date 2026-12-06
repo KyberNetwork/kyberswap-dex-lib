@@ -20,7 +20,9 @@ type Config struct {
 	// UseLens reads pools through V3Lens: their state and every tick from one
 	// block in one eth_call, or a few when the ticks do not fit. A bootstrap then asks no subgraph,
 	// and ticks accumulated from logs that turn out invalid are replaced by the lens's set, which
-	// finds a tick the stored set lacked, rather than refetched index by index.
+	// finds a tick the stored set lacked, rather than refetched index by index. A pool with ticks
+	// no lens ever read whole has them read once at its next update: a position a missed log left
+	// in them sums to zero as well.
 	ephemeral.LensConfig
 
 	// SubgraphPoolField overrides the subgraph's top-level pools entity name

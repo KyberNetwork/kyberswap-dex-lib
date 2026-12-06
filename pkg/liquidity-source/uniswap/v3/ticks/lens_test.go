@@ -101,3 +101,67 @@ func TestStateFromLensBootstrapsWithoutTheLensOnANodeThatCannotServeIt(t *testin
 	assert.False(t, HasState(got), "a failed bootstrap without the lens leaves the pool without state")
 	assert.Equal(t, WithLensDue(stateless, param.Logs), got)
 }
+
+// TestLensState: a pool with a state no lens ever read whole has lens block 0; one a lens read has
+// its block; one without state, or whose price a factory filled in without a liquidity, has none.
+func TestLensState(t *testing.T) {
+	for _, c := range []struct {
+		name, extra string
+		hasState    bool
+		lensBlock   uint64
+	}{
+		{"built from logs alone", `{"liquidity":"0","ticks":[]}`, true, 0},
+		{"read by the lens", `{"liquidity":"1","lensBlock":100,"ticks":[]}`, true, 100},
+		{"price from the factory", `{"sqrtPriceX96":"1","tick":0,"tickSpacing":60}`, false, 0},
+		{"state dropped", WithoutState(entity.Pool{Extra: `{"liquidity":"1","lensBlock":100,"ticks":[]}`}, 100).Extra, false, 0},
+		{"null liquidity", `{"liquidity":null}`, false, 0},
+		{"no extra", "", false, 0},
+	} {
+		hasState, lensBlock := LensState(entity.Pool{Extra: c.extra})
+		assert.Equal(t, c.hasState, hasState, c.name)
+		assert.Equal(t, c.lensBlock, lensBlock, c.name)
+		assert.Equal(t, c.hasState, HasState(entity.Pool{Extra: c.extra}), c.name)
+	}
+}
+
+// TestReadThroughLensIsDeclinedByTheGuard: a guard that declines the read, here one that read the
+// pool within its cooldown, runs nothing and reports that, so that the logs are applied as before.
+func TestReadThroughLensIsDeclinedByTheGuard(t *testing.T) {
+	g := ephemeral.NewGuard(ephemeral.GuardConfig{Burst: 10, CooldownSecs: 60})
+	_, _ = g.Try(t.Context(), "0xp", func(context.Context) error { return nil })
+
+	got, ran, err := ReadThroughLens(t.Context(), g, entity.Pool{Address: "0xp", Extra: `{"liquidity":"1"}`},
+		pool.GetNewPoolStateParams{}, func(context.Context, *big.Int) (entity.Pool, uint64, error) {
+			t.Error("read through the lens")
+			return entity.Pool{}, 0, nil
+		})
+	assert.False(t, ran)
+	assert.NoError(t, err)
+	assert.Zero(t, got, "no state comes of a read that did not run")
+}
+
+// TestReadThroughLensRefusesANodeBehindThePool: a read at the latest from a node behind the pool's
+// own block, or the logs it has seen, fails rather than gives a state missing them; one at the
+// batch's head holds every log and is the pool's state whole.
+func TestReadThroughLensRefusesANodeBehindThePool(t *testing.T) {
+	read := entity.Pool{Address: "0xp", BlockNumber: 1200, Extra: `{"liquidity":"1","lensBlock":1200,"ticks":[]}`}
+	bootstrap := func(_ context.Context, block *big.Int) (entity.Pool, uint64, error) {
+		if block != nil {
+			return read, 1200, nil
+		}
+		return entity.Pool{Address: "0xp", BlockNumber: 1000, Extra: `{"liquidity":"1"}`}, 1000, nil
+	}
+	p := entity.Pool{Address: "0xp", BlockNumber: 1100, Extra: `{"liquidity":"1","ticks":[]}`}
+
+	got, ran, err := ReadThroughLens(t.Context(), nil, p,
+		pool.GetNewPoolStateParams{Logs: []ethtypes.Log{{BlockNumber: 1050}}}, bootstrap)
+	assert.True(t, ran)
+	assert.ErrorContains(t, err, "behind block 1100")
+	assert.Zero(t, got, "a read behind the pool is not a state")
+
+	got, ran, err = ReadThroughLens(t.Context(), nil, p,
+		pool.GetNewPoolStateParams{BlockHeaders: map[uint64]entity.BlockHeader{1200: {}}}, bootstrap)
+	assert.True(t, ran)
+	assert.NoError(t, err)
+	assert.Equal(t, read, got)
+}
