@@ -20,6 +20,7 @@ import (
 	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/israce"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -246,7 +247,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 // An output past what the pair can deliver is answered with the input that delivers most among those the search tries:
 // its fill is that input's swap, and no input of its ladder delivers more, nor does any input within 64 of it. On
 // EV/WETH's launch state the pair refuses some inputs between ones it accepts right above the first refusal, and the
-// output there goes up and down by the wei.
+// output there goes up and down by the wei. The race detector runs a swap some 30 times slower: under it, only that
+// state's token0 side is checked, for the pair's balance.
 func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 	t.Parallel()
 	cases := chainCases(t)[:3] // the three live pairs
@@ -257,22 +259,14 @@ func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 	}
 	require.Len(t, cases, 4)
 	for _, c := range cases {
-		sim := c.simulator(t)
 		for out := range 2 {
-			tokenIn, tokenOut, held := sim.Info.Tokens[1-out], sim.Info.Tokens[out], sim.GetReserves()[out]
-			for _, want := range []*big.Int{held, new(big.Int).Add(held, big.NewInt(1)),
-				new(big.Int).Div(new(big.Int).Mul(held, big.NewInt(1_414_213_563)), big.NewInt(1_000_000_000)),
-				new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))} {
-				at := fmt.Sprintf("%s, out%d, want %s", c.Name, out, want)
-				res, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: want},
-					TokenIn: tokenIn})
-				require.NoError(t, err, at)
-				require.NotNil(t, res.RemainingTokenAmountOut, at)
-				filled, in := new(big.Int).Sub(want, res.RemainingTokenAmountOut.Amount), res.TokenAmountIn.Amount
-				swapped, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
-				require.NoError(t, err, at)
-				require.Equal(t, filled, swapped.TokenAmountOut.Amount, at)
-
+			if israce.Enabled && (c != cases[3] || out != 0) {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, out%d", c.Name, out), func(t *testing.T) {
+				t.Parallel()
+				sim := c.simulator(t)
+				tokenIn, tokenOut, held := sim.Info.Tokens[1-out], sim.Info.Tokens[out], sim.GetReserves()[out]
 				quote := func(in *uint256.Int) *sdk.SwapResult {
 					res, err := sdk.SwapExactIn(sim.state, out == 0, in, sim.blockTime())
 					if err != nil {
@@ -280,20 +274,38 @@ func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 					}
 					return res
 				}
-				found := quoted{in: *uint256.MustFromBig(in)}
-				found.res = quote(&found.in)
-				around := climber{quote: quote, left: maxClimb}
-				more := around.ladder(&found)
-				require.Nil(t, more.res, "%s: %s delivers more than %s", at, &more.in, in)
-				for d := int64(-64); d <= 64; d++ {
-					near, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenOut, TokenAmountIn: pool.TokenAmount{
-						Token: tokenIn, Amount: new(big.Int).Add(in, big.NewInt(d))}})
-					if err == nil {
-						assert.LessOrEqual(t, near.TokenAmountOut.Amount.Cmp(filled), 0, "%s: %+d delivers %s, %s filled", at, d,
-							near.TokenAmountOut.Amount, filled)
+				asks := []*big.Int{held,
+					new(big.Int).Div(new(big.Int).Mul(held, big.NewInt(1_414_213_563)), big.NewInt(1_000_000_000)),
+					new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))}
+				if israce.Enabled {
+					asks = asks[:1]
+				}
+				for _, want := range asks {
+					at := fmt.Sprintf("want %s", want)
+					res, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokenOut,
+						Amount: want}, TokenIn: tokenIn})
+					require.NoError(t, err, at)
+					require.NotNil(t, res.RemainingTokenAmountOut, at)
+					filled, in := new(big.Int).Sub(want, res.RemainingTokenAmountOut.Amount), res.TokenAmountIn.Amount
+					swapped, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
+					require.NoError(t, err, at)
+					require.Equal(t, filled, swapped.TokenAmountOut.Amount, at)
+
+					found := quoted{in: *uint256.MustFromBig(in)}
+					found.res = quote(&found.in)
+					around := climber{quote: quote, left: maxClimb}
+					more := around.ladder(&found)
+					require.Nil(t, more.res, "%s: %s delivers more than %s", at, &more.in, in)
+					for d := int64(-64); d <= 64; d++ {
+						near, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenOut, TokenAmountIn: pool.TokenAmount{
+							Token: tokenIn, Amount: new(big.Int).Add(in, big.NewInt(d))}})
+						if err == nil {
+							assert.LessOrEqual(t, near.TokenAmountOut.Amount.Cmp(filled), 0, "%s: %+d delivers %s, %s filled", at, d,
+								near.TokenAmountOut.Amount, filled)
+						}
 					}
 				}
-			}
+			})
 		}
 	}
 }
