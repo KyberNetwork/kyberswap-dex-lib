@@ -213,7 +213,21 @@ func GetY(steps *Steps, ann, gamma, x, d *uint256.Int) uint256.Int {
 // parameter range and non-convergence revert.
 //
 // port of CryptoSwapMath._tryGetY.
-func TryGetY(steps *Steps, ann, gamma, x, d *uint256.Int) (y uint256.Int, ok bool) {
+func TryGetY(steps *Steps, ann, gamma, x, d *uint256.Int) (uint256.Int, bool) {
+	if steps.memo == nil {
+		return tryGetY(steps, ann, gamma, x, d)
+	}
+	e, c := steps.lookup(memoGetY, ann, gamma, d, false, &[3]uint256.Int{*x})
+	if e != nil {
+		return e.out[0], e.ok
+	}
+	y, ok := tryGetY(steps, ann, gamma, x, d)
+	steps.record(&c, ok, &y, nil, nil)
+	return y, ok
+}
+
+// tryGetY is TryGetY's solve, which a Memo replays.
+func tryGetY(steps *Steps, ann, gamma, x, d *uint256.Int) (y uint256.Int, ok bool) {
 	checkParams(ann, gamma)
 	if d.Lt(MinD) || d.Gt(MaxD) {
 		return zero, false
@@ -309,7 +323,21 @@ func GetYSeeded(steps *Steps, ann, gamma, x, d, ySeed *uint256.Int) uint256.Int 
 // K0 = 1 + gamma/2, re-solves cold.
 //
 // port of CryptoSwapMath._tryGetYSeeded.
-func TryGetYSeeded(steps *Steps, ann, gamma, x, d, ySeed *uint256.Int) (y uint256.Int, ok bool) {
+func TryGetYSeeded(steps *Steps, ann, gamma, x, d, ySeed *uint256.Int) (uint256.Int, bool) {
+	if steps.memo == nil {
+		return tryGetYSeeded(steps, ann, gamma, x, d, ySeed)
+	}
+	e, c := steps.lookup(memoGetYSeeded, ann, gamma, d, false, &[3]uint256.Int{*x, *ySeed})
+	if e != nil {
+		return e.out[0], e.ok
+	}
+	y, ok := tryGetYSeeded(steps, ann, gamma, x, d, ySeed)
+	steps.record(&c, ok, &y, nil, nil)
+	return y, ok
+}
+
+// tryGetYSeeded is TryGetYSeeded's solve, which a Memo replays.
+func tryGetYSeeded(steps *Steps, ann, gamma, x, d, ySeed *uint256.Int) (y uint256.Int, ok bool) {
 	checkParams(ann, gamma)
 	if d.Lt(MinD) || d.Gt(MaxD) {
 		return zero, false
@@ -366,6 +394,20 @@ func GetYAnalytic(steps *Steps, ann, gamma, x, d *uint256.Int) uint256.Int {
 //
 // port of CryptoSwapMath.tryGetYAnalytic and _tryGetYAnalytic.
 func TryGetYAnalytic(steps *Steps, ann, gamma, x, d *uint256.Int) (uint256.Int, bool) {
+	if steps.memo == nil {
+		return tryGetYAnalytic(steps, ann, gamma, x, d)
+	}
+	e, c := steps.lookup(memoGetYAnalytic, ann, gamma, d, false, &[3]uint256.Int{*x})
+	if e != nil {
+		return e.out[0], e.ok
+	}
+	y, ok := tryGetYAnalytic(steps, ann, gamma, x, d)
+	steps.record(&c, ok, &y, nil, nil)
+	return y, ok
+}
+
+// tryGetYAnalytic is TryGetYAnalytic's solve, which a Memo replays.
+func tryGetYAnalytic(steps *Steps, ann, gamma, x, d *uint256.Int) (uint256.Int, bool) {
 	seed := CardanoYSeed(ann, gamma, x, d)
 	return TryGetYSeeded(steps, ann, gamma, x, d, &seed)
 }

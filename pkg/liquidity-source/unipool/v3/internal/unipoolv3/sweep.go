@@ -287,18 +287,22 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, p *sweepPas
 		return
 	}
 
-	// what the hinted plan would receive, before the unhinted _planCleared writes it (hint.go)
+	// what the hinted plan would receive, before the unhinted _planCleared writes it, and the solves the two plans
+	// share (hint.go)
 	var hctx sweepCtx
 	var hp sweepPass
 	var was planWork
 	if x.countHint != 0 {
 		hctx, hp, was = *ctx, *p, x.work.planWork()
+		x.takeMemo(&p.Curve)
+		defer x.dropMemo()
 	}
 	if !x.planCleared(ctx, side, &b, k, p) {
 		return
 	}
 	// planSplit is a public library function: ctx and p reach it as ABI copies
 	kStar, posInput, yFinal, netFinal := x.planSplit(*ctx, side, ticks, k, nTicks, *p)
+	x.work.CurveSteps.UseMemo(nil)
 	if x.countHint != 0 && kStar >= x.countHint {
 		x.countHinted(&hctx, side, &b, ticks, k, nTicks, &hp, was, kStar, &posInput, &yFinal, &netFinal)
 	}

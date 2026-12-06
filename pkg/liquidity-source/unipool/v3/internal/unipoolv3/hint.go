@@ -1,6 +1,8 @@
 package unipoolv3
 
 import (
+	"sync"
+
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/curve"
@@ -78,6 +80,24 @@ func (w *Work) swapPlan(c *hintCount) {
 // returns the status to take in place of the one found (0 keeps it).
 var hintFault func() hintStatus
 
+// memos holds the curve memos of the swaps counting their hinted path, one per swap in progress: the two plans run
+// most of the same solves on the same curve, which the second one replays (curve.Memo).
+var memos = sync.Pool{New: func() any { return new(curve.Memo) }}
+
+// takeMemo has the solves of the curve c that x counts from here on remembered, for the hinted path to replay.
+func (x *call) takeMemo(c *curve.State) {
+	x.memo = memos.Get().(*curve.Memo)
+	x.memo.Reset(&c.Ann, &c.Gamma, &c.D)
+	x.work.CurveSteps.UseMemo(x.memo)
+}
+
+// dropMemo gives x's memo back.
+func (x *call) dropMemo() {
+	x.work.CurveSteps.UseMemo(nil)
+	memos.Put(x.memo)
+	x.memo = nil
+}
+
 // countHinted runs the hinted _planCleared and planSplit of the swap's kStar walls on ctx and p, the copies of what the
 // unhinted _planCleared received, and records in x.hinted what they found. was is x.work's counters before the unhinted
 // _planCleared; posInput, yFinal and netFinal are the unhinted split. A revert or a panic of the hinted path stops it
@@ -92,6 +112,7 @@ func (x *call) countHinted(ctx *sweepCtx, side uint8, startPrice *uint256.Int, t
 		}
 	}()
 	var work Work
+	work.CurveSteps.UseMemo(x.memo)
 	h := call{s: x.s, now: x.now, work: &work, planHint: kStar + 1, ownsCells: x.ownsCells}
 	// the hinted sweep's context carries the hint from _preparePass on; nothing before _planCleared reads it
 	ctx.PlanHint = h.planHint
@@ -174,6 +195,8 @@ func (x *call) hintCurveLeg(ctx *sweepCtx, p *sweepPass, yFinal, netFinal *uint2
 	}()
 	pu, ph := *p, *p
 	var su, sh curve.Steps
+	su.UseMemo(x.memo)
+	sh.UseMemo(x.memo)
 	curveLeg(&su, ctx, &pu, yFinal, netFinal)
 	curveLeg(&sh, ctx, &ph, &h.yFinal, &h.netFinal)
 	if pu != ph {

@@ -41,6 +41,20 @@ var (
 //
 // port of UniPoolPairEffectiveState.bracketLo.
 func BracketLo(steps *Steps, ann, gamma, d *uint256.Int) (lo, pLo uint256.Int) {
+	if steps.memo == nil {
+		return bracketLo(steps, ann, gamma, d)
+	}
+	e, c := steps.lookup(memoBracketLo, ann, gamma, d, false, &[3]uint256.Int{})
+	if e != nil {
+		return e.out[0], e.out[1]
+	}
+	lo, pLo = bracketLo(steps, ann, gamma, d)
+	steps.record(&c, true, &lo, &pLo, nil)
+	return lo, pLo
+}
+
+// bracketLo is BracketLo's solve, which a Memo replays.
+func bracketLo(steps *Steps, ann, gamma, d *uint256.Int) (lo, pLo uint256.Int) {
 	dl := fp.Div(d, &BracketLoDiv)
 	floor := BracketFloor(gamma, d)
 	lo = fp.Max(&dl, &floor)
@@ -53,6 +67,20 @@ func BracketLo(steps *Steps, ann, gamma, d *uint256.Int) (lo, pLo uint256.Int) {
 //
 // port of UniPoolPairEffectiveState.bracketHi.
 func BracketHi(steps *Steps, ann, gamma, d *uint256.Int) (hi, pHi uint256.Int) {
+	if steps.memo == nil {
+		return bracketHi(steps, ann, gamma, d)
+	}
+	e, c := steps.lookup(memoBracketHi, ann, gamma, d, false, &[3]uint256.Int{})
+	if e != nil {
+		return e.out[0], e.out[1]
+	}
+	hi, pHi = bracketHi(steps, ann, gamma, d)
+	steps.record(&c, true, &hi, &pHi, nil)
+	return hi, pHi
+}
+
+// bracketHi is BracketHi's solve, which a Memo replays.
+func bracketHi(steps *Steps, ann, gamma, d *uint256.Int) (hi, pHi uint256.Int) {
 	floor := BracketFloor(gamma, d)
 	hi = fp.Mul(d, &BracketHiMul)
 	yHi, ok := TryGetYAnalytic(steps, ann, gamma, &hi, d)
@@ -187,6 +215,20 @@ func interpY(b *Bracket, mid *uint256.Int) uint256.Int {
 //
 // port of UniPoolPairEffectiveState.tryFastReconstruct.
 func TryFastReconstruct(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, uWarm *uint256.Int) (ok bool, x0, x1, p uint256.Int) {
+	if steps.memo == nil {
+		return tryFastReconstruct(steps, ann, gamma, d, targetP, favorCredit, uWarm)
+	}
+	e, c := steps.lookup(memoFastReconstruct, ann, gamma, d, favorCredit, &[3]uint256.Int{*targetP, *uWarm})
+	if e != nil {
+		return e.ok, e.out[0], e.out[1], e.out[2]
+	}
+	ok, x0, x1, p = tryFastReconstruct(steps, ann, gamma, d, targetP, favorCredit, uWarm)
+	steps.record(&c, ok, &x0, &x1, &p)
+	return ok, x0, x1, p
+}
+
+// tryFastReconstruct is TryFastReconstruct's solve, which a Memo replays.
+func tryFastReconstruct(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, uWarm *uint256.Int) (ok bool, x0, x1, p uint256.Int) {
 	found, xr := fastSolve(steps, ann, gamma, d, targetP, uWarm, &fastTolDiv)
 	if !found {
 		return false, zero, zero, zero
@@ -567,6 +609,20 @@ func fastPoint(c *fastCtx, u *uint256.Int) (r fastPt) {
 //
 // port of UniPoolPairEffectiveState.canonicalPoint.
 func CanonicalPoint(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, xGuess *uint256.Int) (bool, uint256.Int, uint256.Int) {
+	if steps.memo == nil {
+		return canonicalPoint(steps, ann, gamma, d, targetP, favorCredit, xGuess)
+	}
+	e, c := steps.lookup(memoCanonicalPoint, ann, gamma, d, favorCredit, &[3]uint256.Int{*targetP, *xGuess})
+	if e != nil {
+		return e.ok, e.out[0], e.out[1]
+	}
+	ok, x0, x1 := canonicalPoint(steps, ann, gamma, d, targetP, favorCredit, xGuess)
+	steps.record(&c, ok, &x0, &x1, nil)
+	return ok, x0, x1
+}
+
+// canonicalPoint is CanonicalPoint's solve, which a Memo replays.
+func canonicalPoint(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, xGuess *uint256.Int) (bool, uint256.Int, uint256.Int) {
 	var dq uint256.Int
 	dq.Rsh(d, canonShift)
 	l := lattice{ann: ann, gamma: gamma, d: d, targetP: targetP, favorCredit: favorCredit, q: fp.Max(&dq, &one)}
@@ -668,6 +724,20 @@ func CanonicalPoint(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCred
 //
 // port of UniPoolPairEffectiveState.tryFastCanonical.
 func TryFastCanonical(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, uWarm *uint256.Int) (bool, uint256.Int, uint256.Int) {
+	if steps.memo == nil {
+		return tryFastCanonical(steps, ann, gamma, d, targetP, favorCredit, uWarm)
+	}
+	e, c := steps.lookup(memoFastCanonical, ann, gamma, d, favorCredit, &[3]uint256.Int{*targetP, *uWarm})
+	if e != nil {
+		return e.ok, e.out[0], e.out[1]
+	}
+	ok, x0, x1 := tryFastCanonical(steps, ann, gamma, d, targetP, favorCredit, uWarm)
+	steps.record(&c, ok, &x0, &x1, nil)
+	return ok, x0, x1
+}
+
+// tryFastCanonical is TryFastCanonical's solve, which a Memo replays.
+func tryFastCanonical(steps *Steps, ann, gamma, d, targetP *uint256.Int, favorCredit bool, uWarm *uint256.Int) (bool, uint256.Int, uint256.Int) {
 	found, x0 := fastSolve(steps, ann, gamma, d, targetP, uWarm, &canonGuessTolDiv)
 	if !found {
 		return false, zero, zero

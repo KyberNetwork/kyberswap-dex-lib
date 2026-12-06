@@ -38,6 +38,8 @@ const (
 type Steps struct {
 	Newton uint32 // Newton steps of get_D and get_y
 	Fast   uint32 // points the fast reconstruction priced
+
+	memo *Memo // the solves to replay, nil outside a swap counting its hinted plan (memo.go)
 }
 
 // State is CryptoSwapMath.CurveState: a 2-coin curve in raw token units plus its

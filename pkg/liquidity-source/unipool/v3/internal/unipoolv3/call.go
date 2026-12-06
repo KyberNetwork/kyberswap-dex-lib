@@ -1,6 +1,10 @@
 package unipoolv3
 
-import "github.com/holiman/uint256"
+import (
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/curve"
+)
 
 // call is one entry point's execution on a private copy of the state: the receiver of every
 // storage-bound function. A Solidity `IUniPoolPairCore.Storage storage s` parameter is x.s, a `TokenStorage storage`
@@ -19,6 +23,7 @@ type call struct {
 	// the hint of the walls it fills (hint.go); hinted is what that count found.
 	countHint uint64
 	hinted    hintCount
+	memo      *curve.Memo // the solves the plans share while the hinted path is counted (hint.go)
 
 	ownsCells bool // s.Cells is the call's own copy (cellAt)
 }
