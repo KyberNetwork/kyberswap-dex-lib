@@ -85,7 +85,7 @@ func TestZeroSeedLaunchSnapshotAndSimulator(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 			}))
 			defer srv.Close()
-			cfg := &Config{ChainId: valueobject.ChainIDRobinhood, ZeroSeedLaunch: ext, Core: common.HexToAddress("0x14"), QuoteDataFetcher: common.HexToAddress("0x15").Hex()}
+			cfg := &Config{ChainId: valueobject.ChainIDRobinhood, Core: common.HexToAddress("0x14"), QuoteDataFetcher: common.HexToAddress("0x15").Hex()}
 			fetcher := NewDataFetchers(ethrpc.New(srv.URL).SetMulticallContract(common.HexToAddress("0x16")), cfg)
 			fetched, err := fetcher.fetchPools(t.Context(), []pools.AnyPoolKey{key}, nil)
 			require.Equal(t, 1, calls)
@@ -122,10 +122,13 @@ func TestZeroSeedLaunchSnapshotAndSimulator(t *testing.T) {
 
 func TestZeroSeedLaunchDiscoveryFilter(t *testing.T) {
 	ext := common.HexToAddress("0x517621Ea1bf51F31826819b118fa4dfEb4D198D2")
-	cfg := &Config{ChainId: valueobject.ChainIDRobinhood, ZeroSeedLaunch: ext}
-	require.Equal(t, ExtensionTypeUnknown, (&Config{ChainId: valueobject.ChainIDEthereum, ZeroSeedLaunch: ext}).ExtensionType(ext))
-	require.Equal(t, ExtensionTypeUnknown, (&Config{ChainId: valueobject.ChainIDRobinhood, ZeroSeedLaunch: common.HexToAddress("0x5100000000000000000000000000000000000000")}).ExtensionType(common.HexToAddress("0x5100000000000000000000000000000000000000")))
-	require.Equal(t, ExtensionTypeZeroSeedLaunch, cfg.ExtensionType(ext))
+	// The extension has the same address on every chain with the canonical Core: no chain gate.
+	for _, chainId := range []valueobject.ChainID{valueobject.ChainIDEthereum, valueobject.ChainIDArbitrumOne, valueobject.ChainIDBase, valueobject.ChainIDRobinhood} {
+		require.Equal(t, ExtensionTypeZeroSeedLaunch, (&Config{ChainId: chainId}).ExtensionType(ext))
+	}
+	cfg := &Config{ChainId: valueobject.ChainIDEthereum}
+	// Earlier launch deployments use another ABI and are not aliases.
+	require.Equal(t, ExtensionTypeUnknown, cfg.ExtensionType(common.HexToAddress("0x5100000000000000000000000000000000000000")))
 	require.Equal(t, ExtensionTypeUnknown, cfg.ExtensionType(common.HexToAddress("0x517621Ea1bf51F31826819b118fa4dfEb4D198D3")))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

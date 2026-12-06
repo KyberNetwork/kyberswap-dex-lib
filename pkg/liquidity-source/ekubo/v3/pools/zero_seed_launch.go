@@ -101,8 +101,6 @@ func (p *ZeroSeedLaunchPool) Quote(amount *uint256.Int, isToken1 bool) (*quoting
 	quote.SwapInfo.Forward = &extension
 	quote.SwapInfo.SkipAhead = 1
 	quote.SwapInfo.PriceLimit = ekubomath.FixedSqrtRatioToFloat(limit, false)
-	// The frozen contracts' cold-router full-domain test bounds each execution
-	// below 1.9M. Keep this conservative until the provider executor is calibrated.
-	quote.Gas = 1_900_000
+	quote.Gas += quoting.ExtraBaseGasCostOfOneZeroSeedLaunchSwap
 	return quote, nil
 }

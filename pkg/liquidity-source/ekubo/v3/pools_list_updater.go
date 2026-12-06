@@ -122,12 +122,10 @@ func (u *PoolListUpdater) getNewPoolKeys(ctx context.Context) ([]pools.AnyPoolKe
 			u.config.Twamm.V2.Address,
 			u.config.MevCapture,
 			u.config.BoostedFeesConcentrated,
+			zeroSeedLaunchAddress,
 		}
 		if u.config.Ve33 != (common.Address{}) {
 			extensions = append(extensions, u.config.Ve33)
-		}
-		if u.config.supportsZeroSeedLaunch() {
-			extensions = append(extensions, u.config.ZeroSeedLaunch)
 		}
 		req.Var("extensions", extensions)
 
