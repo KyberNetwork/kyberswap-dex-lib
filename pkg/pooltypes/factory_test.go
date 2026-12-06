@@ -51,7 +51,7 @@ func TestCanCalcAmountIn(t *testing.T) {
 		"curve-stable-plain", "curve-tricrypto-ng", "curve-twocrypto-ng", "deltaswap-v1", "ammalgam-dlex", "dodo-classical", "ekubo",
 		"ekubo-v3", "euler-swap", "fluid-dex-t1", "iziswap", "limit-order", "liquiditybook-v21", "baseline",
 		"maverick-v1", "muteswitch", "pancake-v3", "ringswap", "sky-psm", "slipstream", "solidly-v2", "solidly-v3",
-		"swap-x-v2", "syncswap-classic", "syncswap-stable", "syncswapv2-classic", "syncswapv2-stable", "unipool", "unipoolv3",
+		"swap-x-v2", "syncswap-classic", "syncswap-stable", "syncswapv2-classic", "syncswapv2-stable", "unipool", "unipool-v3",
 		"uniswap-v1", "uniswap-v2", "uniswap-v4", "uniswapv3", "velodrome", "velodrome-v2", "virtual-fun"}
 	for _, tt := range dexes {
 		t.Run(tt, func(t *testing.T) {
@@ -140,7 +140,7 @@ func TestPoolTrackerFactory(t *testing.T) {
 		"ringswap", "generic-simple-rate", "primeeth", "staderethx", "meth", "ondo-usdy", "deltaswap-v1", "sfrxeth",
 		"sfrxeth-convertor", "etherfi-vampire", "algebra-integral", "virtual-fun", "beets-ss", "swap-x-v2",
 		"etherfi-ebtc", "uniswap-v4", "sky-psm", "honey", "curve-llamma", "curve-lending", "balancer-v3-eclp", "ekubo",
-		"ekubo-v3", "erc4626", "hyeth", "brownfi", "cusd", "kelp-rseth-l2", "unipool", "unipoolv3", "valantis-stex", "nabla", "lunarbase", "ghost", "ilyris-lb", "saturn-usdat", "upshift-usdf", "upshift-vaultv2", "ammalgam-dlex"}
+		"ekubo-v3", "erc4626", "hyeth", "brownfi", "cusd", "kelp-rseth-l2", "unipool", "unipool-v3", "valantis-stex", "nabla", "lunarbase", "ghost", "ilyris-lb", "saturn-usdat", "upshift-usdf", "upshift-vaultv2", "ammalgam-dlex"}
 	t.Logf("%#v", poolTrackers)
 
 	for _, poolTracker := range poolTrackers {

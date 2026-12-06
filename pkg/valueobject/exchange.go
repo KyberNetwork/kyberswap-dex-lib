@@ -332,7 +332,7 @@ const (
 	ExchangeUmbraeDamm                  = "umbrae-damm"
 	ExchangeUmbraeDlmm                  = "umbrae-dlmm"
 	ExchangeUniPool                     = "unipool"
-	ExchangeUniPoolV3                   = "unipoolv3"
+	ExchangeUniPoolV3                   = "unipool-v3"
 	ExchangeUniSwap                     = "uniswap"
 	ExchangeUniswapLO                   = "uniswap-lo"
 	ExchangeUniSwapV1                   = "uniswap-v1"

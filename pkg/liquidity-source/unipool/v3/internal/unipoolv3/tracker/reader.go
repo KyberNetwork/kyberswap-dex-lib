@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	// ErrImplementation: the pair is not served by the implementation unipoolv3 ports, so its state must not be
+	// ErrImplementation: the pair is not served by the implementation the simulator ports, so its state must not be
 	// simulated.
 	ErrImplementation = errors.New("pair implementation not supported")
 	// ErrBehind: the node's latest block is older than the snapshot to resume from.
@@ -159,7 +159,7 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 }
 
 // checkImplementation requires the pair to proxy through the reader's beacon (beacon is the pair's beacon slot), and
-// the beacon to serve the code unipoolv3 ports.
+// the beacon to serve the code the simulator ports.
 func (r *Reader) checkImplementation(ctx context.Context, beacon, implementation common.Address) error {
 	if beacon != r.beacon {
 		return fmt.Errorf("%w: proxy of beacon %s", ErrImplementation, beacon)

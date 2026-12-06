@@ -30,7 +30,7 @@ func (e *Error) Error() string {
 }
 
 // ErrInternal is a panic that is not a revert of the contract: a defect of the port.
-var ErrInternal = errors.New("unipoolv3: internal simulator error")
+var ErrInternal = errors.New("unipool-v3: internal simulator error")
 
 // Throw reverts the call in progress with e. It never returns.
 func Throw(e *Error) {
