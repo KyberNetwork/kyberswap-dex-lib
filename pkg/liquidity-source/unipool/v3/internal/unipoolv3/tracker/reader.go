@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -106,22 +108,26 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 		next := prev.State.ReadAt.Number + 1
 		from, ticks = max(from, next-min(next, logOverlap)), heldTicks(&prev.State)
 	}
-	named, err := r.namedTicks(ctx, pair.Address, from, head)
+	st := unipoolv3.State{ReadAt: unipoolv3.Block{Number: uint64(head.Number), Timestamp: uint64(head.Timestamp)}}
+	w := &words{reader: r, pair: pair.Address, read: map[uint256.Int]uint256.Int{},
+		at: map[string]any{"blockHash": head.Hash, "requireCanonical": true}}
+	// the beacon the pair proxies through and the code it serves are checked with the first logs, before any log is
+	// looked at: a pair this reader refuses costs that one batch, whatever span of logs the node answers at once
+	var implementation, beacon hexutil.Bytes
+	check := []rpc.BatchElem{w.view(r.beacon, "0x5c60da1b", &implementation), // implementation()
+		w.load([]uint256.Int{*beaconSlot}, &beacon)}
+	named, err := r.namedTicks(ctx, pair.Address, from, head, check, func() error {
+		if len(beacon) != 32 {
+			return fmt.Errorf("%d bytes of storage for the beacon slot", len(beacon))
+		}
+		return r.checkImplementation(ctx, common.BytesToAddress(beacon), common.BytesToAddress(implementation))
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	st := unipoolv3.State{ReadAt: unipoolv3.Block{Number: uint64(head.Number), Timestamp: uint64(head.Timestamp)}}
-	w := &words{reader: r, pair: pair.Address, read: map[uint256.Int]uint256.Int{},
-		at: map[string]any{"blockHash": head.Hash, "requireCanonical": true}}
 	walk := tickWalk{cands: union(ticks, named)}
-	var implementation hexutil.Bytes
-	err = w.fetch(ctx, append(scalarSlots(), walk.slots(w)...),
-		w.view(r.beacon, "0x5c60da1b", &implementation)) // implementation()
-	if err != nil {
-		return nil, err
-	}
-	if err := r.checkImplementation(ctx, w, common.BytesToAddress(implementation)); err != nil {
+	if err := w.fetch(ctx, append(scalarSlots(), walk.slots(w)...)); err != nil {
 		return nil, err
 	}
 	decodePair(w.from(storageMain), &st.Pair)
@@ -152,10 +158,10 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 	return &Snapshot{State: st, BlockHash: head.Hash}, nil
 }
 
-// checkImplementation requires the pair to proxy through the reader's beacon, and the beacon to serve the code
-// unipoolv3 ports.
-func (r *Reader) checkImplementation(ctx context.Context, w *words, implementation common.Address) error {
-	if beacon := wordAddress(w.word(beaconSlot)); beacon != r.beacon {
+// checkImplementation requires the pair to proxy through the reader's beacon (beacon is the pair's beacon slot), and
+// the beacon to serve the code unipoolv3 ports.
+func (r *Reader) checkImplementation(ctx context.Context, beacon, implementation common.Address) error {
+	if beacon != r.beacon {
 		return fmt.Errorf("%w: proxy of beacon %s", ErrImplementation, beacon)
 	}
 	if known := r.checked.Load(); known != nil && *known == implementation {
@@ -185,9 +191,11 @@ func (r *Reader) batch(ctx context.Context, calls []rpc.BatchElem) error {
 	return nil
 }
 
-// namedTicks are the ticks the pair's logs name from block from to head. A span of blocks the node refuses as too wide
-// or too large is asked again in halves.
-func (r *Reader) namedTicks(ctx context.Context, pair common.Address, from uint64, head *header) ([]int32, error) {
+// namedTicks are the ticks the pair's logs name from block from to head. first is sent with the first logs, and check
+// runs on its answers before any log is looked at. A span the node refuses as too wide, or whose logs it refuses as too
+// many, is asked again in halves; any other refusal ends the read.
+func (r *Reader) namedTicks(ctx context.Context, pair common.Address, from uint64, head *header, first []rpc.BatchElem,
+	check func() error) ([]int32, error) {
 	var ticks []int32
 	spans := [][2]uint64{{from, uint64(head.Number)}}
 	for len(spans) > 0 {
@@ -195,18 +203,29 @@ func (r *Reader) namedTicks(ctx context.Context, pair common.Address, from uint6
 		asked := slices.Clone(spans[len(spans)-n:])
 		spans = spans[:len(spans)-n]
 		logs := make([][]types.Log, n)
-		calls := make([]rpc.BatchElem, n)
+		calls := make([]rpc.BatchElem, n, n+len(first))
 		for i, s := range asked {
 			calls[i] = rpc.BatchElem{Method: "eth_getLogs", Result: &logs[i], Args: []any{map[string]any{"address": pair,
 				"topics": []any{tickTopics()}, "fromBlock": hexutil.Uint64(s[0]), "toBlock": hexutil.Uint64(s[1])}}}
 		}
+		calls = append(calls, first...)
 		if err := eth.BatchCallWithRetry(ctx, r.client, calls, eth.DefaultBatchRetry); err != nil {
 			return nil, err
 		}
+		if first != nil {
+			for _, c := range calls[n:] {
+				if c.Error != nil {
+					return nil, fmt.Errorf("%s: %w", c.Method, c.Error)
+				}
+			}
+			if err := check(); err != nil {
+				return nil, err
+			}
+			first = nil
+		}
 		for i, s := range asked {
 			if err := calls[i].Error; err != nil {
-				var refused rpc.Error
-				if !errors.As(err, &refused) || s[0] >= s[1] {
+				if !halvable(err) || s[0] >= s[1] {
 					return nil, fmt.Errorf("eth_getLogs: %w", err)
 				}
 				mid := s[0] + (s[1]-s[0])/2
@@ -228,6 +247,33 @@ func (r *Reader) namedTicks(ctx context.Context, pair common.Address, from uint6
 	return union(ticks), nil
 }
 
+var (
+	// spanRefusals are words of a node's refusal of a span of logs as too wide, or of its logs as too many or too slow to
+	// gather: a narrower span gets past it.
+	spanRefusals = []string{"range", "limit", "too many", "exceed", "more than", "response size", "query returned",
+		"too large", "query timeout"}
+	// throttles are words of a refusal the halves of the span would meet too: the node throttles the caller, or ran out
+	// of time or capacity for it. A throttle also says "limit", "too many" or "exceeded".
+	throttles = []string{"too many requests", "rate limit", "rate-limit", "ratelimit", "throttl", "request limit",
+		"request rate", "compute units", "capacity", "quota", "timed out", "deadline exceeded"}
+	// tooManyRequests is the HTTP status of a throttle, as a word: a block number in hex ("0x429") is not one.
+	tooManyRequests = regexp.MustCompile(`\b429\b`)
+)
+
+// halvable is whether a node's error for a span of logs refuses the span's width or its logs' size, the only refusal
+// worth asking the span's halves for.
+func halvable(err error) bool {
+	var refused rpc.Error
+	if !errors.As(err, &refused) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	has := func(words []string) bool {
+		return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(msg, word) })
+	}
+	return !tooManyRequests.MatchString(msg) && !has(throttles) && has(spanRefusals)
+}
+
 // words are the pair's storage words read so far, at one block.
 type words struct {
 	reader *Reader
@@ -241,19 +287,24 @@ func (w *words) view(to common.Address, data string, out *hexutil.Bytes) rpc.Bat
 	return rpc.BatchElem{Method: "eth_call", Args: []any{map[string]any{"to": to, "data": data}, w.at}, Result: out}
 }
 
+// load is the eth_call that reads slots at the block into out, a word each: the storage reader run at the pair's
+// address.
+func (w *words) load(slots []uint256.Int, out *hexutil.Bytes) rpc.BatchElem {
+	data := make(hexutil.Bytes, 0, 32*len(slots))
+	for _, s := range slots {
+		key := s.Bytes32()
+		data = append(data, key[:]...)
+	}
+	return rpc.BatchElem{Method: "eth_call", Result: out, Args: []any{map[string]any{"to": w.pair, "data": data}, w.at,
+		map[common.Address]any{w.pair: map[string]any{"code": hexutil.Bytes(sloadCode)}}}}
+}
+
 // fetch reads slots, and runs calls in the same batch.
 func (w *words) fetch(ctx context.Context, slots []uint256.Int, calls ...rpc.BatchElem) error {
 	chunks := slices.Collect(slices.Chunk(slots, maxSlotsPerCall))
 	answers := make([]hexutil.Bytes, len(chunks))
 	for i, chunk := range chunks {
-		data := make(hexutil.Bytes, 0, 32*len(chunk))
-		for _, s := range chunk {
-			key := s.Bytes32()
-			data = append(data, key[:]...)
-		}
-		calls = append(calls, rpc.BatchElem{Method: "eth_call", Result: &answers[i], Args: []any{
-			map[string]any{"to": w.pair, "data": data}, w.at,
-			map[common.Address]any{w.pair: map[string]any{"code": hexutil.Bytes(sloadCode)}}}})
+		calls = append(calls, w.load(chunk, &answers[i]))
 	}
 	if err := w.reader.batch(ctx, calls); err != nil {
 		return err

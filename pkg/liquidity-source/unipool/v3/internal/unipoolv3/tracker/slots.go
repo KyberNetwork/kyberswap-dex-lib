@@ -15,9 +15,9 @@ var beaconSlot = uint256.MustFromHex("0xa3f0ad74e5423aebfd80d3ef4346578335a9a72a
 // homeRegion is the region a bitmap's top word never records: it is always searched.
 const homeRegion = 0x80
 
-// scalarSlots are the slots of every scalar the state carries, and the beacon slot.
+// scalarSlots are the slots of every scalar the state carries.
 func scalarSlots() []uint256.Int {
-	out := []uint256.Int{*beaconSlot}
+	var out []uint256.Int
 	for _, k := range pairSlots {
 		out = append(out, add(storageMain, k))
 	}

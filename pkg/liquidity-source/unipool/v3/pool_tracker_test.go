@@ -31,6 +31,8 @@ type node struct {
 	code    hexutil.Bytes // of the implementation
 	hash    common.Hash   // of the latest block
 	maxSpan hexutil.Uint64
+	logErr  string              // the error every query of logs gets, when set
+	asked   int                 // the queries of logs asked
 	logsOf  [][2]hexutil.Uint64 // the spans of blocks whose logs were answered
 }
 
@@ -49,6 +51,9 @@ func (n *node) GetBlockByNumber(string, bool) map[string]any {
 func (n *node) GetCode(common.Address, string) hexutil.Bytes { return n.code }
 
 func (n *node) GetLogs(q struct{ FromBlock, ToBlock hexutil.Uint64 }) ([]map[string]any, error) {
+	if n.asked++; n.logErr != "" {
+		return nil, errors.New(n.logErr)
+	}
 	if n.maxSpan > 0 && q.ToBlock-q.FromBlock >= n.maxSpan {
 		return nil, errors.New("range too wide")
 	}
@@ -143,13 +148,24 @@ func TestPoolTracker(t *testing.T) {
 		assert.Equal(t, next, behind)
 	}
 
-	// other code behind the beacon
+	// a query of logs refused for another reason than its span ends the read: halves would be refused too
+	for _, refusal := range []string{"header not found", "429 Too Many Requests: limit exceeded",
+		"Your app has exceeded its compute units per second capacity", "project ID request rate exceeded"} {
+		n := newNode(t)
+		n.maxSpan, n.logErr = 1000, refusal
+		_, err := n.tracker(t).GetNewPoolState(t.Context(), created, pool.GetNewPoolStateParams{})
+		assert.ErrorContains(t, err, refusal)
+		assert.Equal(t, 1, n.asked, refusal)
+	}
+
+	// other code behind the beacon: the pair is refused with the first query of logs, whatever span the node answers
 	n := newNode(t)
 	tr := n.tracker(t)
-	n.code = hexutil.Bytes{2}
+	n.code, n.maxSpan = hexutil.Bytes{2}, 1000
 	created.Extra = want.Pool.Extra
 	refused, err := tr.GetNewPoolState(t.Context(), created, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
+	assert.Equal(t, 1, n.asked)
 	_, err = NewPoolSimulator(refused)
 	assert.ErrorIs(t, err, ErrStateMissing)
 }
