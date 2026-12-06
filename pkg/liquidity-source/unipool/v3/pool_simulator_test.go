@@ -243,30 +243,81 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	}
 }
 
-// An output past what the pair can deliver is filled up to the end of a run of inputs the pair accepts: the input after
-// the one returned is refused, or delivers no more.
+// An output past what the pair can deliver is answered with the input that delivers most among those the search tries:
+// its fill is that input's swap, and no input of its ladder delivers more, nor does any input within 64 of it. On
+// EV/WETH's launch state the pair refuses some inputs between ones it accepts right above the first refusal, and the
+// output there goes up and down by the wei.
 func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 	t.Parallel()
-	for _, c := range chainCases(t)[:3] { // the three live pairs
+	cases := chainCases(t)[:3] // the three live pairs
+	for _, c := range chainCases(t) {
+		if c.Name == "EV/WETH, launch" {
+			cases = append(cases, c)
+		}
+	}
+	require.Len(t, cases, 4)
+	for _, c := range cases {
 		sim := c.simulator(t)
 		for out := range 2 {
-			tokenIn, tokenOut, all := sim.Info.Tokens[1-out], sim.Info.Tokens[out], sim.GetReserves()[out]
-			res, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: all},
-				TokenIn: tokenIn})
-			require.NoError(t, err, c.Name)
-			require.NotNil(t, res.RemainingTokenAmountOut, c.Name)
-			filled := new(big.Int).Sub(all, res.RemainingTokenAmountOut.Amount)
-			at, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
-			require.NoError(t, err, c.Name)
-			require.Equal(t, filled, at.TokenAmountOut.Amount, c.Name)
-			next, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenOut, TokenAmountIn: pool.TokenAmount{
-				Token: tokenIn, Amount: new(big.Int).Add(res.TokenAmountIn.Amount, big.NewInt(1))}})
-			if err == nil {
-				assert.LessOrEqual(t, next.TokenAmountOut.Amount.Cmp(filled), 0, "%s: one unit more delivers %s, %s filled", c.Name,
-					next.TokenAmountOut.Amount, filled)
+			tokenIn, tokenOut, held := sim.Info.Tokens[1-out], sim.Info.Tokens[out], sim.GetReserves()[out]
+			for _, want := range []*big.Int{held, new(big.Int).Add(held, big.NewInt(1)),
+				new(big.Int).Div(new(big.Int).Mul(held, big.NewInt(1_414_213_563)), big.NewInt(1_000_000_000)),
+				new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))} {
+				at := fmt.Sprintf("%s, out%d, want %s", c.Name, out, want)
+				res, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: want},
+					TokenIn: tokenIn})
+				require.NoError(t, err, at)
+				require.NotNil(t, res.RemainingTokenAmountOut, at)
+				filled, in := new(big.Int).Sub(want, res.RemainingTokenAmountOut.Amount), res.TokenAmountIn.Amount
+				swapped, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
+				require.NoError(t, err, at)
+				require.Equal(t, filled, swapped.TokenAmountOut.Amount, at)
+
+				quote := func(in *uint256.Int) *sdk.SwapResult {
+					res, err := sdk.SwapExactIn(sim.state, out == 0, in, sim.blockTime())
+					if err != nil {
+						return nil
+					}
+					return res
+				}
+				found := quoted{in: *uint256.MustFromBig(in)}
+				found.res = quote(&found.in)
+				around := climber{quote: quote, left: maxClimb}
+				more := around.ladder(&found)
+				require.Nil(t, more.res, "%s: %s delivers more than %s", at, &more.in, in)
+				for d := int64(-64); d <= 64; d++ {
+					near, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenOut, TokenAmountIn: pool.TokenAmount{
+						Token: tokenIn, Amount: new(big.Int).Add(in, big.NewInt(d))}})
+					if err == nil {
+						assert.LessOrEqual(t, near.TokenAmountOut.Amount.Cmp(filled), 0, "%s: %+d delivers %s, %s filled", at, d,
+							near.TokenAmountOut.Amount, filled)
+					}
+				}
 			}
 		}
 	}
+}
+
+// When the input that delivers most lies below the one the steps toward the ask stopped at, the answer is still an input
+// that delivers the ask while the one below it does not, found among the swap's uint128 inputs. Here the output is the
+// input up to 1000, falls past it, and inputs past 1900 are refused.
+func TestExactOut_DeliversBelowWhereTheStepsStopped(t *testing.T) {
+	t.Parallel()
+	wide := 0
+	quote := func(in *uint256.Int) *sdk.SwapResult {
+		if in.BitLen() > 128 {
+			wide++
+		}
+		v := in.Uint64()
+		if !in.IsUint64() || v == 0 || v > 1900 {
+			return nil
+		}
+		return &sdk.SwapResult{AmountOut: *uint256.NewInt(min(v, 2000-v))}
+	}
+	got := exactOut(uint256.NewInt(1000), uint256.NewInt(1800), quote)
+	require.NotNil(t, got.res)
+	assert.Equal(t, uint64(1000), got.in.Uint64())
+	assert.Zero(t, wide, "inputs past 2^128 quoted")
 }
 
 func TestPoolSimulator_CloneIsolation(t *testing.T) {

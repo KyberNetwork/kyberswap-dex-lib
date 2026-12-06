@@ -113,7 +113,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 }
 
 // CalcAmountIn quotes an input whose swap delivers at least TokenAmountOut, found on the exact-in swap (see exactOut).
-// When the pair's liquidity caps the fill, the part left unfilled is in RemainingTokenAmountOut.
+// When the pair's liquidity caps the fill, the input is the one that delivers most among those the search tries (see
+// mostOut), and the part left unfilled is in RemainingTokenAmountOut.
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
