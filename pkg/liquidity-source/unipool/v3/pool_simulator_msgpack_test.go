@@ -2,6 +2,7 @@ package unipoolv3_test
 
 import (
 	"encoding/json"
+	"math/big"
 	"os"
 	"testing"
 
@@ -31,7 +32,7 @@ func TestPoolSimulator_Msgpack(t *testing.T) {
 	require.NoError(t, err)
 
 	swapped := sim.CloneState()
-	in := pool.TokenAmount{Token: c.Pool.Tokens[0].Address, Amount: sim.GetReserves()[0].Rsh(sim.GetReserves()[0], 12)}
+	in := pool.TokenAmount{Token: c.Pool.Tokens[0].Address, Amount: new(big.Int).Rsh(sim.GetReserves()[0], 12)}
 	res, err := swapped.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: c.Pool.Tokens[1].Address})
 	require.NoError(t, err)
 	swapped.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
