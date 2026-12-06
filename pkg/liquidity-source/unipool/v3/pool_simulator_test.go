@@ -55,7 +55,8 @@ func casesIn(t testing.TB, file string) (cases []*chainCase) {
 	require.NoError(t, err)
 	for dec := json.NewDecoder(bytes.NewReader(raw)); ; {
 		var c chainCase
-		if err := dec.Decode(&c); err == io.EOF {
+		err := dec.Decode(&c)
+		if err == io.EOF {
 			return cases
 		}
 		require.NoError(t, err)
