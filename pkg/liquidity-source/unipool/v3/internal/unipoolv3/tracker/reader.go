@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -23,8 +24,8 @@ import (
 )
 
 var (
-	// ErrImplementation: the pair is not served by the implementation the simulator ports, so its state must not be
-	// simulated.
+	// ErrImplementation: the pair's own code is not the beacon proxy, or the pair is not served by the implementation
+	// the simulator ports, so its state must not be simulated.
 	ErrImplementation = errors.New("pair implementation not supported")
 	// ErrBehind: the node's latest block is older than the snapshot to resume from.
 	ErrBehind = errors.New("node behind the last read")
@@ -62,16 +63,20 @@ type Snapshot struct {
 
 // Reader reads the pairs of one beacon.
 type Reader struct {
-	client   *rpc.Client
-	beacon   common.Address
-	codehash common.Hash
+	client    *rpc.Client
+	beacon    common.Address
+	codehash  common.Hash
+	proxyhash common.Hash
 	// checked is the last implementation whose code hash was found to be codehash: an address's code never changes.
 	checked atomic.Pointer[common.Address]
+	// proxies are the pairs whose own code was found to hash to proxyhash, as keys.
+	proxies sync.Map
 }
 
-// NewReader returns a reader of the pairs proxying through beacon, which must serve the code codehash names.
-func NewReader(client *rpc.Client, beacon common.Address, codehash common.Hash) *Reader {
-	return &Reader{client: client, beacon: beacon, codehash: codehash}
+// NewReader returns a reader of the pairs whose own code proxyhash names, proxying through beacon, which must serve the
+// code codehash names.
+func NewReader(client *rpc.Client, beacon common.Address, codehash, proxyhash common.Hash) *Reader {
+	return &Reader{client: client, beacon: beacon, codehash: codehash, proxyhash: proxyhash}
 }
 
 type header struct {
@@ -111,12 +116,23 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 	st := unipoolv3.State{ReadAt: unipoolv3.Block{Number: uint64(head.Number), Timestamp: uint64(head.Timestamp)}}
 	w := &words{reader: r, pair: pair.Address, read: map[uint256.Int]uint256.Int{},
 		at: map[string]any{"blockHash": head.Hash, "requireCanonical": true}}
-	// the beacon the pair proxies through and the code it serves are checked with the first logs, before any log is
-	// looked at: a pair this reader refuses costs that one batch, whatever span of logs the node answers at once
-	var implementation, beacon hexutil.Bytes
+	// the pair's own code (once a reader found it to be the proxy, never again: an address's code never changes), the
+	// beacon the pair proxies through and the code it serves are checked with the first logs, before any log is looked
+	// at: a pair this reader refuses costs that one batch, whatever span of logs the node answers at once
+	var implementation, beacon, code hexutil.Bytes
 	check := []rpc.BatchElem{w.view(r.beacon, "0x5c60da1b", &implementation), // implementation()
 		w.load([]uint256.Int{*beaconSlot}, &beacon)}
+	_, proxied := r.proxies.Load(pair.Address)
+	if !proxied {
+		check = append(check, rpc.BatchElem{Method: "eth_getCode", Args: []any{pair.Address, w.at}, Result: &code})
+	}
 	named, err := r.namedTicks(ctx, pair.Address, from, head, check, func() error {
+		if !proxied {
+			if hash := crypto.Keccak256Hash(code); hash != r.proxyhash {
+				return fmt.Errorf("%w: pair code hash %s", ErrImplementation, hash)
+			}
+			r.proxies.Store(pair.Address, struct{}{})
+		}
 		if len(beacon) != 32 {
 			return fmt.Errorf("%d bytes of storage for the beacon slot", len(beacon))
 		}

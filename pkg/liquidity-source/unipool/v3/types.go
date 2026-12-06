@@ -6,8 +6,8 @@ import (
 	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 )
 
-// Extra is the pair's tracked state. A pair the tracker refused, whose beacon serves code this source does not port,
-// has none and is not quoted.
+// Extra is the pair's tracked state. A pair the tracker refused, whose own code is not the beacon proxy or whose beacon
+// serves code this source does not port, has none and is not quoted.
 type Extra struct {
 	State *sdk.State `json:"state,omitempty"`
 	// BlockHash is the hash of the block State was read at: the next read resumes from it.

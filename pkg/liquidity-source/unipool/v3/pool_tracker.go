@@ -39,13 +39,13 @@ func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, 
 	return &PoolTracker{
 		config: config,
 		reader: tracker.NewReader(ethrpcClient.GetETHClient().Client(), common.HexToAddress(config.BeaconAddress),
-			common.HexToHash(sdk.ImplementationCodehash)),
+			common.HexToHash(sdk.ImplementationCodehash), common.HexToHash(sdk.ProxyCodehash)),
 	}, nil
 }
 
 // GetNewPoolState reads the pair's whole swap state at the node's latest block, resuming from the pool's last read. A
-// pair whose beacon serves code this source does not port loses its state, and is not quoted until a later read finds
-// the ported code again.
+// pair whose own code is not the beacon proxy, or whose beacon serves code this source does not port, loses its state,
+// and is not quoted until a later read finds the ported code again.
 func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool.GetNewPoolStateParams) (entity.Pool,
 	error) {
 	lg := logger.WithFields(logger.Fields{"dexId": t.config.DexID, "pool": p.Address})
