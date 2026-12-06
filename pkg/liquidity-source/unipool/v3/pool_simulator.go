@@ -94,11 +94,11 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	amountIn := uint256.MustFromBig(tokenAmountIn.Amount)
 
 	now := s.blockTime()
-	res, err := sdk.SwapExactIn(s.state, indexOut == 0, amountIn, now)
+	res, err := sdk.SwapExactInCounted(s.state, indexOut == 0, amountIn, now, minHint)
 	if err != nil {
 		return nil, err
 	}
-	gas, kStar := swapGas(s.state, &s.tx, s.Info.Tokens, uint8(indexOut), amountIn, now, res)
+	gas, kStar := swapGas(s.state, &s.tx, s.Info.Tokens, uint8(indexOut), res)
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: res.AmountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: res.Fee.ToBig()},
@@ -132,7 +132,13 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if found.res == nil {
 		return nil, ErrInsufficientLiquidity
 	}
-	gas, kStar := swapGas(s.state, &s.tx, s.Info.Tokens, uint8(indexOut), &found.in, now, found.res)
+	// the search runs the plain swap; the input found is run again counting the hinted path's work, for its gas
+	if found.res.KStar >= minHint {
+		if res, err := sdk.SwapExactInCounted(s.state, indexOut == 0, &found.in, now, minHint); err == nil {
+			found.res = res
+		}
+	}
+	gas, kStar := swapGas(s.state, &s.tx, s.Info.Tokens, uint8(indexOut), found.res)
 	result := &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: found.in.ToBig()},
 		Fee:           &pool.TokenAmount{Token: tokenIn, Amount: found.res.Fee.ToBig()},

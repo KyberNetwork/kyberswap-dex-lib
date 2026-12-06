@@ -287,11 +287,21 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, p *sweepPas
 		return
 	}
 
+	// what the hinted plan would receive, before the unhinted _planCleared writes it (hint.go)
+	var hctx sweepCtx
+	var hp sweepPass
+	var was planWork
+	if x.countHint != 0 {
+		hctx, hp, was = *ctx, *p, x.work.planWork()
+	}
 	if !x.planCleared(ctx, side, &b, k, p) {
 		return
 	}
 	// planSplit is a public library function: ctx and p reach it as ABI copies
 	kStar, posInput, yFinal, netFinal := x.planSplit(*ctx, side, ticks, k, nTicks, *p)
+	if x.countHint != 0 && kStar >= x.countHint {
+		x.countHinted(&hctx, side, &b, ticks, k, nTicks, &hp, was, kStar, &posInput, &yFinal, &netFinal)
+	}
 	if kStar == 0 {
 		return
 	}
@@ -306,8 +316,14 @@ func (x *call) runFillLoop(ctx *sweepCtx, side uint8, ticks []int32, p *sweepPas
 	used := fp.Sub(&unboundedFlow, &p.InRemaining)
 	rest := fp.Sub(&trueBudget, &used)
 	p.InRemaining = fp.Sub(&rest, &posInput)
+	if x.hinted.status == hintOtherBoundary {
+		x.hintLastFill(ctx, side, tickAt(ticks, k+kStar-1), p, &rest)
+	}
 	x.fillTickAtB(ctx, side, tickAt(ticks, k+kStar-1), p)
 	p.InRemaining = fp.Add(&p.InRemaining, &posInput)
+	if x.hinted.status == hintOtherBoundary {
+		x.hintCurveLeg(ctx, p, &yFinal, &netFinal)
+	}
 	// the plan solved this very residual's get_y on p.reserveD: the leg prices on that solve
 	if !yFinal.IsZero() && p.InRemaining.Eq(&netFinal) {
 		applyCurveSegmentAtY(ctx, p, &netFinal, &yFinal)

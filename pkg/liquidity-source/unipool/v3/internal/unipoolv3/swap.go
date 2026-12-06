@@ -26,6 +26,9 @@ type SwapResult struct {
 	Post State
 	// Work is what the swap ran, for gas estimates.
 	Work Work
+	// HintWork is, when HintCounted, the Work of the same swap sent with the hint KStar: SwapExactInCounted's.
+	HintWork    Work
+	HintCounted bool
 }
 
 // Work counts the steps a swap ran whose gas varies between swaps.
@@ -78,20 +81,53 @@ const pauseSwap uint64 = 1 << 0
 // It never writes st: the result's Post is the state after the swap. On a swap the pair refuses, the error is the
 // *revert.Error the pair reverts with; revert.ErrInternal wraps a defect of the port, never a refusal of the pair.
 func SwapExactIn(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64) (*SwapResult, error) {
-	return SwapExactInHint(st, isToken0Out, amountIn, now, 0)
+	res, _, err := swapWithHint(st, isToken0Out, amountIn, now, 0, 0)
+	return res, err
 }
 
 // SwapExactInHint is SwapExactIn with swapWithHint's hint kStar: the same result, and the Work of the path the pair
 // takes with that hint (its split plan skips the reach check and starts its boundary search at kStar).
+func SwapExactInHint(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64, kStar uint16) (*SwapResult,
+	error) {
+	res, _, err := swapWithHint(st, isToken0Out, amountIn, now, kStar, 0)
+	return res, err
+}
+
+// SwapExactInCounted is SwapExactIn that also counts, when the swap fills at least minHint walls, the Work of the same
+// swap sent with the hint KStar into HintWork: the work of the path the pair takes when a route sends that hint. The
+// unhinted swap counts the hinted split plan on copies (hint.go); when that plan finds another split, a hinted swap is
+// run. When the hinted path reverts, or returns another output, HintCounted is false: that hint is not to be sent. The
+// result is SwapExactIn's in every other field.
+func SwapExactInCounted(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64, minHint uint16) (*SwapResult,
+	error) {
+	res, hinted, err := swapWithHint(st, isToken0Out, amountIn, now, 0, max(minHint, 1))
+	if err != nil {
+		return nil, err
+	}
+	switch hinted.status {
+	case hintCounted:
+		res.HintWork, res.HintCounted = res.Work, true
+		res.HintWork.swapPlan(&hinted)
+	case hintOtherBoundary, hintSplitDiffers:
+		if h, err := SwapExactInHint(st, isToken0Out, amountIn, now, res.KStar); err == nil &&
+			h.AmountOut.Eq(&res.AmountOut) {
+			res.HintWork, res.HintCounted = h.Work, true
+		}
+	}
+	return res, nil
+}
+
+// swapWithHint runs the swap with the hint kStar and, when countHint is not zero, counts the hinted plan of a swap
+// filling at least countHint walls (hint.go).
 //
 // port of UniPoolPairSwap.swapWithHint.
-func SwapExactInHint(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64, kStar uint16) (_ *SwapResult,
-	err error) {
+func swapWithHint(st *State, isToken0Out bool, amountIn *uint256.Int, now uint64, kStar, countHint uint16) (
+	_ *SwapResult, hinted hintCount, err error) {
 	defer revert.Recover(&err)
 	res := &SwapResult{Post: *st} // shares st's slices until it writes one
 	post := &res.Post
 	// _swap(params, maxFillTicks, uint256(kStar) + 1)
-	x := &call{s: post, now: now, work: &res.Work, planHint: uint64(kStar) + 1}
+	x := &call{s: post, now: now, work: &res.Work, planHint: uint64(kStar) + 1, countHint: uint64(countHint)}
 	// Utils._requireNotPaused(Constants.PAUSE_SWAP)
 	if post.Pair.PausedMask&pauseSwap != 0 {
 		revert.Throw(&revert.Error{Name: "UniPoolPairPaused", Args: []uint256.Int{word(pauseSwap)}})
@@ -99,7 +135,7 @@ func SwapExactInHint(st *State, isToken0Out bool, amountIn *uint256.Int, now uin
 	x.swap(isToken0Out, amountIn, res)
 	post.Exec[0].owned, post.Exec[1].owned = false, false
 	post.ReadAt.Timestamp = now
-	return res, nil
+	return res, x.hinted, nil
 }
 
 // swap runs one exact-in swap on x's state: the zero-input check, the preamble and its parked fence, the whole-input

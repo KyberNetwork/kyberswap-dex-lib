@@ -15,6 +15,11 @@ type call struct {
 
 	planHint uint64 // swapWithHint's kStar + 1: where the split plan's boundary search starts (1 or less: unhinted)
 
+	// countHint, when not zero, is the fewest walls filled for which the swap also counts the plan it runs when sent with
+	// the hint of the walls it fills (hint.go); hinted is what that count found.
+	countHint uint64
+	hinted    hintCount
+
 	ownsCells bool // s.Cells is the call's own copy (cellAt)
 }
 

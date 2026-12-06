@@ -5,15 +5,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/holiman/uint256"
-
 	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 )
 
 // gasModel is the gas a swapWithHint call adds to a route by the work the swap counts on the path the pair takes with
-// the hint the route sends. It is fitted on swaps of the deployed pairs traced through a route contract, those with each
-// input pulled just before its swap weighing four times those with every input pulled first, an over-estimate counted
-// twice an under-estimate: where it misses, it reads slightly low.
+// the hint the route sends. It is fitted on swaps of the deployed pairs traced through a route contract, by least
+// squared relative error with an over-estimate weighing twice an under-estimate, the routes that pull each input just
+// before its swap weighing four times those that pull every input first.
 type gasModel struct {
 	base, logWalls, tickLiquidation, curveRead, spotRead, dynamicFee, collected, plan, boundary float64
 	fill, freshFill, newtonStep, fastPoint, flip, newSlotFlip                                   float64
@@ -84,19 +82,15 @@ func (t *txSeen) add(info *SwapInfo) {
 	t.walls = append(t.walls[:len(t.walls):len(t.walls)], info.walls...)
 }
 
-// swapGas is the hint to pass to the swap res of amountIn on st at now, 0 for none, and the hop's gas with it: the work
-// of the path the pair takes with that hint. tokens are the pair's two tokens, out the OUT token's index and tx what the
-// transaction did on the pair before.
-func swapGas(st *sdk.State, tx *txSeen, tokens []string, out uint8, amountIn *uint256.Int, now uint64,
-	res *sdk.SwapResult) (gas int64, kStar uint16) {
+// swapGas is the hint to pass to the swap res on st, 0 for none, and the hop's gas with it: the work of the path the
+// pair takes with that hint. res is SwapExactInCounted's with minHint; tokens are the pair's two tokens, out the OUT
+// token's index and tx what the transaction did on the pair before.
+func swapGas(st *sdk.State, tx *txSeen, tokens []string, out uint8, res *sdk.SwapResult) (gas int64, kStar uint16) {
 	m, w := &gasUnhinted, &res.Work
-	if res.KStar >= minHint {
+	if res.HintCounted {
 		// the hinted swap returns what the unhinted one returns (the tests check it on every recorded swap); a hint whose
-		// path could not be run is not sent
-		if h, err := sdk.SwapExactInHint(st, out == 0, amountIn, now, res.KStar); err == nil &&
-			h.AmountOut.Eq(&res.AmountOut) {
-			m, w, kStar = &gasHinted, &h.Work, res.KStar
-		}
+		// path could not be counted is not sent
+		m, w, kStar = &gasHinted, &res.HintWork, res.KStar
 	}
 	later := st.Tx.SpotCache.Key.Set
 	g := m.base + m.logWalls*math.Log2(float64(res.KStar)+1) + m.tickLiquidation*float64(w.TickLiquidations) +
