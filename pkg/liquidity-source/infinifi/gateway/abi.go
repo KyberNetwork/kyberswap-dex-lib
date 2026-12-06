@@ -12,6 +12,11 @@ var (
 	erc20ABI             abi.ABI
 	erc4626ABI           abi.ABI
 	lockingControllerABI abi.ABI
+	redeemControllerABI  abi.ABI
+	beforeRedeemHookABI  abi.ABI
+	farmABI              abi.ABI
+	farmRegistryABI      abi.ABI
+	pausableABI          abi.ABI
 )
 
 func init() {
@@ -23,6 +28,11 @@ func init() {
 		{&erc20ABI, erc20Bytes},
 		{&erc4626ABI, erc4626Bytes},
 		{&lockingControllerABI, lockingControllerBytes},
+		{&redeemControllerABI, redeemControllerBytes},
+		{&beforeRedeemHookABI, beforeRedeemHookBytes},
+		{&farmABI, farmBytes},
+		{&farmRegistryABI, farmRegistryBytes},
+		{&pausableABI, pausableBytes},
 	}
 
 	for _, b := range builder {
