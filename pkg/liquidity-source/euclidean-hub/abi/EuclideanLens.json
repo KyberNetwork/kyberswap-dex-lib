@@ -1,0 +1,75 @@
+[
+  {
+    "type": "function",
+    "name": "getFullHubSnapshot",
+    "inputs": [
+      {
+        "name": "hub",
+        "type": "address",
+        "internalType": "contract EuclideanHub"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "snap",
+        "type": "tuple",
+        "internalType": "struct EuclideanLens.HubSnapshot",
+        "components": [
+          {"name": "blockNumber", "type": "uint256"},
+          {"name": "blockTimestamp", "type": "uint256"},
+          {"name": "quoteToken", "type": "address"},
+          {"name": "swapsPaused", "type": "bool"},
+          {"name": "totalSupply", "type": "uint256"},
+          {"name": "maxNavWad", "type": "uint256"},
+          {"name": "bboPrecompile", "type": "address"},
+          {"name": "rebalFloorBps", "type": "uint16"},
+          {"name": "maxHalfSpreadBps", "type": "uint16"},
+          {"name": "protocolFeeShareBps", "type": "uint16"},
+          {"name": "yieldFeeShareBps", "type": "uint16"},
+          {"name": "targetHotBps", "type": "uint16"},
+          {"name": "minHotBps", "type": "uint16"},
+          {"name": "maxHotBps", "type": "uint16"},
+          {
+            "name": "assets",
+            "type": "tuple[]",
+            "components": [
+              {"name": "token", "type": "address"},
+              {"name": "isQuote", "type": "bool"},
+              {"name": "active", "type": "bool"},
+              {"name": "decimals", "type": "uint8"},
+              {"name": "vault", "type": "address"},
+              {"name": "hotReserve", "type": "uint128"},
+              {"name": "trackedVaultShares", "type": "uint128"},
+              {"name": "lastVaultAssets", "type": "uint128"},
+              {"name": "liveVaultAssets", "type": "uint256"},
+              {"name": "protocolFees", "type": "uint256"},
+              {"name": "lastSpotMidWad", "type": "uint128"},
+              {"name": "lastUpdateTs", "type": "uint64"},
+              {"name": "ewmaJumpPpm", "type": "uint32"},
+              {"name": "ewmaBasisPpm", "type": "int32"},
+              {"name": "lastSwapBlock", "type": "uint64"},
+              {"name": "blockInFlowPpm", "type": "uint32"},
+              {"name": "blockOutFlowPpm", "type": "uint32"},
+              {"name": "spotBboAsset", "type": "uint32"},
+              {"name": "perpBboAsset", "type": "uint32"},
+              {"name": "spotPxScale", "type": "uint64"},
+              {"name": "perpPxScale", "type": "uint64"},
+              {"name": "targetWeightBps", "type": "uint16"},
+              {"name": "baseHalfSpreadBps", "type": "uint16"},
+              {"name": "skewBps", "type": "uint16"},
+              {"name": "sizeImpactBps", "type": "uint16"},
+              {"name": "maxOracleSpreadBps", "type": "uint16"},
+              {"name": "spotBidWad", "type": "uint256"},
+              {"name": "spotAskWad", "type": "uint256"},
+              {"name": "spotMidWad", "type": "uint256"},
+              {"name": "l1SpreadBps", "type": "uint256"},
+              {"name": "perpMidWad", "type": "uint256"},
+              {"name": "oracleHealthy", "type": "bool"}
+            ]
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  }
+]
