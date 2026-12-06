@@ -35,9 +35,10 @@ func (q *quoted) beats(o *quoted) bool {
 
 // exactOut finds an input that delivers want on the exact-in swap quote, the only one the pair has, starting from guess:
 // the input returned delivers want and the one just below it does not. The pair can refuse inputs between two it accepts,
-// so a refusal bounds nothing. When no step toward want is accepted, the search climbs to larger inputs the pair accepts
-// (see climb). When no input found delivers want, it climbs on from where it stopped to the input that delivers most (see
-// mostOut), which it returns, with no quote when the pair accepts none.
+// so a refusal bounds nothing, and an input a few units below the one returned may deliver want too. When no step toward
+// want is accepted, the search climbs to larger inputs the pair accepts (see climb). When no input found delivers want,
+// it climbs on from where it stopped and returns the input that delivers most among those it tries (see mostOut), with
+// no quote when the pair accepts none.
 func exactOut(want, guess *uint256.Int, quote func(in *uint256.Int) *sdk.SwapResult) quoted {
 	short, x, end, refused := toward(want, guess, quote)
 	if x.res == nil {
@@ -194,9 +195,9 @@ func (c *climber) at(in *uint256.Int) quoted {
 // input found accepted at or above best, refused the smallest input found refused above end. It bisects to the last
 // input accepted before refused, steps from the input that delivers most (see steps), then tries that input's ladder (see
 // ladder) and steps again from the first input of it that delivers more, from that move's size and side, until the ladder
-// has none. Near the end of what the pair accepts, acceptance and output both turn at the wei, so no search short of
-// every input proves a largest fill: the input returned delivers at least as much as every input of its ladder, unless
-// maxClimb swaps ran out first.
+// has none. Near the end of what the pair accepts, acceptance and output both turn at the wei, so only a swap of every
+// input could show that none delivers more: the input returned delivers at least as much as every input of its ladder,
+// unless maxClimb swaps ran out first.
 func mostOut(best, end quoted, refused uint256.Int, quote func(in *uint256.Int) *sdk.SwapResult) quoted {
 	c := climber{quote: quote, left: maxClimb}
 	for lo := end.in; c.left > 0; {
