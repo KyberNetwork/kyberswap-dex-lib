@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3/revert"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -33,10 +34,11 @@ func TestLive(t *testing.T) {
 			common.HexToHash("0x52c63247e1f47db19d5ce0460030c497f067ca4cebf71ba98eeadabe20bace00"),
 			common.HexToHash("0x52c63247e1f47db19d5ce0460030c497f067ca4cebf71ba98eeadabe20bace01")},
 	}
-	for i, env := range []string{"ETHEREUM_RPC_URL", "ARBITRUM_RPC_URL", "ARBITRUM_RPC_URL"} {
-		t.Run(fmt.Sprint(env, i), func(t *testing.T) {
+	for i, pair := range []struct{ name, env string }{{"USDC-USDT on Ethereum", "ETHEREUM_RPC_URL"},
+		{"USDT0-WETH on Arbitrum", "ARBITRUM_RPC_URL"}, {"EV-WETH on Arbitrum", "ARBITRUM_RPC_URL"}} {
+		t.Run(pair.name, func(t *testing.T) {
 			t.Parallel()
-			live := testutil.DialLive(t, testutil.LiveURL(t, env))
+			live := testutil.DialLive(t, testutil.LiveURL(t, pair.env))
 			tr, err := NewPoolTracker(testConfig(), live.Ethrpc)
 			require.NoError(t, err)
 			p, err := tr.GetNewPoolState(t.Context(), createdPools(t)[i], pool.GetNewPoolStateParams{})
@@ -62,11 +64,13 @@ func TestLive(t *testing.T) {
 				amount.Lsh(amount.Add(amount, big.NewInt(1)), uint(rand.IntN(40)))
 				var kStar uint16
 				res, err := sim.CalcAmountOut(amountOutParams(sim, k%2 == 0, amount.String()))
-				if want[k] = "reverted: "; err == nil {
+				var reverted *revert.Error
+				if err == nil {
 					kStar = res.SwapInfo.(*SwapInfo).KStar
 					want[k] = res.TokenAmountOut.Amount.String()
-				} else {
-					want[k] += hexutil.Encode(crypto.Keccak256([]byte(err.Error()))[:4])
+				} else if require.ErrorAs(t, err, &reverted); reverted != revert.ErrOutputNotHeld {
+					require.Len(t, reverted.Args, len(revertArgs[reverted.Name]), reverted.Name)
+					want[k] = "reverted: " + revertData(reverted)
 				}
 				// swapWithHint((amountIn, amountOut, isToken0Out, to, callBackData), kStar)
 				data := hexutil.MustDecode("0x139e881c")
@@ -87,8 +91,43 @@ func TestLive(t *testing.T) {
 					require.True(t, errors.As(c.Error, &reverted), c.Error)
 					got = "reverted: " + strings.ToLower(fmt.Sprint(reverted.ErrorData()))
 				}
+				if want[k] == "" { // the output token refuses, with its own error, to pay what the pair does not hold
+					assert.True(t, c.Error != nil && !ownRevert(got), "block %d: %s, got %s", p.BlockNumber, c.Args[0], got)
+					continue
+				}
 				assert.Equal(t, want[k], got, "block %d: %s", p.BlockNumber, c.Args[0])
 			}
 		})
 	}
+}
+
+// revertArgs are the types of the arguments of the reverts that carry any.
+var revertArgs = map[string][]string{"Panic": {"uint256"}, "UniPoolPairPaused": {"uint64"}}
+
+// revertData is what the pair's revert e returns on chain: the selector of the error's signature, then each argument in
+// a word.
+func revertData(e *revert.Error) string {
+	data := crypto.Keccak256([]byte(e.Name + "(" + strings.Join(revertArgs[e.Name], ",") + ")"))[:4]
+	for i := range e.Args {
+		word := e.Args[i].Bytes32()
+		data = append(data, word[:]...)
+	}
+	return hexutil.Encode(data)
+}
+
+// ownRevert is whether the revert got starts with the selector of an error of the pair, not of a token.
+func ownRevert(got string) bool {
+	for _, e := range []*revert.Error{revert.ErrUniPoolPairInvalidAmount, revert.ErrUniPoolPairLiquidationParked,
+		revert.ErrUniPoolPairLiquidationUnpriceable, revert.ErrUniPoolPairFeeExceedsMax,
+		revert.ErrUniPoolPairInsufficientOutput, revert.ErrUniPoolPairInsufficientSwapLiquidity,
+		revert.ErrUniPoolPairCollateralReserveOverflow, revert.ErrUniPoolPairFeeCommitUnpriceable,
+		revert.ErrUniPoolPairExcessiveSpread, revert.ErrUniPoolPairVirtualPriceDecreased, revert.ErrCryptoSwapConvergence,
+		revert.ErrCryptoSwapInvalidInput, revert.ErrCryptoSwapInvalidCoin, revert.ErrTickMathInvalidTick,
+		revert.ErrTickMathInvalidPrice, revert.ErrFullMulDivFailed, revert.ErrMulDivFailed, revert.ErrDivFailed,
+		revert.ErrExpOverflow, revert.ErrLnWadUndefined, revert.ErrSafeCastOverflow, {Name: "UniPoolPairPaused"}} {
+		if strings.HasPrefix(got, "reverted: "+revertData(e)) {
+			return true
+		}
+	}
+	return false
 }
