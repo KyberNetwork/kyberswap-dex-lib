@@ -165,9 +165,16 @@ func getPoolState(ctx context.Context, ethrpcClient *ethrpc.Client, cfg *Config,
 		p.BlockNumber = resp.BlockNumber.Uint64()
 	}
 
-	extra.Redeem, err = fetchRedeemState(ctx, ethrpcClient, redeemController, resp.BlockNumber)
-	if err != nil {
-		return entity.Pool{}, err
+	// A redeem state that cannot be read, as when the controller's hook is replaced by a contract
+	// this tracker does not know, leaves only the redeem paths unquoted: the others keep updating.
+	if extra.Redeem, err = fetchRedeemState(ctx, ethrpcClient, redeemController, resp.BlockNumber); err != nil {
+		logger.WithFields(logger.Fields{
+			"gateway":    p.Address,
+			"controller": redeemController.Hex(),
+			"error":      err,
+		}).Warn("failed to read the redeem state; redeems are not quoted until it is read")
+		extra.Redeem = newRedeemState(redeemController)
+		extra.Redeem.Unreadable = true
 	}
 	extra.IsPaused = isPaused
 	extra.IUSDSupply = iusdSupply

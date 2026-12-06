@@ -37,7 +37,8 @@ type RedeemState struct {
 	Paused           bool         `json:"paused"`      // RedeemController.paused()
 	HookPaused       bool         `json:"hookPaused"`  // hook paused: no farm is drained
 	RebalancerPaused bool         `json:"rebalancerPaused"`
-	Farms            []RedeemFarm `json:"farms"` // hook priority order
+	Unreadable       bool         `json:"unreadable,omitempty"` // the last refresh could not read this state
+	Farms            []RedeemFarm `json:"farms"`                // hook priority order
 }
 
 type RedeemFarm struct {

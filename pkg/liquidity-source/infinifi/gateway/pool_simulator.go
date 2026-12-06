@@ -200,6 +200,9 @@ func (s *PoolSimulator) calculateRedeem(iusdAmount *big.Int) (*big.Int, error) {
 		// never tracked: keep the 1:1 assumption
 		return new(big.Int).Div(iusdAmount, bignumber.TenPowInt(12)), nil
 	}
+	if s.Redeem.Unreadable {
+		return nil, ErrRedeemStateUnreadable
+	}
 	if s.Redeem.Paused {
 		return nil, ErrContractPaused
 	}

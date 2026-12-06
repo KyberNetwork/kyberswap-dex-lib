@@ -188,3 +188,70 @@ func TestLivePoolTracker_Redeem(t *testing.T) {
 		}
 	}
 }
+
+// A controller whose hook is replaced by a contract without BeforeRedeemHookPriority's getters: the
+// refresh still succeeds with fresh supplies, the redeem paths stop quoting, and mint and stake keep
+// quoting. The pool starts from a readable redeem state, which must not be kept.
+func TestPoolTracker_UnreadableRedeemStateKeepsOtherPaths(t *testing.T) {
+	t.Parallel()
+	const head = 26564706
+	var configs []Config
+	require.NoError(t, json.Unmarshal(ethereumPoolData, &configs))
+	cfg := configs[0]
+
+	stored := loadPoolAt26564706(t)
+	var storedExtra Extra
+	require.NoError(t, json.Unmarshal([]byte(stored.Extra), &storedExtra))
+	require.NotNil(t, storedExtra.Redeem)
+	require.False(t, storedExtra.Redeem.Unreadable)
+	storedExtra.LIUSDBuckets = nil
+	extraBytes, err := json.Marshal(storedExtra)
+	require.NoError(t, err)
+	stored.Extra = string(extraBytes)
+	stored.Tokens = stored.Tokens[:3]
+
+	controller := common.HexToAddress("0xCb1747E89a43DEdcF4A2b831a0D94859EFeC7601")
+	unknownHook := common.HexToAddress("0x00000000000000000000000000000000000c0de1")
+	supply, _ := new(big.Int).SetString(oneMillion, 10)
+	assets := new(big.Int).Mul(supply, big.NewInt(2))
+	responder := testutil.NewMethodResponder(t, gatewayABI, erc20ABI, erc4626ABI, lockingControllerABI,
+		redeemControllerABI, beforeRedeemHookABI, farmABI, farmRegistryABI, pausableABI).
+		Set(coreControlledPausedMethod, false).
+		Set(erc20TotalSupplyMethod, supply).
+		Set(erc4626TotalAssetsMethod, assets).
+		Set("getEnabledBuckets", []uint32{}).
+		Set(gatewayGetAddressMethod, controller).
+		Set(redeemControllerBeforeRedeemHookMethod, unknownHook) // the hook's getters are left unset: they revert
+	node := testutil.NewNodeStub(t, 1, head, func(c testutil.NodeCall) ([]byte, error) {
+		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
+		return ret, err
+	})
+
+	got, err := getPoolState(t.Context(), node.Client(), &cfg, &stored)
+	require.NoError(t, err)
+	assert.EqualValues(t, head, got.BlockNumber)
+
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
+	require.NotNil(t, extra.Redeem)
+	assert.True(t, extra.Redeem.Unreadable)
+	assert.Equal(t, controller, extra.Redeem.Controller)
+	assert.Equal(t, supply, extra.IUSDSupply)
+	assert.Equal(t, assets, extra.SIUSDTotalAssets)
+
+	sim, err := NewPoolSimulator(got)
+	require.NoError(t, err)
+	testutil.TestCalcAmountOut(t, sim, map[int]map[int]map[string]string{
+		iusdIdx: {
+			usdcIdx:  {oneThousand: ""},                      // redeem: not quoted
+			siusdIdx: {oneThousand: "500000000000000000000"}, // stake at 1 siUSD per 2 iUSD
+		},
+		siusdIdx: {usdcIdx: {oneThousand: ""}},           // unstake then redeem: not quoted
+		usdcIdx:  {iusdIdx: {oneThousand0: oneThousand}}, // mint 1:1
+	})
+	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: got.Tokens[iusdIdx].Address, Amount: bignumber.NewBig(oneThousand)},
+		TokenOut:      got.Tokens[usdcIdx].Address,
+	})
+	assert.ErrorIs(t, err, ErrRedeemStateUnreadable)
+}

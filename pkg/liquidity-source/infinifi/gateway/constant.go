@@ -59,6 +59,7 @@ var (
 	ErrSwapNotSupported = errors.New("swap path not supported")
 
 	// redeem path
-	ErrRedemptionQueued   = errors.New("redemption queue is not empty")
-	ErrRedeemAmountTooLow = pkgerrors.WithMessage(pool.ErrSwapAmountBelowMin, "redeem amount below minimum")
+	ErrRedemptionQueued      = errors.New("redemption queue is not empty")
+	ErrRedeemStateUnreadable = errors.New("redeem state could not be read")
+	ErrRedeemAmountTooLow    = pkgerrors.WithMessage(pool.ErrSwapAmountBelowMin, "redeem amount below minimum")
 )
