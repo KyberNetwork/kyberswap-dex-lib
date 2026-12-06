@@ -14,10 +14,17 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 )
 
-// The deployment the tests read: the factory and beacon have the same addresses on Ethereum and Arbitrum.
+// The deployment the tests read: the factory and beacon have the same addresses on Ethereum and Arbitrum, and the gas
+// skews measured on the deployed pairs' tokens.
 func testConfig() *Config {
 	return &Config{DexID: DexType, FactoryAddress: "0x4bD8A625EcF080Ba815bAeC7107CCc0021A25b85",
-		BeaconAddress: "0xFB483815CE5c3eE47D5c0159c4949cB730db8560"}
+		BeaconAddress: "0xFB483815CE5c3eE47D5c0159c4949cB730db8560", TokenGasSkew: map[string][2]int64{
+			"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": {4_725, -3_775}, // USDC, Ethereum
+			"0xdac17f958d2ee523a2206206994597c13d831ec7": {8_709, -2_091}, // USDT, Ethereum
+			"0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9": {894, -5_606},   // USD₮0, Arbitrum
+			"0x82af49447d8a07e3bd95bd0d56f35241523fbab1": {1_228, -5_272}, // WETH, Arbitrum
+			"0xe7e7e741c23a4767831a56a8c99f522c5ac1e7e7": {4_649, -2_651}, // EV, Arbitrum
+		}}
 }
 
 // pairCreatedLogs are the factory's PairCreated logs on Ethereum and Arbitrum.
@@ -93,6 +100,8 @@ func TestConfigValidate(t *testing.T) {
 		func(c *Config) { c.FactoryAddress = "" },
 		func(c *Config) { c.BeaconAddress = "0x0000000000000000000000000000000000000000" },
 		func(c *Config) { c.BeaconAddress = "0x1234" },
+		func(c *Config) { c.TokenGasSkew["0x1234"] = [2]int64{} },
+		func(c *Config) { c.TokenGasSkew["0xA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48"] = [2]int64{} }, // USDC twice
 	} {
 		c := testConfig()
 		edit(c)

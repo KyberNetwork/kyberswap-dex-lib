@@ -14,6 +14,9 @@ type Extra struct {
 	BlockHash common.Hash `json:"blockHash,omitzero"`
 	// Codehash is the code hash of the implementation State was read for.
 	Codehash string `json:"codehash,omitempty"`
+	// TokenGasSkew is the gas skew of the pair's two tokens (Config.TokenGasSkew), absent when the config does not list
+	// both.
+	TokenGasSkew *[2][2]int64 `json:"tokenGasSkew,omitempty"`
 }
 
 type StaticExtra struct {

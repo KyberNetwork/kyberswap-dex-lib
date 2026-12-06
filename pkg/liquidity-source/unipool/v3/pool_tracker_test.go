@@ -124,6 +124,9 @@ func TestPoolTracker(t *testing.T) {
 		first, err := tr.GetNewPoolState(t.Context(), created, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
 		assertState(t, want.Pool, first)
+		var extra Extra
+		require.NoError(t, json.Unmarshal([]byte(first.Extra), &extra))
+		assert.Equal(t, &[2][2]int64{{4_725, -3_775}, {8_709, -2_091}}, extra.TokenGasSkew) // USDC, USDT
 		assert.Equal(t, want.Pool.BlockNumber, first.BlockNumber)
 		assert.Equal(t, want.Pool.Reserves, first.Reserves)
 

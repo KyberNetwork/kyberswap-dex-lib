@@ -80,7 +80,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 				return p, fmt.Errorf("%w: token%d is %s", ErrInvalidToken, i, token)
 			}
 		}
-		extra = Extra{State: &snap.State, BlockHash: snap.BlockHash, Codehash: sdk.ImplementationCodehash}
+		extra = Extra{State: &snap.State, BlockHash: snap.BlockHash, Codehash: sdk.ImplementationCodehash,
+			TokenGasSkew: t.config.pairGasSkew(p.Tokens)}
 		p.Reserves = entity.PoolReserves{snap.State.Token[0].BalanceOf.Dec(), snap.State.Token[1].BalanceOf.Dec()}
 		p.BlockNumber = snap.State.ReadAt.Number
 	}

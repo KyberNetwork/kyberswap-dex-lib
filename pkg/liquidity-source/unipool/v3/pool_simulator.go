@@ -30,6 +30,9 @@ type PoolSimulator struct {
 
 	// tx is what the swaps applied by UpdateBalance did in their transaction, for the gas of the next ones.
 	tx txSeen
+
+	// gasSkew is the gas skew of the pair's two tokens, nil for none (Config.TokenGasSkew).
+	gasSkew *[2][2]int64
 }
 
 var _ = pool.RegisterFactory(DexType, func(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -66,7 +69,8 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 			Reserves:    balances(extra.State),
 			BlockNumber: entityPool.BlockNumber,
 		}},
-		state: extra.State,
+		state:   extra.State,
+		gasSkew: extra.TokenGasSkew,
 	}, nil
 }
 
@@ -98,7 +102,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if err != nil {
 		return nil, err
 	}
-	gas, kStar := swapGas(s.state, &s.tx, s.Info.Tokens, uint8(indexOut), res)
+	gas, kStar := swapGas(s.state, &s.tx, s.gasSkew, uint8(indexOut), res)
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: res.AmountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: res.Fee.ToBig()},
@@ -138,7 +142,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 			found.res = res
 		}
 	}
-	gas, kStar := swapGas(s.state, &s.tx, s.Info.Tokens, uint8(indexOut), found.res)
+	gas, kStar := swapGas(s.state, &s.tx, s.gasSkew, uint8(indexOut), found.res)
 	result := &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: found.in.ToBig()},
 		Fee:           &pool.TokenAmount{Token: tokenIn, Amount: found.res.Fee.ToBig()},

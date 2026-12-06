@@ -21,6 +21,12 @@ func TestPoolSimulator_Msgpack(t *testing.T) {
 	defer func() { _ = raw.Close() }()
 	var c struct{ Pool entity.Pool }
 	require.NoError(t, json.NewDecoder(raw).Decode(&c))
+	var extra unipoolv3.Extra
+	require.NoError(t, json.Unmarshal([]byte(c.Pool.Extra), &extra))
+	extra.TokenGasSkew = &[2][2]int64{{4_725, -3_775}, {8_709, -2_091}}
+	tracked, err := json.Marshal(extra)
+	require.NoError(t, err)
+	c.Pool.Extra = string(tracked)
 	sim, err := unipoolv3.NewPoolSimulator(c.Pool)
 	require.NoError(t, err)
 

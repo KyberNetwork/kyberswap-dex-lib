@@ -42,10 +42,21 @@ type chainCase struct {
 }
 
 func (c *chainCase) simulator(t testing.TB) *PoolSimulator {
-	sim, err := NewPoolSimulator(c.Pool)
+	sim, err := NewPoolSimulator(tracked(t, c.Pool))
 	require.NoError(t, err)
 	sim.quoteAt = sim.state.ReadAt.Timestamp
 	return sim
+}
+
+// tracked is p as the tracker of testConfig leaves it: the state read, and the config's gas skew of its tokens.
+func tracked(t testing.TB, p entity.Pool) entity.Pool {
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
+	extra.TokenGasSkew = testConfig().pairGasSkew(p.Tokens)
+	raw, err := json.Marshal(extra)
+	require.NoError(t, err)
+	p.Extra = string(raw)
+	return p
 }
 
 func chainCases(t testing.TB) []*chainCase { return casesIn(t, "testdata/swaps.jsonl") }

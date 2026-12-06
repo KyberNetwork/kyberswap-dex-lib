@@ -3,7 +3,6 @@ package unipoolv3
 import (
 	"math"
 	"slices"
-	"strings"
 
 	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 )
@@ -51,18 +50,6 @@ var curveWriteGas = struct{ priceScale, bandWord float64 }{priceScale: 7_469, ba
 // maxWarmWalls is the most warm walls the traced later swaps wrote: the discount per warm wall stops there.
 const maxWarmWalls = 20
 
-// tokenSkew is, by token, what the pair's transfer of it out costs over its pull of it in with its two balance reads,
-// on the transaction's first swap on the pair and on a later one; measured on the deployed pairs' tokens. A swap is
-// charged half the skew of its OUT token less half that of its IN token: what both ways cost alike is in the models'
-// base. A pair with a token not listed is charged no skew.
-var tokenSkew = map[string][2]float64{
-	"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": {4_725, -3_775}, // USDC, Ethereum
-	"0xdac17f958d2ee523a2206206994597c13d831ec7": {8_709, -2_091}, // USDT, Ethereum
-	"0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9": {894, -5_606},   // USD₮0, Arbitrum
-	"0x82af49447d8a07e3bd95bd0d56f35241523fbab1": {1_228, -5_272}, // WETH, Arbitrum
-	"0xe7e7e741c23a4767831a56a8c99f522c5ac1e7e7": {4_649, -2_651}, // EV, Arbitrum
-}
-
 // minHint is the fewest walls a hint saves gas for: below it, checking the hint costs more than the search it spares.
 const minHint = 2
 
@@ -83,9 +70,9 @@ func (t *txSeen) add(info *SwapInfo) {
 }
 
 // swapGas is the hint to pass to the swap res on st, 0 for none, and the hop's gas with it: the work of the path the
-// pair takes with that hint. res is SwapExactInCounted's with minHint; tokens are the pair's two tokens, out the OUT
-// token's index and tx what the transaction did on the pair before.
-func swapGas(st *sdk.State, tx *txSeen, tokens []string, out uint8, res *sdk.SwapResult) (gas int64, kStar uint16) {
+// pair takes with that hint. res is SwapExactInCounted's with minHint; tx is what the transaction did on the pair before,
+// tokens the gas skew of the pair's two tokens (nil for none) and out the OUT token's index.
+func swapGas(st *sdk.State, tx *txSeen, tokens *[2][2]int64, out uint8, res *sdk.SwapResult) (gas int64, kStar uint16) {
 	m, w := &gasUnhinted, &res.Work
 	if res.HintCounted {
 		// the hinted swap returns what the unhinted one returns (the tests check it on every recorded swap); a hint whose
@@ -135,16 +122,15 @@ func swapGas(st *sdk.State, tx *txSeen, tokens []string, out uint8, res *sdk.Swa
 	return executorGas + int64(g), kStar
 }
 
-// skew is half the token skew of the OUT token less half that of the IN token, on a first or a later swap.
-func skew(tokens []string, out uint8, later bool) float64 {
-	o, okOut := tokenSkew[strings.ToLower(tokens[out])]
-	i, okIn := tokenSkew[strings.ToLower(tokens[1-out])]
-	if !okOut || !okIn {
+// skew is half the gas skew of the OUT token less half that of the IN token, on a first or a later swap; 0 when the
+// pair's tokens have none.
+func skew(tokens *[2][2]int64, out uint8, later bool) float64 {
+	if tokens == nil {
 		return 0
 	}
 	k := 0
 	if later {
 		k = 1
 	}
-	return (o[k] - i[k]) / 2
+	return float64(tokens[out][k]-tokens[1-out][k]) / 2
 }
