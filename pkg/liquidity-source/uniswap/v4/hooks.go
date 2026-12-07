@@ -182,6 +182,11 @@ type HookTracksActivity interface{ TracksActivity() }
 // The interval must stay well below the hook's own max age.
 type HookWithLiveness interface{ LivenessInterval() time.Duration }
 
+// HookWithExpiry is an optional Hook method for hooks that refuse a quote under StaleCheck once a
+// tracked time is too old. ExpiresAt is that deadline, or the zero time when the hook never refuses
+// on age. The pool simulator reports it as its own pool.IPoolSimulatorWithExpiry expiry.
+type HookWithExpiry interface{ ExpiresAt() time.Time }
+
 type HookParam struct {
 	Cfg         *Config
 	RpcClient   *ethrpc.Client

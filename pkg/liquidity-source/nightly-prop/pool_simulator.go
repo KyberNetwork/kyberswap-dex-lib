@@ -20,6 +20,7 @@ import (
 // Token 0 is the base token and token 1 is the quote token.
 type PoolSimulator struct {
 	pool.Pool
+	pool.Expiry `msgpack:"-"`
 	Extra       Extra
 	StaticExtra StaticExtra
 	StaleCheck  bool
@@ -50,7 +51,20 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		Reserves:    []*big.Int{bignumber.NewBig(ep.Reserves[0]), bignumber.NewBig(ep.Reserves[1])},
 		BlockNumber: ep.BlockNumber,
 	}
+	if s.StaleCheck && s.Extra.PriceAvailable {
+		s.Expiry = priceExpiry(s.Extra.Price.TimestampMs, s.Extra.Pool.MaxPriceAgeMs)
+	}
 	return s, nil
+}
+
+// priceExpiry is when the walk's price age check starts to refuse the price. The check refuses it
+// once the price time plus the maximum age is before the quote time in milliseconds. With the quote
+// time in whole seconds, that is every second after the floor of that sum.
+func priceExpiry(timestampMs uint64, maxAgeMs uint32) pool.Expiry {
+	if timestampMs == 0 {
+		return pool.Expiry{}
+	}
+	return pool.NewExpiry(int64((timestampMs+uint64(maxAgeMs))/1000), 0)
 }
 
 // CalcAmountOut runs the pool's exact-in walk on the record's state, as swapExactIn does. Its

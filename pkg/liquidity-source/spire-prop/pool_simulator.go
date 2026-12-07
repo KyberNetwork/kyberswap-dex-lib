@@ -17,6 +17,7 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
+	pool.Expiry `msgpack:"-"`
 	Extra       Extra
 	StaticExtra StaticExtra
 	StaleCheck  bool
@@ -71,17 +72,25 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	// The snapshot may contain a paused, unposted or malformed quote. Keep its
 	// accounting and return the quote error from CalcAmountOut.
 	s.compileCurve()
+	if s.StaleCheck {
+		s.Expiry = pool.NewExpiry(stateTimestamp(s.Extra.BlockTimestamp, s.trackedAt), maxStateAge)
+	}
 	return s, nil
+}
+
+// stateTimestamp is the snapshot time the stale check measures from: the snapshot block's
+// timestamp, else the tracker's clock.
+func stateTimestamp(blockTimestamp uint64, trackedAt int64) int64 {
+	if blockTimestamp == 0 || blockTimestamp > uint64(1<<62) {
+		return trackedAt
+	}
+	return int64(blockTimestamp)
 }
 
 // isStale reports whether a snapshot is older than maxStateAge in wall-clock
 // time, preferring the snapshot block's timestamp over the tracker's clock.
 func isStale(blockTimestamp uint64, trackedAt int64, now time.Time) bool {
-	ts := int64(blockTimestamp)
-	if blockTimestamp == 0 || blockTimestamp > uint64(1<<62) {
-		ts = trackedAt
-	}
-	return now.Sub(time.Unix(ts, 0)) > maxStateAge
+	return now.Sub(time.Unix(stateTimestamp(blockTimestamp, trackedAt), 0)) > maxStateAge
 }
 
 func (s *PoolSimulator) compileCurve() {

@@ -28,6 +28,7 @@ import (
 // with size).
 type PoolSimulator struct {
 	pool.Pool
+	pool.Expiry `msgpack:"-"`
 	Extra
 	StaticExtra
 	reserves  [2]*uint256.Int
@@ -58,6 +59,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	reserves := lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignum.NewBig(r) })
 
 	return &PoolSimulator{
+		Expiry: pool.NewStaleCheckExpiry(params.Opts.StaleCheck, ep.Timestamp, MaxAge),
 		Info: pool.PoolInfo{
 			Address:     ep.Address,
 			Exchange:    ep.Exchange,

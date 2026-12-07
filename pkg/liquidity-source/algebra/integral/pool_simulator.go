@@ -64,6 +64,10 @@ type PoolSimulator struct {
 	// encoded field would break snapshots written by another version): a decoded simulator has no
 	// StateBlock and its meta falls back to BlockNumber.
 	stateBlock tickspkg.TicksBasedStateBlock `msgpack:"-"`
+
+	// Expiry is when checkNamiSnapshot starts to refuse the nami snapshot. It stays out of the msgpack
+	// encoding for the same reason as stateBlock: a decoded simulator never expires.
+	pool.Expiry `msgpack:"-"`
 }
 
 var _ = pool.RegisterFactory(DexType, newPoolSimulatorWithParams)
@@ -76,6 +80,9 @@ func newPoolSimulatorWithParams(params pool.FactoryParams) (*PoolSimulator, erro
 	p.namiStaleCheck = params.Opts.StaleCheck
 	if err = p.checkNamiSnapshot(); err != nil {
 		return nil, err
+	}
+	if p.namiStaleCheck && p.namiFee != nil {
+		p.Expiry = pool.NewExpiry(int64(p.namiFee.SnapshotTimestamp), time.Duration(nami.MaxSnapshotAge)*time.Second)
 	}
 	return p, nil
 }

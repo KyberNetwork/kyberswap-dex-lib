@@ -28,6 +28,7 @@ var (
 
 type PoolSimulator struct {
 	pool.Pool
+	pool.Expiry `msgpack:"-"`
 
 	sqrtPriceX96 *uint256.Int
 	liquidity    *uint256.Int
@@ -60,6 +61,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
+		Expiry: pool.NewExpiry(entityPool.Timestamp, maxAge),
 		Info: pool.PoolInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,
@@ -324,6 +326,8 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {
 
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := &PoolSimulator{
+		Expiry: s.Expiry,
+
 		Info: pool.PoolInfo{
 			Address:     s.Info.Address,
 			Exchange:    s.Info.Exchange,

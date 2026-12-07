@@ -237,4 +237,12 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 	require.NoError(t, build(0, true))
 	require.ErrorIs(t, build(2*orderbook.MaxAge, true), orderbook.ErrLevelsTooOld)
 	require.NoError(t, build(2*orderbook.MaxAge, false))
+
+	ep.Timestamp = time.Now().Unix()
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: true}})
+	require.NoError(t, err)
+	require.Equal(t, time.Unix(ep.Timestamp, 0).Add(orderbook.MaxAge), sim.ExpiresAt())
+	sim, err = NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
+	require.NoError(t, err)
+	require.True(t, sim.ExpiresAt().IsZero(), "indexing never expires")
 }

@@ -55,6 +55,8 @@ func TestFactoryAndSerialization(t *testing.T) {
 	}
 	sim, err := factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
+	require.Equal(t, time.Unix(p.Timestamp, 0).Add(everlongflamm.MaxAge),
+		sim.(pool.IPoolSimulatorWithExpiry).ExpiresAt())
 	q := pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(125)},
 		TokenOut:      p.Tokens[1].Address,

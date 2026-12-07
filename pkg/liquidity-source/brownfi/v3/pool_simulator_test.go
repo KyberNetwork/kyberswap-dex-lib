@@ -3,6 +3,7 @@ package brownfiv3
 import (
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
@@ -176,4 +177,12 @@ func TestVerify_SearchInvariant_WETHUSDCNew(t *testing.T) {
 	for _, amtUSDC := range []int64{1e4, 1e5, 1e6, 1e7} {
 		verifyOutputAchievable(t, simWETHUSDCNew, usdc, weth, big.NewInt(amtUSDC))
 	}
+}
+
+func TestNewPoolSimulator_Expiry(t *testing.T) {
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: poolWETHUSDC, ChainID: valueobject.ChainIDBerachain,
+		Opts: pool.FactoryOpts{StaleCheck: true}})
+	require.NoError(t, err)
+	assert.Equal(t, time.Unix(poolWETHUSDC.Timestamp, 0).Add(maxAge), sim.ExpiresAt())
+	assert.True(t, simWETHUSDC.ExpiresAt().IsZero(), "indexing never expires")
 }

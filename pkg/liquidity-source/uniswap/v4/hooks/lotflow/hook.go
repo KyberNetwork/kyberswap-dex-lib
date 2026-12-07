@@ -18,6 +18,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -86,6 +87,11 @@ type Hook struct {
 const livenessInterval = 20 * time.Second
 
 func (h *Hook) LivenessInterval() time.Duration { return livenessInterval }
+
+// ExpiresAt is when BeforeSwap starts to refuse the state under StaleCheck: trackedAt plus MaxAgeSec.
+func (h *Hook) ExpiresAt() time.Time {
+	return pool.NewStaleCheckExpiry(h.staleCheck, h.trackedAt(), MaxAgeSec*time.Second).ExpiresAt()
+}
 
 // trackedAt is the age baseline: the tracker's lv, else the legacy extra clock.
 func (h *Hook) trackedAt() int64 {

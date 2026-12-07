@@ -23,6 +23,7 @@ var _ = pool.RegisterFactory(DexType, func(params pool.FactoryParams) (*PoolSimu
 
 type PoolSimulator struct {
 	pool.Pool
+	pool.Expiry `msgpack:"-"`
 	Extra
 	decimals []uint8
 }
@@ -42,6 +43,7 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 	}
 
 	return &PoolSimulator{
+		Expiry: pool.NewExpiry(extra.PriceTimestamp, maxAge),
 		Info: pool.PoolInfo{
 			Address:     ep.Address,
 			Exchange:    ep.Exchange,

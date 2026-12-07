@@ -22,11 +22,12 @@ import (
 // each pool has its own custody and its own venue accounts.
 type PoolSimulator struct {
 	pool.Pool
-	curves     []curve       // by direction, i*n + j; empty where the pool does not route i for j
-	consumedIn []uint256.Int // by direction: the input of the route's fill there, zero where it has none
-	room       []uint256.Int // by token: what the pool may still pay of it
-	haircutBps uint64
-	filled     bool // a fill was applied on the pool: some consumedIn is set
+	pool.Expiry `msgpack:"-"`
+	curves      []curve       // by direction, i*n + j; empty where the pool does not route i for j
+	consumedIn  []uint256.Int // by direction: the input of the route's fill there, zero where it has none
+	room        []uint256.Int // by token: what the pool may still pay of it
+	haircutBps  uint64
+	filled      bool // a fill was applied on the pool: some consumedIn is set
 }
 
 var _ = pool.RegisterFactory(DexType, NewPoolSimulator)
@@ -51,6 +52,7 @@ func newPoolSimulator(ep entity.Pool, maxAge time.Duration) (*PoolSimulator, err
 		return nil, ErrInvalidState
 	}
 	s := &PoolSimulator{
+		Expiry: pool.NewExpiry(ep.Timestamp, maxAge),
 		Pool: pool.Pool{Info: pool.PoolInfo{
 			Address:     ep.Address,
 			Exchange:    ep.Exchange,

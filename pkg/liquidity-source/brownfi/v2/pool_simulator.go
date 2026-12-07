@@ -15,6 +15,7 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
+	pool.Expiry     `msgpack:"-"`
 	approvalInfo    pool.ApprovalInfo
 	decimals        [2]uint8
 	reserves        [2]*uint256.Int
@@ -69,6 +70,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
+		Expiry: pool.NewStaleCheckExpiry(params.Opts.StaleCheck, entityPool.Timestamp, maxAge),
 		Info: pool.PoolInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -626,6 +627,15 @@ func (p *PoolSimulator) computeTokens() []string {
 	}
 
 	return tokens
+}
+
+// ExpiresAt is the hook's expiry when the hook implements HookWithExpiry. A pool without such a hook
+// never expires.
+func (p *PoolSimulator) ExpiresAt() time.Time {
+	if h, ok := p.hook.(HookWithExpiry); ok {
+		return h.ExpiresAt()
+	}
+	return time.Time{}
 }
 
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {

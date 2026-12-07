@@ -326,3 +326,13 @@ var (
 func TestCalcAmountIn_WithFee(t *testing.T) {
 	testutil.TestCalcAmountIn(t, poolSim2)
 }
+
+func TestNewPoolSimulatorWith_Expiry(t *testing.T) {
+	ep := eP2
+	ep.Timestamp = time.Now().Unix()
+	sim, err := NewPoolSimulatorWith(ep, MaxAge)
+	require.NoError(t, err)
+	assert.Equal(t, time.Unix(ep.Timestamp, 0).Add(MaxAge), sim.ExpiresAt())
+	assert.Equal(t, sim.ExpiresAt(), sim.CloneState().(*PoolSimulator).ExpiresAt(), "clones keep the expiry")
+	assert.True(t, poolSim2.ExpiresAt().IsZero(), "indexing never expires")
+}

@@ -51,9 +51,17 @@ func TestFactoryStaleCheck(t *testing.T) {
 	t.Parallel()
 	aged := entityPool
 	aged.Timestamp = time.Now().Add(-time.Hour).Unix()
-	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: aged, ChainID: valueobject.ChainIDBase})
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: aged, ChainID: valueobject.ChainIDBase})
 	assert.NoError(t, err)
+	assert.True(t, sim.ExpiresAt().IsZero(), "indexing never expires")
 	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: aged, ChainID: valueobject.ChainIDBase,
 		Opts: pool.FactoryOpts{StaleCheck: true}})
 	assert.ErrorIs(t, err, ErrInvalidPrices)
+
+	fresh := entityPool
+	fresh.Timestamp = time.Now().Unix()
+	sim, err = NewPoolSimulator(pool.FactoryParams{EntityPool: fresh, ChainID: valueobject.ChainIDBase,
+		Opts: pool.FactoryOpts{StaleCheck: true}})
+	assert.NoError(t, err)
+	assert.Equal(t, time.Unix(fresh.Timestamp, 0).Add(maxAge), sim.ExpiresAt())
 }

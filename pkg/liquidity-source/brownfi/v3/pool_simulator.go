@@ -16,6 +16,7 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
+	pool.Expiry  `msgpack:"-"`
 	approvalInfo pool.ApprovalInfo
 	StaticExtra
 	Extra
@@ -71,6 +72,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	tokens := []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address}
 
 	return &PoolSimulator{
+		Expiry: pool.NewStaleCheckExpiry(params.Opts.StaleCheck, entityPool.Timestamp, maxAge),
 		Info: pool.PoolInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,

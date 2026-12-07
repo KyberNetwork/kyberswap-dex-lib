@@ -17,6 +17,7 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
+	pool.Expiry `msgpack:"-"`
 	Extra
 	StaticExtra
 	poolTimestamp int64
@@ -28,10 +29,16 @@ var _ = pool.RegisterFactory(DexType, NewPoolSimulatorFromParams)
 // so deposits never fail on pool age.
 func NewPoolSimulatorFromParams(params pool.FactoryParams) (*PoolSimulator, error) {
 	s, err := NewPoolSimulator(params.EntityPool)
-	if err == nil && !params.Opts.StaleCheck {
-		s.MaxAge = 0
+	if err != nil {
+		return nil, err
 	}
-	return s, err
+	if !params.Opts.StaleCheck {
+		s.MaxAge = 0
+	} else if s.MaxAge > 0 {
+		// stale() refuses deposits and redeems once poolTimestamp+MaxAge has passed.
+		s.Expiry = pool.NewExpiry(s.poolTimestamp, time.Duration(s.MaxAge)*time.Second)
+	}
+	return s, nil
 }
 
 func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
