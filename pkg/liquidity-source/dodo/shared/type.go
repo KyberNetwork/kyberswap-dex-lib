@@ -95,6 +95,8 @@ type (
 		LpFeeRate          *uint256.Int `json:"lpFeeRate"`
 		MinBaseSwapAmount  *uint256.Int `json:"mB,omitempty"`
 		MinQuoteSwapAmount *uint256.Int `json:"mQ,omitempty"`
+		BaseBalance        *uint256.Int `json:"bB,omitempty"`
+		QuoteBalance       *uint256.Int `json:"qB,omitempty"`
 	}
 
 	V2Meta struct {
@@ -109,3 +111,17 @@ type (
 		SellQuote int64
 	}
 )
+
+// BaseSurplus is the unsynced base balance that sellBase swaps together with the user's amount
+// (the contract takes balance - reserve as the input).
+func (e V2Extra) BaseSurplus() *uint256.Int { return surplus(e.BaseBalance, e.B) }
+
+// QuoteSurplus is the unsynced quote balance that sellQuote swaps together with the user's amount.
+func (e V2Extra) QuoteSurplus() *uint256.Int { return surplus(e.QuoteBalance, e.Q) }
+
+func surplus(balance, reserve *uint256.Int) *uint256.Int {
+	if balance == nil || reserve == nil || balance.Cmp(reserve) <= 0 {
+		return new(uint256.Int)
+	}
+	return new(uint256.Int).Sub(balance, reserve)
+}
