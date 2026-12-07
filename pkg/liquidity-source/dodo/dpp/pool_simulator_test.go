@@ -203,3 +203,107 @@ func TestPoolSimulator_MinSwapAmount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, bignumber.NewBig10("1630"), amountOut.TokenAmountOut.Amount)
 }
+
+// Two polygon pools quoting sLGNS, a rebasing token: the pools' sLGNS balances grew far above
+// their reserves. The contract swaps balance - reserve, so the surplus joins the user's amount
+// and reaches a zero target. Numbers are from chain (getPMMStateForCall, balanceOf, querySell*).
+const (
+	sLGNSPool1 = `{"address":"0xd4eebbdb8e8bae79bf0f2210f7915cbb7f345475","exchange":"dodo-dpp","type":"dodo-dpp",` +
+		`"tokens":[{"address":"0x99a57e6c8558bc6689f894e068733adf83c19725"},{"address":"0xc2132d05d31c914a87c6611c10748aeb04b58e8f"}],` +
+		`"extra":"{\"i\":\"14000000000000000\",\"K\":\"10000000000000000\",\"B\":\"30386752\",\"Q\":\"9165\",\"B0\":\"31041253\",\"Q0\":\"0\",\"R\":\"1\",\"mtFeeRate\":\"0\",\"lpFeeRate\":\"100000000000000000\"%s}",` +
+		`"staticExtra":"{\"poolId\":\"0xd4eebbdb8e8bae79bf0f2210f7915cbb7f345475\",\"type\":\"DPP\"}"}`
+	sLGNSPool2 = `{"address":"0x49964e1ec7a3861053e6334ff0cfa415c441906c","exchange":"dodo-dpp","type":"dodo-dpp",` +
+		`"tokens":[{"address":"0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270"},{"address":"0x99a57e6c8558bc6689f894e068733adf83c19725"}],` +
+		`"extra":"{\"i\":\"13997175\",\"K\":\"200000000000000000\",\"B\":\"30619877020013478\",\"Q\":\"400020\",\"B0\":\"0\",\"Q0\":\"762807\",\"R\":\"2\",\"mtFeeRate\":\"0\",\"lpFeeRate\":\"80000000000000000\"%s}",` +
+		`"staticExtra":"{\"poolId\":\"0x49964e1ec7a3861053e6334ff0cfa415c441906c\",\"type\":\"DPP\"}"}`
+
+	sLGNS  = "0x99a57e6c8558bc6689f894e068733adf83c19725"
+	usdt   = "0xc2132d05d31c914a87c6611c10748aeb04b58e8f"
+	wmatic = "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270"
+)
+
+func sLGNSPool(t *testing.T, tmpl, baseBalance, quoteBalance string) *PoolSimulator {
+	t.Helper()
+	balances := ""
+	if baseBalance != "" {
+		balances = fmt.Sprintf(`,\"bB\":\"%s\",\"qB\":\"%s\"`, baseBalance, quoteBalance)
+	}
+	var ep entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(tmpl, balances)), &ep))
+	sim, err := NewPoolSimulator(ep)
+	require.NoError(t, err)
+	return sim
+}
+
+func sell(sim *PoolSimulator, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
+	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)},
+		TokenOut:      tokenOut,
+	})
+}
+
+func TestPoolSimulator_UnsyncedBalance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sell base with the on-chain surplus reverts TARGET_IS_ZERO", func(t *testing.T) {
+		_, err := sell(sLGNSPool(t, sLGNSPool1, "370244037", "9165"), sLGNS, usdt, 305514)
+		require.ErrorIs(t, err, libv2.ErrTargetIsZero)
+	})
+
+	t.Run("sell quote with the on-chain surplus reverts TARGET_IS_ZERO", func(t *testing.T) {
+		_, err := sell(sLGNSPool(t, sLGNSPool2, "30619877020013478", "7770590"), sLGNS, wmatic, 113203)
+		require.ErrorIs(t, err, libv2.ErrTargetIsZero)
+	})
+
+	t.Run("without balances, or with balances equal to reserves, the quote is unchanged", func(t *testing.T) {
+		for _, sim := range []*PoolSimulator{
+			sLGNSPool(t, sLGNSPool1, "", ""), sLGNSPool(t, sLGNSPool1, "30386752", "9165"),
+		} {
+			got, err := sell(sim, sLGNS, usdt, 305514)
+			require.NoError(t, err)
+			assert.Equal(t, "3851", got.TokenAmountOut.Amount.String()) // querySellBase(305514)
+		}
+		for _, sim := range []*PoolSimulator{
+			sLGNSPool(t, sLGNSPool2, "", ""), sLGNSPool(t, sLGNSPool2, "30619877020013478", "400020"),
+		} {
+			got, err := sell(sim, sLGNS, wmatic, 113203)
+			require.NoError(t, err)
+			assert.Equal(t, "10170154468634298", got.TokenAmountOut.Amount.String()) // querySellQuote(113203)
+		}
+	})
+
+	t.Run("a surplus that does not hit a zero target is swapped with the amount", func(t *testing.T) {
+		got, err := sell(sLGNSPool(t, sLGNSPool2, "30619877020013478", "500020"), sLGNS, wmatic, 113203)
+		require.NoError(t, err)
+		assert.Equal(t, "17858784075009475", got.TokenAmountOut.Amount.String()) // querySellQuote(213203)
+	})
+
+	t.Run("UpdateBalance consumes the surplus like the contract's sync", func(t *testing.T) {
+		sim := sLGNSPool(t, sLGNSPool2, "30619877020013478", "500020")
+		got, err := sell(sim, sLGNS, wmatic, 113203)
+		require.NoError(t, err)
+		sim.UpdateBalance(pool.UpdateBalanceParams{
+			TokenAmountIn: pool.TokenAmount{Token: sLGNS, Amount: big.NewInt(113203)}, TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee,
+		})
+
+		synced := sLGNSPool(t, sLGNSPool2, "", "")
+		want, err := sell(synced, sLGNS, wmatic, 213203)
+		require.NoError(t, err)
+		synced.UpdateBalance(pool.UpdateBalanceParams{
+			TokenAmountIn: pool.TokenAmount{Token: sLGNS, Amount: big.NewInt(213203)}, TokenAmountOut: *want.TokenAmountOut, Fee: *want.Fee,
+		})
+
+		assert.Equal(t, synced.Info.Reserves, sim.Info.Reserves)
+		for _, next := range []struct {
+			tokenIn, tokenOut string
+			amountIn          int64
+		}{{sLGNS, wmatic, 1000}, {wmatic, sLGNS, 1e15}} {
+			got, err := sell(sim, next.tokenIn, next.tokenOut, next.amountIn)
+			want, wantErr := sell(synced, next.tokenIn, next.tokenOut, next.amountIn)
+			assert.Equal(t, wantErr, err)
+			if wantErr == nil {
+				assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
+			}
+		}
+	})
+}
