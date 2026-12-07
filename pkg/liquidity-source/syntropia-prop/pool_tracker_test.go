@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
@@ -46,7 +47,7 @@ func TestLevelsToOrderbook(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, levels)
 
-	_, err = levelsToOrderbook([]Level{{AmountIn: big.NewInt(1)}}, 0, 0, 10_000)
+	_, err = levelsToOrderbook([]Level{{AmountIn: big.NewInt(1)}}, 0, 0, 9_990)
 	require.ErrorIs(t, err, ErrInvalidBook)
 }
 
@@ -61,8 +62,39 @@ func TestConfigValidate(t *testing.T) {
 		{Lens: testLens, Buffer: 9_990},
 		{Pool: testPool, Lens: "0x0000000000000000000000000000000000000000", Buffer: 9_990},
 		{Pool: testPool, Lens: testLens},
+		{Pool: testPool, Lens: testLens, Buffer: 10_000},
 		{Pool: testPool, Lens: testLens, Buffer: 10_001},
 	} {
 		require.ErrorIs(t, bad.validate(), ErrInvalidConfig)
 	}
+}
+
+// The key of Pricing's mappings, as read live for WETH/USDC.
+func TestPairKey(t *testing.T) {
+	t.Parallel()
+	want := common.HexToHash("0x8ae77f077e3a1f3ac57ea0d2b3cccf6f1a43bae0e4f06760f6b88c57a8195b80")
+	weth, usdc := common.HexToAddress(testWETH), common.HexToAddress(testUSDC)
+	require.Equal(t, [32]byte(want), pairKey(weth, usdc))
+	require.Equal(t, pairKey(weth, usdc), pairKey(usdc, weth))
+}
+
+func TestHaircutBps(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, int64(8), haircutBps(rules{PriorityPenalty: 500, DecayMax: 300}))
+	require.Equal(t, int64(1), haircutBps(rules{PriorityPenalty: 1}))
+	require.Equal(t, int64(0), haircutBps(rules{}))
+}
+
+func TestExtraRoundTrip(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(Extra{
+		Extra:  orderbook.Extra{LevelsFrom: [2][]orderbook.Level{{{1, 2}}, nil}},
+		Expiry: 1796644477,
+	})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"l":[[[1,2]],null],"e":1796644477}`, string(raw))
+	var extra Extra
+	require.NoError(t, json.Unmarshal(raw, &extra))
+	require.Equal(t, int64(1796644477), extra.Expiry)
+	require.Equal(t, []orderbook.Level{{1, 2}}, extra.LevelsFrom[0])
 }

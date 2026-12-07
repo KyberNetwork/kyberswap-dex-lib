@@ -16,6 +16,8 @@ import (
 type PoolSimulator struct {
 	*orderbook.PoolSimulator
 	staticExtra StaticExtra
+	expiry      int64
+	quoteTime   time.Time
 }
 
 var (
@@ -36,8 +38,53 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(params.EntityPool.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
+	var extra Extra
+	if err := json.Unmarshal([]byte(params.EntityPool.Extra), &extra); err != nil {
+		return nil, err
+	}
 
-	return &PoolSimulator{PoolSimulator: base, staticExtra: staticExtra}, nil
+	return &PoolSimulator{
+		PoolSimulator: base,
+		staticExtra:   staticExtra,
+		expiry:        extra.Expiry,
+		quoteTime:     pool.QuoteTime(params.Opts.StaleCheck, params.EntityPool.Timestamp),
+	}, nil
+}
+
+// CalcAmountOut refuses a price that expires before the swap can land, and a zero output,
+// which the pool reverts on.
+func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	if err := s.checkExpiry(); err != nil {
+		return nil, err
+	}
+	result, err := s.PoolSimulator.CalcAmountOut(params)
+	if err != nil {
+		return nil, err
+	}
+	if result.TokenAmountOut.Amount.Sign() <= 0 {
+		return nil, ErrZeroAmountOut
+	}
+	return result, nil
+}
+
+func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	if err := s.checkExpiry(); err != nil {
+		return nil, err
+	}
+	return s.PoolSimulator.CalcAmountIn(params)
+}
+
+// checkExpiry is evaluated at the snapshot's time while indexing and at the wall clock when
+// routing. The pool reverts Inactive once block time is past the expiry.
+func (s *PoolSimulator) checkExpiry() error {
+	now := s.quoteTime
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if now.Unix() > s.expiry-int64(expiryMargin/time.Second) {
+		return ErrPriceExpired
+	}
+	return nil
 }
 
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {

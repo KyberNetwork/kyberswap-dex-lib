@@ -4,7 +4,15 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+
+	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 )
+
+// Extra adds the pair's price expiry (unix seconds, from Pricing.getPairState) to the levels.
+type Extra struct {
+	orderbook.Extra
+	Expiry int64 `json:"e"`
+}
 
 type StaticExtra struct {
 	Pool string `json:"pool"`
@@ -38,4 +46,18 @@ type getOrderbookResult struct {
 	Book           Book
 	BlockNumber    *big.Int
 	BlockTimestamp *big.Int
+}
+
+type pairState struct {
+	PriceX96 *big.Int
+	Fee01    uint16
+	Fee10    uint16
+	Expiry   uint32
+}
+
+type rules struct {
+	PriorityThreshold uint64
+	PriorityPenalty   uint16
+	DecayWindow       uint8
+	DecayMax          uint16
 }

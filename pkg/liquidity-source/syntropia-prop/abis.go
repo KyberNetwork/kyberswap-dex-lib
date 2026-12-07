@@ -1,28 +1,12 @@
 package syntropiaprop
 
 import (
-	"bytes"
-
-	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 )
 
 var (
-	poolABI abi.ABI
-	lensABI abi.ABI
+	poolABI    = abi.MustParseABI(poolABIData)
+	lensABI    = abi.MustParseABI(lensABIData)
+	pricingABI = abi.MustParseABI(pricingABIData)
+	vaultABI   = abi.MustParseABI(vaultABIData)
 )
-
-func init() {
-	for _, b := range []struct {
-		ABI  *abi.ABI
-		data []byte
-	}{
-		{&poolABI, poolABIData},
-		{&lensABI, lensABIData},
-	} {
-		var err error
-		*b.ABI, err = abi.JSON(bytes.NewReader(b.data))
-		if err != nil {
-			panic(err)
-		}
-	}
-}

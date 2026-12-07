@@ -12,7 +12,6 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
-	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -29,7 +28,7 @@ func TestLive(t *testing.T) {
 	if url == "" {
 		t.Skip("set SYNTROPIA_PROP_RPC to compare with the pool on chain")
 	}
-	cfg := &Config{DexID: DexType, Pool: testPool, Lens: testLens, Buffer: 10_000}
+	cfg := &Config{DexID: DexType, Pool: testPool, Lens: testLens, Buffer: 9_990}
 	if v := os.Getenv("SYNTROPIA_PROP_POOL"); v != "" {
 		cfg.Pool = v
 	}
@@ -59,8 +58,9 @@ func TestLive(t *testing.T) {
 		require.NoError(t, err)
 		simulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 		require.NoError(t, err)
-		var extra orderbook.Extra
+		var extra Extra
 		require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
+		require.Greater(t, extra.Expiry, int64(0))
 		t.Logf("%s block %d reserves %v", p.Address, p.BlockNumber, p.Reserves)
 
 		for dir := range 2 {
@@ -101,7 +101,7 @@ func TestLive(t *testing.T) {
 				t.Logf("  %s -> %s in %s: pool %s, simulator %s (%.3f bps under)",
 					tokenIn.Address, tokenOut.Address, amountIn, onChain, got, underBps)
 				require.GreaterOrEqual(t, under.Sign(), 0, "simulator quoted above the pool")
-				require.LessOrEqual(t, underBps, 5.0)
+				require.LessOrEqual(t, underBps, 20.0)
 			}
 		}
 	}

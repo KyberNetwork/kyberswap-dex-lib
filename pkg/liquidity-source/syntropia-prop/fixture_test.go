@@ -58,13 +58,17 @@ func fixturePool(t testing.TB, buffer int64, age time.Duration) entity.Pool {
 	require.NoError(t, err)
 	asks, err := levelsToOrderbook(fixtureAsks, 6, 18, buffer)
 	require.NoError(t, err)
-	extra, err := json.Marshal(orderbook.Extra{LevelsFrom: [2][]orderbook.Level{bids, asks}})
+	snapshot := time.Now().Add(-age)
+	extra, err := json.Marshal(Extra{
+		Extra:  orderbook.Extra{LevelsFrom: [2][]orderbook.Level{bids, asks}},
+		Expiry: snapshot.Unix() + 10,
+	})
 	require.NoError(t, err)
 	return entity.Pool{
 		Address:   testPool + "_" + testWETH + "_" + testUSDC,
 		Exchange:  DexType,
 		Type:      DexType,
-		Timestamp: time.Now().Add(-age).Unix(),
+		Timestamp: snapshot.Unix(),
 		Reserves:  entity.PoolReserves{fixtureBalanceWETH.String(), fixtureBalanceUSDC.String()},
 		Tokens: []*entity.PoolToken{
 			{Address: testWETH, Decimals: 18, Swappable: true},
