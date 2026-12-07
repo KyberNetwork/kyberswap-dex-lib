@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum"
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -19,6 +18,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	abiutil "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -66,15 +66,9 @@ const liveABIJSON = `[
 {"type":"function","name":"previewFeeAt","stateMutability":"view","inputs":[{"name":"key","type":"tuple","components":[{"name":"currency0","type":"address"},{"name":"currency1","type":"address"},{"name":"fee","type":"uint24"},{"name":"tickSpacing","type":"int24"},{"name":"hooks","type":"address"}]},{"name":"zeroForOne","type":"bool"},{"name":"timestamp","type":"uint256"}],"outputs":[{"name":"q","type":"tuple","components":[{"name":"registered","type":"bool"},{"name":"kind","type":"uint8"},{"name":"feeSide","type":"uint8"},{"name":"preset","type":"uint8"},{"name":"feeCurrency","type":"address"},{"name":"totalFee","type":"uint24"},{"name":"lpFee","type":"uint24"},{"name":"hookFee","type":"uint24"},{"name":"kalosShareBps","type":"uint16"},{"name":"creatorShareBps","type":"uint16"},{"name":"volatilityAccumulator","type":"uint24"}]}]}
 ]`
 
-var liveABI = func() abi.ABI {
-	a, err := abi.JSON(strings.NewReader(liveABIJSON))
-	if err != nil {
-		panic(err)
-	}
-	return a
-}()
+var liveABI = abiutil.MustParseABI(liveABIJSON)
 
-// fixturePool is one pool of testdata/pools.json (fixture_test.go reads it): as tracked, and what V4Quoter quoted.
+// fixturePool is one pool of testdata/pools.json: as tracked, and what V4Quoter quoted.
 type fixturePool struct {
 	Name   string         `json:"name"`
 	Pool   entity.Pool    `json:"pool"`
@@ -281,11 +275,9 @@ func TestLiveQuotesMatchV4Quoter(t *testing.T) {
 		require.NoError(t, err)
 		fp := fixturePool{Name: lp.name, Pool: p}
 		for _, zfo := range []bool{true, false} {
-			tokenIn, tokenOut := tokensOf(p, zfo)
 			for _, amountIn := range amountsIn(p, zfo) {
 				want, quoterGas := e.quote(key, zfo, amountIn, block, nil)
-				got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut})
+				got, err := quoteOut(sim, p, zfo, amountIn)
 				if want.Sign() == 0 { // a zero-output swap is no quote
 					require.Error(t, err, "%s zfo=%v in=%s", lp.name, zfo, amountIn)
 					t.Logf("| %s | %d | %v | %s | 0 | no quote | %d |", lp.name, p.BlockNumber, zfo, amountIn, quoterGas)
@@ -310,13 +302,12 @@ func TestLiveQuotesMatchV4Quoter(t *testing.T) {
 				{currencyIn, key.Fee, key.TickSpacing, key.Hooks, []byte{}}}, amountIn})
 			require.NoError(t, err)
 			cloned := sim.CloneState()
-			leg1, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut})
+			leg1, err := quoteOut(cloned, p, zfo, amountIn)
 			require.NoError(t, err)
+			tokenIn, _ := tokensOf(p, zfo)
 			cloned.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn,
 				Amount: amountIn}, TokenAmountOut: *leg1.TokenAmountOut, Fee: *leg1.Fee, SwapInfo: leg1.SwapInfo})
-			leg2, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *leg1.TokenAmountOut,
-				TokenOut: tokenIn})
+			leg2, err := quoteOut(cloned, p, !zfo, leg1.TokenAmountOut.Amount)
 			require.NoError(t, err)
 			t.Logf("| %s round trip | %d | %v | %s | %s | %s | |", lp.name, p.BlockNumber, zfo, amountIn, res[0],
 				leg2.TokenAmountOut.Amount)
@@ -374,11 +365,9 @@ func TestLiveBurstStates(t *testing.T) {
 					dynamicFees++
 				}
 
-				tokenIn, tokenOut := tokensOf(p, zfo)
 				for _, amountIn := range amountsIn(p, zfo)[1:4] {
 					want, _ := e.quote(key, zfo, amountIn, block, overrides)
-					got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-						TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut})
+					got, err := quoteOut(sim, p, zfo, amountIn)
 					require.NoError(t, err)
 					require.Equal(t, want.String(), got.TokenAmountOut.Amount.String(),
 						"%s case %d zfo=%v in=%s fee=%d", lp.name, n, zfo, amountIn, total)

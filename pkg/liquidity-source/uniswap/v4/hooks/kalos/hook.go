@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
@@ -22,8 +23,6 @@ import (
 
 // NowFn is the wall clock the fee engine reads when not indexing; a variable so tests can pin it.
 var NowFn = func() int64 { return time.Now().Unix() }
-
-var maxInt128 = new(big.Int).Sub(new(big.Int).Lsh(bignumber.One, 127), bignumber.One)
 
 // Extra is the hook's tracked state of a pool, read at the pool's state block.
 type Extra struct {
@@ -60,14 +59,10 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 	return h
 }, HookAddresses...)
 
-// Track reads poolConfig(id), feeParams(id), feeState(id) and featuresOff() in one multicall, with the PoolManager's
-// slot0 word of the pool, pinned to the pool's state block (param.BlockNumber). The volatility state is only right
-// with the tick it was left at, so the read must see the price and tick the v4 tracker stored this round (Pool.Extra).
-// On Elysium, an Arbitrum Orbit chain, a contract's block.number is the parent chain's block: a multicall that reports
-// it (canonical Multicall3; ArbMulticall2 reports the chain's own) pins a block no Elysium node has. A pinned read that
-// fails is made again at the latest block, which is kept only if the price is still the stored one (a swap moves it;
-// its log tracks the pool again). KalosDynamic only exists on Elysium; on any other chain the pool stays unregistered
-// and refuses quotes.
+// Track reads the hook's state of the pool and the PoolManager's slot0 word in one multicall pinned to the pool's
+// state block, so the volatility state matches the tick the v4 tracker stored. On Elysium (Arbitrum Orbit) Multicall3
+// reports the parent chain's block number, so a failed pinned read is retried at the latest block and kept only if
+// slot0 still equals the stored price and tick.
 func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawMessage, error) {
 	h.Extra = Extra{}
 	if param.Cfg == nil || param.Cfg.ChainID != valueobject.ChainIDElysium || param.Pool == nil {
@@ -96,9 +91,6 @@ type storedSlot0 struct {
 	SqrtPriceX96 *big.Int `json:"sqrtPriceX96"`
 	Tick         *big.Int `json:"tick"`
 }
-
-// poolsMappingSlot is the PoolManager's pools mapping slot: a pool's State (slot0 first) is at keccak256(id . 6).
-const poolsMappingSlot = 6
 
 func read(ctx context.Context, param *uniswapv4.HookParam, block *big.Int, manager common.Address,
 	stored *storedSlot0) (Extra, error) {
@@ -179,13 +171,11 @@ func (h *Hook) NextTrackAt(param *uniswapv4.HookParam) int64 {
 	return param.TrackedAt + retrackSeconds
 }
 
-// CloneState copies: every field is a value.
 func (h *Hook) CloneState() uniswapv4.Hook {
 	cloned := *h
 	return &cloned
 }
 
-// UpdateBalance keeps the volatility state the swap left, as the hook's beforeSwap writes it.
 func (h *Hook) UpdateBalance(swapInfo any) {
 	if info, ok := swapInfo.(*SwapInfo); ok && info != nil {
 		h.State = info.State
@@ -211,16 +201,13 @@ func (e *Extra) feeAssetIn(zeroForOne bool) bool {
 	return (e.FeeSide == feeCurrency0) == zeroForOne
 }
 
-// BeforeSwap mirrors KalosV4FeeHook._beforeSwap for an exact-input swap: the fee engine moves the pool's volatility
-// state and gives the total fee, splitFee its parts. The LP fee is always overridden (lp can be 0). CalcOut: with the
-// fee asset as the input, the hook's part comes off the gross input. CalcIn reverses exact-in: with the fee asset as
-// the output, the pool's output is grossed up so the afterSwap charge leaves AmountSpecified; with it as the input,
-// AfterSwap grosses the input up once the pool's input is known.
+// BeforeSwap mirrors KalosV4FeeHook._beforeSwap for an exact-input swap. CalcOut charges the hook's part on the gross
+// input when the fee asset is the input; CalcIn grosses the pool's output up when the fee asset is the output.
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	if !h.Registered {
 		return nil, ErrPoolNotRegistered
 	}
-	if params.AmountSpecified.Cmp(maxInt128) > 0 {
+	if params.AmountSpecified.Cmp(bignumber.MaxInt128) > 0 {
 		return nil, ErrAmountTooLarge
 	}
 	zeroForOne := params.ZeroForOne
@@ -228,10 +215,7 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	res := &uniswapv4.BeforeSwapResult{
 		DeltaSpecified:   bignumber.ZeroBI,
 		DeltaUnspecified: bignumber.ZeroBI,
-		Gas:              gasFeeAssetOut,
-	}
-	if feeIn {
-		res.Gas = gasFeeAssetIn
+		Gas:              lo.Ternary(feeIn, gasFeeAssetIn, gasFeeAssetOut),
 	}
 
 	var hookFee, lpFee uint32
@@ -261,9 +245,8 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	return res, nil
 }
 
-// AfterSwap mirrors KalosV4FeeHook._afterSwap for an exact-input swap: with the fee asset as the output, the hook's
-// part of the pool's output is returned as the unspecified delta. CalcIn: with the fee asset as the input, the input
-// is grossed up so the beforeSwap charge leaves the pool's AmountIn.
+// AfterSwap mirrors KalosV4FeeHook._afterSwap: CalcOut takes the hook's part of the output when the fee asset is the
+// output; CalcIn grosses the input up when the fee asset is the input.
 func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
 	res := &uniswapv4.AfterSwapResult{HookFee: bignumber.ZeroBI}
 	if params.BeforeSwapResult == nil {

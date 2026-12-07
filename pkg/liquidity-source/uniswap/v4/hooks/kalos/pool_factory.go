@@ -2,6 +2,7 @@ package kalos
 
 import (
 	"context"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -20,14 +21,8 @@ type PoolFactory struct {
 // DecodePoolAddressesFromFactoryLog maps the hook's owner events that change a pool's tracked state to the pool.
 // FeaturesSet carries no pool id; NextTrackAt covers it.
 func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, log ethtypes.Log) ([]string, error) {
-	if len(log.Topics) < 2 || valueobject.IsZeroAddress(log.Address) {
+	if len(log.Topics) < 2 || valueobject.IsZeroAddress(log.Address) || !slices.Contains(trackedTopics, log.Topics[0]) {
 		return nil, nil
 	}
-
-	for _, name := range trackedEvents {
-		if log.Topics[0] == kalosDynamicABI.Events[name].ID {
-			return []string{hexutil.Encode(log.Topics[1][:])}, nil
-		}
-	}
-	return nil, nil
+	return []string{hexutil.Encode(log.Topics[1][:])}, nil
 }

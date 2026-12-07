@@ -51,25 +51,42 @@ func stateOf(a [8]int64) FeeState {
 	}
 }
 
+type feeCase struct {
+	params      FeeParams
+	state, next FeeState
+	tick        int32
+	ts          uint64
+	zeroForOne  bool
+	fee         uint32
+	va          uint64
+	changed     bool
+}
+
+func decodeCase(t *testing.T, i int, c []json.RawMessage) feeCase {
+	t.Helper()
+	require.Len(t, c, 9)
+	var (
+		p                           [14]uint64
+		s, next                     [8]int64
+		tick, ts, zfo, fee, va, chg int64
+	)
+	for j, dst := range []any{&p, &s, &tick, &ts, &zfo, &fee, &va, &next, &chg} {
+		require.NoError(t, json.Unmarshal(c[j], dst), "case %d field %d", i, j)
+	}
+	return feeCase{paramsOf(p), stateOf(s), stateOf(next), int32(tick), uint64(ts), zfo == 1, uint32(fee),
+		uint64(va), chg == 1}
+}
+
 func TestComputeFee_ReferenceVectors(t *testing.T) {
 	t.Parallel()
-	for i, c := range loadVectors(t).Cases {
-		require.Len(t, c, 9)
-		var (
-			p                           [14]uint64
-			s, next                     [8]int64
-			tick, ts, zfo, fee, va, chg int64
-		)
-		for j, dst := range []any{&p, &s, &tick, &ts, &zfo, &fee, &va, &next, &chg} {
-			require.NoError(t, json.Unmarshal(c[j], dst), "case %d field %d", i, j)
-		}
-		params, state := paramsOf(p), stateOf(s)
-		gotFee, gotVA, gotNext, ok := params.computeFee(state, int32(tick), uint64(ts), zfo == 1)
+	for i, raw := range loadVectors(t).Cases {
+		c := decodeCase(t, i, raw)
+		gotFee, gotVA, gotNext, ok := c.params.computeFee(c.state, c.tick, c.ts, c.zeroForOne)
 		require.True(t, ok, "case %d", i)
-		require.Equal(t, uint32(fee), gotFee, "case %d fee", i)
-		require.Equal(t, uint64(va), gotVA, "case %d accumulator", i)
-		require.Equal(t, stateOf(next), gotNext, "case %d next state", i)
-		require.Equal(t, chg == 1, gotNext != state, "case %d changed", i)
+		require.Equal(t, c.fee, gotFee, "case %d fee", i)
+		require.Equal(t, c.va, gotVA, "case %d accumulator", i)
+		require.Equal(t, c.next, gotNext, "case %d next state", i)
+		require.Equal(t, c.changed, gotNext != c.state, "case %d changed", i)
 	}
 }
 
@@ -112,18 +129,12 @@ func TestHookFeeOf_ReferenceVectors(t *testing.T) {
 // Without a swap in between, the fee never rises with time (so pricing a second early is never below the chain).
 func TestComputeFee_NeverRisesWithTime(t *testing.T) {
 	t.Parallel()
-	for i, c := range loadVectors(t).Cases {
-		var p [14]uint64
-		var s [8]int64
-		var tick, ts, zfo int64
-		for j, dst := range []any{&p, &s, &tick, &ts, &zfo} {
-			require.NoError(t, json.Unmarshal(c[j], dst))
-		}
-		params, state := paramsOf(p), stateOf(s)
-		prev, _, _, ok := params.computeFee(state, int32(tick), uint64(ts), zfo == 1)
+	for i, raw := range loadVectors(t).Cases {
+		c := decodeCase(t, i, raw)
+		prev, _, _, ok := c.params.computeFee(c.state, c.tick, c.ts, c.zeroForOne)
 		require.True(t, ok)
 		for dt := uint64(1); dt <= 4000; dt += 1 + dt/4 {
-			fee, _, _, ok := params.computeFee(state, int32(tick), uint64(ts)+dt, zfo == 1)
+			fee, _, _, ok := c.params.computeFee(c.state, c.tick, c.ts+dt, c.zeroForOne)
 			require.True(t, ok)
 			require.LessOrEqual(t, fee, prev, "case %d at +%ds", i, dt)
 			prev = fee

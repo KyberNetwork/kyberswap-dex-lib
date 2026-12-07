@@ -209,8 +209,8 @@ func grossOf(net *uint256.Int, h uint32) (gross uint256.Int) {
 	var denom uint256.Int
 	denom.SetUint64(pips - uint64(h))
 	gross.Mul(net, uPips)
-	gross.Add(&gross, denom.SubUint64(&denom, 1))
-	return *gross.Div(&gross, denom.AddUint64(&denom, 1))
+	gross.AddUint64(&gross, pips-uint64(h)-1)
+	return *gross.Div(&gross, &denom)
 }
 
 func distance(a, b int32) uint64 {

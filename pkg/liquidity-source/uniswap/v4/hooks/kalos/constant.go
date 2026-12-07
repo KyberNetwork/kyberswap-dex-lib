@@ -37,7 +37,8 @@ const clockMarginSeconds = 1
 
 const retrackSeconds = 300
 
-var trackedEvents = []string{"PoolFeeParamsSet", "PoolConfigSet", "BookFrozen", "BookUnfrozen"}
+// poolsMappingSlot is the PoolManager's pools mapping slot: a pool's State (slot0 first) is at keccak256(id . 6).
+const poolsMappingSlot = 6
 
 // Hook gas measured on the live pools with V4Quoter gas estimates against an unhooked pool (TestLiveHookGas); creator
 // pools and pools without a fee asset skip the fee book and cost less, so these overstate them.
