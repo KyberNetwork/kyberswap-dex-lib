@@ -1,21 +1,8 @@
 package kalos
 
-import (
-	"bytes"
+import abiutil "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
+var (
+	kalosDynamicABI = abiutil.MustParseABI(kalosDynamicABIJson)
+	poolManagerABI  = abiutil.MustParseABI(poolManagerABIJson)
 )
-
-var kalosDynamicABI, poolManagerABI abi.ABI
-
-func init() {
-	for _, a := range []struct {
-		abi  *abi.ABI
-		json []byte
-	}{{&kalosDynamicABI, kalosDynamicABIJson}, {&poolManagerABI, poolManagerABIJson}} {
-		var err error
-		if *a.abi, err = abi.JSON(bytes.NewReader(a.json)); err != nil {
-			panic(err)
-		}
-	}
-}

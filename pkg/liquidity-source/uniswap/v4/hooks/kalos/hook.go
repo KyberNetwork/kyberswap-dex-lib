@@ -1,28 +1,6 @@
-// Package kalos implements KalosDynamic (KalosV4FeeHook), the Uniswap v4 hook of Kalos V4: Kalos's pools on the shared
-// PoolManager of Kinetiq Elysium, one pool per pair, every one with the dynamic-fee flag. Each swap pays one total fee
-// T in pips, from the pool's preset:
-//
-//   - a standard pool: a calm minimum per direction plus a variable part from a volatility accumulator in ticks
-//     (Trader Joe Liquidity Book v2.1's, held at the burst's peak, with Clanker v4's reset check); directional, so a
-//     swap back against the burst pays its minimum except in the same second as the last price move;
-//   - a creator pool (one side is a launchpad token naming its creator): a fixed fee.
-//
-// T is split (splitFee) between the hook's part h and the LP fee lp, both in pips. The hook's part is charged in one
-// asset of the pair, the pool's fee asset, rounded up on the gross amount of it:
-//
-//   - standard pool, fee asset is the swap's input: h = T * kalosShare, lp = (T - h) / (1 - h); beforeSwap takes
-//     ceil(amountIn * h) as a specified delta and the pool swaps the rest at lp;
-//   - standard pool, fee asset is the output: h = T, lp = 0; afterSwap takes ceil(poolOut * h) from the output as an
-//     unspecified delta;
-//   - creator pool: h = T, lp = 0, in the token paired with the launchpad token, taken as above (from the input in
-//     beforeSwap, or from the output in afterSwap);
-//   - no fee asset: lp = T, nothing else.
-//
-// With the hook's features switched off (featuresOff) or a pool's fee book frozen, a standard pool is a plain v4
-// pool at its calm minimum. The tracker reads the pool's config, fee parameters and volatility state; the simulator
-// runs the fee engine at the swap's tick and time, so the fee decays between swaps exactly as on chain, and
-// UpdateBalance keeps the state the swap leaves. The fee book's split of the LPs' part never changes what the
-// swapper pays, so it is not modelled.
+// Package kalos implements KalosDynamic (KalosV4FeeHook), the Uniswap v4 hook of Kalos V4 on Kinetiq Elysium: a total
+// fee per swap from a volatility accumulator or a fixed creator fee, split between the hook's part (charged in the
+// pool's fee asset) and the LP fee.
 package kalos
 
 import (
@@ -193,6 +171,14 @@ func (e *Extra) valid() bool {
 		abs(e.State.Peak) <= p.MaxVolatilityAccumulator && e.State.VolatilityReference < 1<<24
 }
 
+// NextTrackAt schedules a periodic re-track: FeaturesSet (featuresOff) carries no pool id, so no log can announce it.
+func (h *Hook) NextTrackAt(param *uniswapv4.HookParam) int64 {
+	if param.TrackedAt == 0 {
+		return 0
+	}
+	return param.TrackedAt + retrackSeconds
+}
+
 // CloneState copies: every field is a value.
 func (h *Hook) CloneState() uniswapv4.Hook {
 	cloned := *h
@@ -286,6 +272,9 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 	info, ok := params.BeforeSwapResult.SwapInfo.(*SwapInfo)
 	if !ok || info == nil || info.HookFee == 0 {
 		return res, nil
+	}
+	if info.FeeIn && params.RemainingAmountIn != nil && params.RemainingAmountIn.Sign() > 0 {
+		return nil, ErrPartialFill
 	}
 	var amount uint256.Int
 	if params.CalcOut && !info.FeeIn {

@@ -343,6 +343,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 	}
 
 	if p.hook.CanAfterSwap(p.staticExtra.HooksAddress) {
+		var remainingAmountIn *big.Int
+		if swapResult.RemainingTokenAmountIn != nil {
+			remainingAmountIn = swapResult.RemainingTokenAmountIn.Amount
+		}
 		afterSwapResult, err = p.hook.AfterSwap(&AfterSwapParams{
 			BeforeSwapParams: &BeforeSwapParams{
 				CalcOut:         true,
@@ -351,9 +355,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 				SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
 				Tick:            p.V3Pool.TickCurrent,
 			},
-			AmountIn:         amountIn,
-			AmountOut:        swapResult.TokenAmountOut.Amount,
-			BeforeSwapResult: beforeSwapResult,
+			AmountIn:          amountIn,
+			AmountOut:         swapResult.TokenAmountOut.Amount,
+			RemainingAmountIn: remainingAmountIn,
+			BeforeSwapResult:  beforeSwapResult,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("[AfterSwap] %w", err)

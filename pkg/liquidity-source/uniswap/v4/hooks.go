@@ -70,6 +70,9 @@ type AfterSwapParams struct {
 	*BeforeSwapParams
 	AmountIn  *big.Int
 	AmountOut *big.Int
+	// RemainingAmountIn is the input the pool did not consume (a price limit or exhausted liquidity), CalcOut only;
+	// nil when unknown. A hook that charged its fee on the full input reverts on a partial fill.
+	RemainingAmountIn *big.Int
 	// BeforeSwapResult is this quote's BeforeSwap result (nil if the hook has none), so a hook can pass
 	// quote-scoped values to AfterSwap without writing its own state.
 	BeforeSwapResult *BeforeSwapResult
