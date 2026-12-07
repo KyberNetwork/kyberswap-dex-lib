@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
@@ -17,7 +16,7 @@ import (
 // simulator must never quote above the pool, and stays within 20 bps of it.
 func TestPoolSimulator_CalcAmountOut_AgainstPoolQuote(t *testing.T) {
 	t.Parallel()
-	simulator := fixtureSimulator(t, 9_990)
+	simulator := fixtureSimulator(t)
 	for _, tc := range []struct{ tokenIn, tokenOut, amountIn, poolQuote string }{
 		{testWETH, testUSDC, "1000000000000000", "1682602"},
 		{testWETH, testUSDC, "500000000000000000", "841249514"},
@@ -48,7 +47,7 @@ func TestPoolSimulator_CalcAmountOut_AgainstPoolQuote(t *testing.T) {
 // block), so the simulator must refuse those sizes too.
 func TestPoolSimulator_CalcAmountOut_AboveDepth(t *testing.T) {
 	t.Parallel()
-	simulator := fixtureSimulator(t, 9_990)
+	simulator := fixtureSimulator(t)
 	for _, tc := range []struct{ tokenIn, tokenOut, amountIn string }{
 		{testWETH, testUSDC, "36000000000000000000"},
 		{testUSDC, testWETH, "34000000000"},
@@ -63,7 +62,7 @@ func TestPoolSimulator_CalcAmountOut_AboveDepth(t *testing.T) {
 
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, fixtureSimulator(t, 9_990))
+	testutil.TestCalcAmountIn(t, fixtureSimulator(t))
 }
 
 // A second swap must be priced after the first: two halves add up to one whole.
@@ -79,7 +78,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		return result
 	}
 
-	original := fixtureSimulator(t, 9_990)
+	original := fixtureSimulator(t)
 	split := original.CloneState().(*PoolSimulator)
 	first := quote(split, half)
 	split.UpdateBalance(pool.UpdateBalanceParams{
@@ -99,20 +98,16 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 // Route finding refuses a snapshot older than maxAge; the liquidity indexer never does.
 func TestPoolSimulator_StaleCheck(t *testing.T) {
 	t.Parallel()
-	old := fixturePool(t, 9_990, maxAge+5*time.Second)
+	old := fixturePool(t, maxAge+5*time.Second, time.Minute)
 	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: old, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.ErrorIs(t, err, orderbook.ErrLevelsTooOld)
 	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: old})
-	require.NoError(t, err)
-
-	fresh := fixturePool(t, 9_990, 0)
-	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: fresh, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
 }
 
 func TestPoolSimulator_MetaInfoAndLimit(t *testing.T) {
 	t.Parallel()
-	simulator := fixtureSimulator(t, 9_990)
+	simulator := fixtureSimulator(t)
 	require.Equal(t, pool.MetaInfo{ApprovalAddress: testPool, BlockNumber: 62603623},
 		simulator.GetMetaInfo(testWETH, testUSDC))
 	require.Equal(t, map[string]*big.Int{testWETH: fixtureBalanceWETH, testUSDC: fixtureBalanceUSDC},
@@ -121,47 +116,42 @@ func TestPoolSimulator_MetaInfoAndLimit(t *testing.T) {
 
 func TestPoolSimulator_ZeroAmountOut(t *testing.T) {
 	t.Parallel()
-	_, err := fixtureSimulator(t, 9_990).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := fixtureSimulator(t).CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1)},
 		TokenOut:      testUSDC,
 	})
 	require.ErrorIs(t, err, ErrZeroAmountOut)
 }
 
-// The pool reverts Inactive past the price's expiry, so a price is refused expiryMargin early.
+// The pool reverts past the price's expiry, so a price is refused expiryMargin early, at the
+// wall clock when routing and at the snapshot's time when indexing.
 func TestPoolSimulator_Expiry(t *testing.T) {
 	t.Parallel()
-	calc := func(s *PoolSimulator) error {
-		_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	for _, tc := range []struct {
+		age, expiresIn time.Duration
+		staleCheck     bool
+		want           error
+	}{
+		{0, 10 * time.Second, true, nil},
+		{0, time.Second, true, ErrPriceExpired},
+		{0, -time.Second, true, ErrPriceExpired},
+		{time.Minute, 10 * time.Second, false, nil},
+		{time.Minute, time.Second, false, ErrPriceExpired},
+	} {
+		simulator, err := NewPoolSimulator(pool.FactoryParams{
+			EntityPool: fixturePool(t, tc.age, tc.expiresIn),
+			Opts:       pool.FactoryOpts{StaleCheck: tc.staleCheck},
+		})
+		require.NoError(t, err)
+		_, err = simulator.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: bi("1000000000000000000")},
 			TokenOut:      testUSDC,
 		})
-		return err
-	}
-	opts := pool.FactoryOpts{StaleCheck: true}
-	for _, tc := range []struct {
-		name      string
-		expiresIn time.Duration
-		ok        bool
-	}{
-		{"valid", 10 * time.Second, true},
-		{"inside the margin", time.Second, false},
-		{"expired", -time.Second, false},
-	} {
-		entityPool := fixturePool(t, 9_990, 0)
-		var extra Extra
-		require.NoError(t, json.Unmarshal([]byte(entityPool.Extra), &extra))
-		extra.Expiry = time.Now().Add(tc.expiresIn).Unix()
-		raw, err := json.Marshal(extra)
-		require.NoError(t, err)
-		entityPool.Extra = string(raw)
-
-		simulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entityPool, Opts: opts})
-		require.NoError(t, err, tc.name)
-		if tc.ok {
-			require.NoError(t, calc(simulator), tc.name)
-		} else {
-			require.ErrorIs(t, calc(simulator), ErrPriceExpired, tc.name)
-		}
+		require.ErrorIs(t, err, tc.want, "%+v", tc)
+		_, err = simulator.CalcAmountIn(pool.CalcAmountInParams{
+			TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: big.NewInt(1_000_000)},
+			TokenIn:        testWETH,
+		})
+		require.ErrorIs(t, err, tc.want, "%+v", tc)
 	}
 }

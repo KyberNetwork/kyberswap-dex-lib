@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
+	"sync/atomic"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
 
@@ -22,6 +25,7 @@ import (
 type PoolTracker struct {
 	config       *Config
 	ethrpcClient *ethrpc.Client
+	contracts    atomic.Pointer[contracts]
 }
 
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
@@ -33,11 +37,9 @@ func NewPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, err
 	return &PoolTracker{config: cfg, ethrpcClient: ethrpcClient}, nil
 }
 
-// GetNewPoolState reads the pair's depth in one call of the lens and, at the same block, the
-// pair's price expiry, the pricing rules and the vault's available balances. The owner can
-// replace the pricing and the vault, so both are read from the pool on every track; the lens
-// follows them too. Prices are pushed without an event, so there is nothing in the logs to
-// follow.
+// GetNewPoolState reads everything in one multicall, against the pricing and vault the pool
+// named on the last track. When the pool names others in that same call, or on the first
+// track, it reads again against them.
 func (t *PoolTracker) GetNewPoolState(
 	ctx context.Context,
 	p entity.Pool,
@@ -46,65 +48,25 @@ func (t *PoolTracker) GetNewPoolState(
 	if len(p.Tokens) != 2 || p.Tokens[0] == nil || p.Tokens[1] == nil {
 		return entity.Pool{}, ErrInvalidPool
 	}
-
 	base, quote := common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)
-	var (
-		result                getOrderbookResult
-		pricing, vault        common.Address
-		state                 pairState
-		pricingRules          rules
-		availBase, availQuote *big.Int
-	)
-	resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).
-		AddCall(&ethrpc.Call{
-			ABI:    lensABI,
-			Target: t.config.Lens,
-			Method: "getOrderbook",
-			Params: []any{base, quote},
-		}, []any{&result}).
-		AddCall(&ethrpc.Call{ABI: poolABI, Target: t.config.Pool, Method: "pricing"}, []any{&pricing}).
-		AddCall(&ethrpc.Call{ABI: poolABI, Target: t.config.Pool, Method: "vault"}, []any{&vault}).
-		TryBlockAndAggregate()
+
+	s, err := t.fetch(ctx, base, quote, t.contracts.Load())
+	if err == nil && s.stale {
+		current := s.contracts
+		t.contracts.Store(&current)
+		if s, err = t.fetch(ctx, base, quote, &current); err == nil && s.stale {
+			err = fmt.Errorf("%w: pricing or vault replaced", ErrInvalidBook)
+		}
+	}
 	if err != nil {
 		return entity.Pool{}, err
 	}
-
-	book, blockNumber, blockTimestamp := result.Book, result.BlockNumber, result.BlockTimestamp
-	if book.Base != base || book.Quote != quote {
-		return entity.Pool{}, fmt.Errorf("%w: pair %s/%s", ErrInvalidBook, book.Base, book.Quote)
-	}
-	if pricing == (common.Address{}) || vault == (common.Address{}) {
-		return entity.Pool{}, fmt.Errorf("%w: no pricing or vault", ErrInvalidBook)
-	}
-	if blockNumber == nil || resp.BlockNumber == nil || blockNumber.Cmp(resp.BlockNumber) != 0 ||
-		blockTimestamp == nil || !blockTimestamp.IsInt64() || blockTimestamp.Sign() <= 0 {
-		return entity.Pool{}, fmt.Errorf("%w: block metadata", ErrInvalidBook)
-	}
-
-	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber).
-		AddCall(&ethrpc.Call{
-			ABI:    pricingABI,
-			Target: pricing.Hex(),
-			Method: "getPairState",
-			Params: []any{pairKey(base, quote)},
-		}, []any{&state}).
-		AddCall(&ethrpc.Call{ABI: pricingABI, Target: pricing.Hex(), Method: "rules"}, []any{&pricingRules}).
-		AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "available", Params: []any{base}},
-			[]any{&availBase}).
-		AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "available", Params: []any{quote}},
-			[]any{&availQuote}).
-		Aggregate(); err != nil {
-		return entity.Pool{}, err
-	}
-	if availBase == nil || availQuote == nil {
-		return entity.Pool{}, fmt.Errorf("%w: no vault balances", ErrInvalidBook)
-	}
-	if headroom := haircutBps(pricingRules); t.config.Buffer > 10_000-headroom {
+	if headroom := haircutBps(s.rules); t.config.Buffer > 10_000-headroom {
 		return entity.Pool{}, fmt.Errorf("%w: buffer=%d, the rules need %d bps headroom",
 			ErrBufferTooHigh, t.config.Buffer, headroom)
 	}
 
-	// Bids spend base (token 0) and asks spend quote (token 1).
+	book := s.book.Book
 	bids, err := levelsToOrderbook(book.BidCumulativeLevels, p.Tokens[0].Decimals, p.Tokens[1].Decimals, t.config.Buffer)
 	if err != nil {
 		return entity.Pool{}, err
@@ -115,22 +77,63 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	extraBytes, err := json.Marshal(Extra{
 		Extra:  orderbook.Extra{LevelsFrom: [2][]orderbook.Level{bids, asks}},
-		Expiry: int64(state.Expiry),
+		Expiry: int64(s.pairState.Expiry),
 	})
 	if err != nil {
 		return entity.Pool{}, err
 	}
 
 	p.Extra = string(extraBytes)
-	p.Reserves = entity.PoolReserves{availBase.String(), availQuote.String()}
-	p.BlockNumber = blockNumber.Uint64()
-	p.Timestamp = blockTimestamp.Int64()
-
+	p.Reserves = entity.PoolReserves{s.available[0].String(), s.available[1].String()}
+	p.BlockNumber = s.blockNumber
+	p.Timestamp = s.book.BlockTimestamp.Int64()
 	return p, nil
 }
 
-// pairKey is the key of Pricing's per-pair mappings: keccak256(abi.encode(token0, token1)),
-// token0 being the lower address.
+// fetch reads the pair state from readFrom, and returns a stale snapshot when the pool names
+// other contracts or readFrom is nil.
+func (t *PoolTracker) fetch(ctx context.Context, base, quote common.Address, readFrom *contracts) (*snapshot, error) {
+	var s snapshot
+	req := t.ethrpcClient.NewRequest().SetContext(ctx).
+		AddCall(&ethrpc.Call{ABI: lensABI, Target: t.config.Lens, Method: "getOrderbook", Params: []any{base, quote}},
+			[]any{&s.book}).
+		AddCall(&ethrpc.Call{ABI: poolABI, Target: t.config.Pool, Method: "pricing"}, []any{&s.contracts.Pricing}).
+		AddCall(&ethrpc.Call{ABI: poolABI, Target: t.config.Pool, Method: "vault"}, []any{&s.contracts.Vault})
+	if readFrom != nil {
+		pricing, vault := hexutil.Encode(readFrom.Pricing[:]), hexutil.Encode(readFrom.Vault[:])
+		req.AddCall(&ethrpc.Call{ABI: pricingABI, Target: pricing, Method: "getPairState",
+			Params: []any{pairKey(base, quote)}}, []any{&s.pairState}).
+			AddCall(&ethrpc.Call{ABI: pricingABI, Target: pricing, Method: "rules"}, []any{&s.rules}).
+			AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: "available", Params: []any{base}},
+				[]any{&s.available[0]}).
+			AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: "available", Params: []any{quote}},
+				[]any{&s.available[1]})
+	}
+	resp, err := req.TryBlockAndAggregate()
+	if err != nil {
+		return nil, err
+	}
+
+	if s.contracts.Pricing == (common.Address{}) || s.contracts.Vault == (common.Address{}) {
+		return nil, fmt.Errorf("%w: no pricing or vault", ErrInvalidBook)
+	}
+	if s.stale = readFrom == nil || s.contracts != *readFrom; s.stale {
+		return &s, nil
+	}
+	if slices.Contains(resp.Result, false) || s.available[0] == nil || s.available[1] == nil {
+		return nil, fmt.Errorf("%w: a call reverted", ErrInvalidBook)
+	}
+	if s.book.Book.Base != base || s.book.Book.Quote != quote {
+		return nil, fmt.Errorf("%w: pair %s/%s", ErrInvalidBook, s.book.Book.Base, s.book.Book.Quote)
+	}
+	if resp.BlockNumber == nil || s.book.BlockTimestamp == nil || !s.book.BlockTimestamp.IsInt64() ||
+		s.book.BlockTimestamp.Sign() <= 0 {
+		return nil, fmt.Errorf("%w: block metadata", ErrInvalidBook)
+	}
+	s.blockNumber = resp.BlockNumber.Uint64()
+	return &s, nil
+}
+
 func pairKey(a, b common.Address) [32]byte {
 	if bytes.Compare(a[:], b[:]) > 0 {
 		a, b = b, a
@@ -138,21 +141,19 @@ func pairKey(a, b common.Address) [32]byte {
 	return crypto.Keccak256Hash(common.LeftPadBytes(a[:], 32), common.LeftPadBytes(b[:], 32))
 }
 
-// haircutBps is the most, in bps rounded up, that a fill can pay below the lens's levels: the
-// fee the pool adds near the price's expiry plus the one it adds when the priority fee is
-// high. A call without a gas price, like the lens's, triggers neither.
+// haircutBps is the most, in bps rounded up, a fill can pay below the lens: the decay fee near
+// expiry plus the priority-fee penalty. The lens's gasless call triggers neither.
 func haircutBps(r rules) int64 {
 	return (int64(r.DecayMax) + int64(r.PriorityPenalty) + 99) / 100
 }
 
-// levelsToOrderbook turns the lens's cumulative probes into marginal levels, each at the
-// average price of its stretch, after keeping `buffer` bps of every output. The pool's price
-// only worsens with size, so a part of a stretch is quoted no better than the pool pays.
-// The subtraction is done on integers so that a large total cannot swallow a small step.
+// levelsToOrderbook turns cumulative probes into marginal levels at each stretch's average
+// price, keeping `buffer` bps of every output. A leading zero-size level means no minimum trade.
 func levelsToOrderbook(probes []Level, decimalsIn, decimalsOut uint8, buffer int64) ([]orderbook.Level, error) {
-	levels := make([]orderbook.Level, 1, len(probes)+1) // a zero-size level: no minimum trade
-	var previousIn, previousOut big.Int
+	levels := make([]orderbook.Level, 1, len(probes)+1)
+	scaleIn, scaleOut := math.Pow10(int(decimalsIn)), math.Pow10(int(decimalsOut))
 	bufferBI := big.NewInt(buffer)
+	var previousIn, previousOut, deltaIn, deltaOut big.Int
 	for _, probe := range probes {
 		if probe.AmountIn == nil || probe.AmountOut == nil {
 			return nil, fmt.Errorf("%w: nil level", ErrInvalidBook)
@@ -162,11 +163,11 @@ func levelsToOrderbook(probes []Level, decimalsIn, decimalsOut uint8, buffer int
 		if probe.AmountIn.Cmp(&previousIn) <= 0 || bufferedOut.Cmp(&previousOut) <= 0 {
 			continue
 		}
-		deltaIn, _ := new(big.Int).Sub(probe.AmountIn, &previousIn).Float64()
-		deltaOut, _ := new(big.Int).Sub(bufferedOut, &previousOut).Float64()
-		size := deltaIn / math.Pow10(int(decimalsIn))
-		price := deltaOut / math.Pow10(int(decimalsOut)) / size
-		if size <= 0 || price <= 0 || math.IsInf(size, 0) || math.IsInf(price, 0) || math.IsNaN(price) {
+		in, _ := deltaIn.Sub(probe.AmountIn, &previousIn).Float64()
+		out, _ := deltaOut.Sub(bufferedOut, &previousOut).Float64()
+		size := in / scaleIn
+		price := out / scaleOut / size
+		if price <= 0 || math.IsInf(price, 0) {
 			return nil, fmt.Errorf("%w: level cannot be represented", ErrInvalidBook)
 		}
 		levels = append(levels, orderbook.Level{size, price})

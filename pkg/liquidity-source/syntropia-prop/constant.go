@@ -10,17 +10,13 @@ import (
 const (
 	DexType = valueobject.ExchangeSyntropiaProp
 
-	// defaultGas is the pool's swap call on a Base fork with real WETH and USDC, tokenIn pushed
-	// first: 92.0k buying WETH and 104.7k selling it, plus 6k when the swap is written against
-	// the pair's hourly budget.
+	// Base fork swap: 92.0k buying WETH, 104.7k selling, +6k when the hourly budget is written.
 	defaultGas = 111_000
 
-	// maxAge bounds quoting a snapshot. The maker replaces each price about once a second and
-	// a price expires at most 60s after it was set, so an older snapshot prices a replaced curve.
+	// The maker reprices about once a second and a price lives at most 60 s.
 	maxAge = 15 * time.Second
 
-	// expiryMargin is how long before a price's expiry the simulator stops quoting it: the
-	// swap lands in a later block, and the pool reverts once its block time passes the expiry.
+	// The swap lands blocks later, and the pool reverts once block time passes the expiry.
 	expiryMargin = 2 * time.Second
 )
 

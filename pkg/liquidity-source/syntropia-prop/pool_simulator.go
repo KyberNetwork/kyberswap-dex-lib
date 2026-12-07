@@ -11,18 +11,15 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-// PoolSimulator quotes from the levels the tracker read off the lens. The venue's pricing
-// is not reimplemented here.
 type PoolSimulator struct {
 	*orderbook.PoolSimulator
-	staticExtra StaticExtra
-	expiry      int64
-	quoteTime   time.Time
+	pool      string
+	lastQuote int64
+	quoteTime time.Time
 }
 
 var (
 	_ = pool.RegisterFactory(DexType, NewPoolSimulator)
-	// Every pair is paid out of one vault.
 	_ = pool.RegisterUseSwapLimit(DexType)
 )
 
@@ -45,17 +42,15 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 
 	return &PoolSimulator{
 		PoolSimulator: base,
-		staticExtra:   staticExtra,
-		expiry:        extra.Expiry,
+		pool:          staticExtra.Pool,
+		lastQuote:     extra.Expiry - int64(expiryMargin/time.Second),
 		quoteTime:     pool.QuoteTime(params.Opts.StaleCheck, params.EntityPool.Timestamp),
 	}, nil
 }
 
-// CalcAmountOut refuses a price that expires before the swap can land, and a zero output,
-// which the pool reverts on.
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	if err := s.checkExpiry(); err != nil {
-		return nil, err
+	if s.expired() {
+		return nil, ErrPriceExpired
 	}
 	result, err := s.PoolSimulator.CalcAmountOut(params)
 	if err != nil {
@@ -68,23 +63,14 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 }
 
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	if err := s.checkExpiry(); err != nil {
-		return nil, err
+	if s.expired() {
+		return nil, ErrPriceExpired
 	}
 	return s.PoolSimulator.CalcAmountIn(params)
 }
 
-// checkExpiry is evaluated at the snapshot's time while indexing and at the wall clock when
-// routing. The pool reverts Inactive once block time is past the expiry.
-func (s *PoolSimulator) checkExpiry() error {
-	now := s.quoteTime
-	if now.IsZero() {
-		now = time.Now()
-	}
-	if now.Unix() > s.expiry-int64(expiryMargin/time.Second) {
-		return ErrPriceExpired
-	}
-	return nil
+func (s *PoolSimulator) expired() bool {
+	return lo.Ternary(s.quoteTime.IsZero(), time.Now(), s.quoteTime).Unix() > s.lastQuote
 }
 
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
@@ -93,9 +79,6 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-// GetMetaInfo names the pool, which implements IPropAMM: the executor transfers tokenIn to
-// it and calls swap(tokenIn, tokenOut, amountIn, minAmountOut, recipient, deadline), or
-// approves it and calls swapWithAllowance with the same arguments.
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
-	return pool.MetaInfo{ApprovalAddress: s.staticExtra.Pool, BlockNumber: s.Info.BlockNumber}
+	return pool.MetaInfo{ApprovalAddress: s.pool, BlockNumber: s.Info.BlockNumber}
 }

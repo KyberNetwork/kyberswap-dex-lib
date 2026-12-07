@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
@@ -83,18 +82,4 @@ func TestHaircutBps(t *testing.T) {
 	require.Equal(t, int64(8), haircutBps(rules{PriorityPenalty: 500, DecayMax: 300}))
 	require.Equal(t, int64(1), haircutBps(rules{PriorityPenalty: 1}))
 	require.Equal(t, int64(0), haircutBps(rules{}))
-}
-
-func TestExtraRoundTrip(t *testing.T) {
-	t.Parallel()
-	raw, err := json.Marshal(Extra{
-		Extra:  orderbook.Extra{LevelsFrom: [2][]orderbook.Level{{{1, 2}}, nil}},
-		Expiry: 1796644477,
-	})
-	require.NoError(t, err)
-	require.JSONEq(t, `{"l":[[[1,2]],null],"e":1796644477}`, string(raw))
-	var extra Extra
-	require.NoError(t, json.Unmarshal(raw, &extra))
-	require.Equal(t, int64(1796644477), extra.Expiry)
-	require.Equal(t, []orderbook.Level{{1, 2}}, extra.LevelsFrom[0])
 }

@@ -20,8 +20,7 @@ const (
 	testUSDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 )
 
-// The lens's WETH/USDC book on a fork of Base at block 62,603,623, with the vault holding
-// 20.0005 WETH and 60,000 USDC and the pair priced at 1,683.11 with a 3 bps spread.
+// The lens's WETH/USDC book on a Base fork at block 62,603,623.
 var (
 	fixtureBids = []Level{ // spend WETH, receive USDC
 		{bi("1114009185377069829"), bi("1874174999")},
@@ -51,17 +50,16 @@ func bi(value string) *big.Int {
 	return n
 }
 
-// fixturePool is the entity the tracker would store for the fixture book, read `age` ago.
-func fixturePool(t testing.TB, buffer int64, age time.Duration) entity.Pool {
+func fixturePool(t testing.TB, age, expiresIn time.Duration) entity.Pool {
 	t.Helper()
-	bids, err := levelsToOrderbook(fixtureBids, 18, 6, buffer)
+	bids, err := levelsToOrderbook(fixtureBids, 18, 6, 9_990)
 	require.NoError(t, err)
-	asks, err := levelsToOrderbook(fixtureAsks, 6, 18, buffer)
+	asks, err := levelsToOrderbook(fixtureAsks, 6, 18, 9_990)
 	require.NoError(t, err)
 	snapshot := time.Now().Add(-age)
 	extra, err := json.Marshal(Extra{
 		Extra:  orderbook.Extra{LevelsFrom: [2][]orderbook.Level{bids, asks}},
-		Expiry: snapshot.Unix() + 10,
+		Expiry: snapshot.Add(expiresIn).Unix(),
 	})
 	require.NoError(t, err)
 	return entity.Pool{
@@ -80,9 +78,9 @@ func fixturePool(t testing.TB, buffer int64, age time.Duration) entity.Pool {
 	}
 }
 
-func fixtureSimulator(t testing.TB, buffer int64) *PoolSimulator {
+func fixtureSimulator(t testing.TB) *PoolSimulator {
 	t.Helper()
-	simulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: fixturePool(t, buffer, 0)})
+	simulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: fixturePool(t, 0, 10*time.Second)})
 	require.NoError(t, err)
 	return simulator
 }

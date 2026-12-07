@@ -17,8 +17,7 @@ type PoolsListUpdater struct {
 	ethrpcClient *ethrpc.Client
 }
 
-// Metadata records the pools already emitted. getPairs() returns every listed pair, and the
-// owner can only add to it, so no cursor is needed.
+// Metadata lists the pools already emitted: getPairs() returns every pair and only grows.
 type Metadata struct {
 	Seen map[string]bool `json:"seen"`
 }
@@ -32,8 +31,6 @@ func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolsListUp
 	return &PoolsListUpdater{config: cfg, ethrpcClient: ethrpcClient}, nil
 }
 
-// GetNewPools lists the venue's pairs, one pool per pair at the synthetic address
-// <pool>_<token0>_<token1>.
 func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
 	var metadata Metadata
 	if len(metadataBytes) != 0 {
@@ -64,7 +61,6 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	return pools, newMetadata, nil
 }
 
-// buildPools returns the pairs not emitted before and marks them as seen.
 func (u *PoolsListUpdater) buildPools(pairs []TokenPair, metadata *Metadata) ([]entity.Pool, error) {
 	staticExtra, err := json.Marshal(StaticExtra{Pool: u.config.Pool})
 	if err != nil {
