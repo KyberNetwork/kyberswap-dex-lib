@@ -12,6 +12,8 @@ var (
 	// ErrUnsupportedImplementation: the state was read from a pair whose implementation is not the code this source
 	// ports.
 	ErrUnsupportedImplementation = errors.New("unsupported pair implementation")
-	// ErrInsufficientLiquidity: no input of the pair's range delivers the requested output.
+	// ErrInsufficientLiquidity: the pair refuses every input CalcAmountIn's search tries first, the input at the pair's
+	// spot price, its halves and its doubles up to 2^31 times it (see accepted). Once one of them is accepted, an ask
+	// the pair cannot fill whole is answered with a partial fill instead.
 	ErrInsufficientLiquidity = errors.New("insufficient liquidity")
 )

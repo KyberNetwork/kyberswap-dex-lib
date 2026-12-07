@@ -114,7 +114,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 // CalcAmountIn quotes an input whose swap delivers at least TokenAmountOut, found on the exact-in swap (see exactOut).
 // When the pair's liquidity caps the fill, the input is the one that delivers most among those the search tries (see
-// mostOut), and the part left unfilled is in RemainingTokenAmountOut. An ask of 2^128 or more is refused: the pair's
+// mostOut), and the part left unfilled is in RemainingTokenAmountOut. It returns ErrInsufficientLiquidity only when the
+// pair refuses every input the search tries first (see accepted). An ask of 2^128 or more is refused: the pair's
 // amounts are uint128.
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
