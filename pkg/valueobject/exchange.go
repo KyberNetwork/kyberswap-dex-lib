@@ -122,6 +122,7 @@ const (
 	ExchangeEtherfiEETH                 = "etherfi-eeth"
 	ExchangeEtherfiLiquid               = "etherfi-liquid"
 	ExchangeEfraProp                    = "efra-prop"
+	ExchangeRhammProp                   = "rhamm-prop"
 	ExchangeEtherfiVampire              = "etherfi-vampire"
 	ExchangeEtherfiWEETH                = "etherfi-weeth"
 	ExchangeEtherVista                  = "ether-vista"
@@ -140,6 +141,9 @@ const (
 	ExchangeFluidVaultT1                = "fluid-vault-t1"
 	ExchangeFluidATokenSwap             = "fluid-atoken-swap"
 	ExchangeFluxProp                    = "flux-prop"
+	ExchangeFrontierECLP                = "frontier-eclp"
+	ExchangeFrontierStable              = "frontier-stable"
+	ExchangeFrontierWeighted            = "frontier-weighted"
 	ExchangeFrxETH                      = "frxeth"
 	ExchangeFrxUSD                      = "frxusd"
 	ExchangeGblin                       = "gblin"
@@ -226,6 +230,7 @@ const (
 	ExchangeNativeV2                    = "native-v2"
 	ExchangeNativeV3                    = "native-v3"
 	ExchangeNetStaking                  = "net-staking"
+	ExchangeNightlyProp                 = "nightly-prop"
 	ExchangeNomiswap                    = "nomiswap"
 	ExchangeObric                       = "obric"
 	ExchangeOETH                        = "oeth"
@@ -520,6 +525,8 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeDaikonProp:         {},
 	ExchangeStelaxisProp:       {},
 	ExchangeEfraProp:           {},
+	ExchangeRhammProp:          {},
+	ExchangeNightlyProp:        {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {

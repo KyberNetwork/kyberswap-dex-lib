@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
+	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -117,6 +118,12 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 				swapResult.Gas += afterSwapResult.Gas
 			}
 
+			// Amounts the swapper settles, still in on-chain units (the native wrap below rescales).
+			if err = uniswapv4.CheckInt128(param.TokenAmountIn.Amount, swapResult.TokenAmountOut.Amount); err != nil {
+				swapResult = nil
+				return
+			}
+
 			if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
 				swapResult.TokenAmountOut.Amount = valueobject.WrapNativeAmount(p.chainID, swapResult.TokenAmountOut.Amount)
 			}
@@ -212,6 +219,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 		AmountIn:          amountIn,
 		AmountOut:         swapResult.TokenAmountOut.Amount,
 		RemainingAmountIn: remainingAmountIn,
+		Tick:              p.V3Pool.TickCurrent,
+		NextTick:          swapResult.SwapInfo.(PoolSwapInfo).NextStateTickCurrent,
+		TickSpacing:       int(p.staticExtra.TickSpacing),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("[AfterSwap] %w", err)
@@ -254,6 +264,12 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult 
 			if afterSwapResult != nil {
 				swapResult.TokenAmountIn.Amount.Add(swapResult.TokenAmountIn.Amount, afterSwapResult.HookFee)
 				swapResult.Gas += afterSwapResult.Gas
+			}
+
+			// Amounts the swapper settles, still in on-chain units (the native wrap below rescales).
+			if err = uniswapv4.CheckInt128(param.TokenAmountOut.Amount, swapResult.TokenAmountIn.Amount); err != nil {
+				swapResult = nil
+				return
 			}
 
 			if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] {
@@ -339,8 +355,11 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult 
 			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
 			Tick:            p.V3Pool.TickCurrent,
 		},
-		AmountIn:  swapResult.TokenAmountIn.Amount,
-		AmountOut: amountOut,
+		AmountIn:    swapResult.TokenAmountIn.Amount,
+		AmountOut:   amountOut,
+		Tick:        p.V3Pool.TickCurrent,
+		NextTick:    swapResult.SwapInfo.(PoolSwapInfo).NextStateTickCurrent,
+		TickSpacing: int(p.staticExtra.TickSpacing),
 	}); err != nil {
 		return nil, fmt.Errorf("[AfterSwap] %w", err)
 	} else if err = ValidateAfterSwapResult(afterSwapResult); err != nil {

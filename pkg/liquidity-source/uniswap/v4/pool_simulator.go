@@ -17,6 +17,7 @@ import (
 	few_v2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/few/v2"
 	sharedv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -214,6 +215,17 @@ func (p *PoolSimulator) withSwapFee(fee FeeAmount) *uniswapv3.PoolSimulator {
 	return &cloned
 }
 
+// CheckInt128 mirrors the toInt128 casts of PoolManager.swap (Pool.swap's delta, then the
+// hook-adjusted BalanceDelta): a swap amount above 2^127-1 reverts with SafeCastOverflow.
+func CheckInt128(amounts ...*big.Int) error {
+	for _, amount := range amounts {
+		if amount.CmpAbs(bignumber.MaxInt128) > 0 {
+			return ErrAmountExceedsInt128
+		}
+	}
+	return nil
+}
+
 func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResult *pool.CalcAmountOutResult, err error) {
 	originalTokenIn, originalTokenOut := param.TokenAmountIn.Token, param.TokenOut
 	var wrapAdditionalGas int64
@@ -247,6 +259,12 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 			if afterSwapResult != nil {
 				swapResult.TokenAmountOut.Amount.Sub(swapResult.TokenAmountOut.Amount, afterSwapResult.HookFee)
 				swapResult.Gas += afterSwapResult.Gas
+			}
+
+			// Amounts the swapper settles, still in on-chain units (the native wrap below rescales).
+			if err = CheckInt128(param.TokenAmountIn.Amount, swapResult.TokenAmountOut.Amount); err != nil {
+				swapResult = nil
+				return
 			}
 
 			if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
@@ -408,6 +426,12 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult 
 			if afterSwapResult != nil {
 				swapResult.TokenAmountIn.Amount.Add(swapResult.TokenAmountIn.Amount, afterSwapResult.HookFee)
 				swapResult.Gas += afterSwapResult.Gas
+			}
+
+			// Amounts the swapper settles, still in on-chain units (the native wrap below rescales).
+			if err = CheckInt128(param.TokenAmountOut.Amount, swapResult.TokenAmountIn.Amount); err != nil {
+				swapResult = nil
+				return
 			}
 
 			if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] {

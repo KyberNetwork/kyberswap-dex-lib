@@ -697,3 +697,31 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 		})
 	}
 }
+
+// The router backs a pool up with CloneState before each swap and restores the backup when the route is
+// dropped, so a swap applied to a clone must leave the original's reserves where they were.
+func TestPoolSimulator_CloneState(t *testing.T) {
+	t.Parallel()
+	original := &PoolSimulator{
+		Pool: poolpkg.Pool{Info: poolpkg.PoolInfo{
+			Tokens: []string{"0xt0", "0xt1", "0xw0", "0xw1"},
+			Reserves: []*big.Int{bignumber.NewBig("10089138480746"), bignumber.NewBig("10066716097576"),
+				big.NewInt(1), big.NewInt(1)},
+		}},
+		originalReserves: uniswapv2.ReserveData{
+			Reserve0: bignumber.NewBig("10089138480746"),
+			Reserve1: bignumber.NewBig("10066716097576"),
+		},
+		fee:          number.NewUint256("3"),
+		feePrecision: number.NewUint256("1000"),
+	}
+	// A fresh inventory per swap: clones on other goroutines must not share or drain one.
+	swap := func(t testing.TB, sim poolpkg.IPoolSimulator) {
+		testutil.SwapOp(poolpkg.CalcAmountOutParams{
+			TokenAmountIn: poolpkg.TokenAmount{Token: "0xt0", Amount: bignumber.NewBig("125224746")},
+			TokenOut:      "0xt1",
+			Limit:         swaplimit.NewInventory(DexType, original.CalculateLimit()),
+		})(t, sim)
+	}
+	testutil.TestCloneIsolation(t, original, map[string]testutil.CloneOp{"swap t0 to t1": swap})
+}
