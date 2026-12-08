@@ -188,6 +188,7 @@ const (
 	ExchangeKyberSwapLimitOrderDS       = "kyberswap-limit-order-v2"
 	ExchangeLiquidCore                  = "liquidcore"
 	ExchangeUSCoreProp                  = "uscore-prop"
+	ExchangeSpireHyperCoreProp          = "spire-hypercore-prop"
 	ExchangeLiquidityParty              = "liquidity-party"
 	ExchangeIguanaDexStable             = "iguanadex-stable"
 	ExchangeListaStable                 = "lista-stable"
@@ -516,6 +517,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeThogProp:           {},
 	ExchangeSpireProp:          {},
 	ExchangeUSCoreProp:         {},
+	ExchangeSpireHyperCoreProp: {},
 	ExchangeNemoProp:           {},
 	ExchangeBTRProp:            {},
 	ExchangeUniswapV4HyFiProp:  {},
