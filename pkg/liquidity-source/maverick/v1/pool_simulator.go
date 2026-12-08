@@ -38,6 +38,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	// the reserves are binBalanceA and binBalanceB, in 18 decimals
+	var balances [2]*uint256.Int
+	for i := range balances {
+		reserve, err := uint256.FromDecimal(entityPool.Reserves[i])
+		if err != nil {
+			return nil, err
+		}
+		if balances[i], err = ScaleToAmount(reserve, entityPool.Tokens[i].Decimals); err != nil {
+			return nil, err
+		}
+	}
+
 	binMap := extra.BinMap
 	binMapIds := lo.Keys(binMap)
 
@@ -59,6 +71,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 			BinMap:           binMap,
 			TickSpacing:      staticExtra.TickSpacing,
 			ActiveTick:       extra.ActiveTick,
+			Balances:         balances,
 			minBinMapIndex:   slices.Min(binMapIds),
 			maxBinMapIndex:   slices.Max(binMapIds),
 		},
@@ -93,6 +106,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, fmt.Errorf("can not scale amount maverick, err: %v", err)
 	}
 
+	if err = newState.transfer(tokenInIndex, amountIn, scaledAmountOut); err != nil {
+		return nil, err
+	}
+
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{
 			Token:  tokenOut,
@@ -107,6 +124,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		SwapInfo: maverickSwapInfo{
 			activeTick: newState.ActiveTick,
 			bins:       newState.Bins,
+			balances:   newState.Balances,
 		},
 	}, nil
 }
@@ -139,6 +157,10 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, fmt.Errorf("can not scale amount maverick, err: %v", err)
 	}
 
+	if err = newState.transfer(tokenInIndex, scaledAmountIn, amountOut); err != nil {
+		return nil, err
+	}
+
 	return &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{
 			Token:  tokenIn,
@@ -153,6 +175,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		SwapInfo: maverickSwapInfo{
 			activeTick: newState.ActiveTick,
 			bins:       newState.Bins,
+			balances:   newState.Balances,
 		},
 	}, nil
 }
@@ -172,10 +195,24 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	p.state.Bins = newState.bins
 	p.state.ActiveTick = newState.activeTick
+	p.state.Balances = newState.balances
 }
 
 func (p *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return pool.MetaInfo{BlockNumber: p.Info.BlockNumber}
+}
+
+// transfer moves the tokens of a swap. The bins can claim more than the pool holds, and then the contract reverts when
+// it sends the output, before it receives the input. The contract's limit is the pool's token balance. binBalanceA/B
+// stand in for it: they leave out the protocol fees, and the bins of a sound pool never claim more than them.
+func (state *MaverickPoolState) transfer(tokenInIndex int, amountIn, amountOut *uint256.Int) error {
+	balanceIn, balanceOut := state.Balances[tokenInIndex], state.Balances[1-tokenInIndex]
+	if amountOut.Gt(balanceOut) {
+		return ErrInsufficientBalance
+	}
+	state.Balances[tokenInIndex] = new(uint256.Int).Add(balanceIn, amountIn)
+	state.Balances[1-tokenInIndex] = new(uint256.Int).Sub(balanceOut, amountOut)
+	return nil
 }
 
 func (state *MaverickPoolState) Clone() *MaverickPoolState {

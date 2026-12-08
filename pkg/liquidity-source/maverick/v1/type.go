@@ -49,6 +49,8 @@ type MaverickPoolState struct {
 	BinMap           map[int16]*uint256.Int
 	TickSpacing      int32
 	ActiveTick       int32
+	// Balances are binBalanceA and binBalanceB in token units. A swap replaces the values, it never mutates them.
+	Balances [2]*uint256.Int
 
 	minBinMapIndex int16
 	maxBinMapIndex int16
@@ -58,6 +60,7 @@ type MaverickPoolState struct {
 type maverickSwapInfo struct {
 	bins       map[uint32]Bin
 	activeTick int32
+	balances   [2]*uint256.Int
 }
 
 type Bin struct {
