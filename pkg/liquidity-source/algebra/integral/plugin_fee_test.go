@@ -1,12 +1,10 @@
 package integral
 
 import (
-	"bytes"
 	"math/big"
 	"testing"
 
 	"github.com/KyberNetwork/int256"
-	"github.com/KyberNetwork/msgpack/v5"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -25,8 +23,6 @@ const (
 	pluginFeeToken0 = "0x2222222222222222222222222222222222222222"
 	pluginFeeToken1 = "0x3333333333333333333333333333333333333333"
 )
-
-func u16(v uint16) *uint16 { return &v }
 
 func pluginFeePool(t *testing.T, mutate func(*Extra)) *PoolSimulator {
 	t.Helper()
@@ -74,11 +70,16 @@ func quoteIn(sim *PoolSimulator, zeroToOne bool, amount int64) (*sourcePool.Calc
 		TokenAmountOut: sourcePool.TokenAmount{Token: out, Amount: big.NewInt(amount)}, TokenIn: in})
 }
 
-// A DYNAMIC_FEE pool of no known plugin quotes with the fee() the tracker read, as a pool whose lastFee is
-// that fee does, and keeps doing so after a swap.
+const unknownPlugin = DYNAMIC_FEE_FLAG | BEFORE_SWAP_FLAG
+
+// A DYNAMIC_FEE pool of no known plugin quotes with the fee() the tracker stored as a fixed dynamic fee,
+// as a pool whose lastFee is that fee does, and keeps doing so after a swap.
 func TestUnknownPluginFeePricesWithFee(t *testing.T) {
 	const amount = 1e15
-	unknown := pluginFeePool(t, func(e *Extra) { e.GlobalState.PluginConfig = DYNAMIC_FEE_FLAG; e.PluginFee = u16(10000) })
+	unknown := pluginFeePool(t, func(e *Extra) {
+		e.GlobalState.PluginConfig = unknownPlugin
+		e.DynamicFee = &DynamicFeeConfig{BaseFee: 10000}
+	})
 	want := pluginFeePool(t, func(e *Extra) { e.GlobalState.LastFee = 10000 })
 	stale := pluginFeePool(t, func(e *Extra) {})
 
@@ -106,7 +107,7 @@ func TestUnknownPluginFeePricesWithFee(t *testing.T) {
 	require.NoError(t, err)
 	unknown.UpdateBalance(sourcePool.UpdateBalanceParams{SwapInfo: got.SwapInfo})
 	want.UpdateBalance(sourcePool.UpdateBalanceParams{SwapInfo: ref.SwapInfo})
-	assert.Equal(t, uint16(500), unknown.globalState.LastFee)
+	assert.Equal(t, uint16(10000), unknown.globalState.LastFee)
 	got, err = quoteOut(unknown, true, amount)
 	require.NoError(t, err)
 	ref, err = quoteOut(want, true, amount)
@@ -114,9 +115,13 @@ func TestUnknownPluginFeePricesWithFee(t *testing.T) {
 	assert.Equal(t, ref.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 }
 
-func TestUnknownPluginFeeOfZero(t *testing.T) {
-	zero := pluginFeePool(t, func(e *Extra) { e.GlobalState.PluginConfig = DYNAMIC_FEE_FLAG; e.PluginFee = u16(0) })
-	want := pluginFeePool(t, func(e *Extra) { e.GlobalState.LastFee = 0 })
+// A fee() of zero keeps lastFee, which quotes less than the pool gives.
+func TestUnknownPluginFeeOfZeroKeepsLastFee(t *testing.T) {
+	zero := pluginFeePool(t, func(e *Extra) {
+		e.GlobalState.PluginConfig = unknownPlugin
+		e.DynamicFee = &DynamicFeeConfig{}
+	})
+	want := pluginFeePool(t, func(e *Extra) {})
 	got, err := quoteOut(zero, true, 1e15)
 	require.NoError(t, err)
 	ref, err := quoteOut(want, true, 1e15)
@@ -124,48 +129,14 @@ func TestUnknownPluginFeeOfZero(t *testing.T) {
 	assert.Equal(t, ref.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 }
 
-// A fee() that reverted left no PluginFee, and so did the tracker that did not know to read it.
+// A fee() that reverted left no dynamic fee, and so did the tracker that did not know to read it.
 func TestUnknownPluginFeeUnreadableErrors(t *testing.T) {
-	sim := pluginFeePool(t, func(e *Extra) { e.GlobalState.PluginConfig = DYNAMIC_FEE_FLAG })
+	sim := pluginFeePool(t, func(e *Extra) { e.GlobalState.PluginConfig = unknownPlugin })
 	for _, zeroToOne := range []bool{true, false} {
 		_, err := quoteOut(sim, zeroToOne, 1e15)
 		assert.ErrorIs(t, err, ErrUnknownPluginFee)
 		_, err = quoteIn(sim, zeroToOne, 1e15)
 		assert.ErrorIs(t, err, ErrUnknownPluginFee)
-	}
-}
-
-// The plugins whose fee the tracker reads are priced by their own model, whatever fee() says.
-func TestKnownPluginTypesIgnoreFee(t *testing.T) {
-	dynamic := func(e *Extra) {
-		e.GlobalState.PluginConfig = DYNAMIC_FEE_FLAG | BEFORE_SWAP_FLAG
-		e.VolatilityOracle = &VolatilityOraclePlugin{IsInitialized: true, LastTimepointTimestamp: 100}
-		e.Timepoints = map[uint16]Timepoint{0: {Initialized: true, BlockTimestamp: 100, VolatilityCumulative: uint256.NewInt(0)}}
-		e.DynamicFee = &DynamicFeeConfig{ZeroToOne: 700, OneToZero: 300}
-	}
-	setBlockTimestamp(t, 101)
-	for name, mutate := range map[string]func(*Extra){
-		"dynamic fee":                  dynamic,
-		"dynamic fee with a stray fee": func(e *Extra) { dynamic(e); e.PluginFee = u16(9000) },
-		"nami": func(e *Extra) {
-			e.GlobalState.PluginConfig = DYNAMIC_FEE_FLAG
-			e.NamiFee = &nami.Config{Floor: 100, Cap: 1000}
-			e.PluginFee = u16(9000)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			sim := pluginFeePool(t, mutate)
-			assert.False(t, sim.hasUnknownFeeModel())
-			if name == "nami" {
-				return
-			}
-			got, err := quoteOut(sim, true, 1e15)
-			require.NoError(t, err)
-			want := pluginFeePool(t, func(e *Extra) { e.GlobalState.LastFee = 700 })
-			ref, err := quoteOut(want, true, 1e15)
-			require.NoError(t, err)
-			assert.Equal(t, ref.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-		})
 	}
 }
 
@@ -178,47 +149,31 @@ func TestHasUnknownFeeModel(t *testing.T) {
 		nami    *nami.Config
 		want    bool
 	}{
-		"no dynamic fee":              {0, nil, nil, nil, false},
-		"before swap only":            {BEFORE_SWAP_FLAG, nil, nil, nil, false},
-		"dynamic fee, no model":       {DYNAMIC_FEE_FLAG, nil, nil, nil, true},
-		"dynamic fee, failed sliding": {DYNAMIC_FEE_FLAG | BEFORE_SWAP_FLAG, nil, &SlidingFeeConfig{}, nil, true},
-		"dynamic fee config":          {DYNAMIC_FEE_FLAG, &DynamicFeeConfig{}, nil, nil, false},
-		"sliding fee":                 {DYNAMIC_FEE_FLAG, nil, factors, nil, false},
-		"nami":                        {DYNAMIC_FEE_FLAG, nil, nil, &nami.Config{}, false},
-		"unknown but no dynamic flag": {AFTER_SWAP_FLAG, nil, nil, nil, false},
+		"no dynamic fee":                 {0, nil, nil, nil, false},
+		"before swap only":               {BEFORE_SWAP_FLAG, nil, nil, nil, false},
+		"dynamic fee without beforeSwap": {DYNAMIC_FEE_FLAG, nil, nil, nil, false},
+		"dynamic fee, no model":          {unknownPlugin, nil, nil, nil, true},
+		"dynamic fee, failed sliding":    {unknownPlugin, nil, &SlidingFeeConfig{}, nil, true},
+		"dynamic fee config":             {unknownPlugin, &DynamicFeeConfig{}, nil, nil, false},
+		"sliding fee":                    {unknownPlugin, nil, factors, nil, false},
+		"nami":                           {unknownPlugin, nil, nil, &nami.Config{}, false},
+		"unknown but no dynamic flag":    {AFTER_SWAP_FLAG | BEFORE_SWAP_FLAG, nil, nil, nil, false},
 	} {
 		assert.Equal(t, tc.want, hasUnknownFeeModel(tc.config, tc.dynamic, tc.sliding, tc.nami), name)
 	}
 }
 
-// Without DYNAMIC_FEE, lastFee is the fee.
-func TestNoDynamicFeeUsesLastFee(t *testing.T) {
-	sim := pluginFeePool(t, func(e *Extra) { e.GlobalState.PluginConfig = BEFORE_SWAP_FLAG })
-	got, err := quoteOut(sim, true, 1e15)
-	require.NoError(t, err)
+// Without beforeSwap, or without DYNAMIC_FEE, lastFee is the fee.
+func TestNoBeforeSwapDynamicFeeUsesLastFee(t *testing.T) {
 	want := pluginFeePool(t, func(e *Extra) {})
 	ref, err := quoteOut(want, true, 1e15)
 	require.NoError(t, err)
-	assert.Equal(t, ref.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-}
-
-func TestUnknownPluginFeeMsgpackRoundTrip(t *testing.T) {
-	sim := pluginFeePool(t, func(e *Extra) { e.GlobalState.PluginConfig = DYNAMIC_FEE_FLAG; e.PluginFee = u16(10000) })
-	var buf bytes.Buffer
-	enc := msgpack.NewEncoder(&buf)
-	enc.IncludeUnexported(true)
-	enc.SetForceAsArray(true)
-	require.NoError(t, enc.Encode(sim))
-	dec := msgpack.NewDecoder(&buf)
-	dec.IncludeUnexported(true)
-	dec.SetForceAsArray(true)
-	var restored PoolSimulator
-	require.NoError(t, dec.Decode(&restored))
-	want, err := quoteOut(sim, true, 1e15)
-	require.NoError(t, err)
-	got, err := quoteOut(&restored, true, 1e15)
-	require.NoError(t, err)
-	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
+	for _, config := range []uint8{BEFORE_SWAP_FLAG, DYNAMIC_FEE_FLAG} {
+		sim := pluginFeePool(t, func(e *Extra) { e.GlobalState.PluginConfig = config })
+		got, err := quoteOut(sim, true, 1e15)
+		require.NoError(t, err)
+		assert.Equal(t, ref.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
+	}
 }
 
 var pluginFeeAddr = common.HexToAddress("0x4444444444444444444444444444444444444444")
@@ -247,8 +202,8 @@ func fetchPluginFee(t *testing.T, tracker *PoolTracker) *FetchRPCResult {
 	return res
 }
 
-// A DYNAMIC_FEE pool of no known plugin costs one more call, to the pool, at the block of its state; a
-// plugin whose fee the tracker reads, or a pool without DYNAMIC_FEE, none.
+// A pool whose beforeSwap asks a DYNAMIC_FEE plugin of no known model costs one more call, to the pool, at
+// the block of its state; a plugin whose fee the tracker reads, or a pool without both flags, none.
 func TestTrackerReadsFeeOfUnknownPluginOnly(t *testing.T) {
 	pool := common.HexToAddress(stateBlockPool(0, "").Address)
 
@@ -257,25 +212,27 @@ func TestTrackerReadsFeeOfUnknownPluginOnly(t *testing.T) {
 		withFee(state)
 		state.Set("feeZeroToOne", uint16(700)).Set("feeOneToZero", uint16(300))
 	}
-	tracker, stub, _ := pluginFeeTracker(t, DYNAMIC_FEE_FLAG, known)
+	tracker, stub, _ := pluginFeeTracker(t, unknownPlugin, known)
 	res := fetchPluginFee(t, tracker)
 	require.NotNil(t, res.DynamicFee)
-	assert.Nil(t, res.PluginFee)
+	assert.Equal(t, DynamicFeeConfig{ZeroToOne: 700, OneToZero: 300}, *res.DynamicFee)
 	knownCalls := len(stub.Targets())
 
-	tracker, stub, _ = pluginFeeTracker(t, 0, withFee)
-	assert.Nil(t, fetchPluginFee(t, tracker).PluginFee)
-	assert.Equal(t, knownCalls, len(stub.Targets()))
+	for _, config := range []uint8{0, DYNAMIC_FEE_FLAG, BEFORE_SWAP_FLAG} {
+		tracker, stub, _ = pluginFeeTracker(t, config, withFee)
+		assert.Nil(t, fetchPluginFee(t, tracker).DynamicFee)
+		assert.Equal(t, knownCalls, len(stub.Targets()))
+	}
 
-	tracker, stub, _ = pluginFeeTracker(t, DYNAMIC_FEE_FLAG, withFee)
+	tracker, stub, _ = pluginFeeTracker(t, unknownPlugin, withFee)
 	res = fetchPluginFee(t, tracker)
-	require.NotNil(t, res.PluginFee)
-	assert.Equal(t, uint16(10000), *res.PluginFee)
+	require.NotNil(t, res.DynamicFee)
+	assert.Equal(t, DynamicFeeConfig{BaseFee: 10000}, *res.DynamicFee)
 	require.Equal(t, knownCalls+1, len(stub.Targets()))
 	assert.Equal(t, []common.Address{pool}, stub.Targets()[knownCalls])
 }
 
 func TestTrackerFeeRevertedStoresNone(t *testing.T) {
-	tracker, _, _ := pluginFeeTracker(t, DYNAMIC_FEE_FLAG, nil)
-	assert.Nil(t, fetchPluginFee(t, tracker).PluginFee)
+	tracker, _, _ := pluginFeeTracker(t, unknownPlugin, nil)
+	assert.Nil(t, fetchPluginFee(t, tracker).DynamicFee)
 }

@@ -44,6 +44,8 @@ const (
 	DYNAMIC_FEE_FLAG = 128
 	RESOLUTION       = 96
 
+	beforeSwapDynamicFee = BEFORE_SWAP_FLAG | DYNAMIC_FEE_FLAG
+
 	FEE_FACTOR_SHIFT = 96
 
 	BaseGas          = int64(272244)
