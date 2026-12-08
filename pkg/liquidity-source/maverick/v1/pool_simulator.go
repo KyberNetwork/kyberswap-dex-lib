@@ -2,6 +2,7 @@ package maverickv1
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 
@@ -95,8 +96,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, fmt.Errorf("can not scale amount maverick, err: %v", err)
 	}
 
-	newState := p.state.Clone()
-	_, amountOut, binCrossed, err := swap(newState, scaledAmountIn, tokenInIndex == 0, false, false)
+	newState := *p.state
+	newState.changedBins = nil
+	_, amountOut, binCrossed, err := swap(&newState, scaledAmountIn, tokenInIndex == 0, false, false)
 	if err != nil {
 		return nil, fmt.Errorf("can not get amount out, err: %v", err)
 	}
@@ -123,7 +125,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		Gas: GasSwap + GasCrossBin*int64(binCrossed),
 		SwapInfo: maverickSwapInfo{
 			activeTick: newState.ActiveTick,
-			bins:       newState.Bins,
+			bins:       newState.changedBins,
 			balances:   newState.Balances,
 		},
 	}, nil
@@ -146,8 +148,9 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, fmt.Errorf("can not scale amount maverick, err: %v", err)
 	}
 
-	newState := p.state.Clone()
-	amountIn, _, binCrossed, err := swap(newState, scaledAmountOut, tokenInIndex == 0, true, false)
+	newState := *p.state
+	newState.changedBins = nil
+	amountIn, _, binCrossed, err := swap(&newState, scaledAmountOut, tokenInIndex == 0, true, false)
 	if err != nil {
 		return nil, fmt.Errorf("swap failed, err: %v", err)
 	}
@@ -174,7 +177,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		Gas: GasSwap + GasCrossBin*int64(binCrossed),
 		SwapInfo: maverickSwapInfo{
 			activeTick: newState.ActiveTick,
-			bins:       newState.Bins,
+			bins:       newState.changedBins,
 			balances:   newState.Balances,
 		},
 	}, nil
@@ -182,7 +185,8 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *p
-	cloned.state = p.state.Clone()
+	state := *p.state
+	cloned.state = &state
 	return &cloned
 }
 
@@ -193,7 +197,10 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		return
 	}
 
-	p.state.Bins = newState.bins
+	// Bins is shared with clones, so build a new map instead of writing into it.
+	bins := maps.Clone(p.state.Bins)
+	maps.Copy(bins, newState.bins)
+	p.state.Bins = bins
 	p.state.ActiveTick = newState.activeTick
 	p.state.Balances = newState.balances
 }
@@ -213,14 +220,4 @@ func (state *MaverickPoolState) transfer(tokenInIndex int, amountIn, amountOut *
 	state.Balances[tokenInIndex] = new(uint256.Int).Add(balanceIn, amountIn)
 	state.Balances[1-tokenInIndex] = new(uint256.Int).Sub(balanceOut, amountOut)
 	return nil
-}
-
-func (state *MaverickPoolState) Clone() *MaverickPoolState {
-	cloned := *state
-	cloned.Bins = lo.MapValues(state.Bins, func(bin Bin, _ uint32) Bin {
-		bin.ReserveA = bin.ReserveA.Clone()
-		bin.ReserveB = bin.ReserveB.Clone()
-		return bin
-	})
-	return &cloned
 }

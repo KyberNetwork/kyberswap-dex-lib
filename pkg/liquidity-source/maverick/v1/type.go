@@ -54,6 +54,24 @@ type MaverickPoolState struct {
 
 	minBinMapIndex int16
 	maxBinMapIndex int16
+
+	// changedBins holds the bins a swap rewrote, so a quote does not copy Bins. Bins and the reserves
+	// they point to are never modified in place.
+	changedBins map[uint32]Bin
+}
+
+func (s *MaverickPoolState) bin(id uint32) Bin {
+	if b, ok := s.changedBins[id]; ok {
+		return b
+	}
+	return s.Bins[id]
+}
+
+func (s *MaverickPoolState) setBin(id uint32, b Bin) {
+	if s.changedBins == nil {
+		s.changedBins = make(map[uint32]Bin, 4)
+	}
+	s.changedBins[id] = b
 }
 
 // maverickSwapInfo present the after state of a swap
