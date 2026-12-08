@@ -11,5 +11,5 @@ var (
 	ErrInvalidDeltaOut   = errors.New("invalid delta out") // L
 	ErrEmptyBins         = errors.New("maverick pool has no bin")
 
-	ErrInsufficientBalance = errors.New("transfer amount exceeds pool balance")
+	ErrInsufficientBalance = errors.New("amount out exceeds pool balance")
 )

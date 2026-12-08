@@ -16,7 +16,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	sourcePool "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 )
 
 type PoolTracker struct {
@@ -65,7 +64,6 @@ func (d *PoolTracker) getNewPoolState(
 	var (
 		fee, binBalanceA, binBalanceB, tokenAScale, tokenBScale *big.Int
 		getStateResult                                          GetStateResult
-		balances                                                [2]*big.Int
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -114,15 +112,6 @@ func (d *PoolTracker) getNewPoolState(
 		Method: poolMethodTokenBScale,
 		Params: nil,
 	}, []any{&tokenBScale})
-
-	for i := range balances {
-		calls.AddCall(&ethrpc.Call{
-			ABI:    abi.Erc20ABI,
-			Target: p.Tokens[i].Address,
-			Method: abi.Erc20BalanceOfMethod,
-			Params: []any{common.HexToAddress(p.Address)},
-		}, []any{&balances[i]})
-	}
 
 	resp, err := calls.Aggregate()
 	if err != nil {
@@ -249,7 +238,6 @@ func (d *PoolTracker) getNewPoolState(
 		Bins:             bins,
 		BinPositions:     binPositions,
 		BinMap:           binMap,
-		Balances:         [2]*uint256.Int{uint256.MustFromBig(balances[0]), uint256.MustFromBig(balances[1])},
 
 		SqrtPriceX96: sqrtPrice,
 		Liquidity:    liquidity,

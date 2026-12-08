@@ -31,8 +31,6 @@ type Extra struct {
 	BinPositions     map[int32]map[uint8]uint32 `json:"binPosMap"`
 	BinMap           map[int16]*uint256.Int     `json:"binMap"`
 	ActiveTick       int32                      `json:"tick"`
-	// Balances are the pool's ERC20 balances of tokenA and tokenB, in token units
-	Balances [2]*uint256.Int `json:"balances"`
 
 	// State to calculate TVL
 	Liquidity    *uint256.Int `json:"liquidity"`
@@ -51,7 +49,7 @@ type MaverickPoolState struct {
 	BinMap           map[int16]*uint256.Int
 	TickSpacing      int32
 	ActiveTick       int32
-	// Balances are the pool's ERC20 balances, in token units. A swap replaces the values, it never mutates them.
+	// Balances are binBalanceA and binBalanceB in token units. A swap replaces the values, it never mutates them.
 	Balances [2]*uint256.Int
 
 	minBinMapIndex int16

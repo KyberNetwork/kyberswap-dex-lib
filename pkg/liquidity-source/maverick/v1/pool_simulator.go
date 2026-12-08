@@ -38,17 +38,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	// States tracked before Balances was added only have the reserves, which are the pool's internal balances in
-	// 18 decimals. They don't count protocol fees, so they are at most the token balances.
-	for i, balance := range extra.Balances {
-		if balance != nil {
-			continue
-		}
+	// the reserves are binBalanceA and binBalanceB, in 18 decimals
+	var balances [2]*uint256.Int
+	for i := range balances {
 		reserve, err := uint256.FromDecimal(entityPool.Reserves[i])
 		if err != nil {
 			return nil, err
 		}
-		if extra.Balances[i], err = ScaleToAmount(reserve, entityPool.Tokens[i].Decimals); err != nil {
+		if balances[i], err = ScaleToAmount(reserve, entityPool.Tokens[i].Decimals); err != nil {
 			return nil, err
 		}
 	}
@@ -74,7 +71,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 			BinMap:           binMap,
 			TickSpacing:      staticExtra.TickSpacing,
 			ActiveTick:       extra.ActiveTick,
-			Balances:         extra.Balances,
+			Balances:         balances,
 			minBinMapIndex:   slices.Min(binMapIds),
 			maxBinMapIndex:   slices.Max(binMapIds),
 		},
@@ -205,9 +202,9 @@ func (p *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return pool.MetaInfo{BlockNumber: p.Info.BlockNumber}
 }
 
-// transfer moves the tokens of a swap. The contract doesn't check the output against binBalanceA/B, which it clips at
-// zero: the only limit is that the pool must hold the output when it sends it, before it receives the input. The bins
-// can claim more than the pool holds.
+// transfer moves the tokens of a swap. The bins can claim more than the pool holds, and then the contract reverts when
+// it sends the output, before it receives the input. The contract's limit is the pool's token balance. binBalanceA/B
+// stand in for it: they leave out the protocol fees, and the bins of a sound pool never claim more than them.
 func (state *MaverickPoolState) transfer(tokenInIndex int, amountIn, amountOut *uint256.Int) error {
 	balanceIn, balanceOut := state.Balances[tokenInIndex], state.Balances[1-tokenInIndex]
 	if amountOut.Gt(balanceOut) {
