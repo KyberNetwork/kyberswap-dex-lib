@@ -19,9 +19,9 @@ const goldenDigest = "6293d1016ef72ff2554437e0008ef1f76a9f86f092a8cc4a303c22bfcc
 
 func equivalencePool(t testing.TB) *PoolSimulator {
 	p, err := NewPoolSimulator(entity.Pool{
-		Reserves: entity.PoolReserves{"2575977394749099472751", "1447320191806527553931"},
-		Tokens:   []*entity.PoolToken{{Address: "A"}, {Address: "B"}},
-		Extra: `{"A":"200000000","D":"4344269418800893049364","gamma":"100000000000000","priceScale":"1250033866036595049","lastPrices":"1241874208010789089","priceOracle":"1199834141509881054","feeGamma":"5000000000000000","midFee":"10000000","outFee":"90000000","futureAGammaTime":0,"futureAGamma":"68056473384187692692674921486353742291200000000","initialAGammaTime":0,"initialAGamma":"68056473384187692692674921486353742291200000000","lastPricesTimestamp":1686876995,"lpSupply":"1894549993474267797965","xcpProfit":"1034188512253919548","virtualPrice":"1025462529694819838","allowedExtraProfit":"10000000000","adjustmentStep":"5500000000000","maHalfTime":"600"}`,
+		Reserves:    entity.PoolReserves{"2575977394749099472751", "1447320191806527553931"},
+		Tokens:      []*entity.PoolToken{{Address: "A"}, {Address: "B"}},
+		Extra:       `{"A":"200000000","D":"4344269418800893049364","gamma":"100000000000000","priceScale":"1250033866036595049","lastPrices":"1241874208010789089","priceOracle":"1199834141509881054","feeGamma":"5000000000000000","midFee":"10000000","outFee":"90000000","futureAGammaTime":0,"futureAGamma":"68056473384187692692674921486353742291200000000","initialAGammaTime":0,"initialAGamma":"68056473384187692692674921486353742291200000000","lastPricesTimestamp":1686876995,"lpSupply":"1894549993474267797965","xcpProfit":"1034188512253919548","virtualPrice":"1025462529694819838","allowedExtraProfit":"10000000000","adjustmentStep":"5500000000000","maHalfTime":"600"}`,
 		StaticExtra: `{"lpToken":"LP","precisionMultipliers":["1","1"]}`,
 	})
 	require.NoError(t, err)
@@ -37,10 +37,10 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 		amt := new(big.Int).Rand(rng, new(big.Int).Lsh(big.NewInt(1), uint(1+rng.Intn(90))))
 		res, err := p.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 		if err != nil {
-			fmt.Fprintln(h, "err", err)
+			_, _ = fmt.Fprintln(h, "err", err)
 			continue
 		}
-		fmt.Fprintln(h, res.TokenAmountOut.Amount, res.Fee.Amount, res.Gas)
+		_, _ = fmt.Fprintln(h, res.TokenAmountOut.Amount, res.Fee.Amount, res.Gas)
 	}
 	// newtonY on arbitrary inputs, including ones that fail its safety checks or do not converge
 	big10 := func(e int) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(e)), nil) }
@@ -53,7 +53,7 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 		x := []*big.Int{new(big.Int).Div(new(big.Int).Mul(D, rnd(1, 2)), big10(2)), new(big.Int).Div(new(big.Int).Mul(D, rnd(1, 2)), big10(2))}
 		ann, gamma := rnd(4, 9), rnd(10, 16)
 		y, err := newtonY(ann, gamma, x, D, rng.Intn(2))
-		fmt.Fprintln(h, y, err)
+		_, _ = fmt.Fprintln(h, y, err)
 	}
 	got := fmt.Sprintf("%x", h.Sum(nil))
 	if goldenDigest == "" {
