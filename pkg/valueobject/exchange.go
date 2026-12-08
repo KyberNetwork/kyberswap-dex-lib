@@ -533,24 +533,24 @@ func IsPropAMMSource[T ~string](exchange T) bool {
 	return contained
 }
 
-// StateOverrideSourceSet lists sources whose swaps require off-chain state
-// overrides (e.g. Titan pAMM snapshots) to simulate via eth_call. Venues
+// TitanStateOverrideSourceSet lists sources whose swaps require Titan
+// off-chain state overrides (pAMM snapshots) to simulate via eth_call. Venues
 // auto-discovered under titan-prop keep ExchangeTitanProp as their pool type,
 // so callers with both exchange and pool type should pass both to
-// IsStateOverrideSource.
-var StateOverrideSourceSet = map[Exchange]struct{}{
+// IsTitanStateOverrideSource.
+var TitanStateOverrideSourceSet = map[Exchange]struct{}{
 	ExchangeFermi:         {},
 	ExchangeKipseliProp:   {},
 	ExchangeTitanProp:     {},
 	ExchangeMetricPropAMM: {},
 }
 
-func IsStateOverrideSource[T ~string](exchange T, poolType ...T) bool {
-	if _, ok := StateOverrideSourceSet[Exchange(exchange)]; ok {
+func IsTitanStateOverrideSource[T ~string](exchange T, poolType ...T) bool {
+	if _, ok := TitanStateOverrideSourceSet[Exchange(exchange)]; ok {
 		return true
 	}
 	for _, pt := range poolType {
-		if _, ok := StateOverrideSourceSet[Exchange(pt)]; ok {
+		if _, ok := TitanStateOverrideSourceSet[Exchange(pt)]; ok {
 			return true
 		}
 	}
