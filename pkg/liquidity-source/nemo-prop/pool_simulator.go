@@ -79,7 +79,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 	base.Gas = defaultGas
 	if params.Opts.StaleCheck {
-		base.Expiry = pool.NewExpiryAt(extra.expiresAt(now))
+		base.SetExpiresAt(extra.expiresAt(now))
 	}
 	return &PoolSimulator{PoolSimulator: base, proxy: strings.ToLower(staticExtra.Address)}, nil
 }

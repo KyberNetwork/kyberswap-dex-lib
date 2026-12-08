@@ -106,7 +106,10 @@ func (h *Hook) LivenessInterval() time.Duration { return livenessInterval }
 
 // ExpiresAt is when BeforeSwap starts to refuse the ladder under StaleCheck: trackedAt plus maxAgeSec.
 func (h *Hook) ExpiresAt() time.Time {
-	return pool.NewStaleCheckExpiry(h.staleCheck, h.trackedAt(), maxAgeSec*time.Second).ExpiresAt()
+	if !h.staleCheck {
+		return time.Time{}
+	}
+	return pool.StaleAt(h.trackedAt(), maxAgeSec*time.Second)
 }
 
 // TracksActivity: the extra holds only chain state, so a change bumps Timestamp/BlockNumber.

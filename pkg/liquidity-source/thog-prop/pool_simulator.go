@@ -15,7 +15,6 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
-	pool.Expiry      `msgpack:"-"`
 	staticExtra      StaticExtra
 	state            State
 	capturedAtMs     int64
@@ -31,7 +30,7 @@ func NewPoolSimulatorFromParams(params pool.FactoryParams) (*PoolSimulator, erro
 	if err == nil {
 		s.noStaleCheck = !params.Opts.StaleCheck
 		if params.Opts.StaleCheck {
-			s.Expiry = s.snapshotExpiry()
+			s.SetExpiresAt(s.snapshotExpiry())
 		}
 	}
 	return s, err
@@ -44,9 +43,9 @@ func NewPoolSimulatorFromParams(params pool.FactoryParams) (*PoolSimulator, erro
 // k = posted + maxAge - BlockNumber - lookahead. The expiry is in whole seconds, so it is the floor
 // of the deadline in milliseconds, at most a second early. A snapshot without a capture time is
 // always refused and gets no expiry.
-func (s *PoolSimulator) snapshotExpiry() pool.Expiry {
+func (s *PoolSimulator) snapshotExpiry() time.Time {
 	if s.capturedAtMs <= 0 || s.blockTimeMs <= 0 {
-		return pool.Expiry{}
+		return time.Time{}
 	}
 	deadlineMs := s.capturedAtMs + s.maxSnapshotAgeMs
 	if deadlineMs < s.capturedAtMs {
@@ -66,7 +65,7 @@ func (s *PoolSimulator) snapshotExpiry() pool.Expiry {
 			deadlineMs = cutoffMs
 		}
 	}
-	return pool.NewExpiry(deadlineMs/1000, 0)
+	return time.UnixMilli(deadlineMs)
 }
 
 func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {

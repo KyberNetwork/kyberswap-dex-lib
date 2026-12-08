@@ -26,7 +26,6 @@ const MaxAge = time.Minute
 
 type PoolSimulator struct {
 	pool.Pool
-	pool.Expiry `msgpack:"-"`
 
 	Extra Extra
 	Gas   int64
@@ -78,7 +77,7 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 		return nil, err
 	}
 
-	return &PoolSimulator{
+	s := &PoolSimulator{
 		Info: pool.PoolInfo{
 			Address:     ep.Address,
 			Exchange:    ep.Exchange,
@@ -87,12 +86,13 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 			Reserves:    lo.Map(ep.Reserves, func(s string, _ int) *big.Int { return bignum.NewBig(s) }),
 			BlockNumber: ep.BlockNumber,
 		},
-		Expiry:   pool.NewExpiry(ep.Timestamp, maxAge),
 		Extra:    extra,
 		Reserve0: r0,
 		Reserve1: r1,
 		splines:  [2]*Spline{NewSpline(extra.Ladders[0]), NewSpline(extra.Ladders[1])},
-	}, nil
+	}
+	s.SetExpiresAt(pool.StaleAt(ep.Timestamp, maxAge))
+	return s, nil
 }
 
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {

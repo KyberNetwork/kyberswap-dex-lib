@@ -108,7 +108,10 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 // ExpiresAt is when BeforeSwap starts to refuse the attestations under StaleCheck: one minute after
 // LatestAttestationsTime.
 func (h *Hook) ExpiresAt() time.Time {
-	return pool.NewStaleCheckExpiry(h.staleCheck, h.extra.LatestAttestationsTime, time.Minute).ExpiresAt()
+	if !h.staleCheck {
+		return time.Time{}
+	}
+	return pool.StaleAt(h.extra.LatestAttestationsTime, time.Minute)
 }
 
 func (h *Hook) BeforeSwap(_ *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {

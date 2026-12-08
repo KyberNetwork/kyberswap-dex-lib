@@ -20,7 +20,6 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
-	pool.Expiry `msgpack:"-"`
 	Extra
 	StaticExtra
 }
@@ -51,8 +50,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		staticExtra.QuoteDecimals > maxQuoteDecimals || extra.TakerFeePps >= feeDenominator.Uint64() {
 		return nil, ErrInvalidStaticExtra
 	}
-	return &PoolSimulator{
-		Expiry: pool.NewStaleCheckExpiry(params.Opts.StaleCheck, entityPool.Timestamp, orderbook.MaxAge),
+	s := &PoolSimulator{
 		Pool: pool.Pool{Info: pool.PoolInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,
@@ -63,7 +61,11 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		}},
 		Extra:       extra,
 		StaticExtra: staticExtra,
-	}, nil
+	}
+	if params.Opts.StaleCheck {
+		s.SetExpiresAt(pool.StaleAt(entityPool.Timestamp, orderbook.MaxAge))
+	}
+	return s, nil
 }
 
 func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {

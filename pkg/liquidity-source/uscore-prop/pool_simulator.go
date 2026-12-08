@@ -17,10 +17,9 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
-	pool.Expiry `msgpack:"-"`
-	ladders     [2][]Point
-	slopes      [2][][2]uint256.Int
-	reserves    [2]uint256.Int
+	ladders  [2][]Point
+	slopes   [2][][2]uint256.Int
+	reserves [2]uint256.Int
 	// consumedIn/Out accumulate swaps per direction so a split route walks the same curve.
 	consumedIn, consumedOut [2]uint256.Int
 }
@@ -38,7 +37,7 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 	if len(ep.Tokens) != 2 || len(ep.Reserves) != 2 {
 		return nil, ErrInvalidState
 	}
-	s := &PoolSimulator{Expiry: pool.NewExpiry(ep.Timestamp, maxAge), Info: pool.PoolInfo{
+	s := &PoolSimulator{Info: pool.PoolInfo{
 		Address:     ep.Address,
 		Exchange:    ep.Exchange,
 		Type:        ep.Type,
@@ -46,6 +45,7 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 		Reserves:    make([]*big.Int, 2),
 		BlockNumber: ep.BlockNumber,
 	}}
+	s.SetExpiresAt(pool.StaleAt(ep.Timestamp, maxAge))
 	var extra Extra
 	if err := json.Unmarshal([]byte(ep.Extra), &extra); err != nil {
 		return nil, err

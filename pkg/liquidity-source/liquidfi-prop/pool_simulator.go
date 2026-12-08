@@ -19,7 +19,6 @@ import (
 // quotes conservatively), and exact-output swaps.
 type PoolSimulator struct {
 	pool.Pool
-	pool.Expiry `msgpack:"-"`
 	Extra       Extra
 	StaticExtra StaticExtra
 	StaleCheck  bool
@@ -60,9 +59,9 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		s.Info.Reserves[i] = bignumber.NewBig(r)
 	}
 	if s.StaleCheck {
-		// CalcAmountOut refuses the price once the time in milliseconds is past ExpiredAtMs. The
-		// expiry is in whole seconds, so it is the floor of ExpiredAtMs, at most a second early.
-		s.Expiry = pool.NewExpiry(int64(s.Extra.ExpiredAtMs/1000), 0)
+		// CalcAmountOut refuses the price once the time in milliseconds is past ExpiredAtMs.
+		// SetExpiresAt keeps whole seconds, so the expiry is at most a second early.
+		s.SetExpiresAt(time.UnixMilli(int64(s.Extra.ExpiredAtMs)))
 	}
 	return s, nil
 }

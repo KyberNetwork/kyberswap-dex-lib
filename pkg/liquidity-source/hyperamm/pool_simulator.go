@@ -28,7 +28,6 @@ import (
 // with size).
 type PoolSimulator struct {
 	pool.Pool
-	pool.Expiry `msgpack:"-"`
 	Extra
 	StaticExtra
 	reserves  [2]*uint256.Int
@@ -58,8 +57,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	tokens := lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
 	reserves := lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignum.NewBig(r) })
 
-	return &PoolSimulator{
-		Expiry: pool.NewStaleCheckExpiry(params.Opts.StaleCheck, ep.Timestamp, MaxAge),
+	s := &PoolSimulator{
 		Info: pool.PoolInfo{
 			Address:     ep.Address,
 			Exchange:    ep.Exchange,
@@ -72,7 +70,11 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		StaticExtra: staticExtra,
 		reserves:    [2]*uint256.Int{uint256.MustFromDecimal(ep.Reserves[0]), uint256.MustFromDecimal(ep.Reserves[1])},
 		precision:   big256.TenPow(18 + ep.Tokens[1].Decimals - ep.Tokens[0].Decimals),
-	}, nil
+	}
+	if params.Opts.StaleCheck {
+		s.SetExpiresAt(pool.StaleAt(ep.Timestamp, MaxAge))
+	}
+	return s, nil
 }
 
 // CalcAmountOut computes the output amount for an exact-input swap.

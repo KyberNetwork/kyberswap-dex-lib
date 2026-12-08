@@ -16,7 +16,6 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
-	pool.Expiry   `msgpack:"-"`
 	poolTimestamp int64
 	noStaleCheck  bool // set by the factory when Opts.StaleCheck is false (indexing)
 	extra         Extra
@@ -37,8 +36,9 @@ func NewPoolSimulatorFromParams(params pool.FactoryParams) (*PoolSimulator, erro
 	if err == nil {
 		s.noStaleCheck = !params.Opts.StaleCheck
 		// CalcAmountOut refuses the quote once poolTimestamp+MaxAge has passed.
-		s.Expiry = pool.NewStaleCheckExpiry(params.Opts.StaleCheck, s.poolTimestamp,
-			time.Duration(s.extra.MaxAge)*time.Second)
+		if params.Opts.StaleCheck {
+			s.SetExpiresAt(pool.StaleAt(s.poolTimestamp, time.Duration(s.extra.MaxAge)*time.Second))
+		}
 	}
 	return s, err
 }

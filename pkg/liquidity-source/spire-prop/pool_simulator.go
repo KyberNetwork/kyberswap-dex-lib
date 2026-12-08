@@ -17,7 +17,6 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
-	pool.Expiry `msgpack:"-"`
 	Extra       Extra
 	StaticExtra StaticExtra
 	StaleCheck  bool
@@ -73,7 +72,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	// accounting and return the quote error from CalcAmountOut.
 	s.compileCurve()
 	if s.StaleCheck {
-		s.Expiry = pool.NewExpiry(stateTimestamp(s.Extra.BlockTimestamp, s.trackedAt), maxStateAge)
+		s.SetExpiresAt(pool.StaleAt(stateTimestamp(s.Extra.BlockTimestamp, s.trackedAt), maxStateAge))
 	}
 	return s, nil
 }

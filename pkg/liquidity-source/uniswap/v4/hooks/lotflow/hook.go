@@ -90,7 +90,10 @@ func (h *Hook) LivenessInterval() time.Duration { return livenessInterval }
 
 // ExpiresAt is when BeforeSwap starts to refuse the state under StaleCheck: trackedAt plus MaxAgeSec.
 func (h *Hook) ExpiresAt() time.Time {
-	return pool.NewStaleCheckExpiry(h.staleCheck, h.trackedAt(), MaxAgeSec*time.Second).ExpiresAt()
+	if !h.staleCheck {
+		return time.Time{}
+	}
+	return pool.StaleAt(h.trackedAt(), MaxAgeSec*time.Second)
 }
 
 // trackedAt is the age baseline: the tracker's lv, else the legacy extra clock.
