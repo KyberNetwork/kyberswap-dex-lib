@@ -247,7 +247,7 @@ func TestPoolTracker_UsddPsmEthereumLive(t *testing.T) {
 			maxGem := new(big.Int).Div(headroom18, to18)
 			t.Logf("%s sell headroom: ilk %s gem, vat %s gem -> max %s gem", tc.name,
 				new(big.Int).Div(ilkHead, to18), new(big.Int).Div(vatHead, to18), maxGem)
-			res, err = quote(tc.gem, maxGem)
+			_, err = quote(tc.gem, maxGem)
 			require.NoError(t, err, "sell at the headroom")
 			assert.True(t, swap("sellGem", maxGem, new(big.Int), maxGem, nil), "sell at the headroom")
 			overGem := new(big.Int).Add(maxGem, one)
