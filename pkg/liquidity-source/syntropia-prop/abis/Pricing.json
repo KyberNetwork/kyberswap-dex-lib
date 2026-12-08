@@ -1,0 +1,55 @@
+[
+  {
+    "type": "function",
+    "name": "getPairState",
+    "inputs": [
+      {
+        "name": "key",
+        "type": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "priceX96",
+        "type": "uint192"
+      },
+      {
+        "name": "fee01",
+        "type": "uint16"
+      },
+      {
+        "name": "fee10",
+        "type": "uint16"
+      },
+      {
+        "name": "expiry",
+        "type": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "rules",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "priorityThreshold",
+        "type": "uint64"
+      },
+      {
+        "name": "priorityPenalty",
+        "type": "uint16"
+      },
+      {
+        "name": "decayWindow",
+        "type": "uint8"
+      },
+      {
+        "name": "decayMax",
+        "type": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  }
+]
