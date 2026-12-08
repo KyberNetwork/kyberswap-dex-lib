@@ -156,6 +156,8 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 		CalcOut:         true,
 		ZeroForOne:      zeroForOne,
 		AmountSpecified: amountIn,
+		SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+		Tick:            p.V3Pool.TickCurrent,
 	}); err != nil {
 		return nil, fmt.Errorf("[BeforeSwap] %w", err)
 	} else if err = ValidateBeforeSwapResult(beforeSwapResult); err != nil {
@@ -202,17 +204,24 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 		return nil, err
 	}
 
+	var remainingAmountIn *big.Int
+	if swapResult.RemainingTokenAmountIn != nil {
+		remainingAmountIn = swapResult.RemainingTokenAmountIn.Amount
+	}
 	afterSwapResult, err = p.hook.AfterSwap(&AfterSwapParams{
 		BeforeSwapParams: &BeforeSwapParams{
 			CalcOut:         true,
 			ZeroForOne:      zeroForOne,
 			AmountSpecified: amountIn,
+			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+			Tick:            p.V3Pool.TickCurrent,
 		},
-		AmountIn:    amountIn,
-		AmountOut:   swapResult.TokenAmountOut.Amount,
-		Tick:        p.V3Pool.TickCurrent,
-		NextTick:    swapResult.SwapInfo.(PoolSwapInfo).NextStateTickCurrent,
-		TickSpacing: int(p.staticExtra.TickSpacing),
+		AmountIn:          amountIn,
+		AmountOut:         swapResult.TokenAmountOut.Amount,
+		RemainingAmountIn: remainingAmountIn,
+		Tick:              p.V3Pool.TickCurrent,
+		NextTick:          swapResult.SwapInfo.(PoolSwapInfo).NextStateTickCurrent,
+		TickSpacing:       int(p.staticExtra.TickSpacing),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("[AfterSwap] %w", err)
@@ -295,6 +304,8 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult 
 		CalcOut:         false,
 		ZeroForOne:      zeroForOne,
 		AmountSpecified: amountOut,
+		SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+		Tick:            p.V3Pool.TickCurrent,
 	}); err != nil {
 		return nil, fmt.Errorf("[BeforeSwap] %w", err)
 	} else if err = ValidateBeforeSwapResult(beforeSwapResult); err != nil {
@@ -341,6 +352,8 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult 
 			CalcOut:         false,
 			ZeroForOne:      zeroForOne,
 			AmountSpecified: amountOut,
+			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+			Tick:            p.V3Pool.TickCurrent,
 		},
 		AmountIn:    swapResult.TokenAmountIn.Amount,
 		AmountOut:   amountOut,
