@@ -267,6 +267,7 @@ func withState(p entity.Pool, rpcData *FetchRPCResult, ticks []v3Entities.Tick, 
 		SlidingFee:       rpcData.SlidingFee,
 		DynamicFee:       rpcData.DynamicFee,
 		NamiFee:          rpcData.NamiFee,
+		PluginFee:        rpcData.PluginFee,
 
 		TicksBasedStateBlock: stateBlock(rpcData, nil),
 	})
@@ -426,6 +427,11 @@ func (d *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 		res.NamiFee.SnapshotTimestamp = header.Time
 		if res.DynamicFee == nil || res.VolatilityOracle == nil {
 			return res, errors.New("nami plugin missing dynamic fee or volatility oracle")
+		}
+	}
+	if hasUnknownFeeModel(res.State.PluginConfig, res.DynamicFee, res.SlidingFee, res.NamiFee) {
+		if res.PluginFee, err = d.readPluginFee(ctx, p.Address, pluginBlock, overrides); err != nil {
+			return res, err
 		}
 	}
 	res.BlockNumber = result.BlockNumber
@@ -905,6 +911,7 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 		DynamicFee:       rpcState.DynamicFee,
 		SlidingFee:       rpcState.SlidingFee,
 		NamiFee:          rpcState.NamiFee,
+		PluginFee:        rpcState.PluginFee,
 
 		TicksBasedStateBlock: stateBlock(rpcState, overrides),
 	})
@@ -916,6 +923,9 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 	}
 
 	p.SwapFee = float64(rpcState.State.LastFee)
+	if rpcState.PluginFee != nil {
+		p.SwapFee = float64(*rpcState.PluginFee)
+	}
 	p.Extra = string(extraBytes)
 	p.Timestamp = tickspkg.EstimateLastActivityTime(&p, logs, blockHeaders)
 	p.Reserves = entity.PoolReserves{

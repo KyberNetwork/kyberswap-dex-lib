@@ -118,6 +118,7 @@ type FetchRPCResult struct {
 	SlidingFee       *SlidingFeeConfig
 	BlockNumber      *big.Int
 	NamiFee          *nami.Config
+	PluginFee        *uint16
 }
 
 type Timepoint struct {
@@ -180,6 +181,9 @@ type Extra struct {
 	DynamicFee       *DynamicFeeConfig       `json:"dF,omitempty"`
 	SlidingFee       *SlidingFeeConfig       `json:"sF,omitempty"`
 	NamiFee          *nami.Config            `json:"namiFee,omitempty"`
+	// PluginFee is pool.fee() of a pool whose DYNAMIC_FEE plugin none of the fee models above reads;
+	// absent when that call reverted.
+	PluginFee *uint16 `json:"pF,omitempty"`
 
 	// sB: the block of the tracker's read of the pool state, see tickspkg.TicksBasedStateBlock.
 	tickspkg.TicksBasedStateBlock

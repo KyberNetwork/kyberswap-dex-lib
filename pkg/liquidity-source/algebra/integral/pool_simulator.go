@@ -59,6 +59,7 @@ type PoolSimulator struct {
 	useBasePluginV2 bool
 	namiFee         *nami.Config
 	namiStaleCheck  bool
+	pluginFee       *uint16
 
 	// stateBlock is Extra.StateBlock. It stays out of the msgpack encoding (a positional array, so a new
 	// encoded field would break snapshots written by another version): a decoded simulator has no
@@ -152,6 +153,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		slidingFee:       extra.SlidingFee,
 		useBasePluginV2:  staticExtra.UseBasePluginV2,
 		namiFee:          extra.NamiFee,
+		pluginFee:        extra.PluginFee,
 		stateBlock:       extra.TicksBasedStateBlock,
 	}
 	if p.usesFeeFactors() && p.volatilityOracle != nil {
@@ -282,7 +284,10 @@ func (p *PoolSimulator) swap(tokenIn, tokenOut string, amtRequired *uint256.Int,
 	}
 	var overrideFee, pluginFee uint32
 	var err error
-	if p.namiFee != nil {
+	if p.hasUnknownFeeModel() {
+		v.pending = nil
+		err = p.beforeSwapUnknown(&v)
+	} else if p.namiFee != nil {
 		// A Nami swap writes its own timepoint (namiTimepoint), never the pending one.
 		v.pending = nil
 		overrideFee, o.namiTimepoint, err = p.beforeNamiSwap(zeroForOne)
