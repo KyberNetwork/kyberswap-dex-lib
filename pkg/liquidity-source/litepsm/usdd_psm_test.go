@@ -130,6 +130,10 @@ func TestUsddPsmSwapLimits(t *testing.T) {
 		"buy emptying the urn is not dust": {
 			mutate: urnOf1000WithDust500, amount: "1000000000000000000000", wantOut: "1000000000000000000000",
 		},
+		"buy with an unsafe urn": {
+			mutate: func(v *VatState) { v.Spot = new(uint256.Int) },
+			amount: "1000000000000000000", wantErr: ErrVatNotSafe,
+		},
 		"sell 1 USDT":                          {sell: true, amount: "1000000000000000000", wantOut: "1000000000000000000"},
 		"sell up to the debt ceiling headroom": {sell: true, amount: usddPsmSellHeadroom, wantOut: usddPsmSellHeadroom},
 		"sell above the debt ceiling headroom": {
@@ -236,4 +240,48 @@ func TestUsddPsmCloneState(t *testing.T) {
 		TokenAmountIn: poolpkg.TokenAmount{Token: usdt, Amount: amount},
 		TokenOut:      usdd,
 	}, nil)
+}
+
+// TestUsddPsmVatMutatorsNonRayRate pins what sell/buy leave in the Vat at rate != RAY. The psm balance moves by
+// gemAmt18 * (rate - RAY) on a sell and gemAmt18 * (RAY - rate) on a buy; the expected values are computed with
+// big.Int independently of the uint256 credit-then-debit order, so a wrong delta (or a forgotten credit/debit) fails.
+func TestUsddPsmVatMutatorsNonRayRate(t *testing.T) {
+	t.Parallel()
+	ray := new(big.Int).Exp(big.NewInt(10), big.NewInt(27), nil)
+	g := big.NewInt(1e18) // gemAmt18
+	d := big.NewInt(1e18) // daiAmt
+	u := func(b *big.Int) *uint256.Int { return uint256.MustFromDecimal(b.String()) }
+	mul := func(a, b *big.Int) *big.Int { return new(big.Int).Mul(a, b) }
+
+	for _, off := range []int64{-1, 1} {
+		rate := new(big.Int).Add(ray, big.NewInt(off))
+		ink := big.NewInt(2e18)
+		psm := mul(g, ray) // 1e45: enough that neither rate offset underflows the psm balance
+		join := mul(big.NewInt(2e18), ray)
+		debt := mul(ink, rate)
+		base := func() *VatState {
+			return &VatState{
+				JoinBal: u(join), PsmBal: u(psm), UrnInk: u(ink), UrnArt: u(ink), IlkArt: u(ink),
+				Rate: u(rate), Debt: u(debt),
+			}
+		}
+
+		s := base()
+		s.sell(u(g), u(d))
+		assert.Equal(t, u(new(big.Int).Add(ink, g)).String(), s.UrnInk.String(), "sell ink")
+		assert.Equal(t, u(new(big.Int).Add(ink, g)).String(), s.UrnArt.String(), "sell art")
+		assert.Equal(t, u(new(big.Int).Add(ink, g)).String(), s.IlkArt.String(), "sell ilkArt")
+		assert.Equal(t, u(new(big.Int).Add(debt, mul(g, rate))).String(), s.Debt.String(), "sell debt")
+		assert.Equal(t, u(new(big.Int).Sub(new(big.Int).Add(psm, mul(g, rate)), mul(g, ray))).String(), s.PsmBal.String(), "sell psmBal")
+		assert.Equal(t, u(new(big.Int).Add(join, mul(d, ray))).String(), s.JoinBal.String(), "sell joinBal")
+
+		b := base()
+		b.buy(u(d), u(g))
+		assert.Equal(t, u(new(big.Int).Sub(ink, g)).String(), b.UrnInk.String(), "buy ink")
+		assert.Equal(t, u(new(big.Int).Sub(ink, g)).String(), b.UrnArt.String(), "buy art")
+		assert.Equal(t, u(new(big.Int).Sub(ink, g)).String(), b.IlkArt.String(), "buy ilkArt")
+		assert.Equal(t, u(new(big.Int).Sub(debt, mul(g, rate))).String(), b.Debt.String(), "buy debt")
+		assert.Equal(t, u(new(big.Int).Add(psm, new(big.Int).Sub(mul(g, ray), mul(g, rate)))).String(), b.PsmBal.String(), "buy psmBal")
+		assert.Equal(t, u(new(big.Int).Sub(join, mul(d, ray))).String(), b.JoinBal.String(), "buy joinBal")
+	}
 }

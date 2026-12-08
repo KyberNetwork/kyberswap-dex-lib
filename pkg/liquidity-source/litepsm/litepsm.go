@@ -172,16 +172,25 @@ func (s *VatState) checkBuyGem(daiAmt, gemAmt18 *uint256.Int) error {
 		return ErrInsufficientGemBalance
 	}
 
+	var ink, art, tab, product uint256.Int
+	ink.Sub(s.UrnInk, gemAmt18)
+	art.Sub(s.UrnArt, gemAmt18)
+	if _, overflow := tab.MulOverflow(&art, s.Rate); overflow {
+		return ErrOverflow
+	}
+
+	// the urn is either less risky than before, or it is safe: tab <= ink * spot. buyGem frobs dink = dart < 0,
+	// so the "less risky" branch (dart <= 0 and dink >= 0) does not apply and the post-update urn must be safe.
+	if _, overflow := product.MulOverflow(&ink, s.Spot); overflow {
+		return ErrOverflow
+	}
+	if tab.Cmp(&product) > 0 {
+		return ErrVatNotSafe
+	}
+
 	// the urn has no debt, or a non-dusty amount
-	art := new(uint256.Int).Sub(s.UrnArt, gemAmt18)
-	if !art.IsZero() {
-		tab, overflow := art.MulOverflow(art, s.Rate)
-		if overflow {
-			return ErrOverflow
-		}
-		if tab.Cmp(s.Dust) < 0 {
-			return ErrVatDust
-		}
+	if !art.IsZero() && tab.Cmp(s.Dust) < 0 {
+		return ErrVatDust
 	}
 
 	// the psm's vat balance: (gemAmt18 + fee) * RAY in, gemAmt18 * rate and fee * RAY out
@@ -230,7 +239,9 @@ func (s *VatState) sell(gemAmt18, daiAmt *uint256.Int) {
 
 	minted := new(uint256.Int).Mul(gemAmt18, s.Rate)
 	s.Debt.Add(s.Debt, minted)
-	s.PsmBal.Add(s.PsmBal, minted.Sub(minted, new(uint256.Int).Mul(gemAmt18, ray)))
+	// credit frob's mint first, then debit what exit moves out, so no intermediate value wraps mod 2^256
+	s.PsmBal.Add(s.PsmBal, minted)
+	s.PsmBal.Sub(s.PsmBal, new(uint256.Int).Mul(gemAmt18, ray))
 	s.JoinBal.Add(s.JoinBal, new(uint256.Int).Mul(daiAmt, ray))
 }
 
@@ -245,7 +256,9 @@ func (s *VatState) buy(daiAmt, gemAmt18 *uint256.Int) {
 
 	taken := new(uint256.Int).Mul(gemAmt18, s.Rate)
 	s.Debt.Sub(s.Debt, taken)
-	s.PsmBal.Add(s.PsmBal, taken.Sub(new(uint256.Int).Mul(gemAmt18, ray), taken))
+	// credit gemAmt18 * RAY first, then debit frob's gemAmt18 * rate, so no intermediate value wraps mod 2^256
+	s.PsmBal.Add(s.PsmBal, new(uint256.Int).Mul(gemAmt18, ray))
+	s.PsmBal.Sub(s.PsmBal, taken)
 }
 
 // Clone deep-copies the balances UpdateBalance moves; rate, spot, lines and flags are only read.
