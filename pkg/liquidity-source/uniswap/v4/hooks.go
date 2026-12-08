@@ -71,6 +71,9 @@ type AfterSwapParams struct {
 	// BeforeSwapResult is this quote's BeforeSwap result (nil if the hook has none), so a hook can pass
 	// quote-scoped values to AfterSwap without writing its own state.
 	BeforeSwapResult *BeforeSwapResult
+	// Tick, NextTick are the pool's ticks before and after the swap. Only the pancake infinity cl simulator sets
+	// them and TickSpacing.
+	Tick, NextTick, TickSpacing int
 }
 
 type FeeAmount = uniswapv3.FeeAmount

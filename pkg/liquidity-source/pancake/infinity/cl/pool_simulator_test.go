@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"math/rand"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,4 +250,38 @@ func TestPoolResetForTheLensIsNotSimulated(t *testing.T) {
 	require.True(t, ok)
 	_, err = NewPoolSimulator(reset, 56)
 	require.ErrorIs(t, err, uniswapv3.ErrNoState)
+}
+
+// TestAmountExceedsInt128: PancakeInfinityVault.swap casts both swap amounts to int128 like
+// PoolManager.swap, so a swap returning more than 2^127-1 reverts and must not be quoted. The
+// pool here has deep liquidity at the sample_pool.json price, so 1e25 token1 buys ~7e38 token0.
+func TestAmountExceedsInt128(t *testing.T) {
+	t.Parallel()
+	liquidity := "3" + strings.Repeat("0", 38) // uint128 max is ~3.4e38
+	var poolEnt entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(`{"address":"0x752e76950f6167b8dbb0495b957d264d61724dfa26e3dd6fad1ba820862ce9cf","swapFee":3000,"exchange":"pancake-infinity-cl","type":"pancake-infinity-cl","reserves":["1`+strings.Repeat("0", 45)+`","1`+strings.Repeat("0", 60)+`"],"tokens":[{"address":"0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c","decimals":18,"swappable":true},{"address":"0x55d398326f99059ff775485246999027b3197955","decimals":18,"swappable":true}],"extra":"{\"liquidity\":`+liquidity+`,\"sqrtPriceX96\":8984727197791407790010,\"tickSpacing\":2000,\"tick\":-319863,\"ticks\":[{\"index\":-886000,\"liquidityGross\":`+liquidity+`,\"liquidityNet\":`+liquidity+`},{\"index\":886000,\"liquidityGross\":`+liquidity+`,\"liquidityNet\":-`+liquidity+`}]}","staticExtra":"{\"hsp\":false,\"0x0\":[false,false],\"fee\":3000,\"params\":\"0x\",\"tS\":2000,\"pm\":\"0x0000000000000000000000000000000000000000\",\"hooks\":\"0x0000000000000000000000000000000000000000\",\"p2\":\"0x0000000000000000000000000000000000000000\",\"vault\":\"0x0000000000000000000000000000000000000000\",\"m3\":\"0x0000000000000000000000000000000000000000\"}"}`), &poolEnt))
+	pSim, err := NewPoolSimulator(poolEnt, valueobject.ChainID(chainID))
+	require.NoError(t, err)
+
+	got, err := pSim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: "0x55d398326f99059ff775485246999027b3197955", Amount: bignumber.TenPowInt(25)},
+		TokenOut:      "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+	})
+	assert.ErrorIs(t, err, ErrAmountExceedsInt128)
+	assert.Nil(t, got)
+
+	got, err = pSim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: "0x55d398326f99059ff775485246999027b3197955", Amount: bignumber.TenPowInt(20)},
+		TokenOut:      "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+	})
+	require.NoError(t, err, "a swap whose output fits int128 still quotes")
+	assert.Positive(t, got.TokenAmountOut.Amount.Sign())
+	assert.LessOrEqual(t, got.TokenAmountOut.Amount.CmpAbs(bignumber.MaxInt128), 0)
+
+	gotIn, err := pSim.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", Amount: bignumber.TenPowInt(39)},
+		TokenIn:        "0x55d398326f99059ff775485246999027b3197955",
+	})
+	assert.ErrorIs(t, err, ErrAmountExceedsInt128)
+	assert.Nil(t, gotIn)
 }

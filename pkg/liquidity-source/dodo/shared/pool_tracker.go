@@ -205,6 +205,8 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool) 
 		lpFeeRate          *big.Int
 		minBaseSwapAmount  *big.Int
 		minQuoteSwapAmount *big.Int
+		baseBalance        *big.Int
+		quoteBalance       *big.Int
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -238,6 +240,18 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool) 
 		Method: dodoV2MethodMinQuoteSwapAmount,
 		Params: nil,
 	}, []any{&minQuoteSwapAmount})
+	calls.AddCall(&ethrpc.Call{
+		ABI:    V2PoolABI,
+		Target: p.Tokens[0].Address,
+		Method: dodoV2MethodBalanceOf,
+		Params: []any{common.HexToAddress(p.Address)},
+	}, []any{&baseBalance})
+	calls.AddCall(&ethrpc.Call{
+		ABI:    V2PoolABI,
+		Target: p.Tokens[1].Address,
+		Method: dodoV2MethodBalanceOf,
+		Params: []any{common.HexToAddress(p.Address)},
+	}, []any{&quoteBalance})
 
 	resp, err := calls.TryBlockAndAggregate()
 	if err != nil {
@@ -296,6 +310,14 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool) 
 		minQuoteSwapAmount != nil {
 		extra.MinBaseSwapAmount = number.SetFromBig(minBaseSwapAmount)
 		extra.MinQuoteSwapAmount = number.SetFromBig(minQuoteSwapAmount)
+	}
+	if len(resp.Result) > 6 {
+		if resp.Result[5] && baseBalance != nil {
+			extra.BaseBalance = number.SetFromBig(baseBalance)
+		}
+		if resp.Result[6] && quoteBalance != nil {
+			extra.QuoteBalance = number.SetFromBig(quoteBalance)
+		}
 	}
 
 	extraBytes, err := json.Marshal(extra)
