@@ -282,6 +282,9 @@ func (p *PoolSimulator) swap(tokenIn, tokenOut string, amtRequired *uint256.Int,
 	}
 	var overrideFee, pluginFee uint32
 	var err error
+	if p.hasUnknownFeeModel() {
+		return ErrUnknownPluginFee
+	}
 	if p.namiFee != nil {
 		// A Nami swap writes its own timepoint (namiTimepoint), never the pending one.
 		v.pending = nil
