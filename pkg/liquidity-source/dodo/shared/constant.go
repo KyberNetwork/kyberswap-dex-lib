@@ -33,6 +33,8 @@ const (
 	dodoV2MethodMinBaseSwapAmount  = "_MIN_BASE_SWAP_AMOUNT_"
 	dodoV2MethodMinQuoteSwapAmount = "_MIN_QUOTE_SWAP_AMOUNT_"
 	dodoV2MethodBalanceOf          = "balanceOf"
+	dodoV2MethodMtFeeBase          = "_MT_FEE_BASE_"
+	dodoV2MethodMtFeeQuote         = "_MT_FEE_QUOTE_"
 )
 
 var (
