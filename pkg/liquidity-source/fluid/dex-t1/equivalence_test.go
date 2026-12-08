@@ -46,10 +46,10 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 			tin := poolpkg.TokenAmount{Token: in, Amount: amt}
 			res, err := p.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 			if err != nil {
-				fmt.Fprintln(h, "err", err)
+				_, _ = fmt.Fprintln(h, "err", err)
 				continue
 			}
-			fmt.Fprintln(h, res.TokenAmountOut.Amount, res.Fee.Amount, res.Gas, res.SwapInfo)
+			_, _ = fmt.Fprintln(h, res.TokenAmountOut.Amount, res.Fee.Amount, res.Gas, res.SwapInfo)
 			if i%3 == 0 {
 				p.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: tin, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 			}
@@ -59,7 +59,7 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 			_, _ = p.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 			require.Equal(t, snap, fmt.Sprint(p.CollateralReserves, p.DebtReserves, p.DexLimits))
 		}
-		fmt.Fprintln(h, before, p.CollateralReserves, p.DebtReserves, p.DexLimits, p.Info.Reserves)
+		_, _ = fmt.Fprintln(h, before, p.CollateralReserves, p.DebtReserves, p.DexLimits, p.Info.Reserves)
 	}
 	got := fmt.Sprintf("%x", h.Sum(nil))
 	if goldenDigest == "" {

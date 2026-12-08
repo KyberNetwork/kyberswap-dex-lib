@@ -687,21 +687,6 @@ func swapInAdjustedCore(swap0To1 bool, amountToSwap *big.Int, colRes *Collateral
  * @returns {number} amountOut - The calculated output amount.
  * @returns {error} - An error object if the operation fails.
  */
-func swapIn(
-	swap0To1 bool,
-	amountIn *big.Int,
-	colReserves CollateralReserves,
-	debtReserves DebtReserves,
-	inDecimals int64,
-	outDecimals int64,
-	currentLimits DexLimits,
-	centerPrice *big.Int,
-	syncTime int64,
-) (*big.Int, error) {
-	return swapInCore(swap0To1, amountIn, &colReserves, &debtReserves, inDecimals, outDecimals, &currentLimits,
-		centerPrice, syncTime, false)
-}
-
 func swapInCore(
 	swap0To1 bool,
 	amountIn *big.Int,

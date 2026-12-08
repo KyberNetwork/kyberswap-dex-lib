@@ -30,15 +30,15 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 		tin := pool.TokenAmount{Token: in, Amount: amt}
 		res, err := p.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 		if err != nil {
-			fmt.Fprintln(h, "err", err)
+			_, _ = fmt.Fprintln(h, "err", err)
 			continue
 		}
 		ok++
-		fmt.Fprintln(h, res.TokenAmountOut.Amount, res.Gas, res.SwapInfo.(maverickSwapInfo).activeTick)
+		_, _ = fmt.Fprintln(h, res.TokenAmountOut.Amount, res.Gas, res.SwapInfo.(maverickSwapInfo).activeTick)
 		if i%3 == 0 {
 			c := p.CloneState().(*PoolSimulator)
 			p.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: tin, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
-			fmt.Fprintln(h, p.state.Bins, p.state.ActiveTick)
+			_, _ = fmt.Fprintln(h, p.state.Bins, p.state.ActiveTick)
 			// the clone taken before the update must not see it
 			c2, err2 := c.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 			require.NoError(t, err2)
