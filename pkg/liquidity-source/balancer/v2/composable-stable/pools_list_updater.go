@@ -38,7 +38,7 @@ func NewPoolsListUpdater(config *shared.Config,
 		config.SubgraphPoolTypes = []string{poolTypeComposableStable}
 	}
 
-	sharedUpdater := shared.NewPoolsListUpdater(config, graphqlClient)
+	sharedUpdater := shared.NewPoolsListUpdaterWithRPC(config, graphqlClient, ethrpcClient)
 
 	return &PoolsListUpdater{
 		config:        config,

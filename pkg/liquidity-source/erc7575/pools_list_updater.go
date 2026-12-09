@@ -61,6 +61,9 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 }
 
 func (u *PoolsListUpdater) getNewPool(ctx context.Context, vaultAddr string, vaultCfg erc4626.VaultCfg) (*entity.Pool, error) {
+	if vaultCfg.FraxMintRedeemer {
+		return u.getFraxPool(ctx, strings.ToLower(vaultAddr), vaultCfg)
+	}
 	// Discover the (decoupled) share token via share(). This is ERC7575-specific and owned here, not in erc4626.
 	shareToken := u.fetchShare(ctx, vaultAddr)
 

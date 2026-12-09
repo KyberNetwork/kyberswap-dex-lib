@@ -34,6 +34,10 @@ func (t *PoolTracker) lazyNewPoolState(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (poolpkg.ILazyRequest, func(*big.Int) (entity.Pool, error), error) {
 	vaultAddr, shareToken, vaultCfg := t.resolve(&p)
+	if vaultCfg.FraxMintRedeemer {
+		req, apply := fraxPoolRequest(ctx, t.ethrpcClient, p, vaultCfg, overrides)
+		return req, apply, nil
+	}
 	req, applyResult := erc4626lazy.Lazycall(ctx, &p, t.ethrpcClient, vaultAddr, shareToken, vaultCfg, false, overrides)
 
 	return req, applyResult, nil
