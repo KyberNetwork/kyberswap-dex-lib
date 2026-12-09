@@ -11,7 +11,8 @@ type Config struct {
 }
 
 type VaultCfg struct {
-	Gas GasCfg `json:"gas"`
+	FraxMintRedeemer bool   `json:"fraxMintRedeemer,omitempty"`
+	Gas              GasCfg `json:"gas"`
 	// MinDepositMethod is an optional no-arg view returning the min deposit assets, e.g. "minAmount".
 	MinDepositMethod string `json:"minDepositMethod,omitempty"`
 	// DepositsPausedMethod is an optional no-arg view returning bool, true while deposits revert, e.g. "depositsPaused".

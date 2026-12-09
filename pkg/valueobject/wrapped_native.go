@@ -53,6 +53,7 @@ var WrappedNativeMap = map[ChainID]string{
 	ChainIDRobinhood:       "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73",
 	ChainIDElysium:         "0xbA876237B0F021A6c6D852d6c26E107997cC5E81",
 	ChainIDArc:             "0x3600000000000000000000000000000000000000",
+	ChainIDFraxtal:         "0xfc00000000000000000000000000000000000002",
 }
 
 // LowerWrapped returns lowercase wrapped token string

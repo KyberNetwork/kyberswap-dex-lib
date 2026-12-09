@@ -3,6 +3,7 @@ package shared
 import (
 	"context"
 
+	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/kutils/klog"
 	"github.com/goccy/go-json"
 
@@ -13,6 +14,7 @@ type (
 	PoolsListUpdater struct {
 		config        *Config
 		graphqlClient *graphqlpkg.Client
+		ethrpcClient  *ethrpc.Client
 	}
 
 	Metadata struct {
@@ -22,13 +24,21 @@ type (
 )
 
 func NewPoolsListUpdater(config *Config, graphqlClient *graphqlpkg.Client) *PoolsListUpdater {
+	return NewPoolsListUpdaterWithRPC(config, graphqlClient, nil)
+}
+
+func NewPoolsListUpdaterWithRPC(config *Config, graphqlClient *graphqlpkg.Client, ethrpcClient *ethrpc.Client) *PoolsListUpdater {
 	return &PoolsListUpdater{
 		config:        config,
 		graphqlClient: graphqlClient,
+		ethrpcClient:  ethrpcClient,
 	}
 }
 
 func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]*SubgraphPool, []byte, error) {
+	if len(u.config.OnchainPools) > 0 {
+		return u.listOnchainPools(ctx, metadataBytes)
+	}
 	l := klog.WithFields(ctx, klog.Fields{
 		"dexID": u.config.DexID,
 	})
