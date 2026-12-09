@@ -51,10 +51,13 @@ var (
 	mockBlock = big.NewInt(53421290)
 )
 
-// mockFeeAt is the chain's fee curve: base 6 bps plus 1 bp per 1e6 wei of input,
-// capped at 206 (base + max imbalance penalty).
+// mockFeeAt is the chain's fee curve: base 6 bps plus a QUADRATIC imbalance
+// component (amt²/1e4), capped at 206 (base + max imbalance penalty). Non-linear
+// on purpose: interpolating across a skipped sample gives a different fee than
+// the curve, so a silently dropped point is detectable.
 func mockFeeAt(amt *big.Int) *big.Int {
-	q := new(big.Int).Div(amt, big.NewInt(1e6))
+	q := new(big.Int).Mul(amt, amt)
+	q.Div(q, big.NewInt(1e4))
 	if q.Cmp(big.NewInt(200)) > 0 {
 		q.SetInt64(200)
 	}
@@ -65,14 +68,15 @@ func mockFeeAt(amt *big.Int) *big.Int {
 // makes getSwapFeeInBips revert for matching (tokenIn, amount) samples, as a
 // transient HyperCore precompile failure does on chain.
 type hyperammChain struct {
-	t       *testing.T
-	failFee func(tokenIn common.Address, amt *big.Int) bool
-	tracker *PoolTracker
+	t          *testing.T
+	failFee    func(tokenIn common.Address, amt *big.Int) bool
+	fp01, fp10 *uint256.Int
+	tracker    *PoolTracker
 }
 
 func newHyperammChain(t *testing.T, failFee func(common.Address, *big.Int) bool) *hyperammChain {
 	t.Helper()
-	c := &hyperammChain{t: t, failFee: failFee}
+	c := &hyperammChain{t: t, failFee: failFee, fp01: mockFP, fp10: mockFP}
 	srv := httptest.NewServer(c)
 	t.Cleanup(srv.Close)
 	c.tracker = NewPoolTracker(
@@ -198,7 +202,10 @@ func (c *hyperammChain) view(call mockCall) ([]byte, error) {
 	case "baseFeeBps":
 		return m.Outputs.Pack(uint16(6))
 	case "fairPriceInScale18":
-		return m.Outputs.Pack(mockFP.ToBig())
+		if args[0].(bool) {
+			return m.Outputs.Pack(c.fp01.ToBig())
+		}
+		return m.Outputs.Pack(c.fp10.ToBig())
 	case "getAvailableLiquidity":
 		return m.Outputs.Pack(mockR0.ToBig(), mockR1.ToBig())
 	case "getSwapFeeInBips":
@@ -213,6 +220,11 @@ func (c *hyperammChain) view(call mockCall) ([]byte, error) {
 
 func (c *hyperammChain) track(t *testing.T) (entity.Pool, error) {
 	t.Helper()
+	return c.trackDecimals(t, 6, 18)
+}
+
+func (c *hyperammChain) trackDecimals(t *testing.T, dec0, dec1 uint8) (entity.Pool, error) {
+	t.Helper()
 	staticExtraB, err := json.Marshal(StaticExtra{SwapFeeModule: mockFee.String()})
 	require.NoError(t, err)
 	return c.tracker.GetNewPoolState(context.Background(), entity.Pool{
@@ -221,8 +233,8 @@ func (c *hyperammChain) track(t *testing.T) (entity.Pool, error) {
 		Type:     DexType,
 		Reserves: entity.PoolReserves{"0", "0"},
 		Tokens: []*entity.PoolToken{
-			{Address: mockTok0.String(), Decimals: 6},
-			{Address: mockTok1.String(), Decimals: 18},
+			{Address: mockTok0.String(), Decimals: dec0},
+			{Address: mockTok1.String(), Decimals: dec1},
 		},
 		StaticExtra: string(staticExtraB),
 	}, pool.GetNewPoolStateParams{})
@@ -237,8 +249,27 @@ func mockGrid(t *testing.T) [2][]*uint256.Int {
 	}
 }
 
+func simFromTracked(t *testing.T, p entity.Pool) *PoolSimulator {
+	t.Helper()
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.NoError(t, err)
+	return sim
+}
+
+func quoteErr(t *testing.T, ps *PoolSimulator, dir int, amt *uint256.Int) error {
+	t.Helper()
+	_, err := ps.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: ps.GetTokens()[dir], Amount: amt.ToBig()},
+		TokenOut:      ps.GetTokens()[1-dir],
+	})
+	return err
+}
+
 // One reverting fee sample (transient HyperCore precompile failure) must not sink
-// the refresh: the surviving curve points are kept, the failed one is skipped.
+// the refresh, but it must not be skipped silently either: the curve is cut at the
+// first failed sample and the simulator refuses every quote at or above the cut.
+// The mock curve is non-linear, so interpolating across the dropped point would
+// give a wrong fee (24 vs the true 20 at the failed amount).
 func TestPoolTracker_FeeSamplePartialFailure(t *testing.T) {
 	t.Parallel()
 	grid := mockGrid(t)
@@ -254,23 +285,152 @@ func TestPoolTracker_FeeSamplePartialFailure(t *testing.T) {
 
 	var extra Extra
 	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
-	require.Len(t, extra.FeeSamples[0], len(grid[0])) // amount-0 ref + all but the failed sample
-	for _, s := range extra.FeeSamples[0] {
-		assert.False(t, s.Amount.Eq(failed), "failed sample must be skipped")
+	require.Len(t, extra.FeeSamples[0], 4) // amount-0 ref + grid points below the cut
+	for i, s := range extra.FeeSamples[0] {
+		assert.True(t, s.Amount.Lt(failed), "sample at/above the cut must be dropped")
+		if i > 0 {
+			assert.True(t, s.Amount.Eq(grid[0][i-1]))
+		}
 		assert.Equal(t, mockFeeAt(s.Amount.ToBig()).Uint64(), s.FeeBps)
 	}
+	require.NotNil(t, extra.FeeCutFrom[0])
+	assert.True(t, extra.FeeCutFrom[0].Eq(failed))
+	assert.Nil(t, extra.FeeCutFrom[1])
 	require.Len(t, extra.FeeSamples[1], len(grid[1])+1)
+
+	// The mock really is non-linear at the failed point: the chord across it
+	// differs from the true fee, so skipping the point would change quotes.
+	a, b := extra.FeeSamples[0][3], FeeSample{Amount: grid[0][4], FeeBps: mockFeeAt(grid[0][4].ToBig()).Uint64()}
+	var dx, da, chord uint256.Int
+	dx.Sub(failed, a.Amount)
+	da.Sub(b.Amount, a.Amount)
+	big256.MulDivUp(&chord, uint256.NewInt(b.FeeBps-a.FeeBps), &dx, &da)
+	assert.NotEqual(t, mockFeeAt(failed.ToBig()).Uint64(), a.FeeBps+chord.Uint64())
+
+	ps := simFromTracked(t, got)
+	assert.ErrorIs(t, quoteErr(t, ps, 0, failed), ErrFeeCurveIncomplete)
+	assert.ErrorIs(t, quoteErr(t, ps, 0, grid[0][len(grid[0])-1]), ErrFeeCurveIncomplete)
+	// Between the last surviving sample (187) and the cut (375) the fee is unknown
+	// and the curve rises: clamping to the last fee would under-fee (over-quote).
+	assert.ErrorIs(t, quoteErr(t, ps, 0, uint256.NewInt(300)), ErrFeeCurveIncomplete)
+	require.NoError(t, quoteErr(t, ps, 0, grid[0][2]))                    // below the cut still quotes
+	require.NoError(t, quoteErr(t, ps, 1, uint256.NewInt(1000000000000))) // other direction unaffected
 }
 
-// A direction whose whole fee grid reverts fails closed: no refresh, no pool
-// quoted from a curve-less state.
+// A direction whose whole fee grid reverts keeps only the amount-0 point and
+// refuses EVERY non-zero quote (even below the first grid amount).
 func TestPoolTracker_FeeSampleDirectionFailure(t *testing.T) {
 	t.Parallel()
+	grid := mockGrid(t)
 	c := newHyperammChain(t, func(tokenIn common.Address, amt *big.Int) bool {
 		return tokenIn == mockTok1 && amt.Sign() > 0
 	})
-	_, err := c.track(t)
-	require.ErrorContains(t, err, "no fee sample survived for direction 1")
+	got, err := c.track(t)
+	require.NoError(t, err)
+
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
+	require.Len(t, extra.FeeSamples[1], 1)
+	assert.True(t, extra.FeeSamples[1][0].Amount.IsZero())
+	require.NotNil(t, extra.FeeCutFrom[1])
+	assert.True(t, extra.FeeCutFrom[1].Eq(grid[1][0]))
+	require.Len(t, extra.FeeSamples[0], len(grid[0])+1)
+
+	ps := simFromTracked(t, got)
+	assert.ErrorIs(t, quoteErr(t, ps, 1, uint256.NewInt(1)), ErrFeeCurveIncomplete)
+	assert.ErrorIs(t, quoteErr(t, ps, 1, grid[1][0]), ErrFeeCurveIncomplete)
+	assert.ErrorIs(t, quoteErr(t, ps, 1, grid[1][len(grid[1])-1]), ErrFeeCurveIncomplete)
+	require.NoError(t, quoteErr(t, ps, 0, grid[0][0]))
+}
+
+// A failure at the FIRST grid sample cuts the curve down to the amount-0 point:
+// every non-zero quote in that direction is refused, including amounts below it.
+func TestPoolTracker_FeeSampleFirstFailure(t *testing.T) {
+	t.Parallel()
+	grid := mockGrid(t)
+	c := newHyperammChain(t, func(tokenIn common.Address, amt *big.Int) bool {
+		return tokenIn == mockTok0 && amt.Cmp(grid[0][0].ToBig()) == 0
+	})
+	got, err := c.track(t)
+	require.NoError(t, err)
+
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
+	require.Len(t, extra.FeeSamples[0], 1)
+	require.NotNil(t, extra.FeeCutFrom[0])
+	assert.True(t, extra.FeeCutFrom[0].Eq(grid[0][0]))
+
+	ps := simFromTracked(t, got)
+	assert.ErrorIs(t, quoteErr(t, ps, 0, uint256.NewInt(1)), ErrFeeCurveIncomplete)
+	assert.ErrorIs(t, quoteErr(t, ps, 0, grid[0][0]), ErrFeeCurveIncomplete)
+	require.NoError(t, quoteErr(t, ps, 1, uint256.NewInt(1000000000000)))
+}
+
+// The fee grid of each direction is gated on ITS OWN fair price only: a zero
+// fp01 must not suppress the direction-1 grid (and vice versa).
+func TestPoolTracker_FeeGridPerDirectionGate(t *testing.T) {
+	t.Parallel()
+	grid := mockGrid(t)
+	for name, tc := range map[string]struct {
+		zeroDir int
+	}{
+		"fp01 zero": {zeroDir: 0},
+		"fp10 zero": {zeroDir: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newHyperammChain(t, nil)
+			if tc.zeroDir == 0 {
+				c.fp01 = uint256.NewInt(0)
+			} else {
+				c.fp10 = uint256.NewInt(0)
+			}
+			got, err := c.track(t)
+			require.NoError(t, err)
+
+			var extra Extra
+			require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
+			live := 1 - tc.zeroDir
+			require.Len(t, extra.FeeSamples[tc.zeroDir], 1) // amount-0 seed only
+			assert.Nil(t, extra.FeeCutFrom[tc.zeroDir])
+			require.Len(t, extra.FeeSamples[live], len(grid[live])+1)
+			for i, amt := range grid[live] {
+				s := extra.FeeSamples[live][i+1]
+				assert.True(t, s.Amount.Eq(amt))
+				assert.Equal(t, mockFeeAt(amt.ToBig()).Uint64(), s.FeeBps)
+			}
+		})
+	}
+}
+
+// pool-service fills token decimals AFTER the tracker returns, so a tracker
+// error on zero decimals would block the pool forever: the refresh must succeed
+// and the simulator must refuse to quote until decimals are set.
+func TestPoolTracker_ZeroDecimals(t *testing.T) {
+	t.Parallel()
+	for name, dec := range map[string][2]uint8{
+		"token0": {0, 18},
+		"token1": {6, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newHyperammChain(t, nil)
+			got, err := c.trackDecimals(t, dec[0], dec[1])
+			require.NoError(t, err)
+			_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: got})
+			assert.ErrorIs(t, err, ErrZeroDecimals)
+
+			// pool-service then fills the decimals and stores this Extra: no curve was
+			// sampled at the wrong scale, so the simulator refuses until the next refresh.
+			got.Tokens[0].Decimals, got.Tokens[1].Decimals = 6, 18
+			ps, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got})
+			require.NoError(t, err)
+			for dir := 0; dir < 2; dir++ {
+				_, err = ps.feeFor(dir, uint256.NewInt(1))
+				assert.ErrorIs(t, err, ErrFeeCurveIncomplete)
+			}
+		})
+	}
 }
 
 // With no failures both curves are tracked in full, seeded with the amount-0

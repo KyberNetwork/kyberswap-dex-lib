@@ -25,12 +25,17 @@ type Extra struct {
 	// A value P means: 1 wei of token i in gives P/1e18 wei of token 1-i out before fees.
 	FairPriceFrom [2]*uint256.Int `json:"r"`
 	// RefFeeFrom is the fee in bps at amount 0 from token i (base fee + standing imbalance
-	// component). Fallback when FeeSamples is absent (older snapshots, failed fee sampling).
+	// component). It seeds the amount-0 point of FeeSamples; it is never a quote fallback.
 	RefFeeFrom [2]uint64 `json:"f"`
 	// FeeSamples is the amount-dependent fee curve per direction, ascending by Amount,
 	// starting at 0. The fee grows with size (imbalance penalty + market impact) up to a cap,
 	// so a single amount-0 fee over-quotes large swaps by up to ~200 bps.
 	FeeSamples [2][]FeeSample `json:"fs,omitempty"`
+	// FeeCutFrom is the first amount whose fee sample failed to refresh, per direction.
+	// The curve is only valid up to its last surviving sample; quotes above that are
+	// refused (which includes everything at/above the cut). When the first grid sample
+	// failed (curve holds only the amount-0 point), every non-zero quote is refused.
+	FeeCutFrom [2]*uint256.Int `json:"fc,omitempty"`
 	// IsPaused mirrors the HyperAMM.paused() flag.
 	IsPaused bool `json:"p,omitempty"`
 }

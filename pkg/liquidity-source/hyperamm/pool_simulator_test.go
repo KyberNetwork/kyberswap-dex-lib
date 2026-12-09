@@ -49,7 +49,11 @@ func newTestSimulator(
 			uint256.MustFromDecimal(fairPrice1To0),
 		},
 		RefFeeFrom: [2]uint64{refFee0To1, refFee1To0},
-		IsPaused:   isPaused,
+		FeeSamples: [2][]FeeSample{
+			{{Amount: new(uint256.Int), FeeBps: refFee0To1}},
+			{{Amount: new(uint256.Int), FeeBps: refFee1To0}},
+		},
+		IsPaused: isPaused,
 	})
 	staticExtraB, _ := json.Marshal(StaticExtra{
 		SwapFeeModule: swapFeeModule,
@@ -60,7 +64,7 @@ func newTestSimulator(
 		Exchange:    DexType,
 		Type:        DexType,
 		Reserves:    []string{reserve0, reserve1},
-		Tokens:      []*entity.PoolToken{{Address: token0, Swappable: true}, {Address: token1, Swappable: true}},
+		Tokens:      []*entity.PoolToken{{Address: token0, Decimals: 18, Swappable: true}, {Address: token1, Decimals: 18, Swappable: true}},
 		Extra:       string(extraB),
 		StaticExtra: string(staticExtraB),
 	}
@@ -75,10 +79,10 @@ func newTestSimulator(
 // ── Unit tests ──────────────────────────────────────────────────────────────
 
 // TestPoolSimulator_CalcAmountOut tests basic swap quoting in both directions
-// with a fixed oracle price and reference fee (no fee curve tracked, so the
-// amount-0 fallback fee applies to every amount).
+// with a fixed oracle price and a flat fee curve (a single amount-0 sample, so
+// the reference fee applies to every amount).
 //
-// The simulator formula (both token decimals = 0, so precision = 1e18):
+// The simulator formula (both token decimals = 18, so precision = 1e18):
 //
 //	amountInAfterFee = amountIn * 10000 / (10000 + feeBps)
 //	0→1: amountOut = amountInAfterFee * precision / fairPrice0To1
@@ -141,8 +145,8 @@ func TestPoolSimulator_CalcAmountOut_Paused(t *testing.T) {
 		Type:     DexType,
 		Reserves: []string{"10000000000000000000000", "20000000000000"},
 		Tokens: []*entity.PoolToken{
-			{Address: "0x0000000000000000000000000000000000000001", Swappable: true},
-			{Address: "0x0000000000000000000000000000000000000002", Swappable: true},
+			{Address: "0x0000000000000000000000000000000000000001", Decimals: 18, Swappable: true},
+			{Address: "0x0000000000000000000000000000000000000002", Decimals: 18, Swappable: true},
 		},
 		Extra:       string(extraB),
 		StaticExtra: string(staticExtraB),
@@ -181,8 +185,8 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 					Type:     DexType,
 					Reserves: []string{"10000000000000000000000", "20000000000000"},
 					Tokens: []*entity.PoolToken{
-						{Address: "0x0000000000000000000000000000000000000001", Swappable: true},
-						{Address: "0x0000000000000000000000000000000000000002", Swappable: true},
+						{Address: "0x0000000000000000000000000000000000000001", Decimals: 18, Swappable: true},
+						{Address: "0x0000000000000000000000000000000000000002", Decimals: 18, Swappable: true},
 					},
 					Extra:       string(extraB),
 					StaticExtra: `{"s":"0x0000000000000000000000000000000000000003"}`,
@@ -191,6 +195,41 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 				Opts: poolpkg.FactoryOpts{StaleCheck: tc.staleCheck},
 			})
 			require.ErrorIs(t, err, tc.err)
+		})
+	}
+}
+
+// Unset (zero) decimals would mis-scale the price precision; the simulator must
+// refuse to build. The tracker does NOT error on zero decimals (pool-service
+// fills them after the refresh), so this is the only gate.
+func TestNewPoolSimulator_ZeroDecimals(t *testing.T) {
+	t.Parallel()
+	extraB, _ := json.Marshal(Extra{
+		FairPriceFrom: [2]*uint256.Int{
+			uint256.MustFromDecimal("500000000000000000000000000"),
+			uint256.MustFromDecimal("500000000000000000000000000"),
+		},
+		RefFeeFrom: [2]uint64{30, 30},
+	})
+	for name, dec := range map[string][2]uint8{
+		"token0": {0, 18},
+		"token1": {18, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := NewPoolSimulator(poolpkg.FactoryParams{EntityPool: entity.Pool{
+				Address:  "0x0000000000000000000000000000000000000004",
+				Exchange: DexType,
+				Type:     DexType,
+				Reserves: []string{"10000000000000000000000", "20000000000000"},
+				Tokens: []*entity.PoolToken{
+					{Address: "0x0000000000000000000000000000000000000001", Decimals: dec[0], Swappable: true},
+					{Address: "0x0000000000000000000000000000000000000002", Decimals: dec[1], Swappable: true},
+				},
+				Extra:       string(extraB),
+				StaticExtra: `{"s":"0x0000000000000000000000000000000000000003"}`,
+			}})
+			assert.ErrorIs(t, err, ErrZeroDecimals)
 		})
 	}
 }

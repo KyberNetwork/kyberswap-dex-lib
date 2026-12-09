@@ -66,6 +66,9 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
+	// No decimals guard here: pool-service fills token decimals AFTER the tracker
+	// returns, so erroring on zero decimals would block the pool forever. The
+	// simulator refuses to quote until decimals are set (NewPoolSimulator).
 	swapFeeModuleAddr := staticExtra.SwapFeeModule
 
 	// ── Phase 1: paused state, fair prices, base fee, liquidity, amount-0 fees ──
@@ -176,13 +179,23 @@ func (t *PoolTracker) getNewPoolState(
 		{{Amount: new(uint256.Int), FeeBps: refFee01}},
 		{{Amount: new(uint256.Int), FeeBps: refFee10}},
 	}
+	var feeCut [2]*uint256.Int
 	var gridAmounts [2][]*uint256.Int
-	if !fp01.IsZero() && !fp10.IsZero() {
-		precision := big256.TenPow(18 + p.Tokens[1].Decimals - p.Tokens[0].Decimals)
-		maxIn0 := big256.MulDivDown(new(uint256.Int), r1, fp01, precision)
-		maxIn1 := big256.MulDivDown(new(uint256.Int), r0, precision, fp10)
-		gridAmounts[0] = feeGridAmounts(maxIn0)
-		gridAmounts[1] = feeGridAmounts(maxIn1)
+	precision := big256.TenPow(18 + p.Tokens[1].Decimals - p.Tokens[0].Decimals)
+	if p.Tokens[0].Decimals == 0 || p.Tokens[1].Decimals == 0 {
+		// Decimals not filled yet (pool-service fills them after this refresh): a grid at the
+		// wrong scale would be stored with the real decimals and under-fee large swaps. Store
+		// no curve, so the simulator refuses until the next refresh.
+		feeSamples = [2][]FeeSample{}
+	} else {
+		if !fp01.IsZero() {
+			maxIn0 := big256.MulDivDown(new(uint256.Int), r1, fp01, precision)
+			gridAmounts[0] = feeGridAmounts(maxIn0)
+		}
+		if !fp10.IsZero() {
+			maxIn1 := big256.MulDivDown(new(uint256.Int), r0, precision, fp10)
+			gridAmounts[1] = feeGridAmounts(maxIn1)
+		}
 	}
 
 	total := len(gridAmounts[0]) + len(gridAmounts[1])
@@ -221,7 +234,8 @@ func (t *PoolTracker) getNewPoolState(
 		}
 		// TryAggregate: a single reverting sample (e.g. transient HyperCore read
 		// failure) must not sink the whole refresh. Failed calls leave FeeInBips
-		// nil and are skipped; a direction left with no curve points fails closed.
+		// nil; the curve is cut at the first failed sample per direction and the
+		// simulator refuses quotes past the last surviving sample (ErrFeeCurveIncomplete).
 		if _, err := req.TryAggregate(); err != nil {
 			return p, err
 		}
@@ -230,20 +244,18 @@ func (t *PoolTracker) getNewPoolState(
 			if dir == 1 {
 				offset = len(gridAmounts[0])
 			}
-			survived := 0
 			for i, amt := range gridAmounts[dir] {
 				feeInBips := feeResults[offset+i].Data.FeeInBips
 				if feeInBips == nil || feeInBips.Sign() <= 0 {
-					continue
+					feeCut[dir] = amt
+					logger.Warnf("hyperamm: pool %s direction %d: %d fee samples failed, curve cut at %s",
+						p.Address, dir, len(gridAmounts[dir])-i, amt.Dec())
+					break
 				}
 				feeSamples[dir] = append(feeSamples[dir], FeeSample{
 					Amount: amt,
 					FeeBps: feeInBips.Uint64(),
 				})
-				survived++
-			}
-			if len(gridAmounts[dir]) > 0 && survived == 0 {
-				return p, errors.Errorf("hyperamm: no fee sample survived for direction %d", dir)
 			}
 		}
 	}
@@ -252,6 +264,7 @@ func (t *PoolTracker) getNewPoolState(
 		FairPriceFrom: [2]*uint256.Int{fp01, fp10},
 		RefFeeFrom:    [2]uint64{refFee01, refFee10},
 		FeeSamples:    feeSamples,
+		FeeCutFrom:    feeCut,
 		IsPaused:      isPaused,
 	})
 	if err != nil {

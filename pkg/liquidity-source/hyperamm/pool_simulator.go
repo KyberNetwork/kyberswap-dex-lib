@@ -31,6 +31,11 @@ type PoolSimulator struct {
 	StaticExtra
 	reserves  [2]*uint256.Int
 	precision *uint256.Int
+	// consumed is the gross input already swapped per direction in this route
+	// plan; the chain fees same-direction swaps on consumed+amount. UpdateBalance
+	// reassigns it to a fresh pointer (copy-on-write), so the shallow CloneState
+	// copy never shares mutable state.
+	consumed [2]*uint256.Int
 }
 
 var _ = pool.RegisterFactory(DexType, NewPoolSimulator)
@@ -51,6 +56,10 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	var staticExtra StaticExtra
 	if err := json.Unmarshal([]byte(ep.StaticExtra), &staticExtra); err != nil {
 		return nil, err
+	}
+
+	if ep.Tokens[0].Decimals == 0 || ep.Tokens[1].Decimals == 0 {
+		return nil, ErrZeroDecimals
 	}
 
 	tokens := lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
@@ -101,7 +110,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrZeroAmountIn
 	}
 
-	feeBps := s.feeFor(indexIn, amountIn)
+	feeBps, err := s.feeFor(indexIn, amountIn)
+	if err != nil {
+		return nil, err
+	}
 	feeBpsUint := new(uint256.Int).SetUint64(feeBps)
 	if feeBpsUint.Cmp(big256.UBasisPoint) >= 0 {
 		// Fee >= 100 % – refuse to quote.
@@ -160,6 +172,14 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			s.reserves[0] = new(uint256.Int).Add(s.reserves[0], si.AmountInAfterFee)
 		}
 	}
+	// Carry the gross input consumed per direction into the next fee lookup; an
+	// opposite-direction swap does not reset it (that only over-fees, conservative).
+	grossIn, _ := uint256.FromBig(params.TokenAmountIn.Amount)
+	consumed := new(uint256.Int)
+	if s.consumed[indexIn] != nil {
+		consumed.Set(s.consumed[indexIn])
+	}
+	s.consumed[indexIn] = consumed.Add(consumed, grossIn)
 }
 
 // GetMetaInfo returns the direction flag needed by the transaction builder.
