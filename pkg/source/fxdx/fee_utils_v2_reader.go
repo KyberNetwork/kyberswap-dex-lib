@@ -73,6 +73,9 @@ func (r *FeeUtilsV2Reader) Read(ctx context.Context, vault *Vault) (*FeeUtilsV2,
 		tokenAddr := hexutil.Encode(token[:])
 		feeUtils.TaxBasisPoints[tokenAddr] = intValues[index]
 		feeUtils.SwapFeeBasisPoints[tokenAddr] = intValues[index+2]
+		// getStates packs 5 + 3*n ints per token: tax, mintBurn, swap, rolloverRateFactor, n
+		// (= relativePnlLists length), then n (relativePnl, positionFee, profitFee) triples.
+		index += 5 + 3*int(intValues[index+4].Int64())
 	}
 
 	return feeUtils, nil
