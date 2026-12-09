@@ -75,17 +75,19 @@ func newTestSimulator(
 // ── Unit tests ──────────────────────────────────────────────────────────────
 
 // TestPoolSimulator_CalcAmountOut tests basic swap quoting in both directions
-// with a fixed oracle price and reference fee.
+// with a fixed oracle price and reference fee (no fee curve tracked, so the
+// amount-0 fallback fee applies to every amount).
 //
 // The simulator formula (both token decimals = 0, so precision = 1e18):
 //
+//	amountInAfterFee = amountIn * 10000 / (10000 + feeBps)
 //	0→1: amountOut = amountInAfterFee * precision / fairPrice0To1
 //	1→0: amountOut = amountInAfterFee * fairPrice1To0 / precision
 //
 // With fp01 = fp10 = 5e26 and fee = 30 bps:
 //
-//	0→1: 997e15 * 1e18 / 5e26 = 1_994_000_000
-//	1→0: 997_000 * 5e26 / 1e18 = 498_500_000_000_000
+//	0→1: floor(1e18 * 10000 / 10030) * 1e18 / 5e26 = 1_994_017_946
+//	1→0: floor(1e6 * 10000 / 10030) * 5e26 / 1e18 = 498_504_000_000_000
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
 
@@ -102,18 +104,18 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	testutil.TestCalcAmountOut(t, ps, map[int]map[int]map[string]string{
 		// token0 → token1
-		//   amountInAfterFee = 1e18 * 9970 / 10000 = 997_000_000_000_000_000
-		//   amountOut        = 997e15 * 1e18 / 5e26 = 1_994_000_000
+		//   amountInAfterFee = floor(1e18 * 10000 / 10030) = 997_008_973_080_757_726
+		//   amountOut        = 997_008_973_080_757_726 * 1e18 / 5e26 = 1_994_017_946
 		0: {1: {
-			"1000000000000000000":  "1994000000",
-			"10000000000000000000": "19940000000",
+			"1000000000000000000":  "1994017946",
+			"10000000000000000000": "19940179461",
 		}},
 		// token1 → token0
-		//   amountInAfterFee = 1_000_000 * 9970 / 10000 = 997_000
-		//   amountOut        = 997_000 * 5e26 / 1e18 = 498_500_000_000_000
+		//   amountInAfterFee = floor(1e6 * 10000 / 10030) = 997_008
+		//   amountOut        = 997_008 * 5e26 / 1e18 = 498_504_000_000_000
 		1: {0: {
-			"1000000":    "498500000000000",
-			"1000000000": "498500000000000000",
+			"1000000":    "498504000000000",
+			"1000000000": "498504486500000000",
 		}},
 	})
 }
@@ -217,14 +219,14 @@ func TestPoolSimulator_CalcAmountOut_InsufficientReserve(t *testing.T) {
 		false,
 	)
 	testutil.TestCalcAmountOut(t, ps, map[int]map[int]map[string]string{
-		// Swapping 1 token0 yields 1994000000 token1 wei, reserve1 = 100
+		// Swapping 1 token0 yields 1994017946 token1 wei, reserve1 = 100
 		0: {1: {"1000000000000000000": ErrInsufficientReserve.Error()}},
 	})
 }
 
 func TestPoolSimulator_CalcAmountOut_FullFee(t *testing.T) {
 	t.Parallel()
-	// Fee = 10000 bps (100 %) → amountInAfterFee = 0 → ErrZeroAmountOut
+	// Fee = 10000 bps (100 %) → sanity guard rejects the quote with ErrZeroAmountOut
 	ps := newTestSimulator(
 		"500000000000000000000000000", "500000000000000000000000000",
 		10000, 10000,
@@ -269,7 +271,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	)
 	tokens := ps.GetTokens()
 
-	// First swap: 1 token0 → should yield 1994000000 token1
+	// First swap: 1 token0 → should yield 1994017946 token1
 	params1 := poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  tokens[0],
@@ -279,7 +281,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	}
 	result1, err := ps.CalcAmountOut(params1)
 	require.NoError(t, err)
-	assert.Equal(t, "1994000000", result1.TokenAmountOut.Amount.String())
+	assert.Equal(t, "1994017946", result1.TokenAmountOut.Amount.String())
 
 	ps.UpdateBalance(poolpkg.UpdateBalanceParams{
 		TokenAmountIn:  params1.TokenAmountIn,
@@ -289,7 +291,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	})
 
 	// Verify: swap an amount that requires more reserve1 than is now available.
-	// reserve1 after = 20000000000000 - 1994000000 ≈ 19999998006000000
+	// reserve1 after = 20000000000000 - 1994017946 = 19998005982054
 	// Requesting a huge swap that clearly exceeds remaining reserve1.
 	hugeIn, ok := new(big.Int).SetString("100000000000000000000000", 10) // 100k token0
 	require.True(t, ok)
@@ -299,6 +301,71 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	}
 	_, err = ps.CalcAmountOut(params2)
 	assert.ErrorIs(t, err, ErrInsufficientReserve)
+}
+
+// TestPoolSimulator_UpdateBalance_LensSemantics pins the reserve update to what
+// the lens reports after a real swap (measured at block 53421290, see OUT3):
+// token0 input is credited net of fee (the lens never credits the fee part),
+// token1 input is never credited (the async HyperCore hedge may not grow the
+// token1 inventory at all), and the output side is debited by the exact output.
+func TestPoolSimulator_UpdateBalance_LensSemantics(t *testing.T) {
+	t.Parallel()
+
+	swap := func(ps *PoolSimulator, in, out int, amt string) {
+		t.Helper()
+		tokens := ps.GetTokens()
+		params := poolpkg.CalcAmountOutParams{
+			TokenAmountIn: poolpkg.TokenAmount{Token: tokens[in], Amount: bignumber.NewBig10(amt)},
+			TokenOut:      tokens[out],
+		}
+		res, err := ps.CalcAmountOut(params)
+		require.NoError(t, err)
+		ps.UpdateBalance(poolpkg.UpdateBalanceParams{
+			TokenAmountIn:  params.TokenAmountIn,
+			TokenAmountOut: *res.TokenAmountOut,
+			Fee:            *res.Fee,
+			SwapInfo:       res.SwapInfo,
+		})
+	}
+
+	t.Run("token0 in: credit net of fee", func(t *testing.T) {
+		ps := newTestSimulator(
+			"500000000000000000000000000", "500000000000000000000000000",
+			30, 40,
+			"10000000000000000000000", "20000000000000",
+			false,
+		)
+		swap(ps, 0, 1, "1000000000000000000")
+		// net = floor(1e18 × 10000 / 10030) = 997008973080757726 (< gross 1e18)
+		assert.Equal(t, "10000997008973080757726", ps.reserves[0].Dec())
+		assert.Equal(t, "19998005982054", ps.reserves[1].Dec())
+	})
+
+	t.Run("token1 in: never credited", func(t *testing.T) {
+		ps := newTestSimulator(
+			"500000000000000000000000000", "500000000000000000000000000",
+			30, 40,
+			"10000000000000000000000", "20000000000000",
+			false,
+		)
+		swap(ps, 1, 0, "1000000")
+		// out = floor(1e6 × 10000 / 10040) × 5e26 / 1e18 = 498007500000000
+		assert.Equal(t, "9999999501992500000000", ps.reserves[0].Dec())
+		assert.Equal(t, "20000000000000", ps.reserves[1].Dec())
+	})
+
+	t.Run("clone isolation", func(t *testing.T) {
+		ps := newTestSimulator(
+			"500000000000000000000000000", "500000000000000000000000000",
+			30, 40,
+			"10000000000000000000000", "20000000000000",
+			false,
+		)
+		clone := ps.CloneState().(*PoolSimulator)
+		swap(clone, 0, 1, "1000000000000000000")
+		assert.Equal(t, "10000000000000000000000", ps.reserves[0].Dec())
+		assert.Equal(t, "20000000000000", ps.reserves[1].Dec())
+	})
 }
 
 // TestPoolSimulator_ConcurrentSafe tests that CalcAmountOut is safe to call
@@ -324,7 +391,7 @@ func TestPoolSimulator_ConcurrentSafe(t *testing.T) {
 		return ps.CalcAmountOut(params)
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "1994000000", result.TokenAmountOut.Amount.String())
+	assert.Equal(t, "1994017946", result.TokenAmountOut.Amount.String())
 }
 
 // ── On-chain verification test ───────────────────────────────────────────────

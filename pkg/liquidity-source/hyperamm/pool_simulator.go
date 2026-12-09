@@ -21,11 +21,10 @@ import (
 // dynamic fee that includes a base fee, an imbalance component, a market-impact
 // component, and a premium adjustment.
 //
-// The tracker stores a snapshot of the fair price and the effective reference
-// fee (from previewSwapFeeInBips with a 1-unit input).  The simulator applies
-// the stored fee directly – this is accurate for amounts close to the reference
-// and an approximation for larger amounts (the market-impact component scales
-// with size).
+// The fee grows with the swap amount (up to baseFeeBps + maxImbalancePenaltyBps)
+// and depends on HyperCore L1 state that is only readable through precompiles at
+// the latest block, so the tracker samples getSwapFeeInBips across a grid of
+// amounts and the simulator interpolates the curve per quote (see fee.go).
 type PoolSimulator struct {
 	pool.Pool
 	Extra
@@ -75,13 +74,16 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 
 // CalcAmountOut computes the output amount for an exact-input swap.
 //
-// Formula (mirrors the on-chain HyperAMM swap path):
+// Formula (mirrors the on-chain HyperAMM swap path, verified wei-exact against
+// the executor call HyperAMMSwapRouter.swap(DirectSwapParams) and its fill
+// boundaries; see pool_simulator_executor_test.go):
 //
-//	amountInAfterFee = amountIn × (10000 − feeBps) / 10000
+//	amountInAfterFee = amountIn × 10000 / (10000 + feeBps)
 //	amountOut        = amountInAfterFee × fairPrice / 1e18
 //
-// where fairPrice is `SwapFeeModule.fairPriceInScale18(isZeroToOne)`.  The
-// premium adjustment is already folded into the fair price by the fee module.
+// where feeBps is interpolated from the tracked fee curve at amountIn and
+// fairPrice is `SwapFeeModule.fairPriceInScale18(isZeroToOne)`.  The premium
+// adjustment is already folded into the fair price by the fee module.
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
@@ -89,8 +91,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	// Select the stored fair price and reference fee for this direction.
-	fairPrice, feeBps := s.FairPriceFrom[indexIn], s.RefFeeFrom[indexIn]
+	fairPrice := s.FairPriceFrom[indexIn]
 	if fairPrice == nil || fairPrice.IsZero() {
 		return nil, ErrZeroFairPrice
 	}
@@ -100,24 +101,26 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrZeroAmountIn
 	}
 
-	// Deduct the fee from the input amount.
-	// amountInAfterFee = amountIn * (bps - feeBps) / bps
+	feeBps := s.feeFor(indexIn, amountIn)
 	feeBpsUint := new(uint256.Int).SetUint64(feeBps)
 	if feeBpsUint.Cmp(big256.UBasisPoint) >= 0 {
 		// Fee >= 100 % – refuse to quote.
 		return nil, ErrZeroAmountOut
 	}
-	bpsMinusFee := feeBpsUint.Sub(big256.UBasisPoint, feeBpsUint)
-	amountInAfterFee := big256.MulDivDown(amountIn, amountIn, bpsMinusFee, big256.UBasisPoint)
+	// The chain treats the fee as a markup on the input: it divides by
+	// (10000 + feeBps) rather than deducting feeBps from the input.
+	var bpsPlusFee uint256.Int
+	bpsPlusFee.Add(big256.UBasisPoint, feeBpsUint)
+	amountInAfterFee := big256.MulDivDown(new(uint256.Int), amountIn, big256.UBasisPoint, &bpsPlusFee)
 
 	// Apply the oracle price.
 	var amountOut *uint256.Int
 	if indexIn == 0 {
 		// amountOut = amountInAfterFee * pricePrec / fairPrice
-		amountOut = big256.MulDivDown(amountInAfterFee, amountInAfterFee, s.precision, fairPrice)
+		amountOut = big256.MulDivDown(new(uint256.Int), amountInAfterFee, s.precision, fairPrice)
 	} else {
 		// amountOut = amountInAfterFee * fairPrice / pricePrec
-		amountOut = big256.MulDivDown(amountInAfterFee, amountInAfterFee, fairPrice, s.precision)
+		amountOut = big256.MulDivDown(new(uint256.Int), amountInAfterFee, fairPrice, s.precision)
 	}
 	if amountOut.IsZero() {
 		return nil, ErrZeroAmountOut
@@ -132,6 +135,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: tokenIn, Amount: bignum.ZeroBI},
 		Gas:            defaultGas,
+		SwapInfo:       SwapInfo{AmountInAfterFee: amountInAfterFee},
 	}, nil
 }
 
@@ -142,13 +146,20 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 }
 
 // UpdateBalance adjusts the in-memory reserves after a swap is included in a
-// route plan.
+// route plan. The lens liquidity is backed by an async HyperCore hedge, so it
+// does not follow simple reserve arithmetic: token1 input is never credited
+// (the lens may not grow token1 inventory at all), and token0 input is credited
+// net of fee, a lower bound of the observed credit. This keeps every output cap
+// at or below what the lens reports after the swap.
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
-	amountIn, _ := uint256.FromBig(params.TokenAmountIn.Amount)
 	amountOut, _ := uint256.FromBig(params.TokenAmountOut.Amount)
-	s.reserves[indexIn] = amountIn.Add(s.reserves[indexIn], amountIn)
-	s.reserves[indexOut] = amountOut.Sub(s.reserves[indexOut], amountOut)
+	s.reserves[indexOut] = new(uint256.Int).Sub(s.reserves[indexOut], amountOut)
+	if indexIn == 0 {
+		if si, ok := params.SwapInfo.(SwapInfo); ok && si.AmountInAfterFee != nil {
+			s.reserves[0] = new(uint256.Int).Add(s.reserves[0], si.AmountInAfterFee)
+		}
+	}
 }
 
 // GetMetaInfo returns the direction flag needed by the transaction builder.
