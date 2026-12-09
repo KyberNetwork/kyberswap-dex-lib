@@ -168,7 +168,7 @@ func _quoteFees(
 ) (*uint256.Int, error) {
 	// The breakpoint loop consumes amountStable in place; never alias the caller's amountIn,
 	// which checkAmounts reads after the quote.
-	amountStable = new(uint256.Int).Set(amountStable)
+	amountStable = amountStable.Clone()
 	var err error
 	isMint := _isMint(quoteType)
 	isExact := _isExact(quoteType)
@@ -188,7 +188,7 @@ func _quoteFees(
 				func() *uint256.Int { return fees.YFeeMint[0] }, func() *uint256.Int { return fees.YFeeBurn[0] }))
 		}
 		currentExposure, _ = new(uint256.Int).MulDivOverflow(collatInfo.StablecoinsFromCollateral, BASE_18, ts.TotalStablecoinIssued)
-		stablecoinsIssued = new(uint256.Int).Set(collatInfo.StablecoinsFromCollateral)
+		stablecoinsIssued = collatInfo.StablecoinsFromCollateral.Clone()
 		otherStablecoinSupply = new(uint256.Int).Sub(ts.TotalStablecoinIssued, stablecoinsIssued)
 	} else {
 		// Deployed Swapper.sol _quoteFees: early return on ts.normalizedStables == 0 || n == 1;
@@ -372,7 +372,7 @@ func _quoteFees(
 			amountStable.Sub(amountStable, amountToNextBreakPointNormalizer)
 			if !isExact {
 				// Swapper.sol: amount += !isExact ? amountToNextBreakPoint : ...
-				fee = new(uint256.Int).Set(amountToNextBreakPoint)
+				fee = amountToNextBreakPoint.Clone()
 			} else {
 				temp.Add(upperFees, currentFees).Div(&temp, u256.U2)
 				if isMint {

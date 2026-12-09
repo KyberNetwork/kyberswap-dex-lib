@@ -1,6 +1,7 @@
 package angletransmuter
 
 import (
+	"maps"
 	"math/big"
 	"strings"
 	"time"
@@ -390,85 +391,53 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{BlockNumber: s.Info.BlockNumber}
 }
 
+// CloneState is shallow: UpdateBalance is copy-on-write (it never mutates a shared *uint256.Int
+// in place), so only the collateral map needs its own copy.
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
-	clone := *s
-	clone.Transmuter.Collaterals = make(map[string]CollateralState, len(s.Transmuter.Collaterals))
-	for addr, collat := range s.Transmuter.Collaterals {
-		if collat.NormalizedStables != nil {
-			collat.NormalizedStables = new(uint256.Int).Set(collat.NormalizedStables)
-		}
-		if collat.StablecoinsIssued != nil {
-			collat.StablecoinsIssued = new(uint256.Int).Set(collat.StablecoinsIssued)
-		}
-		if collat.StablecoinsFromCollateral != nil {
-			collat.StablecoinsFromCollateral = new(uint256.Int).Set(collat.StablecoinsFromCollateral)
-		}
-		if collat.Balance != nil {
-			collat.Balance = new(uint256.Int).Set(collat.Balance)
-		}
-		clone.Transmuter.Collaterals[addr] = collat
-	}
-	if s.Transmuter.TotalStablecoinIssued != nil {
-		clone.Transmuter.TotalStablecoinIssued = new(uint256.Int).Set(s.Transmuter.TotalStablecoinIssued)
-	}
-	if s.Transmuter.Normalizer != nil {
-		clone.Transmuter.Normalizer = new(uint256.Int).Set(s.Transmuter.Normalizer)
-	}
-	if s.Transmuter.NormalizedStables != nil {
-		clone.Transmuter.NormalizedStables = new(uint256.Int).Set(s.Transmuter.NormalizedStables)
-	}
-	return &clone
+	cloned := *s
+	cloned.Transmuter.Collaterals = maps.Clone(s.Transmuter.Collaterals)
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenAmountOut.Token
 	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
 	amountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
+	isMint := params.TokenAmountOut.Token == s.Info.Tokens[len(s.Info.Tokens)-1]
+	collateral := lo.Ternary(isMint, params.TokenAmountIn.Token, params.TokenAmountOut.Token)
+	ts, collat := &s.Transmuter, s.Transmuter.Collaterals[collateral]
 
-	isMint := tokenOut == s.Info.Tokens[len(s.Info.Tokens)-1]
-	collateral := lo.Ternary(isMint, tokenIn, tokenOut)
-
-	if s.Transmuter.Normalizer == nil {
-		// Legacy snapshot: additive deltas on the denormalized per-collateral issuance
-		// (StablecoinsFromCollateral; StablecoinsIssued holds the total in pre-change snapshots).
-		// NormalizedStables is in normalized units with an untracked normalizer, so it is neither
-		// read nor written on this path.
-		c := s.Transmuter.Collaterals[collateral]
-		if !isMint {
-			c.StablecoinsFromCollateral.Sub(c.StablecoinsFromCollateral, amountIn)
-			s.Transmuter.TotalStablecoinIssued.Sub(s.Transmuter.TotalStablecoinIssued, amountIn)
-			c.Balance.Sub(c.Balance, amountOut)
-		} else {
-			c.StablecoinsFromCollateral.Add(c.StablecoinsFromCollateral, amountOut)
-			s.Transmuter.TotalStablecoinIssued.Add(s.Transmuter.TotalStablecoinIssued, amountOut)
-			c.Balance.Add(c.Balance, amountIn)
-		}
-		return
-	}
-
-	collat := s.Transmuter.Collaterals[collateral]
-	normalizer := s.Transmuter.Normalizer
-
-	// Swapper.sol _swap: mint changeAmount = amountOut.mulDiv(BASE_27, normalizer, Ceil), burn
-	// changeAmount = amountIn * BASE_27 / normalizer (floor). Both move the normalized issuance
-	// counters; the denormalized mirrors are rederived exactly as the on-chain getters do.
-	var changeAmount *uint256.Int
 	if isMint {
-		changeAmount = u256.MulDivUp(new(uint256.Int), amountOut, BASE_27, normalizer)
-		collat.NormalizedStables.Add(collat.NormalizedStables, changeAmount)
-		s.Transmuter.NormalizedStables.Add(s.Transmuter.NormalizedStables, changeAmount)
-		collat.Balance.Add(collat.Balance, amountIn)
+		collat.Balance = new(uint256.Int).Add(collat.Balance, amountIn)
 	} else {
-		changeAmount = new(uint256.Int).Div(new(uint256.Int).Mul(amountIn, BASE_27), normalizer)
-		collat.NormalizedStables.Sub(collat.NormalizedStables, changeAmount)
-		s.Transmuter.NormalizedStables.Sub(s.Transmuter.NormalizedStables, changeAmount)
-		collat.Balance.Sub(collat.Balance, amountOut)
+		collat.Balance = new(uint256.Int).Sub(collat.Balance, amountOut)
 	}
-	// Denormalized mirrors as getIssuedByCollateral returns them: (per collateral, total).
-	collat.StablecoinsFromCollateral = new(uint256.Int).Div(
-		new(uint256.Int).Mul(collat.NormalizedStables, normalizer), BASE_27)
-	s.Transmuter.TotalStablecoinIssued = new(uint256.Int).Div(
-		new(uint256.Int).Mul(s.Transmuter.NormalizedStables, normalizer), BASE_27)
-	collat.StablecoinsIssued = new(uint256.Int).Set(s.Transmuter.TotalStablecoinIssued)
-	s.Transmuter.Collaterals[collateral] = collat
+
+	if ts.Normalizer == nil {
+		// Legacy snapshot: additive deltas on the denormalized issuance. NormalizedStables is in
+		// normalized units with an untracked normalizer, so it is neither read nor written here.
+		if isMint {
+			collat.StablecoinsFromCollateral = new(uint256.Int).Add(collat.StablecoinsFromCollateral, amountOut)
+			ts.TotalStablecoinIssued = new(uint256.Int).Add(ts.TotalStablecoinIssued, amountOut)
+		} else {
+			collat.StablecoinsFromCollateral = new(uint256.Int).Sub(collat.StablecoinsFromCollateral, amountIn)
+			ts.TotalStablecoinIssued = new(uint256.Int).Sub(ts.TotalStablecoinIssued, amountIn)
+		}
+	} else {
+		// Swapper.sol _swap: mint changeAmount = amountOut.mulDiv(BASE_27, normalizer, Ceil), burn
+		// changeAmount = amountIn * BASE_27 / normalizer (floor). The denormalized mirrors are
+		// rederived as getIssuedByCollateral returns them: (per collateral, total).
+		if isMint {
+			change := u256.MulDivUp(new(uint256.Int), amountOut, BASE_27, ts.Normalizer)
+			collat.NormalizedStables = new(uint256.Int).Add(collat.NormalizedStables, change)
+			ts.NormalizedStables = new(uint256.Int).Add(ts.NormalizedStables, change)
+		} else {
+			change := u256.MulDivDown(new(uint256.Int), amountIn, BASE_27, ts.Normalizer)
+			collat.NormalizedStables = new(uint256.Int).Sub(collat.NormalizedStables, change)
+			ts.NormalizedStables = new(uint256.Int).Sub(ts.NormalizedStables, change)
+		}
+		collat.StablecoinsFromCollateral = u256.MulDivDown(new(uint256.Int), collat.NormalizedStables, ts.Normalizer, BASE_27)
+		ts.TotalStablecoinIssued = u256.MulDivDown(new(uint256.Int), ts.NormalizedStables, ts.Normalizer, BASE_27)
+	}
+	collat.StablecoinsIssued = ts.TotalStablecoinIssued
+	ts.Collaterals[collateral] = collat
 }

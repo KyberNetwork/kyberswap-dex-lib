@@ -412,3 +412,37 @@ func TestDeploymentGroupLegacyChecksUsePerCollateralIssuance(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
+
+// CloneState is shallow and UpdateBalance copy-on-write: a mint and a burn on a clone must
+// leave the original's state untouched, on the normalizer path and on the legacy path.
+func TestCloneStateUpdateBalanceLeavesOriginal(t *testing.T) {
+	t.Parallel()
+	for _, legacy := range []bool{false, true} {
+		ts := r7State(false)
+		if legacy {
+			ts.Normalizer, ts.NormalizedStables = nil, nil
+		}
+		sim := r7Sim(t, ts)
+		before, err := json.Marshal(sim.Transmuter)
+		require.NoError(t, err)
+		mint := pool.UpdateBalanceParams{
+			TokenAmountIn:  pool.TokenAmount{Token: r7Collat, Amount: big.NewInt(1e18)},
+			TokenAmountOut: pool.TokenAmount{Token: r7Stable, Amount: big.NewInt(1e18)},
+		}
+		burn := pool.UpdateBalanceParams{
+			TokenAmountIn:  pool.TokenAmount{Token: r7Stable, Amount: big.NewInt(5e17)},
+			TokenAmountOut: pool.TokenAmount{Token: r7Collat, Amount: big.NewInt(5e17)},
+		}
+		for _, order := range [][2]pool.UpdateBalanceParams{{mint, burn}, {burn, mint}} {
+			clone := sim.CloneState().(*PoolSimulator)
+			clone.UpdateBalance(order[0])
+			clone.UpdateBalance(order[1])
+			after, err := json.Marshal(sim.Transmuter)
+			require.NoError(t, err)
+			require.JSONEq(t, string(before), string(after), "legacy=%v", legacy)
+			moved, err := json.Marshal(clone.Transmuter)
+			require.NoError(t, err)
+			require.NotEqual(t, string(before), string(moved), "legacy=%v", legacy)
+		}
+	}
+}
