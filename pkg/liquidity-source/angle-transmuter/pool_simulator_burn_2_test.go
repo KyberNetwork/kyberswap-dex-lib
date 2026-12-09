@@ -91,18 +91,18 @@ func Test_quoteBurnExactInput_scUSD(t *testing.T) {
 		&collatInfo,
 		BurnExactInput,
 		amountIn,
-		new(uint256.Int).Sub(p.Transmuter.TotalStablecoinIssued, p.Transmuter.Collaterals["0xd3DCe716f3eF535C5Ff8d041c1A41C3bd89b97aE"].StablecoinsIssued),
-		p.Transmuter.TotalStablecoinIssued,
+		&p.Transmuter,
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, amountIn, amountOutAfterFee)
 
 	amountOut, err := _quoteBurnExactInput(
-		oracleValue, minRatio, amountIn,
+		oracleValue,
+		minRatio,
+		amountIn,
 		&collatInfo,
-		new(uint256.Int).Sub(p.Transmuter.TotalStablecoinIssued, p.Transmuter.Collaterals["0xd3DCe716f3eF535C5Ff8d041c1A41C3bd89b97aE"].StablecoinsIssued),
+		&p.Transmuter,
 		6,
-		p.Transmuter.TotalStablecoinIssued,
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, setUInt("13600"), amountOut)
@@ -122,18 +122,18 @@ func Test_quoteBurnExactInput_ygami_scUSD(t *testing.T) {
 		&collatInfo,
 		BurnExactInput,
 		amountIn,
-		new(uint256.Int).Sub(p.Transmuter.TotalStablecoinIssued, p.Transmuter.Collaterals["0xA19ebd8f9114519bF947671021c01d152c3777E4"].StablecoinsIssued),
-		p.Transmuter.TotalStablecoinIssued,
+		&p.Transmuter,
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, setUInt("27386300000000000"), amountOutAfterFee)
 
 	amountOut, err := _quoteBurnExactInput(
-		oracleValue, minRatio, amountIn,
+		oracleValue,
+		minRatio,
+		amountIn,
 		&collatInfo,
-		new(uint256.Int).Sub(p.Transmuter.TotalStablecoinIssued, p.Transmuter.Collaterals["0xA19ebd8f9114519bF947671021c01d152c3777E4"].StablecoinsIssued),
+		&p.Transmuter,
 		6,
-		p.Transmuter.TotalStablecoinIssued,
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, setUInt("27381"), amountOut)
@@ -217,11 +217,12 @@ func TestCalcAmountOut_burn_zero_issuance_rejected(t *testing.T) {
 
 	collatInfo := p.Transmuter.Collaterals[usdc]
 	amountOut, err := _quoteBurnExactInput(
-		newBASE18(), newBASE18(), amountIn,
+		newBASE18(),
+		newBASE18(),
+		amountIn,
 		&collatInfo,
-		uint256.NewInt(0),
+		&p.Transmuter,
 		p.Decimals[0],
-		uint256.NewInt(0),
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, setUInt("1372531"), amountOut)

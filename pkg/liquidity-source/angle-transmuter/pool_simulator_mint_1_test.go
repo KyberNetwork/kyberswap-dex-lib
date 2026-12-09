@@ -3,7 +3,6 @@ package angletransmuter
 import (
 	"testing"
 
-	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -29,7 +28,9 @@ func TestCollat1_ReadMint(t *testing.T) {
 	assert.Equal(t, oracleValue, spot)
 }
 
-func Test_quoteMintExactInput(t *testing.T) {
+func Test_quoteMintExactInput(
+	t *testing.T,
+) {
 	p := getMintPool()
 	amountIn := setUInt("6783333924")
 	oracleValue, err := p._readMint("0x1abaea1f7c830bd89acc67ec4af516284b1bc33c")
@@ -40,9 +41,9 @@ func Test_quoteMintExactInput(t *testing.T) {
 		oracleValue,
 		amountIn,
 		&collatInfo,
-		new(uint256.Int).Sub(p.Transmuter.TotalStablecoinIssued, p.Transmuter.Collaterals["0x1abaea1f7c830bd89acc67ec4af516284b1bc33c"].StablecoinsIssued),
-		nil, 6,
-		p.Transmuter.TotalStablecoinIssued,
+		&p.Transmuter,
+		nil,
+		6,
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, setUInt("6783333924000000000000"), amountOut)

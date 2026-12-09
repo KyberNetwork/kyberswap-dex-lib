@@ -2,6 +2,7 @@ package angletransmuter
 
 import (
 	"math/big"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -22,8 +23,8 @@ func getPool() PoolSimulator {
 					IsManaged:                 false,
 					IsBurnLive:                true,
 					IsMintLive:                true,
-					StablecoinsIssued:         setUInt("2404480312662610902608440"),
-					StablecoinsFromCollateral: setUInt("11056546207338107089243622"),
+					StablecoinsIssued:         setUInt("11600921906778307242249332"),
+					StablecoinsFromCollateral: setUInt("2404480312662610902608440"),
 					Balance:                   setUInt("10000000000000000000000"),
 					NormalizedStables:         setUInt("2937103992038868395710"),
 					Fees: Fees{
@@ -51,14 +52,17 @@ func getPool() PoolSimulator {
 							Pyth: &Pyth{
 								FeedIds:      []string{"0x76fa85158bf14ede77087fe3ae472f66213f6ea2f5b411cb2de472794990fa5c", "0xa995d00bb36a63cef7fd2c287dc105fc8f3d93779f062f09551b0af3e81ec30b"},
 								IsMultiplied: []uint8{1, 0},
+								StalePeriods: []uint32{60, 60},
 								PythState: []PythState{
 									{
-										Price: uint256.NewInt(115186038),
-										Expo:  uint256.MustFromBig(big.NewInt(-8)),
+										Price:     uint256.NewInt(115186038),
+										Expo:      uint256.MustFromBig(big.NewInt(-8)),
+										Timestamp: uint256.NewInt(uint64(time.Now().Unix())), // fresh: staleness never trips in pricing tests
 									},
 									{
-										Price: uint256.NewInt(115218),
-										Expo:  uint256.MustFromBig(big.NewInt(-5)),
+										Price:     uint256.NewInt(115218),
+										Expo:      uint256.MustFromBig(big.NewInt(-5)),
+										Timestamp: uint256.NewInt(uint64(time.Now().Unix())),
 									},
 								},
 							},
@@ -70,8 +74,8 @@ func getPool() PoolSimulator {
 					IsManaged:                 false,
 					IsBurnLive:                true,
 					IsMintLive:                true,
-					StablecoinsIssued:         setUInt("2404480312662610902608440"),
-					StablecoinsFromCollateral: setUInt("11056546207338107089243622"),
+					StablecoinsIssued:         setUInt("11600921906778307242249332"),
+					StablecoinsFromCollateral: setUInt("2404480312662610902608440"),
 					Balance:                   setUInt("10000000000000000000000"),
 					NormalizedStables:         setUInt("2937103992038868395710"),
 					Config: Oracle{
@@ -97,6 +101,8 @@ func getPool() PoolSimulator {
 									setUInt("12429000000"),
 								},
 								ChainlinkDecimals: []uint8{8},
+								StalePeriods:      []uint32{86400},
+								UpdatedAt:         []uint64{uint64(time.Now().Unix())}, // fresh: staleness never trips in pricing tests
 							},
 						},
 					},
@@ -106,8 +112,8 @@ func getPool() PoolSimulator {
 					IsManaged:                 false,
 					IsBurnLive:                true,
 					IsMintLive:                true,
-					StablecoinsIssued:         setUInt("2404480312662610902608440"),
-					StablecoinsFromCollateral: setUInt("11056546207338107089243622"),
+					StablecoinsIssued:         setUInt("11600921906778307242249332"),
+					StablecoinsFromCollateral: setUInt("2404480312662610902608440"),
 					Balance:                   setUInt("10000000000000000000000"),
 					NormalizedStables:         setUInt("2937103992038868395710"),
 					Config: Oracle{
@@ -133,6 +139,8 @@ func getPool() PoolSimulator {
 									setUInt("546200000"),
 								},
 								ChainlinkDecimals: []uint8{8},
+								StalePeriods:      []uint32{86400},
+								UpdatedAt:         []uint64{uint64(time.Now().Unix())},
 							},
 						},
 					},
@@ -142,8 +150,8 @@ func getPool() PoolSimulator {
 					IsManaged:                 false,
 					IsBurnLive:                true,
 					IsMintLive:                true,
-					StablecoinsIssued:         setUInt("2404480312662610902608440"),
-					StablecoinsFromCollateral: setUInt("11056546207338107089243622"),
+					StablecoinsIssued:         setUInt("11600921906778307242249332"),
+					StablecoinsFromCollateral: setUInt("2404480312662610902608440"),
 					Balance:                   setUInt("10000000000000000000000"),
 					NormalizedStables:         setUInt("2937103992038868395710"),
 					Config: Oracle{
@@ -170,8 +178,8 @@ func getPool() PoolSimulator {
 					IsManaged:                 false,
 					IsBurnLive:                true,
 					IsMintLive:                true,
-					StablecoinsIssued:         setUInt("2404480312662610902608440"),
-					StablecoinsFromCollateral: setUInt("11056546207338107089243622"),
+					StablecoinsIssued:         setUInt("11600921906778307242249332"),
+					StablecoinsFromCollateral: setUInt("2404480312662610902608440"),
 					Balance:                   setUInt("10000000000000000000000"),
 					NormalizedStables:         setUInt("2937103992038868395710"),
 					Config: Oracle{
@@ -204,8 +212,8 @@ func getMintPool() PoolSimulator {
 					IsManaged:                 false,
 					IsBurnLive:                true,
 					IsMintLive:                true,
-					StablecoinsIssued:         setUInt("2404480312662610902608440"),
-					StablecoinsFromCollateral: setUInt("11056546207338107089243622"),
+					StablecoinsIssued:         setUInt("11600921906778307242249332"),
+					StablecoinsFromCollateral: setUInt("2404480312662610902608440"),
 					Balance:                   setUInt("10000000000000000000000"),
 					NormalizedStables:         setUInt("2937103992038868395710"),
 					Fees: Fees{
@@ -233,14 +241,17 @@ func getMintPool() PoolSimulator {
 							Pyth: &Pyth{
 								FeedIds:      []string{"0x76fa85158bf14ede77087fe3ae472f66213f6ea2f5b411cb2de472794990fa5c", "0xa995d00bb36a63cef7fd2c287dc105fc8f3d93779f062f09551b0af3e81ec30b"},
 								IsMultiplied: []uint8{1, 0},
+								StalePeriods: []uint32{60, 60},
 								PythState: []PythState{
 									{
-										Price: uint256.NewInt(115186038),
-										Expo:  uint256.MustFromBig(big.NewInt(-8)),
+										Price:     uint256.NewInt(115186038),
+										Expo:      uint256.MustFromBig(big.NewInt(-8)),
+										Timestamp: uint256.NewInt(uint64(time.Now().Unix())), // fresh: staleness never trips in pricing tests
 									},
 									{
-										Price: uint256.NewInt(115218),
-										Expo:  uint256.MustFromBig(big.NewInt(-5)),
+										Price:     uint256.NewInt(115218),
+										Expo:      uint256.MustFromBig(big.NewInt(-5)),
+										Timestamp: uint256.NewInt(uint64(time.Now().Unix())),
 									},
 								},
 							},
@@ -263,11 +274,12 @@ func getMintPoolUSD() PoolSimulator {
 			TotalStablecoinIssued: setUInt("12394643135438408381545155"),
 			Collaterals: map[string]CollateralState{
 				"0xbeef01735c132ada46aa9aa4c54623caa92a64cb": {
-					IsManaged:         false,
-					IsBurnLive:        true,
-					IsMintLive:        true,
-					StablecoinsIssued: setUInt("11160955122463689430059999"),
-					NormalizedStables: setUInt("2937103992038868395710"),
+					IsManaged:                 false,
+					IsBurnLive:                true,
+					IsMintLive:                true,
+					StablecoinsIssued:         setUInt("12394643135438408381545155"),
+					StablecoinsFromCollateral: setUInt("11160955122463689430059999"),
+					NormalizedStables:         setUInt("2937103992038868395710"),
 					Fees: Fees{
 						XFeeMint: []*uint256.Int{
 							uint256.NewInt(0), uint256.NewInt(940000000), uint256.NewInt(950000000),
@@ -321,8 +333,8 @@ func getParallelPool() PoolSimulator {
 					IsManaged:                 false,
 					IsBurnLive:                true,
 					IsMintLive:                true,
-					StablecoinsIssued:         setUInt("635900392473983000000000"),
-					StablecoinsFromCollateral: setUInt("11056546207338107089243622"),
+					StablecoinsIssued:         setUInt("493987443536936298347938"),
+					StablecoinsFromCollateral: setUInt("635900392473983000000000"),
 					Balance:                   setUInt("10000000000000000000000"),
 					NormalizedStables:         setUInt("2937103992038868395710"),
 					Fees: Fees{
@@ -351,6 +363,8 @@ func getParallelPool() PoolSimulator {
 									setUInt("99860115"),
 								},
 								ChainlinkDecimals: []uint8{8},
+								StalePeriods:      []uint32{90000},
+								UpdatedAt:         []uint64{uint64(time.Now().Unix())},
 							},
 						},
 					},
@@ -359,8 +373,8 @@ func getParallelPool() PoolSimulator {
 					IsManaged:                 false,
 					IsBurnLive:                true,
 					IsMintLive:                true,
-					StablecoinsIssued:         setUInt("975625588650474856000000"),
-					StablecoinsFromCollateral: setUInt("11056546207338107089243622"),
+					StablecoinsIssued:         setUInt("493987443536936298347938"),
+					StablecoinsFromCollateral: setUInt("975625588650474856000000"),
 					Balance:                   setUInt("10000000000000000000000"),
 					NormalizedStables:         setUInt("2937103992038868395710"),
 					Fees: Fees{

@@ -141,7 +141,9 @@ func TestGetBurnOracle(t *testing.T) {
 	assert.Equal(t, uint256.NewInt(998032681575460713), minRatio)
 }
 
-func Test_quoteBurnExactInput(t *testing.T) {
+func Test_quoteBurnExactInput(
+	t *testing.T,
+) {
 	// 0x4d103fff4e73fc78533cde4aa4fe2cce1da044b4fc4d9439d4f0fd997b2f1e02?trace=0.0.1.1.0.1.1
 	p := getPool()
 	amountIn := setUInt("3390079323519859415728")
@@ -154,18 +156,18 @@ func Test_quoteBurnExactInput(t *testing.T) {
 		&collatInfo,
 		BurnExactInput,
 		amountIn,
-		p.Transmuter.Collaterals["0x1abaea1f7c830bd89acc67ec4af516284b1bc33c"].StablecoinsIssued,
-		new(uint256.Int).Sub(p.Transmuter.TotalStablecoinIssued, p.Transmuter.Collaterals["0x1abaea1f7c830bd89acc67ec4af516284b1bc33c"].StablecoinsIssued),
+		&p.Transmuter,
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, amountIn, amountOutAfterFee)
 
 	amountOut, err := _quoteBurnExactInput(
-		oracleValue, minRatio, amountIn,
+		oracleValue,
+		minRatio,
+		amountIn,
 		&collatInfo,
-		new(uint256.Int).Sub(p.Transmuter.TotalStablecoinIssued, p.Transmuter.Collaterals["0x1abaea1f7c830bd89acc67ec4af516284b1bc33c"].StablecoinsIssued),
+		&p.Transmuter,
 		6,
-		p.Transmuter.TotalStablecoinIssued,
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, setUInt("3383409958"), amountOut)

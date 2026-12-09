@@ -3,6 +3,7 @@ package angletransmuter
 import (
 	"math/big"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -14,15 +15,38 @@ import (
 	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
+// nowFunc is the wall clock the simulator evaluates Chainlink staleness against. Tests override it.
+var nowFunc = func() uint64 { return uint64(time.Now().Unix()) }
+
 type (
 	PoolSimulator struct {
 		pool.Pool
 		Decimals   []uint8
 		Transmuter TransmuterState
+
+		// quoteAt is the indexing clock (snapshot time); 0 means nowFunc.
+		quoteAt int64
 	}
 )
 
-var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
+var _ = pool.RegisterFactory(DexType, func(params pool.FactoryParams) (*PoolSimulator, error) {
+	sim, err := NewPoolSimulator(params.EntityPool)
+	if err != nil {
+		return nil, err
+	}
+	if t := pool.QuoteTime(params.Opts.StaleCheck, params.EntityPool.Timestamp); !t.IsZero() {
+		sim.quoteAt = t.Unix()
+	}
+	return sim, nil
+})
+
+// now is the quote clock: the indexing snapshot time when set, else nowFunc.
+func (s *PoolSimulator) now() uint64 {
+	if s.quoteAt > 0 {
+		return uint64(s.quoteAt)
+	}
+	return nowFunc()
+}
 
 func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	tokens := lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address })
@@ -72,7 +96,6 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if !ok {
 		return nil, ErrInvalidToken
 	}
-	otherStablecoinIssued := new(uint256.Int).Sub(s.Transmuter.TotalStablecoinIssued, collatInfo.StablecoinsIssued)
 
 	var amountOut *uint256.Int
 	if isMint {
@@ -85,8 +108,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			return nil, err
 		}
 
-		amountOut, err = _quoteMintExactInput(oracleValue, amountIn, &collatInfo, otherStablecoinIssued,
-			collatInfo.StablecoinCap, s.Decimals[indexIn], s.Transmuter.TotalStablecoinIssued)
+		amountOut, err = _quoteMintExactInput(oracleValue, amountIn, &collatInfo, &s.Transmuter,
+			collatInfo.StablecoinCap, s.Decimals[indexIn])
 		if err != nil {
 			return nil, err
 		}
@@ -98,14 +121,19 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		if !collatInfo.IsBurnLive {
 			return nil, ErrBurnPaused
 		}
+		// Swapper._swap burn: `if (collatInfo.onlyWhitelisted > 0 && !checkWhitelist(..., to))
+		// revert NotWhitelisted()`. The router's executor is not a whitelisted recipient.
+		if collatInfo.OnlyWhitelisted {
+			return nil, ErrNotWhitelisted
+		}
 
 		oracleValue, minRatio, err := s._getBurnOracle(collateral)
 		if err != nil {
 			return nil, err
 		}
 
-		amountOut, err = _quoteBurnExactInput(oracleValue, minRatio, amountIn, &collatInfo, otherStablecoinIssued,
-			s.Decimals[indexOut], s.Transmuter.TotalStablecoinIssued)
+		amountOut, err = _quoteBurnExactInput(oracleValue, minRatio, amountIn, &collatInfo, &s.Transmuter,
+			s.Decimals[indexOut])
 		if err != nil {
 			return nil, err
 		}
@@ -113,6 +141,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		if err = s.checkAmounts(&collatInfo, amountIn, amountOut); err != nil {
 			return nil, err
 		}
+	}
+
+	if amountOut.Sign() <= 0 {
+		return nil, ErrInvalidSwap
 	}
 
 	return &pool.CalcAmountOutResult{
@@ -133,18 +165,37 @@ func (s *PoolSimulator) checkAmounts(collatInfo *CollateralState, amountIn, amou
 		return ErrUnsupportedBurnCollateral
 	}
 
-	// Burning decrements issuanceForCollateral[collateral] by amountIn on-chain; a rail with
-	// no mint history (issued = 0) underflows there and reverts with an arithmetic panic for
-	// every burn size, so quote-time must reject it the same way.
-	issued := collatInfo.StablecoinsIssued
-	if issued == nil || issued.Lt(amountIn) {
-		return ErrInsufficientStablecoinIssued
+	if s.Transmuter.Normalizer == nil {
+		// Legacy snapshot: pre-tracking checks on the stored denormalized issuance.
+		issued := collatInfo.StablecoinsFromCollateral
+		if issued == nil || issued.Lt(amountIn) {
+			return ErrInsufficientStablecoinIssued
+		}
+		if !amountIn.Lt(s.Transmuter.TotalStablecoinIssued) {
+			return ErrCannotBurnAllStableIssued
+		}
+	} else {
+		// Swapper.sol _swap burn: changeAmount = amountIn * BASE_27 / normalizer (checked mul,
+		// floor). Parallel reverts CannotBurnAllStableIssued when changeAmount >=
+		// ts.normalizedStables; Angle has no such guard and only underflows when changeAmount
+		// exceeds ts.normalizedStables, so burning exactly all issued is allowed there. Then the
+		// per-collateral subtraction underflows when changeAmount exceeds its issuance.
+		changeAmount, overflow := new(uint256.Int).MulOverflow(amountIn, BASE_27)
+		if overflow {
+			return ErrMulOverflow
+		}
+		changeAmount.Div(changeAmount, s.Transmuter.Normalizer)
+		if changeAmount.Gt(s.Transmuter.NormalizedStables) ||
+			(!s.Transmuter.IsAngle && changeAmount.Eq(s.Transmuter.NormalizedStables)) {
+			return ErrCannotBurnAllStableIssued
+		}
+		if collatInfo.NormalizedStables == nil || changeAmount.Gt(collatInfo.NormalizedStables) {
+			return ErrInsufficientStablecoinIssued
+		}
 	}
-
 	if amountOut.Gt(collatInfo.Balance) {
 		return ErrInsufficientBalance
 	}
-
 	return nil
 }
 
@@ -152,13 +203,7 @@ func (s *PoolSimulator) checkHardCaps(collatInfo *CollateralState, amountOut *ui
 	if !shouldCheckHardCaps(s.GetExchange()) {
 		return nil
 	}
-
-	if collatInfo.StablecoinCap != nil &&
-		new(uint256.Int).Add(amountOut, collatInfo.StablecoinsFromCollateral).Gt(collatInfo.StablecoinCap) {
-		return ErrInvalidSwap
-	}
-
-	return nil
+	return _checkMintCap(collatInfo, amountOut, &s.Transmuter, collatInfo.StablecoinCap)
 }
 
 func (s *PoolSimulator) _getBurnOracle(collateral string) (*uint256.Int, *uint256.Int, error) {
@@ -245,17 +290,20 @@ func (s *PoolSimulator) _read(oracleType OracleReadType, oracleFeed OracleFeed, 
 		}
 		price := s._quoteAmount(OracleQuoteType(oracleFeed.Chainlink.QuoteType), baseValue)
 		for i := range oracleFeed.Chainlink.CircuitChainlink {
-			// price, err = s._readChainlink(oracleFeed, address, price)
-			// if err != nil {
-			// 	return nil, err
-			// }
-			// TODO: check staled rate
+			// LibOracle.readChainlinkFeed: `if (ratio <= 0 || block.timestamp - updatedAt >
+			// stalePeriod) revert InvalidChainlinkRate()`. The uint64 subtraction wraps when
+			// updatedAt is in the future, rejecting like the chain's checked-sub panic.
+			answer := oracleFeed.Chainlink.Answers[i]
+			if answer.Sign() <= 0 ||
+				s.now()-oracleFeed.Chainlink.UpdatedAt[i] > uint64(oracleFeed.Chainlink.StalePeriods[i]) {
+				return nil, ErrInvalidChainlinkRate
+			}
 			if oracleFeed.Chainlink.CircuitChainIsMultiplied[i] == 1 {
 				// (_quoteAmount * uint256(ratio)) / (10 ** decimals);
-				price.MulDivOverflow(price, oracleFeed.Chainlink.Answers[i], u256.TenPow(oracleFeed.Chainlink.ChainlinkDecimals[i]))
+				price.MulDivOverflow(price, answer, u256.TenPow(oracleFeed.Chainlink.ChainlinkDecimals[i]))
 			} else {
 				// (_quoteAmount * (10 ** decimals)) / uint256(ratio);
-				price.MulDivOverflow(price, u256.TenPow(oracleFeed.Chainlink.ChainlinkDecimals[i]), oracleFeed.Chainlink.Answers[i])
+				price.MulDivOverflow(price, u256.TenPow(oracleFeed.Chainlink.ChainlinkDecimals[i]), answer)
 			}
 		}
 		return price, nil
@@ -277,7 +325,21 @@ func (s *PoolSimulator) _read(oracleType OracleReadType, oracleFeed OracleFeed, 
 		}
 		price := s._quoteAmount(OracleQuoteType(oracleFeed.Pyth.QuoteType), baseValue)
 		for i := range oracleFeed.Pyth.FeedIds {
+			// LibOracle.readPythFeed: getPriceNoOlderThan(feedId, stalePeriod) reverts StalePrice
+			// when publishTime < block.timestamp - stalePeriod (a future publishTime passes),
+			// then `if (pythData.price <= 0) revert InvalidRate()`.
+			var publishTime uint64
+			if ts := oracleFeed.Pyth.PythState[i].Timestamp; ts != nil {
+				publishTime = ts.Uint64()
+			}
+			stalePeriod := uint64(oracleFeed.Pyth.StalePeriods[i])
+			if s.now() < stalePeriod || publishTime < s.now()-stalePeriod {
+				return nil, ErrStalePrice
+			}
 			normalizedPrice := oracleFeed.Pyth.PythState[i].Price
+			if normalizedPrice.Sign() <= 0 {
+				return nil, ErrInvalidRate
+			}
 			isNormalizerExpoNeg := oracleFeed.Pyth.PythState[i].Expo.Sign() < 0
 			normalizer := new(uint256.Int).Exp(u256.U10, new(uint256.Int).Abs(oracleFeed.Pyth.PythState[i].Expo))
 
@@ -328,44 +390,85 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{BlockNumber: s.Info.BlockNumber}
 }
 
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	clone := *s
+	clone.Transmuter.Collaterals = make(map[string]CollateralState, len(s.Transmuter.Collaterals))
+	for addr, collat := range s.Transmuter.Collaterals {
+		if collat.NormalizedStables != nil {
+			collat.NormalizedStables = new(uint256.Int).Set(collat.NormalizedStables)
+		}
+		if collat.StablecoinsIssued != nil {
+			collat.StablecoinsIssued = new(uint256.Int).Set(collat.StablecoinsIssued)
+		}
+		if collat.StablecoinsFromCollateral != nil {
+			collat.StablecoinsFromCollateral = new(uint256.Int).Set(collat.StablecoinsFromCollateral)
+		}
+		if collat.Balance != nil {
+			collat.Balance = new(uint256.Int).Set(collat.Balance)
+		}
+		clone.Transmuter.Collaterals[addr] = collat
+	}
+	if s.Transmuter.TotalStablecoinIssued != nil {
+		clone.Transmuter.TotalStablecoinIssued = new(uint256.Int).Set(s.Transmuter.TotalStablecoinIssued)
+	}
+	if s.Transmuter.Normalizer != nil {
+		clone.Transmuter.Normalizer = new(uint256.Int).Set(s.Transmuter.Normalizer)
+	}
+	if s.Transmuter.NormalizedStables != nil {
+		clone.Transmuter.NormalizedStables = new(uint256.Int).Set(s.Transmuter.NormalizedStables)
+	}
+	return &clone
+}
+
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenAmountOut.Token
 	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
 	amountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
 
 	isMint := tokenOut == s.Info.Tokens[len(s.Info.Tokens)-1]
-	if !isMint {
-		s.Transmuter.Collaterals[tokenOut].StablecoinsIssued.Sub(
-			s.Transmuter.Collaterals[tokenOut].StablecoinsIssued,
-			amountIn,
-		)
-		s.Transmuter.TotalStablecoinIssued.Sub(
-			s.Transmuter.TotalStablecoinIssued,
-			amountIn,
-		)
-		s.Transmuter.Collaterals[tokenOut].Balance.Sub(
-			s.Transmuter.Collaterals[tokenOut].Balance,
-			amountOut,
-		)
-	} else {
-		s.Transmuter.Collaterals[tokenIn].StablecoinsIssued.Add(
-			s.Transmuter.Collaterals[tokenIn].StablecoinsIssued,
-			amountOut,
-		)
-		s.Transmuter.TotalStablecoinIssued.Add(
-			s.Transmuter.TotalStablecoinIssued,
-			amountOut,
-		)
-		s.Transmuter.Collaterals[tokenIn].Balance.Add(
-			s.Transmuter.Collaterals[tokenIn].Balance,
-			amountIn,
-		)
+	collateral := lo.Ternary(isMint, tokenIn, tokenOut)
 
-		if shouldCheckHardCaps(s.GetExchange()) {
-			s.Transmuter.Collaterals[tokenIn].StablecoinsFromCollateral.Add(
-				s.Transmuter.Collaterals[tokenIn].StablecoinsFromCollateral,
-				amountOut,
-			)
+	if s.Transmuter.Normalizer == nil {
+		// Legacy snapshot: additive deltas on the denormalized per-collateral issuance
+		// (StablecoinsFromCollateral; StablecoinsIssued holds the total in pre-change snapshots).
+		// NormalizedStables is in normalized units with an untracked normalizer, so it is neither
+		// read nor written on this path.
+		c := s.Transmuter.Collaterals[collateral]
+		if !isMint {
+			c.StablecoinsFromCollateral.Sub(c.StablecoinsFromCollateral, amountIn)
+			s.Transmuter.TotalStablecoinIssued.Sub(s.Transmuter.TotalStablecoinIssued, amountIn)
+			c.Balance.Sub(c.Balance, amountOut)
+		} else {
+			c.StablecoinsFromCollateral.Add(c.StablecoinsFromCollateral, amountOut)
+			s.Transmuter.TotalStablecoinIssued.Add(s.Transmuter.TotalStablecoinIssued, amountOut)
+			c.Balance.Add(c.Balance, amountIn)
 		}
+		return
 	}
+
+	collat := s.Transmuter.Collaterals[collateral]
+	normalizer := s.Transmuter.Normalizer
+
+	// Swapper.sol _swap: mint changeAmount = amountOut.mulDiv(BASE_27, normalizer, Ceil), burn
+	// changeAmount = amountIn * BASE_27 / normalizer (floor). Both move the normalized issuance
+	// counters; the denormalized mirrors are rederived exactly as the on-chain getters do.
+	var changeAmount *uint256.Int
+	if isMint {
+		changeAmount = u256.MulDivUp(new(uint256.Int), amountOut, BASE_27, normalizer)
+		collat.NormalizedStables.Add(collat.NormalizedStables, changeAmount)
+		s.Transmuter.NormalizedStables.Add(s.Transmuter.NormalizedStables, changeAmount)
+		collat.Balance.Add(collat.Balance, amountIn)
+	} else {
+		changeAmount = new(uint256.Int).Div(new(uint256.Int).Mul(amountIn, BASE_27), normalizer)
+		collat.NormalizedStables.Sub(collat.NormalizedStables, changeAmount)
+		s.Transmuter.NormalizedStables.Sub(s.Transmuter.NormalizedStables, changeAmount)
+		collat.Balance.Sub(collat.Balance, amountOut)
+	}
+	// Denormalized mirrors as getIssuedByCollateral returns them: (per collateral, total).
+	collat.StablecoinsFromCollateral = new(uint256.Int).Div(
+		new(uint256.Int).Mul(collat.NormalizedStables, normalizer), BASE_27)
+	s.Transmuter.TotalStablecoinIssued = new(uint256.Int).Div(
+		new(uint256.Int).Mul(s.Transmuter.NormalizedStables, normalizer), BASE_27)
+	collat.StablecoinsIssued = new(uint256.Int).Set(s.Transmuter.TotalStablecoinIssued)
+	s.Transmuter.Collaterals[collateral] = collat
 }

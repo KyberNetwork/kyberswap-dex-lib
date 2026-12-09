@@ -3,7 +3,6 @@ package angletransmuter
 import (
 	"testing"
 
-	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -41,9 +40,9 @@ func Test_quoteMintExactInput_USD(t *testing.T) {
 		oracleValue,
 		amountIn,
 		&collatInfo,
-		new(uint256.Int).Sub(p.Transmuter.TotalStablecoinIssued, p.Transmuter.Collaterals["0xbeef01735c132ada46aa9aa4c54623caa92a64cb"].StablecoinsIssued),
-		nil, 18,
-		p.Transmuter.TotalStablecoinIssued,
+		&p.Transmuter,
+		nil,
+		18,
 	)
 	assert.Nil(t, err)
 	assert.Equal(t, setUInt("1304970773158582340816377"), amountOut)
