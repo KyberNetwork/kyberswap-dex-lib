@@ -197,7 +197,9 @@ func (d *PoolTracker) getNewPoolStateDodoV1(ctx context.Context, p entity.Pool) 
 }
 
 // getNewPoolStateDodoV2 reads a DVM/DPP/DSP/GSP pool. A GSP keeps its maintainer fees in the pool
-// (_MT_FEE_BASE_/_MT_FEE_QUOTE_) instead of sending them out, so its balances exclude them.
+// (_MT_FEE_BASE_/_MT_FEE_QUOTE_) instead of sending them out, so both fee getters are probed on every
+// V2 pool in the same multicall rather than trusting staticExtra.type (the subgraph can mislabel a GSP).
+// isGasSaving is kept only as a fail-closed signal when a pool labelled "GSP" fails a fee probe.
 func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, isGasSaving bool) (entity.Pool, error) {
 	logger.Infof("[%v] Start getting new state of pool: %v", p.Type, p.Address)
 
@@ -256,20 +258,18 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 		Method: dodoV2MethodBalanceOf,
 		Params: []any{common.HexToAddress(p.Address)},
 	}, []any{&quoteBalance})
-	if isGasSaving {
-		calls.AddCall(&ethrpc.Call{
-			ABI:    V2PoolABI,
-			Target: p.Address,
-			Method: dodoV2MethodMtFeeBase,
-			Params: nil,
-		}, []any{&mtFeeBase})
-		calls.AddCall(&ethrpc.Call{
-			ABI:    V2PoolABI,
-			Target: p.Address,
-			Method: dodoV2MethodMtFeeQuote,
-			Params: nil,
-		}, []any{&mtFeeQuote})
-	}
+	calls.AddCall(&ethrpc.Call{
+		ABI:    V2PoolABI,
+		Target: p.Address,
+		Method: dodoV2MethodMtFeeBase,
+		Params: nil,
+	}, []any{&mtFeeBase})
+	calls.AddCall(&ethrpc.Call{
+		ABI:    V2PoolABI,
+		Target: p.Address,
+		Method: dodoV2MethodMtFeeQuote,
+		Params: nil,
+	}, []any{&mtFeeQuote})
 
 	resp, err := calls.TryBlockAndAggregate()
 	if err != nil {
@@ -329,14 +329,18 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 		extra.MinBaseSwapAmount = number.SetFromBig(minBaseSwapAmount)
 		extra.MinQuoteSwapAmount = number.SetFromBig(minQuoteSwapAmount)
 	}
-	if len(resp.Result) > 6 {
-		if isGasSaving { // a GSP keeps its accrued maintainer fees in the pool: its balances count only with them
-			if len(resp.Result) > 8 && resp.Result[7] && resp.Result[8] && mtFeeBase != nil && mtFeeQuote != nil {
-				extra.MtFeeBase = number.SetFromBig(mtFeeBase)
-				extra.MtFeeQuote = number.SetFromBig(mtFeeQuote)
-			} else {
-				baseBalance, quoteBalance = nil, nil
-			}
+	if len(resp.Result) > 8 {
+		bothFeeOk := resp.Result[7] && resp.Result[8] && mtFeeBase != nil && mtFeeQuote != nil
+		bothFeeFailed := !resp.Result[7] && !resp.Result[8]
+		switch {
+		case bothFeeOk:
+			extra.MtFeeBase = number.SetFromBig(mtFeeBase)
+			extra.MtFeeQuote = number.SetFromBig(mtFeeQuote)
+		case bothFeeFailed && !isGasSaving:
+			// Non-GSP variant (DVM/DSP/DPP/MagicLP) sends mtFee out on each swap; balances are net of fees.
+		default:
+			// Fail closed: label is "GSP" with a failed fee call, or only one of the two fee probes succeeded.
+			baseBalance, quoteBalance = nil, nil
 		}
 		if resp.Result[5] && baseBalance != nil {
 			extra.BaseBalance = number.SetFromBig(baseBalance)
