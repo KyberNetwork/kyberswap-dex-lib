@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -273,4 +274,25 @@ func TestFeeGridAmounts(t *testing.T) {
 	assert.Equal(t, uint64(1), amts[0].Uint64())
 
 	assert.Empty(t, feeGridAmounts(uint256.NewInt(0)))
+}
+
+// consumed accumulates the gross input of every same-direction swap (fee(consumed + amount)
+// on chain), not only the last one.
+func TestPoolSimulator_ConsumedAccumulates(t *testing.T) {
+	t.Parallel()
+	ps := newTestSimulator(
+		"500000000000000000000000000", "500000000000000000000000000",
+		30, 40,
+		"10000000000000000000000", "20000000000000",
+		false,
+	)
+	tokens := ps.GetTokens()
+	for _, amt := range []int64{100, 200, 300} {
+		ps.UpdateBalance(pool.UpdateBalanceParams{
+			TokenAmountIn:  pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(amt)},
+			TokenAmountOut: pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(1)},
+		})
+	}
+	assert.Equal(t, uint64(600), ps.consumed[0].Uint64())
+	assert.Nil(t, ps.consumed[1])
 }

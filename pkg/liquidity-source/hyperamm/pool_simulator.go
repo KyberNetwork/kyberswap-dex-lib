@@ -174,12 +174,11 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	// Carry the gross input consumed per direction into the next fee lookup; an
 	// opposite-direction swap does not reset it (that only over-fees, conservative).
-	grossIn, _ := uint256.FromBig(params.TokenAmountIn.Amount)
-	consumed := new(uint256.Int)
-	if s.consumed[indexIn] != nil {
-		consumed.Set(s.consumed[indexIn])
+	consumed, _ := uint256.FromBig(params.TokenAmountIn.Amount)
+	if c := s.consumed[indexIn]; c != nil {
+		consumed.Add(consumed, c)
 	}
-	s.consumed[indexIn] = consumed.Add(consumed, grossIn)
+	s.consumed[indexIn] = consumed
 }
 
 // GetMetaInfo returns the direction flag needed by the transaction builder.

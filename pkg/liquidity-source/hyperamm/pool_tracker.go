@@ -198,39 +198,24 @@ func (t *PoolTracker) getNewPoolState(
 		}
 	}
 
-	total := len(gridAmounts[0]) + len(gridAmounts[1])
-	if total > 0 {
-		feeResults := make([]struct {
+	if len(gridAmounts[0])+len(gridAmounts[1]) > 0 {
+		var feeResults [2][]struct {
 			Data valantisstex.SwapFeeModuleData
-		}, total)
-		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
-		for i, amt := range gridAmounts[0] {
-			req.AddCall(&ethrpc.Call{
-				ABI:    hyperAMMSwapFeeModuleABI,
-				Target: swapFeeModuleAddr,
-				Method: "getSwapFeeInBips",
-				Params: []any{
-					common.HexToAddress(p.Tokens[0].Address),
-					valueobject.AddrZero,
-					amt.ToBig(),
-					valueobject.AddrZero,
-					[]byte{},
-				},
-			}, []any{&feeResults[i]})
 		}
-		for i, amt := range gridAmounts[1] {
-			req.AddCall(&ethrpc.Call{
-				ABI:    hyperAMMSwapFeeModuleABI,
-				Target: swapFeeModuleAddr,
-				Method: "getSwapFeeInBips",
-				Params: []any{
-					common.HexToAddress(p.Tokens[1].Address),
-					valueobject.AddrZero,
-					amt.ToBig(),
-					valueobject.AddrZero,
-					[]byte{},
-				},
-			}, []any{&feeResults[len(gridAmounts[0])+i]})
+		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
+		for dir, amounts := range gridAmounts {
+			feeResults[dir] = make([]struct {
+				Data valantisstex.SwapFeeModuleData
+			}, len(amounts))
+			tokenIn := common.HexToAddress(p.Tokens[dir].Address)
+			for i, amt := range amounts {
+				req.AddCall(&ethrpc.Call{
+					ABI:    hyperAMMSwapFeeModuleABI,
+					Target: swapFeeModuleAddr,
+					Method: "getSwapFeeInBips",
+					Params: []any{tokenIn, valueobject.AddrZero, amt.ToBig(), valueobject.AddrZero, []byte{}},
+				}, []any{&feeResults[dir][i]})
+			}
 		}
 		// TryAggregate: a single reverting sample (e.g. transient HyperCore read
 		// failure) must not sink the whole refresh. Failed calls leave FeeInBips
@@ -239,23 +224,16 @@ func (t *PoolTracker) getNewPoolState(
 		if _, err := req.TryAggregate(); err != nil {
 			return p, err
 		}
-		for dir := 0; dir < 2; dir++ {
-			offset := 0
-			if dir == 1 {
-				offset = len(gridAmounts[0])
-			}
-			for i, amt := range gridAmounts[dir] {
-				feeInBips := feeResults[offset+i].Data.FeeInBips
+		for dir, amounts := range gridAmounts {
+			for i, amt := range amounts {
+				feeInBips := feeResults[dir][i].Data.FeeInBips
 				if feeInBips == nil || feeInBips.Sign() <= 0 {
 					feeCut[dir] = amt
 					logger.Warnf("hyperamm: pool %s direction %d: %d fee samples failed, curve cut at %s",
-						p.Address, dir, len(gridAmounts[dir])-i, amt.Dec())
+						p.Address, dir, len(amounts)-i, amt.Dec())
 					break
 				}
-				feeSamples[dir] = append(feeSamples[dir], FeeSample{
-					Amount: amt,
-					FeeBps: feeInBips.Uint64(),
-				})
+				feeSamples[dir] = append(feeSamples[dir], FeeSample{Amount: amt, FeeBps: feeInBips.Uint64()})
 			}
 		}
 	}
