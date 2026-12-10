@@ -12,9 +12,9 @@ import (
 var (
 	// ErrBTRGated is returned when a leg is halted or swapped off.
 	ErrBTRGated = errors.New("btr: leg gated or halted")
-	// ErrBTRGatedCaller is returned when SWAP_GATED is set and the executor is not in
-	// the pool's swap gate: every swap reverts NotAuthorized.
-	ErrBTRGatedCaller = errors.New("btr: pool is SWAP_GATED; executor not in the swap gate")
+	// ErrBTRGatedCaller is returned when the pool's swap gate is closed and the executor is not
+	// a swap-gate member: every swap reverts NotAuthorized.
+	ErrBTRGatedCaller = errors.New("btr: pool swap gate closed; executor not a member")
 	// ErrBTRNoRoute is returned when no sampled ladder exists for the pair.
 	ErrBTRNoRoute = errors.New("btr: no sampled ladder for pair")
 	// ErrBTRNoFill is returned when a sampled quote yields zero.
@@ -70,11 +70,16 @@ func (l Ladder) points() []Point {
 // are cached too and every leg is gated before a ladder is used.
 type Extra struct {
 	// Flags[i] is the raw 16-bit word from Pool.getRiskFlags(Tokens[i]); 0 when
-	// the read failed (treated as swap disabled).
+	// the read failed or the pool's storageVersion is below MinStorageVersion (treated as
+	// swap disabled).
 	Flags []uint16 `json:"f"`
-	// GateOK is true when Pool.inSwapGate(executor) holds, which opens SWAP_GATED
-	// legs to the executor. False when unreadable.
+	// GateOK is true when the executor is a swap-gate member: Pool.inSwapGate(executor) or one
+	// of the Pool.hotGate() slots. It lets the executor swap while the pool's swap gate is
+	// closed. False when unreadable.
 	GateOK bool `json:"k,omitempty"`
+	// SwapsOpen is true when Pool.swapGated() read false: the pool's swap gate is open and any
+	// caller may swap. False when unreadable, so a closed or unknown gate needs GateOK.
+	SwapsOpen bool `json:"o,omitempty"`
 	// Ladders[from][to] is the curve for Tokens[from] -> Tokens[to]; the diagonal
 	// and pairs without a sample are empty.
 	Ladders [][]Ladder `json:"l"`
@@ -178,12 +183,15 @@ func (e *Extra) ladder(from, to int) []Point {
 	return e.Ladders[from][to].points()
 }
 
+// callerOK reports whether the executor passes the pool-wide swap gate.
+func (e *Extra) callerOK() bool { return e.SwapsOpen || e.GateOK }
+
 // PoolMeta is the GetMetaInfo payload. ApprovalAddress is the core pool: the
 // executor approves the pool and swap_qe pulls amountIn via transferFrom.
 type PoolMeta struct {
 	ApprovalAddress string `json:"approvalAddress"`
 	BlockNumber     uint64 `json:"blockNumber"`
-	// Gated reports whether any cached leg is closed to the executor (halted,
-	// swap disabled, or SWAP_GATED with the executor outside the swap gate).
+	// Gated reports whether any cached leg is closed to the executor (halted or swap
+	// disabled), or the pool's swap gate is closed with the executor outside it.
 	Gated bool `json:"gated"`
 }

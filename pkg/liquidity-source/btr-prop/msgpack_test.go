@@ -19,7 +19,7 @@ import (
 func TestMsgpackRoundTrip(t *testing.T) {
 	const a, b = "0x754704bc059f8c67012fed69bc8a327a5aafb603", "0x3bd359c1119da7da1d913d1c4d2b7c461115433a"
 	extra, err := json.Marshal(btrprop.Extra{
-		Flags: []uint16{btrprop.SwapEnabledBit, btrprop.SwapEnabledBit},
+		Flags: []uint16{btrprop.SwapEnabledBit, btrprop.SwapEnabledBit}, SwapsOpen: true,
 		Ladders: [][]btrprop.Ladder{
 			{{}, {{*uint256.NewInt(1000), *uint256.NewInt(990)}, {*uint256.NewInt(2000), *uint256.NewInt(1900)}}},
 			{{}, {}},

@@ -211,7 +211,7 @@
   "inputs": [
    {
     "internalType": "address",
-    "name": "token",
+    "name": "tk",
     "type": "address"
    }
   ],
@@ -342,6 +342,19 @@
   "type": "function"
  },
  {
+  "inputs": [],
+  "name": "hotGate",
+  "outputs": [
+   {
+    "internalType": "address[4]",
+    "name": "g",
+    "type": "address[4]"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
   "inputs": [
    {
     "internalType": "address",
@@ -350,6 +363,32 @@
    }
   ],
   "name": "inSwapGate",
+  "outputs": [
+   {
+    "internalType": "bool",
+    "name": "",
+    "type": "bool"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "storageVersion",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "pure",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "swapGated",
   "outputs": [
    {
     "internalType": "bool",
