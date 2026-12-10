@@ -1,20 +1,23 @@
 package unipool
 
 import (
+	"context"
 	"math/big"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
 
-// NOTE: The tracker's main path (fetchState) hits an RPC node, so these tests
-// focus on the pieces that DON'T require network: instantiation and the
-// Extra ↔ JSON ↔ simulator round-trip the tracker is expected to produce.
+// These tests cover instantiation and the Extra ↔ JSON ↔ simulator round-trip the tracker is expected to produce.
+// The tracker's RPC path runs offline in pool_tracker_replay_test.go, on recorded node answers.
 
 func TestNewPoolTracker_Smoke(t *testing.T) {
 	t.Parallel()
@@ -50,6 +53,7 @@ func TestTrackerProducedExtra_IsConsumedBySimulator(t *testing.T) {
 		TotalBorrowed0:        new(big.Int).SetUint64(50_000),
 		TotalBorrowed1:        new(big.Int).SetUint64(100_000),
 		SwapPriceToleranceBps: 500,
+		Lending:               noLoans(),
 	}
 	extraBytes, err := json.Marshal(extra)
 	require.NoError(t, err)
@@ -112,4 +116,87 @@ func TestZeroExtra_IsConsumedBySimulator(t *testing.T) {
 	require.NotNil(t, sim)
 	assert.Equal(t, "0", sim.reserve0.Dec())
 	assert.Equal(t, "0", sim.reserve1.Dec())
+}
+
+func readFixturePool(t *testing.T, path string) entity.Pool {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var p entity.Pool
+	require.NoError(t, json.Unmarshal(raw, &p))
+	return p
+}
+
+// A pool is read again with no event while loans are collateralised on Aave, whose index the collateral grows
+// with changes on any Aave action. Everything else a swap reads changes with a pair or vault event, or with time
+// alone in a way the simulator projects.
+func TestPoolTracker_NextUpdateAt(t *testing.T) {
+	t.Parallel()
+	tracker, err := NewPoolTracker(&Config{FactoryAddress: uniPoolArbFactoryAddr}, nil)
+	require.NoError(t, err)
+
+	// EV/USD₮0: EV loans collateralised in USD₮0, held on Aave
+	evUsdt0 := readFixturePool(t, kyberTxFixture)
+	evUsdt0.Timestamp = 1_000
+	assert.Equal(t, int64(1_000+aaveRefreshSeconds), tracker.NextUpdateAt(evUsdt0))
+
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(evUsdt0.Extra), &extra))
+	// USD₮0 loans only, collateralised in idle EV
+	extra.Lending.Sides[0].TotalLoans = uint256.NewInt(0)
+	b, err := json.Marshal(extra)
+	require.NoError(t, err)
+	evUsdt0.Extra = string(b)
+	assert.Zero(t, tracker.NextUpdateAt(evUsdt0))
+
+	// tracked before its loan book: read it now
+	extra.Lending = nil
+	b, err = json.Marshal(extra)
+	require.NoError(t, err)
+	evUsdt0.Extra = string(b)
+	assert.Equal(t, int64(1_000), tracker.NextUpdateAt(evUsdt0))
+}
+
+// The vault is the pool's dependency; its registration survives the refreshes.
+func TestPoolTracker_Dependencies(t *testing.T) {
+	t.Parallel()
+	tracker, err := NewPoolTracker(&Config{FactoryAddress: uniPoolArbFactoryAddr}, nil)
+	require.NoError(t, err)
+	p := readFixturePool(t, kyberTxFixture)
+
+	deps, stored, err := tracker.GetDependencies(context.Background(), p)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"0xabd8dc06559634e59f6698c33a5e65e90e917b91"}, deps)
+	assert.False(t, stored)
+
+	require.NoError(t, tracker.SetDependenciesStored(&p, true))
+	_, stored, err = tracker.GetDependencies(context.Background(), p)
+	require.NoError(t, err)
+	assert.True(t, stored)
+
+	var static StaticExtra
+	require.NoError(t, json.Unmarshal([]byte(p.StaticExtra), &static))
+	require.NoError(t, writePoolState(&p, &rpcState{
+		reserves:            reservesABI{Reserve0: big.NewInt(1), Reserve1: big.NewInt(2)},
+		lastUpdateTimestamp: big.NewInt(0), priceDecay: big.NewInt(0), lending: noLoans(),
+	}, static))
+	_, stored, err = tracker.GetDependencies(context.Background(), p)
+	require.NoError(t, err)
+	assert.True(t, stored)
+
+	// not tracked yet: no vault to depend on
+	deps, stored, err = tracker.GetDependencies(context.Background(), entity.Pool{Extra: "{}"})
+	require.NoError(t, err)
+	assert.Empty(t, deps)
+	assert.False(t, stored)
+}
+
+// tickHash is the vault's calcTickHash (checked against the deployed vault by TestTrackerLive_TickHash).
+func TestTickHash(t *testing.T) {
+	t.Parallel()
+	usdt0, pair := common.HexToAddress(arbUSDTAddr), common.HexToAddress(uniPoolArbEVUSDTPair)
+	assert.Equal(t, "0xb203fe4ca289494ff94bb2b0b3d64752cd6159f2792a42666aced39b192fe38f",
+		tickHash(3677, big.NewInt(0), usdt0, pair).Hex())
+	assert.Equal(t, "0x56933b1d965138c30222be9a3488d701c2b5ec0af0cd80f387e6578ee243d602",
+		tickHash(-3604, big.NewInt(1), usdt0, pair).Hex())
 }
