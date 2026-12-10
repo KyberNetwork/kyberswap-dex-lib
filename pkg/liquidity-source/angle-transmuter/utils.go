@@ -29,13 +29,6 @@ func (ts *TransmuterState) getNormalizer() *uint256.Int {
 	return ts.Normalizer
 }
 
-func (ts *TransmuterState) getTotalNormalizedStables() *uint256.Int {
-	if ts.NormalizedStables == nil {
-		return ts.TotalStablecoinIssued
-	}
-	return ts.NormalizedStables
-}
-
 // _checkMintCap mirrors the deployed Swapper's hard-cap check. Parallel's _checkHardCaps takes
 // the normalized delta: normalizedDelta = amountOut.mulDiv(BASE_27, normalizer, Ceil), revert when
 // (collat.normalizedStables + normalizedDelta) * normalizer / BASE_27 > stablecoinCap. Angle's
