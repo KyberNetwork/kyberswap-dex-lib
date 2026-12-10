@@ -135,12 +135,17 @@ func update(stored, answer *TaxInfo, now int64, cfg Config) *TaxInfo {
 }
 
 // missed is the TaxInfo to store after a probe at now gave no answer, for miss: the rates stored
-// (none for a pool never answered), scheduled for the next try. stored is never modified.
+// (none for a pool never answered), scheduled for the next try. A record of an older mechanism is
+// not confirmed by a miss: it is no longer Checked, and its wait starts over. stored is never
+// modified.
 func missed(stored *TaxInfo, miss missReason, now int64, cfg Config) *TaxInfo {
 	lo, hi := cfg.bounds()
 	var next TaxInfo
 	if stored != nil {
 		next = *stored
+		if stored.TaxCheckVersion < CheckVersion { // an older mechanism's answer, not confirmed by this one
+			next.Checked, next.CheckInterval = false, 0
+		}
 	}
 	next.TaxCheckVersion = CheckVersion
 	switch {
@@ -163,14 +168,17 @@ func backoff(interval, lo, hi int64) int64 {
 }
 
 // moreSevere reports whether a taxes more than b: a higher of its two rates, then a higher sell
-// rate (a sell that reverts is 10000). A pool's TaxInfo holds one token: when both are taxed, the
-// more severe is kept.
+// rate (a sell that reverts is 10000), then a higher buy rate. A pool's TaxInfo holds one token:
+// when both are taxed, the more severe is kept, whatever the tokens' order.
 func moreSevere(a, b *TaxInfo) bool {
 	ma, mb := maxBps(a), maxBps(b)
 	if c := ma.Cmp(mb); c != 0 {
 		return c > 0
 	}
-	return bpsOf(a.SellTaxBps).Gt(bpsOf(b.SellTaxBps))
+	if c := bpsOf(a.SellTaxBps).Cmp(bpsOf(b.SellTaxBps)); c != 0 {
+		return c > 0
+	}
+	return bpsOf(a.BuyTaxBps).Gt(bpsOf(b.BuyTaxBps))
 }
 
 func maxBps(info *TaxInfo) *uint256.Int {

@@ -17,6 +17,11 @@ func taxed(buy, sell uint64) *TaxInfo {
 	return &TaxInfo{Token: "0xagent", BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell), Checked: true}
 }
 
+func unchecked(info *TaxInfo) *TaxInfo {
+	info.Checked = false
+	return info
+}
+
 func scheduled(info *TaxInfo, version int, at, interval int64) *TaxInfo {
 	c := *info
 	c.TaxCheckVersion, c.NextCheckAt, c.CheckInterval = version, at, interval
@@ -123,8 +128,14 @@ func TestMissed(t *testing.T) {
 			missTransient, scheduled(taxed(100, 200), v, now+3600, 3600)},
 		"soon for a taxed pool: the minimum, as any taxed miss": {scheduled(taxed(100, 200), v, now, 2400), missSoon,
 			scheduled(taxed(100, 200), v, now+3600, 3600)},
-		"soon for a taxed pool never scheduled (an older record): the minimum": {taxed(100, 200), missSoon,
-			scheduled(taxed(100, 200), v, now+3600, 3600)},
+		"soon for a taxed pool never scheduled (an older record): the minimum, no longer checked": {
+			taxed(100, 200), missSoon, unchecked(scheduled(taxed(100, 200), v, now+3600, 3600))},
+		"an older untaxed record spread over a day, missed: not checked, an hour": {
+			scheduled(&TaxInfo{Checked: true}, 1, now, 86400), missTransient, scheduled(&TaxInfo{}, v, now+3600, 3600)},
+		"an older untaxed record, venue short: not checked, a minute": {
+			scheduled(&TaxInfo{Checked: true}, 1, now, 86400), missSoon, scheduled(&TaxInfo{}, v, now+60, 60)},
+		"a current untaxed record, missed: still checked, backed off": {
+			scheduled(&TaxInfo{Checked: true}, v, now, 7200), missTransient, scheduled(&TaxInfo{Checked: true}, v, now+14400, 14400)},
 		"soon, nothing known: a minute": {nil, missSoon, scheduled(&TaxInfo{}, v, now+60, 60)},
 		"soon again backs off":          {scheduled(&TaxInfo{}, v, now, 60), missSoon, scheduled(&TaxInfo{}, v, now+120, 120)},
 		"soon backs off to the cap": {scheduled(&TaxInfo{}, v, now, 57600), missSoon,
@@ -222,4 +233,15 @@ func TestConfigValidate(t *testing.T) {
 	assert.NoError(t, Config{QuoteSource: "0x498581fF718922c3f8e6A244956aF099B2652b2b"}.Validate())
 	assert.Error(t, Config{QuoteSource: "0x498581fF718922c3f8e6A244956aF099B2652b2"}.Validate(), "a digit short")
 	assert.Error(t, Config{QuoteSource: "poolmanager"}.Validate())
+}
+
+// moreSevere is an order: the higher of the two rates, then the sell rate, then the buy rate, so the
+// tokens' order never decides which is kept.
+func TestMoreSevere_TokensOrderNeverDecides(t *testing.T) {
+	t.Parallel()
+	sellBan, bothBanned := taxed(0, 10000), taxed(10000, 10000)
+	assert.True(t, moreSevere(bothBanned, sellBan))
+	assert.False(t, moreSevere(sellBan, bothBanned))
+	assert.True(t, moreSevere(taxed(100, 900), taxed(900, 100)), "the same highest rate: the higher sell")
+	assert.False(t, moreSevere(taxed(300, 300), taxed(300, 300)), "the same: neither")
 }

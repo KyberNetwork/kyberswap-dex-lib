@@ -43,7 +43,8 @@ func TestLiveTrack(t *testing.T) {
 	}
 	word := func(a string) []byte { return common.LeftPadBytes(common.HexToAddress(a).Bytes(), 32) }
 	getPair := func(a string) []byte { return append(append(common.FromHex("0xe6a43905"), word(a)...), word(weth)...) }
-	coreTaxed := &TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(100), SellTaxBps: uint256.NewInt(100), Checked: true}
+	coreTaxed := &TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(100), SellTaxBps: uint256.NewInt(100), Checked: true,
+		SellMeasured: true}
 
 	for name, tc := range map[string]struct {
 		kind   VenueKind
@@ -52,7 +53,8 @@ func TestLiveTrack(t *testing.T) {
 		want   *TaxInfo
 	}{
 		"V2 pair CORE/WETH": {VenueV2Pair, lookup(v2Factory, getPair(core)), []string{core, weth},
-			&TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(100), Checked: true}},
+			&TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(100), Checked: true,
+				SellMeasured: true}},
 		"V2 pair stETH/WETH":  {VenueV2Pair, lookup(v2Factory, getPair(stETH)), []string{stETH, weth}, &TaxInfo{Checked: true}},
 		"V4 PoolManager CORE": {VenueV4PoolManager, common.HexToAddress(v4PM), []string{weth, core}, coreTaxed},
 		"V4 stETH, USDC":      {VenueV4PoolManager, common.HexToAddress(v4PM), []string{stETH, usdc}, &TaxInfo{Checked: true}},

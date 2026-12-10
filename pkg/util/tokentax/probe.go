@@ -45,6 +45,7 @@ const (
 
 	statusMeasured     = 0
 	statusSellReverted = 1
+	statusFailed       = 2 // the venue's transfer of the token reverted: a buy from it reverts
 	statusVenueShort   = 3
 	statusOutOfGas     = 4
 	statusSellLocked   = 5 // the sell hit the venue's lock: sell rate taken as the buy rate
@@ -114,17 +115,40 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 		answer, why, ok := resolve(r.Tokens, res, r.Stored, r.Kind == VenueV4PoolManager,
 			quoteSource != common.Address{})
 		if ok {
+			if !SameRates(answer, r.Stored) && r.statusOf(answer.Token, res) == statusFailed {
+				logger.WithFields(logger.Fields{"pool": r.Pool, "token": answer.Token, "kind": r.Kind,
+					"block": r.Block}).Info("token tax: buying the token from the venue reverts, both ways banned")
+			}
 			return r.measuredAt(update(r.Stored, answer, r.Now, r.Config))
 		}
 		miss = why
 	}
-	l := logger.WithFields(logger.Fields{"pool": r.Pool, "miss": miss})
+	l := logger.WithFields(logger.Fields{"pool": r.Pool, "miss": miss, "statuses": statuses(res)})
 	if err != nil {
 		l.WithFields(logger.Fields{"error": err}).Warn("token tax probe failed, keeping the stored one")
 	} else {
 		l.Debug("token tax not measured, keeping the stored one")
 	}
 	return missed(r.Stored, miss, r.Now, r.Config)
+}
+
+// statusOf is the probe's status of token, or 0 for a token it did not probe.
+func (r Request) statusOf(token string, res probeResult) uint8 {
+	for i, t := range r.Tokens {
+		if i < len(res.Taxes) && hexutil.Encode(t[:]) == token {
+			return res.Taxes[i].Status
+		}
+	}
+	return 0
+}
+
+// statuses is the probe's status per token, for a log.
+func statuses(res probeResult) []uint8 {
+	out := make([]uint8, len(res.Taxes))
+	for i, tax := range res.Taxes {
+		out[i] = tax.Status
+	}
+	return out
 }
 
 // blockOrZero is the block info was measured at, 0 for none.
@@ -160,21 +184,26 @@ func (r Request) measuredAt(info *TaxInfo) *TaxInfo {
 	return info
 }
 
+// taxEntry is one token's entry of the probe's result.
+type taxEntry = struct {
+	Status  uint8
+	BuyBps  *big.Int
+	SellBps *big.Int
+}
+
 // probeResult is the probe's result, one entry per token probed.
 type probeResult struct {
-	Taxes []struct {
-		Status  uint8
-		BuyBps  *big.Int
-		SellBps *big.Int
-	}
+	Taxes []taxEntry
 }
 
 // resolve turns the probe's result into an answer: the taxed token (the more severe of two), else
 // untaxed when every token was measured. Without one, miss says when to try again: soon when the
-// venue held too little of a token, else after a backoff (a token that ran out of gas, or whose
-// transfer from the venue reverted, as a launch token's does until trading opens). A stored tax
-// more severe than the answer, of a token probed but not measured this run, makes it no answer:
-// the stored tax stands until its token is measured again.
+// venue held too little of a token, else after a backoff (a token that ran out of gas, or every
+// token's transfer from the venue reverted: the venue, not a token, may be what fails). A token
+// whose transfer from the venue reverts while another's goes through cannot be bought there: a buy
+// ban, and a sell ban, its sell never run; rechecked as any tax is, so buys opened later are seen.
+// A stored tax more severe than the answer, of a token probed but not measured this run, makes it
+// no answer: the stored tax stands until its token is measured again.
 //
 // A sell that hit the venue's lock (SELL_LOCKED) was not measured:
 //   - lockedInSwap: a swap runs inside the lock the probe ran in, as a V4 swap runs in its
@@ -195,12 +224,21 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 	storedTaxed := stored != nil && isNonzeroTax(*stored) && slices.ContainsFunc(tokens, func(t common.Address) bool {
 		return hexutil.Encode(t[:]) == stored.Token
 	}) // a stored token not probed here, as an older record's, never holds the answer back
+	venueWorks := slices.ContainsFunc(res.Taxes, func(tax taxEntry) bool {
+		return tax.Status == statusMeasured || tax.Status == statusSellReverted || tax.Status == statusSellLocked
+	})
 	for i, tax := range res.Taxes {
 		if tax.Status == statusSellLocked && lockedInSwap {
 			tax.Status, tax.SellBps = statusSellReverted, bignumber.BasisPoint
 		}
 		switch tax.Status {
 		case statusMeasured, statusSellReverted, statusSellLocked:
+		case statusFailed:
+			if !venueWorks { // nor any other token: the venue, not the token, may be what fails
+				allMeasured = false
+				continue
+			}
+			tax.BuyBps, tax.SellBps = bignumber.BasisPoint, bignumber.BasisPoint // the venue sends another token
 		case statusVenueShort:
 			allMeasured, soon = false, true
 			continue
@@ -215,7 +253,7 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 		if isStored {
 			storedBuy, storedSell = bpsOf(stored.BuyTaxBps), bpsOf(stored.SellTaxBps)
 		}
-		measured := tax.Status != statusSellLocked
+		measured := tax.Status != statusSellLocked && tax.Status != statusFailed
 		if !measured {
 			switch {
 			case outOfLockTried:
