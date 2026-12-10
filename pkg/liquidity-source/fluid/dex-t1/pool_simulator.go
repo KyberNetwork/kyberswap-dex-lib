@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -102,14 +103,13 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	amountInAfterFee := new(big.Int).Sub(param.TokenAmountIn.Amount, fee)
 
-	collateralReserves := s.CollateralReserves.Clone()
-	debtReserves := s.DebtReserves.Clone()
-	dexLimits := s.DexLimits.Clone()
+	// Copy-on-write: the state is never mutated, swapInCore clones only the reserves and limits it updates.
+	collateralReserves, debtReserves, dexLimits := s.CollateralReserves, s.DebtReserves, s.DexLimits
 	syncTimestamp := s.SyncTimestamp
 	centerPrice := s.CenterPrice
 
-	tokenAmountOut, err := swapIn(swap0To1, amountInAfterFee, collateralReserves, debtReserves,
-		int64(tokenInDecimals), int64(tokenOutDecimals), dexLimits, centerPrice, syncTimestamp)
+	tokenAmountOut, err := swapInCore(swap0To1, amountInAfterFee, &collateralReserves, &debtReserves,
+		int64(tokenInDecimals), int64(tokenOutDecimals), &dexLimits, centerPrice, syncTimestamp, true)
 	if err != nil {
 		return nil, err
 	}
@@ -286,6 +286,62 @@ func getAmountIn(amountOut *big.Int, iReserveIn *big.Int, iReserveOut *big.Int) 
  * @note If a > 0 & a < t then swap will route through both pools.
  */
 func swapRoutingIn(t *big.Int, x *big.Int, y *big.Int, x2 *big.Int, y2 *big.Int) *big.Int {
+	if a, ok := swapRoutingIn256(t, x, y, x2, y2); ok {
+		return a
+	}
+	return swapRoutingInBig(t, x, y, x2, y2)
+}
+
+// swapRoutingIn256 is swapRoutingInBig in uint256. It reports false when an input is negative or a
+// product overflows 256 bits, and the caller then uses the unbounded big.Int version.
+func swapRoutingIn256(t, x, y, x2, y2 *big.Int) (*big.Int, bool) {
+	var ut, ux, uy, ux2, uy2 uint256.Int
+	if t.Sign() < 0 || x.Sign() < 0 || y.Sign() < 0 || x2.Sign() < 0 || y2.Sign() < 0 ||
+		ut.SetFromBig(t) || ux.SetFromBig(x) || uy.SetFromBig(y) || ux2.SetFromBig(x2) || uy2.SetFromBig(y2) {
+		return nil, false
+	}
+	var xyRoot, x2y2Root, tmp, pos, neg uint256.Int
+	if _, o := xyRoot.MulOverflow(&ux, &uy); o {
+		return nil, false
+	} else if _, o = xyRoot.MulOverflow(&xyRoot, u1e18); o {
+		return nil, false
+	} else if _, o = x2y2Root.MulOverflow(&ux2, &uy2); o {
+		return nil, false
+	} else if _, o = x2y2Root.MulOverflow(&x2y2Root, u1e18); o {
+		return nil, false
+	}
+	xyRoot.Sqrt(&xyRoot)
+	x2y2Root.Sqrt(&x2y2Root)
+	// numerator = y2*xyRoot + t*xyRoot - y*x2y2Root, kept as pos - neg
+	if _, o := pos.MulOverflow(&uy2, &xyRoot); o {
+		return nil, false
+	} else if _, o = tmp.MulOverflow(&ut, &xyRoot); o {
+		return nil, false
+	} else if _, o = pos.AddOverflow(&pos, &tmp); o {
+		return nil, false
+	} else if _, o = neg.MulOverflow(&uy, &x2y2Root); o {
+		return nil, false
+	}
+	tmp.Add(&xyRoot, &x2y2Root) // denominator, at most 2^129
+	if tmp.IsZero() {
+		return nil, false
+	}
+	if pos.Cmp(&neg) >= 0 {
+		pos.Sub(&pos, &neg)
+		return pos.Div(&pos, &tmp).ToBig(), true
+	}
+	// big.Int.Div floors toward -inf for a positive divisor: -ceil(|numerator| / denominator)
+	neg.Sub(&neg, &pos)
+	var rem uint256.Int
+	neg.DivMod(&neg, &tmp, &rem)
+	if !rem.IsZero() {
+		neg.AddUint64(&neg, 1)
+	}
+	r := neg.ToBig()
+	return r.Neg(r), true
+}
+
+func swapRoutingInBig(t *big.Int, x *big.Int, y *big.Int, x2 *big.Int, y2 *big.Int) *big.Int {
 	var xyRoot, x2y2Root big.Int
 	xyRoot.Mul(x, y).Mul(&xyRoot, bI1e18).Sqrt(&xyRoot)
 	x2y2Root.Mul(x2, y2).Mul(&x2y2Root, bI1e18).Sqrt(&x2y2Root)
@@ -387,7 +443,16 @@ func verifyToken1Reserves(token0Reserves *big.Int, token1Reserves *big.Int, pric
  * @returns {error} - An error object if the operation fails.
  */
 func swapInAdjusted(swap0To1 bool, amountToSwap *big.Int, colReserves CollateralReserves, debtReserves DebtReserves,
-	_, outDecimals int64, currentLimits DexLimits, centerPrice *big.Int, syncTime int64) (*big.Int, error) {
+	inDecimals, outDecimals int64, currentLimits DexLimits, centerPrice *big.Int, syncTime int64) (*big.Int, error) {
+	return swapInAdjustedCore(swap0To1, amountToSwap, &colReserves, &debtReserves, inDecimals, outDecimals,
+		&currentLimits, centerPrice, syncTime, false)
+}
+
+// swapInAdjustedCore updates the pointed reserves and limits. With cow it first replaces the parts it
+// updates by clones, leaving the pointees untouched; otherwise it updates them in place.
+func swapInAdjustedCore(swap0To1 bool, amountToSwap *big.Int, colRes *CollateralReserves, debtRes *DebtReserves,
+	_, outDecimals int64, limits *DexLimits, centerPrice *big.Int, syncTime int64, cow bool) (*big.Int, error) {
+	colReserves, debtReserves, currentLimits := *colRes, *debtRes, *limits
 	var (
 		colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut *big.Int
 		colReserveIn, colReserveOut, debtReserveIn, debtReserveOut     *big.Int
@@ -556,10 +621,28 @@ func swapInAdjusted(swap0To1 bool, amountToSwap *big.Int, colReserves Collateral
 	}
 
 	if triggerUpdateColReserves {
+		if cow {
+			*colRes = colReserves.Clone()
+			if swap0To1 {
+				limits.WithdrawableToken1 = currentLimits.WithdrawableToken1.Clone()
+			} else {
+				limits.WithdrawableToken0 = currentLimits.WithdrawableToken0.Clone()
+			}
+			colReserves, currentLimits = *colRes, *limits
+		}
 		updateCollateralReservesAndLimits(swap0To1, amountInCollateral, amountOutCollateral, colReserves, currentLimits, outDecimals)
 	}
 
 	if triggerUpdateDebtReserves {
+		if cow {
+			*debtRes = debtReserves.Clone()
+			if swap0To1 {
+				limits.BorrowableToken1 = currentLimits.BorrowableToken1.Clone()
+			} else {
+				limits.BorrowableToken0 = currentLimits.BorrowableToken0.Clone()
+			}
+			debtReserves, currentLimits = *debtRes, *limits
+		}
 		updateDebtReservesAndLimits(swap0To1, amountInDebt, amountOutDebt, debtReserves, currentLimits, outDecimals)
 	}
 
@@ -604,16 +687,17 @@ func swapInAdjusted(swap0To1 bool, amountToSwap *big.Int, colReserves Collateral
  * @returns {number} amountOut - The calculated output amount.
  * @returns {error} - An error object if the operation fails.
  */
-func swapIn(
+func swapInCore(
 	swap0To1 bool,
 	amountIn *big.Int,
-	colReserves CollateralReserves,
-	debtReserves DebtReserves,
+	colReserves *CollateralReserves,
+	debtReserves *DebtReserves,
 	inDecimals int64,
 	outDecimals int64,
-	currentLimits DexLimits,
+	currentLimits *DexLimits,
 	centerPrice *big.Int,
 	syncTime int64,
+	cow bool,
 ) (*big.Int, error) {
 	amountInAdjusted := toAdjustedAmount(amountIn, inDecimals)
 
@@ -621,8 +705,8 @@ func swapIn(
 		return nil, ErrAmountInTooSmall
 	}
 
-	amountOut, err := swapInAdjusted(swap0To1, amountInAdjusted, colReserves, debtReserves, inDecimals, outDecimals,
-		currentLimits, centerPrice, syncTime)
+	amountOut, err := swapInAdjustedCore(swap0To1, amountInAdjusted, colReserves, debtReserves, inDecimals, outDecimals,
+		currentLimits, centerPrice, syncTime, cow)
 	if err != nil {
 		return nil, err
 	}

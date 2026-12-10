@@ -7,6 +7,7 @@ import (
 
 	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -24,6 +25,10 @@ type PoolSimulator struct {
 	MinBaseSwapAmount  *uint256.Int
 	MinQuoteSwapAmount *uint256.Int
 	gas                shared.V2Gas
+	// adjusted is PMMState with its target adjusted, cached per state by refreshAdjusted (nil: not cached).
+	adjusted *libv2.PMMState
+	// unsynced is the pool's balanceOf - reserve per token, which the contract swaps and syncs.
+	unsynced shared.V2Unsynced
 }
 
 var _ = pool.RegisterFactory0(PoolType, NewPoolSimulator)
@@ -84,14 +89,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		QuoteToken: entityPool.Tokens[1].Address,
 	}
 
-	return &PoolSimulator{
+	sim := &PoolSimulator{
 		Info:               info,
 		PMMState:           poolState,
 		Meta:               meta,
 		MinBaseSwapAmount:  extra.MinBaseSwapAmount,
 		MinQuoteSwapAmount: extra.MinQuoteSwapAmount,
 		gas:                shared.V2DefaultGas,
-	}, nil
+		unsynced:           extra.Unsynced(),
+	}
+	sim.refreshAdjusted()
+
+	return sim, nil
 }
 
 func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
@@ -100,64 +109,64 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	amountIn := number.SetFromBig(tokenAmountIn.Amount)
 
+	var (
+		receiveAmount, lpFee, mtFee *uint256.Int
+		swapInfo                    = shared.V2SwapInfo{NewR: p.R}
+		gas                         int64
+		out                         int
+		reserveIn, reserveOut       *uint256.Int
+		err                         error
+	)
+	// the contract swaps balanceOf - reserve: the user's amount plus the unsynced surplus (or less the deficit)
 	switch tokenAmountIn.Token {
 	case p.Info.Tokens[0]: // tokenIn is base token
-		if amountIn.Cmp(p.MinBaseSwapAmount) < 0 {
+		if swapInfo.PayAmount, err = p.unsynced.PayAmount(0, amountIn); err != nil {
+			return nil, err
+		}
+		out, reserveIn, reserveOut = 1, p.B, p.Q
+		if swapInfo.PayAmount.Cmp(p.MinBaseSwapAmount) < 0 {
 			return nil, shared.ErrBaseSwapAmountTooSmall
 		}
-
-		receiveQuoteAmount, lpFee, mtFee, err := p.querySellBase(amountIn)
-		if err != nil {
+		receiveAmount, lpFee, mtFee, swapInfo.NewR, swapInfo.NewTarget, err = p.querySellBase(swapInfo.PayAmount)
+		gas = p.gas.SellBase
+	case p.Info.Tokens[1]: // tokenIn is quote token
+		if swapInfo.PayAmount, err = p.unsynced.PayAmount(1, amountIn); err != nil {
 			return nil, err
 		}
-
-		fee := new(uint256.Int).Add(lpFee, mtFee)
-
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: receiveQuoteAmount.ToBig(),
-			},
-			RemainingTokenAmountIn: &pool.TokenAmount{
-				Token:  tokenAmountIn.Token,
-				Amount: integer.Zero(),
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: fee.ToBig(),
-			},
-			Gas: p.gas.SellBase,
-		}, nil
-	case p.Info.Tokens[1]: // tokenIn is quote token
-		if amountIn.Cmp(p.MinQuoteSwapAmount) < 0 {
+		out, reserveIn, reserveOut = 0, p.Q, p.B
+		if swapInfo.PayAmount.Cmp(p.MinQuoteSwapAmount) < 0 {
 			return nil, shared.ErrQuoteSwapAmountTooSmall
 		}
-
-		receiveBaseAmount, lpFee, mtFee, err := p.querySellQuote(amountIn)
-		if err != nil {
-			return nil, err
-		}
-
-		fee := new(uint256.Int).Add(lpFee, mtFee)
-
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: receiveBaseAmount.ToBig(),
-			},
-			RemainingTokenAmountIn: &pool.TokenAmount{
-				Token:  tokenAmountIn.Token,
-				Amount: integer.Zero(),
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: fee.ToBig(),
-			},
-			Gas: p.gas.SellQuote,
-		}, nil
+		receiveAmount, lpFee, mtFee, swapInfo.NewR, swapInfo.NewTarget, err = p.querySellQuote(swapInfo.PayAmount)
+		gas = p.gas.SellQuote
+	default:
+		return &pool.CalcAmountOutResult{}, shared.ErrInvalidToken
 	}
+	if err != nil {
+		return nil, err
+	}
+	if err = p.unsynced.CheckSwap(out, reserveIn, reserveOut, swapInfo.PayAmount, receiveAmount, mtFee,
+		swapInfo.NewTarget); err != nil {
+		return nil, err
+	}
+	swapInfo.MtFee = mtFee
 
-	return &pool.CalcAmountOutResult{}, shared.ErrInvalidToken
+	return &pool.CalcAmountOutResult{
+		TokenAmountOut: &pool.TokenAmount{
+			Token:  tokenOut,
+			Amount: receiveAmount.ToBig(),
+		},
+		RemainingTokenAmountIn: &pool.TokenAmount{
+			Token:  tokenAmountIn.Token,
+			Amount: integer.Zero(),
+		},
+		Fee: &pool.TokenAmount{
+			Token:  tokenOut,
+			Amount: new(uint256.Int).Add(lpFee, mtFee).ToBig(),
+		},
+		Gas:      gas,
+		SwapInfo: swapInfo,
+	}, nil
 }
 
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
@@ -167,34 +176,19 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 }
 
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	input, output := params.TokenAmountIn, params.TokenAmountOut
-	var isSellBase bool
-	if input.Token == p.Info.Tokens[0] {
-		isSellBase = true
-	} else {
-		isSellBase = false
+	swapInfo, ok := params.SwapInfo.(shared.V2SwapInfo)
+	if !ok {
+		logger.Warnf("failed to UpdateBalance for %v pool %v: wrong swapInfo type", p.Info.Exchange, p.Info.Address)
+		return
 	}
-	inputAmount := input.Amount
-	// output.Amount was already fee-deducted in CalcAmountOut above, need to add back to update balances
-	outputAmount := new(big.Int).Add(output.Amount, params.Fee.Amount)
 
-	if isSellBase {
-		// p.Info.Reserves[0] = p.Info.Reserves[0] + inputAmount
-		// p.Info.Reserves[1] = p.Info.Reserves[1] - outputAmount - mtFee
-		p.Info.Reserves[0] = new(big.Int).Add(p.Info.Reserves[0], inputAmount)
-		p.Info.Reserves[1] = new(big.Int).Sub(p.Info.Reserves[1], outputAmount)
-
-		// Update p.Storage
-		p.UpdateStateSellBase(number.SetFromBig(inputAmount), number.SetFromBig(outputAmount))
+	receiveAmount := number.SetFromBig(params.TokenAmountOut.Amount)
+	if params.TokenAmountIn.Token == p.Info.Tokens[0] {
+		p.updateStateSellBase(swapInfo, receiveAmount)
 	} else {
-		// p.Info.Reserves[0] = p.Info.Reserves[0] - outputAmount - mtFee
-		// p.Info.Reserves[1] = p.Info.Reserves[1] + inputAmount
-		p.Info.Reserves[0] = new(big.Int).Sub(p.Info.Reserves[0], outputAmount)
-		p.Info.Reserves[1] = new(big.Int).Add(p.Info.Reserves[1], inputAmount)
-
-		// Update p.Storage
-		p.UpdateStateSellQuote(number.SetFromBig(inputAmount), number.SetFromBig(outputAmount))
+		p.updateStateSellQuote(swapInfo, receiveAmount)
 	}
+	p.Info.Reserves = []*big.Int{p.B.ToBig(), p.Q.ToBig()}
 }
 
 func (p *PoolSimulator) GetLpToken() string {

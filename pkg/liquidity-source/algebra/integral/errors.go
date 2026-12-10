@@ -14,6 +14,7 @@ var (
 	ErrNotSupportFetchFullTick = errors.New("not support fetching full ticks")
 
 	ErrIncorrectPluginFee     = errors.New("incorrect plugin fee")
+	ErrUnknownPluginFee       = errors.New("dynamic fee of an unknown plugin is unreadable")
 	ErrInvalidLimitSqrtPrice  = errors.New("invalid limit sqrt price")
 	ErrTargetIsTooOld         = errors.New("target is too old")
 	ErrNotInitialized         = errors.New("not initialized")

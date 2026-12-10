@@ -49,15 +49,36 @@ type MaverickPoolState struct {
 	BinMap           map[int16]*uint256.Int
 	TickSpacing      int32
 	ActiveTick       int32
+	// Balances are binBalanceA and binBalanceB in token units. A swap replaces the values, it never mutates them.
+	Balances [2]*uint256.Int
 
 	minBinMapIndex int16
 	maxBinMapIndex int16
+
+	// changedBins holds the bins a swap rewrote, so a quote does not copy Bins. Bins and the reserves
+	// they point to are never modified in place.
+	changedBins map[uint32]Bin
+}
+
+func (s *MaverickPoolState) bin(id uint32) Bin {
+	if b, ok := s.changedBins[id]; ok {
+		return b
+	}
+	return s.Bins[id]
+}
+
+func (s *MaverickPoolState) setBin(id uint32, b Bin) {
+	if s.changedBins == nil {
+		s.changedBins = make(map[uint32]Bin, 4)
+	}
+	s.changedBins[id] = b
 }
 
 // maverickSwapInfo present the after state of a swap
 type maverickSwapInfo struct {
 	bins       map[uint32]Bin
 	activeTick int32
+	balances   [2]*uint256.Int
 }
 
 type Bin struct {

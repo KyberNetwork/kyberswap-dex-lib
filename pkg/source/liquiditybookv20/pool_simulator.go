@@ -1,9 +1,12 @@
 package liquiditybookv20
 
 import (
+	"errors"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
@@ -20,6 +23,17 @@ type PoolSimulator struct {
 	feeParams      feeParameters
 	activeBinID    uint32
 	bins           []Bin
+
+	// swapInLimits belongs to this state: UpdateBalance starts a new one. nil (after msgpack decoding) is unused.
+	swapInLimits *swapInLimits `msgpack:"-"`
+}
+
+// swapInLimits holds, per direction (index 1 when swapping X for Y), what a swap takes in when it crosses every
+// bin: a larger amount crosses them all the same way and then fails with ErrNotFoundBinID, so getSwapOut fails it
+// at once. The first quote that runs out of bins leaves it: every bin it crossed took its full amount, since a
+// bin that takes less ends the swap. Nothing is found for a quote that succeeds.
+type swapInLimits struct {
+	limit [2]atomic.Pointer[big.Int]
 }
 
 var _ = pool.RegisterFactory0(DexTypeLiquidityBookV20, NewPoolSimulator)
@@ -61,6 +75,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		feeParams:      extra.FeeParameters,
 		activeBinID:    extra.ActiveBinID,
 		bins:           extra.Bins,
+		swapInLimits:   new(swapInLimits),
 	}, nil
 }
 
@@ -98,6 +113,17 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 }
 
 func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOutResult, error) {
+	var limit *atomic.Pointer[big.Int]
+	if p.swapInLimits != nil {
+		limit = &p.swapInLimits.limit[0]
+		if swapForY {
+			limit = &p.swapInLimits.limit[1]
+		}
+		if l := limit.Load(); l != nil && amountIn.Cmp(l) > 0 {
+			return nil, ErrNotFoundBinID
+		}
+	}
+
 	var (
 		id                 = p.activeBinID
 		amountInLeft       = new(big.Int).Set(amountIn)
@@ -139,6 +165,9 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOu
 
 		nextID, err := p.getNextNonEmptyBin(swapForY, id)
 		if err != nil {
+			if limit != nil && errors.Is(err, ErrNotFoundBinID) {
+				limit.Store(new(big.Int).Sub(amountIn, amountInLeft))
+			}
 			return nil, err
 		}
 
@@ -157,6 +186,8 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOu
 }
 
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+	p.swapInLimits = new(swapInLimits)
+
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		logger.WithFields(logger.Fields{
@@ -167,10 +198,10 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	// update total reserves
 	for idx, reserve := range p.Info.Reserves {
 		if strings.EqualFold(p.Info.Tokens[idx], params.TokenAmountIn.Token) {
-			p.Info.Reserves[idx].Add(reserve, params.TokenAmountIn.Amount)
+			p.Info.Reserves[idx] = new(big.Int).Add(reserve, params.TokenAmountIn.Amount)
 		}
 		if strings.EqualFold(p.Info.Tokens[idx], params.TokenAmountOut.Token) {
-			p.Info.Reserves[idx].Sub(reserve, params.TokenAmountOut.Amount)
+			p.Info.Reserves[idx] = new(big.Int).Sub(reserve, params.TokenAmountOut.Amount)
 		}
 	}
 
@@ -223,6 +254,17 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		return newBins[i].ID < newBins[j].ID
 	})
 	p.bins = newBins
+}
+
+// CloneState is a typed copy. UpdateBalance never writes a big.Int in place: it assigns new reserves and a new
+// slice of bins of new big.Ints, so the clone shares them safely and only needs its own Reserves slice.
+// feeParams and activeBinID are values. swapInLimits is shared, as is the state it belongs to, until the clone's
+// UpdateBalance starts its own. Without CloneState, the generic clone fallback cloned this simulator with go-clone's
+// Slowly, which stores pointers without GC write barriers.
+func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *p
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
+	return &cloned
 }
 
 func (t *PoolSimulator) GetMetaInfo(_ string, _ string) any {

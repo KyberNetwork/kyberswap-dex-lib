@@ -31,7 +31,8 @@ var (
 
 	ErrTooManyChangedTicks = errors.New("too many changed ticks")
 
-	ErrInvalidAmountIn  = uniswapv4.ErrInvalidAmountIn
-	ErrInvalidAmountOut = uniswapv4.ErrInvalidAmountOut
-	ErrInvalidFee       = uniswapv4.ErrInvalidFee
+	ErrInvalidAmountIn     = uniswapv4.ErrInvalidAmountIn
+	ErrInvalidAmountOut    = uniswapv4.ErrInvalidAmountOut
+	ErrInvalidFee          = uniswapv4.ErrInvalidFee
+	ErrAmountExceedsInt128 = uniswapv4.ErrAmountExceedsInt128
 )

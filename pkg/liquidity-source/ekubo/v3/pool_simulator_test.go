@@ -2,6 +2,7 @@ package ekubov3
 
 import (
 	"math/big"
+	"sync"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -200,21 +201,25 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 			expectedAmountOut:           "50004414",
 			expectedTickSpacingsCrossed: 0,
 		},
+		// A partial fill: the quote stops at the price limit the swap is executed with (one tick past the fetched
+		// tick bounds), 512 tick spacings here. It used to walk on to the global price limit.
 		{
 			pool:                        "lvlUSD-USDC-base",
 			tokenIn:                     "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 			tokenOut:                    "0x7c1156e515aa1a2e851674120074968c905aaf37",
 			amountIn:                    "10000000000000",
 			expectedAmountOut:           "22230236553469695333225",
-			expectedTickSpacingsCrossed: 581768,
+			expectedTickSpacingsCrossed: 512,
 		},
+		// A partial fill: the quote stops at the price limit the swap is executed with (one tick past the fetched
+		// tick bounds), 512 tick spacings here. It used to walk on to the global price limit.
 		{
 			pool:                        "lvlUSD-USDC-base",
 			tokenIn:                     "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 			tokenOut:                    "0x7c1156e515aa1a2e851674120074968c905aaf37",
 			amountIn:                    "1000000000000000000",
 			expectedAmountOut:           "22230236553469695333225",
-			expectedTickSpacingsCrossed: 581768,
+			expectedTickSpacingsCrossed: 512,
 		},
 
 		{
@@ -331,13 +336,15 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 			expectedAmountOut:           "2446014701861857",
 			expectedTickSpacingsCrossed: 0,
 		},
+		// A partial fill: the quote stops at the price limit the swap is executed with (one tick past the fetched
+		// tick bounds), 512 tick spacings here. It used to walk on to the global price limit.
 		{
 			pool:                        "ETH-EKUBO-base",
 			tokenIn:                     "0x04c46e830bb56ce22735d5d8fc9cb90309317d0f",
 			tokenOut:                    "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			amountIn:                    "1000000000000000000000000",
 			expectedAmountOut:           "412153040861140123",
-			expectedTickSpacingsCrossed: 4177,
+			expectedTickSpacingsCrossed: 512,
 		},
 
 		{
@@ -599,4 +606,29 @@ func TestOraclePool(t *testing.T) {
 func TestPoolSimulatorTestSuite(t *testing.T) {
 	t.Parallel()
 	suite.Run(t, new(PoolSimulatorTestSuite))
+}
+
+// Router shares one simulator across concurrent requests, so GetMetaInfo must be race-free
+// and return the on-chain config: extension(20) | fee(8) | typeConfig(4).
+func (ts *PoolSimulatorTestSuite) TestGetMetaInfoConcurrent() {
+	for name, want := range map[string]string{
+		"lvlUSD-USDC-base":              "0x00000000000000000000000000000000000000000000000000000000800000c8",
+		"USDC-USDT-corrupted-liquidity": "0x0000000000000000000000000000000000000000000064a9cdc4439180000032",
+		"ETH-USDC-oracle":               "0x51d02a5948496a67827242eabc5725531342527c000000000000000000000000",
+	} {
+		var ep entity.Pool
+		ts.Require().NoError(json.Unmarshal([]byte(ts.pools[name]), &ep))
+		sim, err := NewPoolSimulator(ep)
+		ts.Require().NoError(err)
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ts.Equal(common.HexToHash(want), sim.GetMetaInfo("", "").(Meta).PoolKey.Config, name)
+			}()
+		}
+		wg.Wait()
+	}
 }
