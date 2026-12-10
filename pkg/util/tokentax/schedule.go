@@ -140,11 +140,10 @@ func Missed(stored *TaxInfo, miss Miss, now int64, cfg Config) *TaxInfo {
 		next = *stored
 	}
 	next.TaxCheckVersion = CheckVersion
-	if isNonzeroTax(next) { // a tax may change at any time: never wait past the minimum
-		hi = lo
-	}
-	switch miss {
-	case MissSoon:
+	switch {
+	case isNonzeroTax(next): // a tax may change at any time, and is known meanwhile: the minimum
+		next.CheckInterval = lo
+	case miss == MissSoon:
 		next.CheckInterval = backoff(next.CheckInterval, min(SoonCheckInterval, lo), hi)
 	default:
 		next.CheckInterval = backoff(next.CheckInterval, lo, hi)

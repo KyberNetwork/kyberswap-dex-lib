@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 )
 
@@ -97,7 +98,7 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, probeGas, r.Block, uint8(r.Kind), r.Venue, r.Tokens,
 		big.NewInt(probeAmount), quoteSource)
 	if err == nil && len(res.Taxes) == len(r.Tokens) {
-		answer, why, ok := resolve(r.Tokens, res, r.Stored)
+		answer, why, ok := resolve(r.Tokens, res, r.Stored, r.Kind == VenueV4PoolManager)
 		if ok {
 			return Update(r.Stored, answer, r.Now, r.Config)
 		}
@@ -126,14 +127,19 @@ type probeResult struct {
 // venue held too little of a token, else after a backoff (a token that ran out of gas, or whose
 // transfer from the venue reverted, as a launch token's does until trading opens). A stored tax
 // more severe than the answer, of a token probed but not measured this run, makes it no answer:
-// the stored tax stands until its token is measured again.
-func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInfo, Miss, bool) {
+// the stored tax stands until its token is measured again. lockedInSwap says a swap runs inside the
+// lock the probe ran in, as a V4 swap runs in its PoolManager's unlock: a sell hitting that lock
+// reverts in the swap too, so it is a ban there, not a probe's artefact.
+func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap bool) (*TaxInfo, Miss, bool) {
 	var worst *TaxInfo
 	allMeasured, soon, storedMeasured := true, false, false
 	storedTaxed := stored != nil && isNonzeroTax(*stored) && slices.ContainsFunc(tokens, func(t common.Address) bool {
 		return hexutil.Encode(t[:]) == stored.Token
 	}) // a stored token not probed here, as an older record's, never holds the answer back
 	for i, tax := range res.Taxes {
+		if tax.Status == statusSellLocked && lockedInSwap {
+			tax.Status, tax.SellBps = statusSellReverted, big256.UBasisPoint.ToBig()
+		}
 		switch tax.Status {
 		case statusMeasured, statusSellReverted, statusSellLocked:
 		case statusVenueShort:

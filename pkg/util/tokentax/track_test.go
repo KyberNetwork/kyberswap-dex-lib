@@ -88,10 +88,27 @@ func TestResolve(t *testing.T) {
 			[]probedTax{probed(0, 100, 100), probed(statusOutOfGas, 0, 0)}, taxedAt(a, 100, 100), 0,
 			taxedAt("0x00000000000000000000000000000000000000c0", 900, 900)},
 	} {
-		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored)
+		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored, false)
 		assert.Equal(t, tc.want, got, name)
 		assert.Equal(t, tc.want != nil, ok, name)
 		assert.Equal(t, tc.miss, miss, name)
+	}
+
+	// A V4 swap runs inside its PoolManager's unlock, as the probe does: a sell hitting that lock
+	// reverts in the swap as well, so it is a ban, whatever is stored.
+	for name, tc := range map[string]struct {
+		taxes  []probedTax
+		stored *TaxInfo
+		want   *TaxInfo
+	}{
+		"with a buy tax":                   {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, nil, taxedAt(b, 400, 10000)},
+		"no buy tax, a lower sell stored":  {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 400, 900), taxedAt(b, 0, 10000)},
+		"the other token measured untaxed": {[]probedTax{probed(statusSellLocked, 0, 0), probed(0, 0, 0)}, nil, taxedAt(a, 0, 10000)},
+	} {
+		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored, true)
+		assert.Equal(t, tc.want, got, name)
+		assert.True(t, ok, name)
+		assert.Zero(t, miss, name)
 	}
 }
 
@@ -168,6 +185,17 @@ func TestTrack(t *testing.T) {
 			Track(t.Context(), caller, Request{Pool: "0xpool", Kind: kind, Venue: venue, Tokens: tokens, Now: now, Config: cfg})
 			require.Len(t, node.args, 5)
 			assert.Equal(t, want, node.args[4], "kind %d", kind)
+		}
+	})
+
+	t.Run("a sell locked in a PoolManager is a ban; in a pair, the buy rate", func(t *testing.T) {
+		b := "0x00000000000000000000000000000000000000b0"
+		for kind, sell := range map[VenueKind]uint64{VenueV4PoolManager: 10000, VenueV2Pair: 400} {
+			_, caller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(statusSellLocked, 400, 400)))
+			got := Track(t.Context(), caller, Request{Pool: "0xpool", Kind: kind, Venue: venue, Tokens: tokens, Now: now,
+				Config: on})
+			assert.Equal(t, scheduledTax(TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), SellTaxBps: uint256.NewInt(sell),
+				Checked: true}, now+hour, hour), got, "kind %d", kind)
 		}
 	})
 

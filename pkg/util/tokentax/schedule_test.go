@@ -121,6 +121,8 @@ func TestMissed(t *testing.T) {
 			MissTransient, scheduled(taxed(100, 200), v, now+3600, 3600)},
 		"soon for a taxed pool: from a minute, to the minimum": {scheduled(taxed(100, 200), v, now, 2400), MissSoon,
 			scheduled(taxed(100, 200), v, now+3600, 3600)},
+		"soon for a taxed pool never scheduled (an older record): the minimum": {taxed(100, 200), MissSoon,
+			scheduled(taxed(100, 200), v, now+3600, 3600)},
 		"soon, nothing known: a minute": {nil, MissSoon, scheduled(&TaxInfo{}, v, now+60, 60)},
 		"soon again backs off":          {scheduled(&TaxInfo{}, v, now, 60), MissSoon, scheduled(&TaxInfo{}, v, now+120, 120)},
 		"soon backs off to the cap": {scheduled(&TaxInfo{}, v, now, 57600), MissSoon,

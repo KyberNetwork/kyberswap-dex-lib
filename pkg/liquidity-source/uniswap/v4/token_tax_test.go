@@ -317,4 +317,11 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	assert.Equal(t, valueobject.ExchangeUniswapV4HyFiProp, gotHyFi.Exchange)
 	assert.Nil(t, storedTaxInfo(&gotHyFi))
 	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
+
+	// A read behind the pool's block (a lagging node) keeps the stored tax, due or not, unprobed.
+	lagging := got
+	lagging.BlockNumber = 778
+	gotLagging := tr.refresh(t, lagging, now+2*hour, `{"a":1}`, nil, nil, nil)
+	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&gotLagging))
+	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
 }
