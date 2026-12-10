@@ -76,6 +76,8 @@ func TestResolve(t *testing.T) {
 		"sell locked, no buy tax, its stored sell nil: no answer": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, nil, MissTransient,
 			&TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), Checked: true}},
+		"a sell measured on a short sample replaces a stored ban": {
+			[]probedTax{probed(0, 0, 0), probed(0, 9990, 50)}, taxedAt(b, 9990, 50), 0, taxedAt(b, 9990, 10000)},
 		"a heavier stored tax of a token unmeasured now: no answer": {
 			[]probedTax{probed(0, 100, 100), probed(statusOutOfGas, 0, 0)}, nil, MissTransient, taxedAt(b, 900, 900)},
 		"a heavier stored tax of a token short now: soon": {

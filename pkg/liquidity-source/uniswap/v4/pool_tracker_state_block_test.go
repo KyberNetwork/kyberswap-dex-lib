@@ -136,7 +136,7 @@ func TestBuildExtra_ReadBlockAloneIsNotAChange(t *testing.T) {
 	assert.Equal(t, uint64(250), stateBlockOf(t, string(moved)))
 }
 
-// The tax recheck schedule (tT's nextCheckAt and checkInterval) is the tracker's own, not chain
+// The tax recheck schedule (tT's nextCheckAt, checkInterval and block) is the tracker's own, not chain
 // state: a new one alone is no change, and the Extra returned holds it; a new tax is a change.
 func TestBuildExtra_TaxScheduleAloneIsNotAChange(t *testing.T) {
 	res := func(info *tokentax.TaxInfo) *FetchRPCResult {
@@ -155,6 +155,7 @@ func TestBuildExtra_TaxScheduleAloneIsNotAChange(t *testing.T) {
 
 	for _, at := range []int64{8200, 1000} {
 		info := scheduledTax(untaxed, at, 7200)
+		info.Block = 20 // measured again at a newer block
 		again, changed, err := buildExtra(&BaseHook{}, res(info), nil, prev, 2)
 		require.NoError(t, err)
 		assert.False(t, changed, "next check %d", at)
