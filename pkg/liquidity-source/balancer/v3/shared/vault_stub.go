@@ -45,7 +45,7 @@ var (
 // vaultStubCode is the stub's runtime code bound to the Vault's extension.
 func vaultStubCode(extension common.Address) ([]byte, error) {
 	i := bytes.Index(vaultStubTemplate, common.HexToAddress(VaultStubExtensionPlaceholder).Bytes())
-	if i < 0 || bytes.Index(vaultStubTemplate[i+1:], common.HexToAddress(VaultStubExtensionPlaceholder).Bytes()) >= 0 {
+	if i < 0 || bytes.Contains(vaultStubTemplate[i+1:], common.HexToAddress(VaultStubExtensionPlaceholder).Bytes()) {
 		return nil, errVaultStubTemplate
 	}
 	code := common.CopyBytes(vaultStubTemplate)
