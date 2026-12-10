@@ -112,12 +112,11 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, probeGas, r.Block, uint8(r.Kind), r.Venue, r.Tokens,
 		big.NewInt(probeAmount), quoteSource)
 	if err == nil && len(res.Taxes) == len(r.Tokens) {
-		answer, why, ok := resolve(r.Tokens, res, r.Stored, r.Kind == VenueV4PoolManager,
-			quoteSource != common.Address{})
+		answer, why, ok := resolve(r.Tokens, res, r.Stored, r.Kind == VenueV4PoolManager)
 		if ok {
 			if !SameRates(answer, r.Stored) && r.statusOf(answer.Token, res) == statusFailed {
 				logger.WithFields(logger.Fields{"pool": r.Pool, "token": answer.Token, "kind": r.Kind,
-					"block": r.Block}).Info("token tax: buying the token from the venue reverts, both ways banned")
+					"block": r.Block}).Info("token tax: buying the token from the venue reverts, buy banned")
 			}
 			return r.measuredAt(update(r.Stored, answer, r.Now, r.Config))
 		}
@@ -197,28 +196,24 @@ type probeResult struct {
 }
 
 // resolve turns the probe's result into an answer: the taxed token (the more severe of two), else
-// untaxed when every token was measured. Without one, miss says when to try again: soon when the
+// untaxed when every token was answered. Without one, miss says when to try again: soon when the
 // venue held too little of a token, else after a backoff (a token that ran out of gas, or every
-// token's transfer from the venue reverted: the venue, not a token, may be what fails). A token
-// whose transfer from the venue reverts while another's goes through cannot be bought there: a buy
-// ban, and a sell ban, its sell never run; rechecked as any tax is, so buys opened later are seen.
-// A stored tax more severe than the answer, of a token probed but not measured this run, makes it
-// no answer: the stored tax stands until its token is measured again.
+// token's transfer from the venue reverted: the venue, not a token, may be what fails). A stored tax
+// more severe than the answer, of a token probed but not answered this run, makes it no answer: the
+// stored tax stands until its token is answered again.
 //
-// A sell that hit the venue's lock (SELL_LOCKED) was not measured:
-//   - lockedInSwap: a swap runs inside the lock the probe ran in, as a V4 swap runs in its
-//     PoolManager's unlock, so the sell reverts in the swap too: a ban.
-//   - outOfLockTried: the probe was to buy the token for real and sell it out of the pair's lock
-//     (a quote source), and could not: only the token's measured stored sell rate stands, while its
-//     buy rate is unchanged; else a ban, the buy rate kept.
-//   - else (the sell is only ever run in the lock): the sell is taken as the buy, as Uniswap's
-//     detector takes it; the token's stored sell rate stands if higher while the buy rate is
-//     unchanged or none (a sell-only tax); with no buy tax and no stored sell, a ban.
-//
-// A sell rate measured (a sell run, or one that reverted in the swap's own lock) is marked
-// SellMeasured; one taken as the buy rate, or a ban for want of a measurement, is not.
-func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap,
-	outOfLockTried bool) (*TaxInfo, missReason, bool) {
+// Only what the probe observed is recorded; a rate it did not observe is untaxed, as a pool without
+// tax tracking is quoted: a tax missed is improved on later, a wrong one misquotes every swap.
+//   - A sell that reverted (SELL_REVERTED), or that hit the lock a V4 swap runs in too (lockedInSwap:
+//     the swap pays the PoolManager inside its unlock): a 100% sell tax.
+//   - A token the venue cannot send while it sends another (FAILED): buying it reverts, a 100% buy
+//     tax, rechecked as any tax is, so buys opened later are seen.
+//   - A sell not run: a FAILED token's, one that hit a pair's lock (SELL_LOCKED: the contract
+//     reports the buy rate for it), or after a 100% buy (nothing received to sell). The token's
+//     measured stored sell rate stands while its buy rate is unchanged or none (a sell-only tax);
+//     else the sell is untaxed. Only a sell observed, or such a stored one, is SellMeasured.
+func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap bool) (*TaxInfo, missReason,
+	bool) {
 	var worst *TaxInfo
 	allMeasured, soon, storedMeasured := true, false, false
 	storedTaxed := stored != nil && isNonzeroTax(*stored) && slices.ContainsFunc(tokens, func(t common.Address) bool {
@@ -238,7 +233,7 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 				allMeasured = false
 				continue
 			}
-			tax.BuyBps, tax.SellBps = bignumber.BasisPoint, bignumber.BasisPoint // the venue sends another token
+			tax.BuyBps = bignumber.BasisPoint // the venue sends another token, not this one
 		case statusVenueShort:
 			allMeasured, soon = false, true
 			continue
@@ -249,25 +244,13 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 		buy, sell := uint256.MustFromBig(tax.BuyBps), uint256.MustFromBig(tax.SellBps) // ABI uint256
 		token := hexutil.Encode(tokens[i][:])
 		isStored := storedTaxed && stored.Token == token
-		storedBuy, storedSell := big256.U0, big256.U0
-		if isStored {
-			storedBuy, storedSell = bpsOf(stored.BuyTaxBps), bpsOf(stored.SellTaxBps)
-		}
-		measured := tax.Status != statusSellLocked && tax.Status != statusFailed
-		if tax.Status == statusSellLocked {
-			switch {
-			case outOfLockTried:
-				if isStored && stored.SellMeasured && !storedSell.IsZero() && buy.Eq(storedBuy) {
-					sell.Set(storedSell)
-					measured = true
-				} else {
-					sell.Set(big256.UBasisPoint)
-				}
-			case buy.IsZero() && storedSell.IsZero():
-				sell.Set(big256.UBasisPoint)
-			case (buy.IsZero() || buy.Eq(storedBuy)) && !storedSell.IsZero() && !storedSell.Lt(sell):
-				sell.Set(storedSell)
-				measured = stored.SellMeasured
+		measured := tax.Status == statusSellReverted || tax.Status == statusMeasured && buy.Lt(big256.UBasisPoint)
+		if !measured {
+			sell.Clear()
+			if isStored && stored.SellMeasured && !bpsOf(stored.SellTaxBps).IsZero() &&
+				(buy.IsZero() || buy.Eq(bpsOf(stored.BuyTaxBps))) {
+				sell.Set(stored.SellTaxBps)
+				measured = true
 			}
 		}
 		storedMeasured = storedMeasured || isStored

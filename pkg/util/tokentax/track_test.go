@@ -30,75 +30,86 @@ func TestResolve(t *testing.T) {
 		return &TaxInfo{Token: token, BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell), Checked: true,
 			SellMeasured: true}
 	}
-	guessedAt := func(token string, buy, sell uint64) *TaxInfo { // the sell rate not measured, or a record older than the mark
+	unmeasured := func(token string, buy, sell uint64) *TaxInfo { // the sell rate not observed, or a record older than the mark
 		info := taxedAt(token, buy, sell)
 		info.SellMeasured = false
 		return info
 	}
 	const a, b = "0x00000000000000000000000000000000000000a0", "0x00000000000000000000000000000000000000b0"
+	older := &TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), SellTaxBps: uint256.NewInt(400), Checked: true, TaxCheckVersion: 1}
 	for name, tc := range map[string]struct {
 		taxes  []probedTax
 		want   *TaxInfo
 		miss   missReason
 		stored *TaxInfo
 	}{
-		"both measured untaxed":              {[]probedTax{probed(0, 0, 0), probed(0, 0, 0)}, untaxed, 0, nil},
-		"the taxed token":                    {[]probedTax{probed(0, 0, 0), probed(0, 100, 300)}, taxedAt(b, 100, 300), 0, nil},
-		"sell reverted is a 100% sell tax":   {[]probedTax{probed(0, 0, 0), probed(1, 0, 10000)}, taxedAt(b, 0, 10000), 0, nil},
-		"a taxed token beats one out of gas": {[]probedTax{probed(statusOutOfGas, 0, 0), probed(0, 100, 100)}, taxedAt(b, 100, 100), 0, nil},
-		"a token the venue cannot send, the other sent: banned both ways": {[]probedTax{probed(2, 0, 0), probed(0, 100, 100)},
-			guessedAt(a, 10000, 10000), 0, nil},
-		"a token the venue cannot send beside a sell locked: banned": {[]probedTax{probed(statusSellLocked, 300, 300), probed(2, 0, 0)},
-			guessedAt(b, 10000, 10000), 0, nil},
-		"every token the venue cannot send: the venue may fail, backed off": {[]probedTax{probed(2, 0, 0), probed(2, 0, 0)},
-			nil, missTransient, nil},
-		"a token the venue cannot send beside a sell reverted: banned, the buy breaks the tie": {
-			[]probedTax{probed(statusSellReverted, 0, 10000), probed(2, 0, 0)}, guessedAt(b, 10000, 10000), 0, nil},
-		"a token the venue cannot send beside one out of gas: no proof the venue works": {
-			[]probedTax{probed(2, 0, 0), probed(statusOutOfGas, 0, 0)}, nil, missTransient, nil},
-		"a token the venue cannot send, its measured 100% buy stored: the ban, unmeasured": {
-			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, guessedAt(a, 10000, 10000), 0, taxedAt(a, 10000, 10000)},
-		"a token the venue cannot send beside one short: soon": {[]probedTax{probed(2, 0, 0), probed(statusVenueShort, 0, 0)},
-			nil, missSoon, nil},
-		"a stored tax of the token the venue cannot send: the ban": {[]probedTax{probed(2, 0, 0), probed(0, 0, 0)},
-			guessedAt(a, 10000, 10000), 0, taxedAt(a, 300, 300)},
+		"both measured untaxed":               {[]probedTax{probed(0, 0, 0), probed(0, 0, 0)}, untaxed, 0, nil},
+		"the taxed token":                     {[]probedTax{probed(0, 0, 0), probed(0, 100, 300)}, taxedAt(b, 100, 300), 0, nil},
+		"sell reverted is a 100% sell tax":    {[]probedTax{probed(0, 0, 0), probed(1, 0, 10000)}, taxedAt(b, 0, 10000), 0, nil},
+		"a taxed token beats one out of gas":  {[]probedTax{probed(statusOutOfGas, 0, 0), probed(0, 100, 100)}, taxedAt(b, 100, 100), 0, nil},
 		"of two taxed tokens the more severe": {[]probedTax{probed(0, 500, 500), probed(1, 0, 10000)}, taxedAt(b, 0, 10000), 0, nil},
 		"of two taxed tokens the higher rate": {[]probedTax{probed(0, 700, 0), probed(0, 300, 300)}, taxedAt(a, 700, 0), 0, nil},
-		"a reverting transfer beside an untaxed token (buy disabled): banned both ways": {
-			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, guessedAt(a, 10000, 10000), 0, nil},
-		"out of gas: backed off":         {[]probedTax{probed(0, 0, 0), probed(statusOutOfGas, 0, 0)}, nil, missTransient, nil},
-		"sell locked: sell taken as buy": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, guessedAt(b, 400, 400), 0, nil},
-		"sell locked with no buy tax, nothing stored: a ban": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)},
-			guessedAt(b, 0, 10000), 0, nil},
-		"sell locked, no buy tax, its tax stored: buy 0, the stored sell": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 0, 400), 0, taxedAt(b, 400, 400)},
-		"sell locked, no buy tax, another token's tax stored: a ban": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, guessedAt(b, 0, 10000), 0, taxedAt(a, 400, 400)},
+		"out of gas: backed off":              {[]probedTax{probed(0, 0, 0), probed(statusOutOfGas, 0, 0)}, nil, missTransient, nil},
 		"the venue holds too little: soon": {[]probedTax{probed(statusOutOfGas, 0, 0), probed(statusVenueShort, 0, 0)},
 			nil, missSoon, nil},
-		"sell locked, its higher sell stored: the buy, the stored sell": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 900), 0, taxedAt(b, 300, 900)},
-		"sell locked, its buy changed: sell taken as buy, the stored sell dropped": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, guessedAt(b, 300, 300), 0, taxedAt(b, 2500, 2500)},
-		"sell locked, a ban stored at the same buy: the ban stands": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 100, 100)}, taxedAt(b, 100, 10000), 0, taxedAt(b, 100, 10000)},
-		"sell locked, a sell-only tax adds a buy tax: a new setting, sell taken as buy": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, guessedAt(b, 300, 300), 0, taxedAt(b, 0, 900)},
-		"sell locked, its buy changed from a ban: sell taken as buy": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, guessedAt(b, 300, 300), 0, taxedAt(b, 100, 10000)},
-		"sell locked, its measured sell equal to the buy: still measured": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 400), 0, taxedAt(b, 400, 400)},
-		"sell locked, its lower sell stored: sell taken as buy": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, guessedAt(b, 300, 300), 0, taxedAt(b, 100, 100)},
-		"sell locked, a guessed higher sell stored: carried, still guessed": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, guessedAt(b, 300, 900), 0, guessedAt(b, 300, 900)},
-		"sell locked, no buy tax, its buy alone stored: a ban": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, guessedAt(b, 0, 10000), 0, taxedAt(b, 400, 0)},
-		"sell locked, no buy tax, its stored sell nil: a ban": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, guessedAt(b, 0, 10000), 0,
-			&TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), Checked: true}},
+		"a 100% buy, nothing to sell: the sell untaxed": {[]probedTax{probed(0, 0, 0), probed(0, 10000, 10000)},
+			unmeasured(b, 10000, 0), 0, nil},
 		"a sell measured on a short sample replaces a stored ban": {
 			[]probedTax{probed(0, 0, 0), probed(0, 9990, 50)}, taxedAt(b, 9990, 50), 0, taxedAt(b, 9990, 10000)},
+
+		// The venue cannot send a token (FAILED): buying it reverts; its sell is never run.
+		"a token the venue cannot send beside an untaxed one (buy disabled): the buy banned, the sell untaxed": {
+			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, unmeasured(a, 10000, 0), 0, nil},
+		"a token the venue cannot send beside a taxed one: the buy ban is the more severe": {
+			[]probedTax{probed(2, 0, 0), probed(0, 100, 100)}, unmeasured(a, 10000, 0), 0, nil},
+		"a token the venue cannot send beside a sell locked: banned": {[]probedTax{probed(statusSellLocked, 300, 300), probed(2, 0, 0)},
+			unmeasured(b, 10000, 0), 0, nil},
+		"a token the venue cannot send beside a sell reverted: the sell ban, then the buy ban": {
+			[]probedTax{probed(statusSellReverted, 0, 10000), probed(2, 0, 0)}, taxedAt(a, 0, 10000), 0, nil},
+		"every token the venue cannot send: the venue may fail, backed off": {[]probedTax{probed(2, 0, 0), probed(2, 0, 0)},
+			nil, missTransient, nil},
+		"a token the venue cannot send beside one out of gas: no proof the venue works": {
+			[]probedTax{probed(2, 0, 0), probed(statusOutOfGas, 0, 0)}, nil, missTransient, nil},
+		"a token the venue cannot send beside one short: soon": {[]probedTax{probed(2, 0, 0), probed(statusVenueShort, 0, 0)},
+			nil, missSoon, nil},
+		"a token the venue cannot send, its tax stored at another buy: the buy banned, the sell untaxed": {
+			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, unmeasured(a, 10000, 0), 0, taxedAt(a, 300, 300)},
+		"a token the venue cannot send, a measured sell at its 100% buy stored: kept": {
+			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, taxedAt(a, 10000, 2000), 0, taxedAt(a, 10000, 2000)},
+
+		// A sell that hit the pair's lock (SELL_LOCKED) is not run: never guessed from the buy.
+		"sell locked: the buy, the sell untaxed": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)},
+			unmeasured(b, 400, 0), 0, nil},
+		"sell locked with no buy tax, nothing stored: untaxed": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)},
+			untaxed, 0, nil},
+		"sell locked, no buy tax, its measured tax stored: buy 0, the stored sell": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 0, 400), 0, taxedAt(b, 400, 400)},
+		"sell locked, no buy tax, another token's tax stored: untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(a, 400, 400)},
+		"sell locked, its measured higher sell at the same buy: kept": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 900), 0, taxedAt(b, 300, 900)},
+		"sell locked, its measured lower sell at the same buy: kept": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 100), 0, taxedAt(b, 400, 100)},
+		"sell locked, its measured sell equal to the buy: kept": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 400), 0, taxedAt(b, 400, 400)},
+		"sell locked, a ban measured at the same buy: kept": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 100, 100)}, taxedAt(b, 100, 10000), 0, taxedAt(b, 100, 10000)},
+		"sell locked, its buy changed: the sell untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, unmeasured(b, 300, 0), 0, taxedAt(b, 2500, 2500)},
+		"sell locked, a sell-only tax adds a buy tax: the sell untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, unmeasured(b, 300, 0), 0, taxedAt(b, 0, 900)},
+		"sell locked, its measured sell 0: the sell untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, unmeasured(b, 400, 0), 0, taxedAt(b, 400, 0)},
+		"sell locked, a sell not measured stored: the sell untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, unmeasured(b, 300, 0), 0, unmeasured(b, 300, 900)},
+		"sell locked, a record older than the mark: the sell untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, unmeasured(b, 400, 0), 0, older},
+		"sell locked, no buy tax, its buy alone stored: untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(b, 400, 0)},
+		"measured out of the lock: as measured": {[]probedTax{probed(0, 0, 0), probed(0, 400, 900)}, taxedAt(b, 400, 900), 0,
+			unmeasured(b, 400, 400)},
+
+		// A stored tax of a token not answered this run.
 		"a heavier stored tax of a token unmeasured now: no answer": {
 			[]probedTax{probed(0, 100, 100), probed(statusOutOfGas, 0, 0)}, nil, missTransient, taxedAt(b, 900, 900)},
 		"a heavier stored tax of a token short now: soon": {
@@ -111,39 +122,15 @@ func TestResolve(t *testing.T) {
 			[]probedTax{probed(0, 100, 100), probed(statusOutOfGas, 0, 0)}, taxedAt(a, 100, 100), 0,
 			taxedAt("0x00000000000000000000000000000000000000c0", 900, 900)},
 	} {
-		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored, false, false)
+		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored, false)
 		assert.Equal(t, tc.want, got, name)
 		assert.Equal(t, tc.want != nil, ok, name)
 		assert.Equal(t, tc.miss, miss, name)
 	}
 
-	// With a quote source the probe was to sell out of the pair's lock: a sell locked still is
-	// unmeasured, so only the token's measured sell stands, at an unchanged buy; else a ban.
-	for name, tc := range map[string]struct {
-		taxes  []probedTax
-		stored *TaxInfo
-		want   *TaxInfo
-	}{
-		"nothing stored: a ban, the buy kept":                              {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, nil, guessedAt(b, 400, 10000)},
-		"its measured sell at the same buy":                                {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 900), taxedAt(b, 400, 900)},
-		"its measured lower sell at the same buy":                          {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 100), taxedAt(b, 400, 100)},
-		"its measured sell, the buy changed":                               {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 500, 500)}, taxedAt(b, 400, 900), guessedAt(b, 500, 10000)},
-		"its measured sell 0 at the same buy":                              {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 0), guessedAt(b, 400, 10000)},
-		"its guessed sell at the same buy":                                 {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, guessedAt(b, 400, 400), guessedAt(b, 400, 10000)},
-		"a token the venue cannot send, a measured sell at its buy stored": {[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, taxedAt(a, 10000, 2000), guessedAt(a, 10000, 10000)},
-		"a record older than the mark":                                     {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, &TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), SellTaxBps: uint256.NewInt(400), Checked: true, TaxCheckVersion: 1}, guessedAt(b, 400, 10000)},
-		"no buy tax, its measured sell":                                    {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 0, 500), taxedAt(b, 0, 500)},
-		"measured out of the lock: as measured":                            {[]probedTax{probed(0, 0, 0), probed(0, 400, 900)}, guessedAt(b, 400, 400), taxedAt(b, 400, 900)},
-	} {
-		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored, false, true)
-		assert.Equal(t, tc.want, got, name)
-		assert.True(t, ok, name)
-		assert.Zero(t, miss, name)
-	}
-
 	// A lone token the venue cannot send (a V4 pool of the native currency and one token): nothing
 	// shows the venue works, so no answer.
-	got, miss, ok := resolve(tokens[:1], probeResult{Taxes: []probedTax{probed(2, 0, 0)}}, nil, true, false)
+	got, miss, ok := resolve(tokens[:1], probeResult{Taxes: []probedTax{probed(2, 0, 0)}}, nil, true)
 	assert.Nil(t, got)
 	assert.False(t, ok)
 	assert.Equal(t, missTransient, miss)
@@ -159,7 +146,7 @@ func TestResolve(t *testing.T) {
 		"no buy tax, a lower sell stored":  {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 400, 900), taxedAt(b, 0, 10000)},
 		"the other token measured untaxed": {[]probedTax{probed(statusSellLocked, 0, 0), probed(0, 0, 0)}, nil, taxedAt(a, 0, 10000)},
 	} {
-		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored, true, false)
+		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored, true)
 		assert.Equal(t, tc.want, got, name)
 		assert.True(t, ok, name)
 		assert.Zero(t, miss, name)
@@ -292,7 +279,7 @@ func TestTrack(t *testing.T) {
 		}
 	})
 
-	t.Run("a sell locked: a ban in a PoolManager; in a pair, the buy rate, or a ban with a quote source", func(t *testing.T) {
+	t.Run("a sell locked: a ban in a PoolManager, where the swap reverts too; in a pair, untaxed", func(t *testing.T) {
 		b := "0x00000000000000000000000000000000000000b0"
 		for name, tc := range map[string]struct {
 			kind        VenueKind
@@ -301,8 +288,8 @@ func TestTrack(t *testing.T) {
 			guessed     bool
 		}{
 			"PoolManager":              {VenueV4PoolManager, "", 10000, false},
-			"pair":                     {VenueV2Pair, "", 400, true},
-			"pair with a quote source": {VenueV2Pair, "0x000000000004444c5dc75cB358380D2e3dE08A90", 10000, true},
+			"pair":                     {VenueV2Pair, "", 0, true},
+			"pair with a quote source": {VenueV2Pair, "0x000000000004444c5dc75cB358380D2e3dE08A90", 0, true},
 		} {
 			_, caller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(statusSellLocked, 400, 400)))
 			cfg := on
@@ -355,9 +342,9 @@ func TestTrack(t *testing.T) {
 		"a failed call keeps a tax, hourly":     {cfg: on, stored: scheduledTax(taxed(100), now, 2*hour), answer: failed, want: scheduledTax(taxed(100), now+hour, hour)},
 		"a failed call backs off when untaxed":  {cfg: on, stored: scheduledTax(untaxed, now, 2*hour), answer: failed, want: scheduledTax(untaxed, now+4*hour, 4*hour)},
 		"a failed call on a new pool":           {cfg: on, answer: failed, want: scheduledTax(TaxInfo{}, now+hour, hour)},
-		"a reverting transfer, the other sent: banned, hourly": {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(2, 0, 0)),
+		"a reverting transfer, the other sent: the buy banned, hourly": {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(2, 0, 0)),
 			want: scheduledTax(TaxInfo{Token: "0x00000000000000000000000000000000000000b0", BuyTaxBps: uint256.NewInt(10000),
-				SellTaxBps: uint256.NewInt(10000), Checked: true, Block: 100}, now+hour, hour)},
+				SellTaxBps: uint256.NewInt(0), Checked: true, Block: 100}, now+hour, hour)},
 		"every transfer reverts: an hour":      {cfg: on, answer: probeAnswer(t, probed(2, 0, 0), probed(2, 0, 0)), want: scheduledTax(TaxInfo{}, now+hour, hour)},
 		"the venue holds too little: a minute": {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(statusVenueShort, 0, 0)), want: scheduledTax(TaxInfo{}, now+SoonCheckInterval, SoonCheckInterval)},
 		"the configured intervals": {cfg: Config{Enabled: lo.ToPtr(true), MinInterval: durationjson.Duration{Duration: 10 * time.Minute},
