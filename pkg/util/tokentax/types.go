@@ -1,7 +1,7 @@
 // Package tokentax measures, schedules and prices a pool's token transfer tax, the same way for
 // every AMM family: a deployless probe measures the tax against the venue a swap transfers with
-// (Track), the answer is kept in the pool's Extra as TaxInfo with when to measure it again (Plan,
-// Update, Missed), and a simulator prices it around its own untaxed quote (CalcAmountOut,
+// (Track), the answer is kept in the pool's Extra as TaxInfo with when to measure it again (plan,
+// update, missed), and a simulator prices it around its own untaxed quote (CalcAmountOut,
 // CalcAmountIn).
 package tokentax
 
@@ -17,9 +17,9 @@ type TaxInfo struct {
 	SellTaxBps *uint256.Int `json:"sellTax,omitempty"`
 	Checked    bool         `json:"checked,omitempty"`
 	// TaxCheckVersion marks which mechanism last wrote this TaxInfo; one below CheckVersion is
-	// measured again (see Plan).
+	// measured again (see plan).
 	TaxCheckVersion int `json:"taxCheckVersion,omitempty"`
-	// NextCheckAt is the unix time from which the tax is probed again (see Plan), CheckInterval the
+	// NextCheckAt is the unix time from which the tax is probed again (see plan), CheckInterval the
 	// wait, in seconds, that set it. Checked=false with a NextCheckAt: probed, no answer yet.
 	NextCheckAt   int64 `json:"nextCheckAt,omitempty"`
 	CheckInterval int64 `json:"checkInterval,omitempty"`
@@ -27,6 +27,9 @@ type TaxInfo struct {
 	// the pool was seen at (0: unknown). It never goes back: a read behind it (a lagging node) neither
 	// probes nor moves the schedule (see Track).
 	Block uint64 `json:"block,omitempty"`
+	// SellGuessed marks a sell rate the probe did not measure: taken as the buy rate, or a ban, when
+	// the sell could only run in the venue's lock (see resolve).
+	SellGuessed bool `json:"sellGuessed,omitempty"`
 }
 
 // Handler applies normalized transfer tax around the AMM calculation. Its zero value is a no-op

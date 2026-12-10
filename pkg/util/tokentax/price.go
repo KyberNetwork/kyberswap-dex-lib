@@ -6,7 +6,6 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // Taxed is what a taxed swap moves at the pool, for its SwapInfo and UpdateBalance: the input
@@ -19,7 +18,8 @@ type Taxed struct {
 // CalcAmountOut prices a swap through quote, the pool's own untaxed exact-in quote: the input less
 // its sell tax goes in, and the output comes out less its buy tax. That is how a swap runs when the
 // pool is paid before it pays out (a V2 pair, a V4 PoolManager settled first, a V3 pool through a
-// fee-on-transfer path). A swap neither side of which is taxed is quote's, untouched.
+// fee-on-transfer path). A swap neither side of which is taxed is quote's, untouched. Taxed never
+// shares an integer with param or the result.
 func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 	quote func(pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error)) (*pool.CalcAmountOutResult, Taxed, error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
@@ -28,21 +28,29 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 		res, err := quote(param)
 		return res, Taxed{}, err
 	}
-	if h.Blocked(tokenIn, tokenOut) {
+	if blocked(sellTax, h.SellTaxBps) || blocked(buyTax, h.BuyTaxBps) {
 		return nil, Taxed{}, ErrTokenTaxed
 	}
-
-	amountIn, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	if !positive(param.TokenAmountIn.Amount) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-	effectiveAmountIn := h.ApplySellTax(tokenIn, amountIn)
-	if effectiveAmountIn.IsZero() {
-		return nil, Taxed{}, ErrTokenTaxed
+
+	var taxed Taxed
+	if sellTax {
+		var amountIn uint256.Int
+		if amountIn.SetFromBig(param.TokenAmountIn.Amount) {
+			return nil, Taxed{}, ErrInvalidAmount
+		}
+		if deductTax(&amountIn, &amountIn, h.SellTaxBps).IsZero() {
+			return nil, Taxed{}, ErrTokenTaxed
+		}
+		param.TokenAmountIn = pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig(),
+			AmountUsd: param.TokenAmountIn.AmountUsd}
+		taxed.EffectiveAmountIn = amountIn.ToBig()
+	} else {
+		taxed.EffectiveAmountIn = new(big.Int).Set(param.TokenAmountIn.Amount)
 	}
 
-	param.TokenAmountIn = pool.TokenAmount{Token: tokenIn, Amount: effectiveAmountIn.ToBig(),
-		AmountUsd: param.TokenAmountIn.AmountUsd}
 	result, err := quote(param)
 	if err != nil {
 		return nil, Taxed{}, err
@@ -52,27 +60,26 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 		return nil, Taxed{}, ErrTaxedPartialFill
 	}
 
-	grossAmountOut, overflow := uint256.FromBig(result.TokenAmountOut.Amount)
-	if overflow {
+	grossAmountOut := result.TokenAmountOut.Amount
+	if !positive(grossAmountOut) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-	amountOut := h.ApplyBuyTax(tokenOut, grossAmountOut)
-	if amountOut.IsZero() {
-		if buyTax {
-			return nil, Taxed{}, ErrTokenTaxed
-		}
+	var amountOut uint256.Int
+	if amountOut.SetFromBig(grossAmountOut) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-
-	taxed := Taxed{EffectiveAmountIn: effectiveAmountIn.ToBig(), // its own, not the one quote was given
-		GrossAmountOut: result.TokenAmountOut.Amount}
+	if buyTax && deductTax(&amountOut, &amountOut, h.BuyTaxBps).IsZero() {
+		return nil, Taxed{}, ErrTokenTaxed
+	}
+	taxed.GrossAmountOut = grossAmountOut // the result's own, replaced below
 	result.TokenAmountOut = &pool.TokenAmount{Token: result.TokenAmountOut.Token, Amount: amountOut.ToBig()}
 	return result, taxed, nil
 }
 
 // CalcAmountIn is the inverse of CalcAmountOut through quote, the pool's own untaxed exact-out
 // quote: the output grossed up for its buy tax goes in, and the input it needs comes out grossed up
-// for its sell tax, each the least that covers.
+// for its sell tax, each the least that covers. Taxed never shares an integer with param or the
+// result.
 func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 	quote func(pool.CalcAmountInParams) (*pool.CalcAmountInResult, error)) (*pool.CalcAmountInResult, Taxed, error) {
 	tokenIn, tokenOut := param.TokenIn, param.TokenAmountOut.Token
@@ -81,21 +88,27 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 		res, err := quote(param)
 		return res, Taxed{}, err
 	}
-	if h.Blocked(tokenIn, tokenOut) {
+	if blocked(sellTax, h.SellTaxBps) || blocked(buyTax, h.BuyTaxBps) {
 		return nil, Taxed{}, ErrTokenTaxed
 	}
-
-	amountOut, overflow := uint256.FromBig(param.TokenAmountOut.Amount)
-	if overflow || amountOut.Sign() <= 0 {
-		return nil, Taxed{}, ErrInvalidAmount
-	}
-	grossAmountOut := h.GrossUpBuyTax(tokenOut, amountOut)
-	if grossAmountOut.Eq(big256.UMax) { // past uint256
+	if !positive(param.TokenAmountOut.Amount) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
 
-	param.TokenAmountOut = pool.TokenAmount{Token: tokenOut, Amount: grossAmountOut.ToBig(),
-		AmountUsd: param.TokenAmountOut.AmountUsd}
+	var taxed Taxed
+	if buyTax {
+		var amountOut uint256.Int
+		if amountOut.SetFromBig(param.TokenAmountOut.Amount) ||
+			!grossUpTax(&amountOut, &amountOut, h.BuyTaxBps) {
+			return nil, Taxed{}, ErrInvalidAmount
+		}
+		param.TokenAmountOut = pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig(),
+			AmountUsd: param.TokenAmountOut.AmountUsd}
+		taxed.GrossAmountOut = amountOut.ToBig()
+	} else {
+		taxed.GrossAmountOut = new(big.Int).Set(param.TokenAmountOut.Amount)
+	}
+
 	result, err := quote(param)
 	if err != nil {
 		return nil, Taxed{}, err
@@ -105,17 +118,20 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 		return nil, Taxed{}, ErrTaxedPartialFill
 	}
 
-	effectiveAmountIn, overflow := uint256.FromBig(result.TokenAmountIn.Amount)
-	if overflow {
+	effectiveAmountIn := result.TokenAmountIn.Amount
+	if effectiveAmountIn == nil || effectiveAmountIn.Sign() < 0 {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-	amountIn := h.GrossUpSellTax(tokenIn, effectiveAmountIn)
-	if amountIn.Eq(big256.UMax) {
+	var amountIn uint256.Int
+	if amountIn.SetFromBig(effectiveAmountIn) || sellTax && !grossUpTax(&amountIn, &amountIn, h.SellTaxBps) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-
-	taxed := Taxed{EffectiveAmountIn: result.TokenAmountIn.Amount,
-		GrossAmountOut: grossAmountOut.ToBig()} // its own, not the one quote was given
+	taxed.EffectiveAmountIn = effectiveAmountIn // the result's own, replaced below
 	result.TokenAmountIn = &pool.TokenAmount{Token: result.TokenAmountIn.Token, Amount: amountIn.ToBig()}
 	return result, taxed, nil
+}
+
+// positive reports a set amount above zero: a negative one would read as a huge uint256.
+func positive(amount *big.Int) bool {
+	return amount != nil && amount.Sign() > 0
 }

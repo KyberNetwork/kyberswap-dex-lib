@@ -15,9 +15,6 @@ import (
 
 // CalcAmountOut quotes amountIn, net of a sell tax, through the pool, and the output net of a buy tax.
 func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	if !p.taxHandler.Taxes(param.TokenAmountIn.Token, param.TokenOut) {
-		return p.calcAmountOut(param)
-	}
 	res, taxed, err := tokentax.CalcAmountOut(p.taxHandler, param, p.calcAmountOut)
 	if err != nil || taxed.EffectiveAmountIn == nil {
 		return res, err
@@ -34,9 +31,6 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 // CalcAmountIn is the inverse of CalcAmountOut: the output grossed up for a buy tax goes through the
 // pool's exact-out quote, and the input it needs is grossed up for a sell tax.
 func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	if !p.taxHandler.Taxes(param.TokenIn, param.TokenAmountOut.Token) {
-		return p.calcAmountIn(param)
-	}
 	res, taxed, err := tokentax.CalcAmountIn(p.taxHandler, param, p.calcAmountIn)
 	if err != nil || taxed.EffectiveAmountIn == nil {
 		return res, err

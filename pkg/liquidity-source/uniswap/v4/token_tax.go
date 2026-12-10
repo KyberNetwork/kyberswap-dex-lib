@@ -58,11 +58,7 @@ func (t *PoolTracker) trackTokenTax(ctx context.Context, p *entity.Pool, exchang
 		}
 		tokens = append(tokens, common.HexToAddress(token.Address))
 	}
-	var caller tokentax.Caller
-	if c := t.ethrpcClient.GetETHClient(); c != nil {
-		caller = c
-	}
-	return tokentax.Track(ctx, caller, tokentax.Request{Pool: p.Address, Stored: storedTaxInfo(p),
+	return tokentax.Track(ctx, t.ethrpcClient.GetETHClient(), tokentax.Request{Pool: p.Address, Stored: storedTaxInfo(p),
 		Kind: tokentax.VenueV4PoolManager, Venue: *poolManager, Tokens: tokens, Block: block, Now: now,
 		Overrides: overrides, Seen: max(p.BlockNumber, tickspkg.TicksBasedStateBlockOf(p.Extra)),
 		Config: t.config.TokenTax})

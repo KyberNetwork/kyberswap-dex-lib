@@ -5,6 +5,9 @@ import (
 
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 func TestNewHandler(t *testing.T) {
@@ -20,39 +23,55 @@ func TestNewHandler(t *testing.T) {
 	assert.Equal(t, Handler{}, NewHandler(nil))
 }
 
+// deducted and grossedUp are deductTax and grossUpTax into a new integer.
+func deducted(amount, tax *uint256.Int) *uint256.Int { return deductTax(new(uint256.Int), amount, tax) }
+
+func grossedUp(net, tax *uint256.Int) (*uint256.Int, bool) {
+	var z uint256.Int
+	ok := grossUpTax(&z, net, tax)
+	return &z, ok
+}
+
 // TestGrossUpIsLeast: the gross-up is the least amount that delivers the net after the tax.
 func TestGrossUpIsLeast(t *testing.T) {
 	t.Parallel()
 	for _, bps := range []uint64{1, 100, 300, 3333, 9999} {
 		tax := uint256.NewInt(bps)
 		for net := uint64(0); net < 3000; net++ {
-			gross := grossUpTax(uint256.NewInt(net), tax)
-			assert.GreaterOrEqual(t, deductTax(gross, tax).Uint64(), net, "tax %d net %d", bps, net)
+			gross, ok := grossedUp(uint256.NewInt(net), tax)
+			require.True(t, ok)
+			assert.GreaterOrEqual(t, deducted(gross, tax).Uint64(), net, "tax %d net %d", bps, net)
 			if net > 0 {
-				assert.Less(t, deductTax(new(uint256.Int).SubUint64(gross, 1), tax).Uint64(), net, "tax %d net %d", bps, net)
+				assert.Less(t, deducted(new(uint256.Int).SubUint64(gross, 1), tax).Uint64(), net, "tax %d net %d", bps, net)
 			}
 		}
 	}
 }
 
 // TestTaxMathDoesNotWrap: amounts near 2^256 are taxed in full precision, and a gross-up past
-// 2^256, or under a 100% tax, is MaxUint256.
+// 2^256, or under a 100% tax, fails; the destination may be the input.
 func TestTaxMathDoesNotWrap(t *testing.T) {
 	t.Parallel()
 	huge := new(uint256.Int).Lsh(uint256.NewInt(1), 250)
 	tax := uint256.NewInt(100)
 	want := new(uint256.Int).Sub(huge, new(uint256.Int).Div(huge, uint256.NewInt(100)))
-	assert.Equal(t, want, deductTax(huge, tax))
-	assert.True(t, deductTax(huge, uint256.NewInt(10000)).IsZero())
+	assert.Equal(t, want, deducted(huge, tax))
+	assert.True(t, deducted(huge, uint256.NewInt(10000)).IsZero())
+	inPlace := new(uint256.Int).Set(huge)
+	assert.Equal(t, want, deductTax(inPlace, inPlace, tax))
 
-	max := new(uint256.Int).SetAllOne()
-	assert.Equal(t, max, grossUpTax(new(uint256.Int).Sub(max, uint256.NewInt(7)), tax))
+	_, ok := grossedUp(new(uint256.Int).Sub(big256.UMax, uint256.NewInt(7)), tax)
+	assert.False(t, ok)
 	fits := new(uint256.Int).Lsh(uint256.NewInt(1), 255) // (2^255-1)*10000/9900+1 is below 2^256
-	gross := grossUpTax(fits, tax)
-	assert.False(t, gross.Eq(max))
-	assert.True(t, deductTax(gross, tax).Cmp(fits) >= 0)
-	assert.True(t, deductTax(new(uint256.Int).SubUint64(gross, 1), tax).Lt(fits))
-	assert.Equal(t, max, grossUpTax(uint256.NewInt(5), uint256.NewInt(10000)))
+	gross, ok := grossedUp(fits, tax)
+	require.True(t, ok)
+	assert.True(t, deducted(gross, tax).Cmp(fits) >= 0)
+	assert.True(t, deducted(new(uint256.Int).SubUint64(gross, 1), tax).Lt(fits))
+	inPlace.Set(fits)
+	require.True(t, grossUpTax(inPlace, inPlace, tax))
+	assert.Equal(t, gross, inPlace)
+	_, ok = grossedUp(uint256.NewInt(5), uint256.NewInt(10000))
+	assert.False(t, ok)
 }
 
 func TestBlocked(t *testing.T) {

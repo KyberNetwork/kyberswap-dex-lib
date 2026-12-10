@@ -36,11 +36,7 @@ func (d *PoolTracker) trackTokenTax(ctx context.Context, p entity.Pool, extra Ex
 	if !d.config.TokenTax.On(taxOnByDefault[d.config.ChainID]) || len(p.Tokens) != 2 {
 		return nil
 	}
-	var caller tokentax.Caller
-	if c := d.ethrpcClient.GetETHClient(); c != nil {
-		caller = c
-	}
-	return tokentax.Track(ctx, caller, tokentax.Request{Pool: p.Address, Stored: extra.TaxInfo,
+	return tokentax.Track(ctx, d.ethrpcClient.GetETHClient(), tokentax.Request{Pool: p.Address, Stored: extra.TaxInfo,
 		Kind: tokentax.VenueV2Pair, Venue: common.HexToAddress(p.Address),
 		Tokens: []common.Address{common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)},
 		Block:  block, Now: now, Config: d.config.TokenTax})

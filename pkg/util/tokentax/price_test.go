@@ -138,3 +138,26 @@ func TestTaxedErrors(t *testing.T) {
 	_, _, err = CalcAmountIn(sellTaxedA, buy(500), inQuote(max, nil))
 	assert.ErrorIs(t, err, ErrInvalidAmount)
 }
+
+// A negative amount (5 - 2^256 converts to 5) or a nil one is an error, unquoted, never a quote of
+// the wrapped value; so is a negative amount the quote returns.
+func TestTaxedInvalidAmounts(t *testing.T) {
+	t.Parallel()
+	wrapsTo5 := new(big.Int).Sub(big.NewInt(5), new(big.Int).Lsh(big.NewInt(1), 256))
+	noOut := func(pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) { t.Fatal("quoted"); return nil, nil }
+	noIn := func(pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) { t.Fatal("quoted"); return nil, nil }
+	for _, amount := range []*big.Int{wrapsTo5, big.NewInt(-5), nil} {
+		_, _, err := CalcAmountOut(sellTaxedA, pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: "0xa", Amount: amount}, TokenOut: "0xb"}, noOut)
+		assert.ErrorIs(t, err, ErrInvalidAmount, "exact-in %v", amount)
+		_, _, err = CalcAmountIn(buyTaxedB, pool.CalcAmountInParams{
+			TokenAmountOut: pool.TokenAmount{Token: "0xb", Amount: amount}, TokenIn: "0xa"}, noIn)
+		assert.ErrorIs(t, err, ErrInvalidAmount, "exact-out %v", amount)
+	}
+	_, _, err := CalcAmountOut(buyTaxedB, pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: "0xa", Amount: big.NewInt(1000)}, TokenOut: "0xb"},
+		outQuote(wrapsTo5, nil))
+	assert.ErrorIs(t, err, ErrInvalidAmount, "the quote's output")
+	_, _, err = CalcAmountIn(sellTaxedA, buy(500), inQuote(wrapsTo5, nil))
+	assert.ErrorIs(t, err, ErrInvalidAmount, "the quote's input")
+}

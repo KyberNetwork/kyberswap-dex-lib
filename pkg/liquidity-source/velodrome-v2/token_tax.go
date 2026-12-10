@@ -22,11 +22,7 @@ func (d *PoolTracker) trackTokenTax(ctx context.Context, p entity.Pool, block *b
 	}
 	var stored PoolExtra
 	_ = json.Unmarshal([]byte(p.Extra), &stored)
-	var caller tokentax.Caller
-	if c := d.ethrpcClient.GetETHClient(); c != nil {
-		caller = c
-	}
-	return tokentax.Track(ctx, caller, tokentax.Request{Pool: p.Address, Stored: stored.TaxInfo,
+	return tokentax.Track(ctx, d.ethrpcClient.GetETHClient(), tokentax.Request{Pool: p.Address, Stored: stored.TaxInfo,
 		Kind: tokentax.VenueV2Pair, Venue: common.HexToAddress(p.Address),
 		Tokens: []common.Address{common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)},
 		Block:  block, Now: now, Overrides: overrides, Config: d.config.TokenTax})
@@ -35,12 +31,9 @@ func (d *PoolTracker) trackTokenTax(ctx context.Context, p entity.Pool, block *b
 // CalcAmountOut prices a swap with the tokens' transfer tax (tokentax.CalcAmountOut): the pool is paid
 // the input less its sell tax, and pays out the output the swapper gets before its buy tax.
 func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	if !p.taxHandler.Taxes(params.TokenAmountIn.Token, params.TokenOut) {
-		return p.calcAmountOut(params)
-	}
 	res, taxed, err := tokentax.CalcAmountOut(p.taxHandler, params, p.calcAmountOut)
-	if err != nil {
-		return nil, err
+	if err != nil || taxed.EffectiveAmountIn == nil { // untaxed: the pool's own quote
+		return res, err
 	}
 	res.SwapInfo = SwapInfo{EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
 	return res, nil
@@ -48,12 +41,9 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 // CalcAmountIn is the inverse of CalcAmountOut (tokentax.CalcAmountIn).
 func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	if !p.taxHandler.Taxes(params.TokenIn, params.TokenAmountOut.Token) {
-		return p.calcAmountIn(params)
-	}
 	res, taxed, err := tokentax.CalcAmountIn(p.taxHandler, params, p.calcAmountIn)
-	if err != nil {
-		return nil, err
+	if err != nil || taxed.EffectiveAmountIn == nil { // untaxed: the pool's own quote
+		return res, err
 	}
 	res.SwapInfo = SwapInfo{EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
 	return res, nil

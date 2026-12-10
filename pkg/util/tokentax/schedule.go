@@ -9,6 +9,8 @@ import (
 	"github.com/KyberNetwork/blockchain-toolkit/time/durationjson"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var (
@@ -22,17 +24,17 @@ var (
 )
 
 // CheckVersion marks TaxInfo written by this mechanism (the probe). A TaxInfo of a lower version
-// is measured again (see Plan). 1: Uniswap's and PancakeSwap's FeeOnTransferDetector (uniswap-v2).
+// is measured again (see plan). 1: Uniswap's and PancakeSwap's FeeOnTransferDetector (uniswap-v2).
 const CheckVersion = 2
 
 // A pool's tax is probed again on a schedule kept in its TaxInfo. A taxed pool is checked every
 // minimum interval, as its tax may be raised at any time; an untaxed answer equal to the last doubles
 // the wait, up to the maximum, and a new or different answer starts it over. A probe that gave no
-// answer keeps what is known, and is retried by its Miss, a taxed pool still every minimum interval.
+// answer keeps what is known, and is retried by its missReason, a taxed pool still every minimum interval.
 const (
 	MinCheckInterval int64 = 3600
 	MaxCheckInterval int64 = 86400
-	// SoonCheckInterval is the first wait after MissSoon.
+	// SoonCheckInterval is the first wait after missSoon.
 	SoonCheckInterval int64 = 60
 )
 
@@ -73,30 +75,30 @@ func (c Config) bounds() (lo, hi int64) {
 		lo = MinCheckInterval
 	}
 	if hi <= 0 {
-		hi = max(MaxCheckInterval, lo)
+		hi = MaxCheckInterval
 	}
 	return lo, max(lo, hi)
 }
 
-// Miss is why a probe gave no answer, which sets when it is tried again.
-type Miss uint8
+// missReason is why a probe gave no answer, which sets when it is tried again.
+type missReason uint8
 
 const (
-	// MissTransient: the node failed, a token ran out of gas or reverted its transfer (as a launch
+	// missTransient: the node failed, a token ran out of gas or reverted its transfer (as a launch
 	// token does until trading opens), or only some tokens answered. The wait backs off from the
 	// minimum, as for an unchanged answer; a stored tax waits the minimum.
-	MissTransient Miss = iota
-	// MissSoon: the probe could not run yet (the venue holds too little of a token, as a pool just
-	// created does). The wait backs off as for MissTransient, from SoonCheckInterval.
-	MissSoon
+	missTransient missReason = iota
+	// missSoon: the probe could not run yet (the venue holds too little of a token, as a pool just
+	// created does). The wait backs off as for missTransient, from SoonCheckInterval.
+	missSoon
 )
 
-// Plan says whether to probe the tax now. Without a probe, keep is the TaxInfo to store. A TaxInfo
+// plan says whether to probe the tax now. Without a probe, keep is the TaxInfo to store. A TaxInfo
 // of an older version, or written before the schedule existed (no NextCheckAt), is probed at once
 // when it holds a tax or no answer; known untaxed, it is kept with a first check spread over the
 // maximum interval by key (the pool's address), so a rollout does not probe every pool at once.
 // stored is never modified.
-func Plan(stored *TaxInfo, now int64, key string, cfg Config) (keep *TaxInfo, probe bool) {
+func plan(stored *TaxInfo, now int64, key string, cfg Config) (keep *TaxInfo, probe bool) {
 	if stored == nil {
 		return nil, true
 	}
@@ -115,25 +117,26 @@ func Plan(stored *TaxInfo, now int64, key string, cfg Config) (keep *TaxInfo, pr
 	return stored, now >= stored.NextCheckAt
 }
 
-// Update is the TaxInfo to store after a probe at now gave answer, scheduled for the next check.
+// update is the TaxInfo to store after a probe at now gave answer, scheduled for the next check.
 // stored is never modified.
-func Update(stored, answer *TaxInfo, now int64, cfg Config) *TaxInfo {
+func update(stored, answer *TaxInfo, now int64, cfg Config) *TaxInfo {
 	lo, hi := cfg.bounds()
 	next := TaxInfo{Checked: true}
 	if isNonzeroTax(*answer) { // a 0/0 answer for a token is the pool untaxed
 		next.Token, next.BuyTaxBps, next.SellTaxBps = answer.Token, answer.BuyTaxBps, answer.SellTaxBps
+		next.SellGuessed = answer.SellGuessed
 	}
 	interval := lo
-	if !isNonzeroTax(next) && stored != nil && stored.Checked && sameAnswer(stored, &next) {
+	if !isNonzeroTax(next) && stored != nil && stored.Checked && !isNonzeroTax(*stored) {
 		interval = backoff(stored.CheckInterval, lo, hi)
 	}
 	next.TaxCheckVersion, next.CheckInterval, next.NextCheckAt = CheckVersion, interval, now+interval
 	return &next
 }
 
-// Missed is the TaxInfo to store after a probe at now gave no answer, for miss: the rates stored
+// missed is the TaxInfo to store after a probe at now gave no answer, for miss: the rates stored
 // (none for a pool never answered), scheduled for the next try. stored is never modified.
-func Missed(stored *TaxInfo, miss Miss, now int64, cfg Config) *TaxInfo {
+func missed(stored *TaxInfo, miss missReason, now int64, cfg Config) *TaxInfo {
 	lo, hi := cfg.bounds()
 	var next TaxInfo
 	if stored != nil {
@@ -143,7 +146,7 @@ func Missed(stored *TaxInfo, miss Miss, now int64, cfg Config) *TaxInfo {
 	switch {
 	case isNonzeroTax(next): // a tax may change at any time, and is known meanwhile: the minimum
 		next.CheckInterval = lo
-	case miss == MissSoon:
+	case miss == missSoon:
 		next.CheckInterval = backoff(next.CheckInterval, min(SoonCheckInterval, lo), hi)
 	default:
 		next.CheckInterval = backoff(next.CheckInterval, lo, hi)
@@ -159,10 +162,10 @@ func backoff(interval, lo, hi int64) int64 {
 	return min(2*interval, hi)
 }
 
-// MoreSevere reports whether a taxes more than b: a higher of its two rates, then a higher sell
+// moreSevere reports whether a taxes more than b: a higher of its two rates, then a higher sell
 // rate (a sell that reverts is 10000). A pool's TaxInfo holds one token: when both are taxed, the
 // more severe is kept.
-func MoreSevere(a, b *TaxInfo) bool {
+func moreSevere(a, b *TaxInfo) bool {
 	ma, mb := maxBps(a), maxBps(b)
 	if c := ma.Cmp(mb); c != 0 {
 		return c > 0
@@ -171,30 +174,14 @@ func MoreSevere(a, b *TaxInfo) bool {
 }
 
 func maxBps(info *TaxInfo) *uint256.Int {
-	buy, sell := bpsOf(info.BuyTaxBps), bpsOf(info.SellTaxBps)
-	if buy.Gt(sell) {
-		return buy
-	}
-	return sell
+	return big256.Max(bpsOf(info.BuyTaxBps), bpsOf(info.SellTaxBps))
 }
-
-var zeroBps = new(uint256.Int)
 
 func bpsOf(v *uint256.Int) *uint256.Int {
 	if v == nil {
-		return zeroBps
+		return big256.U0
 	}
 	return v
-}
-
-// sameAnswer: the same taxed token at the same rates, or both untaxed (a 0/0 token stored by an
-// older tracker included).
-func sameAnswer(a, b *TaxInfo) bool {
-	if !isNonzeroTax(*a) || !isNonzeroTax(*b) {
-		return !isNonzeroTax(*a) && !isNonzeroTax(*b)
-	}
-	return a.Token == b.Token && bpsOf(a.BuyTaxBps).Eq(bpsOf(b.BuyTaxBps)) &&
-		bpsOf(a.SellTaxBps).Eq(bpsOf(b.SellTaxBps))
 }
 
 func jitter(key string) uint64 {
