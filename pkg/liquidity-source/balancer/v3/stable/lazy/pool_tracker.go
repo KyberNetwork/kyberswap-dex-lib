@@ -26,6 +26,7 @@ import (
 type PoolTracker struct {
 	config       *shared.Config
 	ethrpcClient *ethrpc.Client
+	vaultStub    *shared.VaultStub
 }
 
 var _ = pooltrack.RegisterFactoryCE(stable.DexType, NewPoolTracker)
@@ -37,6 +38,7 @@ func NewPoolTracker(
 	return &PoolTracker{
 		config:       config,
 		ethrpcClient: ethrpcClient,
+		vaultStub:    shared.NewVaultStub(config.ChainID, config.DexID),
 	}, nil
 }
 
@@ -86,13 +88,13 @@ func (t *PoolTracker) getNewPoolState(
 	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.VaultExplorer,
 		&staticExtra, t.config.ChainID, t.config.DexID, &rpcRes, &flags)
 
-	res, err := req.TryBlockAndAggregate()
+	res, quoted, err := t.vaultStub.TryBlockAndAggregate(ctx, t.ethrpcClient, req, overrides)
 	if err != nil {
 		l.WithFields(klog.Fields{"error": err}).Error("failed to query RPC data")
 		return p, errors.WithMessage(err, "failed to query RPC data")
 	}
 
-	rpcRes.IsPoolDisabled = flags.isVaultPaused || flags.isPoolPaused || flags.isPoolInRecoveryMode
+	rpcRes.IsPoolDisabled = !quoted || flags.isVaultPaused || flags.isPoolPaused || flags.isPoolInRecoveryMode
 	rpcRes.BlockNumber = res.BlockNumber.Uint64()
 
 	return buildPoolState(p, &staticExtra, &rpcRes, t.config.ChainID)

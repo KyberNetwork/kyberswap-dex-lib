@@ -59,11 +59,17 @@ func (t *PoolTracker) lazycall(
 	)
 	r := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetFrom(shared.AddrDummy)
 	req := poolpkg.LazyRequest{Request: r}
+	quoted := t.vaultStub.SetOverrides(ctx, t.ethrpcClient, r, overrides)
 	addFn := func(c *ethrpc.Call, output []any) { req.AddCall(c, output) }
+	var probe [32]byte
+	t.vaultStub.AddProbe(addFn, &probe)
 	addRPCCalls(addFn, t.config.VaultExplorer, p.Address, &rpcRes, &isVaultPaused, &isPoolPaused, &isPoolInRecoveryMode)
 	rpcRes.Buffers = shared.GetBufferTokens(addFn, t.config.ChainID, t.config.DexID, staticExtra.BufferTokens)
 
 	return &req, func(blockNumber *big.Int) (entity.Pool, error) {
+		if !quoted || !t.vaultStub.Quoted(ctx, &probe) || t.vaultStub.Unread(&rpcRes.RpcResult) {
+			return shared.Unquotable(*p), nil
+		}
 		rpcRes.IsPoolDisabled = isVaultPaused || isPoolPaused || isPoolInRecoveryMode
 		if blockNumber != nil {
 			rpcRes.BlockNumber = blockNumber.Uint64()

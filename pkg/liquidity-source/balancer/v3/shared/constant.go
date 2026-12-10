@@ -82,6 +82,7 @@ const (
 	VaultMethodGetHooksConfig             = "getHooksConfig"
 	VaultMethodGetStaticSwapFeePercentage = "getStaticSwapFeePercentage"
 	VaultMethodGetPoolData                = "getPoolData"
+	VaultMethodGetVaultExtension          = "getVaultExtension"
 
 	VaultMethodIsVaultPaused        = "isVaultPaused"
 	VaultMethodIsPoolPaused         = "isPoolPaused"

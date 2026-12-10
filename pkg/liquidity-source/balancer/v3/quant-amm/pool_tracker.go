@@ -23,6 +23,7 @@ import (
 type PoolTracker struct {
 	config       *shared.Config
 	ethrpcClient *ethrpc.Client
+	vaultStub    *shared.VaultStub
 }
 
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
@@ -34,6 +35,7 @@ func NewPoolTracker(
 	return &PoolTracker{
 		config:       config,
 		ethrpcClient: ethrpcClient,
+		vaultStub:    shared.NewVaultStub(config.ChainID, config.DexID),
 	}, nil
 }
 
@@ -179,12 +181,12 @@ func (t *PoolTracker) queryRPCData(ctx context.Context, p *entity.Pool, staticEx
 	}
 	rpcRes.Buffers = shared.GetBufferTokens(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, t.config.ChainID, t.config.DexID, staticExtra.BufferTokens)
 
-	res, err := req.TryBlockAndAggregate()
+	res, quoted, err := t.vaultStub.TryBlockAndAggregate(ctx, t.ethrpcClient, req, overrides)
 	if err != nil {
 		return nil, errors.WithMessage(err, "failed to query RPC data")
 	}
 
-	rpcRes.IsPoolDisabled = isVaultPaused || !rpcRes.DynamicData.IsPoolInitialized || rpcRes.DynamicData.IsPoolPaused ||
+	rpcRes.IsPoolDisabled = !quoted || isVaultPaused || !rpcRes.DynamicData.IsPoolInitialized || rpcRes.DynamicData.IsPoolPaused ||
 		rpcRes.DynamicData.IsPoolInRecoveryMode
 	rpcRes.BlockNumber = res.BlockNumber.Uint64()
 

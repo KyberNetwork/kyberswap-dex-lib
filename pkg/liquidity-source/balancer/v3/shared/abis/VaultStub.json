@@ -1,0 +1,9 @@
+[
+  {
+    "type": "function",
+    "name": "vaultStubProbe",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "bytes32", "internalType": "bytes32" }]
+  }
+]
