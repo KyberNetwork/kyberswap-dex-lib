@@ -1,0 +1,79 @@
+package uniswapv4
+
+import (
+	"context"
+	"math/big"
+	"strings"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/goccy/go-json"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
+)
+
+// noTokenTaxHooks are the uniswap-v4 hooks whose swaps the executor does not run through its V4
+// batch, which settles the input before swapping: their own functions transfer the tokens another
+// way (HyFi's swapExactInDirect, Angstrom's adapter), which the tax pricing does not model.
+var noTokenTaxHooks = []string{valueobject.ExchangeUniswapV4HyFiProp, valueobject.ExchangeUniswapV4Angstrom}
+
+// noTokenTax reports whether exchange is one of noTokenTaxHooks, of uniswap-v4 or of a fork
+// ("<dexID>-hyfiprop", see ForkExchange).
+func noTokenTax(exchange string) bool {
+	for _, hook := range noTokenTaxHooks {
+		if exchange == hook || strings.HasSuffix(exchange, hook[len(DexType):]) {
+			return true
+		}
+	}
+	return false
+}
+
+// storedTaxInfo is the TaxInfo in the pool's current Extra, nil if none.
+func storedTaxInfo(p *entity.Pool) *tokentax.TaxInfo {
+	var extra struct {
+		TaxInfo *tokentax.TaxInfo `json:"tT"`
+	}
+	_ = json.Unmarshal([]byte(p.Extra), &extra)
+	return extra.TaxInfo
+}
+
+// trackTokenTax returns the pool's TaxInfo for the Extra of this refresh (tokentax.Track): its tokens
+// that move as ERC-20s, measured against the PoolManager the pool's swaps settle with.
+func (t *PoolTracker) trackTokenTax(ctx context.Context, p *entity.Pool, staticExtra StaticExtra, block *big.Int,
+	overrides bool, now int64) *tokentax.TaxInfo {
+	if !t.config.TokenTax.On(false) || noTokenTax(p.Exchange) {
+		return nil
+	}
+	poolManager := t.poolManagerOf(staticExtra)
+	if poolManager == nil {
+		return storedTaxInfo(p)
+	}
+	tokens := make([]common.Address, 0, len(p.Tokens))
+	for i, token := range p.Tokens {
+		if i < len(staticExtra.IsNative) && staticExtra.IsNative[i] {
+			continue // native currency moves as value: no transfer tax
+		}
+		tokens = append(tokens, common.HexToAddress(token.Address))
+	}
+	var caller tokentax.Caller
+	if c := t.ethrpcClient.GetETHClient(); c != nil {
+		caller = c
+	}
+	return tokentax.Track(ctx, caller, tokentax.Request{Pool: p.Address, Stored: storedTaxInfo(p),
+		Kind: tokentax.VenueV4PoolManager, Venue: *poolManager, Tokens: tokens, Block: block, Now: now,
+		Overrides: overrides, Config: t.config.TokenTax})
+}
+
+func (t *PoolTracker) poolManagerOf(staticExtra StaticExtra) *common.Address {
+	if staticExtra.PoolManager != nil {
+		return staticExtra.PoolManager
+	}
+	if pm := t.config.poolManager(); pm != nil {
+		return pm
+	}
+	if pm, ok := PoolManager[t.config.ChainID]; ok {
+		return &pm
+	}
+	return nil
+}

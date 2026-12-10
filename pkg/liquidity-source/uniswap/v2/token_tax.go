@@ -1,29 +1,47 @@
 package uniswapv2
 
 import (
+	"context"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	tokentax "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/token-tax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-func newTokenTaxTracker(
-	chainID valueobject.ChainID, pool entity.Pool, extra Extra,
-) (*tokentax.Tracker, tokentax.TaxInfo) {
-	var info tokentax.TaxInfo
-	if extra.TaxInfo != nil {
-		info = *extra.TaxInfo
-	}
+// taxOnByDefault are the chains where uniswap-v2 tracks the tax unless set off: those Uniswap's and
+// PancakeSwap's FeeOnTransferDetector, which tracked it before, ran on. Elsewhere it is on only when
+// set (tokenTax.enabled).
+var taxOnByDefault = map[valueobject.ChainID]bool{
+	valueobject.ChainIDEthereum:        true,
+	valueobject.ChainIDOptimism:        true,
+	valueobject.ChainIDBSC:             true,
+	valueobject.ChainIDPolygon:         true,
+	valueobject.ChainIDBase:            true,
+	valueobject.ChainIDArbitrumOne:     true,
+	valueobject.ChainIDAvalancheCChain: true,
+	valueobject.ChainIDUnichain:        true,
+	valueobject.ChainIDLinea:           true,
+	valueobject.ChainIDMegaETH:         true,
+	valueobject.ChainIDMonad:           true,
+	valueobject.ChainIDRobinhood:       true,
+}
 
-	if !tokentax.SupportsChain(chainID) || len(pool.Tokens) != 2 {
-		return nil, tokentax.TaxInfo{}
+// trackTokenTax returns the pool's TaxInfo for the Extra of this refresh (tokentax.Track): both
+// tokens, measured against the pair itself at block.
+func (d *PoolTracker) trackTokenTax(ctx context.Context, p entity.Pool, extra Extra, block *big.Int,
+	now int64) *tokentax.TaxInfo {
+	if !d.config.TokenTax.On(taxOnByDefault[d.config.ChainID]) || len(p.Tokens) != 2 {
+		return nil
 	}
-
-	// A stored Checked=true doesn't guarantee this detector version has actually probed the token,
-	// so force one recheck whenever the stored TaxCheckVersion is stale before trusting the cache.
-	forceRecheck := info.TaxCheckVersion < currentTaxCheckVersion
-	if !forceRecheck && info.Checked && info.Token == "" {
-		return nil, info
+	var caller tokentax.Caller
+	if c := d.ethrpcClient.GetETHClient(); c != nil {
+		caller = c
 	}
-
-	return tokentax.NewTracker(chainID, pool.Tokens[0].Address, pool.Tokens[1].Address, info), tokentax.TaxInfo{}
+	return tokentax.Track(ctx, caller, tokentax.Request{Pool: p.Address, Stored: extra.TaxInfo,
+		Kind: tokentax.VenueV2Pair, Venue: common.HexToAddress(p.Address),
+		Tokens: []common.Address{common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)},
+		Block:  block, Now: now, Config: d.config.TokenTax})
 }

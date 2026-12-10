@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +22,7 @@ import (
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -132,6 +134,38 @@ func TestBuildExtra_ReadBlockAloneIsNotAChange(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, uint64(250), stateBlockOf(t, string(moved)))
+}
+
+// The tax recheck schedule (tT's nextCheckAt and checkInterval) is the tracker's own, not chain
+// state: a new one alone is no change, and the Extra returned holds it; a new tax is a change.
+func TestBuildExtra_TaxScheduleAloneIsNotAChange(t *testing.T) {
+	res := func(info *tokentax.TaxInfo) *FetchRPCResult {
+		return &FetchRPCResult{
+			Liquidity:   big.NewInt(1e18),
+			TickSpacing: 60,
+			Slot0:       Slot0Data{SqrtPriceX96: big.NewInt(1e9), Tick: big.NewInt(0)},
+			TaxInfo:     info,
+		}
+	}
+	untaxed := tokentax.TaxInfo{Checked: true}
+	first, _, err := buildExtra(&BaseHook{}, res(scheduledTax(untaxed, 1000, 3600)), nil, poolState{}, 1)
+	require.NoError(t, err)
+	prev := snapshotState(&entity.Pool{Extra: string(first)})
+	require.Equal(t, [2]int64{1000, 3600}, prev.taxSchedule)
+
+	for _, at := range []int64{8200, 1000} {
+		info := scheduledTax(untaxed, at, 7200)
+		again, changed, err := buildExtra(&BaseHook{}, res(info), nil, prev, 2)
+		require.NoError(t, err)
+		assert.False(t, changed, "next check %d", at)
+		assert.Equal(t, info, storedTaxInfo(&entity.Pool{Extra: string(again)}))
+		assert.Equal(t, int64(at), info.NextCheckAt, "the result's TaxInfo is not modified")
+	}
+
+	taxed := scheduledTax(tokentax.TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(1), Checked: true}, 1000, 3600)
+	_, changed, err := buildExtra(&BaseHook{}, res(taxed), nil, prev, 2)
+	require.NoError(t, err)
+	assert.True(t, changed, "a new tax")
 }
 
 // A swap fee or a reserves change alone is a state change.

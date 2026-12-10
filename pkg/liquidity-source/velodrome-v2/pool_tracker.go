@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type PoolTracker struct {
@@ -27,6 +28,9 @@ func NewPoolTracker(
 	config *Config,
 	ethrpcClient *ethrpc.Client,
 ) (*PoolTracker, error) {
+	if err := config.TokenTax.Validate(); err != nil {
+		return nil, err
+	}
 	return &PoolTracker{
 		config:       config,
 		ethrpcClient: ethrpcClient,
@@ -78,8 +82,16 @@ func (d *PoolTracker) getNewPoolState(
 	if err != nil {
 		return p, err
 	}
+	if p.BlockNumber > blockNumber { // a stale read: updatePool keeps the pool as it is
+		return p, nil
+	}
+	var block *big.Int // 0: unknown, the probe reads the latest
+	if blockNumber > 0 {
+		block = new(big.Int).SetUint64(blockNumber)
+	}
+	taxInfo := d.trackTokenTax(ctx, p, block, len(overrides) > 0, time.Now().Unix())
 
-	return d.updatePool(p, reserveData, isPaused, fee, blockNumber)
+	return d.updatePool(p, reserveData, isPaused, fee, taxInfo, blockNumber)
 }
 
 func (d *PoolTracker) getPoolData(
@@ -134,6 +146,7 @@ func (d *PoolTracker) updatePool(
 	reserveData ReserveData,
 	isPaused bool,
 	fee uint64,
+	taxInfo *tokentax.TaxInfo,
 	blockNumber uint64) (entity.Pool, error) {
 	if pool.BlockNumber > blockNumber {
 		return pool, nil
@@ -142,6 +155,7 @@ func (d *PoolTracker) updatePool(
 	poolExtra := PoolExtra{
 		IsPaused: isPaused,
 		Fee:      fee,
+		TaxInfo:  taxInfo,
 	}
 	poolExtraBytes, err := json.Marshal(poolExtra)
 	if err != nil {

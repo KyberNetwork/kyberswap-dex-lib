@@ -1,0 +1,181 @@
+package tokentax
+
+import (
+	"context"
+	_ "embed"
+	"math/big"
+
+	"github.com/KyberNetwork/logger"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
+)
+
+//go:generate go run github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral/contracts TokenTaxProbe abi/token_tax_probe.json
+//go:embed abi/token_tax_probe.json
+var tokenTaxProbeJSON []byte
+
+// tokenTaxProbe is TokenTaxProbe, built from pkg/util/ephemeral/contracts/tokentax.
+var tokenTaxProbe = ephemeral.MustLoad("TokenTaxProbe", tokenTaxProbeJSON)
+
+// VenueKind is how a venue sends the probe a token, which is how a swap's tokens move with it.
+type VenueKind uint8
+
+const (
+	// VenueV2Pair is a Uniswap V2 pair or a fork's, Solidly-style pools (Velodrome, Aerodrome)
+	// included: a flash swap, whatever the callback is named.
+	VenueV2Pair VenueKind = 0
+	// VenueV4PoolManager is a Uniswap V4 PoolManager or a fork's (unlock, take).
+	VenueV4PoolManager VenueKind = 1
+)
+
+const (
+	// probeAmount is the raw amount the venue sends per token, as Uniswap's FeeOnTransferDetector
+	// borrows: big enough for the rate's rounding, small enough to be held.
+	probeAmount = 100_000
+	// probeGas bounds the probe's eth_call: a few transfers per token, some of which run a token's
+	// own swap-back logic.
+	probeGas = 5_000_000
+
+	statusMeasured     = 0
+	statusSellReverted = 1
+	statusVenueShort   = 3
+	statusOutOfGas     = 4
+	statusSellLocked   = 5 // the sell hit the venue's lock: sell rate taken as the buy rate
+)
+
+// Request is one pool's tax tracking on a refresh.
+type Request struct {
+	// Pool keys the pool: its address or id, which spreads a rollout's first checks.
+	Pool string
+	// Stored is the TaxInfo in the pool's current Extra, nil if none.
+	Stored *TaxInfo
+	// Kind and Venue are what the pool's swaps transfer the tokens with: the pair or pool itself,
+	// or the PoolManager.
+	Kind  VenueKind
+	Venue common.Address
+	// Tokens are the pool's tokens that move as ERC-20s: never the native currency.
+	Tokens []common.Address
+	// Block pins the probe to the refresh's state read; nil reads the latest block.
+	Block *big.Int
+	// Now is the unix time of the refresh.
+	Now int64
+	// Overrides marks a refresh under eth_call state overrides: the stored tax is kept as is.
+	Overrides bool
+	Config    Config
+}
+
+// Track returns the pool's TaxInfo for the Extra of this refresh: nil when tracking is off (a dex
+// turns it on by default or not, and calls Track only when it is on; an explicit off stops it); the
+// stored one when not due a check (Plan) or under overrides; else the probe's outcome, scheduled
+// (Update, or Missed without an answer). caller nil skips the probe. A failed probe never fails the
+// refresh: what is known stays.
+func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
+	if !r.Config.On(true) {
+		return nil
+	}
+	if r.Overrides { // a token's tax does not move with a pending tx's state
+		return r.Stored
+	}
+	keep, probe := Plan(r.Stored, r.Now, r.Pool, r.Config)
+	if !probe || caller == nil {
+		return keep
+	}
+	if len(r.Tokens) == 0 {
+		return Update(r.Stored, &TaxInfo{Checked: true}, r.Now, r.Config)
+	}
+
+	var res probeResult
+	miss := MissTransient // the node failed, or answered something else
+	var quoteSource common.Address
+	if r.Kind == VenueV2Pair && common.IsHexAddress(r.Config.QuoteSource) {
+		quoteSource = common.HexToAddress(r.Config.QuoteSource)
+	}
+	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, probeGas, r.Block, uint8(r.Kind), r.Venue, r.Tokens,
+		big.NewInt(probeAmount), quoteSource)
+	if err == nil && len(res.Taxes) == len(r.Tokens) {
+		answer, why, ok := resolve(r.Tokens, res, r.Stored)
+		if ok {
+			return Update(r.Stored, answer, r.Now, r.Config)
+		}
+		miss = why
+	}
+	l := logger.WithFields(logger.Fields{"pool": r.Pool, "miss": miss})
+	if err != nil {
+		l.WithFields(logger.Fields{"error": err}).Warn("token tax probe failed, keeping the stored one")
+	} else {
+		l.Debug("token tax not measured, keeping the stored one")
+	}
+	return Missed(r.Stored, miss, r.Now, r.Config)
+}
+
+// probeResult is the probe's result, one entry per token probed.
+type probeResult struct {
+	Taxes []struct {
+		Status  uint8
+		BuyBps  *big.Int
+		SellBps *big.Int
+	}
+}
+
+// resolve turns the probe's result into an answer: the taxed token (the more severe of two), else
+// untaxed when every token was measured. Without one, miss says when to try again: soon when the
+// venue held too little of a token, else after a backoff (a token that ran out of gas, or whose
+// transfer from the venue reverted, as a launch token's does until trading opens).
+func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInfo, Miss, bool) {
+	var worst *TaxInfo
+	allMeasured, soon := true, false
+	for i, tax := range res.Taxes {
+		switch tax.Status {
+		case statusMeasured, statusSellReverted, statusSellLocked:
+		case statusVenueShort:
+			allMeasured, soon = false, true
+			continue
+		default: // out of gas, or the venue's transfer reverted
+			allMeasured = false
+			continue
+		}
+		buy, buyOverflow := uint256.FromBig(tax.BuyBps)
+		sell, sellOverflow := uint256.FromBig(tax.SellBps)
+		if buyOverflow || sellOverflow {
+			allMeasured = false
+			continue
+		}
+		token := hexutil.Encode(tokens[i][:])
+		if tax.Status == statusSellLocked && buy.IsZero() {
+			// sell taken as buy says nothing here: the token sells its fees on a sell, so it may tax
+			// sells alone, at a rate only a sell out of the lock tells. The buy rate is measured
+			// still: it replaces a stored one, beside the stored sell rate; nothing stored, no answer.
+			if stored == nil || stored.Token != token || bpsOf(stored.SellTaxBps).IsZero() {
+				allMeasured = false
+				continue
+			}
+			sell = new(uint256.Int).Set(stored.SellTaxBps)
+		}
+		if buy.IsZero() && sell.IsZero() {
+			continue
+		}
+		info := &TaxInfo{Token: token, BuyTaxBps: buy, SellTaxBps: sell, Checked: true}
+		if worst == nil || MoreSevere(info, worst) {
+			worst = info
+		}
+	}
+	switch {
+	case worst != nil:
+		return worst, 0, true
+	case allMeasured:
+		return &TaxInfo{Checked: true}, 0, true
+	case soon:
+		return nil, MissSoon, false
+	}
+	return nil, MissTransient, false
+}
+
+// Caller runs the probe's eth_call; *ethclient.Client is one. Pass nil, not a nil client, to skip.
+type Caller = ephemeral.Caller
+
+// ProbeContract is the probe as it is sent, for a test whose node answers it: UnpackArgs reads a
+// call's arguments (kind, venue, tokens, amount, quoteSource), PackResult writes the answer.
+var ProbeContract = tokenTaxProbe

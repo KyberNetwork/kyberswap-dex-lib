@@ -1,12 +1,22 @@
 package uniswapv2
 
 import (
+	"math/big"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	tokentax "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/token-tax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -18,72 +28,156 @@ func TestExtraWithoutTaxInfo(t *testing.T) {
 	assert.JSONEq(t, `{"fee":30,"feePrecision":10000}`, string(encoded))
 }
 
-func TestNewTokenTaxTracker(t *testing.T) {
+type probedTax = struct {
+	Status  uint8
+	BuyBps  *big.Int
+	SellBps *big.Int
+}
+
+// taxProbeTracker is a tracker whose node answers the tax probe with taxes, recording its arguments.
+func taxProbeTracker(t *testing.T, cfg tokentax.Config, taxes ...probedTax) (*PoolTracker, *atomic.Int32, *[]any) {
+	t.Helper()
+	var calls atomic.Int32
+	var args []any
+	stub := testutil.NewNodeStub(t, 1, 100, func(c testutil.NodeCall) ([]byte, error) {
+		require.Nil(t, c.To, "only the probe is called")
+		a, err := tokentax.ProbeContract.UnpackArgs(c.Data)
+		require.NoError(t, err)
+		args = a
+		calls.Add(1)
+		payload, err := tokentax.ProbeContract.PackResult(taxes)
+		require.NoError(t, err)
+		return nil, testutil.Revert(payload)
+	})
+	return &PoolTracker{config: &Config{ChainID: valueobject.ChainIDEthereum, TokenTax: cfg}, ethrpcClient: stub.Client()},
+		&calls, &args
+}
+
+// trackTokenTax hands tokentax.Track the pair itself as a V2 venue, with both its tokens.
+func TestTrackTokenTax(t *testing.T) {
 	t.Parallel()
-
 	const (
-		weth  = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
-		agent = "0x0000000000000000000000000000000000000001"
+		pair   = "0x0000000000000000000000000000000000000002"
+		token0 = "0x1111111111111111111111111111111111111111"
+		token1 = "0x2222222222222222222222222222222222222222"
+		now    = 1_000_000
 	)
+	p := entity.Pool{Address: pair, Tokens: []*entity.PoolToken{{Address: token0}, {Address: token1}}}
+	block := big.NewInt(77)
 
-	poolWith := func(baseToken string) entity.Pool {
-		return entity.Pool{
-			Address: "0x0000000000000000000000000000000000000002",
-			Tokens: []*entity.PoolToken{
-				{Address: baseToken},
-				{Address: agent},
-			},
+	t.Run("on by default: the pair, both tokens, at the block", func(t *testing.T) {
+		tracker, calls, args := taxProbeTracker(t, tokentax.Config{},
+			probedTax{0, big.NewInt(0), big.NewInt(0)}, probedTax{0, big.NewInt(0), big.NewInt(500)})
+		got := tracker.trackTokenTax(t.Context(), p, Extra{}, block, now)
+		assert.Equal(t, &tokentax.TaxInfo{Token: token1, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(500),
+			Checked: true, TaxCheckVersion: tokentax.CheckVersion, NextCheckAt: now + tokentax.MinCheckInterval,
+			CheckInterval: tokentax.MinCheckInterval}, got)
+		assert.Equal(t, int32(1), calls.Load())
+		assert.Equal(t, uint8(tokentax.VenueV2Pair), (*args)[0])
+		assert.Equal(t, common.HexToAddress(pair), (*args)[1])
+		assert.Equal(t, []common.Address{common.HexToAddress(token0), common.HexToAddress(token1)}, (*args)[2])
+	})
+
+	t.Run("off by default where the detector never ran; on there when set", func(t *testing.T) {
+		tracker, calls, _ := taxProbeTracker(t, tokentax.Config{})
+		tracker.config.ChainID = valueobject.ChainIDSonic
+		assert.Nil(t, tracker.trackTokenTax(t.Context(), p, Extra{}, block, now))
+		assert.Zero(t, calls.Load())
+
+		tracker.config.TokenTax = tokentax.Config{Enabled: lo.ToPtr(true)}
+		assert.NotNil(t, tracker.trackTokenTax(t.Context(), p, Extra{}, block, now))
+		assert.Equal(t, int32(1), calls.Load())
+	})
+
+	t.Run("turned off", func(t *testing.T) {
+		tracker, calls, _ := taxProbeTracker(t, tokentax.Config{Enabled: lo.ToPtr(false)})
+		assert.Nil(t, tracker.trackTokenTax(t.Context(), p, Extra{TaxInfo: &tokentax.TaxInfo{Checked: true}}, block, now))
+		assert.Zero(t, calls.Load())
+	})
+
+	t.Run("a pool without exactly 2 tokens is not tracked", func(t *testing.T) {
+		tracker, calls, _ := taxProbeTracker(t, tokentax.Config{})
+		assert.Nil(t, tracker.trackTokenTax(t.Context(), entity.Pool{Address: pair,
+			Tokens: []*entity.PoolToken{{Address: token0}}}, Extra{}, block, now))
+		assert.Zero(t, calls.Load())
+	})
+
+	t.Run("the stored tax is what Track is given: not due, unprobed", func(t *testing.T) {
+		tracker, calls, _ := taxProbeTracker(t, tokentax.Config{})
+		stored := &tokentax.TaxInfo{Checked: true, TaxCheckVersion: tokentax.CheckVersion, NextCheckAt: now + 1,
+			CheckInterval: 3600}
+		assert.Same(t, stored, tracker.trackTokenTax(t.Context(), p, Extra{TaxInfo: stored}, block, now))
+		assert.Zero(t, calls.Load())
+	})
+}
+
+// A dex's properties decode into Config as pool-service gives them (lowercased keys, durations as
+// strings); tax tracking stays on unless set off.
+func TestConfigTokenTaxFromProperties(t *testing.T) {
+	t.Parallel()
+	var cfg Config
+	require.NoError(t, pool.PropertiesToStruct(map[string]any{"dexid": "x"}, &cfg))
+	assert.True(t, cfg.TokenTax.On(true), "unset: on")
+
+	cfg = Config{}
+	require.NoError(t, pool.PropertiesToStruct(map[string]any{
+		"tokentax": map[string]any{"mininterval": "30m", "maxinterval": "12h"}}, &cfg))
+	assert.True(t, cfg.TokenTax.On(true), "only the intervals set: still on")
+
+	cfg = Config{}
+	require.NoError(t, pool.PropertiesToStruct(map[string]any{
+		"tokentax": map[string]any{"enabled": false, "mininterval": "30m", "maxinterval": "12h"}}, &cfg))
+	assert.False(t, cfg.TokenTax.On(true))
+	assert.Equal(t, 30*time.Minute, cfg.TokenTax.MinInterval.Duration)
+	assert.Equal(t, 12*time.Hour, cfg.TokenTax.MaxInterval.Duration)
+}
+
+// The meta marks a swap whose output is buy-taxed, for the encoder.
+func TestMetaBuyTaxed(t *testing.T) {
+	t.Parallel()
+	sim := &PoolSimulator{taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{Token: "0xb", BuyTaxBps: uint256.NewInt(100)}),
+		fee: uint256.NewInt(3), feePrecision: uint256.NewInt(1000)}
+	assert.True(t, sim.GetMetaInfo("0xa", "0xb").(PoolMeta).BuyTaxed)
+	assert.False(t, sim.GetMetaInfo("0xb", "0xa").(PoolMeta).BuyTaxed)
+}
+
+// An exchange whose router has no fee-on-transfer swap cannot run a taxed swap: it is refused, while
+// an untaxed one on it, and a taxed one elsewhere, are quoted.
+func TestNoFOTExchangeRefusesTaxedSwaps(t *testing.T) {
+	t.Parallel()
+	sim := func(exchange string) *PoolSimulator {
+		return &PoolSimulator{
+			Pool:     pool.Pool{Info: pool.PoolInfo{Exchange: exchange, Tokens: []string{"0xa", "0xb", "0xc"}}},
+			reserves: []*uint256.Int{uint256.NewInt(1e18), uint256.NewInt(1e18), uint256.NewInt(1e18)},
+			fee:      uint256.NewInt(3), feePrecision: uint256.NewInt(1000),
+			taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{Token: "0xb", BuyTaxBps: uint256.NewInt(100),
+				SellTaxBps: uint256.NewInt(100)}),
 		}
 	}
+	out := func(s *PoolSimulator, in, out string) error {
+		_, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in,
+			Amount: big.NewInt(1e15)}, TokenOut: out})
+		return err
+	}
+	exact := func(s *PoolSimulator, in, out string) error {
+		_, err := s.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: out,
+			Amount: big.NewInt(1e15)}, TokenIn: in})
+		return err
+	}
+	mesh := sim(valueobject.ExchangeMeshSwap)
+	assert.ErrorIs(t, out(mesh, "0xa", "0xb"), ErrTaxedNoFOT, "buy")
+	assert.ErrorIs(t, out(mesh, "0xb", "0xa"), ErrTaxedNoFOT, "sell")
+	assert.ErrorIs(t, exact(mesh, "0xa", "0xb"), ErrTaxedNoFOT, "exact out")
+	assert.NoError(t, out(mesh, "0xa", "0xc"), "untaxed")
+	assert.NoError(t, exact(mesh, "0xa", "0xc"), "untaxed, exact out")
+	assert.NoError(t, out(sim(valueobject.ExchangeUniSwap), "0xa", "0xb"))
+	assert.NoError(t, exact(sim(valueobject.ExchangeUniSwap), "0xa", "0xb"))
+}
 
-	t.Run("unsupported chain is not tracked", func(t *testing.T) {
-		tracker, info := newTokenTaxTracker(valueobject.ChainID(999999), poolWith(weth), Extra{})
-		assert.Nil(t, tracker)
-		assert.Equal(t, tokentax.TaxInfo{}, info)
-	})
-
-	t.Run("pool with unusual pairing is still tracked (no base-token allowlist needed)", func(t *testing.T) {
-		// The self-pair probe needs no recognized base token on either side: it works for any
-		// 2-token pool that lives on the same factory a detector instance is bound to.
-		tracker, info := newTokenTaxTracker(valueobject.ChainIDEthereum, entity.Pool{
-			Tokens: []*entity.PoolToken{{Address: agent}, {Address: "0x0000000000000000000000000000000000000003"}},
-		}, Extra{})
-		assert.NotNil(t, tracker)
-		assert.Equal(t, tokentax.TaxInfo{}, info)
-	})
-
-	t.Run("pool without exactly 2 tokens is not tracked", func(t *testing.T) {
-		tracker, info := newTokenTaxTracker(valueobject.ChainIDEthereum, entity.Pool{
-			Tokens: []*entity.PoolToken{{Address: agent}},
-		}, Extra{})
-		assert.Nil(t, tracker)
-		assert.Equal(t, tokentax.TaxInfo{}, info)
-	})
-
-	t.Run("reuses cached unsupported token once migrated", func(t *testing.T) {
-		previous := tokentax.TaxInfo{Checked: true, TaxCheckVersion: currentTaxCheckVersion}
-		tracker, info := newTokenTaxTracker(valueobject.ChainIDEthereum, poolWith(weth), Extra{TaxInfo: &previous})
-		assert.Nil(t, tracker)
-		assert.Equal(t, previous, info)
-	})
-
-	t.Run("stale TaxCheckVersion forces one recheck even if marked checked", func(t *testing.T) {
-		previous := tokentax.TaxInfo{Checked: true}
-		tracker, info := newTokenTaxTracker(valueobject.ChainIDEthereum, poolWith(weth), Extra{TaxInfo: &previous})
-		assert.NotNil(t, tracker)
-		assert.Equal(t, tokentax.TaxInfo{}, info)
-	})
-
-	t.Run("refreshes known mutable tax", func(t *testing.T) {
-		previous := tokentax.TaxInfo{Token: agent, Checked: true, TaxCheckVersion: currentTaxCheckVersion}
-		tracker, info := newTokenTaxTracker(valueobject.ChainIDEthereum, poolWith(weth), Extra{TaxInfo: &previous})
-		assert.NotNil(t, tracker)
-		assert.Equal(t, tokentax.TaxInfo{}, info)
-	})
-
-	t.Run("probes unchecked state", func(t *testing.T) {
-		tracker, info := newTokenTaxTracker(valueobject.ChainIDEthereum, poolWith(weth), Extra{})
-		assert.NotNil(t, tracker)
-		assert.Equal(t, tokentax.TaxInfo{}, info)
-	})
+func TestNewPoolTracker_RejectsAMalformedQuoteSource(t *testing.T) {
+	t.Parallel()
+	_, err := NewPoolTracker(&Config{TokenTax: tokentax.Config{QuoteSource: "pm"}}, nil)
+	assert.Error(t, err)
+	_, err = NewPoolTracker(&Config{TokenTax: tokentax.Config{QuoteSource: "0x000000000004444c5dc75cB358380D2e3dE08A90"}}, nil)
+	assert.NoError(t, err)
 }

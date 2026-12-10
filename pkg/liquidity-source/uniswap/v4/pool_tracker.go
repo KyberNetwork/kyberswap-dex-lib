@@ -32,6 +32,7 @@ import (
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/metrics"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ticklens"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -161,6 +162,7 @@ func (t *PoolTracker) fetchOnchainState(
 	if res.BlockNumber != nil && len(overrides) == 0 { // overridden state exists at no block
 		result.StateBlock = res.BlockNumber.Uint64()
 	}
+	result.TaxInfo = t.trackTokenTax(ctx, p, staticExtra, res.BlockNumber, len(overrides) > 0, NowFn())
 
 	// SwapFee is the zeroForOne fee (https://github.com/Uniswap/v4-core/blob/main/src/libraries/ProtocolFeeLibrary.sol#L38).
 	// The protocol fee differs per direction, so ToExtra also stores slot0's packed fees (pF) and
@@ -179,11 +181,25 @@ type poolState struct {
 	reserves entity.PoolReserves
 	// stateBlock is the sB of extra: the change test leaves it out, it moves on every read.
 	stateBlock uint64
+	// taxSchedule is the tax recheck schedule in extra (tT's nextCheckAt and checkInterval): the
+	// change test leaves it out, it is the tracker's own, not chain state.
+	taxSchedule [2]int64
 }
 
 func snapshotState(p *entity.Pool) poolState {
-	return poolState{extra: p.Extra, swapFee: p.SwapFee, reserves: slices.Clone(p.Reserves),
+	state := poolState{extra: p.Extra, swapFee: p.SwapFee, reserves: slices.Clone(p.Reserves),
 		stateBlock: tickspkg.TicksBasedStateBlockOf(p.Extra)}
+	if strings.Contains(p.Extra, `"tT"`) {
+		state.taxSchedule = taxScheduleOf(storedTaxInfo(p))
+	}
+	return state
+}
+
+func taxScheduleOf(info *tokentax.TaxInfo) [2]int64 {
+	if info == nil {
+		return [2]int64{}
+	}
+	return [2]int64{info.NextCheckAt, info.CheckInterval}
 }
 
 // buildExtra marshals the pool's new Extra and reports whether the pool state changed against
@@ -195,6 +211,11 @@ func snapshotState(p *entity.Pool) poolState {
 func buildExtra(hook Hook, res *FetchRPCResult, ticks []Tick, prev poolState, now int64) ([]byte, bool, error) {
 	extra := res.ToExtra(ticks)
 	extra.StateBlock = prev.stateBlock
+	if extra.TaxInfo != nil {
+		withPrevSchedule := *extra.TaxInfo
+		withPrevSchedule.NextCheckAt, withPrevSchedule.CheckInterval = prev.taxSchedule[0], prev.taxSchedule[1]
+		extra.TaxInfo = &withPrevSchedule
+	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
 		return nil, false, err
@@ -208,7 +229,7 @@ func buildExtra(hook Hook, res *FetchRPCResult, ticks []Tick, prev poolState, no
 			restamp = true
 		}
 	}
-	if restamp || res.StateBlock != prev.stateBlock {
+	if restamp || res.StateBlock != prev.stateBlock || taxScheduleOf(res.TaxInfo) != prev.taxSchedule {
 		extraBytes, err = json.Marshal(res.ToExtra(ticks))
 	}
 	return extraBytes, changed, err

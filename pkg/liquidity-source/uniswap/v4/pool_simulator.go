@@ -18,6 +18,7 @@ import (
 	sharedv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -59,6 +60,10 @@ type PoolSimulator struct {
 	// (slot0.lpFee, or the pool's SwapFee while the protocol fee is off).
 	protocolFee uint32
 	lpFee       FeeAmount
+
+	// taxHandler applies the transfer tax a pool token charges against the PoolManager (Extra's
+	// TaxInfo); its zero value, for an untaxed or untracked pool, applies none.
+	taxHandler tokentax.Handler
 }
 
 var _ = pool.RegisterFactory(DexType, func(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -161,6 +166,7 @@ func newPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID, stale
 		fewWrapperIdx: fewWrapperIdx,
 		protocolFee:   protocolFee,
 		lpFee:         lpFee,
+		taxHandler:    tokentax.NewHandler(extra.TaxInfo),
 	}
 	p.tokens = p.computeTokens()
 	p.canSwapTo = make(map[string][]string, len(p.tokens))
@@ -226,7 +232,7 @@ func CheckInt128(amounts ...*big.Int) error {
 	return nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResult *pool.CalcAmountOutResult, err error) {
+func (p *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams) (swapResult *pool.CalcAmountOutResult, err error) {
 	originalTokenIn, originalTokenOut := param.TokenAmountIn.Token, param.TokenOut
 	var wrapAdditionalGas int64
 	var beforeSwapResult *BeforeSwapResult
@@ -388,9 +394,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 	return
 }
 
-// CalcAmountIn reverses exact-in: hooks get CalcOut=false and must invert their exact-in fees,
+// calcAmountIn reverses exact-in: hooks get CalcOut=false and must invert their exact-in fees,
 // not simulate on-chain exact-out, since the swap is always executed exact-in.
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult *pool.CalcAmountInResult, err error) {
+func (p *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (swapResult *pool.CalcAmountInResult, err error) {
 	originalTokenOut, originalTokenIn := param.TokenAmountOut.Token, param.TokenIn
 	var wrapAdditionalGas int64
 	var beforeSwapResult *BeforeSwapResult
@@ -666,6 +672,13 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		p.fewReserves[v4SwapInfo.FewIdx] = new(uint256.Int).Set(v4SwapInfo.FewReserve)
 	}
 	params.SwapInfo = v4SwapInfo.PoolSwapInfo
+	// A taxed swap moves the pool by its PoolManager-side amounts, not the swapper's.
+	if v4SwapInfo.EffectiveAmountIn != nil {
+		params.TokenAmountIn.Amount = v4SwapInfo.EffectiveAmountIn
+	}
+	if v4SwapInfo.GrossAmountOut != nil {
+		params.TokenAmountOut.Amount = v4SwapInfo.GrossAmountOut
+	}
 
 	// p.PoolSimulator tracks reserves at each currency's real on-chain decimals (see
 	// NewPoolSimulator); TokenAmountIn/Out here are in the wrapped-native address's decimals
@@ -769,6 +782,7 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		PriceLimit:        priceLimit,
 		PoolManager:       p.poolManager(),
 		TokenWrapMetadata: wrapMetadata,
+		BuyTaxed:          p.taxHandler.HasBuyTax(tokenOut), // the token CalcAmountOut taxes
 
 		TicksBasedStateBlock: p.StateBlockMeta(),
 	}

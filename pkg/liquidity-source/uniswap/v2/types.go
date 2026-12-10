@@ -3,7 +3,7 @@ package uniswapv2
 import (
 	"math/big"
 
-	tokentax "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/token-tax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type SwapInfo struct {
@@ -31,11 +31,6 @@ type Extra struct {
 	TaxInfo *tokentax.TaxInfo `json:"taxInfo,omitempty"`
 }
 
-// currentTaxCheckVersion is bumped whenever the tax-detection mechanism changes in a way that
-// invalidates old TaxInfo.Checked caches (e.g. broader base-token/factory coverage), forcing one
-// recheck. See newTokenTaxTracker and TaxInfo.TaxCheckVersion.
-const currentTaxCheckVersion = 1
-
 type StaticExtra struct {
 	Router   string `json:"r,omitempty"`
 	Selector uint32 `json:"s,omitempty"`
@@ -52,4 +47,8 @@ type PoolMetaGeneric struct {
 	RouterSelector  uint32 `json:"sel,omitempty"`
 	NoFOT           bool   `json:"noFOT,omitempty"`
 	BlockNumber     uint64 `json:"blockNumber"`
+	// BuyTaxed marks a swap whose output token takes a transfer tax on leaving the pool: the quote
+	// is the output net of it, while the pool pays out the gross. An encoder must not read the
+	// difference as positive slippage.
+	BuyTaxed bool `json:"buyTaxed,omitempty"`
 }

@@ -11,11 +11,11 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	tokentax "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/token-tax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type (
@@ -33,6 +33,9 @@ func NewPoolTracker(
 	config *Config,
 	ethrpcClient *ethrpc.Client,
 ) (*PoolTracker, error) {
+	if err := config.TokenTax.Validate(); err != nil {
+		return nil, err
+	}
 	tracker := &PoolTracker{
 		config:       config,
 		ethrpcClient: ethrpcClient,
@@ -82,11 +85,6 @@ func (d *PoolTracker) GetNewPoolState(
 		d.feeTracker.AddFeeCall(req, d.config.FactoryAddress, p.Address, &fee)
 	}
 
-	taxTracker, taxInfo := newTokenTaxTracker(d.config.ChainID, p, previousExtra)
-	if taxTracker != nil {
-		taxTracker.AddCalls(req)
-	}
-
 	var resp *ethrpc.Response
 	if !fromLogs {
 		var err error
@@ -111,17 +109,14 @@ func (d *PoolTracker) GetNewPoolState(
 		if p.BlockNumber > blockNumber.Uint64() {
 			return p, nil
 		}
-	} else if d.feeTracker != nil || taxTracker != nil {
+	} else if d.feeTracker != nil {
 		var err error
-		resp, err = req.TryAggregate()
-		if err != nil {
+		if resp, err = req.TryAggregate(); err != nil {
 			return p, err
 		}
 	}
 
-	if taxTracker != nil {
-		taxInfo = taxTracker.Resolve(resp)
-	}
+	taxInfo := d.trackTokenTax(ctx, p, previousExtra, blockNumber, time.Now().Unix())
 
 	logger.
 		WithFields(
@@ -160,14 +155,11 @@ func (d *PoolTracker) addReservesCall(req *ethrpc.Request, p entity.Pool, out *R
 }
 
 func (d *PoolTracker) updatePool(p entity.Pool, reserveData ReserveData, fee uint64,
-	taxInfo tokentax.TaxInfo, blockNumber *big.Int) (entity.Pool, error) {
+	taxInfo *tokentax.TaxInfo, blockNumber *big.Int) (entity.Pool, error) {
 	extra := Extra{
 		Fee:          fee,
 		FeePrecision: d.config.FeePrecision,
-	}
-	if taxInfo.Checked {
-		taxInfo.TaxCheckVersion = currentTaxCheckVersion
-		extra.TaxInfo = &taxInfo
+		TaxInfo:      taxInfo,
 	}
 
 	extraBytes, err := json.Marshal(extra)

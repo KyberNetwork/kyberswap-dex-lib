@@ -2,6 +2,7 @@ package tokentax
 
 import (
 	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
@@ -16,6 +17,13 @@ func NewHandler(info *TaxInfo) Handler {
 		BuyTaxBps:    info.BuyTaxBps,
 		SellTaxBps:   info.SellTaxBps,
 	}
+}
+
+// Taxes reports a swap of tokenIn for tokenOut the tax touches, on either side. A simulator quotes
+// any other swap straight, never through CalcAmountOut/CalcAmountIn, whose quote callback costs an
+// allocation.
+func (h Handler) Taxes(tokenIn, tokenOut string) bool {
+	return h.HasSellTax(tokenIn) || h.HasBuyTax(tokenOut)
 }
 
 func (h Handler) HasSellTax(tokenIn string) bool {
@@ -54,15 +62,39 @@ func (h Handler) GrossUpBuyTax(tokenOut string, netOut *uint256.Int) *uint256.In
 	return grossUpTax(netOut, h.BuyTaxBps)
 }
 
+// Blocked reports a tax that takes the whole amount on the side a swap uses: selling tokenIn or
+// buying tokenOut is then impossible.
+func (h Handler) Blocked(tokenIn, tokenOut string) bool {
+	return h.HasSellTax(tokenIn) && !h.SellTaxBps.Lt(big256.UBasisPoint) ||
+		h.HasBuyTax(tokenOut) && !h.BuyTaxBps.Lt(big256.UBasisPoint)
+}
+
+// deductTax is what a transfer of amount delivers: amount - floor(amount*taxBps/10000), in full
+// precision; 0 for a tax of 10000 bps or more.
 func deductTax(amount, taxBps *uint256.Int) *uint256.Int {
 	var tax uint256.Int
-	tax.Div(tax.Mul(amount, taxBps), big256.UBasisPoint)
+	if !taxBps.Lt(big256.UBasisPoint) {
+		return &tax
+	}
+	big256.MulDivDown(&tax, amount, taxBps, big256.UBasisPoint)
 	return tax.Sub(amount, &tax)
 }
 
+// grossUpTax is the least amount whose transfer delivers at least netAmount under deductTax:
+// floor((net-1)*10000/(10000-taxBps)) + 1, and 0 for net 0. Past uint256, or for a tax of 10000 bps
+// or more (no amount delivers anything), it is MaxUint256, which no pool can move.
 func grossUpTax(netAmount, taxBps *uint256.Int) *uint256.Int {
-	var denom, gross uint256.Int
+	var gross, denom uint256.Int
+	if netAmount.IsZero() {
+		return &gross
+	}
+	if !taxBps.Lt(big256.UBasisPoint) {
+		return gross.SetAllOne()
+	}
 	denom.Sub(big256.UBasisPoint, taxBps)
-	big256.MulDivUp(&gross, netAmount, big256.UBasisPoint, &denom)
-	return &gross
+	gross.SubUint64(netAmount, 1)
+	if _, overflow := gross.MulDivOverflow(&gross, big256.UBasisPoint, &denom); overflow || gross.Eq(big256.UMax) {
+		return gross.SetAllOne()
+	}
+	return gross.AddUint64(&gross, 1)
 }
