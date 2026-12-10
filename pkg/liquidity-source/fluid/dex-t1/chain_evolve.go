@@ -16,13 +16,11 @@ import (
 var (
 	bI1e4  = bignumber.TenPowInt(4)
 	bI1e31 = bignumber.TenPowInt(31)
-	bI1e10 = bignumber.TenPowInt(10)
 
-	secondsPerYear   = big.NewInt(365 * 86400)
-	spyTimes1e4      = new(big.Int).Mul(secondsPerYear, bI1e4)
-	spyTimes1e12     = new(big.Int).Mul(spyTimes1e4, bignumber.TenPowInt(8))
-	storageThreshold = big.NewInt(20) // userModule STORAGE_UPDATE_THRESHOLD (mainMainnet)
-	forceWriteAfter  = int64(86400)
+	secondsPerYear  = big.NewInt(365 * 86400)
+	spyTimes1e4     = new(big.Int).Mul(secondsPerYear, bI1e4)
+	spyTimes1e12    = new(big.Int).Mul(spyTimes1e4, bignumber.TenPowInt(8))
+	forceWriteAfter = int64(86400)
 
 	userSupplyKeepMask = bignumber.NewBig("0xC000000003FFFFFFFFFFFFFC0000000000000000000000000000000000000001")
 	userBorrowKeepMask = bignumber.NewBig("0xfffffffffffffffffffffffc0000000000000000000000000000000000000001")
