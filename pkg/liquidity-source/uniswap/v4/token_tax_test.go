@@ -96,7 +96,7 @@ func TestTrackTokenTax(t *testing.T) {
 	t.Run("the pool's tokens against the PoolManager, at the block", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)))
 		p, se := taxTrackedPool(`{}`, false)
-		got := tracker.trackTokenTax(t.Context(), p, se, block, false, now)
+		got := tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
 		assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
 			SellTaxBps: uint256.NewInt(100), Checked: true}, now+hour, hour), got)
 		require.Len(t, node.args, 5)
@@ -109,7 +109,7 @@ func TestTrackTokenTax(t *testing.T) {
 	t.Run("a native currency is not probed", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0)))
 		p, se := taxTrackedPool(`{}`, true)
-		tracker.trackTokenTax(t.Context(), p, se, block, false, now)
+		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
 		assert.Equal(t, []common.Address{common.HexToAddress(taxedToken)}, node.args[2])
 	})
 
@@ -118,7 +118,7 @@ func TestTrackTokenTax(t *testing.T) {
 		p, se := taxTrackedPool(`{}`, false)
 		own := common.HexToAddress("0x1234")
 		se.PoolManager = &own
-		tracker.trackTokenTax(t.Context(), p, se, block, false, now)
+		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
 		assert.Equal(t, own, node.args[1])
 	})
 
@@ -127,7 +127,7 @@ func TestTrackTokenTax(t *testing.T) {
 			tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)))
 			p, se := taxTrackedPool(`{}`, false)
 			p.Exchange = exchange
-			assert.Nil(t, tracker.trackTokenTax(t.Context(), p, se, block, false, now), exchange)
+			assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now), exchange)
 			assert.Zero(t, node.calls.Load(), exchange)
 		}
 	})
@@ -141,7 +141,7 @@ func TestTrackTokenTax(t *testing.T) {
 			tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)))
 			p, se := taxTrackedPool(`{}`, false)
 			p.Exchange = exchange
-			tracker.trackTokenTax(t.Context(), p, se, block, false, now)
+			tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
 			assert.Equal(t, probedWant, node.calls.Load() == 1, exchange)
 		}
 	})
@@ -151,14 +151,14 @@ func TestTrackTokenTax(t *testing.T) {
 		cfg.PoolManagerAddress = "0x0000000000000000000000000000000000005678"
 		tracker, node := newProbeTracker(t, cfg, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		p, se := taxTrackedPool(`{}`, false)
-		tracker.trackTokenTax(t.Context(), p, se, block, false, now)
+		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
 		assert.Equal(t, common.HexToAddress(cfg.PoolManagerAddress), node.args[1])
 	})
 
 	t.Run("off by default: no probe, no tax", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, Config{}, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		p, se := taxTrackedPool(taxExtra(scheduledTax(tokentax.TaxInfo{Checked: true}, now, hour)), false)
-		assert.Nil(t, tracker.trackTokenTax(t.Context(), p, se, block, false, now))
+		assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now))
 		assert.Zero(t, node.calls.Load())
 	})
 
@@ -166,7 +166,7 @@ func TestTrackTokenTax(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		stored := scheduledTax(tokentax.TaxInfo{Checked: true}, now, hour)
 		p, se := taxTrackedPool(taxExtra(stored), false)
-		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, se, block, true, now))
+		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, true, now))
 		assert.Zero(t, node.calls.Load())
 	})
 
@@ -174,7 +174,7 @@ func TestTrackTokenTax(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		stored := scheduledTax(tokentax.TaxInfo{Checked: true}, now+1, hour)
 		p, se := taxTrackedPool(taxExtra(stored), false)
-		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, se, block, false, now), "not due")
+		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now), "not due")
 		assert.Zero(t, node.calls.Load())
 	})
 }
@@ -244,14 +244,22 @@ func TestConfigTokenTaxFromProperties(t *testing.T) {
 
 // A refresh whose probe answers stores the tax in the pool's Extra, and keeps it until it is due. The probe (a deployless call, no "to") goes to a node that answers it, every
 // other call to the state stub.
+// hyFiLikeHookAddr is a hook the executor runs another way (its exchange is HyFi's), for a pool
+// listed before the hook was known: its stored exchange is still plain uniswap-v4.
+var hyFiLikeHookAddr = common.HexToAddress("0x00000000000000000000000000000000000d0041")
+
+var _ = RegisterHooks(&plainHook{&BaseHook{Exchange: valueobject.ExchangeUniswapV4HyFiProp}}, hyFiLikeHookAddr)
+
 func TestTokenTax_RefreshMeasured(t *testing.T) {
 	block := new(atomic.Uint64)
 	block.Store(777)
 	var calls atomic.Int32
 	state := aggregateStubAt(t, &calls, block)
 	t.Cleanup(state.Close)
+	var probeCalls atomic.Int32
 	probes := testutil.NewNodeStub(t, 1, 777, func(c testutil.NodeCall) ([]byte, error) {
 		require.Nil(t, c.To, "only the probe goes here")
+		probeCalls.Add(1)
 		return probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100))()
 	})
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -298,4 +306,14 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 
 	again := tr.refresh(t, got, now+60, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&again), "not due: kept, unprobed")
+	require.EqualValues(t, 1, probeCalls.Load())
+
+	// The hook's exchange decides, not the stored one this refresh replaces.
+	hyFi := schedulePool(t, hyFiLikeHookAddr, 0)
+	hyFi.Exchange = valueobject.ExchangeUniswapV4
+	hyFi.Tokens = p.Tokens
+	gotHyFi := tr.refresh(t, hyFi, now, `{"a":1}`, nil, nil, nil)
+	assert.Equal(t, valueobject.ExchangeUniswapV4HyFiProp, gotHyFi.Exchange)
+	assert.Nil(t, storedTaxInfo(&gotHyFi))
+	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
 }

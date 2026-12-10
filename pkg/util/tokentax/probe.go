@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -123,10 +124,15 @@ type probeResult struct {
 // resolve turns the probe's result into an answer: the taxed token (the more severe of two), else
 // untaxed when every token was measured. Without one, miss says when to try again: soon when the
 // venue held too little of a token, else after a backoff (a token that ran out of gas, or whose
-// transfer from the venue reverted, as a launch token's does until trading opens).
+// transfer from the venue reverted, as a launch token's does until trading opens). A stored tax
+// more severe than the answer, of a token probed but not measured this run, makes it no answer:
+// the stored tax stands until its token is measured again.
 func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInfo, Miss, bool) {
 	var worst *TaxInfo
-	allMeasured, soon := true, false
+	allMeasured, soon, storedMeasured := true, false, false
+	storedTaxed := stored != nil && isNonzeroTax(*stored) && slices.ContainsFunc(tokens, func(t common.Address) bool {
+		return hexutil.Encode(t[:]) == stored.Token
+	}) // a stored token not probed here, as an older record's, never holds the answer back
 	for i, tax := range res.Taxes {
 		switch tax.Status {
 		case statusMeasured, statusSellReverted, statusSellLocked:
@@ -144,15 +150,25 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInf
 			continue
 		}
 		token := hexutil.Encode(tokens[i][:])
-		if tax.Status == statusSellLocked && buy.IsZero() {
-			// sell taken as buy says nothing here: the token sells its fees on a sell, so it may tax
-			// sells alone, at a rate only a sell out of the lock tells. The buy rate is measured
-			// still: it replaces a stored one, beside the stored sell rate; nothing stored, no answer.
-			if stored == nil || stored.Token != token || bpsOf(stored.SellTaxBps).IsZero() {
+		storedSell := zeroBps
+		if storedTaxed && stored.Token == token {
+			storedSell = bpsOf(stored.SellTaxBps)
+		}
+		if tax.Status == statusSellLocked {
+			// The sell, taken as the buy, says nothing more: the token sells its fees on a sell, so it
+			// may tax sells more, at a rate only a sell out of the lock tells. A stored sell rate of the
+			// token stands, if higher; with no buy tax and none stored, no answer. The buy rate is
+			// measured still: it replaces a stored one.
+			if buy.IsZero() && storedSell.IsZero() {
 				allMeasured = false
 				continue
 			}
-			sell = new(uint256.Int).Set(stored.SellTaxBps)
+			if storedSell.Gt(sell) {
+				sell = new(uint256.Int).Set(storedSell)
+			}
+		}
+		if storedTaxed && stored.Token == token {
+			storedMeasured = true
 		}
 		if buy.IsZero() && sell.IsZero() {
 			continue
@@ -162,10 +178,11 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInf
 			worst = info
 		}
 	}
+	keepStored := storedTaxed && !storedMeasured && (worst == nil || MoreSevere(stored, worst))
 	switch {
-	case worst != nil:
+	case worst != nil && !keepStored:
 		return worst, 0, true
-	case allMeasured:
+	case allMeasured && !keepStored:
 		return &TaxInfo{Checked: true}, 0, true
 	case soon:
 		return nil, MissSoon, false

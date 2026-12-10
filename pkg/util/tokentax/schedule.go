@@ -37,8 +37,8 @@ const (
 )
 
 // Config is a dex's token tax tracking: on or off (unset: the dex's default, see On), and the
-// schedule's intervals as durations ("30m", "12h"); a zero or inconsistent interval takes the default
-// (MinCheckInterval, MaxCheckInterval).
+// schedule's intervals as durations ("30m", "12h"); an unset one takes the default (MinCheckInterval,
+// MaxCheckInterval), and a max below the min is raised to the min.
 type Config struct {
 	Enabled     *bool                 `json:"enabled" mapstructure:"enabled"`
 	MinInterval durationjson.Duration `json:"minInterval" mapstructure:"minInterval"`

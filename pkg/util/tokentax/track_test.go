@@ -59,6 +59,26 @@ func TestResolve(t *testing.T) {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, nil, MissTransient, taxedAt(a, 400, 400)},
 		"the venue holds too little: soon": {[]probedTax{probed(statusOutOfGas, 0, 0), probed(statusVenueShort, 0, 0)},
 			nil, MissSoon, nil},
+		"sell locked, its higher sell stored: the buy, the stored sell": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 900), 0, taxedAt(b, 300, 900)},
+		"sell locked, its lower sell stored: sell taken as buy": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 300), 0, taxedAt(b, 100, 100)},
+		"sell locked, no buy tax, its buy alone stored: no answer": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, nil, MissTransient, taxedAt(b, 400, 0)},
+		"sell locked, no buy tax, its stored sell nil: no answer": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, nil, MissTransient,
+			&TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), Checked: true}},
+		"a heavier stored tax of a token unmeasured now: no answer": {
+			[]probedTax{probed(0, 100, 100), probed(statusOutOfGas, 0, 0)}, nil, MissTransient, taxedAt(b, 900, 900)},
+		"a heavier stored tax of a token short now: soon": {
+			[]probedTax{probed(0, 100, 100), probed(statusVenueShort, 0, 0)}, nil, MissSoon, taxedAt(b, 900, 900)},
+		"a lighter stored tax of a token unmeasured now: the measured one": {
+			[]probedTax{probed(0, 500, 500), probed(statusOutOfGas, 0, 0)}, taxedAt(a, 500, 500), 0, taxedAt(b, 100, 100)},
+		"a stored tax of its token measured untaxed now: untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(0, 0, 0)}, untaxed, 0, taxedAt(b, 900, 900)},
+		"a stored tax of a token not in the pool: the answer": {
+			[]probedTax{probed(0, 100, 100), probed(statusOutOfGas, 0, 0)}, taxedAt(a, 100, 100), 0,
+			taxedAt("0x00000000000000000000000000000000000000c0", 900, 900)},
 	} {
 		got, miss, ok := resolve(tokens, probeResult{Taxes: tc.taxes}, tc.stored)
 		assert.Equal(t, tc.want, got, name)

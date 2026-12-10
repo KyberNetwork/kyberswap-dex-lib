@@ -162,7 +162,8 @@ func (t *PoolTracker) fetchOnchainState(
 	if res.BlockNumber != nil && len(overrides) == 0 { // overridden state exists at no block
 		result.StateBlock = res.BlockNumber.Uint64()
 	}
-	result.TaxInfo = t.trackTokenTax(ctx, p, staticExtra, res.BlockNumber, len(overrides) > 0, NowFn())
+	result.TaxInfo = t.trackTokenTax(ctx, p, ExchangeOf(hook, t.config.DexID, p.Exchange), staticExtra,
+		res.BlockNumber, len(overrides) > 0, NowFn())
 
 	// SwapFee is the zeroForOne fee (https://github.com/Uniswap/v4-core/blob/main/src/libraries/ProtocolFeeLibrary.sol#L38).
 	// The protocol fee differs per direction, so ToExtra also stores slot0's packed fees (pF) and
