@@ -242,7 +242,7 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 		case statusVenueShort:
 			allMeasured, soon = false, true
 			continue
-		default: // out of gas, or the venue's transfer reverted
+		default: // out of gas
 			allMeasured = false
 			continue
 		}
@@ -254,7 +254,7 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 			storedBuy, storedSell = bpsOf(stored.BuyTaxBps), bpsOf(stored.SellTaxBps)
 		}
 		measured := tax.Status != statusSellLocked && tax.Status != statusFailed
-		if !measured {
+		if tax.Status == statusSellLocked {
 			switch {
 			case outOfLockTried:
 				if isStored && stored.SellMeasured && !storedSell.IsZero() && buy.Eq(storedBuy) {
