@@ -44,9 +44,16 @@ func TestPoolListUpdater(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, len(pools) >= 1)
 
+	var gotStatic StaticExtra
+	require.NoError(t, json.Unmarshal([]byte(pools[0].StaticExtra), &gotStatic))
+	require.NotNil(t, gotStatic.Constants)
+	require.Equal(t, "0x52aa899454998be5b000ad077a46bbe360f4e497", gotStatic.Constants.Liquidity)
+	require.NotEmpty(t, gotStatic.Constants.SupplyToken0Slot)
+
 	staticExtraBytes, _ := json.Marshal(&StaticExtra{
 		DexReservesResolver: config.DexReservesResolver,
 		HasNative:           true,
+		Constants:           gotStatic.Constants,
 	})
 
 	expectedPool0 := entity.Pool{

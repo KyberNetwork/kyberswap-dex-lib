@@ -10,6 +10,7 @@ var (
 	DexReservesResolverABI abi.ABI
 	erc20                  abi.ABI
 	StorageReadABI         abi.ABI
+	DexT1PoolABI           abi.ABI
 )
 
 func init() {
@@ -20,6 +21,7 @@ func init() {
 		{&DexReservesResolverABI, dexReservesResolverJSON},
 		{&erc20, erc20JSON},
 		{&StorageReadABI, storageReadJSON},
+		{&DexT1PoolABI, dexT1PoolJSON},
 	}
 
 	for _, b := range builder {

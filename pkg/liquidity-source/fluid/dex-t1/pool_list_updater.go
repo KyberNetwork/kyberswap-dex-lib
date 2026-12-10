@@ -69,7 +69,37 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 	pools := make([]entity.Pool, 0)
 
-	for _, curPool := range allPools {
+	// Cache each pool's immutable constants (Liquidity address, storage slots) so refreshes can
+	// batch every read into one multicall. One pool's constantsView reverting must not fail the
+	// whole listing: that pool is logged and skipped.
+	constants := make([]*PoolConstants, len(allPools))
+	if len(allPools) > 0 {
+		readers := make([]PoolConstantsReader, len(allPools))
+		req := u.ethrpcClient.R().SetContext(ctx)
+		for i, curPool := range allPools {
+			AddPoolConstantsCall(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) },
+				hexutil.Encode(curPool.PoolAddress[:]), &readers[i])
+		}
+		resp, err := req.TryAggregate()
+		if err != nil {
+			return nil, nil, err
+		}
+		for i := range readers {
+			if !resp.Result[i] {
+				logger.WithFields(logger.Fields{
+					"dexType": DexType,
+					"pool":    hexutil.Encode(allPools[i].PoolAddress[:]),
+				}).Warn("Skipping pool: constantsView reverted")
+				continue
+			}
+			constants[i] = readers[i].PoolConstants()
+		}
+	}
+
+	for i, curPool := range allPools {
+		if constants[i] == nil {
+			continue
+		}
 		token0Decimals, token1Decimals, err := u.readTokensDecimals(ctx, curPool.Token0Address, curPool.Token1Address)
 		if err != nil {
 			return nil, nil, err
@@ -79,6 +109,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			DexReservesResolver: u.config.DexReservesResolver,
 			HasNative: strings.EqualFold(curPool.Token0Address.Hex(), valueobject.NativeAddress) ||
 				strings.EqualFold(curPool.Token1Address.Hex(), valueobject.NativeAddress),
+			Constants: constants[i],
 		})
 		if err != nil {
 			return nil, nil, err

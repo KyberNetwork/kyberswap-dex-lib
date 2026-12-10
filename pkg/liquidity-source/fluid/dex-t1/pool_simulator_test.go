@@ -16,7 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-func calculateReservesOutsideRange(geometricMeanPrice, priceAtRange, reserveX, reserveY *big.Int) (*big.Int, *big.Int) {
+func testCalcReservesOutsideRange(geometricMeanPrice, priceAtRange, reserveX, reserveY *big.Int) (*big.Int, *big.Int) {
 	// Calculate the three parts of the quadratic equation solution
 	part1 := new(big.Int).Sub(priceAtRange, geometricMeanPrice)
 
@@ -224,8 +224,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			// expected amount without fee see math_test.go 1180035404724000000
 			// for resolver estimateSwapIn result at very similar reserves values (hardcoded reserves above taken some blocks before).
 			// resolver says estimateSwapIn result should be 1179917367073000000
-			// we get here incl. fee 0.01% -> 1179917402128000000.
-			expectedAmountOut: bignumber.NewBig("1179917402128000000"),
+			// F1 applies the 0.01% fee per leg inside getAmountOut (not upfront) -> 1179917402127000000.
+			expectedAmountOut: bignumber.NewBig("1179917402127000000"),
 		},
 		{
 			name: "it should return correct amount for 0.5 wstETH",
@@ -267,9 +267,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				TokenOut: "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
 			},
 			// approximately expected:
-			// 1179917402128000000 / 2 =
-			//  589958701064000000
-			expectedAmountOut: bignumber.NewBig("589961060629000000"),
+			// 1179917402127000000 / 2 =
+			//  589958701063500000
+			expectedAmountOut: bignumber.NewBig("589961060628000000"),
 		},
 		{
 			name: "it should return correct amount for 0.8 ETH",
@@ -311,10 +311,10 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				TokenOut: "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
 			},
 			// for approximate check expected value check:
-			// if 1e18 wstETH from test above results in 1179917402128000000 ETH
+			// if 1e18 wstETH from test above results in 1179917402127000000 ETH
 			// then for 1 ETH we should get 0.847516951776864996 WSTETH
 			// and following for 0.8 ETH 0.678013561421491997.
-			expectedAmountOut: bignumber.NewBig("677868867152000000"),
+			expectedAmountOut: bignumber.NewBig("677868867150000000"),
 		},
 		{
 			name: "it should return error for swap amount exceeding reserve",
@@ -863,7 +863,7 @@ func TestSwapInVerifyReservesInRange(t *testing.T) {
 		// Ignore the boolean return value
 		price, _ := new(big.Int).SetString("1000001000000000000000000000", 10)
 
-		reserveXOutside, reserveYOutside := calculateReservesOutsideRange(
+		reserveXOutside, reserveYOutside := testCalcReservesOutsideRange(
 			bI1e27,
 			price,
 			colReserves.Token0RealReserves,
@@ -871,7 +871,7 @@ func TestSwapInVerifyReservesInRange(t *testing.T) {
 		)
 		colReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves)
 		colReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves)
-		reserveXOutside, reserveYOutside = calculateReservesOutsideRange(
+		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
 			debtReserves.Token0RealReserves,
@@ -896,7 +896,7 @@ func TestSwapInVerifyReservesInRange(t *testing.T) {
 		// refresh reserves
 		colReserves = NewVerifyRatioColReserves()
 		debtReserves = NewVerifyRatioDebtReserves()
-		reserveXOutside, reserveYOutside = calculateReservesOutsideRange(
+		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
 			colReserves.Token0RealReserves,
@@ -904,7 +904,7 @@ func TestSwapInVerifyReservesInRange(t *testing.T) {
 		)
 		colReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves)
 		colReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves)
-		reserveXOutside, reserveYOutside = calculateReservesOutsideRange(
+		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
 			debtReserves.Token0RealReserves,
@@ -954,7 +954,7 @@ func TestSwapOutVerifyReservesInRange(t *testing.T) {
 		// Ignore the boolean return value
 		price, _ := new(big.Int).SetString("1000001000000000000000000000", 10)
 
-		reserveXOutside, reserveYOutside := calculateReservesOutsideRange(
+		reserveXOutside, reserveYOutside := testCalcReservesOutsideRange(
 			bI1e27,
 			price,
 			colReserves.Token0RealReserves,
@@ -962,7 +962,7 @@ func TestSwapOutVerifyReservesInRange(t *testing.T) {
 		)
 		colReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves)
 		colReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves)
-		reserveXOutside, reserveYOutside = calculateReservesOutsideRange(
+		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
 			debtReserves.Token0RealReserves,
@@ -987,7 +987,7 @@ func TestSwapOutVerifyReservesInRange(t *testing.T) {
 		// refresh reserves
 		colReserves = NewVerifyRatioColReservesSwapOut()
 		debtReserves = NewVerifyRatioDebtReservesSwapOut()
-		reserveXOutside, reserveYOutside = calculateReservesOutsideRange(
+		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
 			colReserves.Token0RealReserves,
@@ -995,7 +995,7 @@ func TestSwapOutVerifyReservesInRange(t *testing.T) {
 		)
 		colReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves)
 		colReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves)
-		reserveXOutside, reserveYOutside = calculateReservesOutsideRange(
+		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
 			debtReserves.Token0RealReserves,
@@ -1102,10 +1102,17 @@ func TestPoolSimulator_SwapInSplitOverBothPools(t *testing.T) {
 	debtIn := new(big.Int).Sub(p.DebtReserves.Token0RealReserves, debt0)
 	require.Positive(t, colIn.Sign(), "routed through the collateral pool")
 	require.Positive(t, debtIn.Sign(), "routed through the debt pool")
-	// 0.5 wstETH after the 0.01% fee, in the 1e12 scale of the reserves: the two pools share it, not each get all of it
-	require.Equal(t, "499950000000", new(big.Int).Add(colIn, debtIn).String())
+	// 0.5 wstETH routed input in the 1e12 scale of the reserves: the two pools share it, not each get all of it.
+	// F1 takes the swap fee from the output (inside getAmountOut); the deposited input is scaled by revenueCut
+	// (1e8 = no cut in this synthetic fallback), so the full routed input lands in the reserves.
+	require.Equal(t, "500000000000", new(big.Int).Add(colIn, debtIn).String())
 
 	second := swapAndUpdate(t, p, tokenIn, tokenOut, "500000000000000000")
 	merged := swapAndUpdate(t, newSplitRoutingPool(), tokenIn, tokenOut, "1000000000000000000")
-	require.Equal(t, merged.String(), new(big.Int).Add(first, second).String())
+	// F1 deposits the revenueCut-scaled input but takes the swap fee from the output, so the fee stays in
+	// the pool and exact split-invariance no longer holds (the chain behaves identically). The merged and
+	// split outputs agree to within 1 gwei.
+	splitSum := new(big.Int).Add(first, second)
+	gap := new(big.Int).Abs(new(big.Int).Sub(merged, splitSum))
+	require.LessOrEqual(t, gap.Cmp(bignumber.NewBig("1000000000")), 0, "merged %s vs split %s", merged, splitSum)
 }

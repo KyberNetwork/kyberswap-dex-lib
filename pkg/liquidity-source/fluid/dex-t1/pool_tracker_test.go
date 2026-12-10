@@ -99,6 +99,11 @@ func TestPoolTracker(t *testing.T) {
 		require.True(t, extra.DebtReserves.Token0ImaginaryReserves.Sign() > 0)
 		require.True(t, extra.CenterPrice.Sign() > 0)
 
+		require.NotNil(t, extra.ChainState)
+		require.True(t, extra.ChainState.Timestamp > 0)
+		require.True(t, extra.ChainState.LiquidityBalance0.Sign() > 0)
+		require.True(t, extra.ChainState.LiquidityBalance1.Sign() > 0)
+
 		logger.Debugf("Reserve0: %s", newPool.Reserves[0])
 		logger.Debugf("Reserve1: %s", newPool.Reserves[1])
 
@@ -118,6 +123,45 @@ func TestPoolTracker(t *testing.T) {
 
 		jsonEncoded, _ := json.MarshalIndent(newPool, "", "  ")
 		t.Logf("Updated wstETH-ETH Pool: %s\n", string(jsonEncoded))
+	})
+
+	// Same pool with the constants cached in StaticExtra: the whole refresh is one aggregate.
+	t.Run("wstETH_ETH_Pool_cached_constants", func(t *testing.T) {
+		staticExtraBytes, _ := json.Marshal(&StaticExtra{
+			DexReservesResolver: config.DexReservesResolver,
+			HasNative:           true,
+			Constants: &PoolConstants{
+				Liquidity:               "0x52aa899454998be5b000ad077a46bbe360f4e497",
+				Token0:                  "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+				Token1:                  "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+				SupplyToken0Slot:        "0xa893c3ab5c5189a9bd276b29d25998250798d4f72dbb029d43e23884b0119a5a",
+				BorrowToken0Slot:        "0x2cd14670f8a9e59d7c072449b534cc4ec6d89953cf20c518ba36d7fbdd468baf",
+				SupplyToken1Slot:        "0x236696efd8534ce144b358082d303ba190cad0c8d37e9f4802b2a5198019379b",
+				BorrowToken1Slot:        "0xd943cec1dfc617bf9515058376abfab0217f98cce018735f02efd4abd3453ad8",
+				ExchangePriceToken0Slot: "0xc24eaceff5753c99066a839532d708a8661af7a9b01d44d0cd915c53969eb725",
+				ExchangePriceToken1Slot: "0xa1829a9003092132f585b6ccdd167c19fe9774dbdea4260287e8a8e8ca8185d7",
+			},
+		})
+		testPool := entity.Pool{
+			Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
+			Exchange:    string(valueobject.ExchangeFluidDexT1),
+			Type:        DexType,
+			Reserves:    entity.PoolReserves{"0", "0"},
+			StaticExtra: string(staticExtraBytes),
+			Tokens: []*entity.PoolToken{
+				{Address: "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", Swappable: true, Decimals: 18},
+				{Address: "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE", Swappable: true, Decimals: 18},
+			},
+		}
+		newPool, err := poolTracker.GetNewPoolState(context.Background(), testPool, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		var extra PoolExtra
+		require.NoError(t, json.Unmarshal([]byte(newPool.Extra), &extra))
+		require.NotNil(t, extra.ChainState)
+		require.True(t, extra.ChainState.Timestamp > 0)
+		require.True(t, extra.ChainState.LiquidityBalance0.Sign() > 0)
+		require.True(t, extra.ChainState.LiquidityBalance1.Sign() > 0)
+		require.True(t, extra.CollateralReserves.Token0RealReserves.Sign() > 0)
 	})
 
 }

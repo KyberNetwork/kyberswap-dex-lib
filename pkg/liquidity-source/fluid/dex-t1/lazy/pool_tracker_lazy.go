@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	dexT1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/dex-t1"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -46,12 +47,30 @@ func (t *PoolTracker) lazycall(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (poolpkg.ILazyRequest, func(*big.Int) (entity.Pool, error)) {
 	d := newRPCData()
+	constants := poolConstants(*p)
 
 	r := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)
 	req := poolpkg.LazyRequest{Request: r}
-	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d)
+	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d, constants)
 
 	return &req, func(blockNumber *big.Int) (entity.Pool, error) {
+		if constants == nil {
+			constants = d.constantsReader.PoolConstants()
+			req2 := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
+			d.fetch.AddCalls(func(c *ethrpc.Call, o []any) { req2.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, constants)
+			if _, err := req2.Aggregate(); err != nil {
+				return *p, err
+			}
+		}
+		var err error
+		p.StaticExtra, err = dexT1.PersistConstants(p.StaticExtra, t.config.DexReservesResolver, constants)
+		if err != nil {
+			return *p, err
+		}
+		d.chainState, err = d.fetch.Build(d.dexVariables2)
+		if err != nil {
+			return *p, err
+		}
 		return buildPoolState(*p, d, blockNumber)
 	}
 }

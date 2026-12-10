@@ -54,8 +54,9 @@ func (t *PoolTracker) getNewPoolState(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (entity.Pool, error) {
 	d := newRPCData()
+	constants := poolConstants(p)
 	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)
-	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d)
+	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d, constants)
 
 	resp, err := req.Aggregate()
 	if err != nil {
@@ -63,22 +64,56 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
+	if constants == nil {
+		constants = d.constantsReader.PoolConstants()
+		req2 := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(resp.BlockNumber)
+		d.fetch.AddCalls(func(c *ethrpc.Call, o []any) { req2.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, constants)
+		if _, err := req2.Aggregate(); err != nil {
+			return p, err
+		}
+	}
+	p.StaticExtra, err = dexT1.PersistConstants(p.StaticExtra, t.config.DexReservesResolver, constants)
+	if err != nil {
+		return p, err
+	}
+	d.chainState, err = d.fetch.Build(d.dexVariables2)
+	if err != nil {
+		return p, err
+	}
+
 	return buildPoolState(p, d, resp.BlockNumber)
 }
 
 type rpcData struct {
-	poolReserves  *dexT1.PoolWithReserves
-	dexVariables2 *big.Int
+	poolReserves    *dexT1.PoolWithReserves
+	dexVariables2   *big.Int
+	chainState      *dexT1.ChainState
+	fetch           *dexT1.ChainStateFetch
+	constantsReader dexT1.PoolConstantsReader
 }
 
 func newRPCData() *rpcData {
 	return &rpcData{
 		poolReserves:  &dexT1.PoolWithReserves{},
 		dexVariables2: new(big.Int),
+		fetch:         dexT1.NewChainStateFetch(),
 	}
 }
 
-func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress, resolverAddress string, d *rpcData) {
+func poolConstants(p entity.Pool) *dexT1.PoolConstants {
+	var staticExtra dexT1.StaticExtra
+	if len(p.StaticExtra) > 0 {
+		if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
+			return nil
+		}
+	}
+	return staticExtra.Constants
+}
+
+// addRPCCalls batches reserves, dexVariables2 and, when the pool's immutable constants are cached
+// in StaticExtra, every chain-state read into one aggregate. Otherwise only constantsView is added
+// and the caller reads the chain state in a second aggregate pinned to the first one's block.
+func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress, resolverAddress string, d *rpcData, constants *dexT1.PoolConstants) {
 	addFn(&ethrpc.Call{
 		ABI:    dexT1.DexReservesResolverABI,
 		Target: resolverAddress,
@@ -91,6 +126,11 @@ func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress, resolverAddress s
 		Method: dexT1.SRMethodReadFromStorage,
 		Params: []any{common.HexToHash("0x1")},
 	}, []any{&d.dexVariables2})
+	if constants != nil {
+		d.fetch.AddCalls(addFn, poolAddress, resolverAddress, constants)
+	} else {
+		dexT1.AddPoolConstantsCall(addFn, poolAddress, &d.constantsReader)
+	}
 }
 
 func buildPoolState(p entity.Pool, d *rpcData, blockNumber *big.Int) (entity.Pool, error) {
@@ -103,6 +143,7 @@ func buildPoolState(p entity.Pool, d *rpcData, blockNumber *big.Int) (entity.Poo
 		IsSwapAndArbitragePaused: isSwapAndArbitragePaused,
 		DexLimits:                poolReserves.Limits,
 		CenterPrice:              poolReserves.CenterPrice,
+		ChainState:               d.chainState,
 	}
 
 	extraBytes, err := json.Marshal(extra)

@@ -10,3 +10,6 @@ var erc20JSON []byte
 
 //go:embed abis/storageRead.json
 var storageReadJSON []byte
+
+//go:embed abis/dexT1Pool.json
+var dexT1PoolJSON []byte
