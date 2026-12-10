@@ -159,7 +159,9 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInf
 			// may tax sells more, at a rate only a sell out of the lock tells. The buy rate is measured
 			// still and replaces a stored one. The token's stored sell rate stands, if higher, while the
 			// buy rate is what it was or is none (a sell-only tax); a new buy rate is a new setting, so
-			// the sell is taken as it. With no buy tax and no stored sell, no answer.
+			// the sell is taken as it, which reads a sell kept above the new buy too low until a sell
+			// out of the lock is measured (a quoteSource gives one for V2). With no buy tax and no
+			// stored sell, no answer.
 			if buy.IsZero() && storedSell.IsZero() {
 				allMeasured = false
 				continue
