@@ -15,8 +15,8 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax/tokentaxtest"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -28,29 +28,14 @@ func TestExtraWithoutTaxInfo(t *testing.T) {
 	assert.JSONEq(t, `{"fee":30,"feePrecision":10000}`, string(encoded))
 }
 
-type probedTax = struct {
-	Status  uint8
-	BuyBps  *big.Int
-	SellBps *big.Int
-}
+type probedTax = tokentaxtest.Tax
 
 // taxProbeTracker is a tracker whose node answers the tax probe with taxes, recording its arguments.
 func taxProbeTracker(t *testing.T, cfg tokentax.Config, taxes ...probedTax) (*PoolTracker, *atomic.Int32, *[]any) {
 	t.Helper()
-	var calls atomic.Int32
-	var args []any
-	stub := testutil.NewNodeStub(t, 1, 100, func(c testutil.NodeCall) ([]byte, error) {
-		require.Nil(t, c.To, "only the probe is called")
-		a, err := tokentax.ProbeContract.UnpackArgs(c.Data)
-		require.NoError(t, err)
-		args = a
-		calls.Add(1)
-		payload, err := tokentax.ProbeContract.PackResult(taxes)
-		require.NoError(t, err)
-		return nil, testutil.Revert(payload)
-	})
-	return &PoolTracker{config: &Config{ChainID: valueobject.ChainIDEthereum, TokenTax: cfg}, ethrpcClient: stub.Client()},
-		&calls, &args
+	node := tokentaxtest.NewNode(t, tokentax.ProbeContract, 1, 100, tokentaxtest.Answer(t, tokentax.ProbeContract, taxes...), nil)
+	return &PoolTracker{config: &Config{ChainID: valueobject.ChainIDEthereum, TokenTax: cfg}, ethrpcClient: node.Client()},
+		&node.Calls, &node.Args
 }
 
 // trackTokenTax hands tokentax.Track the pair itself as a V2 venue, with both its tokens.
@@ -116,20 +101,10 @@ func TestTrackTokenTax(t *testing.T) {
 func TestConfigTokenTaxFromProperties(t *testing.T) {
 	t.Parallel()
 	var cfg Config
-	require.NoError(t, pool.PropertiesToStruct(map[string]any{"dexid": "x"}, &cfg))
-	assert.True(t, cfg.TokenTax.On(true), "unset: on")
-
-	cfg = Config{}
 	require.NoError(t, pool.PropertiesToStruct(map[string]any{
-		"tokentax": map[string]any{"mininterval": "30m", "maxinterval": "12h"}}, &cfg))
-	assert.True(t, cfg.TokenTax.On(true), "only the intervals set: still on")
-
-	cfg = Config{}
-	require.NoError(t, pool.PropertiesToStruct(map[string]any{
-		"tokentax": map[string]any{"enabled": false, "mininterval": "30m", "maxinterval": "12h"}}, &cfg))
+		"tokentax": map[string]any{"enabled": false, "mininterval": "30m"}}, &cfg))
 	assert.False(t, cfg.TokenTax.On(true))
 	assert.Equal(t, 30*time.Minute, cfg.TokenTax.MinInterval.Duration)
-	assert.Equal(t, 12*time.Hour, cfg.TokenTax.MaxInterval.Duration)
 }
 
 // The meta marks a swap whose output is buy-taxed, for the encoder.

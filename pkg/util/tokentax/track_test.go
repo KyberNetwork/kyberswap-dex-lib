@@ -3,7 +3,6 @@ package tokentax
 import (
 	"errors"
 	"math/big"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,18 +14,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax/tokentaxtest"
 )
 
-type probedTax = struct {
-	Status  uint8
-	BuyBps  *big.Int
-	SellBps *big.Int
-}
+type probedTax = tokentaxtest.Tax
 
-func probed(status uint8, buy, sell int64) probedTax {
-	return probedTax{Status: status, BuyBps: big.NewInt(buy), SellBps: big.NewInt(sell)}
-}
+var probed = tokentaxtest.Probed
 
 func TestResolve(t *testing.T) {
 	t.Parallel()
@@ -142,34 +135,14 @@ func TestResolve(t *testing.T) {
 	}
 }
 
-// probeNode is a node whose deployless calls are TokenTaxProbe runs answered by answer, counting
-// them and recording the arguments of the last.
-type probeNode struct {
-	calls atomic.Int32
-	args  []any
-	block string // the block tag of the last call
-}
-
-func newProbeNode(t *testing.T, answer func() ([]byte, error)) (*probeNode, *ethclient.Client) {
+func newProbeNode(t *testing.T, answer func() ([]byte, error)) (*tokentaxtest.Node, *ethclient.Client) {
 	t.Helper()
-	n := &probeNode{}
-	stub := testutil.NewNodeStub(t, 1, 100, func(c testutil.NodeCall) ([]byte, error) {
-		require.Nil(t, c.To, "only the probe is called")
-		args, err := tokenTaxProbe.UnpackArgs(c.Data)
-		require.NoError(t, err)
-		n.args, n.block = args, c.Tag
-		n.calls.Add(1)
-		return answer()
-	})
-	return n, stub.Client().GetETHClient()
+	n := tokentaxtest.NewNode(t, tokenTaxProbe, 1, 100, answer, nil)
+	return n, n.Client().GetETHClient()
 }
 
 func probeAnswer(t *testing.T, taxes ...probedTax) func() ([]byte, error) {
-	return func() ([]byte, error) {
-		payload, err := tokenTaxProbe.PackResult(taxes)
-		require.NoError(t, err)
-		return nil, testutil.Revert(payload)
-	}
+	return tokentaxtest.Answer(t, tokenTaxProbe, taxes...)
 }
 
 func scheduledTax(info TaxInfo, at, interval int64) *TaxInfo {
@@ -199,13 +172,13 @@ func TestTrack(t *testing.T) {
 		got := Track(t.Context(), caller, Request{Pool: "0xpool", Kind: VenueV4PoolManager, Venue: venue, Tokens: tokens,
 			Block: block, Now: now, Config: on})
 		assert.Equal(t, measured(scheduledTax(taxed(100), now+hour, hour)), got)
-		require.Len(t, node.args, 5)
-		assert.Equal(t, uint8(VenueV4PoolManager), node.args[0])
-		assert.Equal(t, venue, node.args[1])
-		assert.Equal(t, tokens, node.args[2])
-		assert.Equal(t, big.NewInt(probeAmount), node.args[3])
-		assert.Equal(t, "0x64", node.block, "pinned to the refresh's block")
-		assert.Equal(t, common.Address{}, node.args[4], "a PoolManager takes no quote source")
+		require.Len(t, node.Args, 5)
+		assert.Equal(t, uint8(VenueV4PoolManager), node.Args[0])
+		assert.Equal(t, venue, node.Args[1])
+		assert.Equal(t, tokens, node.Args[2])
+		assert.Equal(t, big.NewInt(probeAmount), node.Args[3])
+		assert.Equal(t, "0x64", node.Tag, "pinned to the refresh's block")
+		assert.Equal(t, common.Address{}, node.Args[4], "a PoolManager takes no quote source")
 	})
 
 	t.Run("a V2 pair takes the configured quote source; a PoolManager never does", func(t *testing.T) {
@@ -214,8 +187,8 @@ func TestTrack(t *testing.T) {
 		for kind, want := range map[VenueKind]common.Address{VenueV2Pair: source, VenueV4PoolManager: {}} {
 			node, caller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 			Track(t.Context(), caller, Request{Pool: "0xpool", Kind: kind, Venue: venue, Tokens: tokens, Now: now, Config: cfg})
-			require.Len(t, node.args, 5)
-			assert.Equal(t, want, node.args[4], "kind %d", kind)
+			require.Len(t, node.Args, 5)
+			assert.Equal(t, want, node.Args[4], "kind %d", kind)
 		}
 	})
 
@@ -262,7 +235,7 @@ func TestTrack(t *testing.T) {
 			node, caller := newProbeNode(t, tc.answer)
 			got := Track(t.Context(), caller, Request{Pool: "0xpool", Stored: stored, Venue: venue, Tokens: tokens,
 				Block: tc.read, Now: now, Config: on})
-			assert.Equal(t, int32(1), node.calls.Load(), name)
+			assert.Equal(t, int32(1), node.Calls.Load(), name)
 			assert.Equal(t, tc.want, got.Block, name)
 		}
 	})
@@ -280,7 +253,7 @@ func TestTrack(t *testing.T) {
 		node, caller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		got := Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens,
 			Block: big.NewInt(0), Now: now, Config: on})
-		assert.Equal(t, "latest", node.block, "a block 0 is not pinned to genesis")
+		assert.Equal(t, "latest", node.Tag, "a block 0 is not pinned to genesis")
 		assert.Zero(t, got.Block)
 	})
 
@@ -364,7 +337,7 @@ func TestTrack(t *testing.T) {
 			if tc.answer != nil {
 				wantCalls = 1
 			}
-			assert.Equal(t, wantCalls, node.calls.Load())
+			assert.Equal(t, wantCalls, node.Calls.Load())
 		})
 	}
 }

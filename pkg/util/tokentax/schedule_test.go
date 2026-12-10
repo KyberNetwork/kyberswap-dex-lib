@@ -9,6 +9,8 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 func taxed(buy, sell uint64) *TaxInfo {
@@ -187,6 +189,31 @@ func TestConfigFromProperties(t *testing.T) {
 	assert.True(t, cfg.TokenTax.On(false))
 	assert.Equal(t, "0x000000000004444c5dc75cB358380D2e3dE08A90", cfg.TokenTax.QuoteSource)
 	assert.NoError(t, cfg.TokenTax.Validate())
+}
+
+// A dex's properties (pool.PropertiesToStruct, keys lower-cased): unset is the dex's default, and
+// setting only the intervals leaves it; an explicit false turns tracking off.
+func TestConfigFromPoolProperties(t *testing.T) {
+	t.Parallel()
+	type dexConfig struct {
+		TokenTax Config `json:"tokenTax" mapstructure:"tokenTax"`
+	}
+	var cfg dexConfig
+	require.NoError(t, pool.PropertiesToStruct(map[string]any{"dexid": "x"}, &cfg))
+	assert.True(t, cfg.TokenTax.On(true), "unset: the dex's default")
+	assert.False(t, cfg.TokenTax.On(false), "unset: the dex's default")
+
+	cfg = dexConfig{}
+	require.NoError(t, pool.PropertiesToStruct(map[string]any{
+		"tokentax": map[string]any{"mininterval": "30m", "maxinterval": "12h"}}, &cfg))
+	assert.True(t, cfg.TokenTax.On(true), "only the intervals set: still on")
+
+	cfg = dexConfig{}
+	require.NoError(t, pool.PropertiesToStruct(map[string]any{
+		"tokentax": map[string]any{"enabled": false, "mininterval": "30m", "maxinterval": "12h"}}, &cfg))
+	assert.False(t, cfg.TokenTax.On(true))
+	assert.Equal(t, 30*time.Minute, cfg.TokenTax.MinInterval.Duration)
+	assert.Equal(t, 12*time.Hour, cfg.TokenTax.MaxInterval.Duration)
 }
 
 func TestConfigValidate(t *testing.T) {

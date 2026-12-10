@@ -1,10 +1,8 @@
 package uniswapv4
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
@@ -27,6 +24,7 @@ import (
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax/tokentaxtest"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -39,46 +37,21 @@ func storedTaxInfo(p *entity.Pool) *tokentax.TaxInfo {
 	return extra.TaxInfo
 }
 
-type probedTax = struct {
-	Status  uint8
-	BuyBps  *big.Int
-	SellBps *big.Int
-}
+type probedTax = tokentaxtest.Tax
 
-func probed(status uint8, buy, sell int64) probedTax {
-	return probedTax{Status: status, BuyBps: big.NewInt(buy), SellBps: big.NewInt(sell)}
-}
+var probed = tokentaxtest.Probed
 
-// probeNode is a node whose deployless calls are TokenTaxProbe runs answered by answer, counting
-// them and recording the arguments of the last.
-type probeNode struct {
-	calls atomic.Int32
-	args  []any
-}
-
-func newProbeTracker(t *testing.T, cfg Config, answer func() ([]byte, error)) (*PoolTracker, *probeNode) {
+func newProbeTracker(t *testing.T, cfg Config, answer func() ([]byte, error)) (*PoolTracker, *tokentaxtest.Node) {
 	t.Helper()
-	n := &probeNode{}
-	stub := testutil.NewNodeStub(t, 1, 100, func(c testutil.NodeCall) ([]byte, error) {
-		require.Nil(t, c.To, "only the probe is called")
-		args, err := tokentax.ProbeContract.UnpackArgs(c.Data)
-		require.NoError(t, err)
-		n.args = args
-		n.calls.Add(1)
-		return answer()
-	})
+	node := tokentaxtest.NewNode(t, tokentax.ProbeContract, 1, 100, answer, nil)
 	if cfg.ChainID == 0 {
 		cfg.ChainID = valueobject.ChainIDEthereum
 	}
-	return NewPoolTracker(&cfg, stub.Client(), nil), n
+	return NewPoolTracker(&cfg, node.Client(), nil), node
 }
 
 func probeAnswer(t *testing.T, taxes ...probedTax) func() ([]byte, error) {
-	return func() ([]byte, error) {
-		payload, err := tokentax.ProbeContract.PackResult(taxes)
-		require.NoError(t, err)
-		return nil, testutil.Revert(payload)
-	}
+	return tokentaxtest.Answer(t, tokentax.ProbeContract, taxes...)
 }
 
 const (
@@ -112,18 +85,18 @@ func TestTrackTokenTax(t *testing.T) {
 		got := tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
 		assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
 			SellTaxBps: uint256.NewInt(100), Checked: true, Block: 100}, now+hour, hour), got)
-		require.Len(t, node.args, 5)
-		assert.Equal(t, uint8(tokentax.VenueV4PoolManager), node.args[0])
-		assert.Equal(t, common.Address{}, node.args[4], "a PoolManager is never bought through")
-		assert.Equal(t, PoolManager[valueobject.ChainIDEthereum], node.args[1])
-		assert.Equal(t, []common.Address{common.HexToAddress(otherToken), common.HexToAddress(taxedToken)}, node.args[2])
+		require.Len(t, node.Args, 5)
+		assert.Equal(t, uint8(tokentax.VenueV4PoolManager), node.Args[0])
+		assert.Equal(t, common.Address{}, node.Args[4], "a PoolManager is never bought through")
+		assert.Equal(t, PoolManager[valueobject.ChainIDEthereum], node.Args[1])
+		assert.Equal(t, []common.Address{common.HexToAddress(otherToken), common.HexToAddress(taxedToken)}, node.Args[2])
 	})
 
 	t.Run("a native currency is not probed", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0)))
 		p, se := taxTrackedPool(`{}`, true)
 		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
-		assert.Equal(t, []common.Address{common.HexToAddress(taxedToken)}, node.args[2])
+		assert.Equal(t, []common.Address{common.HexToAddress(taxedToken)}, node.Args[2])
 	})
 
 	t.Run("a fork's own PoolManager", func(t *testing.T) {
@@ -132,7 +105,7 @@ func TestTrackTokenTax(t *testing.T) {
 		own := common.HexToAddress("0x1234")
 		se.PoolManager = &own
 		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
-		assert.Equal(t, own, node.args[1])
+		assert.Equal(t, own, node.Args[1])
 	})
 
 	t.Run("a hook the executor runs another way is never taxed", func(t *testing.T) {
@@ -141,7 +114,7 @@ func TestTrackTokenTax(t *testing.T) {
 			p, se := taxTrackedPool(`{}`, false)
 			p.Exchange = exchange
 			assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now}), exchange)
-			assert.Zero(t, node.calls.Load(), exchange)
+			assert.Zero(t, node.Calls.Load(), exchange)
 		}
 	})
 
@@ -155,7 +128,7 @@ func TestTrackTokenTax(t *testing.T) {
 			p, se := taxTrackedPool(`{}`, false)
 			p.Exchange = exchange
 			tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
-			assert.Equal(t, probedWant, node.calls.Load() == 1, exchange)
+			assert.Equal(t, probedWant, node.Calls.Load() == 1, exchange)
 		}
 	})
 
@@ -166,14 +139,14 @@ func TestTrackTokenTax(t *testing.T) {
 		p, se := taxTrackedPool(`{}`, false)
 		se.PoolManager = nil
 		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
-		assert.Equal(t, PoolManager[valueobject.ChainIDEthereum], node.args[1])
+		assert.Equal(t, PoolManager[valueobject.ChainIDEthereum], node.Args[1])
 	})
 
 	t.Run("off by default: no probe, no tax", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, Config{}, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		p, se := taxTrackedPool(taxExtra(scheduledTax(tokentax.TaxInfo{Checked: true}, now, hour)), false)
 		assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now}))
-		assert.Zero(t, node.calls.Load())
+		assert.Zero(t, node.Calls.Load())
 	})
 
 	t.Run("overrides keep the stored tax, due or not", func(t *testing.T) {
@@ -181,7 +154,7 @@ func TestTrackTokenTax(t *testing.T) {
 		stored := scheduledTax(tokentax.TaxInfo{Checked: true}, now, hour)
 		p, se := taxTrackedPool(taxExtra(stored), false)
 		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: true, now: now}))
-		assert.Zero(t, node.calls.Load())
+		assert.Zero(t, node.Calls.Load())
 	})
 
 	t.Run("the stored tax is what Track is given", func(t *testing.T) {
@@ -189,7 +162,7 @@ func TestTrackTokenTax(t *testing.T) {
 		stored := scheduledTax(tokentax.TaxInfo{Checked: true}, now+1, hour)
 		p, se := taxTrackedPool(taxExtra(stored), false)
 		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now}), "not due")
-		assert.Zero(t, node.calls.Load())
+		assert.Zero(t, node.Calls.Load())
 	})
 }
 
@@ -268,39 +241,10 @@ var _ = RegisterHooks(&plainHook{&BaseHook{Exchange: valueobject.ExchangeUniswap
 func TestTokenTax_RefreshMeasured(t *testing.T) {
 	block := new(atomic.Uint64)
 	block.Store(777)
-	var calls atomic.Int32
-	state := aggregateStubAt(t, &calls, block)
-	t.Cleanup(state.Close)
-	var probeCalls atomic.Int32
-	probes := testutil.NewNodeStub(t, 1, 777, func(c testutil.NodeCall) ([]byte, error) {
-		require.Nil(t, c.To, "only the probe goes here")
-		probeCalls.Add(1)
-		return probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100))()
-	})
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		var req struct {
-			Method string            `json:"method"`
-			Params []json.RawMessage `json:"params"`
-		}
-		require.NoError(t, json.Unmarshal(body, &req))
-		url := state.URL
-		var call struct {
-			To *string `json:"to"`
-		}
-		if len(req.Params) > 0 {
-			require.NoError(t, json.Unmarshal(req.Params[0], &call))
-		}
-		if req.Method != "eth_call" || call.To == nil {
-			url = probes.URL
-		}
-		resp, err := http.Post(url, "application/json", bytes.NewReader(body))
-		require.NoError(t, err)
-		defer func() { _ = resp.Body.Close() }()
-		_, _ = io.Copy(w, resp.Body)
-	}))
-	t.Cleanup(node.Close)
+	state := aggregateAnswer(t, block)
+	node := tokentaxtest.NewNode(t, tokentax.ProbeContract, 1, 777, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)),
+		func(testutil.NodeCall) ([]byte, error) { return state(), nil })
+	probeCalls := &node.Calls
 	gql := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":{"ticks":[]}}`))
 	}))
@@ -309,7 +253,7 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	t.Cleanup(func() { NowFn = orig; testHX = `{"a":1}`; testReserves = nil })
 	tr := &PoolTracker{config: &Config{ChainID: valueobject.ChainIDEthereum,
 		TokenTax: tokentax.Config{Enabled: lo.ToPtr(true)}},
-		ethrpcClient: ethrpc.New(node.URL), graphqlClient: graphqlpkg.NewClient(gql.URL)}
+		ethrpcClient: node.Client(), graphqlClient: graphqlpkg.NewClient(gql.URL)}
 
 	p := schedulePool(t, plainHookAddr, 0)
 	p.Exchange = valueobject.ExchangeUniswapV4

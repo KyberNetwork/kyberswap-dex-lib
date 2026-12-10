@@ -17,6 +17,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax/tokentaxtest"
 )
 
 const (
@@ -107,33 +108,21 @@ func TestTrackTokenTax(t *testing.T) {
 	const now = 1_000_000
 	p := entity.Pool{Address: "0x9e4cb8b916289864321661ce02cf66aa5ba63c94", Extra: `{}`,
 		Tokens: []*entity.PoolToken{{Address: aeroWETH}, {Address: aeroDEGEN}}}
-	var calls int
-	var args []any
-	stub := testutil.NewNodeStub(t, 8453, 100, func(c testutil.NodeCall) ([]byte, error) {
-		require.Nil(t, c.To, "only the probe is called")
-		a, err := tokentax.ProbeContract.UnpackArgs(c.Data)
-		require.NoError(t, err)
-		calls, args = calls+1, a
-		payload, err := tokentax.ProbeContract.PackResult([]struct {
-			Status          uint8
-			BuyBps, SellBps *big.Int
-		}{{0, big.NewInt(0), big.NewInt(0)}, {0, big.NewInt(100), big.NewInt(300)}})
-		require.NoError(t, err)
-		return nil, testutil.Revert(payload)
-	})
+	stub := tokentaxtest.NewNode(t, tokentax.ProbeContract, 8453, 100, tokentaxtest.Answer(t, tokentax.ProbeContract,
+		tokentaxtest.Probed(0, 0, 0), tokentaxtest.Probed(0, 100, 300)), nil)
 
 	off := &PoolTracker{config: &Config{}, ethrpcClient: stub.Client()}
 	assert.Nil(t, off.trackTokenTax(t.Context(), p, big.NewInt(9), false, now))
-	assert.Zero(t, calls, "off by default")
+	assert.Zero(t, stub.Calls.Load(), "off by default")
 
 	on := &PoolTracker{config: &Config{TokenTax: tokentax.Config{Enabled: lo.ToPtr(true)}}, ethrpcClient: stub.Client()}
 	info := on.trackTokenTax(t.Context(), p, big.NewInt(9), false, now)
 	require.NotNil(t, info)
 	assert.Equal(t, aeroDEGEN, info.Token)
 	assert.Equal(t, uint256.NewInt(300), info.SellTaxBps)
-	assert.Equal(t, uint8(tokentax.VenueV2Pair), args[0])
-	assert.Equal(t, common.HexToAddress(p.Address), args[1])
-	assert.Equal(t, []common.Address{common.HexToAddress(aeroWETH), common.HexToAddress(aeroDEGEN)}, args[2])
+	assert.Equal(t, uint8(tokentax.VenueV2Pair), stub.Args[0])
+	assert.Equal(t, common.HexToAddress(p.Address), stub.Args[1])
+	assert.Equal(t, []common.Address{common.HexToAddress(aeroWETH), common.HexToAddress(aeroDEGEN)}, stub.Args[2])
 
 	due := *info
 	due.NextCheckAt = now // due a check: only the overrides keep the probe off
@@ -141,7 +130,7 @@ func TestTrackTokenTax(t *testing.T) {
 	require.NoError(t, err)
 	p.Extra = string(stored)
 	assert.Equal(t, &due, on.trackTokenTax(t.Context(), p, big.NewInt(9), true, now), "overrides keep it")
-	assert.Equal(t, 1, calls)
+	assert.EqualValues(t, 1, stub.Calls.Load())
 
 	updated, err := on.updatePool(p, ReserveData{Reserve0: big.NewInt(1), Reserve1: big.NewInt(2)}, false, 30, info, 10)
 	require.NoError(t, err)
@@ -191,23 +180,15 @@ func TestGetNewPoolState_StaleReadProbesNothing(t *testing.T) {
 		Set(poolFactoryMethodIsPaused, false).
 		Set(poolFactoryMethodGetFee, big.NewInt(30)).
 		Set(poolMethodGetReserves, big.NewInt(1000), big.NewInt(2000), big.NewInt(0))
-	var probes int
-	stub := testutil.NewNodeStub(t, 8453, head, func(c testutil.NodeCall) ([]byte, error) {
-		if c.To == nil {
-			probes++
-			payload, err := tokentax.ProbeContract.PackResult([]struct {
-				Status          uint8
-				BuyBps, SellBps *big.Int
-			}{{0, big.NewInt(0), big.NewInt(0)}, {0, big.NewInt(100), big.NewInt(300)}})
-			require.NoError(t, err)
-			return nil, testutil.Revert(payload)
-		}
-		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 0, responder.Respond)
-		if err != nil {
-			return nil, testutil.Revert(nil)
-		}
-		return ret, nil
-	})
+	stub := tokentaxtest.NewNode(t, tokentax.ProbeContract, 8453, head, tokentaxtest.Answer(t, tokentax.ProbeContract,
+		tokentaxtest.Probed(0, 0, 0), tokentaxtest.Probed(0, 100, 300)),
+		func(c testutil.NodeCall) ([]byte, error) {
+			ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 0, responder.Respond)
+			if err != nil {
+				return nil, testutil.Revert(nil)
+			}
+			return ret, nil
+		})
 	tracker, err := NewPoolTracker(&Config{FactoryAddress: "0x420dd381b31aef6683db6b902084cb0ffece40da",
 		TokenTax: tokentax.Config{Enabled: lo.ToPtr(true)}}, stub.Client())
 	require.NoError(t, err)
@@ -218,12 +199,12 @@ func TestGetNewPoolState_StaleReadProbesNothing(t *testing.T) {
 	got, err := tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
 	assert.Equal(t, p, got, "kept as it is")
-	assert.Zero(t, probes)
+	assert.Zero(t, stub.Calls.Load())
 
 	p.BlockNumber = head - 1
 	got, err = tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, probes)
+	assert.EqualValues(t, 1, stub.Calls.Load())
 	assert.Equal(t, uint64(head), got.BlockNumber)
 	var extra PoolExtra
 	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
