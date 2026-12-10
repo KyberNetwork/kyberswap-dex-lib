@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // The pricing wrappers around a stand-in for a pool's untaxed quote.
@@ -130,7 +131,7 @@ func TestTaxedErrors(t *testing.T) {
 	_, _, err = CalcAmountIn(blocked, buy(1), inQuote(big.NewInt(1), nil))
 	assert.ErrorIs(t, err, ErrTokenTaxed)
 
-	max := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+	max := bignumber.MaxUint256
 	_, _, err = CalcAmountIn(buyTaxedB, pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xb", Amount: max}, TokenIn: "0xa"},
 		func(pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) { t.Fatal("quoted"); return nil, nil })
@@ -160,4 +161,43 @@ func TestTaxedInvalidAmounts(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidAmount, "the quote's output")
 	_, _, err = CalcAmountIn(sellTaxedA, buy(500), inQuote(wrapsTo5, nil))
 	assert.ErrorIs(t, err, ErrInvalidAmount, "the quote's input")
+}
+
+// Taxed holds integers of its own: a quote echoing the amount it was given, or the caller changing
+// param or the result afterwards, never changes it. An untaxed leg of 2^256 is refused too.
+func TestTaxedOwnsItsAmounts(t *testing.T) {
+	t.Parallel()
+	echoOut := func(p pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) { // out = the input it got
+		return &pool.CalcAmountOutResult{TokenAmountOut: &pool.TokenAmount{Token: p.TokenOut, Amount: p.TokenAmountIn.Amount}}, nil
+	}
+	in := big.NewInt(500)
+	res, taxed, err := CalcAmountOut(buyTaxedB, pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: "0xa", Amount: in}, TokenOut: "0xb"}, echoOut)
+	require.NoError(t, err)
+	in.SetInt64(1)
+	res.TokenAmountOut.Amount.SetInt64(1)
+	assert.Equal(t, big.NewInt(500), taxed.EffectiveAmountIn, "exact-in, the untaxed input")
+	assert.Equal(t, big.NewInt(500), taxed.GrossAmountOut, "exact-in, the quote's output")
+
+	echoIn := func(p pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) { // in = the output it got
+		return &pool.CalcAmountInResult{TokenAmountIn: &pool.TokenAmount{Token: p.TokenIn, Amount: p.TokenAmountOut.Amount}}, nil
+	}
+	out := big.NewInt(500)
+	resIn, taxed, err := CalcAmountIn(sellTaxedA, pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: "0xb", Amount: out}, TokenIn: "0xa"}, echoIn)
+	require.NoError(t, err)
+	out.SetInt64(1)
+	resIn.TokenAmountIn.Amount.SetInt64(1)
+	assert.Equal(t, big.NewInt(500), taxed.GrossAmountOut, "exact-out, the untaxed output")
+	assert.Equal(t, big.NewInt(500), taxed.EffectiveAmountIn, "exact-out, the quote's input")
+
+	twoTo256 := new(big.Int).Lsh(big.NewInt(1), 256)
+	_, _, err = CalcAmountOut(buyTaxedB, pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: "0xa", Amount: twoTo256}, TokenOut: "0xb"},
+		func(pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) { t.Fatal("quoted"); return nil, nil })
+	assert.ErrorIs(t, err, ErrInvalidAmount, "exact-in, an untaxed input of 2^256")
+	_, _, err = CalcAmountIn(sellTaxedA, pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: "0xb", Amount: twoTo256}, TokenIn: "0xa"},
+		func(pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) { t.Fatal("quoted"); return nil, nil })
+	assert.ErrorIs(t, err, ErrInvalidAmount, "exact-out, an untaxed output of 2^256")
 }

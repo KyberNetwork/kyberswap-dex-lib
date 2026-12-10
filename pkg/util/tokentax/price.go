@@ -18,8 +18,8 @@ type Taxed struct {
 // CalcAmountOut prices a swap through quote, the pool's own untaxed exact-in quote: the input less
 // its sell tax goes in, and the output comes out less its buy tax. That is how a swap runs when the
 // pool is paid before it pays out (a V2 pair, a V4 PoolManager settled first, a V3 pool through a
-// fee-on-transfer path). A swap neither side of which is taxed is quote's, untouched. Taxed never
-// shares an integer with param or the result.
+// fee-on-transfer path). A swap neither side of which is taxed is quote's, untouched. Taxed holds
+// integers of its own, shared with neither param, quote nor the result.
 func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 	quote func(pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error)) (*pool.CalcAmountOutResult, Taxed, error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
@@ -71,15 +71,15 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 	if buyTax && deductTax(&amountOut, &amountOut, h.BuyTaxBps).IsZero() {
 		return nil, Taxed{}, ErrTokenTaxed
 	}
-	taxed.GrossAmountOut = grossAmountOut // the result's own, replaced below
+	taxed.GrossAmountOut = new(big.Int).Set(grossAmountOut)
 	result.TokenAmountOut = &pool.TokenAmount{Token: result.TokenAmountOut.Token, Amount: amountOut.ToBig()}
 	return result, taxed, nil
 }
 
 // CalcAmountIn is the inverse of CalcAmountOut through quote, the pool's own untaxed exact-out
 // quote: the output grossed up for its buy tax goes in, and the input it needs comes out grossed up
-// for its sell tax, each the least that covers. Taxed never shares an integer with param or the
-// result.
+// for its sell tax, each the least that covers. Taxed holds integers of its own, shared with neither
+// param, quote nor the result.
 func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 	quote func(pool.CalcAmountInParams) (*pool.CalcAmountInResult, error)) (*pool.CalcAmountInResult, Taxed, error) {
 	tokenIn, tokenOut := param.TokenIn, param.TokenAmountOut.Token
@@ -126,12 +126,13 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 	if amountIn.SetFromBig(effectiveAmountIn) || sellTax && !grossUpTax(&amountIn, &amountIn, h.SellTaxBps) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-	taxed.EffectiveAmountIn = effectiveAmountIn // the result's own, replaced below
+	taxed.EffectiveAmountIn = new(big.Int).Set(effectiveAmountIn)
 	result.TokenAmountIn = &pool.TokenAmount{Token: result.TokenAmountIn.Token, Amount: amountIn.ToBig()}
 	return result, taxed, nil
 }
 
-// positive reports a set amount above zero: a negative one would read as a huge uint256.
+// positive reports a set amount in (0, 2^256): a negative one would read as a huge uint256, and none
+// can move 2^256.
 func positive(amount *big.Int) bool {
-	return amount != nil && amount.Sign() > 0
+	return amount != nil && amount.Sign() > 0 && amount.BitLen() <= 256
 }

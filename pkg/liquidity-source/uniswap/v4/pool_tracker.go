@@ -203,13 +203,13 @@ func snapshotState(p *entity.Pool) poolState {
 
 // taxOf is the pool's TaxInfo for this refresh (trackTokenTax), once its state is accepted: read at
 // hookParam.BlockNumber, the exchange its hook gives it, and behind no block the pool was read,
-// logged or due at before. Here, not in fetchOnchainState, so that a refresh that fails later never
-// spends a probe it then drops.
+// logged (logs of this refresh, in either order, included) or due at before. Here, not in
+// fetchOnchainState, so that a refresh that fails while reading its state spends no probe.
 func (t *PoolTracker) taxOf(ctx context.Context, hookParam *HookParam, rpc *FetchRPCResult, prev poolState,
-	logs []ethtypes.Log, overrides bool, now int64) *tokentax.TaxInfo {
-	seen := max(prev.block, prev.stateBlock, prev.lensDue, lo.LastOrEmpty(logs).BlockNumber)
+	logs []ethtypes.Log, overrides bool) *tokentax.TaxInfo {
+	seen := max(prev.block, prev.stateBlock, prev.lensDue, eth.GetBlockNumberFromLogs(logs))
 	return t.trackTokenTax(ctx, hookParam.Pool, hookParam.Pool.Exchange, rpc.staticExtra, taxRequest{
-		stored: prev.tax, block: hookParam.BlockNumber, seen: seen, overrides: overrides, now: now})
+		stored: prev.tax, block: hookParam.BlockNumber, seen: seen, overrides: overrides, now: NowFn()})
 }
 
 // buildExtra marshals the pool's new Extra and reports whether the pool state changed against
@@ -492,7 +492,7 @@ func (t *PoolTracker) withState(ctx context.Context, p entity.Pool, rpcData *Fet
 	}
 	// The hook names the pool's exchange on the pool hookParam points at, the caller's, not p.
 	p.Exchange = hookParam.Pool.Exchange
-	rpcData.TaxInfo = t.taxOf(ctx, hookParam, rpcData, prev, param.Logs, false, now)
+	rpcData.TaxInfo = t.taxOf(ctx, hookParam, rpcData, prev, param.Logs, false)
 
 	extraBytes, changed, err := buildExtra(hook, rpcData, ticks, prev, now)
 	if err != nil {
@@ -1207,7 +1207,7 @@ func (t *PoolTracker) updateState(
 		return p, err
 	}
 
-	rpcState.TaxInfo = t.taxOf(ctx, hookParam, rpcState, prev, logs, len(overrides) > 0, now)
+	rpcState.TaxInfo = t.taxOf(ctx, hookParam, rpcState, prev, logs, len(overrides) > 0)
 	rpcState.LensBlock = ticksBasedPool.LensBlock
 	extraBytes, changed, err := buildExtra(hook, rpcState, entityPoolTicks, prev, now)
 	if err != nil {

@@ -82,3 +82,27 @@ func TestBlocked(t *testing.T) {
 	assert.False(t, h.Blocked("0xb", "0xc"))
 	assert.False(t, Handler{}.Blocked("0xa", "0xb"))
 }
+
+// SameRates: the same token at the same rates, or both untaxed; the rest of the record aside.
+func TestSameRates(t *testing.T) {
+	t.Parallel()
+	rates := func(token string, buy, sell uint64) *TaxInfo {
+		return &TaxInfo{Token: token, BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell)}
+	}
+	for name, tc := range map[string]struct {
+		a, b *TaxInfo
+		same bool
+	}{
+		"nil and untaxed":            {nil, &TaxInfo{Checked: true, Block: 9}, true},
+		"zero rates and nil rates":   {rates("0xa", 0, 0), &TaxInfo{Token: "0xb"}, true},
+		"the same, the record aside": {rates("0xa", 1, 2), &TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(1), SellTaxBps: uint256.NewInt(2), Checked: true, NextCheckAt: 5, Block: 7, SellMeasured: true}, true},
+		"a nil rate and a zero one":  {&TaxInfo{Token: "0xa", SellTaxBps: uint256.NewInt(2)}, rates("0xa", 0, 2), true},
+		"another token":              {rates("0xa", 1, 2), rates("0xb", 1, 2), false},
+		"another buy rate":           {rates("0xa", 1, 2), rates("0xa", 3, 2), false},
+		"another sell rate":          {rates("0xa", 1, 2), rates("0xa", 1, 3), false},
+		"taxed and untaxed":          {rates("0xa", 1, 2), nil, false},
+	} {
+		assert.Equal(t, tc.same, SameRates(tc.a, tc.b), name)
+		assert.Equal(t, tc.same, SameRates(tc.b, tc.a), name)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax/tokentaxtest"
 )
 
@@ -26,11 +27,12 @@ func TestResolve(t *testing.T) {
 	tokens := []common.Address{common.HexToAddress("0xA0"), common.HexToAddress("0xB0")}
 	untaxed := &TaxInfo{Checked: true}
 	taxedAt := func(token string, buy, sell uint64) *TaxInfo {
-		return &TaxInfo{Token: token, BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell), Checked: true}
+		return &TaxInfo{Token: token, BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell), Checked: true,
+			SellMeasured: true}
 	}
-	guessedAt := func(token string, buy, sell uint64) *TaxInfo { // the sell rate not measured
+	guessedAt := func(token string, buy, sell uint64) *TaxInfo { // the sell rate not measured, or a record older than the mark
 		info := taxedAt(token, buy, sell)
-		info.SellGuessed = true
+		info.SellMeasured = false
 		return info
 	}
 	const a, b = "0x00000000000000000000000000000000000000a0", "0x00000000000000000000000000000000000000b0"
@@ -67,6 +69,8 @@ func TestResolve(t *testing.T) {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, guessedAt(b, 300, 300), 0, taxedAt(b, 0, 900)},
 		"sell locked, its buy changed from a ban: sell taken as buy": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, guessedAt(b, 300, 300), 0, taxedAt(b, 100, 10000)},
+		"sell locked, its measured sell equal to the buy: still measured": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 400), 0, taxedAt(b, 400, 400)},
 		"sell locked, its lower sell stored: sell taken as buy": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, guessedAt(b, 300, 300), 0, taxedAt(b, 100, 100)},
 		"sell locked, a guessed higher sell stored: carried, still guessed": {
@@ -107,7 +111,9 @@ func TestResolve(t *testing.T) {
 		"its measured sell at the same buy":       {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 900), taxedAt(b, 400, 900)},
 		"its measured lower sell at the same buy": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 100), taxedAt(b, 400, 100)},
 		"its measured sell, the buy changed":      {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 500, 500)}, taxedAt(b, 400, 900), guessedAt(b, 500, 10000)},
+		"its measured sell 0 at the same buy":     {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 0), guessedAt(b, 400, 10000)},
 		"its guessed sell at the same buy":        {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, guessedAt(b, 400, 400), guessedAt(b, 400, 10000)},
+		"a record older than the mark":            {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, &TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), SellTaxBps: uint256.NewInt(400), Checked: true, TaxCheckVersion: 1}, guessedAt(b, 400, 10000)},
 		"no buy tax, its measured sell":           {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 0, 500), taxedAt(b, 0, 500)},
 		"measured out of the lock: as measured":   {[]probedTax{probed(0, 0, 0), probed(0, 400, 900)}, guessedAt(b, 400, 400), taxedAt(b, 400, 900)},
 	} {
@@ -146,8 +152,7 @@ func probeAnswer(t *testing.T, taxes ...probedTax) func() ([]byte, error) {
 }
 
 func scheduledTax(info TaxInfo, at, interval int64) *TaxInfo {
-	info.TaxCheckVersion, info.NextCheckAt, info.CheckInterval = CheckVersion, at, interval
-	return &info
+	return scheduled(&info, CheckVersion, at, interval)
 }
 
 func TestTrack(t *testing.T) {
@@ -161,7 +166,10 @@ func TestTrack(t *testing.T) {
 		untaxed = TaxInfo{Checked: true}
 		failed  = func() ([]byte, error) { return nil, errors.New("rate limited") }
 	)
-	measured := func(info *TaxInfo) *TaxInfo { info.Block = block.Uint64(); return info } // answered at block
+	measured := func(info *TaxInfo) *TaxInfo { // answered at block, its sell measured
+		info.Block, info.SellMeasured = block.Uint64(), isNonzeroTax(*info)
+		return info
+	}
 	taxed := func(bps uint64) TaxInfo {
 		return TaxInfo{Token: "0x00000000000000000000000000000000000000b0", BuyTaxBps: uint256.NewInt(bps),
 			SellTaxBps: uint256.NewInt(bps), Checked: true}
@@ -244,17 +252,19 @@ func TestTrack(t *testing.T) {
 		stored := scheduledTax(untaxed, now, hour) // due
 		stored.Block = 100
 		_, caller := newProbeNode(t, func() ([]byte, error) { t.Fatal("probed"); return nil, nil })
-		for _, read := range []*big.Int{nil, big.NewInt(0)} {
+		for _, read := range []*big.Int{nil, big.NewInt(0), big.NewInt(-5)} {
 			assert.Same(t, stored, Track(t.Context(), caller, Request{Pool: "0xpool", Stored: stored, Venue: venue,
 				Tokens: tokens, Block: read, Now: now, Config: on}), "%v", read)
 			assert.Equal(t, &TaxInfo{Block: 90}, Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue,
 				Tokens: tokens, Block: read, Seen: 90, Now: now, Config: on}), "seen, %v", read)
 		}
-		node, caller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
-		got := Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens,
-			Block: big.NewInt(0), Now: now, Config: on})
-		assert.Equal(t, "latest", node.Tag, "a block 0 is not pinned to genesis")
-		assert.Zero(t, got.Block)
+		for _, read := range []*big.Int{big.NewInt(0), big.NewInt(-5)} {
+			node, caller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
+			got := Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens,
+				Block: read, Now: now, Config: on})
+			assert.Equal(t, "latest", node.Tag, "block %v: not pinned", read)
+			assert.Zero(t, got.Block)
+		}
 	})
 
 	t.Run("a sell locked: a ban in a PoolManager; in a pair, the buy rate, or a ban with a quote source", func(t *testing.T) {
@@ -275,7 +285,7 @@ func TestTrack(t *testing.T) {
 			got := Track(t.Context(), caller, Request{Pool: "0xpool", Kind: tc.kind, Venue: venue, Tokens: tokens,
 				Now: now, Config: cfg})
 			assert.Equal(t, scheduledTax(TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400),
-				SellTaxBps: uint256.NewInt(tc.sell), SellGuessed: tc.guessed, Checked: true}, now+hour, hour), got, name)
+				SellTaxBps: uint256.NewInt(tc.sell), SellMeasured: !tc.guessed, Checked: true}, now+hour, hour), got, name)
 		}
 	})
 
@@ -287,8 +297,10 @@ func TestTrack(t *testing.T) {
 
 	t.Run("no caller: the stored tax, unprobed", func(t *testing.T) {
 		stored := scheduledTax(taxed(100), now, hour)
-		assert.Same(t, stored, Track(t.Context(), nil, Request{Pool: "0xpool", Stored: stored, Venue: venue,
-			Tokens: tokens, Now: now, Config: on}))
+		for _, caller := range []ephemeral.Caller{nil, (*ethclient.Client)(nil)} { // the second: an ethrpc.Client{}'s
+			assert.Same(t, stored, Track(t.Context(), caller, Request{Pool: "0xpool", Stored: stored, Venue: venue,
+				Tokens: tokens, Now: now, Config: on}))
+		}
 	})
 
 	t.Run("a detector's untaxed answer gets its first probe within a day, unprobed now", func(t *testing.T) {

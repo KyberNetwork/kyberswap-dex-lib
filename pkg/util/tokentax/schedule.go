@@ -124,7 +124,7 @@ func update(stored, answer *TaxInfo, now int64, cfg Config) *TaxInfo {
 	next := TaxInfo{Checked: true}
 	if isNonzeroTax(*answer) { // a 0/0 answer for a token is the pool untaxed
 		next.Token, next.BuyTaxBps, next.SellTaxBps = answer.Token, answer.BuyTaxBps, answer.SellTaxBps
-		next.SellGuessed = answer.SellGuessed
+		next.SellMeasured = answer.SellMeasured
 	}
 	interval := lo
 	if !isNonzeroTax(next) && stored != nil && stored.Checked && !isNonzeroTax(*stored) {

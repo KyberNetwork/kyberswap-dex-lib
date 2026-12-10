@@ -84,7 +84,7 @@ func TestTrackTokenTax(t *testing.T) {
 		p, se := taxTrackedPool(`{}`, false)
 		got := tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
 		assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
-			SellTaxBps: uint256.NewInt(100), Checked: true, Block: 100}, now+hour, hour), got)
+			SellTaxBps: uint256.NewInt(100), Checked: true, Block: 100, SellMeasured: true}, now+hour, hour), got)
 		require.Len(t, node.Args, 5)
 		assert.Equal(t, uint8(tokentax.VenueV4PoolManager), node.Args[0])
 		assert.Equal(t, common.Address{}, node.Args[4], "a PoolManager is never bought through")
@@ -261,7 +261,7 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	const now, hour = 5_000, tokentax.MinCheckInterval
 	got := tr.refresh(t, p, now, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
-		SellTaxBps: uint256.NewInt(100), Checked: true, Block: 777}, now+hour, hour), storedTaxInfo(&got))
+		SellTaxBps: uint256.NewInt(100), Checked: true, Block: 777, SellMeasured: true}, now+hour, hour), storedTaxInfo(&got))
 
 	again := tr.refresh(t, got, now+60, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&again), "not due: kept, unprobed")
@@ -341,6 +341,46 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	measured := tr.refresh(t, keptForLens, due, `{"a":1}`, nil, nil, nil)
 	assert.EqualValues(t, 3, probeCalls.Load())
 	assert.EqualValues(t, 801, storedTaxInfo(&measured).Block)
+
+	// Due again, read at 805, with this refresh's logs newest first (820, 810): kept, raised to 820.
+	due = storedTaxInfo(&measured).NextCheckAt
+	block.Store(805)
+	descending := tr.refresh(t, measured, due, `{"a":1}`, nil, []ethtypes.Log{
+		{Address: common.HexToAddress("0x1"), BlockNumber: 820}, {Address: common.HexToAddress("0x1"), BlockNumber: 810}}, nil)
+	assert.EqualValues(t, 3, probeCalls.Load(), "not probed")
+	assert.EqualValues(t, 820, storedTaxInfo(&descending).Block)
+
+	// A read behind the pool's own block (its tick cursor), ahead of every other mark: kept.
+	block.Store(830)
+	cursorAhead := descending
+	cursorAhead.BlockNumber = 900
+	keptByCursor := tr.refresh(t, cursorAhead, due, `{"a":1}`, nil, nil, nil)
+	assert.EqualValues(t, 3, probeCalls.Load(), "not probed")
+	assert.EqualValues(t, 900, storedTaxInfo(&keptByCursor).Block)
+
+	// A bootstrap probes once its state is accepted, and not at all when its hook fails.
+	block.Store(950)
+	NowFn = func() int64 { return due }
+	fresh := schedulePool(t, plainHookAddr, 0)
+	fresh.Tokens = p.Tokens
+	booted, err := tr.BootstrapPoolState(t.Context(), fresh, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	assert.EqualValues(t, 4, probeCalls.Load())
+	assert.EqualValues(t, 950, storedTaxInfo(&booted).Block)
+	freshFailing := fresh
+	freshFailing.StaticExtra = strings.Replace(fresh.StaticExtra, plainHookAddr.Hex(), failingHookAddr.Hex(), 1)
+	_, err = tr.BootstrapPoolState(t.Context(), freshFailing, pool.GetNewPoolStateParams{})
+	require.Error(t, err)
+	assert.EqualValues(t, 4, probeCalls.Load(), "not probed")
+}
+
+// The taxed amounts in SwapInfo are the simulator's own, never in its JSON.
+func TestSwapInfo_TaxedAmountsHidden(t *testing.T) {
+	t.Parallel()
+	info := SwapInfo{Taxed: tokentax.Taxed{EffectiveAmountIn: big.NewInt(1), GrossAmountOut: big.NewInt(2)}}
+	encoded, err := json.Marshal(info)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "Amount")
 }
 
 // failingHook is a hook whose Track fails, at failingHookAddr.

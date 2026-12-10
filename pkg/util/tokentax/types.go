@@ -27,9 +27,10 @@ type TaxInfo struct {
 	// the pool was seen at (0: unknown). It never goes back: a read behind it (a lagging node) neither
 	// probes nor moves the schedule (see Track).
 	Block uint64 `json:"block,omitempty"`
-	// SellGuessed marks a sell rate the probe did not measure: taken as the buy rate, or a ban, when
-	// the sell could only run in the venue's lock (see resolve).
-	SellGuessed bool `json:"sellGuessed,omitempty"`
+	// SellMeasured marks a sell rate the probe measured. It is unset on a rate taken as the buy rate, or
+	// on a ban for want of a measurement, when the sell could only run in the venue's lock (see
+	// resolve), and on every record written before it existed: such a rate is never kept as measured.
+	SellMeasured bool `json:"sellMeasured,omitempty"`
 }
 
 // Handler applies normalized transfer tax around the AMM calculation. Its zero value is a no-op
@@ -41,7 +42,7 @@ type Handler struct {
 }
 
 // SameRates reports a and b price the same: the same taxed token at the same rates, or both untaxed
-// (a TaxInfo without rates, nil included). The schedule, the block and SellGuessed aside.
+// (a TaxInfo without rates, nil included). The schedule, the block and SellMeasured aside.
 func SameRates(a, b *TaxInfo) bool {
 	ta, tb := a != nil && isNonzeroTax(*a), b != nil && isNonzeroTax(*b)
 	if !ta || !tb {

@@ -9,6 +9,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
@@ -76,10 +77,10 @@ type Request struct {
 // Track returns the pool's TaxInfo for the Extra of this refresh, for a dex that tracks the tax (the
 // caller owns the switch, see Config.On): the stored one when not due a check (plan) or under
 // overrides; else the probe's outcome, scheduled (update, or missed without an answer). caller nil
-// skips the probe. A failed probe never fails the refresh: what is known stays. A read behind the
-// block the stored rates stand at, or behind r.Seen, keeps them as they are, unprobed, and raises
-// their block to it: an older block never replaces what a newer one showed. So does a read at an
-// unknown block once a block is known.
+// (or a nil *ethclient.Client) skips the probe. A failed probe never fails the refresh: what is
+// known stays. A read behind the block the stored rates stand at, or behind r.Seen, keeps them as
+// they are, unprobed, and raises their block to it: an older block never replaces what a newer one
+// showed. So does a read at an unknown block once a block is known.
 func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if r.Overrides { // a token's tax does not move with a pending tx's state
 		return r.Stored
@@ -89,6 +90,9 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	}
 	if cutoff := max(r.Stored.blockOrZero(), r.Seen); cutoff > 0 && (r.Block == nil || cutoff > r.Block.Uint64()) {
 		return r.Stored.seenAt(cutoff)
+	}
+	if c, ok := caller.(*ethclient.Client); ok && c == nil {
+		caller = nil // an ethrpc.Client built without a node: nothing to call
 	}
 	keep, probe := plan(r.Stored, r.Now, r.Pool, r.Config)
 	if !probe || caller == nil {
@@ -182,7 +186,8 @@ type probeResult struct {
 //     detector takes it; the token's stored sell rate stands if higher while the buy rate is
 //     unchanged or none (a sell-only tax); with no buy tax and no stored sell, a ban.
 //
-// A sell rate not measured is marked SellGuessed.
+// A sell rate measured (a sell run, or one that reverted in the swap's own lock) is marked
+// SellMeasured; one taken as the buy rate, or a ban for want of a measurement, is not.
 func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap,
 	outOfLockTried bool) (*TaxInfo, missReason, bool) {
 	var worst *TaxInfo
@@ -210,31 +215,28 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 		if isStored {
 			storedBuy, storedSell = bpsOf(stored.BuyTaxBps), bpsOf(stored.SellTaxBps)
 		}
-		guessed := false
-		if tax.Status == statusSellLocked {
+		measured := tax.Status != statusSellLocked
+		if !measured {
 			switch {
 			case outOfLockTried:
-				if isStored && !stored.SellGuessed && !storedSell.IsZero() && buy.Eq(storedBuy) {
+				if isStored && stored.SellMeasured && !storedSell.IsZero() && buy.Eq(storedBuy) {
 					sell.Set(storedSell)
+					measured = true
 				} else {
 					sell.Set(big256.UBasisPoint)
-					guessed = true
 				}
 			case buy.IsZero() && storedSell.IsZero():
 				sell.Set(big256.UBasisPoint)
-				guessed = true
-			case (buy.IsZero() || buy.Eq(storedBuy)) && storedSell.Gt(sell):
+			case (buy.IsZero() || buy.Eq(storedBuy)) && !storedSell.IsZero() && !storedSell.Lt(sell):
 				sell.Set(storedSell)
-				guessed = stored.SellGuessed
-			default:
-				guessed = true
+				measured = stored.SellMeasured
 			}
 		}
 		storedMeasured = storedMeasured || isStored
 		if buy.IsZero() && sell.IsZero() {
 			continue
 		}
-		info := &TaxInfo{Token: token, BuyTaxBps: buy, SellTaxBps: sell, SellGuessed: guessed, Checked: true}
+		info := &TaxInfo{Token: token, BuyTaxBps: buy, SellTaxBps: sell, SellMeasured: measured, Checked: true}
 		if worst == nil || moreSevere(info, worst) {
 			worst = info
 		}
