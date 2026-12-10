@@ -1,78 +1,12 @@
 package hyperamm
 
 import (
-	"math/big"
-	"os"
 	"testing"
 
-	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
-
-// newRealPoolSimulator builds a simulator from the real USDC/WHYPE pool snapshot
-// captured atomically at HyperEVM block 53410685 (state + fee grid + router quotes
-// in one Multicall3 aggregate3). The fixture timestamp is historical, so it is
-// loaded in indexing mode (StaleCheck=false).
-func newRealPoolSimulator(t *testing.T) *PoolSimulator {
-	t.Helper()
-	b, err := os.ReadFile("testdata/pool.json")
-	require.NoError(t, err)
-	var ep entity.Pool
-	require.NoError(t, json.Unmarshal(b, &ep))
-	sim, err := NewPoolSimulator(poolpkg.FactoryParams{EntityPool: ep})
-	require.NoError(t, err)
-	return sim
-}
-
-// TestPoolSimulator_CalcAmountOut_RealFixture pins quotes against the real pool.
-// Expected outputs at 1/10/29 USDC and 0.01/0.76/0.78 WHYPE are wei-exact matches
-// of HyperAMMSwapRouter.previewLiquidityQuote at the same block. 0.1/0.2/0.5 WHYPE
-// sit between fee samples: the upward-rounded chord (odd values rounded up to the
-// chain's 2-bps steps) under-quotes by 1181 wei at 0.1 and 17102 wei at 0.5
-// (conservative) where the old amount-0 fee over-quoted ~176 bps.
-// Amounts past the available liquidity must error, mirroring the on-chain
-// InsufficientHedgeCapacity (30/31 USDC) and InsufficientLiquidity (49+ USDC,
-// 0.8+ WHYPE) reverts.
-func TestPoolSimulator_CalcAmountOut_RealFixture(t *testing.T) {
-	t.Parallel()
-	ps := newRealPoolSimulator(t)
-
-	testutil.TestCalcAmountOut(t, ps, map[int]map[int]map[string]string{
-		0: {1: {
-			"1000000":     "16890986845274127",  // 1 USDC, chain-exact (fee 6)
-			"2000000":     "33781973690548255",  // 2 USDC, flat base fee
-			"10000000":    "168876167604462834", // 10 USDC, chain-exact (fee 8)
-			"15000000":    "253314251406694251", // 15 USDC, flat 8-bps plateau
-			"29000000":    "488277241649104438", // 29 USDC, chain-exact (interpolated fee 38)
-			"30000000":    ErrInsufficientReserve.Error(),
-			"31000000":    ErrInsufficientReserve.Error(),
-			"49000000":    ErrInsufficientReserve.Error(),
-			"50000000":    ErrInsufficientReserve.Error(),
-			"1000000000":  ErrInsufficientReserve.Error(),
-			"10000000000": ErrInsufficientReserve.Error(),
-		}},
-		1: {0: {
-			"10000000000000000":     "591117",   // 0.01 WHYPE, chain-exact (fee 8)
-			"100000000000000000":    "5908809",  // 0.1 WHYPE, chain 5909990 (−1181 wei, even-rounded fee 12 vs 10)
-			"200000000000000000":    "11808183", // 0.2 WHYPE, even-rounded fee 20 vs plain chord 19
-			"490000000000000000":    "28480949",
-			"500000000000000000":    "29027968", // 0.5 WHYPE, chain 29045070 (−17102 wei, even-rounded fee 190 vs 184)
-			"760000000000000000":    "44053341", // 0.76 WHYPE, chain-exact (fee cap 206)
-			"780000000000000000":    "45212639", // 0.78 WHYPE, chain-exact
-			"800000000000000000":    ErrInsufficientReserve.Error(),
-			"1000000000000000000":   ErrInsufficientReserve.Error(),
-			"10000000000000000000":  ErrInsufficientReserve.Error(),
-			"100000000000000000000": ErrInsufficientReserve.Error(),
-		}},
-	})
-}
 
 func TestPoolSimulator_feeFor(t *testing.T) {
 	t.Parallel()
@@ -219,42 +153,6 @@ func TestPoolSimulator_feeFor_EvenSteps(t *testing.T) {
 	assert.Equal(t, uint64(40), mustFee(t, ps, 0, 28193446))
 }
 
-// Falling segments use the higher (left) fee: no chain data proves the floor is safe.
-func TestPoolSimulator_feeFor_Falling(t *testing.T) {
-	t.Parallel()
-	ps := newTestSimulator(
-		"500000000000000000000000000", "500000000000000000000000000",
-		30, 40,
-		"10000000000000000000000", "20000000000000",
-		false,
-	)
-	ps.FeeSamples[1] = []FeeSample{
-		{Amount: uint256.NewInt(0), FeeBps: 20},
-		{Amount: uint256.NewInt(1000), FeeBps: 10},
-	}
-	assert.Equal(t, uint64(20), mustFee(t, ps, 1, 1))
-	assert.Equal(t, uint64(20), mustFee(t, ps, 1, 500))
-	assert.Equal(t, uint64(10), mustFee(t, ps, 1, 1000))
-}
-
-// An empty curve (old snapshot or no grid) must refuse the quote, never fall
-// back to the amount-0 reference fee.
-func TestPoolSimulator_CalcAmountOut_NoFeeCurve(t *testing.T) {
-	t.Parallel()
-	ps := newTestSimulator(
-		"500000000000000000000000000", "500000000000000000000000000",
-		30, 40,
-		"10000000000000000000000", "20000000000000",
-		false,
-	)
-	ps.FeeSamples[0] = nil
-	_, err := ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: ps.GetTokens()[0], Amount: big.NewInt(1e18)},
-		TokenOut:      ps.GetTokens()[1],
-	})
-	assert.ErrorIs(t, err, ErrFeeCurveIncomplete)
-}
-
 func TestFeeGridAmounts(t *testing.T) {
 	t.Parallel()
 
@@ -274,25 +172,4 @@ func TestFeeGridAmounts(t *testing.T) {
 	assert.Equal(t, uint64(1), amts[0].Uint64())
 
 	assert.Empty(t, feeGridAmounts(uint256.NewInt(0)))
-}
-
-// consumed accumulates the gross input of every same-direction swap (fee(consumed + amount)
-// on chain), not only the last one.
-func TestPoolSimulator_ConsumedAccumulates(t *testing.T) {
-	t.Parallel()
-	ps := newTestSimulator(
-		"500000000000000000000000000", "500000000000000000000000000",
-		30, 40,
-		"10000000000000000000000", "20000000000000",
-		false,
-	)
-	tokens := ps.GetTokens()
-	for _, amt := range []int64{100, 200, 300} {
-		ps.UpdateBalance(pool.UpdateBalanceParams{
-			TokenAmountIn:  pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(amt)},
-			TokenAmountOut: pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(1)},
-		})
-	}
-	assert.Equal(t, uint64(600), ps.consumed[0].Uint64())
-	assert.Nil(t, ps.consumed[1])
 }

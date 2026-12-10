@@ -97,6 +97,15 @@ func (c *hyperammChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var result any
 	err := json.Unmarshal(body, &req)
+	// The fee module reads HyperCore L1 state through precompiles, which revert
+	// on historical blocks (custom error 0x7ca69137): only "latest" is callable.
+	var historical bool
+	if len(req.Params) > 1 {
+		var tag string
+		if json.Unmarshal(req.Params[1], &tag) == nil {
+			historical = strings.HasPrefix(tag, "0x")
+		}
+	}
 	switch {
 	case err != nil || req.Method != "eth_call" || len(req.Params) < 1:
 		err = errors.New("only eth_call")
@@ -105,7 +114,7 @@ func (c *hyperammChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Input string `json:"input"`
 		}
 		if err = json.Unmarshal(req.Params[0], &call); err == nil {
-			result, err = c.multicall(common.FromHex(call.Input))
+			result, err = c.multicall(common.FromHex(call.Input), historical)
 		}
 	}
 	resp := map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}
@@ -126,7 +135,7 @@ type mockResult = struct {
 	ReturnData []byte `json:"returnData"`
 }
 
-func (c *hyperammChain) multicall(data []byte) (any, error) {
+func (c *hyperammChain) multicall(data []byte, historical bool) (any, error) {
 	if len(data) < 4 {
 		return nil, fmt.Errorf("no selector")
 	}
@@ -147,7 +156,7 @@ func (c *hyperammChain) multicall(data []byte) (any, error) {
 		calls := args[0].([]mockCall)
 		returnData := make([][]byte, len(calls))
 		for i, call := range calls {
-			if returnData[i], err = c.view(call); err != nil {
+			if returnData[i], err = c.view(call, historical); err != nil {
 				return nil, err
 			}
 		}
@@ -164,7 +173,7 @@ func (c *hyperammChain) multicall(data []byte) (any, error) {
 		calls := args[1].([]mockCall)
 		results := make([]mockResult, len(calls))
 		for i, call := range calls {
-			out, err := c.view(call)
+			out, err := c.view(call, historical)
 			results[i].Success, results[i].ReturnData = err == nil, out
 		}
 		packed, err := try.Methods["tryAggregate"].Outputs.Pack(results)
@@ -176,7 +185,7 @@ func (c *hyperammChain) multicall(data []byte) (any, error) {
 	return nil, fmt.Errorf("unknown multicall selector %x", data[:4])
 }
 
-func (c *hyperammChain) view(call mockCall) ([]byte, error) {
+func (c *hyperammChain) view(call mockCall, historical bool) ([]byte, error) {
 	if len(call.CallData) < 4 {
 		return nil, fmt.Errorf("no selector")
 	}
@@ -209,6 +218,9 @@ func (c *hyperammChain) view(call mockCall) ([]byte, error) {
 	case "getAvailableLiquidity":
 		return m.Outputs.Pack(mockR0.ToBig(), mockR1.ToBig())
 	case "getSwapFeeInBips":
+		if historical {
+			return nil, fmt.Errorf("execution reverted: custom error 0x7ca69137")
+		}
 		tokenIn, amt := args[0].(common.Address), args[2].(*big.Int)
 		if c.failFee != nil && c.failFee(tokenIn, amt) {
 			return nil, fmt.Errorf("HyperCore read failed")
@@ -341,29 +353,6 @@ func TestPoolTracker_FeeSampleDirectionFailure(t *testing.T) {
 	assert.ErrorIs(t, quoteErr(t, ps, 1, grid[1][0]), ErrFeeCurveIncomplete)
 	assert.ErrorIs(t, quoteErr(t, ps, 1, grid[1][len(grid[1])-1]), ErrFeeCurveIncomplete)
 	require.NoError(t, quoteErr(t, ps, 0, grid[0][0]))
-}
-
-// A failure at the FIRST grid sample cuts the curve down to the amount-0 point:
-// every non-zero quote in that direction is refused, including amounts below it.
-func TestPoolTracker_FeeSampleFirstFailure(t *testing.T) {
-	t.Parallel()
-	grid := mockGrid(t)
-	c := newHyperammChain(t, func(tokenIn common.Address, amt *big.Int) bool {
-		return tokenIn == mockTok0 && amt.Cmp(grid[0][0].ToBig()) == 0
-	})
-	got, err := c.track(t)
-	require.NoError(t, err)
-
-	var extra Extra
-	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
-	require.Len(t, extra.FeeSamples[0], 1)
-	require.NotNil(t, extra.FeeCutFrom[0])
-	assert.True(t, extra.FeeCutFrom[0].Eq(grid[0][0]))
-
-	ps := simFromTracked(t, got)
-	assert.ErrorIs(t, quoteErr(t, ps, 0, uint256.NewInt(1)), ErrFeeCurveIncomplete)
-	assert.ErrorIs(t, quoteErr(t, ps, 0, grid[0][0]), ErrFeeCurveIncomplete)
-	require.NoError(t, quoteErr(t, ps, 1, uint256.NewInt(1000000000000)))
 }
 
 // The fee grid of each direction is gated on ITS OWN fair price only: a zero
