@@ -23,7 +23,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if !ok {
 		return nil, ErrInvalidAmountOut
 	}
-	swapInfo.EffectiveAmountIn, swapInfo.GrossAmountOut = taxed.EffectiveAmountIn, taxed.GrossAmountOut
+	swapInfo.Taxed = taxed
 	res.SwapInfo = swapInfo
 	return res, nil
 }
@@ -39,7 +39,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	if !ok {
 		return nil, ErrInvalidAmountIn
 	}
-	swapInfo.EffectiveAmountIn, swapInfo.GrossAmountOut = taxed.EffectiveAmountIn, taxed.GrossAmountOut
+	swapInfo.Taxed = taxed
 	res.SwapInfo = swapInfo
 	return res, nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -162,8 +163,7 @@ func (t *PoolTracker) fetchOnchainState(
 	if res.BlockNumber != nil && len(overrides) == 0 { // overridden state exists at no block
 		result.StateBlock = res.BlockNumber.Uint64()
 	}
-	result.TaxInfo = t.trackTokenTax(ctx, p, ExchangeOf(hook, t.config.DexID, p.Exchange), staticExtra,
-		res.BlockNumber, len(overrides) > 0, NowFn())
+	result.staticExtra = staticExtra
 
 	// SwapFee is the zeroForOne fee (https://github.com/Uniswap/v4-core/blob/main/src/libraries/ProtocolFeeLibrary.sol#L38).
 	// The protocol fee differs per direction, so ToExtra also stores slot0's packed fees (pF) and
@@ -180,27 +180,36 @@ type poolState struct {
 	extra    string
 	swapFee  float64
 	reserves entity.PoolReserves
+	// block is the pool's BlockNumber, the tick-sync cursor.
+	block uint64
 	// stateBlock is the sB of extra: the change test leaves it out, it moves on every read.
 	stateBlock uint64
-	// taxSchedule is the tax recheck schedule in extra (tT's nextCheckAt, checkInterval and block): the
-	// change test leaves it out, it is the tracker's own, not chain state.
-	taxSchedule [3]int64
+	// lensDue is the block a lens read of the pool must reach (see tickspkg.LensDue), 0 if none.
+	lensDue uint64
+	// tax is the tT of extra: the tracker's own, so the change test counts its rates only.
+	tax *tokentax.TaxInfo
 }
 
 func snapshotState(p *entity.Pool) poolState {
-	state := poolState{extra: p.Extra, swapFee: p.SwapFee, reserves: slices.Clone(p.Reserves),
-		stateBlock: tickspkg.TicksBasedStateBlockOf(p.Extra)}
-	if strings.Contains(p.Extra, `"tT"`) {
-		state.taxSchedule = taxScheduleOf(storedTaxInfo(p))
+	var head struct { // the few fields of extra read here, in one pass
+		StateBlock uint64            `json:"sB"`
+		LensDue    uint64            `json:"lensDue"`
+		TaxInfo    *tokentax.TaxInfo `json:"tT"`
 	}
-	return state
+	_ = json.Unmarshal([]byte(p.Extra), &head)
+	return poolState{extra: p.Extra, swapFee: p.SwapFee, reserves: slices.Clone(p.Reserves), block: p.BlockNumber,
+		stateBlock: head.StateBlock, lensDue: head.LensDue, tax: head.TaxInfo}
 }
 
-func taxScheduleOf(info *tokentax.TaxInfo) [3]int64 {
-	if info == nil {
-		return [3]int64{}
-	}
-	return [3]int64{info.NextCheckAt, info.CheckInterval, int64(info.Block)}
+// taxOf is the pool's TaxInfo for this refresh (trackTokenTax), once its state is accepted: read at
+// hookParam.BlockNumber, the exchange its hook gives it, and behind no block the pool was read,
+// logged or due at before. Here, not in fetchOnchainState, so that a refresh that fails later never
+// spends a probe it then drops.
+func (t *PoolTracker) taxOf(ctx context.Context, hookParam *HookParam, rpc *FetchRPCResult, prev poolState,
+	logs []ethtypes.Log, overrides bool, now int64) *tokentax.TaxInfo {
+	seen := max(prev.block, prev.stateBlock, prev.lensDue, lo.LastOrEmpty(logs).BlockNumber)
+	return t.trackTokenTax(ctx, hookParam.Pool, hookParam.Pool.Exchange, rpc.staticExtra, taxRequest{
+		stored: prev.tax, block: hookParam.BlockNumber, seen: seen, overrides: overrides, now: now})
 }
 
 // buildExtra marshals the pool's new Extra and reports whether the pool state changed against
@@ -212,11 +221,8 @@ func taxScheduleOf(info *tokentax.TaxInfo) [3]int64 {
 func buildExtra(hook Hook, res *FetchRPCResult, ticks []Tick, prev poolState, now int64) ([]byte, bool, error) {
 	extra := res.ToExtra(ticks)
 	extra.StateBlock = prev.stateBlock
-	if extra.TaxInfo != nil {
-		withPrevSchedule := *extra.TaxInfo
-		withPrevSchedule.NextCheckAt, withPrevSchedule.CheckInterval = prev.taxSchedule[0], prev.taxSchedule[1]
-		withPrevSchedule.Block = uint64(prev.taxSchedule[2])
-		extra.TaxInfo = &withPrevSchedule
+	if tokentax.SameRates(res.TaxInfo, prev.tax) {
+		extra.TaxInfo = prev.tax
 	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
@@ -231,7 +237,7 @@ func buildExtra(hook Hook, res *FetchRPCResult, ticks []Tick, prev poolState, no
 			restamp = true
 		}
 	}
-	if restamp || res.StateBlock != prev.stateBlock || taxScheduleOf(res.TaxInfo) != prev.taxSchedule {
+	if restamp || res.StateBlock != prev.stateBlock || !reflect.DeepEqual(res.TaxInfo, prev.tax) {
 		extraBytes, err = json.Marshal(res.ToExtra(ticks))
 	}
 	return extraBytes, changed, err
@@ -486,6 +492,7 @@ func (t *PoolTracker) withState(ctx context.Context, p entity.Pool, rpcData *Fet
 	}
 	// The hook names the pool's exchange on the pool hookParam points at, the caller's, not p.
 	p.Exchange = hookParam.Pool.Exchange
+	rpcData.TaxInfo = t.taxOf(ctx, hookParam, rpcData, prev, param.Logs, false, now)
 
 	extraBytes, changed, err := buildExtra(hook, rpcData, ticks, prev, now)
 	if err != nil {
@@ -1200,6 +1207,7 @@ func (t *PoolTracker) updateState(
 		return p, err
 	}
 
+	rpcState.TaxInfo = t.taxOf(ctx, hookParam, rpcState, prev, logs, len(overrides) > 0, now)
 	rpcState.LensBlock = ticksBasedPool.LensBlock
 	extraBytes, changed, err := buildExtra(hook, rpcState, entityPoolTicks, prev, now)
 	if err != nil {

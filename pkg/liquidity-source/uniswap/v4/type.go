@@ -22,11 +22,10 @@ type SwapInfo struct {
 	// swap, nil when the swap unwraps nothing; FewIdx is that Few token's pool index.
 	FewReserve *uint256.Int `json:"-"`
 	FewIdx     int          `json:"-"`
-	// EffectiveAmountIn and GrossAmountOut are the PoolManager-side amounts of a swap that a token's
-	// transfer tax makes differ from the swapper's (see TaxInfo): what settle credited, net of sell
-	// tax, and what take paid out, before buy tax. nil when no tax applies.
-	EffectiveAmountIn *big.Int `json:"-"`
-	GrossAmountOut    *big.Int `json:"-"`
+	// Taxed is the PoolManager-side amounts of a swap that a token's transfer tax makes differ from
+	// the swapper's (see TaxInfo): what settle credited, net of sell tax, and what take paid out,
+	// before buy tax. nil when no tax applies.
+	tokentax.Taxed `json:"-"`
 }
 
 type SubgraphToken struct {
@@ -105,6 +104,8 @@ type FetchRPCResult struct {
 	TaxInfo     *tokentax.TaxInfo   `json:"tT,omitempty"`
 	// LensBlock is the block the ticks were last read whole at through the lens, 0 if never.
 	LensBlock uint64 `json:"-"`
+	// staticExtra is the pool's StaticExtra the fetch read, for the tax probe.
+	staticExtra StaticExtra
 	// StateBlock is the block R the slot0/liquidity read ran at, 0 under eth_call overrides. Hook
 	// state is read at R only by hooks that pass HookParam.BlockNumber to their calls. ToExtra copies
 	// it to the Extra.

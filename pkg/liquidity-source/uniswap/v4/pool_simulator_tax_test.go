@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -111,10 +112,10 @@ func TestTaxedPool_WholeAmountTaxed(t *testing.T) {
 
 	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: taxPoolMPendle, Amount: big.NewInt(1e15)}, TokenOut: taxPoolUSDC})
-	assert.ErrorIs(t, err, ErrTokenTaxed)
+	assert.ErrorIs(t, err, tokentax.ErrTokenTaxed)
 	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: taxPoolUSDC, Amount: big.NewInt(100)}, TokenIn: taxPoolMPendle})
-	assert.ErrorIs(t, err, ErrTokenTaxed)
+	assert.ErrorIs(t, err, tokentax.ErrTokenTaxed)
 
 	// buying it is still priced: only selling it is impossible
 	quote(t, sim, taxPoolUSDC, big.NewInt(1_000_000), taxPoolMPendle)

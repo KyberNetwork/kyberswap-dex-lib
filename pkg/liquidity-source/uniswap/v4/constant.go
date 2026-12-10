@@ -6,7 +6,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -68,11 +67,6 @@ var (
 	ErrNilDeltaUnspecified  = errors.New("delta unspecified is nil")
 	ErrFewUnwrapExceeded    = errors.New("few unwrap exceeds underlying balance")
 	ErrAmountExceedsInt128  = errors.New("swap amount exceeds int128")
-	// ErrTokenTaxed is a swap a token's transfer tax makes impossible: the whole amount taxed away.
-	ErrTokenTaxed = tokentax.ErrTokenTaxed
-	// ErrTaxedPartialFill is a partial fill of a taxed swap (either side taxed): the executor hands
-	// the unused input back out of the PoolManager, taxed again, which the simulator does not model.
-	ErrTaxedPartialFill = tokentax.ErrTaxedPartialFill
 
 	DefaultGas = uniswapv3.Gas{BaseGas: 129869, CrossInitTickGas: 15460, CrossEmptyWordGas: uniswapv3.CrossEmptyWordGas}
 )

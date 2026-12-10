@@ -6,13 +6,9 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
-type SwapInfo struct {
-	// EffectiveAmountIn is the amount the pair actually receives after any sell tax on tokenIn.
-	// GrossAmountOut is the amount the pair actually sends out before any buy tax on tokenOut.
-	// Reserves move by these pair-side amounts, not by the user-side in/out amounts.
-	EffectiveAmountIn *big.Int
-	GrossAmountOut    *big.Int
-}
+// SwapInfo is a taxed swap's pair-side amounts: what the pair receives after the sell tax and sends
+// out before the buy tax. The reserves move by them, not by the swapper's amounts.
+type SwapInfo = tokentax.Taxed
 
 type ReserveData struct {
 	Reserve0           *big.Int

@@ -2,6 +2,8 @@ package uniswapv4
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -26,6 +29,15 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
+
+// storedTaxInfo is the TaxInfo in the pool's Extra, nil if none.
+func storedTaxInfo(p *entity.Pool) *tokentax.TaxInfo {
+	var extra struct {
+		TaxInfo *tokentax.TaxInfo `json:"tT"`
+	}
+	_ = json.Unmarshal([]byte(p.Extra), &extra)
+	return extra.TaxInfo
+}
 
 type probedTax = struct {
 	Status  uint8
@@ -97,7 +109,7 @@ func TestTrackTokenTax(t *testing.T) {
 	t.Run("the pool's tokens against the PoolManager, at the block", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)))
 		p, se := taxTrackedPool(`{}`, false)
-		got := tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
+		got := tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
 		assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
 			SellTaxBps: uint256.NewInt(100), Checked: true, Block: 100}, now+hour, hour), got)
 		require.Len(t, node.args, 5)
@@ -110,7 +122,7 @@ func TestTrackTokenTax(t *testing.T) {
 	t.Run("a native currency is not probed", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0)))
 		p, se := taxTrackedPool(`{}`, true)
-		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
+		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
 		assert.Equal(t, []common.Address{common.HexToAddress(taxedToken)}, node.args[2])
 	})
 
@@ -119,7 +131,7 @@ func TestTrackTokenTax(t *testing.T) {
 		p, se := taxTrackedPool(`{}`, false)
 		own := common.HexToAddress("0x1234")
 		se.PoolManager = &own
-		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
+		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
 		assert.Equal(t, own, node.args[1])
 	})
 
@@ -128,7 +140,7 @@ func TestTrackTokenTax(t *testing.T) {
 			tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)))
 			p, se := taxTrackedPool(`{}`, false)
 			p.Exchange = exchange
-			assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now), exchange)
+			assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now}), exchange)
 			assert.Zero(t, node.calls.Load(), exchange)
 		}
 	})
@@ -142,7 +154,7 @@ func TestTrackTokenTax(t *testing.T) {
 			tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)))
 			p, se := taxTrackedPool(`{}`, false)
 			p.Exchange = exchange
-			tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
+			tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
 			assert.Equal(t, probedWant, node.calls.Load() == 1, exchange)
 		}
 	})
@@ -153,16 +165,14 @@ func TestTrackTokenTax(t *testing.T) {
 		tracker, node := newProbeTracker(t, cfg, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		p, se := taxTrackedPool(`{}`, false)
 		se.PoolManager = nil
-		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
-		sim := &PoolSimulator{staticExtra: se, chainID: valueobject.ChainIDEthereum}
-		assert.Equal(t, *sim.poolManager(), node.args[1])
+		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
 		assert.Equal(t, PoolManager[valueobject.ChainIDEthereum], node.args[1])
 	})
 
 	t.Run("off by default: no probe, no tax", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, Config{}, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		p, se := taxTrackedPool(taxExtra(scheduledTax(tokentax.TaxInfo{Checked: true}, now, hour)), false)
-		assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now))
+		assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now}))
 		assert.Zero(t, node.calls.Load())
 	})
 
@@ -170,7 +180,7 @@ func TestTrackTokenTax(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		stored := scheduledTax(tokentax.TaxInfo{Checked: true}, now, hour)
 		p, se := taxTrackedPool(taxExtra(stored), false)
-		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, true, now))
+		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: true, now: now}))
 		assert.Zero(t, node.calls.Load())
 	})
 
@@ -178,7 +188,7 @@ func TestTrackTokenTax(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		stored := scheduledTax(tokentax.TaxInfo{Checked: true}, now+1, hour)
 		p, se := taxTrackedPool(taxExtra(stored), false)
-		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now), "not due")
+		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now}), "not due")
 		assert.Zero(t, node.calls.Load())
 	})
 }
@@ -354,4 +364,48 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	ahead := tr.refresh(t, behindAgain, now+3*hour, `{"a":1}`, nil, nil, nil)
 	assert.EqualValues(t, 2, probeCalls.Load())
 	assert.EqualValues(t, 781, storedTaxInfo(&ahead).Block)
+
+	// Due again, read at 781, with this refresh's log at 790: a read behind what this refresh logged
+	// keeps the tax, raised to 790.
+	due := now + 5*hour
+	logged := tr.refresh(t, ahead, due, `{"a":1}`, nil,
+		[]ethtypes.Log{{Address: common.HexToAddress("0x1"), BlockNumber: 790}}, nil)
+	assert.EqualValues(t, 2, probeCalls.Load(), "not probed")
+	assert.EqualValues(t, 790, storedTaxInfo(&logged).Block)
+	assert.Equal(t, storedTaxInfo(&ahead).NextCheckAt, storedTaxInfo(&logged).NextCheckAt, "still due")
+
+	// Behind the block a lens read of the pool is due at, too.
+	block.Store(795)
+	require.Contains(t, logged.Extra, `"sB":`)
+	lensDue := logged
+	lensDue.Extra = strings.Replace(logged.Extra, `"sB":`, `"lensDue":800,"sB":`, 1)
+	keptForLens := tr.refresh(t, lensDue, due, `{"a":1}`, nil, nil, nil)
+	assert.EqualValues(t, 2, probeCalls.Load(), "not probed")
+	assert.EqualValues(t, 800, storedTaxInfo(&keptForLens).Block)
+
+	// A refresh that fails after its state read (its hook's) spends no probe.
+	block.Store(801)
+	failing := keptForLens
+	failing.StaticExtra = strings.Replace(failing.StaticExtra, plainHookAddr.Hex(), failingHookAddr.Hex(), 1)
+	require.NotEqual(t, keptForLens.StaticExtra, failing.StaticExtra)
+	NowFn = func() int64 { return due }
+	_, err := tr.GetNewPoolState(t.Context(), failing, pool.GetNewPoolStateParams{})
+	require.Error(t, err)
+	assert.EqualValues(t, 2, probeCalls.Load(), "not probed")
+
+	// The same refresh, its hook working: probed once, at 801.
+	measured := tr.refresh(t, keptForLens, due, `{"a":1}`, nil, nil, nil)
+	assert.EqualValues(t, 3, probeCalls.Load())
+	assert.EqualValues(t, 801, storedTaxInfo(&measured).Block)
 }
+
+// failingHook is a hook whose Track fails, at failingHookAddr.
+type failingHook struct{ plainHook }
+
+func (*failingHook) Track(context.Context, *HookParam) (json.RawMessage, error) {
+	return nil, errors.New("hook state unreadable")
+}
+
+var failingHookAddr = common.HexToAddress("0x00000000000000000000000000000000000d0042")
+
+var _ = RegisterHooks(&failingHook{plainHook{&BaseHook{}}}, failingHookAddr)

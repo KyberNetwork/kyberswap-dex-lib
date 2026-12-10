@@ -119,7 +119,7 @@ func TestMissed(t *testing.T) {
 			scheduled(&TaxInfo{}, v, now+7200, 7200)},
 		"transient keeps known rates, retried every minimum interval": {scheduled(taxed(100, 200), v, now, 3600),
 			missTransient, scheduled(taxed(100, 200), v, now+3600, 3600)},
-		"soon for a taxed pool: from a minute, to the minimum": {scheduled(taxed(100, 200), v, now, 2400), missSoon,
+		"soon for a taxed pool: the minimum, as any taxed miss": {scheduled(taxed(100, 200), v, now, 2400), missSoon,
 			scheduled(taxed(100, 200), v, now+3600, 3600)},
 		"soon for a taxed pool never scheduled (an older record): the minimum": {taxed(100, 200), missSoon,
 			scheduled(taxed(100, 200), v, now+3600, 3600)},

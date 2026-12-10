@@ -40,6 +40,17 @@ type Handler struct {
 	SellTaxBps   *uint256.Int `msgpack:"sellTaxBps"`
 }
 
+// SameRates reports a and b price the same: the same taxed token at the same rates, or both untaxed
+// (a TaxInfo without rates, nil included). The schedule, the block and SellGuessed aside.
+func SameRates(a, b *TaxInfo) bool {
+	ta, tb := a != nil && isNonzeroTax(*a), b != nil && isNonzeroTax(*b)
+	if !ta || !tb {
+		return ta == tb
+	}
+	return a.Token == b.Token && bpsOf(a.BuyTaxBps).Eq(bpsOf(b.BuyTaxBps)) &&
+		bpsOf(a.SellTaxBps).Eq(bpsOf(b.SellTaxBps))
+}
+
 func isNonzeroTax(info TaxInfo) bool {
 	return info.BuyTaxBps != nil && !info.BuyTaxBps.IsZero() ||
 		info.SellTaxBps != nil && !info.SellTaxBps.IsZero()

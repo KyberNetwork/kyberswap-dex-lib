@@ -136,9 +136,10 @@ func TestBuildExtra_ReadBlockAloneIsNotAChange(t *testing.T) {
 	assert.Equal(t, uint64(250), stateBlockOf(t, string(moved)))
 }
 
-// The tax recheck schedule (tT's nextCheckAt, checkInterval and block) is the tracker's own, not chain
-// state: a new one alone is no change, and the Extra returned holds it; a new tax is a change.
-func TestBuildExtra_TaxScheduleAloneIsNotAChange(t *testing.T) {
+// The tax's own record (tT: schedule, block, checked, version, a first answer or a miss) is the
+// tracker's, not chain state: only a change of its rates is a change, and the Extra returned always
+// holds the new record.
+func TestBuildExtra_OnlyTaxRatesAreAChange(t *testing.T) {
 	res := func(info *tokentax.TaxInfo) *FetchRPCResult {
 		return &FetchRPCResult{
 			Liquidity:   big.NewInt(1e18),
@@ -147,26 +148,46 @@ func TestBuildExtra_TaxScheduleAloneIsNotAChange(t *testing.T) {
 			TaxInfo:     info,
 		}
 	}
-	untaxed := tokentax.TaxInfo{Checked: true}
-	first, _, err := buildExtra(&BaseHook{}, res(scheduledTax(untaxed, 1000, 3600)), nil, poolState{}, 1)
-	require.NoError(t, err)
-	prev := snapshotState(&entity.Pool{Extra: string(first)})
-	require.Equal(t, [3]int64{1000, 3600, 0}, prev.taxSchedule)
-
-	for _, at := range []int64{8200, 1000} {
-		info := scheduledTax(untaxed, at, 7200)
-		info.Block = 20 // measured again at a newer block
-		again, changed, err := buildExtra(&BaseHook{}, res(info), nil, prev, 2)
+	prevOf := func(info *tokentax.TaxInfo) poolState {
+		extra, _, err := buildExtra(&BaseHook{}, res(info), nil, poolState{}, 1)
 		require.NoError(t, err)
-		assert.False(t, changed, "next check %d", at)
-		assert.Equal(t, info, storedTaxInfo(&entity.Pool{Extra: string(again)}))
-		assert.Equal(t, int64(at), info.NextCheckAt, "the result's TaxInfo is not modified")
+		return snapshotState(&entity.Pool{Extra: string(extra)})
 	}
-
-	taxed := scheduledTax(tokentax.TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(1), Checked: true}, 1000, 3600)
-	_, changed, err := buildExtra(&BaseHook{}, res(taxed), nil, prev, 2)
-	require.NoError(t, err)
-	assert.True(t, changed, "a new tax")
+	untaxed := tokentax.TaxInfo{Checked: true}
+	taxed := tokentax.TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(1), Checked: true}
+	rescheduled := func(info tokentax.TaxInfo, at, block int64) *tokentax.TaxInfo {
+		next := scheduledTax(info, at, 7200)
+		next.Block = uint64(block)
+		return next
+	}
+	for name, tc := range map[string]struct {
+		prev, next *tokentax.TaxInfo
+		changed    bool
+	}{
+		"none, then a first untaxed answer": {nil, scheduledTax(untaxed, 1000, 3600), false},
+		"none, then a block alone":          {nil, &tokentax.TaxInfo{Block: 50}, false},
+		"none, then a first miss":           {nil, scheduledTax(tokentax.TaxInfo{}, 1060, 60), false},
+		"untaxed, then a new schedule":      {scheduledTax(untaxed, 1000, 3600), rescheduled(untaxed, 8200, 20), false},
+		"untaxed, then an earlier check":    {scheduledTax(untaxed, 1000, 3600), rescheduled(untaxed, 900, 20), false},
+		"taxed, then the same rates later":  {scheduledTax(taxed, 1000, 3600), rescheduled(taxed, 8200, 20), false},
+		"untaxed, then taxed":               {scheduledTax(untaxed, 1000, 3600), scheduledTax(taxed, 1000, 3600), true},
+		"none, then taxed":                  {nil, scheduledTax(taxed, 1000, 3600), true},
+		"taxed, then untaxed":               {scheduledTax(taxed, 1000, 3600), scheduledTax(untaxed, 1000, 3600), true},
+		"taxed, then tracking off":          {scheduledTax(taxed, 1000, 3600), nil, true},
+	} {
+		next := tc.next
+		var before tokentax.TaxInfo
+		if next != nil {
+			before = *next
+		}
+		again, changed, err := buildExtra(&BaseHook{}, res(next), nil, prevOf(tc.prev), 2)
+		require.NoError(t, err)
+		assert.Equal(t, tc.changed, changed, name)
+		assert.Equal(t, next, storedTaxInfo(&entity.Pool{Extra: string(again)}), name)
+		if next != nil {
+			assert.Equal(t, before, *next, "%s: the result's TaxInfo is not modified", name)
+		}
+	}
 }
 
 // A swap fee or a reserves change alone is a state change.

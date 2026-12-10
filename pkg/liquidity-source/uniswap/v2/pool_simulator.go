@@ -89,7 +89,7 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if err != nil || taxed.EffectiveAmountIn == nil {
 		return res, err
 	}
-	res.SwapInfo = SwapInfo{EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
+	res.SwapInfo = taxed
 	return res, nil
 }
 
@@ -102,7 +102,7 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	if err != nil || taxed.EffectiveAmountIn == nil {
 		return res, err
 	}
-	res.SwapInfo = SwapInfo{EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
+	res.SwapInfo = taxed
 	return res, nil
 }
 
@@ -121,23 +121,22 @@ func (s *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	reserveIn := s.reserves[indexIn]
 	reserveOut := s.reserves[indexOut]
-	effectiveAmountIn := amountIn
 
 	// The pair keeps balances in uint112; a swap that pushes the input-side balance past 2^112-1
 	// reverts on-chain with OVERFLOW. Headroom can be near zero for huge-supply tokens.
-	if CheckUint112Overflow(reserveIn, effectiveAmountIn) {
+	if CheckUint112Overflow(reserveIn, amountIn) {
 		return nil, ErrUint112Overflow
 	}
 
-	grossAmountOut := s.getAmountOut(effectiveAmountIn, reserveIn, reserveOut)
-	if !grossAmountOut.Lt(reserveOut) {
+	amountOut := s.getAmountOut(amountIn, reserveIn, reserveOut)
+	if !amountOut.Lt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
-	} else if grossAmountOut.Sign() <= 0 {
+	} else if amountOut.Sign() <= 0 {
 		return nil, ErrInsufficientOutputAmount
 	}
 
 	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: grossAmountOut.ToBig()},
+		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
 		Gas:            lo.CoalesceOrEmpty(s.Gas, defaultGas+extraGasByExchange[s.GetExchange()]),
 	}, nil
@@ -156,26 +155,25 @@ func (s *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	if overflow || amountOut.Sign() <= 0 {
 		return nil, ErrInvalidAmountOut
 	}
-	grossAmountOut := amountOut
-	if !grossAmountOut.Lt(reserveOut) {
+	if !amountOut.Lt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	effectiveAmountIn, err := s.getAmountIn(grossAmountOut, reserveIn, reserveOut)
+	amountIn, err := s.getAmountIn(amountOut, reserveIn, reserveOut)
 	if err != nil {
 		return nil, err
-	} else if effectiveAmountIn.Sign() <= 0 {
+	} else if amountIn.Sign() <= 0 {
 		return nil, ErrInsufficientInputAmount
 	}
 
 	// The pair keeps balances in uint112; a swap that pushes the input-side balance past 2^112-1
 	// reverts on-chain with OVERFLOW. Headroom can be near zero for huge-supply tokens.
-	if CheckUint112Overflow(reserveIn, effectiveAmountIn) {
+	if CheckUint112Overflow(reserveIn, amountIn) {
 		return nil, ErrUint112Overflow
 	}
 
 	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: effectiveAmountIn.ToBig()},
+		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: amountIn.ToBig()},
 		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
 		Gas:           lo.CoalesceOrEmpty(s.Gas, defaultGas+extraGasByExchange[s.GetExchange()]),
 	}, nil

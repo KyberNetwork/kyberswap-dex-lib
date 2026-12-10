@@ -780,7 +780,7 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		HookAddress:       p.staticExtra.HooksAddress,
 		HookData:          p.hook.GetHookData(),
 		PriceLimit:        priceLimit,
-		PoolManager:       p.poolManager(),
+		PoolManager:       poolManagerOf(p.staticExtra, p.chainID),
 		TokenWrapMetadata: wrapMetadata,
 		BuyTaxed:          p.taxHandler.HasBuyTax(tokenOut), // the token CalcAmountOut taxes
 
@@ -796,15 +796,4 @@ func (s *PoolSimulator) SwapReceiveNativeIn(tokenIn, tokenOut string, _ valueobj
 func (s *PoolSimulator) SwapReturnNativeOut(tokenIn, tokenOut string, _ valueobject.ChainID) bool {
 	meta := s.GetMetaInfo(tokenIn, tokenOut).(PoolMetaInfo)
 	return meta.TokenOut == NativeTokenAddress
-}
-
-// poolManager is the pool's own manager, else the official one for the chain, else nil.
-func (p *PoolSimulator) poolManager() *common.Address {
-	if p.staticExtra.PoolManager != nil {
-		return p.staticExtra.PoolManager
-	}
-	if pm, ok := PoolManager[p.chainID]; ok {
-		return &pm
-	}
-	return nil
 }
