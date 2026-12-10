@@ -71,7 +71,7 @@ func TestTrackTokenTax(t *testing.T) {
 		got := tracker.trackTokenTax(t.Context(), p, Extra{}, block, now)
 		assert.Equal(t, &tokentax.TaxInfo{Token: token1, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(500),
 			Checked: true, TaxCheckVersion: tokentax.CheckVersion, NextCheckAt: now + tokentax.MinCheckInterval,
-			CheckInterval: tokentax.MinCheckInterval}, got)
+			CheckInterval: tokentax.MinCheckInterval, Block: 77}, got)
 		assert.Equal(t, int32(1), calls.Load())
 		assert.Equal(t, uint8(tokentax.VenueV2Pair), (*args)[0])
 		assert.Equal(t, common.HexToAddress(pair), (*args)[1])

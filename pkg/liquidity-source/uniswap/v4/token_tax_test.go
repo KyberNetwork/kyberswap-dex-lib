@@ -99,7 +99,7 @@ func TestTrackTokenTax(t *testing.T) {
 		p, se := taxTrackedPool(`{}`, false)
 		got := tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
 		assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
-			SellTaxBps: uint256.NewInt(100), Checked: true}, now+hour, hour), got)
+			SellTaxBps: uint256.NewInt(100), Checked: true, Block: 100}, now+hour, hour), got)
 		require.Len(t, node.args, 5)
 		assert.Equal(t, uint8(tokentax.VenueV4PoolManager), node.args[0])
 		assert.Equal(t, common.Address{}, node.args[4], "a PoolManager is never bought through")
@@ -307,7 +307,7 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	const now, hour = 5_000, tokentax.MinCheckInterval
 	got := tr.refresh(t, p, now, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
-		SellTaxBps: uint256.NewInt(100), Checked: true}, now+hour, hour), storedTaxInfo(&got))
+		SellTaxBps: uint256.NewInt(100), Checked: true, Block: 777}, now+hour, hour), storedTaxInfo(&got))
 
 	again := tr.refresh(t, got, now+60, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&again), "not due: kept, unprobed")
@@ -322,19 +322,20 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	assert.Nil(t, storedTaxInfo(&gotHyFi))
 	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
 
-	// A read behind the pool's block (a lagging node) keeps the stored tax, due or not, unprobed.
-	lagging := got
-	lagging.BlockNumber = 778
-	gotLagging := tr.refresh(t, lagging, now+2*hour, `{"a":1}`, nil, nil, nil)
-	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&gotLagging))
+	// A read behind the block the tax was measured at (a lagging node) keeps it, due or not, unprobed,
+	// however many such reads come in a row and whatever they write of the pool's own state.
+	require.Contains(t, got.Extra, `"block":777`)
+	measuredLater := got
+	measuredLater.Extra = strings.Replace(got.Extra, `"block":777`, `"block":778`, 1)
+	behind := tr.refresh(t, measuredLater, now+2*hour, `{"a":1}`, nil, nil, nil)
+	assert.Equal(t, storedTaxInfo(&measuredLater), storedTaxInfo(&behind))
+	behindAgain := tr.refresh(t, behind, now+3*hour, `{"a":1}`, nil, nil, nil)
+	assert.Equal(t, storedTaxInfo(&measuredLater), storedTaxInfo(&behindAgain))
 	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
 
-	// Behind the pool's last state read too, when its block is older (a quiet pool).
-	require.Contains(t, got.Extra, `"sB":777`)
-	behindState := got
-	behindState.BlockNumber = 0
-	behindState.Extra = strings.Replace(got.Extra, `"sB":777`, `"sB":778`, 1)
-	gotBehind := tr.refresh(t, behindState, now+2*hour, `{"a":1}`, nil, nil, nil)
-	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&gotBehind))
-	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
+	// A read at a later block, due, measures again and stamps that block.
+	block.Store(779)
+	ahead := tr.refresh(t, behindAgain, now+3*hour, `{"a":1}`, nil, nil, nil)
+	assert.EqualValues(t, 2, probeCalls.Load())
+	assert.EqualValues(t, 779, storedTaxInfo(&ahead).Block)
 }

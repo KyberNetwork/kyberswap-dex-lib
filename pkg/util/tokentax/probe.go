@@ -40,9 +40,6 @@ const (
 	// probeGas bounds the probe's eth_call: a few transfers per token, some of which run a token's
 	// own swap-back logic.
 	probeGas = 5_000_000
-	// shortSellBuyBps is the buy tax from which the probe holds less than SELL_ROUNDING (10_000) of
-	// probeAmount to sell, so the sell is measured on a short sample.
-	shortSellBuyBps = 9_000
 
 	statusMeasured     = 0
 	statusSellReverted = 1
@@ -76,7 +73,8 @@ type Request struct {
 // turns it on by default or not, and calls Track only when it is on; an explicit off stops it); the
 // stored one when not due a check (Plan) or under overrides; else the probe's outcome, scheduled
 // (Update, or Missed without an answer). caller nil skips the probe. A failed probe never fails the
-// refresh: what is known stays.
+// refresh: what is known stays. A read behind the block the stored rates were measured at keeps them
+// as they are, unprobed: an older block never replaces a newer measurement.
 func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if !r.Config.On(true) {
 		return nil
@@ -84,12 +82,15 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if r.Overrides { // a token's tax does not move with a pending tx's state
 		return r.Stored
 	}
+	if r.Stored != nil && r.Block != nil && r.Stored.Block > r.Block.Uint64() {
+		return r.Stored
+	}
 	keep, probe := Plan(r.Stored, r.Now, r.Pool, r.Config)
 	if !probe || caller == nil {
 		return keep
 	}
 	if len(r.Tokens) == 0 {
-		return Update(r.Stored, &TaxInfo{Checked: true}, r.Now, r.Config)
+		return r.measuredAt(Update(r.Stored, &TaxInfo{Checked: true}, r.Now, r.Config))
 	}
 
 	var res probeResult
@@ -103,7 +104,7 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if err == nil && len(res.Taxes) == len(r.Tokens) {
 		answer, why, ok := resolve(r.Tokens, res, r.Stored, r.Kind == VenueV4PoolManager)
 		if ok {
-			return Update(r.Stored, answer, r.Now, r.Config)
+			return r.measuredAt(Update(r.Stored, answer, r.Now, r.Config))
 		}
 		miss = why
 	}
@@ -114,6 +115,16 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 		l.Debug("token tax not measured, keeping the stored one")
 	}
 	return Missed(r.Stored, miss, r.Now, r.Config)
+}
+
+// measuredAt stamps an answer with the block it was measured at: the read's, else the stored one's.
+func (r Request) measuredAt(info *TaxInfo) *TaxInfo {
+	if r.Block != nil {
+		info.Block = r.Block.Uint64()
+	} else if r.Stored != nil {
+		info.Block = r.Stored.Block
+	}
+	return info
 }
 
 // probeResult is the probe's result, one entry per token probed.
@@ -178,10 +189,6 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 			if (buy.IsZero() || buy.Eq(storedBuy)) && storedSell.Gt(sell) {
 				sell = new(uint256.Int).Set(storedSell)
 			}
-		} else if tax.Status == statusMeasured && buy.CmpUint64(shortSellBuyBps) >= 0 && storedSell.Gt(sell) {
-			// So little was bought that the sell measured is coarse (a 1 bps tax on a few hundred
-			// units charges none): the token's higher stored sell rate stands.
-			sell = new(uint256.Int).Set(storedSell)
 		}
 		if storedTaxed && stored.Token == token {
 			storedMeasured = true

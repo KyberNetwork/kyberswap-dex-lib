@@ -41,9 +41,8 @@ func storedTaxInfo(p *entity.Pool) *tokentax.TaxInfo {
 // trackTokenTax returns the pool's TaxInfo for the Extra of this refresh (tokentax.Track): its tokens
 // that move as ERC-20s, measured against the PoolManager the pool's swaps settle with. exchange is
 // the one this refresh gives the pool (ExchangeOf its hook): p.Exchange may still be the listed one.
-// keep (state overrides, or a stale read) keeps the stored tax, unprobed.
 func (t *PoolTracker) trackTokenTax(ctx context.Context, p *entity.Pool, exchange string, staticExtra StaticExtra,
-	block *big.Int, keep bool, now int64) *tokentax.TaxInfo {
+	block *big.Int, overrides bool, now int64) *tokentax.TaxInfo {
 	if !t.config.TokenTax.On(false) || noTokenTax(exchange) {
 		return nil
 	}
@@ -64,7 +63,7 @@ func (t *PoolTracker) trackTokenTax(ctx context.Context, p *entity.Pool, exchang
 	}
 	return tokentax.Track(ctx, caller, tokentax.Request{Pool: p.Address, Stored: storedTaxInfo(p),
 		Kind: tokentax.VenueV4PoolManager, Venue: *poolManager, Tokens: tokens, Block: block, Now: now,
-		Overrides: keep, Config: t.config.TokenTax})
+		Overrides: overrides, Config: t.config.TokenTax})
 }
 
 // poolManagerOf is the PoolManager the pool's swaps are sent to (PoolSimulator.poolManager): its own,

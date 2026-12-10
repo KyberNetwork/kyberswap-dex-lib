@@ -151,7 +151,7 @@ func TestBuildExtra_TaxScheduleAloneIsNotAChange(t *testing.T) {
 	first, _, err := buildExtra(&BaseHook{}, res(scheduledTax(untaxed, 1000, 3600)), nil, poolState{}, 1)
 	require.NoError(t, err)
 	prev := snapshotState(&entity.Pool{Extra: string(first)})
-	require.Equal(t, [2]int64{1000, 3600}, prev.taxSchedule)
+	require.Equal(t, [3]int64{1000, 3600, 0}, prev.taxSchedule)
 
 	for _, at := range []int64{8200, 1000} {
 		info := scheduledTax(untaxed, at, 7200)

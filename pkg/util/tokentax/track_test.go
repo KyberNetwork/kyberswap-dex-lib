@@ -76,10 +76,6 @@ func TestResolve(t *testing.T) {
 		"sell locked, no buy tax, its stored sell nil: no answer": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, nil, MissTransient,
 			&TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), Checked: true}},
-		"a 99.9% buy tax leaves a short sell sample: its higher stored sell stands": {
-			[]probedTax{probed(0, 0, 0), probed(0, 9990, 0)}, taxedAt(b, 9990, 50), 0, taxedAt(b, 9990, 50)},
-		"a 50% buy tax sells a full sample: the sell as measured": {
-			[]probedTax{probed(0, 0, 0), probed(0, 5000, 0)}, taxedAt(b, 5000, 0), 0, taxedAt(b, 5000, 50)},
 		"a heavier stored tax of a token unmeasured now: no answer": {
 			[]probedTax{probed(0, 100, 100), probed(statusOutOfGas, 0, 0)}, nil, MissTransient, taxedAt(b, 900, 900)},
 		"a heavier stored tax of a token short now: soon": {
@@ -162,6 +158,7 @@ func TestTrack(t *testing.T) {
 		untaxed = TaxInfo{Checked: true}
 		failed  = func() ([]byte, error) { return nil, errors.New("rate limited") }
 	)
+	measured := func(info *TaxInfo) *TaxInfo { info.Block = block.Uint64(); return info } // answered at block
 	taxed := func(bps uint64) TaxInfo {
 		return TaxInfo{Token: "0x00000000000000000000000000000000000000b0", BuyTaxBps: uint256.NewInt(bps),
 			SellTaxBps: uint256.NewInt(bps), Checked: true}
@@ -171,7 +168,7 @@ func TestTrack(t *testing.T) {
 		node, caller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)))
 		got := Track(t.Context(), caller, Request{Pool: "0xpool", Kind: VenueV4PoolManager, Venue: venue, Tokens: tokens,
 			Block: block, Now: now, Config: on})
-		assert.Equal(t, scheduledTax(taxed(100), now+hour, hour), got)
+		assert.Equal(t, measured(scheduledTax(taxed(100), now+hour, hour)), got)
 		require.Len(t, node.args, 5)
 		assert.Equal(t, uint8(VenueV4PoolManager), node.args[0])
 		assert.Equal(t, venue, node.args[1])
@@ -189,6 +186,37 @@ func TestTrack(t *testing.T) {
 			Track(t.Context(), caller, Request{Pool: "0xpool", Kind: kind, Venue: venue, Tokens: tokens, Now: now, Config: cfg})
 			require.Len(t, node.args, 5)
 			assert.Equal(t, want, node.args[4], "kind %d", kind)
+		}
+	})
+
+	t.Run("a read behind the block measured at keeps the stored tax, due or not, unprobed", func(t *testing.T) {
+		stored := scheduledTax(taxed(100), now, hour) // due
+		stored.Block = block.Uint64() + 1
+		_, caller := newProbeNode(t, func() ([]byte, error) { t.Fatal("probed"); return nil, nil })
+		for range 2 { // as often as a lagging node answers
+			assert.Same(t, stored, Track(t.Context(), caller, Request{Pool: "0xpool", Stored: stored, Venue: venue,
+				Tokens: tokens, Block: block, Now: now, Config: on}))
+		}
+	})
+
+	t.Run("the block measured at: the read's when answered, else the stored one", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			read   *big.Int
+			answer func() ([]byte, error)
+			want   uint64
+		}{
+			"answered at the same block":   {block, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), 100},
+			"answered at a later block":    {big.NewInt(101), probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), 101},
+			"answered at an unknown block": {nil, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), 100},
+			"no answer keeps the stored":   {big.NewInt(101), failed, 100},
+		} {
+			stored := scheduledTax(untaxed, now, hour)
+			stored.Block = 100
+			node, caller := newProbeNode(t, tc.answer)
+			got := Track(t.Context(), caller, Request{Pool: "0xpool", Stored: stored, Venue: venue, Tokens: tokens,
+				Block: tc.read, Now: now, Config: on})
+			assert.Equal(t, int32(1), node.calls.Load(), name)
+			assert.Equal(t, tc.want, got.Block, name)
 		}
 	})
 
@@ -235,11 +263,11 @@ func TestTrack(t *testing.T) {
 		"overrides keep the stored tax":         {cfg: on, stored: scheduledTax(taxed(100), now, hour), overrides: true, want: scheduledTax(taxed(100), now, hour)},
 		"not due: untaxed kept unprobed":        {cfg: on, stored: scheduledTax(untaxed, now+1, hour), want: scheduledTax(untaxed, now+1, hour)},
 		"not due: taxed kept unprobed":          {cfg: on, stored: scheduledTax(taxed(100), now+1, hour), want: scheduledTax(taxed(100), now+1, hour)},
-		"a detector's tax is probed now":        {cfg: on, stored: &TaxInfo{Token: "0xb0", SellTaxBps: uint256.NewInt(100), Checked: true, TaxCheckVersion: 1}, answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: scheduledTax(taxed(100), now+hour, hour)},
-		"due, the same taxed answer: hourly":    {cfg: on, stored: scheduledTax(taxed(100), now, hour), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: scheduledTax(taxed(100), now+hour, hour)},
-		"due, the same untaxed answer: doubles": {cfg: on, stored: scheduledTax(untaxed, now, 2*hour), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: scheduledTax(untaxed, now+4*hour, 4*hour)},
-		"due, untaxed at the cap stays":         {cfg: on, stored: scheduledTax(untaxed, now, day), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: scheduledTax(untaxed, now+day, day)},
-		"due, the tax changed: an hour":         {cfg: on, stored: scheduledTax(untaxed, now, day), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 500, 500)), want: scheduledTax(taxed(500), now+hour, hour)},
+		"a detector's tax is probed now":        {cfg: on, stored: &TaxInfo{Token: "0xb0", SellTaxBps: uint256.NewInt(100), Checked: true, TaxCheckVersion: 1}, answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: measured(scheduledTax(taxed(100), now+hour, hour))},
+		"due, the same taxed answer: hourly":    {cfg: on, stored: scheduledTax(taxed(100), now, hour), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: measured(scheduledTax(taxed(100), now+hour, hour))},
+		"due, the same untaxed answer: doubles": {cfg: on, stored: scheduledTax(untaxed, now, 2*hour), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: measured(scheduledTax(untaxed, now+4*hour, 4*hour))},
+		"due, untaxed at the cap stays":         {cfg: on, stored: scheduledTax(untaxed, now, day), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: measured(scheduledTax(untaxed, now+day, day))},
+		"due, the tax changed: an hour":         {cfg: on, stored: scheduledTax(untaxed, now, day), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 500, 500)), want: measured(scheduledTax(taxed(500), now+hour, hour))},
 		"a failed call keeps a tax, hourly":     {cfg: on, stored: scheduledTax(taxed(100), now, 2*hour), answer: failed, want: scheduledTax(taxed(100), now+hour, hour)},
 		"a failed call backs off when untaxed":  {cfg: on, stored: scheduledTax(untaxed, now, 2*hour), answer: failed, want: scheduledTax(untaxed, now+4*hour, 4*hour)},
 		"a failed call on a new pool":           {cfg: on, answer: failed, want: scheduledTax(TaxInfo{}, now+hour, hour)},
@@ -247,7 +275,7 @@ func TestTrack(t *testing.T) {
 		"the venue holds too little: a minute":  {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(statusVenueShort, 0, 0)), want: scheduledTax(TaxInfo{}, now+SoonCheckInterval, SoonCheckInterval)},
 		"the configured intervals": {cfg: Config{Enabled: lo.ToPtr(true), MinInterval: durationjson.Duration{Duration: 10 * time.Minute},
 			MaxInterval: durationjson.Duration{Duration: 30 * time.Minute}}, stored: scheduledTax(untaxed, now, 20*60),
-			answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: scheduledTax(untaxed, now+30*60, 30*60)},
+			answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: measured(scheduledTax(untaxed, now+30*60, 30*60))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			answer := tc.answer

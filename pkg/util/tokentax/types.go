@@ -23,6 +23,9 @@ type TaxInfo struct {
 	// wait, in seconds, that set it. Checked=false with a NextCheckAt: probed, no answer yet.
 	NextCheckAt   int64 `json:"nextCheckAt,omitempty"`
 	CheckInterval int64 `json:"checkInterval,omitempty"`
+	// Block is the block the rates were last measured at (0: unknown). It never goes back: a read
+	// behind it (a lagging node) neither probes nor moves the schedule (see Track).
+	Block uint64 `json:"block,omitempty"`
 }
 
 // Handler applies normalized transfer tax around the AMM calculation. Its zero value is a no-op

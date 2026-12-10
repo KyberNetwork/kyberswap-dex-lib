@@ -162,12 +162,8 @@ func (t *PoolTracker) fetchOnchainState(
 	if res.BlockNumber != nil && len(overrides) == 0 { // overridden state exists at no block
 		result.StateBlock = res.BlockNumber.Uint64()
 	}
-	// A read behind the pool's block or its last state read (a lagging node) keeps the stored tax, as
-	// overrides do.
-	stale := res.BlockNumber != nil &&
-		max(p.BlockNumber, tickspkg.TicksBasedStateBlockOf(p.Extra)) > res.BlockNumber.Uint64()
 	result.TaxInfo = t.trackTokenTax(ctx, p, ExchangeOf(hook, t.config.DexID, p.Exchange), staticExtra,
-		res.BlockNumber, len(overrides) > 0 || stale, NowFn())
+		res.BlockNumber, len(overrides) > 0, NowFn())
 
 	// SwapFee is the zeroForOne fee (https://github.com/Uniswap/v4-core/blob/main/src/libraries/ProtocolFeeLibrary.sol#L38).
 	// The protocol fee differs per direction, so ToExtra also stores slot0's packed fees (pF) and
@@ -186,9 +182,9 @@ type poolState struct {
 	reserves entity.PoolReserves
 	// stateBlock is the sB of extra: the change test leaves it out, it moves on every read.
 	stateBlock uint64
-	// taxSchedule is the tax recheck schedule in extra (tT's nextCheckAt and checkInterval): the
+	// taxSchedule is the tax recheck schedule in extra (tT's nextCheckAt, checkInterval and block): the
 	// change test leaves it out, it is the tracker's own, not chain state.
-	taxSchedule [2]int64
+	taxSchedule [3]int64
 }
 
 func snapshotState(p *entity.Pool) poolState {
@@ -200,11 +196,11 @@ func snapshotState(p *entity.Pool) poolState {
 	return state
 }
 
-func taxScheduleOf(info *tokentax.TaxInfo) [2]int64 {
+func taxScheduleOf(info *tokentax.TaxInfo) [3]int64 {
 	if info == nil {
-		return [2]int64{}
+		return [3]int64{}
 	}
-	return [2]int64{info.NextCheckAt, info.CheckInterval}
+	return [3]int64{info.NextCheckAt, info.CheckInterval, int64(info.Block)}
 }
 
 // buildExtra marshals the pool's new Extra and reports whether the pool state changed against
@@ -219,6 +215,7 @@ func buildExtra(hook Hook, res *FetchRPCResult, ticks []Tick, prev poolState, no
 	if extra.TaxInfo != nil {
 		withPrevSchedule := *extra.TaxInfo
 		withPrevSchedule.NextCheckAt, withPrevSchedule.CheckInterval = prev.taxSchedule[0], prev.taxSchedule[1]
+		withPrevSchedule.Block = uint64(prev.taxSchedule[2])
 		extra.TaxInfo = &withPrevSchedule
 	}
 	extraBytes, err := json.Marshal(extra)
