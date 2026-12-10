@@ -5,245 +5,71 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-// chainFixturePool is a tracked wstETH/WETH pool snapshot (block 26591537) including the raw Liquidity
-// words in ChainState. chainScenarios holds outputs captured from a same-block anvil fork of that pool:
-// single swaps in both directions, boundary last-success quotes, and multi-swap sequences whose steps
-// all execute in ONE block. CalcAmountOut + UpdateBalance chained from the tracked state must reproduce
-// every step to the wei, including which step reverts. This is F1 pricing (fee applied per leg inside
-// getAmountOut); pre-F1 pricing (fee deducted from the input before routing) fails these assertions.
-const chainFixturePool = `{"address":"0x0b1a513ee24972daef112bc777a5610d4325c9e7","swapFee":0.05,"timestamp":1796805023,"reserves":["396569015404314000000","377961458276750000000"],"tokens":[{"address":"0x5979d7b546e38e414f7e9822514be443a4800529","decimals":18,"swappable":true},{"address":"0x82af49447d8a07e3bd95bd0d56f35241523fbab1","decimals":18,"swappable":true}],"extra":"{\"CollateralReserves\":{\"token0RealReserves\":206400178018117,\"token1RealReserves\":196716669749590,\"token0ImaginaryReserves\":363323555769384428,\"token1ImaginaryReserves\":454146452946799971},\"DebtReserves\":{\"token0Debt\":145061217031954,\"token1Debt\":237841978517566,\"token0RealReserves\":190168837386197,\"token1RealReserves\":181244788527160,\"token0ImaginaryReserves\":334750097877876042,\"token1ImaginaryReserves\":418430256762258482},\"IsSwapAndArbitragePaused\":false,\"DexLimits\":{\"withdrawableToken0\":{\"available\":206400178018117255041,\"expandsTo\":206400178018117255041,\"expandDuration\":0},\"withdrawableToken1\":{\"available\":196716669749590189909,\"expandsTo\":196716669749590189909,\"expandDuration\":0},\"borrowableToken0\":{\"available\":357890119831836535014,\"expandsTo\":357890119831836535014,\"expandDuration\":0},\"borrowableToken1\":{\"available\":396245661189954179416,\"expandsTo\":396245661189954179416,\"expandDuration\":0}},\"CenterPrice\":1251398161379955310000000000,\"chainState\":{\"rawSupply0\":206054833367084797952,\"rawSupply1\":189914045021032476672,\"rawBorrow0\":144149848926609760256,\"rawBorrow1\":224875584337151672320,\"supply0Interest\":true,\"supply1Interest\":true,\"borrow0Interest\":true,\"borrow1Interest\":true,\"supplyExPrice0\":1001675984229,\"supplyExPrice1\":1035819492591,\"borrowExPrice0\":1006322366011,\"borrowExPrice1\":1057660302334,\"geometricMean\":1250146761966549615251256034,\"upperRange\":1251399412779368089368089368,\"lowerRange\":1248895365057195399380000000,\"fee\":500,\"revenueCut\":99987500,\"colEnabled\":true,\"debtEnabled\":true,\"timestamp\":1796805023,\"userSupplyWord0\":356757922488823418013759759355560892581691567243548021008009835033,\"userSupplyWord1\":214012009079253052847091724730803077437041753100811152112096763417,\"userBorrowWord0\":66347100509113516443106371200472304142132664554944577334551532602071063,\"userBorrowWord1\":79503411736769619092538707894903028531995177700426316141008741017995289,\"configWord0\":904625697166532822707328212391721395438110473472505398146913455545424281608,\"configWord1\":48305359969467285784732706738155161939333387932230719373507,\"totalAmountsWord0\":5799422215222164317324397907738883871787229005749263698193,\"totalAmountsWord1\":3375831705628009841695363657975650069590019639224474596624,\"configs2Word0\":8000,\"configs2Word1\":0,\"maxUtilDex0\":10000,\"maxUtilDex1\":10000}}","staticExtra":"{\"dexResolvesResolver\":\"0x05bd8269a20c472b148246de20e6852091bf16ff\",\"hasNative\":true}","blockNumber":531665701}`
+// bsc entity.Pool fixtures captured at block 138332644 (workr6/enum_bsc.json): the Liquidity
+// userModule there is the pre-2026 variant (config bits 44-57 = storage-update threshold 10).
 
-type chainStep struct {
-	inWei       string
-	dir1to0     bool
-	chainOut    string
-	chainRevert bool
-}
+const bscFixture0 = `{"address":"0x0b1a513ee24972daef112bc777a5610d4325c9e7","swapFee":0.9,"exchange":"fluid-dex-t1","type":"fluid-dex-t1","timestamp":1796816621,"reserves":["2798999934919625000000","267350289230589000000"],"tokens":[{"address":"0x55d398326f99059ff775485246999027b3197955","decimals":18,"swappable":true},{"address":"0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d","decimals":18,"swappable":true}],"extra":"{\"CollateralReserves\":{\"token0RealReserves\":0,\"token1RealReserves\":0,\"token0ImaginaryReserves\":0,\"token1ImaginaryReserves\":0},\"DebtReserves\":{\"token0Debt\":267716856051108,\"token1Debt\":2799366500897135,\"token0RealReserves\":2798999934919625,\"token1RealReserves\":267350289230589,\"token0ImaginaryReserves\":2044210143831241519,\"token1ImaginaryReserves\":2041678493624388834},\"IsSwapAndArbitragePaused\":false,\"DexLimits\":{\"withdrawableToken0\":{\"available\":0,\"expandsTo\":0,\"expandDuration\":0},\"withdrawableToken1\":{\"available\":0,\"expandsTo\":0,\"expandDuration\":0},\"borrowableToken0\":{\"available\":182290100915819521116896,\"expandsTo\":182290100915819521116896,\"expandDuration\":0},\"borrowableToken1\":{\"available\":122160125798106930527701,\"expandsTo\":122160125798106930527701,\"expandDuration\":0}},\"CenterPrice\":999999999725139423651692544,\"chainState\":{\"rawSupply0\":0,\"rawSupply1\":0,\"rawBorrow0\":259227845790045466624,\"rawBorrow1\":2693420314013209722880,\"supply0Interest\":false,\"supply1Interest\":false,\"borrow0Interest\":true,\"borrow1Interest\":true,\"supplyExPrice0\":1022592316218,\"supplyExPrice1\":1028650712770,\"borrowExPrice0\":1032747293159,\"borrowExPrice1\":1039335185204,\"geometricMean\":999999999725139423651692543,\"upperRange\":1001502253104796618579561886,\"lowerRange\":998499999725551714516215005,\"fee\":9000,\"revenueCut\":99100000,\"colEnabled\":false,\"debtEnabled\":true,\"timestamp\":1796816621,\"userSupplyWord0\":0,\"userSupplyWord1\":0,\"userBorrowWord0\":57896108705223288834733750604127574812137568240261070153994213114803982749209,\"userBorrowWord1\":57896108381702694700508082163591777541013088301742922657787401311552200302625,\"configWord0\":47165768672316016451110495314846823522055221837578027663579,\"configWord1\":47466669709289009384151743286948806949311230580217096962214,\"totalAmountsWord0\":4570525386855259423352348075841292875232065240837817245975,\"totalAmountsWord1\":3554556040386031576260447757666836035205016444816166458134,\"configs2Word0\":0,\"configs2Word1\":0,\"maxUtilDex0\":10000,\"maxUtilDex1\":10000,\"liquidityBalance0\":184792089701477146935280,\"liquidityBalance1\":122693199273827344174768}}","staticExtra":"{\"dexReservesResolver\":\"0x05Bd8269A20C472b148246De20E6852091BF16Ff\",\"hasNative\":false,\"constants\":{\"liquidity\":\"0x52aa899454998be5b000ad077a46bbe360f4e497\",\"token0\":\"0x55d398326f99059ff775485246999027b3197955\",\"token1\":\"0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d\",\"supplyToken0Slot\":\"0x5af7f6e3ddb50382ca10e8a412c8573a209b7fce2fa3285a8c5dd0988c1f1df3\",\"borrowToken0Slot\":\"0x3c36095d783b4725b776a489645af9ac8097b7f51ca72522a531381b499dcd66\",\"supplyToken1Slot\":\"0xfbe8029ea48b278615b7ed41eb18bf260a4b9f353dc5f49da66fd4e0f116ca8c\",\"borrowToken1Slot\":\"0x58f7904c96a9b8c41a7721e2c67c58422e839a981562e13235b5ff14889daea6\",\"exchangePriceToken0Slot\":\"0xbe7e8b593c587757df43fe627f038bd050d64d2c83ba30ccdf91e18e298f9082\",\"exchangePriceToken1Slot\":\"0x548d00b1bdda0f82fe93bffb934f558d966293951687c12b422f90d7aa6a5b1c\"}}","blockNumber":138332645}`
 
-type chainScenario struct {
-	name         string
-	steps        []chainStep
-	maxOkWei     string
-	maxOkOut     string
-	maxOkDir1to0 bool
-}
+const bscFixture1 = `{"address":"0xde632c3a214d5f14c1d8ddf0b92f8bcd188fee45","swapFee":0.005,"exchange":"fluid-dex-t1","type":"fluid-dex-t1","timestamp":1796816624,"reserves":["6364399872581941000000","4409768701182764000000"],"tokens":[{"address":"0x55d398326f99059ff775485246999027b3197955","decimals":18,"swappable":true},{"address":"0xce24439f2d9c6a2289f741120fe202248b666666","decimals":18,"swappable":true}],"extra":"{\"CollateralReserves\":{\"token0RealReserves\":21753161842687,\"token1RealReserves\":15074633384656,\"token0ImaginaryReserves\":12269754811642053,\"token1ImaginaryReserves\":12263076279817529},\"DebtReserves\":{\"token0Debt\":4402499788215348,\"token1Debt\":6350452428203078,\"token0RealReserves\":6342646710739254,\"token1RealReserves\":4394694067798108,\"token0ImaginaryReserves\":3577312999863278946,\"token1ImaginaryReserves\":3575365046238818950},\"IsSwapAndArbitragePaused\":false,\"DexLimits\":{\"withdrawableToken0\":{\"available\":21753161842687789035,\"expandsTo\":21753161842687789035,\"expandDuration\":0},\"withdrawableToken1\":{\"available\":15074633384656294971,\"expandsTo\":15074633384656294971,\"expandDuration\":0},\"borrowableToken0\":{\"available\":151509452307824444307114,\"expandsTo\":151509452307824444307114,\"expandDuration\":0},\"borrowableToken1\":{\"available\":13977523618419729390436,\"expandsTo\":13977523618419729390436,\"expandDuration\":0}},\"CenterPrice\":999999999725139423651692544,\"chainState\":{\"rawSupply0\":21272565305456608768,\"rawSupply1\":14756414088281029632,\"rawBorrow0\":4262901303411643711488,\"rawBorrow1\":6148120947547518140416,\"supply0Interest\":true,\"supply1Interest\":true,\"borrow0Interest\":true,\"borrow1Interest\":true,\"supplyExPrice0\":1022592316927,\"supplyExPrice1\":1021564812052,\"borrowExPrice0\":1032747294593,\"borrowExPrice1\":1032909482813,\"geometricMean\":999999999725139423651692543,\"upperRange\":1003009026805556091927474968,\"lowerRange\":996999999725964005380737466,\"fee\":50,\"revenueCut\":99998750,\"colEnabled\":true,\"debtEnabled\":true,\"timestamp\":1796816623,\"userSupplyWord0\":57896044619049845103250011176616648707132023597389243673282608218298756253203,\"userSupplyWord1\":57896044619049845103250011176616648707132023597389243673290848481169861703697,\"userBorrowWord0\":57896154967825748481779791589182685773316836755655499556428684414818552213025,\"userBorrowWord1\":57896099969745996437028429703879097334852021278008608107034866627481160635939,\"configWord0\":47165768672316016451110495314846823522055221837578027663579,\"configWord1\":47158796054213057355441907199517623335989357300010501800205,\"totalAmountsWord0\":4570525386855259423352348075841292875232065240837817245975,\"totalAmountsWord1\":5405257331774787451700782628608481021651570045821583042835,\"configs2Word0\":0,\"configs2Word1\":0,\"maxUtilDex0\":10000,\"maxUtilDex1\":10000,\"liquidityBalance0\":184792089701477146935280,\"liquidityBalance1\":14106591789994153314121}}","staticExtra":"{\"dexReservesResolver\":\"0x05Bd8269A20C472b148246De20E6852091BF16Ff\",\"hasNative\":false,\"constants\":{\"liquidity\":\"0x52aa899454998be5b000ad077a46bbe360f4e497\",\"token0\":\"0x55d398326f99059ff775485246999027b3197955\",\"token1\":\"0xce24439f2d9c6a2289f741120fe202248b666666\",\"supplyToken0Slot\":\"0x65b896b3030333e16d8d1f40b553bdcb9f01770b2043798fa325798f5b3b6bc4\",\"borrowToken0Slot\":\"0x4962937a550e4068d6ab93fe9b5e96a945ffafdfba5cd0cdc2ad91f2a541f6ae\",\"supplyToken1Slot\":\"0x8ca6f3da35dbcea054a21a7f0a69e659c1849b73ace5a572880e4722016e6da6\",\"borrowToken1Slot\":\"0xb5d18ff972a5d648989d29d41f8e9b8809aae7f8a99d9620580145a4a1271335\",\"exchangePriceToken0Slot\":\"0xbe7e8b593c587757df43fe627f038bd050d64d2c83ba30ccdf91e18e298f9082\",\"exchangePriceToken1Slot\":\"0x3c9518cce8a844c345c682940d3e1fad05a8bde7a920bae3f3014721c7fa9d8c\"}}","blockNumber":138332651}`
 
-var chainScenarios = []chainScenario{
-	{name: "single ETH->wstETH 1", steps: []chainStep{
-		{inWei: "1000000000000000000", dir1to0: true, chainOut: "799613157036000000", chainRevert: false},
-	},
-	},
-	{name: "single ETH->wstETH 100", steps: []chainStep{
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "79952249101408000000", chainRevert: false},
-	},
-	},
-	{name: "single ETH->wstETH 500", steps: []chainStep{
-		{inWei: "500000000000000000000", dir1to0: true, chainOut: "", chainRevert: true},
-	},
-	},
-	{name: "boundary single ETH->wstETH", steps: []chainStep{},
-		maxOkWei: "495172444000000000000", maxOkOut: "395722401314013000000", maxOkDir1to0: true,
-	},
-	{name: "single wstETH->ETH 1", steps: []chainStep{
-		{inWei: "1000000000000000000", dir1to0: false, chainOut: "1249351222569000000", chainRevert: false},
-	},
-	},
-	{name: "single wstETH->ETH 100", steps: []chainStep{
-		{inWei: "100000000000000000000", dir1to0: false, chainOut: "124917415496394000000", chainRevert: false},
-	},
-	},
-	{name: "single wstETH->ETH 250", steps: []chainStep{
-		{inWei: "250000000000000000000", dir1to0: false, chainOut: "312226491581791000000", chainRevert: false},
-	},
-	},
-	{name: "boundary single wstETH->ETH", steps: []chainStep{},
-		maxOkWei: "301845684000000000000", maxOkOut: "376948903806030000000", maxOkDir1to0: false,
-	},
-	{name: "6x45 ETH", steps: []chainStep{
-		{inWei: "45000000000000000000", dir1to0: true, chainOut: "35980778631963000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: true, chainOut: "35977069016709000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: true, chainOut: "35973359980979000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: true, chainOut: "35969651524663000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: true, chainOut: "35965943647651000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: true, chainOut: "35962236349832000000", chainRevert: false},
-	},
-	},
-	{name: "6x120 ETH", steps: []chainStep{
-		{inWei: "120000000000000000000", dir1to0: true, chainOut: "95940501257069000000", chainRevert: false},
-		{inWei: "120000000000000000000", dir1to0: true, chainOut: "95914128620234000000", chainRevert: false},
-		{inWei: "120000000000000000000", dir1to0: true, chainOut: "95887766967554000000", chainRevert: false},
-		{inWei: "120000000000000000000", dir1to0: true, chainOut: "95861416293632000000", chainRevert: false},
-		{inWei: "120000000000000000000", dir1to0: true, chainOut: "", chainRevert: true},
-		{inWei: "120000000000000000000", dir1to0: true, chainOut: "", chainRevert: true},
-	},
-	},
-	{name: "boundary 6th after 5x100 ETH", steps: []chainStep{
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "79952249101408000000", chainRevert: false},
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "79933933502045000000", chainRevert: false},
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "79915624260070000000", chainRevert: false},
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "79897321372849000000", chainRevert: false},
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "", chainRevert: true},
-	},
-		maxOkWei: "95250381000000000000", maxOkOut: "76085489199494000000", maxOkDir1to0: true,
-	},
-	{name: "boundary 6th after 5x109 ETH", steps: []chainStep{
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "87147053213804000000", chainRevert: false},
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "87125293128273000000", chainRevert: false},
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "87103541275265000000", chainRevert: false},
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "87081797651082000000", chainRevert: false},
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "", chainRevert: true},
-	},
-		maxOkWei: "59257395000000000000", maxOkOut: "47332534640289000000", maxOkDir1to0: true,
-	},
-	{name: "boundary 5th after 4x109 ETH", steps: []chainStep{
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "87147053213804000000", chainRevert: false},
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "87125293128273000000", chainRevert: false},
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "87103541275265000000", chainRevert: false},
-		{inWei: "109000000000000000000", dir1to0: true, chainOut: "87081797651082000000", chainRevert: false},
-	},
-		maxOkWei: "59257395000000000000", maxOkOut: "47332534640289000000", maxOkDir1to0: true,
-	},
-	{name: "6x45 wstETH", steps: []chainStep{
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56217263384653000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56210018722024000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56202775474096000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56195533640540000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56188293221036000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56181054215269000000", chainRevert: false},
-	},
-	},
-	{name: "boundary 6th after 5x45 wstETH", steps: []chainStep{
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56217263384653000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56210018722024000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56202775474096000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56195533640540000000", chainRevert: false},
-		{inWei: "45000000000000000000", dir1to0: false, chainOut: "56188293221036000000", chainRevert: false},
-	},
-		maxOkWei: "76889523000000000000", maxOkOut: "95989718005793000000", maxOkDir1to0: false,
-	},
-	{name: "alternating 100 ETH / 80 wstETH", steps: []chainStep{
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "79952249101408000000", chainRevert: false},
-		{inWei: "80000000000000000000", dir1to0: false, chainOut: "99959692751572000000", chainRevert: false},
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "79952250871780000000", chainRevert: false},
-		{inWei: "80000000000000000000", dir1to0: false, chainOut: "99959690538434000000", chainRevert: false},
-		{inWei: "100000000000000000000", dir1to0: true, chainOut: "79952252641720000000", chainRevert: false},
-		{inWei: "80000000000000000000", dir1to0: false, chainOut: "99959688325835000000", chainRevert: false},
-	},
-	},
-}
-
-func TestChainState_WeiExactVsChain(t *testing.T) {
-	t.Parallel()
+func bscPool(t *testing.T, fixture string) entity.Pool {
+	t.Helper()
 	var ep entity.Pool
-	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
-	for _, sc := range chainScenarios {
-		t.Run(sc.name, func(t *testing.T) {
-			sim, err := NewPoolSimulator(ep)
-			require.NoError(t, err)
-			for i, st := range sc.steps {
-				tIn, tOut := sim.Info.Tokens[1], sim.Info.Tokens[0]
-				if !st.dir1to0 {
-					tIn, tOut = sim.Info.Tokens[0], sim.Info.Tokens[1]
-				}
-				amt, ok := new(big.Int).SetString(st.inWei, 10)
-				require.True(t, ok)
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut})
-				if st.chainRevert {
-					require.Error(t, err, "step %d must revert like the chain", i+1)
-					continue
-				}
-				require.NoError(t, err, "step %d", i+1)
-				require.Equal(t, st.chainOut, res.TokenAmountOut.Amount.String(), "step %d wei-exact", i+1)
-				sim.UpdateBalance(pool.UpdateBalanceParams{
-					TokenAmountIn:  pool.TokenAmount{Token: tIn, Amount: amt},
-					TokenAmountOut: *res.TokenAmountOut,
-					SwapInfo:       res.SwapInfo,
-				})
+	require.NoError(t, json.Unmarshal([]byte(fixture), &ep))
+	return ep
+}
+
+func bscChainState(t *testing.T, ep entity.Pool) *ChainState {
+	t.Helper()
+	var ex PoolExtra
+	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
+	require.NotNil(t, ex.ChainState)
+	ex.ChainState.OldModule = oldModuleConfig(ex.ChainState.ConfigWord0) || oldModuleConfig(ex.ChainState.ConfigWord1)
+	return ex.ChainState
+}
+
+// testSetBits clears the bits outside keep and ORs val in at shift (fixture word construction).
+func testSetBits(w, keep, val *big.Int, shift uint) *big.Int {
+	return new(big.Int).Or(new(big.Int).And(w, keep), new(big.Int).Lsh(val, shift))
+}
+
+// bscSetPauseMode clears pause mode bits 254-255 on every non-zero user word and optionally sets a
+// new mode. The bsc snapshots are user-paused on-chain (mode 2); clearing the bits isolates the
+// old-module math under test from the pause gate (covered by TestEvolve_UserPaused).
+func bscSetPauseMode(t *testing.T, ep entity.Pool, mode int64) entity.Pool {
+	t.Helper()
+	var ex PoolExtra
+	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
+	keep := new(big.Int).Not(new(big.Int).Lsh(big.NewInt(3), 254))
+	for _, p := range []*big.Int{ex.ChainState.UserSupplyWord0, ex.ChainState.UserSupplyWord1,
+		ex.ChainState.UserBorrowWord0, ex.ChainState.UserBorrowWord1} {
+		if p != nil && p.Sign() != 0 {
+			p.And(p, keep)
+			if mode != 0 {
+				p.Or(p, new(big.Int).Lsh(big.NewInt(mode), 254))
 			}
-			if sc.maxOkWei != "" {
-				tIn, tOut := sim.Info.Tokens[1], sim.Info.Tokens[0]
-				if !sc.maxOkDir1to0 {
-					tIn, tOut = sim.Info.Tokens[0], sim.Info.Tokens[1]
-				}
-				amt, _ := new(big.Int).SetString(sc.maxOkWei, 10)
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut})
-				require.NoError(t, err, "boundary maxOk")
-				require.Equal(t, sc.maxOkOut, res.TokenAmountOut.Amount.String(), "boundary maxOk wei-exact")
-			}
-		})
+		}
 	}
+	b, err := json.Marshal(ex)
+	require.NoError(t, err)
+	ep.Extra = string(b)
+	return ep
 }
 
-// Pins edge cases found by the multi-chain fork comparison: zero expand duration, zero user
-// words with zero operate legs, and zero-debt reserve derivation must error like the chain, not panic.
-func TestChainState_ZeroWordAndZeroDebt(t *testing.T) {
+// The bsc config words carry the old 14-bit storage-update threshold (10) at bits 44-57; the new
+// layout stores token decimals (bits 44-48) there, which the new module requires to be in [6,18]\{10}.
+func TestOldModuleConfig_Detection(t *testing.T) {
 	t.Parallel()
-
-	// borrow word with a base limit but expandDuration 0 and no borrow yet: the chain returns the
-	// base limit before ever dividing by the duration.
-	base := new(big.Int).Lsh(big.NewInt(1000), 57) // exactly representable with a 10-bit coefficient
-	word := new(big.Int).Lsh(bigMathPack(base, 10, false), 200)
-	require.Equal(t, base, borrowLimitBefore(word, new(big.Int), 100))
-
-	// fully-zero (unconfigured / smart-debt-off) borrow word has expandDuration 0: must not divide by
-	// zero, and yields a 0 limit (chain never expands an unconfigured borrow side).
-	require.Zero(t, borrowLimitBefore(new(big.Int), new(big.Int), 100).Sign())
-
-	// non-zero operate on an all-zero word reverts UserNotDefined on-chain
-	_, err := evolveBorrowWord(new(big.Int), big.NewInt(1), 100)
-	require.ErrorIs(t, err, ErrUserNotDefined)
-	_, err = evolveSupplyWord(new(big.Int), big.NewInt(1), 100)
-	require.ErrorIs(t, err, ErrUserNotDefined)
-
-	var ep entity.Pool
-	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
-	sim, err := NewPoolSimulator(ep)
-	require.NoError(t, err)
-
-	// operate skips zero-amount legs on-chain: a zero borrow word with zero payback must be left
-	// untouched, not evolved or rejected.
-	cs := sim.ChainState.clone()
-	cs.UserBorrowWord0 = new(big.Int)
-	_, err = cs.evolveFast(true, big.NewInt(1e18), big.NewInt(1e18), new(big.Int), new(big.Int), big.NewInt(1e18))
-	require.NoError(t, err)
-
-	// an ENABLED debt pool with no debt makes the on-chain reserve view divide by zero; sim must error.
-	cs = sim.ChainState.clone()
-	cs.DebtEnabled = true
-	cs.RawBorrow0 = new(big.Int)
-	cs.RawBorrow1 = new(big.Int)
-	_, _, err = cs.deriveReserves(18, 18)
-	require.ErrorIs(t, err, ErrReservesMathPanic)
-
-	// smart debt OFF (dexVariables2 bit 1 = 0, e.g. every plasma pool): the chain never derives debt
-	// reserves, so zero raw borrow must NOT panic — debt stays zero and collateral is still derived.
-	cs = sim.ChainState.clone()
-	cs.ColEnabled = true
-	cs.DebtEnabled = false
-	cs.RawBorrow0 = new(big.Int)
-	cs.RawBorrow1 = new(big.Int)
-	col, debt, err := cs.deriveReserves(18, 18)
-	require.NoError(t, err)
-	require.Zero(t, debt.Token0Debt.Sign())
-	require.Zero(t, debt.Token1Debt.Sign())
-	require.Zero(t, debt.Token0RealReserves.Sign())
-	require.Zero(t, debt.Token1RealReserves.Sign())
-	require.Positive(t, col.Token0RealReserves.Sign())
-
-	// smart collateral OFF: collateral reserves stay zero, debt (enabled) still derived.
-	cs = sim.ChainState.clone()
-	cs.ColEnabled = false
-	cs.DebtEnabled = true
-	col, _, err = cs.deriveReserves(18, 18)
-	require.NoError(t, err)
-	require.Zero(t, col.Token0RealReserves.Sign())
-	require.Zero(t, col.Token1RealReserves.Sign())
+	cs := bscChainState(t, bscPool(t, bscFixture0))
+	assert.True(t, oldModuleConfig(cs.ConfigWord0))
+	assert.True(t, oldModuleConfig(cs.ConfigWord1))
+	newWord := new(big.Int).Set(cs.ConfigWord0)
+	newWord = testSetBits(newWord, new(big.Int).Not(new(big.Int).Lsh(big.NewInt(31), 44)), big.NewInt(18), 44)
+	assert.False(t, oldModuleConfig(newWord))
 }

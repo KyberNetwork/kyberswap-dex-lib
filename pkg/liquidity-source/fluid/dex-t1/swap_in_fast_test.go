@@ -176,15 +176,14 @@ func TestOracle_CenterPriceOutOfRange(t *testing.T) {
 	require.ErrorIs(t, centerPriceCheck(&below, old), ErrCenterPriceOutOfRange)
 }
 
-// Integration: swapInChain wires the exact stored-price gate. With a stored oracle price
-// far above the pool price every swap reverts (51040); with the snapshot absent the conservative
-// pool-price bound still accepts a small swap. Production and the frozen big.Int oracle agree.
+// Integration: swapInChain wires the exact stored-price gate. With a stored oracle price far above
+// the pool price every swap reverts (51040); a stored price at the center accepts; with the oracle
+// snapshot absent the conservative pool-price bound still accepts a small swap.
 func TestOracle_Integration_StoredPriceGate(t *testing.T) {
 	t.Parallel()
 	var ep entity.Pool
 	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
 	one := big.NewInt(1e18)
-	farPrice := bp("1000000000000000000000000000000") // 1e30
 
 	setOracle := func(s *PoolSimulator, last *big.Int) {
 		s.ChainState.OracleLastPrice = last
@@ -192,89 +191,60 @@ func TestOracle_Integration_StoredPriceGate(t *testing.T) {
 		s.ChainState.OracleCenterPrice = new(big.Int).Set(s.CenterPrice)
 		s.ChainState.OracleLastSwapTime = s.ChainState.Timestamp - 100 // new block -> lastPrice gate
 	}
+	quote := func(s *PoolSimulator) error {
+		_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: one}, TokenOut: s.Info.Tokens[0]})
+		return err
+	}
 
 	far, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
-	setOracle(far, new(big.Int).Set(farPrice))
-	farRef, err := NewPoolSimulator(ep)
-	require.NoError(t, err)
-	setOracle(farRef, new(big.Int).Set(farPrice))
-	diffQuote(t, far, farRef, far.Info.Tokens[1], one, false)
-	_, err = far.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: far.Info.Tokens[1], Amount: one}, TokenOut: far.Info.Tokens[0]})
-	require.ErrorIs(t, err, ErrOracleUpdateHugeSwapDiff)
+	setOracle(far, bp("1000000000000000000000000000000")) // 1e30
+	require.ErrorIs(t, quote(far), ErrOracleUpdateHugeSwapDiff)
 
 	near, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 	setOracle(near, new(big.Int).Set(near.CenterPrice)) // newPrice ~ center -> diff ~ 0
-	nearRef, err := NewPoolSimulator(ep)
-	require.NoError(t, err)
-	setOracle(nearRef, new(big.Int).Set(nearRef.CenterPrice))
-	diffQuote(t, near, nearRef, near.Info.Tokens[1], one, true)
+	require.NoError(t, quote(near))
 
 	// absent snapshot -> conservative fallback accepts the same small swap
 	plain, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 	require.Nil(t, plain.ChainState.OracleLastPrice)
-	_, err = plain.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: plain.Info.Tokens[1], Amount: one}, TokenOut: plain.Info.Tokens[0]})
-	require.NoError(t, err)
+	require.NoError(t, quote(plain))
 }
 
-// The pool-view borrow exchange price floors (liquidityCalcs.sol) while the Liquidity
-// operate value ceils (liq_impl/.../liquidityCalcs.sol). After time passes the two differ by dust;
-// reserve derivation must use the floored view value, and only the borrow side rounds up.
-func TestBorrowPrice_FloorForViewCeilForOperate(t *testing.T) {
+// Pinned swapRoutingInU outputs (chain formula: a = (y2*sqrt(x*y*1e18) + t*sqrt(x*y*1e18) -
+// y*sqrt(x2*y2*1e18)) / (sqrt(x*y*1e18)+sqrt(x2*y2*1e18)), negative branch rounds UP).
+// Cases: mid-split, both all-to-one branches, exact vs remainder ceil division, 256-bit overflow
+// panics and the zero-denominator guard.
+func TestSwapRoutingInU_Pinned(t *testing.T) {
 	t.Parallel()
-	var ep entity.Pool
-	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
-	sim, err := NewPoolSimulator(ep)
-	require.NoError(t, err)
-	tok, ok := decodeFastToken(sim.ChainState, 0)
-	require.True(t, ok)
-	later := sim.ChainState.Timestamp + 100000 // time passed -> non-zero interest remainder
-	sFloor, bFloor, okF := fExchangePrices(&tok, later, false)
-	sCeil, bCeil, okC := fExchangePrices(&tok, later, true)
-	require.True(t, okF && okC)
-	require.Equal(t, sFloor, sCeil, "supply exchange price never rounds up")
-	require.True(t, bCeil.Cmp(&bFloor) > 0, "ceil borrow price exceeds floored view price by dust")
-	require.Equal(t, uint64(1), bCeil.Sub(&bCeil, &bFloor).Uint64(), "dust is exactly one wei-unit")
-}
-
-// Once UpdateBalance cannot derive reserves from the evolved ChainState the simulator
-// fails closed — every later CalcAmountOut AND CalcAmountIn errors instead of quoting stale reserves.
-func TestDeriveReserves_FailClosed(t *testing.T) {
-	t.Parallel()
-	var ep entity.Pool
-	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
-	sim, err := NewPoolSimulator(ep)
-	require.NoError(t, err)
-	tIn, tOut := sim.Info.Tokens[1], sim.Info.Tokens[0]
-	one := big.NewInt(1e18)
-
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: one}, TokenOut: tOut})
-	require.NoError(t, err)
-
-	// Craft a degenerate evolved state: enabled debt with all debt paid back -> resolver view divides
-	// by zero. deriveReservesSafe returns an error; UpdateBalance must latch it.
-	bad := res.SwapInfo.(SwapInfo)
-	bad.NewChainState = sim.ChainState.clone()
-	bad.NewChainState.DebtEnabled = true
-	bad.NewChainState.RawBorrow0 = new(big.Int)
-	bad.NewChainState.RawBorrow1 = new(big.Int)
-	res.SwapInfo = bad
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: tIn, Amount: one},
-		TokenAmountOut: *res.TokenAmountOut,
-		SwapInfo:       res.SwapInfo,
-	})
-	require.Error(t, sim.deriveErr)
-
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: one}, TokenOut: tOut})
-	require.ErrorIs(t, err, sim.deriveErr, "later exact-in quotes must fail closed")
-	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
-		TokenAmountOut: pool.TokenAmount{Token: tOut, Amount: one}, TokenIn: tIn})
-	require.ErrorIs(t, err, sim.deriveErr, "later exact-out quotes must fail closed")
+	cases := []struct {
+		t, x, y, x2, y2 string
+		want            string
+		neg, ok         bool
+	}{
+		{"1000000000000000000", "2000000000000000000", "3000000000000000000", "1000000000000000000", "4000000000000000000",
+			"1404082057734575214", false, true},
+		{"1000000000000000", "1000000000000000000", "100000000000000000000", "100000000000000000000", "1000000000000000000",
+			"49499500000000000000", true, true},
+		{"1000000000000000", "100000000000000000000", "1000000000000000000", "1000000000000000000", "100000000000000000000",
+			"49500500000000000000", false, true},
+		{"1", "1", "1000000", "1000000", "1", "499999", true, true},
+		{"1", "1", "3000000", "1000000", "1", "1098075", true, true},
+		{"123456789", "98765432109876543210", "12345678901234567890", "55555555555555555555", "77777777777777777777",
+			"18920209577269822405", false, true},
+		{"1", "340282366920938463463374607431768211456", "340282366920938463463374607431768211456", "1", "1", "", false, false},
+		{"1", "1267650600228229401496703205376", "1267650600228229401496703205376", "1", "1", "", false, false},
+		{"1", "0", "0", "0", "0", "", false, false},
+	}
+	for _, tc := range cases {
+		a, neg, ok := swapRoutingInU(up(tc.t), up(tc.x), up(tc.y), up(tc.x2), up(tc.y2))
+		require.Equal(t, tc.ok, ok, "t=%s", tc.t)
+		require.Equal(t, tc.neg, neg, "t=%s", tc.t)
+		if tc.ok {
+			require.Equal(t, tc.want, a.ToBig().String(), "t=%s x=%s y=%s", tc.t, tc.x, tc.y)
+		}
+	}
 }

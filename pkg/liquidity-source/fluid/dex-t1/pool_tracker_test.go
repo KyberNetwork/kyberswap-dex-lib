@@ -165,3 +165,37 @@ func TestPoolTracker(t *testing.T) {
 	})
 
 }
+
+// An EXISTING pool listed before constants were cached has StaticExtra without Constants, so every
+// refresh pays constantsView + a pinned second aggregate. After a refresh resolves the constants,
+// PersistConstants must cache them into StaticExtra (preserving other fields) so the next refresh is
+// a single aggregate. Without the fix the tracker never writes StaticExtra and this fails.
+func TestPersistConstants_ExistingPoolConvergesToOneAggregate(t *testing.T) {
+	t.Parallel()
+	// existing-pool StaticExtra: resolver present, no Constants (the live wstETH_ETH_Pool shape).
+	existing := `{"dexReservesResolver":"0xC93876C0EEd99645DD53937b25433e311881A27C","hasNative":true}`
+	resolved := &PoolConstants{
+		Liquidity:               "0x52aa899454998be5b000ad077a46bbe360f4e497",
+		Token0:                  "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+		Token1:                  "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		SupplyToken0Slot:        "0xa893c3ab5c5189a9bd276b29d25998250798d4f72dbb029d43e23884b0119a5a",
+		BorrowToken0Slot:        "0x2cd14670f8a9e59d7c072449b534cc4ec6d89953cf20c518ba36d7fbdd468baf",
+		SupplyToken1Slot:        "0x236696efd8534ce144b358082d303ba190cad0c8d37e9f4802b2a5198019379b",
+		BorrowToken1Slot:        "0xd943cec1dfc617bf9515058376abfab0217f98cce018735f02efd4abd3453ad8",
+		ExchangePriceToken0Slot: "0xc24eaceff5753c99066a839532d708a8661af7a9b01d44d0cd915c53969eb725",
+		ExchangePriceToken1Slot: "0xa1829a9003092132f585b6ccdd167c19fe9774dbdea4260287e8a8e8ca8185d7",
+	}
+	out, err := PersistConstants(existing, "0xC93876C0EEd99645DD53937b25433e311881A27C", resolved)
+	require.NoError(t, err)
+	var se StaticExtra
+	require.NoError(t, json.Unmarshal([]byte(out), &se))
+	require.NotNil(t, se.Constants, "refresh must cache constants so the next refresh is one aggregate")
+	require.Equal(t, resolved, se.Constants)
+	require.True(t, se.HasNative, "existing fields preserved")
+	require.Equal(t, "0xC93876C0EEd99645DD53937b25433e311881A27C", se.DexReservesResolver)
+
+	// idempotent: a pool that already cached constants is returned byte-for-byte unchanged.
+	again, err := PersistConstants(out, "0xC93876C0EEd99645DD53937b25433e311881A27C", resolved)
+	require.NoError(t, err)
+	require.Equal(t, out, again)
+}
