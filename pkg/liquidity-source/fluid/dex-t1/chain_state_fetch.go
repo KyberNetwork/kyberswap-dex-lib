@@ -1,18 +1,69 @@
 package dexT1
 
 import (
+	"context"
 	"encoding/binary"
 	"math/big"
 	"strings"
+	"sync"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/pkg/errors"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
+
+// operateSig is the operate(bytes,int256[]) selector whose userModule implementation carries the
+// STORAGE_UPDATE_THRESHOLD immutable (20 on ethereum, 10 on the other new-module chains).
+var operateSig = [4]byte{0xad, 0x96, 0x7e, 0x15}
+
+// storageUpdateThresholdCache holds one threshold per (ethrpc client, Liquidity address): the same
+// Liquidity address is deployed on every chain with different immutable values, each chain has its
+// own client, and StaticExtra is not persisted by pool-service, so the cache lives in process memory.
+var storageUpdateThresholdCache sync.Map
+
+type thresholdCacheKey struct {
+	client    *ethrpc.Client
+	liquidity string
+}
+
+// StorageUpdateThreshold resolves the operate userModule implementation of a Liquidity deployment
+// and reads its STORAGE_UPDATE_THRESHOLD immutable, once per process per (client, Liquidity). Two
+// round trips on the first call, none afterwards. Old-module deployments (bsc) keep the threshold
+// in the config word and must not call this.
+func StorageUpdateThreshold(ctx context.Context, client *ethrpc.Client, liquidity string) (uint64, error) {
+	key := thresholdCacheKey{client, strings.ToLower(liquidity)}
+	if v, ok := storageUpdateThresholdCache.Load(key); ok {
+		return v.(uint64), nil
+	}
+	var impl common.Address
+	if _, err := client.R().SetContext(ctx).AddCall(&ethrpc.Call{
+		ABI:    LiquidityModuleABI,
+		Target: liquidity,
+		Method: "getSigsImplementation",
+		Params: []any{operateSig},
+	}, []any{&impl}).Call(); err != nil {
+		return 0, err
+	}
+	var thr *big.Int
+	if _, err := client.R().SetContext(ctx).AddCall(&ethrpc.Call{
+		ABI:    LiquidityModuleABI,
+		Target: hexutil.Encode(impl[:]),
+		Method: "STORAGE_UPDATE_THRESHOLD",
+	}, []any{&thr}).Call(); err != nil {
+		return 0, err
+	}
+	if thr == nil || thr.Sign() <= 0 || !thr.IsUint64() {
+		return 0, errors.Errorf("invalid STORAGE_UPDATE_THRESHOLD %v on %s impl %s", thr, liquidity, impl.Hex())
+	}
+	v := thr.Uint64()
+	storageUpdateThresholdCache.Store(key, v)
+	return v, nil
+}
 
 // pricesAndExchangePrice mirrors IFluidDexT1.PricesAndExchangePrice as returned by the resolver's
 // getDexPricesAndExchangePrices (which decodes the pool's reverting getPricesAndExchangePrices).

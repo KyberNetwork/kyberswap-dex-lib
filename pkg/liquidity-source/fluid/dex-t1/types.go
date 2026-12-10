@@ -73,6 +73,12 @@ type ChainState struct {
 	// _minOperateAmount check. Detected from the config words themselves (see oldModuleConfig).
 	OldModule bool `json:"oldModule,omitempty"`
 
+	// StorageUpdateThreshold is the operate userModule's STORAGE_UPDATE_THRESHOLD immutable (1e2
+	// base): 20 on ethereum, 10 on the other new-module chains. Read once per process per Liquidity
+	// deployment (see StorageUpdateThreshold); zero in snapshots tracked before the read existed,
+	// which keep the ethereum default. Unused for OldModule (threshold lives in the config word).
+	StorageUpdateThreshold uint64 `json:"storageUpdateThreshold,omitempty"`
+
 	// dexVariables slot 0 oracle snapshot (poolT1 common/variables.sol), decoded at fetch:
 	// olderPrice bits 1-40, lastPrice bits 41-80, centerPrice bits 81-120 (each BigMath 32/8),
 	// lastSwapTime bits 121-153. _updateOracle bounds a swap against the STORED older/last price,

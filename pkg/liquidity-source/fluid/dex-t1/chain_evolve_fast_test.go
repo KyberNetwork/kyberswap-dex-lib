@@ -418,6 +418,34 @@ func TestEvolve_OldModuleThresholdDrivesConfigWrite(t *testing.T) {
 	require.True(t, wrote, "util delta 15 > stored threshold 10 must write config")
 }
 
+// The new module's threshold is a userModule immutable that differs per chain: 20 on ethereum,
+// 10 on arbitrum/base/polygon/plasma (verified against the deployed impls). With the chain-read
+// threshold 10 a utilization change of 15 writes the config word; the hardcoded 20 misses it.
+func TestEvolve_NewModuleThresholdFromChainState(t *testing.T) {
+	t.Parallel()
+	cs := fixtureSim(t).ChainState.clone()
+	require.False(t, cs.OldModule)
+	cs.StorageUpdateThreshold = 10
+	tok, ok := decodeFastToken(cs, 0)
+	require.True(t, ok)
+	require.Equal(t, uint64(10), tok.threshold)
+	var util uint256.Int
+	util.SetUint64(tok.util + 15)
+	_, wrote := fMaybeWriteConfig(&tok, tok.cfgLastTs, &util, tok.sRatio, tok.bRatio, &tok.sEx, &tok.bEx)
+	require.True(t, wrote, "util delta 15 > chain threshold 10 must write config")
+
+	cs.StorageUpdateThreshold = 20
+	tok, ok = decodeFastToken(cs, 0)
+	require.True(t, ok)
+	_, wrote = fMaybeWriteConfig(&tok, tok.cfgLastTs, &util, tok.sRatio, tok.bRatio, &tok.sEx, &tok.bEx)
+	require.False(t, wrote, "util delta 15 <= ethereum threshold 20 must not write config")
+
+	cs.StorageUpdateThreshold = 0 // snapshot tracked before the chain read existed
+	tok, ok = decodeFastToken(cs, 0)
+	require.True(t, ok)
+	require.Equal(t, uint64(20), tok.threshold, "zero keeps the ethereum default")
+}
+
 // The pool-view borrow exchange price floors (liquidityCalcs.sol) while the Liquidity
 // operate value ceils (liq_impl/.../liquidityCalcs.sol). After time passes the two differ by dust;
 // reserve derivation must use the floored view value, and only the borrow side rounds up.

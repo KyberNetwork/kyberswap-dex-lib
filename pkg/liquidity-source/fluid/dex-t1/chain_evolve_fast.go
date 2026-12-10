@@ -212,7 +212,10 @@ func decodeFastToken(cs *ChainState, idx int) (fastToken, bool) {
 	if cs.OldModule {
 		t.threshold = fbitsU(&t.cfgWord, 44, 14)
 	} else {
-		t.threshold = 20
+		t.threshold = cs.StorageUpdateThreshold
+		if t.threshold == 0 {
+			t.threshold = 20
+		}
 		if !t.decimalsBad {
 			if exp := fbitsU(&t.cfgWord, 49, 5); exp != 0 {
 				t.minOp = fPow10[exp]

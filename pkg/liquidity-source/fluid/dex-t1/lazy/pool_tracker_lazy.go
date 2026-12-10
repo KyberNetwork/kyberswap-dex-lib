@@ -71,6 +71,12 @@ func (t *PoolTracker) lazycall(
 		if err != nil {
 			return *p, err
 		}
+		if !d.chainState.OldModule {
+			d.chainState.StorageUpdateThreshold, err = dexT1.StorageUpdateThreshold(ctx, t.ethrpcClient, constants.Liquidity)
+			if err != nil {
+				return *p, err
+			}
+		}
 		return buildPoolState(*p, d, blockNumber)
 	}
 }

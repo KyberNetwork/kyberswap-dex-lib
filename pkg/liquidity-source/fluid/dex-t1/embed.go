@@ -13,3 +13,6 @@ var storageReadJSON []byte
 
 //go:embed abis/dexT1Pool.json
 var dexT1PoolJSON []byte
+
+//go:embed abis/liquidityModule.json
+var liquidityModuleJSON []byte
