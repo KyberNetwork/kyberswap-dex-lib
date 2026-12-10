@@ -162,8 +162,10 @@ func (t *PoolTracker) fetchOnchainState(
 	if res.BlockNumber != nil && len(overrides) == 0 { // overridden state exists at no block
 		result.StateBlock = res.BlockNumber.Uint64()
 	}
-	// A read behind the pool's block (a lagging node) keeps the stored tax, as overrides do.
-	stale := res.BlockNumber != nil && p.BlockNumber > res.BlockNumber.Uint64()
+	// A read behind the pool's block or its last state read (a lagging node) keeps the stored tax, as
+	// overrides do.
+	stale := res.BlockNumber != nil &&
+		max(p.BlockNumber, tickspkg.TicksBasedStateBlockOf(p.Extra)) > res.BlockNumber.Uint64()
 	result.TaxInfo = t.trackTokenTax(ctx, p, ExchangeOf(hook, t.config.DexID, p.Exchange), staticExtra,
 		res.BlockNumber, len(overrides) > 0 || stale, NowFn())
 

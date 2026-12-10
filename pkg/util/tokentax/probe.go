@@ -40,6 +40,9 @@ const (
 	// probeGas bounds the probe's eth_call: a few transfers per token, some of which run a token's
 	// own swap-back logic.
 	probeGas = 5_000_000
+	// shortSellBuyBps is the buy tax from which the probe holds less than SELL_ROUNDING (10_000) of
+	// probeAmount to sell, so the sell is measured on a short sample.
+	shortSellBuyBps = 9_000
 
 	statusMeasured     = 0
 	statusSellReverted = 1
@@ -175,6 +178,10 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 			if (buy.IsZero() || buy.Eq(storedBuy)) && storedSell.Gt(sell) {
 				sell = new(uint256.Int).Set(storedSell)
 			}
+		} else if tax.Status == statusMeasured && buy.CmpUint64(shortSellBuyBps) >= 0 && storedSell.Gt(sell) {
+			// So little was bought that the sell measured is coarse (a 1 bps tax on a few hundred
+			// units charges none): the token's higher stored sell rate stands.
+			sell = new(uint256.Int).Set(storedSell)
 		}
 		if storedTaxed && stored.Token == token {
 			storedMeasured = true

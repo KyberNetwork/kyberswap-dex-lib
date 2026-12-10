@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -146,13 +147,16 @@ func TestTrackTokenTax(t *testing.T) {
 		}
 	})
 
-	t.Run("the dex's own PoolManager from its config", func(t *testing.T) {
+	t.Run("an older record without its own PoolManager: the one its swaps are sent to", func(t *testing.T) {
 		cfg := on
-		cfg.PoolManagerAddress = "0x0000000000000000000000000000000000005678"
+		cfg.PoolManagerAddress = "0x0000000000000000000000000000000000005678" // listed pools carry it
 		tracker, node := newProbeTracker(t, cfg, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
 		p, se := taxTrackedPool(`{}`, false)
+		se.PoolManager = nil
 		tracker.trackTokenTax(t.Context(), p, p.Exchange, se, block, false, now)
-		assert.Equal(t, common.HexToAddress(cfg.PoolManagerAddress), node.args[1])
+		sim := &PoolSimulator{staticExtra: se, chainID: valueobject.ChainIDEthereum}
+		assert.Equal(t, *sim.poolManager(), node.args[1])
+		assert.Equal(t, PoolManager[valueobject.ChainIDEthereum], node.args[1])
 	})
 
 	t.Run("off by default: no probe, no tax", func(t *testing.T) {
@@ -323,5 +327,14 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	lagging.BlockNumber = 778
 	gotLagging := tr.refresh(t, lagging, now+2*hour, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&gotLagging))
+	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
+
+	// Behind the pool's last state read too, when its block is older (a quiet pool).
+	require.Contains(t, got.Extra, `"sB":777`)
+	behindState := got
+	behindState.BlockNumber = 0
+	behindState.Extra = strings.Replace(got.Extra, `"sB":777`, `"sB":778`, 1)
+	gotBehind := tr.refresh(t, behindState, now+2*hour, `{"a":1}`, nil, nil, nil)
+	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&gotBehind))
 	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
 }

@@ -67,12 +67,11 @@ func (t *PoolTracker) trackTokenTax(ctx context.Context, p *entity.Pool, exchang
 		Overrides: keep, Config: t.config.TokenTax})
 }
 
+// poolManagerOf is the PoolManager the pool's swaps are sent to (PoolSimulator.poolManager): its own,
+// else the official one for the chain. The tax is measured where the swap runs.
 func (t *PoolTracker) poolManagerOf(staticExtra StaticExtra) *common.Address {
 	if staticExtra.PoolManager != nil {
 		return staticExtra.PoolManager
-	}
-	if pm := t.config.poolManager(); pm != nil {
-		return pm
 	}
 	if pm, ok := PoolManager[t.config.ChainID]; ok {
 		return &pm
