@@ -199,6 +199,24 @@ func TestTrack(t *testing.T) {
 		}
 	})
 
+	t.Run("a read behind a block the pool was seen at keeps the tax and raises its block to it", func(t *testing.T) {
+		_, caller := newProbeNode(t, func() ([]byte, error) { t.Fatal("probed"); return nil, nil })
+		stored := scheduledTax(taxed(100), now, hour) // due, measured at 90
+		stored.Block = 90
+		got := Track(t.Context(), caller, Request{Pool: "0xpool", Stored: stored, Venue: venue, Tokens: tokens,
+			Block: block, Seen: 110, Now: now, Config: on})
+		want := *stored
+		want.Block = 110
+		assert.Equal(t, &want, got)
+		assert.EqualValues(t, 90, stored.Block, "stored not modified")
+		// the caller's own mark went back with that read: the raised block still holds
+		assert.Same(t, got, Track(t.Context(), caller, Request{Pool: "0xpool", Stored: got, Venue: venue,
+			Tokens: tokens, Block: block, Seen: 100, Now: now, Config: on}))
+		// a new pool: nothing known, the mark alone, probed when due at a newer block
+		assert.Equal(t, &TaxInfo{Block: 110}, Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue,
+			Tokens: tokens, Block: block, Seen: 110, Now: now, Config: on}))
+	})
+
 	t.Run("the block measured at: the read's when answered, else the stored one", func(t *testing.T) {
 		for name, tc := range map[string]struct {
 			read   *big.Int

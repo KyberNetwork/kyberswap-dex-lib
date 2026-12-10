@@ -66,15 +66,19 @@ type Request struct {
 	Now int64
 	// Overrides marks a refresh under eth_call state overrides: the stored tax is kept as is.
 	Overrides bool
-	Config    Config
+	// Seen is the newest block the caller read the pool's state at before (0: none), for a tracker
+	// that keeps a read behind it (see Track).
+	Seen   uint64
+	Config Config
 }
 
 // Track returns the pool's TaxInfo for the Extra of this refresh: nil when tracking is off (a dex
 // turns it on by default or not, and calls Track only when it is on; an explicit off stops it); the
 // stored one when not due a check (Plan) or under overrides; else the probe's outcome, scheduled
 // (Update, or Missed without an answer). caller nil skips the probe. A failed probe never fails the
-// refresh: what is known stays. A read behind the block the stored rates were measured at keeps them
-// as they are, unprobed: an older block never replaces a newer measurement.
+// refresh: what is known stays. A read behind the block the stored rates were measured at, or behind
+// r.Seen, keeps them as they are, unprobed, and raises their block to it: an older block never
+// replaces what a newer one showed.
 func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if !r.Config.On(true) {
 		return nil
@@ -82,8 +86,10 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if r.Overrides { // a token's tax does not move with a pending tx's state
 		return r.Stored
 	}
-	if r.Stored != nil && r.Block != nil && r.Stored.Block > r.Block.Uint64() {
-		return r.Stored
+	if r.Block != nil {
+		if cutoff := max(r.Stored.blockOrZero(), r.Seen); cutoff > r.Block.Uint64() {
+			return r.Stored.seenAt(cutoff)
+		}
 	}
 	keep, probe := Plan(r.Stored, r.Now, r.Pool, r.Config)
 	if !probe || caller == nil {
@@ -115,6 +121,29 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 		l.Debug("token tax not measured, keeping the stored one")
 	}
 	return Missed(r.Stored, miss, r.Now, r.Config)
+}
+
+// blockOrZero is the block info was measured at, 0 for none.
+func (info *TaxInfo) blockOrZero() uint64 {
+	if info == nil {
+		return 0
+	}
+	return info.Block
+}
+
+// seenAt is info as kept on a read behind block: its rates and schedule, with Block raised to block,
+// so that a later read behind it is behind it still, whatever the caller's own marks do meanwhile.
+// info itself when already there; never modified.
+func (info *TaxInfo) seenAt(block uint64) *TaxInfo {
+	if info != nil && info.Block >= block {
+		return info
+	}
+	var next TaxInfo
+	if info != nil {
+		next = *info
+	}
+	next.Block = block
+	return &next
 }
 
 // measuredAt stamps an answer with the block it was measured at: the read's, else the stored one's.

@@ -333,9 +333,25 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	assert.Equal(t, storedTaxInfo(&measuredLater), storedTaxInfo(&behindAgain))
 	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
 
+	// A read behind the pool's last state read, though ahead of the tax's block, keeps the tax and
+	// raises its block to that read's; a second such read, after the first wrote its older sB, is
+	// behind the raised block.
+	require.Contains(t, behindAgain.Extra, `"sB":777`)
+	seenLater := behindAgain
+	seenLater.Extra = strings.Replace(strings.Replace(behindAgain.Extra, `"block":778`, `"block":770`, 1),
+		`"sB":777`, `"sB":780`, 1)
+	kept := tr.refresh(t, seenLater, now+3*hour, `{"a":1}`, nil, nil, nil)
+	require.Contains(t, kept.Extra, `"sB":777`, "the tracker keeps its stale-read policy")
+	assert.EqualValues(t, 780, storedTaxInfo(&kept).Block)
+	keptAgain := tr.refresh(t, kept, now+3*hour, `{"a":1}`, nil, nil, nil)
+	assert.EqualValues(t, 780, storedTaxInfo(&keptAgain).Block)
+	assert.Equal(t, storedTaxInfo(&seenLater).BuyTaxBps, storedTaxInfo(&keptAgain).BuyTaxBps)
+	assert.EqualValues(t, 1, probeCalls.Load(), "not probed")
+	behindAgain = keptAgain
+
 	// A read at a later block, due, measures again and stamps that block.
-	block.Store(779)
+	block.Store(781)
 	ahead := tr.refresh(t, behindAgain, now+3*hour, `{"a":1}`, nil, nil, nil)
 	assert.EqualValues(t, 2, probeCalls.Load())
-	assert.EqualValues(t, 779, storedTaxInfo(&ahead).Block)
+	assert.EqualValues(t, 781, storedTaxInfo(&ahead).Block)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -63,7 +64,8 @@ func (t *PoolTracker) trackTokenTax(ctx context.Context, p *entity.Pool, exchang
 	}
 	return tokentax.Track(ctx, caller, tokentax.Request{Pool: p.Address, Stored: storedTaxInfo(p),
 		Kind: tokentax.VenueV4PoolManager, Venue: *poolManager, Tokens: tokens, Block: block, Now: now,
-		Overrides: overrides, Config: t.config.TokenTax})
+		Overrides: overrides, Seen: max(p.BlockNumber, tickspkg.TicksBasedStateBlockOf(p.Extra)),
+		Config: t.config.TokenTax})
 }
 
 // poolManagerOf is the PoolManager the pool's swaps are sent to (PoolSimulator.poolManager): its own,
