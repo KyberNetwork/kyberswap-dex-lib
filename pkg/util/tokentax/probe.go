@@ -150,20 +150,21 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInf
 			continue
 		}
 		token := hexutil.Encode(tokens[i][:])
-		storedSell := zeroBps
+		storedBuy, storedSell := zeroBps, zeroBps
 		if storedTaxed && stored.Token == token {
-			storedSell = bpsOf(stored.SellTaxBps)
+			storedBuy, storedSell = bpsOf(stored.BuyTaxBps), bpsOf(stored.SellTaxBps)
 		}
 		if tax.Status == statusSellLocked {
 			// The sell, taken as the buy, says nothing more: the token sells its fees on a sell, so it
-			// may tax sells more, at a rate only a sell out of the lock tells. A stored sell rate of the
-			// token stands, if higher; with no buy tax and none stored, no answer. The buy rate is
-			// measured still: it replaces a stored one.
+			// may tax sells more, at a rate only a sell out of the lock tells. The buy rate is measured
+			// still and replaces a stored one. The token's stored sell rate stands, if higher, while the
+			// buy rate is what it was or is none (a sell-only tax); a new buy rate is a new setting, so
+			// the sell is taken as it. With no buy tax and no stored sell, no answer.
 			if buy.IsZero() && storedSell.IsZero() {
 				allMeasured = false
 				continue
 			}
-			if storedSell.Gt(sell) {
+			if (buy.IsZero() || buy.Eq(storedBuy)) && storedSell.Gt(sell) {
 				sell = new(uint256.Int).Set(storedSell)
 			}
 		}

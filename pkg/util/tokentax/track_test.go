@@ -61,6 +61,10 @@ func TestResolve(t *testing.T) {
 			nil, MissSoon, nil},
 		"sell locked, its higher sell stored: the buy, the stored sell": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 900), 0, taxedAt(b, 300, 900)},
+		"sell locked, its buy changed: sell taken as buy, the stored sell dropped": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 300), 0, taxedAt(b, 2500, 2500)},
+		"sell locked, its buy changed from a ban: sell taken as buy": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 300), 0, taxedAt(b, 100, 10000)},
 		"sell locked, its lower sell stored: sell taken as buy": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 300), 0, taxedAt(b, 100, 100)},
 		"sell locked, no buy tax, its buy alone stored: no answer": {

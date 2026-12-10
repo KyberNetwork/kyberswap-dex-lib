@@ -242,14 +242,15 @@ func TestConfigTokenTaxFromProperties(t *testing.T) {
 	assert.Equal(t, 10*time.Minute, cfg.TokenTax.MinInterval.Duration)
 }
 
-// A refresh whose probe answers stores the tax in the pool's Extra, and keeps it until it is due. The probe (a deployless call, no "to") goes to a node that answers it, every
-// other call to the state stub.
 // hyFiLikeHookAddr is a hook the executor runs another way (its exchange is HyFi's), for a pool
 // listed before the hook was known: its stored exchange is still plain uniswap-v4.
 var hyFiLikeHookAddr = common.HexToAddress("0x00000000000000000000000000000000000d0041")
 
 var _ = RegisterHooks(&plainHook{&BaseHook{Exchange: valueobject.ExchangeUniswapV4HyFiProp}}, hyFiLikeHookAddr)
 
+// A refresh whose probe answers stores the tax in the pool's Extra, and keeps it until it is due; a
+// pool whose hook the executor runs another way is not probed. The probe (a deployless call, no "to")
+// goes to a node that answers it, every other call to the state stub.
 func TestTokenTax_RefreshMeasured(t *testing.T) {
 	block := new(atomic.Uint64)
 	block.Store(777)
