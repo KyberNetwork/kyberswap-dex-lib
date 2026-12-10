@@ -454,3 +454,16 @@ func TestTermAtRootIsIntegerFloor(t *testing.T) {
 		}
 	}
 }
+
+// On v15 the stale haircut charges the full end-of-window term (a lane horizon only relaxes the
+// free window, the excess keeps the original grace).
+func TestV15HaircutFullTerm(t *testing.T) {
+	leg := StaleLeg{Obs: 1000, Sigma: 4608, Grace: 3}
+	cut := PairCut{Legs: []uint16{0}, Den: 2*pbps - 3000}
+	num, den, ok := cut.factorV15([]StaleLeg{leg}, 1010, 10)
+	require.True(t, ok)
+	require.Equal(t, uint64(2*pbps-3000)-(1+leg.termAt(1020)), num)
+	require.Equal(t, uint64(2*pbps-3000), den)
+	num14, _, _ := cut.factor([]StaleLeg{leg}, 1010, 10)
+	require.Less(t, num, num14, "v14 credits the term already in the sample; v15 does not")
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -110,6 +111,12 @@ type rpcAssetResult struct {
 	Asset rpcAsset
 }
 
+// rpcImpact mirrors Pool.impactOf's (uint256 c3, bool armed) outputs.
+type rpcImpact struct {
+	C3    *big.Int `abi:"c3"`
+	Armed bool     `abi:"armed"`
+}
+
 // pairProbe holds the rate probes of one ordered pair, then its grid.
 type pairProbe struct {
 	from, to int
@@ -145,10 +152,10 @@ func (t *PoolTracker) GetNewPoolState(
 	var prev Extra
 	_ = json.Unmarshal([]byte(p.Extra), &prev)
 
-	// Phase 1: flags, balances, books, leg words, liquid reserves, the base token, the executor's
-	// swap-gate membership and the rate probes, sent as one JSON-RPC batch of plain eth_calls
-	// pinned to one block. Each call keeps its own gas budget; a single multicall would share one
-	// budget across ~500 calls and run out.
+	// Phase 1: the storage version, flags, balances, books, leg words, liquid reserves, the base
+	// token, the pool's swap gate, the executor's membership and the rate probes, sent as one
+	// JSON-RPC batch of plain eth_calls pinned to one block. Each call keeps its own gas budget; a
+	// single multicall would share one budget across ~500 calls and run out.
 	// Stamped before the reads: the simulator's MaxAge measures from this, so the grid's
 	// duration must not hide a stale snapshot.
 	fetchedAt := time.Now().Unix()
@@ -166,6 +173,10 @@ func (t *PoolTracker) GetNewPoolState(
 	marks := make([]*rpcLegMark, n)
 	liquids := make([]*big.Int, n)
 	hooks := make([]*hookReads, n)
+	impacts := make([]rpcImpact, n)
+	impactOK := make([]bool, n)
+	graceCodes := make([]*big.Int, n)
+	graceOK := make([]bool, n)
 	for i := range addrs {
 		hooks[i] = new(hookReads)
 		batch.add(poolABI, p.Address, "getAssetHook", []any{addrs[i]}, &hooks[i].slot, &hooks[i].slotOK)
@@ -177,15 +188,27 @@ func (t *PoolTracker) GetNewPoolState(
 		marks[i] = new(rpcLegMark)
 		batch.add(poolABI, p.Address, "getLegMark", []any{addrs[i]}, marks[i], &markOK[i])
 		batch.add(poolABI, p.Address, "getLiquidReserves", []any{addrs[i]}, &liquids[i], &liquidOK[i])
+		batch.add(poolABI, p.Address, "impactOf", []any{addrs[i]}, &impacts[i], &impactOK[i])
+		batch.add(poolABI, p.Address, "getLegGraceCodes", []any{addrs[i]}, &graceCodes[i], &graceOK[i])
 	}
 	var base common.Address
 	var baseOK bool
 	batch.add(poolABI, p.Address, "baseToken", nil, &base, &baseOK)
-	// Whether the executor may swap SWAP_GATED legs. Read, never assumed: the owner admits the
-	// executor to the pool's swap gate separately, and the answer flips the legs open.
+	// The flag layout the words above are in: storageVersion 13 renumbered Asset.flags.
+	var version *big.Int
+	var versionOK bool
+	batch.add(poolABI, p.Address, "storageVersion", nil, &version, &versionOK)
+	// The swap gate is pool-wide: while it is closed only members swap, the hot-gate slots and the
+	// swap-gate list (LayoutV14Lib.isSwapMember; inSwapGate reads the list alone). Read, never
+	// assumed: the owner opens the gate and admits the executor separately.
+	var swapGated, swapGatedOK bool
+	batch.add(poolABI, p.Address, "swapGated", nil, &swapGated, &swapGatedOK)
 	var inGate bool
 	var gateRead bool
 	batch.add(poolABI, p.Address, "inSwapGate", []any{t.config.executor()}, &inGate, &gateRead)
+	var hot [4]common.Address
+	var hotOK bool
+	batch.add(poolABI, p.Address, "hotGate", nil, &hot, &hotOK)
 	probes := make([]*pairProbe, 0, n*(n-1))
 	for i := range addrs {
 		for j := range addrs {
@@ -222,6 +245,13 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 	}
+	var ver uint64
+	if versionOK && version != nil && version.IsUint64() {
+		ver = version.Uint64()
+	}
+	if !versionOK || version == nil || version.Cmp(big.NewInt(MinStorageVersion)) < 0 {
+		clear(flagOK) // an older or unknown flag layout: every leg reads as swap disabled
+	}
 	legs := make([]*markLeg, n)
 	rooms := make([]*uint256.Int, n)
 	recalls := make([]recall, n)
@@ -240,7 +270,8 @@ func (t *PoolTracker) GetNewPoolState(
 			rooms[i] = roomWithRecall(liquids[i], &assets[i].Asset, &recalls[i].Room)
 		}
 	}
-	gateOK := gateRead && inGate
+	gateOK := (gateRead && inGate) || (hotOK && slices.Contains(hot[:], t.config.executor()))
+	swapsOpen := swapGatedOK && !swapGated
 	if baseOK { // an unreadable base leaves every leg unexempted: stricter, never looser
 		for i := range addrs {
 			if legs[i] != nil {
@@ -254,13 +285,28 @@ func (t *PoolTracker) GetNewPoolState(
 	if err != nil {
 		return p, err
 	}
-	gd := &guard{tokens: addrs, legs: legs, assets: assets, base: base, rooms: rooms, now: now, window: uint64((MaxAge + InclusionAllowance) / time.Second)}
+	gd := &guard{tokens: addrs, legs: legs, assets: assets, base: base, rooms: rooms, now: now, window: uint64((MaxAge + InclusionAllowance) / time.Second), version: ver}
+
+	// v15 impact floor inputs: per-leg params, decayed |D|, book and age origin. An unarmed or
+	// unreadable leg is zeros (A = 0, no floor).
+	var floors []FloorLeg
+	baseStr := ""
+	if baseOK {
+		baseStr = strings.ToLower(base.Hex())
+	}
+	if ver >= ImpactFloorVersion && baseOK {
+		floors = make([]FloorLeg, n)
+		for i := range addrs {
+			floors[i] = legFloor(&impacts[i], impactOK[i], flags[i], graceCodes[i], graceOK[i], legs[i], assets[i], now)
+		}
+	}
 
 	// Phase 2: the grid, pinned to the block of phase 1.
 	grids := make([]*pairProbe, 0, len(probes))
 	var grid batchReads
 	for _, pp := range probes {
-		if balances[pp.to] == nil {
+		// A halted or swap-disabled leg has no route: no grid, no ladder.
+		if balances[pp.to] == nil || !swappable(flags[pp.from]) || !swappable(flags[pp.to]) {
 			continue
 		}
 		var balOut uint256.Int
@@ -284,7 +330,7 @@ func (t *PoolTracker) GetNewPoolState(
 		g.addQuoteCalls(&grid, p.Address, addrs[pp.from], addrs[pp.to])
 		grids = append(grids, g)
 	}
-	extra := Extra{Flags: flags, GateOK: gateOK, Ladders: make([][]Ladder, n), Time: now, Stale: make([]StaleLeg, n)}
+	extra := Extra{Version: ver, Base: baseStr, Floors: floors, Flags: flags, GateOK: gateOK, SwapsOpen: swapsOpen, Ladders: make([][]Ladder, n), Time: now, Stale: make([]StaleLeg, n)}
 	for i, l := range legs {
 		if l != nil {
 			extra.Stale[i] = l.stale()
@@ -323,12 +369,16 @@ func (t *PoolTracker) GetNewPoolState(
 				}
 			}
 		}
+		pxStats, _ := floorStats(n, addrs, base, legs, floors, probes, grids, bisects)
 		for k, g := range grids {
 			spread := max(g.probes.maxSpread(), g.maxSpread())
 			if bisects[k] != nil {
 				spread = max(spread, bisects[k].maxSpread())
 			}
 			if pts, cut := gd.refine(g.from, g.to, g.hops(), spread, built[k]); len(pts) > 0 {
+				if pxStats != nil {
+					cut.Px = pxStats[g.from][g.to]
+				}
 				extra.Ladders[g.from][g.to] = newLadder(pts)
 				extra.setHops(n, g.from, g.to, len(g.hops()))
 				extra.setCut(n, g.from, g.to, cut)
@@ -345,7 +395,7 @@ func (t *PoolTracker) GetNewPoolState(
 	for i, bal := range balances {
 		p.Reserves[i] = "0"
 		// A leg the swap would revert on keeps its ladders but pays out nothing: zero reserve.
-		if bal != nil && !gd.legClosed(i) {
+		if bal != nil && !gd.legClosed(i) && swappable(flags[i]) {
 			p.Reserves[i] = new(big.Int).Add(bal, recalls[i].Room.ToBig()).String()
 		}
 	}

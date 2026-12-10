@@ -17,9 +17,9 @@ import (
 const (
 	usdc = "0x754704bc059f8c67012fed69bc8a327a5aafb603"
 	wmon = "0x3bd359c1119da7da1d913d1c4d2b7c461115433a"
-	// Live v2 USDC leg flag word (2026-11-13): SWAP_ENABLED|DEPOSIT_GATED|SWAP_GATED|depeg
-	// code 1 (bit 12) = 5648.
-	liveCoreFlags uint16 = 5648
+	// Live v15 USDC leg flag word: SWAP|FLASH|COOP_ENABLED|PEGGED|CLASS_ROWS|depeg
+	// code 1 (bit 9) = 942. WETH, WBTC, cbBTC read 142 (no peg bits).
+	liveCoreFlags uint16 = 942
 )
 
 func pts(v ...uint64) []Point {
@@ -30,20 +30,26 @@ func pts(v ...uint64) []Point {
 	return res
 }
 
-// newSim builds a USDC/WMON simulator with one USDC->WMON ladder.
+// newSim builds a USDC/WMON simulator with one USDC->WMON ladder and the pool's swap gate open.
 func newSim(t *testing.T, flags uint16, ladder []Point) *PoolSimulator {
 	t.Helper()
-	return newSimGate(t, flags, false, ladder)
+	return newSimExtra(t, Extra{Flags: []uint16{flags, flags}, SwapsOpen: true, Ladders: [][]Ladder{{{}, newLadder(ladder)}, {{}, {}}}})
 }
 
-// newSimGate is newSim with the executor's swap-gate state set.
+// newSimGate is newSim with the pool's swap gate closed and the executor's membership set.
 func newSimGate(t *testing.T, flags uint16, gateOK bool, ladder []Point) *PoolSimulator {
 	t.Helper()
-	extra, err := json.Marshal(Extra{Flags: []uint16{flags, flags}, GateOK: gateOK, Ladders: [][]Ladder{{{}, newLadder(ladder)}, {{}, {}}}})
+	return newSimExtra(t, Extra{Flags: []uint16{flags, flags}, GateOK: gateOK, Ladders: [][]Ladder{{{}, newLadder(ladder)}, {{}, {}}}})
+}
+
+// newSimExtra builds a USDC/WMON simulator from e.
+func newSimExtra(t *testing.T, e Extra) *PoolSimulator {
+	t.Helper()
+	extra, err := json.Marshal(e)
 	require.NoError(t, err)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entity.Pool{
 		Address: CreditPoolCore, Exchange: DexType, Type: DexType, Extra: string(extra),
-		Tokens:   []*entity.PoolToken{{Address: usdc, Swappable: true}, {Address: wmon, Swappable: true}},
+		Tokens:   []*entity.PoolToken{{Address: usdc, Swappable: true, Decimals: 6}, {Address: wmon, Swappable: true, Decimals: 18}},
 		Reserves: entity.PoolReserves{"1000000", "1000000"},
 	}})
 	require.NoError(t, err)
@@ -67,18 +73,21 @@ func TestGate(t *testing.T) {
 		gateOK bool
 		want   error
 	}{
-		{"live core, no gate", liveCoreFlags, false, ErrBTRGatedCaller},
-		{"live core, in gate", liveCoreFlags, true, nil},
-		{"clean", SwapEnabledBit, false, nil},
-		{"halted", SwapEnabledBit | HaltBit, false, ErrBTRGated},
-		{"swap disabled", 0, false, ErrBTRGated},
-		{"gated only, no gate", SwapEnabledBit | SwapGatedBit, false, ErrBTRGatedCaller},
-		{"gated only, in gate", SwapEnabledBit | SwapGatedBit, true, nil},
-		// v2 HALT_MASK is HALT_BIT alone: FEED_HALT_BIT == HALT_BIT, and bit 2 (4) is unassigned.
-		{"unassigned bit 2 is not a halt", SwapEnabledBit | 4, false, nil},
-		// The gate opens SWAP_GATED only: halt and swap-disabled still revert.
-		{"halted, in gate", liveCoreFlags | HaltBit, true, ErrBTRGated},
-		{"swap disabled, in gate", SwapGatedBit, true, ErrBTRGated},
+		{"live core, gate closed, not a member", liveCoreFlags, false, ErrBTRGatedCaller},
+		{"live core, gate open or a member", liveCoreFlags, true, nil},
+		{"live WETH", 142, true, nil},
+		{"live halted WMON", 143, true, ErrBTRGated},
+		{"clean", SwapEnabledBit, true, nil},
+		{"halted", SwapEnabledBit | HaltBit, true, ErrBTRGated},
+		{"swap disabled", 0, true, ErrBTRGated},
+		// Bits 2-12 (FLASH, COOP, STALE_GRACE, PEGGED, TOKEN_EXOTIC, CLASS_ROWS, KNEE, depeg code)
+		// gate no public swap.
+		{"other bits do not gate", SwapEnabledBit | 0x1ffc, true, nil},
+		// v12 put SWAP_ENABLED at bit 4: that word alone reads swap disabled.
+		{"v12 swap bit alone", 1 << 4, true, ErrBTRGated},
+		// Membership opens the pool gate only: halt and swap-disabled still revert.
+		{"halted, a member", liveCoreFlags | HaltBit, true, ErrBTRGated},
+		{"swap disabled, not a member", 0, false, ErrBTRGated},
 	}
 	for _, c := range cases {
 		require.Equal(t, c.want, gate(c.flags, c.gateOK), c.name)
@@ -130,13 +139,13 @@ func TestInterpolateDustNotAboveConcaveCurve(t *testing.T) {
 }
 
 func TestCalcAmountOutGated(t *testing.T) {
-	sim := newSim(t, liveCoreFlags, pts(1000, 999))
+	sim := newSimGate(t, liveCoreFlags, false, pts(1000, 999))
 	_, err := calc(sim, 100)
 	require.Equal(t, ErrBTRGatedCaller, err)
 	require.True(t, sim.GetMetaInfo("", "").(PoolMeta).Gated)
 }
 
-// A SWAP_GATED core still quotes when the executor is in the swap gate.
+// A core with its swap gate closed still quotes when the executor is a member.
 func TestCalcAmountOutGatedInGate(t *testing.T) {
 	sim := newSimGate(t, liveCoreFlags, true, pts(1000, 999))
 	out, err := calc(sim, 100)
@@ -231,7 +240,7 @@ func TestNewPoolSimulatorStaleCheckMaxAge(t *testing.T) {
 func TestUpdateBalanceSharesOutputToken(t *testing.T) {
 	const c = "0x0555e30da8f98308edb960aa94c0db47230d2b9c"
 	extra, err := json.Marshal(Extra{
-		Flags: []uint16{SwapEnabledBit, SwapEnabledBit, SwapEnabledBit},
+		Flags: []uint16{SwapEnabledBit, SwapEnabledBit, SwapEnabledBit}, SwapsOpen: true,
 		Ladders: [][]Ladder{
 			{{}, {}, newLadder(pts(1000, 990, 2000, 1900))},
 			{{}, {}, newLadder(pts(500, 1000, 1000, 1900))},
@@ -292,7 +301,7 @@ func TestExtraWireShape(t *testing.T) {
 		Ladders: [][]Ladder{{{}, newLadder(pts(1000, 990, 2000, 1900))}, {{}, {}}},
 	})
 	require.NoError(t, err)
-	require.JSONEq(t, `{"f":[16,16],"k":true,"l":[[[],[["1000","990"],["2000","1900"]]],[[],[]]]}`, string(raw))
+	require.JSONEq(t, `{"f":[2,2],"k":true,"l":[[[],[["1000","990"],["2000","1900"]]],[[],[]]]}`, string(raw))
 	var back Extra
 	require.NoError(t, json.Unmarshal(raw, &back))
 	require.Equal(t, pts(1000, 990, 2000, 1900), back.ladder(0, 1))
@@ -325,12 +334,12 @@ func TestGasByRouteLength(t *testing.T) {
 	require.Equal(t, int64(DefaultGas), e.gas(1, 0), "unrecorded pair")
 	require.Equal(t, int64(DefaultGas), e.gas(-1, 9))
 
-	raw, err := json.Marshal(Extra{Flags: []uint16{SwapEnabledBit, SwapEnabledBit}, Hops: [][]uint8{{0, 3}, {0, 0}},
+	raw, err := json.Marshal(Extra{Flags: []uint16{SwapEnabledBit, SwapEnabledBit}, SwapsOpen: true, Hops: [][]uint8{{0, 3}, {0, 0}},
 		Ladders: [][]Ladder{{{}, newLadder(pts(1000, 900, 2000, 1700))}, {{}, {}}}})
 	require.NoError(t, err)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entity.Pool{
 		Address: CreditPoolCore, Exchange: DexType, Type: DexType, Extra: string(raw),
-		Tokens:   []*entity.PoolToken{{Address: usdc, Swappable: true}, {Address: wmon, Swappable: true}},
+		Tokens:   []*entity.PoolToken{{Address: usdc, Swappable: true, Decimals: 6}, {Address: wmon, Swappable: true, Decimals: 18}},
 		Reserves: entity.PoolReserves{"1000000", "1000000"},
 	}})
 	require.NoError(t, err)
@@ -339,6 +348,25 @@ func TestGasByRouteLength(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(DefaultGas+GasPerExtraHop), res.Gas)
+}
+
+// A halted or swap-disabled leg has no route: its stored ladders are dropped, so it is offered
+// to no partner and a quote through it is refused.
+func TestHaltedLegNoRoute(t *testing.T) {
+	sim := newSimExtra(t, Extra{Flags: []uint16{liveCoreFlags, 143}, SwapsOpen: true,
+		Ladders: [][]Ladder{{{}, newLadder(pts(1000, 999))}, {newLadder(pts(1000, 999)), {}}}})
+	require.Empty(t, sim.CanSwapTo(usdc))
+	require.Empty(t, sim.CanSwapFrom(usdc))
+	require.Empty(t, sim.CanSwapTo(wmon))
+	_, err := calc(sim, 100)
+	require.Equal(t, ErrBTRGated, err)
+	require.True(t, sim.GetMetaInfo("", "").(PoolMeta).Gated)
+
+	open := newSimExtra(t, Extra{Flags: []uint16{liveCoreFlags, 142}, SwapsOpen: true,
+		Ladders: [][]Ladder{{{}, newLadder(pts(1000, 999))}, {newLadder(pts(1000, 999)), {}}}})
+	require.Equal(t, []string{wmon}, open.CanSwapTo(usdc))
+	require.Equal(t, []string{usdc}, open.CanSwapTo(wmon))
+	require.False(t, open.GetMetaInfo("", "").(PoolMeta).Gated)
 }
 
 // Only tokens with a sampled ladder are offered as swap partners, in each direction.
@@ -368,16 +396,17 @@ func TestCalcAmountOutZeroOutputReserve(t *testing.T) {
 func newAgedSim(t *testing.T, staleCheck bool, cuts [][]PairCut) *PoolSimulator {
 	t.Helper()
 	extra, err := json.Marshal(Extra{
-		Flags:   []uint16{SwapEnabledBit, SwapEnabledBit},
-		Ladders: [][]Ladder{{{}, newLadder(pts(1_000_000, 990_000, 2_000_000, 1_900_000))}, {{}, {}}},
-		Time:    1000,
-		Stale:   []StaleLeg{{Obs: 1000, Grace: 3}, {Obs: 1000, Sigma: 4608, Grace: 3}},
-		Cuts:    cuts,
+		Flags:     []uint16{SwapEnabledBit, SwapEnabledBit},
+		SwapsOpen: true,
+		Ladders:   [][]Ladder{{{}, newLadder(pts(1_000_000, 990_000, 2_000_000, 1_900_000))}, {{}, {}}},
+		Time:      1000,
+		Stale:     []StaleLeg{{Obs: 1000, Grace: 3}, {Obs: 1000, Sigma: 4608, Grace: 3}},
+		Cuts:      cuts,
 	})
 	require.NoError(t, err)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entity.Pool{
 		Address: CreditPoolCore, Exchange: DexType, Type: DexType, Extra: string(extra),
-		Tokens:   []*entity.PoolToken{{Address: usdc, Swappable: true}, {Address: wmon, Swappable: true}},
+		Tokens:   []*entity.PoolToken{{Address: usdc, Swappable: true, Decimals: 6}, {Address: wmon, Swappable: true, Decimals: 18}},
 		Reserves: entity.PoolReserves{"10000000", "10000000"},
 	}, Opts: pool.FactoryOpts{StaleCheck: staleCheck}})
 	require.NoError(t, err)
@@ -449,15 +478,16 @@ func TestUpdateBalanceContinuesCurveUnderHaircut(t *testing.T) {
 
 func BenchmarkCalcAmountOut(b *testing.B) {
 	extra, _ := json.Marshal(Extra{
-		Flags:   []uint16{SwapEnabledBit, SwapEnabledBit},
-		Ladders: [][]Ladder{{{}, newLadder(pts(1_000_000, 990_000, 2_000_000, 1_900_000))}, {{}, {}}},
-		Time:    1000,
-		Stale:   []StaleLeg{{Obs: 1000, Grace: 3}, {Obs: 1000, Sigma: 4608, Grace: 3}},
-		Cuts:    [][]PairCut{{{}, {Legs: []uint16{0, 1}, Den: 2*pbps - 3000}}, {{}, {}}},
+		Flags:     []uint16{SwapEnabledBit, SwapEnabledBit},
+		SwapsOpen: true,
+		Ladders:   [][]Ladder{{{}, newLadder(pts(1_000_000, 990_000, 2_000_000, 1_900_000))}, {{}, {}}},
+		Time:      1000,
+		Stale:     []StaleLeg{{Obs: 1000, Grace: 3}, {Obs: 1000, Sigma: 4608, Grace: 3}},
+		Cuts:      [][]PairCut{{{}, {Legs: []uint16{0, 1}, Den: 2*pbps - 3000}}, {{}, {}}},
 	})
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entity.Pool{
 		Address: CreditPoolCore, Exchange: DexType, Type: DexType, Extra: string(extra),
-		Tokens:   []*entity.PoolToken{{Address: usdc, Swappable: true}, {Address: wmon, Swappable: true}},
+		Tokens:   []*entity.PoolToken{{Address: usdc, Swappable: true, Decimals: 6}, {Address: wmon, Swappable: true, Decimals: 18}},
 		Reserves: entity.PoolReserves{"10000000", "10000000"},
 	}, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(b, err)
@@ -470,4 +500,85 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// v15 buy-leg impact floor: the quote applies the floor's worst case at g10 max for the leg's
+// size (u = vol*Q/max(R,L)), never raising the sampled output.
+func TestV15ImpactFloorBuyHaircut(t *testing.T) {
+	// USDC -> WMON buy leg: amountIn 1e6 (USDC, 6 decimals), out 5e8 (WMON, 18 decimals).
+	// MidSell(base) = 1e18 and MidBuy(WMON) = 2e27 put the contract's buy volume at ~5e8.
+	book := uint256.NewInt(1_000_000_000)
+	midBuy := uint256.MustFromDecimal("2000000000000000000000000000")
+	e := Extra{
+		Version: 15, Base: usdc,
+		Floors: []FloorLeg{{MidSell: uint256.NewInt(1_000_000_000_000_000_000)},
+			{A: 1000, Lam: 40, Cap: 5, Dz: 20000, M0: 0, Book: book, FloorAt: 1000, MidBuy: midBuy}},
+		Flags: []uint16{liveCoreFlags, 142}, SwapsOpen: true,
+		Ladders: [][]Ladder{{{}, newLadder(pts(1_000_000, 500_000_000))}, {{}, {}}},
+		Time:    1000,
+		Cuts:    [][]PairCut{{{}, {Den: 2 * pbps}}, {{}, {}}},
+	}
+	sim := newSimExtra(t, e)
+	out, err := calc(sim, 1_000_000)
+	require.NoError(t, err)
+	vol := sim.buyVolume(0, 1, uint256.NewInt(1_000_000))
+	require.NotNil(t, vol)
+	var u uint256.Int
+	u.Mul(vol, uint256.NewInt(impactQ))
+	u.Div(&u, book)
+	require.Less(t, u.Uint64(), uint64(impactQ))
+	// g10 = 10 + 40*min(9,5) = 210; c = F(u - DZ).
+	dz := uint256.NewInt(20000)
+	c := ifF(&u, dz)
+	require.False(t, c.IsZero())
+	var num, den uint256.Int
+	num.Mul(&c, uint256.NewInt(1000*210))
+	den.Mul(&u, uint256.MustFromDecimal("1000000000000000000000000"))
+	// factor 1/(1+a) = den/(den+num), then the spread's 1 pbps rounding allowance.
+	var summed, want, spread uint256.Int
+	summed.Add(&den, &num)
+	want.MulDivOverflow(uint256.NewInt(500_000_000), &den, &summed)
+	spread.MulDivOverflow(&want, uint256.NewInt(2*pbps-1), uint256.NewInt(2*pbps))
+	require.Equal(t, spread.Dec(), out.String())
+	require.Negative(t, out.Cmp(big.NewInt(500_000_000)))
+}
+
+// v15 sell-leg impact floor: the quote applies the floor's worst case over the smallest sampled
+// sell price / mark (Px), never raising the sampled output.
+func TestV15ImpactFloorSellHaircut(t *testing.T) {
+	book := uint256.NewInt(2_000_000)
+	e := Extra{
+		Version: 15, Base: usdc,
+		Floors: []FloorLeg{{}, {A: 1000, Lam: 40, Cap: 5, Dz: 20000, M0: 0, Book: book, FloorAt: 1000}},
+		Flags:  []uint16{liveCoreFlags, 142}, SwapsOpen: true,
+		Ladders: [][]Ladder{{{}, {}}, {newLadder(pts(1_000_000, 500_000_000)), {}}},
+		Time:    1000,
+		Cuts:    [][]PairCut{{{}, {}}, {{Den: 2 * pbps, Px: 900_000}, {}}},
+	}
+	sim := newSimExtra(t, e)
+	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: wmon, Amount: big.NewInt(1_000_000)}, TokenOut: usdc,
+	})
+	require.NoError(t, err)
+	// vol = 1e6, book 2e6 => u = 5e5 (50% of book); g10 = 210.
+	var u uint256.Int
+	u.Mul(uint256.NewInt(1_000_000), uint256.NewInt(impactQ))
+	u.Div(&u, book)
+	require.Equal(t, uint64(500_000), u.Uint64())
+	dz := uint256.NewInt(20000)
+	c := ifF(&u, dz)
+	var an, ad uint256.Int
+	an.Mul(&c, uint256.NewInt(1000*210))
+	ad.Mul(&u, uint256.MustFromDecimal("1000000000000000000000000"))
+	var r, anScaled, fnum, fden uint256.Int
+	r.SetUint64(900_000)
+	anScaled.Mul(&an, uint256.NewInt(1_000_000))
+	fnum.Mul(&r, &ad)
+	fden.Set(&fnum)
+	fnum.Sub(&fnum, &anScaled)
+	var want, spread uint256.Int
+	want.MulDivOverflow(uint256.NewInt(500_000_000), &fnum, &fden)
+	spread.MulDivOverflow(&want, uint256.NewInt(2*pbps-1), uint256.NewInt(2*pbps))
+	require.Equal(t, spread.Dec(), res.TokenAmountOut.Amount.String())
+	require.Negative(t, res.TokenAmountOut.Amount.Cmp(big.NewInt(500_000_000)))
 }
