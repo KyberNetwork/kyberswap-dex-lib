@@ -41,8 +41,7 @@ func (t *PoolTracker) lazyNewPoolState(
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
 		return nil, nil, err
 	}
-	req, applyResult := t.lazycall(ctx, &p, staticExtra, overrides)
-	return req, applyResult, nil
+	return t.lazycall(ctx, &p, staticExtra, overrides)
 }
 
 func (t *PoolTracker) lazycall(
@@ -50,7 +49,7 @@ func (t *PoolTracker) lazycall(
 	p *entity.Pool,
 	staticExtra shared.StaticExtra,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) (poolpkg.ILazyRequest, func(*big.Int) (entity.Pool, error)) {
+) (poolpkg.ILazyRequest, func(*big.Int) (entity.Pool, error), error) {
 	var (
 		rpcRes               eclp.RpcResult
 		isVaultPaused        bool
@@ -59,7 +58,9 @@ func (t *PoolTracker) lazycall(
 	)
 	r := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetFrom(shared.AddrDummy)
 	req := poolpkg.LazyRequest{Request: r}
-	quoted := t.vaultStub.SetOverrides(ctx, t.ethrpcClient, r, overrides)
+	if err := t.vaultStub.SetOverrides(ctx, t.ethrpcClient, r, overrides); err != nil {
+		return nil, nil, err
+	}
 	addFn := func(c *ethrpc.Call, output []any) { req.AddCall(c, output) }
 	var probe [32]byte
 	t.vaultStub.AddProbe(addFn, &probe)
@@ -67,8 +68,11 @@ func (t *PoolTracker) lazycall(
 	rpcRes.Buffers = shared.GetBufferTokens(addFn, t.config.ChainID, t.config.DexID, staticExtra.BufferTokens)
 
 	return &req, func(blockNumber *big.Int) (entity.Pool, error) {
-		if !quoted || !t.vaultStub.Quoted(ctx, &probe) || t.vaultStub.Unread(&rpcRes.RpcResult) {
-			return shared.Unquotable(*p), nil
+		if t.vaultStub.Unread(&rpcRes.RpcResult) {
+			return t.getNewPoolState(ctx, *p, poolpkg.GetNewPoolStateParams{}, overrides)
+		}
+		if !t.vaultStub.Quoted(ctx, &probe) {
+			return shared.Unquotable(*p, blockNumber), nil
 		}
 		rpcRes.IsPoolDisabled = isVaultPaused || isPoolPaused || isPoolInRecoveryMode
 		if blockNumber != nil {
@@ -77,5 +81,5 @@ func (t *PoolTracker) lazycall(
 			rpcRes.BlockNumber = p.BlockNumber
 		}
 		return buildPoolState(p, &rpcRes, staticExtra)
-	}
+	}, nil
 }

@@ -10,8 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/kutils/klog"
@@ -70,15 +73,19 @@ var (
 )
 
 // fakeNode answers eth_call. getVaultExtension returns testVaultExtension; each aggregate answers only
-// the Vault stub's probe, and every other inner call reverts. rejectOverrides fails every eth_call
-// that carries a state override; ignoreOverrides and wrongMagic answer the probe as a node that did
-// not run the stub would. The probe is answered only when the request carried the Vault's code override.
+// the Vault stub's probe, and every other inner call reverts unless answerCalls packs it an answer.
+// rejectOverrides fails every eth_call that carries a state override; ignoreOverrides and wrongMagic
+// answer the probe as a node that did not run the stub would. The probe is answered only when the
+// request carried the Vault's code override.
 type fakeNode struct {
-	t               *testing.T
-	rejectOverrides bool
-	ignoreOverrides bool
-	wrongMagic      bool
-	failAggregates  bool // record the request, then answer with an error
+	t                   *testing.T
+	rejectOverrides     bool
+	ignoreOverrides     bool
+	wrongMagic          bool
+	answerCalls         bool // answer inner calls with packed data instead of reverting them
+	failAggregates      bool // record the request, then answer with an error
+	failFirstAggregates int  // only the first N aggregates error; the next ones succeed
+	failExtension       bool // getVaultExtension() errors
 
 	extensionReads int
 	plainCalls     int // eth_call without a state override
@@ -98,6 +105,10 @@ func (n *fakeNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		input, _ := hexutil.Decode(params[0].(map[string]any)["input"].(string))
 		if bytes.Equal(input, getVaultExtensionData) {
 			n.extensionReads++
+			if n.failExtension {
+				writeRPCError(n.t, w, single["id"], "boom")
+				return
+			}
 			result = hexutil.Encode(common.LeftPadBytes(testVaultExtension.Bytes(), 32))
 			break
 		}
@@ -125,12 +136,18 @@ func (n *fakeNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		args := lo.Must(m.Inputs.Unpack(input[4:]))
 		aggregate.calls = *abi.ConvertType(args[1], new([]testCall)).(*[]testCall)
 		n.aggregates = append(n.aggregates, aggregate)
-		if n.failAggregates {
+		if n.failAggregates || len(n.aggregates) <= n.failFirstAggregates {
 			writeRPCError(n.t, w, single["id"], "boom")
 			return
 		}
 		results := lo.Map(aggregate.calls, func(c testCall, _ int) testResult {
-			if !bytes.Equal(c.CallData, vaultStubProbeData) || aggregate.override == nil || n.ignoreOverrides {
+			if !bytes.Equal(c.CallData, vaultStubProbeData) {
+				if n.answerCalls {
+					return testResult{Success: true, ReturnData: answerCall(n.t, c.CallData)}
+				}
+				return testResult{}
+			}
+			if aggregate.override == nil || n.ignoreOverrides {
 				return testResult{}
 			}
 			magic := common.RightPadBytes([]byte("KyberSwapVaultStub"), 32)
@@ -163,6 +180,55 @@ func startFakeNode(t *testing.T, node *fakeNode) *ethrpc.Client {
 	t.Cleanup(server.Close)
 	return ethrpc.New(server.URL).
 		SetMulticallContract(common.HexToAddress("0xcA11bde05977b3631167028862bE2a173976CA11"))
+}
+
+// answerCall packs a minimal successful answer for an inner refresh call: two tokens with balances
+// for getPoolData, a v1 version string, zeros elsewhere.
+func answerCall(t *testing.T, data []byte) []byte {
+	t.Helper()
+	for _, a := range []abi.ABI{shared.VaultExplorerABI, eclp.PoolABI, stable.PoolABI, weighted.PoolABI} {
+		m, err := a.MethodById(data)
+		if err != nil {
+			continue
+		}
+		switch m.Name {
+		case shared.VaultMethodGetPoolData:
+			return lo.Must(m.Outputs.Pack(testPoolData().PoolData))
+		case "version":
+			return lo.Must(m.Outputs.Pack(`{"version":1}`))
+		}
+		args := make([]any, len(m.Outputs))
+		for i, o := range m.Outputs {
+			v := reflect.New(o.Type.GetType()).Elem()
+			initZero(v)
+			args[i] = v.Interface()
+		}
+		return lo.Must(m.Outputs.Pack(args...))
+	}
+	require.FailNow(t, "no ABI answers call "+hexutil.Encode(data))
+	return nil
+}
+
+// initZero allocates the nil *big.Int fields a zero ABI value holds, so Pack does not dereference nil.
+func initZero(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		initZero(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Field(i).CanSet() {
+				initZero(v.Field(i))
+			}
+		}
+	}
+}
+
+func testPoolData() shared.PoolDataRPC {
+	var pd shared.PoolDataRPC
+	pd.PoolData.Tokens = []common.Address{{1}, {2}}
+	pd.PoolData.BalancesRaw = []*big.Int{big.NewInt(1), big.NewInt(2)}
+	return pd
 }
 
 func frontierStub() *shared.VaultStub {
@@ -263,7 +329,9 @@ func TestVaultStubIsNotQuotedWhenTheNodeIgnoresIt(t *testing.T) {
 	}
 }
 
-func TestVaultStubRetriesWithoutOverrideWhenNodeRejectsIt(t *testing.T) {
+// A node that rejects the override is retried once under the stub, then probed plain: the plain read
+// succeeding means the node rejects overrides, so the pool is stored unquotable, not left stale.
+func TestVaultStubIsNotQuotedWhenTheNodeRejectsTheOverride(t *testing.T) {
 	t.Parallel()
 	node := &fakeNode{t: t, rejectOverrides: true}
 	client := startFakeNode(t, node)
@@ -271,10 +339,61 @@ func TestVaultStubRetriesWithoutOverrideWhenNodeRejectsIt(t *testing.T) {
 	_, quoted, err := frontierStub().TryBlockAndAggregate(context.Background(), client, client.R(), nil)
 	require.NoError(t, err)
 	require.False(t, quoted)
-	require.Equal(t, 1, node.rejected)
-	require.Len(t, node.aggregates, 1) // the retry went out plain
+	require.Equal(t, 2, node.rejected) // the stubbed read ran twice
+	require.Equal(t, 1, node.plainCalls)
+	require.Len(t, node.aggregates, 1) // only the plain probe is answered
 	require.Nil(t, node.aggregates[0].override)
 	require.Equal(t, 1, node.extensionReads)
+}
+
+// A transient failure is retried once under the stub within the same refresh: a healthy pool is
+// refreshed, not wiped and not left stale.
+func TestVaultStubRetriesATransientRPCFailure(t *testing.T) {
+	t.Parallel()
+	node := &fakeNode{t: t, failFirstAggregates: 1}
+	client := startFakeNode(t, node)
+
+	_, quoted, err := frontierStub().TryBlockAndAggregate(context.Background(), client, client.R(), nil)
+	require.NoError(t, err)
+	require.True(t, quoted)
+	require.Len(t, node.aggregates, 2)
+	require.Zero(t, node.plainCalls)
+	require.Equal(t, 1, node.extensionReads)
+}
+
+// When the stubbed read and the plain probe all fail, the error is returned: pool-service keeps the
+// pool's last good state instead of storing static rates or zero reserves.
+func TestVaultStubReturnsTheErrorWhenEveryReadFails(t *testing.T) {
+	t.Parallel()
+	node := &fakeNode{t: t, failAggregates: true}
+	client := startFakeNode(t, node)
+
+	_, quoted, err := frontierStub().TryBlockAndAggregate(context.Background(), client, client.R(), nil)
+	require.Error(t, err)
+	require.False(t, quoted)
+	require.Len(t, node.aggregates, 3) // two stubbed reads, one plain
+	require.Equal(t, 1, node.plainCalls)
+}
+
+// A failed getVaultExtension() aborts the refresh with the error; nothing is cached, so the next
+// refresh reads the extension again and succeeds.
+func TestVaultStubReturnsTheErrorWhenTheExtensionCannotBeRead(t *testing.T) {
+	t.Parallel()
+	broken := &fakeNode{t: t, failExtension: true}
+	brokenClient := startFakeNode(t, broken)
+	stub := frontierStub()
+
+	_, _, err := stub.TryBlockAndAggregate(context.Background(), brokenClient, brokenClient.R(), nil)
+	require.Error(t, err)
+	require.Empty(t, broken.aggregates)
+	require.Equal(t, 1, broken.extensionReads)
+
+	healthy := &fakeNode{t: t}
+	healthyClient := startFakeNode(t, healthy)
+	_, quoted, err := stub.TryBlockAndAggregate(context.Background(), healthyClient, healthyClient.R(), nil)
+	require.NoError(t, err)
+	require.True(t, quoted)
+	require.Equal(t, 1, healthy.extensionReads) // the failure cached nothing
 }
 
 // The caller's own Vault override (balance, stateDiff) must reach the node alongside the stub code.
@@ -352,14 +471,14 @@ func TestEveryTrackerReadsTheVaultThroughTheStubForFrontierOnly(t *testing.T) {
 				return lo.Filter(calls, func(c testCall, _ int) bool { return bytes.Equal(c.CallData, vaultStubProbeData) })
 			}
 
-			_, _ = tracker.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{}) // fails: the node answers an error
+			_, err = tracker.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
 			name := tc.name + " " + exchange
-			require.NotEmpty(t, node.aggregates, name)
-			for _, a := range node.aggregates[1:] { // a failed refresh is retried without the override
-				require.Nil(t, a.override, name)
-			}
+			require.Error(t, err, name) // every read fails, stubbed and plain: the error is returned
+			require.Len(t, node.aggregates, lo.Ternary(frontier, 3, 1), name)
 			if frontier {
 				require.Equal(t, underStub.override, node.aggregates[0].override, name)
+				require.Equal(t, underStub.override, node.aggregates[1].override, name)
+				require.Nil(t, node.aggregates[2].override, name) // the plain probe carries no stub
 			} else {
 				require.Nil(t, node.aggregates[0].override, name)
 			}
@@ -389,27 +508,188 @@ func TestEveryTrackerReadsTheVaultThroughTheStubForFrontierOnly(t *testing.T) {
 	}
 }
 
-// A batch consumer that could not run the override leaves the pool data unread: the pool is then
-// returned unquotable instead of with static rates.
-func TestBatchedPoolIsNotQuotedWhenItsDataWasNotRead(t *testing.T) {
-	t.Parallel()
-	node := &fakeNode{t: t}
-	client := startFakeNode(t, node)
-	tracker, err := eclplazy.NewPoolTracker(&shared.Config{
-		DexID: valueobject.ExchangeFrontierECLP, ChainID: valueobject.ChainIDBase, VaultExplorer: "http://vault",
-	}, client)
-	require.NoError(t, err)
-	p := entity.Pool{
-		Address: "0x99e1fe606c57c053f60e63e9afcae8a9ce12d319", Exchange: valueobject.ExchangeFrontierECLP,
-		StaticExtra: "{}", Tokens: []*entity.PoolToken{{Address: "0xa"}, {Address: "0xb"}},
-		Reserves: []string{"1", "2"},
+func asBatchRefresher[T batchRefresher](newTracker func(*shared.Config, *ethrpc.Client) (T, error)) func(*shared.Config, *ethrpc.Client) (batchRefresher, error) {
+	return func(cfg *shared.Config, client *ethrpc.Client) (batchRefresher, error) {
+		return newTracker(cfg, client)
 	}
+}
 
-	_, applyResult, err := tracker.LazyNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
-	require.NoError(t, err)
-	refreshed, err := applyResult(nil)
-	require.NoError(t, err)
-	require.Equal(t, entity.PoolReserves{"0", "0"}, refreshed.Reserves)
+var lazyTrackers = []struct {
+	name, frontier, origin string
+	newTracker             func(*shared.Config, *ethrpc.Client) (batchRefresher, error)
+}{
+	{"eclp lazy", valueobject.ExchangeFrontierECLP, valueobject.ExchangeBalancerV3ECLP, asBatchRefresher(eclplazy.NewPoolTracker)},
+	{"stable lazy", valueobject.ExchangeFrontierStable, valueobject.ExchangeBalancerV3Stable, asBatchRefresher(stablelazy.NewPoolTracker)},
+	{"weighted lazy", valueobject.ExchangeFrontierWeighted, valueobject.ExchangeBalancerV3Weighted, asBatchRefresher(weightedlazy.NewPoolTracker)},
+}
+
+// unpackCall feeds one planned call its answer, as a batch consumer would after eth_call returns.
+func unpackCall(t *testing.T, req pool.ILazyRequest, selector, answer []byte) {
+	t.Helper()
+	for i, msg := range req.GetCallMsgs() {
+		if bytes.Equal(msg.Data[:4], selector) {
+			require.NoError(t, req.GetUnpacks()[i](answer))
+			return
+		}
+	}
+	require.FailNow(t, "the request has no call "+hexutil.Encode(selector))
+}
+
+// The batch delivered the pool data but the probe magic is absent: the node ignored the override, so
+// the pool is stored unquotable at the refresh's block and time, without a non-batch rerun.
+func TestBatchedPoolIsNotQuotedWhenTheOverrideWasIgnored(t *testing.T) {
+	t.Parallel()
+	getPoolData := shared.VaultExplorerABI.Methods[shared.VaultMethodGetPoolData]
+	for _, tc := range lazyTrackers {
+		node := &fakeNode{t: t}
+		client := startFakeNode(t, node)
+		tracker, err := tc.newTracker(&shared.Config{
+			DexID: tc.frontier, ChainID: valueobject.ChainIDBase, VaultExplorer: "http://vault",
+		}, client)
+		require.NoError(t, err, tc.name)
+		p := entity.Pool{
+			Address: "0x99e1fe606c57c053f60e63e9afcae8a9ce12d319", Exchange: tc.frontier,
+			StaticExtra: "{}", Tokens: []*entity.PoolToken{{Address: "0xa"}, {Address: "0xb"}},
+			Reserves: []string{"1", "2"}, BlockNumber: 100, Timestamp: 1,
+		}
+
+		req, applyResult, err := tracker.LazyNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err, tc.name)
+		unpackCall(t, req, getPoolData.ID, lo.Must(getPoolData.Outputs.Pack(testPoolData().PoolData)))
+		start := time.Now().Unix()
+		refreshed, err := applyResult(big.NewInt(101))
+		require.NoError(t, err, tc.name)
+		require.Equal(t, entity.PoolReserves{"0", "0"}, refreshed.Reserves, tc.name)
+		require.Equal(t, uint64(101), refreshed.BlockNumber, tc.name)
+		require.GreaterOrEqual(t, refreshed.Timestamp, start, tc.name)
+		require.Empty(t, node.aggregates, tc.name) // the data was read: no non-batch rerun
+	}
+}
+
+// The batch delivered no pool data (a transient batch error or a node rejecting the override leaves
+// every call unread): nothing is decided from the probe, the non-batch refresh runs instead and its
+// policy applies — a transient failure is retried and the pool refreshed, a node where every read
+// fails returns the error so pool-service keeps the last state.
+func TestBatchedRefreshRerunsWhenTheBatchDeliveredNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range lazyTrackers {
+		for _, tc2 := range []struct {
+			name           string
+			node           fakeNode
+			wantErr        bool
+			wantReserves   entity.PoolReserves
+			wantAggregates int
+		}{
+			{"every read fails", fakeNode{failAggregates: true}, true, nil, 3},
+			{"transient failure", fakeNode{answerCalls: true, failFirstAggregates: 1}, false, entity.PoolReserves{"1", "2"}, 2},
+		} {
+			for _, probeAnswered := range []bool{true, false} {
+				name := tc.name + " " + tc2.name + " probeAnswered=" + strconv.FormatBool(probeAnswered)
+				node := tc2.node
+				node.t = t
+				node.aggregates = nil
+				client := startFakeNode(t, &node)
+				tracker, err := tc.newTracker(&shared.Config{
+					DexID: tc.frontier, ChainID: valueobject.ChainIDBase, VaultExplorer: "http://vault",
+				}, client)
+				require.NoError(t, err, name)
+				p := entity.Pool{
+					Address: "0x99e1fe606c57c053f60e63e9afcae8a9ce12d319", Exchange: tc.frontier,
+					StaticExtra: "{}", Tokens: []*entity.PoolToken{{Address: "0xa"}, {Address: "0xb"}},
+					Reserves: []string{"1", "2"}, BlockNumber: 100, Timestamp: 1,
+				}
+
+				req, applyResult, err := tracker.LazyNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+				require.NoError(t, err, name)
+				// The pool data did not come back; the probe either answered or failed with the rest.
+				if probeAnswered {
+					unpackCall(t, req, vaultStubProbeData, common.RightPadBytes([]byte("KyberSwapVaultStub"), 32))
+				}
+				refreshed, err := applyResult(big.NewInt(101))
+				if tc2.wantErr {
+					require.Error(t, err, name)
+				} else {
+					require.NoError(t, err, name)
+					require.Equal(t, tc2.wantReserves, refreshed.Reserves, name)
+					require.Equal(t, uint64(1), refreshed.BlockNumber, name) // the non-batch refresh's block
+				}
+				require.Len(t, node.aggregates, tc2.wantAggregates, name)
+			}
+		}
+	}
+}
+
+// A node that persistently rejects the override leaves the pool unquotable, not stale: the trackers
+// store zero reserves at the refresh's block and time after the plain probe succeeds.
+func TestTrackerStoresUnquotableWhenTheNodeRejectsTheOverride(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, exchange string
+		newTracker     func(*shared.Config, *ethrpc.Client) (refresher, error)
+	}{
+		{"eclp", valueobject.ExchangeFrontierECLP, asRefresher(eclp.NewPoolTracker)},
+		{"eclp lazy", valueobject.ExchangeFrontierECLP, asRefresher(eclplazy.NewPoolTracker)},
+		{"stable", valueobject.ExchangeFrontierStable, asRefresher(stable.NewPoolTracker)},
+		{"stable lazy", valueobject.ExchangeFrontierStable, asRefresher(stablelazy.NewPoolTracker)},
+		{"weighted", valueobject.ExchangeFrontierWeighted, asRefresher(weighted.NewPoolTracker)},
+		{"weighted lazy", valueobject.ExchangeFrontierWeighted, asRefresher(weightedlazy.NewPoolTracker)},
+	} {
+		node := &fakeNode{t: t, rejectOverrides: true, answerCalls: true}
+		client := startFakeNode(t, node)
+		tracker, err := tc.newTracker(&shared.Config{
+			DexID: tc.exchange, ChainID: valueobject.ChainIDBase,
+			VaultExplorer: shared.Vault(valueobject.ChainIDBase, tc.exchange).Hex(),
+		}, client)
+		require.NoError(t, err, tc.name)
+		p := entity.Pool{
+			Address: "0x99e1fe606c57c053f60e63e9afcae8a9ce12d319", Exchange: tc.exchange,
+			StaticExtra: "{}", Tokens: []*entity.PoolToken{{Address: "0xa"}, {Address: "0xb"}},
+			Reserves: []string{"1", "2"}, Timestamp: 1,
+		}
+
+		start := time.Now().Unix()
+		refreshed, err := tracker.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err, tc.name)
+		require.Equal(t, entity.PoolReserves{"0", "0"}, refreshed.Reserves, tc.name)
+		require.Equal(t, uint64(1), refreshed.BlockNumber, tc.name)
+		require.GreaterOrEqual(t, refreshed.Timestamp, start, tc.name)
+		require.Equal(t, 2, node.rejected, tc.name)
+		require.Equal(t, 1, node.plainCalls, tc.name)
+	}
+}
+
+// A failed getVaultExtension() aborts a batched Frontier refresh with the error before any call is
+// queued; an origin exchange never reads the extension and queues its plain request as always.
+func TestBatchedRefreshReturnsTheErrorWhenTheExtensionCannotBeRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range lazyTrackers {
+		for _, exchange := range []string{tc.frontier, tc.origin} {
+			name := tc.name + " " + exchange
+			node := &fakeNode{t: t, failExtension: true}
+			client := startFakeNode(t, node)
+			tracker, err := tc.newTracker(&shared.Config{
+				DexID: exchange, ChainID: valueobject.ChainIDBase, VaultExplorer: "http://vault",
+			}, client)
+			require.NoError(t, err, name)
+			p := entity.Pool{
+				Address: "0x99e1fe606c57c053f60e63e9afcae8a9ce12d319", Exchange: exchange,
+				StaticExtra: "{}", Tokens: []*entity.PoolToken{{Address: "0xa"}, {Address: "0xb"}},
+				Reserves: []string{"1", "2"},
+			}
+
+			req, _, err := tracker.LazyNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+			if exchange == tc.frontier {
+				require.Error(t, err, name)
+				require.Nil(t, req, name)
+				require.Equal(t, 1, node.extensionReads, name)
+			} else {
+				require.NoError(t, err, name)
+				require.NotEmpty(t, req.GetCallMsgs(), name)
+				require.Zero(t, node.extensionReads, name)
+			}
+			require.Empty(t, node.aggregates, name)
+		}
+	}
 }
 
 var (

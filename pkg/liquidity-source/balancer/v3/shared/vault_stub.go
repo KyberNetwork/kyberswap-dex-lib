@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"maps"
+	"math/big"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/kutils/klog"
@@ -70,9 +72,11 @@ func NewVaultStub(chainID valueobject.ChainID, exchange string) *VaultStub {
 	return &VaultStub{vault: Vault(chainID, exchange)}
 }
 
-// TryBlockAndAggregate runs the refresh under the Vault stub. quoted is false when the pool was
-// not read under it, because the node rejected or ignored the code override: it then holds the
-// static rates, so it must not be quoted.
+// TryBlockAndAggregate runs the refresh under the Vault stub. A failed read is retried once under
+// the stub, then once without it: if the plain read succeeds the node rejects code overrides and
+// quoted is false, so the pool is stored unquotable; if it also fails the error is returned and the
+// caller keeps the pool's last good state. quoted is also false when the node answered but ignored
+// the override: the pool then holds its static rates and must not be quoted.
 func (s *VaultStub) TryBlockAndAggregate(
 	ctx context.Context,
 	client *ethrpc.Client,
@@ -81,19 +85,24 @@ func (s *VaultStub) TryBlockAndAggregate(
 ) (res *ethrpc.Response, quoted bool, err error) {
 	var probe [32]byte
 	s.AddProbe(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, &probe)
-	underStub := s.SetOverrides(ctx, client, req, overrides)
-	res, err = req.TryBlockAndAggregate()
-	if err == nil {
+	if err := s.SetOverrides(ctx, client, req, overrides); err != nil {
+		return nil, false, err
+	}
+	if res, err = req.TryBlockAndAggregate(); err == nil {
 		return res, s.Quoted(ctx, &probe), nil
 	}
 	if s == nil {
-		return res, underStub, err
+		return res, false, err
 	}
-	klog.WithFields(ctx, klog.Fields{"vault": s.vault, "error": err}).
-		Warn("the Vault code override was rejected, reading the pool with its static rates")
-	if res, err = req.SetOverrides(overrides).TryBlockAndAggregate(); err != nil {
-		return nil, false, err
+	if res, err = req.TryBlockAndAggregate(); err == nil {
+		return res, s.Quoted(ctx, &probe), nil
 	}
+	req.SetOverrides(overrides)
+	if res, err = req.TryBlockAndAggregate(); err != nil {
+		return res, false, err
+	}
+	klog.WithFields(ctx, klog.Fields{"vault": s.vault}).
+		Warn("the node rejects the Vault code override, the pool is not quoted")
 	return res, false, nil
 }
 
@@ -117,21 +126,19 @@ func (s *VaultStub) Quoted(ctx context.Context, answer *[32]byte) bool {
 	return false
 }
 
-// SetOverrides makes a request built by the caller read the Vault through the stub. It reports
-// false when it could not, in which case the request stays plain and must not be quoted.
+// SetOverrides makes a request built by the caller read the Vault through the stub. A failure to
+// read the Vault's extension is returned: the refresh must fail, not read the pool's static rates.
 func (s *VaultStub) SetOverrides(
 	ctx context.Context,
 	client *ethrpc.Client,
 	req *ethrpc.Request,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) bool {
+) error {
 	if s == nil {
-		return true
+		return nil
 	}
 	if err := s.readExtension(ctx, client); err != nil {
-		klog.WithFields(ctx, klog.Fields{"vault": s.vault, "error": err}).
-			Warn("the Vault extension could not be read, reading the pool with its static rates")
-		return false
+		return errors.WithMessage(err, "failed to read the Vault extension")
 	}
 	merged := make(map[common.Address]gethclient.OverrideAccount, len(overrides)+1)
 	maps.Copy(merged, overrides)
@@ -139,7 +146,7 @@ func (s *VaultStub) SetOverrides(
 	vaultOverride.Code = s.code
 	merged[s.vault] = vaultOverride
 	req.SetOverrides(merged)
-	return true
+	return nil
 }
 
 func (s *VaultStub) readExtension(ctx context.Context, client *ethrpc.Client) error {
@@ -168,14 +175,20 @@ func (s *VaultStub) readExtension(ctx context.Context, client *ethrpc.Client) er
 	return nil
 }
 
-// Unread reports whether a batched refresh came back without the pool data, which is what a node
-// that rejects the Vault code override leaves behind.
+// Unread reports whether a batched refresh came back without the pool data, which a transient batch
+// error and a node that rejects the Vault code override both leave behind. The refresh must then be
+// rerun outside the batch, where the stub's retry policy tells the two apart.
 func (s *VaultStub) Unread(res *RpcResult) bool {
 	return s != nil && len(res.PoolData.Tokens) == 0
 }
 
-// Unquotable zeroes a pool's reserves, for a refresh that must not be quoted.
-func Unquotable(p entity.Pool) entity.Pool {
+// Unquotable zeroes a pool's reserves, for a refresh that must not be quoted. The refresh's block
+// and time are recorded, as buildPoolState does, so the disable is not dropped as stale.
+func Unquotable(p entity.Pool, blockNumber *big.Int) entity.Pool {
+	if blockNumber != nil {
+		p.BlockNumber = blockNumber.Uint64()
+	}
+	p.Timestamp = time.Now().Unix()
 	p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	return p
 }
