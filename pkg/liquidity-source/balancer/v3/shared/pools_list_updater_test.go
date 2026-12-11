@@ -184,7 +184,7 @@ func TestGetNewPoolsRateProviderAllowlist(t *testing.T) {
 	}))
 	t.Cleanup(gqlServer.Close)
 
-	rpcClient := onchainRPC(t, nil)
+	rpcClient := onchainRPC(t, nil, nil)
 	gqlClient := graphqlpkg.NewClient(gqlServer.URL)
 	ctx := t.Context()
 
