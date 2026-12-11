@@ -26,10 +26,7 @@ import (
 // corresponding event log), so this is the only source of truth for the
 // tradeable token set. The payload carries tokens only (a swap crosses two
 // per-token books quoted in USD), so a pair is listed only if an on-chain
-// quote probe returns a non-zero amount in at least one direction. The lens
-// getOrderBook is per-token and needs the engine address (not on-chain
-// discoverable); every registered token has a book even when no pair quotes,
-// so it cannot decide pairs and is not used.
+// quote probe returns a non-zero amount in at least one direction.
 type PoolsListUpdater struct {
 	cfg          *Config
 	ethrpcClient *ethrpc.Client
