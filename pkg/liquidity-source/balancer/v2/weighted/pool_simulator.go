@@ -3,6 +3,7 @@ package weighted
 import (
 	"errors"
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
@@ -837,6 +838,25 @@ func (s *PoolSimulator) updateBalance(tokenIn, tokenOut string, amountIn, amount
 	}
 }
 
+// CloneState copies what UpdateBalance and SetBasePool write: Reserves and totalAmountsIn by index (always with
+// new numbers, so the elements are shared), the basePools map, and the base pools, which a hop updates in place.
+// It returns nil when a base pool can't clone itself, and the caller's generic clone copies everything, as it
+// did for every pool before. Without it, the generic clone fallback copied the whole simulator by reflection.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	cloned.totalAmountsIn = slices.Clone(s.totalAmountsIn)
+	cloned.basePools = make(map[string]shared.IBasePool, len(s.basePools))
+	for address, basePool := range s.basePools {
+		clonedBasePool, ok := basePool.CloneState().(shared.IBasePool)
+		if !ok {
+			return nil
+		}
+		cloned.basePools[address] = clonedBasePool
+	}
+	return &cloned
+}
+
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	return PoolMetaInfo{
 		Vault:           s.vault,
@@ -924,20 +944,10 @@ func (s *PoolSimulator) CanSwapTo(address string) []string {
 	return lo.Keys(result)
 }
 
+// GetTokens lists the pool's own tokens in reserve order, then its base pools' other tokens, sorted.
+// GetTokens()[i] pairs with GetReserves()[i] for i < len(GetReserves()).
 func (s *PoolSimulator) GetTokens() []string {
-	tokenSet := make(map[string]struct{})
-
-	for _, basePool := range s.basePools {
-		for _, token := range basePool.GetTokens() {
-			tokenSet[token] = struct{}{}
-		}
-	}
-
-	for _, token := range s.GetInfo().Tokens {
-		tokenSet[token] = struct{}{}
-	}
-
-	return lo.Keys(tokenSet)
+	return shared.PoolTokens(s.Info.Tokens, s.basePools)
 }
 
 func (s *PoolSimulator) GetBasePools() []pool.IPoolSimulator {

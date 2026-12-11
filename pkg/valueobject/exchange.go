@@ -7,6 +7,7 @@ type Exchange string
 const (
 	Exchange1010Prop                    = "1010-prop"
 	ExchangeAeonV2                      = "aeon-v2"
+	ExchangeAeroCL                      = "aero-cl"
 	ExchangeAeroV2Stable                = "aero-v2-stable"
 	ExchangeAeroV2Volatile              = "aero-v2-volatile"
 	ExchangeAlienBaseStableSwap         = "alien-base-stableswap"
@@ -53,6 +54,7 @@ const (
 	ExchangeBiconomyProp                = "biconomy-prop"
 	ExchangeDaikonProp                  = "daikon-prop"
 	ExchangeDopplerAMM                  = "doppler-amm"
+	ExchangeDopplerFun                  = "doppler-fun"
 	ExchangeBeetsSS                     = "beets-ss"
 	ExchangeBeracaine                   = "beracaine"
 	ExchangeBeraSwapComposableStable    = "beraswap-composable-stable"
@@ -120,6 +122,7 @@ const (
 	ExchangeEtherfiEETH                 = "etherfi-eeth"
 	ExchangeEtherfiLiquid               = "etherfi-liquid"
 	ExchangeEfraProp                    = "efra-prop"
+	ExchangeRhammProp                   = "rhamm-prop"
 	ExchangeBoltProp                    = "bolt-prop"
 	ExchangeEtherfiVampire              = "etherfi-vampire"
 	ExchangeEtherfiWEETH                = "etherfi-weeth"
@@ -139,6 +142,9 @@ const (
 	ExchangeFluidVaultT1                = "fluid-vault-t1"
 	ExchangeFluidATokenSwap             = "fluid-atoken-swap"
 	ExchangeFluxProp                    = "flux-prop"
+	ExchangeFrontierECLP                = "frontier-eclp"
+	ExchangeFrontierStable              = "frontier-stable"
+	ExchangeFrontierWeighted            = "frontier-weighted"
 	ExchangeFrxETH                      = "frxeth"
 	ExchangeFrxUSD                      = "frxusd"
 	ExchangeGblin                       = "gblin"
@@ -225,6 +231,7 @@ const (
 	ExchangeNativeV2                    = "native-v2"
 	ExchangeNativeV3                    = "native-v3"
 	ExchangeNetStaking                  = "net-staking"
+	ExchangeNightlyProp                 = "nightly-prop"
 	ExchangeNomiswap                    = "nomiswap"
 	ExchangeObric                       = "obric"
 	ExchangeOETH                        = "oeth"
@@ -279,6 +286,8 @@ const (
 	ExchangePrimeETH                    = "primeeth"
 	ExchangePrismProp                   = "prism-prop"
 	ExchangePufferPufETH                = "puffer-pufeth"
+	ExchangeRaExchange                  = "ra-exchange"
+	ExchangeRaExchangeV2                = "ra-exchange-v2"
 	ExchangeRamses                      = "ramses"
 	ExchangeRangeV3Weighted             = "range-v3-weighted"
 	ExchangeRenzoEZETH                  = "renzo-ezeth"
@@ -319,6 +328,7 @@ const (
 	ExchangeSyncSwapV2Stable            = "syncswapv2-stable"
 	ExchangeSynthereum                  = "synthereum"
 	ExchangeSynthetix                   = "synthetix"
+	ExchangeSyntropiaProp               = "syntropia-prop"
 	ExchangeTessera                     = "tessera"
 	ExchangeThenaFusionV3               = "thena-fusion-v3"
 	ExchangeThogProp                    = "thog-prop"
@@ -361,6 +371,7 @@ const (
 	ExchangeUniswapV4GlueHook           = "uniswap-v4-gluehook"
 	ExchangeUniswapV4HyFiProp           = "uniswap-v4-hyfiprop"
 	ExchangeUniswapV4Inverse            = "uniswap-v4-inverse"
+	ExchangeUniswapV4Kalos              = "uniswap-v4-kalos"
 	ExchangeUniswapV4Kem                = "uniswap-v4-kem"
 	ExchangeUniswapV4Livo               = "uniswap-v4-livo"
 	ExchangeUniswapV4LotFlow            = "uniswap-v4-lotflow"
@@ -370,6 +381,7 @@ const (
 	ExchangeUniswapV4O1                 = "uniswap-v4-o1"
 	ExchangeUniswapV4OdysFun            = "uniswap-v4-odysfun"
 	ExchangeUniswapV4OneToken           = "uniswap-v4-onetoken"
+	ExchangeUniswapV4OzLimitOrder       = "uniswap-v4-lo"
 	ExchangeUniswapV4PonsV2             = "uniswap-v4-pons-v2"
 	ExchangeUniswapV4Prm                = "uniswap-v4-prm"
 	ExchangeUniswapV4Reafund            = "uniswap-v4-reafund"
@@ -389,6 +401,8 @@ const (
 	ExchangeValantisStex                = "valantis-stex"
 	ExchangeVelocoreV2CPMM              = "velocore-v2-cpmm"
 	ExchangeVelocoreV2WombatStable      = "velocore-v2-wombat-stable"
+	ExchangeVelodromeCL2                = "velodrome-cl-2"
+	ExchangeVelodromeCL3                = "velodrome-cl-3"
 	ExchangeVelodromeV2                 = "velodrome-v2"
 	ExchangeVirtualFun                  = "virtual-fun"
 	ExchangeVirtualFunV2                = "virtual-fun-v2"
@@ -517,6 +531,9 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeDaikonProp:         {},
 	ExchangeStelaxisProp:       {},
 	ExchangeEfraProp:           {},
+	ExchangeRhammProp:          {},
+	ExchangeNightlyProp:        {},
+	ExchangeSyntropiaProp:      {},
 	ExchangeBoltProp:           {},
 }
 

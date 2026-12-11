@@ -97,6 +97,12 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	cloned.DaiBal = new(uint256.Int).Set(p.DaiBal)
 	cloned.GemBal = new(uint256.Int).Set(p.GemBal)
+	if p.Vat != nil {
+		// Extra is embedded by pointer: a new Extra, or the clone's vat would replace the original's.
+		extra := *p.Extra
+		extra.Vat = p.Vat.Clone()
+		cloned.Extra = &extra
+	}
 	return &cloned
 }
 

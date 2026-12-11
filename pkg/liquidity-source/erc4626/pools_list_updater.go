@@ -2,25 +2,33 @@ package erc4626
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
-	"github.com/pkg/errors"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
+// poolsListBatchSize caps how many vaults one GetNewPools call lists: listing the whole config at
+// once times out on ethereum.
+const poolsListBatchSize = 20
+
 type PoolsListUpdater struct {
 	cfg          *Config
 	ethrpcClient *ethrpc.Client
 
-	logger      logger.Logger
-	initialized bool
+	logger logger.Logger
+
+	// offset is how far the one-time vault walk got. It is in memory only, never in metadata, so
+	// every restart walks from 0 and picks up vaults added to the config.
+	offset int
 }
 
 var _ = poollist.RegisterFactoryCE(DexType, NewPoolsListUpdater)
@@ -44,27 +52,39 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		u.logger.Infof("Finish updating pools list.")
 	}()
 
-	if u.initialized {
-		u.logger.Infof("Pools have been initialized.")
+	// sorted so the offset means the same vault across batches (map order is random)
+	vaultAddrs := slices.Sorted(maps.Keys(u.cfg.Vaults))
+	if u.offset >= len(vaultAddrs) {
+		// the walk is done; later calls do no RPC
 		return nil, metadataBytes, nil
 	}
 
-	var errs []error
-	pools := make([]entity.Pool, 0, len(u.cfg.Vaults))
-	for vaultAddr, vaultCfg := range u.cfg.Vaults {
-		pool, err := u.getNewPool(ctx, vaultAddr, vaultCfg)
+	end := min(u.offset+poolsListBatchSize, len(vaultAddrs))
+
+	pools := make([]entity.Pool, 0, end-u.offset)
+	failed := 0
+	for _, vaultAddr := range vaultAddrs[u.offset:end] {
+		pool, err := u.getNewPool(ctx, vaultAddr, u.cfg.Vaults[vaultAddr])
 		if err != nil {
-			errs = append(errs, errors.WithMessage(err, vaultAddr))
-		} else {
-			pools = append(pools, *pool)
+			// skip and keep the walk moving: one vault that never lists must not block the rest
+			failed++
+			u.logger.WithFields(logger.Fields{
+				"vault": vaultAddr,
+				"error": err,
+			}).Warn("skipping vault")
+			continue
 		}
+		pools = append(pools, *pool)
 	}
 
-	if len(errs) > 0 {
-		return nil, metadataBytes, errors.Errorf("failed to get new pools: %v", errs)
-	}
+	u.offset = end
 
-	u.initialized = true
+	u.logger.WithFields(logger.Fields{
+		"offset":    end,
+		"total":     len(vaultAddrs),
+		"new_pools": len(pools),
+		"failed":    failed,
+	}).Infof("Listed vault batch.")
 
 	return pools, metadataBytes, nil
 }
@@ -72,9 +92,6 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 func (u *PoolsListUpdater) getNewPool(ctx context.Context, vaultAddr string, vaultCfg VaultCfg) (*entity.Pool, error) {
 	assetToken, state, err := FetchAssetAndState(ctx, u.ethrpcClient, vaultAddr, vaultCfg, true, nil)
 	if err != nil {
-		u.logger.WithFields(logger.Fields{
-			"error": err,
-		}).Error("failed to FetchAssetAndState")
 		return nil, err
 	}
 

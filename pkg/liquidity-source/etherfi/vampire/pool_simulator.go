@@ -73,6 +73,12 @@ func (s *PoolSimulator) CanSwapFrom(token string) []string {
 }
 
 func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	// Only stETH/wstETH -> eETH/weETH is quoted (CanSwapFrom/CanSwapTo); other pairs would be priced as eETH.
+	if tIn := param.TokenAmountIn.Token; tIn != common.STETH && tIn != common.WSTETH ||
+		param.TokenOut != common.EETH && param.TokenOut != common.WEETH {
+		return nil, ErrInvalidTokenPair
+	}
+
 	gasUsed := int64(0)
 	amountIn := new(big.Int).Set(param.TokenAmountIn.Amount)
 

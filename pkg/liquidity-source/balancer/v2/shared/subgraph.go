@@ -2,6 +2,7 @@ package shared
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 )
 
@@ -15,11 +16,12 @@ type NestedPool struct {
 }
 
 type PoolToken struct {
-	Address    string     `json:"address"`
-	IsAllowed  bool       `json:"isAllowed"`
-	Weight     string     `json:"weight"`
-	Decimals   int        `json:"decimals"`
-	NestedPool NestedPool `json:"nestedPool"`
+	NormalizedWeight *big.Int   `json:"-"`
+	Address          string     `json:"address"`
+	IsAllowed        bool       `json:"isAllowed"`
+	Weight           string     `json:"weight"`
+	Decimals         int        `json:"decimals"`
+	NestedPool       NestedPool `json:"nestedPool"`
 }
 
 type SubgraphPool struct {

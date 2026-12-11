@@ -377,7 +377,7 @@ func currentTickLiquidity(activeTick int32,
 	for i := range uint8(Kinds) {
 		if active.Word&(1<<i) != 0 {
 			if binID, ok := state.BinPositions[activeTick][i]; ok {
-				bin := state.Bins[binID]
+				bin := state.bin(binID)
 				reserveA = reserveA.Add(reserveA, bin.ReserveA)
 				reserveB = reserveB.Add(reserveB, bin.ReserveB)
 				bins = append(bins, bin)
@@ -539,7 +539,7 @@ func adjustAB(bin *Bin, delta *Delta, thisBinAmount, totalAmount *uint256.Int, a
 	}
 
 	if delta.TokenAIn {
-		bin.ReserveA = bin.ReserveA.Add(bin.ReserveA, deltaIn)
+		bin.ReserveA = new(uint256.Int).Add(bin.ReserveA, deltaIn)
 
 		if delta.Excess.Sign() <= 0 {
 			bin.ReserveB = clip(bin.ReserveB, deltaOut)
@@ -547,7 +547,7 @@ func adjustAB(bin *Bin, delta *Delta, thisBinAmount, totalAmount *uint256.Int, a
 			bin.ReserveB = new(uint256.Int)
 		}
 	} else {
-		bin.ReserveB = bin.ReserveB.Add(bin.ReserveB, deltaIn)
+		bin.ReserveB = new(uint256.Int).Add(bin.ReserveB, deltaIn)
 
 		if delta.Excess.Sign() <= 0 {
 			bin.ReserveA = clip(bin.ReserveA, deltaOut)
@@ -560,7 +560,7 @@ func adjustAB(bin *Bin, delta *Delta, thisBinAmount, totalAmount *uint256.Int, a
 	var active = getKindsAtTick(state.BinMap, activeTick)
 	if active.Word&(1<<bin.Kind) != 0 {
 		if binID, ok := state.BinPositions[activeTick][bin.Kind]; ok {
-			state.Bins[binID] = *bin
+			state.setBin(binID, *bin)
 		}
 	}
 
