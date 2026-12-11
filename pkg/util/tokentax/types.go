@@ -16,11 +16,10 @@ type TaxInfo struct {
 	BuyTaxBps  *uint256.Int `json:"buyTax,omitempty"`
 	SellTaxBps *uint256.Int `json:"sellTax,omitempty"`
 	Checked    bool         `json:"checked,omitempty"`
-	// TaxCheckVersion marks which mechanism last wrote this TaxInfo; one below CheckVersion is
-	// measured again (see plan).
-	TaxCheckVersion int `json:"taxCheckVersion,omitempty"`
 	// NextCheckAt is the unix time from which the tax is probed again (see plan), CheckInterval the
-	// wait, in seconds, that set it. Checked=false with a NextCheckAt: probed, no answer yet.
+	// wait, in seconds, that set it. Checked=false with a NextCheckAt: probed, no answer yet. None:
+	// stored before the schedule existed, as the old detector's records are (their taxCheckVersion
+	// key is no longer read).
 	NextCheckAt   int64 `json:"nC,omitempty"`
 	CheckInterval int64 `json:"cI,omitempty"`
 	// Block is the newest block the rates stand at: measured there, or kept on a read behind a block

@@ -55,7 +55,7 @@ func TestTrackTokenTax(t *testing.T) {
 			probedTax{0, big.NewInt(0), big.NewInt(0)}, probedTax{0, big.NewInt(0), big.NewInt(500)})
 		got := tracker.trackTokenTax(t.Context(), p, Extra{}, block, now)
 		assert.Equal(t, &tokentax.TaxInfo{Token: token1, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(500),
-			Checked: true, TaxCheckVersion: tokentax.CheckVersion, NextCheckAt: now + tokentax.MinCheckInterval,
+			Checked: true, NextCheckAt: now + tokentax.MinCheckInterval,
 			CheckInterval: tokentax.MinCheckInterval, Block: 77, SellMeasured: true}, got)
 		assert.Equal(t, int32(1), calls.Load())
 		assert.Equal(t, uint8(tokentax.VenueV2Pair), (*args)[0])
@@ -89,7 +89,7 @@ func TestTrackTokenTax(t *testing.T) {
 
 	t.Run("the stored tax is what Track is given: not due, unprobed", func(t *testing.T) {
 		tracker, calls, _ := taxProbeTracker(t, tokentax.Config{})
-		stored := &tokentax.TaxInfo{Checked: true, TaxCheckVersion: tokentax.CheckVersion, NextCheckAt: now + 1,
+		stored := &tokentax.TaxInfo{Checked: true, NextCheckAt: now + 1,
 			CheckInterval: 3600}
 		assert.Same(t, stored, tracker.trackTokenTax(t.Context(), p, Extra{TaxInfo: stored}, block, now))
 		assert.Zero(t, calls.Load())

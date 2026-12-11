@@ -68,7 +68,7 @@ func TestLiveTrack(t *testing.T) {
 				got := Track(t.Context(), live.Eth, Request{Pool: name, Kind: tc.kind, Venue: tc.venue, Tokens: tokens,
 					Now: 1, Config: Config{Enabled: lo.ToPtr(true), QuoteSource: quoteSource}})
 				require.NotNil(t, got)
-				got.TaxCheckVersion, got.NextCheckAt, got.CheckInterval = 0, 0, 0
+				got.NextCheckAt, got.CheckInterval = 0, 0
 				assert.Equal(t, tc.want, got, "quote source %q", quoteSource)
 			}
 		})

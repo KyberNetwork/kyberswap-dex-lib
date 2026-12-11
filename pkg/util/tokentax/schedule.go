@@ -23,10 +23,6 @@ var (
 	ErrInvalidAmount = errors.New("invalid amount for a taxed swap")
 )
 
-// CheckVersion marks TaxInfo written by this mechanism (the probe). A TaxInfo of a lower version
-// is measured again (see plan). 1: Uniswap's and PancakeSwap's FeeOnTransferDetector (uniswap-v2).
-const CheckVersion = 2
-
 // A pool's tax is probed again on a schedule kept in its TaxInfo. A taxed pool is checked every
 // minimum interval, as its tax may be raised at any time; an untaxed answer equal to the last doubles
 // the wait, up to the maximum, and a new or different answer starts it over. A probe that gave no
@@ -94,25 +90,23 @@ const (
 )
 
 // plan says whether to probe the tax now. Without a probe, keep is the TaxInfo to store. A TaxInfo
-// of an older version, or written before the schedule existed (no NextCheckAt), is probed at once
-// when it holds a tax or no answer; known untaxed, it is kept with a first check spread over the
-// maximum interval by key (the pool's address), so a rollout does not probe every pool at once.
-// stored is never modified.
+// written before the schedule existed (no NextCheckAt: the old detector's) is probed at once when it
+// holds a tax or no answer; known untaxed, it is kept with a first check spread over the maximum
+// interval by key (the pool's address), so a rollout does not probe every pool at once. stored is
+// never modified.
 func plan(stored *TaxInfo, now int64, key string, cfg Config) (keep *TaxInfo, probe bool) {
 	if stored == nil {
 		return nil, true
 	}
-	if stored.TaxCheckVersion < CheckVersion || stored.NextCheckAt == 0 {
-		if isNonzeroTax(*stored) || !stored.Checked {
+	if stored.NextCheckAt == 0 {
+		if isNonzeroTax(*stored) || !stored.Checked { // a 0/0 token, stored by the detector, is untaxed too
 			return stored, true
 		}
-		if stored.NextCheckAt == 0 { // a 0/0 token, stored by older trackers, is untaxed too
-			_, hi := cfg.bounds()
-			spread := *stored
-			spread.CheckInterval = hi
-			spread.NextCheckAt = now + int64(jitter(key)%uint64(hi))
-			return &spread, false
-		}
+		_, hi := cfg.bounds()
+		spread := *stored
+		spread.CheckInterval = hi
+		spread.NextCheckAt = now + int64(jitter(key)%uint64(hi))
+		return &spread, false
 	}
 	return stored, now >= stored.NextCheckAt
 }
@@ -130,24 +124,18 @@ func update(stored, answer *TaxInfo, now int64, cfg Config) *TaxInfo {
 	if !isNonzeroTax(next) && stored != nil && stored.Checked && !isNonzeroTax(*stored) {
 		interval = backoff(stored.CheckInterval, lo, hi)
 	}
-	next.TaxCheckVersion, next.CheckInterval, next.NextCheckAt = CheckVersion, interval, now+interval
+	next.CheckInterval, next.NextCheckAt = interval, now+interval
 	return &next
 }
 
 // missed is the TaxInfo to store after a probe at now gave no answer, for miss: the rates stored
-// (none for a pool never answered), scheduled for the next try. A record of an older mechanism is
-// not confirmed by a miss: it is no longer Checked, and its wait starts over. stored is never
-// modified.
+// (none for a pool never answered), scheduled for the next try. stored is never modified.
 func missed(stored *TaxInfo, miss missReason, now int64, cfg Config) *TaxInfo {
 	lo, hi := cfg.bounds()
 	var next TaxInfo
 	if stored != nil {
 		next = *stored
-		if stored.TaxCheckVersion < CheckVersion { // an older mechanism's answer, not confirmed by this one
-			next.Checked, next.CheckInterval = false, 0
-		}
 	}
-	next.TaxCheckVersion = CheckVersion
 	switch {
 	case isNonzeroTax(next): // a tax may change at any time, and is known meanwhile: the minimum
 		next.CheckInterval = lo

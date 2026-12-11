@@ -36,7 +36,7 @@ func TestResolve(t *testing.T) {
 		return info
 	}
 	const a, b = "0x00000000000000000000000000000000000000a0", "0x00000000000000000000000000000000000000b0"
-	older := &TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), SellTaxBps: uint256.NewInt(400), Checked: true, TaxCheckVersion: 1}
+	older := &TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), SellTaxBps: uint256.NewInt(400), Checked: true}
 	for name, tc := range map[string]struct {
 		taxes  []probedTax
 		want   *TaxInfo
@@ -168,7 +168,7 @@ func probeAnswer(t *testing.T, taxes ...probedTax) func() ([]byte, error) {
 }
 
 func scheduledTax(info TaxInfo, at, interval int64) *TaxInfo {
-	return scheduled(&info, CheckVersion, at, interval)
+	return scheduled(&info, at, interval)
 }
 
 func TestTrack(t *testing.T) {
@@ -321,7 +321,7 @@ func TestTrack(t *testing.T) {
 
 	t.Run("a detector's untaxed answer gets its first probe within a day, unprobed now", func(t *testing.T) {
 		_, caller := newProbeNode(t, func() ([]byte, error) { t.Fatal("probed"); return nil, nil })
-		got := Track(t.Context(), caller, Request{Pool: "0xpool", Stored: &TaxInfo{Checked: true, TaxCheckVersion: 1},
+		got := Track(t.Context(), caller, Request{Pool: "0xpool", Stored: &TaxInfo{Checked: true},
 			Venue: venue, Tokens: tokens, Now: now, Config: on})
 		assert.True(t, got.Checked)
 		assert.GreaterOrEqual(t, got.NextCheckAt, int64(now))
@@ -338,7 +338,7 @@ func TestTrack(t *testing.T) {
 		"overrides keep the stored tax":         {cfg: on, stored: scheduledTax(taxed(100), now, hour), overrides: true, want: scheduledTax(taxed(100), now, hour)},
 		"not due: untaxed kept unprobed":        {cfg: on, stored: scheduledTax(untaxed, now+1, hour), want: scheduledTax(untaxed, now+1, hour)},
 		"not due: taxed kept unprobed":          {cfg: on, stored: scheduledTax(taxed(100), now+1, hour), want: scheduledTax(taxed(100), now+1, hour)},
-		"a detector's tax is probed now":        {cfg: on, stored: &TaxInfo{Token: "0xb0", SellTaxBps: uint256.NewInt(100), Checked: true, TaxCheckVersion: 1}, answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: measured(scheduledTax(taxed(100), now+hour, hour))},
+		"a detector's tax is probed now":        {cfg: on, stored: &TaxInfo{Token: "0xb0", SellTaxBps: uint256.NewInt(100), Checked: true}, answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: measured(scheduledTax(taxed(100), now+hour, hour))},
 		"due, the same taxed answer: hourly":    {cfg: on, stored: scheduledTax(taxed(100), now, hour), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: measured(scheduledTax(taxed(100), now+hour, hour))},
 		"due, the same untaxed answer: doubles": {cfg: on, stored: scheduledTax(untaxed, now, 2*hour), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: measured(scheduledTax(untaxed, now+4*hour, 4*hour))},
 		"due, untaxed at the cap stays":         {cfg: on, stored: scheduledTax(untaxed, now, day), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: measured(scheduledTax(untaxed, now+day, day))},

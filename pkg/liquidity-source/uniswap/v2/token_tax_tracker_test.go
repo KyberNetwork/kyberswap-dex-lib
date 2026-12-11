@@ -42,7 +42,6 @@ func TestPoolTracker_TaxDueIsProbed(t *testing.T) {
 	info := trackedTax(t, got.Extra)
 	require.NotNil(t, info)
 	assert.False(t, info.Checked, "no answer yet")
-	assert.Equal(t, tokentax.CheckVersion, info.TaxCheckVersion)
 	assert.Equal(t, tokentax.MinCheckInterval, info.CheckInterval)
 	assert.GreaterOrEqual(t, info.NextCheckAt, before+tokentax.MinCheckInterval)
 	assert.LessOrEqual(t, info.NextCheckAt, time.Now().Unix()+tokentax.MinCheckInterval)
@@ -51,7 +50,7 @@ func TestPoolTracker_TaxDueIsProbed(t *testing.T) {
 // A pool whose tax is not due is refreshed with no probe, its TaxInfo kept as stored.
 func TestPoolTracker_TaxNotDueIsNotProbed(t *testing.T) {
 	stored := &tokentax.TaxInfo{Token: "0x2222222222222222222222222222222222222222", Checked: true,
-		TaxCheckVersion: tokentax.CheckVersion, NextCheckAt: time.Now().Unix() + 600, CheckInterval: 7200}
+		NextCheckAt: time.Now().Unix() + 600, CheckInterval: 7200}
 	extra, err := json.Marshal(Extra{Fee: 30, FeePrecision: 10000, TaxInfo: stored})
 	require.NoError(t, err)
 	got, err := trackOnChain(t, tokentax.Config{}, string(extra),

@@ -67,7 +67,7 @@ func taxTrackedPool(extra string, native bool) (*entity.Pool, StaticExtra) {
 
 // scheduledTax is info as Track stores it, due again at at after waiting interval.
 func scheduledTax(info tokentax.TaxInfo, at, interval int64) *tokentax.TaxInfo {
-	info.TaxCheckVersion, info.NextCheckAt, info.CheckInterval = tokentax.CheckVersion, at, interval
+	info.NextCheckAt, info.CheckInterval = at, interval
 	return &info
 }
 
