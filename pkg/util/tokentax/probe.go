@@ -110,8 +110,10 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if r.Kind == VenueV2Pair && common.IsHexAddress(r.Config.QuoteSource) {
 		quoteSource = common.HexToAddress(r.Config.QuoteSource)
 	}
-	if from := common.HexToAddress(r.Config.ProbeOrigin); from != (common.Address{}) {
-		caller = originCaller{caller, from}
+	if common.IsHexAddress(r.Config.ProbeOrigin) {
+		if from := common.HexToAddress(r.Config.ProbeOrigin); from != (common.Address{}) {
+			caller = originCaller{caller, from}
+		}
 	}
 	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, probeGas, r.Block, uint8(r.Kind), r.Venue, r.Tokens,
 		big.NewInt(probeAmount), quoteSource)
