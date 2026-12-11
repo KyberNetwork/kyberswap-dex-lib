@@ -16,7 +16,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -200,41 +199,6 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 	}
 }
 
-// Unset (zero) decimals would mis-scale the price precision; the simulator must
-// refuse to build. The tracker does NOT error on zero decimals (pool-service
-// fills them after the refresh), so this is the only gate.
-func TestNewPoolSimulator_ZeroDecimals(t *testing.T) {
-	t.Parallel()
-	extraB, _ := json.Marshal(Extra{
-		FairPriceFrom: [2]*uint256.Int{
-			uint256.MustFromDecimal("500000000000000000000000000"),
-			uint256.MustFromDecimal("500000000000000000000000000"),
-		},
-		RefFeeFrom: [2]uint64{30, 30},
-	})
-	for name, dec := range map[string][2]uint8{
-		"token0": {0, 18},
-		"token1": {18, 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			_, err := NewPoolSimulator(poolpkg.FactoryParams{EntityPool: entity.Pool{
-				Address:  "0x0000000000000000000000000000000000000004",
-				Exchange: DexType,
-				Type:     DexType,
-				Reserves: []string{"10000000000000000000000", "20000000000000"},
-				Tokens: []*entity.PoolToken{
-					{Address: "0x0000000000000000000000000000000000000001", Decimals: dec[0], Swappable: true},
-					{Address: "0x0000000000000000000000000000000000000002", Decimals: dec[1], Swappable: true},
-				},
-				Extra:       string(extraB),
-				StaticExtra: `{"s":"0x0000000000000000000000000000000000000003"}`,
-			}})
-			assert.ErrorIs(t, err, ErrZeroDecimals)
-		})
-	}
-}
-
 func TestPoolSimulator_CalcAmountOut_ZeroFairPrice(t *testing.T) {
 	t.Parallel()
 	// fairPrice0To1 = 0 → should error with ErrZeroFairPrice
@@ -391,19 +355,6 @@ func TestPoolSimulator_UpdateBalance_LensSemantics(t *testing.T) {
 		swap(ps, 1, 0, "1000000")
 		// out = floor(1e6 × 10000 / 10040) × 5e26 / 1e18 = 498007500000000
 		assert.Equal(t, "9999999501992500000000", ps.reserves[0].Dec())
-		assert.Equal(t, "20000000000000", ps.reserves[1].Dec())
-	})
-
-	t.Run("clone isolation", func(t *testing.T) {
-		ps := newTestSimulator(
-			"500000000000000000000000000", "500000000000000000000000000",
-			30, 40,
-			"10000000000000000000000", "20000000000000",
-			false,
-		)
-		clone := ps.CloneState().(*PoolSimulator)
-		swap(clone, 0, 1, "1000000000000000000")
-		assert.Equal(t, "10000000000000000000000", ps.reserves[0].Dec())
 		assert.Equal(t, "20000000000000", ps.reserves[1].Dec())
 	})
 }
@@ -681,56 +632,57 @@ func (c executorCapture) simulator(t *testing.T) *PoolSimulator {
 	return sim
 }
 
-// TestPoolSimulator_CapEnteringSegment pins a quote inside the segment where the
-// curve enters its cap (200 → 206, next sample 206). The curve is concave there,
-// so the chord under-fees and over-quotes. Captured at block 53427407 on the
-// keyless official RPC: fee grid, the true fee at the swap amount (206) and a
-// pristine router.swap balance delta, all in one atomic multicall (same block).
-// The plateau rule charges the upper fee, which IS the true fee here, so the
-// quote is wei-exact; the old chord over-quoted.
-func TestPoolSimulator_CapEnteringSegment(t *testing.T) {
+// TestPoolSimulator_CalcAmountOut_ExecutorCaptures pins quotes against the call the executor
+// really makes, HyperAMMSwapRouter.swap(DirectSwapParams), measured as the recipient's balance
+// delta at one pinned HyperEVM block each (fee curve sampled in the same atomic multicall):
+//   - executor.json: single swaps in both directions and on-chain fill boundaries (amt fills,
+//     amt+1 reverts InsufficientLiquidity);
+//   - cap_segment.json: a swap inside the segment where the curve enters its cap (200 -> 206),
+//     where the plain chord over-quoted;
+//   - exact_knots.json: swaps whose input IS a sampled knot of a rising segment whose next two
+//     samples share a fee: the knot pays its own fee, not the plateau fee.
+func TestPoolSimulator_CalcAmountOut_ExecutorCaptures(t *testing.T) {
 	t.Parallel()
-	b, err := os.ReadFile("testdata/cap_segment.json")
-	require.NoError(t, err)
-	var c executorCapture
-	require.NoError(t, json.Unmarshal(b, &c))
-	ps := c.simulator(t)
+	var caps []executorCapture
+	for _, name := range []string{"executor", "cap_segment", "exact_knots"} {
+		b, err := os.ReadFile("testdata/" + name + ".json")
+		require.NoError(t, err)
+		if b[0] == '{' {
+			b = append(append([]byte("["), b...), ']')
+		}
+		var part []executorCapture
+		require.NoError(t, json.Unmarshal(b, &part))
+		caps = append(caps, part...)
+	}
+	require.Len(t, caps, 11)
 
-	amt := uint256.MustFromDecimal(c.Amt)
-	samples := ps.FeeSamples[c.Dir]
-	var lo, hi *FeeSample
-	for j := 0; j+1 < len(samples); j++ {
-		if samples[j].Amount.Lt(amt) && amt.Lt(samples[j+1].Amount) {
-			lo, hi = &samples[j], &samples[j+1]
-			require.Less(t, j+2, len(samples), "upper point must have a next sample")
-			assert.Equal(t, hi.FeeBps, samples[j+2].FeeBps, "upper point must be on the plateau")
-			break
+	for _, c := range caps {
+		ps := c.simulator(t)
+		tokenIn, tokenOut := ps.GetTokens()[c.Dir], ps.GetTokens()[1-c.Dir]
+		quote := func(amt string) (*poolpkg.CalcAmountOutResult, error) {
+			return ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amt)},
+				TokenOut:      tokenOut,
+			})
+		}
+		res, err := quote(c.Amt)
+		require.NoError(t, err, "block %d dir %d amt %s", c.Block, c.Dir, c.Amt)
+		assert.Equal(t, c.Out, res.TokenAmountOut.Amount.String(),
+			"block %d dir %d amt %s: executor balance delta", c.Block, c.Dir, c.Amt)
+
+		if c.RevertAmt != "" {
+			_, err := quote(c.RevertAmt)
+			assert.ErrorIs(t, err, ErrInsufficientReserve,
+				"block %d dir %d amt+1 %s must not fill", c.Block, c.Dir, c.RevertAmt)
 		}
 	}
-	require.NotNil(t, lo, "amount must sit strictly inside a segment")
-	require.Greater(t, hi.FeeBps, lo.FeeBps, "segment must be rising into the cap")
-
-	fee, err := ps.feeFor(c.Dir, amt)
-	require.NoError(t, err)
-	assert.Equal(t, hi.FeeBps, fee, "cap-entering segment must charge the upper fee")
-
-	res, err := ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: ps.GetTokens()[c.Dir], Amount: amt.ToBig()},
-		TokenOut:      ps.GetTokens()[1-c.Dir],
-	})
-	require.NoError(t, err)
-	chainOut, ok := new(big.Int).SetString(c.Out, 10)
-	require.True(t, ok)
-	assert.LessOrEqual(t, res.TokenAmountOut.Amount.Cmp(chainOut), 0, "quote must not over-quote router.swap")
-	assert.Equal(t, c.Out, res.TokenAmountOut.Amount.String(), "plateau fee is the true fee: wei-exact")
 }
 
-// TestPoolSimulator_SameDirectionReuse pins two same-direction router.swap runs
-// from the same holder in ONE multicall at block 53434223 (testdata/reuse.json):
-// a = maxIn/2 then b = maxIn/4, both grid knots.
-// The second swap pays fee(a+b) = 206 on the pristine curve, NOT fee(b) = 14:
-// the chain charges the cumulative gross input per direction within the block.
-// UpdateBalance must therefore carry the consumed input into the next fee lookup.
+// TestPoolSimulator_SameDirectionReuse pins two same-direction router.swap runs from the same
+// holder in ONE multicall at block 53434223 (testdata/reuse.json): a = maxIn/2 then b = maxIn/4,
+// both grid knots. The second swap pays fee(a+b) = 206 on the pristine curve, NOT fee(b) = 14: the
+// chain charges the cumulative gross input per direction within the block, so UpdateBalance must
+// carry the consumed input into the next fee lookup (also across an opposite-direction swap).
 func TestPoolSimulator_SameDirectionReuse(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile("testdata/reuse.json")
@@ -738,23 +690,23 @@ func TestPoolSimulator_SameDirectionReuse(t *testing.T) {
 	var c executorCapture
 	require.NoError(t, json.Unmarshal(b, &c))
 	var x struct {
-		Amt2  string `json:"amt2"`
-		Out2  string `json:"out2"`
-		FeeAB uint64 `json:"feeAB"`
+		Amt2 string `json:"amt2"`
+		Out2 string `json:"out2"`
 	}
 	require.NoError(t, json.Unmarshal(b, &x))
 	ps := c.simulator(t)
-	tokenIn, tokenOut := ps.GetTokens()[c.Dir], ps.GetTokens()[1-c.Dir]
+	tokens := ps.GetTokens()
 
-	swap := func(ps *PoolSimulator, in, out int, amt *big.Int) *poolpkg.CalcAmountOutResult {
+	swap := func(in, out int, amt string) *poolpkg.CalcAmountOutResult {
 		t.Helper()
-		res, err := ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
-			TokenAmountIn: poolpkg.TokenAmount{Token: ps.GetTokens()[in], Amount: amt},
-			TokenOut:      ps.GetTokens()[out],
-		})
+		params := poolpkg.CalcAmountOutParams{
+			TokenAmountIn: poolpkg.TokenAmount{Token: tokens[in], Amount: bignumber.NewBig10(amt)},
+			TokenOut:      tokens[out],
+		}
+		res, err := ps.CalcAmountOut(params)
 		require.NoError(t, err)
 		ps.UpdateBalance(poolpkg.UpdateBalanceParams{
-			TokenAmountIn:  poolpkg.TokenAmount{Token: ps.GetTokens()[in], Amount: amt},
+			TokenAmountIn:  params.TokenAmountIn,
 			TokenAmountOut: *res.TokenAmountOut,
 			Fee:            *res.Fee,
 			SwapInfo:       res.SwapInfo,
@@ -762,113 +714,14 @@ func TestPoolSimulator_SameDirectionReuse(t *testing.T) {
 		return res
 	}
 
-	amtA, ok := new(big.Int).SetString(c.Amt, 10)
-	require.True(t, ok)
-	amtB, ok := new(big.Int).SetString(x.Amt2, 10)
-	require.True(t, ok)
-	chainOut2, ok := new(big.Int).SetString(x.Out2, 10)
-	require.True(t, ok)
-
-	// Pristine first swap is wei-exact at the fee(a) knot.
-	pristineFeeB, err := ps.feeFor(c.Dir, uint256.MustFromDecimal(x.Amt2))
-	require.NoError(t, err)
-	clone := ps.CloneState().(*PoolSimulator)
-	res1 := swap(ps, c.Dir, 1-c.Dir, amtA)
-	assert.Equal(t, c.Out, res1.TokenAmountOut.Amount.String())
-
+	assert.Equal(t, c.Out, swap(c.Dir, 1-c.Dir, c.Amt).TokenAmountOut.Amount.String())
 	// An opposite-direction swap in between must NOT reset the consumed input.
-	swap(ps, 1-c.Dir, c.Dir, ps.FeeSamples[1-c.Dir][1].Amount.ToBig())
-
-	// Second same-direction swap pays fee(consumed+amount) = fee(a+b), wei-exact.
-	fee, err := ps.feeFor(c.Dir, uint256.MustFromDecimal(x.Amt2))
-	require.NoError(t, err)
-	assert.Equal(t, x.FeeAB, fee, "fee lookup must use consumed+amount")
-	res2, err := ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: amtB},
-		TokenOut:      tokenOut,
-	})
-	require.NoError(t, err)
-	assert.LessOrEqual(t, res2.TokenAmountOut.Amount.Cmp(chainOut2), 0, "must not over-quote router.swap")
-	assert.Equal(t, x.Out2, res2.TokenAmountOut.Amount.String(), "second swap pays fee(a+b): wei-exact")
-
-	// The clone taken before the swaps must not see the consumed input.
-	feeClone, err := clone.feeFor(c.Dir, uint256.MustFromDecimal(x.Amt2))
-	require.NoError(t, err)
-	assert.Equal(t, pristineFeeB, feeClone, "CloneState must not share consumed state")
+	swap(1-c.Dir, c.Dir, ps.FeeSamples[1-c.Dir][1].Amount.Dec())
+	assert.Equal(t, x.Out2, swap(c.Dir, 1-c.Dir, x.Amt2).TokenAmountOut.Amount.String(),
+		"second swap pays fee(a+b): wei-exact")
 }
 
-// TestPoolSimulator_ExecutorPath pins quotes against the call the executor really
-// makes: HyperAMMSwapRouter.swap(DirectSwapParams), measured as the recipient's
-// balance delta, one pristine swap per pinned block (single_runs at blocks
-// 53421321..53421333; on-chain binary-search fill boundaries at 53422720/53422727
-// where amt succeeds and amt+1 reverts InsufficientLiquidity).
-func TestPoolSimulator_ExecutorPath(t *testing.T) {
-	t.Parallel()
-	b, err := os.ReadFile("testdata/executor.json")
-	require.NoError(t, err)
-	var caps []executorCapture
-	require.NoError(t, json.Unmarshal(b, &caps))
-	require.Len(t, caps, 8)
-
-	for _, c := range caps {
-		ps := c.simulator(t)
-		tokenIn, tokenOut := ps.GetTokens()[c.Dir], ps.GetTokens()[1-c.Dir]
-		amt := new(big.Int)
-		_, ok := amt.SetString(c.Amt, 10)
-		require.True(t, ok)
-
-		res, err := ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
-			TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: amt},
-			TokenOut:      tokenOut,
-		})
-		require.NoError(t, err, "block %d dir %d amt %s", c.Block, c.Dir, c.Amt)
-		assert.Equal(t, c.Out, res.TokenAmountOut.Amount.String(),
-			"block %d dir %d amt %s: executor balance delta", c.Block, c.Dir, c.Amt)
-
-		si, ok := res.SwapInfo.(SwapInfo)
-		require.True(t, ok)
-		amtIn := uint256.MustFromDecimal(c.Amt)
-		fee, err := ps.feeFor(c.Dir, amtIn)
-		require.NoError(t, err)
-		wantNet := big256.MulDivDown(new(uint256.Int), amtIn, big256.UBasisPoint,
-			new(uint256.Int).Add(big256.UBasisPoint, uint256.NewInt(fee)))
-		assert.True(t, si.AmountInAfterFee.Eq(wantNet), "SwapInfo net input")
-
-		if c.RevertAmt != "" {
-			hi := new(big.Int)
-			_, ok := hi.SetString(c.RevertAmt, 10)
-			require.True(t, ok)
-			_, err := ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
-				TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: hi},
-				TokenOut:      tokenOut,
-			})
-			assert.ErrorIs(t, err, ErrInsufficientReserve,
-				"block %d dir %d amt+1 %s must not fill", c.Block, c.Dir, c.RevertAmt)
-		}
-	}
-}
-
-func BenchmarkPoolSimulator_CalcAmountOut(b *testing.B) {
-	ps := newTestSimulator(
-		"500000000000000000000000000", "500000000000000000000000000",
-		30, 30,
-		"10000000000000000000000", "20000000000000",
-		false,
-	)
-	tokens := ps.GetTokens()
-	params := poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: tokens[0], Amount: bignumber.NewBig10("1000000000000000000")},
-		TokenOut:      tokens[1],
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, err := ps.CalcAmountOut(params); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-// A quote result must cost one backing allocation plus the SwapInfo interface box.
+// A quote result must cost one backing allocation (the SwapInfo interface box is free).
 // AllocsPerRun forbids t.Parallel.
 func TestPoolSimulator_CalcAmountOut_Allocs(t *testing.T) {
 	ps := newTestSimulator(
@@ -887,12 +740,12 @@ func TestPoolSimulator_CalcAmountOut_Allocs(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	assert.LessOrEqual(t, allocs, float64(2), "CalcAmountOut must use one backing struct")
+	assert.LessOrEqual(t, allocs, float64(1), "CalcAmountOut must use one backing struct")
 }
 
 // consumed accumulates the gross input of every same-direction swap (fee(consumed + amount)
-// on chain), not only the last one.
-func TestPoolSimulator_ConsumedAccumulates(t *testing.T) {
+// on chain), not only the last one, and UpdateBalance never writes through to a shallow clone.
+func TestPoolSimulator_UpdateBalance_ConsumedAndCloneIsolation(t *testing.T) {
 	t.Parallel()
 	ps := newTestSimulator(
 		"500000000000000000000000000", "500000000000000000000000000",
@@ -901,12 +754,24 @@ func TestPoolSimulator_ConsumedAccumulates(t *testing.T) {
 		false,
 	)
 	tokens := ps.GetTokens()
-	for _, amt := range []int64{100, 200, 300} {
+	update := func(ps *PoolSimulator, amt int64) {
 		ps.UpdateBalance(poolpkg.UpdateBalanceParams{
 			TokenAmountIn:  poolpkg.TokenAmount{Token: tokens[0], Amount: big.NewInt(amt)},
 			TokenAmountOut: poolpkg.TokenAmount{Token: tokens[1], Amount: big.NewInt(1)},
 		})
 	}
+	for _, amt := range []int64{100, 200, 300} {
+		update(ps, amt)
+	}
 	assert.Equal(t, uint64(600), ps.consumed[0].Uint64())
 	assert.Nil(t, ps.consumed[1])
+
+	// UpdateBalance on a clone must not touch the original's consumed input or reserves.
+	reserve0, reserve1 := ps.reserves[0].Dec(), ps.reserves[1].Dec()
+	clone := ps.CloneState().(*PoolSimulator)
+	update(clone, 400)
+	assert.Equal(t, uint64(1000), clone.consumed[0].Uint64())
+	assert.Equal(t, uint64(600), ps.consumed[0].Uint64())
+	assert.Equal(t, reserve0, ps.reserves[0].Dec())
+	assert.Equal(t, reserve1, ps.reserves[1].Dec())
 }

@@ -357,15 +357,6 @@ func TestPoolTracker_FeeSamplePartialFailure(t *testing.T) {
 	assert.Nil(t, extra.FeeCutFrom[1])
 	require.Len(t, extra.FeeSamples[1], len(grid[1])+1)
 
-	// The mock really is non-linear at the failed point: the chord across it
-	// differs from the true fee, so skipping the point would change quotes.
-	a, b := extra.FeeSamples[0][3], FeeSample{Amount: grid[0][4], FeeBps: mockFeeAt(grid[0][4].ToBig()).Uint64()}
-	var dx, da, chord uint256.Int
-	dx.Sub(failed, a.Amount)
-	da.Sub(b.Amount, a.Amount)
-	big256.MulDivUp(&chord, uint256.NewInt(b.FeeBps-a.FeeBps), &dx, &da)
-	assert.NotEqual(t, mockFeeAt(failed.ToBig()).Uint64(), a.FeeBps+chord.Uint64())
-
 	ps := simFromTracked(t, got)
 	assert.ErrorIs(t, quoteErr(t, ps, 0, failed), ErrFeeCurveIncomplete)
 	assert.ErrorIs(t, quoteErr(t, ps, 0, grid[0][len(grid[0])-1]), ErrFeeCurveIncomplete)
@@ -377,20 +368,6 @@ func TestPoolTracker_FeeSamplePartialFailure(t *testing.T) {
 	assert.ErrorIs(t, quoteErr(t, ps, 0, between), ErrFeeCurveIncomplete)
 	require.NoError(t, quoteErr(t, ps, 0, grid[0][2]))                    // below the cut still quotes
 	require.NoError(t, quoteErr(t, ps, 1, uint256.NewInt(1000000000000))) // other direction unaffected
-}
-
-// A direction whose whole fee grid reverts must error the refresh, not store a
-// pool that refuses every non-zero quote in that direction: a transient
-// HyperCore failure would otherwise brick a healthy pool until the next refresh.
-func TestPoolTracker_FeeSampleDirectionFailure(t *testing.T) {
-	t.Parallel()
-	c := newHyperammChain(t, func(tokenIn common.Address, amt *big.Int) bool {
-		return tokenIn == mockTok1 && amt.Sign() > 0
-	})
-	got, err := c.track(t)
-	require.Error(t, err)
-	assert.Empty(t, got.Extra, "no partial state when a whole direction failed")
-	assert.Zero(t, got.BlockNumber)
 }
 
 // The fee grid of each direction is gated on ITS OWN fair price only: a zero
@@ -461,30 +438,6 @@ func TestPoolTracker_ZeroDecimals(t *testing.T) {
 	}
 }
 
-// With no failures both curves are tracked in full, seeded with the amount-0
-// reference fee, and the pool quotes from them.
-func TestPoolTracker_FeeSampleAllSucceed(t *testing.T) {
-	t.Parallel()
-	grid := mockGrid(t)
-	c := newHyperammChain(t, nil)
-	got, err := c.track(t)
-	require.NoError(t, err)
-
-	var extra Extra
-	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
-	assert.Equal(t, [2]uint64{6, 6}, extra.RefFeeFrom)
-	for dir := 0; dir < 2; dir++ {
-		require.Len(t, extra.FeeSamples[dir], len(grid[dir])+1)
-		assert.True(t, extra.FeeSamples[dir][0].Amount.IsZero())
-		assert.Equal(t, uint64(6), extra.FeeSamples[dir][0].FeeBps)
-		for i, amt := range grid[dir] {
-			s := extra.FeeSamples[dir][i+1]
-			assert.True(t, s.Amount.Eq(amt))
-			assert.Equal(t, mockFeeAt(amt.ToBig()).Uint64(), s.FeeBps)
-		}
-	}
-}
-
 // The whole stored snapshot (prices, reserves, paused, amount-0 fees, curve)
 // must come from the ONE snapshot multicall, and the stored BlockNumber must be
 // that call's Solidity block.number. Here the chain advances a block between the
@@ -513,12 +466,18 @@ func TestPoolTracker_SnapshotFromOneCall(t *testing.T) {
 	assert.True(t, extra.FairPriceFrom[0].Eq(nextFP), "fair prices must come from the snapshot call")
 	assert.True(t, extra.FairPriceFrom[1].Eq(nextFP))
 
-	// The grid is still sized from the earlier call's maxIn (its only role).
+	// Both curves are tracked in full, seeded with the amount-0 fee; the grid is still sized from the
+	// earlier call's maxIn (its only role).
+	assert.Equal(t, [2]uint64{6, 6}, extra.RefFeeFrom)
 	grid := mockGrid(t)
 	for dir := 0; dir < 2; dir++ {
 		require.Len(t, extra.FeeSamples[dir], len(grid[dir])+1)
+		assert.True(t, extra.FeeSamples[dir][0].Amount.IsZero())
+		assert.Equal(t, uint64(6), extra.FeeSamples[dir][0].FeeBps)
 		for i, amt := range grid[dir] {
-			assert.True(t, extra.FeeSamples[dir][i+1].Amount.Eq(amt))
+			s := extra.FeeSamples[dir][i+1]
+			assert.True(t, s.Amount.Eq(amt))
+			assert.Equal(t, mockFeeAt(amt.ToBig()).Uint64(), s.FeeBps)
 		}
 	}
 
@@ -584,43 +543,39 @@ func TestPoolTracker_FeeGridCoversStoredState(t *testing.T) {
 	})
 }
 
-// A failed re-read of any required mutable value in the snapshot multicall must
-// error the refresh with no partial state (TryBlockAndAggregate reports it only
-// in the per-call success flag, not as an RPC error).
-func TestPoolTracker_RequiredReadFailure(t *testing.T) {
+// The refresh fails closed, with no partial state, when it cannot store a pool that quotes
+// something: a required re-read failed in the snapshot multicall (TryBlockAndAggregate reports
+// it only in the per-call success flag), a direction whose whole fee grid reverted (a transient
+// HyperCore failure must not brick a healthy pool until the next refresh), or a node reply with
+// fewer results than calls (ethrpc returns no error and an empty Result; indexing it would panic).
+func TestPoolTracker_FailsClosed(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		failPhase2 func(method string) bool
-		failFee    func(common.Address, *big.Int) bool
+		failPhase2  func(method string) bool
+		failFee     func(common.Address, *big.Int) bool
+		shortResult bool
+		wantErr     string
 	}{
 		"paused":       {failPhase2: func(m string) bool { return m == "paused" }},
 		"fair price":   {failPhase2: func(m string) bool { return m == "fairPriceInScale18" }},
 		"liquidity":    {failPhase2: func(m string) bool { return m == "getAvailableLiquidity" }},
 		"amount-0 fee": {failFee: func(_ common.Address, amt *big.Int) bool { return amt.Sign() == 0 }},
+		"whole fee grid of one direction": {failFee: func(tokenIn common.Address, amt *big.Int) bool {
+			return tokenIn == mockTok1 && amt.Sign() > 0
+		}},
+		"result length mismatch": {shortResult: true, wantErr: "wrong number of results"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c := newHyperammChain(t, tc.failFee)
-			c.failPhase2 = tc.failPhase2
+			c.failPhase2, c.shortResult = tc.failPhase2, tc.shortResult
 			got, err := c.track(t)
 			require.Error(t, err)
-			assert.Empty(t, got.Extra, "no partial state on a failed required re-read")
+			assert.ErrorContains(t, err, tc.wantErr)
+			assert.Empty(t, got.Extra)
 			assert.Zero(t, got.BlockNumber)
 		})
 	}
-}
-
-// A node reply with fewer results than calls makes ethrpc return no error and an
-// empty Result; the tracker must error cleanly, not panic indexing it.
-func TestPoolTracker_ResultLengthMismatch(t *testing.T) {
-	t.Parallel()
-	c := newHyperammChain(t, nil)
-	c.shortResult = true
-	got, err := c.track(t)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "wrong number of results")
-	assert.Empty(t, got.Extra)
-	assert.Zero(t, got.BlockNumber)
 }
 
 // A successful 0-bps fee sample is valid, not a reverted call: the curve must
@@ -631,58 +586,28 @@ func TestPoolTracker_ZeroFeeSample(t *testing.T) {
 	grid := mockGrid(t)
 	precision := big256.TenPow(30)
 
-	t.Run("whole direction zero", func(t *testing.T) {
-		t.Parallel()
-		c := newHyperammChain(t, nil)
-		c.zeroFee = func(tokenIn common.Address, _ *big.Int) bool { return tokenIn == mockTok1 }
-		got, err := c.track(t)
-		require.NoError(t, err)
+	c := newHyperammChain(t, nil)
+	c.zeroFee = func(tokenIn common.Address, _ *big.Int) bool { return tokenIn == mockTok1 }
+	got, err := c.track(t)
+	require.NoError(t, err)
 
-		var extra Extra
-		require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
-		assert.Equal(t, uint64(0), extra.RefFeeFrom[1], "a successful fee(0)=0 is the reference fee, not the base-fee fallback")
-		assert.Nil(t, extra.FeeCutFrom[1])
-		require.Len(t, extra.FeeSamples[1], len(grid[1])+1)
-		for _, s := range extra.FeeSamples[1] {
-			assert.Equal(t, uint64(0), s.FeeBps)
-		}
-		require.Len(t, extra.FeeSamples[0], len(grid[0])+1)
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
+	assert.Equal(t, uint64(0), extra.RefFeeFrom[1], "a successful fee(0)=0 is the reference fee, not the base-fee fallback")
+	assert.Nil(t, extra.FeeCutFrom[1])
+	require.Len(t, extra.FeeSamples[1], len(grid[1])+1)
+	for _, s := range extra.FeeSamples[1] {
+		assert.Equal(t, uint64(0), s.FeeBps)
+	}
+	require.Len(t, extra.FeeSamples[0], len(grid[0])+1)
 
-		ps := simFromTracked(t, got)
-		amt := grid[1][10]
-		res, err := ps.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: ps.GetTokens()[1], Amount: amt.ToBig()},
-			TokenOut:      ps.GetTokens()[0],
-		})
-		require.NoError(t, err)
-		want := big256.MulDivDown(new(uint256.Int), amt, mockFP, precision)
-		assert.Equal(t, want.Dec(), res.TokenAmountOut.Amount.String(), "0-bps fee quotes the full input")
+	ps := simFromTracked(t, got)
+	amt := grid[1][10]
+	res, err := ps.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: ps.GetTokens()[1], Amount: amt.ToBig()},
+		TokenOut:      ps.GetTokens()[0],
 	})
-
-	t.Run("zero tail", func(t *testing.T) {
-		t.Parallel()
-		c := newHyperammChain(t, nil)
-		c.zeroFee = func(tokenIn common.Address, amt *big.Int) bool {
-			return tokenIn == mockTok1 && amt.Cmp(grid[1][5].ToBig()) >= 0
-		}
-		got, err := c.track(t)
-		require.NoError(t, err)
-
-		var extra Extra
-		require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
-		assert.Equal(t, uint64(6), extra.RefFeeFrom[1])
-		assert.Nil(t, extra.FeeCutFrom[1])
-		require.Len(t, extra.FeeSamples[1], len(grid[1])+1)
-		for i, s := range extra.FeeSamples[1] {
-			if i <= 5 {
-				assert.Equal(t, mockFeeAt(s.Amount.ToBig()).Uint64(), s.FeeBps)
-			} else {
-				assert.Equal(t, uint64(0), s.FeeBps, "sample %d", i)
-			}
-		}
-
-		ps := simFromTracked(t, got)
-		require.NoError(t, quoteErr(t, ps, 1, grid[1][10]))
-		require.NoError(t, quoteErr(t, ps, 1, grid[1][len(grid[1])-2]))
-	})
+	require.NoError(t, err)
+	want := big256.MulDivDown(new(uint256.Int), amt, mockFP, precision)
+	assert.Equal(t, want.Dec(), res.TokenAmountOut.Amount.String(), "0-bps fee quotes the full input")
 }

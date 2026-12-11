@@ -1,201 +1,81 @@
 package hyperamm
 
 import (
-	"os"
 	"testing"
 
-	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
+func newFeeSimulator() *PoolSimulator {
+	return newTestSimulator(
+		"500000000000000000000000000", "500000000000000000000000000",
+		30, 40,
+		"10000000000000000000000", "20000000000000",
+		false,
+	)
+}
+
+func samples(pts ...uint64) []FeeSample {
+	out := make([]FeeSample, 0, len(pts)/2)
+	for i := 0; i < len(pts); i += 2 {
+		out = append(out, FeeSample{Amount: uint256.NewInt(pts[i]), FeeBps: pts[i+1]})
+	}
+	return out
+}
+
+// feeFor interpolates the tracked curve between samples. The rules below each fail the
+// quote against the chain when removed (see the executor captures in pool_simulator_test.go).
 func TestPoolSimulator_feeFor(t *testing.T) {
 	t.Parallel()
-	ps := newTestSimulator(
-		"500000000000000000000000000", "500000000000000000000000000",
-		30, 40,
-		"10000000000000000000000", "20000000000000",
-		false,
-	)
-
-	// No curve tracked → refuse, never fall back to the amount-0 reference fee.
-	ps.FeeSamples[0], ps.FeeSamples[1] = nil, nil
-	_, err := ps.feeFor(0, uint256.NewInt(12345))
-	assert.ErrorIs(t, err, ErrFeeCurveIncomplete)
-	_, err = ps.feeFor(1, uint256.NewInt(12345))
-	assert.ErrorIs(t, err, ErrFeeCurveIncomplete)
-
-	ps.FeeSamples[0] = []FeeSample{
-		{Amount: uint256.NewInt(0), FeeBps: 6},
-		{Amount: uint256.NewInt(1000), FeeBps: 10},
-		{Amount: uint256.NewInt(2000), FeeBps: 20},
+	cases := map[string]struct {
+		samples []FeeSample
+		cutFrom uint64 // 0 = uncut curve
+		amount  uint64
+		want    uint64
+	}{
+		// Chord rounded UP, then to the next even fee: the chain moves in 2-bps steps.
+		"chord rounds up and to even": {samples(0, 6, 1000, 10, 2000, 20), 0, 1, 8},
+		"chord mid segment":           {samples(0, 6, 1000, 10, 2000, 20), 0, 500, 8},
+		"chord odd rounds to even":    {samples(0, 6, 1000, 10, 2000, 20), 0, 1500, 16},
+		"exact knot":                  {samples(0, 6, 1000, 10, 2000, 20), 0, 1000, 10},
+		"clamped above last sample":   {samples(0, 6, 1000, 10, 2000, 20), 0, 9999, 20},
+		// Chain-sampled amounts where the plain ceil chord is odd and BELOW the chain fee (27 < 28, 39 < 40).
+		"chain even step 28": {samples(25473274, 26, 26351663, 32, 27230052, 34, 28108441, 38, 28986829, 44), 0, 25586614, 28},
+		"chain even step 40": {samples(25473274, 26, 26351663, 32, 27230052, 34, 28108441, 38, 28986829, 44), 0, 28193446, 40},
+		// The curve is concave where it enters its cap (164 -> 192 -> 206): the segment into a plateau charges the upper fee.
+		"cap-entering segment": {samples(0, 164, 1000, 192, 2000, 206, 3000, 206), 0, 1500, 206},
+		"plateau":              {samples(0, 164, 1000, 192, 2000, 206, 3000, 206), 0, 2500, 206},
+		// The last sample of an uncut curve is NOT assumed to be a plateau: chord.
+		"rising into non-plateau tail": {samples(0, 38, 1000, 102), 0, 500, 70},
+		// Falling curve: the higher left fee.
+		"falling segment": {samples(0, 20, 1000, 10), 0, 500, 20},
+		// Cut curve: the last rising segment charges the upper fee; above the last sample the quote is refused.
+		"cut curve last segment":      {samples(0, 164, 1000, 192, 2000, 206), 3000, 1500, 206},
+		"cut curve below last":        {samples(0, 6, 1000, 10), 1500, 999, 10},
+		"cut curve at last sample":    {samples(0, 6, 1000, 10), 1500, 1000, 10},
+		"cut curve gap before cut":    {samples(0, 6, 1000, 10), 1500, 1001, 0},
+		"cut curve at cut":            {samples(0, 6, 1000, 10), 1500, 1500, 0},
+		"cut at the first grid point": {samples(0, 20), 1000, 1, 0},
+		"no curve":                    {nil, 0, 12345, 0},
 	}
-	for amt, want := range map[uint64]uint64{
-		0:    6,  // first sample
-		1:    8,  // 6 + ceil(4*1/1000) = 7, odd → next even 8
-		500:  8,  // 6 + ceil(4*500/1000)
-		999:  10, // 6 + ceil(4*999/1000)
-		1000: 10, // exact knot
-		1500: 16, // 10 + ceil(10*500/1000) = 15, odd → 16; upper knot NOT on a plateau → chord
-		2000: 20, // last knot
-		9999: 20, // clamped above the last sample
-	} {
-		got, err := ps.feeFor(0, uint256.NewInt(amt))
-		require.NoError(t, err)
-		assert.Equal(t, want, got, "amount %d", amt)
-	}
-
-	// Decreasing curve (rebalancing discount): charge the higher left fee;
-	// no chain data proves the interpolated floor is safe.
-	ps.FeeSamples[1] = []FeeSample{
-		{Amount: uint256.NewInt(0), FeeBps: 20},
-		{Amount: uint256.NewInt(1000), FeeBps: 10},
-	}
-	for amt, want := range map[uint64]uint64{0: 20, 500: 20, 1000: 10} {
-		got, err := ps.feeFor(1, uint256.NewInt(amt))
-		require.NoError(t, err)
-		assert.Equal(t, want, got, "amount %d", amt)
-	}
-
-	// Cut curve: the curve ends at the last surviving sample. Quotes above it are
-	// refused — both at/above the cut and in the unknown gap before the cut.
-	ps.FeeSamples[0] = []FeeSample{
-		{Amount: uint256.NewInt(0), FeeBps: 6},
-		{Amount: uint256.NewInt(1000), FeeBps: 10},
-	}
-	ps.FeeCutFrom[0] = uint256.NewInt(1500)
-	got, err := ps.feeFor(0, uint256.NewInt(999))
-	require.NoError(t, err)
-	assert.Equal(t, uint64(10), got)
-	got, err = ps.feeFor(0, uint256.NewInt(1000))
-	require.NoError(t, err)
-	assert.Equal(t, uint64(10), got)
-	for _, amt := range []uint64{1001, 1500, 9999} {
-		_, err = ps.feeFor(0, uint256.NewInt(amt))
-		assert.ErrorIs(t, err, ErrFeeCurveIncomplete, "amount %d", amt)
-	}
-
-	// Cut at the first grid sample (only the amount-0 point survives): every
-	// non-zero amount is refused, even below the cut.
-	ps.FeeSamples[1] = []FeeSample{{Amount: uint256.NewInt(0), FeeBps: 20}}
-	ps.FeeCutFrom[1] = uint256.NewInt(1000)
-	_, err = ps.feeFor(1, uint256.NewInt(1))
-	assert.ErrorIs(t, err, ErrFeeCurveIncomplete)
-	_, err = ps.feeFor(1, uint256.NewInt(1000))
-	assert.ErrorIs(t, err, ErrFeeCurveIncomplete)
-}
-
-// A rising segment whose upper point is on the plateau (the next sample has the
-// same fee) must charge the upper fee: the curve is concave where it enters its
-// cap (164 → 192 → 206), so the chord under-fees and over-quotes.
-func TestPoolSimulator_feeFor_CapPlateau(t *testing.T) {
-	t.Parallel()
-	ps := newTestSimulator(
-		"500000000000000000000000000", "500000000000000000000000000",
-		30, 40,
-		"10000000000000000000000", "20000000000000",
-		false,
-	)
-	ps.FeeSamples[0] = []FeeSample{
-		{Amount: uint256.NewInt(0), FeeBps: 164},
-		{Amount: uint256.NewInt(1000), FeeBps: 192},
-		{Amount: uint256.NewInt(2000), FeeBps: 206},
-		{Amount: uint256.NewInt(3000), FeeBps: 206},
-	}
-	assert.Equal(t, uint64(206), mustFee(t, ps, 0, 1500)) // cap-entering segment
-	assert.Equal(t, uint64(206), mustFee(t, ps, 0, 2500)) // flat plateau
-
-	// Rising into a NON-plateau upper point keeps the chord: the last grid sample
-	// is the 33/32 tail and the curve may still be climbing there (chain-exact fee
-	// 40 inside the last segment at executor block 53422720, old 5/4 grid).
-	ps.FeeSamples[1] = []FeeSample{
-		{Amount: uint256.NewInt(0), FeeBps: 38},
-		{Amount: uint256.NewInt(1000), FeeBps: 102},
-	}
-	assert.Equal(t, uint64(70), mustFee(t, ps, 1, 500)) // 38 + ceil(64×500/1000)
-
-	// A cut curve whose last surviving sample is the cap-entry point (the plateau sample
-	// after it failed): charge the upper fee, as on chain (testdata/cap_segment.json).
-	ps.FeeSamples[0] = ps.FeeSamples[0][:3]
-	ps.FeeCutFrom[0] = uint256.NewInt(3000)
-	assert.Equal(t, uint64(206), mustFee(t, ps, 0, 1500))
-}
-
-func mustFee(t *testing.T, ps *PoolSimulator, dir int, amt uint64) uint64 {
-	t.Helper()
-	fee, err := ps.feeFor(dir, uint256.NewInt(amt))
-	require.NoError(t, err)
-	return fee
-}
-
-// The chain fee moves in 2-bps steps: 120 fine samples inside two rising grid
-// segments per direction at block 53434105 were ALL even.
-// An odd ceil-chord value therefore under-fees; it must round up to the next even
-// fee. Both pinned amounts are chain-sampled points where the plain ceil chord
-// gives an odd fee BELOW the true fee (27 < 28 and 39 < 40).
-func TestPoolSimulator_feeFor_EvenSteps(t *testing.T) {
-	t.Parallel()
-	ps := newTestSimulator(
-		"500000000000000000000000000", "500000000000000000000000000",
-		30, 40,
-		"10000000000000000000000", "20000000000000",
-		false,
-	)
-	ps.FeeSamples[0] = []FeeSample{
-		{Amount: uint256.NewInt(25473274), FeeBps: 26},
-		{Amount: uint256.NewInt(26351663), FeeBps: 32},
-		{Amount: uint256.NewInt(27230052), FeeBps: 34},
-		{Amount: uint256.NewInt(28108441), FeeBps: 38},
-		{Amount: uint256.NewInt(28986829), FeeBps: 44}, // 33/32 tail, last sample
-	}
-	// 26 + ceil(6×113340/878389) = 27 (odd) → 28, the chain fee at 25586614.
-	assert.Equal(t, uint64(28), mustFee(t, ps, 0, 25586614))
-	// 38 + ceil(6×85005/878388) = 39 (odd) → 40, the chain fee at 28193446.
-	assert.Equal(t, uint64(40), mustFee(t, ps, 0, 28193446))
-}
-
-// An amount exactly equal to a sampled knot must pay that sample's fee: the
-// plateau and even-ceil rules apply only strictly inside a segment. Two
-// router.swap captures whose input IS a grid knot on a rising segment whose
-// next two samples share a fee (testdata/exact_knots.json, blocks 53579755 and
-// 53579757): the plateau branch charged the upper fee (206 instead of 200,
-// 8 instead of 6) and under-quoted the executor's balance delta.
-func TestPoolSimulator_feeFor_ExactKnot(t *testing.T) {
-	t.Parallel()
-	b, err := os.ReadFile("testdata/exact_knots.json")
-	require.NoError(t, err)
-	var caps []executorCapture
-	require.NoError(t, json.Unmarshal(b, &caps))
-	require.Len(t, caps, 2)
-	for _, c := range caps {
-		ps := c.simulator(t)
-		amt := uint256.MustFromDecimal(c.Amt)
-		samples := ps.FeeSamples[c.Dir]
-		k := -1
-		for j := range samples {
-			if samples[j].Amount.Eq(amt) {
-				k = j
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ps := newFeeSimulator()
+			ps.FeeSamples[0] = tc.samples
+			if tc.cutFrom != 0 {
+				ps.FeeCutFrom[0] = uint256.NewInt(tc.cutFrom)
 			}
-		}
-		require.GreaterOrEqual(t, k, 0, "block %d: amount must be a sampled knot", c.Block)
-		require.Less(t, k+2, len(samples))
-		require.Greater(t, samples[k+1].FeeBps, samples[k].FeeBps, "rising segment")
-		require.Equal(t, samples[k+1].FeeBps, samples[k+2].FeeBps, "upper point on the plateau")
-
-		fee, err := ps.feeFor(c.Dir, amt)
-		require.NoError(t, err)
-		assert.Equal(t, samples[k].FeeBps, fee, "block %d: exact knot must pay its own fee", c.Block)
-
-		res, err := ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
-			TokenAmountIn: poolpkg.TokenAmount{Token: ps.GetTokens()[c.Dir], Amount: amt.ToBig()},
-			TokenOut:      ps.GetTokens()[1-c.Dir],
+			fee, err := ps.feeFor(0, uint256.NewInt(tc.amount))
+			if tc.want == 0 {
+				assert.ErrorIs(t, err, ErrFeeCurveIncomplete)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, fee)
 		})
-		require.NoError(t, err)
-		assert.Equal(t, c.Out, res.TokenAmountOut.Amount.String(),
-			"block %d: router.swap balance delta, wei-exact", c.Block)
 	}
 }
 
