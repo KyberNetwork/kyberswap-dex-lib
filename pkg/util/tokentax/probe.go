@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/KyberNetwork/logger"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient"
@@ -45,7 +46,7 @@ const (
 
 	statusMeasured     = 0
 	statusSellReverted = 1
-	statusFailed       = 2 // the venue's transfer of the token reverted: a buy from it reverts
+	statusFailed       = 2 // the venue's transfer of the token reverted, or no measurement: no answer
 	statusVenueShort   = 3
 	statusOutOfGas     = 4
 	statusSellLocked   = 5 // the sell hit the venue's lock: not run (its rate reported is the buy rate)
@@ -109,15 +110,14 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if r.Kind == VenueV2Pair && common.IsHexAddress(r.Config.QuoteSource) {
 		quoteSource = common.HexToAddress(r.Config.QuoteSource)
 	}
+	if common.IsHexAddress(r.Config.ProbeOrigin) {
+		caller = originCaller{caller, common.HexToAddress(r.Config.ProbeOrigin)}
+	}
 	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, probeGas, r.Block, uint8(r.Kind), r.Venue, r.Tokens,
 		big.NewInt(probeAmount), quoteSource)
 	if err == nil && len(res.Taxes) == len(r.Tokens) {
 		answer, why, ok := resolve(r.Tokens, res, r.Stored, r.Kind == VenueV4PoolManager)
 		if ok {
-			if !SameRates(answer, r.Stored) && r.statusOf(answer.Token, res) == statusFailed {
-				logger.WithFields(logger.Fields{"pool": r.Pool, "token": answer.Token, "kind": r.Kind,
-					"block": r.Block}).Info("token tax: buying the token from the venue reverts, buy banned")
-			}
 			return r.measuredAt(update(r.Stored, answer, r.Now, r.Config))
 		}
 		miss = why
@@ -131,16 +131,6 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	return missed(r.Stored, miss, r.Now, r.Config)
 }
 
-// statusOf is the probe's status of token, or 0 for a token it did not probe.
-func (r Request) statusOf(token string, res probeResult) uint8 {
-	for i, t := range r.Tokens {
-		if i < len(res.Taxes) && hexutil.Encode(t[:]) == token {
-			return res.Taxes[i].Status
-		}
-	}
-	return 0
-}
-
 // statuses is the probe's status per token, for a log: ints, as bytes would log as base64.
 func statuses(res probeResult) []int {
 	out := make([]int, len(res.Taxes))
@@ -148,6 +138,18 @@ func statuses(res probeResult) []int {
 		out[i] = int(tax.Status)
 	}
 	return out
+}
+
+// originCaller sends every call from from (Config.ProbeOrigin). Comparable, as callers key the
+// node's gas cap.
+type originCaller struct {
+	ephemeral.Caller
+	from common.Address
+}
+
+func (c originCaller) CallContract(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+	msg.From = c.from
+	return c.Caller.CallContract(ctx, msg, block)
 }
 
 // blockOrZero is the block info was measured at, 0 for none.
@@ -197,8 +199,8 @@ type probeResult struct {
 
 // resolve turns the probe's result into an answer: the taxed token (the more severe of two), else
 // untaxed when every token was answered. Without one, miss says when to try again: soon when the
-// venue held too little of a token, else after a backoff (a token that ran out of gas, or every
-// token's transfer from the venue reverted: the venue, not a token, may be what fails). A stored tax
+// venue held too little of a token, else after a backoff (a token that ran out of gas, or whose
+// transfer from the venue reverted). A stored tax
 // more severe than the answer, of a token probed but not answered this run, makes it no answer: the
 // stored tax stands until its token is answered again.
 //
@@ -206,10 +208,12 @@ type probeResult struct {
 // tax tracking is quoted: a tax missed is improved on later, a wrong one misquotes every swap.
 //   - A sell that reverted (SELL_REVERTED), or that hit the lock a V4 swap runs in too (lockedInSwap:
 //     the swap pays the PoolManager inside its unlock): a 100% sell tax.
-//   - A token the venue cannot send while it sends another (FAILED): buying it reverts, a 100% buy
-//     tax, rechecked as any tax is, so buys opened later are seen.
-//   - A sell not run: a FAILED token's, one that hit a pair's lock (SELL_LOCKED: the contract
-//     reports the buy rate for it), or after a 100% buy (nothing received to sell): untaxed.
+//   - A token the venue cannot send (FAILED) is not answered: what reverted is not a buy. A pair's
+//     flash swap pays out before it is paid, which a token may refuse while a buy goes through (one
+//     that prices the pair's input on a payout); a PoolManager's take runs no swap; and the probe is
+//     a contract called from no wallet of its own. A buy that reverts for a wallet is not seen.
+//   - A sell not run: one that hit a pair's lock (SELL_LOCKED: the contract reports the buy rate
+//     for it), or after a 100% buy (nothing received to sell): untaxed.
 func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap bool) (*TaxInfo, missReason,
 	bool) {
 	var worst *TaxInfo
@@ -217,25 +221,16 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 	storedTaxed := stored != nil && isNonzeroTax(*stored) && slices.ContainsFunc(tokens, func(t common.Address) bool {
 		return hexutil.Encode(t[:]) == stored.Token
 	}) // a stored token not probed here, as an older record's, never holds the answer back
-	venueWorks := slices.ContainsFunc(res.Taxes, func(tax taxEntry) bool {
-		return tax.Status == statusMeasured || tax.Status == statusSellReverted || tax.Status == statusSellLocked
-	})
 	for i, tax := range res.Taxes {
 		if tax.Status == statusSellLocked && lockedInSwap {
 			tax.Status, tax.SellBps = statusSellReverted, bignumber.BasisPoint
 		}
 		switch tax.Status {
 		case statusMeasured, statusSellReverted, statusSellLocked:
-		case statusFailed:
-			if !venueWorks { // nor any other token: the venue, not the token, may be what fails
-				allMeasured = false
-				continue
-			}
-			tax.BuyBps = bignumber.BasisPoint // the venue sends another token, not this one
 		case statusVenueShort:
 			allMeasured, soon = false, true
 			continue
-		default: // out of gas
+		default: // FAILED or out of gas: no answer for the token
 			allMeasured = false
 			continue
 		}

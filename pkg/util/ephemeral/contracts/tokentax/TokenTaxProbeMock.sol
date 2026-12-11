@@ -39,6 +39,7 @@ contract TokenTaxProbeMock {
     uint8 public constant SELL_DRAINS_VENUE = 28; // a transfer to the venue leaves it with less than before
     uint8 public constant SELL_HITS_POOL_MANAGER = 29; // 1% both ways; a transfer to the venue unlocks feeVenue
     uint8 public constant FAKES_MEASURED_HUGE = 30; // as FAKES_MEASURED, of a received and sold past any rate
+    uint8 public constant BUY_REJECTS_UNPAID = 31; // a transfer from a pair not yet paid in the other token reverts
 
     uint8 public constant STEEP_PAIR = 248; // a V2 pair that counts a third of what is paid in, as a stable curve off its peg
     uint8 public constant EMPTY_LOCK_PAIR = 249; // a V2 pair whose lock reverts with no data, as Solidly v1's
@@ -196,6 +197,14 @@ contract TokenTaxProbeMock {
         if (toVenue && kind == SELL_REVERTS_LOCKED) revert Locked();
         require(!(toVenue && kind == SELL_REVERTS));
         require(!(fromVenue && kind == BUY_REVERTS));
+        if (fromVenue && kind == BUY_REJECTS_UNPAID) {
+            // as a token that prices the pair's input on a payout: none before a flash swap is repaid
+            TokenTaxProbeMock pair = TokenTaxProbeMock(venue);
+            (uint256 r0, uint256 r1,) = pair.getReserves();
+            bool is0 = pair.token0() == address(this);
+            address other = is0 ? pair.token1() : pair.token0();
+            require(TokenTaxProbeMock(other).balanceOf(venue) > (is0 ? r1 : r0), "Library: INSUFFICIENT_INPUT_AMOUNT");
+        }
         if (toVenue && kind == SELL_RETURNS_FALSE) return false;
         balances[msg.sender] -= value;
         if (kind == TAX_1_PERCENT || kind == SELL_HITS_LOCK || kind == SELL_HITS_POOL_MANAGER) value -= value / 100;

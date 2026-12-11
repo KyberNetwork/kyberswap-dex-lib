@@ -177,12 +177,13 @@ func TestConfigFromProperties(t *testing.T) {
 		TokenTax Config `json:"tokenTax"`
 	}
 	raw := []byte(`{"tokenTax":{"enabled":true,"minInterval":"30m","maxInterval":"12h",` +
-		`"quoteSource":"0x000000000004444c5dc75cB358380D2e3dE08A90"}}`)
+		`"quoteSource":"0x000000000004444c5dc75cB358380D2e3dE08A90","probeOrigin":"0x00000000000000000000000000000000000000f1"}}`)
 	require.NoError(t, json.Unmarshal(raw, &cfg))
 	lo, hi := cfg.TokenTax.bounds()
 	assert.Equal(t, [2]int64{1800, 43200}, [2]int64{lo, hi})
 	assert.True(t, cfg.TokenTax.On(false))
 	assert.Equal(t, "0x000000000004444c5dc75cB358380D2e3dE08A90", cfg.TokenTax.QuoteSource)
+	assert.Equal(t, "0x00000000000000000000000000000000000000f1", cfg.TokenTax.ProbeOrigin)
 	assert.NoError(t, cfg.TokenTax.Validate())
 }
 
@@ -209,6 +210,12 @@ func TestConfigFromPoolProperties(t *testing.T) {
 	assert.False(t, cfg.TokenTax.On(true))
 	assert.Equal(t, 30*time.Minute, cfg.TokenTax.MinInterval.Duration)
 	assert.Equal(t, 12*time.Hour, cfg.TokenTax.MaxInterval.Duration)
+
+	cfg = dexConfig{}
+	require.NoError(t, pool.PropertiesToStruct(map[string]any{"tokentax": map[string]any{
+		"quotesource": "0x000000000004444c5dc75cB358380D2e3dE08A90", "probeorigin": "0x00000000000000000000000000000000000000f1"}}, &cfg))
+	assert.Equal(t, "0x000000000004444c5dc75cB358380D2e3dE08A90", cfg.TokenTax.QuoteSource)
+	assert.Equal(t, "0x00000000000000000000000000000000000000f1", cfg.TokenTax.ProbeOrigin)
 }
 
 func TestConfigValidate(t *testing.T) {
@@ -217,6 +224,8 @@ func TestConfigValidate(t *testing.T) {
 	assert.NoError(t, Config{QuoteSource: "0x498581fF718922c3f8e6A244956aF099B2652b2b"}.Validate())
 	assert.Error(t, Config{QuoteSource: "0x498581fF718922c3f8e6A244956aF099B2652b2"}.Validate(), "a digit short")
 	assert.Error(t, Config{QuoteSource: "poolmanager"}.Validate())
+	assert.NoError(t, Config{ProbeOrigin: "0x00000000000000000000000000000000000000f1"}.Validate())
+	assert.Error(t, Config{ProbeOrigin: "wallet"}.Validate())
 }
 
 // moreSevere is an order: the higher of the two rates, then the sell rate, then the buy rate, so the

@@ -46,6 +46,10 @@ type Config struct {
 	// the pair unlocked (see TokenTaxProbe); empty, it flash-swaps and a sell hitting the pair's lock
 	// is not run, so its rate is untaxed (see resolve).
 	QuoteSource string `json:"quoteSource" mapstructure:"quoteSource"`
+	// ProbeOrigin is the address the probe's eth_call is sent from, so its tx.origin: a wallet's, as a
+	// swap has, where some tokens refuse the zero address. One unused, exempt from no token's fees nor
+	// barred by any; the call sets no gas price, so it pays nothing. Empty: the zero address.
+	ProbeOrigin string `json:"probeOrigin" mapstructure:"probeOrigin"`
 }
 
 // On reports whether tracking is on: Enabled when set, else byDefault. Setting only the intervals
@@ -57,10 +61,13 @@ func (c Config) On(byDefault bool) bool {
 	return *c.Enabled
 }
 
-// Validate rejects a QuoteSource that is set but no address.
+// Validate rejects a QuoteSource or a ProbeOrigin that is set but no address.
 func (c Config) Validate() error {
 	if c.QuoteSource != "" && !common.IsHexAddress(c.QuoteSource) {
 		return fmt.Errorf("tokenTax.quoteSource %q is not an address", c.QuoteSource)
+	}
+	if c.ProbeOrigin != "" && !common.IsHexAddress(c.ProbeOrigin) {
+		return fmt.Errorf("tokenTax.probeOrigin %q is not an address", c.ProbeOrigin)
 	}
 	return nil
 }

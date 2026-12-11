@@ -1,12 +1,14 @@
 package tokentax
 
 import (
+	"context"
 	"errors"
 	"math/big"
 	"testing"
 	"time"
 
 	"github.com/KyberNetwork/blockchain-toolkit/time/durationjson"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/goccy/go-json"
@@ -51,25 +53,21 @@ func TestResolve(t *testing.T) {
 		"a sell measured on a short sample replaces a stored ban": {
 			[]probedTax{probed(0, 0, 0), probed(0, 9990, 50)}, taxedAt(b, 9990, 50), 0, taxedAt(b, 9990, 10000)},
 
-		// The venue cannot send a token (FAILED): buying it reverts; its sell is never run.
-		"a token the venue cannot send beside an untaxed one (buy disabled): the buy banned, the sell untaxed": {
-			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, taxedAt(a, 10000, 0), 0, nil},
-		"a token the venue cannot send beside a taxed one: the buy ban is the more severe": {
-			[]probedTax{probed(2, 0, 0), probed(0, 100, 100)}, taxedAt(a, 10000, 0), 0, nil},
-		"a token the venue cannot send beside a sell locked: banned": {[]probedTax{probed(statusSellLocked, 300, 300), probed(2, 0, 0)},
-			taxedAt(b, 10000, 0), 0, nil},
-		"a token the venue cannot send beside a sell reverted: the sell ban, then the buy ban": {
+		// The venue cannot send a token (FAILED): no answer for it, whatever the other token did.
+		"a token the venue cannot send beside an untaxed one: no answer": {
+			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, nil, missTransient, nil},
+		"a token the venue cannot send beside a taxed one: the taxed one": {
+			[]probedTax{probed(2, 0, 0), probed(0, 100, 100)}, taxedAt(b, 100, 100), 0, nil},
+		"a token the venue cannot send beside a sell reverted: the sell ban": {
 			[]probedTax{probed(statusSellReverted, 0, 10000), probed(2, 0, 0)}, taxedAt(a, 0, 10000), 0, nil},
-		"a sell reverted shows the venue works: the token it cannot send answered, its heavier stored tax replaced": {
-			[]probedTax{probed(statusSellReverted, 0, 10000), probed(2, 0, 0)}, taxedAt(a, 0, 10000), 0, taxedAt(b, 500, 10000)},
-		"every token the venue cannot send: the venue may fail, backed off": {[]probedTax{probed(2, 0, 0), probed(2, 0, 0)},
+		"a token the venue cannot send, its tax stored: no answer, the stored tax stands": {
+			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, nil, missTransient, taxedAt(a, 300, 300)},
+		"a token the venue cannot send, its heavier tax stored beside a taxed one: no answer": {
+			[]probedTax{probed(2, 0, 0), probed(0, 100, 100)}, nil, missTransient, taxedAt(a, 500, 500)},
+		"every token the venue cannot send: no answer": {[]probedTax{probed(2, 0, 0), probed(2, 0, 0)},
 			nil, missTransient, nil},
-		"a token the venue cannot send beside one out of gas: no proof the venue works": {
-			[]probedTax{probed(2, 0, 0), probed(statusOutOfGas, 0, 0)}, nil, missTransient, nil},
 		"a token the venue cannot send beside one short: soon": {[]probedTax{probed(2, 0, 0), probed(statusVenueShort, 0, 0)},
 			nil, missSoon, nil},
-		"a token the venue cannot send, a sell stored: the buy banned, the sell untaxed": {
-			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, taxedAt(a, 10000, 0), 0, taxedAt(a, 10000, 2000)},
 
 		// A sell that hit the pair's lock (SELL_LOCKED) is not run: untaxed, never guessed nor kept.
 		"sell locked: the buy, the sell untaxed": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)},
@@ -104,12 +102,14 @@ func TestResolve(t *testing.T) {
 		assert.Equal(t, tc.miss, miss, name)
 	}
 
-	// A lone token the venue cannot send (a V4 pool of the native currency and one token): nothing
-	// shows the venue works, so no answer.
-	got, miss, ok := resolve(tokens[:1], probeResult{Taxes: []probedTax{probed(2, 0, 0)}}, nil, true)
-	assert.Nil(t, got)
-	assert.False(t, ok)
-	assert.Equal(t, missTransient, miss)
+	// A token a PoolManager cannot send beside one it measured: no answer there either (a take runs
+	// no swap), as for a lone token (a V4 pool of the native currency and one token).
+	for _, taxes := range [][]probedTax{{probed(2, 0, 0)}, {probed(2, 0, 0), probed(0, 0, 0)}} {
+		got, miss, ok := resolve(tokens[:len(taxes)], probeResult{Taxes: taxes}, nil, true)
+		assert.Nil(t, got)
+		assert.False(t, ok)
+		assert.Equal(t, missTransient, miss)
+	}
 
 	// A V4 swap runs inside its PoolManager's unlock, as the probe does: a sell hitting that lock
 	// reverts in the swap as well, so it is a ban, whatever is stored.
@@ -294,6 +294,19 @@ func TestTrack(t *testing.T) {
 		assert.Equal(t, scheduledTax(untaxed, now+hour, hour), got)
 	})
 
+	t.Run("the probe is sent from the configured origin, else the zero address", func(t *testing.T) {
+		origin := common.HexToAddress("0x00000000000000000000000000000000000000f1")
+		for want, cfg := range map[common.Address]Config{
+			origin:           {Enabled: lo.ToPtr(true), ProbeOrigin: origin.Hex()},
+			common.Address{}: on,
+		} {
+			caller := &recordingCaller{}
+			Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens, Now: now, Config: cfg})
+			require.NotEmpty(t, caller.from, "probed")
+			assert.Equal(t, want, caller.from[len(caller.from)-1])
+		}
+	})
+
 	t.Run("no caller: the stored tax, unprobed", func(t *testing.T) {
 		stored := scheduledTax(taxed(100), now, hour)
 		for _, caller := range []ephemeral.Caller{nil, (*ethclient.Client)(nil)} { // the second: an ethrpc.Client{}'s
@@ -328,9 +341,8 @@ func TestTrack(t *testing.T) {
 		"a failed call keeps a tax, hourly":     {cfg: on, stored: scheduledTax(taxed(100), now, 2*hour), answer: failed, want: scheduledTax(taxed(100), now+hour, hour)},
 		"a failed call backs off when untaxed":  {cfg: on, stored: scheduledTax(untaxed, now, 2*hour), answer: failed, want: scheduledTax(untaxed, now+4*hour, 4*hour)},
 		"a failed call on a new pool":           {cfg: on, answer: failed, want: scheduledTax(TaxInfo{}, now+hour, hour)},
-		"a reverting transfer, the other sent: the buy banned, hourly": {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(2, 0, 0)),
-			want: scheduledTax(TaxInfo{Token: "0x00000000000000000000000000000000000000b0", BuyTaxBps: uint256.NewInt(10000),
-				SellTaxBps: uint256.NewInt(0), Block: 100}, now+hour, hour)},
+		"a reverting transfer, the other sent: no answer, an hour": {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(2, 0, 0)),
+			want: scheduledTax(TaxInfo{}, now+hour, hour)},
 		"every transfer reverts: an hour":      {cfg: on, answer: probeAnswer(t, probed(2, 0, 0), probed(2, 0, 0)), want: scheduledTax(TaxInfo{}, now+hour, hour)},
 		"the venue holds too little: a minute": {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(statusVenueShort, 0, 0)), want: scheduledTax(TaxInfo{}, now+SoonCheckInterval, SoonCheckInterval)},
 		"the configured intervals": {cfg: Config{Enabled: lo.ToPtr(true), MinInterval: durationjson.Duration{Duration: 10 * time.Minute},
@@ -353,4 +365,12 @@ func TestTrack(t *testing.T) {
 			assert.Equal(t, wantCalls, node.Calls.Load())
 		})
 	}
+}
+
+// recordingCaller records the sender of every call, and answers none.
+type recordingCaller struct{ from []common.Address }
+
+func (c *recordingCaller) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big.Int) ([]byte, error) {
+	c.from = append(c.from, msg.From)
+	return nil, errors.New("no node")
 }

@@ -139,10 +139,10 @@
   },
   "pkg/util/tokentax/abi/token_tax_probe_mock.json": {
     "contract": "TokenTaxProbeMock",
-    "sha256": "e0fbc9992b3f595f319f0d52199c91b11d161a54fb0827829fb367f8037ce863",
+    "sha256": "0b15583032b66c5820b6ab0c5b681bc20ea50a063d1414cda46f7295447d0636",
     "sources": {
       "pkg/util/ephemeral/contracts/foundry.toml": "bd03126b1f48821cef861a346d2c4ac11244bfda19e52d68ca770ccafff83a7e",
-      "pkg/util/ephemeral/contracts/tokentax/TokenTaxProbeMock.sol": "d55446a928c06f20da0003f04bd20c4c1f5daaa1e0bf8f4a2a253249e44198f5"
+      "pkg/util/ephemeral/contracts/tokentax/TokenTaxProbeMock.sol": "5c80484853e75bf52ba649297bf124bf131dc854d7fb89c69dbe7f47786844f8"
     }
   }
 }

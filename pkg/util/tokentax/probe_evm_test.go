@@ -59,6 +59,7 @@ const (
 	mockSellDrainsVenue
 	mockSellHitsPoolManager
 	mockFakesMeasuredHuge
+	mockBuyRejectsUnpaid
 
 	mockSteepPair      = 248
 	mockEmptyLockPair  = 249
@@ -323,6 +324,32 @@ func TestProbeEVM(t *testing.T) {
 		e.call(quote, "mint", pm, big.NewInt(1e18))
 		e.call(venue, "setTokens", token, quote)
 		assert.Equal(t, measured{statusMeasured, 100, 100}, e.probeFunded(VenueV2Pair, venue, pm, token).at(0))
+	})
+
+	t.Run("a token refusing a pair's unpaid payout: no answer by flash swap, measured bought for real", func(t *testing.T) {
+		t.Parallel()
+		e := newEVM(t)
+		pm := e.deploy(mockPoolManager, common.Address{})
+		venue := e.deploy(mockV2Pair, common.Address{})
+		token := e.deploy(mockBuyRejectsUnpaid, venue)
+		quote := e.deploy(mockPlain, venue)
+		e.call(quote, "mint", pm, new(big.Int).Exp(big.NewInt(10), big.NewInt(30), nil))
+		e.call(venue, "setTokens", token, quote)
+		tokens := []common.Address{token, quote}
+
+		flash := e.probe(VenueV2Pair, venue, tokens...)
+		assert.Equal(t, measured{statusFailed, 0, 0}, flash.at(0))
+		assert.Equal(t, measured{statusMeasured, 0, 0}, flash.at(1))
+		got, miss, ok := resolve(tokens, flash, nil, false)
+		assert.False(t, ok, "never a buy ban")
+		assert.Nil(t, got)
+		assert.Equal(t, missTransient, miss)
+
+		funded := e.probeFunded(VenueV2Pair, venue, pm, tokens...)
+		assert.Equal(t, measured{statusMeasured, 0, 0}, funded.at(0))
+		got, _, ok = resolve(tokens, funded, nil, false)
+		assert.True(t, ok)
+		assert.Equal(t, &TaxInfo{}, got)
 	})
 
 	t.Run("a pair that will not sell for the quote paid: flash swap instead", func(t *testing.T) {
