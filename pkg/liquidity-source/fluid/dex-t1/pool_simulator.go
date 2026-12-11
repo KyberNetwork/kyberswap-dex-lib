@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -132,24 +134,35 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	syncTimestamp := s.SyncTimestamp
 	centerPrice := s.CenterPrice
 
-	tokenAmountOut, err := swapInChain(swap0To1, param.TokenAmountIn.Amount, &collateralReserves, &debtReserves,
+	b := &calcAmountOutBacking{}
+	amountOut, err := swapInChain(swap0To1, param.TokenAmountIn.Amount, &collateralReserves, &debtReserves,
 		&dexLimits, int64(tokenInDecimals), int64(tokenOutDecimals), centerPrice, syncTimestamp,
 		feeFactor, revenueCut, &chainState, s.view)
 	if err != nil {
 		return nil, err
 	}
+	big256.ToBigBacked(&b.outBI, &b.outWords, &amountOut)
 
-	if err := s.validateAmountOut(swap0To1, tokenAmountOut); err != nil {
+	if err := s.validateAmountOut(swap0To1, &b.outBI); err != nil {
 		return nil, err
 	}
 
 	// fee reported on the input token: the per-leg (1-fee) reduction, summed in adjusted input units.
-	fee := new(big.Int).Mul(param.TokenAmountIn.Amount, new(big.Int).Sub(SixDecimals, feeFactor))
-	fee.Div(fee, SixDecimals)
+	// Inputs are bounded by swapInChain's checks (amountIn <= 2^128, 0 <= feeFactor <= 1e6), so the
+	// product fits 256 bits and plain Mul/Div mirrors the checked Solidity math.
+	var amtInU, feeFactorU, feeU uint256.Int
+	amtInU.SetFromBig(param.TokenAmountIn.Amount)
+	feeFactorU.SetFromBig(feeFactor)
+	feeU.Sub(&fu1e6, &feeFactorU)
+	feeU.Mul(&feeU, &amtInU)
+	feeU.Div(&feeU, &fu1e6)
+	big256.ToBigBacked(&b.feeBI, &b.feeWords, &feeU)
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: tokenAmountOut},
-		Fee:            &pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: fee},
+	b.out = pool.TokenAmount{Token: param.TokenOut, Amount: &b.outBI}
+	b.fee = pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: &b.feeBI}
+	b.res = pool.CalcAmountOutResult{
+		TokenAmountOut: &b.out,
+		Fee:            &b.fee,
 		Gas:            defaultGas,
 		SwapInfo: SwapInfo{
 			HasNative:             s.HasNative,
@@ -158,7 +171,17 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			NewDexLimits:          dexLimits,
 			NewChainState:         chainState,
 		},
-	}, nil
+	}
+	return &b.res, nil
+}
+
+// calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one
+// allocation for it plus the SwapInfo interface box.
+type calcAmountOutBacking struct {
+	res                pool.CalcAmountOutResult
+	out, fee           pool.TokenAmount
+	outBI, feeBI       big.Int
+	outWords, feeWords [4]big.Word
 }
 
 // feeAndRevenueCut returns the on-chain fee factor (1e6 - fee) and revenueCut (1e8 base). When the

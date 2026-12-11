@@ -74,8 +74,12 @@ func swapInLegacy(swap0To1 bool, adjustedIn *big.Int, colReserves CollateralRese
 	}
 	col, debt, lim := colReserves.Clone(), debtReserves.Clone(), limits.Clone()
 	var cs *ChainState
-	return swapInChain(swap0To1, adjustedIn, &col, &debt, &lim, DexAmountsDecimals, outDecimals,
+	out, err := swapInChain(swap0To1, adjustedIn, &col, &debt, &lim, DexAmountsDecimals, outDecimals,
 		centerPrice, syncTime, SixDecimals, EightDecimals, &cs, nil)
+	if err != nil {
+		return nil, err
+	}
+	return out.ToBig(), nil
 }
 
 func getApproxCenterPriceIn(amountToSwap *big.Int, swap0To1 bool, colReserves CollateralReserves, debtReserves DebtReserves) (*big.Int, error) {
@@ -1706,6 +1710,25 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 	}
 	got := fmt.Sprintf("%x", h.Sum(nil))
 	require.Equal(t, goldenDigest, got)
+}
+
+// The CalcAmountOut result is built from one backing struct filled with big256.ToBigBacked, so the
+// result costs one allocation instead of ~7 scattered ones. Without the backing struct the total
+// allocs/op of a quote exceeds the cap and this fails. Not parallel: AllocsPerRun panics while
+// parallel tests are running.
+func TestCalcAmountOutResultOneBackingAllocation(t *testing.T) {
+	var ep entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
+	sim, err := NewPoolSimulator(ep)
+	require.NoError(t, err)
+	param := poolpkg.CalcAmountOutParams{
+		TokenAmountIn: poolpkg.TokenAmount{Token: sim.Info.Tokens[1], Amount: big.NewInt(1_000_000_000_000_000_000)},
+		TokenOut:      sim.Info.Tokens[0],
+	}
+	_, err = sim.CalcAmountOut(param)
+	require.NoError(t, err)
+	allocs := testing.AllocsPerRun(200, func() { _, _ = sim.CalcAmountOut(param) })
+	require.LessOrEqual(t, allocs, float64(52))
 }
 
 // Hot-path cost of CalcAmountOut on the wei-exact ChainState path vs the legacy path. The ChainState

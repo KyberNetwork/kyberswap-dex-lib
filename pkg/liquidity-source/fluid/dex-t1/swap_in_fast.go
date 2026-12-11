@@ -296,16 +296,16 @@ func evolveOracleU(cs *ChainState, newPrice, centerPrice *uint256.Int) {
 
 func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, debtRes *DebtReserves,
 	limits *DexLimits, inDecimals, outDecimals int64, centerPrice *big.Int, syncTime int64,
-	feeFactor, revenueCut *big.Int, cs **ChainState, view *chainView) (*big.Int, error) {
+	feeFactor, revenueCut *big.Int, cs **ChainState, view *chainView) (uint256.Int, error) {
 	var amtIn, feeF, revCut, centerU uint256.Int
 	if amountIn == nil || amountIn.Sign() < 0 || amtIn.SetFromBig(amountIn) ||
 		feeFactor == nil || feeF.SetFromBig(feeFactor) || revenueCut == nil || revCut.SetFromBig(revenueCut) ||
 		centerPrice == nil || centerU.SetFromBig(centerPrice) {
-		return nil, ErrReservesMathPanic
+		return uint256.Int{}, ErrReservesMathPanic
 	}
 	t := toAdjustU(&amtIn, inDecimals)
 	if t.Cmp(&fu1e6) < 0 || amtIn.Cmp(&fu100) < 0 || t.Cmp(&uX96) > 0 || amtIn.Cmp(&uX128) > 0 {
-		return nil, ErrAmountInTooSmall
+		return uint256.Int{}, ErrAmountInTooSmall
 	}
 
 	colReserves, debtReserves, currentLimits := *colRes, *debtRes, *limits
@@ -336,7 +336,7 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 	var colIIn, colIOut, debtIIn, debtIOut, colRealIn, colRealOut, debtRealIn, debtRealOut uint256.Int
 	if uSet(&colIIn, colIInB) || uSet(&colIOut, colIOutB) || uSet(&debtIIn, debtIInB) || uSet(&debtIOut, debtIOutB) ||
 		uSet(&colRealIn, colRealInB) || uSet(&colRealOut, colRealOutB) || uSet(&debtRealIn, debtRealInB) || uSet(&debtRealOut, debtRealOutB) {
-		return nil, ErrReservesMathPanic
+		return uint256.Int{}, ErrReservesMathPanic
 	}
 
 	colEnabled, debtEnabled := true, true
@@ -361,7 +361,7 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 	half.Add(&colIIn, &debtIIn)
 	half.Rsh(&half, 1)
 	if t.Cmp(&half) > 0 {
-		return nil, ErrSwapInLimitingAmounts
+		return uint256.Int{}, ErrSwapInLimitingAmounts
 	}
 
 	var colAmt, debtAmt uint256.Int
@@ -369,7 +369,7 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 	case colEnabled && debtEnabled:
 		a, neg, ok := swapRoutingInU(&t, &colIOut, &colIIn, &debtIOut, &debtIIn)
 		if !ok {
-			return nil, ErrReservesMathPanic
+			return uint256.Int{}, ErrReservesMathPanic
 		}
 		switch {
 		case neg || a.IsZero():
@@ -385,7 +385,7 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 	case colEnabled:
 		colAmt = t
 	default:
-		return nil, errors.New("no pools are enabled")
+		return uint256.Int{}, errors.New("no pools are enabled")
 	}
 
 	var outCol, outDebt uint256.Int
@@ -393,7 +393,7 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 		f := feeMulU(&colAmt, &feeF)
 		o, ok := getAmountOutU(&f, &colIIn, &colIOut)
 		if !ok {
-			return nil, ErrReservesMathPanic
+			return uint256.Int{}, ErrReservesMathPanic
 		}
 		outCol = o
 	}
@@ -401,7 +401,7 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 		f := feeMulU(&debtAmt, &feeF)
 		o, ok := getAmountOutU(&f, &debtIIn, &debtIOut)
 		if !ok {
-			return nil, ErrReservesMathPanic
+			return uint256.Int{}, ErrReservesMathPanic
 		}
 		outDebt = o
 	}
@@ -420,29 +420,29 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 	if debtAmt.Sign() > 0 && *cs == nil && tokenInDebt != nil {
 		var tid uint256.Int
 		if uSet(&tid, tokenInDebt) {
-			return nil, ErrReservesMathPanic
+			return uint256.Int{}, ErrReservesMathPanic
 		}
 		if paybackScaled.Cmp(&tid) > 0 {
-			return nil, ErrPaybackExceedsDebt
+			return uint256.Int{}, ErrPaybackExceedsDebt
 		}
 	}
 
 	if outCol.Cmp(&colRealOut) > 0 || outDebt.Cmp(&debtRealOut) > 0 {
-		return nil, ErrInsufficientReserve
+		return uint256.Int{}, ErrInsufficientReserve
 	}
 
 	// per-leg TokenReservesTooLow check uses the FULL (pre-revenueCut) input (main.sol L254-287).
 	if colAmt.Sign() > 0 && !verifyReservesU(swap0To1, &colRealIn, &colRealOut, &colAmt, &outCol, &centerU) {
-		return nil, ErrVerifyReservesRatiosInvalid
+		return uint256.Int{}, ErrVerifyReservesRatiosInvalid
 	}
 	if debtAmt.Sign() > 0 && !verifyReservesU(swap0To1, &debtRealIn, &debtRealOut, &debtAmt, &outDebt, &centerU) {
-		return nil, ErrVerifyReservesRatiosInvalid
+		return uint256.Int{}, ErrVerifyReservesRatiosInvalid
 	}
 
 	newPrice, err := checkSwapPriceU(swap0To1, &colIIn, &colIOut, &debtIIn, &debtIOut,
 		&depositScaled, &paybackScaled, &outCol, &outDebt, *cs, &centerU)
 	if err != nil {
-		return nil, err
+		return uint256.Int{}, err
 	}
 
 	// Liquidity operate(tokenOut): withdraw then borrow limits. With ChainState the exact user-limit
@@ -450,20 +450,20 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 	if *cs == nil {
 		var borrowable, withdrawable uint256.Int
 		if uSet(&borrowable, borrowableB) || uSet(&withdrawable, withdrawableB) {
-			return nil, ErrReservesMathPanic
+			return uint256.Int{}, ErrReservesMathPanic
 		}
 		if outCol.Cmp(&withdrawable) > 0 {
-			return nil, ErrInsufficientWithdrawable
+			return uint256.Int{}, ErrInsufficientWithdrawable
 		}
 		if outDebt.Cmp(&borrowable) > 0 {
-			return nil, ErrInsufficientBorrowable
+			return uint256.Int{}, ErrInsufficientBorrowable
 		}
 	}
 
 	var amountOutU uint256.Int
 	amountOutU.Add(&outColNative, &outDebtNative)
 	if amountOutU.IsZero() {
-		return nil, ErrInvalidAmountOut
+		return uint256.Int{}, ErrInvalidAmountOut
 	}
 
 	// ---- reserve / limit evolution (copy-on-write) ----
@@ -471,7 +471,7 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 		next, err := (*cs).evolveWithView(view, swap0To1, amountIn, depositNative.ToBig(), paybackNative.ToBig(),
 			outColNative.ToBig(), outDebtNative.ToBig())
 		if err != nil {
-			return nil, err
+			return uint256.Int{}, err
 		}
 		if next.OracleLastPrice != nil {
 			evolveOracleU(next, &newPrice, &centerU)
@@ -500,5 +500,5 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 		}
 	}
 
-	return amountOutU.ToBig(), nil
+	return amountOutU, nil
 }

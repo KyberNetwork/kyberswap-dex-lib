@@ -82,17 +82,17 @@ func TestStorageUpdateThreshold_CachedPerLiquidity(t *testing.T) {
 	client := ethrpc.New(srv.URL)
 	liq := "0x52aa899454998be5b000ad077a46bbe360f4e497"
 
-	v, err := StorageUpdateThreshold(context.Background(), client, liq)
+	v, err := StorageUpdateThreshold(context.Background(), client, liq, nil)
 	require.NoError(t, err)
 	require.Equal(t, uint64(10), v)
 	require.Equal(t, 2, calls)
 
-	v, err = StorageUpdateThreshold(context.Background(), client, liq)
+	v, err = StorageUpdateThreshold(context.Background(), client, liq, nil)
 	require.NoError(t, err)
 	require.Equal(t, uint64(10), v)
 	require.Equal(t, 2, calls, "second read must hit the process cache")
 
-	_, err = StorageUpdateThreshold(context.Background(), client, "0x1111111111111111111111111111111111111111")
+	_, err = StorageUpdateThreshold(context.Background(), client, "0x1111111111111111111111111111111111111111", nil)
 	require.NoError(t, err)
 	require.Equal(t, 4, calls, "a different Liquidity deployment is fetched again")
 }

@@ -34,14 +34,15 @@ type thresholdCacheKey struct {
 // StorageUpdateThreshold resolves the operate userModule implementation of a Liquidity deployment
 // and reads its STORAGE_UPDATE_THRESHOLD immutable, once per process per (client, Liquidity). Two
 // round trips on the first call, none afterwards. Old-module deployments (bsc) keep the threshold
-// in the config word and must not call this.
-func StorageUpdateThreshold(ctx context.Context, client *ethrpc.Client, liquidity string) (uint64, error) {
+// in the config word and must not call this. blockNumber pins both reads to the refresh head; nil
+// reads at latest (the values are deployment immutables, identical at every block).
+func StorageUpdateThreshold(ctx context.Context, client *ethrpc.Client, liquidity string, blockNumber *big.Int) (uint64, error) {
 	key := thresholdCacheKey{client, strings.ToLower(liquidity)}
 	if v, ok := storageUpdateThresholdCache.Load(key); ok {
 		return v.(uint64), nil
 	}
 	var impl common.Address
-	if _, err := client.R().SetContext(ctx).AddCall(&ethrpc.Call{
+	if _, err := client.R().SetContext(ctx).SetBlockNumber(blockNumber).AddCall(&ethrpc.Call{
 		ABI:    LiquidityModuleABI,
 		Target: liquidity,
 		Method: "getSigsImplementation",
@@ -50,7 +51,7 @@ func StorageUpdateThreshold(ctx context.Context, client *ethrpc.Client, liquidit
 		return 0, err
 	}
 	var thr *big.Int
-	if _, err := client.R().SetContext(ctx).AddCall(&ethrpc.Call{
+	if _, err := client.R().SetContext(ctx).SetBlockNumber(blockNumber).AddCall(&ethrpc.Call{
 		ABI:    LiquidityModuleABI,
 		Target: hexutil.Encode(impl[:]),
 		Method: "STORAGE_UPDATE_THRESHOLD",

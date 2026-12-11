@@ -55,12 +55,10 @@ func (t *PoolTracker) lazycall(
 
 	return &req, func(blockNumber *big.Int) (entity.Pool, error) {
 		if constants == nil {
-			constants = d.constantsReader.PoolConstants()
-			req2 := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
-			d.fetch.AddCalls(func(c *ethrpc.Call, o []any) { req2.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, constants)
-			if _, err := req2.Aggregate(); err != nil {
-				return *p, err
-			}
+			// The batch height may be an aggregate's Solidity block.number (the L1 height on
+			// Arbitrum), so never pin follow-up reads to it: rerun the whole refresh at a fresh
+			// RPC head instead of mixing two blocks' state.
+			return t.getNewPoolState(ctx, *p, poolpkg.GetNewPoolStateParams{}, overrides)
 		}
 		var err error
 		p.StaticExtra, err = dexT1.PersistConstants(p.StaticExtra, t.config.DexReservesResolver, constants)
@@ -72,7 +70,7 @@ func (t *PoolTracker) lazycall(
 			return *p, err
 		}
 		if !d.chainState.OldModule {
-			d.chainState.StorageUpdateThreshold, err = dexT1.StorageUpdateThreshold(ctx, t.ethrpcClient, constants.Liquidity)
+			d.chainState.StorageUpdateThreshold, err = dexT1.StorageUpdateThreshold(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
 			if err != nil {
 				return *p, err
 			}

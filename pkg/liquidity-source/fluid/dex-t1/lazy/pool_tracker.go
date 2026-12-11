@@ -53,25 +53,48 @@ func (t *PoolTracker) getNewPoolState(
 	_ pool.GetNewPoolStateParams,
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (entity.Pool, error) {
+	// Pin every read to the RPC head: eth_blockNumber is the L2 number on Arbitrum, unlike the
+	// multicall's Solidity block.number. A pinned block may be pruned or lag on some nodes: on
+	// failure re-read the head and rerun the whole refresh once, never mixing unpinned reads in.
+	for attempt := 0; ; attempt++ {
+		head, err := t.ethrpcClient.GetBlockNumber(ctx)
+		if err != nil {
+			return p, err
+		}
+		out, err := t.refresh(ctx, p, overrides, new(big.Int).SetUint64(head))
+		if err == nil || attempt == 1 {
+			return out, err
+		}
+		logger.WithFields(logger.Fields{"dexType": dexT1.DexType, "address": p.Address, "error": err}).
+			Warn("pinned refresh failed; retrying once at a fresh head")
+	}
+}
+
+func (t *PoolTracker) refresh(
+	ctx context.Context,
+	p entity.Pool,
+	overrides map[common.Address]gethclient.OverrideAccount,
+	blockNumber *big.Int,
+) (entity.Pool, error) {
 	d := newRPCData()
 	constants := poolConstants(p)
-	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)
+	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d, constants)
 
-	resp, err := req.Aggregate()
-	if err != nil {
+	if _, err := req.Aggregate(); err != nil {
 		logger.WithFields(logger.Fields{"dexType": dexT1.DexType, "error": err}).Error("Failed to get pool reserves")
 		return p, err
 	}
 
 	if constants == nil {
 		constants = d.constantsReader.PoolConstants()
-		req2 := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(resp.BlockNumber)
+		req2 := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 		d.fetch.AddCalls(func(c *ethrpc.Call, o []any) { req2.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, constants)
 		if _, err := req2.Aggregate(); err != nil {
 			return p, err
 		}
 	}
+	var err error
 	p.StaticExtra, err = dexT1.PersistConstants(p.StaticExtra, t.config.DexReservesResolver, constants)
 	if err != nil {
 		return p, err
@@ -81,13 +104,13 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 	if !d.chainState.OldModule {
-		d.chainState.StorageUpdateThreshold, err = dexT1.StorageUpdateThreshold(ctx, t.ethrpcClient, constants.Liquidity)
+		d.chainState.StorageUpdateThreshold, err = dexT1.StorageUpdateThreshold(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
 		if err != nil {
 			return p, err
 		}
 	}
 
-	return buildPoolState(p, d, resp.BlockNumber)
+	return buildPoolState(p, d, blockNumber)
 }
 
 type rpcData struct {
@@ -118,7 +141,7 @@ func poolConstants(p entity.Pool) *dexT1.PoolConstants {
 
 // addRPCCalls batches reserves, dexVariables2 and, when the pool's immutable constants are cached
 // in StaticExtra, every chain-state read into one aggregate. Otherwise only constantsView is added
-// and the caller reads the chain state in a second aggregate pinned to the first one's block.
+// and the caller reads the chain state in a second aggregate at the same pinned head.
 func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress, resolverAddress string, d *rpcData, constants *dexT1.PoolConstants) {
 	addFn(&ethrpc.Call{
 		ABI:    dexT1.DexReservesResolverABI,
