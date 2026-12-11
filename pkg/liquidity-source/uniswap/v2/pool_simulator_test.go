@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	tokentax "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/token-tax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 var (
@@ -871,4 +871,29 @@ func BenchmarkPoolSimulatorCalcAmountIn(b *testing.B) {
 			}
 		})
 	}
+}
+
+// A tax of 100% on the side a swap uses makes it impossible, exact-in and exact-out alike: never a
+// zero input or a division by zero.
+func TestPoolSimulator_WholeAmountTaxed(t *testing.T) {
+	t.Parallel()
+	const tokenA, tokenB = "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b", "0xff8104251e7761163fac3211ef5583fb3f8583d6"
+	sim := &PoolSimulator{
+		Pool: pool.Pool{Info: pool.PoolInfo{Address: "0x70000c1cb3ee34a7323211607ac3162665b49549",
+			Tokens: []string{tokenA, tokenB}}},
+		reserves:     []*uint256.Int{uint256.MustFromDecimal("64759685176877841920"), uint256.MustFromDecimal("2092201468546951388637")},
+		fee:          number.NewUint256("3"),
+		feePrecision: number.NewUint256("1000"),
+		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{Token: tokenB, BuyTaxBps: uint256.NewInt(10000),
+			SellTaxBps: uint256.NewInt(10000)}),
+	}
+	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: tokenA, Amount: big.NewInt(1e15)}, TokenIn: tokenB})
+	assert.ErrorIs(t, err, tokentax.ErrTokenTaxed, "selling B")
+	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: big.NewInt(1e15)}, TokenIn: tokenA})
+	assert.ErrorIs(t, err, tokentax.ErrTokenTaxed, "buying B")
+	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: tokenB, Amount: big.NewInt(1e15)}, TokenOut: tokenA})
+	assert.ErrorIs(t, err, tokentax.ErrTokenTaxed, "selling B exact-in")
 }

@@ -11,11 +11,12 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	tokentax "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/token-tax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type (
@@ -33,6 +34,9 @@ func NewPoolTracker(
 	config *Config,
 	ethrpcClient *ethrpc.Client,
 ) (*PoolTracker, error) {
+	if err := config.TokenTax.Validate(); err != nil {
+		return nil, err
+	}
 	tracker := &PoolTracker{
 		config:       config,
 		ethrpcClient: ethrpcClient,
@@ -82,15 +86,8 @@ func (d *PoolTracker) GetNewPoolState(
 		d.feeTracker.AddFeeCall(req, d.config.FactoryAddress, p.Address, &fee)
 	}
 
-	taxTracker, taxInfo := newTokenTaxTracker(d.config.ChainID, p, previousExtra)
-	if taxTracker != nil {
-		taxTracker.AddCalls(req)
-	}
-
-	var resp *ethrpc.Response
 	if !fromLogs {
-		var err error
-		resp, err = req.TryBlockAndAggregate()
+		resp, err := req.TryBlockAndAggregate()
 		if err != nil {
 			return p, err
 		}
@@ -111,16 +108,17 @@ func (d *PoolTracker) GetNewPoolState(
 		if p.BlockNumber > blockNumber.Uint64() {
 			return p, nil
 		}
-	} else if d.feeTracker != nil || taxTracker != nil {
-		var err error
-		resp, err = req.TryAggregate()
-		if err != nil {
+	} else if d.feeTracker != nil {
+		if _, err := req.TryAggregate(); err != nil {
 			return p, err
 		}
 	}
 
-	if taxTracker != nil {
-		taxInfo = taxTracker.Resolve(resp)
+	taxInfo := d.trackTokenTax(ctx, p, previousExtra, blockNumber, time.Now().Unix())
+	if d.config.ChainID == valueobject.ChainIDBSC && p.Exchange == valueobject.ExchangePancake && len(p.Tokens) == 2 {
+		taxInfo = applyFlapSellTax(ctx, d.ethrpcClient, blockNumber, p.Address,
+			[2]string{p.Tokens[0].Address, p.Tokens[1].Address},
+			[2]*big.Int{reserveData.Reserve0, reserveData.Reserve1}, taxInfo)
 	}
 
 	logger.
@@ -160,14 +158,11 @@ func (d *PoolTracker) addReservesCall(req *ethrpc.Request, p entity.Pool, out *R
 }
 
 func (d *PoolTracker) updatePool(p entity.Pool, reserveData ReserveData, fee uint64,
-	taxInfo tokentax.TaxInfo, blockNumber *big.Int) (entity.Pool, error) {
+	taxInfo *tokentax.TaxInfo, blockNumber *big.Int) (entity.Pool, error) {
 	extra := Extra{
 		Fee:          fee,
 		FeePrecision: d.config.FeePrecision,
-	}
-	if taxInfo.Checked {
-		taxInfo.TaxCheckVersion = currentTaxCheckVersion
-		extra.TaxInfo = &taxInfo
+		TaxInfo:      taxInfo,
 	}
 
 	extraBytes, err := json.Marshal(extra)

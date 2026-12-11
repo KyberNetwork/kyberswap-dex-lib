@@ -13,6 +13,7 @@ import (
 	fluiddext1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/dex-t1"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/integral"
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -29,11 +30,13 @@ func TestErrSwapAmountBelowMin(t *testing.T) {
 		"integral":    integral.ErrTR03,
 		"lo1inch":     lo1inch.ErrAmountInBelowOrderMin,
 		"order-book":  orderbook.ErrInvalidAmountIn,
+		"unipool":     unipool.ErrInsufficientOutputAmount,
 	} {
 		assert.ErrorIs(t, err, pool.ErrSwapAmountBelowMin, name)
 	}
 	// amountIn <= 0 is invalid input, not a pool minimum: retrying a larger amount is meaningless.
 	assert.NotErrorIs(t, fluiddext1.ErrInvalidAmountIn, pool.ErrSwapAmountBelowMin)
+	assert.NotErrorIs(t, unipool.ErrInvalidAmountIn, pool.ErrSwapAmountBelowMin)
 	// unfilled because orders ran out: a larger swap fails too.
 	assert.NotErrorIs(t, lo1inch.ErrCannotFulfillAmountIn, pool.ErrSwapAmountBelowMin)
 }
