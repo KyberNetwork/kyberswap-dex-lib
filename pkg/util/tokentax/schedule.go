@@ -1,9 +1,11 @@
 package tokentax
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"strconv"
 	"time"
 
 	"github.com/KyberNetwork/blockchain-toolkit/time/durationjson"
@@ -54,6 +56,57 @@ type Config struct {
 	// inside the call, so a chain that charges more to deploy code needs more: MegaETH charges 10,000
 	// gas per byte of it, about 41M for the prober, so 50M there. The node's eth_call cap bounds it.
 	ProbeGas uint64 `json:"probeGas" mapstructure:"probeGas"`
+}
+
+// UnmarshalJSON reads a Config whose flag and gas may come as strings ("true", "50000000"), as a value
+// an app sets from an environment variable does, as well as a bool and a number; an empty string is
+// unset. The intervals are durations ("1h") either way.
+func (c *Config) UnmarshalJSON(b []byte) error {
+	type plain Config
+	var raw struct {
+		plain
+		Enabled  json.RawMessage `json:"enabled"`
+		ProbeGas json.RawMessage `json:"probeGas"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*c = Config(raw.plain)
+	enabled, err := unquoted(raw.Enabled)
+	if err != nil {
+		return fmt.Errorf("tokenTax.enabled: %w", err)
+	}
+	if enabled != "" {
+		on, err := strconv.ParseBool(enabled)
+		if err != nil {
+			return fmt.Errorf("tokenTax.enabled: %w", err)
+		}
+		c.Enabled = &on
+	}
+	gas, err := unquoted(raw.ProbeGas)
+	if err != nil {
+		return fmt.Errorf("tokenTax.probeGas: %w", err)
+	}
+	if gas != "" {
+		if c.ProbeGas, err = strconv.ParseUint(gas, 10, 64); err != nil {
+			return fmt.Errorf("tokenTax.probeGas: %w", err)
+		}
+	}
+	return nil
+}
+
+// unquoted is a JSON scalar as text: a string's content, or a bool's or a number's literal; "" for
+// none or null.
+func unquoted(v json.RawMessage) (string, error) {
+	if len(v) == 0 || string(v) == "null" {
+		return "", nil
+	}
+	if v[0] == '"' {
+		var s string
+		err := json.Unmarshal(v, &s)
+		return s, err
+	}
+	return string(v), nil
 }
 
 // gas is the gas the probe is sent with: ProbeGas, else the default.

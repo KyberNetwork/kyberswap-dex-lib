@@ -7,6 +7,7 @@ import (
 	"github.com/KyberNetwork/blockchain-toolkit/time/durationjson"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -241,4 +242,35 @@ func TestMoreSevere_TokensOrderNeverDecides(t *testing.T) {
 	assert.False(t, moreSevere(sellBan, bothBanned))
 	assert.True(t, moreSevere(taxed(100, 900), taxed(900, 100)), "the same highest rate: the higher sell")
 	assert.False(t, moreSevere(taxed(300, 300), taxed(300, 300)), "the same: neither")
+}
+
+// An app sets a property from an environment variable as a string: the flag and the gas read from one
+// as from a bool and a number, and an empty one is unset.
+func TestConfigFromStrings(t *testing.T) {
+	t.Parallel()
+	var cfg struct {
+		TokenTax Config `json:"tokenTax"`
+	}
+	require.NoError(t, pool.PropertiesToStruct(map[string]any{"tokentax": map[string]any{"enabled": "false",
+		"probegas": "50000000", "mininterval": "30m", "maxinterval": "12h", "quotesource": "", "probeorigin": ""}}, &cfg))
+	assert.Equal(t, Config{Enabled: lo.ToPtr(false), ProbeGas: 50_000_000,
+		MinInterval: durationjson.Duration{Duration: 30 * time.Minute},
+		MaxInterval: durationjson.Duration{Duration: 12 * time.Hour}}, cfg.TokenTax)
+	assert.NoError(t, cfg.TokenTax.Validate())
+
+	for raw, want := range map[string]Config{
+		`{"enabled":true,"probeGas":5000000}`: {Enabled: lo.ToPtr(true), ProbeGas: 5_000_000},
+		`{"enabled":"true"}`:                  {Enabled: lo.ToPtr(true)},
+		`{"enabled":"","probeGas":""}`:        {},
+		`{"enabled":null,"probeGas":null}`:    {},
+		`{}`:                                  {},
+	} {
+		var got Config
+		require.NoError(t, json.Unmarshal([]byte(raw), &got), raw)
+		assert.Equal(t, want, got, raw)
+	}
+	for _, raw := range []string{`{"enabled":"yes"}`, `{"probeGas":"5M"}`, `{"probeGas":-1}`, `{"enabled":[]}`} {
+		var got Config
+		assert.Error(t, json.Unmarshal([]byte(raw), &got), raw)
+	}
 }
