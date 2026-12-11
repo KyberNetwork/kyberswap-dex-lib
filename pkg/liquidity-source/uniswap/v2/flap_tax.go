@@ -1,4 +1,4 @@
-package tokentax
+package uniswapv2
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 var (
@@ -33,11 +34,12 @@ func init() {
 	}
 }
 
-// ApplyFlapSellTax probes the Pool Launch sell hook against the same block as the tracked reserves.
-func ApplyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int, pair string,
-	tokens [2]string, reserves [2]*big.Int, info TaxInfo,
-) TaxInfo {
-	if block == nil || block.Sign() <= 0 || info.Token == "" {
+// applyFlapSellTax probes the Pool Launch sell hook against the same block as the tracked reserves.
+// A bump returns a copy of info; info itself is never changed.
+func applyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int, pair string,
+	tokens [2]string, reserves [2]*big.Int, info *tokentax.TaxInfo,
+) *tokentax.TaxInfo {
+	if block == nil || block.Sign() <= 0 || info == nil || info.Token == "" {
 		return info
 	}
 	pairAddress := common.HexToAddress(pair)
@@ -73,9 +75,19 @@ func ApplyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int
 		}
 
 		post := [2]*big.Int{after.Reserve0, after.Reserve1}
-		if effective := flapEffectiveSellTax(sellTax.Uint64(), reserves[i], reserves[1-i], post[i], post[1-i]); effective > sellTax.Uint64() {
-			info.BaseSellTaxBps = uint256.NewInt(sellTax.Uint64())
-			info.SellTaxBps = uint256.NewInt(effective)
+		effective := flapEffectiveSellTax(sellTax.Uint64(), reserves[i], reserves[1-i], post[i], post[1-i])
+		// effective is at least the token's sellTaxRate(). The sell is only ever raised to it: a higher
+		// rate the probe found (a sell that reverted) stands, and a lower one (a sell the probe could
+		// not run, read as 0) does not. The rate kept as the base is the probe's, which the next
+		// refresh hands back to the schedule.
+		if info.SellTaxBps == nil || info.SellTaxBps.CmpUint64(effective) < 0 {
+			bumped := *info
+			bumped.BaseSellTaxBps = new(uint256.Int)
+			if info.SellTaxBps != nil {
+				bumped.BaseSellTaxBps.Set(info.SellTaxBps)
+			}
+			bumped.SellTaxBps = uint256.NewInt(effective)
+			return &bumped
 		}
 		return info
 	}

@@ -58,9 +58,10 @@ type probe struct {
 // gasCaps caches, per Caller, its node's Cap: a client's node does not change.
 var gasCaps sync.Map
 
-// keyable reports whether c can key the maps kept per Caller or Chain: a nil or a func cannot.
+// keyable reports whether c can key the maps kept per Caller or Chain: a nil or a func cannot, nor
+// a comparable wrapper holding one (its type is comparable, its value is not).
 func keyable(c any) bool {
-	return c != nil && reflect.TypeOf(c).Comparable()
+	return c != nil && reflect.ValueOf(c).Comparable()
 }
 
 // GasCap returns the gas c's node gives one eth_call, probed once per client and kept. Nodes say

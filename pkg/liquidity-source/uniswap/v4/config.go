@@ -6,6 +6,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -35,6 +36,14 @@ type Config struct {
 	ephemeral.LensConfig
 
 	HookConfigs map[common.Address]any `json:"hookConfigs" mapstructure:"hookConfigs"`
+
+	// TokenTax tracks each pool's token transfer tax (tokentax.Track) against its PoolManager and
+	// has the simulator price it: the sell tax off the input before the swap, the buy tax off the
+	// output after it. That is how a swap runs through the executor's V4 batch, which settles the
+	// input before swapping. Pools of hooks the executor runs another way (hyfiprop, angstrom) are
+	// never taxed; a dex with an executor function of its own (euler) should not enable it. Off by
+	// default: no probe; a refresh drops the stored tax, and the simulator applies none.
+	TokenTax tokentax.Config `json:"tokenTax" mapstructure:"tokenTax"`
 }
 
 func (c *Config) poolManager() *common.Address {

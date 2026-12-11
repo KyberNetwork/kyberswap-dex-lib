@@ -223,10 +223,11 @@ func trackPool(ctx context.Context, t *testing.T, rpc *ethrpc.Client, spec poolS
 		StaticExtra: string(staticExtra),
 		Extra:       string(extra),
 	}
-	tracker := uniswapv4.NewPoolTracker(&uniswapv4.Config{
+	tracker, err := uniswapv4.NewPoolTracker(&uniswapv4.Config{
 		ChainID: valueobject.ChainIDRobinhood, DexID: uniswapv4.DexType,
 		StateViewAddress: stateView, Multicall3Address: multicall3,
 	}, rpc, nil)
+	require.NoError(t, err)
 	p, err = tracker.GetNewPoolState(ctx, p, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
 	return p

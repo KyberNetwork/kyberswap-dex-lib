@@ -1,4 +1,4 @@
-package tokentax
+package uniswapv2
 
 import (
 	"math/big"
