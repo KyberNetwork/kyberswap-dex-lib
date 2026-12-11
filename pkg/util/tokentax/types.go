@@ -27,9 +27,9 @@ type TaxInfo struct {
 	// the pool was seen at (0: unknown). It never goes back: a read behind it (a lagging node) neither
 	// probes nor moves the schedule (see Track).
 	Block uint64 `json:"block,omitempty"`
-	// SellMeasured marks a sell rate the probe measured. It is unset on a rate taken as the buy rate, or
-	// on a ban for want of a measurement, when the sell could only run in the venue's lock (see
-	// resolve), and on every record written before it existed: such a rate is never kept as measured.
+	// SellMeasured marks a sell rate the probe observed, or a stored one it kept (see resolve). It is
+	// unset on a sell not run, then untaxed, and on every record written before it existed: such a rate
+	// is never kept as measured.
 	SellMeasured bool `json:"sellMeasured,omitempty"`
 }
 

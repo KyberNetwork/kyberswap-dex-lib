@@ -48,7 +48,7 @@ type Config struct {
 	// QuoteSource is a V4 PoolManager on the dex's chain. For a V2 pair or Solidly-style pool the
 	// probe takes the pair's other token from it to buy the token for real, so that the sell runs with
 	// the pair unlocked (see TokenTaxProbe); empty, it flash-swaps and a sell hitting the pair's lock
-	// reads its rate as the buy rate.
+	// is not run, so its rate is untaxed (see resolve).
 	QuoteSource string `json:"quoteSource" mapstructure:"quoteSource"`
 }
 

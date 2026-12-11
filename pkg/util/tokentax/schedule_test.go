@@ -115,6 +115,7 @@ func TestUpdate(t *testing.T) {
 
 func TestMissed(t *testing.T) {
 	t.Parallel()
+	sellMeasured := func(info *TaxInfo) *TaxInfo { info.SellMeasured = true; return info }
 	const now, v = 1_000_000, CheckVersion
 	for name, tc := range map[string]struct {
 		stored *TaxInfo
@@ -140,6 +141,8 @@ func TestMissed(t *testing.T) {
 		"soon again backs off":          {scheduled(&TaxInfo{}, v, now, 60), missSoon, scheduled(&TaxInfo{}, v, now+120, 120)},
 		"soon backs off to the cap": {scheduled(&TaxInfo{}, v, now, 57600), missSoon,
 			scheduled(&TaxInfo{}, v, now+86400, 86400)},
+		"a measured sell keeps its mark": {scheduled(sellMeasured(taxed(100, 200)), v, now, 3600), missTransient,
+			scheduled(sellMeasured(taxed(100, 200)), v, now+3600, 3600)},
 	} {
 		var before TaxInfo
 		if tc.stored != nil {

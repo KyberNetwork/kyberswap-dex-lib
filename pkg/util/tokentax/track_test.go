@@ -66,6 +66,8 @@ func TestResolve(t *testing.T) {
 			unmeasured(b, 10000, 0), 0, nil},
 		"a token the venue cannot send beside a sell reverted: the sell ban, then the buy ban": {
 			[]probedTax{probed(statusSellReverted, 0, 10000), probed(2, 0, 0)}, taxedAt(a, 0, 10000), 0, nil},
+		"a sell reverted shows the venue works: the token it cannot send answered, its heavier stored tax replaced": {
+			[]probedTax{probed(statusSellReverted, 0, 10000), probed(2, 0, 0)}, taxedAt(a, 0, 10000), 0, taxedAt(b, 500, 10000)},
 		"every token the venue cannot send: the venue may fail, backed off": {[]probedTax{probed(2, 0, 0), probed(2, 0, 0)},
 			nil, missTransient, nil},
 		"a token the venue cannot send beside one out of gas: no proof the venue works": {
@@ -82,8 +84,10 @@ func TestResolve(t *testing.T) {
 			unmeasured(b, 400, 0), 0, nil},
 		"sell locked with no buy tax, nothing stored: untaxed": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)},
 			untaxed, 0, nil},
-		"sell locked, no buy tax, its measured tax stored: buy 0, the stored sell": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 0, 400), 0, taxedAt(b, 400, 400)},
+		"sell locked, its buy dropped to 0: the stored sell not kept, untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(b, 400, 400)},
+		"sell locked, its measured sell-only tax stored: kept": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 0, 400), 0, taxedAt(b, 0, 400)},
 		"sell locked, no buy tax, another token's tax stored: untaxed": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(a, 400, 400)},
 		"sell locked, its measured higher sell at the same buy: kept": {

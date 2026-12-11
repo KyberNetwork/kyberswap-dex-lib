@@ -48,7 +48,7 @@ const (
 	statusFailed       = 2 // the venue's transfer of the token reverted: a buy from it reverts
 	statusVenueShort   = 3
 	statusOutOfGas     = 4
-	statusSellLocked   = 5 // the sell hit the venue's lock: sell rate taken as the buy rate
+	statusSellLocked   = 5 // the sell hit the venue's lock: not run (its rate reported is the buy rate)
 )
 
 // Request is one pool's tax tracking on a refresh.
@@ -141,11 +141,11 @@ func (r Request) statusOf(token string, res probeResult) uint8 {
 	return 0
 }
 
-// statuses is the probe's status per token, for a log.
-func statuses(res probeResult) []uint8 {
-	out := make([]uint8, len(res.Taxes))
+// statuses is the probe's status per token, for a log: ints, as bytes would log as base64.
+func statuses(res probeResult) []int {
+	out := make([]int, len(res.Taxes))
 	for i, tax := range res.Taxes {
-		out[i] = tax.Status
+		out[i] = int(tax.Status)
 	}
 	return out
 }
@@ -210,7 +210,7 @@ type probeResult struct {
 //     tax, rechecked as any tax is, so buys opened later are seen.
 //   - A sell not run: a FAILED token's, one that hit a pair's lock (SELL_LOCKED: the contract
 //     reports the buy rate for it), or after a 100% buy (nothing received to sell). The token's
-//     measured stored sell rate stands while its buy rate is unchanged or none (a sell-only tax);
+//     measured stored sell rate stands while its buy rate is unchanged (a sell-only tax included);
 //     else the sell is untaxed. Only a sell observed, or such a stored one, is SellMeasured.
 func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap bool) (*TaxInfo, missReason,
 	bool) {
@@ -247,8 +247,7 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 		measured := tax.Status == statusSellReverted || tax.Status == statusMeasured && buy.Lt(big256.UBasisPoint)
 		if !measured {
 			sell.Clear()
-			if isStored && stored.SellMeasured && !bpsOf(stored.SellTaxBps).IsZero() &&
-				(buy.IsZero() || buy.Eq(bpsOf(stored.BuyTaxBps))) {
+			if isStored && stored.SellMeasured && !bpsOf(stored.SellTaxBps).IsZero() && buy.Eq(bpsOf(stored.BuyTaxBps)) {
 				sell.Set(stored.SellTaxBps)
 				measured = true
 			}
