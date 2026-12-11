@@ -94,6 +94,32 @@ func TestTrackTokenTax(t *testing.T) {
 		assert.Same(t, stored, tracker.trackTokenTax(t.Context(), p, Extra{TaxInfo: stored}, block, now))
 		assert.Zero(t, calls.Load())
 	})
+
+	// A Flap bump stored (sell 463 over the token's own 300) is undone before Track: kept as the base
+	// rate when not due, and compared as it when due, so an unchanged tax still backs off.
+	flapBumped := func(nextCheckAt int64) *tokentax.TaxInfo {
+		return &tokentax.TaxInfo{Token: token1, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(463),
+			BaseSellTaxBps: uint256.NewInt(300), NextCheckAt: nextCheckAt, CheckInterval: 3600, Block: 70}
+	}
+
+	t.Run("a Flap bump stored, not due: the base sell tax, unprobed", func(t *testing.T) {
+		tracker, calls, _ := taxProbeTracker(t, tokentax.Config{})
+		stored := flapBumped(now + 1)
+		got := tracker.trackTokenTax(t.Context(), p, Extra{TaxInfo: stored}, block, now)
+		assert.Equal(t, uint64(300), got.SellTaxBps.Uint64())
+		assert.Nil(t, got.BaseSellTaxBps)
+		assert.Zero(t, calls.Load())
+		assert.Equal(t, uint64(463), stored.SellTaxBps.Uint64(), "the stored record is not changed")
+	})
+
+	t.Run("a Flap bump stored, due, the same base tax: the wait doubles", func(t *testing.T) {
+		tracker, calls, _ := taxProbeTracker(t, tokentax.Config{},
+			probedTax{0, big.NewInt(0), big.NewInt(0)}, probedTax{0, big.NewInt(0), big.NewInt(300)})
+		got := tracker.trackTokenTax(t.Context(), p, Extra{TaxInfo: flapBumped(now)}, block, now)
+		assert.Equal(t, int32(1), calls.Load())
+		assert.Equal(t, uint64(300), got.SellTaxBps.Uint64())
+		assert.Equal(t, int64(7200), got.CheckInterval)
+	})
 }
 
 // A dex's properties decode into Config as a config loader gives them (lowercased keys, durations as

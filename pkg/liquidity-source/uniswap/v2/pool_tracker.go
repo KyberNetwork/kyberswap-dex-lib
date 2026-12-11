@@ -16,6 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type (
@@ -114,6 +115,11 @@ func (d *PoolTracker) GetNewPoolState(
 	}
 
 	taxInfo := d.trackTokenTax(ctx, p, previousExtra, blockNumber, time.Now().Unix())
+	if d.config.ChainID == valueobject.ChainIDBSC && p.Exchange == valueobject.ExchangePancake && len(p.Tokens) == 2 {
+		taxInfo = applyFlapSellTax(ctx, d.ethrpcClient, blockNumber, p.Address,
+			[2]string{p.Tokens[0].Address, p.Tokens[1].Address},
+			[2]*big.Int{reserveData.Reserve0, reserveData.Reserve1}, taxInfo)
+	}
 
 	logger.
 		WithFields(

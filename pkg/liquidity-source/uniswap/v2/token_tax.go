@@ -30,13 +30,20 @@ var taxOnByDefault = map[valueobject.ChainID]bool{
 }
 
 // trackTokenTax returns the pool's TaxInfo for the Extra of this refresh (tokentax.Track): both
-// tokens, measured against the pair itself at block.
+// tokens, measured against the pair itself at block. A stored Flap bump is undone first: the
+// schedule compares the probe with the token's own rates, and the bump is applied again after.
 func (d *PoolTracker) trackTokenTax(ctx context.Context, p entity.Pool, extra Extra, block *big.Int,
 	now int64) *tokentax.TaxInfo {
 	if !d.config.TokenTax.On(taxOnByDefault[d.config.ChainID]) || len(p.Tokens) != 2 {
 		return nil
 	}
-	return tokentax.Track(ctx, d.ethrpcClient.GetETHClient(), tokentax.Request{Pool: p.Address, Stored: extra.TaxInfo,
+	stored := extra.TaxInfo
+	if stored != nil && stored.BaseSellTaxBps != nil {
+		base := *stored
+		base.SellTaxBps, base.BaseSellTaxBps = stored.BaseSellTaxBps, nil
+		stored = &base
+	}
+	return tokentax.Track(ctx, d.ethrpcClient.GetETHClient(), tokentax.Request{Pool: p.Address, Stored: stored,
 		Kind: tokentax.VenueV2Pair, Venue: common.HexToAddress(p.Address),
 		Tokens: []common.Address{common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)},
 		Block:  block, Now: now, Config: d.config.TokenTax})

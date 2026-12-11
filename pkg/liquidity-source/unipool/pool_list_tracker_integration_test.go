@@ -2,416 +2,374 @@ package unipool
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	_ "embed"
+	"encoding/json"
+	"errors"
+	"io"
 	"math/big"
-	"os"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/goccy/go-json"
-	"github.com/stretchr/testify/suite"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-//go:embed abis/UniPoolQuoter.json
-var quoterABIJsonForTest []byte
-
-// Live RPC integration tests against UniPool on Arbitrum.
-//
-// These tests follow the repo convention (cf. ekubo, nabla): they are committed
-// to the package but skipped when the CI env var is set (test.SkipCI), so they
-// run only on developer machines. To target a private RPC (Alchemy etc.), set:
-//
-//	export ARBITRUM_RPC_URL="https://arb-mainnet.g.alchemy.com/v2/<KEY>"
-//
-// Default falls back to KyberSwap's public Arbitrum endpoint.
+// Live checks of the lister, the tracker and the simulator against the deployed arbitrum pairs, skipped on CI.
+// They need ARBITRUM_RPC_URL (an archive node). The oracle is the pair itself: pair.swap run by eth_call at the
+// block the tracker read, from a caller whose swap callback reverts with a marker once every check of the swap
+// passed (UniPoolPairSwap.swap runs them all before it calls back for the input).
+// The UniPoolQuoter is not one: it applies neither the spread check nor the borrowed cap.
 
 const (
-	arbitrumDefaultRPC     = "https://arbitrum-rpc.kyberswap.com"
-	arbitrumMulticall3     = "0xcA11bde05977b3631167028862bE2a173976CA11"
+	// arbitrumMulticall2 is the multicall pool-service reads arbitrum with: its block.number is the L2 block.
+	arbitrumMulticall2     = "0x7eCfBaa8742fDf5756DAC92fbc8b90a19b8815bF"
 	uniPoolArbFactoryAddr  = "0xa88216E6Cf409a25c719234C4817628Ae406b6A7"
-	uniPoolArbQuoterAddr   = "0xc264944e9e7073f8f98fef7338cda973914fca44"
 	uniPoolArbWETHUSDTPair = "0x6Ce2b09bB578137130E17A0476a6adcf0ac7b0da"
 	uniPoolArbEVUSDTPair   = "0xfa896ef9659ea0dcf42c751e2b1f78f626fe8f56"
 	arbWETHAddr            = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
 	arbUSDTAddr            = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9"
+
+	// swapCallerCode is the runtime of the caller of the swap probe: supportsInterface(id) is id != 0xffffffff,
+	// so the pair calls it back (ERC165Checker), and every other call reverts with swapAccepted.
+	swapCallerCode = "0x60003560e01c6301ffc9a714601f5763acce97ed60e01b60005260046000fd5b60043560e01c63ffffffff1415" +
+		"60005260206000f3"
+	swapAccepted = "0xacce97ed"
+	// revertAll is the runtime of a vault upgraded to UniPoolPause for every call a swap or the tracker makes:
+	// UniPoolPause has no other function than its upgrade and ownership, and no fallback.
+	revertAll = "0x60006000fd"
 )
 
-type PoolListTrackerIntegrationSuite struct {
-	suite.Suite
+var swapCaller = common.HexToAddress("0x00000000000000000000000000000000acce97ed")
 
-	client  *ethrpc.Client
-	lister  *PoolsListUpdater
-	tracker *PoolTracker
+const swapProbeABIJSON = `[{"type":"function","name":"swap","inputs":[{"name":"params","type":"tuple","components":[
+ {"name":"amountIn","type":"uint128"},{"name":"amountOut","type":"uint128"},{"name":"isToken0Out","type":"bool"},
+ {"name":"to","type":"address"},{"name":"callBackData","type":"bytes"}]}],"outputs":[],"stateMutability":"nonpayable"}]`
+
+type swapParamsABI struct {
+	AmountIn     *big.Int
+	AmountOut    *big.Int
+	IsToken0Out  bool
+	To           common.Address
+	CallBackData []byte
 }
 
-func (ts *PoolListTrackerIntegrationSuite) SetupSuite() {
-	rpcURL := os.Getenv("ARBITRUM_RPC_URL")
-	if rpcURL == "" {
-		rpcURL = arbitrumDefaultRPC
+// pairRevert is the selector of a UniPoolPair custom error.
+func pairRevert(name string) string {
+	return hexutil.Encode(crypto.Keccak256([]byte(name + "()"))[:4])
+}
+
+// revertOf is the revert the pair answers a swap with when the simulator returns err.
+func revertOf(err error) string {
+	switch {
+	case errors.Is(err, ErrExcessiveSpread):
+		return pairRevert("UniPoolPairExcessiveSpread")
+	case errors.Is(err, ErrInsufficientSwapLiquidity):
+		return pairRevert("UniPoolPairInsufficientSwapLiquidity")
+	case errors.Is(err, ErrInvalidK):
+		return pairRevert("UniPoolPairInvalidK")
+	case errors.Is(err, ErrInsufficientOutputAmount):
+		return pairRevert("UniPoolPairInvalidAmount")
+	case errors.Is(err, ErrVaultPaused):
+		return "0x"
 	}
-	rpcClient := ethrpc.New(rpcURL).
-		SetMulticallContract(common.HexToAddress(arbitrumMulticall3))
-	ts.client = rpcClient
+	return ""
+}
 
-	cfg := &Config{
-		DexID:          DexType,
-		FactoryAddress: uniPoolArbFactoryAddr,
-		NewPoolLimit:   50,
+// stateOverride makes every eth_call it carries see code at the given addresses, as the node runs them.
+type stateOverride map[common.Address]string
+
+// RoundTrip adds the override to every eth_call of the request.
+func (o stateOverride) RoundTrip(req *http.Request) (*http.Response, error) {
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
 	}
-	ts.lister = NewPoolsListUpdater(cfg, rpcClient)
-
-	tracker, err := NewPoolTracker(cfg, rpcClient)
-	ts.Require().NoError(err)
-	ts.tracker = tracker
-}
-
-// TestListPools_ReturnsNonEmptyBatch verifies the factory pagination path.
-func (ts *PoolListTrackerIntegrationSuite) TestListPools_ReturnsNonEmptyBatch() {
-	pools, meta, err := ts.lister.GetNewPools(context.Background(), nil)
-	ts.Require().NoError(err)
-	ts.Require().NotEmpty(pools, "factory should expose at least one pair")
-	ts.Require().NotEmpty(meta, "metadata should advance offset")
-
-	for i, p := range pools {
-		ts.Require().NotEmptyf(p.Address, "pool[%d].Address empty", i)
-		ts.Require().Equalf(2, len(p.Tokens), "pool[%d] must have 2 tokens", i)
-		ts.Require().NotEmptyf(p.Tokens[0].Address, "pool[%d].Tokens[0] empty", i)
-		ts.Require().NotEmptyf(p.Tokens[1].Address, "pool[%d].Tokens[1] empty", i)
-		ts.Require().Equalf(DexType, p.Type, "pool[%d].Type", i)
-		ts.Require().Equalf(DexType, p.Exchange, "pool[%d].Exchange", i)
-
-		// StaticExtra should embed our factory address.
-		ts.Require().Containsf(strings.ToLower(p.StaticExtra),
-			strings.ToLower(uniPoolArbFactoryAddr),
-			"pool[%d].StaticExtra missing factory address", i)
+	accounts := map[string]map[string]string{}
+	for address, code := range o {
+		accounts[hexutil.Encode(address[:])] = map[string]string{"code": code}
 	}
-}
-
-// TestListPools_PaginationAdvances verifies metadata-driven incremental paging.
-// On a small factory we may exhaust everything in the first call; in that case
-// the second call returns 0 pools and the offset must stay (not regress).
-func (ts *PoolListTrackerIntegrationSuite) TestListPools_PaginationAdvances() {
-	pools1, meta1, err := ts.lister.GetNewPools(context.Background(), nil)
-	ts.Require().NoError(err)
-	ts.Require().NotEmpty(pools1)
-
-	pools2, meta2, err := ts.lister.GetNewPools(context.Background(), meta1)
-	ts.Require().NoError(err)
-
-	if len(pools2) > 0 {
-		// More pages exist: first address must change AND metadata must advance.
-		ts.Require().NotEqual(pools1[0].Address, pools2[0].Address,
-			"pagination should advance, got the same first pool twice")
-		ts.Require().NotEqualf(string(meta1), string(meta2),
-			"metadata must advance when new pools are returned")
-	} else {
-		// Factory exhausted: metadata must NOT regress (offset stays put).
-		var m1, m2 PoolsListUpdaterMetadata
-		ts.Require().NoError(json.Unmarshal(meta1, &m1))
-		ts.Require().NoError(json.Unmarshal(meta2, &m2))
-		ts.Require().Equalf(m1.Offset, m2.Offset,
-			"empty second batch must leave offset unchanged, got %d -> %d",
-			m1.Offset, m2.Offset)
+	override, err := json.Marshal(accounts)
+	if err != nil {
+		return nil, err
 	}
-}
-
-// TestTrackWETHUSDT verifies the tracker populates Extra on a live pair with
-// reserves > 0. WETH/USDT on Arbitrum should always have liquidity.
-func (ts *PoolListTrackerIntegrationSuite) TestTrackWETHUSDT() {
-	updated, err := ts.tracker.GetNewPoolState(
-		context.Background(),
-		entity.Pool{
-			Address:  uniPoolArbWETHUSDTPair,
-			Type:     DexType,
-			Reserves: entity.PoolReserves{"0", "0"},
-			Tokens: []*entity.PoolToken{
-				{Address: arbWETHAddr, Swappable: true},
-				{Address: arbUSDTAddr, Swappable: true},
-			},
-		},
-		pool.GetNewPoolStateParams{},
-	)
-	ts.Require().NoError(err)
-
-	var extra Extra
-	ts.Require().NoError(json.Unmarshal([]byte(updated.Extra), &extra))
-
-	ts.assertNonZeroReserves(extra, "WETH/USDT")
-	ts.assertValidExtra(extra, "WETH/USDT")
-
-	// pool.Reserves slice should also reflect the on-chain reserves.
-	ts.Require().Equal(extra.Reserve0.String(), string(updated.Reserves[0]))
-	ts.Require().Equal(extra.Reserve1.String(), string(updated.Reserves[1]))
-
-	// The simulator should accept this snapshot and quote a small swap.
-	sim, err := NewPoolSimulator(updated)
-	ts.Require().NoError(err)
-
-	// 0.001 WETH (1e15) in -> some USDT out.
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: arbWETHAddr, Amount: big.NewInt(1e15)},
-		TokenOut:      arbUSDTAddr,
-	})
-	ts.Require().NoError(err)
-	ts.Require().NotNil(res.TokenAmountOut)
-	ts.Require().Equal(1, res.TokenAmountOut.Amount.Sign(), "amountOut must be > 0")
-	ts.T().Logf("[WETH/USDT] quote: 1e15 WETH -> %s USDT (gas=%d)",
-		res.TokenAmountOut.Amount.String(), res.Gas)
-}
-
-// TestTrackEVUSDT verifies the tracker on the second known pair. EV/USDT may
-// have lower or zero liquidity depending on the moment — we only assert
-// structural validity, not reserve values.
-func (ts *PoolListTrackerIntegrationSuite) TestTrackEVUSDT() {
-	updated, err := ts.tracker.GetNewPoolState(
-		context.Background(),
-		entity.Pool{
-			Address:  uniPoolArbEVUSDTPair,
-			Type:     DexType,
-			Reserves: entity.PoolReserves{"0", "0"},
-		},
-		pool.GetNewPoolStateParams{},
-	)
-	ts.Require().NoError(err)
-
-	var extra Extra
-	ts.Require().NoError(json.Unmarshal([]byte(updated.Extra), &extra))
-
-	ts.assertValidExtra(extra, "EV/USDT")
-	ts.T().Logf("[EV/USDT] reserve0=%s reserve1=%s priceDecay=%d lastUpdate=%d fees=(%d+%d)",
-		extra.Reserve0, extra.Reserve1,
-		extra.PriceDecay, extra.LastUpdateTimestamp,
-		extra.FeeLpBps, extra.FeePoolBps)
-}
-
-// TestEndToEnd_QuoteFromListedPool exercises the full lifecycle: discover via
-// the lister, refresh via the tracker, build a simulator, run a quote.
-func (ts *PoolListTrackerIntegrationSuite) TestEndToEnd_QuoteFromListedPool() {
-	pools, _, err := ts.lister.GetNewPools(context.Background(), nil)
-	ts.Require().NoError(err)
-
-	var found *entity.Pool
-	for i := range pools {
-		if strings.EqualFold(pools[i].Address, uniPoolArbWETHUSDTPair) {
-			found = &pools[i]
-			break
+	// rewrite adds the override as the third parameter of an eth_call
+	rewrite := func(raw json.RawMessage) (json.RawMessage, error) {
+		var q map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return nil, err
 		}
+		var params []json.RawMessage
+		if string(q["method"]) != `"eth_call"` || json.Unmarshal(q["params"], &params) != nil || len(params) != 2 {
+			return raw, nil
+		}
+		if q["params"], err = json.Marshal(append(params, override)); err != nil {
+			return nil, err
+		}
+		return json.Marshal(q)
 	}
-	if found == nil {
-		// WETH/USDT may be past the first page; fetch more pages until we hit it.
-		meta, _ := json.Marshal(PoolsListUpdaterMetadata{Offset: ts.lister.config.NewPoolLimit})
-		for round := 0; round < 5 && found == nil; round++ {
-			next, m, err := ts.lister.GetNewPools(context.Background(), meta)
-			ts.Require().NoError(err)
-			if len(next) == 0 {
-				break
+	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
+		var reqs []json.RawMessage
+		if err := json.Unmarshal(body, &reqs); err != nil {
+			return nil, err
+		}
+		for i := range reqs {
+			if reqs[i], err = rewrite(reqs[i]); err != nil {
+				return nil, err
 			}
-			for i := range next {
-				if strings.EqualFold(next[i].Address, uniPoolArbWETHUSDTPair) {
-					found = &next[i]
-					break
+		}
+		body, err = json.Marshal(reqs)
+	} else {
+		body, err = rewrite(body)
+	}
+	if err != nil {
+		return nil, err
+	}
+	req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	return testutil.RetryOn429{}.RoundTrip(req)
+}
+
+// liveArbitrum is a connection to arbitrum through ArbMulticall2, every eth_call seeing override.
+type liveArbitrum struct {
+	t        *testing.T
+	live     *testutil.LiveClient
+	client   *ethrpc.Client
+	override stateOverride
+}
+
+func dialArbitrum(t *testing.T, multicall string, override stateOverride) *liveArbitrum {
+	t.Helper()
+	url := testutil.LiveURL(t, "ARBITRUM_RPC_URL")
+	var transport http.RoundTripper = testutil.RetryOn429{}
+	if override != nil {
+		transport = override
+	}
+	live := testutil.DialLiveVia(t, url, transport)
+	return &liveArbitrum{t: t, live: live,
+		client: ethrpc.NewWithClient(live.Eth).SetMulticallContract(common.HexToAddress(multicall)), override: override}
+}
+
+func (a *liveArbitrum) tracker() *PoolTracker {
+	tracker, err := NewPoolTracker(&Config{DexID: DexType, FactoryAddress: uniPoolArbFactoryAddr}, a.client)
+	require.NoError(a.t, err)
+	return tracker
+}
+
+// listedPool is pair as the lister lists it.
+func (a *liveArbitrum) listedPool(pair string) entity.Pool {
+	lister, err := NewPoolsListUpdater(&Config{DexID: DexType, FactoryAddress: uniPoolArbFactoryAddr,
+		NewPoolLimit: 1}, a.client)
+	require.NoError(a.t, err)
+	pools, err := lister.initPools(context.Background(), []common.Address{common.HexToAddress(pair)})
+	require.NoError(a.t, err)
+	return pools[0]
+}
+
+// swapRevert runs pair.swap(amountIn, amountOut) at block from swapCaller: swapAccepted when every check of the
+// swap passed, else what the pair reverted with.
+func (a *liveArbitrum) swapRevert(pair string, block uint64, isToken0Out bool, amountIn, amountOut *big.Int) string {
+	probe, err := abi.JSON(strings.NewReader(swapProbeABIJSON))
+	require.NoError(a.t, err)
+	data, err := probe.Pack("swap", swapParamsABI{AmountIn: amountIn, AmountOut: amountOut,
+		IsToken0Out: isToken0Out, To: swapCaller, CallBackData: []byte{}})
+	require.NoError(a.t, err)
+	to := common.HexToAddress(pair)
+	overrides := map[common.Address]gethclient.OverrideAccount{swapCaller: {Code: common.FromHex(swapCallerCode)}}
+	for address, code := range a.override {
+		overrides[address] = gethclient.OverrideAccount{Code: common.FromHex(code)}
+	}
+	_, err = gethclient.New(a.live.RPC).CallContract(context.Background(),
+		ethereum.CallMsg{From: swapCaller, To: &to, Data: data}, new(big.Int).SetUint64(block), &overrides)
+	require.Error(a.t, err, "the probe's callback always reverts")
+	var dataErr rpc.DataError
+	require.True(a.t, errors.As(err, &dataErr), "%v", err)
+	revert, _ := dataErr.ErrorData().(string)
+	return cmp.Or(revert, "0x")
+}
+
+// executorAmountOut is what Kyber's executor sends pair.swap: getAmountOut on pair.getReservesAndFees at block.
+func (a *liveArbitrum) executorAmountOut(pair string, block uint64, isToken0Out bool, amountIn *big.Int) *big.Int {
+	var rf reservesAndFeesABI
+	_, err := a.client.NewRequest().SetBlockNumber(new(big.Int).SetUint64(block)).AddCall(&ethrpc.Call{
+		ABI: liveCheckABI(a.t), Target: pair, Method: "getReservesAndFees"}, []any{&rf}).Call()
+	require.NoError(a.t, err)
+	vr, u := rf.VirtualReserves, uint256.MustFromBig
+	// UniPoolPairSwap.getSwapInfo: effIn = max(VR in, reserve in), effOut = min(VR out, reserve out)
+	effIn, effOut := max256(u(vr.VirtualReserve0In), u(rf.Reserve0)), min256(u(vr.VirtualReserve1Out), u(rf.Reserve1))
+	if isToken0Out {
+		effIn, effOut = max256(u(vr.VirtualReserve1In), u(rf.Reserve1)), min256(u(vr.VirtualReserve0Out), u(rf.Reserve0))
+	}
+	return getAmountOut(new(uint256.Int), u(amountIn), effIn, effOut,
+		uint256.NewInt(uint64(rf.FeeLpBps)+uint64(rf.FeePoolBps))).ToBig()
+}
+
+// trackAt tracks pool and pins the simulator's clock to the timestamp of the block it read.
+func (a *liveArbitrum) trackAt(p entity.Pool) (entity.Pool, *PoolSimulator) {
+	p, err := a.tracker().GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.NoError(a.t, err)
+	header, err := a.live.Eth.HeaderByNumber(context.Background(), new(big.Int).SetUint64(p.BlockNumber))
+	require.NoError(a.t, err)
+	pinNow(a.t, int64(header.Time))
+	sim, err := NewPoolSimulator(p)
+	require.NoError(a.t, err)
+	return p, sim
+}
+
+// The lister lists both arbitrum pairs, page by page.
+func TestLive_ListsTheFactoryPairs(t *testing.T) {
+	a := dialArbitrum(t, arbitrumMulticall2, nil)
+	lister, err := NewPoolsListUpdater(&Config{DexID: DexType, FactoryAddress: uniPoolArbFactoryAddr,
+		NewPoolLimit: 1}, a.client)
+	require.NoError(t, err)
+	var listed []string
+	var meta []byte
+	for range 3 {
+		pools, next, err := lister.GetNewPools(context.Background(), meta)
+		require.NoError(t, err)
+		for _, p := range pools {
+			listed = append(listed, p.Address)
+			assert.Equal(t, `{"factoryAddress":"`+strings.ToLower(uniPoolArbFactoryAddr)+`"}`, p.StaticExtra)
+		}
+		meta = next
+	}
+	assert.Equal(t, []string{uniPoolArbEVUSDTPair, strings.ToLower(uniPoolArbWETHUSDTPair)}, listed)
+}
+
+// A pool decoded from its PairCreated log holds the L2 block of the log. The tracker reads at eth_blockNumber,
+// whatever block.number the multicall reports: with Multicall3, whose block.number is the L1 block on arbitrum,
+// the pool is tracked as with ArbMulticall2.
+func TestLive_EventPathTracksAtTheChainHead(t *testing.T) {
+	for _, multicall := range []string{arbitrumMulticall2, testutil.Multicall3.Hex()} {
+		t.Run(multicall, func(t *testing.T) {
+			a := dialArbitrum(t, multicall, nil)
+			logs, err := a.live.Eth.FilterLogs(context.Background(), ethereum.FilterQuery{
+				FromBlock: big.NewInt(446846201), ToBlock: big.NewInt(446846201),
+				Addresses: []common.Address{common.HexToAddress(uniPoolArbFactoryAddr)},
+				Topics:    [][]common.Hash{{uniPoolFactoryABI.Events[factoryEventPairCreated].ID}},
+			})
+			require.NoError(t, err)
+			require.Len(t, logs, 1)
+			f, err := NewPoolFactory(&Config{DexID: DexType, FactoryAddress: uniPoolArbFactoryAddr})
+			require.NoError(t, err)
+			created, err := f.DecodePoolCreated(logs[0])
+			require.NoError(t, err)
+			require.Equal(t, uint64(446846201), created.BlockNumber)
+
+			head, err := a.live.Eth.BlockNumber(context.Background())
+			require.NoError(t, err)
+			p, err := a.tracker().GetNewPoolState(context.Background(), *created, pool.GetNewPoolStateParams{})
+			require.NoError(t, err)
+			assert.GreaterOrEqual(t, p.BlockNumber, head)
+			assert.True(t, p.HasReserves())
+		})
+	}
+}
+
+// The simulator against pair.swap at the block the tracker read, on both pairs and in both directions: an amount
+// it quotes is what Kyber's executor sends (getAmountOut on getReservesAndFees), the pair accepts it and refuses
+// one more; an amount it refuses, the pair refuses with the matching error. The largest input it accepts is the
+// pair's. Its exact-out input buys at least the amount out, one less does not.
+func TestLive_SimulatorAgreesWithPairSwap(t *testing.T) {
+	for _, pair := range []string{uniPoolArbWETHUSDTPair, uniPoolArbEVUSDTPair} {
+		t.Run(pair, func(t *testing.T) {
+			a := dialArbitrum(t, arbitrumMulticall2, nil)
+			p, sim := a.trackAt(a.listedPool(pair))
+			block := p.BlockNumber
+			for in := range 2 {
+				tokenIn, tokenOut, isToken0Out := sim.Info.Tokens[in], sim.Info.Tokens[1-in], in == 1
+				reserveIn := []*uint256.Int{sim.reserve0, sim.reserve1}[in].ToBig()
+				accepts := func(amountIn *big.Int) bool {
+					_, err := quoteOut(sim, tokenIn, tokenOut, amountIn)
+					return err == nil
+				}
+				// the largest input the simulator accepts, below reserveIn
+				lo, hi := big.NewInt(0), new(big.Int).Set(reserveIn)
+				for new(big.Int).Sub(hi, lo).Cmp(big.NewInt(1)) > 0 {
+					mid := new(big.Int).Rsh(new(big.Int).Add(lo, hi), 1)
+					if accepts(mid) {
+						lo = mid
+					} else {
+						hi = mid
+					}
+				}
+				limit := lo
+				require.Positive(t, limit.Sign(), "%s accepts no input", tokenIn)
+				sizes := []*big.Int{limit, new(big.Int).Add(limit, big.NewInt(1)), new(big.Int).Lsh(limit, 1),
+					new(big.Int).Rsh(reserveIn, 1), big.NewInt(1)}
+				for _, d := range []int64{1_000_000, 10_000, 1_000, 100, 30} {
+					sizes = append(sizes, new(big.Int).Div(reserveIn, big.NewInt(d)))
+				}
+				var outs []*big.Int
+				for _, amountIn := range sizes {
+					executor := a.executorAmountOut(pair, block, isToken0Out, amountIn)
+					verdict := a.swapRevert(pair, block, isToken0Out, amountIn, executor)
+					out, err := quoteOut(sim, tokenIn, tokenOut, amountIn)
+					if err != nil {
+						assert.Equal(t, revertOf(err), verdict, "%s in %s: simulator %v", tokenIn, amountIn, err)
+						continue
+					}
+					assert.Equal(t, swapAccepted, verdict, "%s in %s", tokenIn, amountIn)
+					assert.Equal(t, executor.String(), out.String(), "%s in %s", tokenIn, amountIn)
+					more := new(big.Int).Add(out, big.NewInt(1))
+					assert.NotEqual(t, swapAccepted, a.swapRevert(pair, block, isToken0Out, amountIn, more),
+						"%s in %s: the pair accepts %s out", tokenIn, amountIn, more)
+					outs = append(outs, out)
+				}
+				t.Logf("block %d %s in: largest accepted %s, %d sizes, %d accepted", block, tokenIn, limit,
+					len(sizes), len(outs))
+
+				for _, amountOut := range outs {
+					amountIn, err := quoteIn(sim, tokenIn, tokenOut, amountOut)
+					require.NoError(t, err, "%s out", amountOut)
+					executor := a.executorAmountOut(pair, block, isToken0Out, amountIn)
+					assert.GreaterOrEqual(t, executor.Cmp(amountOut), 0, "%s in buys %s < %s", amountIn, executor,
+						amountOut)
+					assert.Equal(t, swapAccepted, a.swapRevert(pair, block, isToken0Out, amountIn, executor))
+					less := new(big.Int).Sub(amountIn, big.NewInt(1))
+					assert.Negative(t, a.executorAmountOut(pair, block, isToken0Out, less).Cmp(amountOut),
+						"%s in already buys %s", less, amountOut)
 				}
 			}
-			meta = m
-		}
-	}
-	ts.Require().NotNil(found, "WETH/USDT pair not exposed by factory pagination")
-
-	tracked, err := ts.tracker.GetNewPoolState(context.Background(), *found,
-		pool.GetNewPoolStateParams{})
-	ts.Require().NoError(err)
-
-	sim, err := NewPoolSimulator(tracked)
-	ts.Require().NoError(err)
-
-	// Quote both directions.
-	for _, dir := range []struct {
-		in, out string
-		amount  *big.Int
-	}{
-		{found.Tokens[0].Address, found.Tokens[1].Address, big.NewInt(1e15)},
-		{found.Tokens[1].Address, found.Tokens[0].Address, big.NewInt(1e9)},
-	} {
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: dir.in, Amount: dir.amount},
-			TokenOut:      dir.out,
-		})
-		ts.Require().NoErrorf(err, "quote %s->%s failed", dir.in[:8], dir.out[:8])
-		ts.Require().Equal(1, res.TokenAmountOut.Amount.Sign())
-		ts.T().Logf("[E2E] %s -> %s : %s -> %s",
-			dir.in[:8], dir.out[:8], dir.amount, res.TokenAmountOut.Amount)
-	}
-}
-
-// ---- helpers --------------------------------------------------------------
-
-func (ts *PoolListTrackerIntegrationSuite) assertNonZeroReserves(e Extra, label string) {
-	ts.Require().Equalf(1, e.Reserve0.Sign(), "%s: reserve0 should be > 0", label)
-	ts.Require().Equalf(1, e.Reserve1.Sign(), "%s: reserve1 should be > 0", label)
-}
-
-func (ts *PoolListTrackerIntegrationSuite) assertValidExtra(e Extra, label string) {
-	ts.Require().NotNilf(e.Reserve0, "%s: Reserve0 nil", label)
-	ts.Require().NotNilf(e.Reserve1, "%s: Reserve1 nil", label)
-	ts.Require().NotNilf(e.VirtualReserve0In, "%s: VR0In nil", label)
-	ts.Require().NotNilf(e.VirtualReserve0Out, "%s: VR0Out nil", label)
-	ts.Require().NotNilf(e.VirtualReserve1In, "%s: VR1In nil", label)
-	ts.Require().NotNilf(e.VirtualReserve1Out, "%s: VR1Out nil", label)
-	ts.Require().NotNilf(e.TotalBorrowed0, "%s: TotalBorrowed0 nil", label)
-	ts.Require().NotNilf(e.TotalBorrowed1, "%s: TotalBorrowed1 nil", label)
-
-	// Fees should be in a sane range (sum strictly < BPS_DIVISOR).
-	totalFee := uint32(e.FeeLpBps) + uint32(e.FeePoolBps)
-	ts.Require().Lessf(totalFee, uint32(bpsDivisor),
-		"%s: feeLpBps+feePoolBps must be < %d, got %d", label, bpsDivisor, totalFee)
-
-	// Borrowed must never exceed reserves on-chain.
-	if e.Reserve0.Sign() > 0 {
-		ts.Require().NotEqualf(1, e.TotalBorrowed0.Cmp(e.Reserve0),
-			"%s: totalBorrowed0 > reserve0 (impossible on-chain)", label)
-	}
-	if e.Reserve1.Sign() > 0 {
-		ts.Require().NotEqualf(1, e.TotalBorrowed1.Cmp(e.Reserve1),
-			"%s: totalBorrowed1 > reserve1 (impossible on-chain)", label)
-	}
-}
-
-// TestCrossCheckQuoter is the strongest correctness check: for the same
-// (tokenIn, tokenOut, amountIn) we ask the on-chain UniPoolQuoter and our
-// off-chain simulator and require an EXACT match.
-//
-// Determinism: we read the pair state AND every Quoter.getAmountOut in ONE
-// atomic multicall, so they all evaluate at the same block. We then read that
-// block's timestamp and inject it into the simulator clock, so our VR
-// projection uses the exact same instant as the on-chain quote. With state,
-// timestamp and quote all aligned to one block, getAmountOut must match to the
-// wei (the only thing we skip — pending liquidations — would otherwise be the
-// sole source of divergence).
-func (ts *PoolListTrackerIntegrationSuite) TestCrossCheckQuoter_WETHUSDT() {
-	quoterABI, err := abi.JSON(bytes.NewReader(quoterABIJsonForTest))
-	ts.Require().NoError(err)
-
-	cases := []struct {
-		name     string
-		tokenIn  string
-		tokenOut string
-		amountIn *big.Int
-	}{
-		{"0.001 WETH -> USDT", arbWETHAddr, arbUSDTAddr, big.NewInt(1e15)},
-		{"0.1 WETH -> USDT", arbWETHAddr, arbUSDTAddr, big.NewInt(1e17)},
-		{"1 USDT -> WETH", arbUSDTAddr, arbWETHAddr, big.NewInt(1e6)},
-		{"1000 USDT -> WETH", arbUSDTAddr, arbWETHAddr, big.NewInt(1e9)},
-	}
-
-	mc3ABI, err := abi.JSON(strings.NewReader(
-		`[{"inputs":[],"name":"getCurrentBlockTimestamp","outputs":[{"type":"uint256"}],"stateMutability":"view","type":"function"}]`))
-	ts.Require().NoError(err)
-
-	var (
-		blockTsBig      = new(big.Int)
-		reserves        reservesABI
-		vrWrap          struct{ Reserves virtualReservesABI }
-		lastUpdate      = new(big.Int)
-		priceDecay      = new(big.Int)
-		fees            feesBpsABI
-		totalBorrowed0  = new(big.Int)
-		totalBorrowed1  = new(big.Int)
-		swapPriceTolBps uint16
-		quoterOut       = make([]*big.Int, len(cases))
-	)
-	reserves.Reserve0, reserves.Reserve1 = new(big.Int), new(big.Int)
-
-	req := ts.client.NewRequest().SetContext(context.Background())
-	pair := uniPoolArbWETHUSDTPair
-	req.AddCall(&ethrpc.Call{ABI: mc3ABI, Target: arbitrumMulticall3, Method: "getCurrentBlockTimestamp"}, []any{&blockTsBig})
-	req.AddCall(&ethrpc.Call{ABI: uniPoolPairABI, Target: pair, Method: pairMethodGetReserves}, []any{&reserves})
-	req.AddCall(&ethrpc.Call{ABI: uniPoolPairABI, Target: pair, Method: pairMethodGetVirtualReserves}, []any{&vrWrap})
-	req.AddCall(&ethrpc.Call{ABI: uniPoolPairABI, Target: pair, Method: pairMethodGetLastUpdateTimestamp}, []any{&lastUpdate})
-	req.AddCall(&ethrpc.Call{ABI: uniPoolPairABI, Target: pair, Method: pairMethodGetPriceDecay}, []any{&priceDecay})
-	req.AddCall(&ethrpc.Call{ABI: uniPoolPairABI, Target: pair, Method: pairMethodGetFeesBps}, []any{&fees})
-	req.AddCall(&ethrpc.Call{ABI: uniPoolPairABI, Target: pair, Method: pairMethodGetTotalBorrowed0}, []any{&totalBorrowed0})
-	req.AddCall(&ethrpc.Call{ABI: uniPoolPairABI, Target: pair, Method: pairMethodGetTotalBorrowed1}, []any{&totalBorrowed1})
-	req.AddCall(&ethrpc.Call{ABI: uniPoolPairABI, Target: pair, Method: pairMethodGetSwapPriceToleranceBps}, []any{&swapPriceTolBps})
-	for i := range cases {
-		quoterOut[i] = new(big.Int)
-		req.AddCall(&ethrpc.Call{
-			ABI:    quoterABI,
-			Target: uniPoolArbQuoterAddr,
-			Method: "getAmountOut",
-			Params: []any{common.HexToAddress(cases[i].tokenIn), common.HexToAddress(cases[i].tokenOut), cases[i].amountIn},
-		}, []any{&quoterOut[i]})
-	}
-	_, err = req.TryBlockAndAggregate()
-	ts.Require().NoError(err)
-
-	extra := Extra{
-		Reserve0:              reserves.Reserve0,
-		Reserve1:              reserves.Reserve1,
-		VirtualReserve0In:     vrWrap.Reserves.VirtualReserve0In,
-		VirtualReserve0Out:    vrWrap.Reserves.VirtualReserve0Out,
-		VirtualReserve1In:     vrWrap.Reserves.VirtualReserve1In,
-		VirtualReserve1Out:    vrWrap.Reserves.VirtualReserve1Out,
-		LastUpdateTimestamp:   lastUpdate.Uint64(),
-		PriceDecay:            priceDecay.Uint64(),
-		FeeLpBps:              fees.FeeLpBps,
-		FeePoolBps:            fees.FeePoolBps,
-		TotalBorrowed0:        totalBorrowed0,
-		TotalBorrowed1:        totalBorrowed1,
-		SwapPriceToleranceBps: swapPriceTolBps,
-	}
-	extraBytes, err := json.Marshal(extra)
-	ts.Require().NoError(err)
-
-	blockTs := blockTsBig.Int64()
-	ts.Require().Positive(blockTs, "multicall must report a block timestamp")
-	restore := nowUnix
-	nowUnix = func() int64 { return blockTs }
-	defer func() { nowUnix = restore }()
-
-	sim, err := NewPoolSimulator(entity.Pool{
-		Address:  pair,
-		Exchange: DexType,
-		Type:     DexType,
-		Tokens: []*entity.PoolToken{
-			{Address: arbWETHAddr, Swappable: true},
-			{Address: arbUSDTAddr, Swappable: true},
-		},
-		Reserves: entity.PoolReserves{reserves.Reserve0.String(), reserves.Reserve1.String()},
-		Extra:    string(extraBytes),
-	})
-	ts.Require().NoError(err)
-
-	for i, tc := range cases {
-		ts.Run(tc.name, func() {
-			ours, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.amountIn},
-				TokenOut:      tc.tokenOut,
-			})
-			ts.Require().NoError(err)
-
-			diff := new(big.Int).Sub(ours.TokenAmountOut.Amount, quoterOut[i])
-			ts.T().Logf("[xcheck @ts %d] %-22s simulator=%s on-chain=%s diff=%s",
-				blockTs, tc.name, ours.TokenAmountOut.Amount, quoterOut[i], diff)
-
-			ts.Require().Truef(diff.Sign() == 0,
-				"%s: off-chain vs on-chain quote must match exactly (same block), diff=%s",
-				tc.name, diff)
 		})
 	}
 }
 
-func TestPoolListTrackerIntegrationSuite(t *testing.T) {
-	// NOT parallel on purpose: TestCrossCheckQuoter overrides the package-level
-	// nowUnix clock. Running in the sequential phase guarantees no parallel unit
-	// test observes the override (parallel tests run only after sequential ones).
-	test.SkipCI(t)
-	suite.Run(t, new(PoolListTrackerIntegrationSuite))
+// A pause upgrades the vault proxy to UniPoolPause, after which every vault call reverts: pair.swap reverts in
+// updateState. The tracker flags the pool, Kyber reads no reserves, and the simulator refuses it. The vault answers
+// here as it would once upgraded (its code overridden in every eth_call).
+func TestLive_VaultPauseRefusesEverySwap(t *testing.T) {
+	plain := dialArbitrum(t, arbitrumMulticall2, nil)
+	tracked, unpausedSim := plain.trackAt(plain.listedPool(uniPoolArbWETHUSDTPair))
+	var static StaticExtra
+	require.NoError(t, json.Unmarshal([]byte(tracked.StaticExtra), &static))
+	amountIn := big.NewInt(1e12)
+	_, err := quoteOut(unpausedSim, arbWETHAddr, arbUSDTAddr, amountIn)
+	require.NoError(t, err)
+
+	a := dialArbitrum(t, arbitrumMulticall2, stateOverride{common.HexToAddress(static.Vault): revertAll})
+	p, sim := a.trackAt(tracked)
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
+	assert.True(t, extra.Lending.VaultPaused)
+	assert.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves)
+	_, err = quoteOut(sim, arbWETHAddr, arbUSDTAddr, amountIn)
+	require.ErrorIs(t, err, ErrVaultPaused)
+	executor := plain.executorAmountOut(uniPoolArbWETHUSDTPair, p.BlockNumber, false, amountIn)
+	assert.Equal(t, "0x", a.swapRevert(uniPoolArbWETHUSDTPair, p.BlockNumber, false, amountIn, executor))
+	assert.Equal(t, swapAccepted, plain.swapRevert(uniPoolArbWETHUSDTPair, p.BlockNumber, false, amountIn,
+		executor))
 }

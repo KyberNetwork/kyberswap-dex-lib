@@ -25,6 +25,9 @@ type TaxInfo struct {
 	// the pool was seen at (0: unknown). It never goes back: a read behind it (a lagging node) neither
 	// probes nor moves the schedule (see Track).
 	Block uint64 `json:"b,omitempty"`
+	// BaseSellTaxBps is the token's own sell tax when SellTaxBps is raised for a Flap token's fee
+	// sale into its PancakeSwap pair (uniswap-v2 only). The schedule is given the base rate.
+	BaseSellTaxBps *uint256.Int `json:"baseSellTax,omitempty"`
 }
 
 // Handler applies normalized transfer tax around the AMM calculation. Its zero value is a no-op
