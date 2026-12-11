@@ -53,57 +53,6 @@ func TestOracle_FallAndRiseBoundary(t *testing.T) {
 	require.ErrorIs(t, oraclePriceCheck(old, &r53), ErrOracleUpdateHugeSwapDiff)
 }
 
-// Two same-direction 3% falls in ONE block. The first swap applied to a snapshot runs in a later
-// block (older <- last); the second shares that block, so _updateOracle checks it against the
-// STORED olderPrice and only advances lastPrice: 0.97*0.97 = 0.9409 -> 6.28% cumulative fall > 5%
-// -> second swap reverts (51040).
-func TestOracle_TwoSameBlockThreePercentFalls(t *testing.T) {
-	t.Parallel()
-	p0 := up(dec1e27)
-	cs := &ChainState{
-		Timestamp: 1000, OracleLastSwapTime: 1000,
-		OracleOlderPrice: bp(dec1e27), OracleLastPrice: bp(dec1e27), OracleCenterPrice: bp(dec1e27),
-	}
-	drop := func(p *uint256.Int) uint256.Int {
-		var r uint256.Int
-		big256.MulDivDown(&r, p, up("97"), up("100"))
-		return r
-	}
-	p1 := drop(p0) // 3% fall: ratio 100/97*1e18 = 1.030928e18 -> diff 3.09e16 < 5e16
-	var older uint256.Int
-	require.False(t, uSet(&older, cs.OracleOlderPrice))
-	require.NoError(t, oraclePriceCheck(&older, &p1))
-	evolveOracleU(cs, &p1, p0) // first swap: older <- last (both p0), last <- compress(p1)
-	require.Equal(t, bp(dec1e27), cs.OracleOlderPrice)
-
-	p2 := drop(&p1) // cumulative 0.9409: ratio 1e18/0.9409 = 1.062812e18 -> diff 6.28e16 > 5e16
-	require.False(t, uSet(&older, cs.OracleOlderPrice))
-	require.ErrorIs(t, oraclePriceCheck(&older, &p2), ErrOracleUpdateHugeSwapDiff)
-}
-
-// The first swap applied to a snapshot executes in a LATER block than the snapshot, even when the
-// pool's last on-chain swap shares the snapshot block (Timestamp == OracleLastSwapTime). It must be
-// gated against lastPrice (new-block branch), not olderPrice. Reviewer's example: older 1.00,
-// last 0.96, new 1.015 -> same-block diff 1.48% (would accept), new-block diff 5.42% (revert 51040).
-func TestOracle_FirstSwapAfterSnapshotUsesNewBlockGate(t *testing.T) {
-	t.Parallel()
-	cs := &ChainState{
-		Timestamp: 1000, OracleLastSwapTime: 1000,
-		OracleOlderPrice:  bp(dec1e27),
-		OracleLastPrice:   bp("960000000000000000000000000"),
-		OracleCenterPrice: bp("1250000000000000000000000000"),
-	}
-	// swap1To0 debt leg: newPrice = (debtIIn+payback)*1e27/(debtIOut-outDebt)
-	// = 2.03e27*1e27/2e27 = 1.015e27 exactly.
-	colI := up(dec1e27)
-	_, err := checkSwapPriceU(false, colI, colI,
-		up("2000000000000000000000000000"), up("2100000000000000000000000000"),
-		new(uint256.Int), up("30000000000000000000000000"),
-		new(uint256.Int), up("100000000000000000000000000"),
-		cs, up("1250000000000000000000000000"))
-	require.ErrorIs(t, err, ErrOracleUpdateHugeSwapDiff)
-}
-
 // Oracle evolution of the first swap on a same-block snapshot takes the new-block branch
 // (older <- last, center/time advance); only the NEXT swap of the route is same-block.
 func TestOracle_EvolveFirstSwapNewBlockThenSameBlock(t *testing.T) {

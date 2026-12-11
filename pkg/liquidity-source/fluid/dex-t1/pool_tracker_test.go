@@ -255,29 +255,6 @@ func uncachedTestPool() entity.Pool {
 	}
 }
 
-// Every read of a refresh must carry the eth_blockNumber height as its block tag — never "latest"
-// and never the multicall's returned Solidity block.number (the L1 height on Arbitrum). Without
-// head pinning the first aggregate goes out as "latest" and this fails.
-func TestPoolTrackerPinsEveryReadToRPCHead(t *testing.T) {
-	t.Parallel()
-	const head = "0x1fb95771"
-	mock := &rpcHeadMock{heads: []string{head}}
-	srv := httptest.NewServer(mock)
-	defer srv.Close()
-	client := ethrpc.New(srv.URL).SetMulticallContract(common.HexToAddress("0xcA11bde05977b3631167028862bE2a173976CA11"))
-	tracker := NewPoolTracker(&Config{DexReservesResolver: "0x05Bd8269A20C472b148246De20E6852091BF16Ff"}, client)
-
-	_, err := tracker.GetNewPoolState(context.Background(), uncachedTestPool(), pool.GetNewPoolStateParams{})
-	require.Error(t, err) // the mock refuses call data; this test pins the block tags, not decoding
-	mock.mu.Lock()
-	defer mock.mu.Unlock()
-	require.Positive(t, mock.n, "refresh must read the RPC head")
-	require.NotEmpty(t, mock.tags)
-	for _, tag := range mock.tags {
-		require.Equal(t, head, tag, "every read must be pinned to the RPC head")
-	}
-}
-
 // A pinned refresh that fails (pruned/lagging block on some node) must rerun the whole refresh once
 // at a fresh head. Without the retry loop there is no second head read and this fails.
 func TestPoolTrackerRetriesOnceAtFreshHead(t *testing.T) {

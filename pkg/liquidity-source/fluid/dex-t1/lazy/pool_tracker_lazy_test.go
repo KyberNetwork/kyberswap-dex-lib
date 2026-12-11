@@ -2,8 +2,12 @@ package lazy
 
 import (
 	"context"
+	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -12,9 +16,71 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	dexT1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/dex-t1"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
+
+// rpcHeadMock answers eth_blockNumber with successive heads and records the block tag of every
+// eth_call, refusing all call data. It exposes which height a refresh pins its reads to: on
+// Arbitrum the multicall's Solidity block.number is the L1 height, so a refresh must only ever
+// use the eth_blockNumber (L2) height as its block tag.
+type rpcHeadMock struct {
+	mu    sync.Mutex
+	heads []string
+	n     int
+	tags  []string
+}
+
+func (m *rpcHeadMock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Method string            `json:"method"`
+		Params []json.RawMessage `json:"params"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch req.Method {
+	case "eth_blockNumber":
+		h := m.heads[min(m.n, len(m.heads)-1)]
+		m.n++
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":%q}`, h)
+	case "eth_call":
+		var tag string
+		if len(req.Params) > 1 {
+			_ = json.Unmarshal(req.Params[1], &tag)
+		}
+		m.tags = append(m.tags, tag)
+		_, _ = fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"error":{"code":3,"message":"execution reverted"}}`)
+	default:
+		_, _ = fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found"}}`)
+	}
+}
+
+func newMockTracker(t *testing.T, heads ...string) (*PoolTracker, *rpcHeadMock) {
+	t.Helper()
+	mock := &rpcHeadMock{heads: heads}
+	srv := httptest.NewServer(mock)
+	t.Cleanup(srv.Close)
+	client := ethrpc.New(srv.URL).SetMulticallContract(common.HexToAddress("0xcA11bde05977b3631167028862bE2a173976CA11"))
+	return NewPoolTracker(&dexT1.Config{DexReservesResolver: "0x05Bd8269A20C472b148246De20E6852091BF16Ff"}, client), mock
+}
+
+func uncachedTestPool() entity.Pool {
+	return entity.Pool{
+		Address:     "0x0b1a513ee24972daef112bc777a5610d4325c9e7",
+		Exchange:    string(valueobject.ExchangeFluidDexT1),
+		Type:        dexT1.DexType,
+		Reserves:    entity.PoolReserves{"0", "0"},
+		StaticExtra: `{"dexReservesResolver":"0x05Bd8269A20C472b148246De20E6852091BF16Ff"}`,
+		Tokens: []*entity.PoolToken{
+			{Address: "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0", Swappable: true, Decimals: 18},
+			{Address: "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", Swappable: true, Decimals: 18},
+		},
+	}
+}
 
 // The batch consumer may hand applyResult an aggregate's Solidity block.number (the L1 height on
 // Arbitrum). With constants uncached the closure must rerun the whole refresh at a fresh RPC head,

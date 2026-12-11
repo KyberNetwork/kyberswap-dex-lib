@@ -1455,36 +1455,32 @@ func TestPaybackExceedsDebt_Single(t *testing.T) {
 	}
 }
 
-// TestPaybackExceedsDebt_Sequence pins a 6-swap route where the 6th use reverts on chain with
-// Panic(0x11): after five paybacks the WETH debt is nearly exhausted, so the sixth payback underflows.
-// Intermediate outputs drift by a few adjusted units from the pre-existing debt-reserve update
-// approximation, so only the first output is anchored; the assertion that matters is the 6th error.
+// TestPaybackExceedsDebt_Sequence pins 6-swap WETH routes on chain: 6x110 reverts at the 6th use with
+// Panic(0x11) (after five paybacks the WETH debt is nearly exhausted), while 6x109 fully succeeds, so
+// the guard must not over-reject. Intermediate outputs drift by a few adjusted units from the
+// pre-existing debt-reserve update approximation, so only the first output is anchored.
 func TestPaybackExceedsDebt_Sequence(t *testing.T) {
 	t.Parallel()
 	weth := "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
-	s := newArbWstEthWethSim(t)
-	for i := 0; i < 6; i++ {
-		out, err := quoteAndApply(s, weth, bignumber.NewBig("110000000000000000000"))
-		if i == 5 {
-			require.ErrorIs(t, err, ErrPaybackExceedsDebt, "6th swap: chain reverted with Panic(0x11); dex-lib must error")
-			return
+	for _, tc := range []struct {
+		amountIn, firstOut string
+		failsAt            int // 1-based step that reverts on chain, 0 = all succeed
+	}{
+		{"110000000000000000000", "87978806004077000000", 6},
+		{"109000000000000000000", "", 0},
+	} {
+		s := newArbWstEthWethSim(t)
+		for i := 1; i <= 6; i++ {
+			out, err := quoteAndApply(s, weth, bignumber.NewBig(tc.amountIn))
+			if i == tc.failsAt {
+				require.ErrorIs(t, err, ErrPaybackExceedsDebt, "step %d: chain reverted with Panic(0x11); dex-lib must error", i)
+				break
+			}
+			require.NoError(t, err, "amountIn %s step %d succeeds on chain", tc.amountIn, i)
+			if i == 1 && tc.firstOut != "" {
+				requireClose(t, bignumber.NewBig(tc.firstOut), out)
+			}
 		}
-		require.NoError(t, err, "step %d", i+1)
-		if i == 0 {
-			requireClose(t, bignumber.NewBig("87978806004077000000"), out)
-		}
-	}
-}
-
-// TestPaybackExceedsDebt_SequenceOk pins that a slightly smaller 6-swap route (6x109 WETH) fully
-// succeeds on chain, so the fix must not over-reject it.
-func TestPaybackExceedsDebt_SequenceOk(t *testing.T) {
-	t.Parallel()
-	weth := "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
-	s := newArbWstEthWethSim(t)
-	for i := 0; i < 6; i++ {
-		_, err := quoteAndApply(s, weth, bignumber.NewBig("109000000000000000000"))
-		require.NoError(t, err, "step %d of 6x109 WETH succeeds on chain", i+1)
 	}
 }
 
@@ -1756,35 +1752,4 @@ func TestCalcAmountOutResultOneBackingAllocation(t *testing.T) {
 	require.NoError(t, err)
 	allocs := testing.AllocsPerRun(200, func() { _, _ = sim.CalcAmountOut(param) })
 	require.LessOrEqual(t, allocs, float64(52))
-}
-
-// Hot-path cost of CalcAmountOut on the wei-exact ChainState path vs the legacy path. The ChainState
-// path evolves the Liquidity words per quote; reserve/limit re-derivation is deferred to UpdateBalance.
-func BenchmarkCalcAmountOut_ChainState(b *testing.B) {
-	var ep entity.Pool
-	if err := json.Unmarshal([]byte(chainFixturePool), &ep); err != nil {
-		b.Fatal(err)
-	}
-	amt := big.NewInt(1_000_000_000_000_000_000)
-	for _, name := range []string{"chainState", "legacy"} {
-		sim, err := NewPoolSimulator(ep)
-		if err != nil {
-			b.Fatal(err)
-		}
-		if name == "legacy" {
-			sim.ChainState = nil
-		}
-		param := poolpkg.CalcAmountOutParams{
-			TokenAmountIn: poolpkg.TokenAmount{Token: sim.Info.Tokens[1], Amount: amt},
-			TokenOut:      sim.Info.Tokens[0],
-		}
-		b.Run(name, func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				if _, err := sim.CalcAmountOut(param); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	}
 }

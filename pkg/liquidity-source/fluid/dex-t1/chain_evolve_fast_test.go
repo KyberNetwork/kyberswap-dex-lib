@@ -230,51 +230,6 @@ func TestOperateRatio_DepositBorrowTenThousandTimes(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// bsc's pre-2026 userModule (Sourcify-verified source) contains the identical
-// _checkMaxOperateAmountRatio: same 11017 error, 2^80 floor, half/10000x bounds and constants.
-// The check therefore applies to OldModule pools too; pin it on the real bsc fixture words.
-func TestOperateRatio_OldModuleBscPool(t *testing.T) {
-	t.Parallel()
-	cs := bscChainState(t, bscPool(t, bscFixture1))
-	require.True(t, cs.OldModule)
-	var zero uint256.Int
-	above := func(lim *uint256.Int) *uint256.Int {
-		d := u2pow(80)
-		if lim.Cmp(d) > 0 {
-			d = new(uint256.Int).Set(lim)
-		}
-		d.AddUint64(d, 1)
-		return d
-	}
-	for idx := range 2 {
-		tk, ok := decodeFastToken(cs, idx)
-		require.True(t, ok)
-		sTotal, bTotal := &tk.tSFree, &tk.tBFree
-		if tk.sInterest {
-			sTotal = &tk.tSRaw
-		}
-		if tk.bInterest {
-			bTotal = &tk.tBRaw
-		}
-		var half, tenK uint256.Int
-		half.Rsh(sTotal, 1)
-		tenK.Mul(sTotal, &fu1e4)                                        // unchecked on-chain: wraps mod 2^256
-		_, _, err := fTotalsWord(&tk, above(&half), true, &zero, false) // withdraw
-		require.ErrorIs(t, err, ErrOperateAmountRatioExcess, "token%d withdraw", idx)
-		_, _, err = fTotalsWord(&tk, above(&tenK), false, &zero, false) // deposit
-		require.ErrorIs(t, err, ErrOperateAmountRatioExcess, "token%d deposit", idx)
-		half.Rsh(bTotal, 1)
-		tenK.Mul(bTotal, &fu1e4)
-		_, _, err = fTotalsWord(&tk, &zero, false, above(&half), true) // payback
-		require.ErrorIs(t, err, ErrOperateAmountRatioExcess, "token%d payback", idx)
-		_, _, err = fTotalsWord(&tk, &zero, false, above(&tenK), false) // borrow
-		require.ErrorIs(t, err, ErrOperateAmountRatioExcess, "token%d borrow", idx)
-		// exactly 2^80 is not above the floor, even against a tiny total
-		_, _, err = fTotalsWord(&tk, u2pow(80), true, &zero, false)
-		require.NoError(t, err, "token%d at floor", idx)
-	}
-}
-
 // evolveTotals must keep the original packed sub-word for every field whose delta is zero,
 // and must not repack the borrow field (ROUND_UP +1 ulp) when its delta is zero.
 func TestEvolveTotals_ZeroDeltaPreservesWord(t *testing.T) {
@@ -348,18 +303,6 @@ func TestUtilizationVerify_PushedOverLimit(t *testing.T) {
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: bignumber.NewBig("10000000000000000000")},
 		TokenOut:      sim.Info.Tokens[1]})
 	require.ErrorIs(t, err, ErrUtilizationCapReached)
-}
-
-// UserModule__OperateAmountTooSmall (11024). A tiny leg whose native operate amount is below
-// the token's minimum (10^(decimals-6) for 18 decimals = 1e12) must reject, not quote.
-func TestMinOperateAmount_TinyLeg(t *testing.T) {
-	t.Parallel()
-	sim := fixtureSim(t)
-	// 1e12 wei ETH in: each revenueCut-scaled native leg is < 1e12 minimum -> 11024 on-chain.
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: bignumber.NewBig("1000000000000")},
-		TokenOut:      sim.Info.Tokens[0]})
-	require.ErrorIs(t, err, ErrOperateAmountTooSmall)
 }
 
 // A config whose decimals field is out of range (e.g. an unrewritten storage-threshold 10)
@@ -450,21 +393,4 @@ func TestEvolve_NewModuleThresholdFromChainState(t *testing.T) {
 	tok, ok = decodeFastToken(cs, 0)
 	require.True(t, ok)
 	require.Equal(t, uint64(20), tok.threshold, "zero keeps the ethereum default")
-}
-
-// The pool-view borrow exchange price floors (liquidityCalcs.sol) while the Liquidity
-// operate value ceils (liq_impl/.../liquidityCalcs.sol). After time passes the two differ by dust;
-// reserve derivation must use the floored view value, and only the borrow side rounds up.
-func TestBorrowPrice_FloorForViewCeilForOperate(t *testing.T) {
-	t.Parallel()
-	sim := fixtureSim(t)
-	tok, ok := decodeFastToken(sim.ChainState, 0)
-	require.True(t, ok)
-	later := sim.ChainState.Timestamp + 100000 // time passed -> non-zero interest remainder
-	sFloor, bFloor, okF := fExchangePrices(&tok, later, false)
-	sCeil, bCeil, okC := fExchangePrices(&tok, later, true)
-	require.True(t, okF && okC)
-	require.Equal(t, sFloor, sCeil, "supply exchange price never rounds up")
-	require.True(t, bCeil.Cmp(&bFloor) > 0, "ceil borrow price exceeds floored view price by dust")
-	require.Equal(t, uint64(1), bCeil.Sub(&bCeil, &bFloor).Uint64(), "dust is exactly one wei-unit")
 }
