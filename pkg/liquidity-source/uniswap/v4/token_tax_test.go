@@ -321,10 +321,11 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	ahead := tr.refresh(t, behindAgain, now+3*hour, `{"a":1}`, nil, nil, nil)
 	assert.EqualValues(t, 2, probeCalls.Load())
 	assert.EqualValues(t, 781, storedTaxInfo(&ahead).Block)
+	assert.Equal(t, 2*hour, storedTaxInfo(&ahead).CheckInterval, "the same tax: the wait doubles")
 
 	// Due again, read at 781, with this refresh's log at 790: a read behind what this refresh logged
 	// keeps the tax, raised to 790.
-	due := now + 5*hour
+	due := storedTaxInfo(&ahead).NextCheckAt
 	logged := tr.refresh(t, ahead, due, `{"a":1}`, nil,
 		[]ethtypes.Log{{Address: common.HexToAddress("0x1"), BlockNumber: 790}}, nil)
 	assert.EqualValues(t, 2, probeCalls.Load(), "not probed")

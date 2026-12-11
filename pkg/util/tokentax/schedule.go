@@ -25,10 +25,10 @@ var (
 	ErrInvalidAmount = errors.New("invalid amount for a taxed swap")
 )
 
-// A pool's tax is probed again on a schedule kept in its TaxInfo. A taxed pool is checked every
-// minimum interval, as its tax may be raised at any time; an untaxed answer after an untaxed record
-// (answered or not) doubles the wait, up to the maximum, and a taxed one starts it over. A probe that gave no
-// answer keeps what is known, and is retried by its missReason, a taxed pool still every minimum interval.
+// A pool's tax is probed again on a schedule kept in its TaxInfo. An answer at the rates stored (taxed
+// or untaxed alike) doubles the wait, up to the maximum, and one that changes them starts it over at
+// the minimum: a tax is set at a token's launch and may end soon after, and later rises or falls
+// rarely. A probe that gave no answer keeps what is known, and backs off by its missReason.
 const (
 	MinCheckInterval int64 = 3600
 	MaxCheckInterval int64 = 86400
@@ -154,7 +154,7 @@ type missReason uint8
 const (
 	// missTransient: the node failed, a token ran out of gas or reverted its transfer (as a launch
 	// token does until trading opens), or only some tokens answered. The wait backs off from the
-	// minimum, as for an unchanged answer; a stored tax waits the minimum.
+	// minimum, as for an unchanged answer.
 	missTransient missReason = iota
 	// missSoon: the probe could not run yet (the venue holds too little of a token, as a pool just
 	// created does). The wait backs off as for missTransient, from SoonCheckInterval.
@@ -192,7 +192,7 @@ func update(stored, answer *TaxInfo, now int64, cfg Config) *TaxInfo {
 		next.Token, next.BuyTaxBps, next.SellTaxBps = answer.Token, answer.BuyTaxBps, answer.SellTaxBps
 	}
 	interval := lo
-	if !isNonzeroTax(next) && stored != nil && !isNonzeroTax(*stored) {
+	if stored != nil && SameRates(stored, &next) {
 		interval = backoff(stored.CheckInterval, lo, hi)
 	}
 	next.CheckInterval, next.NextCheckAt = interval, now+interval
@@ -207,12 +207,9 @@ func missed(stored *TaxInfo, miss missReason, now int64, cfg Config) *TaxInfo {
 	if stored != nil {
 		next = *stored
 	}
-	switch {
-	case isNonzeroTax(next): // a tax may change at any time, and is known meanwhile: the minimum
-		next.CheckInterval = lo
-	case miss == missSoon:
+	if miss == missSoon {
 		next.CheckInterval = backoff(next.CheckInterval, min(SoonCheckInterval, lo), hi)
-	default:
+	} else {
 		next.CheckInterval = backoff(next.CheckInterval, lo, hi)
 	}
 	next.NextCheckAt = now + next.CheckInterval
