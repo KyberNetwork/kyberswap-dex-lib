@@ -116,6 +116,11 @@ var (
 	// (e.g. a failed batch sub-call), instead of building a state that divides by a zero price.
 	ErrChainStateIncomplete = errors.New("chain state incomplete: a required liquidity read failed")
 
+	// ErrLazyBatchIncomplete fails a lazy refresh closed when any batched RPC call did not deliver a
+	// result (a failed eth_call leaves the consumer's result nil and its unpack errors), instead of
+	// building state from the pre-allocated zero outputs of the calls that never ran.
+	ErrLazyBatchIncomplete = errors.New("lazy batch incomplete: a batched RPC call failed")
+
 	// ErrOracleUpdateHugeSwapDiff mirrors DexT1__OracleUpdateHugeSwapDiff (51040): _priceDiffCheck
 	// rejects a swap whose new price differs from the stored oracle price by more than 5% (5e16 of
 	// 1e18). Allows a rise <= 5.263% or a fall <= 4.7619% relative to the stored price.

@@ -52,6 +52,7 @@ func (t *PoolTracker) lazycall(
 	r := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)
 	req := poolpkg.LazyRequest{Request: r}
 	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d, constants)
+	unpacked := trackUnpacks(&req)
 
 	return &req, func(blockNumber *big.Int) (entity.Pool, error) {
 		if constants == nil {
@@ -59,6 +60,14 @@ func (t *PoolTracker) lazycall(
 			// Arbitrum), so never pin follow-up reads to it: rerun the whole refresh at a fresh
 			// RPC head instead of mixing two blocks' state.
 			return t.getNewPoolState(ctx, *p, poolpkg.GetNewPoolStateParams{}, overrides)
+		}
+		// The consumer dispatches each call independently and keeps going when one fails, leaving
+		// that call's pre-allocated output at its zero value. Building from such a batch silently
+		// corrupts the pool (or panics on a nil reserve field), so fail closed and keep last state.
+		for _, ok := range unpacked {
+			if !ok {
+				return *p, dexT1.ErrLazyBatchIncomplete
+			}
 		}
 		var err error
 		p.StaticExtra, err = dexT1.PersistConstants(p.StaticExtra, t.config.DexReservesResolver, constants)
@@ -69,12 +78,28 @@ func (t *PoolTracker) lazycall(
 		if err != nil {
 			return *p, err
 		}
-		if !d.chainState.OldModule {
-			d.chainState.StorageUpdateThreshold, err = dexT1.StorageUpdateThreshold(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
-			if err != nil {
-				return *p, err
-			}
+		d.chainState.StorageUpdateThreshold, d.chainState.OldModule, err = dexT1.DetectModule(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
+		if err != nil {
+			return *p, err
 		}
 		return buildPoolState(*p, d, blockNumber)
 	}
+}
+
+// trackUnpacks wraps each batch unpack so a successful decode marks its call delivered. The consumer
+// runs these closures per call; a failed eth_call leaves the result nil and the unpack errors, so the
+// flag stays false and applyResult can fail the refresh closed instead of trusting zero outputs.
+func trackUnpacks(req *poolpkg.LazyRequest) []bool {
+	unpacked := make([]bool, len(req.Unpacks))
+	for i, unpack := range req.Unpacks {
+		i, unpack := i, unpack
+		req.Unpacks[i] = func(res []byte) error {
+			if err := unpack(res); err != nil {
+				return err
+			}
+			unpacked[i] = true
+			return nil
+		}
+	}
+	return unpacked
 }

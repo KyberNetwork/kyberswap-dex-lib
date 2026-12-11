@@ -134,11 +134,9 @@ func (t *PoolTracker) refresh(
 	if err != nil {
 		return p, err
 	}
-	if !chainState.OldModule {
-		chainState.StorageUpdateThreshold, err = StorageUpdateThreshold(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
-		if err != nil {
-			return p, err
-		}
+	chainState.StorageUpdateThreshold, chainState.OldModule, err = DetectModule(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
+	if err != nil {
+		return p, err
 	}
 
 	isSwapAndArbitragePaused := dexVariables2.Bit(255) == 1

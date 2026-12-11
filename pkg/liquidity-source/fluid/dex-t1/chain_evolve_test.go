@@ -5,7 +5,6 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -22,6 +21,15 @@ func bscPool(t *testing.T, fixture string) entity.Pool {
 	t.Helper()
 	var ep entity.Pool
 	require.NoError(t, json.Unmarshal([]byte(fixture), &ep))
+	// The bsc fixtures are old-module deployments; a refresh persists OldModule=true (DetectModule
+	// reads a reverting STORAGE_UPDATE_THRESHOLD probe). Stamp it so NewPoolSimulator, which trusts
+	// the persisted flag, evolves them with old-module semantics.
+	var ex PoolExtra
+	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
+	ex.ChainState.OldModule = true
+	b, err := json.Marshal(ex)
+	require.NoError(t, err)
+	ep.Extra = string(b)
 	return ep
 }
 
@@ -30,7 +38,10 @@ func bscChainState(t *testing.T, ep entity.Pool) *ChainState {
 	var ex PoolExtra
 	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
 	require.NotNil(t, ex.ChainState)
-	ex.ChainState.OldModule = oldModuleConfig(ex.ChainState.ConfigWord0) || oldModuleConfig(ex.ChainState.ConfigWord1)
+	// The bsc fixtures are old-module deployments (STORAGE_UPDATE_THRESHOLD reverts on their operate
+	// impl, verified on chain); DetectModule would set OldModule=true and leave the threshold in the
+	// config word. Pin that here so the fixture exercises the old-module math.
+	ex.ChainState.OldModule = true
 	return ex.ChainState
 }
 
@@ -60,16 +71,4 @@ func bscSetPauseMode(t *testing.T, ep entity.Pool, mode int64) entity.Pool {
 	require.NoError(t, err)
 	ep.Extra = string(b)
 	return ep
-}
-
-// The bsc config words carry the old 14-bit storage-update threshold (10) at bits 44-57; the new
-// layout stores token decimals (bits 44-48) there, which the new module requires to be in [6,18]\{10}.
-func TestOldModuleConfig_Detection(t *testing.T) {
-	t.Parallel()
-	cs := bscChainState(t, bscPool(t, bscFixture0))
-	assert.True(t, oldModuleConfig(cs.ConfigWord0))
-	assert.True(t, oldModuleConfig(cs.ConfigWord1))
-	newWord := new(big.Int).Set(cs.ConfigWord0)
-	newWord = testSetBits(newWord, new(big.Int).Not(new(big.Int).Lsh(big.NewInt(31), 44)), big.NewInt(18), 44)
-	assert.False(t, oldModuleConfig(newWord))
 }

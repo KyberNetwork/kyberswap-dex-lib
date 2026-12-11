@@ -32,15 +32,6 @@ func wbits(w *big.Int, shift, n uint) *big.Int {
 	return new(big.Int).And(new(big.Int).Rsh(w, shift), mask)
 }
 
-// oldModuleConfig reports whether a config word uses the pre-2026 layout: bits 44-57 are the
-// storage-update threshold, not token decimals (bits 44-48) + min-operate exponent (49-53). The new
-// module reverts any operate unless the decimals field is in [6,18] and != 10, so a working new
-// pool always has a valid decimals field there; an invalid value means the old layout.
-func oldModuleConfig(config *big.Int) bool {
-	d := wbits(config, 44, 5)
-	return d.Cmp(big.NewInt(6)) < 0 || d.Cmp(big.NewInt(18)) > 0 || d.Cmp(big.NewInt(10)) == 0
-}
-
 // limits recomputes the resolver getDexLimits "available" amounts from the current chain state in
 // uint256, capped by the Liquidity-layer token balance exactly as the resolver caps expandsTo
 // (dexReserves/main.sol: balanceOf(LIQUIDITY), `if expandsTo > balanceLiquidity` -> set to it).

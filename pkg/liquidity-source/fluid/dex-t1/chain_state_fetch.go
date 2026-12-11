@@ -11,35 +11,47 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/pkg/errors"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-// operateSig is the operate(bytes,int256[]) selector whose userModule implementation carries the
-// STORAGE_UPDATE_THRESHOLD immutable (20 on ethereum, 10 on the other new-module chains).
+// operateSig is the operate(address,int256,int256,address,address,bytes) selector whose userModule
+// implementation carries the STORAGE_UPDATE_THRESHOLD immutable (20 on ethereum, 10 on the other
+// new-module chains). The old module (bsc) has no such immutable: the probe reverts.
 var operateSig = [4]byte{0xad, 0x96, 0x7e, 0x15}
 
-// storageUpdateThresholdCache holds one threshold per (ethrpc client, Liquidity address): the same
-// Liquidity address is deployed on every chain with different immutable values, each chain has its
-// own client, and StaticExtra is not persisted by pool-service, so the cache lives in process memory.
-var storageUpdateThresholdCache sync.Map
+// moduleInfo is the detected Liquidity module variant for one (client, Liquidity) deployment.
+type moduleInfo struct {
+	threshold uint64 // STORAGE_UPDATE_THRESHOLD immutable; 0 for the old module (config word holds it)
+	oldModule bool
+}
 
-type thresholdCacheKey struct {
+// moduleCache holds one detection per (ethrpc client, Liquidity address): the same Liquidity address
+// is deployed on every chain with different module variants / immutables, each chain has its own
+// client, so the cache lives in process memory keyed by both.
+var moduleCache sync.Map
+
+type moduleCacheKey struct {
 	client    *ethrpc.Client
 	liquidity string
 }
 
-// StorageUpdateThreshold resolves the operate userModule implementation of a Liquidity deployment
-// and reads its STORAGE_UPDATE_THRESHOLD immutable, once per process per (client, Liquidity). Two
-// round trips on the first call, none afterwards. Old-module deployments (bsc) keep the threshold
-// in the config word and must not call this. blockNumber pins both reads to the refresh head; nil
-// reads at latest (the values are deployment immutables, identical at every block).
-func StorageUpdateThreshold(ctx context.Context, client *ethrpc.Client, liquidity string, blockNumber *big.Int) (uint64, error) {
-	key := thresholdCacheKey{client, strings.ToLower(liquidity)}
-	if v, ok := storageUpdateThresholdCache.Load(key); ok {
-		return v.(uint64), nil
+// DetectModule identifies the Liquidity module variant by probing the operate userModule
+// implementation's STORAGE_UPDATE_THRESHOLD immutable, once per process per (client, Liquidity).
+// A valid value means the new (post-2026) module and is returned as the threshold; a revert means the
+// old module (bsc), which keeps the threshold in the config word instead (oldModule=true, threshold 0).
+// The config word's decimals bits cannot distinguish the two (they mean different things per variant),
+// so the implementation is the source of truth. A non-revert RPC error fails closed so the refresh
+// retries rather than caching a wrong variant. blockNumber pins both reads; nil reads at latest (the
+// values are deployment immutables, identical at every block).
+func DetectModule(ctx context.Context, client *ethrpc.Client, liquidity string, blockNumber *big.Int) (threshold uint64, oldModule bool, err error) {
+	key := moduleCacheKey{client, strings.ToLower(liquidity)}
+	if v, ok := moduleCache.Load(key); ok {
+		mi := v.(moduleInfo)
+		return mi.threshold, mi.oldModule, nil
 	}
 	var impl common.Address
 	if _, err := client.R().SetContext(ctx).SetBlockNumber(blockNumber).AddCall(&ethrpc.Call{
@@ -48,7 +60,7 @@ func StorageUpdateThreshold(ctx context.Context, client *ethrpc.Client, liquidit
 		Method: "getSigsImplementation",
 		Params: []any{operateSig},
 	}, []any{&impl}).Call(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	var thr *big.Int
 	if _, err := client.R().SetContext(ctx).SetBlockNumber(blockNumber).AddCall(&ethrpc.Call{
@@ -56,14 +68,33 @@ func StorageUpdateThreshold(ctx context.Context, client *ethrpc.Client, liquidit
 		Target: hexutil.Encode(impl[:]),
 		Method: "STORAGE_UPDATE_THRESHOLD",
 	}, []any{&thr}).Call(); err != nil {
-		return 0, err
+		if isExecutionReverted(err) {
+			mi := moduleInfo{oldModule: true}
+			moduleCache.Store(key, mi)
+			return 0, true, nil
+		}
+		return 0, false, err
 	}
 	if thr == nil || thr.Sign() <= 0 || !thr.IsUint64() {
-		return 0, errors.Errorf("invalid STORAGE_UPDATE_THRESHOLD %v on %s impl %s", thr, liquidity, impl.Hex())
+		return 0, false, errors.Errorf("invalid STORAGE_UPDATE_THRESHOLD %v on %s impl %s", thr, liquidity, impl.Hex())
 	}
-	v := thr.Uint64()
-	storageUpdateThresholdCache.Store(key, v)
-	return v, nil
+	mi := moduleInfo{threshold: thr.Uint64()}
+	moduleCache.Store(key, mi)
+	return mi.threshold, false, nil
+}
+
+// isExecutionReverted reports a contract revert (JSON-RPC error code 3, or a node whose message says
+// "execution reverted"), as opposed to a transport / rate-limit / unknown-block error. Only a genuine
+// revert of the STORAGE_UPDATE_THRESHOLD probe identifies the old module; anything else fails closed.
+func isExecutionReverted(err error) bool {
+	if err == nil {
+		return false
+	}
+	var re rpc.Error
+	if errors.As(err, &re) && re.ErrorCode() == 3 {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "execution reverted")
 }
 
 // pricesAndExchangePrice mirrors IFluidDexT1.PricesAndExchangePrice as returned by the resolver's
@@ -267,8 +298,9 @@ func (f *ChainStateFetch) Build(dexVariables2 *big.Int) (*ChainState, error) {
 			big.NewInt((1<<10)-1)), big.NewInt(10)),
 		LiquidityBalance0: f.balance0,
 		LiquidityBalance1: f.balance1,
-		OldModule:         oldModuleConfig(f.config0) || oldModuleConfig(f.config1),
 	}
+	// OldModule and StorageUpdateThreshold are set by the caller from DetectModule (the operate
+	// implementation probe), not from the config word's decimals bits, which differ per variant.
 	// Oracle snapshot from dexVariables slot 0. Only populated when a last price is stored; an
 	// uninitialized/zero word leaves the fields nil so the quote uses the conservative bound.
 	if f.dexVariables0 != nil && f.dexVariables0.Sign() > 0 {

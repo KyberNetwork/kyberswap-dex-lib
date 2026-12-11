@@ -54,13 +54,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	// The config words are the source of truth for the module variant; recompute so snapshots
-	// persisted before the oldModule flag existed (bsc) still evolve with the right semantics.
-	if extra.ChainState != nil && extra.ChainState.ConfigWord0 != nil && extra.ChainState.ConfigWord1 != nil {
-		extra.ChainState.OldModule = oldModuleConfig(extra.ChainState.ConfigWord0) ||
-			oldModuleConfig(extra.ChainState.ConfigWord1)
-	}
-
 	fee := big.NewInt(int64(entityPool.SwapFee * FeePercentPrecision))
 
 	sim := &PoolSimulator{

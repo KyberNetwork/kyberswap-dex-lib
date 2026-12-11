@@ -70,12 +70,12 @@ type ChainState struct {
 	// OldModule marks a Liquidity deployment running the pre-2026 userModule (e.g. bsc): config
 	// bits 44-57 hold the storage-update threshold instead of token decimals + min-operate exponent,
 	// the borrow exchange-price increase and the supply ratio round down, and there is no
-	// _minOperateAmount check. Detected from the config words themselves (see oldModuleConfig).
+	// _minOperateAmount check. Detected from the operate implementation probe (see DetectModule).
 	OldModule bool `json:"oldModule,omitempty"`
 
 	// StorageUpdateThreshold is the operate userModule's STORAGE_UPDATE_THRESHOLD immutable (1e2
 	// base): 20 on ethereum, 10 on the other new-module chains. Read once per process per Liquidity
-	// deployment (see StorageUpdateThreshold); zero in snapshots tracked before the read existed,
+	// deployment (see DetectModule); zero in snapshots tracked before the read existed,
 	// which keep the ethereum default. Unused for OldModule (threshold lives in the config word).
 	StorageUpdateThreshold uint64 `json:"storageUpdateThreshold,omitempty"`
 

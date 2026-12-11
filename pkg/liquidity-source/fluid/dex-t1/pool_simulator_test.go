@@ -1323,6 +1323,33 @@ func fixtureSim(t *testing.T) *PoolSimulator {
 	return sim
 }
 
+// A new-module pool whose token0 config decimals field was never rewritten (==10) must still quote
+// 11026. The module variant comes from the persisted implementation-probe flag, not the config word:
+// recomputing OldModule from the bad decimals bits (the old behavior) misreads the pool as old module
+// and skips the 11026 gate, so this fails without the fix.
+func TestNewModuleUnrewrittenDecimals_Reverts11026(t *testing.T) {
+	t.Parallel()
+	var ep entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
+	var ex PoolExtra
+	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
+	// token0 decimals bits 44-48 = 10 (unrewritten); the probe flag stays new-module (false).
+	ex.ChainState.ConfigWord0 = testSetBits(ex.ChainState.ConfigWord0,
+		new(big.Int).Not(new(big.Int).Lsh(big.NewInt(31), 44)), big.NewInt(10), 44)
+	ex.ChainState.OldModule = false
+	b, err := json.Marshal(ex)
+	require.NoError(t, err)
+	ep.Extra = string(b)
+
+	sim, err := NewPoolSimulator(ep)
+	require.NoError(t, err)
+	require.False(t, sim.ChainState.OldModule, "simulator must trust the persisted probe flag")
+	_, err = sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		TokenAmountIn: poolpkg.TokenAmount{Token: sim.Info.Tokens[1], Amount: bignumber.NewBig("1000000000000000000")},
+		TokenOut:      sim.Info.Tokens[0]})
+	require.ErrorIs(t, err, ErrTokenDecimalsOutOfRange)
+}
+
 // newArbWstEthWethSim builds a simulator from the real arbitrum pool
 // 0x0b1a513ee24972daef112bc777a5610d4325c9e7 (wstETH/WETH) state captured at block 531633749.
 // token0 = wstETH, token1 = WETH.

@@ -103,11 +103,9 @@ func (t *PoolTracker) refresh(
 	if err != nil {
 		return p, err
 	}
-	if !d.chainState.OldModule {
-		d.chainState.StorageUpdateThreshold, err = dexT1.StorageUpdateThreshold(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
-		if err != nil {
-			return p, err
-		}
+	d.chainState.StorageUpdateThreshold, d.chainState.OldModule, err = dexT1.DetectModule(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
+	if err != nil {
+		return p, err
 	}
 
 	return buildPoolState(p, d, blockNumber)
