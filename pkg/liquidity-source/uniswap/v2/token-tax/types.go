@@ -10,7 +10,9 @@ type TaxInfo struct {
 	Token      string       `json:"token,omitempty"`
 	BuyTaxBps  *uint256.Int `json:"buyTax,omitempty"`
 	SellTaxBps *uint256.Int `json:"sellTax,omitempty"`
-	Checked    bool         `json:"checked,omitempty"`
+	// BaseSellTaxBps preserves the transfer tax across a refresh after a Flap adjustment.
+	BaseSellTaxBps *uint256.Int `json:"baseSellTax,omitempty"`
+	Checked        bool         `json:"checked,omitempty"`
 	// TaxCheckVersion marks which tax-detection mechanism last wrote this TaxInfo. A value below
 	// the caller's current version means Checked was set by an older/narrower mechanism and must
 	// not be trusted as-is - the caller should force one recheck before relying on it again.

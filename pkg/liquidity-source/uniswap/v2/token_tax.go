@@ -12,6 +12,10 @@ func newTokenTaxTracker(
 	var info tokentax.TaxInfo
 	if extra.TaxInfo != nil {
 		info = *extra.TaxInfo
+		if info.BaseSellTaxBps != nil {
+			info.SellTaxBps = info.BaseSellTaxBps
+			info.BaseSellTaxBps = nil
+		}
 	}
 
 	if !tokentax.SupportsChain(chainID) || len(pool.Tokens) != 2 {

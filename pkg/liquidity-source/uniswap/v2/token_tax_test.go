@@ -2,9 +2,13 @@ package uniswapv2
 
 import (
 	"testing"
+
+	"github.com/KyberNetwork/ethrpc"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tokentax "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/token-tax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -79,6 +83,22 @@ func TestNewTokenTaxTracker(t *testing.T) {
 		tracker, info := newTokenTaxTracker(valueobject.ChainIDEthereum, poolWith(weth), Extra{TaxInfo: &previous})
 		assert.NotNil(t, tracker)
 		assert.Equal(t, tokentax.TaxInfo{}, info)
+	})
+
+	t.Run("failed probes fall back to the base sell tax after a Flap bump", func(t *testing.T) {
+		previous := tokentax.TaxInfo{
+			Token: agent, Checked: true, TaxCheckVersion: currentTaxCheckVersion,
+			BuyTaxBps: uint256.NewInt(300), SellTaxBps: uint256.NewInt(463), BaseSellTaxBps: uint256.NewInt(300),
+		}
+		tracker, _ := newTokenTaxTracker(valueobject.ChainIDBSC, poolWith(weth), Extra{TaxInfo: &previous})
+		require.NotNil(t, tracker)
+		tracker.AddCalls(new(ethrpc.Client).NewRequest())
+
+		resolved := tracker.Resolve(nil)
+		assert.Equal(t, previous.BuyTaxBps, resolved.BuyTaxBps)
+		assert.Equal(t, previous.BaseSellTaxBps, resolved.SellTaxBps)
+		assert.Nil(t, resolved.BaseSellTaxBps)
+		assert.Equal(t, uint64(463), previous.SellTaxBps.Uint64())
 	})
 
 	t.Run("probes unchecked state", func(t *testing.T) {
