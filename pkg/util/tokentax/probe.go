@@ -110,8 +110,8 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if r.Kind == VenueV2Pair && common.IsHexAddress(r.Config.QuoteSource) {
 		quoteSource = common.HexToAddress(r.Config.QuoteSource)
 	}
-	if common.IsHexAddress(r.Config.ProbeOrigin) {
-		caller = originCaller{caller, common.HexToAddress(r.Config.ProbeOrigin)}
+	if from := common.HexToAddress(r.Config.ProbeOrigin); from != (common.Address{}) {
+		caller = originCaller{caller, from}
 	}
 	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, probeGas, r.Block, uint8(r.Kind), r.Venue, r.Tokens,
 		big.NewInt(probeAmount), quoteSource)
@@ -211,7 +211,7 @@ type probeResult struct {
 //   - A token the venue cannot send (FAILED) is not answered: what reverted is not a buy. A pair's
 //     flash swap pays out before it is paid, which a token may refuse while a buy goes through (one
 //     that prices the pair's input on a payout); a PoolManager's take runs no swap; and the probe is
-//     a contract called from no wallet of its own. A buy that reverts for a wallet is not seen.
+//     a contract. A buy that reverts for a wallet is not seen.
 //   - A sell not run: one that hit a pair's lock (SELL_LOCKED: the contract reports the buy rate
 //     for it), or after a 100% buy (nothing received to sell): untaxed.
 func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap bool) (*TaxInfo, missReason,

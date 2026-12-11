@@ -305,6 +305,14 @@ func TestTrack(t *testing.T) {
 			require.NotEmpty(t, caller.from, "probed")
 			assert.Equal(t, want, caller.from[len(caller.from)-1])
 		}
+
+		// the node's gas cap is probed once per caller and origin, not on every probe
+		caller := &recordingCaller{}
+		cfg := Config{Enabled: lo.ToPtr(true), ProbeOrigin: origin.Hex()}
+		Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens, Now: now, Config: cfg})
+		first := len(caller.from)
+		Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens, Now: now, Config: cfg})
+		assert.Equal(t, first+1, len(caller.from), "the second probe alone")
 	})
 
 	t.Run("no caller: the stored tax, unprobed", func(t *testing.T) {

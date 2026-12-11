@@ -37,7 +37,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-var _ = pooltrack.RegisterFactoryCEG0(DexType, NewPoolTracker)
+var _ = pooltrack.RegisterFactoryCEG(DexType, NewPoolTracker)
 
 // NowFn is the wall clock (unix seconds) behind the activity Timestamp; a variable so tests can pin it.
 var NowFn = func() int64 { return time.Now().Unix() }
@@ -53,13 +53,16 @@ func NewPoolTracker(
 	config *Config,
 	ethrpcClient *ethrpc.Client,
 	graphqlClient *graphqlpkg.Client,
-) *PoolTracker {
+) (*PoolTracker, error) {
+	if err := config.TokenTax.Validate(); err != nil {
+		return nil, err
+	}
 	return &PoolTracker{
 		config:        config,
 		ethrpcClient:  ethrpcClient,
 		graphqlClient: graphqlClient,
 		lensGuard:     ephemeral.NewGuard(config.LensGuard),
-	}
+	}, nil
 }
 
 // newHook builds the pool's hook and its HookParam from StaticExtra and the persisted hX.

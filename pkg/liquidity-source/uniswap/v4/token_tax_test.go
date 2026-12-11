@@ -47,7 +47,20 @@ func newProbeTracker(t *testing.T, cfg Config, answer func() ([]byte, error)) (*
 	if cfg.ChainID == 0 {
 		cfg.ChainID = valueobject.ChainIDEthereum
 	}
-	return NewPoolTracker(&cfg, node.Client(), nil), node
+	tracker, err := NewPoolTracker(&cfg, node.Client(), nil)
+	require.NoError(t, err)
+	return tracker, node
+}
+
+// The token tax config is checked when the tracker is built, as uniswap-v2's and velodrome-v2's.
+func TestNewPoolTracker_ValidatesTokenTax(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []tokentax.Config{{QuoteSource: "poolmanager"}, {ProbeOrigin: "wallet"}} {
+		_, err := NewPoolTracker(&Config{TokenTax: tt}, nil, nil)
+		assert.Error(t, err)
+	}
+	_, err := NewPoolTracker(&Config{TokenTax: tokentax.Config{ProbeOrigin: "0x00000000000000000000000000000000000000f1"}}, nil, nil)
+	assert.NoError(t, err)
 }
 
 func probeAnswer(t *testing.T, taxes ...probedTax) func() ([]byte, error) {
