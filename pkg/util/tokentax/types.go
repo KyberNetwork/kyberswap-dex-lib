@@ -21,16 +21,16 @@ type TaxInfo struct {
 	TaxCheckVersion int `json:"taxCheckVersion,omitempty"`
 	// NextCheckAt is the unix time from which the tax is probed again (see plan), CheckInterval the
 	// wait, in seconds, that set it. Checked=false with a NextCheckAt: probed, no answer yet.
-	NextCheckAt   int64 `json:"nextCheckAt,omitempty"`
-	CheckInterval int64 `json:"checkInterval,omitempty"`
+	NextCheckAt   int64 `json:"nC,omitempty"`
+	CheckInterval int64 `json:"cI,omitempty"`
 	// Block is the newest block the rates stand at: measured there, or kept on a read behind a block
 	// the pool was seen at (0: unknown). It never goes back: a read behind it (a lagging node) neither
 	// probes nor moves the schedule (see Track).
-	Block uint64 `json:"block,omitempty"`
+	Block uint64 `json:"b,omitempty"`
 	// SellMeasured marks a sell rate the probe observed, or a stored one it kept (see resolve). It is
 	// unset on a sell not run, then untaxed, and on every record written before it existed: such a rate
 	// is never kept as measured.
-	SellMeasured bool `json:"sellMeasured,omitempty"`
+	SellMeasured bool `json:"sM,omitempty"`
 }
 
 // Handler applies normalized transfer tax around the AMM calculation. Its zero value is a no-op

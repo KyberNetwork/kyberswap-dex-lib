@@ -278,9 +278,9 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 
 	// A read behind the block the tax was measured at (a lagging node) keeps it, due or not, unprobed,
 	// however many such reads come in a row and whatever they write of the pool's own state.
-	require.Contains(t, got.Extra, `"block":777`)
+	require.Contains(t, got.Extra, `"b":777`)
 	measuredLater := got
-	measuredLater.Extra = strings.Replace(got.Extra, `"block":777`, `"block":778`, 1)
+	measuredLater.Extra = strings.Replace(got.Extra, `"b":777`, `"b":778`, 1)
 	behind := tr.refresh(t, measuredLater, now+2*hour, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, storedTaxInfo(&measuredLater), storedTaxInfo(&behind))
 	behindAgain := tr.refresh(t, behind, now+3*hour, `{"a":1}`, nil, nil, nil)
@@ -292,7 +292,7 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	// behind the raised block.
 	require.Contains(t, behindAgain.Extra, `"sB":777`)
 	seenLater := behindAgain
-	seenLater.Extra = strings.Replace(strings.Replace(behindAgain.Extra, `"block":778`, `"block":770`, 1),
+	seenLater.Extra = strings.Replace(strings.Replace(behindAgain.Extra, `"b":778`, `"b":770`, 1),
 		`"sB":777`, `"sB":780`, 1)
 	kept := tr.refresh(t, seenLater, now+3*hour, `{"a":1}`, nil, nil, nil)
 	require.Contains(t, kept.Extra, `"sB":777`, "the tracker keeps its stale-read policy")
