@@ -3,6 +3,7 @@ package tidefiprop
 import (
 	"context"
 	"math/big"
+	"sync/atomic"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -32,15 +33,24 @@ type quoteResult struct {
 type PoolTracker struct {
 	cfg          *Config
 	ethrpcClient *ethrpc.Client
+
+	engine     atomic.Value // common.Address: last getEngine() seen, shared by all pools
+	readEngine readEngineFn // seam for tests
 }
+
+// readEngineFn reads, in one multicall, tidefi.getEngine() and holder's balance of each token.
+type readEngineFn func(ctx context.Context, tidefi string, holder common.Address,
+	tokens []*entity.PoolToken) (common.Address, []*big.Int, *big.Int, error)
 
 var _ = pooltrack.RegisterFactoryCE0(DexType, NewPoolTracker)
 
 func NewPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client) *PoolTracker {
-	return &PoolTracker{
+	t := &PoolTracker{
 		cfg:          cfg,
 		ethrpcClient: ethrpcClient,
 	}
+	t.readEngine = t.readEngineRPC
+	return t
 }
 
 func (t *PoolTracker) GetNewPoolState(
@@ -80,15 +90,36 @@ func (t *PoolTracker) GetNewPoolState(
 	return t.persist(p, ladder.Extra{Ladders: ladders}, r0, r1, blockNumber), nil
 }
 
-// fetchBalances reads each pool token's balanceOf(vault): Address (the
-// swap()/quote() entrypoint) never holds funds itself -- it's a stateless
-// fee wrapper forwarding to Vault, the actual liquidity-holding engine
-// (see StaticExtra's doc comment) -- so on-chain reserves are Vault's own
-// token balances, not Address's.
+// fetchBalances returns the engine's token balances: the makers' funds sit in
+// the engine behind TideFi, which its owner can repoint. getEngine() shares the
+// balance multicall, so balances are re-read only when the engine has moved.
 func (t *PoolTracker) fetchBalances(
-	ctx context.Context, vault string, tokens []*entity.PoolToken,
+	ctx context.Context, tidefi string, tokens []*entity.PoolToken,
 ) ([]*big.Int, *big.Int, error) {
+	holder, _ := t.engine.Load().(common.Address)
+	for range 2 {
+		engine, balances, blockNumber, err := t.readEngine(ctx, tidefi, holder, tokens)
+		if err != nil {
+			return nil, nil, err
+		}
+		if engine == (common.Address{}) {
+			break
+		}
+		if engine == holder {
+			return balances, blockNumber, nil
+		}
+		holder = engine
+		t.engine.Store(engine)
+	}
+	return nil, nil, ErrNoEngine
+}
+
+func (t *PoolTracker) readEngineRPC(
+	ctx context.Context, tidefi string, holder common.Address, tokens []*entity.PoolToken,
+) (common.Address, []*big.Int, *big.Int, error) {
+	var engine common.Address
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
+	req.AddCall(&ethrpc.Call{ABI: swapperABI, Target: tidefi, Method: "getEngine"}, []any{&engine})
 	balances := make([]*big.Int, len(tokens))
 	for i, tok := range tokens {
 		balances[i] = new(big.Int)
@@ -96,16 +127,16 @@ func (t *PoolTracker) fetchBalances(
 			ABI:    erc20ABI,
 			Target: tok.Address,
 			Method: "balanceOf",
-			Params: []any{common.HexToAddress(vault)},
+			Params: []any{holder},
 		}, []any{&balances[i]})
 	}
 
 	res, err := req.TryBlockAndAggregate()
 	if err != nil {
-		return nil, nil, err
+		return common.Address{}, nil, nil, err
 	}
 
-	return balances, res.BlockNumber, nil
+	return engine, balances, res.BlockNumber, nil
 }
 
 // fetchQuotes probes the swapper's quote(tokenIn, tokenOut, maxAmountIn,
