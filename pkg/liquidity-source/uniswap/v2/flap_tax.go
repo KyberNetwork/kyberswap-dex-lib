@@ -75,9 +75,17 @@ func applyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int
 		}
 
 		post := [2]*big.Int{after.Reserve0, after.Reserve1}
-		if effective := flapEffectiveSellTax(sellTax.Uint64(), reserves[i], reserves[1-i], post[i], post[1-i]); effective > sellTax.Uint64() {
+		effective := flapEffectiveSellTax(sellTax.Uint64(), reserves[i], reserves[1-i], post[i], post[1-i])
+		// effective is at least the token's sellTaxRate(). The sell is only ever raised to it: a higher
+		// rate the probe found (a sell that reverted) stands, and a lower one (a sell the probe could
+		// not run, read as 0) does not. The rate kept as the base is the probe's, which the next
+		// refresh hands back to the schedule.
+		if info.SellTaxBps == nil || info.SellTaxBps.CmpUint64(effective) < 0 {
 			bumped := *info
-			bumped.BaseSellTaxBps = uint256.NewInt(sellTax.Uint64())
+			bumped.BaseSellTaxBps = new(uint256.Int)
+			if info.SellTaxBps != nil {
+				bumped.BaseSellTaxBps.Set(info.SellTaxBps)
+			}
 			bumped.SellTaxBps = uint256.NewInt(effective)
 			return &bumped
 		}
