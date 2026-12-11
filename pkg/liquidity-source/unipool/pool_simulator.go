@@ -667,14 +667,14 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		st.vr[vrOut].Sub(&effOut, &info.amountOut)
 	}
 
-	s.reserve0 = new(uint256.Int).Set(&st.reserve[0])
-	s.reserve1 = new(uint256.Int).Set(&st.reserve[1])
-	s.vr0In = new(uint256.Int).Set(&st.vr[vr0In])
-	s.vr0Out = new(uint256.Int).Set(&st.vr[vr0Out])
-	s.vr1In = new(uint256.Int).Set(&st.vr[vr1In])
-	s.vr1Out = new(uint256.Int).Set(&st.vr[vr1Out])
-	s.totalBorrowed0 = new(uint256.Int).Set(&st.totalBorrowed[0])
-	s.totalBorrowed1 = new(uint256.Int).Set(&st.totalBorrowed[1])
+	s.reserve0.Set(&st.reserve[0])
+	s.reserve1.Set(&st.reserve[1])
+	s.vr0In.Set(&st.vr[vr0In])
+	s.vr0Out.Set(&st.vr[vr0Out])
+	s.vr1In.Set(&st.vr[vr1In])
+	s.vr1Out.Set(&st.vr[vr1Out])
+	s.totalBorrowed0.Set(&st.totalBorrowed[0])
+	s.totalBorrowed1.Set(&st.totalBorrowed[1])
 	for i := range 2 {
 		s.side[i] = st.side[i]
 		// updateState stored the multiplier it projected
