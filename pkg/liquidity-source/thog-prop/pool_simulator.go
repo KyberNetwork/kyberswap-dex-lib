@@ -14,12 +14,14 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
-	staticExtra      StaticExtra
-	state            State
-	capturedAtMs     int64
-	blockTimeMs      int64
-	maxSnapshotAgeMs int64
-	noStaleCheck     bool
+	staticExtra            StaticExtra
+	state                  State
+	initialBalances        [maxTokens]uint256.Int
+	capturedAtMs           int64
+	blockTimeMs            int64
+	maxSnapshotAgeMs       int64
+	outputBalanceBufferBps int64
+	noStaleCheck           bool
 }
 
 var _ = pool.RegisterFactory(DexType, NewPoolSimulatorFromParams)
@@ -44,7 +46,8 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	if err := extra.State.validate(); err != nil {
 		return nil, err
 	}
-	if extra.CapturedAtMs < 0 || extra.BlockTimeMs < 0 || extra.MaxSnapshotAgeMs < 0 {
+	if extra.CapturedAtMs < 0 || extra.BlockTimeMs < 0 || extra.MaxSnapshotAgeMs < 0 ||
+		extra.OutputBalanceBufferBps < 0 || extra.OutputBalanceBufferBps >= bpsDenominator {
 		return nil, ErrInvalidState
 	}
 	if extra.CapturedAtMs == 0 && ep.Timestamp > 0 && ep.Timestamp <= int64(^uint64(0)>>1)/1000 {
@@ -77,7 +80,8 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		reserves[i] = value.ToBig()
 	}
 	return &PoolSimulator{Pool: pool.Pool{Info: pool.PoolInfo{Address: ep.Address, Exchange: ep.Exchange, Type: ep.Type, Tokens: tokens, Reserves: reserves, BlockNumber: ep.BlockNumber}}, staticExtra: static, state: state,
-		capturedAtMs: extra.CapturedAtMs, blockTimeMs: defaultMs(extra.BlockTimeMs, defaultBlockTimeMs), maxSnapshotAgeMs: defaultMs(extra.MaxSnapshotAgeMs, defaultMaxSnapshotAgeMs)}, nil
+		initialBalances: state.Balances, capturedAtMs: extra.CapturedAtMs, blockTimeMs: defaultMs(extra.BlockTimeMs, defaultBlockTimeMs), maxSnapshotAgeMs: defaultMs(extra.MaxSnapshotAgeMs, defaultMaxSnapshotAgeMs),
+		outputBalanceBufferBps: defaultMs(extra.OutputBalanceBufferBps, defaultOutputBalanceBufferBps)}, nil
 }
 
 // CalcAmountOut advances the execution block with elapsed snapshot time and one
@@ -107,6 +111,9 @@ func (s *PoolSimulator) calcAmountOut(params pool.CalcAmountOutParams, nowMs int
 	}
 	q, err := s.state.quoteReadOnly(&c, *amount)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkOutputBalanceHeadroom(&c, *amount, q.AmountOut, quoteBlock); err != nil {
 		return nil, err
 	}
 	swap, err := s.state.settlement(&c, q.AmountIn, q.AmountOut)
@@ -184,4 +191,61 @@ func (s *PoolSimulator) estimateGas(input, output int) int64 {
 		return sameCategoryGas
 	}
 	return crossCategoryGas
+}
+
+// checkOutputBalanceHeadroom keeps routing quotes below 100% of the pool's
+// physical output token balance. Aged quotes add per-block spread widening that
+// reduces simulated output; if a fresh price push lands before execution, or if
+// the output token price ticks down between quote and settlement, on-chain gross
+// output increases and exceeds the pool's balance (reverting with TRANSFER_FAILED
+// in swapWithExtraFees / makerSwapExactInput). Checking the zero-age output
+// against the snapshot balance minus the configured buffer also prevents
+// multi-leg routes touching the same output token from eroding the floor.
+func (s *PoolSimulator) checkOutputBalanceHeadroom(c *curve, amountIn, quotedOut uint256.Int, quoteBlock uint64) error {
+	m := arithmetic{}
+	baseBalance := s.initialBalances[c.output]
+	if c.balances[c.output].Gt(&baseBalance) {
+		baseBalance = c.balances[c.output]
+	}
+	floor := m.md(baseBalance, u(uint64(s.outputBalanceBufferBps)), u(uint64(bpsDenominator)), true)
+	outflow := m.add(quotedOut, c.outputDust)
+	if m.err != nil {
+		return m.err
+	}
+	if c.balances[c.output].Lt(&floor) {
+		return ErrBalance
+	}
+	maxOutflow := m.sub(c.balances[c.output], floor)
+	if outflow.Gt(&maxOutflow) {
+		return ErrBalance
+	}
+	widen := s.state.small(controlWiden)
+	if widen == 0 || quoteBlock <= c.posted {
+		return m.err
+	}
+	ageWiden := m.mul(u(quoteBlock-c.posted), u(widen))
+	if m.err != nil {
+		return m.err
+	}
+	if ageWiden.IsZero() || ageWiden.Gt(&c.spread) {
+		return nil
+	}
+	savedSpread := c.spread
+	c.spread.Sub(&c.spread, &ageWiden)
+	freshQuote, err := c.quote(amountIn, 0)
+	c.spread = savedSpread
+	if err != nil {
+		return err
+	}
+	if !freshQuote.AmountOut.Gt(&quotedOut) {
+		return nil
+	}
+	freshOutflow := m.add(freshQuote.AmountOut, c.outputDust)
+	if m.err != nil {
+		return m.err
+	}
+	if freshOutflow.Gt(&maxOutflow) {
+		return ErrBalance
+	}
+	return nil
 }
