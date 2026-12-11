@@ -76,40 +76,16 @@ func (t *PoolTracker) refresh(
 	overrides map[common.Address]gethclient.OverrideAccount,
 	blockNumber *big.Int,
 ) (entity.Pool, error) {
-	var staticExtra StaticExtra
-	if len(p.StaticExtra) > 0 {
-		if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
-			return p, err
-		}
+	constants, err := PoolConstantsOf(p)
+	if err != nil {
+		return p, err
 	}
-	constants := staticExtra.Constants
-
-	poolReserves := &PoolWithReserves{}
-	dexVariables2 := new(big.Int)
-	var constantsReader PoolConstantsReader
-	f := NewChainStateFetch()
-
 	// One aggregate: reserves, dexVariables2 and every chain-state read execute against the pinned
 	// head. Pools listed before StaticExtra cached the constants need constantsView first, then a
 	// second aggregate at the same head.
+	d := NewRPCData()
 	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
-	req.AddCall(&ethrpc.Call{
-		ABI:    DexReservesResolverABI,
-		Target: t.config.DexReservesResolver,
-		Method: DRRMethodGetPoolReservesAdjusted,
-		Params: []any{common.HexToAddress(p.Address)},
-	}, []any{&poolReserves})
-	req.AddCall(&ethrpc.Call{
-		ABI:    StorageReadABI,
-		Target: p.Address,
-		Method: SRMethodReadFromStorage,
-		Params: []any{common.HexToHash("0x1")}, // slot 1
-	}, []any{&dexVariables2})
-	if constants != nil {
-		f.AddCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, constants)
-	} else {
-		AddPoolConstantsCall(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, &constantsReader)
-	}
+	AddRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d, constants)
 
 	if _, err := req.Aggregate(); err != nil {
 		logger.WithFields(logger.Fields{"dexType": DexType, "error": err}).Error("Failed to get pool reserves")
@@ -117,38 +93,91 @@ func (t *PoolTracker) refresh(
 	}
 
 	if constants == nil {
-		constants = constantsReader.PoolConstants()
+		constants = d.ConstantsReader.PoolConstants()
 		req2 := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
-		f.AddCalls(func(c *ethrpc.Call, o []any) { req2.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, constants)
+		d.Fetch.AddCalls(func(c *ethrpc.Call, o []any) { req2.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, constants)
 		if _, err := req2.Aggregate(); err != nil {
 			return p, err
 		}
 	}
 	// Persist newly-resolved constants so existing pools converge to a single aggregate next refresh.
-	var err error
 	p.StaticExtra, err = PersistConstants(p.StaticExtra, t.config.DexReservesResolver, constants)
 	if err != nil {
 		return p, err
 	}
-	chainState, err := f.Build(dexVariables2)
+	d.ChainState, err = d.Fetch.Build(d.DexVariables2)
 	if err != nil {
 		return p, err
 	}
-	chainState.StorageUpdateThreshold, chainState.OldModule, err = DetectModule(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
+	d.ChainState.StorageUpdateThreshold, d.ChainState.OldModule, err = DetectModule(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
 	if err != nil {
 		return p, err
 	}
 
-	isSwapAndArbitragePaused := dexVariables2.Bit(255) == 1
+	return BuildPoolState(p, d, blockNumber)
+}
 
-	collateralReserves, debtReserves := poolReserves.CollateralReserves, poolReserves.DebtReserves
+// RPCData holds the result targets of one refresh batch (also used by the lazy tracker).
+type RPCData struct {
+	PoolReserves    *PoolWithReserves
+	DexVariables2   *big.Int
+	ChainState      *ChainState
+	Fetch           *ChainStateFetch
+	ConstantsReader PoolConstantsReader
+}
+
+func NewRPCData() *RPCData {
+	return &RPCData{
+		PoolReserves:  &PoolWithReserves{},
+		DexVariables2: new(big.Int),
+		Fetch:         NewChainStateFetch(),
+	}
+}
+
+// PoolConstantsOf returns the immutable constants cached in the pool's StaticExtra, nil when not cached yet.
+func PoolConstantsOf(p entity.Pool) (*PoolConstants, error) {
+	var staticExtra StaticExtra
+	if len(p.StaticExtra) > 0 {
+		if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
+			return nil, err
+		}
+	}
+	return staticExtra.Constants, nil
+}
+
+// AddRPCCalls batches reserves, dexVariables2 and, when the pool's immutable constants are cached
+// in StaticExtra, every chain-state read into one aggregate. Otherwise only constantsView is added
+// and the caller reads the chain state in a second aggregate at the same pinned head.
+func AddRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress, resolverAddress string, d *RPCData, constants *PoolConstants) {
+	addFn(&ethrpc.Call{
+		ABI:    DexReservesResolverABI,
+		Target: resolverAddress,
+		Method: DRRMethodGetPoolReservesAdjusted,
+		Params: []any{common.HexToAddress(poolAddress)},
+	}, []any{&d.PoolReserves})
+	addFn(&ethrpc.Call{
+		ABI:    StorageReadABI,
+		Target: poolAddress,
+		Method: SRMethodReadFromStorage,
+		Params: []any{common.HexToHash("0x1")}, // slot 1
+	}, []any{&d.DexVariables2})
+	if constants != nil {
+		d.Fetch.AddCalls(addFn, poolAddress, resolverAddress, constants)
+	} else {
+		AddPoolConstantsCall(addFn, poolAddress, &d.ConstantsReader)
+	}
+}
+
+// BuildPoolState writes the fetched state into the pool. A nil blockNumber keeps the pool's block.
+func BuildPoolState(p entity.Pool, d *RPCData, blockNumber *big.Int) (entity.Pool, error) {
+	poolReserves := d.PoolReserves
 	extra := PoolExtra{
-		CollateralReserves:       collateralReserves,
-		DebtReserves:             debtReserves,
-		IsSwapAndArbitragePaused: isSwapAndArbitragePaused,
+		CollateralReserves:       poolReserves.CollateralReserves,
+		DebtReserves:             poolReserves.DebtReserves,
+		IsSwapAndArbitragePaused: d.DexVariables2.Bit(255) == 1,
 		DexLimits:                poolReserves.Limits,
 		CenterPrice:              poolReserves.CenterPrice,
-		ChainState:               chainState,
+		ChainState:               d.ChainState,
 	}
 
 	extraBytes, err := json.Marshal(extra)
@@ -159,7 +188,9 @@ func (t *PoolTracker) refresh(
 
 	p.SwapFee = float64(poolReserves.Fee.Int64()) / FeePercentPrecision
 	p.Extra = string(extraBytes)
-	p.BlockNumber = blockNumber.Uint64()
+	if blockNumber != nil {
+		p.BlockNumber = blockNumber.Uint64()
+	}
 	p.Timestamp = time.Now().Unix()
 	p.Reserves = entity.PoolReserves{
 		GetMaxReserves(

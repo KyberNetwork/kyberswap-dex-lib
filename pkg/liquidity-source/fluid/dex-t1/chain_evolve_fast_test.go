@@ -12,6 +12,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
+// wbits extracts n bits of w starting at shift.
+func wbits(w *big.Int, shift, n uint) *big.Int {
+	mask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), n), big.NewInt(1))
+	return new(big.Int).And(new(big.Int).Rsh(w, shift), mask)
+}
+
 // Edge cases found by the multi-chain fork comparison: zero expand duration, zero user words with
 // zero operate legs, and non-zero operate on an all-zero word (UserNotDefined on-chain).
 func TestChainState_EvolveZeroWords(t *testing.T) {

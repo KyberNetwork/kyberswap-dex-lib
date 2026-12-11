@@ -867,30 +867,7 @@ func fNativeToRaw(amount, ex *uint256.Int, roundUp bool) (uint256.Int, bool) {
 }
 
 func (cs *ChainState) evolveFast(swap0To1 bool, amountIn, deposit, payback, outCol, outDebt *big.Int) (*ChainState, error) {
-	var amtIn, dep, pay, oc, od uint256.Int
-	if amountIn == nil || deposit == nil || payback == nil || outCol == nil || outDebt == nil ||
-		amountIn.Sign() < 0 || deposit.Sign() < 0 || payback.Sign() < 0 || outCol.Sign() < 0 || outDebt.Sign() < 0 ||
-		amtIn.SetFromBig(amountIn) || dep.SetFromBig(deposit) || pay.SetFromBig(payback) ||
-		oc.SetFromBig(outCol) || od.SetFromBig(outDebt) {
-		return nil, ErrReservesMathPanic
-	}
-	t0 := cs.Timestamp
-	if t0 < 0 || t0 >= 1<<33 {
-		return nil, ErrReservesMathPanic
-	}
-	inIdx, outIdx := 0, 1
-	if !swap0To1 {
-		inIdx, outIdx = 1, 0
-	}
-	tIn, ok := decodeFastToken(cs, inIdx)
-	if !ok {
-		return nil, ErrReservesMathPanic
-	}
-	tOut, ok := decodeFastToken(cs, outIdx)
-	if !ok {
-		return nil, ErrReservesMathPanic
-	}
-	return cs.evolveDecoded(&tIn, &tOut, swap0To1, &amtIn, &dep, &pay, &oc, &od)
+	return cs.evolveWithView(nil, swap0To1, amountIn, deposit, payback, outCol, outDebt)
 }
 
 // evolveDecoded runs the operate math on already-decoded tokens. It never writes to them.
@@ -1095,20 +1072,28 @@ func (v *chainView) matches(cs *ChainState) bool {
 		cs.MaxUtilDex0 == v.mu0 && cs.MaxUtilDex1 == v.mu1
 }
 
-// evolveWithView uses the cached decode when it still describes cs, else the per-quote decode.
+// evolveWithView uses the cached decode of v when it still describes cs, else decodes both tokens.
 func (cs *ChainState) evolveWithView(v *chainView, swap0To1 bool, amountIn, deposit, payback, outCol, outDebt *big.Int) (*ChainState, error) {
-	if v.matches(cs) {
-		var amtIn, dep, pay, oc, od uint256.Int
-		if amountIn != nil && deposit != nil && payback != nil && outCol != nil && outDebt != nil &&
-			amountIn.Sign() >= 0 && deposit.Sign() >= 0 && payback.Sign() >= 0 && outCol.Sign() >= 0 && outDebt.Sign() >= 0 &&
-			!amtIn.SetFromBig(amountIn) && !dep.SetFromBig(deposit) && !pay.SetFromBig(payback) &&
-			!oc.SetFromBig(outCol) && !od.SetFromBig(outDebt) && cs.Timestamp >= 0 && cs.Timestamp < 1<<33 {
-			tIn, tOut := &v.t0, &v.t1
-			if !swap0To1 {
-				tIn, tOut = tOut, tIn
-			}
-			return cs.evolveDecoded(tIn, tOut, swap0To1, &amtIn, &dep, &pay, &oc, &od)
-		}
+	var amtIn, dep, pay, oc, od uint256.Int
+	if amountIn == nil || deposit == nil || payback == nil || outCol == nil || outDebt == nil ||
+		amountIn.Sign() < 0 || deposit.Sign() < 0 || payback.Sign() < 0 || outCol.Sign() < 0 || outDebt.Sign() < 0 ||
+		amtIn.SetFromBig(amountIn) || dep.SetFromBig(deposit) || pay.SetFromBig(payback) ||
+		oc.SetFromBig(outCol) || od.SetFromBig(outDebt) || cs.Timestamp < 0 || cs.Timestamp >= 1<<33 {
+		return nil, ErrReservesMathPanic
 	}
-	return cs.evolveFast(swap0To1, amountIn, deposit, payback, outCol, outDebt)
+	var tIn, tOut *fastToken
+	if v.matches(cs) {
+		tIn, tOut = &v.t0, &v.t1
+	} else {
+		t0, ok0 := decodeFastToken(cs, 0)
+		t1, ok1 := decodeFastToken(cs, 1)
+		if !ok0 || !ok1 {
+			return nil, ErrReservesMathPanic
+		}
+		tIn, tOut = &t0, &t1
+	}
+	if !swap0To1 {
+		tIn, tOut = tOut, tIn
+	}
+	return cs.evolveDecoded(tIn, tOut, swap0To1, &amtIn, &dep, &pay, &oc, &od)
 }

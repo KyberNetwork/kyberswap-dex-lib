@@ -308,29 +308,27 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 		return uint256.Int{}, ErrAmountInTooSmall
 	}
 
-	colReserves, debtReserves, currentLimits := *colRes, *debtRes, *limits
-	var colIInB, colIOutB, debtIInB, debtIOutB, colRealInB, colRealOutB, debtRealInB, debtRealOutB, tokenInDebt *big.Int
-	var borrowableB, withdrawableB *big.Int
+	// in/out view of a token0/token1 pair for this swap direction.
+	orient := func(token0, token1 *big.Int) (in, out *big.Int) {
+		if swap0To1 {
+			return token0, token1
+		}
+		return token1, token0
+	}
+	colIInB, colIOutB := orient(colRes.Token0ImaginaryReserves, colRes.Token1ImaginaryReserves)
+	debtIInB, debtIOutB := orient(debtRes.Token0ImaginaryReserves, debtRes.Token1ImaginaryReserves)
+	colRealInB, colRealOutB := orient(colRes.Token0RealReserves, colRes.Token1RealReserves)
+	debtRealInB, debtRealOutB := orient(debtRes.Token0RealReserves, debtRes.Token1RealReserves)
+	tokenInDebt, _ := orient(debtRes.Token0Debt, debtRes.Token1Debt)
+	// outBorrowable / outWithdrawable are the tokenOut limits of this direction.
+	outWithdrawable, outBorrowable := &limits.WithdrawableToken0, &limits.BorrowableToken0
 	if swap0To1 {
-		colIInB, colIOutB = colReserves.Token0ImaginaryReserves, colReserves.Token1ImaginaryReserves
-		debtIInB, debtIOutB = debtReserves.Token0ImaginaryReserves, debtReserves.Token1ImaginaryReserves
-		colRealInB, colRealOutB = colReserves.Token0RealReserves, colReserves.Token1RealReserves
-		debtRealInB, debtRealOutB = debtReserves.Token0RealReserves, debtReserves.Token1RealReserves
-		tokenInDebt = debtReserves.Token0Debt
-		if *cs == nil {
-			borrowableB = toAdjustedAmount(getExpandedLimit(syncTime, currentLimits.BorrowableToken1), outDecimals)
-			withdrawableB = toAdjustedAmount(getExpandedLimit(syncTime, currentLimits.WithdrawableToken1), outDecimals)
-		}
-	} else {
-		colIInB, colIOutB = colReserves.Token1ImaginaryReserves, colReserves.Token0ImaginaryReserves
-		debtIInB, debtIOutB = debtReserves.Token1ImaginaryReserves, debtReserves.Token0ImaginaryReserves
-		colRealInB, colRealOutB = colReserves.Token1RealReserves, colReserves.Token0RealReserves
-		debtRealInB, debtRealOutB = debtReserves.Token1RealReserves, debtReserves.Token0RealReserves
-		tokenInDebt = debtReserves.Token1Debt
-		if *cs == nil {
-			borrowableB = toAdjustedAmount(getExpandedLimit(syncTime, currentLimits.BorrowableToken0), outDecimals)
-			withdrawableB = toAdjustedAmount(getExpandedLimit(syncTime, currentLimits.WithdrawableToken0), outDecimals)
-		}
+		outWithdrawable, outBorrowable = &limits.WithdrawableToken1, &limits.BorrowableToken1
+	}
+	var borrowableB, withdrawableB *big.Int
+	if *cs == nil {
+		borrowableB = toAdjustedAmount(getExpandedLimit(syncTime, *outBorrowable), outDecimals)
+		withdrawableB = toAdjustedAmount(getExpandedLimit(syncTime, *outWithdrawable), outDecimals)
 	}
 
 	var colIIn, colIOut, debtIIn, debtIOut, colRealIn, colRealOut, debtRealIn, debtRealOut uint256.Int
@@ -480,24 +478,14 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 		// expansion are deferred to UpdateBalance (quotes vastly outnumber state updates).
 		*cs = next
 	} else {
-		*colRes = colReserves.Clone()
-		*debtRes = debtReserves.Clone()
+		*colRes = colRes.Clone()
+		*debtRes = debtRes.Clone()
 		applyLegacyDelta(swap0To1, depositScaled.ToBig(), paybackScaled.ToBig(), outCol.ToBig(), outDebt.ToBig(), colRes, debtRes)
 
-		if swap0To1 {
-			limits.WithdrawableToken1 = currentLimits.WithdrawableToken1.Clone()
-			limits.BorrowableToken1 = currentLimits.BorrowableToken1.Clone()
-		} else {
-			limits.WithdrawableToken0 = currentLimits.WithdrawableToken0.Clone()
-			limits.BorrowableToken0 = currentLimits.BorrowableToken0.Clone()
-		}
-		if swap0To1 {
-			subLimit(&limits.WithdrawableToken1, outColNative.ToBig())
-			subLimit(&limits.BorrowableToken1, outDebtNative.ToBig())
-		} else {
-			subLimit(&limits.WithdrawableToken0, outColNative.ToBig())
-			subLimit(&limits.BorrowableToken0, outDebtNative.ToBig())
-		}
+		*outWithdrawable = outWithdrawable.Clone()
+		*outBorrowable = outBorrowable.Clone()
+		subLimit(outWithdrawable, outColNative.ToBig())
+		subLimit(outBorrowable, outDebtNative.ToBig())
 	}
 
 	return amountOutU, nil

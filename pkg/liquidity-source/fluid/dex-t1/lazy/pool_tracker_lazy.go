@@ -46,12 +46,13 @@ func (t *PoolTracker) lazycall(
 	p *entity.Pool,
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (poolpkg.ILazyRequest, func(*big.Int) (entity.Pool, error)) {
-	d := newRPCData()
-	constants := poolConstants(*p)
+	d := dexT1.NewRPCData()
+	// A StaticExtra that does not unmarshal reads as "no cached constants"; the full refresh below reports it.
+	constants, _ := dexT1.PoolConstantsOf(*p)
 
 	r := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)
 	req := poolpkg.LazyRequest{Request: r}
-	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d, constants)
+	dexT1.AddRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, d, constants)
 	unpacked := trackUnpacks(&req)
 
 	return &req, func(blockNumber *big.Int) (entity.Pool, error) {
@@ -59,7 +60,7 @@ func (t *PoolTracker) lazycall(
 			// The batch height may be an aggregate's Solidity block.number (the L1 height on
 			// Arbitrum), so never pin follow-up reads to it: rerun the whole refresh at a fresh
 			// RPC head instead of mixing two blocks' state.
-			return t.getNewPoolState(ctx, *p, poolpkg.GetNewPoolStateParams{}, overrides)
+			return t.GetNewPoolStateWithOverrides(ctx, *p, poolpkg.GetNewPoolStateWithOverridesParams{Overrides: overrides})
 		}
 		// The consumer dispatches each call independently and keeps going when one fails, leaving
 		// that call's pre-allocated output at its zero value. Building from such a batch silently
@@ -74,15 +75,15 @@ func (t *PoolTracker) lazycall(
 		if err != nil {
 			return *p, err
 		}
-		d.chainState, err = d.fetch.Build(d.dexVariables2)
+		d.ChainState, err = d.Fetch.Build(d.DexVariables2)
 		if err != nil {
 			return *p, err
 		}
-		d.chainState.StorageUpdateThreshold, d.chainState.OldModule, err = dexT1.DetectModule(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
+		d.ChainState.StorageUpdateThreshold, d.ChainState.OldModule, err = dexT1.DetectModule(ctx, t.ethrpcClient, constants.Liquidity, blockNumber)
 		if err != nil {
 			return *p, err
 		}
-		return buildPoolState(*p, d, blockNumber)
+		return dexT1.BuildPoolState(*p, d, blockNumber)
 	}
 }
 

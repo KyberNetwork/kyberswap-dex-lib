@@ -9,9 +9,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
-// Constants and the module-variant probe shared by the uint256 operate path (chain_evolve_fast.go)
-// and the reserve derivation (chain_state.go). The big.Int port of the operate math lives in
-// chain_evolve_big_test.go as the differential oracle's support; production runs uint256 only.
+// Constants shared by the uint256 operate path (chain_evolve_fast.go) and the reserve derivation
+// (chain_state.go).
 
 var (
 	bI1e4  = bignumber.TenPowInt(4)
@@ -26,11 +25,6 @@ var (
 	userBorrowKeepMask = bignumber.NewBig("0xfffffffffffffffffffffffc0000000000000000000000000000000000000001")
 	configKeepMask     = bignumber.NewBig("0xfe000000000000000000000000000000000000000000000003fff0003fff0000")
 )
-
-func wbits(w *big.Int, shift, n uint) *big.Int {
-	mask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), n), big.NewInt(1))
-	return new(big.Int).And(new(big.Int).Rsh(w, shift), mask)
-}
 
 // limits recomputes the resolver getDexLimits "available" amounts from the current chain state in
 // uint256, capped by the Liquidity-layer token balance exactly as the resolver caps expandsTo
