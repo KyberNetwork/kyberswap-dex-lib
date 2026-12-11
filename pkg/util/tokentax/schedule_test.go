@@ -14,7 +14,7 @@ import (
 )
 
 func taxed(buy, sell uint64) *TaxInfo {
-	return &TaxInfo{Token: "0xagent", BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell), Checked: true}
+	return &TaxInfo{Token: "0xagent", BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell)}
 }
 
 func scheduled(info *TaxInfo, at, interval int64) *TaxInfo {
@@ -26,7 +26,7 @@ func scheduled(info *TaxInfo, at, interval int64) *TaxInfo {
 func TestPlan(t *testing.T) {
 	t.Parallel()
 	const now = 1_000_000
-	untaxed := &TaxInfo{Checked: true}
+	untaxed := &TaxInfo{}
 	for name, tc := range map[string]struct {
 		stored *TaxInfo
 		probe  bool
@@ -34,10 +34,7 @@ func TestPlan(t *testing.T) {
 		"never probed":                      {nil, true},
 		"not due":                           {scheduled(untaxed, now+1, 3600), false},
 		"due":                               {scheduled(untaxed, now, 3600), true},
-		"no answer yet, due":                {scheduled(&TaxInfo{}, now, 3600), true},
-		"no answer yet, not due":            {scheduled(&TaxInfo{}, now+1, 3600), false},
 		"taxed, stored before the schedule": {scheduled(taxed(1, 1), 0, 0), true},
-		"unchecked, stored before":          {scheduled(&TaxInfo{}, 0, 0), true},
 	} {
 		keep, probe := plan(tc.stored, now, "0xpool", Config{})
 		assert.Equal(t, tc.probe, probe, name)
@@ -74,7 +71,7 @@ func TestPlan(t *testing.T) {
 func TestUpdate(t *testing.T) {
 	t.Parallel()
 	const now = 1_000_000
-	untaxed := &TaxInfo{Checked: true}
+	untaxed := &TaxInfo{}
 	for name, tc := range map[string]struct {
 		stored, answer, want *TaxInfo
 	}{
@@ -88,7 +85,6 @@ func TestUpdate(t *testing.T) {
 		"rates changed restarts":          {scheduled(taxed(100, 200), now, 3600), taxed(100, 300), scheduled(taxed(100, 300), now+3600, 3600)},
 		"tax switched on restarts":        {scheduled(untaxed, now, 86400), taxed(0, 500), scheduled(taxed(0, 500), now+3600, 3600)},
 		"tax switched off restarts":       {scheduled(taxed(1, 1), now, 86400), untaxed, scheduled(untaxed, now+3600, 3600)},
-		"answer after no answer":          {scheduled(&TaxInfo{}, now, 7200), untaxed, scheduled(untaxed, now+3600, 3600)},
 		"stored before schedule, untaxed": {scheduled(untaxed, 0, 0), untaxed, scheduled(untaxed, now+3600, 3600)},
 		"stored before schedule, taxed":   {scheduled(taxed(5, 5), 0, 0), taxed(5, 5), scheduled(taxed(5, 5), now+3600, 3600)},
 	} {
@@ -105,7 +101,6 @@ func TestUpdate(t *testing.T) {
 
 func TestMissed(t *testing.T) {
 	t.Parallel()
-	sellMeasured := func(info *TaxInfo) *TaxInfo { info.SellMeasured = true; return info }
 	const now = 1_000_000
 	for name, tc := range map[string]struct {
 		stored *TaxInfo
@@ -121,14 +116,10 @@ func TestMissed(t *testing.T) {
 			scheduled(taxed(100, 200), now+3600, 3600)},
 		"soon for a taxed pool never scheduled (the detector's): the minimum": {
 			taxed(100, 200), missSoon, scheduled(taxed(100, 200), now+3600, 3600)},
-		"a current untaxed record, missed: still checked, backed off": {
-			scheduled(&TaxInfo{Checked: true}, now, 7200), missTransient, scheduled(&TaxInfo{Checked: true}, now+14400, 14400)},
 		"soon, nothing known: a minute": {nil, missSoon, scheduled(&TaxInfo{}, now+60, 60)},
 		"soon again backs off":          {scheduled(&TaxInfo{}, now, 60), missSoon, scheduled(&TaxInfo{}, now+120, 120)},
 		"soon backs off to the cap": {scheduled(&TaxInfo{}, now, 57600), missSoon,
 			scheduled(&TaxInfo{}, now+86400, 86400)},
-		"a measured sell keeps its mark": {scheduled(sellMeasured(taxed(100, 200)), now, 3600), missTransient,
-			scheduled(sellMeasured(taxed(100, 200)), now+3600, 3600)},
 	} {
 		var before TaxInfo
 		if tc.stored != nil {
@@ -146,10 +137,10 @@ func TestConfig(t *testing.T) {
 	const now = 1_000_000
 	cfg := Config{MinInterval: durationjson.Duration{Duration: 10 * time.Minute},
 		MaxInterval: durationjson.Duration{Duration: 2 * time.Hour}}
-	assert.Equal(t, scheduled(&TaxInfo{Checked: true}, now+600, 600), update(nil, &TaxInfo{Checked: true}, now, cfg))
+	assert.Equal(t, scheduled(&TaxInfo{}, now+600, 600), update(nil, &TaxInfo{}, now, cfg))
 	assert.Equal(t, scheduled(&TaxInfo{}, now+600, 600), missed(nil, missTransient, now, cfg))
-	assert.Equal(t, scheduled(&TaxInfo{Checked: true}, now+7200, 7200),
-		update(scheduled(&TaxInfo{Checked: true}, now, 4800), &TaxInfo{Checked: true}, now, cfg), "capped")
+	assert.Equal(t, scheduled(&TaxInfo{}, now+7200, 7200),
+		update(scheduled(&TaxInfo{}, now, 4800), &TaxInfo{}, now, cfg), "capped")
 
 	d := func(v time.Duration) durationjson.Duration { return durationjson.Duration{Duration: v} }
 	for name, c := range map[string]Config{

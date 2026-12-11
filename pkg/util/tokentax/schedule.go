@@ -24,8 +24,8 @@ var (
 )
 
 // A pool's tax is probed again on a schedule kept in its TaxInfo. A taxed pool is checked every
-// minimum interval, as its tax may be raised at any time; an untaxed answer equal to the last doubles
-// the wait, up to the maximum, and a new or different answer starts it over. A probe that gave no
+// minimum interval, as its tax may be raised at any time; an untaxed answer after an untaxed record
+// (answered or not) doubles the wait, up to the maximum, and a taxed one starts it over. A probe that gave no
 // answer keeps what is known, and is retried by its missReason, a taxed pool still every minimum interval.
 const (
 	MinCheckInterval int64 = 3600
@@ -91,15 +91,14 @@ const (
 
 // plan says whether to probe the tax now. Without a probe, keep is the TaxInfo to store. A TaxInfo
 // written before the schedule existed (no NextCheckAt: the old detector's) is probed at once when it
-// holds a tax or no answer; known untaxed, it is kept with a first check spread over the maximum
-// interval by key (the pool's address), so a rollout does not probe every pool at once. stored is
-// never modified.
+// holds a tax; untaxed, it is kept with a first check spread over the maximum interval by key (the
+// pool's address), so a rollout does not probe every pool at once. stored is never modified.
 func plan(stored *TaxInfo, now int64, key string, cfg Config) (keep *TaxInfo, probe bool) {
 	if stored == nil {
 		return nil, true
 	}
 	if stored.NextCheckAt == 0 {
-		if isNonzeroTax(*stored) || !stored.Checked { // a 0/0 token, stored by the detector, is untaxed too
+		if isNonzeroTax(*stored) { // a 0/0 token, stored by the detector, is untaxed too
 			return stored, true
 		}
 		_, hi := cfg.bounds()
@@ -115,13 +114,12 @@ func plan(stored *TaxInfo, now int64, key string, cfg Config) (keep *TaxInfo, pr
 // stored is never modified.
 func update(stored, answer *TaxInfo, now int64, cfg Config) *TaxInfo {
 	lo, hi := cfg.bounds()
-	next := TaxInfo{Checked: true}
+	var next TaxInfo
 	if isNonzeroTax(*answer) { // a 0/0 answer for a token is the pool untaxed
 		next.Token, next.BuyTaxBps, next.SellTaxBps = answer.Token, answer.BuyTaxBps, answer.SellTaxBps
-		next.SellMeasured = answer.SellMeasured
 	}
 	interval := lo
-	if !isNonzeroTax(next) && stored != nil && stored.Checked && !isNonzeroTax(*stored) {
+	if !isNonzeroTax(next) && stored != nil && !isNonzeroTax(*stored) {
 		interval = backoff(stored.CheckInterval, lo, hi)
 	}
 	next.CheckInterval, next.NextCheckAt = interval, now+interval

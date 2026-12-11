@@ -153,8 +153,8 @@ func TestBuildExtra_OnlyTaxRatesAreAChange(t *testing.T) {
 		require.NoError(t, err)
 		return snapshotState(&entity.Pool{Extra: string(extra)})
 	}
-	untaxed := tokentax.TaxInfo{Checked: true}
-	taxed := tokentax.TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(1), Checked: true}
+	untaxed := tokentax.TaxInfo{}
+	taxed := tokentax.TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(1)}
 	rescheduled := func(info tokentax.TaxInfo, at, block int64) *tokentax.TaxInfo {
 		next := scheduledTax(info, at, 7200)
 		next.Block = uint64(block)

@@ -15,21 +15,16 @@ type TaxInfo struct {
 	Token      string       `json:"token,omitempty"`
 	BuyTaxBps  *uint256.Int `json:"buyTax,omitempty"`
 	SellTaxBps *uint256.Int `json:"sellTax,omitempty"`
-	Checked    bool         `json:"checked,omitempty"`
 	// NextCheckAt is the unix time from which the tax is probed again (see plan), CheckInterval the
-	// wait, in seconds, that set it. Checked=false with a NextCheckAt: probed, no answer yet. None:
-	// stored before the schedule existed, as the old detector's records are (their taxCheckVersion
-	// key is no longer read).
+	// wait, in seconds, that set it. None: stored before the schedule existed, as the old detector's
+	// records are (their checked and taxCheckVersion keys are no longer read). No rates is untaxed,
+	// measured so or not yet answered alike.
 	NextCheckAt   int64 `json:"nC,omitempty"`
 	CheckInterval int64 `json:"cI,omitempty"`
 	// Block is the newest block the rates stand at: measured there, or kept on a read behind a block
 	// the pool was seen at (0: unknown). It never goes back: a read behind it (a lagging node) neither
 	// probes nor moves the schedule (see Track).
 	Block uint64 `json:"b,omitempty"`
-	// SellMeasured marks a sell rate the probe observed, or a stored one it kept (see resolve). It is
-	// unset on a sell not run, then untaxed, and on every record written before it existed: such a rate
-	// is never kept as measured.
-	SellMeasured bool `json:"sM,omitempty"`
 }
 
 // Handler applies normalized transfer tax around the AMM calculation. Its zero value is a no-op
@@ -41,7 +36,7 @@ type Handler struct {
 }
 
 // SameRates reports a and b price the same: the same taxed token at the same rates, or both untaxed
-// (a TaxInfo without rates, nil included). The schedule, the block and SellMeasured aside.
+// (a TaxInfo without rates, nil included). The schedule and the block aside.
 func SameRates(a, b *TaxInfo) bool {
 	ta, tb := a != nil && isNonzeroTax(*a), b != nil && isNonzeroTax(*b)
 	if !ta || !tb {

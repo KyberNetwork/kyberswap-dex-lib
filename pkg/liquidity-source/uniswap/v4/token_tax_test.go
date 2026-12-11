@@ -84,7 +84,7 @@ func TestTrackTokenTax(t *testing.T) {
 		p, se := taxTrackedPool(`{}`, false)
 		got := tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now})
 		assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
-			SellTaxBps: uint256.NewInt(100), Checked: true, Block: 100, SellMeasured: true}, now+hour, hour), got)
+			SellTaxBps: uint256.NewInt(100), Block: 100}, now+hour, hour), got)
 		require.Len(t, node.Args, 5)
 		assert.Equal(t, uint8(tokentax.VenueV4PoolManager), node.Args[0])
 		assert.Equal(t, common.Address{}, node.Args[4], "a PoolManager is never bought through")
@@ -144,14 +144,14 @@ func TestTrackTokenTax(t *testing.T) {
 
 	t.Run("off by default: no probe, no tax", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, Config{}, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
-		p, se := taxTrackedPool(taxExtra(scheduledTax(tokentax.TaxInfo{Checked: true}, now, hour)), false)
+		p, se := taxTrackedPool(taxExtra(scheduledTax(tokentax.TaxInfo{}, now, hour)), false)
 		assert.Nil(t, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now}))
 		assert.Zero(t, node.Calls.Load())
 	})
 
 	t.Run("overrides keep the stored tax, due or not", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
-		stored := scheduledTax(tokentax.TaxInfo{Checked: true}, now, hour)
+		stored := scheduledTax(tokentax.TaxInfo{}, now, hour)
 		p, se := taxTrackedPool(taxExtra(stored), false)
 		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: true, now: now}))
 		assert.Zero(t, node.Calls.Load())
@@ -159,7 +159,7 @@ func TestTrackTokenTax(t *testing.T) {
 
 	t.Run("the stored tax is what Track is given", func(t *testing.T) {
 		tracker, node := newProbeTracker(t, on, probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)))
-		stored := scheduledTax(tokentax.TaxInfo{Checked: true}, now+1, hour)
+		stored := scheduledTax(tokentax.TaxInfo{}, now+1, hour)
 		p, se := taxTrackedPool(taxExtra(stored), false)
 		assert.Equal(t, stored, tracker.trackTokenTax(t.Context(), p, p.Exchange, se, taxRequest{stored: storedTaxInfo(p), block: block, overrides: false, now: now}), "not due")
 		assert.Zero(t, node.Calls.Load())
@@ -174,7 +174,7 @@ func taxExtra(info *tokentax.TaxInfo) string {
 func TestTaxStateReachesExtra(t *testing.T) {
 	t.Parallel()
 	info := scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
-		SellTaxBps: uint256.NewInt(300), Checked: true}, 42, 3600)
+		SellTaxBps: uint256.NewInt(300)}, 42, 3600)
 	res := FetchRPCResult{Liquidity: big.NewInt(1), Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1), Tick: big.NewInt(0)},
 		TaxInfo: info}
 	extra, err := json.Marshal(res.ToExtra(nil))
@@ -208,13 +208,13 @@ func TestTokenTax_Refresh(t *testing.T) {
 	var extra map[string]json.RawMessage
 	err := json.Unmarshal([]byte(got.Extra), &extra)
 	require.NoError(t, err)
-	extra["tT"], err = json.Marshal(scheduledTax(tokentax.TaxInfo{Checked: true}, 6_500, hour))
+	extra["tT"], err = json.Marshal(scheduledTax(tokentax.TaxInfo{}, 6_500, hour))
 	require.NoError(t, err)
 	raw, err := json.Marshal(extra)
 	require.NoError(t, err)
 	got.Extra = string(raw)
 	known := tr.refresh(t, got, 7_000, `{"a":1}`, nil, nil, nil)
-	assert.Equal(t, scheduledTax(tokentax.TaxInfo{Checked: true}, 7_000+2*hour, 2*hour), storedTaxInfo(&known),
+	assert.Equal(t, scheduledTax(tokentax.TaxInfo{}, 7_000+2*hour, 2*hour), storedTaxInfo(&known),
 		"due, failed: the known answer stays and the wait doubles")
 }
 
@@ -261,7 +261,7 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	const now, hour = 5_000, tokentax.MinCheckInterval
 	got := tr.refresh(t, p, now, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
-		SellTaxBps: uint256.NewInt(100), Checked: true, Block: 777, SellMeasured: true}, now+hour, hour), storedTaxInfo(&got))
+		SellTaxBps: uint256.NewInt(100), Block: 777}, now+hour, hour), storedTaxInfo(&got))
 
 	again := tr.refresh(t, got, now+60, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, storedTaxInfo(&got), storedTaxInfo(&again), "not due: kept, unprobed")

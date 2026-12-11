@@ -15,7 +15,7 @@ func TestNewHandler(t *testing.T) {
 
 	// A pool tracked by an older/removed detection mechanism must keep applying its last known
 	// tax until the tracker refreshes it.
-	handler := NewHandler(&TaxInfo{Token: "0xagent", BuyTaxBps: uint256.NewInt(100), Checked: true})
+	handler := NewHandler(&TaxInfo{Token: "0xagent", BuyTaxBps: uint256.NewInt(100)})
 	assert.Equal(t, "0xagent", handler.TokenAddress)
 	assert.Equal(t, uint256.NewInt(100), handler.BuyTaxBps)
 
@@ -93,9 +93,9 @@ func TestSameRates(t *testing.T) {
 		a, b *TaxInfo
 		same bool
 	}{
-		"nil and untaxed":            {nil, &TaxInfo{Checked: true, Block: 9}, true},
+		"nil and untaxed":            {nil, &TaxInfo{Block: 9}, true},
 		"zero rates and nil rates":   {rates("0xa", 0, 0), &TaxInfo{Token: "0xb"}, true},
-		"the same, the record aside": {rates("0xa", 1, 2), &TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(1), SellTaxBps: uint256.NewInt(2), Checked: true, NextCheckAt: 5, Block: 7, SellMeasured: true}, true},
+		"the same, the record aside": {rates("0xa", 1, 2), &TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(1), SellTaxBps: uint256.NewInt(2), NextCheckAt: 5, Block: 7}, true},
 		"a nil rate and a zero one":  {&TaxInfo{Token: "0xa", SellTaxBps: uint256.NewInt(2)}, rates("0xa", 0, 2), true},
 		"another token":              {rates("0xa", 1, 2), rates("0xb", 1, 2), false},
 		"another buy rate":           {rates("0xa", 1, 2), rates("0xa", 3, 2), false},

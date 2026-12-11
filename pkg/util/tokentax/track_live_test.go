@@ -2,6 +2,7 @@ package tokentax
 
 import (
 	"context"
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -43,8 +45,7 @@ func TestLiveTrack(t *testing.T) {
 	}
 	word := func(a string) []byte { return common.LeftPadBytes(common.HexToAddress(a).Bytes(), 32) }
 	getPair := func(a string) []byte { return append(append(common.FromHex("0xe6a43905"), word(a)...), word(weth)...) }
-	coreTaxed := &TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(100), SellTaxBps: uint256.NewInt(100), Checked: true,
-		SellMeasured: true}
+	coreTaxed := &TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(100), SellTaxBps: uint256.NewInt(100)}
 
 	for name, tc := range map[string]struct {
 		kind   VenueKind
@@ -53,11 +54,10 @@ func TestLiveTrack(t *testing.T) {
 		want   *TaxInfo
 	}{
 		"V2 pair CORE/WETH": {VenueV2Pair, lookup(v2Factory, getPair(core)), []string{core, weth},
-			&TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(100), Checked: true,
-				SellMeasured: true}},
-		"V2 pair stETH/WETH":  {VenueV2Pair, lookup(v2Factory, getPair(stETH)), []string{stETH, weth}, &TaxInfo{Checked: true}},
+			&TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(100)}},
+		"V2 pair stETH/WETH":  {VenueV2Pair, lookup(v2Factory, getPair(stETH)), []string{stETH, weth}, &TaxInfo{}},
 		"V4 PoolManager CORE": {VenueV4PoolManager, common.HexToAddress(v4PM), []string{weth, core}, coreTaxed},
-		"V4 stETH, USDC":      {VenueV4PoolManager, common.HexToAddress(v4PM), []string{stETH, usdc}, &TaxInfo{Checked: true}},
+		"V4 stETH, USDC":      {VenueV4PoolManager, common.HexToAddress(v4PM), []string{stETH, usdc}, &TaxInfo{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tokens := make([]common.Address, len(tc.tokens))
@@ -98,11 +98,12 @@ func TestLiveTrackAerodrome(t *testing.T) {
 		venue := common.HexToAddress(pool)
 		tokens := []common.Address{tokenOf(venue, "0x0dfe1681"), tokenOf(venue, "0xd21220a7")} // token0, token1
 		for _, quoteSource := range []string{"", basePM} {
-			got := Track(t.Context(), live.Eth, Request{Pool: name, Kind: VenueV2Pair, Venue: venue, Tokens: tokens,
-				Now: 1, Config: Config{Enabled: lo.ToPtr(true), QuoteSource: quoteSource}})
-			require.NotNil(t, got)
-			assert.True(t, got.Checked, "%s, quote source %q: measured, not a miss", name, quoteSource)
-			assert.Empty(t, got.Token, "%s, quote source %q", name, quoteSource)
+			var res probeResult
+			require.NoError(t, ephemeral.Call(t.Context(), live.Eth, tokenTaxProbe, &res, probeGas, nil, uint8(VenueV2Pair),
+				venue, tokens, big.NewInt(probeAmount), common.HexToAddress(quoteSource)))
+			got, _, ok := resolve(tokens, res, nil, false)
+			assert.True(t, ok, "%s, quote source %q: measured, not a miss", name, quoteSource)
+			assert.Equal(t, &TaxInfo{}, got, "%s, quote source %q: untaxed", name, quoteSource)
 		}
 	}
 }

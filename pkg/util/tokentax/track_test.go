@@ -25,18 +25,11 @@ var probed = tokentaxtest.Probed
 func TestResolve(t *testing.T) {
 	t.Parallel()
 	tokens := []common.Address{common.HexToAddress("0xA0"), common.HexToAddress("0xB0")}
-	untaxed := &TaxInfo{Checked: true}
+	untaxed := &TaxInfo{}
 	taxedAt := func(token string, buy, sell uint64) *TaxInfo {
-		return &TaxInfo{Token: token, BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell), Checked: true,
-			SellMeasured: true}
-	}
-	unmeasured := func(token string, buy, sell uint64) *TaxInfo { // the sell rate not observed, or a record older than the mark
-		info := taxedAt(token, buy, sell)
-		info.SellMeasured = false
-		return info
+		return &TaxInfo{Token: token, BuyTaxBps: uint256.NewInt(buy), SellTaxBps: uint256.NewInt(sell)}
 	}
 	const a, b = "0x00000000000000000000000000000000000000a0", "0x00000000000000000000000000000000000000b0"
-	older := &TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400), SellTaxBps: uint256.NewInt(400), Checked: true}
 	for name, tc := range map[string]struct {
 		taxes  []probedTax
 		want   *TaxInfo
@@ -53,17 +46,17 @@ func TestResolve(t *testing.T) {
 		"the venue holds too little: soon": {[]probedTax{probed(statusOutOfGas, 0, 0), probed(statusVenueShort, 0, 0)},
 			nil, missSoon, nil},
 		"a 100% buy, nothing to sell: the sell untaxed": {[]probedTax{probed(0, 0, 0), probed(0, 10000, 10000)},
-			unmeasured(b, 10000, 0), 0, nil},
+			taxedAt(b, 10000, 0), 0, nil},
 		"a sell measured on a short sample replaces a stored ban": {
 			[]probedTax{probed(0, 0, 0), probed(0, 9990, 50)}, taxedAt(b, 9990, 50), 0, taxedAt(b, 9990, 10000)},
 
 		// The venue cannot send a token (FAILED): buying it reverts; its sell is never run.
 		"a token the venue cannot send beside an untaxed one (buy disabled): the buy banned, the sell untaxed": {
-			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, unmeasured(a, 10000, 0), 0, nil},
+			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, taxedAt(a, 10000, 0), 0, nil},
 		"a token the venue cannot send beside a taxed one: the buy ban is the more severe": {
-			[]probedTax{probed(2, 0, 0), probed(0, 100, 100)}, unmeasured(a, 10000, 0), 0, nil},
+			[]probedTax{probed(2, 0, 0), probed(0, 100, 100)}, taxedAt(a, 10000, 0), 0, nil},
 		"a token the venue cannot send beside a sell locked: banned": {[]probedTax{probed(statusSellLocked, 300, 300), probed(2, 0, 0)},
-			unmeasured(b, 10000, 0), 0, nil},
+			taxedAt(b, 10000, 0), 0, nil},
 		"a token the venue cannot send beside a sell reverted: the sell ban, then the buy ban": {
 			[]probedTax{probed(statusSellReverted, 0, 10000), probed(2, 0, 0)}, taxedAt(a, 0, 10000), 0, nil},
 		"a sell reverted shows the venue works: the token it cannot send answered, its heavier stored tax replaced": {
@@ -74,44 +67,20 @@ func TestResolve(t *testing.T) {
 			[]probedTax{probed(2, 0, 0), probed(statusOutOfGas, 0, 0)}, nil, missTransient, nil},
 		"a token the venue cannot send beside one short: soon": {[]probedTax{probed(2, 0, 0), probed(statusVenueShort, 0, 0)},
 			nil, missSoon, nil},
-		"a token the venue cannot send, its tax stored at another buy: the buy banned, the sell untaxed": {
-			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, unmeasured(a, 10000, 0), 0, taxedAt(a, 300, 300)},
-		"a token the venue cannot send, a measured sell at its 100% buy stored: kept": {
-			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, taxedAt(a, 10000, 2000), 0, taxedAt(a, 10000, 2000)},
+		"a token the venue cannot send, a sell stored: the buy banned, the sell untaxed": {
+			[]probedTax{probed(2, 0, 0), probed(0, 0, 0)}, taxedAt(a, 10000, 0), 0, taxedAt(a, 10000, 2000)},
 
-		// A sell that hit the pair's lock (SELL_LOCKED) is not run: never guessed from the buy.
+		// A sell that hit the pair's lock (SELL_LOCKED) is not run: untaxed, never guessed nor kept.
 		"sell locked: the buy, the sell untaxed": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)},
-			unmeasured(b, 400, 0), 0, nil},
+			taxedAt(b, 400, 0), 0, nil},
 		"sell locked with no buy tax, nothing stored: untaxed": {[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)},
 			untaxed, 0, nil},
-		"sell locked, its buy dropped to 0: the stored sell not kept, untaxed": {
+		"sell locked, its sell stored at the same buy: the sell untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 0), 0, taxedAt(b, 400, 900)},
+		"sell locked, no buy tax, its tax stored: untaxed": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(b, 400, 400)},
-		"sell locked, its measured sell-only tax stored: kept": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, taxedAt(b, 0, 400), 0, taxedAt(b, 0, 400)},
-		"sell locked, no buy tax, another token's tax stored: untaxed": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(a, 400, 400)},
-		"sell locked, its measured higher sell at the same buy: kept": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, taxedAt(b, 300, 900), 0, taxedAt(b, 300, 900)},
-		"sell locked, its measured lower sell at the same buy: kept": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 100), 0, taxedAt(b, 400, 100)},
-		"sell locked, its measured sell equal to the buy: kept": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 400), 0, taxedAt(b, 400, 400)},
-		"sell locked, a ban measured at the same buy: kept": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 100, 100)}, taxedAt(b, 100, 10000), 0, taxedAt(b, 100, 10000)},
-		"sell locked, its buy changed: the sell untaxed": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, unmeasured(b, 300, 0), 0, taxedAt(b, 2500, 2500)},
-		"sell locked, a sell-only tax adds a buy tax: the sell untaxed": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, unmeasured(b, 300, 0), 0, taxedAt(b, 0, 900)},
-		"sell locked, its measured sell 0: the sell untaxed": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, unmeasured(b, 400, 0), 0, taxedAt(b, 400, 0)},
-		"sell locked, a sell not measured stored: the sell untaxed": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 300, 300)}, unmeasured(b, 300, 0), 0, unmeasured(b, 300, 900)},
-		"sell locked, a record older than the mark: the sell untaxed": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, unmeasured(b, 400, 0), 0, older},
-		"sell locked, no buy tax, its buy alone stored: untaxed": {
-			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(b, 400, 0)},
 		"measured out of the lock: as measured": {[]probedTax{probed(0, 0, 0), probed(0, 400, 900)}, taxedAt(b, 400, 900), 0,
-			unmeasured(b, 400, 400)},
+			taxedAt(b, 400, 400)},
 
 		// A stored tax of a token not answered this run.
 		"a heavier stored tax of a token unmeasured now: no answer": {
@@ -179,16 +148,16 @@ func TestTrack(t *testing.T) {
 		tokens  = []common.Address{common.HexToAddress("0xA0"), common.HexToAddress("0xB0")}
 		on      = Config{Enabled: lo.ToPtr(true)}
 		block   = big.NewInt(100)
-		untaxed = TaxInfo{Checked: true}
+		untaxed = TaxInfo{}
 		failed  = func() ([]byte, error) { return nil, errors.New("rate limited") }
 	)
-	measured := func(info *TaxInfo) *TaxInfo { // answered at block, its sell measured
-		info.Block, info.SellMeasured = block.Uint64(), isNonzeroTax(*info)
+	measured := func(info *TaxInfo) *TaxInfo { // answered at block
+		info.Block = block.Uint64()
 		return info
 	}
 	taxed := func(bps uint64) TaxInfo {
 		return TaxInfo{Token: "0x00000000000000000000000000000000000000b0", BuyTaxBps: uint256.NewInt(bps),
-			SellTaxBps: uint256.NewInt(bps), Checked: true}
+			SellTaxBps: uint256.NewInt(bps)}
 	}
 
 	t.Run("probes the tokens against the venue, of its kind, at the block", func(t *testing.T) {
@@ -289,11 +258,10 @@ func TestTrack(t *testing.T) {
 			kind        VenueKind
 			quoteSource string
 			sell        uint64
-			guessed     bool
 		}{
-			"PoolManager":              {VenueV4PoolManager, "", 10000, false},
-			"pair":                     {VenueV2Pair, "", 0, true},
-			"pair with a quote source": {VenueV2Pair, "0x000000000004444c5dc75cB358380D2e3dE08A90", 0, true},
+			"PoolManager":              {VenueV4PoolManager, "", 10000},
+			"pair":                     {VenueV2Pair, "", 0},
+			"pair with a quote source": {VenueV2Pair, "0x000000000004444c5dc75cB358380D2e3dE08A90", 0},
 		} {
 			_, caller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(statusSellLocked, 400, 400)))
 			cfg := on
@@ -301,7 +269,7 @@ func TestTrack(t *testing.T) {
 			got := Track(t.Context(), caller, Request{Pool: "0xpool", Kind: tc.kind, Venue: venue, Tokens: tokens,
 				Now: now, Config: cfg})
 			assert.Equal(t, scheduledTax(TaxInfo{Token: b, BuyTaxBps: uint256.NewInt(400),
-				SellTaxBps: uint256.NewInt(tc.sell), SellMeasured: !tc.guessed, Checked: true}, now+hour, hour), got, name)
+				SellTaxBps: uint256.NewInt(tc.sell)}, now+hour, hour), got, name)
 		}
 	})
 
@@ -321,9 +289,8 @@ func TestTrack(t *testing.T) {
 
 	t.Run("a detector's untaxed answer gets its first probe within a day, unprobed now", func(t *testing.T) {
 		_, caller := newProbeNode(t, func() ([]byte, error) { t.Fatal("probed"); return nil, nil })
-		got := Track(t.Context(), caller, Request{Pool: "0xpool", Stored: &TaxInfo{Checked: true},
+		got := Track(t.Context(), caller, Request{Pool: "0xpool", Stored: &TaxInfo{},
 			Venue: venue, Tokens: tokens, Now: now, Config: on})
-		assert.True(t, got.Checked)
 		assert.GreaterOrEqual(t, got.NextCheckAt, int64(now))
 		assert.Less(t, got.NextCheckAt, now+day)
 	})
@@ -338,7 +305,7 @@ func TestTrack(t *testing.T) {
 		"overrides keep the stored tax":         {cfg: on, stored: scheduledTax(taxed(100), now, hour), overrides: true, want: scheduledTax(taxed(100), now, hour)},
 		"not due: untaxed kept unprobed":        {cfg: on, stored: scheduledTax(untaxed, now+1, hour), want: scheduledTax(untaxed, now+1, hour)},
 		"not due: taxed kept unprobed":          {cfg: on, stored: scheduledTax(taxed(100), now+1, hour), want: scheduledTax(taxed(100), now+1, hour)},
-		"a detector's tax is probed now":        {cfg: on, stored: &TaxInfo{Token: "0xb0", SellTaxBps: uint256.NewInt(100), Checked: true}, answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: measured(scheduledTax(taxed(100), now+hour, hour))},
+		"a detector's tax is probed now":        {cfg: on, stored: &TaxInfo{Token: "0xb0", SellTaxBps: uint256.NewInt(100)}, answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: measured(scheduledTax(taxed(100), now+hour, hour))},
 		"due, the same taxed answer: hourly":    {cfg: on, stored: scheduledTax(taxed(100), now, hour), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)), want: measured(scheduledTax(taxed(100), now+hour, hour))},
 		"due, the same untaxed answer: doubles": {cfg: on, stored: scheduledTax(untaxed, now, 2*hour), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: measured(scheduledTax(untaxed, now+4*hour, 4*hour))},
 		"due, untaxed at the cap stays":         {cfg: on, stored: scheduledTax(untaxed, now, day), answer: probeAnswer(t, probed(0, 0, 0), probed(0, 0, 0)), want: measured(scheduledTax(untaxed, now+day, day))},
@@ -348,7 +315,7 @@ func TestTrack(t *testing.T) {
 		"a failed call on a new pool":           {cfg: on, answer: failed, want: scheduledTax(TaxInfo{}, now+hour, hour)},
 		"a reverting transfer, the other sent: the buy banned, hourly": {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(2, 0, 0)),
 			want: scheduledTax(TaxInfo{Token: "0x00000000000000000000000000000000000000b0", BuyTaxBps: uint256.NewInt(10000),
-				SellTaxBps: uint256.NewInt(0), Checked: true, Block: 100}, now+hour, hour)},
+				SellTaxBps: uint256.NewInt(0), Block: 100}, now+hour, hour)},
 		"every transfer reverts: an hour":      {cfg: on, answer: probeAnswer(t, probed(2, 0, 0), probed(2, 0, 0)), want: scheduledTax(TaxInfo{}, now+hour, hour)},
 		"the venue holds too little: a minute": {cfg: on, answer: probeAnswer(t, probed(0, 0, 0), probed(statusVenueShort, 0, 0)), want: scheduledTax(TaxInfo{}, now+SoonCheckInterval, SoonCheckInterval)},
 		"the configured intervals": {cfg: Config{Enabled: lo.ToPtr(true), MinInterval: durationjson.Duration{Duration: 10 * time.Minute},

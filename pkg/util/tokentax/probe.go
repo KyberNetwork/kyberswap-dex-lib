@@ -100,7 +100,7 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 		return keep
 	}
 	if len(r.Tokens) == 0 {
-		return r.measuredAt(update(r.Stored, &TaxInfo{Checked: true}, r.Now, r.Config))
+		return r.measuredAt(update(r.Stored, &TaxInfo{}, r.Now, r.Config))
 	}
 
 	var res probeResult
@@ -209,9 +209,7 @@ type probeResult struct {
 //   - A token the venue cannot send while it sends another (FAILED): buying it reverts, a 100% buy
 //     tax, rechecked as any tax is, so buys opened later are seen.
 //   - A sell not run: a FAILED token's, one that hit a pair's lock (SELL_LOCKED: the contract
-//     reports the buy rate for it), or after a 100% buy (nothing received to sell). The token's
-//     measured stored sell rate stands while its buy rate is unchanged (a sell-only tax included);
-//     else the sell is untaxed. Only a sell observed, or such a stored one, is SellMeasured.
+//     reports the buy rate for it), or after a 100% buy (nothing received to sell): untaxed.
 func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap bool) (*TaxInfo, missReason,
 	bool) {
 	var worst *TaxInfo
@@ -244,19 +242,14 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 		buy, sell := uint256.MustFromBig(tax.BuyBps), uint256.MustFromBig(tax.SellBps) // ABI uint256
 		token := hexutil.Encode(tokens[i][:])
 		isStored := storedTaxed && stored.Token == token
-		measured := tax.Status == statusSellReverted || tax.Status == statusMeasured && buy.Lt(big256.UBasisPoint)
-		if !measured {
-			sell.Clear()
-			if isStored && stored.SellMeasured && !bpsOf(stored.SellTaxBps).IsZero() && buy.Eq(bpsOf(stored.BuyTaxBps)) {
-				sell.Set(stored.SellTaxBps)
-				measured = true
-			}
+		if tax.Status != statusSellReverted && (tax.Status != statusMeasured || !buy.Lt(big256.UBasisPoint)) {
+			sell.Clear() // the sell was not run
 		}
 		storedMeasured = storedMeasured || isStored
 		if buy.IsZero() && sell.IsZero() {
 			continue
 		}
-		info := &TaxInfo{Token: token, BuyTaxBps: buy, SellTaxBps: sell, SellMeasured: measured, Checked: true}
+		info := &TaxInfo{Token: token, BuyTaxBps: buy, SellTaxBps: sell}
 		if worst == nil || moreSevere(info, worst) {
 			worst = info
 		}
@@ -266,7 +259,7 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedIn
 	case worst != nil && !keepStored:
 		return worst, 0, true
 	case allMeasured && !keepStored:
-		return &TaxInfo{Checked: true}, 0, true
+		return &TaxInfo{}, 0, true
 	case soon:
 		return nil, missSoon, false
 	}
