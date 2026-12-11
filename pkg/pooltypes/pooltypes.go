@@ -185,6 +185,7 @@ import (
 	solidlyv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/solidly-v2"
 	someswapv1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/someswap/v1"
 	someswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/someswap/v2"
+	spirehypercoreprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/spire-hypercore-prop"
 	spireprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/spire-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/staderethx"
 	stonkbrokersfunv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/stonkbrokers-fun/v2"
@@ -501,6 +502,7 @@ type Types struct {
 	UmbraeDlmm                 string
 	LiquidCore                 string
 	USCoreProp                 string
+	SpireHyperCoreProp         string
 	LiquidityParty             string
 	LunarBase                  string
 	FrxUSD                     string
@@ -779,6 +781,7 @@ var (
 		UmbraeDlmm:                 umbraedlmm.DexType,
 		LiquidCore:                 liquidcore.DexType,
 		USCoreProp:                 uscoreprop.DexType,
+		SpireHyperCoreProp:         spirehypercoreprop.DexType,
 		LiquidityParty:             liquidityparty.DexType,
 		LunarBase:                  lunarbase.DexType,
 		FrxUSD:                     frxusd.DexType,
