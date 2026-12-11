@@ -17,6 +17,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
+// anyRecipient is simulateSwap's recipient. Bolt can discount the dynamic fee per recipient and a
+// route's recipient is unknown here, so quote the undiscounted fee.
+var anyRecipient common.Address
+
 type PoolTracker struct {
 	ethrpcClient *ethrpc.Client
 }
@@ -53,7 +57,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		AddCall(&ethrpc.Call{ABI: boltABI, Target: venue.Hex(), Method: "getBaseReserve"}, []any{&reserve})
 	for i, a := range anchors {
 		req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue.Hex(), Method: "simulateSwap",
-			Params: []any{quote, a}}, []any{&anchorOut[i]})
+			Params: []any{quote, a, anyRecipient}}, []any{&anchorOut[i]})
 	}
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
@@ -73,7 +77,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
 		for i, pt := range points {
 			req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue.Hex(), Method: "simulateSwap",
-				Params: []any{quote, pt}}, []any{&outs[i]})
+				Params: []any{quote, pt, anyRecipient}}, []any{&outs[i]})
 		}
 		if _, err := req.TryAggregate(); err != nil {
 			return p, err

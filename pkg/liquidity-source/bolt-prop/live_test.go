@@ -1,6 +1,7 @@
 package boltprop
 
 import (
+	"math"
 	"math/big"
 	"os"
 	"testing"
@@ -12,24 +13,30 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-const testMulticall = "0xcA11bde05977b3631167028862bE2a173976CA11"
+const (
+	arbSwapFees = "0x4605A10E574e70F90116C03BE468F4ceB1838576"
+	// ArbMulticall2: Multicall3 reports the L1 block on Arbitrum, which cannot pin a read.
+	arbMulticall = "0x7eCfBaa8742fDf5756DAC92fbc8b90a19b8815bF"
+	arbUSDC      = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
+)
 
-// TestLiveBoltTestnet lists the Bolt testnet pools and compares the simulator with
-// simulateSwap at the tracker's block, in both directions (WETH->bUSD, bUSD->WETH).
-// Set BOLT_RPC_URL (Base Sepolia) and BOLT_SWAPFEES.
-func TestLiveBoltTestnet(t *testing.T) {
-	url, swapFees := os.Getenv("BOLT_RPC_URL"), os.Getenv("BOLT_SWAPFEES")
-	if url == "" || swapFees == "" {
-		t.Skip("set BOLT_RPC_URL and BOLT_SWAPFEES for the live Bolt check")
+// TestLiveBoltArbitrum lists the Arbitrum pools and compares the simulator with simulateSwap at
+// the tracker's block, at every ladder node and between nodes, in both directions.
+// Set BOLT_RPC_URL to an Arbitrum One RPC.
+func TestLiveBoltArbitrum(t *testing.T) {
+	url := os.Getenv("BOLT_RPC_URL")
+	if url == "" {
+		t.Skip("set BOLT_RPC_URL for the live Bolt check")
 	}
-	client := ethrpc.New(url).SetMulticallContract(common.HexToAddress(testMulticall))
-	pools, _, err := NewPoolsListUpdater(&Config{DexID: DexType, SwapFees: swapFees}, client).GetNewPools(t.Context(), nil)
+	client := ethrpc.New(url).SetMulticallContract(common.HexToAddress(arbMulticall))
+	pools, _, err := NewPoolsListUpdater(&Config{DexID: DexType, SwapFees: arbSwapFees}, client).
+		GetNewPools(t.Context(), nil)
 	require.NoError(t, err)
-	require.NotEmpty(t, pools)
+	require.Len(t, pools, 2, "USDC->WETH and WETH->USDC")
 
 	for _, p := range pools {
-		p.Tokens[0].Decimals, p.Tokens[1].Decimals = 18, 6 // WETH/bUSD routes; others are skipped below
-		if p.Tokens[0].Address != "0x4200000000000000000000000000000000000006" {
+		p.Tokens[0].Decimals, p.Tokens[1].Decimals = 18, 6
+		if p.Tokens[0].Address == arbUSDC {
 			p.Tokens[0].Decimals, p.Tokens[1].Decimals = 6, 18
 		}
 		p, err = NewPoolTracker(nil, client).GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
@@ -37,31 +44,32 @@ func TestLiveBoltTestnet(t *testing.T) {
 		t.Logf("%s block=%d reserves=%v extra=%s", p.Address, p.BlockNumber, p.Reserves, p.Extra)
 		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 		require.NoError(t, err)
-		staticQuote, base := p.Tokens[0].Address, p.Tokens[1].Address
-		if p.Extra == `{"l":[null,null]}` {
-			t.Logf("  inactive route, no ladder")
-			continue
-		}
-		for _, in := range sim.Extra.Ladders[0] {
-			for _, f := range []float64{1, 0.97, 0.5} { // node, then interior points
-				amtIn, _ := big.NewFloat(in.AmountIn() * f).Int(nil)
+		quote, base := p.Tokens[0].Address, p.Tokens[1].Address
+		nodes := sim.Extra.Ladders[0]
+		require.NotEmpty(t, nodes)
+
+		var maxRel float64
+		prev := 0.
+		for _, node := range nodes {
+			for _, in := range []float64{(prev + node.AmountIn()) / 2, node.AmountIn()} {
+				amtIn, _ := big.NewFloat(in).Int(nil)
 				var want swapResult
 				_, err := client.NewRequest().SetContext(t.Context()).SetBlockNumber(new(big.Int).SetUint64(p.BlockNumber)).
 					AddCall(&ethrpc.Call{ABI: boltABI, Target: sim.staticExtra.Pool, Method: "simulateSwap",
-						Params: []any{common.HexToAddress(staticQuote), amtIn}}, []any{&want}).TryAggregate()
+						Params: []any{common.HexToAddress(quote), amtIn, anyRecipient}}, []any{&want}).Aggregate()
 				require.NoError(t, err)
 				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: staticQuote, Amount: amtIn}, TokenOut: base})
-				if want.BaseOut == nil || want.BaseOut.Sign() == 0 {
-					continue
-				}
+					TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amtIn}, TokenOut: base})
 				require.NoError(t, err)
-				diff := new(big.Int).Sub(res.TokenAmountOut.Amount, want.BaseOut)
-				rel, _ := new(big.Float).Quo(new(big.Float).SetInt(diff), new(big.Float).SetInt(want.BaseOut)).Float64()
+				wantF, _ := want.BaseOut.Float64()
+				gotF, _ := res.TokenAmountOut.Amount.Float64()
+				rel := gotF/wantF - 1
+				maxRel = math.Max(maxRel, math.Abs(rel))
 				t.Logf("  in=%s sim=%s chain=%s rel=%.2e", amtIn, res.TokenAmountOut.Amount, want.BaseOut, rel)
-				require.Less(t, rel, 1e-3)
-				require.Greater(t, rel, -1e-3)
+				require.InDelta(t, 0, rel, 1e-4)
 			}
+			prev = node.AmountIn()
 		}
+		t.Logf("  max |rel| = %.2e", maxRel)
 	}
 }
