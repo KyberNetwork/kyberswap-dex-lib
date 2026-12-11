@@ -328,7 +328,7 @@ func quoteErr(t *testing.T, ps *PoolSimulator, dir int, amt *uint256.Int) error 
 // the refresh, but it must not be skipped silently either: the curve is cut at the
 // first failed sample and the simulator refuses every quote at or above the cut.
 // The mock curve is non-linear, so interpolating across the dropped point would
-// give a wrong fee (24 vs the true 20 at the failed amount).
+// give a wrong fee at the failed amount.
 func TestPoolTracker_FeeSamplePartialFailure(t *testing.T) {
 	t.Parallel()
 	grid := mockGrid(t)
@@ -369,9 +369,12 @@ func TestPoolTracker_FeeSamplePartialFailure(t *testing.T) {
 	ps := simFromTracked(t, got)
 	assert.ErrorIs(t, quoteErr(t, ps, 0, failed), ErrFeeCurveIncomplete)
 	assert.ErrorIs(t, quoteErr(t, ps, 0, grid[0][len(grid[0])-1]), ErrFeeCurveIncomplete)
-	// Between the last surviving sample (187) and the cut (375) the fee is unknown
-	// and the curve rises: clamping to the last fee would under-fee (over-quote).
-	assert.ErrorIs(t, quoteErr(t, ps, 0, uint256.NewInt(300)), ErrFeeCurveIncomplete)
+	// Between the last surviving sample and the cut the fee is unknown and the
+	// curve rises: clamping to the last fee would under-fee (over-quote).
+	between := new(uint256.Int).Add(grid[0][2], failed)
+	between.Rsh(between, 1)
+	require.True(t, between.Gt(grid[0][2]) && between.Lt(failed))
+	assert.ErrorIs(t, quoteErr(t, ps, 0, between), ErrFeeCurveIncomplete)
 	require.NoError(t, quoteErr(t, ps, 0, grid[0][2]))                    // below the cut still quotes
 	require.NoError(t, quoteErr(t, ps, 1, uint256.NewInt(1000000000000))) // other direction unaffected
 }

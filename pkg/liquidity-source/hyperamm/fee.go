@@ -7,17 +7,19 @@ import (
 )
 
 // feeGridFracs are fractions of the no-fee maximum input at which the tracker samples
-// getSwapFeeInBips. The fee curve is flat near 0, climbs steeply through a state-dependent
-// knee and caps at baseFeeBps + maxImbalancePenaltyBps, so the grid is dense (1/32 steps)
-// across [1/4, 1] of the swappable range. The 33/32 tail sits just past the largest input
-// that can fill (maxIn × (10000 + fee) / 10000 ≈ 1.02 × maxIn at the 206 cap), so the last
-// segment is short and its chord cannot under-fee a cap reached between 1.0 and 1.25.
+// getSwapFeeInBips. The fee curve is flat near 0, climbs through a state-dependent knee
+// in the middle of the range and caps at baseFeeBps + maxImbalancePenaltyBps, so the grid
+// is denser (1/16 steps) across [1/2, 1]. Each sample is an eth_call into HyperCore
+// precompiles (~100k gas), so the grid trades accuracy for node load: on the live
+// USDC/WHYPE pool this 15-point grid (30 calls per refresh) keeps the largest over-quote
+// at 2 bps, the chain's fee step, and the average under-quote at ~1.2 bps, against
+// 0.6 bps for a 31-point grid (62 calls); dropping the middle points (11-13 points)
+// raises the average under-quote to ~3 bps and the worst case to 80 bps. The 33/32 tail
+// sits just past the largest input that can fill (maxIn × (10000 + fee) / 10000 ≈
+// 1.02 × maxIn at the 206 cap), so the last segment is short.
 var feeGridFracs = [][2]uint64{
-	{1, 64}, {1, 32}, {1, 16}, {1, 8}, {3, 16}, {1, 4},
-	{9, 32}, {10, 32}, {11, 32}, {12, 32}, {13, 32}, {14, 32}, {15, 32},
-	{16, 32}, {17, 32}, {18, 32}, {19, 32}, {20, 32}, {21, 32}, {22, 32},
-	{23, 32}, {24, 32}, {25, 32}, {26, 32}, {27, 32}, {28, 32}, {29, 32},
-	{30, 32}, {31, 32}, {1, 1}, {33, 32},
+	{1, 64}, {1, 16}, {1, 8}, {1, 4}, {3, 8}, {1, 2}, {9, 16}, {5, 8},
+	{11, 16}, {3, 4}, {13, 16}, {7, 8}, {15, 16}, {1, 1}, {33, 32},
 }
 
 // feeGridAmounts returns the strictly increasing, non-zero sample amounts for one

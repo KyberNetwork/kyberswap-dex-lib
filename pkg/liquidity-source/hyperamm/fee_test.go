@@ -202,7 +202,7 @@ func TestPoolSimulator_feeFor_ExactKnot(t *testing.T) {
 func TestFeeGridAmounts(t *testing.T) {
 	t.Parallel()
 
-	// All 31 fractions distinct at a large maxIn, strictly increasing.
+	// All fractions distinct at a large maxIn, strictly increasing.
 	amts := feeGridAmounts(uint256.NewInt(3200))
 	require.Len(t, amts, len(feeGridFracs))
 	assert.Equal(t, uint64(50), amts[0].Uint64()) // 3200/64
