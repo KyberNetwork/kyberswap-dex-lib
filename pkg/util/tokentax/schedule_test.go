@@ -177,13 +177,15 @@ func TestConfigFromProperties(t *testing.T) {
 		TokenTax Config `json:"tokenTax"`
 	}
 	raw := []byte(`{"tokenTax":{"enabled":true,"minInterval":"30m","maxInterval":"12h",` +
-		`"quoteSource":"0x000000000004444c5dc75cB358380D2e3dE08A90","probeOrigin":"0x00000000000000000000000000000000000000f1"}}`)
+		`"quoteSource":"0x000000000004444c5dc75cB358380D2e3dE08A90","probeOrigin":"0x00000000000000000000000000000000000000f1",` +
+		`"probeGas":50000000}}`)
 	require.NoError(t, json.Unmarshal(raw, &cfg))
 	lo, hi := cfg.TokenTax.bounds()
 	assert.Equal(t, [2]int64{1800, 43200}, [2]int64{lo, hi})
 	assert.True(t, cfg.TokenTax.On(false))
 	assert.Equal(t, "0x000000000004444c5dc75cB358380D2e3dE08A90", cfg.TokenTax.QuoteSource)
 	assert.Equal(t, "0x00000000000000000000000000000000000000f1", cfg.TokenTax.ProbeOrigin)
+	assert.EqualValues(t, 50_000_000, cfg.TokenTax.ProbeGas)
 	assert.NoError(t, cfg.TokenTax.Validate())
 }
 
@@ -213,9 +215,11 @@ func TestConfigFromPoolProperties(t *testing.T) {
 
 	cfg = dexConfig{}
 	require.NoError(t, pool.PropertiesToStruct(map[string]any{"tokentax": map[string]any{
-		"quotesource": "0x000000000004444c5dc75cB358380D2e3dE08A90", "probeorigin": "0x00000000000000000000000000000000000000f1"}}, &cfg))
+		"quotesource": "0x000000000004444c5dc75cB358380D2e3dE08A90", "probeorigin": "0x00000000000000000000000000000000000000f1",
+		"probegas": 50000000}}, &cfg))
 	assert.Equal(t, "0x000000000004444c5dc75cB358380D2e3dE08A90", cfg.TokenTax.QuoteSource)
 	assert.Equal(t, "0x00000000000000000000000000000000000000f1", cfg.TokenTax.ProbeOrigin)
+	assert.EqualValues(t, 50_000_000, cfg.TokenTax.ProbeGas)
 }
 
 func TestConfigValidate(t *testing.T) {

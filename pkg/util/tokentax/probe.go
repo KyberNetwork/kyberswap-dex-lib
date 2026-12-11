@@ -40,8 +40,8 @@ const (
 	// probeAmount is the raw amount the venue sends per token, as Uniswap's FeeOnTransferDetector
 	// borrows: big enough for the rate's rounding, small enough to be held.
 	probeAmount = 100_000
-	// probeGas bounds the probe's eth_call: a few transfers per token, some of which run a token's
-	// own swap-back logic.
+	// probeGas bounds the probe's eth_call by default (Config.ProbeGas): the prober's deployment and a
+	// few transfers per token, some of which run a token's own swap-back logic.
 	probeGas = 5_000_000
 
 	statusMeasured     = 0
@@ -115,7 +115,7 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 			caller = originCaller{caller, from}
 		}
 	}
-	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, probeGas, r.Block, uint8(r.Kind), r.Venue, r.Tokens,
+	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, r.Config.gas(), r.Block, uint8(r.Kind), r.Venue, r.Tokens,
 		big.NewInt(probeAmount), quoteSource)
 	if err == nil && len(res.Taxes) == len(r.Tokens) {
 		answer, why, ok := resolve(r.Tokens, res, r.Stored, r.Kind == VenueV4PoolManager)

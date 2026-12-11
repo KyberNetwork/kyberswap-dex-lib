@@ -322,6 +322,18 @@ func TestTrack(t *testing.T) {
 		assert.Equal(t, first+1, len(caller.from), "the second probe alone")
 	})
 
+	t.Run("the probe is sent the configured gas, else 5M", func(t *testing.T) {
+		for want, cfg := range map[uint64]Config{
+			50_000_000: {Enabled: lo.ToPtr(true), ProbeGas: 50_000_000},
+			5_000_000:  on,
+		} {
+			caller := &recordingCaller{}
+			Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens, Now: now, Config: cfg})
+			require.NotEmpty(t, caller.gas, "probed")
+			assert.Equal(t, want, caller.gas[len(caller.gas)-1])
+		}
+	})
+
 	t.Run("no caller: the stored tax, unprobed", func(t *testing.T) {
 		stored := scheduledTax(taxed(100), now, hour)
 		for _, caller := range []ephemeral.Caller{nil, (*ethclient.Client)(nil)} { // the second: an ethrpc.Client{}'s
@@ -382,10 +394,13 @@ func TestTrack(t *testing.T) {
 	}
 }
 
-// recordingCaller records the sender of every call, and answers none.
-type recordingCaller struct{ from []common.Address }
+// recordingCaller records the sender and gas of every call, and answers none.
+type recordingCaller struct {
+	from []common.Address
+	gas  []uint64
+}
 
 func (c *recordingCaller) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big.Int) ([]byte, error) {
-	c.from = append(c.from, msg.From)
+	c.from, c.gas = append(c.from, msg.From), append(c.gas, msg.Gas)
 	return nil, errors.New("no node")
 }

@@ -50,6 +50,18 @@ type Config struct {
 	// swap has, where some tokens refuse the zero address. One unused, exempt from no token's fees nor
 	// barred by any; the call sets no gas price, so it pays nothing. Empty: the zero address.
 	ProbeOrigin string `json:"probeOrigin" mapstructure:"probeOrigin"`
+	// ProbeGas is the gas the probe's eth_call is sent with; unset, 5M. The probe deploys its prober
+	// inside the call, so a chain that charges more to deploy code needs more: MegaETH charges 10,000
+	// gas per byte of it, about 41M for the prober, so 50M there. The node's eth_call cap bounds it.
+	ProbeGas uint64 `json:"probeGas" mapstructure:"probeGas"`
+}
+
+// gas is the gas the probe is sent with: ProbeGas, else the default.
+func (c Config) gas() uint64 {
+	if c.ProbeGas == 0 {
+		return probeGas
+	}
+	return c.ProbeGas
 }
 
 // On reports whether tracking is on: Enabled when set, else byDefault. Setting only the intervals
