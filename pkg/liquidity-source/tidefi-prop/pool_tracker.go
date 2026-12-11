@@ -2,6 +2,7 @@ package tidefiprop
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 	"sync/atomic"
 	"time"
@@ -136,6 +137,17 @@ func (t *PoolTracker) readEngineRPC(
 		return common.Address{}, nil, nil, err
 	}
 
+	if res == nil || res.BlockNumber == nil || !res.BlockNumber.IsUint64() ||
+		len(res.Result) != len(tokens)+1 || !res.Result[0] {
+		return common.Address{}, nil, nil, ErrNoEngine
+	}
+	if engine == holder && engine != (common.Address{}) {
+		for i, balance := range balances {
+			if !res.Result[i+1] || balance == nil {
+				return common.Address{}, nil, nil, fmt.Errorf("tidefi-prop: balanceOf failed for %s", tokens[i].Address)
+			}
+		}
+	}
 	return engine, balances, res.BlockNumber, nil
 }
 
