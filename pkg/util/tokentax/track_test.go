@@ -296,17 +296,17 @@ func TestTrack(t *testing.T) {
 
 	t.Run("the probe is sent from the configured origin, else the zero address", func(t *testing.T) {
 		origin := common.HexToAddress("0x00000000000000000000000000000000000000f1")
+		for _, bad := range []string{"0x12", "0x12zz"} { // no address: never padded into one
+			caller := &recordingCaller{}
+			Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens, Now: now,
+				Config: Config{Enabled: lo.ToPtr(true), ProbeOrigin: bad}})
+			require.NotEmpty(t, caller.from)
+			assert.Equal(t, common.Address{}, caller.from[len(caller.from)-1], bad)
+		}
 		for want, cfg := range map[common.Address]Config{
 			origin:           {Enabled: lo.ToPtr(true), ProbeOrigin: origin.Hex()},
 			common.Address{}: on,
 		} {
-			for _, bad := range []string{"0x12", "0x12zz"} { // no address: never padded into one
-				caller := &recordingCaller{}
-				Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens, Now: now,
-					Config: Config{Enabled: lo.ToPtr(true), ProbeOrigin: bad}})
-				require.NotEmpty(t, caller.from)
-				assert.Equal(t, common.Address{}, caller.from[len(caller.from)-1], bad)
-			}
 			caller := &recordingCaller{}
 			Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue, Tokens: tokens, Now: now, Config: cfg})
 			require.NotEmpty(t, caller.from, "probed")
