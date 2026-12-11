@@ -54,7 +54,7 @@ func maxAcceptedInput(t *testing.T, sim *PoolSimulator, inIdx, outIdx int, nowMs
 	return bestIn, bestRes
 }
 
-func makeOutputBoundState(t *testing.T) (State, int, int) {
+func makeOutputBoundState(t testing.TB) (State, int, int) {
 	t.Helper()
 	s := stateFrom(t, fixture(t, "deployed-model3.json.gz").Snapshots[0])
 	// Use USDC (0) -> WMON (3) with a WMON balance well below USDC's input cap
@@ -64,6 +64,12 @@ func makeOutputBoundState(t *testing.T) (State, int, int) {
 	s.Balances[outIdx] = *wmonBal
 	s.setAccountedUnits(outIdx, *wmonBal)
 	return s, inIdx, outIdx
+}
+
+func OutputBoundEntityForTest(t testing.TB, bufferBps int64) entity.Pool {
+	t.Helper()
+	s, _, _ := makeOutputBoundState(t)
+	return entityWithBuffer(t, s, bufferBps)
 }
 
 func TestOutputBalanceHeadroomCapsDrainAndPreservesContractParity(t *testing.T) {
@@ -306,4 +312,173 @@ func TestTrackerWritesOutputBalanceBufferBpsToExtra(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.wantBps, sim.outputBalanceBufferBps)
 	}
+}
+
+func applyExecutionSwap(t *testing.T, s *State, inIdx, outIdx int, amountIn uint256.Int, block uint64) Quote {
+	t.Helper()
+	q, err := s.QuoteExecution(inIdx, outIdx, amountIn, ExecutionContext{BlockNumber: block})
+	require.NoError(t, err)
+	c, err := s.prepare(inIdx, outIdx, block)
+	require.NoError(t, err)
+	swap, err := s.settlement(&c, q.AmountIn, q.AmountOut)
+	require.NoError(t, err)
+	s.Balances[inIdx] = swap.InputBalance
+	s.Balances[outIdx] = swap.OutputBalance
+	s.setAccountedUnits(inIdx, swap.InputUnits)
+	s.setAccountedUnits(outIdx, swap.OutputUnits)
+	if s.shareBased(inIdx) {
+		s.Shares[inIdx].Shares = swap.InputUnits
+	}
+	if s.shareBased(outIdx) {
+		s.Shares[outIdx].Shares = swap.OutputUnits
+	}
+	return q
+}
+
+func TestOutputBalanceHeadroomCarriesFreshOutflowAcrossTwoInputRoute(t *testing.T) {
+	s, in1Idx, outIdx := makeOutputBoundState(t)
+	setField(&s, controlMaxAge, u(100))
+	setField(&s, controlWiden, u(50)) // 0.50 bp/block
+
+	// Pick a second distinct input token (AUSD, same stablecoin category as USDC)
+	// so two legs can route into the same WMON output in one transaction.
+	in2Idx := -1
+	for i := range s.Tokens {
+		if i != in1Idx && i != outIdx && s.Tokens[i].Category == s.Tokens[in1Idx].Category && s.small(controlSellSide(i)) != 0 {
+			in2Idx = i
+			break
+		}
+	}
+	require.NotEqual(t, -1, in2Idx)
+
+	const elapsedMs = 6_000 // +10 bp age widening across 20 blocks
+	postedBlock := s.small(controlBlock)
+
+	for _, bufferBps := range []int64{defaultOutputBalanceBufferBps, 1} {
+		t.Run("buffer_"+big.NewInt(bufferBps).String()+"bp", func(t *testing.T) {
+			sim, err := NewPoolSimulator(entityWithBuffer(t, s, bufferBps))
+			require.NoError(t, err)
+			nowMs := sim.capturedAtMs + elapsedMs
+
+			hi := new(big.Int).Mul(big.NewInt(50_000), big.NewInt(1e6))
+			maxLeg1In, _ := maxAcceptedInput(t, sim, in1Idx, outIdx, nowMs, big.NewInt(1), hi)
+			require.NotNil(t, maxLeg1In)
+
+			// Leg 1 consumes ~65% of the single-leg budget via USDC -> WMON.
+			leg1In := new(big.Int).Mul(maxLeg1In, big.NewInt(65))
+			leg1In.Div(leg1In, big.NewInt(100))
+			leg1Res, err := sim.calcAmountOut(pool.CalcAmountOutParams{
+				TokenAmountIn: pool.TokenAmount{Token: s.Tokens[in1Idx].Address, Amount: leg1In},
+				TokenOut:      s.Tokens[outIdx].Address,
+			}, nowMs)
+			require.NoError(t, err)
+			leg1Swap := leg1Res.SwapInfo.(SwapInfo)
+			require.False(t, leg1Swap.freshOutflowDelta.IsZero(), "aged leg 1 should carry positive zero-age delta")
+
+			afterLeg1 := sim.CloneState().(*PoolSimulator)
+			afterLeg1.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: leg1Res.SwapInfo})
+			require.Equal(t, leg1Swap.freshOutflowDelta, afterLeg1.extraFreshOutflow[outIdx])
+
+			// Round-trip the post-leg-1 simulator through msgpack to verify
+			// extraFreshOutflow survives router serialization.
+			var buf bytes.Buffer
+			enc := msgpack.NewEncoder(&buf)
+			enc.IncludeUnexported(true)
+			enc.SetForceAsArray(true)
+			require.NoError(t, enc.Encode(afterLeg1))
+			var decoded PoolSimulator
+			dec := msgpack.NewDecoder(&buf)
+			dec.IncludeUnexported(true)
+			dec.SetForceAsArray(true)
+			require.NoError(t, dec.Decode(&decoded))
+			require.Equal(t, afterLeg1.extraFreshOutflow[outIdx], decoded.extraFreshOutflow[outIdx])
+
+			// Leg 2 routes the second input token (AUSD -> WMON) up to the simulator's
+			// maximum accepted size.
+			leg2In, leg2Res := maxAcceptedInput(t, &decoded, in2Idx, outIdx, nowMs, big.NewInt(1), hi)
+			require.NotNil(t, leg2In)
+			require.NotNil(t, leg2Res)
+
+			// Probing past leg2In must be rejected by the carried fresh-outflow check.
+			overLeg2 := new(big.Int).Add(leg2In, big.NewInt(1_000_000))
+			overRes, err := decoded.calcAmountOut(pool.CalcAmountOutParams{
+				TokenAmountIn: pool.TokenAmount{Token: s.Tokens[in2Idx].Address, Amount: overLeg2},
+				TokenOut:      s.Tokens[outIdx].Address,
+			}, nowMs)
+			require.ErrorIs(t, err, ErrBalance)
+			require.Nil(t, overRes)
+
+			// Replay both legs sequentially against the execution model after a fresh
+			// price push resets quote age to postedBlock (prices unchanged).
+			execState := s
+			execState.BlockNumber = postedBlock
+			applyExecutionSwap(t, &execState, in1Idx, outIdx, *uint256.MustFromBig(leg1In), postedBlock)
+			applyExecutionSwap(t, &execState, in2Idx, outIdx, *uint256.MustFromBig(leg2In), postedBlock)
+
+			m := arithmetic{}
+			floor := m.md(s.Balances[outIdx], u(uint64(bufferBps)), u(uint64(bpsDenominator)), true)
+			require.NoError(t, m.err)
+			require.GreaterOrEqual(t, execState.Balances[outIdx].Cmp(&floor), 0,
+				"two-input route breached output-balance floor after fresh price push")
+		})
+	}
+}
+
+func TestFastOutputSlopeBoundNeverUnderestimatesFreshOutput(t *testing.T) {
+	testedFastBound := 0
+	for _, name := range []string{"execution-model3.json.gz", "deployed-model3.json.gz"} {
+		f := fixture(t, name)
+		for _, snap := range f.Snapshots {
+			s := stateFrom(t, snap)
+			if s.small(controlWiden) == 0 {
+				setField(&s, controlWiden, u(50))
+			}
+			setField(&s, controlMaxAge, u(1000))
+			sim, err := NewPoolSimulator(entityWithBuffer(t, s, defaultOutputBalanceBufferBps))
+			require.NoError(t, err)
+
+			posted := s.small(controlBlock)
+			freshState := s
+			freshState.BlockNumber = posted
+			quoteBlock := s.BlockNumber + 20
+			for o := range s.Tokens {
+				if s.small(controlBuySide(o)) == 0 {
+					continue
+				}
+				for i := range s.Tokens {
+					if i == o || s.small(controlSellSide(i)) == 0 {
+						continue
+					}
+					c, err := s.prepareWithAgeCheck(i, o, quoteBlock, false)
+					if err != nil || c.exitSlope.IsZero() {
+						continue
+					}
+					// Probe small, medium, and large inputs on every exitSlope > 0 pair.
+					for _, usd := range []uint64{10, 1_000, 25_000, 100_000} {
+						m := arithmetic{}
+						amt := m.md(m.mul(u(usd), powers[18]), c.inputScale, c.priceIn, true)
+						if m.err != nil || amt.IsZero() {
+							continue
+						}
+						q, afterSpread, available, err := s.quoteReadOnlyWithAvailable(&c, amt)
+						if err != nil {
+							continue
+						}
+						freshDelta, err := sim.checkOutputBalanceHeadroom(&c, q, afterSpread, available, quoteBlock)
+						if err != nil {
+							continue
+						}
+						exactFresh, err := freshState.QuoteExactInputAt(i, o, amt, posted)
+						require.NoError(t, err)
+						var boundedFresh uint256.Int
+						boundedFresh.Add(&q.AmountOut, &freshDelta)
+						require.GreaterOrEqual(t, boundedFresh.Cmp(&exactFresh.AmountOut), 0,
+							"fast slope bound underestimated exact zero-age output for %s (%d->%d, $%d)", name, i, o, usd)
+						testedFastBound++
+					}
+				}
+			}
+		}
+	}
+	require.Positive(t, testedFastBound, "expected at least one exitSlope > 0 pair in fixtures")
 }

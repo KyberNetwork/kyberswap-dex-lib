@@ -65,5 +65,6 @@ type SwapInfo struct {
 	InputUnits, OutputUnits     uint256.Int
 	QuoteBlock                  uint64 `json:"quoteBlock"`
 	SnapshotAgeMs               int64  `json:"snapshotAgeMs"`
+	freshOutflowDelta           uint256.Int
 }
 type Fraction struct{ Numerator, Denominator uint256.Int }

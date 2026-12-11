@@ -17,6 +17,7 @@ type PoolSimulator struct {
 	staticExtra            StaticExtra
 	state                  State
 	initialBalances        [maxTokens]uint256.Int
+	extraFreshOutflow      [maxTokens]uint256.Int
 	capturedAtMs           int64
 	blockTimeMs            int64
 	maxSnapshotAgeMs       int64
@@ -109,18 +110,19 @@ func (s *PoolSimulator) calcAmountOut(params pool.CalcAmountOutParams, nowMs int
 	if err != nil {
 		return nil, err
 	}
-	q, err := s.state.quoteReadOnly(&c, *amount)
+	q, afterSpread, available, err := s.state.quoteReadOnlyWithAvailable(&c, *amount)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkOutputBalanceHeadroom(&c, *amount, q.AmountOut, quoteBlock); err != nil {
+	freshDelta, err := s.checkOutputBalanceHeadroom(&c, q, afterSpread, available, quoteBlock)
+	if err != nil {
 		return nil, err
 	}
 	swap, err := s.state.settlement(&c, q.AmountIn, q.AmountOut)
 	if err != nil {
 		return nil, err
 	}
-	swap.QuoteBlock, swap.SnapshotAgeMs = quoteBlock, snapshotAge
+	swap.QuoteBlock, swap.SnapshotAgeMs, swap.freshOutflowDelta = quoteBlock, snapshotAge, freshDelta
 	return &pool.CalcAmountOutResult{TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: q.AmountOut.ToBig()}, Fee: &pool.TokenAmount{Token: params.TokenOut, Amount: new(big.Int)}, Gas: s.estimateGas(i, o), SwapInfo: swap}, nil
 }
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
@@ -130,6 +132,13 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	s.state.Balances[swap.InputIndex] = swap.InputBalance
 	s.state.Balances[swap.OutputIndex] = swap.OutputBalance
+	if !swap.freshOutflowDelta.IsZero() {
+		var next uint256.Int
+		if _, overflow := next.AddOverflow(&s.extraFreshOutflow[swap.OutputIndex], &swap.freshOutflowDelta); overflow {
+			next.SetAllOne()
+		}
+		s.extraFreshOutflow[swap.OutputIndex] = next
+	}
 	for _, endpoint := range []struct {
 		index int
 		units uint256.Int
@@ -193,59 +202,117 @@ func (s *PoolSimulator) estimateGas(input, output int) int64 {
 	return crossCategoryGas
 }
 
+var halfExitSlopeScale = func() (z uint256.Int) { z.Div(&powers[54], uint256.NewInt(2)); return }()
+
+func ceilMulDivUint64(m *arithmetic, a uint256.Int, num, den uint64) uint256.Int {
+	var prod, q, rem uint256.Int
+	n := u(num)
+	d := u(den)
+	if _, overflow := prod.MulOverflow(&a, &n); !overflow {
+		q.DivMod(&prod, &d, &rem)
+		if !rem.IsZero() {
+			return m.add(q, u(1))
+		}
+		return q
+	}
+	return m.md(a, n, d, true)
+}
+
 // checkOutputBalanceHeadroom keeps routing quotes below 100% of the pool's
 // physical output token balance. Aged quotes add per-block spread widening that
 // reduces simulated output; if a fresh price push lands before execution, or if
 // the output token price ticks down between quote and settlement, on-chain gross
 // output increases and exceeds the pool's balance (reverting with TRANSFER_FAILED
 // in swapWithExtraFees / makerSwapExactInput). Checking the zero-age output
-// against the snapshot balance minus the configured buffer also prevents
-// multi-leg routes touching the same output token from eroding the floor.
-func (s *PoolSimulator) checkOutputBalanceHeadroom(c *curve, amountIn, quotedOut uint256.Int, quoteBlock uint64) error {
+// against the snapshot balance minus the configured buffer and any carried
+// zero-age outflow delta from earlier route legs prevents single- and multi-leg
+// routes from exhausting physical inventory.
+func (s *PoolSimulator) checkOutputBalanceHeadroom(c *curve, q Quote, agedAfterSpread, available uint256.Int, quoteBlock uint64) (freshDelta uint256.Int, err error) {
 	m := arithmetic{}
 	baseBalance := s.initialBalances[c.output]
 	if c.balances[c.output].Gt(&baseBalance) {
 		baseBalance = c.balances[c.output]
 	}
-	floor := m.md(baseBalance, u(uint64(s.outputBalanceBufferBps)), u(uint64(bpsDenominator)), true)
-	outflow := m.add(quotedOut, c.outputDust)
+	floor := ceilMulDivUint64(&m, baseBalance, uint64(s.outputBalanceBufferBps), uint64(bpsDenominator))
+	reserved := m.add(floor, s.extraFreshOutflow[c.output])
+	outflow := m.add(q.AmountOut, c.outputDust)
 	if m.err != nil {
-		return m.err
+		return freshDelta, m.err
 	}
-	if c.balances[c.output].Lt(&floor) {
-		return ErrBalance
+	if c.balances[c.output].Lt(&reserved) {
+		return freshDelta, ErrBalance
 	}
-	maxOutflow := m.sub(c.balances[c.output], floor)
+	maxOutflow := m.sub(c.balances[c.output], reserved)
 	if outflow.Gt(&maxOutflow) {
-		return ErrBalance
+		return freshDelta, ErrBalance
 	}
 	widen := s.state.small(controlWiden)
 	if widen == 0 || quoteBlock <= c.posted {
-		return m.err
+		return freshDelta, m.err
 	}
 	ageWiden := m.mul(u(quoteBlock-c.posted), u(widen))
 	if m.err != nil {
-		return m.err
+		return freshDelta, m.err
 	}
 	if ageWiden.IsZero() || ageWiden.Gt(&c.spread) {
-		return nil
+		return freshDelta, nil
 	}
-	savedSpread := c.spread
-	c.spread.Sub(&c.spread, &ageWiden)
-	freshQuote, err := c.quote(amountIn, 0)
-	c.spread = savedSpread
-	if err != nil {
-		return err
+	// Spread-independent charges (Notional, Penalty, VolumeCost, entryCost)
+	// are identical at zero age; only the spread deduction changes.
+	freshSpread := m.sub(c.spread, ageWiden)
+	factor := m.sub(u(1000000), freshSpread)
+	var freshAfterSpread, prod uint256.Int
+	if _, overflow := prod.MulOverflow(&q.Notional, &factor); !overflow {
+		d := u(1000000)
+		freshAfterSpread.Div(&prod, &d)
+	} else {
+		freshAfterSpread = m.md(q.Notional, factor, u(1000000), false)
 	}
-	if !freshQuote.AmountOut.Gt(&quotedOut) {
-		return nil
-	}
-	freshOutflow := m.add(freshQuote.AmountOut, c.outputDust)
+	deltaBudget := m.sub(freshAfterSpread, agedAfterSpread)
 	if m.err != nil {
-		return m.err
+		return freshDelta, m.err
 	}
-	if freshOutflow.Gt(&maxOutflow) {
-		return ErrBalance
+	if deltaBudget.IsZero() {
+		return freshDelta, nil
 	}
-	return nil
+	// Fast upper bound for slope-based wrapper refunds (exitSlope > 0) so
+	// ordinary trades far from the balance limit skip sqrtDiscriminantCeil.
+	if !c.exitSlope.IsZero() {
+		kInv := m.mul(c.exitSlope, c.exitInventory)
+		if m.err == nil && kInv.Lt(&powers[54]) {
+			b := m.sub(powers[54], kInv)
+			if b.Cmp(&halfExitSlopeScale) >= 0 {
+				// Since d(budget)/d(output) >= b/1e54 >= 1/2 everywhere on [0, inf),
+				// output_fresh - output_aged <= 2*(deltaBudget + 1) + 1 = 2*deltaBudget + 3,
+				// and ceil(maxDeltaUsd * scale / price) <= floor(...) + 1.
+				maxDeltaUsd := m.add(m.mul(deltaBudget, u(2)), u(3))
+				maxDeltaTokens := m.add(m.md(maxDeltaUsd, c.outputScale, c.priceOut, false), u(1))
+				if m.err == nil {
+					boundOutflow := m.add(outflow, maxDeltaTokens)
+					if m.err == nil && boundOutflow.Cmp(&maxOutflow) <= 0 {
+						return maxDeltaTokens, nil
+					}
+				}
+			}
+		}
+		m.err = nil
+	}
+	// Exact zero-age output from available + deltaBudget (zero sqrt when exitSlope == 0).
+	freshAvailable := m.add(available, deltaBudget)
+	freshOutputUsd := c.outputForBudget(&m, freshAvailable)
+	freshOut := saturatingSub(m.md(freshOutputUsd, c.outputScale, c.priceOut, false), c.outputDust)
+	if m.err != nil {
+		return freshDelta, m.err
+	}
+	if freshOut.Gt(&q.AmountOut) {
+		freshDelta = m.sub(freshOut, q.AmountOut)
+		freshOutflow := m.add(freshOut, c.outputDust)
+		if m.err != nil {
+			return freshDelta, m.err
+		}
+		if freshOutflow.Gt(&maxOutflow) {
+			return freshDelta, ErrBalance
+		}
+	}
+	return freshDelta, m.err
 }

@@ -90,7 +90,8 @@ settlement. `State.QuoteExactInput*`, `State.QuoteExecution`, and `State.Limits`
 retain exact contract parity without the routing headroom. `SwapInfo` carries
 the post-swap balances; `UpdateBalance` applies them without recomputing and
 `CloneState` copies all mutable state (preserving the snapshot output-balance
-floor across multi-leg routes), so a route can visit the pool more than once. A
+floor and carried zero-age outflow across multi-leg routes), so a route can
+visit the pool more than once. A
 failed quote changes nothing and leaves the pool's other pairs quotable.
 
 Two settlement adjustments are outside `CalcAmountOut`:
