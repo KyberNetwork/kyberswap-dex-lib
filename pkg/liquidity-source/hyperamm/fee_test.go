@@ -1,11 +1,15 @@
 package hyperamm
 
 import (
+	"os"
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 func TestPoolSimulator_feeFor(t *testing.T) {
@@ -151,6 +155,48 @@ func TestPoolSimulator_feeFor_EvenSteps(t *testing.T) {
 	assert.Equal(t, uint64(28), mustFee(t, ps, 0, 25586614))
 	// 38 + ceil(6×85005/878388) = 39 (odd) → 40, the chain fee at 28193446.
 	assert.Equal(t, uint64(40), mustFee(t, ps, 0, 28193446))
+}
+
+// An amount exactly equal to a sampled knot must pay that sample's fee: the
+// plateau and even-ceil rules apply only strictly inside a segment. Two
+// router.swap captures whose input IS a grid knot on a rising segment whose
+// next two samples share a fee (testdata/exact_knots.json, blocks 53579755 and
+// 53579757): the plateau branch charged the upper fee (206 instead of 200,
+// 8 instead of 6) and under-quoted the executor's balance delta.
+func TestPoolSimulator_feeFor_ExactKnot(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("testdata/exact_knots.json")
+	require.NoError(t, err)
+	var caps []executorCapture
+	require.NoError(t, json.Unmarshal(b, &caps))
+	require.Len(t, caps, 2)
+	for _, c := range caps {
+		ps := c.simulator(t)
+		amt := uint256.MustFromDecimal(c.Amt)
+		samples := ps.FeeSamples[c.Dir]
+		k := -1
+		for j := range samples {
+			if samples[j].Amount.Eq(amt) {
+				k = j
+			}
+		}
+		require.GreaterOrEqual(t, k, 0, "block %d: amount must be a sampled knot", c.Block)
+		require.Less(t, k+2, len(samples))
+		require.Greater(t, samples[k+1].FeeBps, samples[k].FeeBps, "rising segment")
+		require.Equal(t, samples[k+1].FeeBps, samples[k+2].FeeBps, "upper point on the plateau")
+
+		fee, err := ps.feeFor(c.Dir, amt)
+		require.NoError(t, err)
+		assert.Equal(t, samples[k].FeeBps, fee, "block %d: exact knot must pay its own fee", c.Block)
+
+		res, err := ps.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			TokenAmountIn: poolpkg.TokenAmount{Token: ps.GetTokens()[c.Dir], Amount: amt.ToBig()},
+			TokenOut:      ps.GetTokens()[1-c.Dir],
+		})
+		require.NoError(t, err)
+		assert.Equal(t, c.Out, res.TokenAmountOut.Amount.String(),
+			"block %d: router.swap balance delta, wei-exact", c.Block)
+	}
 }
 
 func TestFeeGridAmounts(t *testing.T) {

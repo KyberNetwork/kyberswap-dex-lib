@@ -82,6 +82,11 @@ func (s *PoolSimulator) feeFor(indexIn int, amountIn *uint256.Int) (uint64, erro
 		}
 	}
 	a, b := samples[lo], samples[hi]
+	// An amount exactly on a sample pays that sample's fee; the segment rules
+	// below apply only strictly inside the segment.
+	if amountIn.Eq(a.Amount) {
+		return a.FeeBps, nil
+	}
 	if b.FeeBps > a.FeeBps && hi+1 < len(samples) && samples[hi+1].FeeBps == b.FeeBps {
 		return b.FeeBps, nil
 	}

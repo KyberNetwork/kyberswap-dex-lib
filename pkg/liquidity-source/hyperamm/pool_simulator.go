@@ -105,34 +105,36 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrZeroFairPrice
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn.IsZero() {
+	var amountIn uint256.Int
+	if overflow := amountIn.SetFromBig(params.TokenAmountIn.Amount); overflow || amountIn.IsZero() {
 		return nil, ErrZeroAmountIn
 	}
 
-	feeBps, err := s.feeFor(indexIn, amountIn)
+	feeBps, err := s.feeFor(indexIn, &amountIn)
 	if err != nil {
 		return nil, err
 	}
-	feeBpsUint := new(uint256.Int).SetUint64(feeBps)
+	var feeBpsUint, bpsPlusFee uint256.Int
+	feeBpsUint.SetUint64(feeBps)
 	if feeBpsUint.Cmp(big256.UBasisPoint) >= 0 {
 		// Fee >= 100 % – refuse to quote.
 		return nil, ErrZeroAmountOut
 	}
 	// The chain treats the fee as a markup on the input: it divides by
 	// (10000 + feeBps) rather than deducting feeBps from the input.
-	var bpsPlusFee uint256.Int
-	bpsPlusFee.Add(big256.UBasisPoint, feeBpsUint)
-	amountInAfterFee := big256.MulDivDown(new(uint256.Int), amountIn, big256.UBasisPoint, &bpsPlusFee)
+	bpsPlusFee.Add(big256.UBasisPoint, &feeBpsUint)
+
+	b := &calcAmountOutBacking{}
+	big256.MulDivDown(&b.netIn, &amountIn, big256.UBasisPoint, &bpsPlusFee)
 
 	// Apply the oracle price.
-	var amountOut *uint256.Int
+	var amountOut uint256.Int
 	if indexIn == 0 {
 		// amountOut = amountInAfterFee * pricePrec / fairPrice
-		amountOut = big256.MulDivDown(new(uint256.Int), amountInAfterFee, s.precision, fairPrice)
+		big256.MulDivDown(&amountOut, &b.netIn, s.precision, fairPrice)
 	} else {
 		// amountOut = amountInAfterFee * fairPrice / pricePrec
-		amountOut = big256.MulDivDown(new(uint256.Int), amountInAfterFee, fairPrice, s.precision)
+		big256.MulDivDown(&amountOut, &b.netIn, fairPrice, s.precision)
 	}
 	if amountOut.IsZero() {
 		return nil, ErrZeroAmountOut
@@ -143,12 +145,25 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInsufficientReserve
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenIn, Amount: bignum.ZeroBI},
+	b.out = pool.TokenAmount{Token: tokenOut, Amount: big256.ToBigBacked(&b.outBI, &b.outWords, &amountOut)}
+	b.fee = pool.TokenAmount{Token: tokenIn, Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, big256.U0)}
+	b.res = pool.CalcAmountOutResult{
+		TokenAmountOut: &b.out,
+		Fee:            &b.fee,
 		Gas:            defaultGas,
-		SwapInfo:       SwapInfo{AmountInAfterFee: amountInAfterFee},
-	}, nil
+		SwapInfo:       SwapInfo{AmountInAfterFee: &b.netIn},
+	}
+	return &b.res, nil
+}
+
+// calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs
+// one allocation (SwapInfo is a single-pointer struct and boxes into the interface for free).
+type calcAmountOutBacking struct {
+	res                pool.CalcAmountOutResult
+	out, fee           pool.TokenAmount
+	netIn              uint256.Int
+	outBI, feeBI       big.Int
+	outWords, feeWords [4]big.Word
 }
 
 // CloneState returns a deep copy of the simulator.

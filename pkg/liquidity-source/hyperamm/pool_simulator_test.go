@@ -833,6 +833,48 @@ func TestPoolSimulator_ExecutorPath(t *testing.T) {
 	}
 }
 
+func BenchmarkPoolSimulator_CalcAmountOut(b *testing.B) {
+	ps := newTestSimulator(
+		"500000000000000000000000000", "500000000000000000000000000",
+		30, 30,
+		"10000000000000000000000", "20000000000000",
+		false,
+	)
+	tokens := ps.GetTokens()
+	params := poolpkg.CalcAmountOutParams{
+		TokenAmountIn: poolpkg.TokenAmount{Token: tokens[0], Amount: bignumber.NewBig10("1000000000000000000")},
+		TokenOut:      tokens[1],
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ps.CalcAmountOut(params); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// A quote result must cost one backing allocation plus the SwapInfo interface box.
+// AllocsPerRun forbids t.Parallel.
+func TestPoolSimulator_CalcAmountOut_Allocs(t *testing.T) {
+	ps := newTestSimulator(
+		"500000000000000000000000000", "500000000000000000000000000",
+		30, 30,
+		"10000000000000000000000", "20000000000000",
+		false,
+	)
+	tokens := ps.GetTokens()
+	params := poolpkg.CalcAmountOutParams{
+		TokenAmountIn: poolpkg.TokenAmount{Token: tokens[0], Amount: bignumber.NewBig10("1000000000000000000")},
+		TokenOut:      tokens[1],
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		if _, err := ps.CalcAmountOut(params); err != nil {
+			t.Fatal(err)
+		}
+	})
+	assert.LessOrEqual(t, allocs, float64(2), "CalcAmountOut must use one backing struct")
+}
+
 // consumed accumulates the gross input of every same-direction swap (fee(consumed + amount)
 // on chain), not only the last one.
 func TestPoolSimulator_ConsumedAccumulates(t *testing.T) {
