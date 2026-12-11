@@ -331,6 +331,28 @@ func TestExactOut_DeliversBelowWhereTheStepsStopped(t *testing.T) {
 	assert.Zero(t, wide, "inputs past 2^128 quoted")
 }
 
+// The encoder builds swapWithHint from SwapInfo's JSON, so the direction must survive it in both quote paths: a wrong
+// one sells the other token.
+func TestPoolSimulator_SwapInfoDirection(t *testing.T) {
+	t.Parallel()
+	sim := chainCases(t)[0].simulator(t)
+	for _, token0Out := range []bool{true, false} {
+		params := amountOutParams(sim, token0Out, "1000000")
+		out, err := sim.CalcAmountOut(params)
+		require.NoError(t, err)
+		in, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: *out.TokenAmountOut,
+			TokenIn: params.TokenAmountIn.Token})
+		require.NoError(t, err)
+		for _, info := range []any{out.SwapInfo, in.SwapInfo} {
+			raw, err := json.Marshal(info)
+			require.NoError(t, err)
+			var got SwapInfo
+			require.NoError(t, json.Unmarshal(raw, &got))
+			assert.Equal(t, token0Out, got.IsToken0Out)
+		}
+	}
+}
+
 func TestPoolSimulator_CloneIsolation(t *testing.T) {
 	t.Parallel()
 	sim := chainCases(t)[0].simulator(t)

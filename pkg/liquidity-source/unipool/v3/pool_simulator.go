@@ -107,7 +107,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: res.AmountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: res.Fee.ToBig()},
 		Gas:            gas,
-		SwapInfo: &SwapInfo{KStar: kStar, post: &res.Post, now: now, out: uint8(indexOut),
+		SwapInfo: &SwapInfo{KStar: kStar, IsToken0Out: indexOut == 0, post: &res.Post, now: now, out: uint8(indexOut),
 			walls: res.Work.Walls},
 	}, nil
 }
@@ -150,7 +150,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: found.in.ToBig()},
 		Fee:           &pool.TokenAmount{Token: tokenIn, Amount: found.res.Fee.ToBig()},
 		Gas:           gas,
-		SwapInfo: &SwapInfo{KStar: kStar, post: &found.res.Post, now: now, out: uint8(indexOut),
+		SwapInfo: &SwapInfo{KStar: kStar, IsToken0Out: indexOut == 0, post: &found.res.Post, now: now, out: uint8(indexOut),
 			walls: found.res.Work.Walls},
 	}
 	if found.res.AmountOut.Lt(want) {

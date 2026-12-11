@@ -29,6 +29,9 @@ type SwapInfo struct {
 	// KStar is the hint to pass to swapWithHint(params, kStar). It moves where the swap's search starts and so its gas,
 	// never its output.
 	KStar uint16 `json:"kStar"`
+	// IsToken0Out is swapWithHint's direction. The pair keeps its tokens in creation order, not sorted by address, so
+	// the encoder cannot derive it.
+	IsToken0Out bool `json:"isToken0Out"`
 
 	// post is the pair's state after the swap, in the same transaction, and now the block time the swap ran at.
 	post *sdk.State
