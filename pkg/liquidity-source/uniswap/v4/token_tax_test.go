@@ -13,6 +13,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -231,7 +232,7 @@ func TestTokenTax_Refresh(t *testing.T) {
 		"due, failed: the known answer stays and the wait doubles")
 }
 
-// The dex's properties decode into Config as pool-service gives them (lowercased keys, durations as
+// The dex's properties decode into Config as a config loader gives them (lowercased keys, durations as
 // strings).
 func TestConfigTokenTaxFromProperties(t *testing.T) {
 	t.Parallel()
@@ -272,6 +273,16 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 	p.Exchange = valueobject.ExchangeUniswapV4
 	p.Tokens = []*entity.PoolToken{{Address: otherToken, Decimals: 18}, {Address: taxedToken, Decimals: 18}}
 	const now, hour = 5_000, tokentax.MinCheckInterval
+
+	// A refresh with state overrides (a pending transaction's prestate) probes nothing: the probe would
+	// run against the chain without them.
+	NowFn = func() int64 { return now }
+	overridden, oErr := tr.GetNewPoolStateWithOverrides(t.Context(), p, pool.GetNewPoolStateWithOverridesParams{
+		Overrides: map[common.Address]gethclient.OverrideAccount{common.HexToAddress(taxedToken): {}}})
+	require.NoError(t, oErr)
+	assert.Nil(t, storedTaxInfo(&overridden))
+	require.Zero(t, probeCalls.Load(), "not probed")
+
 	got := tr.refresh(t, p, now, `{"a":1}`, nil, nil, nil)
 	assert.Equal(t, scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
 		SellTaxBps: uint256.NewInt(100), Block: 777}, now+hour, hour), storedTaxInfo(&got))

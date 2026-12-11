@@ -55,7 +55,7 @@ func TestTrackTokenTax(t *testing.T) {
 			probedTax{0, big.NewInt(0), big.NewInt(0)}, probedTax{0, big.NewInt(0), big.NewInt(500)})
 		got := tracker.trackTokenTax(t.Context(), p, Extra{}, block, now)
 		assert.Equal(t, &tokentax.TaxInfo{Token: token1, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(500),
-			NextCheckAt: now + tokentax.MinCheckInterval,
+			NextCheckAt:   now + tokentax.MinCheckInterval,
 			CheckInterval: tokentax.MinCheckInterval, Block: 77}, got)
 		assert.Equal(t, int32(1), calls.Load())
 		assert.Equal(t, uint8(tokentax.VenueV2Pair), (*args)[0])
@@ -96,7 +96,7 @@ func TestTrackTokenTax(t *testing.T) {
 	})
 }
 
-// A dex's properties decode into Config as pool-service gives them (lowercased keys, durations as
+// A dex's properties decode into Config as a config loader gives them (lowercased keys, durations as
 // strings); tax tracking stays on unless set off.
 func TestConfigTokenTaxFromProperties(t *testing.T) {
 	t.Parallel()

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -139,7 +140,7 @@ func TestTrackTokenTax(t *testing.T) {
 	assert.Equal(t, info, extra.TaxInfo)
 }
 
-// The dex's properties decode into Config as pool-service gives them (lowercased keys, durations as
+// The dex's properties decode into Config as a config loader gives them (lowercased keys, durations as
 // strings).
 func TestConfigTokenTaxFromProperties(t *testing.T) {
 	t.Parallel()
@@ -210,6 +211,39 @@ func TestGetNewPoolState_StaleReadProbesNothing(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
 	require.NotNil(t, extra.TaxInfo)
 	assert.Equal(t, aeroDEGEN, extra.TaxInfo.Token)
+}
+
+// A refresh with state overrides (a pending transaction's prestate) probes nothing and keeps the
+// stored tax: the probe would run against the chain without them.
+func TestGetNewPoolStateWithOverrides_ProbesNothing(t *testing.T) {
+	t.Parallel()
+	const head = 100
+	responder := testutil.NewMethodResponder(t, poolFactoryABI, poolABI).
+		Set(poolFactoryMethodIsPaused, false).
+		Set(poolFactoryMethodGetFee, big.NewInt(30)).
+		Set(poolMethodGetReserves, big.NewInt(1000), big.NewInt(2000), big.NewInt(0))
+	stub := tokentaxtest.NewNode(t, tokentax.ProbeContract, 8453, head, tokentaxtest.Answer(t, tokentax.ProbeContract,
+		tokentaxtest.Probed(0, 0, 0), tokentaxtest.Probed(0, 100, 300)),
+		func(c testutil.NodeCall) ([]byte, error) {
+			ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 0, responder.Respond)
+			if err != nil {
+				return nil, testutil.Revert(nil)
+			}
+			return ret, nil
+		})
+	tracker, err := NewPoolTracker(&Config{FactoryAddress: "0x420dd381b31aef6683db6b902084cb0ffece40da",
+		TokenTax: tokentax.Config{Enabled: lo.ToPtr(true)}}, stub.Client())
+	require.NoError(t, err)
+	p := entity.Pool{Address: "0x9e4cb8b916289864321661ce02cf66aa5ba63c94", Extra: `{}`, StaticExtra: `{"stable":false}`,
+		Tokens: []*entity.PoolToken{{Address: aeroWETH}, {Address: aeroDEGEN}}}
+
+	got, err := tracker.GetNewPoolStateWithOverrides(t.Context(), p, pool.GetNewPoolStateWithOverridesParams{
+		Overrides: map[common.Address]gethclient.OverrideAccount{common.HexToAddress(aeroDEGEN): {}}})
+	require.NoError(t, err)
+	assert.Zero(t, stub.Calls.Load(), "not probed")
+	var extra PoolExtra
+	require.NoError(t, json.Unmarshal([]byte(got.Extra), &extra))
+	assert.Nil(t, extra.TaxInfo)
 }
 
 func TestNewPoolTracker_RejectsAMalformedQuoteSource(t *testing.T) {
