@@ -245,8 +245,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 }
 
 // An output past what the pair can deliver is answered with the input that delivers most among those the search tries:
-// its fill is that input's swap, and no input of its ladder delivers more, nor does any input within 64 of it. On
-// EV/WETH's launch state the pair refuses some inputs between ones it accepts right above the first refusal, and the
+// its fill is that input's swap, no input within 64 of it fills a hundred-thousandth more, and the search stops within
+// maxSwaps swaps (it is on the quote path). On EV/WETH's launch state the pair refuses some inputs between ones it accepts right above the first refusal, and the
 // output there goes up and down by the wei. The race detector runs a swap some 30 times slower: under it, only that
 // state's token0 side is checked, for the pair's balance.
 func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
@@ -267,13 +267,6 @@ func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 				t.Parallel()
 				sim := c.simulator(t)
 				tokenIn, tokenOut, held := sim.Info.Tokens[1-out], sim.Info.Tokens[out], sim.GetReserves()[out]
-				quote := func(in *uint256.Int) *sdk.SwapResult {
-					res, err := sdk.SwapExactIn(sim.state, out == 0, in, sim.blockTime())
-					if err != nil {
-						return nil
-					}
-					return res
-				}
 				asks := []*big.Int{held,
 					new(big.Int).Div(new(big.Int).Mul(held, big.NewInt(1_414_213_563)), big.NewInt(1_000_000_000)),
 					new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))}
@@ -291,16 +284,22 @@ func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 					require.NoError(t, err, at)
 					require.Equal(t, filled, swapped.TokenAmountOut.Amount, at)
 
-					found := quoted{in: *uint256.MustFromBig(in)}
-					found.res = quote(&found.in)
-					around := climber{quote: quote, left: maxClimb}
-					more := around.ladder(&found)
-					require.Nil(t, more.res, "%s: %s delivers more than %s", at, &more.in, in)
+					swaps, w := 0, uint256.MustFromBig(want)
+					exactOut(w, sim.inputAtSpot(1-out, w), func(in *uint256.Int) *sdk.SwapResult {
+						swaps++
+						res, err := sdk.SwapExactIn(sim.state, out == 0, in, sim.blockTime())
+						if err != nil {
+							return nil
+						}
+						return res
+					})
+					require.LessOrEqual(t, swaps, maxSwaps, at)
+					atMost := new(big.Int).Add(filled, new(big.Int).Div(filled, big.NewInt(100_000)))
 					for d := int64(-64); d <= 64; d++ {
 						near, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenOut, TokenAmountIn: pool.TokenAmount{
 							Token: tokenIn, Amount: new(big.Int).Add(in, big.NewInt(d))}})
 						if err == nil {
-							assert.LessOrEqual(t, near.TokenAmountOut.Amount.Cmp(filled), 0, "%s: %+d delivers %s, %s filled", at, d,
+							assert.LessOrEqual(t, near.TokenAmountOut.Amount.Cmp(atMost), 0, "%s: %+d delivers %s, %s filled", at, d,
 								near.TokenAmountOut.Amount, filled)
 						}
 					}

@@ -16,15 +16,12 @@ type quoted struct {
 // maxTries bounds each half of a search, and the climbs past refusals: by then the output hardly moves with the input.
 const maxTries = 32
 
-// hopOctaves is how far below the input climb's smallest step past a refusal goes, the input / 2^hopOctaves, and how
-// far below its input the ladder goes.
+// hopOctaves is how far below the input climb's smallest step past a refusal goes, the input / 2^hopOctaves.
 const hopOctaves = 24
 
-// nearInputs is how many inputs on each side of its input the ladder tries one by one.
-const nearInputs = 16
-
-// maxClimb bounds the swaps mostOut runs.
-const maxClimb = 4096
+// maxSwaps bounds the swaps one exactOut runs: it is on the quote path. An ask the pair can fill takes
+// under 64; one past what it can fill gets the best of the inputs tried.
+const maxSwaps = 256
 
 func (q *quoted) delivers(want *uint256.Int) bool { return q.res != nil && !q.res.AmountOut.Lt(want) }
 
@@ -37,9 +34,17 @@ func (q *quoted) beats(o *quoted) bool {
 // the input returned delivers want and the one just below it does not. The pair can refuse inputs between two it accepts,
 // so a refusal bounds nothing, and an input a few units below the one returned may deliver want too. When no step toward
 // want is accepted, the search climbs to larger inputs the pair accepts (see climb). When no input found delivers want,
-// it climbs on from where it stopped and returns the input that delivers most among those it tries (see mostOut), with
-// no quote when the pair accepts none.
-func exactOut(want, guess *uint256.Int, quote func(in *uint256.Int) *sdk.SwapResult) quoted {
+// it returns the input that delivers most among those it tries (see mostOut), with no quote when the pair accepts none.
+// It runs at most maxSwaps swaps: past them every input reads as refused.
+func exactOut(want, guess *uint256.Int, swap func(in *uint256.Int) *sdk.SwapResult) quoted {
+	left := maxSwaps
+	quote := func(in *uint256.Int) *sdk.SwapResult {
+		if left == 0 {
+			return nil
+		}
+		left--
+		return swap(in)
+	}
 	short, x, end, refused := toward(want, guess, quote)
 	if x.res == nil {
 		return x
@@ -176,64 +181,30 @@ func climb(x quoted, refused, want *uint256.Int, quote func(in *uint256.Int) *sd
 	return quoted{}, end
 }
 
-// climber runs mostOut's swaps, at most maxClimb of them.
-type climber struct {
-	quote func(in *uint256.Int) *sdk.SwapResult
-	left  int
-}
-
-// at is in and its swap, with no quote when in is not a uint128 above zero or no swap is left.
-func (c *climber) at(in *uint256.Int) quoted {
-	if in.IsZero() || in.BitLen() > 128 || c.left <= 0 {
-		return quoted{in: *in}
-	}
-	c.left--
-	return quoted{in: *in, res: c.quote(in)}
-}
-
-// mostOut climbs from best, which the pair accepts, to the input that delivers most among those it tries. end is the last
-// input found accepted at or above best, refused the smallest input found refused above end. It bisects to the last
-// input accepted before refused, steps from the input that delivers most (see steps), then tries that input's ladder (see
-// ladder) and steps again from the first input of it that delivers more, from that move's size and side, until the ladder
-// has none. Near the end of what the pair accepts, acceptance and output both turn at the wei, so only a swap of every
-// input could show that none delivers more: the input returned delivers at least as much as every input of its ladder,
-// unless maxClimb swaps ran out first.
+// mostOut bisects from end, the last input found accepted at or above best, to the last input accepted before refused,
+// then steps from the input that delivers most (see steps).
 func mostOut(best, end quoted, refused uint256.Int, quote func(in *uint256.Int) *sdk.SwapResult) quoted {
-	c := climber{quote: quote, left: maxClimb}
-	for lo := end.in; c.left > 0; {
-		var gap, mid uint256.Int
+	for lo := end.in; ; {
+		var gap uint256.Int
 		if gap.Sub(&refused, &lo); !gap.Gt(u256.U1) {
-			break
+			return steps(best, quote)
 		}
-		y := c.at(mid.Add(&lo, gap.Rsh(&gap, 1)))
-		if y.res == nil {
-			refused = mid
+		y := quoted{}
+		y.in.Add(&lo, gap.Rsh(&gap, 1))
+		if y.res = quote(&y.in); y.res == nil {
+			refused = y.in
 			continue
 		}
-		if lo = mid; y.beats(&best) {
+		if lo = y.in; y.beats(&best) {
 			best = y
 		}
 	}
-	for k, up := 0, true; ; {
-		best = c.steps(best, k, up)
-		next := c.ladder(&best)
-		if next.res == nil {
-			return best
-		}
-		var move uint256.Int
-		if up = next.in.Gt(&best.in); up {
-			move.Sub(&next.in, &best.in)
-		} else {
-			move.Sub(&best.in, &next.in)
-		}
-		best, k = next, move.BitLen()-1
-	}
 }
 
-// steps moves from x by steps of 2^k, first on up's side, while a step delivers more: the step doubles after a move and
+// steps moves from x by steps of 2^k from k = 0, first upward, while a step delivers more: the step doubles after a move and
 // halves when it fails on both sides, until a step of one does.
-func (c *climber) steps(x quoted, k int, up bool) quoted {
-	for k >= 0 {
+func steps(x quoted, quote func(in *uint256.Int) *sdk.SwapResult) quoted {
+	for k, up := 0, true; k >= 0; {
 		moved := false
 		for _, side := range [2]bool{up, !up} {
 			var step, in uint256.Int
@@ -246,7 +217,10 @@ func (c *climber) steps(x quoted, k int, up bool) quoted {
 			} else {
 				in.Sub(&x.in, &step)
 			}
-			if y := c.at(&in); y.beats(&x) {
+			if in.BitLen() > 128 {
+				continue
+			}
+			if y := (quoted{in: in, res: quote(&in)}); y.beats(&x) {
 				x, up, moved = y, side, true
 				break
 			}
@@ -258,45 +232,6 @@ func (c *climber) steps(x quoted, k int, up bool) quoted {
 		}
 	}
 	return x
-}
-
-// ladder tries the inputs around x, the farthest above first: x plus 3·2^(m-1) then 2^m, m from x's bit length down to
-// 5, none more than 3/2 x; then x plus nearInputs down to 1; then x minus 1 up to nearInputs; then x minus 2^m, m from 5
-// up to the bit length of x / 2^hopOctaves. It returns the first that delivers more than x, with no quote when none does.
-func (c *climber) ladder(x *quoted) quoted {
-	var in, step, most uint256.Int
-	most.Rsh(most.Mul(&x.in, uint256.NewInt(3)), 1)
-	for m := x.in.BitLen(); m >= 5; m-- {
-		for _, halves := range [2]uint64{3, 2} {
-			if step.Rsh(step.Lsh(uint256.NewInt(halves), uint(m)), 1); step.Gt(&most) {
-				continue
-			}
-			if _, overflow := in.AddOverflow(&x.in, &step); overflow {
-				continue
-			}
-			if y := c.at(&in); y.beats(x) {
-				return y
-			}
-		}
-	}
-	for d := uint64(nearInputs); d > 0; d-- {
-		if y := c.at(in.AddUint64(&x.in, d)); y.beats(x) {
-			return y
-		}
-	}
-	for d := uint64(1); d <= nearInputs && x.in.GtUint64(d); d++ {
-		if y := c.at(in.SubUint64(&x.in, d)); y.beats(x) {
-			return y
-		}
-	}
-	var far uint256.Int
-	far.Rsh(&x.in, hopOctaves)
-	for m := 5; m <= far.BitLen(); m++ {
-		if y := c.at(in.Sub(&x.in, step.Lsh(u256.U1, uint(m)))); y.beats(x) {
-			return y
-		}
-	}
-	return quoted{}
 }
 
 // accepted is guess, or the nearest input the pair accepts among its halves and first doubles.
