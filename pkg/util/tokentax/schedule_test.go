@@ -33,6 +33,7 @@ func TestPlan(t *testing.T) {
 	}{
 		"never probed":                      {nil, true},
 		"not due":                           {scheduled(untaxed, now+1, 3600), false},
+		"a stale read's mark alone":         {&TaxInfo{Block: 110}, true},
 		"due":                               {scheduled(untaxed, now, 3600), true},
 		"taxed, stored before the schedule": {scheduled(taxed(1, 1), 0, 0), true},
 	} {
@@ -75,18 +76,19 @@ func TestUpdate(t *testing.T) {
 	for name, tc := range map[string]struct {
 		stored, answer, want *TaxInfo
 	}{
-		"first answer":                    {nil, taxed(100, 200), scheduled(taxed(100, 200), now+3600, 3600)},
-		"first answer untaxed":            {nil, untaxed, scheduled(untaxed, now+3600, 3600)},
-		"a 0/0 token is untaxed":          {nil, taxed(0, 0), scheduled(untaxed, now+3600, 3600)},
-		"same taxed answer: still hourly": {scheduled(taxed(100, 200), now, 3600), taxed(100, 200), scheduled(taxed(100, 200), now+3600, 3600)},
-		"same untaxed answer doubles":     {scheduled(untaxed, now, 7200), taxed(0, 0), scheduled(untaxed, now+14400, 14400)},
-		"doubling stops at the cap":       {scheduled(untaxed, now, 57600), untaxed, scheduled(untaxed, now+86400, 86400)},
-		"at the cap stays":                {scheduled(untaxed, now, 86400), untaxed, scheduled(untaxed, now+86400, 86400)},
-		"rates changed restarts":          {scheduled(taxed(100, 200), now, 3600), taxed(100, 300), scheduled(taxed(100, 300), now+3600, 3600)},
-		"tax switched on restarts":        {scheduled(untaxed, now, 86400), taxed(0, 500), scheduled(taxed(0, 500), now+3600, 3600)},
-		"tax switched off restarts":       {scheduled(taxed(1, 1), now, 86400), untaxed, scheduled(untaxed, now+3600, 3600)},
-		"stored before schedule, untaxed": {scheduled(untaxed, 0, 0), untaxed, scheduled(untaxed, now+3600, 3600)},
-		"stored before schedule, taxed":   {scheduled(taxed(5, 5), 0, 0), taxed(5, 5), scheduled(taxed(5, 5), now+3600, 3600)},
+		"first answer":                           {nil, taxed(100, 200), scheduled(taxed(100, 200), now+3600, 3600)},
+		"first answer untaxed":                   {nil, untaxed, scheduled(untaxed, now+3600, 3600)},
+		"a 0/0 token is untaxed":                 {nil, taxed(0, 0), scheduled(untaxed, now+3600, 3600)},
+		"same taxed answer: still hourly":        {scheduled(taxed(100, 200), now, 3600), taxed(100, 200), scheduled(taxed(100, 200), now+3600, 3600)},
+		"same untaxed answer doubles":            {scheduled(untaxed, now, 7200), taxed(0, 0), scheduled(untaxed, now+14400, 14400)},
+		"doubling stops at the cap":              {scheduled(untaxed, now, 57600), untaxed, scheduled(untaxed, now+86400, 86400)},
+		"at the cap stays":                       {scheduled(untaxed, now, 86400), untaxed, scheduled(untaxed, now+86400, 86400)},
+		"rates changed restarts":                 {scheduled(taxed(100, 200), now, 3600), taxed(100, 300), scheduled(taxed(100, 300), now+3600, 3600)},
+		"tax switched on restarts":               {scheduled(untaxed, now, 86400), taxed(0, 500), scheduled(taxed(0, 500), now+3600, 3600)},
+		"tax switched off restarts":              {scheduled(taxed(1, 1), now, 86400), untaxed, scheduled(untaxed, now+3600, 3600)},
+		"untaxed after a soon miss: the minimum": {scheduled(&TaxInfo{}, now, SoonCheckInterval), untaxed, scheduled(untaxed, now+3600, 3600)},
+		"stored before schedule, untaxed":        {scheduled(untaxed, 0, 0), untaxed, scheduled(untaxed, now+3600, 3600)},
+		"stored before schedule, taxed":          {scheduled(taxed(5, 5), 0, 0), taxed(5, 5), scheduled(taxed(5, 5), now+3600, 3600)},
 	} {
 		var before TaxInfo
 		if tc.stored != nil {
@@ -118,6 +120,8 @@ func TestMissed(t *testing.T) {
 			taxed(100, 200), missSoon, scheduled(taxed(100, 200), now+3600, 3600)},
 		"soon, nothing known: a minute": {nil, missSoon, scheduled(&TaxInfo{}, now+60, 60)},
 		"soon again backs off":          {scheduled(&TaxInfo{}, now, 60), missSoon, scheduled(&TaxInfo{}, now+120, 120)},
+		"a spread untaxed record missed keeps its day": {scheduled(&TaxInfo{}, now, 86400), missTransient,
+			scheduled(&TaxInfo{}, now+86400, 86400)},
 		"soon backs off to the cap": {scheduled(&TaxInfo{}, now, 57600), missSoon,
 			scheduled(&TaxInfo{}, now+86400, 86400)},
 	} {

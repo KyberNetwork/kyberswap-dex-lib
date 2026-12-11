@@ -9,6 +9,7 @@ import (
 	"github.com/KyberNetwork/blockchain-toolkit/time/durationjson"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
@@ -77,6 +78,8 @@ func TestResolve(t *testing.T) {
 			untaxed, 0, nil},
 		"sell locked, its sell stored at the same buy: the sell untaxed": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 400, 400)}, taxedAt(b, 400, 0), 0, taxedAt(b, 400, 900)},
+		"sell locked, no buy tax, its sell-only tax stored: untaxed": {
+			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(b, 0, 400)},
 		"sell locked, no buy tax, its tax stored: untaxed": {
 			[]probedTax{probed(0, 0, 0), probed(statusSellLocked, 0, 0)}, untaxed, 0, taxedAt(b, 400, 400)},
 		"measured out of the lock: as measured": {[]probedTax{probed(0, 0, 0), probed(0, 400, 900)}, taxedAt(b, 400, 900), 0,
@@ -209,8 +212,20 @@ func TestTrack(t *testing.T) {
 		assert.Same(t, got, Track(t.Context(), caller, Request{Pool: "0xpool", Stored: got, Venue: venue,
 			Tokens: tokens, Block: block, Seen: 100, Now: now, Config: on}))
 		// a new pool: nothing known, the mark alone, probed when due at a newer block
-		assert.Equal(t, &TaxInfo{Block: 110}, Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue,
-			Tokens: tokens, Block: block, Seen: 110, Now: now, Config: on}))
+		mark := Track(t.Context(), caller, Request{Pool: "0xpool", Venue: venue,
+			Tokens: tokens, Block: block, Seen: 110, Now: now, Config: on})
+		assert.Equal(t, &TaxInfo{Block: 110}, mark)
+		raw, err := json.Marshal(mark)
+		require.NoError(t, err)
+		var persisted TaxInfo
+		require.NoError(t, json.Unmarshal(raw, &persisted))
+		later, laterCaller := newProbeNode(t, probeAnswer(t, probed(0, 0, 0), probed(0, 100, 100)))
+		got = Track(t.Context(), laterCaller, Request{Pool: "0xpool", Stored: &persisted, Venue: venue, Tokens: tokens,
+			Block: big.NewInt(120), Now: now, Config: on})
+		assert.EqualValues(t, 1, later.Calls.Load(), "probed at once, not spread as a detector's record")
+		probedNow := scheduledTax(taxed(100), now+hour, hour)
+		probedNow.Block = 120
+		assert.Equal(t, probedNow, got)
 	})
 
 	t.Run("the block measured at: the read's when answered, else the stored one", func(t *testing.T) {

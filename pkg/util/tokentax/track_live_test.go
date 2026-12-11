@@ -64,11 +64,14 @@ func TestLiveTrack(t *testing.T) {
 			for i, token := range tc.tokens {
 				tokens[i] = common.HexToAddress(token)
 			}
+			head, err := live.Eth.BlockNumber(t.Context())
+			require.NoError(t, err)
 			for _, quoteSource := range []string{"", v4PM} {
 				got := Track(t.Context(), live.Eth, Request{Pool: name, Kind: tc.kind, Venue: tc.venue, Tokens: tokens,
-					Now: 1, Config: Config{Enabled: lo.ToPtr(true), QuoteSource: quoteSource}})
+					Block: new(big.Int).SetUint64(head), Now: 1, Config: Config{Enabled: lo.ToPtr(true), QuoteSource: quoteSource}})
 				require.NotNil(t, got)
-				got.NextCheckAt, got.CheckInterval = 0, 0
+				assert.Equal(t, head, got.Block, "quote source %q: answered at the block, not a miss", quoteSource)
+				got.NextCheckAt, got.CheckInterval, got.Block = 0, 0, 0
 				assert.Equal(t, tc.want, got, "quote source %q", quoteSource)
 			}
 		})

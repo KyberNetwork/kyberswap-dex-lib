@@ -3,6 +3,7 @@ package tokentax
 import (
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,4 +106,23 @@ func TestSameRates(t *testing.T) {
 		assert.Equal(t, tc.same, SameRates(tc.a, tc.b), name)
 		assert.Equal(t, tc.same, SameRates(tc.b, tc.a), name)
 	}
+}
+
+// TaxInfo's stored keys: the detector's for the verdict, short ones for the rest. A record the old
+// detector stored (main: checked, taxCheckVersion) reads as its verdict, with no schedule.
+func TestTaxInfoJSON(t *testing.T) {
+	t.Parallel()
+	info := TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(100), SellTaxBps: uint256.NewInt(300), NextCheckAt: 5,
+		CheckInterval: 3600, Block: 7}
+	raw, err := json.Marshal(info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"token":"0xa","buyTax":"100","sellTax":"300","nC":5,"cI":3600,"b":7}`, string(raw))
+	var back TaxInfo
+	require.NoError(t, json.Unmarshal(raw, &back))
+	assert.Equal(t, info, back)
+
+	var detector TaxInfo
+	require.NoError(t, json.Unmarshal(
+		[]byte(`{"token":"0xa","buyTax":"100","sellTax":"300","checked":true,"taxCheckVersion":1}`), &detector))
+	assert.Equal(t, TaxInfo{Token: "0xa", BuyTaxBps: uint256.NewInt(100), SellTaxBps: uint256.NewInt(300)}, detector)
 }

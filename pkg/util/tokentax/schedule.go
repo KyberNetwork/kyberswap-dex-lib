@@ -90,15 +90,16 @@ const (
 )
 
 // plan says whether to probe the tax now. Without a probe, keep is the TaxInfo to store. A TaxInfo
-// written before the schedule existed (no NextCheckAt: the old detector's) is probed at once when it
-// holds a tax; untaxed, it is kept with a first check spread over the maximum interval by key (the
-// pool's address), so a rollout does not probe every pool at once. stored is never modified.
+// without a schedule (no NextCheckAt) is the old detector's, probed at once when it holds a tax, or
+// a stale read's mark alone (a Block, see Track), never answered and probed at once too; a detector's
+// untaxed one is kept with a first check spread over the maximum interval by key (the pool's
+// address), so a rollout does not probe every pool at once. stored is never modified.
 func plan(stored *TaxInfo, now int64, key string, cfg Config) (keep *TaxInfo, probe bool) {
 	if stored == nil {
 		return nil, true
 	}
 	if stored.NextCheckAt == 0 {
-		if isNonzeroTax(*stored) { // a 0/0 token, stored by the detector, is untaxed too
+		if isNonzeroTax(*stored) || stored.Block > 0 { // a 0/0 token, stored by the detector, is untaxed too
 			return stored, true
 		}
 		_, hi := cfg.bounds()

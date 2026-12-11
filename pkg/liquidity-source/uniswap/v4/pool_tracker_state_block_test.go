@@ -136,7 +136,7 @@ func TestBuildExtra_ReadBlockAloneIsNotAChange(t *testing.T) {
 	assert.Equal(t, uint64(250), stateBlockOf(t, string(moved)))
 }
 
-// The tax's own record (tT: schedule, block, checked, version, a first answer or a miss) is the
+// The tax's own record (tT: schedule, block, a first answer or a miss) is the
 // tracker's, not chain state: only a change of its rates is a change, and the Extra returned always
 // holds the new record.
 func TestBuildExtra_OnlyTaxRatesAreAChange(t *testing.T) {
