@@ -114,15 +114,14 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if err != nil {
 		return nil, err
 	}
-	var feeBpsUint, bpsPlusFee uint256.Int
-	feeBpsUint.SetUint64(feeBps)
-	if feeBpsUint.Cmp(big256.UBasisPoint) >= 0 {
+	if feeBps >= 10000 {
 		// Fee >= 100 % – refuse to quote.
 		return nil, ErrZeroAmountOut
 	}
 	// The chain treats the fee as a markup on the input: it divides by
 	// (10000 + feeBps) rather than deducting feeBps from the input.
-	bpsPlusFee.Add(big256.UBasisPoint, &feeBpsUint)
+	var bpsPlusFee uint256.Int
+	bpsPlusFee.AddUint64(big256.UBasisPoint, feeBps)
 
 	b := &calcAmountOutBacking{}
 	big256.MulDivDown(&b.netIn, &amountIn, big256.UBasisPoint, &bpsPlusFee)

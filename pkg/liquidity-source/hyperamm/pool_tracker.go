@@ -82,52 +82,19 @@ func (t *PoolTracker) getNewPoolState(
 	// from this phase is used: skip the call; the simulator refuses to quote
 	// until the next refresh with decimals set.
 	var gridAmounts [2][]*uint256.Int
+	hasDecimals := p.Tokens[0].Decimals != 0 && p.Tokens[1].Decimals != 0
 	precision := big256.TenPow(18 + p.Tokens[1].Decimals - p.Tokens[0].Decimals)
-	if p.Tokens[0].Decimals != 0 && p.Tokens[1].Decimals != 0 {
+	if hasDecimals {
 		var (
 			gridPrice0To1, gridPrice1To0 *big.Int
-			gridLiquidity                struct {
-				Token0Amount, Token1Amount *big.Int
-			}
+			gridLiquidity                availableLiquidity
 		)
-		if _, err := t.ethrpcClient.NewRequest().
-			SetContext(ctx).
-			SetOverrides(overrides).
-			AddCall(&ethrpc.Call{
-				ABI:    hyperAMMSwapFeeModuleABI,
-				Target: swapFeeModuleAddr,
-				Method: "fairPriceInScale18",
-				Params: []any{true},
-			}, []any{&gridPrice0To1}).
-			AddCall(&ethrpc.Call{
-				ABI:    hyperAMMSwapFeeModuleABI,
-				Target: swapFeeModuleAddr,
-				Method: "fairPriceInScale18",
-				Params: []any{false},
-			}, []any{&gridPrice1To0}).
-			AddCall(&ethrpc.Call{
-				ABI:    hyperAMMLensABI,
-				Target: t.config.Lens,
-				Method: "getAvailableLiquidity",
-				Params: []any{common.HexToAddress(p.Address)},
-			}, []any{&gridLiquidity}).
-			Aggregate(); err != nil {
+		if _, err := t.addStateCalls(t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides),
+			p.Address, swapFeeModuleAddr, &gridPrice0To1, &gridPrice1To0, &gridLiquidity).Aggregate(); err != nil {
 			return p, err
 		}
 
-		gfp01, err := stateU256(gridPrice0To1, "fairPrice0To1")
-		if err != nil {
-			return p, err
-		}
-		gfp10, err := stateU256(gridPrice1To0, "fairPrice1To0")
-		if err != nil {
-			return p, err
-		}
-		gr0, err := stateU256(gridLiquidity.Token0Amount, "reserve0")
-		if err != nil {
-			return p, err
-		}
-		gr1, err := stateU256(gridLiquidity.Token1Amount, "reserve1")
+		gfp01, gfp10, gr0, gr1, err := decodeState(gridPrice0To1, gridPrice1To0, &gridLiquidity)
 		if err != nil {
 			return p, err
 		}
@@ -154,77 +121,25 @@ func (t *PoolTracker) getNewPoolState(
 	var (
 		isPaused                     bool
 		fairPrice0To1, fairPrice1To0 *big.Int
-		liquidity                    struct {
-			Token0Amount, Token1Amount *big.Int
-		}
-		feeData0To1, feeData1To0 struct {
-			Data valantisstex.SwapFeeModuleData
-		}
-		feeResults [2][]struct {
-			Data valantisstex.SwapFeeModuleData
-		}
+		liquidity                    availableLiquidity
+		feeAtZero                    [2]feeResult
+		feeResults                   [2][]feeResult
 	)
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
 	req.AddCall(&ethrpc.Call{
 		ABI:    hyperAMMABI,
 		Target: p.Address,
 		Method: "paused",
-	}, []any{&isPaused}).
-		AddCall(&ethrpc.Call{
-			ABI:    hyperAMMSwapFeeModuleABI,
-			Target: swapFeeModuleAddr,
-			Method: "fairPriceInScale18",
-			Params: []any{true},
-		}, []any{&fairPrice0To1}).
-		AddCall(&ethrpc.Call{
-			ABI:    hyperAMMSwapFeeModuleABI,
-			Target: swapFeeModuleAddr,
-			Method: "fairPriceInScale18",
-			Params: []any{false},
-		}, []any{&fairPrice1To0}).
-		AddCall(&ethrpc.Call{
-			ABI:    hyperAMMLensABI,
-			Target: t.config.Lens,
-			Method: "getAvailableLiquidity",
-			Params: []any{common.HexToAddress(p.Address)},
-		}, []any{&liquidity}).
-		AddCall(&ethrpc.Call{
-			ABI:    hyperAMMSwapFeeModuleABI,
-			Target: swapFeeModuleAddr,
-			Method: "getSwapFeeInBips",
-			Params: []any{
-				common.HexToAddress(p.Tokens[0].Address),
-				valueobject.AddrZero,
-				bignumber.ZeroBI,
-				valueobject.AddrZero,
-				[]byte{},
-			},
-		}, []any{&feeData0To1}).
-		AddCall(&ethrpc.Call{
-			ABI:    hyperAMMSwapFeeModuleABI,
-			Target: swapFeeModuleAddr,
-			Method: "getSwapFeeInBips",
-			Params: []any{
-				common.HexToAddress(p.Tokens[1].Address),
-				valueobject.AddrZero,
-				bignumber.ZeroBI,
-				valueobject.AddrZero,
-				[]byte{},
-			},
-		}, []any{&feeData1To0})
+	}, []any{&isPaused})
+	t.addStateCalls(req, p.Address, swapFeeModuleAddr, &fairPrice0To1, &fairPrice1To0, &liquidity)
+	for dir := range feeAtZero {
+		req.AddCall(feeCall(swapFeeModuleAddr, p.Tokens[dir].Address, bignumber.ZeroBI), []any{&feeAtZero[dir]})
+	}
 	const requiredCalls = 6
 	for dir, amounts := range gridAmounts {
-		feeResults[dir] = make([]struct {
-			Data valantisstex.SwapFeeModuleData
-		}, len(amounts))
-		tokenIn := common.HexToAddress(p.Tokens[dir].Address)
+		feeResults[dir] = make([]feeResult, len(amounts))
 		for i, amt := range amounts {
-			req.AddCall(&ethrpc.Call{
-				ABI:    hyperAMMSwapFeeModuleABI,
-				Target: swapFeeModuleAddr,
-				Method: "getSwapFeeInBips",
-				Params: []any{tokenIn, valueobject.AddrZero, amt.ToBig(), valueobject.AddrZero, []byte{}},
-			}, []any{&feeResults[dir][i]})
+			req.AddCall(feeCall(swapFeeModuleAddr, p.Tokens[dir].Address, amt.ToBig()), []any{&feeResults[dir][i]})
 		}
 	}
 	tryResp, err := req.TryBlockAndAggregate()
@@ -242,30 +157,18 @@ func (t *PoolTracker) getNewPoolState(
 		}
 	}
 
-	fp01, err := stateU256(fairPrice0To1, "fairPrice0To1")
+	fp01, fp10, r0, r1, err := decodeState(fairPrice0To1, fairPrice1To0, &liquidity)
 	if err != nil {
 		return p, err
 	}
-	fp10, err := stateU256(fairPrice1To0, "fairPrice1To0")
-	if err != nil {
-		return p, err
-	}
-	r0, err := stateU256(liquidity.Token0Amount, "reserve0")
-	if err != nil {
-		return p, err
-	}
-	r1, err := stateU256(liquidity.Token1Amount, "reserve1")
-	if err != nil {
-		return p, err
-	}
-	fee01, fee10 := feeData0To1.Data.FeeInBips, feeData1To0.Data.FeeInBips
+	fee01, fee10 := feeAtZero[0].Data.FeeInBips, feeAtZero[1].Data.FeeInBips
 	if fee01 == nil || !fee01.IsUint64() || fee10 == nil || !fee10.IsUint64() {
 		return p, errors.New("hyperamm: amount-0 fee re-read failed")
 	}
 	refFee01, refFee10 := fee01.Uint64(), fee10.Uint64()
 
 	feeSamples := [2][]FeeSample{}
-	if p.Tokens[0].Decimals != 0 && p.Tokens[1].Decimals != 0 {
+	if hasDecimals {
 		feeSamples = [2][]FeeSample{
 			{{Amount: new(uint256.Int), FeeBps: refFee01}},
 			{{Amount: new(uint256.Int), FeeBps: refFee10}},
@@ -360,4 +263,63 @@ func stateU256(v *big.Int, name string) (*uint256.Int, error) {
 		return nil, errors.Errorf("hyperamm: %s overflows uint256", name)
 	}
 	return u, nil
+}
+
+// availableLiquidity is the return value of the lens getAvailableLiquidity call.
+type availableLiquidity struct {
+	Token0Amount, Token1Amount *big.Int
+}
+
+// feeResult is the return value of one getSwapFeeInBips call.
+type feeResult struct {
+	Data valantisstex.SwapFeeModuleData
+}
+
+// addStateCalls adds the fair price of both directions and the available liquidity to req.
+func (t *PoolTracker) addStateCalls(req *ethrpc.Request, poolAddr, swapFeeModuleAddr string,
+	price0To1, price1To0 **big.Int, liquidity *availableLiquidity) *ethrpc.Request {
+	return req.
+		AddCall(&ethrpc.Call{
+			ABI:    hyperAMMSwapFeeModuleABI,
+			Target: swapFeeModuleAddr,
+			Method: "fairPriceInScale18",
+			Params: []any{true},
+		}, []any{price0To1}).
+		AddCall(&ethrpc.Call{
+			ABI:    hyperAMMSwapFeeModuleABI,
+			Target: swapFeeModuleAddr,
+			Method: "fairPriceInScale18",
+			Params: []any{false},
+		}, []any{price1To0}).
+		AddCall(&ethrpc.Call{
+			ABI:    hyperAMMLensABI,
+			Target: t.config.Lens,
+			Method: "getAvailableLiquidity",
+			Params: []any{common.HexToAddress(poolAddr)},
+		}, []any{liquidity})
+}
+
+// feeCall builds the getSwapFeeInBips call for amountIn of tokenIn.
+func feeCall(swapFeeModuleAddr, tokenIn string, amountIn *big.Int) *ethrpc.Call {
+	return &ethrpc.Call{
+		ABI:    hyperAMMSwapFeeModuleABI,
+		Target: swapFeeModuleAddr,
+		Method: "getSwapFeeInBips",
+		Params: []any{common.HexToAddress(tokenIn), valueobject.AddrZero, amountIn, valueobject.AddrZero, []byte{}},
+	}
+}
+
+// decodeState converts the fair prices and the available liquidity read by addStateCalls to uint256.
+func decodeState(price0To1, price1To0 *big.Int, liquidity *availableLiquidity) (fp01, fp10, r0, r1 *uint256.Int, err error) {
+	if fp01, err = stateU256(price0To1, "fairPrice0To1"); err != nil {
+		return
+	}
+	if fp10, err = stateU256(price1To0, "fairPrice1To0"); err != nil {
+		return
+	}
+	if r0, err = stateU256(liquidity.Token0Amount, "reserve0"); err != nil {
+		return
+	}
+	r1, err = stateU256(liquidity.Token1Amount, "reserve1")
+	return
 }
