@@ -85,10 +85,8 @@ func (d *PoolTracker) GetNewPoolState(
 		d.feeTracker.AddFeeCall(req, d.config.FactoryAddress, p.Address, &fee)
 	}
 
-	var resp *ethrpc.Response
 	if !fromLogs {
-		var err error
-		resp, err = req.TryBlockAndAggregate()
+		resp, err := req.TryBlockAndAggregate()
 		if err != nil {
 			return p, err
 		}
@@ -110,8 +108,7 @@ func (d *PoolTracker) GetNewPoolState(
 			return p, nil
 		}
 	} else if d.feeTracker != nil {
-		var err error
-		if resp, err = req.TryAggregate(); err != nil {
+		if _, err := req.TryAggregate(); err != nil {
 			return p, err
 		}
 	}
