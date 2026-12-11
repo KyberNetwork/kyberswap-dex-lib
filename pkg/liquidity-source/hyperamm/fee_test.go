@@ -132,7 +132,7 @@ func mustFee(t *testing.T, ps *PoolSimulator, dir int, amt uint64) uint64 {
 }
 
 // The chain fee moves in 2-bps steps: 120 fine samples inside two rising grid
-// segments per direction at block 53434105 were ALL even (_brief/src/r5_steps.json).
+// segments per direction at block 53434105 were ALL even.
 // An odd ceil-chord value therefore under-fees; it must round up to the next even
 // fee. Both pinned amounts are chain-sampled points where the plain ceil chord
 // gives an odd fee BELOW the true fee (27 < 28 and 39 < 40).

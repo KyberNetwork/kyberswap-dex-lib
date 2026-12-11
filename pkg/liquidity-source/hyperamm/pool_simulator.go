@@ -85,7 +85,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 //
 // Formula (mirrors the on-chain HyperAMM swap path, verified wei-exact against
 // the executor call HyperAMMSwapRouter.swap(DirectSwapParams) and its fill
-// boundaries; see pool_simulator_executor_test.go):
+// boundaries; see TestPoolSimulator_ExecutorPath):
 //
 //	amountInAfterFee = amountIn × 10000 / (10000 + feeBps)
 //	amountOut        = amountInAfterFee × fairPrice / 1e18

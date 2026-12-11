@@ -344,7 +344,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 }
 
 // TestPoolSimulator_UpdateBalance_LensSemantics pins the reserve update to what
-// the lens reports after a real swap (measured at block 53421290, see OUT3):
+// the lens reports after a real swap (measured at block 53421290):
 // token0 input is credited net of fee (the lens never credits the fee part),
 // token1 input is never credited (the async HyperCore hedge may not grow the
 // token1 inventory at all), and the output side is debited by the exact output.
@@ -444,7 +444,7 @@ func TestPoolSimulator_ConcurrentSafe(t *testing.T) {
 //	HYPERAMM_RPC_URL       – Hyperliquid EVM JSON-RPC endpoint
 //	HYPERAMM_FACTORY_ADDR  – HyperAMMFactory contract address
 //	HYPERAMM_LENS_ADDR     – HyperAMMLens contract address
-//	HYPERAMM_MULTICALL     – Multicall3 contract address (optional)
+//	HYPERAMM_MULTICALL     – Multicall3 contract address (ethrpc has no default)
 //
 // The test is skipped when any required variable is absent or when CI=true.
 func TestSimulation_OnChain(t *testing.T) {
@@ -453,16 +453,13 @@ func TestSimulation_OnChain(t *testing.T) {
 	lensAddr := os.Getenv("HYPERAMM_LENS_ADDR")
 	multicallAddr := os.Getenv("HYPERAMM_MULTICALL")
 
-	if os.Getenv("CI") != "" || rpcURL == "" || factoryAddr == "" || lensAddr == "" {
-		t.Skip("skipping on-chain test: set HYPERAMM_RPC_URL, HYPERAMM_FACTORY_ADDR, HYPERAMM_LENS_ADDR to run")
+	if os.Getenv("CI") != "" || rpcURL == "" || factoryAddr == "" || lensAddr == "" || multicallAddr == "" {
+		t.Skip("skipping on-chain test: set HYPERAMM_RPC_URL, HYPERAMM_FACTORY_ADDR, HYPERAMM_LENS_ADDR and HYPERAMM_MULTICALL to run")
 	}
 
 	ctx := context.Background()
 
-	rpcClient := ethrpc.New(rpcURL)
-	if multicallAddr != "" {
-		rpcClient = rpcClient.SetMulticallContract(common.HexToAddress(multicallAddr))
-	}
+	rpcClient := ethrpc.New(rpcURL).SetMulticallContract(common.HexToAddress(multicallAddr))
 
 	cfg := &Config{
 		DexId:   DexType,
@@ -477,10 +474,33 @@ func TestSimulation_OnChain(t *testing.T) {
 
 	tracker := NewPoolTracker(cfg, rpcClient)
 
+	simulated := 0
 	for _, p := range pools {
 		t.Run(p.Address, func(t *testing.T) {
+			// GetNewPools leaves decimals at 0 (pool-service fills them after the
+			// tracker); read them from the pool contract so the tracker samples the
+			// fee grid at the right scale and the simulator actually quotes.
+			var dec0, dec1 uint8
+			_, err := rpcClient.NewRequest().
+				SetContext(ctx).
+				AddCall(&ethrpc.Call{
+					ABI:    hyperAMMABI,
+					Target: p.Address,
+					Method: "token0Decimals",
+				}, []any{&dec0}).
+				AddCall(&ethrpc.Call{
+					ABI:    hyperAMMABI,
+					Target: p.Address,
+					Method: "token1Decimals",
+				}, []any{&dec1}).
+				Aggregate()
+			require.NoError(t, err, "read token decimals")
+			p.Tokens[0].Decimals, p.Tokens[1].Decimals = dec0, dec1
+
 			newState, err := tracker.GetNewPoolState(ctx, p, poolpkg.GetNewPoolStateParams{})
 			if err != nil {
+				// Dead pools (e.g. USDC/UBTC with a stale oracle feed) revert the
+				// phase-1 aggregate; they cannot be simulated.
 				t.Logf("skip %s: tracker error: %v", p.Address, err)
 				return
 			}
@@ -492,10 +512,7 @@ func TestSimulation_OnChain(t *testing.T) {
 			p.BlockNumber = newState.BlockNumber
 
 			sim, err := NewPoolSimulator(poolpkg.FactoryParams{EntityPool: p})
-			if err != nil {
-				t.Logf("skip %s: NewPoolSimulator error: %v", p.Address, err)
-				return
-			}
+			require.NoError(t, err, "a refreshed pool with real decimals must build")
 
 			tokens := sim.GetTokens()
 
@@ -515,10 +532,7 @@ func TestSimulation_OnChain(t *testing.T) {
 				TokenAmountIn: poolpkg.TokenAmount{Token: tokens[0], Amount: amountIn},
 				TokenOut:      tokens[1],
 			})
-			if err != nil {
-				t.Logf("skip %s: sim quote error: %v", p.Address, err)
-				return
-			}
+			require.NoError(t, err, "a refreshed pool must quote a 1%-of-reserve swap")
 			simOut := simResult.TokenAmountOut.Amount
 
 			// Get on-chain quote from HyperAMMLens.previewLiquidityQuote.
@@ -527,7 +541,7 @@ func TestSimulation_OnChain(t *testing.T) {
 				AmountOut        *big.Int
 				AmountInFilled   *big.Int
 			}
-			var onChainQuote ALMLiquidityQuote
+			var onChainQuote struct{ Quote ALMLiquidityQuote }
 			_, err = rpcClient.NewRequest().
 				SetContext(ctx).
 				AddCall(&ethrpc.Call{
@@ -542,27 +556,28 @@ func TestSimulation_OnChain(t *testing.T) {
 					},
 				}, []any{&onChainQuote}).
 				Call()
-			if err != nil {
-				t.Logf("skip %s: on-chain quote error: %v", p.Address, err)
-				return
-			}
-			onChainOut := onChainQuote.AmountOut
+			require.NoError(t, err, "lens previewLiquidityQuote")
+			onChainOut := onChainQuote.Quote.AmountOut
+			require.NotNil(t, onChainOut)
+			require.Positive(t, onChainOut.Sign(), "lens quote must be positive")
 
 			t.Logf("pool %s: amountIn=%s simOut=%s onChainOut=%s",
 				p.Address, amountIn, simOut, onChainOut)
 
-			// The simulator uses a stored reference fee so the market-impact
-			// component is approximated.  Accept ≤2% deviation.
-			if onChainOut != nil && onChainOut.Sign() > 0 {
-				diff := new(big.Int).Sub(simOut, onChainOut)
-				diff.Abs(diff)
-				threshold := new(big.Int).Div(new(big.Int).Mul(onChainOut, big.NewInt(2)), big.NewInt(100))
-				assert.True(t, diff.Cmp(threshold) <= 0,
-					"simulator output %s deviates >2%% from on-chain quote %s (diff=%s)",
-					simOut, onChainOut, diff)
-			}
+			// The tracked snapshot and the lens quote can be a block apart (the
+			// oracle price and fee curve move with HyperCore state). Accept ≤2% deviation.
+			diff := new(big.Int).Sub(simOut, onChainOut)
+			diff.Abs(diff)
+			threshold := new(big.Int).Div(new(big.Int).Mul(onChainOut, big.NewInt(2)), big.NewInt(100))
+			assert.True(t, diff.Cmp(threshold) <= 0,
+				"simulator output %s deviates >2%% from on-chain quote %s (diff=%s)",
+				simOut, onChainOut, diff)
+			simulated++
 		})
 	}
+	// Dead pools may legitimately skip at the tracker, but if EVERY pool skipped
+	// (broken RPC, wrong lens/multicall) the test compared nothing and must fail.
+	require.Positive(t, simulated, "no pool was simulated")
 }
 
 // newRealPoolSimulator builds a simulator from the real USDC/WHYPE pool snapshot
@@ -711,8 +726,8 @@ func TestPoolSimulator_CapEnteringSegment(t *testing.T) {
 }
 
 // TestPoolSimulator_SameDirectionReuse pins two same-direction router.swap runs
-// from the same holder in ONE multicall at block 53434223 (testdata/reuse.json,
-// _brief/src/r5_reuse_cap.py): a = maxIn/2 then b = maxIn/4, both grid knots.
+// from the same holder in ONE multicall at block 53434223 (testdata/reuse.json):
+// a = maxIn/2 then b = maxIn/4, both grid knots.
 // The second swap pays fee(a+b) = 206 on the pristine curve, NOT fee(b) = 14:
 // the chain charges the cumulative gross input per direction within the block.
 // UpdateBalance must therefore carry the consumed input into the next fee lookup.

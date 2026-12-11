@@ -31,7 +31,8 @@ type Extra struct {
 	// starting at 0. The fee grows with size (imbalance penalty + market impact) up to a cap,
 	// so a single amount-0 fee over-quotes large swaps by up to ~200 bps.
 	FeeSamples [2][]FeeSample `json:"fs,omitempty"`
-	// FeeCutFrom is the first amount whose fee sample failed to refresh, per direction.
+	// FeeCutFrom is the first amount from which the fee curve is unknown, per direction:
+	// a failed fee sample, or stored state that outgrew the sampled grid.
 	// The curve is only valid up to its last surviving sample; quotes above that are
 	// refused (which includes everything at/above the cut). When the first grid sample
 	// failed (curve holds only the amount-0 point), every non-zero quote is refused.
