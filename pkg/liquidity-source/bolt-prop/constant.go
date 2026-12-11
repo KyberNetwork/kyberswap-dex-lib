@@ -13,8 +13,8 @@ const (
 	// executor helper's own overhead. Bolt quotes 200k-250k per tx.
 	defaultGas = 181_279
 
-	// maxAge bounds quoting a probed ladder. Arbitrum posts a price every 5s that lives about 7s,
-	// so this tolerates two missed posts.
+	// maxAge bounds quoting a ladder from a stalled tracker. An expired oracle price (posted every
+	// 5s, lives about 7s) already empties the ladder on the next refresh.
 	maxAge = 15 * time.Second
 
 	// anchorCount is the number of decimals-sweep probes used to learn the price.
