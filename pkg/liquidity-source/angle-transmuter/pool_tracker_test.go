@@ -186,8 +186,9 @@ func TestPoolTrackerReadsChainlinkStaleness(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidChainlinkRate)
 }
 
-// The tracker reads the packed normalizer word from the Parallelizer storage position; a zero
-// slot (missing/corrupt read) must leave the fields nil so the simulator falls back to BASE_27.
+// The tracker reads the packed normalizer word from the Parallelizer storage position; zero in
+// both slots (the node answered without applying the override, or an unknown layout) must fail
+// closed like an override rejection, never fall back to the legacy nil-normalizer path.
 func TestTrackerReadsNormalizerSlot(t *testing.T) {
 	t.Parallel()
 	const (
@@ -234,16 +235,29 @@ func TestTrackerReadsNormalizerSlot(t *testing.T) {
 
 	responder.Set("extsload", [2][32]byte{})
 	tracked, err = NewPoolTracker(&Config{Transmuter: transmuter}, node.Client()).GetNewPoolState(
-		t.Context(), poolIn, pool.GetNewPoolStateParams{},
+		t.Context(), tracked, pool.GetNewPoolStateParams{},
 	)
 	require.NoError(t, err)
+	require.Equal(t, entity.PoolReserves{"0", "0"}, tracked.Reserves)
 	extra = Extra{}
 	require.NoError(t, json.Unmarshal([]byte(tracked.Extra), &extra))
-	require.Nil(t, extra.Transmuter.Normalizer)
-	require.Nil(t, extra.Transmuter.NormalizedStables)
+	require.Empty(t, extra.Transmuter.Collaterals)
 	sim, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
-	require.Equal(t, BASE_27, sim.Transmuter.getNormalizer())
+	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: usde, Amount: big.NewInt(1e18)},
+		TokenOut:      usdp,
+	})
+	require.Error(t, err)
+}
+
+// anglePackedState packs ts.normalizedStables|normalizer (100e18, BASE_27) into the Angle slot,
+// matching trackerResponder's issuance; the Parallel slot reads zero on an Angle deployment.
+func anglePackedState() [2][32]byte {
+	var angleSlot [32]byte
+	new(big.Int).Exp(big.NewInt(10), big.NewInt(27), nil).FillBytes(angleSlot[:16])
+	decBig("100000000000000000000").FillBytes(angleSlot[16:])
+	return [2][32]byte{{}, angleSlot}
 }
 
 func trackerResponder(t *testing.T) *testutil.MethodResponder {
@@ -284,10 +298,7 @@ func trackTrackedPool(t *testing.T, node *testutil.NodeStub) entity.Pool {
 // the Parallel slot reads 0 there. The tracker must read both positions and keep the Angle one.
 func TestTrackerReadsAngleSlot(t *testing.T) {
 	t.Parallel()
-	var angleSlot [32]byte
-	new(big.Int).Exp(big.NewInt(10), big.NewInt(27), nil).FillBytes(angleSlot[:16])
-	decBig("100000000000000000000").FillBytes(angleSlot[16:])
-	responder := trackerResponder(t).Set("extsload", [2][32]byte{{}, angleSlot})
+	responder := trackerResponder(t).Set("extsload", anglePackedState())
 	node := testutil.NewNodeStub(t, 1, 26592286, func(c testutil.NodeCall) ([]byte, error) {
 		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
 		return ret, err
@@ -311,7 +322,7 @@ func TestTrackerPinsRefreshToRPCHead(t *testing.T) {
 		rpcHead = 532236710 // Arbitrum L2 head
 		l1Block = 26604240  // the multicall's Solidity block.number on Arbitrum
 	)
-	responder := trackerResponder(t).Set("extsload", [2][32]byte{})
+	responder := trackerResponder(t).Set("extsload", anglePackedState())
 	var tags []string
 	node := testutil.NewNodeStub(t, 42161, rpcHead, func(c testutil.NodeCall) ([]byte, error) {
 		tags = append(tags, c.Tag)
@@ -371,7 +382,7 @@ func TestTrackerRetriesRefreshAtFreshHead(t *testing.T) {
 		staleHead = 26592286
 		freshHead = 26592290
 	)
-	responder := trackerResponder(t).Set("extsload", [2][32]byte{})
+	responder := trackerResponder(t).Set("extsload", anglePackedState())
 	var tags []string
 	node := testutil.NewNodeStub(t, 42161, staleHead, func(c testutil.NodeCall) ([]byte, error) {
 		tags = append(tags, c.Tag)
@@ -419,15 +430,24 @@ func TestTrackerRetryIsBounded(t *testing.T) {
 	require.Equal(t, 2, listCalls)
 }
 
-// A node that ignores the code override fails the reader call inside the multicall. The pool must
-// be stored unquotable (zero reserves, empty transmuter state), never on the legacy nil-normalizer
-// path whose denormalized cap approximation can quote a swap the deployed cap check reverts.
+// A node that ignores the code override runs the real transmuter code, which has no extsload:
+// the reader call reverts inside the multicall (a node ANSWERED). The pool must be stored
+// unquotable (zero reserves, empty transmuter state), never on the legacy nil-normalizer path
+// whose denormalized cap approximation can quote a swap the deployed cap check reverts.
 func TestTrackerUnquotableWhenReaderCallFails(t *testing.T) {
 	t.Parallel()
 	responder := trackerResponder(t) // no extsload answer: the reader call fails alone
+	var listCalls int
 	node := testutil.NewNodeStub(t, 1, 26592286, func(c testutil.NodeCall) ([]byte, error) {
+		if bytes.Contains(c.Data, transmuterABI.Methods["getCollateralList"].ID) {
+			listCalls++
+		}
 		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
-		return ret, err
+		if err != nil {
+			// A real node bubbles the failed subcall's revert out of Multicall3.aggregate.
+			return nil, testutil.Revert(nil)
+		}
+		return ret, nil
 	})
 	tracked, err := NewPoolTracker(&Config{Transmuter: trackedTransmuter}, node.Client()).GetNewPoolState(
 		t.Context(), entity.Pool{
@@ -437,6 +457,7 @@ func TestTrackerUnquotableWhenReaderCallFails(t *testing.T) {
 		}, pool.GetNewPoolStateParams{},
 	)
 	require.NoError(t, err)
+	require.Equal(t, 1, listCalls) // a confirmed revert fails closed on the first attempt, no retry
 	require.Equal(t, entity.PoolReserves{"0", "0"}, tracked.Reserves)
 	var extra Extra
 	require.NoError(t, json.Unmarshal([]byte(tracked.Extra), &extra))
@@ -450,27 +471,100 @@ func TestTrackerUnquotableWhenReaderCallFails(t *testing.T) {
 	require.Error(t, err)
 }
 
-// A node that rejects the code override at the RPC level fails the whole multicall. The same
-// multicall without the reader succeeds at the same block, telling that apart from an outage,
-// and the tracker stores the pool unquotable.
+// A node that rejects the code override at the RPC level fails the whole multicall on both
+// attempts. The same multicall without the reader succeeds at the same block, telling a persistent
+// rejection apart from an outage, and the tracker stores the pool unquotable.
 func TestTrackerUnquotableWhenOverridesRejectedAtRPC(t *testing.T) {
 	t.Parallel()
 	var angleSlot [32]byte
 	new(big.Int).Exp(big.NewInt(10), big.NewInt(27), nil).FillBytes(angleSlot[:16])
 	responder := trackerResponder(t).Set("extsload", [2][32]byte{{}, angleSlot})
 	readerSelector := storageReaderABI.Methods["extsload"].ID
+	var readerCalls int
 	node := testutil.NewNodeStub(t, 1, 26592286, func(c testutil.NodeCall) ([]byte, error) {
 		if bytes.Contains(c.Data, readerSelector) {
+			readerCalls++
 			return nil, errors.New("state override is not supported")
 		}
 		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
 		return ret, err
 	})
 	tracked := trackTrackedPool(t, node)
+	require.Equal(t, 2, readerCalls) // unquotable only after the reader failed on both attempts
 	require.Equal(t, entity.PoolReserves{"0"}, tracked.Reserves)
 	var extra Extra
 	require.NoError(t, json.Unmarshal([]byte(tracked.Extra), &extra))
 	require.Empty(t, extra.Transmuter.Collaterals)
+}
+
+// A transient RPC error on the reader multicall (lagging LB backend, 429, timeout) must not wipe
+// a healthy pool to unquotable: the refresh returns the error, the retry loop reruns the whole
+// refresh at a fresh head, and the pool keeps its collaterals and reserves.
+func TestTrackerTransientReaderErrorKeepsPool(t *testing.T) {
+	t.Parallel()
+	const (
+		staleHead = 26592286
+		freshHead = 26592290
+	)
+	responder := trackerResponder(t).Set("extsload", anglePackedState())
+	readerSelector := storageReaderABI.Methods["extsload"].ID
+	node := testutil.NewNodeStub(t, 1, staleHead, func(c testutil.NodeCall) ([]byte, error) {
+		if c.Block == staleHead && bytes.Contains(c.Data, readerSelector) {
+			return nil, errors.New("header not found")
+		}
+		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
+		return ret, err
+	})
+	client := headAdvanceClient(t, node, staleHead, freshHead)
+	tracked, err := NewPoolTracker(&Config{Transmuter: trackedTransmuter}, client).GetNewPoolState(
+		t.Context(), entity.Pool{
+			Address: trackedTransmuter, Exchange: "angle-transmuter-usd", Type: DexType,
+			Tokens:   []*entity.PoolToken{{Address: trackedStable, Decimals: 18}},
+			Reserves: []string{"0"},
+		}, pool.GetNewPoolStateParams{},
+	)
+	require.NoError(t, err)
+	require.Equal(t, uint64(freshHead), tracked.BlockNumber)
+	require.Equal(t, entity.PoolReserves{"1000000000000000000000", defaultReserve}, tracked.Reserves)
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(tracked.Extra), &extra))
+	require.NotEmpty(t, extra.Transmuter.Collaterals)
+	require.Equal(t, BASE_27.Dec(), extra.Transmuter.Normalizer.Dec())
+}
+
+// An attempt-0 failure BEFORE the reader multicall (getCollateralList, state TryAggregate) is not
+// a reader failure: one transient reader error on attempt 1 must return the error and keep the
+// healthy pool, not fail closed on the reader's first attempt.
+func TestTrackerEarlyFailureThenReaderErrorKeepsPool(t *testing.T) {
+	t.Parallel()
+	const (
+		staleHead = 26592286
+		freshHead = 26592290
+	)
+	responder := trackerResponder(t).Set("extsload", anglePackedState())
+	healthyNode := testutil.NewNodeStub(t, 1, staleHead, func(c testutil.NodeCall) ([]byte, error) {
+		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
+		return ret, err
+	})
+	healthy := trackTrackedPool(t, healthyNode)
+
+	readerSelector := storageReaderABI.Methods["extsload"].ID
+	node := testutil.NewNodeStub(t, 1, staleHead, func(c testutil.NodeCall) ([]byte, error) {
+		if c.Block == staleHead {
+			return nil, errors.New("header not found") // attempt 0 fails at getCollateralList
+		}
+		if bytes.Contains(c.Data, readerSelector) {
+			return nil, errors.New("429 too many requests") // attempt 1: first reader failure
+		}
+		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
+		return ret, err
+	})
+	client := headAdvanceClient(t, node, staleHead, freshHead)
+	tracked, err := NewPoolTracker(&Config{Transmuter: trackedTransmuter}, client).GetNewPoolState(
+		t.Context(), healthy, pool.GetNewPoolStateParams{},
+	)
+	require.Error(t, err)
+	require.Equal(t, healthy, tracked)
 }
 
 // LibOracle.readPythFeed reverts InvalidRate on price <= 0. The tracker must keep the sign at the

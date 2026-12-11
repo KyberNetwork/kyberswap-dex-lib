@@ -822,7 +822,9 @@ func TestNormalizerUpdateBalanceNormalizerDeltas(t *testing.T) {
 	})
 	require.Equal(t, "34724851692040850407373", sim.Transmuter.Collaterals[susde].NormalizedStables.Dec())
 	require.Equal(t, "162987082705539238248236", sim.Transmuter.NormalizedStables.Dec())
-	require.Equal(t, "114090957893877466773765", sim.Transmuter.Collaterals[susde].StablecoinsIssued.Dec()) // total, as the getter returns
+	// StablecoinsIssued is the tracker's getIssuedByCollateral mirror; nothing reads it in the
+	// simulator, so UpdateBalance must leave it at the snapshot value.
+	require.Equal(t, forkCollatIssued, sim.Transmuter.Collaterals[susde].StablecoinsIssued.Dec())
 	require.Equal(t, "24307396184428595285161", sim.Transmuter.Collaterals[susde].StablecoinsFromCollateral.Dec())
 	require.Equal(t, "114090957893877466773765", sim.Transmuter.TotalStablecoinIssued.Dec())
 	require.Equal(t, "28276925196538917881392", sim.Transmuter.Collaterals[susde].Balance.Dec())
@@ -841,7 +843,7 @@ func TestNormalizerUpdateBalanceNormalizerDeltas(t *testing.T) {
 	require.Equal(t, "34721620307297993264516", sim.Transmuter.Collaterals[susde].NormalizedStables.Dec())
 	require.Equal(t, "162983851320796381105379", sim.Transmuter.NormalizedStables.Dec())
 	require.Equal(t, "24305134215108595285161", sim.Transmuter.Collaterals[susde].StablecoinsFromCollateral.Dec())
-	require.Equal(t, "114088695924557466773765", sim.Transmuter.Collaterals[susde].StablecoinsIssued.Dec())
+	require.Equal(t, forkCollatIssued, sim.Transmuter.Collaterals[susde].StablecoinsIssued.Dec())
 	require.Equal(t, "114088695924557466773765", sim.Transmuter.TotalStablecoinIssued.Dec())
 	require.Equal(t, "28275133343735346195057", sim.Transmuter.Collaterals[susde].Balance.Dec())
 }
@@ -1044,8 +1046,9 @@ func TestLegacyUpdateBalanceKeepsNormalizedField(t *testing.T) {
 	require.Equal(t, "99000000000000000000", sim.Transmuter.Collaterals[trackedCollat].StablecoinsFromCollateral.Dec())
 }
 
-// LibOracle.readPythFeed: getPriceNoOlderThan rejects publishTime < now - stalePeriod (a future
-// publishTime passes), then price <= 0 reverts InvalidRate.
+// LibOracle.readPythFeed: getPriceNoOlderThan rejects |now - publishTime| > stalePeriod (Pyth's
+// diff is absolute, on-chain reproduced: publishTime = now + 1000 reverts StalePrice at age 999,
+// passes at age 1000), then price <= 0 reverts InvalidRate.
 func TestPythStalenessAndPrice(t *testing.T) {
 	t.Parallel()
 	const publishTime = 1796715407
@@ -1081,9 +1084,12 @@ func TestPythStalenessAndPrice(t *testing.T) {
 	sim.quoteAt = publishTime + 61
 	_, err = sim.CalcAmountOut(mint)
 	require.ErrorIs(t, err, ErrStalePrice)
-	sim.quoteAt = publishTime - 1 // future publishTime passes getPriceNoOlderThan
+	sim.quoteAt = publishTime - 60 // future publishTime within stalePeriod passes (absolute diff)
 	_, err = sim.CalcAmountOut(mint)
 	require.NoError(t, err)
+	sim.quoteAt = publishTime - 61 // future publishTime beyond stalePeriod is stale too
+	_, err = sim.CalcAmountOut(mint)
+	require.ErrorIs(t, err, ErrStalePrice)
 
 	collat.Config.OracleFeed.Pyth.PythState[0].Price = uint256.NewInt(0)
 	ts.Collaterals[trackedCollat] = collat
@@ -1186,12 +1192,12 @@ const (
 
 func staleQuoteParams() (mint, burn pool.CalcAmountOutParams) {
 	return pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: staleScUSD, Amount: uint256.NewInt(1e6).ToBig()},
-			TokenOut:      staleUSDp,
-		}, pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: staleUSDp, Amount: uint256.NewInt(1e18).ToBig()},
-			TokenOut:      staleScUSD,
-		}
+		TokenAmountIn: pool.TokenAmount{Token: staleScUSD, Amount: uint256.NewInt(1e6).ToBig()},
+		TokenOut:      staleUSDp,
+	}, pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: staleUSDp, Amount: uint256.NewInt(1e18).ToBig()},
+		TokenOut:      staleScUSD,
+	}
 }
 
 // LibOracle.readChainlinkFeed reverts when block.timestamp - updatedAt > stalePeriod (strictly

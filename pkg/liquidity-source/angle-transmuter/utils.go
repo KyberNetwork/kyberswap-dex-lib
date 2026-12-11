@@ -20,15 +20,6 @@ var (
 	}
 )
 
-// getNormalizer returns ts.normalizer. Snapshots without it predate normalizer tracking;
-// every such snapshot was taken while the deployed contracts held BASE_27.
-func (ts *TransmuterState) getNormalizer() *uint256.Int {
-	if ts.Normalizer == nil || ts.Normalizer.Sign() == 0 {
-		return BASE_27
-	}
-	return ts.Normalizer
-}
-
 // _checkMintCap mirrors the deployed Swapper's hard-cap check. Parallel's _checkHardCaps takes
 // the normalized delta: normalizedDelta = amountOut.mulDiv(BASE_27, normalizer, Ceil), revert when
 // (collat.normalizedStables + normalizedDelta) * normalizer / BASE_27 > stablecoinCap. Angle's

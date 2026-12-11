@@ -92,7 +92,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	isMint := indexOut == len(s.Info.Tokens)-1
 	collateral := lo.Ternary(isMint, tokenIn, tokenOut)
 
-	// A token outside Collaterals would otherwise yield a zero state with a nil StablecoinsIssued.
+	// A token outside Collaterals would otherwise yield a zero state with nil balance/issuance.
 	collatInfo, ok := s.Transmuter.Collaterals[collateral]
 	if !ok {
 		return nil, ErrInvalidToken
@@ -112,10 +112,6 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		amountOut, err = _quoteMintExactInput(oracleValue, amountIn, &collatInfo, &s.Transmuter,
 			collatInfo.StablecoinCap, s.Decimals[indexIn])
 		if err != nil {
-			return nil, err
-		}
-
-		if err = s.checkHardCaps(&collatInfo, amountOut); err != nil {
 			return nil, err
 		}
 	} else {
@@ -205,13 +201,6 @@ func (s *PoolSimulator) checkAmounts(collatInfo *CollateralState, amountIn, amou
 		return ErrInsufficientBalance
 	}
 	return nil
-}
-
-func (s *PoolSimulator) checkHardCaps(collatInfo *CollateralState, amountOut *uint256.Int) error {
-	if !shouldCheckHardCaps(s.GetExchange()) {
-		return nil
-	}
-	return _checkMintCap(collatInfo, amountOut, &s.Transmuter, collatInfo.StablecoinCap)
 }
 
 func (s *PoolSimulator) _getBurnOracle(collateral string) (*uint256.Int, *uint256.Int, error) {
@@ -334,14 +323,20 @@ func (s *PoolSimulator) _read(oracleType OracleReadType, oracleFeed OracleFeed, 
 		price := s._quoteAmount(OracleQuoteType(oracleFeed.Pyth.QuoteType), baseValue)
 		for i := range oracleFeed.Pyth.FeedIds {
 			// LibOracle.readPythFeed: getPriceNoOlderThan(feedId, stalePeriod) reverts StalePrice
-			// when publishTime < block.timestamp - stalePeriod (a future publishTime passes),
-			// then `if (pythData.price <= 0) revert InvalidRate()`.
+			// when |block.timestamp - publishTime| > stalePeriod (Pyth's diff is absolute, so a
+			// publishTime too far in the future is stale too), then
+			// `if (pythData.price <= 0) revert InvalidRate()`.
 			var publishTime uint64
 			if ts := oracleFeed.Pyth.PythState[i].Timestamp; ts != nil {
 				publishTime = ts.Uint64()
 			}
-			stalePeriod := uint64(oracleFeed.Pyth.StalePeriods[i])
-			if s.now() < stalePeriod || publishTime < s.now()-stalePeriod {
+			var age uint64
+			if now := s.now(); now > publishTime {
+				age = now - publishTime
+			} else {
+				age = publishTime - now
+			}
+			if age > uint64(oracleFeed.Pyth.StalePeriods[i]) {
 				return nil, ErrStalePrice
 			}
 			normalizedPrice := oracleFeed.Pyth.PythState[i].Price
@@ -445,6 +440,5 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		collat.StablecoinsFromCollateral = u256.MulDivDown(new(uint256.Int), collat.NormalizedStables, ts.Normalizer, BASE_27)
 		ts.TotalStablecoinIssued = u256.MulDivDown(new(uint256.Int), ts.NormalizedStables, ts.Normalizer, BASE_27)
 	}
-	collat.StablecoinsIssued = ts.TotalStablecoinIssued
 	ts.Collaterals[collateral] = collat
 }

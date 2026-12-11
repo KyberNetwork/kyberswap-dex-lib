@@ -44,15 +44,6 @@ func convertOracleType(exchange valueobject.Exchange, e uint8) OracleReadType {
 	return OracleReadType(e)
 }
 
-func shouldCheckHardCaps(exchange string) bool {
-	switch exchange {
-	case valueobject.ExchangeParallelParallelizer:
-		return true
-	default:
-		return false
-	}
-}
-
 var (
 	ErrInvalidToken                 = errors.New("invalid token")
 	ErrInvalidAmountIn              = errors.New("invalid amount in")

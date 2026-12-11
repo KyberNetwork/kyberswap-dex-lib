@@ -3,6 +3,8 @@ package angletransmuter
 import (
 	"context"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"maps"
 	"math/big"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -31,6 +34,10 @@ type PoolTracker struct {
 }
 
 var _ pool.IPoolTrackerWithOverrides = (*PoolTracker)(nil)
+
+// errReaderMulticall marks a failure of the code-override reader multicall itself, so the retry
+// loop knows the reader (not an earlier read) is what failed on the previous attempt.
+var errReaderMulticall = errors.New("code-override reader multicall failed")
 
 type DecodedOracleConfig struct {
 	OracleType      uint8
@@ -156,12 +163,14 @@ func (t *PoolTracker) getNewPoolState(
 	// Pin every read to the RPC head: eth_blockNumber is the L2 number on Arbitrum, unlike the
 	// multicall's Solidity block.number. A pinned block may be pruned or lag on some nodes: on
 	// failure re-read the head and rerun the whole refresh once, never mixing unpinned reads in.
+	readerFailed := false
 	for attempt := 0; ; attempt++ {
 		head, err := t.ethrpcClient.GetBlockNumber(ctx)
 		if err != nil {
 			return p, err
 		}
-		out, err := t.refresh(ctx, p, overrides, new(big.Int).SetUint64(head))
+		out, err := t.refresh(ctx, p, overrides, new(big.Int).SetUint64(head), readerFailed)
+		readerFailed = errors.Is(err, errReaderMulticall)
 		if err == nil || attempt == 1 {
 			return out, err
 		}
@@ -175,6 +184,7 @@ func (t *PoolTracker) refresh(
 	p entity.Pool,
 	overrides map[common.Address]gethclient.OverrideAccount,
 	blockNumber *big.Int,
+	readerFailed bool,
 ) (entity.Pool, error) {
 	var collateralList []common.Address
 	_, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
@@ -403,39 +413,46 @@ func (t *PoolTracker) refresh(
 		return req
 	}
 	if _, err := buildCalls(true).Aggregate(); err != nil {
+		// A revert (JSON-RPC code 3) means the node ran the multicall without applying the code
+		// override: the real transmuter has no extsload. Any other error is an RPC error -- a
+		// transient 429/timeout/lagging backend or an RPC-level override rejection: return it so
+		// the retry loop reruns the whole refresh at a fresh head (pool-service keeps the last
+		// good state meanwhile); fail closed only on a confirmed revert or when the reader
+		// multicall itself also failed on the previous attempt.
+		var rpcErr rpc.Error
+		isRevert := errors.As(err, &rpcErr) && rpcErr.ErrorCode() == 3
+		if !isRevert && !readerFailed {
+			return p, fmt.Errorf("%w: %w", errReaderMulticall, err)
+		}
 		// The reader override is the only difference between these two multicalls: if the same
-		// reads succeed without it at the same block, the node rejects code overrides. Store the
-		// pool unquotable instead of the legacy nil-normalizer path, whose denormalized cap
-		// approximation can quote a swap the deployed cap check reverts.
+		// reads succeed without it at the same block, the node ignores or rejects code overrides.
+		// Store the pool unquotable instead of the legacy nil-normalizer path, whose denormalized
+		// cap approximation can quote a swap the deployed cap check reverts.
 		if _, probeErr := buildCalls(false).Aggregate(); probeErr != nil {
 			return p, err
 		}
 		logger.WithFields(klog.Fields{"exchange": p.Exchange, "address": p.Address, "error": err}).
 			Warn("node rejected the code-override reader; storing pool unquotable")
-		extraBytes, err := json.Marshal(Extra{})
-		if err != nil {
-			return p, err
-		}
-		p.Extra = string(extraBytes)
-		p.Reserves = lo.Map(p.Reserves, func(string, int) string { return "0" })
-		p.BlockNumber = blockNumber.Uint64()
-		p.Timestamp = time.Now().Unix()
-		return p, nil
+		return storeUnquotable(p, blockNumber)
 	}
 
 	// Both families pack ts.normalizedStables (low 128 bits) | ts.normalizer (high 128 bits) at
-	// position+1. Keep the position holding a nonzero normalizer. Zero in both means the read
-	// did not land; leave the fields nil so the simulator falls back to BASE_27 (the behaviour
-	// for snapshots taken before normalizer tracking).
+	// position+1. Keep the position holding a nonzero normalizer. Zero in both means the node
+	// answered without applying the override (or an unknown storage layout): fail closed like an
+	// override rejection, never fall back to the legacy denormalized path.
 	normalizedState, isAngle := normalizedStates[0], false
 	if new(uint256.Int).SetBytes(normalizedStates[0][:16]).Sign() == 0 {
 		normalizedState, isAngle = normalizedStates[1], true
 	}
-	if normalizer := new(uint256.Int).SetBytes(normalizedState[:16]); normalizer.Sign() > 0 {
-		transmuterState.Normalizer = normalizer
-		transmuterState.NormalizedStables = new(uint256.Int).SetBytes(normalizedState[16:])
-		transmuterState.IsAngle = isAngle
+	normalizer := new(uint256.Int).SetBytes(normalizedState[:16])
+	if normalizer.Sign() == 0 {
+		logger.WithFields(klog.Fields{"exchange": p.Exchange, "address": p.Address}).
+			Warn("code-override reader returned zero normalizer in both slots; storing pool unquotable")
+		return storeUnquotable(p, blockNumber)
 	}
+	transmuterState.Normalizer = normalizer
+	transmuterState.NormalizedStables = new(uint256.Int).SetBytes(normalizedState[16:])
+	transmuterState.IsAngle = isAngle
 
 	for i := range collateralList {
 		collatInfo := collateralInfo[i]
@@ -510,6 +527,20 @@ func (t *PoolTracker) refresh(
 		"address":  p.Address,
 	}).Infof("[%s] Finish getting new state of pool", p.Type)
 
+	return p, nil
+}
+
+// storeUnquotable persists an empty transmuter state with zero reserves so the simulator rejects
+// every quote (Collaterals empty -> ErrInvalidToken) instead of pricing off unverified state.
+func storeUnquotable(p entity.Pool, blockNumber *big.Int) (entity.Pool, error) {
+	extraBytes, err := json.Marshal(Extra{})
+	if err != nil {
+		return p, err
+	}
+	p.Extra = string(extraBytes)
+	p.Reserves = lo.Map(p.Reserves, func(string, int) string { return "0" })
+	p.BlockNumber = blockNumber.Uint64()
+	p.Timestamp = time.Now().Unix()
 	return p, nil
 }
 
