@@ -54,7 +54,8 @@ type (
 	}
 	testAggregate = struct {
 		calls    []testCall
-		override map[common.Address][]byte // code override per address
+		override map[common.Address][]byte         // code override per address
+		fields   map[common.Address]map[string]any // raw override fields per address, as sent
 	}
 )
 
@@ -103,10 +104,13 @@ func (n *fakeNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		aggregate := testAggregate{}
 		if len(params) > 2 {
 			aggregate.override = map[common.Address][]byte{}
+			aggregate.fields = map[common.Address]map[string]any{}
 			for address, override := range params[2].(map[string]any) {
-				code, err := hexutil.Decode(override.(map[string]any)["code"].(string))
+				fields := override.(map[string]any)
+				code, err := hexutil.Decode(fields["code"].(string))
 				require.NoError(n.t, err)
 				aggregate.override[common.HexToAddress(address)] = code
+				aggregate.fields[common.HexToAddress(address)] = fields
 			}
 		}
 		switch {
@@ -271,6 +275,29 @@ func TestVaultStubRetriesWithoutOverrideWhenNodeRejectsIt(t *testing.T) {
 	require.Len(t, node.aggregates, 1) // the retry went out plain
 	require.Nil(t, node.aggregates[0].override)
 	require.Equal(t, 1, node.extensionReads)
+}
+
+// The caller's own Vault override (balance, stateDiff) must reach the node alongside the stub code.
+func TestVaultStubKeepsCallerVaultOverrides(t *testing.T) {
+	t.Parallel()
+	node := &fakeNode{t: t}
+	client := startFakeNode(t, node)
+	vault := shared.Vault(valueobject.ChainIDBase, valueobject.ExchangeFrontierECLP)
+	overrides := map[common.Address]gethclient.OverrideAccount{
+		vault: {
+			Balance:   big.NewInt(0x7b),
+			StateDiff: map[common.Hash]common.Hash{common.HexToHash("0x7"): common.HexToHash("0x9")},
+		},
+	}
+
+	_, quoted, err := frontierStub().TryBlockAndAggregate(context.Background(), client, client.R(), overrides)
+	require.NoError(t, err)
+	require.True(t, quoted)
+	require.Len(t, node.aggregates, 1)
+	require.Equal(t, compiledVaultStub(t, testVaultExtension), node.aggregates[0].override[vault])
+	sent := node.aggregates[0].fields[vault]
+	require.Equal(t, "0x7b", sent["balance"])
+	require.Equal(t, map[string]any{common.HexToHash("0x7").Hex(): common.HexToHash("0x9").Hex()}, sent["stateDiff"])
 }
 
 type (

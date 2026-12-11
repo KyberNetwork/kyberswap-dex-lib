@@ -135,7 +135,9 @@ func (s *VaultStub) SetOverrides(
 	}
 	merged := make(map[common.Address]gethclient.OverrideAccount, len(overrides)+1)
 	maps.Copy(merged, overrides)
-	merged[s.vault] = gethclient.OverrideAccount{Code: s.code}
+	vaultOverride := merged[s.vault]
+	vaultOverride.Code = s.code
+	merged[s.vault] = vaultOverride
 	req.SetOverrides(merged)
 	return true
 }
