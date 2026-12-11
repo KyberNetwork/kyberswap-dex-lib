@@ -148,17 +148,24 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidSwap
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: big.NewInt(0),
-		},
-		Gas: lo.Ternary(isMint, defaultMintGas, defaultBurnGas),
-	}, nil
+	b := &calcAmountOutBacking{}
+	b.out = pool.TokenAmount{Token: tokenOut, Amount: u256.ToBigBacked(&b.outBI, &b.outWords, amountOut)}
+	b.fee = pool.TokenAmount{Token: tokenIn, Amount: u256.ToBigBacked(&b.feeBI, &b.feeWords, new(uint256.Int))}
+	b.res = pool.CalcAmountOutResult{
+		TokenAmountOut: &b.out,
+		Fee:            &b.fee,
+		Gas:            lo.Ternary(isMint, defaultMintGas, defaultBurnGas),
+	}
+	return &b.res, nil
+}
+
+// calcAmountOutBacking holds everything a CalcAmountOut result points to, so the result costs one
+// allocation instead of one per big.Int and TokenAmount.
+type calcAmountOutBacking struct {
+	res                pool.CalcAmountOutResult
+	out, fee           pool.TokenAmount
+	outBI, feeBI       big.Int
+	outWords, feeWords [4]big.Word
 }
 
 func (s *PoolSimulator) checkAmounts(collatInfo *CollateralState, amountIn, amountOut *uint256.Int) error {

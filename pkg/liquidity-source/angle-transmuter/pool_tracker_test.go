@@ -2,13 +2,20 @@ package angletransmuter
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
+	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -239,7 +246,7 @@ func TestTrackerReadsNormalizerSlot(t *testing.T) {
 	require.Equal(t, BASE_27, sim.Transmuter.getNormalizer())
 }
 
-func trackerResponder(t *testing.T, angleSlot [32]byte) *testutil.MethodResponder {
+func trackerResponder(t *testing.T) *testutil.MethodResponder {
 	t.Helper()
 	hyperparameters, err := HyperparametersArgument.Pack(big.NewInt(0), big.NewInt(0))
 	require.NoError(t, err)
@@ -256,8 +263,7 @@ func trackerResponder(t *testing.T, angleSlot [32]byte) *testutil.MethodResponde
 		Set("getIssuedByCollateral", decBig("100000000000000000000"), decBig("100000000000000000000")).
 		Set("getStablecoinCap", decBig("1000000000000000000000")).
 		Set("balanceOf", decBig("1000000000000000000000")).
-		Set("getTotalIssued", decBig("100000000000000000000")).
-		Set("extsload", [2][32]byte{{}, angleSlot})
+		Set("getTotalIssued", decBig("100000000000000000000"))
 	return responder
 }
 
@@ -281,7 +287,7 @@ func TestTrackerReadsAngleSlot(t *testing.T) {
 	var angleSlot [32]byte
 	new(big.Int).Exp(big.NewInt(10), big.NewInt(27), nil).FillBytes(angleSlot[:16])
 	decBig("100000000000000000000").FillBytes(angleSlot[16:])
-	responder := trackerResponder(t, angleSlot)
+	responder := trackerResponder(t).Set("extsload", [2][32]byte{{}, angleSlot})
 	node := testutil.NewNodeStub(t, 1, 26592286, func(c testutil.NodeCall) ([]byte, error) {
 		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
 		return ret, err
@@ -296,63 +302,230 @@ func TestTrackerReadsAngleSlot(t *testing.T) {
 	require.True(t, extra.Transmuter.Collaterals[trackedCollat].OnlyWhitelisted)
 }
 
-// The oracle multicall must be pinned to the block the collateral list came from.
-func TestTrackerPinsOracleMulticallBlock(t *testing.T) {
+// Every read of a refresh is pinned to the RPC head (eth_blockNumber) and the snapshot is labeled
+// with it: on Arbitrum the multicall's Solidity block.number is the L1 number, and an unpinned
+// ("latest") read can land on a different block than the pinned ones.
+func TestTrackerPinsRefreshToRPCHead(t *testing.T) {
 	t.Parallel()
-	responder := trackerResponder(t, [32]byte{})
+	const (
+		rpcHead = 532236710 // Arbitrum L2 head
+		l1Block = 26604240  // the multicall's Solidity block.number on Arbitrum
+	)
+	responder := trackerResponder(t).Set("extsload", [2][32]byte{})
 	var tags []string
-	node := testutil.NewNodeStub(t, 1, 26592286, func(c testutil.NodeCall) ([]byte, error) {
+	node := testutil.NewNodeStub(t, 42161, rpcHead, func(c testutil.NodeCall) ([]byte, error) {
 		tags = append(tags, c.Tag)
+		ret, _, err := testutil.Multicall(*c.To, c.Data, l1Block, 1, responder.Respond)
+		return ret, err
+	})
+	tracked := trackTrackedPool(t, node)
+	require.Equal(t, uint64(rpcHead), tracked.BlockNumber)
+	require.NotEmpty(t, tags)
+	for _, tag := range tags {
+		require.Equal(t, hexutil.EncodeUint64(rpcHead), tag)
+	}
+}
+
+// headAdvanceClient wraps a NodeStub, answering eth_blockNumber from heads (one per call, the last
+// repeated) and forwarding everything else, so a refresh can see the head move between attempts.
+func headAdvanceClient(t *testing.T, node *testutil.NodeStub, heads ...uint64) *ethrpc.Client {
+	t.Helper()
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if !assert.NoError(t, err) {
+			return
+		}
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if !assert.NoError(t, json.Unmarshal(body, &req)) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == "eth_blockNumber" {
+			n := heads[min(int(calls.Add(1))-1, len(heads)-1)]
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID, "result": hexutil.Uint64(n),
+			})
+			return
+		}
+		resp, err := http.Post(node.URL, "application/json", bytes.NewReader(body))
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		_, err = io.Copy(w, resp.Body)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(srv.Close)
+	return ethrpc.New(srv.URL).SetMulticallContract(testutil.Multicall3)
+}
+
+// A pinned block can be pruned or lag on a node: the whole refresh reruns once, pinned to a freshly
+// read head, never falling back to unpinned reads that could mix blocks.
+func TestTrackerRetriesRefreshAtFreshHead(t *testing.T) {
+	t.Parallel()
+	const (
+		staleHead = 26592286
+		freshHead = 26592290
+	)
+	responder := trackerResponder(t).Set("extsload", [2][32]byte{})
+	var tags []string
+	node := testutil.NewNodeStub(t, 42161, staleHead, func(c testutil.NodeCall) ([]byte, error) {
+		tags = append(tags, c.Tag)
+		if c.Block == staleHead {
+			return nil, errors.New("header not found")
+		}
 		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
 		return ret, err
 	})
-	trackTrackedPool(t, node)
-	require.Len(t, tags, 3)
-	require.Equal(t, "latest", tags[0])
-	require.Equal(t, hexutil.EncodeUint64(26592286), tags[1])
-	require.Equal(t, hexutil.EncodeUint64(26592286), tags[2])
+	client := headAdvanceClient(t, node, staleHead, freshHead)
+	tracked, err := NewPoolTracker(&Config{Transmuter: trackedTransmuter}, client).GetNewPoolState(
+		t.Context(), entity.Pool{
+			Address: trackedTransmuter, Exchange: "angle-transmuter-usd", Type: DexType,
+			Tokens:   []*entity.PoolToken{{Address: trackedStable, Decimals: 18}},
+			Reserves: []string{"0"},
+		}, pool.GetNewPoolStateParams{},
+	)
+	require.NoError(t, err)
+	require.Equal(t, uint64(freshHead), tracked.BlockNumber)
+	require.NotEmpty(t, tags)
+	for _, tag := range tags {
+		require.NotEqual(t, "latest", tag)
+	}
 }
 
-// A node that rejects code overrides must not stop pool updates: the tracker retries the oracle
-// reads without the reader and falls back to the legacy (nil normalizer) path.
-func TestTrackerFallsBackWhenOverridesRejected(t *testing.T) {
+// After the one retry the refresh returns the error instead of looping or going unpinned.
+func TestTrackerRetryIsBounded(t *testing.T) {
+	t.Parallel()
+	var listCalls int
+	node := testutil.NewNodeStub(t, 42161, 26592286, func(c testutil.NodeCall) ([]byte, error) {
+		if bytes.Contains(c.Data, transmuterABI.Methods["getCollateralList"].ID) {
+			listCalls++
+		}
+		return nil, errors.New("header not found")
+	})
+	client := headAdvanceClient(t, node, 26592286, 26592290)
+	_, err := NewPoolTracker(&Config{Transmuter: trackedTransmuter}, client).GetNewPoolState(
+		t.Context(), entity.Pool{
+			Address: trackedTransmuter, Exchange: "angle-transmuter-usd", Type: DexType,
+			Tokens:   []*entity.PoolToken{{Address: trackedStable, Decimals: 18}},
+			Reserves: []string{"0"},
+		}, pool.GetNewPoolStateParams{},
+	)
+	require.Error(t, err)
+	require.Equal(t, 2, listCalls)
+}
+
+// A node that ignores the code override fails the reader call inside the multicall. The pool must
+// be stored unquotable (zero reserves, empty transmuter state), never on the legacy nil-normalizer
+// path whose denormalized cap approximation can quote a swap the deployed cap check reverts.
+func TestTrackerUnquotableWhenReaderCallFails(t *testing.T) {
+	t.Parallel()
+	responder := trackerResponder(t) // no extsload answer: the reader call fails alone
+	node := testutil.NewNodeStub(t, 1, 26592286, func(c testutil.NodeCall) ([]byte, error) {
+		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
+		return ret, err
+	})
+	tracked, err := NewPoolTracker(&Config{Transmuter: trackedTransmuter}, node.Client()).GetNewPoolState(
+		t.Context(), entity.Pool{
+			Address: trackedTransmuter, Exchange: "angle-transmuter-usd", Type: DexType,
+			Tokens:   []*entity.PoolToken{{Address: trackedStable, Decimals: 18}},
+			Reserves: []string{"123", "456"},
+		}, pool.GetNewPoolStateParams{},
+	)
+	require.NoError(t, err)
+	require.Equal(t, entity.PoolReserves{"0", "0"}, tracked.Reserves)
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(tracked.Extra), &extra))
+	require.Empty(t, extra.Transmuter.Collaterals)
+	sim, err := NewPoolSimulator(tracked)
+	require.NoError(t, err)
+	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
+		TokenOut:      trackedStable,
+	})
+	require.Error(t, err)
+}
+
+// A node that rejects the code override at the RPC level fails the whole multicall. The same
+// multicall without the reader succeeds at the same block, telling that apart from an outage,
+// and the tracker stores the pool unquotable.
+func TestTrackerUnquotableWhenOverridesRejectedAtRPC(t *testing.T) {
 	t.Parallel()
 	var angleSlot [32]byte
 	new(big.Int).Exp(big.NewInt(10), big.NewInt(27), nil).FillBytes(angleSlot[:16])
-	responder := trackerResponder(t, angleSlot)
+	responder := trackerResponder(t).Set("extsload", [2][32]byte{{}, angleSlot})
 	readerSelector := storageReaderABI.Methods["extsload"].ID
 	node := testutil.NewNodeStub(t, 1, 26592286, func(c testutil.NodeCall) ([]byte, error) {
 		if bytes.Contains(c.Data, readerSelector) {
-			return nil, testutil.Revert(nil) // node rejects the code-override reader call
+			return nil, errors.New("state override is not supported")
 		}
 		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
 		return ret, err
 	})
 	tracked := trackTrackedPool(t, node)
+	require.Equal(t, entity.PoolReserves{"0"}, tracked.Reserves)
 	var extra Extra
 	require.NoError(t, json.Unmarshal([]byte(tracked.Extra), &extra))
-	require.Nil(t, extra.Transmuter.Normalizer)
-	require.Equal(t, "100000000000000000000", extra.Transmuter.TotalStablecoinIssued.Dec())
-	require.True(t, extra.Transmuter.Collaterals[trackedCollat].OnlyWhitelisted)
+	require.Empty(t, extra.Transmuter.Collaterals)
 }
 
-// Pruned or load-balanced nodes may not serve the pinned block. The tracker must retry unpinned
-// instead of failing the whole refresh.
-func TestTrackerFallsBackWhenPinnedBlockUnavailable(t *testing.T) {
+// LibOracle.readPythFeed reverts InvalidRate on price <= 0. The tracker must keep the sign at the
+// ABI boundary: a negative getPriceUnsafe price becomes zero in Extra so the simulator rejects the
+// quote, instead of wrapping through uint64 into a huge positive price that quotes.
+func TestTrackerRejectsNonPositivePythPrice(t *testing.T) {
 	t.Parallel()
-	responder := trackerResponder(t, [32]byte{})
-	var tags []string
+	const publishTime = 1796715407
+	var feedID [32]byte
+	feedID[0] = 0x76
+	oracleData, err := PythArgument.Pack(common.HexToAddress("0x4305fb66699c3b2702d4d05cf36551390a4c69fc"),
+		[][32]byte{feedID}, []uint32{90000}, []uint8{1}, uint8(0))
+	require.NoError(t, err)
+	hyperparameters, err := HyperparametersArgument.Pack(big.NewInt(0), big.NewInt(0))
+	require.NoError(t, err)
+	var packedState [32]byte
+	new(big.Int).Exp(big.NewInt(10), big.NewInt(27), nil).FillBytes(packedState[:16])
+	decBig("100000000000000000000").FillBytes(packedState[16:])
+
+	responder := testutil.NewMethodResponder(t, transmuterABI, utilabi.Erc20ABI, storageReaderABI, pythABI)
+	responder.Set("getCollateralList", []common.Address{common.HexToAddress(trackedCollat)}).
+		Set("getCollateralInfo", CollateralInfo{
+			IsMintLive: 1, IsBurnLive: 1, Decimals: 18,
+			NormalizedStables: decBig("100000000000000000000"),
+			XFeeMint:          []uint64{0}, YFeeMint: []int64{0},
+			XFeeBurn: []uint64{1_000_000_000}, YFeeBurn: []int64{0},
+			ManagerData: ManagerData{SubCollaterals: []common.Address{}},
+		}).
+		Set("getOracle", uint8(PYTH), uint8(STABLE), oracleData, []byte{}, hyperparameters).
+		Set("getIssuedByCollateral", decBig("100000000000000000000"), decBig("100000000000000000000")).
+		Set("getStablecoinCap", decBig("1000000000000000000000")).
+		Set("balanceOf", decBig("1000000000000000000000")).
+		Set("getTotalIssued", decBig("100000000000000000000")).
+		Set("extsload", [2][32]byte{packedState, {}}).
+		Set("getPriceUnsafe", struct {
+			Price       int64
+			Conf        uint64
+			Expo        int32
+			PublishTime *big.Int
+		}{Price: -1, Conf: 0, Expo: -8, PublishTime: big.NewInt(publishTime)})
 	node := testutil.NewNodeStub(t, 1, 26592286, func(c testutil.NodeCall) ([]byte, error) {
-		tags = append(tags, c.Tag)
-		if c.Tag != "latest" {
-			return nil, testutil.Revert(nil) // node cannot serve the pinned historical block
-		}
 		ret, _, err := testutil.Multicall(*c.To, c.Data, c.Block, 1, responder.Respond)
 		return ret, err
 	})
 	tracked := trackTrackedPool(t, node)
 	var extra Extra
 	require.NoError(t, json.Unmarshal([]byte(tracked.Extra), &extra))
-	require.Equal(t, "100000000000000000000", extra.Transmuter.TotalStablecoinIssued.Dec())
-	require.Equal(t, []string{"latest", hexutil.EncodeUint64(26592286), "latest", hexutil.EncodeUint64(26592286), "latest"}, tags)
+	require.Zero(t, extra.Transmuter.Collaterals[trackedCollat].Config.OracleFeed.Pyth.PythState[0].Price.Sign())
+
+	sim, err := NewPoolSimulator(tracked)
+	require.NoError(t, err)
+	sim.quoteAt = publishTime
+	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
+		TokenOut:      trackedStable,
+	})
+	require.ErrorIs(t, err, ErrInvalidRate)
 }

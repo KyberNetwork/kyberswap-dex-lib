@@ -909,7 +909,7 @@ func trackedState(isAngle bool) TransmuterState {
 	}
 }
 
-func newTrackedSim(t *testing.T, ts TransmuterState) *PoolSimulator {
+func newTrackedSim(t testing.TB, ts TransmuterState) *PoolSimulator {
 	t.Helper()
 	extra, err := json.Marshal(Extra{Transmuter: ts})
 	require.NoError(t, err)
@@ -1287,4 +1287,32 @@ func TestFactoryQuoteTimeStaleness(t *testing.T) {
 	require.NoError(t, err)
 	_, err = noSnapshot.CalcAmountOut(mint)
 	require.ErrorIs(t, err, ErrInvalidChainlinkRate)
+}
+
+// The quote result is built from one backing struct (calcAmountOutBacking + big256.ToBigBacked),
+// so a quote spends a fixed, small allocation budget instead of one heap object per big.Int and
+// TokenAmount. The budget pins the one-allocation result; it fails if the result regresses to
+// per-field allocation.
+func TestCalcAmountOutResultAllocation(t *testing.T) {
+	sim := newTrackedSim(t, trackedState(true))
+	params := pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
+		TokenOut:      trackedStable,
+	}
+	allocs := testing.AllocsPerRun(200, func() { _, _ = sim.CalcAmountOut(params) })
+	require.LessOrEqual(t, allocs, float64(7))
+}
+
+func BenchmarkCalcAmountOut(b *testing.B) {
+	sim := newTrackedSim(b, trackedState(true))
+	params := pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
+		TokenOut:      trackedStable,
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := sim.CalcAmountOut(params); err != nil {
+			b.Fatal(err)
+		}
+	}
 }
