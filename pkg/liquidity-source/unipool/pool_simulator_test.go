@@ -1,6 +1,7 @@
 package unipool
 
 import (
+	"fmt"
 	"math"
 	"math/big"
 	"testing"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // ---------------------------------------------------------------------------
@@ -45,15 +48,27 @@ func makeExtra(reserve0, reserve1 *big.Int) Extra {
 		TotalBorrowed0:        big.NewInt(0),
 		TotalBorrowed1:        big.NewInt(0),
 		SwapPriceToleranceBps: math.MaxUint16, // disabled
+		Lending:               noLoans(),
 	}
 }
 
-// makePool wraps the entity.Pool boilerplate and instantiates a simulator.
+// makePool wraps the entity.Pool boilerplate and instantiates a simulator. An extra without a loan book gets
+// noLoans: the deployed pairs below have no liquidation pending at their block, so their swaps do not read it.
 func makePool(t *testing.T, token0, token1 string, extra Extra) *PoolSimulator {
 	t.Helper()
+	sim, err := NewPoolSimulator(makeEntityPool(t, token0, token1, extra))
+	require.NoError(t, err)
+	return sim
+}
+
+func makeEntityPool(t *testing.T, token0, token1 string, extra Extra) entity.Pool {
+	t.Helper()
+	if extra.Lending == nil {
+		extra.Lending = noLoans()
+	}
 	extraBytes, err := json.Marshal(extra)
 	require.NoError(t, err)
-	ep := entity.Pool{
+	return entity.Pool{
 		Address:  "0xpool",
 		Exchange: "unipool",
 		Type:     DexType,
@@ -63,9 +78,6 @@ func makePool(t *testing.T, token0, token1 string, extra Extra) *PoolSimulator {
 		},
 		Extra: string(extraBytes),
 	}
-	sim, err := NewPoolSimulator(ep)
-	require.NoError(t, err)
-	return sim
 }
 
 // solidityAmountOut ports UniPoolPairSwap.getAmountOut for cross-checking.
@@ -118,8 +130,9 @@ func TestCalcAmountOut_A1_Token0ToToken1_EqualReserves(t *testing.T) {
 	want := solidityAmountOut(amountIn, r, r, 30)
 	assert.Equal(t, 0, out.Cmp(want), "want %s got %s", want, out)
 
-	// Fee is reported as zero (port note: pool only tracks Fee at zero today).
-	assert.Equal(t, 0, res.Fee.Amount.Sign())
+	// Fee is the input the curve does not price: amountIn * 30 / BPS, in the input token.
+	assert.Equal(t, tokenA, res.Fee.Token)
+	assert.Equal(t, "30000000000000", res.Fee.Amount.String())
 	assert.Equal(t, tokenB, res.TokenAmountOut.Token)
 	assert.Equal(t, int64(defaultGas), res.Gas)
 }
@@ -314,11 +327,11 @@ func TestProjectVR_C1_ElapsedZero_ReturnsStored(t *testing.T) {
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000 // in the future
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(uint64(time.Now().Unix()))
-	assert.Equal(t, 0, v0In.ToBig().Cmp(pow10(20)))
-	assert.Equal(t, 0, v0Out.ToBig().Cmp(pow10(19)))
-	assert.Equal(t, 0, v1In.ToBig().Cmp(pow10(17)))
-	assert.Equal(t, 0, v1Out.ToBig().Cmp(pow10(16)))
+	vr := sim.projectVirtualReserves(uint64(time.Now().Unix()))
+	assert.Equal(t, 0, vr[vr0In].ToBig().Cmp(pow10(20)))
+	assert.Equal(t, 0, vr[vr0Out].ToBig().Cmp(pow10(19)))
+	assert.Equal(t, 0, vr[vr1In].ToBig().Cmp(pow10(17)))
+	assert.Equal(t, 0, vr[vr1Out].ToBig().Cmp(pow10(16)))
 }
 
 func TestProjectVR_C2_ElapsedExceedsDecay_EqualsReserves(t *testing.T) {
@@ -333,11 +346,11 @@ func TestProjectVR_C2_ElapsedExceedsDecay_EqualsReserves(t *testing.T) {
 	extra.PriceDecay = 300
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(uint64(time.Now().Unix()))
-	assert.Equal(t, 0, v0In.ToBig().Cmp(r0))
-	assert.Equal(t, 0, v0Out.ToBig().Cmp(r0))
-	assert.Equal(t, 0, v1In.ToBig().Cmp(r1))
-	assert.Equal(t, 0, v1Out.ToBig().Cmp(r1))
+	vr := sim.projectVirtualReserves(uint64(time.Now().Unix()))
+	assert.Equal(t, 0, vr[vr0In].ToBig().Cmp(r0))
+	assert.Equal(t, 0, vr[vr0Out].ToBig().Cmp(r0))
+	assert.Equal(t, 0, vr[vr1In].ToBig().Cmp(r1))
+	assert.Equal(t, 0, vr[vr1Out].ToBig().Cmp(r1))
 }
 
 func TestProjectVR_C3_PartialInterpolation(t *testing.T) {
@@ -355,18 +368,18 @@ func TestProjectVR_C3_PartialInterpolation(t *testing.T) {
 	extra.LastUpdateTimestamp = now - 100
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(now)
+	vr := sim.projectVirtualReserves(now)
 
 	// formula: VR = (stored * (decay-elapsed) + reserve * elapsed) / decay
 	// elapsed=100, decay=200, diff=100
 	// vr0In = (2_000_000*100 + 1_000_000*100) / 200 = 300_000_000/200 = 1_500_000
-	assert.Equal(t, "1500000", v0In.ToBig().String())
+	assert.Equal(t, "1500000", vr[vr0In].ToBig().String())
 	// vr0Out = (500_000*100 + 1_000_000*100)/200 = 150_000_000/200 = 750_000
-	assert.Equal(t, "750000", v0Out.ToBig().String())
+	assert.Equal(t, "750000", vr[vr0Out].ToBig().String())
 	// vr1In = (8_000_000*100 + 4_000_000*100)/200 = 1_200_000_000/200 = 6_000_000
-	assert.Equal(t, "6000000", v1In.ToBig().String())
+	assert.Equal(t, "6000000", vr[vr1In].ToBig().String())
 	// vr1Out = (1_000_000*100 + 4_000_000*100)/200 = 500_000_000/200 = 2_500_000
-	assert.Equal(t, "2500000", v1Out.ToBig().String())
+	assert.Equal(t, "2500000", vr[vr1Out].ToBig().String())
 }
 
 // priceDecay == 0 with positive elapsed mirrors the contract's `elapsed >= decay`
@@ -383,11 +396,11 @@ func TestProjectVR_C4_DecayZero_Elapsed_SnapsToReal(t *testing.T) {
 	extra.PriceDecay = 0
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(uint64(time.Now().Unix()))
-	assert.Equal(t, 0, v0In.ToBig().Cmp(r0))
-	assert.Equal(t, 0, v0Out.ToBig().Cmp(r0))
-	assert.Equal(t, 0, v1In.ToBig().Cmp(r1))
-	assert.Equal(t, 0, v1Out.ToBig().Cmp(r1))
+	vr := sim.projectVirtualReserves(uint64(time.Now().Unix()))
+	assert.Equal(t, 0, vr[vr0In].ToBig().Cmp(r0))
+	assert.Equal(t, 0, vr[vr0Out].ToBig().Cmp(r0))
+	assert.Equal(t, 0, vr[vr1In].ToBig().Cmp(r1))
+	assert.Equal(t, 0, vr[vr1Out].ToBig().Cmp(r1))
 }
 
 // priceDecay == 0 AND elapsed == 0: contract's early-return path takes precedence.
@@ -403,11 +416,11 @@ func TestProjectVR_C4b_DecayZero_NoElapsed_KeepsStored(t *testing.T) {
 	extra.PriceDecay = 0
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	v0In, v0Out, v1In, v1Out := sim.projectVirtualReserves(uint64(time.Now().Unix()))
-	assert.Equal(t, 0, v0In.ToBig().Cmp(pow10(20)))
-	assert.Equal(t, 0, v0Out.ToBig().Cmp(pow10(19)))
-	assert.Equal(t, 0, v1In.ToBig().Cmp(pow10(17)))
-	assert.Equal(t, 0, v1Out.ToBig().Cmp(pow10(16)))
+	vr := sim.projectVirtualReserves(uint64(time.Now().Unix()))
+	assert.Equal(t, 0, vr[vr0In].ToBig().Cmp(pow10(20)))
+	assert.Equal(t, 0, vr[vr0Out].ToBig().Cmp(pow10(19)))
+	assert.Equal(t, 0, vr[vr1In].ToBig().Cmp(pow10(17)))
+	assert.Equal(t, 0, vr[vr1Out].ToBig().Cmp(pow10(16)))
 }
 
 // ---------------------------------------------------------------------------
@@ -649,10 +662,16 @@ func TestCloneState_G1_IndependentReserves(t *testing.T) {
 
 	cloned := sim.CloneState().(*PoolSimulator)
 
-	// Mutate clone via UpdateBalance.
+	// Mutate clone via UpdateBalance, with the swap its CalcAmountOut priced.
+	res, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
+		TokenOut:      tokenB,
+	})
+	require.NoError(t, err)
 	cloned.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
-		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: pow10(15)},
+		TokenAmountOut: *res.TokenAmountOut,
+		SwapInfo:       res.SwapInfo,
 	})
 
 	// Original must be untouched.
@@ -686,6 +705,7 @@ func TestUpdateBalance_G2_PostUpdateAffectsNextCalc(t *testing.T) {
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: res1.TokenAmountOut.Amount},
+		SwapInfo:       res1.SwapInfo,
 	})
 
 	// After the swap reserve0 grew and reserve1 shrank.
@@ -744,6 +764,20 @@ func TestNewPoolSimulator_H1_JSONRoundTrip(t *testing.T) {
 		TotalBorrowed0:        pow10(10),
 		TotalBorrowed1:        pow10(11),
 		SwapPriceToleranceBps: 250,
+		Lending: &Lending{
+			BorrowLimitBps: 8500,
+			Sides: [2]LendingSide{
+				{InterestMultiplier: uint256.MustFromDecimal("1001342267850675928677725418"),
+					TotalLoans: uint256.NewInt(1), OptimalPointBps: 9000, InterestRateOptimalBps: 1500,
+					InterestRateAddBps: 18500, LowestTick: -3604, Ticks: []Tick{{Tick: -3604, Version: uint256.NewInt(1),
+						Loans: uint256.NewInt(1), Amount: uint256.NewInt(85713177678), Shares: uint256.NewInt(99010)}}},
+				{LowestTick: noTick},
+			},
+			Vault: [2]VaultAsset{{}, {TotalBalance: uint256.NewInt(805796183), TotalShares: uint256.NewInt(982241648),
+				AaveSupported: true, LiquidityIndex: uint256.MustFromDecimal("1238566814372197739633730527"),
+				LiquidityRate: uint256.NewInt(5), AaveUpdatedAt: 1_700_000_000, ScaledBalance: uint256.NewInt(805796183),
+				AaveLiquidity: uint256.NewInt(10)}},
+		},
 	}
 	extraBytes, err := json.Marshal(extra)
 	require.NoError(t, err)
@@ -785,11 +819,21 @@ func TestNewPoolSimulator_H1_JSONRoundTrip(t *testing.T) {
 	assert.Equal(t, 0, sim.totalBorrowed1.ToBig().Cmp(pow10(11)))
 	assert.Equal(t, uint16(250), sim.swapPriceToleranceBps)
 	assert.Equal(t, int64(defaultGas), sim.gas)
+	assert.Equal(t, uint64(8500), sim.borrowLimitBps)
+	assert.Equal(t, "1001342267850675928677725418", sim.side[0].InterestMultiplier.Dec())
+	assert.Equal(t, interestParams{9000, 0, 1500, 18500}, sim.side[0].Params)
+	assert.Equal(t, []loanTick{{Tick: -3604, Loans: *uint256.NewInt(1), Amount: *uint256.NewInt(85713177678),
+		Shares: *uint256.NewInt(99010)}}, sim.side[0].Ticks)
+	assert.Equal(t, int16(noTick), sim.side[1].LowestTick)
+	assert.Equal(t, vaultAsset{TotalBalance: *uint256.NewInt(805796183), TotalShares: *uint256.NewInt(982241648),
+		AaveSupported: true, LiquidityIndex: *uint256.MustFromDecimal("1238566814372197739633730527"),
+		LiquidityRate: *uint256.NewInt(5), AaveUpdatedAt: 1_700_000_000, ScaledBalance: *uint256.NewInt(805796183),
+		AaveLiquidity: *uint256.NewInt(10)}, sim.vault[1])
 
-	// Info.Reserves slice mirrors the typed reserves.
+	// Info.Reserves are what a swap can take out: the reserves less the borrowed tokens.
 	require.Len(t, sim.Info.Reserves, 2)
-	assert.Equal(t, 0, sim.Info.Reserves[0].Cmp(r0))
-	assert.Equal(t, 0, sim.Info.Reserves[1].Cmp(r1))
+	assert.Equal(t, new(big.Int).Sub(r0, pow10(10)).String(), sim.Info.Reserves[0].String())
+	assert.Equal(t, new(big.Int).Sub(r1, pow10(11)).String(), sim.Info.Reserves[1].String())
 }
 
 func TestNewPoolSimulator_H1b_InvalidJSON_Errors(t *testing.T) {
@@ -818,7 +862,12 @@ func TestNewPoolSimulator_H1c_NullBigIntsTolerated(t *testing.T) {
 		"feePoolBps": 0,
 		"totalBorrowed0": null,
 		"totalBorrowed1": null,
-		"swapPriceToleranceBps": 65535
+		"swapPriceToleranceBps": 65535,
+		"lending": {
+			"sides": [{"interestMultiplier": null, "totalLoans": null, "lowestTick": 32767},
+				{"interestMultiplier": null, "totalLoans": null, "lowestTick": 32767}],
+			"vault": [{"totalBalance": null, "totalShares": null, "liquidityIndex": null}, {}]
+		}
 	}`
 	sim, err := NewPoolSimulator(entity.Pool{
 		Tokens: []*entity.PoolToken{{Address: tokenA}, {Address: tokenB}},
@@ -830,6 +879,21 @@ func TestNewPoolSimulator_H1c_NullBigIntsTolerated(t *testing.T) {
 	assert.Equal(t, uint64(0), sim.reserve1.Uint64())
 	assert.Equal(t, uint64(0), sim.totalBorrowed0.Uint64())
 	assert.Equal(t, uint64(0), sim.totalBorrowed1.Uint64())
+}
+
+// A pool stored before the tracker read its loan book cannot replay the liquidations of its swaps.
+func TestNewPoolSimulator_H1d_LendingStateMissing(t *testing.T) {
+	t.Parallel()
+	extra := makeExtra(pow10(18), pow10(18))
+	extra.Lending = nil
+	extraBytes, err := json.Marshal(extra)
+	require.NoError(t, err)
+	_, err = NewPoolSimulator(entity.Pool{
+		Tokens: []*entity.PoolToken{{Address: tokenA}, {Address: tokenB}},
+		Type:   DexType,
+		Extra:  string(extraBytes),
+	})
+	assert.ErrorIs(t, err, ErrLendingStateMissing)
 }
 
 // ---------------------------------------------------------------------------
@@ -910,12 +974,18 @@ func TestHelpers_MaxMin256(t *testing.T) {
 
 func TestHelpers_PoolFeeNetIn(t *testing.T) {
 	t.Parallel()
-	// 1_000 in @ 5 bps fee -> 1_000 * (10_000-5) / 10_000 = 999 (floor).
-	got := poolFeeNetIn(uint256.NewInt(1000), uint256.NewInt(5))
-	assert.Equal(t, uint64(999), got.Uint64())
-	// Zero pool fee is a no-op.
-	got = poolFeeNetIn(uint256.NewInt(1000), uint256.NewInt(0))
-	assert.Equal(t, uint64(1000), got.Uint64())
+	// UniPoolPairSwap.swap: netAmountIn = amountIn - floor(amountIn * feePoolBps / 10_000). The pool fee
+	// is rounded down, so the net input is rounded up when amountIn * feePoolBps is not a multiple of BPS.
+	for _, tc := range []struct{ amountIn, feePoolBps, want uint64 }{
+		{12_345, 1, 12_344},     // pool fee floor(1.2345) = 1
+		{1_000_001, 1, 999_901}, // pool fee floor(100.0001) = 100
+		{1_000, 5, 1_000},       // pool fee floor(0.5) = 0
+		{10_000, 1, 9_999},      // no remainder: pool fee 1
+		{1_000, 0, 1_000},       // zero pool fee
+	} {
+		got := poolFeeNetIn(new(uint256.Int), uint256.NewInt(tc.amountIn), uint256.NewInt(tc.feePoolBps))
+		assert.Equal(t, tc.want, got.Uint64(), "poolFeeNetIn(%d, %d)", tc.amountIn, tc.feePoolBps)
+	}
 }
 
 func TestHelpers_GetAmountOut_MatchesSolidity(t *testing.T) {
@@ -925,7 +995,7 @@ func TestHelpers_GetAmountOut_MatchesSolidity(t *testing.T) {
 	rOut := uint256.MustFromDecimal("10066716097576")
 	totalFee := uint256.NewInt(30) // 0.3%
 
-	got := getAmountOut(in, rIn, rOut, totalFee)
+	got := getAmountOut(new(uint256.Int), in, rIn, rOut, totalFee)
 	want := solidityAmountOut(in.ToBig(), rIn.ToBig(), rOut.ToBig(), 30)
 	assert.Equal(t, 0, got.ToBig().Cmp(want),
 		"port mismatch: want %s got %s", want, got.ToBig())
@@ -1057,4 +1127,373 @@ func TestCalcAmountIn_J6_BorrowedCap(t *testing.T) {
 		TokenIn:        tokenA,
 	})
 	require.ErrorIs(t, err, ErrInsufficientSwapLiquidity)
+}
+
+// ---------------------------------------------------------------------------
+// K. Deployed arbitrum pairs, spread guard on (tolerance 1000 bps)
+//
+// Pair state read on-chain at a block; expected values from the deployed
+// pair.swap run on a fork pinned at that block, or from eth_call of
+// pair.swap at that block. These tests pin the package clock (nowUnix), so
+// they are NOT parallel: parallel tests only resume once they are done.
+// ---------------------------------------------------------------------------
+
+const (
+	arbEVAddr = "0xe7e7e741c23a4767831a56a8c99f522c5ac1e7e7"
+
+	// arbitrum block timestamps
+	arbTsBlock528886340 = 1796053356 // 61 s into the 120 s decay of arbWethUsdt0At528889170
+	arbTsBlock528889170 = 1796054122 // the virtual reserves have converged to the reserves
+	arbTsBlock528905604 = 1796058654
+)
+
+// pinNow makes the simulator read ts as the current time until the test ends.
+func pinNow(t *testing.T, ts int64) {
+	t.Helper()
+	restore := nowUnix
+	nowUnix = func() int64 { return ts }
+	t.Cleanup(func() { nowUnix = restore })
+}
+
+// arbWethUsdt0At528889170 is the WETH/USDT0 pair 0x6ce2b09bb578137130e17a0476a6adcf0ac7b0da as stored from
+// block 528886340 to block 528889170: virtual reserves written at 1796053295, priceDecay 120 s.
+func arbWethUsdt0At528889170(t *testing.T) *PoolSimulator {
+	t.Helper()
+	return makePool(t, arbWETHAddr, arbUSDTAddr, arbWethUsdt0ExtraAt528889170())
+}
+
+func arbWethUsdt0ExtraAt528889170() Extra {
+	return Extra{
+		Reserve0:              bignumber.NewBig10("1418385710285920848"),
+		Reserve1:              bignumber.NewBig10("2317628345"),
+		VirtualReserve0In:     bignumber.NewBig10("1422130292389910008"),
+		VirtualReserve0Out:    bignumber.NewBig10("1422130292389910008"),
+		VirtualReserve1In:     bignumber.NewBig10("2311523409"),
+		VirtualReserve1Out:    bignumber.NewBig10("2311523409"),
+		LastUpdateTimestamp:   1796053295,
+		PriceDecay:            120,
+		FeeLpBps:              4,
+		FeePoolBps:            1,
+		TotalBorrowed0:        bignumber.NewBig10("33975678036858"),
+		TotalBorrowed1:        bignumber.NewBig10("3590697"),
+		SwapPriceToleranceBps: 1000,
+		Lending:               noLoans(),
+	}
+}
+
+func quoteOut(sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) (*big.Int, error) {
+	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
+		TokenOut:      tokenOut,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.TokenAmountOut.Amount, nil
+}
+
+func quoteIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int) (*big.Int, error) {
+	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut},
+		TokenIn:        tokenIn,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.TokenAmountIn.Amount, nil
+}
+
+// swapChunk quotes amountIn and applies the quoted swap, as a router does between the chunks of a route
+// split over the same pair. It returns the quoted amountOut.
+func swapChunk(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) string {
+	t.Helper()
+	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
+		TokenOut:      tokenOut,
+	})
+	require.NoError(t, err)
+	sim.UpdateBalance(pool.UpdateBalanceParams{
+		TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: amountIn},
+		TokenAmountOut: *res.TokenAmountOut,
+		Fee:            *res.Fee,
+		SwapInfo:       res.SwapInfo,
+	})
+	return res.TokenAmountOut.Amount.String()
+}
+
+// pairStorage is (reserve0, reserve1, vr0In, vr0Out, vr1In, vr1Out, lastUpdateTimestamp), as the pair stores them.
+func pairStorage(sim *PoolSimulator) string {
+	return fmt.Sprintf("%s,%s,%s,%s,%s,%s,%d", sim.reserve0.Dec(), sim.reserve1.Dec(),
+		sim.vr0In.Dec(), sim.vr0Out.Dec(), sim.vr1In.Dec(), sim.vr1Out.Dec(), sim.lastUpdateTimestamp)
+}
+
+// TestUpdateBalance_K1_SplitRouteConvergedState: two swaps through the pair in block 528889170, where the
+// virtual reserves have converged to the reserves.
+func TestUpdateBalance_K1_SplitRouteConvergedState(t *testing.T) {
+	pinNow(t, arbTsBlock528889170)
+	weth, usdt0 := arbWETHAddr, arbUSDTAddr
+	milliWeth, oneUsdt0 := big.NewInt(1e15), big.NewInt(1e6)
+
+	t.Run("0.001 WETH, then WETH up to the spread limit", func(t *testing.T) {
+		sim := arbWethUsdt0At528889170(t)
+		require.Equal(t, "1632023", swapChunk(t, sim, weth, usdt0, milliWeth))
+		// updateState stored the projected virtual reserves (the reserves); swap moved none of them.
+		assert.Equal(t, "1419385610285920848,2315996322,1418385710285920848,1418385710285920848,"+
+			"2317628345,2317628345,1796054122", pairStorage(sim))
+
+		out, err := quoteOut(sim, weth, usdt0, bignumber.NewBig10("68250557829682142"))
+		require.NoError(t, err)
+		assert.Equal(t, "106203811", out.String())
+		_, err = quoteOut(sim, weth, usdt0, bignumber.NewBig10("68250557829682143"))
+		assert.ErrorIs(t, err, ErrExcessiveSpread)
+	})
+
+	t.Run("1 USDT0, then USDT0 up to the spread limit", func(t *testing.T) {
+		sim := arbWethUsdt0At528889170(t)
+		require.Equal(t, "611429091774224", swapChunk(t, sim, usdt0, weth, oneUsdt0))
+		assert.Equal(t, "1417774281194146624,2318628245,1418385710285920848,1418385710285920848,"+
+			"2317628345,2317628345,1796054122", pairStorage(sim))
+
+		out, err := quoteOut(sim, usdt0, weth, big.NewInt(112_154_725))
+		require.NoError(t, err)
+		assert.Equal(t, "65383972201271142", out.String())
+		_, err = quoteOut(sim, usdt0, weth, big.NewInt(112_154_726))
+		assert.ErrorIs(t, err, ErrExcessiveSpread)
+	})
+
+	t.Run("0.001 WETH, then 1 USDT0 back", func(t *testing.T) {
+		sim := arbWethUsdt0At528889170(t)
+		swapChunk(t, sim, weth, usdt0, milliWeth)
+		out, err := quoteOut(sim, usdt0, weth, oneUsdt0)
+		require.NoError(t, err)
+		assert.Equal(t, "611429091774224", out.String())
+	})
+
+	t.Run("1 USDT0, then 0.001 WETH back", func(t *testing.T) {
+		sim := arbWethUsdt0At528889170(t)
+		swapChunk(t, sim, usdt0, weth, oneUsdt0)
+		out, err := quoteOut(sim, weth, usdt0, milliWeth)
+		require.NoError(t, err)
+		assert.Equal(t, "1632023", out.String())
+	})
+
+	t.Run("1% of reserve0 in WETH, twice", func(t *testing.T) {
+		sim := arbWethUsdt0At528889170(t)
+		amountIn := big.NewInt(14_183_857_102_859_208)
+		require.Equal(t, "22935455", swapChunk(t, sim, weth, usdt0, amountIn))
+		// vr0In and vr1Out keep the projected values, not the new reserves
+		assert.Equal(t, "1432568149003069771,2294692890,1418385710285920848,1418385710285920848,"+
+			"2317628345,2317628345,1796054122", pairStorage(sim))
+		out, err := quoteOut(sim, weth, usdt0, amountIn)
+		require.NoError(t, err)
+		assert.Equal(t, "22485872", out.String())
+	})
+
+	t.Run("1.03x the single-swap limit in 2, 3 or 4 equal chunks", func(t *testing.T) {
+		base := arbWethUsdt0At528889170(t)
+		singleMax := bignumber.NewBig10("69250548287283563")
+		_, err := quoteOut(base, weth, usdt0, singleMax)
+		require.NoError(t, err)
+		_, err = quoteOut(base, weth, usdt0, new(big.Int).Add(singleMax, bignumber.One))
+		require.ErrorIs(t, err, ErrExcessiveSpread)
+
+		total := new(big.Int).Div(new(big.Int).Mul(singleMax, big.NewInt(103)), big.NewInt(100))
+		for n := int64(2); n <= 4; n++ {
+			sim := base.CloneState().(*PoolSimulator)
+			chunk := new(big.Int).Div(total, big.NewInt(n))
+			for range n - 1 {
+				swapChunk(t, sim, weth, usdt0, chunk)
+			}
+			_, err := quoteOut(sim, weth, usdt0, chunk)
+			assert.ErrorIs(t, err, ErrExcessiveSpread, "last of %d chunks of %s", n, chunk)
+		}
+
+		// the chunks went to clones: the original still quotes its single-swap limit
+		_, err = quoteOut(base, weth, usdt0, singleMax)
+		assert.NoError(t, err)
+	})
+}
+
+// TestUpdateBalance_K2_SplitRouteMidDecay: two swaps through the pair in block 528886340, 61 s into the decay
+// of its virtual reserves, so the projected virtual reserves differ from both the stored ones and the reserves.
+func TestUpdateBalance_K2_SplitRouteMidDecay(t *testing.T) {
+	pinNow(t, arbTsBlock528886340)
+	weth, usdt0 := arbWETHAddr, arbUSDTAddr
+
+	for _, tc := range []struct {
+		name                string
+		tokenIn1, tokenOut1 string
+		amountIn1, wantOut1 string
+		wantStorage         string // pair storage after the first swap
+		tokenIn2, tokenOut2 string
+		amountIn2, wantOut2 string
+	}{
+		{
+			// effIn = projected vr0In > reserve0 and effOut = projected vr1Out < reserve1: swap moves both
+			name:     "1% WETH, then 1% WETH",
+			tokenIn1: weth, tokenOut1: usdt0, amountIn1: "14183857102859208", wantOut1: "22876351",
+			wantStorage: "1432568149003069771,2294751994,1434409235204197774,1420226796487048851," +
+				"2314626751,2291750400,1796053356",
+			tokenIn2: weth, tokenOut2: usdt0, amountIn2: "14183857102859208", wantOut2: "22428497",
+		},
+		{
+			// effIn = reserve1 and effOut = reserve0: swap moves no virtual reserve, they keep their projection
+			name:     "1% USDT0, then 1% USDT0",
+			tokenIn1: usdt0, tokenOut1: weth, amountIn1: "23176283", wantOut1: "14036470380318758",
+			wantStorage: "1404349239905602090,2340802311,1420226796487048851,1420226796487048851," +
+				"2314626751,2314626751,1796053356",
+			tokenIn2: usdt0, tokenOut2: weth, amountIn2: "23176283", wantOut2: "13761326421459755",
+		},
+		{
+			name:     "2% WETH, then 2% USDT0 back",
+			tokenIn1: weth, tokenOut1: usdt0, amountIn1: "28367714205718416", wantOut1: "45304936",
+			wantStorage: "1446750587720218693,2272323409,1448591673921346696,1420226796487048851," +
+				"2314626751,2269321815,1796053356",
+			tokenIn2: usdt0, tokenOut2: weth, amountIn2: "46352566", wantOut2: "27869319385574282",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sim := arbWethUsdt0At528889170(t)
+			require.Equal(t, tc.wantOut1, swapChunk(t, sim, tc.tokenIn1, tc.tokenOut1, bignumber.NewBig10(tc.amountIn1)))
+			assert.Equal(t, tc.wantStorage, pairStorage(sim))
+			out, err := quoteOut(sim, tc.tokenIn2, tc.tokenOut2, bignumber.NewBig10(tc.amountIn2))
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOut2, out.String())
+		})
+	}
+}
+
+// TestPoolFeeNetIn_K3_SpreadLimitOfThePair: at block 528905604, eth_call of pair.swap reverts with
+// UniPoolPairExcessiveSpread at amountIn, while amountIn - 1 with the quoted amountOut passes every check of the
+// pair and only fails on the token transfer. A pool fee rounded the wrong way accepts amountIn.
+func TestPoolFeeNetIn_K3_SpreadLimitOfThePair(t *testing.T) {
+	pinNow(t, arbTsBlock528905604)
+	evUsdt0 := makePool(t, arbEVAddr, arbUSDTAddr, Extra{
+		Reserve0:              bignumber.NewBig10("2951183989588395311760944801"),
+		Reserve1:              bignumber.NewBig10("452115684484"),
+		VirtualReserve0In:     bignumber.NewBig10("2948546620142690287830427092"),
+		VirtualReserve0Out:    bignumber.NewBig10("2948546620142690287830427092"),
+		VirtualReserve1In:     bignumber.NewBig10("452518466561"),
+		VirtualReserve1Out:    bignumber.NewBig10("452518466561"),
+		LastUpdateTimestamp:   1796047994,
+		PriceDecay:            1200,
+		FeeLpBps:              40,
+		FeePoolBps:            10,
+		TotalBorrowed0:        bignumber.NewBig10("3420116181327631354856698"),
+		TotalBorrowed1:        bignumber.NewBig10("329840716163"),
+		SwapPriceToleranceBps: 1000,
+	})
+	wethUsdt0 := makePool(t, arbWETHAddr, arbUSDTAddr, Extra{
+		Reserve0:              bignumber.NewBig10("1417294190077098257"),
+		Reserve1:              bignumber.NewBig10("2319420512"),
+		VirtualReserve0In:     bignumber.NewBig10("1412294690077098257"),
+		VirtualReserve0Out:    bignumber.NewBig10("1412294690077098257"),
+		VirtualReserve1In:     bignumber.NewBig10("2327627937"),
+		VirtualReserve1Out:    bignumber.NewBig10("2327627937"),
+		LastUpdateTimestamp:   1796056044,
+		PriceDecay:            120,
+		FeeLpBps:              4,
+		FeePoolBps:            1,
+		TotalBorrowed0:        bignumber.NewBig10("33975678036858"),
+		TotalBorrowed1:        bignumber.NewBig10("3590697"),
+		SwapPriceToleranceBps: 1000,
+	})
+
+	for _, tc := range []struct {
+		name              string
+		sim               *PoolSimulator
+		tokenIn, tokenOut string
+		rejectedIn        string
+		wantOutBelow      string // amountOut at rejectedIn - 1
+	}{
+		{"EV -> USDT0", evUsdt0, arbEVAddr, arbUSDTAddr, "144477336768415312784272263", "21000048441"},
+		{"USDT0 -> EV", evUsdt0, arbUSDTAddr, arbEVAddr, "22133648812", "137077763200773804249721778"},
+		{"WETH -> USDT0", wethUsdt0, arbWETHAddr, arbUSDTAddr, "69197256506182340", "107919235"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rejectedIn := bignumber.NewBig10(tc.rejectedIn)
+			_, err := quoteOut(tc.sim, tc.tokenIn, tc.tokenOut, rejectedIn)
+			assert.ErrorIs(t, err, ErrExcessiveSpread)
+			out, err := quoteOut(tc.sim, tc.tokenIn, tc.tokenOut, new(big.Int).Sub(rejectedIn, bignumber.One))
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOutBelow, out.String())
+		})
+	}
+
+	t.Run("USDT0 -> WETH in two chunks", func(t *testing.T) {
+		// the pair credits 50001234 - floor(50001234 * 1 / 10000) = 50001229 USDT0 to reserve1
+		sim := wethUsdt0.CloneState().(*PoolSimulator)
+		require.Equal(t, "29894117713162291", swapChunk(t, sim, arbUSDTAddr, arbWETHAddr, big.NewInt(50_001_234)))
+		assert.Equal(t, "2369416746", sim.reserve1.Dec())
+		assert.Equal(t, "1387400072363935966", sim.reserve0.Dec())
+		out, err := quoteOut(sim, arbUSDTAddr, arbWETHAddr, big.NewInt(30_000_567))
+		require.NoError(t, err)
+		assert.Equal(t, "17338475174363636", out.String())
+	})
+}
+
+// TestCalcAmountIn_K4_SpreadGuard: exact-out quotes on the WETH/USDT0 pair at block 528889170. eth_call of
+// pair.swap(amountIn, amountOut) at that block: the accepted pairs pass every check of the pair and only fail
+// on the token transfer; the rejected ones revert with UniPoolPairExcessiveSpread.
+func TestCalcAmountIn_K4_SpreadGuard(t *testing.T) {
+	pinNow(t, arbTsBlock528889170)
+	sim := arbWethUsdt0At528889170(t)
+	weth, usdt0 := arbWETHAddr, arbUSDTAddr
+
+	for _, tc := range []struct {
+		name              string
+		tokenIn, tokenOut string
+		amountOut         string
+		wantIn            string // empty when the pair rejects the swap
+		rejectedIn        string // getAmountIn of amountOut, which the pair rejects
+	}{
+		{name: "107.835848 USDT0", tokenIn: weth, tokenOut: usdt0, amountOut: "107835848", wantIn: "69250547613760684"},
+		{name: "107.835849 USDT0", tokenIn: weth, tokenOut: usdt0, amountOut: "107835849", rejectedIn: "69250548287283564"},
+		{name: "150 USDT0", tokenIn: weth, tokenOut: usdt0, amountOut: "150000000", rejectedIn: "98201469443892027"},
+		{name: "0.065995 WETH", tokenIn: usdt0, tokenOut: weth, amountOut: "65995407047770117", wantIn: "113154716"},
+		{name: "0.1 WETH", tokenIn: usdt0, tokenOut: weth, amountOut: "100000000000000000", rejectedIn: "175880831"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			amountIn, err := quoteIn(sim, tc.tokenIn, tc.tokenOut, bignumber.NewBig10(tc.amountOut))
+			if tc.wantIn == "" {
+				// same error as the exact-in quote of the input the pair rejects
+				assert.ErrorIs(t, err, ErrExcessiveSpread)
+				_, err = quoteOut(sim, tc.tokenIn, tc.tokenOut, bignumber.NewBig10(tc.rejectedIn))
+				assert.ErrorIs(t, err, ErrExcessiveSpread)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantIn, amountIn.String())
+		})
+	}
+
+	t.Run("round trip up to the spread limit", func(t *testing.T) {
+		for _, dir := range []struct {
+			tokenIn, tokenOut string
+			limitOut          *big.Int // largest amountOut accepted above
+		}{
+			{weth, usdt0, big.NewInt(107_835_848)},
+			{usdt0, weth, bignumber.NewBig10("65995407047770117")},
+		} {
+			amountsOut := []*big.Int{big.NewInt(1)}
+			for k := int64(1); k <= 16; k++ {
+				amountsOut = append(amountsOut, new(big.Int).Div(new(big.Int).Mul(dir.limitOut, big.NewInt(k)), big.NewInt(16)))
+			}
+			for _, amountOut := range amountsOut {
+				amountIn, err := quoteIn(sim, dir.tokenIn, dir.tokenOut, amountOut)
+				require.NoError(t, err, "CalcAmountIn(%s)", amountOut)
+				out, err := quoteOut(sim, dir.tokenIn, dir.tokenOut, amountIn)
+				require.NoError(t, err, "CalcAmountOut(CalcAmountIn(%s) = %s)", amountOut, amountIn)
+				assert.GreaterOrEqual(t, out.Cmp(amountOut), 0, "CalcAmountOut(%s) = %s < %s", amountIn, out, amountOut)
+				// minimal: one unit less does not cover amountOut
+				less, err := quoteOut(sim, dir.tokenIn, dir.tokenOut, new(big.Int).Sub(amountIn, bignumber.One))
+				assert.True(t, err != nil || less.Cmp(amountOut) < 0,
+					"CalcAmountOut(%s - 1) = %s already covers %s", amountIn, less, amountOut)
+			}
+		}
+	})
+
+	t.Run("testutil", func(t *testing.T) {
+		testutil.TestCalcAmountIn(t, sim)
+	})
 }
