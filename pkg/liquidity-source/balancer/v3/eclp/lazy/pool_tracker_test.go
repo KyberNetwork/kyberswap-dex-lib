@@ -24,20 +24,20 @@ func TestBuildPoolStateDisablesUnreviewedRateProvider(t *testing.T) {
 		res.PoolData.BalancesLiveScaled18 = []*big.Int{big.NewInt(1000), big.NewInt(2000)}
 		res.PoolData.DecimalScalingFactors = []*big.Int{big.NewInt(1), big.NewInt(1)}
 		res.PoolData.TokenRates = []*big.Int{big.NewInt(1e18), big.NewInt(1e18)}
-		res.ECLPParamsRpc.Params.Alpha = big.NewInt(95e16)
-		res.ECLPParamsRpc.Params.Beta = big.NewInt(105e16)
-		res.ECLPParamsRpc.Params.C = big.NewInt(707106781186547524)
-		res.ECLPParamsRpc.Params.S = big.NewInt(707106781186547524)
-		res.ECLPParamsRpc.Params.Lambda = big.NewInt(1e18)
-		res.ECLPParamsRpc.D.TauAlpha.X = big.NewInt(0)
-		res.ECLPParamsRpc.D.TauAlpha.Y = big.NewInt(0)
-		res.ECLPParamsRpc.D.TauBeta.X = big.NewInt(0)
-		res.ECLPParamsRpc.D.TauBeta.Y = big.NewInt(0)
-		res.ECLPParamsRpc.D.U = big.NewInt(0)
-		res.ECLPParamsRpc.D.V = big.NewInt(0)
-		res.ECLPParamsRpc.D.W = big.NewInt(0)
-		res.ECLPParamsRpc.D.Z = big.NewInt(0)
-		res.ECLPParamsRpc.D.DSq = big.NewInt(0)
+		res.Params.Alpha = big.NewInt(95e16)
+		res.Params.Beta = big.NewInt(105e16)
+		res.Params.C = big.NewInt(707106781186547524)
+		res.Params.S = big.NewInt(707106781186547524)
+		res.Params.Lambda = big.NewInt(1e18)
+		res.D.TauAlpha.X = big.NewInt(0)
+		res.D.TauAlpha.Y = big.NewInt(0)
+		res.D.TauBeta.X = big.NewInt(0)
+		res.D.TauBeta.Y = big.NewInt(0)
+		res.D.U = big.NewInt(0)
+		res.D.V = big.NewInt(0)
+		res.D.W = big.NewInt(0)
+		res.D.Z = big.NewInt(0)
+		res.D.DSq = big.NewInt(0)
 		return res
 	}
 
