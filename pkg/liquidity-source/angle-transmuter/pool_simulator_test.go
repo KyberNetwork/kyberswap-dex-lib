@@ -806,46 +806,43 @@ func TestNormalizerQuotePinsWithNonBase27Normalizer(t *testing.T) {
 	})
 }
 
+// UpdateBalance applies Swapper._swap's storage deltas: mint changeAmount = ceil(out * 1e27 /
+// normalizer), burn changeAmount = floor(in * 1e27 / normalizer), then the denormalized mirrors are
+// rederived. StablecoinsIssued is the tracker's getIssuedByCollateral mirror; nothing reads it in
+// the simulator, so UpdateBalance must leave it at the snapshot value.
 func TestNormalizerUpdateBalanceNormalizerDeltas(t *testing.T) {
 	t.Parallel()
-
-	// mint 1e18 sUSDe -> 1261969320000000000 USDp; changeAmount = ceil(out * 1e27 / 0.7e27)
-	sim := forkNormalizerSimulator(t)
-	out, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: susde, Amount: big.NewInt(1e18)},
-		TokenOut:      usdp,
-	})
-	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: susde, Amount: big.NewInt(1e18)},
-		TokenAmountOut: *out.TokenAmountOut,
-	})
-	require.Equal(t, "34724851692040850407373", sim.Transmuter.Collaterals[susde].NormalizedStables.Dec())
-	require.Equal(t, "162987082705539238248236", sim.Transmuter.NormalizedStables.Dec())
-	// StablecoinsIssued is the tracker's getIssuedByCollateral mirror; nothing reads it in the
-	// simulator, so UpdateBalance must leave it at the snapshot value.
-	require.Equal(t, forkCollatIssued, sim.Transmuter.Collaterals[susde].StablecoinsIssued.Dec())
-	require.Equal(t, "24307396184428595285161", sim.Transmuter.Collaterals[susde].StablecoinsFromCollateral.Dec())
-	require.Equal(t, "114090957893877466773765", sim.Transmuter.TotalStablecoinIssued.Dec())
-	require.Equal(t, "28276925196538917881392", sim.Transmuter.Collaterals[susde].Balance.Dec())
-
-	// burn 1e18 USDp -> 791852803571686335 sUSDe; changeAmount = floor(in * 1e27 / 0.7e27)
-	sim = forkNormalizerSimulator(t)
-	out, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: usdp, Amount: big.NewInt(1e18)},
-		TokenOut:      susde,
-	})
-	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: usdp, Amount: big.NewInt(1e18)},
-		TokenAmountOut: *out.TokenAmountOut,
-	})
-	require.Equal(t, "34721620307297993264516", sim.Transmuter.Collaterals[susde].NormalizedStables.Dec())
-	require.Equal(t, "162983851320796381105379", sim.Transmuter.NormalizedStables.Dec())
-	require.Equal(t, "24305134215108595285161", sim.Transmuter.Collaterals[susde].StablecoinsFromCollateral.Dec())
-	require.Equal(t, forkCollatIssued, sim.Transmuter.Collaterals[susde].StablecoinsIssued.Dec())
-	require.Equal(t, "114088695924557466773765", sim.Transmuter.TotalStablecoinIssued.Dec())
-	require.Equal(t, "28275133343735346195057", sim.Transmuter.Collaterals[susde].Balance.Dec())
+	for _, tc := range []struct {
+		name                                                            string
+		in, out                                                         string // token addresses
+		collatNorm, totalNorm, collatIssued, totalIssued, collatBalance string
+	}{
+		{"mint 1e18 sUSDe", susde, usdp, "34724851692040850407373", "162987082705539238248236",
+			"24307396184428595285161", "114090957893877466773765", "28276925196538917881392"},
+		{"burn 1e18 USDp", usdp, susde, "34721620307297993264516", "162983851320796381105379",
+			"24305134215108595285161", "114088695924557466773765", "28275133343735346195057"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sim := forkNormalizerSimulator(t)
+			quote, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(1e18)},
+				TokenOut:      tc.out,
+			})
+			require.NoError(t, err)
+			sim.UpdateBalance(pool.UpdateBalanceParams{
+				TokenAmountIn:  pool.TokenAmount{Token: tc.in, Amount: big.NewInt(1e18)},
+				TokenAmountOut: *quote.TokenAmountOut,
+			})
+			collat := sim.Transmuter.Collaterals[susde]
+			require.Equal(t, tc.collatNorm, collat.NormalizedStables.Dec())
+			require.Equal(t, tc.totalNorm, sim.Transmuter.NormalizedStables.Dec())
+			require.Equal(t, forkCollatIssued, collat.StablecoinsIssued.Dec())
+			require.Equal(t, tc.collatIssued, collat.StablecoinsFromCollateral.Dec())
+			require.Equal(t, tc.totalIssued, sim.Transmuter.TotalStablecoinIssued.Dec())
+			require.Equal(t, tc.collatBalance, collat.Balance.Dec())
+		})
+	}
 }
 
 func TestNormalizerBurnBoundariesWithNormalizer(t *testing.T) {
@@ -1307,18 +1304,4 @@ func TestCalcAmountOutResultAllocation(t *testing.T) {
 	}
 	allocs := testing.AllocsPerRun(200, func() { _, _ = sim.CalcAmountOut(params) })
 	require.LessOrEqual(t, allocs, float64(7))
-}
-
-func BenchmarkCalcAmountOut(b *testing.B) {
-	sim := newTrackedSim(b, trackedState(true))
-	params := pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
-		TokenOut:      trackedStable,
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, err := sim.CalcAmountOut(params); err != nil {
-			b.Fatal(err)
-		}
-	}
 }
