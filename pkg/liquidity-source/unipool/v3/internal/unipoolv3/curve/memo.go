@@ -66,7 +66,7 @@ type memoCall struct {
 // adds to s, or nil and the call to record once it ran (whose memo is nil when the memo holds another curve).
 func (s *Steps) lookup(op memoOp, ann, gamma, d *uint256.Int, flag bool, key *[3]uint256.Int) (*memoEntry, memoCall) {
 	m := s.memo
-	if !ann.Eq(&m.ann) || !gamma.Eq(&m.gamma) || !d.Eq(&m.d) {
+	if m == nil || !ann.Eq(&m.ann) || !gamma.Eq(&m.gamma) || !d.Eq(&m.d) {
 		return nil, memoCall{}
 	}
 	for i, h := 0, memoHash(op, flag, key); i < memoSlots; i++ {

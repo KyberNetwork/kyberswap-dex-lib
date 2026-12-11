@@ -36,6 +36,9 @@ func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, 
 	if err := config.validate(); err != nil {
 		return nil, err
 	}
+	if ethrpcClient == nil || ethrpcClient.GetETHClient() == nil {
+		return nil, errors.New("unipool-v3: missing RPC client")
+	}
 	return &PoolTracker{
 		config: config,
 		reader: tracker.NewReader(ethrpcClient.GetETHClient().Client(), common.HexToAddress(config.BeaconAddress),
