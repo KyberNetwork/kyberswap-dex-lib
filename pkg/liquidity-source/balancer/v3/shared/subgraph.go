@@ -10,9 +10,22 @@ type SubgraphPool struct {
 	PoolTokens []SubgraphToken `json:"poolTokens"`
 }
 
+type SubgraphRateProviderData struct {
+	Address  string `json:"address"`
+	Reviewed bool   `json:"reviewed"`
+	Summary  string `json:"summary"`
+}
+
+type SubgraphTokenRateProvider struct {
+	Chain                 string                   `json:"chain"`
+	TokenAddress          string                   `json:"tokenAddress"`
+	PriceRateProviderData SubgraphRateProviderData `json:"priceRateProviderData"`
+}
+
 type SubgraphToken struct {
 	Address              string `json:"address"`
 	CanUseBufferForSwaps bool   `json:"canUseBufferForSwaps"`
+	PriceRateProvider    string `json:"priceRateProvider"`
 	UnderlyingToken      struct {
 		Address string `json:"address"`
 	} `json:"underlyingToken"`
@@ -52,9 +65,26 @@ const SubgraphPoolsQuery = `query(
 		poolTokens {
 			address
 			canUseBufferForSwaps
+			priceRateProvider
 			underlyingToken {
 				address
 			}
+		}
+	}
+}`
+
+const SubgraphRateProvidersQuery = `query(
+	$` + VarChain + `: GqlChain!
+) {
+	tokenGetRateProviders(
+		chains: [$` + VarChain + `]
+	) {
+		chain
+		tokenAddress
+		priceRateProviderData {
+			address
+			reviewed
+			summary
 		}
 	}
 }`
