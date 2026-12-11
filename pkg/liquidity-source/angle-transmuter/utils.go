@@ -35,9 +35,8 @@ func _checkMintCap(collatInfo *CollateralState, amountOut *uint256.Int, ts *Tran
 		}
 		return nil
 	}
-	normalizer := ts.Normalizer
 	if ts.IsAngle {
-		product, overflow := new(uint256.Int).MulOverflow(collatInfo.NormalizedStables, normalizer)
+		product, overflow := new(uint256.Int).MulOverflow(collatInfo.NormalizedStables, ts.Normalizer)
 		if overflow {
 			return ErrMulOverflow
 		}
@@ -51,12 +50,12 @@ func _checkMintCap(collatInfo *CollateralState, amountOut *uint256.Int, ts *Tran
 		}
 		return nil
 	}
-	delta := u256.MulDivUp(new(uint256.Int), amountOut, BASE_27, normalizer)
+	delta := u256.MulDivUp(new(uint256.Int), amountOut, BASE_27, ts.Normalizer)
 	total, overflow := new(uint256.Int).AddOverflow(collatInfo.NormalizedStables, delta)
 	if overflow {
 		return ErrMulOverflow
 	}
-	product, overflow := new(uint256.Int).MulOverflow(total, normalizer)
+	product, overflow := new(uint256.Int).MulOverflow(total, ts.Normalizer)
 	if overflow {
 		return ErrMulOverflow
 	}
@@ -157,9 +156,15 @@ func _quoteFees(
 	isMint := _isMint(quoteType)
 	isExact := _isExact(quoteType)
 
-	fees := collatInfo.Fees
+	xFees, yFees := lo.Ternary(isMint, collatInfo.Fees.XFeeMint, collatInfo.Fees.XFeeBurn),
+		lo.Ternary(isMint, collatInfo.Fees.YFeeMint, collatInfo.Fees.YFeeBurn)
+	n := len(xFees)
 
-	n := lo.Ternary(isMint, len(collatInfo.Fees.XFeeMint), len(collatInfo.Fees.XFeeBurn))
+	// Early return on an empty (or unpriced) issuance or a single fee point: a flat fee.
+	totalIssued := lo.Ternary(ts.Normalizer == nil, ts.TotalStablecoinIssued, ts.NormalizedStables)
+	if totalIssued.Sign() == 0 || n == 1 {
+		return _computeFee(quoteType, amountStable, yFees[0])
+	}
 
 	var currentExposure, stablecoinsIssued, otherStablecoinSupply *uint256.Int
 	if ts.Normalizer == nil {
@@ -167,23 +172,14 @@ func _quoteFees(
 		// issuance, numerator and denominator in the same (denormalized) units. Per-collateral
 		// issuance is StablecoinsFromCollateral: snapshots written before this change hold the
 		// TOTAL issuance in StablecoinsIssued (second return of getIssuedByCollateral).
-		if ts.TotalStablecoinIssued.Sign() == 0 || n == 1 {
-			return _computeFee(quoteType, amountStable, lo.TernaryF(isMint,
-				func() *uint256.Int { return fees.YFeeMint[0] }, func() *uint256.Int { return fees.YFeeBurn[0] }))
-		}
 		currentExposure, _ = new(uint256.Int).MulDivOverflow(collatInfo.StablecoinsFromCollateral, BASE_18, ts.TotalStablecoinIssued)
 		stablecoinsIssued = collatInfo.StablecoinsFromCollateral.Clone()
 		otherStablecoinSupply = new(uint256.Int).Sub(ts.TotalStablecoinIssued, stablecoinsIssued)
 	} else {
-		// Deployed Swapper.sol _quoteFees: early return on ts.normalizedStables == 0 || n == 1;
-		// currentExposure = collat.normalizedStables * BASE_18 / ts.normalizedStables;
+		// Deployed Swapper.sol _quoteFees: currentExposure = collat.normalizedStables * BASE_18 / ts.normalizedStables;
 		// stablecoinsIssued = collat.normalizedStables * normalizer / BASE_27;
 		// otherStablecoinSupply = normalizer * ts.normalizedStables / BASE_27 - stablecoinsIssued.
 		// Each product is a checked Solidity mul: on overflow the contract reverts.
-		if ts.NormalizedStables.Sign() == 0 || n == 1 {
-			return _computeFee(quoteType, amountStable, lo.TernaryF(isMint,
-				func() *uint256.Int { return fees.YFeeMint[0] }, func() *uint256.Int { return fees.YFeeBurn[0] }))
-		}
 		normalizer := ts.Normalizer
 		var overflow bool
 		currentExposure, overflow = new(uint256.Int).MulOverflow(collatInfo.NormalizedStables, BASE_18)
@@ -196,21 +192,17 @@ func _quoteFees(
 			return nil, ErrMulOverflow
 		}
 		stablecoinsIssued.Div(stablecoinsIssued, BASE_27)
-		totalIssued, overflow := new(uint256.Int).MulOverflow(normalizer, ts.NormalizedStables)
+		totalDenormalized, overflow := new(uint256.Int).MulOverflow(normalizer, ts.NormalizedStables)
 		if overflow {
 			return nil, ErrMulOverflow
 		}
-		otherStablecoinSupply = new(uint256.Int).Sub(new(uint256.Int).Div(totalIssued, BASE_27), stablecoinsIssued)
+		otherStablecoinSupply = new(uint256.Int).Sub(new(uint256.Int).Div(totalDenormalized, BASE_27), stablecoinsIssued)
 	}
 
 	amount := uint256.NewInt(0)
 
 	i := findLowerBound(isMint,
-		lo.Ternary(isMint, lo.Map(fees.XFeeMint, func(item *uint256.Int, index int) *uint256.Int {
-			return new(uint256.Int).Mul(item, BASE_9)
-		}), lo.Map(fees.XFeeBurn, func(item *uint256.Int, index int) *uint256.Int {
-			return new(uint256.Int).Mul(item, BASE_9)
-		})),
+		lo.Map(xFees, func(item *uint256.Int, _ int) *uint256.Int { return new(uint256.Int).Mul(item, BASE_9) }),
 		BASE_9,
 		currentExposure,
 	)
@@ -219,34 +211,24 @@ func _quoteFees(
 	amountToNextBreakPoint := new(uint256.Int)
 	var temp uint256.Int
 
-	for i < n-1 {
-		if isMint {
-			lowerExposure = fees.XFeeMint[i]
-			upperExposure = fees.XFeeMint[i+1]
-			lowerFees = fees.YFeeMint[i]
-			upperFees = fees.YFeeMint[i+1]
-
-			amountToNextBreakPoint.Sub(
-				new(uint256.Int).Div(
-					new(uint256.Int).Mul(otherStablecoinSupply, upperExposure),
-					new(uint256.Int).Sub(BASE_9, upperExposure),
-				),
-				stablecoinsIssued,
-			)
-		} else {
-			lowerExposure = fees.XFeeBurn[i]
-			upperExposure = fees.XFeeBurn[i+1]
-			lowerFees = fees.YFeeBurn[i]
-			upperFees = fees.YFeeBurn[i+1]
-
-			amountToNextBreakPoint.Sub(
-				stablecoinsIssued,
-				new(uint256.Int).Div(
-					new(uint256.Int).Mul(otherStablecoinSupply, upperExposure),
-					new(uint256.Int).Sub(BASE_9, upperExposure),
-				),
-			)
+	// breakPointGap is the stablecoin amount between the current issuance and the issuance at which
+	// the exposure reaches `exposure`: (otherSupply * exposure / (BASE_9 - exposure)) - issued, with
+	// the subtraction reversed when issued is the minuend.
+	breakPointGap := func(dst, exposure *uint256.Int, breakPointIsMinuend bool) *uint256.Int {
+		breakPoint := new(uint256.Int).Div(
+			new(uint256.Int).Mul(otherStablecoinSupply, exposure),
+			new(uint256.Int).Sub(BASE_9, exposure),
+		)
+		if breakPointIsMinuend {
+			return dst.Sub(breakPoint, stablecoinsIssued)
 		}
+		return dst.Sub(stablecoinsIssued, breakPoint)
+	}
+
+	for i < n-1 {
+		lowerExposure, upperExposure = xFees[i], xFees[i+1]
+		lowerFees, upperFees = yFees[i], yFees[i+1]
+		breakPointGap(amountToNextBreakPoint, upperExposure, isMint)
 
 		currentFees, amountFromPrevBreakPoint := new(uint256.Int), new(uint256.Int)
 		if new(uint256.Int).Mul(lowerExposure, BASE_9).Eq(currentExposure) {
@@ -254,23 +236,7 @@ func _quoteFees(
 		} else if lowerFees.Eq(upperFees) {
 			currentFees = lowerFees
 		} else {
-			if isMint {
-				amountFromPrevBreakPoint.Sub(
-					stablecoinsIssued,
-					new(uint256.Int).Div(
-						new(uint256.Int).Mul(otherStablecoinSupply, lowerExposure),
-						new(uint256.Int).Sub(BASE_9, lowerExposure),
-					),
-				)
-			} else {
-				amountFromPrevBreakPoint.Sub(
-					new(uint256.Int).Div(
-						new(uint256.Int).Mul(otherStablecoinSupply, lowerExposure),
-						new(uint256.Int).Sub(BASE_9, lowerExposure),
-					),
-					stablecoinsIssued,
-				)
-			}
+			breakPointGap(amountFromPrevBreakPoint, lowerExposure, !isMint)
 
 			currentFees.Add(
 				lowerFees,
@@ -383,9 +349,7 @@ func _quoteFees(
 		}
 	}
 
-	fee, err := _computeFee(quoteType, amountStable, lo.TernaryF(isMint,
-		func() *uint256.Int { return fees.YFeeMint[n-1] }, func() *uint256.Int { return fees.YFeeBurn[n-1] },
-	))
+	fee, err := _computeFee(quoteType, amountStable, yFees[n-1])
 	if err != nil {
 		return nil, err
 	}
