@@ -347,7 +347,7 @@ Every address is a config field with no default. A front on Ethereum:
       "doorFactory": "0x39eD9993449C96503f6a629cCD2BB5F132D7cc93",
       "layout": "builder",
       "cellCodehash": "0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de",
-      "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371"],
+      "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371", "0x8458507f488BFB365794ac96Dd0488AF0029aE38"],
       "approvedSources": ["0xF166e802fb1994929b522f1ca5410a5f5BD1A366", "0xCa143657998DbeFb3AC6bb78342B8Cf3Db04dee8", "0xb9e048a763b0A6e57c8dEA7F53559b39B6c58949", "0x8f8F0f5c14F11024DBa87D3737Dd1c403F7d8D9B"],
       "titan": {"urls": ["https://<api host>/v1/1/state"]},
       "creditListings": [
@@ -378,7 +378,7 @@ maker's desk contract (desk 1, the CREATE2 child of the front under the packed d
     {
       "address": "0x0000000000403aeB66691063CC2fD42E71d6AcD6",
       "doorFactory": "0x39eD9993449C96503f6a629cCD2BB5F132D7cc93",
-      "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371"],
+      "implementations": ["0x48C6efab497EeC8501483Ceb23B6623f626d8371", "0x474C9d3a9ae09EC37cE3234996A58F62487d2B66"],
       "approvedSources": ["0xd42d07791f520d86ac827463e40D07101c5f2329"],
       "baseTime": "0x4200000000000000000000000000000000000030"
     }
@@ -427,7 +427,7 @@ list had left out: a failing url never brings a desk in. A list is refused whole
 | Field | Meaning |
 |---|---|
 | `fronts[].address`, `doorFactory` | Required. No door code hash is configured: the source reads `DOOR_CODEHASH()` from the factory |
-| `implementations` | Required. List a new one only after checking its storage layout, clock and pricing rules are the ones this source reads |
+| `implementations` | Required. List a new one only after checking its storage layout, clock and pricing rules are the ones this source reads. List the one the front runs and the one an upgrade installs together, so the front is quoted across the upgrade and a rollback; drop the old one only when no rollback is possible. The samples above list both on Ethereum and Base |
 | `approvedSources` | The price sources a listing may read and be quoted; none by default |
 | `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at most 10 s on Ethereum, 450 ms on BNB Chain) |
 | `bundleOnly` | BNB Chain alone, off by default: set, it states that every route through the front goes to the chain's builder as a bundle, and the front's listings are quoted; off, they are idle. Refused elsewhere |

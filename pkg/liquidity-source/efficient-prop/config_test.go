@@ -390,3 +390,56 @@ func TestListingGasConfig(t *testing.T) {
 		assert.ErrorIs(t, bad.validate(), ErrInvalidConfig, name)
 	}
 }
+
+// A front upgrade moves the proxy to a new implementation and a rollback puts the old one back, so a config that lists
+// both keeps the front quoted across either, and one that lists the old alone loses it at the upgrade. For each chain
+// the config holds the live implementation and the upgrade's reviewed one: each is listed, and a third is not.
+// BNB Chain has no reviewed implementation yet: its config holds the live one alone.
+func TestConfigImplementationsHoldTheLiveAndTheUpgradedOne(t *testing.T) {
+	const live = "0x48C6efab497EeC8501483Ceb23B6623f626d8371"
+	third := common.HexToAddress("0x000000000000000000000000000000000000dead")
+	for _, c := range []struct {
+		name     string
+		cfg      func() *Config
+		upgraded string
+	}{
+		{"Ethereum", func() *Config { return ethConfig("http://state") }, "0x8458507f488BFB365794ac96Dd0488AF0029aE38"},
+		{"BNB Chain", func() *Config { return bnbConfig("http://state") }, ""},
+		{"Base", func() *Config { return testConfig() }, "0x474C9d3a9ae09EC37cE3234996A58F62487d2B66"},
+		{"Arbitrum One", func() *Config {
+			cfg := testConfig()
+			cfg.ChainID = valueobject.ChainIDArbitrumOne
+			return cfg
+		}, "0x5f116E6B013680c5F6da58Ecd2Cb887AA9d77223"},
+		{"Robinhood Chain", func() *Config {
+			cfg := testConfig()
+			cfg.ChainID = valueobject.ChainIDRobinhood
+			return cfg
+		}, "0xC5aC46FddC3c7C0011bDe6c45f4F38f8155eeC0C"},
+	} {
+		listed := []string{live}
+		if c.upgraded != "" {
+			listed = []string{live, c.upgraded}
+		}
+		for _, order := range [][]string{listed, {listed[len(listed)-1], listed[0]}} {
+			cfg := c.cfg()
+			cfg.Fronts[0].Implementations = order
+			require.NoError(t, cfg.validate(), c.name)
+			f := cfg.Fronts[0]
+			assert.True(t, f.implements(common.HexToAddress(live)), "%s: the live implementation", c.name)
+			if c.upgraded != "" {
+				assert.True(t, f.implements(common.HexToAddress(c.upgraded)), "%s: the upgraded one", c.name)
+			}
+			assert.False(t, f.implements(third), "%s: a third", c.name)
+			assert.False(t, f.implements(common.Address{}), "%s: none read", c.name)
+		}
+		// the list of one chain names no other chain's implementation
+		if c.name != "Ethereum" {
+			cfg := c.cfg()
+			cfg.Fronts[0].Implementations = []string{live}
+			require.NoError(t, cfg.validate(), c.name)
+			assert.False(t, cfg.Fronts[0].implements(common.HexToAddress("0x8458507f488BFB365794ac96Dd0488AF0029aE38")),
+				"%s: Ethereum's upgraded implementation is a third here", c.name)
+		}
+	}
+}
