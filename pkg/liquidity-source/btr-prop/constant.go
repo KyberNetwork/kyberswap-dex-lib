@@ -2,12 +2,13 @@ package btrprop
 
 import "time"
 
-// Monad mainnet records (BTR pool v2, deployment records of 2026-11-13).
+// Monad mainnet records (BTR pool v2, storageVersion 14 since 2026-12-08).
 //
 // The BTR Router is not a swap venue for an aggregator: KyberSwap's executor calls
 // Pool.swap_qe directly, so msg.sender is the executor (the router never calls the
-// pool). While any leg of a swap is SWAP_GATED, swap_qe requires msg.sender to be in
-// the pool's swap gate allowlist (Pool.inSwapGate); the gate checks msg.sender only.
+// pool). The swap gate is pool-wide (v14): while it is closed (Pool.swapGated), swap_qe
+// requires msg.sender to be a swap-gate member, either one of the pool's four hot-gate
+// slots (Pool.hotGate) or on its swap-gate list (Pool.inSwapGate); it checks msg.sender only.
 const (
 	ChainIDMonad = 143
 
@@ -48,11 +49,17 @@ const (
 	RPCTimeout = 60 * time.Second
 )
 
-// Risk-flag bits (BTR Solidity constants, dex-evm PoolConstantsLib).
+// Risk-flag bits (BTR Solidity constants, dex-evm PoolConstantsLib, flags layout v13). The pool
+// reads this layout from storageVersion 13 on; the live core is 14. Bits 2-7 (FLASH, COOP,
+// STALE_GRACE, PEGGED, TOKEN_EXOTIC, CLASS_ROWS) and the depeg code (9-12) do not gate a swap.
 const (
-	HaltBit        uint16 = 1    // HALT_BIT (HALT_MASK is this bit alone)
-	KneeBit        uint16 = 2    // KNEE_BIT (the leg's kneeBits word is live)
-	SwapEnabledBit uint16 = 16   // SWAP_ENABLED_BIT
-	SwapGatedBit   uint16 = 1024 // SWAP_GATED_BIT (swaps restricted to the pool's swap gate)
+	HaltBit        uint16 = 1 << 0 // HALT_BIT (HALT_MASK is this bit alone)
+	SwapEnabledBit uint16 = 1 << 1 // SWAP_ENABLED_BIT
+	KneeBit        uint16 = 1 << 8 // KNEE_BIT (the leg's kneeBits word is live)
 	HaltMask       uint16 = HaltBit
+
+	// MinStorageVersion is the first pool storageVersion with the flag layout above. An older or
+	// unreadable version reads every leg as swap disabled: v12 put SWAP_ENABLED at bit 4 and the
+	// knee at bit 1, so its words would misread here.
+	MinStorageVersion = 13
 )
