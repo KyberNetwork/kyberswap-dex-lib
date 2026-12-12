@@ -45,7 +45,7 @@ func BenchmarkOptimizePoolSimulator(b *testing.B) {
 	}
 }
 
-// More ARB than every bin together takes: the quote fails, and once one has, the next fail without walking the bins.
+// More ARB than every bin together takes: the quote fails without walking the bins.
 func BenchmarkCalcAmountOutOverLiquidity(b *testing.B) {
 	simulator := initPoolSimulator()
 	amountIn, _ := new(big.Int).SetString("100000000000000000000000000", 10)

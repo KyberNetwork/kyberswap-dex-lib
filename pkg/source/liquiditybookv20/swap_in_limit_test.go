@@ -18,7 +18,7 @@ import (
 func uncached(s *PoolSimulator) *PoolSimulator {
 	c := *s
 	c.Info.Reserves = slices.Clone(s.Info.Reserves)
-	c.swapInLimits = nil
+	c.swapInLimits = [2]*big.Int{}
 	return &c
 }
 
@@ -65,11 +65,11 @@ func requireSameQuote(t *testing.T, want, got *pool.CalcAmountOutResult, wantErr
 	require.Equal(t, want.SwapInfo, got.SwapInfo, msg)
 }
 
-// A swap that asks more than crossing every bin takes fails with ErrNotFoundBinID, and getSwapOut now says so
-// without walking the bins once a quote has run out of them. Through 30 random swaps, every quote in both
-// directions, from 1 wei to far past the limit and at the limit itself, must match a copy that walks the bins
-// every time: same amount out, fee, gas, swap info and error. The limit the failing quote leaves must be the
-// one added up bin by bin, and a swap must leave it to be found again.
+// A swap that asks more than crossing every bin takes fails with ErrNotFoundBinID, and getSwapOut says so without
+// walking the bins when it has the limit. Through 30 random swaps, with the limits of each state set as
+// NewPoolSimulator sets them, every quote in both directions, from 1 wei to far past the limit and at the limit
+// itself, must match a copy that walks the bins every time: same amount out, fee, gas, swap info and error. The
+// limit must be the one added up bin by bin, and a swap must clear it.
 func TestSwapInLimitQuotesMatchTheWalk(t *testing.T) {
 	sim := initPoolSimulator()
 	ref := uncached(sim)
@@ -78,9 +78,11 @@ func TestSwapInLimitQuotesMatchTheWalk(t *testing.T) {
 	huge := new(big.Int).Lsh(big.NewInt(1), 200)
 
 	for swap := range 30 {
+		sim.swapInLimits = [2]*big.Int{sim.swapInLimit(false), sim.swapInLimit(true)}
 		for in := range 2 {
 			tokenIn, tokenOut, swapForY := tokens[in], tokens[1-in], in == 0
 			limit := fullSwapIn(t, sim, swapForY)
+			require.Zero(t, limit.Cmp(sim.swapInLimits[b2i(swapForY)]), "swap %d, in %d", swap, in)
 			amounts := []*big.Int{huge, big.NewInt(1), new(big.Int).Div(limit, big.NewInt(3)),
 				new(big.Int).Sub(limit, big.NewInt(1)), limit, new(big.Int).Add(limit, big.NewInt(1)),
 				new(big.Int).Add(new(big.Int).Lsh(limit, 1), big.NewInt(7))}
@@ -93,7 +95,6 @@ func TestSwapInLimitQuotesMatchTheWalk(t *testing.T) {
 				requireSameQuote(t, want, got, wantErr, gotErr, fmt.Sprintf("swap %d, token in %d, amount %d", swap, in, k))
 				if k == 0 {
 					require.ErrorIs(t, gotErr, ErrNotFoundBinID)
-					require.Zero(t, limit.Cmp(sim.swapInLimits.limit[b2i(swapForY)].Load()), "swap %d, in %d", swap, in)
 				}
 			}
 			_, err := quoteLB(sim, tokenIn, tokenOut, limit)
@@ -114,8 +115,7 @@ func TestSwapInLimitQuotesMatchTheWalk(t *testing.T) {
 				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo,
 			})
 		}
-		require.Nil(t, sim.swapInLimits.limit[0].Load())
-		require.Nil(t, sim.swapInLimits.limit[1].Load())
+		require.Equal(t, [2]*big.Int{}, sim.swapInLimits)
 	}
 }
 
@@ -136,20 +136,17 @@ func TestSwapInLimitIsUsed(t *testing.T) {
 	_, err := quoteLB(sim, tokenIn, tokenOut, amount)
 	require.NoError(t, err)
 
-	sim.swapInLimits.limit[1].Store(new(big.Int).Sub(amount, big.NewInt(1)))
+	sim.swapInLimits[1] = new(big.Int).Sub(amount, big.NewInt(1))
 	_, err = quoteLB(sim, tokenIn, tokenOut, amount)
 	require.ErrorIs(t, err, ErrNotFoundBinID)
 }
 
 // A swap one way adds liquidity the other way. After one, the other way's old limit is too low, and an amount
 // between it and the new one swaps: UpdateBalance must not keep the old limit.
-func TestSwapInLimitStartsOverAfterUpdateBalance(t *testing.T) {
+func TestSwapInLimitClearedByUpdateBalance(t *testing.T) {
 	sim := initPoolSimulator()
 	x, y := sim.Info.Tokens[0], sim.Info.Tokens[1]
-	huge := new(big.Int).Lsh(big.NewInt(1), 200)
-	_, err := quoteLB(sim, y, x, huge)
-	require.ErrorIs(t, err, ErrNotFoundBinID)
-	oldLimit := sim.swapInLimits.limit[0].Load()
+	oldLimit := sim.swapInLimits[0]
 	require.NotNil(t, oldLimit)
 
 	amount := new(big.Int).Div(fullSwapIn(t, sim, true), big.NewInt(2))
@@ -167,15 +164,39 @@ func TestSwapInLimitStartsOverAfterUpdateBalance(t *testing.T) {
 	requireSameQuote(t, want, got, wantErr, gotErr, "between the old limit and the new one")
 }
 
-// Quotes run concurrently on one simulator: the first ones over the limit leave it while others read it.
-func TestSwapInLimitConcurrentSafe(t *testing.T) {
-	sim := initPoolSimulator()
-	tokenIn, tokenOut := sim.Info.Tokens[0], sim.Info.Tokens[1]
+// Quotes run concurrently on one simulator and its clones, so none may write to it: after quotes in both
+// directions, under and over the limits, on it and on its clones, it must equal a simulator built anew. After a
+// swap, when it has no limits, quotes must not bring them back.
+func TestQuotesDoNotWriteToTheSimulator(t *testing.T) {
+	sim, fresh := initPoolSimulator(), initPoolSimulator()
+	x, y := sim.Info.Tokens[0], sim.Info.Tokens[1]
 	huge := new(big.Int).Lsh(big.NewInt(1), 200)
-	_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-		return quoteLB(sim, tokenIn, tokenOut, huge)
-	})
-	require.True(t, errors.Is(err, ErrNotFoundBinID))
+	quoteAll := func() {
+		_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			for _, s := range []*PoolSimulator{sim, sim.CloneState().(*PoolSimulator)} {
+				for _, pair := range [][2]string{{x, y}, {y, x}} {
+					if _, err := quoteLB(s, pair[0], pair[1], huge); !errors.Is(err, ErrNotFoundBinID) {
+						return nil, fmt.Errorf("over the limit: %w", err)
+					}
+				}
+			}
+			return quoteLB(sim, x, y, big.NewInt(1e18))
+		})
+		require.NoError(t, err)
+	}
+
+	quoteAll()
+	require.Equal(t, fresh, sim)
+
+	amount := new(big.Int).Div(fullSwapIn(t, sim, true), big.NewInt(2))
+	for _, s := range []*PoolSimulator{sim, fresh} {
+		res, err := quoteLB(s, x, y, amount)
+		require.NoError(t, err)
+		s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
+			TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+	}
+	quoteAll()
+	require.Equal(t, fresh, sim)
 }
 
 // A bin's price is cached by bin step and id, and shared by every quote: it must be the price calcPriceFromID
