@@ -343,6 +343,7 @@ const (
 	ExchangeUniswapV4                   = "uniswap-v4"
 	ExchangeUniswapV4Aegis              = "uniswap-v4-aegis"
 	ExchangeUniswapV4AegisProp          = "uniswap-v4-aegisprop"
+	ExchangeUniswapV4AeroMetaDEX03      = "uniswap-v4-aero-metadex03-volatile"
 	ExchangeUniswapV4Alpha              = "uniswap-v4-alpha"
 	ExchangeUniswapV4Alphix             = "uniswap-v4-alphix"
 	ExchangeUniswapV4Angstrom           = "uniswap-v4-angstrom"
