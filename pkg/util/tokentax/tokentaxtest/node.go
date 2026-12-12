@@ -1,0 +1,64 @@
+// Package tokentaxtest is a node for tests whose code runs tokentax's probe: it answers the probe's
+// deployless calls with the taxes a test sets, and records them. It takes the probe contract
+// (tokentax.ProbeContract) as an argument, so that tokentax's own tests can use it too.
+package tokentaxtest
+
+import (
+	"math/big"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+)
+
+// Tax is one token's entry of the probe's result.
+type Tax = struct {
+	Status  uint8
+	BuyBps  *big.Int
+	SellBps *big.Int
+}
+
+// Probed is the entry of a token with status and rates.
+func Probed(status uint8, buy, sell int64) Tax {
+	return Tax{Status: status, BuyBps: big.NewInt(buy), SellBps: big.NewInt(sell)}
+}
+
+// Answer answers a probe run with taxes, one per token probed.
+func Answer(t testing.TB, probe *ephemeral.Contract, taxes ...Tax) func() ([]byte, error) {
+	return func() ([]byte, error) {
+		payload, err := probe.PackResult(taxes)
+		require.NoError(t, err)
+		return nil, testutil.Revert(payload)
+	}
+}
+
+// Node is a node at block head whose deployless calls are probe runs, answered by answer; it counts
+// them and records the arguments and block tag of the last.
+type Node struct {
+	*testutil.NodeStub
+	Calls atomic.Int32
+	Args  []any
+	Tag   string
+}
+
+// NewNode is a Node. state answers every other eth_call (nil: a test that calls none).
+func NewNode(t testing.TB, probe *ephemeral.Contract, chainID, head uint64, answer func() ([]byte, error),
+	state func(testutil.NodeCall) ([]byte, error)) *Node {
+	t.Helper()
+	n := &Node{}
+	n.NodeStub = testutil.NewNodeStub(t, chainID, head, func(c testutil.NodeCall) ([]byte, error) {
+		if c.To != nil {
+			require.NotNil(t, state, "only the probe is called")
+			return state(c)
+		}
+		args, err := probe.UnpackArgs(c.Data)
+		require.NoError(t, err)
+		n.Args, n.Tag = args, c.Tag
+		n.Calls.Add(1)
+		return answer()
+	})
+	return n
+}

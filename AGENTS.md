@@ -50,7 +50,8 @@ pkg/liquidity-source/<dex>/
 - Identify the exact swap calculation logic, including pricing, fees, rounding, and operation order.
 - Identify shared inventory/vault behavior early.
 - Check native token support.
-- Decide whether to reuse an existing integration or create a new one.
+- Decide whether to reuse an existing integration or create a new one. Never allow two sources or pools over the same liquidity:
+  when an existing source already serves a pool, extend it, do not add a new source or take its pools over (no `allowOverwriteNewPool`).
 
 ### Naming Convention
 

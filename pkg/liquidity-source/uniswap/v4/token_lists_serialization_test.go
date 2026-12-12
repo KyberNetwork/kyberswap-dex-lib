@@ -1,6 +1,8 @@
 package uniswapv4_test
 
 import (
+	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -105,4 +107,46 @@ func TestStateBlockStaysOutOfMsgpack(t *testing.T) {
 	meta = decoded[p.Address].GetMetaInfo(tokenIn, tokenOut).(uniswapv4.PoolMetaInfo)
 	require.Equal(t, uint64(90), meta.BlockNumber)
 	require.Zero(t, meta.StateBlock, "a decoded simulator falls back to BlockNumber")
+}
+
+// A taxed pool's simulator quotes the same after a msgpack round trip: the tax travels with it.
+func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
+	const usdc, mPendle = "0xaf88d065e77c8cc2239327c5edb3a432268e5831", "0xb688ba096b7bb75d7841e47163cd12d18b36a5bf"
+	p := entity.Pool{
+		Address: "0x9969d64e96abcfec89bb3816ddd6fbad39e5f510e35c49ca04cbb9ba9b6cab65", Exchange: uniswapv4.DexType,
+		Type: uniswapv4.DexType, SwapFee: 990000, Reserves: entity.PoolReserves{"30346", "39055449087309741"},
+		Tokens: []*entity.PoolToken{{Address: usdc, Decimals: 6, Swappable: true},
+			{Address: mPendle, Decimals: 18, Swappable: true}},
+		StaticExtra: `{"0x0":[false,false],"fee":990000,"tS":19800,"hooks":"0x0000000000000000000000000000000000000000"}`,
+		Extra: `{"liquidity":34426962013,"sqrtPriceX96":89879887344939541440282565011026845,"tickSpacing":19800,` +
+			`"tick":278847,"ticks":[{"index":-871200,"liquidityGross":34426962013,"liquidityNet":34426962013},` +
+			`{"index":871200,"liquidityGross":34426962013,"liquidityNet":-34426962013}],` +
+			`"tT":{"token":"` + mPendle + `","buyTax":"100","sellTax":"300","checked":true,"taxCheckVersion":1}}`,
+	}
+	sim, err := uniswapv4.NewPoolSimulator(p, valueobject.ChainIDArbitrumOne)
+	require.NoError(t, err)
+	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
+	require.NoError(t, err)
+	sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	require.NoError(t, err)
+	decoded := sims[p.Address]
+
+	for _, in := range []pool.TokenAmount{{Token: mPendle, Amount: big.NewInt(1e15)}, {Token: usdc, Amount: big.NewInt(1e6)}} {
+		out := map[string]string{usdc: mPendle, mPendle: usdc}[in.Token]
+		want, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out})
+		require.NoError(t, err)
+		got, err := decoded.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out})
+		require.NoError(t, err)
+		require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount, in.Token)
+	}
+	untaxed, err := uniswapv4.NewPoolSimulator(entity.Pool{Address: p.Address, Exchange: p.Exchange, Type: p.Type,
+		SwapFee: p.SwapFee, Reserves: p.Reserves, Tokens: p.Tokens, StaticExtra: p.StaticExtra,
+		Extra: p.Extra[:strings.Index(p.Extra, `,"tT"`)] + "}"}, valueobject.ChainIDArbitrumOne)
+	require.NoError(t, err)
+	in := pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e6)} // mPendle out, a 1% buy tax on it
+	plain, err := untaxed.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: mPendle})
+	require.NoError(t, err)
+	taxed, err := decoded.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: mPendle})
+	require.NoError(t, err)
+	require.Less(t, taxed.TokenAmountOut.Amount.Cmp(plain.TokenAmountOut.Amount), 0, "the decoded simulator taxes")
 }

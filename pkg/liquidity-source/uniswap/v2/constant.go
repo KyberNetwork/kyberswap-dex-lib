@@ -38,6 +38,9 @@ var (
 		valueobject.ExchangeMeshSwap: true,
 	}
 
+	// ErrTaxedNoFOT: a taxed swap on an exchange whose router has no fee-on-transfer swap
+	// (noFOTByExchange): it would revert.
+	ErrTaxedNoFOT               = errors.New("taxed swap on an exchange without fee-on-transfer support")
 	ErrInvalidToken             = errors.New("invalid token")
 	ErrInvalidReserve           = errors.New("invalid reserve")
 	ErrInvalidAmountIn          = errors.New("invalid amount in")

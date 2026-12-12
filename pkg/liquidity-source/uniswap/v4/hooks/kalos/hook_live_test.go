@@ -190,10 +190,11 @@ func (e *liveEnv) track(i int) (entity.Pool, poolKey) {
 	}
 	// The public endpoint is load balanced: a read pinned to the newest block can reach a node one block behind
 	// ("header not found"). Such a bootstrap is tried again.
+	tracker, err := uniswapv4.NewPoolTracker(cfg, e.live.Ethrpc, nil)
+	require.NoError(e.t, err)
 	var tracked entity.Pool
 	for attempt := 0; ; attempt++ {
-		tracked, err = uniswapv4.NewPoolTracker(cfg, e.live.Ethrpc, nil).BootstrapPoolState(ctx, *p,
-			pool.GetNewPoolStateParams{})
+		tracked, err = tracker.BootstrapPoolState(ctx, *p, pool.GetNewPoolStateParams{})
 		if err == nil || attempt == 5 || !strings.Contains(err.Error(), "header not found") {
 			break
 		}
