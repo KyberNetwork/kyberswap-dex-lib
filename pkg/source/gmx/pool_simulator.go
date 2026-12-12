@@ -88,6 +88,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	vault.USDGAmounts = maps.Clone(p.vault.USDGAmounts)
 	vault.PoolAmounts = maps.Clone(p.vault.PoolAmounts)
 	cloned.vault = &vault
+	cloned.vaultUtils = NewVaultUtils(&vault)
 	return &cloned
 }
 
