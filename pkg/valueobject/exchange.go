@@ -117,6 +117,7 @@ const (
 	ExchangeERC4626                     = "erc4626"
 	ExchangeERC7575                     = "erc7575"
 	ExchangeEthenaSusde                 = "ethena-susde"
+	ExchangeEuclideanHub                = "euclidean-hub"
 	ExchangeEtherexV2                   = "etherex-v2"
 	ExchangeEtherFieBTC                 = "etherfi-ebtc"
 	ExchangeEtherfiEETH                 = "etherfi-eeth"
