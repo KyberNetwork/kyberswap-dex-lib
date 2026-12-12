@@ -88,6 +88,9 @@ func TestAmountIn(t *testing.T) {
 	}
 	_, err := side.amountIn(uint256.NewInt(5404))
 	assert.ErrorIs(t, err, ErrOutOfRange, "next to a refused sample")
+	in, err := side.amountIn(uint256.NewInt(8000))
+	require.NoError(t, err)
+	assert.Equal(t, uint64(5000), in.Uint64(), "a sample's own output, above a refused sample")
 	_, err = side.amountIn(uint256.NewInt(8001))
 	assert.ErrorIs(t, err, ErrOutOfRange, "above the ladder")
 }

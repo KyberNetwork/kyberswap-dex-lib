@@ -157,6 +157,8 @@ func (s *Side) amountIn(amountOut *uint256.Int) (*uint256.Int, error) {
 	for i, p := range s.Points {
 		if p.Out.Lt(amountOut) {
 			continue
+		} else if p.Out.Eq(amountOut) {
+			return p.In.Clone(), nil
 		}
 		lo, hi, ok := s.segment(i)
 		if !ok {

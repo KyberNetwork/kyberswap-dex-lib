@@ -9,7 +9,7 @@ import (
 
 // HookAddresses are the deployed hooks. One hook serves one pair.
 var HookAddresses = []common.Address{
-	common.HexToAddress("0x4437cbb2ee06d312ed8781005e25336a7b9be888"), // Avalanche WETH.e/USDC
+	common.HexToAddress("0x1b0ffa594a6a448c610efff93dd703ef4956e888"), // Avalanche BTC.b/USDC
 }
 
 const (
