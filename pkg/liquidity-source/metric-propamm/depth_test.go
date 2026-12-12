@@ -99,7 +99,9 @@ func TestCloneStateKeepsCumulativeInput(t *testing.T) {
 	c := s.CloneState().(*PoolSimulator)
 	require.Equal(t, "2", c.extra.Asks[0].CumulativeInput.String())
 	require.Equal(t, "4", c.extra.Bids[0].CumulativeInput.String())
-	require.NotSame(t, s.extra.Asks[0].CumulativeInput, c.extra.Asks[0].CumulativeInput)
+	// The clone shares the bins: UpdateBalance replaces them and never writes them in place
+	// (TestCloneStateSharesBins).
+	require.Same(t, s.extra.Asks[0].CumulativeInput, c.extra.Asks[0].CumulativeInput)
 }
 
 // A swap that ends inside a bin keeps that bin's cumulative input, lowered by the swap's input, so the
