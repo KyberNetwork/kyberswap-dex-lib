@@ -4,6 +4,7 @@ import (
 	"maps"
 	"math/big"
 	"sync"
+	"sync/atomic"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
@@ -17,6 +18,11 @@ type Inventory struct {
 	exchange string
 	lock     *sync.RWMutex
 	balance  map[string]*big.Int
+
+	// Once shared is set, a clone also reads balance, so it is never written again. Updates go to updated, which
+	// holds only the keys that differ from balance.
+	shared  atomic.Bool
+	updated map[string]*big.Int
 }
 
 // NewInventory creates a new Inventory.
@@ -29,13 +35,34 @@ func NewInventory(exchange string, balance map[string]*big.Int) *Inventory {
 }
 
 // Clone clones Inventory. Only guarantees that UpdateLimit of the original does not affect the clone.
-// The balances are copied on UpdateBalance, and so is shadow-cloned here.
+// The clone shares the balance map, and copies only the keys that were updated since the first clone.
 func (i *Inventory) Clone() pool.SwapLimit {
-	return &Inventory{
-		exchange: i.exchange,
-		lock:     &sync.RWMutex{},
-		balance:  maps.Clone(i.balance),
+	cloned := NewInventory(i.exchange, nil)
+	i.shareWith(cloned)
+	return cloned
+}
+
+// shareWith shares the balances with a new clone. Clones of one Inventory run concurrently: they only need the read
+// lock, which keeps out UpdateLimit.
+func (i *Inventory) shareWith(cloned *Inventory) {
+	i.lock.RLock()
+	defer i.lock.RUnlock()
+
+	if !i.shared.Load() { // store once, so that concurrent readers keep their cache line
+		i.shared.Store(true)
 	}
+	cloned.shared.Store(true)
+	cloned.balance = i.balance
+	cloned.updated = maps.Clone(i.updated)
+}
+
+// getBalance must be called with the lock held.
+func (i *Inventory) getBalance(tokenAddress string) (*big.Int, bool) {
+	if balance, ok := i.updated[tokenAddress]; ok {
+		return balance, true
+	}
+	balance, ok := i.balance[tokenAddress]
+	return balance, ok
 }
 
 // GetExchange returns the exchange name.
@@ -46,7 +73,7 @@ func (i *Inventory) GetExchange() string {
 // GetLimit returns the balance for the token in Inventory. Do not modify the result.
 func (i *Inventory) GetLimit(tokenAddress string) *big.Int {
 	i.lock.RLock()
-	balance, ok := i.balance[tokenAddress]
+	balance, ok := i.getBalance(tokenAddress)
 	i.lock.RUnlock()
 	if !ok {
 		return nil
@@ -65,7 +92,7 @@ func (i *Inventory) GetAllowedSenders() string {
 // CheckLimit returns the balance for the token in Inventory. Do not modify the result.
 func (i *Inventory) CheckLimit(tokenAddress string, amount *big.Int) error {
 	i.lock.RLock()
-	balance, ok := i.balance[tokenAddress]
+	balance, ok := i.getBalance(tokenAddress)
 	i.lock.RUnlock()
 	if !ok {
 		return pool.ErrTokenNotAvailable
@@ -88,23 +115,31 @@ func (i *Inventory) UpdateLimit(decreaseTokenAddress, increaseTokenAddress strin
 
 func (i *Inventory) updateLimit(decreaseTokenAddress, increaseTokenAddress string,
 	decreaseDelta, increaseDelta *big.Int) (*big.Int, *big.Int, error) {
-	decreasedTokenBalance, ok := i.balance[decreaseTokenAddress]
+	decreasedTokenBalance, ok := i.getBalance(decreaseTokenAddress)
 	if !ok {
 		return bignumber.ZeroBI, bignumber.ZeroBI, pool.ErrTokenNotAvailable
 	} else if decreasedTokenBalance.Cmp(decreaseDelta) < 0 {
 		return bignumber.ZeroBI, bignumber.ZeroBI, pool.ErrNotEnoughInventory
 	}
 
-	decreasedTokenBalance = new(big.Int).Sub(decreasedTokenBalance, decreaseDelta)
-	i.balance[decreaseTokenAddress] = decreasedTokenBalance
+	balances := i.balance
+	if i.shared.Load() {
+		if i.updated == nil {
+			i.updated = make(map[string]*big.Int)
+		}
+		balances = i.updated
+	}
 
-	increasedTokenBalance, ok := i.balance[increaseTokenAddress]
+	decreasedTokenBalance = new(big.Int).Sub(decreasedTokenBalance, decreaseDelta)
+	balances[decreaseTokenAddress] = decreasedTokenBalance
+
+	increasedTokenBalance, ok := i.getBalance(increaseTokenAddress)
 	if !ok {
 		increasedTokenBalance = new(big.Int).Set(increaseDelta)
 	} else {
 		increasedTokenBalance = new(big.Int).Add(increasedTokenBalance, increaseDelta)
 	}
-	i.balance[increaseTokenAddress] = increasedTokenBalance
+	balances[increaseTokenAddress] = increasedTokenBalance
 
 	return decreasedTokenBalance, increasedTokenBalance, nil
 }
