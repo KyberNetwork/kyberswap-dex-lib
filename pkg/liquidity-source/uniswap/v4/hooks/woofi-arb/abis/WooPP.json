@@ -1,0 +1,3 @@
+[
+  {"inputs":[{"name":"token","type":"address"}],"name":"balance","outputs":[{"type":"uint256"}],"stateMutability":"view","type":"function"}
+]
