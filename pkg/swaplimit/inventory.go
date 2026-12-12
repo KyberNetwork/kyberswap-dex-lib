@@ -31,6 +31,8 @@ func NewInventory(exchange string, balance map[string]*big.Int) *Inventory {
 // Clone clones Inventory. Only guarantees that UpdateLimit of the original does not affect the clone.
 // The balances are copied on UpdateBalance, and so is shadow-cloned here.
 func (i *Inventory) Clone() pool.SwapLimit {
+	i.lock.RLock()
+	defer i.lock.RUnlock()
 	return &Inventory{
 		exchange: i.exchange,
 		lock:     &sync.RWMutex{},
