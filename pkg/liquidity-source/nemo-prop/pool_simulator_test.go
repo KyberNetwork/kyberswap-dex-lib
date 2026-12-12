@@ -2,6 +2,7 @@ package nemoprop
 
 import (
 	"bytes"
+	"github.com/goccy/go-json"
 	"maps"
 	"math/big"
 	"testing"
@@ -152,6 +153,27 @@ func TestExtra_DecayAt(t *testing.T) {
 		assert.InDelta(t, tc.scale, scale, 1e-12, name)
 		assert.Equal(t, tc.quotable, quotable, name)
 	}
+}
+
+func TestExtra_ExpiresAt(t *testing.T) {
+	t.Parallel()
+	const pricedAtMs = 1_000_000
+	e := Extra{PricedAtMs: pricedAtMs, FreshMs: 1000, MaxAgeMs: 5000, DecayBps: 10}
+	assert.Equal(t, time.UnixMilli(pricedAtMs+1000), e.expiresAt(time.UnixMilli(pricedAtMs+200)),
+		"fresh: rebuild once decay starts")
+	assert.Equal(t, time.UnixMilli(pricedAtMs+3000), e.expiresAt(time.UnixMilli(pricedAtMs+3000)),
+		"decaying: outputs change from now on")
+	assert.Equal(t, time.UnixMilli(pricedAtMs+4999), e.expiresAt(time.UnixMilli(pricedAtMs+4999)),
+		"never past the max age")
+
+	p := pooledState(t, linearLadders(2, 0.5), reserves1e9, 0, 1000, 5000, 10)
+	sim := newSim(t, p)
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
+	assert.Equal(t, time.UnixMilli(extra.PricedAtMs+1000).Truncate(time.Second), sim.ExpiresAt())
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.NoError(t, err)
+	assert.True(t, sim.ExpiresAt().IsZero(), "indexing never expires")
 }
 
 // A route's consumption never changes what other quotes see, and inventory

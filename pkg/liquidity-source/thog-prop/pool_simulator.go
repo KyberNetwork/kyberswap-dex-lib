@@ -1,6 +1,7 @@
 package thogprop
 
 import (
+	"math"
 	"math/big"
 	"slices"
 	"time"
@@ -28,8 +29,43 @@ func NewPoolSimulatorFromParams(params pool.FactoryParams) (*PoolSimulator, erro
 	s, err := NewPoolSimulator(params.EntityPool)
 	if err == nil {
 		s.noStaleCheck = !params.Opts.StaleCheck
+		if params.Opts.StaleCheck {
+			s.SetExpiresAt(s.snapshotExpiry())
+		}
 	}
 	return s, err
+}
+
+// snapshotExpiry is when quoteContext starts to refuse the snapshot under StaleCheck. It is the
+// earlier of two deadlines. The first is the age backstop: capturedAtMs plus maxSnapshotAgeMs. The
+// second is the on-chain cutoff. The quote block is BlockNumber plus the elapsed blocks, rounded up,
+// plus the lookahead. It goes past posted plus maxAge once the age is more than k block times, with
+// k = posted + maxAge - BlockNumber - lookahead. The expiry is in whole seconds, so it is the floor
+// of the deadline in milliseconds, at most a second early. A snapshot without a capture time is
+// always refused and gets no expiry.
+func (s *PoolSimulator) snapshotExpiry() time.Time {
+	if s.capturedAtMs <= 0 || s.blockTimeMs <= 0 {
+		return time.Time{}
+	}
+	deadlineMs := s.capturedAtMs + s.maxSnapshotAgeMs
+	if deadlineMs < s.capturedAtMs {
+		deadlineMs = math.MaxInt64
+	}
+	posted, maxAge := s.state.small(controlBlock), s.state.small(controlMaxAge)
+	if posted > 0 && maxAge > 0 {
+		limit, start := posted+maxAge, s.state.BlockNumber+executionAgeLookahead
+		cutoffMs := deadlineMs
+		if start < s.state.BlockNumber || limit < start {
+			// Already past the cutoff: every age is refused.
+			cutoffMs = s.capturedAtMs - 1
+		} else if k := limit - start; k <= uint64(math.MaxInt64-s.capturedAtMs)/uint64(s.blockTimeMs) {
+			cutoffMs = s.capturedAtMs + int64(k)*s.blockTimeMs
+		}
+		if cutoffMs < deadlineMs {
+			deadlineMs = cutoffMs
+		}
+	}
+	return time.UnixMilli(deadlineMs)
 }
 
 func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {

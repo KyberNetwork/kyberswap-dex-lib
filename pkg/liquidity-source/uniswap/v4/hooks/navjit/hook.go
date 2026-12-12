@@ -48,6 +48,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -102,6 +103,14 @@ type Hook struct {
 const livenessInterval = 20 * time.Second
 
 func (h *Hook) LivenessInterval() time.Duration { return livenessInterval }
+
+// ExpiresAt is when BeforeSwap starts to refuse the ladder under StaleCheck: trackedAt plus maxAgeSec.
+func (h *Hook) ExpiresAt() time.Time {
+	if !h.staleCheck {
+		return time.Time{}
+	}
+	return pool.StaleAt(h.trackedAt(), maxAgeSec*time.Second)
+}
 
 // TracksActivity: the extra holds only chain state, so a change bumps Timestamp/BlockNumber.
 func (h *Hook) TracksActivity() {}

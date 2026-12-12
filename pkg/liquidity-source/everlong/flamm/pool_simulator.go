@@ -64,6 +64,7 @@ func newPoolSimulator(ep entity.Pool, maxAge time.Duration) (*PoolSimulator, err
 		room:       make([]uint256.Int, n),
 		haircutBps: extra.HaircutBps,
 	}
+	s.SetExpiresAt(pool.StaleAt(ep.Timestamp, maxAge))
 	for t, r := range ep.Reserves {
 		if err := s.room[t].SetFromDecimal(r); err != nil {
 			return nil, err

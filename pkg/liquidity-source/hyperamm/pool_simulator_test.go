@@ -172,7 +172,7 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 		"indexing, stale":      {staleCheck: false, updatedAt: now.Add(-MaxAge - time.Second)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewPoolSimulator(poolpkg.FactoryParams{
+			sim, err := NewPoolSimulator(poolpkg.FactoryParams{
 				EntityPool: entity.Pool{
 					Address:  "0x0000000000000000000000000000000000000004",
 					Exchange: DexType,
@@ -189,6 +189,14 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 				Opts: poolpkg.FactoryOpts{StaleCheck: tc.staleCheck},
 			})
 			require.ErrorIs(t, err, tc.err)
+			if err != nil {
+				return
+			}
+			want := time.Time{}
+			if tc.staleCheck {
+				want = time.Unix(tc.updatedAt.Unix(), 0).Add(MaxAge)
+			}
+			assert.Equal(t, want, sim.ExpiresAt())
 		})
 	}
 }

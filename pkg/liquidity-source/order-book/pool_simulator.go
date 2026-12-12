@@ -57,7 +57,7 @@ func NewPoolSimulatorWith(entityPool entity.Pool, maxAge time.Duration) (*PoolSi
 	}
 
 	firstLevelFrom0, firstLevelFrom1 := lo.FirstOrEmpty(extra.LevelsFrom[0]), lo.FirstOrEmpty(extra.LevelsFrom[1])
-	return &PoolSimulator{
+	s := &PoolSimulator{
 		Info: pool.PoolInfo{
 			Address:  strings.ToLower(entityPool.Address),
 			Exchange: entityPool.Exchange,
@@ -73,7 +73,9 @@ func NewPoolSimulatorWith(entityPool entity.Pool, maxAge time.Duration) (*PoolSi
 		tokens:      [2]*entity.PoolToken(entity.ClonePoolTokens(entityPool.Tokens)),
 		minTrades:   [2]float64{firstLevelFrom0.Size(), firstLevelFrom1.Size()},
 		fee:         entityPool.SwapFee,
-	}, nil
+	}
+	s.SetExpiresAt(pool.StaleAt(entityPool.Timestamp, maxAge))
+	return s, nil
 }
 
 func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {

@@ -45,6 +45,7 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 		Reserves:    make([]*big.Int, 2),
 		BlockNumber: ep.BlockNumber,
 	}}
+	s.SetExpiresAt(pool.StaleAt(ep.Timestamp, maxAge))
 	var extra Extra
 	if err := json.Unmarshal([]byte(ep.Extra), &extra); err != nil {
 		return nil, err

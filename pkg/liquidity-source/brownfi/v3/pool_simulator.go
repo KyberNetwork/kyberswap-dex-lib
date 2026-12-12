@@ -70,7 +70,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 
 	tokens := []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address}
 
-	return &PoolSimulator{
+	s := &PoolSimulator{
 		Info: pool.PoolInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,
@@ -84,7 +84,11 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		Extra:        extra,
 		reserves:     reserves,
 		tokenDecs:    [2]uint8{entityPool.Tokens[0].Decimals, entityPool.Tokens[1].Decimals},
-	}, nil
+	}
+	if params.Opts.StaleCheck {
+		s.SetExpiresAt(pool.StaleAt(entityPool.Timestamp, maxAge))
+	}
+	return s, nil
 }
 
 func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {

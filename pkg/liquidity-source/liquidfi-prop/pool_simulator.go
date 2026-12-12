@@ -58,6 +58,11 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	for i, r := range ep.Reserves {
 		s.Info.Reserves[i] = bignumber.NewBig(r)
 	}
+	if s.StaleCheck {
+		// CalcAmountOut refuses the price once the time in milliseconds is past ExpiredAtMs.
+		// SetExpiresAt keeps whole seconds, so the expiry is at most a second early.
+		s.SetExpiresAt(time.UnixMilli(int64(s.Extra.ExpiredAtMs)))
+	}
 	return s, nil
 }
 

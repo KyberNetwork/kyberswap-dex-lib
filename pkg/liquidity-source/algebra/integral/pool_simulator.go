@@ -77,6 +77,10 @@ func newPoolSimulatorWithParams(params pool.FactoryParams) (*PoolSimulator, erro
 	if err = p.checkNamiSnapshot(); err != nil {
 		return nil, err
 	}
+	if p.namiStaleCheck && p.namiFee != nil {
+		// checkNamiSnapshot refuses the nami snapshot once it is older than MaxSnapshotAge.
+		p.SetExpiresAt(pool.StaleAt(int64(p.namiFee.SnapshotTimestamp), time.Duration(nami.MaxSnapshotAge)*time.Second))
+	}
 	return p, nil
 }
 

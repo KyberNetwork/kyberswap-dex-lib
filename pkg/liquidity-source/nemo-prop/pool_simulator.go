@@ -78,6 +78,9 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, err
 	}
 	base.Gas = defaultGas
+	if params.Opts.StaleCheck {
+		base.SetExpiresAt(extra.expiresAt(now))
+	}
 	return &PoolSimulator{PoolSimulator: base, proxy: strings.ToLower(staticExtra.Address)}, nil
 }
 
@@ -101,6 +104,14 @@ func (e *Extra) decayAt(now time.Time) (float64, bool) {
 		return 1, false
 	}
 	return float64(decayScale) / float64(decayScale+e.DecayBps*stale), true
+}
+
+// expiresAt is when a simulator built at now stops matching a rebuild. While the snapshot is
+// fresh that is the end of the fresh window. Once it decays, the outputs change every moment, so it
+// is now itself. It is never later than the last quotable moment before the maximum age.
+func (e *Extra) expiresAt(now time.Time) time.Time {
+	end := max(e.PricedAtMs+e.FreshMs, now.UnixMilli())
+	return time.UnixMilli(min(end, e.PricedAtMs+e.MaxAgeMs-1))
 }
 
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {

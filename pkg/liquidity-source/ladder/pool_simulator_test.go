@@ -1,6 +1,7 @@
 package ladder
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -55,6 +56,12 @@ func TestNewPoolSimulatorWith_Staleness(t *testing.T) {
 	sim, err := NewPoolSimulatorWith(ep, time.Hour)
 	assert.NoError(t, err)
 	assert.NotNil(t, sim)
+	assert.Equal(t, time.Unix(ep.Timestamp, 0).Add(time.Hour), sim.ExpiresAt())
+	assert.Equal(t, sim.ExpiresAt(), sim.CloneState().(*PoolSimulator).ExpiresAt(), "clones keep the expiry")
+
+	sim, err = NewPoolSimulatorWith(ep, math.MaxInt64)
+	assert.NoError(t, err)
+	assert.True(t, sim.ExpiresAt().IsZero(), "indexing never expires")
 }
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {

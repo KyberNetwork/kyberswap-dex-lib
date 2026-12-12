@@ -12,6 +12,7 @@ import (
 	"github.com/samber/lo"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -102,6 +103,15 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	}
 
 	return json.Marshal(extra)
+}
+
+// ExpiresAt is when BeforeSwap starts to refuse the attestations under StaleCheck: one minute after
+// LatestAttestationsTime.
+func (h *Hook) ExpiresAt() time.Time {
+	if !h.staleCheck {
+		return time.Time{}
+	}
+	return pool.StaleAt(h.extra.LatestAttestationsTime, time.Minute)
 }
 
 func (h *Hook) BeforeSwap(_ *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
