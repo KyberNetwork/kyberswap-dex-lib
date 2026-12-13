@@ -121,7 +121,7 @@ func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
 		Extra: `{"liquidity":34426962013,"sqrtPriceX96":89879887344939541440282565011026845,"tickSpacing":19800,` +
 			`"tick":278847,"ticks":[{"index":-871200,"liquidityGross":34426962013,"liquidityNet":34426962013},` +
 			`{"index":871200,"liquidityGross":34426962013,"liquidityNet":-34426962013}],` +
-			`"tT":{"token":"` + mPendle + `","buyTax":"100","sellTax":"300","checked":true,"taxCheckVersion":1}}`,
+			`"tT":{"token":"` + mPendle + `","buyTax":"100","sellTax":"300","pv":2}}`,
 	}
 	sim, err := uniswapv4.NewPoolSimulator(p, valueobject.ChainIDArbitrumOne)
 	require.NoError(t, err)

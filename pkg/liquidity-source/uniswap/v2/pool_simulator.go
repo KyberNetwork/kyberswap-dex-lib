@@ -82,9 +82,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 // paid the input less its sell tax, and pays out the output the swapper gets before its buy tax.
 // The reserves move by those pair-side amounts, carried in SwapInfo.
 func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	if noFOTByExchange[s.Info.Exchange] && s.taxHandler.Taxes(param.TokenAmountIn.Token, param.TokenOut) {
-		return nil, ErrTaxedNoFOT
-	}
 	res, taxed, err := tokentax.CalcAmountOut(s.taxHandler, param, s.calcAmountOut)
 	if err != nil || taxed.EffectiveAmountIn == nil {
 		return res, err
@@ -95,9 +92,6 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 // CalcAmountIn is the inverse of CalcAmountOut (tokentax.CalcAmountIn).
 func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	if noFOTByExchange[s.Info.Exchange] && s.taxHandler.Taxes(param.TokenIn, param.TokenAmountOut.Token) {
-		return nil, ErrTaxedNoFOT
-	}
 	res, taxed, err := tokentax.CalcAmountIn(s.taxHandler, param, s.calcAmountIn)
 	if err != nil || taxed.EffectiveAmountIn == nil {
 		return res, err

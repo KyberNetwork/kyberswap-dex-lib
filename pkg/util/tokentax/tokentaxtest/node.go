@@ -36,12 +36,13 @@ func Answer(t testing.TB, probe *ephemeral.Contract, taxes ...Tax) func() ([]byt
 }
 
 // Node is a node at block head whose deployless calls are probe runs, answered by answer; it counts
-// them and records the arguments and block tag of the last.
+// them and records the arguments, block tag and gas of the last.
 type Node struct {
 	*testutil.NodeStub
 	Calls atomic.Int32
 	Args  []any
 	Tag   string
+	Gas   uint64
 }
 
 // NewNode is a Node. state answers every other eth_call (nil: a test that calls none).
@@ -56,7 +57,7 @@ func NewNode(t testing.TB, probe *ephemeral.Contract, chainID, head uint64, answ
 		}
 		args, err := probe.UnpackArgs(c.Data)
 		require.NoError(t, err)
-		n.Args, n.Tag = args, c.Tag
+		n.Args, n.Tag, n.Gas = args, c.Tag, c.Gas
 		n.Calls.Add(1)
 		return answer()
 	})

@@ -18,8 +18,11 @@ type Taxed struct {
 // CalcAmountOut prices a swap through quote, the pool's own untaxed exact-in quote: the input less
 // its sell tax goes in, and the output comes out less its buy tax. That is how a swap runs when the
 // pool is paid before it pays out (a V2 pair, a V4 PoolManager settled first, a V3 pool through a
-// fee-on-transfer path). A swap neither side of which is taxed is quote's, untouched. Taxed holds
-// integers of its own, shared with neither param, quote nor the result.
+// fee-on-transfer path). A swap neither side of which is taxed is quote's, untouched. Of one the pool
+// fills in part, the input left over is what the swapper need not have sent, before its tax. The tax
+// itself fails no quote; what the pool cannot do with what the tax leaves of the input (a few wei,
+// worth no output) is the pool's error. Taxed holds integers of its own, shared with neither param,
+// quote nor the result.
 func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 	quote func(pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error)) (*pool.CalcAmountOutResult, Taxed, error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
@@ -28,22 +31,18 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 		res, err := quote(param)
 		return res, Taxed{}, err
 	}
-	if blocked(sellTax, h.SellTaxBps) || blocked(buyTax, h.BuyTaxBps) {
-		return nil, Taxed{}, ErrTokenTaxed
-	}
 	if !positive(param.TokenAmountIn.Amount) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
 
+	offered := param.TokenAmountIn.Amount
 	var taxed Taxed
 	if sellTax {
 		var amountIn uint256.Int
 		if amountIn.SetFromBig(param.TokenAmountIn.Amount) {
 			return nil, Taxed{}, ErrInvalidAmount
 		}
-		if deductTax(&amountIn, &amountIn, h.SellTaxBps).IsZero() {
-			return nil, Taxed{}, ErrTokenTaxed
-		}
+		deductTax(&amountIn, &amountIn, h.SellTaxBps)
 		param.TokenAmountIn = pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig(),
 			AmountUsd: param.TokenAmountIn.AmountUsd}
 		taxed.EffectiveAmountIn = amountIn.ToBig()
@@ -55,9 +54,14 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 	if err != nil {
 		return nil, Taxed{}, err
 	}
-	if result.RemainingTokenAmountIn != nil && result.RemainingTokenAmountIn.Amount != nil &&
-		result.RemainingTokenAmountIn.Amount.Sign() > 0 {
-		return nil, Taxed{}, ErrTaxedPartialFill
+	if left := result.RemainingTokenAmountIn; partial(left, taxed.EffectiveAmountIn) {
+		var used uint256.Int
+		used.SetFromBig(taxed.EffectiveAmountIn.Sub(taxed.EffectiveAmountIn, left.Amount))
+		if sellTax && !grossUpTax(&used, &used, h.SellTaxBps) {
+			return nil, Taxed{}, ErrInvalidAmount
+		}
+		result.RemainingTokenAmountIn = &pool.TokenAmount{Token: left.Token,
+			Amount: new(big.Int).Sub(offered, used.ToBig())}
 	}
 
 	grossAmountOut := result.TokenAmountOut.Amount
@@ -68,8 +72,8 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 	if amountOut.SetFromBig(grossAmountOut) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-	if buyTax && deductTax(&amountOut, &amountOut, h.BuyTaxBps).IsZero() {
-		return nil, Taxed{}, ErrTokenTaxed
+	if buyTax {
+		deductTax(&amountOut, &amountOut, h.BuyTaxBps)
 	}
 	taxed.GrossAmountOut = new(big.Int).Set(grossAmountOut)
 	result.TokenAmountOut = &pool.TokenAmount{Token: result.TokenAmountOut.Token, Amount: amountOut.ToBig()}
@@ -78,8 +82,11 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 
 // CalcAmountIn is the inverse of CalcAmountOut through quote, the pool's own untaxed exact-out
 // quote: the output grossed up for its buy tax goes in, and the input it needs comes out grossed up
-// for its sell tax, each the least that covers. Taxed holds integers of its own, shared with neither
-// param, quote nor the result.
+// for its sell tax, each the least that covers. Of a swap the pool fills in part, the output left
+// unfilled is what the swapper still misses, after its tax. A grossed-up output past what the pool
+// holds is the pool's error: an untaxed quote would be cheaper than one of less output, for an output
+// the pool cannot deliver. Taxed holds integers of its own, shared with neither param, quote nor the
+// result.
 func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 	quote func(pool.CalcAmountInParams) (*pool.CalcAmountInResult, error)) (*pool.CalcAmountInResult, Taxed, error) {
 	tokenIn, tokenOut := param.TokenIn, param.TokenAmountOut.Token
@@ -88,13 +95,11 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 		res, err := quote(param)
 		return res, Taxed{}, err
 	}
-	if blocked(sellTax, h.SellTaxBps) || blocked(buyTax, h.BuyTaxBps) {
-		return nil, Taxed{}, ErrTokenTaxed
-	}
 	if !positive(param.TokenAmountOut.Amount) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
 
+	wanted := param.TokenAmountOut.Amount
 	var taxed Taxed
 	if buyTax {
 		var amountOut uint256.Int
@@ -113,9 +118,14 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 	if err != nil {
 		return nil, Taxed{}, err
 	}
-	if result.RemainingTokenAmountOut != nil && result.RemainingTokenAmountOut.Amount != nil &&
-		result.RemainingTokenAmountOut.Amount.Sign() > 0 {
-		return nil, Taxed{}, ErrTaxedPartialFill
+	if left := result.RemainingTokenAmountOut; partial(left, taxed.GrossAmountOut) {
+		var filled uint256.Int
+		filled.SetFromBig(taxed.GrossAmountOut.Sub(taxed.GrossAmountOut, left.Amount))
+		if buyTax {
+			deductTax(&filled, &filled, h.BuyTaxBps)
+		}
+		result.RemainingTokenAmountOut = &pool.TokenAmount{Token: left.Token,
+			Amount: new(big.Int).Sub(wanted, filled.ToBig())}
 	}
 
 	effectiveAmountIn := result.TokenAmountIn.Amount
@@ -129,6 +139,13 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 	taxed.EffectiveAmountIn = new(big.Int).Set(effectiveAmountIn)
 	result.TokenAmountIn = &pool.TokenAmount{Token: result.TokenAmountIn.Token, Amount: amountIn.ToBig()}
 	return result, taxed, nil
+}
+
+// partial reports a remainder of a swap that amount was asked of. One as large as amount is in other
+// units, as a Uniswap V4 pool's on Arc (the native currency's 18 decimals for its wrapped 6) or under a
+// hook charging the output (its fee included), and stands as the pool gives it, as it does untaxed.
+func partial(left *pool.TokenAmount, amount *big.Int) bool {
+	return left != nil && positive(left.Amount) && left.Amount.Cmp(amount) < 0
 }
 
 // positive reports a set amount in (0, 2^256): a negative one would read as a huge uint256, and none
