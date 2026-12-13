@@ -23,23 +23,23 @@ func (s *PoolSimulator) EncodeMsgpack(enc *msgpack.Encoder) error {
 	}
 	fields := make([]wireField, 0, 10)
 	fields = append(fields,
-		wireField{"Info", s.Info},
-		wireField{"staticExtra", s.staticExtra},
-		wireField{"state", s.state},
-		wireField{"capturedAtMs", s.capturedAtMs},
-		wireField{"blockTimeMs", s.blockTimeMs},
-		wireField{"maxSnapshotAgeMs", s.maxSnapshotAgeMs},
-		wireField{"noStaleCheck", s.noStaleCheck},
+		wireField{"Info", &s.Info},
+		wireField{"staticExtra", &s.staticExtra},
+		wireField{"state", &s.state},
+		wireField{"capturedAtMs", &s.capturedAtMs},
+		wireField{"blockTimeMs", &s.blockTimeMs},
+		wireField{"maxSnapshotAgeMs", &s.maxSnapshotAgeMs},
+		wireField{"noStaleCheck", &s.noStaleCheck},
 	)
 	if s.outputBalanceBufferBps != 0 {
-		fields = append(fields, wireField{"outputBalanceBufferBps", s.outputBalanceBufferBps})
+		fields = append(fields, wireField{"outputBalanceBufferBps", &s.outputBalanceBufferBps})
 	}
 	if s.initialBalances != s.state.Balances {
-		fields = append(fields, wireField{"initialBalances", s.initialBalances})
+		fields = append(fields, wireField{"initialBalances", &s.initialBalances})
 	}
 	var zeroBalances [maxTokens]uint256.Int
 	if s.extraFreshOutflow != zeroBalances {
-		fields = append(fields, wireField{"extraFreshOutflow", s.extraFreshOutflow})
+		fields = append(fields, wireField{"extraFreshOutflow", &s.extraFreshOutflow})
 	}
 	if err := enc.EncodeMapLen(len(fields)); err != nil {
 		return err
