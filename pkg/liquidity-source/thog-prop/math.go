@@ -275,14 +275,19 @@ func (s *State) QuoteExactInputAt(i, o int, amount uint256.Int, block uint64) (Q
 }
 
 func (s *State) quoteReadOnly(c *curve, amount uint256.Int) (Quote, error) {
-	q, err := c.quote(amount, 0)
+	q, _, _, err := s.quoteReadOnlyWithAvailable(c, amount)
+	return q, err
+}
+
+func (s *State) quoteReadOnlyWithAvailable(c *curve, amount uint256.Int) (Quote, uint256.Int, uint256.Int, error) {
+	q, afterSpread, available, err := c.quoteWithAvailable(amount, 0)
 	if err != nil {
-		return q, err
+		return q, afterSpread, available, err
 	}
 	if q.AmountOut.IsZero() {
-		return q, ErrUnavailable
+		return q, afterSpread, available, ErrUnavailable
 	}
-	return q, s.checkInventory(c, amount, q.AmountOut, true)
+	return q, afterSpread, available, s.checkInventory(c, amount, q.AmountOut, true)
 }
 func (s *State) QuoteExecution(i, o int, amount uint256.Int, ctx ExecutionContext) (Quote, error) {
 	c, err := s.prepare(i, o, ctx.BlockNumber)
