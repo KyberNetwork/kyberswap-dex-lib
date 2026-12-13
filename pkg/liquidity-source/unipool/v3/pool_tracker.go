@@ -46,17 +46,14 @@ func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, 
 	}, nil
 }
 
-// GetNewPoolState reads the pair's whole swap state at the node's latest block, resuming from the pool's last read. A
-// pair whose own code is not the beacon proxy, or whose beacon serves code this source does not port, loses its state,
-// and is not quoted until a later read finds the ported code again.
+// GetNewPoolState reads the pair's whole swap state at the node's latest block, from that block's storage alone; a node
+// behind the pool's last read leaves the pool as it is. A pair whose own code is not the beacon proxy, or whose beacon
+// serves code this source does not port, loses its state, and is not quoted until a later read finds the ported code
+// again.
 func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool.GetNewPoolStateParams) (entity.Pool,
 	error) {
 	lg := logger.WithFields(logger.Fields{"dexId": t.config.DexID, "pool": p.Address})
 	start := time.Now()
-	var static StaticExtra
-	if err := json.Unmarshal([]byte(p.StaticExtra), &static); err != nil {
-		return p, err
-	}
 	var extra Extra
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return p, err
@@ -66,8 +63,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		last = extra.State
 	}
 
-	state, err := t.reader.Read(ctx, tracker.Pair{Address: common.HexToAddress(p.Address),
-		CreationBlock: static.CreationBlock}, last)
+	state, err := t.reader.Read(ctx, common.HexToAddress(p.Address), last)
 	if errors.Is(err, tracker.ErrBehind) {
 		lg.WithFields(logger.Fields{"err": err}).Info("skip update")
 		return p, nil
