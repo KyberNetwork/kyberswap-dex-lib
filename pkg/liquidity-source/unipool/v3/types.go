@@ -1,8 +1,6 @@
 package unipoolv3
 
 import (
-	"github.com/ethereum/go-ethereum/common"
-
 	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 )
 
@@ -10,8 +8,6 @@ import (
 // serves code this source does not port, has none and is not quoted.
 type Extra struct {
 	State *sdk.State `json:"state,omitempty"`
-	// BlockHash is the hash of the block State was read at: the next read resumes from it.
-	BlockHash common.Hash `json:"blockHash,omitzero"`
 	// Codehash is the code hash of the implementation State was read for.
 	Codehash string `json:"codehash,omitempty"`
 	// TokenGasSkew is the gas skew of the pair's two tokens (Config.TokenGasSkew), absent when the config does not list

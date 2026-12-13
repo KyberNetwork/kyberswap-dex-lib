@@ -35,8 +35,8 @@ var (
 
 const (
 	// logOverlap is how many blocks up to the last read the next one queries the logs of again: a node may not have
-	// indexed them yet when it answered.
-	logOverlap = 64
+	// indexed them yet when it answered, or a reorg may have replaced them.
+	logOverlap = 10
 	// maxSlotsPerCall keeps a storage call (2,100 gas a slot) far under the gas nodes cap an eth_call at.
 	maxSlotsPerCall = 4096
 	// maxLogQueries is the most eth_getLogs sent in one batch.
@@ -53,12 +53,6 @@ var sloadCode = hexutil.MustDecode("0x5f5b8035548152602001368110600157365ff3")
 type Pair struct {
 	Address       common.Address
 	CreationBlock uint64
-}
-
-// Snapshot is a pair's state and the hash of the block it was read at (State.ReadAt).
-type Snapshot struct {
-	State     unipoolv3.State
-	BlockHash common.Hash
 }
 
 // Reader reads the pairs of one beacon.
@@ -91,27 +85,22 @@ func headerCall(block string, out **header) rpc.BatchElem {
 
 // Read reads the pair's state at the node's latest block: every read names that block's hash, so the state is one
 // block's or an error. A tick enters the state by its storage; the ticks to look at are the populated ones, those prev
-// holds and those the pair's logs name since prev's block (since the pair's creation when prev is nil or a reorg took
-// its block back).
-func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot, error) {
-	var head, last *header
-	calls := []rpc.BatchElem{headerCall("latest", &head)}
-	if prev != nil {
-		calls = append(calls, headerCall(hexutil.EncodeUint64(prev.State.ReadAt.Number), &last))
-	}
-	if err := r.batch(ctx, calls); err != nil {
+// holds and those the pair's logs name since shortly before prev's block (since the pair's creation when prev is nil).
+func (r *Reader) Read(ctx context.Context, pair Pair, prev *unipoolv3.State) (*unipoolv3.State, error) {
+	var head *header
+	if err := r.batch(ctx, []rpc.BatchElem{headerCall("latest", &head)}); err != nil {
 		return nil, err
 	}
 	if head == nil {
 		return nil, errors.New("eth_getBlockByNumber: no latest block")
 	}
-	if prev != nil && uint64(head.Number) < prev.State.ReadAt.Number {
-		return nil, fmt.Errorf("%w: block %d, read at %d", ErrBehind, head.Number, prev.State.ReadAt.Number)
+	if prev != nil && uint64(head.Number) < prev.ReadAt.Number {
+		return nil, fmt.Errorf("%w: block %d, read at %d", ErrBehind, head.Number, prev.ReadAt.Number)
 	}
 	from, ticks := pair.CreationBlock, []int32(nil)
-	if last != nil && last.Hash == prev.BlockHash {
-		next := prev.State.ReadAt.Number + 1
-		from, ticks = max(from, next-min(next, logOverlap)), heldTicks(&prev.State)
+	if prev != nil {
+		next := prev.ReadAt.Number + 1
+		from, ticks = max(from, next-min(next, logOverlap)), heldTicks(prev)
 	}
 	st := unipoolv3.State{ReadAt: unipoolv3.Block{Number: uint64(head.Number), Timestamp: uint64(head.Timestamp)}}
 	w := &words{reader: r, pair: pair.Address, read: map[uint256.Int]uint256.Int{},
@@ -171,7 +160,7 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 	if err := walk.assemble(w, &st); err != nil {
 		return nil, err
 	}
-	return &Snapshot{State: st, BlockHash: head.Hash}, nil
+	return &st, nil
 }
 
 // checkImplementation requires the pair to proxy through the reader's beacon (beacon is the pair's beacon slot), and
