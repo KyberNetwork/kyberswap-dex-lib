@@ -37,6 +37,8 @@ const (
 	// logOverlap is how many blocks up to the last read the next one queries the logs of again: a node may not have
 	// indexed them yet when it answered.
 	logOverlap = 64
+	// reorgRewind is the same span when a reorg took the last read's block back: deeper than the reorgs expected.
+	reorgRewind = 5
 	// maxSlotsPerCall keeps a storage call (2,100 gas a slot) far under the gas nodes cap an eth_call at.
 	maxSlotsPerCall = 4096
 	// maxLogQueries is the most eth_getLogs sent in one batch.
@@ -91,8 +93,8 @@ func headerCall(block string, out **header) rpc.BatchElem {
 
 // Read reads the pair's state at the node's latest block: every read names that block's hash, so the state is one
 // block's or an error. A tick enters the state by its storage; the ticks to look at are the populated ones, those prev
-// holds and those the pair's logs name since prev's block (since the pair's creation when prev is nil or a reorg took
-// its block back).
+// holds and those the pair's logs name since prev's block, rewound further when a reorg took that block back (since
+// the pair's creation when prev is nil).
 func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot, error) {
 	var head, last *header
 	calls := []rpc.BatchElem{headerCall("latest", &head)}
@@ -109,9 +111,13 @@ func (r *Reader) Read(ctx context.Context, pair Pair, prev *Snapshot) (*Snapshot
 		return nil, fmt.Errorf("%w: block %d, read at %d", ErrBehind, head.Number, prev.State.ReadAt.Number)
 	}
 	from, ticks := pair.CreationBlock, []int32(nil)
-	if last != nil && last.Hash == prev.BlockHash {
+	if prev != nil {
+		back := uint64(reorgRewind)
+		if last != nil && last.Hash == prev.BlockHash {
+			back = logOverlap
+		}
 		next := prev.State.ReadAt.Number + 1
-		from, ticks = max(from, next-min(next, logOverlap)), heldTicks(&prev.State)
+		from, ticks = max(from, next-min(next, back)), heldTicks(&prev.State)
 	}
 	st := unipoolv3.State{ReadAt: unipoolv3.Block{Number: uint64(head.Number), Timestamp: uint64(head.Timestamp)}}
 	w := &words{reader: r, pair: pair.Address, read: map[uint256.Int]uint256.Int{},

@@ -1,11 +1,9 @@
 package unipoolv3
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"os"
-	"slices"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -154,8 +152,8 @@ func TestPoolTracker(t *testing.T) {
 		next, err = tr.GetNewPoolState(t.Context(), next, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
 		assertState(t, want.Pool, next)
-		slices.SortFunc(n.logsOf, func(a, b [2]hexutil.Uint64) int { return cmp.Compare(a[0], b[0]) })
-		assert.EqualValues(t, 26527061, n.logsOf[0][0])
+		// only the last blocks are asked again: a pruned node refuses the logs since the pair's creation
+		assert.Equal(t, [][2]hexutil.Uint64{{n.Head.Number - 4, n.Head.Number}}, n.logsOf)
 
 		// a node behind the last read
 		n.Head.Number--
