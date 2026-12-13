@@ -47,11 +47,11 @@ func TestQuoteBackingMatchesPreviousLayout(t *testing.T) {
 		res, err := cur.CalcAmountOutWithPriceLimit(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut}, limit)
 		if err != nil {
-			fmt.Fprintf(h, "%s %s err %v\n", amt, &limit, err)
+			_, _ = fmt.Fprintf(h, "%s %s err %v\n", amt, &limit, err)
 			continue
 		}
 		si := res.SwapInfo.(SwapInfo)
-		fmt.Fprintf(h, "%s %s %s %s/%s %s %d %s %s %s %d\n", amt, &limit, res.TokenAmountOut.Amount,
+		_, _ = fmt.Fprintf(h, "%s %s %s %s/%s %s %d %s %s %s %d\n", amt, &limit, res.TokenAmountOut.Amount,
 			res.RemainingTokenAmountIn.Token, res.RemainingTokenAmountIn.Amount, res.Fee.Token, res.Gas,
 			si.RemainingAmountIn, si.NextStateSqrtRatioX96, &si.NextStateLiquidity, si.NextStateTickCurrent)
 		if res.RemainingTokenAmountIn.Amount.Sign() > 0 {
@@ -63,7 +63,7 @@ func TestQuoteBackingMatchesPreviousLayout(t *testing.T) {
 			TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 		cur = next
 	}
-	fmt.Fprintf(h, "end %s %s %d %v\n", &cur.V3Pool.SqrtRatioX96, &cur.V3Pool.Liquidity, cur.V3Pool.TickCurrent,
+	_, _ = fmt.Fprintf(h, "end %s %s %d %v\n", &cur.V3Pool.SqrtRatioX96, &cur.V3Pool.Liquidity, cur.V3Pool.TickCurrent,
 		cur.Info.Reserves)
 	t.Logf("partial fills %d", partial)
 	require.Positive(t, partial, "no quote filled partly: the remaining-input path is not covered")

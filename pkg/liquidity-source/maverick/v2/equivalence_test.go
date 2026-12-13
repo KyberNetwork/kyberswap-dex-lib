@@ -29,16 +29,16 @@ func chainTrace(t *testing.T, sim *PoolSimulator, seed uint64) (string, int) {
 		res, err := cur.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut})
 		if err != nil {
-			fmt.Fprintf(h, "out %s err %v\n", amt, err)
+			_, _ = fmt.Fprintf(h, "out %s err %v\n", amt, err)
 			continue
 		}
-		fmt.Fprintf(h, "out %s %s %d\n", amt, res.TokenAmountOut.Amount, res.Gas)
+		_, _ = fmt.Fprintf(h, "out %s %s %d\n", amt, res.TokenAmountOut.Amount, res.Gas)
 		resIn, err := cur.CalcAmountIn(pool.CalcAmountInParams{
 			TokenAmountOut: *res.TokenAmountOut, TokenIn: tIn})
 		if err != nil {
-			fmt.Fprintf(h, "in err %v\n", err)
+			_, _ = fmt.Fprintf(h, "in err %v\n", err)
 		} else {
-			fmt.Fprintf(h, "in %s %d\n", resIn.TokenAmountIn.Amount, resIn.Gas)
+			_, _ = fmt.Fprintf(h, "in %s %d\n", resIn.TokenAmountIn.Amount, resIn.Gas)
 		}
 		next := cur.CloneState().(*PoolSimulator)
 		next.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: amt},
@@ -50,7 +50,7 @@ func chainTrace(t *testing.T, sim *PoolSimulator, seed uint64) (string, int) {
 		}
 		cur = next
 	}
-	fmt.Fprintf(h, "state %s\n", stateDump(cur.state))
+	_, _ = fmt.Fprintf(h, "state %s\n", stateDump(cur.state))
 	t.Logf("applied %d, active tick moved %d", applied, moved)
 	return fmt.Sprintf("%x", h.Sum(nil)), moved
 }

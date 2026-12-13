@@ -35,10 +35,10 @@ func TestQuoteBackingMatchesSeparateAllocations(t *testing.T) {
 		res, err := cur.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut})
 		if err != nil {
-			fmt.Fprintf(h, "%s err %v\n", amt, err)
+			_, _ = fmt.Fprintf(h, "%s err %v\n", amt, err)
 			continue
 		}
-		fmt.Fprintf(h, "%s %s %s %s %s %d %v\n", amt, res.TokenAmountOut.Token, res.TokenAmountOut.Amount,
+		_, _ = fmt.Fprintf(h, "%s %s %s %s %s %d %v\n", amt, res.TokenAmountOut.Token, res.TokenAmountOut.Amount,
 			res.Fee.Token, res.Fee.Amount, res.Gas, res.SwapInfo)
 		next := cur.CloneState().(*PoolSimulator)
 		next.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tIn, Amount: amt},
@@ -46,7 +46,7 @@ func TestQuoteBackingMatchesSeparateAllocations(t *testing.T) {
 		applied++
 		cur = next
 	}
-	fmt.Fprintf(h, "end %v\n", cur.Info.Reserves)
+	_, _ = fmt.Fprintf(h, "end %v\n", cur.Info.Reserves)
 	t.Logf("applied %d", applied)
 	require.Greater(t, applied, 100, "too few quotes succeeded to cover the result path")
 	require.Equal(t, "625b340714408a0346a342294b047dedef37df77ec962b0c21f000a29e65ae12", fmt.Sprintf("%x", h.Sum(nil)))
