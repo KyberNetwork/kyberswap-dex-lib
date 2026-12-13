@@ -392,6 +392,7 @@ const (
 	ExchangeUniswapV4TickerDualPool     = "uniswap-v4-ticker-dualpool"
 	ExchangeUniswapV4TickerMeme         = "uniswap-v4-ticker-meme"
 	ExchangeUniswapV4Volatile           = "uniswap-v4-volatile"
+	ExchangeUniswapV4Xtrahype           = "uniswap-v4-xtrahype"
 	ExchangeUniswapV4Zora               = "uniswap-v4-zora"
 	ExchangeUpshiftUsdf                 = "upshift-usdf"
 	ExchangeUpshiftVaultV2              = "upshift-vaultv2"

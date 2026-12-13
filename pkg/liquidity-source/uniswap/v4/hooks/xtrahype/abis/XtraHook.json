@@ -1,0 +1,114 @@
+[
+  {
+    "type": "function",
+    "name": "pools",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "live",
+        "type": "bool"
+      },
+      {
+        "name": "baseFee",
+        "type": "uint24"
+      },
+      {
+        "name": "sizeFee",
+        "type": "uint24"
+      },
+      {
+        "name": "maxFee",
+        "type": "uint24"
+      },
+      {
+        "name": "driftTolerance",
+        "type": "uint24"
+      },
+      {
+        "name": "driftMargin",
+        "type": "uint24"
+      },
+      {
+        "name": "sizeThreshold0",
+        "type": "uint128"
+      },
+      {
+        "name": "sizeThreshold1",
+        "type": "uint128"
+      },
+      {
+        "name": "oracle",
+        "type": "address"
+      },
+      {
+        "name": "probe0",
+        "type": "uint128"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "PoolConfigured",
+    "anonymous": false,
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true
+      },
+      {
+        "name": "config",
+        "type": "tuple",
+        "indexed": false,
+        "components": [
+          {
+            "name": "live",
+            "type": "bool"
+          },
+          {
+            "name": "baseFee",
+            "type": "uint24"
+          },
+          {
+            "name": "sizeFee",
+            "type": "uint24"
+          },
+          {
+            "name": "maxFee",
+            "type": "uint24"
+          },
+          {
+            "name": "driftTolerance",
+            "type": "uint24"
+          },
+          {
+            "name": "driftMargin",
+            "type": "uint24"
+          },
+          {
+            "name": "sizeThreshold0",
+            "type": "uint128"
+          },
+          {
+            "name": "sizeThreshold1",
+            "type": "uint128"
+          },
+          {
+            "name": "oracle",
+            "type": "address"
+          },
+          {
+            "name": "probe0",
+            "type": "uint128"
+          }
+        ]
+      }
+    ]
+  }
+]
