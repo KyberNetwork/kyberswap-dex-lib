@@ -31,6 +31,10 @@ var (
 // maxSlotsPerCall keeps a storage call (2,100 gas a slot) far under the gas nodes cap an eth_call at.
 const maxSlotsPerCall = 4096
 
+// maxCallsPerRequest keeps an HTTP request near 1 MB, a slot being 64 hex digits of calldata: nodes refuse a request
+// body of a few megabytes (5 MiB on geth by default, less on some providers).
+const maxCallsPerRequest = 4
+
 // sloadCode returns the storage words its calldata lists. Run at the pair's address by a state override, it reads the
 // pair's storage in one eth_call:
 //
@@ -195,15 +199,24 @@ func (w *words) load(slots []uint256.Int, out *hexutil.Bytes) rpc.BatchElem {
 		map[common.Address]any{w.pair: map[string]any{"code": hexutil.Bytes(sloadCode)}}}}
 }
 
-// fetch reads slots, and runs calls in the same batch.
+// fetch reads slots, at most maxCallsPerRequest storage calls a request, and runs calls with the first.
 func (w *words) fetch(ctx context.Context, slots []uint256.Int, calls ...rpc.BatchElem) error {
 	chunks := slices.Collect(slices.Chunk(slots, maxSlotsPerCall))
 	answers := make([]hexutil.Bytes, len(chunks))
+	loads := make([]rpc.BatchElem, len(chunks))
 	for i, chunk := range chunks {
-		calls = append(calls, w.load(chunk, &answers[i]))
+		loads[i] = w.load(chunk, &answers[i])
 	}
-	if err := w.reader.batch(ctx, calls); err != nil {
-		return err
+	// every request names the same block: the calls go with the first
+	for i := 0; i == 0 || i < len(loads); i += maxCallsPerRequest {
+		batch := slices.Concat(calls, loads[i:min(i+maxCallsPerRequest, len(loads))])
+		calls = nil
+		if len(batch) == 0 {
+			break
+		}
+		if err := w.reader.batch(ctx, batch); err != nil {
+			return err
+		}
 	}
 	for i, chunk := range chunks {
 		if len(answers[i]) != 32*len(chunk) {
