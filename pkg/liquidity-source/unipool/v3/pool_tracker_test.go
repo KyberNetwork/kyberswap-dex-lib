@@ -145,7 +145,7 @@ func TestPoolTracker(t *testing.T) {
 		next, err := tr.GetNewPoolState(t.Context(), first, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
 		assertState(t, want.Pool, next)
-		assert.Equal(t, [][2]hexutil.Uint64{{n.Head.Number - 63, n.Head.Number}}, n.logsOf)
+		assert.Equal(t, [][2]hexutil.Uint64{{n.Head.Number - 9, n.Head.Number}}, n.logsOf)
 
 		// a reorg took the block of the last read back
 		n.hash, n.logsOf = common.Hash{2}, nil
@@ -153,7 +153,7 @@ func TestPoolTracker(t *testing.T) {
 		require.NoError(t, err)
 		assertState(t, want.Pool, next)
 		// only the last blocks are asked again: a pruned node refuses the logs since the pair's creation
-		assert.Equal(t, [][2]hexutil.Uint64{{n.Head.Number - 4, n.Head.Number}}, n.logsOf)
+		assert.Equal(t, [][2]hexutil.Uint64{{n.Head.Number - 9, n.Head.Number}}, n.logsOf)
 
 		// a node behind the last read
 		n.Head.Number--

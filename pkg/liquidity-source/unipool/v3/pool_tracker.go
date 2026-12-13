@@ -61,12 +61,12 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return p, err
 	}
-	var last *tracker.Snapshot
-	if extra.State != nil && extra.Codehash == sdk.ImplementationCodehash {
-		last = &tracker.Snapshot{State: *extra.State, BlockHash: extra.BlockHash}
+	var last *sdk.State
+	if extra.Codehash == sdk.ImplementationCodehash {
+		last = extra.State
 	}
 
-	snap, err := t.reader.Read(ctx, tracker.Pair{Address: common.HexToAddress(p.Address),
+	state, err := t.reader.Read(ctx, tracker.Pair{Address: common.HexToAddress(p.Address),
 		CreationBlock: static.CreationBlock}, last)
 	if errors.Is(err, tracker.ErrBehind) {
 		lg.WithFields(logger.Fields{"err": err}).Info("skip update")
@@ -77,16 +77,16 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	} else if err != nil {
 		return p, err
 	} else {
-		for i := range snap.State.Token {
-			token := snap.State.Token[i].TokenAddress
+		for i := range state.Token {
+			token := state.Token[i].TokenAddress
 			if len(p.Tokens) != 2 || !strings.EqualFold(p.Tokens[i].Address, hexutil.Encode(token[:])) {
 				return p, fmt.Errorf("%w: token%d is %s", ErrInvalidToken, i, token)
 			}
 		}
-		extra = Extra{State: &snap.State, BlockHash: snap.BlockHash, Codehash: sdk.ImplementationCodehash,
+		extra = Extra{State: state, Codehash: sdk.ImplementationCodehash,
 			TokenGasSkew: t.config.pairGasSkew(p.Tokens)}
-		p.Reserves = entity.PoolReserves{snap.State.Token[0].BalanceOf.Dec(), snap.State.Token[1].BalanceOf.Dec()}
-		p.BlockNumber = snap.State.ReadAt.Number
+		p.Reserves = entity.PoolReserves{state.Token[0].BalanceOf.Dec(), state.Token[1].BalanceOf.Dec()}
+		p.BlockNumber = state.ReadAt.Number
 	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
