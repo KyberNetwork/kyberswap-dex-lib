@@ -115,6 +115,20 @@ func (h *codeHashes) cell(ctx context.Context, f Front) (common.Hash, error) {
 	})
 }
 
+// ladderCellHashes are the desk code hashes (CELL_CODEHASH) of the front's second generation, whose desks answer the
+// 128-bit quote: its builder build's desk (Ethereum, BNB Chain) and its storage build's packed desk (Base). A front is
+// of that generation exactly where it answers one of them, and every upgrade keeps its answer (the front refuses one
+// to a build of another desk code hash), so the hash a front answers once names its layout for good. The front's
+// doorView must agree: 25 words, the listing's step base last (frontLadderABI); a front of any other hash answers the
+// live generation's 24. A listing whose front and answer disagree is not quoted.
+var ladderCellHashes = map[common.Hash]bool{
+	common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07"): true,
+	common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6"): true,
+}
+
+// ladderDesk is whether desk code hash cell is the second generation's.
+func ladderDesk(cell common.Hash) bool { return ladderCellHashes[cell] }
+
 // slotRuleOf is the slot rule of front f's listings: the per-desk rule, under the front's CELL_CODEHASH.
 func slotRuleOf(ctx context.Context, hashes *codeHashes, f *Front) (deskRule, error) {
 	cell, err := hashes.cell(ctx, *f)

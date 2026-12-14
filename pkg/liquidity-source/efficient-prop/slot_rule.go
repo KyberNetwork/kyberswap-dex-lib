@@ -13,7 +13,9 @@ import (
 // pusher, [160-190] the desk epoch D, [224] stopped, [225-255] the block of the stop; slot 2 the registry and slot 3
 // the word key. Only the front's ops write slots 1-3. Pair slot i (the listing's word index, 0-255) has a quote word
 // at quoteWordBase + i, which has the stamp at bits 0-31, and a firm word at firmWordBase + i, which counts only where
-// the quote word's bit 205 is set.
+// the quote word's bit 205 is set. On the second generation's desk (ladderDesk) the quote word holds the 128-bit quote
+// at bits 64-191 and its version at 192-206, so its firm bit is 252 (PropAMMDesk: [252] firm state in the firm word);
+// its slots, stamp, desk epoch and desk word are the live desk's.
 const (
 	deskWordSlot  = 1
 	quoteWordBase = 0x100
@@ -22,9 +24,11 @@ const (
 	// the desk word's bits (the desk contract's slot 1, not the front's deskOf record, whose stop sits at bit 192)
 	deskEpochLo, deskEpochBits = 160, 31
 	deskStoppedBit             = 224
-	// the quote word's bits: the desk epoch it was written under, and the firm state
+	// the quote word's bits: the desk epoch it was written under, and the firm state (the live desk's, the second
+	// generation's)
 	quoteEpochLo, quoteEpochBits = 32, 31
 	quoteFirmBit                 = 205
+	ladderFirmBit                = 252
 )
 
 // binding is where a listing sits in its front: its id and, from its doorView, the desk it is bound to (0: none) and
@@ -61,6 +65,9 @@ type listingSlots struct {
 
 	headFirm      common.Hash
 	headFirmKnown bool
+
+	// ladder: the desk contract is the second generation's (ladderDesk), whose quote word keeps its firm bit at 252
+	ladder bool
 }
 
 // owns is whether slot is one of the listing's own, given the quote word the answer holds for it: its quote word, or
@@ -70,12 +77,21 @@ func (l listingSlots) owns(slot common.Hash, quote common.Hash) bool {
 		return true
 	}
 	if slot == l.firmAt {
-		return firm(quote)
+		return l.firm(quote)
 	}
 	return false
 }
 
-// firm is whether a quote word has the firm bit.
+// firm is whether a quote word of the listing's desk contract has the firm bit: 205 on the live desk, 252 on the
+// second generation's.
+func (l listingSlots) firm(quote common.Hash) bool {
+	if l.ladder {
+		return new(big.Int).SetBytes(quote[:]).Bit(ladderFirmBit) == 1
+	}
+	return firm(quote)
+}
+
+// firm is whether a live desk's quote word has the firm bit.
 func firm(quote common.Hash) bool {
 	return new(big.Int).SetBytes(quote[:]).Bit(quoteFirmBit) == 1
 }
@@ -140,7 +156,8 @@ func (r deskRule) slots(front common.Address, b binding, holder any) (listingSlo
 		return listingSlots{}, false
 	}
 	quote, firm := pairSlot(quoteWordBase, b.wordIndex), pairSlot(firmWordBase, b.wordIndex)
-	return listingSlots{account: *cell, slots: []common.Hash{quote, firm}, stampAt: quote, firmAt: firm}, true
+	return listingSlots{account: *cell, slots: []common.Hash{quote, firm}, stampAt: quote, firmAt: firm,
+		ladder: ladderDesk(r.cellHash)}, true
 }
 
 // deskWord is the account and slot the head's desk word is read from for a listing bound to desk.

@@ -128,8 +128,8 @@ func (a *answer) covers(l listingSlots, carryLife bool) (ok, carried bool) {
 	}
 	// a firm quote the answer gives no firm word for takes the head's: it counts only where the head's quote word is
 	// of the desk's epoch and firm too
-	if _, wroteFirm := acct.StateDiff[l.firmAt]; firm(w) && !wroteFirm {
-		if !l.headKnown || !firm(l.headQuote) || !l.fresh(l.headQuote) {
+	if _, wroteFirm := acct.StateDiff[l.firmAt]; l.firm(w) && !wroteFirm {
+		if !l.headKnown || !l.firm(l.headQuote) || !l.fresh(l.headQuote) {
 			return false, false
 		}
 	}
@@ -949,7 +949,7 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 	}
 	// a call that answered something else is left zero, as the head read's own unpacking leaves it
 	if h.result[0] {
-		_ = frontABI.UnpackIntoInterface(&h.view, "doorView", rets[0])
+		_ = unpackView(rets[0], &h.view)
 	}
 	for i := range h.balances {
 		h.balances[i] = unpackUint(&abi.Erc20ABI, "balanceOf", rets[1+i])
@@ -1005,8 +1005,8 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		cacheable = true
 	} else {
 		resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).
-			AddCall(&ethrpc.Call{ABI: frontABI, Target: se.Front, Method: "doorView",
-				Params: []any{big.NewInt(int64(se.Listing))}}, []any{&bf.at}).
+			AddCall(&ethrpc.Call{ABI: frontABI, UnpackABI: viewABIs, Target: se.Front, Method: "doorView",
+				Params: []any{big.NewInt(int64(se.Listing))}}, []any{&bf.at, &bf.at}).
 			TryBlockAndAggregate()
 		if err != nil {
 			return nil, false, err
@@ -1145,7 +1145,7 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 		return false, err
 	}
 	bf.block, bf.multicall = block, multicall
-	bf.atOK = rets[0] != nil && frontABI.UnpackIntoInterface(&bf.at, "doorView", rets[0]) == nil
+	bf.atOK = unpackView(rets[0], &bf.at)
 	if !bf.atOK {
 		bf.at = doorViewOut{}
 	}
