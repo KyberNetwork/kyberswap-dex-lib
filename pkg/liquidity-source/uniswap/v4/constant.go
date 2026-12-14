@@ -28,7 +28,7 @@ var (
 		valueobject.ChainIDBSC:             common.HexToAddress("0x28e2Ea090877bF75740558f6BFB36A5ffeE9e9dF"),
 		valueobject.ChainIDEthereum:        common.HexToAddress("0x000000000004444c5dc75cB358380D2e3dE08A90"),
 		valueobject.ChainIDMonad:           common.HexToAddress("0x188d586Ddcf52439676Ca21A244753fA19F9Ea8e"),
-		valueobject.ChainIDMegaETH:         common.HexToAddress("0x58DD83c317B03e6eBD72C3e912adF60a8e97Aa95"),
+		valueobject.ChainIDMegaETH:         common.HexToAddress("0xaCB7e78fa05D562e0A5D3089ec896D57D057d38E"),
 		valueobject.ChainIDOptimism:        common.HexToAddress("0x9a13F98Cb987694C9F086b1F5eB990EeA8264Ec3"),
 		valueobject.ChainIDPolygon:         common.HexToAddress("0x67366782805870060151383F4BbFF9daB53e5cD6"),
 		valueobject.ChainIDRobinhood:       common.HexToAddress("0x8366a39cc670b4001a1121b8f6a443a643e40951"),
