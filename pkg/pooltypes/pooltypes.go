@@ -149,6 +149,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/mimswap"
 	miromigrator "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/miro-migrator"
 	mkrsky "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/mkr-sky"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/monolith"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/mooniswap"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nabla"
 	nadfun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nad-fun"
@@ -459,6 +460,7 @@ type Types struct {
 	HyperAMM                   string
 	Ghost                      string
 	MimSwap                    string
+	Monolith                   string
 	Mooniswap                  string
 	InfinityPools              string
 	Brownfi                    string
@@ -735,6 +737,7 @@ var (
 		HyperAMM:                   hyperamm.DexType,
 		Ghost:                      ghost.DexType,
 		MimSwap:                    mimswap.DexType,
+		Monolith:                   monolith.DexType,
 		Mooniswap:                  mooniswap.DexType,
 		InfinityPools:              infinitypools.DexType,
 		Brownfi:                    brownfi.DexType,
