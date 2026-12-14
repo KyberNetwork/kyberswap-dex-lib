@@ -129,18 +129,23 @@ func reverseRead(dirs []direction, walks []walk, k int) int {
 	return -1
 }
 
-// readHeldLegs reads the pool's request (pairRequest) for each direction whose output a live venue holding a
-// minimum position lends where no walk of its pair read it, as a walk reads it only past a tier-labelled probe: the
-// legs and the band its guard (keepHeld) and its charge take. One batch at the refresh block, each at the ask of
-// the direction's first probe priced or clipped paying at least dustOut. A read the pool refuses, or answers in
-// another size, leaves the legs unread, and the guard then publishes nothing of the direction.
+// readHeldLegs reads the pool's request (pairRequest) for each direction whose pair no walk read it of, as a walk
+// reads it only past a tier-labelled probe, so a pair the curve alone prices reads none: the legs its charge takes
+// (what the pool frees before a draw, each token's debt, whether a repay is certain), without which a fill that
+// borrows or repays is charged the least of every path, and, where a live venue holding a minimum position lends the
+// direction's output, the legs and the band its guard (keepHeld) takes. One read a pair: a direction whose reverse
+// was read takes its words, swapped. One batch at the refresh block, each at the ask of the direction's first probe
+// priced or clipped paying at least dustOut. A read the pool refuses, or answers in another size, leaves the legs
+// unread: the charge then takes the least of the paths, and the guard publishes nothing of the direction.
 func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poolState, dirs []direction,
 	walks []walk, overrides map[common.Address]gethclient.OverrideAccount) ([]pairWords, error) {
 	legs := make([]pairWords, len(dirs))
+	asked := make([]bool, len(dirs))
 	var batch []eth.BatchCall
 	var keep []func(callAnswer)
 	for k, d := range dirs {
-		if d.heldOut == nil || legsRead(walks[k].words) || reverseRead(dirs, walks, k) >= 0 {
+		if legsRead(walks[k].words) || reverseRead(dirs, walks, k) >= 0 ||
+			reverseIndex(dirs, k, func(m int) bool { return asked[m] }) >= 0 {
 			continue
 		}
 		at := slices.IndexFunc(walks[k].probes, func(p sampled) bool { return live(p) && p.out.Cmp(dust) >= 0 })
@@ -152,6 +157,7 @@ func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poo
 		if err != nil {
 			return nil, err
 		}
+		asked[k] = true
 		batch = append(batch, eth.BatchCall{To: poolAddr, Data: data})
 		keep = append(keep, func(a callAnswer) {
 			if len(a.ret) == 32*requestWords {
@@ -159,7 +165,28 @@ func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poo
 			}
 		})
 	}
-	return legs, t.keep(ctx, batch, keep, st.block, overrides)
+	if err := t.keep(ctx, batch, keep, st.block, overrides); err != nil {
+		return legs, err
+	}
+	for k := range dirs {
+		if asked[k] {
+			continue
+		}
+		if m := reverseIndex(dirs, k, func(m int) bool { return asked[m] && legsRead(legs[m]) }); m >= 0 {
+			legs[k] = swapLegs(legs[m])
+		}
+	}
+	return legs, nil
+}
+
+// reverseIndex is the direction of dirs reversing dirs[k] for which of holds, or -1.
+func reverseIndex(dirs []direction, k int, of func(m int) bool) int {
+	for m, e := range dirs {
+		if e.in == dirs[k].out && e.out == dirs[k].in && of(m) {
+			return m
+		}
+	}
+	return -1
 }
 
 // walks is the sampler's answer, or the plain path's where the config disables the sampler, the node has refused it

@@ -143,10 +143,14 @@ func replayNode(t *testing.T, fx *forkFixture, block uint64) *node {
 		accountABI.Methods["minimumDebt"].ID
 	older := map[string]bool{string(actions): !recordedAt(actions), string(caps): !recordedAt(caps),
 		string(minimum): !recordedAt(minimum)}
+	// the fixtures were recorded while the tracker read the request of no pair a walk had not read it of but where a
+	// venue holding a minimum position lends the output: a read of another pair's request, which none recorded,
+	// answers as refused, leaving its legs unread as they were when recorded
+	request := poolABI.Methods["pairRequest"].ID
 	n := newNode(t, block, func(from, to common.Address, data []byte) (bool, []byte) {
 		key := callKey(from, to, data)
 		r, ok := nearCall(fx.Calls, key)
-		if !ok && len(data) >= 4 && older[string(data[:4])] {
+		if !ok && len(data) >= 4 && (older[string(data[:4])] || bytes.Equal(data[:4], request)) {
 			if bytes.Equal(data[:4], caps) {
 				return true, make([]byte, 32)
 			}

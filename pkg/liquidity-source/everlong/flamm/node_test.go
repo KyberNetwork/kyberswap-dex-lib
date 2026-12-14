@@ -1254,7 +1254,8 @@ func TestTrackerCountsNoPoolErrorAsARefusal(t *testing.T) {
 }
 
 // The requests a refresh sends, sequentially: at a pool's first refresh the gate's multicall, the front check, the
-// pricer's code and its params(), the Router's venues and the sampler; after it, the code and row are cached.
+// pricer's code and its params(), the Router's venues and the sampler; after it, the code and row are cached. A pair
+// whose walks read no request (the curve alone prices it) has the tracker read it, one request more.
 func TestTrackerCountsItsRequestsPerRefresh(t *testing.T) {
 	curve := func() (*world, *fakePool) { w := testWorld(); return w, w.pools[common.HexToAddress(poolX)] }
 	for name, tc := range map[string]struct {
@@ -1263,13 +1264,14 @@ func TestTrackerCountsItsRequestsPerRefresh(t *testing.T) {
 		first, warm int
 		why         string
 	}{
-		"the sampler": {world: curve, first: 7, warm: 5,
-			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the sampler"},
+		"the sampler": {world: curve, first: 8, warm: 6,
+			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the sampler, " +
+				"the request no walk read"},
 		"the sampler, tier-labelled": {world: tierWorld, first: 7, warm: 5,
 			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the sampler"},
-		"the plain path": {world: curve, disable: true, first: 7, warm: 5,
+		"the plain path": {world: curve, disable: true, first: 8, warm: 6,
 			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the probes " +
-				"in one batch"},
+				"in one batch, the request no walk read"},
 		"the plain path, tier-labelled": {world: tierWorld, disable: true, first: 9, warm: 7,
 			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the probes " +
 				"in one batch, the request reads and the probes above in a second, levState on the buy in a third"},
