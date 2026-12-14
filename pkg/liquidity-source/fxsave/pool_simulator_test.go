@@ -66,7 +66,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	sim := newSim(t, livePrice)
-	original := sim.CloneState()
+	original := sim.CloneState().(*PoolSimulator)
 	quote := func(s pool.IPoolSimulator, token, amount string) (*pool.CalcAmountOutResult, pool.TokenAmount) {
 		in := pool.TokenAmount{Token: token, Amount: bignumber.NewBig(amount)}
 		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: fxSave})
@@ -83,12 +83,26 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		want, _ := new(big.Float).SetInt(bignumber.NewBig(step.out)).Float64()
 		got, _ := res.TokenAmountOut.Amount.Float64()
 		assert.InEpsilon(t, want, got, 1e-7)
+		// deposits keep both share prices, so assert the state itself, not only the next quote
+		shares := res.SwapInfo.(SwapInfo).Shares.ToBig()
+		want4 := fields(sim)
+		idx := sim.GetTokenIndex(step.token) // 0: yield, 1: stable
+		want4[idx] = new(big.Int).Add(want4[idx], in.Amount)
+		want4[2].Add(want4[2], shares)
+		want4[3].Add(want4[3], res.TokenAmountOut.Amount)
+		want4[4].Add(want4[4], shares)
 		sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
 			SwapInfo: res.SwapInfo})
+		assert.Equal(t, want4, fields(sim))
 	}
 
-	res, _ := quote(original, usdc, "1000000")
-	assert.Equal(t, "879656858669099743", res.TokenAmountOut.Amount.String(), "clone must keep its state")
+	assert.Equal(t, fields(newSim(t, livePrice)), fields(original), "clone must keep its state")
+}
+
+// fields lists the mutable state in order: yield, stable, baseSupply, saveSupply, saveAssets.
+func fields(s *PoolSimulator) []*big.Int {
+	return []*big.Int{s.YieldBalance.ToBig(), s.StableBalance.ToBig(), s.BaseSupply.ToBig(),
+		s.SaveSupply.ToBig(), s.SaveAssets.ToBig()}
 }
 
 func TestPoolSimulator_DepositClosed(t *testing.T) {
