@@ -43,18 +43,25 @@ func (t *PoolTracker) track(
 		bbo      bboRes
 		reserves reservesRes
 		params   paramsRes
+		spotPx   uint64
+		static   StaticExtra
 	)
+	if err := json.Unmarshal([]byte(p.StaticExtra), &static); err != nil {
+		return p, err
+	}
 
 	req := t.client.R().SetContext(ctx).SetOverrides(overrides)
 	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: p.Address, Method: "coreBbo"}, []any{&bbo})
 	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: p.Address, Method: "getReserves"}, []any{&reserves})
 	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: p.Address, Method: "params"}, []any{&params})
+	req.AddCall(&ethrpc.Call{ABI: spotPxABI, Target: spotPxPrecompile, Params: []any{static.SpotIndex}},
+		[]any{&spotPx})
 
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
 		return p, err
 	}
-	if len(resp.Result) != 3 || !resp.Result[0] || !resp.Result[1] || !resp.Result[2] {
+	if len(resp.Result) != 4 || !resp.Result[0] || !resp.Result[1] || !resp.Result[2] || !resp.Result[3] {
 		return p, ErrInvalidState
 	}
 	if bbo.Bid == nil || bbo.Ask == nil || reserves.Reserve0 == nil || reserves.Reserve1 == nil {
@@ -71,6 +78,9 @@ func (t *PoolTracker) track(
 		SkewMax:        params.SkewMax,
 		ImpactSlope:    params.ImpactSlope,
 		Paused:         params.Paused,
+		SpotPx:         spotPx,
+		MaxDev:         params.MaxDev,
+		SkipSpotCheck:  params.SkipSpotCheck,
 	})
 	if err != nil {
 		return p, err

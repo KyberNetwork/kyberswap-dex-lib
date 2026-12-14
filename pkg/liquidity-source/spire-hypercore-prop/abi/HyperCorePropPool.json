@@ -1,6 +1,7 @@
 [
   {"type":"function","name":"token0","inputs":[],"outputs":[{"name":"","type":"address"}],"stateMutability":"view"},
   {"type":"function","name":"token1","inputs":[],"outputs":[{"name":"","type":"address"}],"stateMutability":"view"},
+  {"type":"function","name":"spotIndex","inputs":[],"outputs":[{"name":"","type":"uint32"}],"stateMutability":"view"},
   {"type":"function","name":"pxDen","inputs":[],"outputs":[{"name":"","type":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"coreBbo","inputs":[],"outputs":[{"name":"bid","type":"uint256"},{"name":"ask","type":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"getReserves","inputs":[],"outputs":[{"name":"reserve0","type":"uint256"},{"name":"reserve1","type":"uint256"}],"stateMutability":"view"},

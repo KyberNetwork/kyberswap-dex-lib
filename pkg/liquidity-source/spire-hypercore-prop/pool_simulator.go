@@ -30,6 +30,7 @@ type PoolSimulator struct {
 	skewMax        uint64
 	impactSlope    uint64
 	paused         bool
+	spotDeviated   bool
 }
 
 var _ = pool.RegisterFactory(DexType, NewPoolSimulator)
@@ -86,7 +87,24 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 	sim.skewMax = uint64(extra.SkewMax)
 	sim.impactSlope = uint64(extra.ImpactSlope)
 	sim.paused = extra.Paused
+	sim.spotDeviated = !extra.SkipSpotCheck && spotDeviated(&sim.bid, &sim.ask, extra.SpotPx, extra.MaxDev)
 	return sim, nil
+}
+
+// spotDeviated mirrors HyperCorePropPool._checkSpot: |mid - spotPx| / spotPx > maxDev (pips).
+func spotDeviated(bid, ask *uint256.Int, spotPx uint64, maxDev uint16) bool {
+	if spotPx == 0 {
+		return true
+	}
+	var mid2, px2, t uint256.Int
+	mid2.Add(bid, ask)
+	px2.Lsh(px2.SetUint64(spotPx), 1)
+	if mid2.Gt(&px2) {
+		mid2.Sub(&mid2, &px2)
+	} else {
+		mid2.Sub(&px2, &mid2)
+	}
+	return mid2.Mul(&mid2, pipsU).Gt(t.Mul(&px2, t.SetUint64(uint64(maxDev))))
 }
 
 // CloneState is a value copy: UpdateBalance only writes the reserves array, never Info.Reserves in place.
@@ -157,6 +175,9 @@ func (s *PoolSimulator) quote(out, amtIn *uint256.Int, inIdx int, h uint64) erro
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	if s.paused {
 		return nil, ErrPaused
+	}
+	if s.spotDeviated {
+		return nil, ErrSpotDeviation
 	}
 	inIdx := s.GetTokenIndex(params.TokenAmountIn.Token)
 	outIdx := s.GetTokenIndex(params.TokenOut)

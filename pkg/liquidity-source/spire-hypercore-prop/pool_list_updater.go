@@ -59,23 +59,25 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadata []byte) ([]
 
 	tokens := make([][2]common.Address, len(addresses))
 	pxDens := make([]*big.Int, len(addresses))
+	spotIndexes := make([]uint32, len(addresses))
 	req := u.client.R().SetContext(ctx)
 	for i, address := range addresses {
 		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: address, Method: "token0"}, []any{&tokens[i][0]})
 		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: address, Method: "token1"}, []any{&tokens[i][1]})
 		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: address, Method: "pxDen"}, []any{&pxDens[i]})
+		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: address, Method: "spotIndex"}, []any{&spotIndexes[i]})
 	}
 	resp, err := req.TryAggregate()
 	if err != nil {
 		return nil, metadata, err
 	}
-	if len(resp.Result) != len(addresses)*3 {
+	if len(resp.Result) != len(addresses)*4 {
 		return nil, metadata, ErrInvalidState
 	}
 
 	var pools []entity.Pool
 	for i, address := range addresses {
-		if !resp.Result[3*i] || !resp.Result[3*i+1] || !resp.Result[3*i+2] {
+		if !resp.Result[4*i] || !resp.Result[4*i+1] || !resp.Result[4*i+2] || !resp.Result[4*i+3] {
 			continue
 		}
 		pair := tokens[i]
@@ -83,7 +85,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadata []byte) ([]
 			pxDens[i] == nil || pxDens[i].Sign() <= 0 {
 			continue
 		}
-		staticExtra, err := json.Marshal(StaticExtra{PxDen: pxDens[i].String()})
+		staticExtra, err := json.Marshal(StaticExtra{PxDen: pxDens[i].String(), SpotIndex: spotIndexes[i]})
 		if err != nil {
 			return nil, metadata, err
 		}

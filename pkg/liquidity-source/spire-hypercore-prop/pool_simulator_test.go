@@ -26,6 +26,7 @@ func makeTestPool(t *testing.T, extra Extra, r0, r1 string) entity.Pool {
 	t.Helper()
 	se, err := json.Marshal(StaticExtra{PxDen: "1000000000000000000"})
 	require.NoError(t, err)
+	extra.SpotPx, extra.MaxDev = (extra.Bid+extra.Ask)/2, 5000
 	ex, err := json.Marshal(extra)
 	require.NoError(t, err)
 	return entity.Pool{
@@ -71,7 +72,7 @@ func TestCalcAmountOut_BothDirectionsAndUpdateBalance(t *testing.T) {
 		TokenOut:      testWHYPE,
 	})
 	require.NoError(t, err)
-	require.True(t, res1.TokenAmountOut.Amount.Sign() > 0)
+	require.Equal(t, "1723701097328854683", res1.TokenAmountOut.Amount.String())
 
 	// CloneState + UpdateBalance updates reserves without mutating original
 	cloned := sim.CloneState()
@@ -99,6 +100,32 @@ func TestCalcAmountOut_PausedAndErrors(t *testing.T) {
 	require.ErrorIs(t, err, ErrPaused)
 }
 
+// At spotPx 57_715_000 and maxDev 5000 pips the chain tolerates |mid2 - 2px| <= 577_150.
+func TestCalcAmountOut_SpotDeviation(t *testing.T) {
+	ep := makeTestPool(t, Extra{Bid: 58_000_000, Ask: 58_010_000}, "100000000000000000000", "5800000000")
+	for _, tc := range []struct {
+		spotPx uint64
+		skip   bool
+		err    error
+	}{{spotPx: 58_005_000}, {spotPx: 57_715_000, err: ErrSpotDeviation}, {spotPx: 57_715_000, skip: true},
+		{spotPx: 0, err: ErrSpotDeviation}} {
+		var extra Extra
+		require.NoError(t, json.Unmarshal([]byte(ep.Extra), &extra))
+		extra.SpotPx, extra.SkipSpotCheck = tc.spotPx, tc.skip
+		raw, err := json.Marshal(extra)
+		require.NoError(t, err)
+		p := ep
+		p.Extra = string(raw)
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		require.NoError(t, err)
+		_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: testWHYPE, Amount: big.NewInt(1e18)},
+			TokenOut:      testUSDC,
+		})
+		require.ErrorIs(t, err, tc.err)
+	}
+}
+
 // TestLiveHyperEVMParity runs when HYPEREVM_RPC is set and verifies 0-wei exact parity against live mainnet quoteExactIn().
 func TestLiveHyperEVMParity(t *testing.T) {
 	rpcURL := os.Getenv("HYPEREVM_RPC")
@@ -113,38 +140,46 @@ func TestLiveHyperEVMParity(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pools, 1)
 
-	tracker := NewPoolTracker(cfg, client)
-	tracked, err := tracker.GetNewPoolState(context.Background(), pools[0], pool.GetNewPoolStateParams{})
+	// One multicall for the tracked state and the chain's own quotes: HyperCore precompiles only serve the head.
+	amounts := []*big.Int{big.NewInt(10_000_000), big.NewInt(20_000_000_000_000_000)} // 10 USDC, 0.02 WHYPE
+	tokens := []string{testUSDC, testWHYPE}
+	onchain := make([]*big.Int, len(amounts))
+	var (
+		bbo      bboRes
+		reserves reservesRes
+		params   paramsRes
+		spotPx   uint64
+	)
+	req := client.R().SetContext(context.Background())
+	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: livePool, Method: "coreBbo"}, []any{&bbo})
+	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: livePool, Method: "getReserves"}, []any{&reserves})
+	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: livePool, Method: "params"}, []any{&params})
+	req.AddCall(&ethrpc.Call{ABI: spotPxABI, Target: spotPxPrecompile, Params: []any{uint32(107)}}, []any{&spotPx})
+	for i := range amounts {
+		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: livePool, Method: "quoteExactIn",
+			Params: []any{common.HexToAddress(tokens[i]), amounts[i]}}, []any{&onchain[i]})
+	}
+	_, err = req.Aggregate()
 	require.NoError(t, err)
 
-	// Fetch live on-chain quoteExactIn at the same head and verify exact wei match.
+	tracked, err := NewPoolTracker(cfg, client).GetNewPoolState(context.Background(), pools[0],
+		pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	extra, err := json.Marshal(Extra{Bid: bbo.Bid.Uint64(), Ask: bbo.Ask.Uint64(),
+		BaseHalfSpread: params.BaseHalfSpread, SkewMax: params.SkewMax, ImpactSlope: params.ImpactSlope,
+		Paused: params.Paused, SpotPx: spotPx, MaxDev: params.MaxDev, SkipSpotCheck: params.SkipSpotCheck})
+	require.NoError(t, err)
+	tracked.Extra = string(extra)
+	tracked.Reserves = entity.PoolReserves{reserves.Reserve0.String(), reserves.Reserve1.String()}
+
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: tracked})
 	require.NoError(t, err)
-
-	for _, tc := range []struct {
-		in, out string
-		amt     *big.Int
-	}{
-		{testUSDC, testWHYPE, big.NewInt(10_000_000)},              // 10 USDC
-		{testWHYPE, testUSDC, big.NewInt(200_000_000_000_000_000)}, // 0.2 WHYPE
-	} {
-		var onchainOut *big.Int
-		req := client.R().SetContext(context.Background())
-		req.AddCall(&ethrpc.Call{
-			ABI: poolABI, Target: tracked.Address, Method: "quoteExactIn",
-			Params: []any{common.HexToAddress(tc.in), tc.amt},
-		}, []any{&onchainOut})
-		_, err := req.Call()
-		require.NoError(t, err)
-
+	for i, amount := range amounts {
 		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: tc.amt},
-			TokenOut:      tc.out,
+			TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amount},
+			TokenOut:      tokens[1-i],
 		})
 		require.NoError(t, err)
-		// Allow <= 2bp tolerance if HyperCore BBO moved between the two consecutive RPC calls
-		diff := new(big.Int).Abs(new(big.Int).Sub(res.TokenAmountOut.Amount, onchainOut))
-		maxDiff := new(big.Int).Div(onchainOut, big.NewInt(5000))
-		require.LessOrEqual(t, diff.Cmp(maxDiff), 0, "sim=%s onchain=%s", res.TokenAmountOut.Amount, onchainOut)
+		require.Equal(t, onchain[i].String(), res.TokenAmountOut.Amount.String())
 	}
 }

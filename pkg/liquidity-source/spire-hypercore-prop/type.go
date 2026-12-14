@@ -3,7 +3,8 @@ package spirehypercoreprop
 import "math/big"
 
 type StaticExtra struct {
-	PxDen string `json:"pxDen"`
+	PxDen     string `json:"pxDen"`
+	SpotIndex uint32 `json:"spotIndex"`
 }
 
 type Extra struct {
@@ -13,6 +14,9 @@ type Extra struct {
 	SkewMax        uint16 `json:"skewMax"`
 	ImpactSlope    uint16 `json:"impactSlope"`
 	Paused         bool   `json:"paused"`
+	SpotPx         uint64 `json:"spotPx"`
+	MaxDev         uint16 `json:"maxDev"`
+	SkipSpotCheck  bool   `json:"skipSpotCheck"`
 }
 
 type PoolMeta struct {
