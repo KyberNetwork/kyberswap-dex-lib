@@ -207,6 +207,70 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
+// CalcAmountIn inverts the exact-input quote by bisection (at most 88 steps): the size impact is taken on the
+// pre-fee output, so the pool's own exact-output formula would not round-trip.
+func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	if s.paused {
+		return nil, ErrPaused
+	}
+	if s.spotDeviated {
+		return nil, ErrSpotDeviation
+	}
+	inIdx := s.GetTokenIndex(params.TokenIn)
+	outIdx := s.GetTokenIndex(params.TokenAmountOut.Token)
+	if inIdx < 0 || outIdx < 0 || inIdx == outIdx {
+		return nil, ErrInvalidToken
+	}
+	var want, lo, hi, mid, out, t uint256.Int
+	if params.TokenAmountOut.Amount == nil || params.TokenAmountOut.Amount.Sign() <= 0 ||
+		want.SetFromBig(params.TokenAmountOut.Amount) {
+		return nil, ErrInvalidAmountOut
+	}
+	h, err := s.spread(inIdx)
+	if err != nil {
+		return nil, err
+	}
+
+	// hi = the largest input the pool fills: pre-fee output below the reserve, input reserve within uint88.
+	num, den := &s.pxDen, &s.bid
+	if inIdx == 1 {
+		num, den = &s.ask, &s.pxDen
+	}
+	if s.reserves[outIdx].IsZero() {
+		return nil, ErrInsufficientLiquidity
+	}
+	hi.Mul(&s.reserves[outIdx], num) // uint88 * uint96
+	hi.Div(hi.SubUint64(&hi, 1), den)
+	if t.Sub(maxReserve, &s.reserves[inIdx]).Lt(&hi) {
+		hi.Set(&t)
+	}
+	if err := s.quote(&out, &hi, inIdx, h); err != nil {
+		return nil, err
+	}
+
+	var remaining *pool.TokenAmount
+	if out.Lt(&want) {
+		remaining = &pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: want.Sub(&want, &out).ToBig()}
+	} else {
+		// invariant: quote(hi) >= want, quote(lo) < want
+		for t.Sub(&hi, &lo).GtUint64(1) {
+			mid.Add(&lo, t.Rsh(&t, 1))
+			if s.quote(&out, &mid, inIdx, h) != nil || out.Lt(&want) {
+				lo.Set(&mid)
+			} else {
+				hi.Set(&mid)
+			}
+		}
+	}
+
+	return &pool.CalcAmountInResult{
+		TokenAmountIn:           &pool.TokenAmount{Token: params.TokenIn, Amount: hi.ToBig()},
+		RemainingTokenAmountOut: remaining,
+		Fee:                     &pool.TokenAmount{Token: params.TokenIn, Amount: bignum.ZeroBI},
+		Gas:                     defaultGas,
+	}, nil
+}
+
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	inIdx := s.GetTokenIndex(params.TokenAmountIn.Token)
 	outIdx := s.GetTokenIndex(params.TokenAmountOut.Token)

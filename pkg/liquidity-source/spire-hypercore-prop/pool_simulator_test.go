@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -124,6 +125,14 @@ func TestCalcAmountOut_SpotDeviation(t *testing.T) {
 		})
 		require.ErrorIs(t, err, tc.err)
 	}
+}
+
+func TestCalcAmountIn(t *testing.T) {
+	ep := makeTestPool(t, Extra{Bid: 58_000_000, Ask: 58_010_000, BaseHalfSpread: 80, SkewMax: 200,
+		ImpactSlope: 50_000}, "100000000000000000000", "5800000000")
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
+	require.NoError(t, err)
+	testutil.TestCalcAmountIn(t, sim)
 }
 
 // TestLiveHyperEVMParity runs when HYPEREVM_RPC is set and verifies 0-wei exact parity against live mainnet quoteExactIn().

@@ -20,6 +20,7 @@ const (
 
 var (
 	ErrInvalidToken          = errors.New("spire-hypercore-prop: invalid token")
+	ErrInvalidAmountOut      = errors.New("spire-hypercore-prop: invalid amount out")
 	ErrZeroAmountIn          = errors.New("spire-hypercore-prop: zero amount in")
 	ErrAmountInTooLarge      = errors.New("spire-hypercore-prop: amount in too large")
 	ErrInsufficientLiquidity = errors.New("spire-hypercore-prop: insufficient liquidity")
