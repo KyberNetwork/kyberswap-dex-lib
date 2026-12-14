@@ -5,6 +5,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type PoolStaticExtra struct {
@@ -17,12 +19,26 @@ type PoolStaticExtra struct {
 type PoolExtra struct {
 	IsPaused bool   `json:"isPaused"`
 	Fee      uint64 `json:"fee"`
+	// TaxInfo (tT) is the transfer tax a token charges against the pool, as tokentax.Track measured
+	// it; nil when not tracked (Config.TokenTax off) or never probed.
+	TaxInfo *tokentax.TaxInfo `json:"tT,omitempty"`
+}
+
+// SwapInfo is a taxed swap's pool-side amounts (tokentax.Taxed): the reserves move by them, not by
+// the swapper's. An untaxed swap has none.
+type SwapInfo struct {
+	EffectiveAmountIn *big.Int `json:"-"`
+	GrossAmountOut    *big.Int `json:"-"`
 }
 
 type PoolMeta struct {
 	Fee          uint64 `json:"fee"`
 	FeePrecision uint64 `json:"feePrecision"`
 	BlockNumber  uint64 `json:"blockNumber"`
+	// BuyTaxed marks a swap whose output token takes a transfer tax on leaving the pool: the quote
+	// is the output net of it, while the pool pays out the gross. An encoder must not read the
+	// difference as positive slippage.
+	BuyTaxed bool `json:"buyTaxed,omitempty"`
 }
 
 type PoolMetadata struct {

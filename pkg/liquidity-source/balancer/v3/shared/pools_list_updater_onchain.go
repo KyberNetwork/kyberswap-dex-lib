@@ -98,13 +98,15 @@ func ListFactoryPools(ctx context.Context, client *ethrpc.Client, factories []st
 // queryVault reads tokens, hook and buffer (ERC4626 wrapper) info that the subgraph would otherwise provide.
 func (u *PoolsListUpdater) queryVault(ctx context.Context, addrs []common.Address) ([]*SubgraphPool, error) {
 	vault := hexutil.Encode(Vault(u.config.ChainID, u.config.DexID).Bytes())
-	tokens := make([][]common.Address, len(addrs))
+	// getPoolTokenInfo also returns each token's rate provider, which the rate provider
+	// allowlist (RequireReviewedRateProvider) checks.
+	infos := make([]poolTokenInfo, len(addrs))
 	hooks := make([]HooksConfigRPC, len(addrs))
 	req := u.ethrpcClient.R().SetContext(ctx)
 	for i, addr := range addrs {
 		params := []any{addr}
-		req.AddCall(&ethrpc.Call{ABI: VaultExplorerABI, Target: vault, Method: "getPoolTokens", Params: params},
-			[]any{&tokens[i]})
+		req.AddCall(&ethrpc.Call{ABI: VaultExplorerABI, Target: vault, Method: "getPoolTokenInfo", Params: params},
+			[]any{&infos[i]})
 		req.AddCall(&ethrpc.Call{ABI: VaultExplorerABI, Target: vault, Method: VaultMethodGetHooksConfig, Params: params},
 			[]any{&hooks[i]})
 	}
@@ -113,7 +115,7 @@ func (u *PoolsListUpdater) queryVault(ctx context.Context, addrs []common.Addres
 	}
 
 	// A token with a buffer is an ERC4626 wrapper; getBufferAsset returns its underlying, or zero.
-	allTokens := lo.Uniq(lo.Flatten(tokens))
+	allTokens := lo.Uniq(lo.FlatMap(infos, func(info poolTokenInfo, _ int) []common.Address { return info.Tokens }))
 	assets := make([]common.Address, len(allTokens))
 	req = u.ethrpcClient.R().SetContext(ctx)
 	for i, token := range allTokens {
@@ -136,8 +138,11 @@ func (u *PoolsListUpdater) queryVault(ctx context.Context, addrs []common.Addres
 			// Only the pool itself (reCLAMM) is a supported hook contract here.
 			pool.Hook.Type = lo.Ternary(hook == addr, ReClammHookType, HookTypeUnknown)
 		}
-		for _, token := range tokens[i] {
+		for j, token := range infos[i].Tokens {
 			t := SubgraphToken{Address: hexutil.Encode(token[:])}
+			if j < len(infos[i].TokenInfo) {
+				t.PriceRateProvider = hexutil.Encode(infos[i].TokenInfo[j].RateProvider[:])
+			}
 			if asset := assetOf[token]; asset != valueobject.AddrZero {
 				t.CanUseBufferForSwaps = true
 				t.UnderlyingToken.Address = hexutil.Encode(asset[:])
@@ -147,4 +152,12 @@ func (u *PoolsListUpdater) queryVault(ctx context.Context, addrs []common.Addres
 		pools[i] = pool
 	}
 	return pools, nil
+}
+
+// poolTokenInfo is the output of Vault.getPoolTokenInfo.
+type poolTokenInfo struct {
+	Tokens                   []common.Address
+	TokenInfo                []TokenInfo
+	BalancesRaw              []*big.Int
+	LastBalancesLiveScaled18 []*big.Int
 }

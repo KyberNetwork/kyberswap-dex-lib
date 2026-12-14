@@ -128,5 +128,21 @@
       "pkg/util/ephemeral/contracts/libraries/ReturnGas.sol": "28eb4669ec8cf62940bbb2b1fc0cbd3508981317a1b59754694063fd1b4ae0f1",
       "pkg/util/ephemeral/contracts/liquiditybook/v21/LiquidityBookV21Lens.sol": "5e292bd67ed6ed0277c9a9cdb2069504ae61d921444477cb73dcaf7acb633d6f"
     }
+  },
+  "pkg/util/tokentax/abi/token_tax_probe.json": {
+    "contract": "TokenTaxProbe",
+    "sha256": "5299c3e783671e88b04f17849c2507e73bcaeb7d09c637bcc22a497fbd183a1d",
+    "sources": {
+      "pkg/util/ephemeral/contracts/foundry.toml": "bd03126b1f48821cef861a346d2c4ac11244bfda19e52d68ca770ccafff83a7e",
+      "pkg/util/ephemeral/contracts/tokentax/TokenTaxProbe.sol": "bd6a92258a9fb761ceec111f918d0a60f06be4055ea636a12e2591f6f49dcc6e"
+    }
+  },
+  "pkg/util/tokentax/abi/token_tax_probe_mock.json": {
+    "contract": "TokenTaxProbeMock",
+    "sha256": "0b15583032b66c5820b6ab0c5b681bc20ea50a063d1414cda46f7295447d0636",
+    "sources": {
+      "pkg/util/ephemeral/contracts/foundry.toml": "bd03126b1f48821cef861a346d2c4ac11244bfda19e52d68ca770ccafff83a7e",
+      "pkg/util/ephemeral/contracts/tokentax/TokenTaxProbeMock.sol": "5c80484853e75bf52ba649297bf124bf131dc854d7fb89c69dbe7f47786844f8"
+    }
   }
 }

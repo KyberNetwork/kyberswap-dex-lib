@@ -38,9 +38,10 @@ func TestStatelessPoolsAreScheduled(t *testing.T) {
 	fromFactory := entity.Pool{Extra: `{"sqrtPriceX96":79228162514264337593543950336,"tick":0}`, StaticExtra: noHook}
 	tracked := entity.Pool{Extra: `{"liquidity":5,"sqrtPriceX96":79228162514264337593543950336}`, StaticExtra: noHook}
 
-	lens := NewPoolTracker(&Config{
+	lens, err := NewPoolTracker(&Config{
 		UseLens:   true,
 		LensGuard: ephemeral.GuardConfig{CooldownSecs: 30}}, nil, nil)
+	require.NoError(t, err)
 	before := NowFn()
 	at := lens.NextBootstrapAt(fromFactory)
 	assert.GreaterOrEqual(t, at, before)
@@ -54,7 +55,9 @@ func TestStatelessPoolsAreScheduled(t *testing.T) {
 	assert.Zero(t, lens.NextBootstrapAt(tracked))
 	assert.Zero(t, lens.NextUpdateAt(fromFactory), "the hook's schedule is apart from the lens's")
 
-	assert.Zero(t, NewPoolTracker(&Config{}, nil, nil).NextBootstrapAt(fromFactory))
+	plain, err := NewPoolTracker(&Config{}, nil, nil)
+	require.NoError(t, err)
+	assert.Zero(t, plain.NextBootstrapAt(fromFactory))
 }
 
 // TestWithStateTakesTheHooksExchange: the hook names the pool's exchange, and the pool withState
