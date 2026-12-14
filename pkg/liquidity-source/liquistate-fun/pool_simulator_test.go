@@ -96,7 +96,6 @@ func TestBuy_MatchesQuoteBuy(t *testing.T) {
 		assert.True(t, si.IsBuy)
 		assert.False(t, si.NewGraduated)
 		assert.Equal(t, pocCurve, si.Curve)
-		assert.Equal(t, poc, si.Coin)
 		assert.Equal(t, c.newQuote, si.NewRealQuote.Dec())
 		assert.Equal(t, c.newToken, si.NewTokenReserve.Dec())
 	}

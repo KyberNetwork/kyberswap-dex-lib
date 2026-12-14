@@ -102,7 +102,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidAmount
 	}
 
-	swapInfo := &SwapInfo{IsBuy: indexIn == 0, Curve: p.Info.Address, Coin: p.coin}
+	swapInfo := &SwapInfo{IsBuy: indexIn == 0, Curve: p.Info.Address}
 	var amountOut, fee, nextQuote, nextToken uint256.Int
 	gas := p.gas.Sell
 	if swapInfo.IsBuy {
@@ -216,7 +216,6 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 func (p *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	return PoolMeta{
 		Curve:           p.Info.Address,
-		Coin:            p.coin,
 		ApprovalAddress: p.GetApprovalAddress(tokenIn, tokenOut),
 		IsBuy:           p.GetTokenIndex(tokenOut) == 1,
 		BlockNumber:     p.Info.BlockNumber,

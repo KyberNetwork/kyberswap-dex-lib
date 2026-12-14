@@ -33,11 +33,10 @@ type Extra struct {
 }
 
 // SwapInfo is what CalcAmountOut hands UpdateBalance, and what aggregator-encoding reads to build
-// the call.
+// the call. The adapter's data is abi.encode(curve) only: it picks buy or sell from tokenIn.
 type SwapInfo struct {
 	IsBuy bool   `json:"isBuy"`
 	Curve string `json:"curve"`
-	Coin  string `json:"coin"`
 
 	NewRealQuote    *uint256.Int `json:"-"`
 	NewTokenReserve *uint256.Int `json:"-"`
@@ -46,9 +45,9 @@ type SwapInfo struct {
 	NewGraduated bool `json:"-"`
 }
 
+// PoolMeta is exposed to encoding so it can build the executor calldata, which is abi.encode(curve).
 type PoolMeta struct {
 	Curve           string `json:"curve"`
-	Coin            string `json:"coin"`
 	ApprovalAddress string `json:"approvalAddress"`
 	IsBuy           bool   `json:"isBuy"`
 	BlockNumber     uint64 `json:"blockNumber"`
