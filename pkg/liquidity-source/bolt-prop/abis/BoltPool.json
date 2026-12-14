@@ -1,0 +1,103 @@
+[
+  {
+    "type": "function",
+    "name": "getPools",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address[]"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "getQuoteTokens",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address[]"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "getBaseReserve",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "getConfig",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "adminAddress",
+        "type": "address"
+      },
+      {
+        "name": "baseToken",
+        "type": "address"
+      },
+      {
+        "name": "oracleAddress",
+        "type": "address"
+      },
+      {
+        "name": "swapFeesAddress",
+        "type": "address"
+      },
+      {
+        "name": "protocolFeeRecipientAddress",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "simulateSwap",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "quoteToken",
+        "type": "address"
+      },
+      {
+        "name": "quoteIn",
+        "type": "uint256"
+      },
+      {
+        "name": "recipient",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "baseOut",
+        "type": "uint256"
+      },
+      {
+        "name": "protocolFee",
+        "type": "uint256"
+      },
+      {
+        "name": "lpFee",
+        "type": "uint256"
+      },
+      {
+        "name": "dynamicFee",
+        "type": "uint256"
+      }
+    ]
+  }
+]

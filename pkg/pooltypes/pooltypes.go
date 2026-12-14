@@ -35,6 +35,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bedrock/unieth"
 	beetsss "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/beets-ss"
 	biconomyprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/biconomy-prop"
+	boltprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bolt-prop"
 	bouncetech "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bounce-tech"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/brownfi"
 	btrprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/btr-prop"
@@ -539,6 +540,7 @@ type Types struct {
 	EfraProp                   string
 	SyntropiaProp              string
 	RhammProp                  string
+	BoltProp                   string
 	FermiProp                  string
 	Machima                    string
 	MetronomeSwap              string
@@ -820,6 +822,7 @@ var (
 		EfraProp:                   efraprop.DexType,
 		SyntropiaProp:              syntropiaprop.DexType,
 		RhammProp:                  rhammprop.DexType,
+		BoltProp:                   boltprop.DexType,
 		FermiProp:                  valueobject.ExchangeFermiProp,
 		Machima:                    machima.DexType,
 		MetronomeSwap:              metronomeswap.DexType,
