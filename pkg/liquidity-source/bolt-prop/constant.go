@@ -8,10 +8,9 @@ import (
 const (
 	DexType = "bolt-prop"
 
-	// defaultGas is the integer average of two cold pool.swap measurements on an Arbitrum fork
-	// (USDC->WETH 186578, WETH->USDC 175981) with a minimal swapCallback caller; it excludes the
-	// executor helper's own overhead. Bolt quotes 200k-250k per tx.
-	defaultGas = 181_279
+	// defaultGas is the integer average of the executeBolt frame in Tenderly sims of built routes on
+	// Arbitrum (USDC->WETH 141234, WETH->USDC 147922).
+	defaultGas = 144_578
 
 	// maxAge bounds quoting a ladder from a stalled tracker. An expired oracle price (posted every
 	// 5s, lives about 7s) already empties the ladder on the next refresh.
