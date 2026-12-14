@@ -287,6 +287,7 @@ func (t *PoolTracker) resolveHookState(
 	if result.HookExtra, err = hook.Track(ctx, hookParam); err != nil {
 		return err
 	}
+	hookParam.HookExtra = HookExtra(result.HookExtra) // what GetReserves reads is this Track's output
 	hookParam.Pool.Exchange = ExchangeOf(hook, hookParam.Cfg.DexID, hookParam.Pool.Exchange)
 
 	hookReserves, err := hook.GetReserves(ctx, hookParam)

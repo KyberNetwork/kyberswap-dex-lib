@@ -80,6 +80,32 @@ func TestResolveHookState_TrackSeesFreshPoolState(t *testing.T) {
 	assert.JSONEq(t, `{"new":true}`, string(result.HookExtra))
 }
 
+// reservesFromExtraHook reports reserves it reads from HookExtra, which Track just wrote.
+type reservesFromExtraHook struct{ *BaseHook }
+
+func (h reservesFromExtraHook) Track(context.Context, *HookParam) (json.RawMessage, error) {
+	return json.RawMessage(`{"r":["5","7"]}`), nil
+}
+
+func (h reservesFromExtraHook) GetReserves(_ context.Context, param *HookParam) (entity.PoolReserves, error) {
+	var x struct{ R entity.PoolReserves }
+	err := param.HookExtra.Unmarshal(&x)
+	return x.R, err
+}
+
+// A hook's reserves must surface in the same refresh that discovers them.
+func TestResolveHookState_GetReservesSeesTrackOutput(t *testing.T) {
+	tracker := &PoolTracker{config: &Config{}}
+	hookParam := &HookParam{Cfg: tracker.config, Pool: &entity.Pool{Address: "0xpool"}}
+	result := &FetchRPCResult{Liquidity: big.NewInt(0), TickSpacing: 60,
+		Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1 << 62), Tick: big.NewInt(0)}}
+
+	require.NoError(t, tracker.resolveHookState(context.Background(),
+		reservesFromExtraHook{&BaseHook{}}, hookParam, result, nil))
+
+	assert.Equal(t, entity.PoolReserves{"5", "7"}, result.Reserves)
+}
+
 // The tracker persists Track's output through ToExtra. If it dropped hX,
 // every hook's carried state would silently reset on each refresh.
 func TestFetchRPCResult_ToExtra_CarriesHookExtra(t *testing.T) {
