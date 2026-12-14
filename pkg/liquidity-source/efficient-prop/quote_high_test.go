@@ -15,7 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-// The second generation's vectors. Each test names its source: a test of the front's own rule
+// The front's vectors. Each test names its source: a test of the front's own rule
 // (test/propamm/ladder/LadderRule.t.sol, held to the model test/propamm/model/LadderRef.sol, at 6eb2075a4), or a case
 // worked by hand in the front's own operations (PropAMMWords.hTotal to hLeft, PropAMMFront._levelQ and _ladder,
 // PropAMMLandingCore._left), the arithmetic in its comment.
@@ -392,22 +392,22 @@ func TestQuoteHighEachStepBasePricesItsRungs(t *testing.T) {
 	assert.Len(t, seen, 4, "each base its own second level")
 }
 
-// The generation is the desk code hash a front answers: the second generation's builder and storage desks, and no
-// other (the live Ethereum and BNB Chain desk, b4f7512e, and the live Base packed desk, 0972dba2, among them).
-func TestSecondGenIsItsDeskCodeHashes(t *testing.T) {
-	assert.True(t, ladderDesk(common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")))
-	assert.True(t, ladderDesk(common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6")))
-	assert.False(t, ladderDesk(common.HexToHash("0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de")))
-	assert.False(t, ladderDesk(common.HexToHash("0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1")))
-	assert.False(t, ladderDesk(common.Hash{}))
-}
+// The refusal by name (ErrGeneration): a front is read only where its desk code hash is one of the generation's, its
+// builder desk's or its packed desk's; any other, the earlier generation's builder desk (b4f7512e) and packed desk
+// (0972dba2) among them, is refused. And its doorView answer must be exactly 25 words (IPropAMMDoorFront.DoorView at
+// 6eb2075a4, the listing's step base last) naming a step base the front answers: an answer of 24 words, of 26, or one
+// naming step base 3 is refused, never read as a listing never reserved. A 25-word answer reads whole.
+func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
+	front := "0x00000000000000000000000000000000000f0f0f"
+	for _, h := range []string{"0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07",
+		"0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6"} {
+		assert.NoError(t, generationOf(front, common.HexToHash(h)))
+	}
+	for _, h := range []string{"0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de",
+		"0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1", "0x00"} {
+		assert.ErrorIs(t, generationOf(front, common.HexToHash(h)), ErrGeneration, h)
+	}
 
-// P0-1 (IPropAMMDoorFront.DoorView at 6eb2075a4: uint8 stepPpm appended, 25 words). go-ethereum v1.17.4 reads a
-// 25-word answer with the live layout's 24 and no error (Arguments.UnpackValues and forTupleUnpack read each field at
-// its offset and never check the answer's length): every field comes out where it was, the depth words unshifted, and
-// the step base is dropped. The second generation's layout fails on a 24-word answer (toGoType: length insufficient),
-// so unpackView reads each answer by its own layout.
-func TestSecondGenViewDecodes(t *testing.T) {
 	want := DoorView{
 		PairWord: big.NewInt(0x100), Token0: common.HexToAddress("0x01"), Token1: common.HexToAddress("0x02"),
 		Pool: common.HexToAddress("0x03"), BaseIndex: 1, QuoteIndex: 2, Flags: 1, KeyEpoch: 7, Desk: 3,
@@ -415,32 +415,24 @@ func TestSecondGenViewDecodes(t *testing.T) {
 		BidFillMs: big.NewInt(11), AskFillMs: big.NewInt(12), Ticket: big.NewInt(13), Word: big.NewInt(14),
 		Depth: [4]*big.Int{big.NewInt(21), big.NewInt(22), big.NewInt(23), big.NewInt(24)}, StepPpm: 5,
 	}
-	data, err := frontLadderABI.Methods["doorView"].Outputs.Pack(want)
+	data, err := frontABI.Methods["doorView"].Outputs.Pack(want)
 	require.NoError(t, err)
-	require.Len(t, data, 25*32)
-
-	var old doorViewOut
-	require.NoError(t, frontABI.UnpackIntoInterface(&old, "doorView", data), "the live layout reads 25 words, no error")
-	assert.Zero(t, old.View.StepPpm, "and drops the step base")
-	assert.Equal(t, want.Depth, old.View.Depth, "the depth words unshifted")
-	assert.Equal(t, want.Word, old.View.Word)
-
+	require.Len(t, data, viewWords*32)
 	var got doorViewOut
-	require.True(t, unpackView(data, &got))
-	assert.Equal(t, want, got.View, "the second generation's layout reads it whole")
+	require.NoError(t, unpackView(data, &got))
+	assert.Equal(t, want, got.View, "25 words read whole")
 
-	live := want
-	live.StepPpm = 0
-	data24, err := frontABI.Methods["doorView"].Outputs.Pack(live)
-	require.NoError(t, err)
-	require.Len(t, data24, 24*32)
-	var strict doorViewOut
-	assert.Error(t, frontLadderABI.UnpackIntoInterface(&strict, "doorView", data24), "25 words asked of 24")
 	got = doorViewOut{}
-	require.True(t, unpackView(data24, &got), "the live answer, by the live layout")
-	assert.Equal(t, live, got.View)
-	assert.False(t, unpackView(data24[:23*32], &got), "a short answer is neither")
-	assert.False(t, unpackView(nil, &got), "nor is a revert")
+	assert.ErrorIs(t, unpackView(data[:24*32], &got), ErrGeneration, "24 words")
+	assert.ErrorIs(t, unpackView(append(append([]byte{}, data...), make([]byte, 32)...), &got), ErrGeneration,
+		"26 words: go-ethereum alone would read the first 25 and drop the rest")
+	assert.Equal(t, doorViewOut{}, got, "a refused answer leaves the view untouched")
+	odd := want
+	odd.StepPpm = 3
+	data, err = frontABI.Methods["doorView"].Outputs.Pack(odd)
+	require.NoError(t, err)
+	assert.ErrorIs(t, unpackView(data, &got), ErrGeneration, "a step base the front never answers")
+	assert.NoError(t, viewOf(zeroView()), "all zero: a listing never reserved")
 }
 
 // qhPairWord is a pair word whose base is token 0, with the price-unit exponent u and each side's board exponent (the
@@ -463,7 +455,7 @@ func qhBoards(bid, ask uint64) rungRead {
 // board at 12,365, 13 units past the edge (TestQuoteHighPlaceIsNetOfTheSeenReference), has 287 units of 10^4 left,
 // 2,870,000; a fresh ask of 100 x 4^1 = 400 units of 10^12, 4e14. A view whose "left" is a unit off, whose word 1 is
 // not empty, or whose step base is none the front answers is not read.
-func TestSecondGenLeftsAreTheChainsOwn(t *testing.T) {
+func TestLeftsAreTheChainsOwn(t *testing.T) {
 	h := qhHigh(qhSide{m: 300, tier: 5, rungs: 4, ref: 8}, qhSide{m: 100, x: 1, tier: 2, rungs: 3})
 	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: big.NewInt(1), StepPpm: 10,
 		Depth: [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), big.NewInt(2_870_000), bi("400000000000000")}}
@@ -490,15 +482,15 @@ func TestSecondGenLeftsAreTheChainsOwn(t *testing.T) {
 	off = v
 	off.StepPpm = 0
 	_, ok = ladderLefts(off, r)
-	assert.False(t, ok, "a live view")
+	assert.False(t, ok, "no step base")
 }
 
-// The second generation's level ends as sizes (ladderEdges) on a bid that reads no price: the word's mantissa 2 at a
+// The level ends as sizes (ladderEdges) on a bid that reads no price: the word's mantissa 2 at a
 // price-unit exponent of 36, an anchor of 2e36; offset 0; a total of 250 x 4^2 = 4,000 units of 10^0 whose first tier
 // is a fifth (800) and four rungs of 800, step 10 ppm. Level 0 takes 400 of input and each rung ceil(400 / (1 - 1e-5 j))
 // = 401: the ends are 400, 801, 1,202, 1,603 and 2,004, and the walk at each pays exactly the levels before it, one
 // unit more of input buying at the next level.
-func TestSecondGenEdgesLandOnEachLevelsEnd(t *testing.T) {
+func TestEdgesLandOnEachLevelsEnd(t *testing.T) {
 	h := qhHigh(qhSide{m: 250, x: 2, tier: 3, rungs: 4}, qhSide{m: 100, rungs: 1})
 	v := DoorView{PairWord: qhPairWord(36, 12, 0), Word: big.NewInt(1 | 2<<8), StepPpm: 10,
 		Depth: [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), big.NewInt(4_000), new(big.Int)}}
@@ -524,108 +516,85 @@ func TestSecondGenEdgesLandOnEachLevelsEnd(t *testing.T) {
 	}
 	assert.Nil(t, ladderEdges(v, 0, qhBoards(4_000, 0)), "a side with nothing left has no edge")
 	v.StepPpm = 0
-	assert.Nil(t, ladderEdges(v, 0, qhBoards(0, 0)), "nor has a live view")
+	assert.Nil(t, ladderEdges(v, 0, qhBoards(0, 0)), "nor has a view with no step base")
 }
 
-// P0-2: the live decoder reads a side's depth expiry at bits 60-91 of depth[0] (the bid's) or depth[2] (the ask's). On
-// the second generation depth[0] is the quote's high half (64 bits), so the bid's "expiry" is the ask reference's top
-// four bits, here 40 >> 3 = 5, a second of 1970, and every state on Base is stale. The second generation's state lasts
-// while its word stands (maker time plus life, less the age clock's lead) and its maker's consent stands (the
-// controls' nonce plus 14 days, the clock read at most 999 ms into a second).
-func TestSecondGenValidityIsTheWordAndTheConsent(t *testing.T) {
+// The state's validity (validUntil, PropAMMFront._evaluate): no depth word expires; a state lasts while its word
+// stands (maker time plus life, less the age clock's lead) and its maker's consent stands (the controls' nonce plus 14
+// days, the clock read at most 999 ms into a second). Worked: maker time 1.8e12 ms, an 8 s life: the word's last whole
+// second is (1.8e12 + 8,000 - 999) / 1,000; a consent ending 5 s after the maker time ends first.
+func TestValidityIsTheWordAndTheConsent(t *testing.T) {
 	makerMs := uint64(1_800_000_000_000)
 	word := new(big.Int).Lsh(new(big.Int).SetUint64(makerMs), 72)
 	word.Or(word, new(big.Int).Lsh(big.NewInt(8), 120)).Or(word, big.NewInt(1)) // an 8 s life
-	h := qhHigh(qhSide{m: 100, rungs: 1}, qhSide{m: 100, rungs: 1, ref: 40})
-	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: word, StepPpm: 10,
-		Depth: [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), big.NewInt(1_000_000), bi("100000000000000")}}
-	assert.Equal(t, uint64(4), validUntil(v, 30_000, 0, [2]bool{true, false}), "the live rule: expired in 1970")
-
+	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: word, StepPpm: 10}
 	controls := func(nonce uint64) *big.Int {
 		c := new(big.Int).Lsh(new(big.Int).SetUint64(nonce), 16)
 		return c.Or(c, big.NewInt(2)).Or(c, new(big.Int).Lsh(big.NewInt(1), 136))
 	}
 	wordEnd := (makerMs + 8_000 - 999) / 1_000
-	assert.Equal(t, wordEnd, ladderUntil(v, 30_000, 0, controls(makerMs)), "consent far off: the word's end")
+	assert.Equal(t, wordEnd, validUntil(v, 30_000, 0, controls(makerMs)), "consent far off: the word's end")
 	consentEnd := makerMs + 5_000
-	assert.Equal(t, (consentEnd-999)/1_000, ladderUntil(v, 30_000, 0, controls(consentEnd-consentMs)),
+	assert.Equal(t, (consentEnd-999)/1_000, validUntil(v, 30_000, 0, controls(consentEnd-consentMs)),
 		"consent lapsing first: its last whole second")
-	assert.Zero(t, ladderUntil(v, 30_000, 0, nil), "controls not read: no state")
+	assert.Zero(t, validUntil(v, 30_000, 0, nil), "controls not read: no state")
+	assert.Zero(t, validUntil(DoorView{Word: new(big.Int)}, 30_000, 0, controls(makerMs)), "no word: no state")
 }
 
-// P0-3: the second generation's desk (PropAMMDesk.sol, slot 0x100 + i) keeps the quote at bits 64-191, its version at
-// 192-206 and its firm state at 252. The live rule reads 205, the version's bit 13: a firm quote of version 5 reads not
-// firm and one of version 8,192 that is not firm reads firm. So the live rule takes an answer whose firm quote writes no
-// firm word (and the head's firm word it should have checked is not asked), and refuses one whose plain quote of
-// version 8,192 needs none.
-func TestSecondGenFirmBitIs252(t *testing.T) {
+// The desk's firm state (PropAMMDesk.sol, slot 0x100 + i): the quote at bits 64-191, its version at 192-206, the firm
+// state at 252. A firm quote of version 5 is firm; a plain quote of version 8,192 (its bit 205 set) is not. An answer
+// whose firm quote writes no firm word counts only where the head's own quote word is firm and of the desk's epoch,
+// unknown here: refused; the plain quote of version 8,192 needs no firm word.
+func TestFirmBitIs252(t *testing.T) {
 	const epoch, target = 7, 1_000
 	quote := func(version uint64, firmState bool) common.Hash {
 		w := new(big.Int).SetUint64(target)
 		w.Or(w, new(big.Int).Lsh(big.NewInt(epoch), quoteEpochLo))
 		w.Or(w, new(big.Int).Lsh(new(big.Int).SetUint64(version), 192))
 		if firmState {
-			w.SetBit(w, ladderFirmBit, 1)
+			w.SetBit(w, quoteFirmBit, 1)
 		}
 		return common.BigToHash(w)
 	}
 	account := common.HexToAddress("0x00000000000000000000000000000000000000dd")
-	live := listingSlots{account: account, stampAt: pairSlot(quoteWordBase, 3), firmAt: pairSlot(firmWordBase, 3),
+	l := listingSlots{account: account, stampAt: pairSlot(quoteWordBase, 3), firmAt: pairSlot(firmWordBase, 3),
 		deskWord: common.BigToHash(new(big.Int).Lsh(big.NewInt(epoch), deskEpochLo)), deskKnown: true}
-	second := live
-	second.ladder = true
-	covers := func(l listingSlots, w common.Hash) bool {
+	covers := func(w common.Hash) bool {
 		a := &answer{number: big.NewInt(target), accounts: map[common.Address]gethclient.OverrideAccount{
 			account: {StateDiff: map[common.Hash]common.Hash{l.stampAt: w}}}}
 		ok, _ := a.covers(l, false)
 		return ok
 	}
 	firmV5, plainV8192 := quote(5, true), quote(8_192, false)
-	assert.False(t, live.firm(firmV5), "the live rule misses the firm state")
-	assert.True(t, second.firm(firmV5))
-	assert.True(t, live.firm(plainV8192), "and reads the version's bit 13 as firm")
-	assert.False(t, second.firm(plainV8192))
-	assert.True(t, covers(live, firmV5), "the live rule takes a firm quote with no firm word, unchecked")
-	assert.False(t, covers(second, firmV5), "the head's firm quote must stand, and it is not read here")
-	assert.False(t, covers(live, plainV8192), "the live rule refuses a plain quote of version 8,192")
-	assert.True(t, covers(second, plainV8192))
-
-	// the rule names a desk of the second generation by its code hash
-	front := common.HexToAddress("0x00000000000000000000000000000000000f0f0f")
-	cell := common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
-	desk := deskContractOf(front, cell, 2)
-	s, ok := deskRule{cellHash: cell}.slots(front, binding{listing: 1, desk: 2, wordIndex: 3}, &desk)
-	require.True(t, ok)
-	assert.True(t, s.ladder)
-	desk = deskContractOf(front, testCellHash, 2)
-	s, ok = deskRule{cellHash: testCellHash}.slots(front, binding{listing: 1, desk: 2, wordIndex: 3}, &desk)
-	require.True(t, ok)
-	assert.False(t, s.ladder)
+	require.Equal(t, 252, quoteFirmBit)
+	assert.True(t, firm(firmV5))
+	assert.False(t, firm(plainV8192), "the version's bit 13 is no firm state")
+	assert.False(t, covers(firmV5), "a firm quote with no firm word: the head's must stand, and it is not read here")
+	assert.True(t, covers(plainV8192))
 }
 
-// P0-4: the second generation's controls hold the listing's 32-bit key epoch at bits 136-167, where the live rule reads
-// an age widening (136-155), a premium (156-175), its window and a grace; no fill reads age there
-// (PropAMMLandingCore.postControls refuses bits 168-207). Key epoch 1 reads a widening of 1 to the live rule, which,
-// where the window's blocks cannot be placed, holds each direction to its maker time's second: here the state's own.
-// The second generation's window reads no age.
-func TestSecondGenWindowReadsNoAge(t *testing.T) {
+// No level moves with age: the controls hold the listing's 32-bit key epoch at bits 136-167 (postControls refuses bits
+// 168-207), and the window reads no age field there. Where the window's blocks cannot be placed (a clock no override
+// places), each direction is blind with no hold of its own: the state stands to its end.
+func TestWindowReadsNoAge(t *testing.T) {
 	s := pinned{time: 2_000_000_000, ms: 2_000_000_000_000,
 		controls: new(big.Int).Or(big.NewInt(2), new(big.Int).Lsh(big.NewInt(1), 136))}
-	v := DoorView{Word: new(big.Int).Lsh(new(big.Int).SetUint64(s.ms-3_000), 72)}
-	// a clock no override places (BaseTime's mode): every direction's samples are blind
 	c := frontClock{ClockMode: big.NewInt(1), AgeSlackMs: big.NewInt(0)}
-	ends := [2]uint64{s.time + 5, s.time + 5}
-	w := (&PoolTracker{}).window(v, s, c, ends, printLife{})
-	for dir := range 2 {
-		require.True(t, w.blind[dir])
-		assert.Equal(t, s.time, w.cap[dir], "the live rule: held to the state's own second")
-	}
-	v.StepPpm = 10
-	w = (&PoolTracker{}).window(v, s, c, ends, printLife{})
+	w := (&PoolTracker{}).window(s, c, [2]uint64{s.time + 5, s.time + 5}, printLife{})
 	for dir := range 2 {
 		require.True(t, w.blind[dir])
 		assert.Zero(t, w.cap[dir], "no age, no hold: the state stands to its end")
+		assert.Equal(t, s.time+5, w.end[dir])
 	}
+}
+
+// applied is the simulator after the fill of amountIn it quoted res for.
+func applied(sim *PoolSimulator, in string, amountIn *big.Int, res *pool.CalcAmountOutResult) {
+	sim.UpdateBalance(pool.UpdateBalanceParams{
+		TokenAmountIn:  pool.TokenAmount{Token: in, Amount: amountIn},
+		TokenAmountOut: *res.TokenAmountOut,
+		SwapInfo:       res.SwapInfo,
+	})
 }
 
 // qhSim is a simulator of the test pool (WETH token 0, the base; USDC token 1) on state e, fresh.
@@ -640,19 +609,14 @@ func qhSim(t *testing.T, e Extra) (*PoolSimulator, error) {
 	return NewPoolSimulator(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 }
 
-// P0-5, worked: the live rule proves a later fill where a side's depth version (bits 0-3 of depth[0] for the bid)
-// reads 1. On the second generation that is the bid total's mantissa mod 16: a mantissa of 65 reads 1, one in sixteen.
-// It then prices the later fill from the input's board unit (here 10^12 wei, a base no listed quote asset), where the
-// front moves the board by each fill's OUTPUT rounded up to the output's board unit (10^4 of USDC, a listed quote
-// asset). The bid: 0.5 USDC a token (anchor 5e23), its whole tier a total of 65 x 4^2 = 1,040 units, 10,400,000 USDC
-// units, 2e12 wei each. A first fill of 9.980002e18 wei pays 4,990,001; the board rounds it up to 500 units,
-// 5,000,000, so 5,400,000 is left, which 1.08e19 wei buys whole. The live model, which moved 9.980002e18 of input,
-// quotes a second fill of 1.0819e19 wei for 5,409,497, more than is left, and the front's walk takes only 1.08e19 of
-// it: the fill reverts NotEnoughDepth. The second generation's state takes one fill a direction a route, and a state
-// that carries the live proof is refused.
-func TestSecondGenOldRepeatPromisesASecondFillTheChainRefuses(t *testing.T) {
+// One fill a direction in a route, worked: the front moves a side's board by each fill's OUTPUT rounded up to a board
+// unit of the output token (10^4 of USDC here), so a later fill of the same side can find less than the route's own
+// amounts leave. The bid: 0.5 USDC a token (anchor 5e23), its whole tier a total of 65 x 4^2 = 1,040 units, 10,400,000
+// USDC units, 2e12 wei each. A first fill of 9.980002e18 wei pays 4,990,001; the board rounds it up to 500 units,
+// 5,000,000, so 5,400,000 is left, which 1.08e19 wei buys whole: an order of 1.0819e19 wei is refused (NotEnoughDepth),
+// though from the first fill's own output it would fill whole. The simulator quotes no second fill.
+func TestOneFillADirectionARoute(t *testing.T) {
 	high := qhHigh(qhSide{m: 65, x: 2, tier: 7, rungs: 1}, qhSide{m: 100, tier: 7, rungs: 1})
-	require.Equal(t, uint64(1), high&15, "the bid's mantissa reads depth version 1")
 	a := uint256.MustFromBig(bi("500000000000000000000000"))
 	fill := func(cursor uint64, in *big.Int) (x, out *big.Int) {
 		var k ladderBook
@@ -667,79 +631,57 @@ func TestSecondGenOldRepeatPromisesASecondFillTheChainRefuses(t *testing.T) {
 		n.Div(&n, bidScale)
 		return xs.ToBig(), n.ToBig()
 	}
-	// the door's answers at three sizes: the ladder the tracker keeps
 	sizes := []*big.Int{bi("1000000000000000000"), bi("10000000000000000000"), bi("20800000000000000000")}
 	var points []Point
-	var outs []*big.Int
 	for _, size := range sizes {
 		x, out := fill(0, size)
 		require.Zero(t, x.Cmp(size), "each size filled whole")
 		points = append(points, Point{uint256.MustFromBig(size), uint256.MustFromBig(out)})
-		outs = append(outs, out)
 	}
-	require.Equal(t, "10400000", outs[2].String(), "the top: the whole total")
-
-	// what the live rule proves of that ladder on the view the second generation answers
-	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: big.NewInt(1), StepPpm: 10,
-		Depth: [4]*big.Int{new(big.Int).SetUint64(high), new(big.Int), big.NewInt(10_400_000), bi("100000000000000")}}
-	rep := repeatOf(v, qhBoards(0, 0), false, [2][]*big.Int{sizes, nil}, [2][]Point{points, nil},
-		[2][][]*big.Int{{outs}, nil})
-	require.NotNil(t, rep, "the live rule proves a later fill")
-	assert.Equal(t, uint8(12), rep.Unit[0], "counted in the input's board unit")
-	assert.Equal(t, uint8(repeatOwn), rep.Kind[0])
+	require.Equal(t, "10400000", points[2][1].Dec(), "the top: the whole total")
 
 	in1, in2 := bi("9980002000000000000"), bi("10819000000000000000")
-	old, err := qhSim(t, Extra{Ladders: [2][]Point{points, nil}, Repeat: rep})
-	require.NoError(t, err)
-	res, err := calc(old, simWETH, simUSDC, in1, nil)
-	require.NoError(t, err)
-	require.Equal(t, "4990001", res.TokenAmountOut.Amount.String())
-	_, chainOut := fill(0, in1)
-	require.Equal(t, "4990001", chainOut.String(), "the first fill as the front pays it")
-	applied(old, simWETH, in1, res)
-	res, err = calc(old, simWETH, simUSDC, in2, nil)
-	require.NoError(t, err, "the live model quotes the second fill")
-	assert.Equal(t, "5409497", res.TokenAmountOut.Amount.String(), "more than the 5,400,000 the side has left")
-
+	_, out1 := fill(0, in1)
+	require.Equal(t, "4990001", out1.String())
 	board := (uint64(4_990_001) + 9_999) / 10_000 * 10_000
 	require.Equal(t, uint64(5_000_000), board, "the front's board: the output rounded up to 10^4")
 	x, _ := fill(board, in2)
-	assert.Equal(t, "10800000000000000000", x.String(), "the front's walk takes 1.08e19 of 1.0819e19: it refuses")
+	assert.Equal(t, "10800000000000000000", x.String(), "the walk takes 1.08e19 of 1.0819e19: the front refuses")
+	x, _ = fill(4_990_001, in2)
+	assert.Equal(t, in2.String(), x.String(), "from the first fill's own output it would fill whole")
 
-	gas := &[2]int64{150_000, 150_000}
-	fixed, err := qhSim(t, Extra{Ladders: [2][]Point{points, nil}, Ladder: true, Gas: gas})
+	gas := simGas
+	sim, err := qhSim(t, Extra{Ladders: [2][]Point{points, nil}, Gas: &gas})
 	require.NoError(t, err)
-	res, err = calc(fixed, simWETH, simUSDC, in1, nil)
+	res, err := calc(sim, simWETH, simUSDC, in1, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "4990001", res.TokenAmountOut.Amount.String(), "the first fill, the door's own answer")
-	applied(fixed, simWETH, in1, res)
-	_, err = calc(fixed, simWETH, simUSDC, in2, nil)
-	assert.ErrorIs(t, err, ErrSecondFill, "one fill a direction a route")
-	_, err = qhSim(t, Extra{Ladders: [2][]Point{points, nil}, Ladder: true, Gas: gas, Repeat: rep})
-	assert.ErrorIs(t, err, ErrInvalidState, "a second-generation state never carries the live proof")
+	applied(sim, simWETH, in1, res)
+	_, err = calc(sim, simWETH, simUSDC, in2, nil)
+	assert.ErrorIs(t, err, ErrSecondFill, "no second fill in a route")
 }
 
-// The second generation's class figures are placeholders, none measured (constant.go, gasLadder*): a state of a class
-// with no figure of its own is refused, and one with the listing's own figures (Front.ListingGas) is charged them.
-func TestSecondGenIsChargedOnlyMeasuredGas(t *testing.T) {
+// The class figures are placeholders, none measured (constant.go): every class refuses, a state with no figure of its
+// own is refused, and one with the listing's own figures (Front.ListingGas) is charged them.
+func TestOnlyMeasuredGasIsCharged(t *testing.T) {
 	for _, builder := range []bool{false, true} {
 		for _, past := range []bool{false, true} {
-			_, _, ok := gasOfLadder(builder, past)
+			_, _, ok := gasOfClass(builder, past)
 			assert.False(t, ok, "no class is measured yet: builder %v, past %v", builder, past)
 		}
 	}
-	_, err := qhSim(t, Extra{Ladders: simLadders(), Ladder: true})
+	_, err := qhSim(t, Extra{Ladders: simLadders()})
 	assert.ErrorIs(t, err, ErrInvalidState, "no figure, no quote")
-	sim, err := qhSim(t, Extra{Ladders: simLadders(), Ladder: true, Gas: &[2]int64{161_000, 152_000}})
+	sim, err := qhSim(t, Extra{Ladders: simLadders(), Gas: &[2]int64{161_000, 152_000}})
 	require.NoError(t, err)
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(161_000), res.Gas, "the listing's own figure, the base in")
 }
 
-// A side of the second generation with nothing left is asked nothing (askInputs.sizes): the bid's 300 units sold past
+// A side with nothing left is asked nothing (askInputs.sizes): the bid's 300 units sold past
 // a fresh reference, while the ask, fresh, is sized as before.
-func TestSecondGenSoldOutSideIsAskedNothing(t *testing.T) {
+func TestSoldOutSideIsAskedNothing(t *testing.T) {
 	h := qhHigh(qhSide{m: 300, tier: 7, rungs: 1}, qhSide{m: 300, tier: 7, rungs: 1})
 	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: big.NewInt(1 | 2<<8), StepPpm: 10,
 		Depth: [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), new(big.Int), bi("300000000000000")}}
@@ -747,7 +689,7 @@ func TestSecondGenSoldOutSideIsAskedNothing(t *testing.T) {
 	left, ok := ladderLefts(v, r)
 	require.True(t, ok)
 	require.Zero(t, left[0].Sign(), "the bid has nothing left")
-	a := &askInputs{view: v, rungs: r, layout: true, ladder: true, lefts: left,
+	a := &askInputs{view: v, rungs: r, layout: true, lefts: left,
 		reserves: [2]*big.Int{bi("100000000000000000000"), big.NewInt(1_000_000_000_000)}}
 	points := a.sizes(&PoolTracker{}, simPool(t, [2][]Point{}, time.Now().Unix()))
 	assert.Empty(t, points[0], "no size asked of a sold-out side")

@@ -41,9 +41,13 @@ func simLadders() [2][]Point {
 	}
 }
 
+// simGas is the test listing's own gas, its base in and its quote in (Front.ListingGas): no class figure is measured.
+var simGas = [2]int64{151_000, 143_000}
+
 func simPool(t *testing.T, ladders [2][]Point, ts int64) entity.Pool {
 	t.Helper()
-	extra, err := json.Marshal(Extra{Ladders: ladders, TipCapWei: 1e8, ValidUntil: uint64(ts) + 20})
+	gas := simGas
+	extra, err := json.Marshal(Extra{Ladders: ladders, TipCapWei: 1e8, ValidUntil: uint64(ts) + 20, Gas: &gas})
 	require.NoError(t, err)
 	staticExtra, err := json.Marshal(StaticExtra{Front: simFront, Listing: 1, Custody: simCustody, Door: simDoor})
 	require.NoError(t, err)
@@ -90,12 +94,12 @@ func TestSimulatorIsExactAtSampledPoints(t *testing.T) {
 		res, err := calc(sim, simWETH, simUSDC, p[0].ToBig(), nil)
 		require.NoError(t, err)
 		assert.Equal(t, p[1].ToBig(), res.TokenAmountOut.Amount)
-		assert.Equal(t, int64(gasWordBaseIn), res.Gas, "the base in, through the front")
+		assert.Equal(t, simGas[0], res.Gas, "the base in: the listing's own figure")
 	}
 	res, err := calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "999000999000999000", res.TokenAmountOut.Amount.String())
-	assert.Equal(t, int64(gasWordQuoteIn), res.Gas, "the quote in, through the front")
+	assert.Equal(t, simGas[1], res.Gas, "the quote in: the listing's own figure")
 }
 
 // withStatic is p with its static extra changed by edit.
@@ -110,58 +114,40 @@ func withStatic(t *testing.T, p entity.Pool, edit func(*StaticExtra)) entity.Poo
 	return p
 }
 
-// Each direction is charged its own figure, by whether its input is the pair's base or its
-// quote token, by whether the listing is on its pool's hook pair or past it, and by whether its fill reads a price
-// source and whether that source is guarded: a print-reading listing adds the measured print difference of its input
-// to the WORD figure of its class; a guarded one is charged its own measured figure on the hook pair and, past it, the
-// WORD figure plus the guarded difference.
+// Each direction is charged the listing's own figure (Extra.Gas: its base token in, its quote token in), whichever of
+// the pool's tokens the base is; no class figure is measured, so a state with a ladder and no figure of its own is
+// refused.
 func TestSimulatorChargesEachDirectionsGas(t *testing.T) {
-	// the least first fill of each class on the counted clock, less its refund through Kyber's executor (dustRefundGap),
-	// the recipient holding the output
-	assert.Equal(t, 17_100, dustRefundGap)
-	assert.Equal(t, 118_764, gasWordBaseIn)
-	assert.Equal(t, 110_670, gasWordQuoteIn)
-	assert.Equal(t, 146_438, gasWordBaseInPast)
-	assert.Equal(t, 146_107, gasWordQuoteInPast)
-	assert.Equal(t, 12_562, gasPrintBaseIn)
-	assert.Equal(t, 12_806, gasPrintQuoteIn)
-	assert.Equal(t, 137_305, gasGuardedBaseIn)
-	assert.Equal(t, 129_208, gasGuardedQuoteIn)
-	// base in, quote in, by print, guarded and past
-	want := map[[3]bool][2]int{
-		// {print, guarded, past}
-		{false, false, false}: {118_764, 110_670},
-		{true, false, false}:  {131_326, 123_476}, // measured on the PRINT listing too
-		{false, false, true}:  {146_438, 146_107},
-		{true, false, true}:   {159_000, 158_913}, // a sum
-		{true, true, false}:   {137_305, 129_208}, // measured on the guarded PRINT listing
-		{true, true, true}:    {164_726, 164_392}, // a sum
-	}
-	for k, w := range want {
-		for _, base1 := range []bool{false, true} {
-			p := simPool(t, simLadders(), time.Now().Unix())
-			var e Extra
-			require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-			e.BaseToken1, e.Print, e.Guarded, e.Past = base1, k[0], k[1], k[2]
-			b, err := json.Marshal(e)
-			require.NoError(t, err)
-			p.Extra = string(b)
-			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-			require.NoError(t, err)
-			token0, token1 := int64(w[0]), int64(w[1])
-			if base1 {
-				token0, token1 = token1, token0
-			}
-			res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
-			require.NoError(t, err)
-			assert.Equal(t, token0, res.Gas, "token 0 in: print %v, guarded %v, past %v, base token 1 %v", k[0],
-				k[1], k[2], base1)
-			res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
-			require.NoError(t, err)
-			assert.Equal(t, token1, res.Gas, "token 1 in: print %v, guarded %v, past %v, base token 1 %v", k[0],
-				k[1], k[2], base1)
+	for _, base1 := range []bool{false, true} {
+		p := simPool(t, simLadders(), time.Now().Unix())
+		var e Extra
+		require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
+		e.BaseToken1 = base1
+		b, err := json.Marshal(e)
+		require.NoError(t, err)
+		p.Extra = string(b)
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		require.NoError(t, err)
+		token0, token1 := simGas[0], simGas[1]
+		if base1 {
+			token0, token1 = token1, token0
 		}
+		res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
+		require.NoError(t, err)
+		assert.Equal(t, token0, res.Gas, "token 0 in, base token 1 %v", base1)
+		res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
+		require.NoError(t, err)
+		assert.Equal(t, token1, res.Gas, "token 1 in, base token 1 %v", base1)
 	}
+	p := simPool(t, simLadders(), time.Now().Unix())
+	var e Extra
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
+	e.Gas = nil
+	b, err := json.Marshal(e)
+	require.NoError(t, err)
+	p.Extra = string(b)
+	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	assert.ErrorIs(t, err, ErrInvalidState, "no figure of its own and no measured class: not quoted")
 }
 
 // Between two points the chord, floored; under the first point and past the last nothing.

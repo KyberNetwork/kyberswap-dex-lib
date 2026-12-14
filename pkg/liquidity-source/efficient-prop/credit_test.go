@@ -483,7 +483,7 @@ func TestCreditRouteClosesItsPoolInTheRoute(t *testing.T) {
 		return sim
 	}
 	newB := func() *PoolSimulator {
-		p := creditPool(t, 2, func(e *Extra) { e.CreditMode, e.Credit, e.Print = 0, nil, true; e.Ladders = simLadders() })
+		p := creditPool(t, 2, func(e *Extra) { e.CreditMode, e.Credit = 0, nil; e.Ladders = simLadders() })
 		p.Address = "0x6666666666666666666666666666666666666666"
 		p.Reserves = entity.PoolReserves{"100000000000000000000", "7000000000"}
 		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})

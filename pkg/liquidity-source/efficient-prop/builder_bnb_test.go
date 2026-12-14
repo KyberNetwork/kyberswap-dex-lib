@@ -355,38 +355,6 @@ func bnbPrintChain() *fakeChain {
 	return chain
 }
 
-// No class figure stands on BNB Chain, not even one Ethereum's build has: a PRINT listing on its pool's hook pair,
-// quoted on Ethereum at its class's figure, is idle on BNB Chain until listingGas names it.
-func TestBNBChargesNoEthereumClassFigure(t *testing.T) {
-	entry := func(number uint64) map[string]stateEntry {
-		return map[string]stateEntry{"a": {testCellA: cellSlots(number, false, 0),
-			create3Child(testFront, printIDs[0]): printSlots}}
-	}
-	eth := printChain(false, false)
-	en := builderNode(t, eth, 1234)
-	est := newStateServer(t)
-	est.setEntries(slotAfter(en.time), 1235, entry(1235))
-	ecfg := printConfig(est.URL)
-	ecfg.Fronts[0].ListingGas = nil
-	ee := extraOf(t, ethTrack(t, en, ecfg, ethListed(t, en, ecfg)))
-	require.NotEmpty(t, ee.Ladders[0], "Ethereum quotes the class at its figure")
-	assert.Nil(t, ee.Gas)
-
-	chain := bnbPrintChain()
-	now := uint64(time.Now().Unix())
-	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
-	st := newStateServer(t)
-	st.setEntries(1235, 1235, entry(1235))
-	cfg := printConfig(st.URL)
-	cfg.ChainID, cfg.Fronts[0].BundleOnly, cfg.Fronts[0].Titan.Timeout = valueobject.ChainIDBSC, true, 0
-	p := ethListed(t, n, cfg)
-	require.NotEmpty(t, extraOf(t, ethTrack(t, n, cfg, p)).Ladders[0], "BNB Chain with the listing's own gas")
-	cfg.Fronts[0].ListingGas = nil
-	got := ethTrack(t, n, cfg, p)
-	unserved(t, got, "BNB Chain with no gas of its own")
-	assert.True(t, extraOf(t, got).Idle)
-}
-
 // A tip cap of 0 is no cap on a builder build, so a BNB Chain listing with none is quoted, and while it waits for its
 // next block's update it is not idle: it is asked for again at once (the rule that idles a cap of 0 is the storage
 // build's, where such a listing fills nothing).

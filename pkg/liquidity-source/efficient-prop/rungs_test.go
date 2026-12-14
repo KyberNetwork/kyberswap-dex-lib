@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -29,10 +28,8 @@ var (
 	bookHuge     = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 127), big.NewInt(1)) // more than any side holds
 )
 
-// fakeBook is one side of a listing as the front stores and fills it: its depth post and board word packed as the
-// front packs them (PropAMMWords), and a walk that reads those words as PropAMMFront._walk does, step for step. It
-// stands for the contract in the rung tests: the tracker's reading of the words (rungEdges) is checked against a
-// walk that never calls it.
+// fakeBook is one side of a fake door whose output is a floored concave walk of rungs, each at one price, from the
+// side's fill memory: a stand-in for a door in the simulator's tests, packed in words the tests read back.
 type fakeBook struct {
 	bid              bool
 	sizeExp, unitExp uint
@@ -276,10 +273,20 @@ func (b *fakeBook) seen() (dir int, v DoorView, r rungRead) {
 	return 1, v, r
 }
 
-// edges is the side's rung boundaries as the tracker reads them.
+// edges is the side's rung boundaries: for each rung its memory has not used up, the cumulative input at which the
+// walk leaves it, ascending (sizes for the door, as a concave walk's kinks).
 func (b *fakeBook) edges() []*big.Int {
-	dir, v, r := b.seen()
-	return rungEdges(v, dir, r)
+	scale := new(big.Int).Mul(pow10(b.sizeExp), b.unit())
+	cursor := new(big.Int).Mul(new(big.Int).SetUint64(b.memory()), b.unit())
+	var edges []*big.Int
+	for _, size := range b.sizes {
+		h := new(big.Int).Mul(new(big.Int).SetUint64(size), scale)
+		if h.Cmp(cursor) <= 0 {
+			continue
+		}
+		edges = append(edges, h.Sub(h, cursor))
+	}
+	return edges
 }
 
 // randomBook is a seeded side of 1 to 10 rungs: a WETH bid for USDC at about 3,000, or the ask for it. Its rungs
@@ -414,12 +421,6 @@ func refreshed(b *fakeBook, edges bool) []Point {
 // bookSim is a simulator whose ladder for the book's direction is points.
 func bookSim(t *testing.T, b *fakeBook, points []Point) (sim *PoolSimulator, tokenIn, tokenOut string) {
 	t.Helper()
-	return bookSimOf(t, b, points, 0)
-}
-
-// bookSimOf is bookSim of a state that says what the ladder proves of a later fill (Repeat's kind; 0: nothing).
-func bookSimOf(t *testing.T, b *fakeBook, points []Point, kind uint8) (sim *PoolSimulator, tokenIn, tokenOut string) {
-	t.Helper()
 	ladders, tokenIn, tokenOut := [2][]Point{points, nil}, simWETH, simUSDC
 	if !b.bid {
 		ladders, tokenIn, tokenOut = [2][]Point{nil, points}, simUSDC, simWETH
@@ -427,204 +428,9 @@ func bookSimOf(t *testing.T, b *fakeBook, points []Point, kind uint8) (sim *Pool
 	// a custody no side of these outgrows
 	p := simPool(t, ladders, time.Now().Unix())
 	p.Reserves = entity.PoolReserves{"1000000000000000000000000000000", "1000000000000000000000000000000"}
-	if kind != 0 {
-		var e Extra
-		require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-		e.Repeat = &Repeat{}
-		dir := 1
-		if b.bid {
-			dir = 0
-		}
-		e.Repeat.Unit[dir], e.Repeat.Kind[dir] = uint8(b.unitExp), kind
-		extra, err := json.Marshal(e)
-		require.NoError(t, err)
-		p.Extra = string(extra)
-	}
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
 	return sim, tokenIn, tokenOut
-}
-
-// The boundaries the tracker reads are every size at which the walk changes rung: between two neighbours, and from
-// nothing to the first, the walk's scaled output is one straight line of its input, exactly, and the last is the
-// most the rungs fill.
-func TestRungEdgesAreWhereTheWalkChangesRung(t *testing.T) {
-	rng := rand.New(rand.NewSource(11))
-	spans, empty := 0, 0
-	for trial := range 600 {
-		b := randomBook(rng, trial%2 == 0)
-		b.outBound = nil
-		edges := b.edges()
-		if len(edges) == 0 {
-			x, _ := b.walk(bookHuge)
-			require.Zero(t, x.Sign(), "trial %d: no boundary read of a side that fills", trial)
-			empty++
-			continue
-		}
-		require.LessOrEqual(t, len(edges), maxRungs)
-		x, _ := b.walk(bookHuge)
-		require.Equal(t, edges[len(edges)-1], x, "trial %d: the last boundary is all the side fills", trial)
-		lo, nLo := new(big.Int), new(big.Int)
-		for _, hi := range edges {
-			require.Positive(t, hi.Cmp(lo), "trial %d: boundaries rise", trial)
-			xHi, nHi := b.walk(hi)
-			require.Equal(t, hi, xHi)
-			dx, dn := new(big.Int).Sub(hi, lo), new(big.Int).Sub(nHi, nLo)
-			for range 6 {
-				at := new(big.Int).Add(lo, new(big.Int).Rand(rng, dx))
-				_, nAt := b.walk(at)
-				// (n(at) - n(lo)) * dx == dn * (at - lo): one price over the whole span
-				left := new(big.Int).Mul(new(big.Int).Sub(nAt, nLo), dx)
-				right := new(big.Int).Mul(dn, new(big.Int).Sub(at, lo))
-				require.Equal(t, right, left, "trial %d: a knee inside (%s, %s] at %s", trial, lo, hi, at)
-			}
-			lo, nLo = hi, nHi
-			spans++
-		}
-	}
-	assert.Greater(t, spans, 1500)
-	assert.Greater(t, empty, 5, "sides with nothing left are among the trials")
-}
-
-// The fill memory decides where the boundaries are: it counts against the post it was filled from alone, and not past
-// a refill, and words of another layout give no boundary at all.
-func TestRungEdgesFollowTheFillMemory(t *testing.T) {
-	book := func() *fakeBook {
-		return &fakeBook{bid: true, sizeExp: 1, unitExp: 13, sizes: []uint64{100, 250, 400, 1000, 1500},
-			offsets: []uint64{0, 10, 10, 50, 90}, price: new(big.Int).Mul(big.NewInt(3000), pow10(24)), nonce: 77, tag: 77}
-	}
-	e14 := func(v ...int64) []*big.Int {
-		out := make([]*big.Int, len(v))
-		for i, x := range v {
-			out[i] = new(big.Int).Mul(big.NewInt(x), pow10(14))
-		}
-		return out
-	}
-	b := book()
-	assert.Equal(t, e14(100, 250, 400, 1000, 1500), b.edges(), "an untouched side: every rung's cumulative size")
-
-	b.filled = 1205 // board units: 120.5 sizes, inside the second rung
-	want := []*big.Int{bi("12950000000000000"), bi("27950000000000000"), bi("87950000000000000"),
-		bi("137950000000000000")}
-	assert.Equal(t, want, b.edges(), "inside a rung: the rest of it, then the rungs after")
-
-	b.filled = 2500
-	assert.Equal(t, e14(150, 750, 1250), b.edges(), "on a boundary: the rung before is used up")
-
-	b.tag = 76
-	assert.Equal(t, e14(100, 250, 400, 1000, 1500), b.edges(), "another post's memory does not count")
-
-	b.tag, b.filled = 77, 15_000
-	assert.Empty(t, b.edges(), "nothing left")
-
-	// a standing word that refills the side: the memory is void, as the front judges it
-	b = book()
-	b.filled, b.seq = 2500, 9
-	dir, v, r := b.seen()
-	refill := new(big.Int).SetBit(new(big.Int), 232, 1)
-	refill.Or(refill, shl(9, 234)).Or(refill, shl(5_000, 72))
-	v.Word = refill
-	assert.Equal(t, e14(150, 750, 1250), rungEdges(v, dir, r), "the listing's controls do not let a word refill")
-	r.controls = new(big.Int).SetBit(new(big.Int), ctlRefill, 1)
-	assert.Equal(t, e14(100, 250, 400, 1000, 1500), rungEdges(v, dir, r), "a refill: from the start of the rungs")
-	v.Word = new(big.Int).Or(new(big.Int).SetBit(new(big.Int), 232, 1), shl(8, 234))
-	v.Word.Or(v.Word, shl(5_000, 72))
-	assert.Equal(t, e14(150, 750, 1250), rungEdges(v, dir, r), "a word that acknowledges another fill refills nothing")
-	v.Word = new(big.Int).Set(refill)
-	r.board[0].Or(r.board[0], shl(5_000&0x1ff, 247))
-	assert.Equal(t, e14(150, 750, 1250), rungEdges(v, dir, r), "the word that refilled the side last does not again")
-
-	// the ask's words are the other pair of the view, its unit the pair word's other exponent
-	a := book()
-	a.bid, a.unitExp = false, 2
-	dir, v, r = a.seen()
-	require.Equal(t, 1, dir)
-	assert.Equal(t, []*big.Int{big.NewInt(100_000), big.NewInt(250_000), big.NewInt(400_000), big.NewInt(1_000_000),
-		big.NewInt(1_500_000)}, rungEdges(v, dir, r))
-	assert.Empty(t, rungEdges(v, 0, r), "the other side has no post")
-
-	// words this does not read give no boundary: the grid stays as it was
-	b = book()
-	dir, v, r = b.seen()
-	v.Depth[0] = new(big.Int).Xor(v.Depth[0], big.NewInt(3)) // version 2
-	assert.Empty(t, rungEdges(v, dir, r), "a depth word of another version")
-	_, v, _ = b.seen()
-	v.Depth[0].Or(v.Depth[0], shl(31, 112))
-	assert.Empty(t, rungEdges(v, dir, r), "a size exponent the front never takes")
-	_, v, _ = b.seen()
-	v.PairWord.Or(v.PairWord, shl(17, 112))
-	assert.Empty(t, rungEdges(v, dir, r), "a board exponent the front never sets")
-	_, v, _ = b.seen()
-	assert.Empty(t, rungEdges(v, dir, rungRead{}), "no storage read")
-	v.Depth[0].SetBit(v.Depth[0], 118, 0)
-	assert.Equal(t, e14(100, 250, 400), rungEdges(v, dir, r), "word 1 not present: three rungs")
-}
-
-// The chord between two neighbouring points of a ladder with a point on every rung boundary is the door's quote to a
-// unit: at any size from the first point to the last, the simulator pays the door's output or one base unit of the
-// output token less, never more. (Between two boundaries the scaled output F is one line; the points are floor(F), so
-// the chord is under F by less than 1, and its floor under floor(F) by at most 1.) The grid without the boundaries,
-// which chords across each knee, is measured beside it.
-func TestRungEdgeChordIsWithinAUnitOfTheDoor(t *testing.T) {
-	type tally struct {
-		sizes, quoted int
-		worst         *big.Int
-		worstPpm      float64
-		sumPpm        float64
-	}
-	measure := func(tl *tally, sim *PoolSimulator, b *fakeBook, in, out string, x *big.Int) *big.Int {
-		tl.sizes++
-		res, err := calc(sim, in, out, x, nil)
-		if err != nil {
-			return nil
-		}
-		want, err := b.quote(x)
-		require.NoError(t, err, "the simulator quotes %s where the door refuses", x)
-		short := new(big.Int).Sub(want, res.TokenAmountOut.Amount)
-		require.GreaterOrEqual(t, short.Sign(), 0, "at %s the simulator pays %s, the door %s", x,
-			res.TokenAmountOut.Amount, want)
-		ppm, _ := new(big.Rat).SetFrac(new(big.Int).Mul(short, big.NewInt(bookPPM)), want).Float64()
-		tl.quoted++
-		tl.sumPpm += ppm
-		tl.worstPpm = max(tl.worstPpm, ppm)
-		if tl.worst == nil || short.Cmp(tl.worst) > 0 {
-			tl.worst = short
-		}
-		return short
-	}
-	rng := rand.New(rand.NewSource(23))
-	var before, after tally
-	books := 0
-	for trial := range 400 {
-		b := randomBook(rng, trial%2 == 0)
-		old, edged := refreshed(b, false), refreshed(b, true)
-		if len(edged) < 2 {
-			continue
-		}
-		books++
-		simOld, in, out := bookSim(t, b, old)
-		simNew, _, _ := bookSim(t, b, edged)
-		lo, hi := edged[0][0].ToBig(), edged[len(edged)-1][0].ToBig()
-		span := new(big.Int).Sub(hi, lo)
-		for range 150 {
-			x := new(big.Int).Add(lo, new(big.Int).Rand(rng, new(big.Int).Add(span, big.NewInt(1))))
-			measure(&before, simOld, b, in, out, x)
-			short := measure(&after, simNew, b, in, out, x)
-			require.NotNil(t, short, "trial %d: %s is inside the ladder and not quoted", trial, x)
-			require.LessOrEqual(t, short.Cmp(big.NewInt(1)), 0,
-				"trial %d: at %s the chord is %s units under the door", trial, x, short)
-		}
-	}
-	require.Greater(t, books, 300)
-	require.Equal(t, after.sizes, after.quoted, "every size inside the ladder is quoted")
-	t.Logf("%d sides, %d sizes each grid, from the first point to the last of the grid with the boundaries", books,
-		after.sizes)
-	t.Logf("grid as before:       quoted %d, worst shortfall %s units (%.1f ppm of the output), mean %.2f ppm",
-		before.quoted, before.worst, before.worstPpm, before.sumPpm/float64(max(before.quoted, 1)))
-	t.Logf("with the boundaries:  quoted %d, worst shortfall %s units (%.4f ppm of the output), mean %.6f ppm",
-		after.quoted, after.worst, after.worstPpm, after.sumPpm/float64(max(after.quoted, 1)))
-	assert.LessOrEqual(t, after.worst.Cmp(big.NewInt(1)), 0)
-	assert.Greater(t, before.worst.Cmp(big.NewInt(1)), 0, "the grid without the boundaries gives up more")
 }
 
 // rungChain is trackedChain with listing 1's rungs in its words, as the front stores them: selling WETH, four rungs
@@ -669,107 +475,6 @@ func quotedSizes(t *testing.T, n *node, from int) [2]map[string]bool {
 		sizes[dir][args[2].(*big.Int).String()] = true
 	}
 	return sizes
-}
-
-// The tracker asks the door at every rung boundary, read from the words of the head read and no request of its own,
-// and keeps the door's answer there: the ladder holds each boundary, and the simulator is the door to a unit between
-// them.
-func TestTrackerSamplesTheRungEdges(t *testing.T) {
-	chain, edges := rungChain()
-	n := chain.node(t, 1234)
-	p := listed(t, n)
-	before := len(n.calls())
-	got := track(t, n, p)
-
-	plain := trackedChain()
-	plain.listings[1].sides = chain.listings[1].sides
-	m := plain.node(t, 1234)
-	q := listed(t, m)
-	// the same requests as a listing whose words give no boundary: the words ride in the head read's multicall
-	plainMultis := len(m.multis)
-	track(t, m, q)
-	nMultis := len(n.multis)
-	track(t, n, p)
-	assert.Equal(t, len(m.multis)-plainMultis, len(n.multis)-nMultis, "the boundaries cost no request of their own")
-
-	e := extraOf(t, got)
-	asked := quotedSizes(t, n, before)
-	for dir := range 2 {
-		at := map[string]*uint256.Int{}
-		for _, pt := range e.Ladders[dir] {
-			at[pt[0].Dec()] = pt[1]
-		}
-		for _, edge := range edges[dir] {
-			assert.True(t, asked[dir][edge.String()], "direction %d: the door is asked at %s", dir, edge)
-			want, err := chain.listings[1].sides[dir].quote(edge)
-			require.NoError(t, err)
-			require.NotNil(t, at[edge.String()], "direction %d: no point at %s", dir, edge)
-			assert.Equal(t, want, at[edge.String()].ToBig(), "direction %d at %s", dir, edge)
-		}
-		last := e.Ladders[dir][len(e.Ladders[dir])-1][0].ToBig()
-		assert.Equal(t, edges[dir][len(edges[dir])-1], last, "direction %d: the ladder ends where the rungs do", dir)
-	}
-
-	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
-	require.NoError(t, err)
-	tokens := [2]string{hexutil.Encode(testWETH[:]), hexutil.Encode(testUSDC[:])}
-	rng := rand.New(rand.NewSource(5))
-	for dir := range 2 {
-		first := e.Ladders[dir][0][0].ToBig()
-		span := new(big.Int).Sub(edges[dir][len(edges[dir])-1], first)
-		for range 1500 {
-			x := new(big.Int).Add(first, new(big.Int).Rand(rng, span))
-			res, err := calc(sim, tokens[dir], tokens[1-dir], x, nil)
-			require.NoError(t, err, "direction %d at %s", dir, x)
-			want, err := chain.listings[1].sides[dir].quote(x)
-			require.NoError(t, err)
-			short := new(big.Int).Sub(want, res.TokenAmountOut.Amount)
-			require.GreaterOrEqual(t, short.Sign(), 0, "direction %d at %s: above the door", dir, x)
-			require.LessOrEqual(t, short.Cmp(big.NewInt(1)), 0, "direction %d at %s: %s under the door", dir, x, short)
-		}
-	}
-}
-
-// The words are read by their layout only under an implementation the front's config lists. Under any other the
-// tracker asks the door at exactly the sizes it asked before this reading existed, and quotes nothing as before; and a
-// front that does not answer the storage read is sampled on that same grid and still quoted.
-func TestTrackerKeepsTheOldGridUnderAnUnknownImplementation(t *testing.T) {
-	run := func(set func(*fakeChain)) (asked [2]map[string]bool, e Extra) {
-		chain, _ := rungChain()
-		set(chain)
-		n := chain.node(t, 1234)
-		p := listed(t, n)
-		before := len(n.calls())
-		got := track(t, n, p)
-		return quotedSizes(t, n, before), extraOf(t, got)
-	}
-	_, edges := rungChain()
-	listedImpl, withEdges := run(func(*fakeChain) {})
-	unknown, none := run(func(c *fakeChain) { c.impl = common.HexToAddress("0x6000000000000000000000000000000000000002") })
-	silent, old := run(func(c *fakeChain) { c.noSloads = true })
-
-	for dir := range 2 {
-		assert.NotEmpty(t, silent[dir])
-		assert.Equal(t, silent[dir], unknown[dir], "direction %d: an unknown implementation, the grid as it was", dir)
-		assert.Empty(t, none.Ladders[dir], "direction %d: and no quote under it", dir)
-		assert.NotEmpty(t, old.Ladders[dir], "direction %d: a front with no storage read is still quoted", dir)
-		want := map[string]bool{}
-		for s := range silent[dir] {
-			want[s] = true
-		}
-		prev := new(big.Int)
-		for k, edge := range edges[dir] {
-			// the last boundary is the side's top, which the grid held already
-			assert.Equal(t, k == len(edges[dir])-1, silent[dir][edge.String()],
-				"direction %d: of the boundaries, the grid as it was holds the top alone (%s)", dir, edge)
-			mid := new(big.Int).Add(prev, edge)
-			want[edge.String()], want[mid.Rsh(mid, 1).String()] = true, true
-			prev = edge
-		}
-		assert.Equal(t, want, listedImpl[dir],
-			"direction %d: the listed implementation adds the boundaries and each rung's middle alone", dir)
-		assert.Greater(t, len(withEdges.Ladders[dir]), len(old.Ladders[dir]))
-	}
 }
 
 // The minimum fill is read from the listing's settings word as the front packs it, and the sizes at it are the input
@@ -934,42 +639,4 @@ func TestCreditListingKeepsTheOldGrid(t *testing.T) {
 		assert.LessOrEqual(t, len(routed[dir]), 22, "direction %d: a credit listing stays at the old grid's most", dir)
 		assert.Equal(t, routedOld[dir], routed[dir], "direction %d: a credit listing asks the sizes it asked before", dir)
 	}
-}
-
-// A listing whose pool takes a fee in the token it pays out (a spread rate, a notional rate or an operator's share)
-// leaves the next fill less room than the door's samples show, which the source does not model: the front's config
-// names such a listing in OneFillListings, and it takes one fill a route in each direction.
-func TestOneFillListingTakesOneFillARoute(t *testing.T) {
-	repeat := func(oneFill bool) (*Repeat, error) {
-		chain := rungEthChain(false)
-		n := builderNode(t, chain, 1234)
-		st := newStateServer(t)
-		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-		cfg := ethConfig(st.URL)
-		if oneFill {
-			cfg.Fronts[0].OneFillListings = []uint32{1}
-		}
-		p := ethListed(t, n, cfg)
-		got := ethTrack(t, n, cfg, p)
-		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got})
-		require.NoError(t, err)
-		e := extraOf(t, got)
-		tokens := [2]string{hexutil.Encode(testWETH[:]), hexutil.Encode(testUSDC[:])}
-		for dir := range 2 {
-			first := e.Ladders[dir][0][0].ToBig()
-			res, err := calc(sim, tokens[dir], tokens[1-dir], first, nil)
-			require.NoError(t, err)
-			sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokens[dir], Amount: first},
-				TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
-			_, err = calc(sim, tokens[dir], tokens[1-dir], first, nil)
-			if oneFill {
-				assert.ErrorIs(t, err, ErrSecondFill, "direction %d", dir)
-			}
-		}
-		return e.Repeat, nil
-	}
-	named, _ := repeat(true)
-	assert.Nil(t, named, "a listing named in OneFillListings carries no later-fill state")
-	unnamed, _ := repeat(false)
-	assert.NotNil(t, unnamed, "and one that is not does")
 }

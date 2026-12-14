@@ -48,8 +48,8 @@ var noWordSelector = hexutil.Encode(crypto.Keccak256([]byte("NoWord()"))[:4])
 // mined) quotes nothing, nor does a map whose slot is a slot later than its block's, a carrying listing's word set to a
 // 16 s life included, while the next poll of the true map quotes again. EFFICIENT_PROP_PRINTS, required, is how many of
 // the fork's listings read a print (3 on the wstETH pool's PRINT dump, 0 on its WORD dump): exactly that many are
-// quoted as reading one and checked on the map without the price contracts' entries, and every fill's class, which
-// picks its gas, says the same. Where a listing carries (its binding's scopes bit 3), its word is set to carry with a
+// quoted as reading one (its fence kind, read from the front) and checked on the map without the price contracts'
+// entries. Where a listing carries (its binding's scopes bit 3), its word is set to carry with a
 // 16 s life: the refresh samples the next block too, is valid to its second less the allowance, and a fill in that next
 // block, with no update of that desk in it, pays the state's output; with an 11 s life the next block refuses every
 // size, and the target block's ladder stands, valid to that block's second less the allowance.
@@ -124,7 +124,6 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 	pools = quoted
 	require.NotEmpty(t, pools, "no listing the config quotes")
 	require.LessOrEqual(t, wantPrints, len(pools), "EFFICIENT_PROP_PRINTS is over the fork's quoted listings")
-	readsPrint := map[string]bool{}
 	for k := range pools {
 		for dir := range 2 {
 			b.step("set")
@@ -148,9 +147,8 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 			out := b.fillIn(p, dir, size, true, "")
 			require.Equal(t, e.ladders()[dir][0][1].ToBig(), out, "%s direction %d: the fill pays the state's output",
 				p.Address, dir)
-			t.Logf("%s direction %d: filled %s -> %s in block %d, as sampled; declared gas %d (routed %v, print %v, "+
-				"past %v, no asset %v, asset quote %v, own figures %v)", p.Address, dir, size, out, o.number, gas, routed,
-				e.Print, e.Past, e.NoAsset, e.AssetQuote, e.Gas != nil)
+			t.Logf("%s direction %d: filled %s -> %s in block %d, as sampled; declared gas %d (routed %v, past %v, "+
+				"own figures %v)", p.Address, dir, size, out, o.number, gas, routed, e.Past, e.Gas != nil)
 			if c := e.Credit; c != nil && c.From[dir] > 0 && c.From[dir] < len(c.Ladders[dir]) {
 				// the side steps from custody to the route: its first routed size too, from a new state
 				b.step("set")
@@ -167,18 +165,6 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 						"declared gas %d", p.Address, dir, pt[0], out, o.number, gas)
 				}
 			}
-			switch wantPrints {
-			case 0:
-				require.False(t, e.Print, "%s direction %d: charged as reading a print on a fork with none", p.Address,
-					dir)
-			case len(pools):
-				require.True(t, e.Print, "%s direction %d: charged as reading no print on a fork whose listings all "+
-					"read one", p.Address, dir)
-			}
-			if was, seen := readsPrint[p.Address]; seen {
-				require.Equal(t, was, e.Print, "%s: one class on both sides", p.Address)
-			}
-			readsPrint[p.Address] = e.Print
 			fills = append(fills, filled{p: p, dir: dir, size: size})
 		}
 	}
@@ -249,13 +235,6 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 	}
 	t.Logf("%d listings read a print", prints)
 	require.Equal(t, wantPrints, prints, "listings read as reading a print")
-	charged := 0
-	for _, reads := range readsPrint {
-		if reads {
-			charged++
-		}
-	}
-	require.Equal(t, wantPrints, charged, "listings whose fills were charged as reading a print")
 
 	// a map the chain has passed: replayed after its block is mined, it is not ahead of the head
 	b.step("set")
@@ -416,7 +395,7 @@ func (b *builderFork) refresh(cfg *Config, p entity.Pool) (entity.Pool, override
 const readyBlocks = 40
 
 // ready refreshes p until direction dir (either, where dir is -1) has a ladder, landing a block of the desks' updates
-// with no fill between two tries: a fill empties its side's rate ceiling, which refills over time.
+// with no fill between two tries, as a side a fill took may have no ladder until a later block.
 func (b *builderFork) ready(cfg *Config, p entity.Pool, dir int) (entity.Pool, override) {
 	for k := 0; ; k++ {
 		q, o := b.refresh(cfg, p)
@@ -551,17 +530,6 @@ func (b *builderFork) head() *types.Header {
 	h, err := b.client.GetETHClient().HeaderByNumber(b.ctx, nil)
 	require.NoError(b.t, err)
 	return h
-}
-
-// view is the listing's doorView at the head.
-func (b *builderFork) view(p entity.Pool) DoorView {
-	var se StaticExtra
-	require.NoError(b.t, json.Unmarshal([]byte(p.StaticExtra), &se))
-	var out doorViewOut
-	_, err := b.client.NewRequest().SetContext(b.ctx).AddCall(&ethrpc.Call{ABI: frontABI, Target: se.Front,
-		Method: "doorView", Params: []any{big.NewInt(int64(se.Listing))}}, []any{&out}).Call()
-	require.NoError(b.t, err)
-	return out.View
 }
 
 // cellOf is the listing's desk contract (the front's deskCellOf of its doorView's desk).

@@ -41,8 +41,7 @@ func sharedChain() *fakeChain {
 }
 
 // quoteWordAt is a pair's quote word as its entry for block target writes it under desk epoch epoch: the stamp, the
-// epoch at bits 32-62 and, where carry, the carry bit; firm sets bit 205. Bit 63 stays 0, as the desk contract writes
-// it.
+// epoch at bits 32-62 and, where carry, the carry bit (63); firm sets the firm bit (252, quoteFirmBit).
 func quoteWordAt(target, epoch uint64, carry, firm bool) *big.Int {
 	w := deskSlot0(target, carry)
 	w.Or(w, new(big.Int).Lsh(new(big.Int).SetUint64(epoch&0x7fffffff), 32))

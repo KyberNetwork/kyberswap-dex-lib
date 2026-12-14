@@ -635,12 +635,6 @@ type fakeChain struct {
 	impl common.Address
 	// noSloads: the front does not answer extSloads
 	noSloads bool
-	// the pool's fee as the chain reads it (takesFee): feeRates is the Factory's spreadFeeRatesOf(pool) word and feeShare
-	// the pool's operator share, bp, both zero where unset (a pool that takes no fee); feeBreak, where set, breaks one
-	// read: "rates-revert", "rates-short", "share-revert", "share-short" or "factory-revert"
-	feeRates *big.Int
-	feeShare uint16
-	feeBreak string
 	// baseTime is where the chain's millisecond-time contract (BaseTime) answers; testBaseTime where unset
 	baseTime common.Address
 	// holdMs is each price lane's HOLD_MS(), by its address; a lane not in it reverts the call
@@ -692,8 +686,9 @@ func (c *fakeChain) baseSub(sub int64) uint64 {
 // testDoorCodehash is the doors' creation code hash the test config names.
 var testDoorCodehash = common.HexToHash("0x4b9c446404a722489fdd14d3dbb84f6bca1f4f94cd6521fba7208aeb9f1fa0b8")
 
-// testCellHash is the desk contracts' creation code hash the test config names (the front's CELL_CODEHASH()).
-var testCellHash = common.HexToHash("0x9d1e3c1c5f0c7b0f6a2e4d7b8c3a5e1f2b4d6c8a0e9f1a3b5c7d9e0f2a4b6c8d")
+// testCellHash is the desk contracts' creation code hash the test config names (the front's CELL_CODEHASH()): the
+// builder desk's of the generation the source reads (generationCellHashes).
+var testCellHash = common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
 
 // cellOf is desk's contract: the CREATE2 child of the test front at salt (1 << 252) | desk under testCellHash.
 func cellOf(desk uint32) common.Address { return deskContractOf(testFront, testCellHash, desk) }
@@ -845,7 +840,7 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		id := uint32(args[0].(*big.Int).Uint64())
 		v := zeroView()
 		if l, ok := c.listings[id]; ok {
-			v = l.view
+			v = l.answered()
 		}
 		return true, packOut(frontABI, "doorView", v)
 	case c.factory:
@@ -870,9 +865,6 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 			return true, packOut(factoryABI, "doorOf", c.doorAddr(uint32(args[0].(*big.Int).Uint64())))
 		}
 		return false, nil
-	}
-	if ok, ret := c.fee(to, data); ok != nil {
-		return *ok, ret
 	}
 	if hold, ok := c.holdMs[to]; ok {
 		if m, err := laneABI.MethodById(data[:4]); err == nil && m.Name == "HOLD_MS" {
@@ -975,51 +967,6 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 	return false, nil
 }
 
-// fee answers the three views that read a pool's fee: factory() and operatorShare() on any pool, and
-// spreadFeeRatesOf(pool) on testFeeFactory; nil where the call is none of them.
-func (c *fakeChain) fee(to common.Address, data []byte) (*bool, []byte) {
-	yes, no := true, false
-	if len(data) < 4 {
-		return nil, nil
-	}
-	if to == testFeeFactory {
-		if m, err := feeFactoryABI.MethodById(data[:4]); err == nil && m.Name == "spreadFeeRatesOf" {
-			switch c.feeBreak {
-			case "rates-revert":
-				return &no, nil
-			case "rates-short":
-				return &yes, []byte{1, 2, 3}
-			}
-			rates := c.feeRates
-			if rates == nil {
-				rates = new(big.Int)
-			}
-			return &yes, packOut(feeFactoryABI, "spreadFeeRatesOf", rates)
-		}
-		return nil, nil
-	}
-	m, err := poolFeeABI.MethodById(data[:4])
-	if err != nil {
-		return nil, nil
-	}
-	switch m.Name {
-	case "factory":
-		if c.feeBreak == "factory-revert" {
-			return &no, nil
-		}
-		return &yes, packOut(poolFeeABI, "factory", testFeeFactory)
-	case "operatorShare":
-		switch c.feeBreak {
-		case "share-revert":
-			return &no, nil
-		case "share-short":
-			return &yes, []byte{1, 2, 3}
-		}
-		return &yes, packOut(poolFeeABI, "operatorShare", c.feeShare, uint16(0), big.NewInt(0))
-	}
-	return nil, nil
-}
-
 // quoteAt is the door's quote of listing l in direction dir in a block of second at and number, on the head's state.
 func (c *fakeChain) quoteAt(l *fakeListing, dir int, amountIn *big.Int, at, number uint64) (*big.Int, error) {
 	return c.quoteAtSub(l, dir, amountIn, at, number, -1)
@@ -1059,6 +1006,51 @@ func zeroView() DoorView {
 		Depth: [4]*big.Int{z(), z(), z(), z()}}
 }
 
+// fakeHigh is the quote's high half a fake listing's desk answers for its boards: each side the largest total, 511 x
+// 4^15 board units, in one tier, its reference the edge at or ahead of the side's running amount (rounded up), so the
+// side offers its whole total (PropAMMWords.hPlace).
+func fakeHigh(bid, ask uint64) uint64 {
+	const u = 8 << 30 // the reference unit at exponent 15
+	side := func(filled uint64) (total13, ladder12, ref uint64) {
+		return 511 + 15*512, 7, (filled + u - 1) / u % 128
+	}
+	tb, lb, rb := side(bid)
+	ta, la, ra := side(ask)
+	return tb + ta<<13 + lb<<26 + la<<38 + rb<<50 + ra<<57
+}
+
+// answered is the listing's doorView as the front answers it: its step base (10 ppm where the fixture names none), the
+// pair word's board exponents (16 where the fixture names none, so a side's "left" covers any fixture's output), and
+// its depth words, the quote's high half (fakeHigh) and each side's "left" over the boards the front stores
+// (PropAMMLandingCore._left), so the tracker's reading of them is the chain's.
+func (l *fakeListing) answered() DoorView {
+	v := l.view
+	if v.Pool == (common.Address{}) {
+		return v
+	}
+	if v.StepPpm == 0 {
+		v.StepPpm = 10
+	}
+	pw := new(big.Int)
+	if v.PairWord != nil {
+		pw.Set(v.PairWord)
+	}
+	for _, at := range []uint{112, 120} {
+		if bits(pw, at, 8) == 0 {
+			pw.Or(pw, new(big.Int).Lsh(big.NewInt(16), at))
+		}
+	}
+	v.PairWord = pw
+	filled := [2]uint64{bits(l.boards[0], 52, 40), bits(l.boards[1], 52, 40)}
+	h := fakeHigh(filled[0], filled[1])
+	left := func(bid bool, side int) *big.Int {
+		exp, _ := boardExp(pw, !bid)
+		return new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, bid, filled[side])), tenTo(uint64(exp)))
+	}
+	v.Depth = [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), left(true, 0), left(false, 1)}
+	return v
+}
+
 // node is the chain behind a node at block, its clock anchored there where no test anchored it.
 func (c *fakeChain) node(t testing.TB, block uint64) *node {
 	n := newNode(t, block, c.respond, c.code, c.storage)
@@ -1092,7 +1084,11 @@ func (c *fakeChain) storage(a common.Address, slot common.Hash) common.Hash {
 		return common.BytesToHash(testImpl[:])
 	}
 	for id, l := range c.listings {
-		if l.controls != nil && controlsSlot(id) == slot {
+		if controlsSlot(id) == slot {
+			// a listing whose fixture names no controls has live ones: version 2, its maker's consent standing
+			if l.controls == nil {
+				return common.BigToHash(liveControls())
+			}
 			return common.BigToHash(l.controls)
 		}
 		if l.session != nil && recordSlot(id, 13) == slot {

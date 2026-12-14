@@ -364,33 +364,13 @@ in 90% of blocks. The 0.1 gwei default on BNB Chain: BNB Chain, Tip cap.
 go test ./pkg/liquidity-source/efficient-prop
 ```
 
-The unit tests run offline: the front's ladder rules against the front's own test vectors (`quote_high_test.go`), the
-lister and the tracker against a fake chain whose doors walk concave levels, the simulator against the door at random
-sizes, and the Ethereum and BNB Chain paths against fake `/state` servers and a
-fake node (`TestBNB*`: the head's milliseconds, the late and carried blocks, the precompile's mode, gas of a listing's
-own and no class figure, the tip floor and a cap of 0, `bundleOnly`, the fetch's merge window and timeout, the
-whole-second end, the refresh schedule and the log of an empty window). The fork and live tests (`TestFork*`,
-`TestLive*`) are skipped unless their `EFFICIENT_PROP_*` variables are set.
-
-`TestLiveFrontsOnBaseAndBNBChain` (`EFFICIENT_PROP_LIVE=1`) reads the deployed front on Base and on BNB Chain from a
-public node and checks it against each chain's deployment record: its desk and door code hashes, its implementation
-and that implementation's code, desk 1's contract, its clock mode, and on BNB Chain that the millisecond precompile
-answers nothing. It then lists every listing of desk 1 from the chain and refreshes each. A chain where the front, its
-implementation, its door factory or desk 1's contract holds no code yet (not deployed, or deployed in part) is
-skipped with a note. `EFFICIENT_PROP_LIVE_RPC_<chain id>` points a chain at another node, such as a rehearsal's fork.
-
-`TestForkBNBFillsTheSampledQuote` (`EFFICIENT_PROP_BNB_FORK`, `EFFICIENT_PROP_TAKER`) runs on a local fork of BNB
-Chain holding a rehearsal's deployment of its build with a listing of desk 1. It lists the listing from the front,
-serves the desk's update for the head's next block as a `/state` answer, refreshes, lands the update and fills the
-ladder's first size through the door in that block, which pays the simulator's output to the wei. The fork's blocks
-carry no `milliTimestamp`, so it runs the start-of-second path alone: the state ends at the head's second plus 450 ms,
-and the fill lands in the second after, past that end, which only a test with `StaleCheck` off can do. The path from
-the head's milliseconds is covered by the fake node's tests alone.
-
-`TestForkBuilderFillsTheSampledQuote` runs on a local fork of Ethereum that a stepper drives a block at a time with a
-`/state` server answering for its next block: for each listing and direction it refreshes, checks the simulator
-against `door.quote` under the same overrides, lands the update and fills the ladder's first size, which pays the
-state's output to the wei, a credit listing's first routed size included.
-
-`TestForkSimulatorAgainstTheDoor` and the other head-read fork tests run on a fork of Base.
-`EFFICIENT_PROP_CREDIT_LISTINGS` (the config's JSON list) gives them a front's credit listings.
+The tests run offline: the front's ladder rules against the front's own test vectors (`quote_high_test.go`: each side's
+total and place, the tiers and step bases, the walk to the unit, a refused front), the lister and the tracker against
+a fake chain whose doors walk concave levels and whose views are the front's 25 words, the simulator against the door
+at random sizes, and the Ethereum and BNB Chain paths against fake `/state` servers and a fake node (`TestBNB*`: the
+head's milliseconds, the late and carried blocks, the precompile's mode, a listing's own gas, the tip floor and a cap of
+0, `bundleOnly`, the fetch's merge window and timeout, the whole-second end, the refresh schedule and the log of an
+empty window). The `TestFork*` tests, skipped unless their variables name a fork of a chain holding the front (each
+test's comment lists them), price the simulator against the door at every sampled size, between them and past them,
+and on a builder chain fill each side's first size, paying the state's output to the wei. No class gas figure is
+measured yet: a listing is quoted with its own (`listingGas`).

@@ -321,7 +321,6 @@ func TestConfigOnBNBChain(t *testing.T) {
 	assert.False(t, cfg.clock().beacon)
 	assert.Equal(t, uint64(450), cfg.clock().blockMs)
 	assert.True(t, cfg.clock().msPrecompile)
-	assert.False(t, cfg.clock().classGas, "no class figure was measured on BNB Chain's build")
 	assert.False(t, cfg.tipCapOK(99_999_999))
 	assert.True(t, cfg.tipCapOK(100_000_000))
 	assert.True(t, cfg.tipCapOK(0), "a cap of 0 is no cap on a builder build")
