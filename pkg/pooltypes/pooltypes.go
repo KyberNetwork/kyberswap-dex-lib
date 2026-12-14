@@ -101,6 +101,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/frxusd"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth"
 	sfrxethconvertor "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth-convertor"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fxsave"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/gblin"
 	genericarm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/generic-arm"
 	genericsimplerate "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/generic-simple-rate"
@@ -527,6 +528,7 @@ type Types struct {
 	BounceTech                 string
 	AltFun                     string
 	FlywheelFun                string
+	FxSave                     string
 	Prop1010                   string
 	OneInchAqua                string
 	DopplerAMM                 string
@@ -806,6 +808,7 @@ var (
 		BounceTech:                 bouncetech.DexType,
 		AltFun:                     altfun.DexType,
 		FlywheelFun:                flywheelfun.DexType,
+		FxSave:                     fxsave.DexType,
 		Prop1010:                   prop1010.DexType,
 		OneInchAqua:                oneinchaqua.DexType,
 		DopplerAMM:                 doppleramm.DexType,
