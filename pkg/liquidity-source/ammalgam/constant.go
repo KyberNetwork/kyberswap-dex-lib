@@ -4,9 +4,10 @@ import "errors"
 
 const (
 	DexType = "ammalgam-dlex"
-	// Average of 16 executeAmmalgam (AmmalgamHelper 0x2F7e...2954) calls on an Ethereum fork (8 pairs x
-	// 2 directions): transfer, on-chain quote and pair.swap with lending accrual when due. 4_281_463 / 16.
-	defaultGas = int64(267_591)
+	// Average of 16 executeAmmalgam calls (AmmalgamHelper 0x2F7e...2954) on an Ethereum fork, 8 pairs x
+	// 2 directions, one cold transaction each with state reset: transfer, quote and pair.swap including
+	// lending accrual. 5_896_763 / 16.
+	defaultGas = int64(368_548)
 )
 
 var (
