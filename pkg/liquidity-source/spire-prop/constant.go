@@ -7,9 +7,9 @@ import (
 
 const (
 	DexType = "spire-prop"
-	// defaultGas is the average of 8 Tenderly measurements on Base of the executeGeneric
-	// vault.swap node, approve excluded (sells 80750, 80402 x3; buys 80534 x4), rounded up.
-	defaultGas                = 80512
+	// defaultGas is the average of 8 Tenderly measurements on Base of the executeSpireProp node
+	// (SpirePropHelper 0x43b7...D0cE), approve excluded (WETH sells 76925 x4, buys 75471 x4).
+	defaultGas                = 76198
 	defaultExecutionLagBlocks = 2
 
 	// maxStateAge bounds a StaleCheck simulator by wall clock, measured from the

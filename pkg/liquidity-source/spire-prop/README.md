@@ -22,7 +22,7 @@ Ported from the verified `PropVaultMath`/`PropVaultBase` (default `KinkedCurvePr
 
 ## Execution
 
-The executor runs `executeGeneric`: approve the vault (it pulls tokenIn with `transferFrom`), then `vault.swap(base, tokenIn, amountIn, 1, recipient)` with amountIn patched in and amountOut read from the return data. The vault sees the executor as caller, as in the surcharge read. The enclosing router enforces the final minimum output.
+The executor runs `executeSpireProp` with `abi.encode(vault, base)`: it approves the vault (it pulls tokenIn with `transferFrom`), then calls `vault.swap(base, tokenIn, amountIn, 0, recipient)`. The vault sees the executor as caller, as in the surcharge read. The enclosing router enforces the final minimum output.
 
 ## Validation
 
