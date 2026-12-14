@@ -107,7 +107,7 @@ func spotDeviated(bid, ask *uint256.Int, spotPx uint64, maxDev uint16) bool {
 	return mid2.Mul(&mid2, pipsU).Gt(t.Mul(&px2, t.SetUint64(uint64(maxDev))))
 }
 
-// CloneState is a value copy: UpdateBalance only writes the reserves array, never Info.Reserves in place.
+// CloneState is a value copy: UpdateBalance writes the reserves array and replaces Info.Reserves wholesale.
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *s
 	return &cloned
@@ -284,6 +284,8 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	s.reserves[inIdx].Add(&s.reserves[inIdx], &amtIn)
 	s.reserves[outIdx].Sub(&s.reserves[outIdx], &amtOut)
+	// a fresh slice: clones share the old one
+	s.Info.Reserves = []*big.Int{s.reserves[0].ToBig(), s.reserves[1].ToBig()}
 }
 
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {

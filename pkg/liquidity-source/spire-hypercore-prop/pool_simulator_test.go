@@ -81,6 +81,8 @@ func TestCalcAmountOut_BothDirectionsAndUpdateBalance(t *testing.T) {
 		TokenAmountIn:  pool.TokenAmount{Token: testWHYPE, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *res0.TokenAmountOut,
 	})
+	require.Equal(t, "101000000000000000000", cloned.GetReserves()[0].String())
+	require.Equal(t, "100000000000000000000", sim.GetReserves()[0].String())
 	resAfter, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWHYPE, Amount: big.NewInt(1e18)},
 		TokenOut:      testUSDC,
