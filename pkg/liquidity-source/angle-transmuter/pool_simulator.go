@@ -51,7 +51,7 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
-	if indexIn < 0 || indexOut < 0 {
+	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
 	}
 
@@ -67,7 +67,11 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	isMint := indexOut == len(s.Info.Tokens)-1
 	collateral := lo.Ternary(isMint, tokenIn, tokenOut)
 
-	collatInfo := s.Transmuter.Collaterals[collateral]
+	// A token outside Collaterals would otherwise yield a zero state with a nil StablecoinsIssued.
+	collatInfo, ok := s.Transmuter.Collaterals[collateral]
+	if !ok {
+		return nil, ErrInvalidToken
+	}
 	otherStablecoinIssued := new(uint256.Int).Sub(s.Transmuter.TotalStablecoinIssued, collatInfo.StablecoinsIssued)
 
 	var amountOut *uint256.Int

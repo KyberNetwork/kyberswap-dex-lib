@@ -54,6 +54,13 @@ type NodeStub struct {
 
 // NewNodeStub serves chainID at block head, answering each eth_call by call.
 func NewNodeStub(t testing.TB, chainID, head uint64, call func(NodeCall) ([]byte, error)) *NodeStub {
+	return NewNodeStubWithCode(t, chainID, head, nil, call)
+}
+
+// NewNodeStubWithCode is NewNodeStub also answering eth_getCode, at any block, from code (none for
+// an address not in it). NewNodeStub, with no code, fails a test that asks for any.
+func NewNodeStubWithCode(t testing.TB, chainID, head uint64, code map[common.Address][]byte,
+	call func(NodeCall) ([]byte, error)) *NodeStub {
 	s := &NodeStub{}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -72,6 +79,17 @@ func NewNodeStub(t testing.TB, chainID, head uint64, call func(NodeCall) ([]byte
 			return
 		case "eth_blockNumber":
 			reply["result"] = hexutil.Uint64(head)
+			return
+		case "eth_getCode":
+			if code == nil {
+				t.Errorf("unexpected %s", req.Method)
+				reply["error"] = map[string]any{"code": -32601, "message": "method not found"}
+				return
+			}
+			var addr common.Address
+			if assert.NotEmpty(t, req.Params) && assert.NoError(t, json.Unmarshal(req.Params[0], &addr)) {
+				reply["result"] = hexutil.Bytes(code[addr])
+			}
 			return
 		case "eth_call":
 		default:

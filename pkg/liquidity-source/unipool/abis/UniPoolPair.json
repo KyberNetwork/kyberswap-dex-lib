@@ -83,5 +83,266 @@
     "outputs": [{ "internalType": "uint16", "name": "toleranceBps", "type": "uint16" }],
     "stateMutability": "view",
     "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "getInterestMultiplier0",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "multiplier_",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "getInterestMultiplier1",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "multiplier_",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "getInterestParamsBps",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "uint16",
+            "name": "protocolFeeBps",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint16",
+            "name": "optimalPointBps",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint32",
+            "name": "interestRateBaseBps",
+            "type": "uint32"
+          },
+          {
+            "internalType": "uint32",
+            "name": "interestRateOptimalBps",
+            "type": "uint32"
+          },
+          {
+            "internalType": "uint32",
+            "name": "interestRateAddBps",
+            "type": "uint32"
+          }
+        ],
+        "internalType": "struct InterestParams",
+        "name": "paramsToken0_",
+        "type": "tuple"
+      },
+      {
+        "components": [
+          {
+            "internalType": "uint16",
+            "name": "protocolFeeBps",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint16",
+            "name": "optimalPointBps",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint32",
+            "name": "interestRateBaseBps",
+            "type": "uint32"
+          },
+          {
+            "internalType": "uint32",
+            "name": "interestRateOptimalBps",
+            "type": "uint32"
+          },
+          {
+            "internalType": "uint32",
+            "name": "interestRateAddBps",
+            "type": "uint32"
+          }
+        ],
+        "internalType": "struct InterestParams",
+        "name": "paramsToken1_",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "getBorrowLimitBps",
+    "outputs": [
+      {
+        "internalType": "uint16",
+        "name": "borrowLimitBps_",
+        "type": "uint16"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "getTotalLoans",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "totalLoans0_",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "totalLoans1_",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "getLowestTick0",
+    "outputs": [
+      {
+        "internalType": "int16",
+        "name": "tick_",
+        "type": "int16"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "getLowestTick1",
+    "outputs": [
+      {
+        "internalType": "int16",
+        "name": "tick_",
+        "type": "int16"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "int16",
+        "name": "tick",
+        "type": "int16"
+      },
+      {
+        "internalType": "bool",
+        "name": "isToken0",
+        "type": "bool"
+      }
+    ],
+    "name": "getTickVersion",
+    "outputs": [
+      {
+        "internalType": "uint232",
+        "name": "version_",
+        "type": "uint232"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "int16",
+        "name": "tickNumber",
+        "type": "int16"
+      },
+      {
+        "internalType": "uint232",
+        "name": "tickVersion",
+        "type": "uint232"
+      }
+    ],
+    "name": "getTickData0",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "loans",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint128",
+            "name": "amount",
+            "type": "uint128"
+          },
+          {
+            "internalType": "uint128",
+            "name": "collateral",
+            "type": "uint128"
+          }
+        ],
+        "internalType": "struct TickData",
+        "name": "data_",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "int16",
+        "name": "tickNumber",
+        "type": "int16"
+      },
+      {
+        "internalType": "uint232",
+        "name": "tickVersion",
+        "type": "uint232"
+      }
+    ],
+    "name": "getTickData1",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "loans",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint128",
+            "name": "amount",
+            "type": "uint128"
+          },
+          {
+            "internalType": "uint128",
+            "name": "collateral",
+            "type": "uint128"
+          }
+        ],
+        "internalType": "struct TickData",
+        "name": "data_",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
   }
 ]

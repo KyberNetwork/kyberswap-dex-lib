@@ -101,29 +101,41 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	vault := *p.vault
 	vault.USDFAmounts = maps.Clone(p.vault.USDFAmounts)
 	vault.PoolAmounts = maps.Clone(p.vault.PoolAmounts)
+	vault.TokenBalances = maps.Clone(p.vault.TokenBalances)
+	vault.Balances = maps.Clone(p.vault.Balances)
 	cloned.vault = &vault
 	return &cloned
 }
 
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	input, output, fee := params.TokenAmountIn, params.TokenAmountOut, params.Fee
+	amountIn, err := p.vault.TransferIn(input.Token, input.Amount)
+	if err != nil {
+		return
+	}
 	priceIn, err := p.vault.GetMinPrice(input.Token)
 	if err != nil {
 		return
 	}
 
-	usdfAmount := new(big.Int).Div(new(big.Int).Mul(input.Amount, priceIn), PricePrecision)
+	usdfAmount := new(big.Int).Div(new(big.Int).Mul(amountIn, priceIn), PricePrecision)
 	usdfAmount = p.vault.AdjustForDecimals(usdfAmount, input.Token, p.vault.USDF.Address)
 
 	p.vault.IncreaseUSDFAmount(input.Token, usdfAmount)
 	p.vault.DecreaseUSDFAmount(output.Token, usdfAmount)
-	p.vault.IncreasePoolAmount(input.Token, input.Amount)
+	p.vault.IncreasePoolAmount(input.Token, amountIn)
 	p.vault.DecreasePoolAmount(output.Token, new(big.Int).Add(output.Amount, fee.Amount))
+	p.vault.TransferOut(output.Token, output.Amount)
 }
 
 func (p *PoolSimulator) CanSwapFrom(address string) []string { return p.CanSwapTo(address) }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
+	// With swaps disabled, the vault lists no tokens: every swap fails with ErrVaultSwapsNotEnabled.
+	if !p.vault.IsSwapEnabled {
+		return nil
+	}
+
 	whitelistedTokens := p.vault.WhitelistedTokens
 
 	isTokenExists := false
@@ -160,6 +172,12 @@ func (p *PoolSimulator) getAmountOut(tokenIn string, tokenOut string, amountIn *
 		return nil, nil, ErrVaultSwapsNotEnabled
 	}
 
+	// the vault credits the growth of tokenIn's balance over its own record, tokenBalances
+	amountIn, err := p.vault.TransferInAmount(tokenIn, amountIn)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	priceIn, err := p.vault.GetMinPrice(tokenIn)
 	if err != nil {
 		return nil, nil, err
@@ -178,6 +196,11 @@ func (p *PoolSimulator) getAmountOut(tokenIn string, tokenOut string, amountIn *
 
 	// in smart contract, this validation is implemented inside _increaseUsdfAmount method
 	if err = p.validateMaxUsdfExceed(tokenIn, usdfAmount); err != nil {
+		return nil, nil, err
+	}
+
+	// in smart contract, this validation is implemented inside _increasePoolAmount method
+	if err = p.validatePoolAmountWithinTokenBalance(tokenIn); err != nil {
 		return nil, nil, err
 	}
 
@@ -205,7 +228,25 @@ func (p *PoolSimulator) getAmountOut(tokenIn string, tokenOut string, amountIn *
 
 	feeAmount := new(big.Int).Sub(amountOut, amountOutAfterFees)
 
+	if amountOutAfterFees.Sign() == 0 {
+		return nil, nil, ErrAmountOutZero
+	}
+
+	// _transferOut pays from the real token balance, not from poolAmounts
+	if p.vault.hasBalances(tokenOut) && amountOutAfterFees.Cmp(p.vault.Balances[tokenOut]) > 0 {
+		return nil, nil, ErrVaultInsufficientTokenBalance
+	}
+
 	return amountOutAfterFees, feeAmount, nil
+}
+
+func (p *PoolSimulator) validatePoolAmountWithinTokenBalance(token string) error {
+	// the swap adds amountIn to both poolAmounts and the balance, so the check does not depend on the amount
+	if p.vault.hasBalances(token) && p.vault.PoolAmounts[token].Cmp(p.vault.TokenBalances[token]) > 0 {
+		return ErrVaultInvalidIncrease
+	}
+
+	return nil
 }
 
 func (p *PoolSimulator) validateMaxUsdfExceed(token string, amount *big.Int) error {
@@ -218,7 +259,7 @@ func (p *PoolSimulator) validateMaxUsdfExceed(token string, amount *big.Int) err
 		return nil
 	}
 
-	if newUsdfAmount.Cmp(maxUsdfAmount) < 0 {
+	if newUsdfAmount.Cmp(maxUsdfAmount) <= 0 {
 		return nil
 	}
 

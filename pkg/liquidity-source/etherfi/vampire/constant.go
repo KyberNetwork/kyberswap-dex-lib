@@ -16,4 +16,5 @@ const (
 var (
 	ErrDepositCapReached = errors.New("deposit cap reached")
 	ErrInvalidAmount     = errors.New("invalid amount")
+	ErrInvalidTokenPair  = errors.New("invalid token pair")
 )

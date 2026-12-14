@@ -183,3 +183,92 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		})
 	}
 }
+
+func TestPoolSimulator_UnsyncedBalance(t *testing.T) {
+	t.Parallel()
+
+	// R = BELOW_ONE with B0 = 0: once the input crosses backToOne, sellQuote
+	// calls SolveQuadraticFunctionForTrade with B0 as target.
+	const extra = `{"i":"1000000","K":"100000000000000000","B":"400020000000000000","Q":"400020",` +
+		`"B0":"0","Q0":"800040","R":"2","mtFeeRate":"0","lpFeeRate":"3000000000000000"}`
+	tokens := [2]string{"0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270", "0x99a57e6c8558bc6689f894e068733adf83c19725"}
+
+	newSim := func(extra string) *PoolSimulator {
+		sim, err := NewPoolSimulator(entity.Pool{
+			Tokens:      []*entity.PoolToken{{Address: tokens[0]}, {Address: tokens[1]}},
+			Extra:       extra,
+			StaticExtra: `{"type":"DSP"}`,
+		})
+		require.NoError(t, err)
+		return sim
+	}
+	sell := func(sim *PoolSimulator, amountIn int64) (*pool.CalcAmountOutResult, error) {
+		return sim.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(amountIn)},
+			TokenOut:      tokens[0],
+		})
+	}
+
+	_, err := sell(newSim(`{"i":"1000000","K":"100000000000000000","B":"400020000000000000","Q":"400020",`+
+		`"B0":"0","Q0":"800040","R":"2","mtFeeRate":"0","lpFeeRate":"3000000000000000","qB":"7770590"}`), 113203)
+	require.ErrorIs(t, err, libv2.ErrTargetIsZero)
+
+	want, err := sell(newSim(extra), 113203)
+	require.NoError(t, err)
+	got, err := sell(newSim(`{"i":"1000000","K":"100000000000000000","B":"400020000000000000","Q":"400020",`+
+		`"B0":"0","Q0":"800040","R":"2","mtFeeRate":"0","lpFeeRate":"3000000000000000","bB":"400020000000000000","qB":"400020"}`), 113203)
+	require.NoError(t, err)
+	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
+	assert.Equal(t, want.Fee.Amount, got.Fee.Amount)
+}
+
+// Reproduces the 2026-12-09 Arbitrum incident on GSP 0x2e50e3e18c19c7d80b81888a961a13aee49b962e
+// (indexed as dodo-dsp / staticExtra.type "DSP"). Without mfB/mfQ, the accrued maintainer fees
+// (1,026,821,690 USDT / 1,034,710,636 USDC) are treated as swap input and 1455 wei USDC quotes
+// ~113.26M wei USDT instead of ~1455 wei USDT.
+func TestPoolSimulator_IncidentArbitrumGSPMislabelledDSP(t *testing.T) {
+	t.Parallel()
+
+	const (
+		usdt = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9"
+		usdc = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
+	)
+	newSim := func(extra string) *PoolSimulator {
+		sim, err := NewPoolSimulator(entity.Pool{
+			Address:  "0x2e50e3e18c19c7d80b81888a961a13aee49b962e",
+			Exchange: "dodo-dsp",
+			Type:     "dodo-dsp",
+			Tokens: []*entity.PoolToken{
+				{Address: usdt, Decimals: 6, Swappable: true},
+				{Address: usdc, Decimals: 6, Swappable: true},
+			},
+			Extra:       extra,
+			StaticExtra: `{"poolId":"0x2e50e3e18c19c7d80b81888a961a13aee49b962e","type":"DSP"}`,
+		})
+		require.NoError(t, err)
+		return sim
+	}
+
+	// Buggy extra (no mfB/mfQ): reproduces the ~113.26M fake quote from tx 0x42a3cce6...
+	const buggyExtra = `{"i":"1000000000000000000","K":"80000000000000","B":"113265323","Q":"25106607",` +
+		`"B0":"69192665","Q0":"69173077","R":"2","mtFeeRate":"10000000000000","lpFeeRate":"0",` +
+		`"bB":"1140087013","qB":"1059817243"}`
+	buggyOut, err := newSim(buggyExtra).CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1455)},
+		TokenOut:      usdt,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(113263775), buggyOut.TokenAmountOut.Amount, "missing mfB/mfQ reproduces the incident fake quote")
+
+	// Fixed extra (with mfB/mfQ populated by the tracker probe): 1455 wei USDC quotes ~1455 wei USDT minus fee.
+	const fixedExtra = `{"i":"1000000000000000000","K":"80000000000000","B":"113265323","Q":"25106607",` +
+		`"B0":"69192665","Q0":"69173077","R":"2","mtFeeRate":"10000000000000","lpFeeRate":"0",` +
+		`"bB":"1140087013","qB":"1059817243","mfB":"1026821690","mfQ":"1034710636"}`
+	fixedOut, err := newSim(fixedExtra).CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1455)},
+		TokenOut:      usdt,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(1455), fixedOut.TokenAmountOut.Amount)
+	assert.Zero(t, fixedOut.Fee.Amount.Sign())
+}

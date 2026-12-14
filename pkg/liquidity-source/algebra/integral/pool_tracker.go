@@ -428,6 +428,11 @@ func (d *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 			return res, errors.New("nami plugin missing dynamic fee or volatility oracle")
 		}
 	}
+	if hasUnknownFeeModel(res.State.PluginConfig, res.DynamicFee, res.SlidingFee, res.NamiFee) {
+		if res.DynamicFee, err = d.readPluginFee(ctx, p.Address, pluginBlock, overrides); err != nil {
+			return res, err
+		}
+	}
 	res.BlockNumber = result.BlockNumber
 
 	return res, nil

@@ -47,7 +47,8 @@ func TestLiveLens(t *testing.T) {
 		StateViewAddress: "0x7ffe42c4a5deea5b0fec41c94c136cf115597227",
 		UseLens:          true,
 	}
-	tracker := NewPoolTracker(cfg, client, nil)
+	tracker, err := NewPoolTracker(cfg, client, nil)
+	require.NoError(t, err)
 
 	p, err := tracker.BootstrapPoolState(ctx, livePool(), poolpkg.GetNewPoolStateParams{})
 	require.NoError(t, err)

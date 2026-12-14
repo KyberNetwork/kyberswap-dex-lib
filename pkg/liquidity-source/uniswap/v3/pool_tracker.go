@@ -137,15 +137,36 @@ func (t *Tracker) GetNewPoolState(ctx context.Context, p entity.Pool, param pool
 		"exchange": p.Exchange,
 	})
 
-	if t.config.UseLens && !tickspkg.HasState(p) {
-		return tickspkg.StateFromLens(ctx, t.lensGuard, p, param,
-			func(ctx context.Context, block *big.Int) (entity.Pool, uint64, error) {
-				return t.bootstrapFromLens(ctx, p, param, block, l)
-			},
-			func(ctx context.Context) (entity.Pool, error) {
-				return t.bootstrapWithoutLens(ctx, p, param)
-			},
-			l), nil
+	if t.config.UseLens {
+		hasState, lensBlock := tickspkg.LensState(p)
+		fromLens := func(ctx context.Context, block *big.Int) (entity.Pool, uint64, error) {
+			return t.bootstrapFromLens(ctx, p, param, block, l)
+		}
+		if !hasState {
+			return tickspkg.StateFromLens(ctx, t.lensGuard, p, param, fromLens,
+				func(ctx context.Context) (entity.Pool, error) {
+					return t.bootstrapWithoutLens(ctx, p, param)
+				},
+				l), nil
+		}
+
+		// Ticks accumulated from logs, or bootstrapped without the lens, are only checked by their
+		// sum: a position a missed log left in them sums to zero as well. Once the lens has read them
+		// whole, the stored set is the chain's; until then each update reads them, when the guard
+		// allows. A pool a node cannot serve through the lens at all (one ignoring pinned blocks)
+		// would be tried again at each cooldown: no source with useLens runs on such a node.
+		if lensBlock == 0 {
+			newPool, ran, err := tickspkg.ReadThroughLens(ctx, t.lensGuard, p, param, fromLens)
+			if ran && err == nil {
+				return newPool, nil
+			}
+			// A declined read is the guard pacing the one-time reads; only a failed one is worth a
+			// warning.
+			if ran {
+				l.WithFields(logger.Fields{"error": err}).
+					Warn("ticks never read whole through the lens; applying the logs to them as they are")
+			}
+		}
 	}
 
 	ticksBasedPool, err := t.newTicksBasedPool(ctx, p, param.Logs, l)

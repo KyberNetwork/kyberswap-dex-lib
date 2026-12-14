@@ -167,3 +167,18 @@ func TestNodeStubAnswersTheProbe(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Cap{Gas: testutil.NodeGasCap}, got)
 }
+
+// A comparable wrapper around a func caller keys nothing (its value is not comparable): it is probed
+// as the func is, every time, and never panics a map.
+func TestGasCapWrapperOfAFunc(t *testing.T) {
+	type wrapper struct{ Caller }
+	node := &fakeNode{limit: 50_000_000}
+	fn := callerFunc(func(msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+		return node.CallContract(t.Context(), msg, block)
+	})
+	assert.False(t, keyable(wrapper{fn}))
+	assert.True(t, keyable(wrapper{node}))
+	got, err := GasCap(t.Context(), wrapper{fn})
+	require.NoError(t, err)
+	assert.Equal(t, Cap{Gas: 50_000_000}, got)
+}

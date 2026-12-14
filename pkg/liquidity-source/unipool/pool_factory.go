@@ -3,7 +3,6 @@ package unipool
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -13,21 +12,32 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
-var _ = poolfactory.RegisterFactoryC(DexType, NewPoolFactory)
+var _ = poolfactory.RegisterFactory(DexType,
+	func(params poolfactory.PoolsDecoderParams[Config]) (*PoolFactory, error) {
+		return NewPoolFactory(params.Cfg)
+	})
 
 type PoolFactory struct {
-	config *Config
+	config  *Config
+	factory common.Address
 }
 
-func NewPoolFactory(config *Config) *PoolFactory {
-	return &PoolFactory{config: config}
+func NewPoolFactory(config *Config) (*PoolFactory, error) {
+	if err := config.validate(); err != nil {
+		return nil, err
+	}
+	return &PoolFactory{config: config, factory: common.HexToAddress(config.FactoryAddress)}, nil
 }
 
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return event == uniPoolFactoryABI.Events[factoryEventPairCreated].ID
+}
+
+// SupportedEventTopics narrows a backfill scan of the factory's logs to PairCreated.
+func (f *PoolFactory) SupportedEventTopics() []common.Hash {
+	return []common.Hash{uniPoolFactoryABI.Events[factoryEventPairCreated].ID}
 }
 
 func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
@@ -53,9 +63,7 @@ func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, event
 //
 //	event PairCreated(address indexed token0, address indexed token1, address pair, uint256 totalPairs)
 func (f *PoolFactory) parsePairCreated(log types.Log) (token0, token1, pair common.Address, err error) {
-	if len(log.Topics) != 3 ||
-		eth.IsZeroAddress(log.Address) ||
-		!strings.EqualFold(log.Address.Hex(), f.config.FactoryAddress) ||
+	if len(log.Topics) != 3 || log.Address != f.factory ||
 		log.Topics[0] != uniPoolFactoryABI.Events[factoryEventPairCreated].ID {
 		err = errors.New("event is not supported")
 		return

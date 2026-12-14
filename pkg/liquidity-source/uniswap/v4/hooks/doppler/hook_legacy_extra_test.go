@@ -54,7 +54,9 @@ func TestAutoShapedHookExtra(t *testing.T) {
 	require.NoError(t, err)
 	p.StaticExtra = `{"hooks":"` + robinhoodInitializer.Hex() + `"}`
 	p.Extra = string(extra)
-	assert.Zero(t, uniswapv4.NewPoolTracker(&uniswapv4.Config{}, nil, nil).NextUpdateAt(p))
+	tracker, err := uniswapv4.NewPoolTracker(&uniswapv4.Config{}, nil, nil)
+	require.NoError(t, err)
+	assert.Zero(t, tracker.NextUpdateAt(p))
 
 	assert.Equal(t, common.Address{}, hook.(*DHook).Asset, "colliding \"a\" must not leave a garbage Asset")
 

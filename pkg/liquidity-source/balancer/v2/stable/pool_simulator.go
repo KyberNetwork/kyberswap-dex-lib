@@ -3,6 +3,7 @@ package stable
 import (
 	"errors"
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
@@ -628,6 +629,24 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}, nil
 }
 
+// CloneState copies what UpdateBalance and SetBasePool write: Reserves by index (always with new numbers, so the
+// elements are shared), the basePools map, and the base pools, which a hop updates in place. It returns nil when a
+// base pool can't clone itself (composable-stable has no CloneState), and the caller's generic clone copies
+// everything, as it did for every pool before.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	cloned.basePools = make(map[string]shared.IBasePool, len(s.basePools))
+	for address, basePool := range s.basePools {
+		clonedBasePool, ok := basePool.CloneState().(shared.IBasePool)
+		if !ok {
+			return nil
+		}
+		cloned.basePools[address] = clonedBasePool
+	}
+	return &cloned
+}
+
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	return PoolMetaInfo{
 		Vault:           s.vault,
@@ -752,20 +771,10 @@ func _downscaleUp(amount *uint256.Int, scalingFactor *uint256.Int) (*uint256.Int
 	return math.FixedPoint.DivUp(amount, scalingFactor)
 }
 
+// GetTokens lists the pool's own tokens in reserve order, then its base pools' other tokens, sorted.
+// GetTokens()[i] pairs with GetReserves()[i] for i < len(GetReserves()).
 func (s *PoolSimulator) GetTokens() []string {
-	tokenSet := make(map[string]struct{})
-
-	for _, basePool := range s.basePools {
-		for _, token := range basePool.GetTokens() {
-			tokenSet[token] = struct{}{}
-		}
-	}
-
-	for _, token := range s.GetInfo().Tokens {
-		tokenSet[token] = struct{}{}
-	}
-
-	return lo.Keys(tokenSet)
+	return shared.PoolTokens(s.Info.Tokens, s.basePools)
 }
 
 func (s *PoolSimulator) CanSwapFrom(address string) []string { return s.CanSwapTo(address) }
