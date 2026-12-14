@@ -201,11 +201,7 @@ func _quoteFees(
 
 	amount := uint256.NewInt(0)
 
-	i := findLowerBound(isMint,
-		lo.Map(xFees, func(item *uint256.Int, _ int) *uint256.Int { return new(uint256.Int).Mul(item, BASE_9) }),
-		BASE_9,
-		currentExposure,
-	)
+	i := findLowerBound(isMint, xFees, BASE_9, currentExposure)
 
 	var lowerExposure, upperExposure, lowerFees, upperFees *uint256.Int
 	amountToNextBreakPoint := new(uint256.Int)
@@ -368,7 +364,7 @@ func _isExact(quoteType QuoteType) bool {
 func findLowerBound(
 	increasingArray bool,
 	array []*uint256.Int,
-	_ *uint256.Int,
+	normalizer *uint256.Int,
 	element *uint256.Int,
 ) int {
 	if len(array) == 0 {
@@ -377,16 +373,17 @@ func findLowerBound(
 	low := 1
 	high := len(array)
 
-	if (increasingArray && !array[high-1].Gt(element)) ||
-		(!increasingArray && !array[high-1].Lt(element)) {
+	var scaled uint256.Int
+	if scaled.Mul(array[high-1], normalizer); (increasingArray && !scaled.Gt(element)) ||
+		(!increasingArray && !scaled.Lt(element)) {
 		return high - 1
 	}
 
 	for low < high {
 		mid := (low + high) / 2
 
-		if increasingArray && array[mid].Gt(element) ||
-			(!increasingArray && array[mid].Lt(element)) {
+		if scaled.Mul(array[mid], normalizer); increasingArray && scaled.Gt(element) ||
+			(!increasingArray && scaled.Lt(element)) {
 			high = mid
 		} else {
 			low = mid + 1
