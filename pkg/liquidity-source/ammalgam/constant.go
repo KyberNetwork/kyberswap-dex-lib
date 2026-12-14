@@ -4,9 +4,9 @@ import "errors"
 
 const (
 	DexType = "ammalgam-dlex"
-	// Average of 16 gasleft() measurements on an Ethereum fork (8 pairs x 2 directions, tokenIn
-	// transfer + v1.1.1 pair.swap, includes lending accrual when due). 4_203_673 / 16, rounded.
-	defaultGas = int64(262_730)
+	// Average of 16 executeAmmalgam (AmmalgamHelper 0x2F7e...2954) calls on an Ethereum fork (8 pairs x
+	// 2 directions): transfer, on-chain quote and pair.swap with lending accrual when due. 4_281_463 / 16.
+	defaultGas = int64(267_591)
 )
 
 var (
