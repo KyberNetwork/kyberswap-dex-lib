@@ -78,6 +78,23 @@ const (
 	// of its own (Front.ListingGas). Nothing was measured on BNB Chain's build in front mode: its figures are not yet
 	// measured, so every listing there is quoted only with figures of its own (builderClock.classGas).
 
+	// The second generation's class figures (a front whose desk code hash is in ladderCellHashes), by its build and the
+	// listing's place: NOT YET MEASURED. Each is a placeholder, and zero is unmeasured: a class whose figure is zero is
+	// quoted only where Front.ListingGas (or Front.CreditListings) names the listing with figures of its own, as BNB
+	// Chain's builder build is (gasOfLadder). The live generation's figures above are no stand-in: they were measured
+	// on another build, and a figure under a fill's gas leaves its route's gas limit short. Measure each as the live
+	// generation's were (README, Execution and gas): the least first fill of the class through the adapter and the
+	// front's own entries, on a fork holding the second generation's front, less its refund, plus dustRefundGap; the
+	// PRINT listing's figure for the class, the dearer of PRINT and WORD.
+	gasLadderStorageHookBaseIn  = 0 // MEASURE: storage build (Base), the pool's hook pair, the base in
+	gasLadderStorageHookQuoteIn = 0 // MEASURE: storage build (Base), the pool's hook pair, the quote in
+	gasLadderStoragePastBaseIn  = 0 // MEASURE: storage build (Base), past the hook pair, the base in
+	gasLadderStoragePastQuoteIn = 0 // MEASURE: storage build (Base), past the hook pair, the quote in
+	gasLadderBuilderHookBaseIn  = 0 // MEASURE: builder build (Ethereum), the pool's hook pair, the base in
+	gasLadderBuilderHookQuoteIn = 0 // MEASURE: builder build (Ethereum), the pool's hook pair, the quote in
+	gasLadderBuilderPastBaseIn  = 0 // MEASURE: builder build (Ethereum), past the hook pair, the base in
+	gasLadderBuilderPastQuoteIn = 0 // MEASURE: builder build (Ethereum), past the hook pair, the quote in
+
 	// dustRefundGap is what each figure above adds to its measured receipt: the refund of an input balance cleared to
 	// zero (19,900, as measured) less that of one returned to the one base unit Kyber's executor keeps (2,800). A token
 	// the executor has never routed, and so holds none of, earns the larger refund on its first route alone.
@@ -138,6 +155,13 @@ const (
 
 	// flagLive is doorView's status flag for a live listing (flags bit 0).
 	flagLive = 1
+	// flagsDark are the second generation's doorView flags under which no fill lands: bit 1, which the view sets where
+	// the listing's controls refuse every fill (not version 2 of its key epoch, self-paused, or its maker's consent
+	// lapsed), bit 2 frozen and bit 3 its maker's pause (PropAMMLandingCore._refused, PropAMMWords.F_DARK).
+	flagsDark = 0x0e
+	// consentMs is how long the second generation's controls fill after their nonce (PropAMMWords.CONSENT_MS, 14
+	// days): no depth word expires there, so this ends a listing nobody tends.
+	consentMs = 1_209_600_000
 
 	// defaultHoldMs is the hold a guarded source's lane is taken to have where its HOLD_MS cannot be read: the most a
 	// stored price lane holds a replaced print.

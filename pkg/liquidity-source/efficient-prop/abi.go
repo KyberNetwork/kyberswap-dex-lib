@@ -2,6 +2,7 @@ package efficientprop
 
 import (
 	"bytes"
+	"encoding/json"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -33,8 +34,61 @@ func mustABI(j []byte) abi.ABI {
 	return parsed
 }
 
+// frontLadderABI is doorView alone as the front of the second generation answers it (its desks answer the 128-bit
+// quote, ladderCellHashes): the live layout's 24 words and, last, the listing's step base (uint8 stepPpm), 25 words.
+// go-ethereum reads a 25-word answer with the live layout's 24 and no error, the last word dropped; this layout fails
+// on a 24-word answer. So a view is read with this one first and the live one after it (unpackView, viewABIs), and
+// StepPpm is nonzero exactly where the answer is the second generation's: a listing reserved there always has a step
+// base (10, 5, 2 or 1 ppm).
+var frontLadderABI = mustABI(ladderViewJSON(frontJSON))
+
+// viewABIs are the layouts an ethrpc call of doorView is read with, in order: the second generation's, then the
+// live one's. Each takes its own output, the same view.
+var viewABIs = []abi.ABI{frontLadderABI, frontABI}
+
+// ladderViewJSON is the front ABI's doorView entry with stepPpm appended to its tuple.
+func ladderViewJSON(front []byte) []byte {
+	var entries []map[string]any
+	if err := json.Unmarshal(front, &entries); err != nil {
+		panic(err)
+	}
+	for _, e := range entries {
+		if e["name"] != "doorView" {
+			continue
+		}
+		outs, _ := e["outputs"].([]any)
+		if len(outs) != 1 {
+			break
+		}
+		tuple, _ := outs[0].(map[string]any)
+		comps, _ := tuple["components"].([]any)
+		tuple["components"] = append(comps, map[string]any{"name": "stepPpm", "type": "uint8", "internalType": "uint8"})
+		out, err := json.Marshal([]any{e})
+		if err != nil {
+			panic(err)
+		}
+		return out
+	}
+	panic("efficient-prop: the front's ABI holds no doorView of one output")
+}
+
+// unpackView reads a doorView answer into out, the second generation's 25 words first and the live layout's 24 after
+// (frontLadderABI); false where neither reads it, out then untouched.
+func unpackView(ret []byte, out *doorViewOut) bool {
+	if ret == nil {
+		return false
+	}
+	var v doorViewOut
+	if frontLadderABI.UnpackIntoInterface(&v, "doorView", ret) != nil &&
+		frontABI.UnpackIntoInterface(&v, "doorView", ret) != nil {
+		return false
+	}
+	*out = v
+	return true
+}
+
 // DoorView is the front's cold read of one listing, field for field its `doorView(uint24)` answer: all zero for a
-// listing never reserved.
+// listing never reserved. StepPpm is the second generation's 25th word, zero on the live generation's answer.
 type DoorView struct {
 	PairWord    *big.Int       `json:"pairWord"`
 	Token0      common.Address `json:"token0"`
@@ -57,6 +111,7 @@ type DoorView struct {
 	Ticket      *big.Int       `json:"ticket"`
 	Word        *big.Int       `json:"word"`
 	Depth       [4]*big.Int    `json:"depth"`
+	StepPpm     uint8          `json:"stepPpm,omitempty"`
 }
 
 // doorViewOut is the shape ethrpc unpacks doorView's one tuple output into.
@@ -262,16 +317,10 @@ func bits(w *big.Int, lo, n uint) uint64 {
 // most T*1000 + max(999, ageSlackMs). A side's depth word (bid: depth[0], ask: depth[2]) fills while the block's
 // unix second is under its expiry (bits 60-91, s).
 func validUntil(v DoorView, maxTtlMs, ageSlackMs uint64, quoted [2]bool) uint64 {
-	if v.Word == nil || v.Word.Sign() == 0 {
+	until := wordUntil(v, maxTtlMs, ageSlackMs)
+	if until == 0 {
 		return 0
 	}
-	life := min(bits(v.Word, 120, 16)*1000, maxTtlMs)
-	end := bits(v.Word, 72, 48) + life
-	lead := max(999, ageSlackMs)
-	if end < lead {
-		return 0
-	}
-	until := (end - lead) / 1000
 	// the pair word's bit 8: the pair's base is token 0, and a fill selling the base is the bid's
 	baseIsToken0 := v.PairWord != nil && v.PairWord.Bit(8) == 1
 	for dir, q := range quoted {
@@ -289,6 +338,38 @@ func validUntil(v DoorView, maxTtlMs, ageSlackMs uint64, quoted [2]bool) uint64 
 		until = min(until, expires-1)
 	}
 	return until
+}
+
+// wordUntil is validUntil's word part: the last unix second in which the age clock reads no later than the word's
+// maker time plus its life (capped at maxTtlMs), 0 where the listing has no word.
+func wordUntil(v DoorView, maxTtlMs, ageSlackMs uint64) uint64 {
+	if v.Word == nil || v.Word.Sign() == 0 {
+		return 0
+	}
+	life := min(bits(v.Word, 120, 16)*1000, maxTtlMs)
+	end := bits(v.Word, 72, 48) + life
+	lead := max(999, ageSlackMs)
+	if end < lead {
+		return 0
+	}
+	return (end - lead) / 1000
+}
+
+// ladderUntil is validUntil on the second generation's front, whose depth words are the quote's high half and each
+// side's "left" and expire nothing: the word's part (wordUntil) and the maker key's consent, which lapses where the
+// clock passes the controls' nonce (bits 16-63, ms) plus consentMs (PropAMMFront._evaluate refuses DepthExpired at
+// nowMs > cNonce + CONSENT_MS). The clock reads at most T*1000 + 999 in a block of unix second T, so a fill certainly
+// finds the consent standing through the second (end - 999) / 1000. 0 where the controls were not read.
+func ladderUntil(v DoorView, maxTtlMs, ageSlackMs uint64, controls *big.Int) uint64 {
+	until := wordUntil(v, maxTtlMs, ageSlackMs)
+	if until == 0 || controls == nil {
+		return 0
+	}
+	end := bits(controls, 16, 48) + consentMs
+	if end < 999 {
+		return 0
+	}
+	return min(until, (end-999)/1000)
 }
 
 // frontStore is the front's storage namespace (its Layout's slot 0), frontSourcesIndex the Layout's slot of its price
