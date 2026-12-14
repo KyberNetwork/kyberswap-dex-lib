@@ -123,6 +123,33 @@ block:
 - `StaleCheck`: route finding refuses a ladder older than 10 s and stops `inclusionAllowance` seconds before the
   ladder's `validUntil`. With `StaleCheck` off, no age gate applies.
 
+## Two generations
+
+The front has two generations, each a front of its own: its own address, door factory, desk code hash and
+implementation. The second generation's desks answer a 128-bit quote whose high half states each side's size. A config
+names each front as its own `fronts[]` entry, and both are read side by side for as long as either holds a listing.
+
+- **Which generation.** A front's desk code hash (`CELL_CODEHASH()`, read once and kept, and which no upgrade of the
+  front may change) names its generation: `0x531dbe74…9e07` (the builder build's desk, Ethereum and BNB Chain) and
+  `0xa271c3b5…9da6` (the storage build's packed desk, Base) are the second generation's, every other hash the live
+  one's. The front's `doorView` must agree: the second generation answers 25 words, the listing's step base last, the
+  live one 24. A listing whose front and answer disagree is not quoted.
+- **Its words.** A listing's depth words are its quote's high half (`depth[0]`) and each side's "left" (`depth[2]` the
+  bid's, `depth[3]` the ask's). No depth word expires: a state lasts while its word stands and its maker's consent
+  stands, the controls' nonce plus 14 days. The source reads each side's "left" from the high half and the side's board
+  itself, and quotes the listing only where that is the chain's own answer, and not under its dark flags (`doorView`
+  flags 1 to 3: its controls refuse every fill, frozen, its maker's pause). A side with nothing left is asked nothing.
+  The sizes asked include every level's end, read from the high half: sizes, never prices, as every output quoted is
+  the door's own answer. A desk's firm state is its quote word's bit 252, and its controls age nothing.
+- **One fill a route.** The second generation's board counts each fill's output, rounded up to a board unit of the
+  output token, so a later fill of the same side can start past a level's end, or find the side's total reached, where
+  the route's own amounts would not: each direction takes one fill a route there.
+- **Gas.** No class figure is measured on the second generation's build (`constant.go`, `gasLadder*`, each zero): a
+  listing there is quoted only where `listingGas` or `creditListings` names it with figures measured on its own pool.
+- **Config.** The second generation's front, its door factory, its `cellCodehash` (Ethereum and BNB Chain) and its
+  implementation are its own entry's. Its desk contracts are CREATE2 children of its own address under its own desk
+  code hash, so `approvedDesks` (or the `approvedDesksURL` list) names them apart from the live front's.
+
 ## Refresh
 
 - **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time; on Ethereum a second
