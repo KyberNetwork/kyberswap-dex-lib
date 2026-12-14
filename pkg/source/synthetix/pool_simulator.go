@@ -217,6 +217,11 @@ func (p *PoolSimulator) useAtomicExchange() bool {
 func (p *PoolSimulator) validateAmountIn(currencyKey string, amount *big.Int) error {
 	currencyKeyTotalSupply := p.poolState.SynthsTotalSupply[currencyKey]
 
+	// A token missing from CurrencyKeyBySynth yields an empty key and a nil supply.
+	if currencyKey == "" || currencyKeyTotalSupply == nil {
+		return ErrInvalidToken
+	}
+
 	// Check if the amount of synth is bigger than the total supply of synth
 	// If true, return error
 	if amount.Cmp(currencyKeyTotalSupply) > 0 {

@@ -2,6 +2,8 @@ package uniswapv4
 
 import (
 	_ "embed"
+	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -148,4 +150,75 @@ func TestPoolResetForTheLensIsNotSimulated(t *testing.T) {
 	require.True(t, ok)
 	_, err = NewPoolSimulator(reset, 1)
 	require.ErrorIs(t, err, uniswapv3.ErrNoState)
+}
+
+const (
+	// valuableToken has a modest supply; hugeSupplyToken an astronomically large one: one unit of it
+	// buys ~7.8e13 units of valuableToken.
+	valuableToken   = "0x55d398326f99059ff775485246999027b3197955"
+	hugeSupplyToken = "0xc27a719105a987b4c34116223cae8bd8f4b5def4"
+)
+
+// newHugeSupplyPool builds a bsc-like pool (fee 200000, tickSpacing 2000, no hook) whose price is
+// that of sample_pool.json with deep liquidity, so 1e25 hugeSupplyToken buys ~6e38 valuableToken:
+// above int128 max (2^127-1 ~ 1.7e38), which PoolManager.swap reverts on.
+func newHugeSupplyPool(t *testing.T) *PoolSimulator {
+	t.Helper()
+	reserve := "1" + strings.Repeat("0", 60)
+	liquidity := "3" + strings.Repeat("0", 38) // uint128 max is ~3.4e38
+	var poolEnt entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(`{"address":"0x7f9fb77bfe70708e1b85573103b79c12a3f15ffa9e76f711e64e8f87ca449fc8","swapFee":200000,"exchange":"uniswap-v4","type":"uniswap-v4","reserves":["1`+strings.Repeat("0", 45)+`","`+reserve+`"],"tokens":[{"address":"`+valuableToken+`","decimals":18,"swappable":true},{"address":"`+hugeSupplyToken+`","decimals":18,"swappable":true}],"extra":"{\"liquidity\":`+liquidity+`,\"sqrtPriceX96\":8984727197791407790010,\"tickSpacing\":2000,\"tick\":-319863,\"ticks\":[{\"index\":-886000,\"liquidityGross\":`+liquidity+`,\"liquidityNet\":`+liquidity+`},{\"index\":886000,\"liquidityGross\":`+liquidity+`,\"liquidityNet\":-`+liquidity+`}]}","staticExtra":"{\"0x0\":[false,false],\"fee\":200000,\"tS\":2000,\"hooks\":\"0x0000000000000000000000000000000000000000\"}"}`), &poolEnt))
+	pSim, err := NewPoolSimulator(poolEnt, valueobject.ChainIDBSC)
+	require.NoError(t, err)
+	return pSim
+}
+
+func TestPoolSimulator_CalcAmountOut_AmountExceedsInt128(t *testing.T) {
+	t.Parallel()
+	pSim := newHugeSupplyPool(t)
+
+	got, err := pSim.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: hugeSupplyToken, Amount: bignumber.TenPowInt(25)},
+		TokenOut:      valuableToken,
+	})
+	assert.ErrorIs(t, err, ErrAmountExceedsInt128)
+	assert.Nil(t, got)
+
+	// Control: an amount whose output fits int128 quotes exactly what the v3 math gives.
+	small := pool.TokenAmount{Token: hugeSupplyToken, Amount: bignumber.TenPowInt(20)}
+	got, err = pSim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: small, TokenOut: valuableToken})
+	require.NoError(t, err)
+	want, err := pSim.PoolSimulator.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: small, TokenOut: valuableToken})
+	require.NoError(t, err)
+	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
+	assert.Positive(t, got.TokenAmountOut.Amount.Sign())
+	assert.LessOrEqual(t, got.TokenAmountOut.Amount.CmpAbs(bignumber.MaxInt128), 0)
+}
+
+func TestPoolSimulator_CalcAmountIn_AmountExceedsInt128(t *testing.T) {
+	t.Parallel()
+	pSim := newHugeSupplyPool(t)
+
+	// 1e39 valuableToken needs only ~1.6e25 hugeSupplyToken in, well inside the pool, yet reverts.
+	got, err := pSim.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: valuableToken, Amount: bignumber.TenPowInt(39)},
+		TokenIn:        hugeSupplyToken,
+	})
+	assert.ErrorIs(t, err, ErrAmountExceedsInt128)
+	assert.Nil(t, got)
+
+	got, err = pSim.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: valuableToken, Amount: bignumber.TenPowInt(20)},
+		TokenIn:        hugeSupplyToken,
+	})
+	require.NoError(t, err)
+	assert.Positive(t, got.TokenAmountIn.Amount.Sign())
+}
+
+func TestCheckInt128(t *testing.T) {
+	t.Parallel()
+	assert.NoError(t, CheckInt128(bignumber.ZeroBI, bignumber.MaxInt128, new(big.Int).Neg(bignumber.MaxInt128)))
+	over := new(big.Int).Add(bignumber.MaxInt128, bignumber.One)
+	assert.ErrorIs(t, CheckInt128(bignumber.ZeroBI, over), ErrAmountExceedsInt128)
+	assert.ErrorIs(t, CheckInt128(new(big.Int).Neg(over)), ErrAmountExceedsInt128)
 }

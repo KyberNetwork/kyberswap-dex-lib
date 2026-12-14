@@ -21,6 +21,7 @@ const (
 	poolTickSpacingMethod = "tickSpacing"
 	poolPluginMethod      = "plugin"
 	poolTicksMethod       = "ticks"
+	poolFeeMethod         = "fee"
 
 	votalityOraclePluginTimepointsMethod             = "timepoints"
 	votalityOraclePluginTimepointIndexMethod         = "timepointIndex"
@@ -40,7 +41,10 @@ const (
 
 	BEFORE_SWAP_FLAG = 1
 	AFTER_SWAP_FLAG  = 2
+	DYNAMIC_FEE_FLAG = 128
 	RESOLUTION       = 96
+
+	beforeSwapDynamicFee = BEFORE_SWAP_FLAG | DYNAMIC_FEE_FLAG
 
 	FEE_FACTOR_SHIFT = 96
 

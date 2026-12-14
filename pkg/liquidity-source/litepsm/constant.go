@@ -7,12 +7,24 @@ import (
 const DexTypeLitePSM = "lite-psm"
 
 const (
-	litePSMMethodPsm     = "psm"
-	litePSMMethodPocket  = "pocket"
-	litePSMMethodGemJoin = "gemJoin"
-	litePSMMethodGem     = "gem"
-	litePSMMethodTIn     = "tin"
-	litePSMMethodTOut    = "tout"
+	litePSMMethodPsm      = "psm"
+	litePSMMethodPocket   = "pocket"
+	litePSMMethodGemJoin  = "gemJoin"
+	litePSMMethodGem      = "gem"
+	litePSMMethodTIn      = "tin"
+	litePSMMethodTOut     = "tout"
+	litePSMMethodUsddJoin = "usddJoin"
+	litePSMMethodVat      = "vat"
+	// UsddPsm (vat-based psm) and its Vat, read by the tracker.
+	litePSMMethodSellEnabled = "sellEnabled"
+	litePSMMethodBuyEnabled  = "buyEnabled"
+	litePSMMethodIlk         = "ilk"
+	litePSMMethodLive        = "live"
+	litePSMMethodUsdd        = "usdd"
+	litePSMMethodUrns        = "urns"
+	litePSMMethodIlks        = "ilks"
+	litePSMMethodDebt        = "debt"
+	litePSMMethodLine        = "Line"
 
 	genericMethodDai = "dai"
 

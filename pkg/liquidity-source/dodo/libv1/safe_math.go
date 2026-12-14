@@ -60,12 +60,9 @@ func SafeAdd(a, b *uint256.Int) *uint256.Int {
 
 // SafeSqrt https://github.com/DODOEX/dodo-smart-contract/blob/d983485948a55d0ee846951e02cf911633b08d96/contracts/lib/SafeMath.sol#L56
 func SafeSqrt(x *uint256.Int) *uint256.Int {
-	z := new(uint256.Int).Add(new(uint256.Int).Div(x, number.Number_2), number.Number_1)
-	y := x
-	for z.Cmp(y) < 0 {
-		y = z
-		z = new(uint256.Int).Div(new(uint256.Int).Add(new(uint256.Int).Div(x, z), z), number.Number_2)
+	// The Babylonian loop returns floor(sqrt(x)) for every x except 2, where it returns 2.
+	if x.IsUint64() && x.Uint64() == 2 {
+		return new(uint256.Int).Set(x)
 	}
-
-	return y
+	return new(uint256.Int).Sqrt(x)
 }

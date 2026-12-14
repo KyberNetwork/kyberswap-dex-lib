@@ -71,7 +71,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	)
 
 	indexIn, indexOut := p.GetTokenIndex(tokenAmountIn.Token), p.GetTokenIndex(tokenOut)
-	if indexIn < 0 || indexOut < 0 {
+	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
 	}
 
@@ -91,6 +91,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	} else {
 		assetIndex = lo.IndexOf(p.registeredAssets, tokenOut)
 	}
+	if assetIndex < 0 {
+		return nil, ErrInvalidToken
+	}
 
 	if isMint && !p.forcedBasketMode && !p.isBasketEnabledMint && !p.isBadCollateral[assetIndex] && p.isPegged[assetIndex] {
 		assetAmount := uint256.MustFromBig(tokenAmountIn.Amount)
@@ -103,12 +106,15 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			SwapInfo:       SwapInfo{deltaShares: amountOut, assetIndex: assetIndex},
 		}, nil
 	} else if !isMint && !p.forcedBasketMode && !p.isBasketEnabledRedeem {
+		if assetIndex >= len(p.vaultsMaxRedeems) {
+			return nil, ErrMaxRedeemAmountExceeded
+		}
 		shares, feeShares, polFeeCollectorFeeShares := p.getSharesRedeemedFromHoney(amountIn, assetIndex)
 		// https://berascan.com/address/0x8fe54a1fb9d97ab6f02ad9e0931e9ab788f5d942#codeL597
 		// redeem polFeeCollectorFeeShares will reduce the amount of vaultsMaxRedeems
 		availableRedeemAmount := new(uint256.Int).Sub(p.vaultsMaxRedeems[assetIndex], polFeeCollectorFeeShares)
 		availableRedeemAmount.Sub(availableRedeemAmount, availableRedeemAmount.Div(availableRedeemAmount, u256.U100))
-		if assetIndex >= len(p.vaultsMaxRedeems) || availableRedeemAmount.Cmp(shares) <= 0 {
+		if availableRedeemAmount.Cmp(shares) <= 0 {
 			return nil, ErrMaxRedeemAmountExceeded
 		}
 		redeemedAssets := p.convertToAssets(shares, assetIndex)

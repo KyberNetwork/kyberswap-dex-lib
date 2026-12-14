@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 var (
@@ -43,6 +44,9 @@ type (
 		fee      *uint256.Int
 
 		gas Gas
+
+		// taxHandler prices the transfer tax a pool token charges (Extra's tT).
+		taxHandler tokentax.Handler
 	}
 
 	Gas struct {
@@ -84,10 +88,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		fee:      uint256.NewInt(extra.Fee),
 
 		gas: defaultGas,
+
+		taxHandler: tokentax.NewHandler(extra.TaxInfo),
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+// calcAmountOut is the pool's own exact-in quote, untaxed.
+func (p *PoolSimulator) calcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	if p.isPaused {
 		return nil, ErrPoolIsPaused
 	}
@@ -120,7 +127,8 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// calcAmountIn is the pool's own exact-out quote, untaxed.
+func (p *PoolSimulator) calcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	if p.isPaused {
 		return nil, ErrPoolIsPaused
 	}
@@ -152,16 +160,22 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
-	p.Info.Reserves[indexIn] = new(big.Int).Sub(new(big.Int).Add(p.Info.Reserves[indexIn],
-		params.TokenAmountIn.Amount), params.Fee.Amount)
-	p.Info.Reserves[indexOut] = new(big.Int).Sub(p.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
+	amountIn, amountOut := params.TokenAmountIn.Amount, params.TokenAmountOut.Amount
+	if si, ok := params.SwapInfo.(SwapInfo); ok && si.EffectiveAmountIn != nil && si.GrossAmountOut != nil {
+		// a taxed swap moves the pool by what it was paid and paid out
+		amountIn, amountOut = si.EffectiveAmountIn, si.GrossAmountOut
+	}
+	p.Info.Reserves[indexIn] = new(big.Int).Sub(new(big.Int).Add(p.Info.Reserves[indexIn], amountIn),
+		params.Fee.Amount)
+	p.Info.Reserves[indexOut] = new(big.Int).Sub(p.Info.Reserves[indexOut], amountOut)
 }
 
-func (p *PoolSimulator) GetMetaInfo(_ string, _ string) any {
+func (p *PoolSimulator) GetMetaInfo(_ string, tokenOut string) any {
 	return PoolMeta{
 		Fee:          p.fee.Uint64(),
 		FeePrecision: p.feePrecision.Uint64(),
 		BlockNumber:  p.Info.BlockNumber,
+		BuyTaxed:     p.taxHandler.HasBuyTax(tokenOut),
 	}
 }
 

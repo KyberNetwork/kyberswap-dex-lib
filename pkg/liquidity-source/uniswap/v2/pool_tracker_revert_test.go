@@ -14,12 +14,15 @@ import (
 	gethabi "github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 const tryBlockAndAggregateABI = `[{"name":"tryBlockAndAggregate","type":"function","stateMutability":"nonpayable",
@@ -79,14 +82,23 @@ var (
 	noData = multicallResult{Success: true}
 )
 
-// trackOnce runs GetNewPoolState without logs (reserves and balances from the multicall) against results.
+// trackOnce runs GetNewPoolState without logs (reserves and balances from the multicall) against results,
+// with tax tracking off.
 func trackOnce(t *testing.T, results []multicallResult) (entity.Pool, error) {
+	t.Helper()
+	return trackOnChain(t, tokentax.Config{Enabled: lo.ToPtr(false)}, `{"fee":30,"feePrecision":10000}`, results)
+}
+
+// trackOnChain is trackOnce with tax tracking as taxCfg (nil: on by default) for a pool whose Extra
+// is extra. The node answers every eth_call, the probe's included, with the reserves multicall.
+func trackOnChain(t *testing.T, taxCfg tokentax.Config, extra string, results []multicallResult) (entity.Pool,
+	error) {
 	t.Helper()
 	srv := multicallServer(t, results)
 	defer srv.Close()
 	tracker := &PoolTracker{
 		config: &Config{FactoryAddress: "0x5c69bee701ef814a2b6a3edd4b1652cb9cc5aa6f", Fee: 30,
-			FeePrecision: 10000}, // ChainID unset: no tax calls, the request holds the three reserve calls only
+			FeePrecision: 10000, ChainID: valueobject.ChainIDEthereum, TokenTax: taxCfg},
 		ethrpcClient: ethrpc.New(srv.URL).SetMulticallContract(common.HexToAddress("0xca11bde05977b3631167028862be2a173976ca11")),
 		logDecoder:   NewLogDecoder(),
 	}
@@ -95,7 +107,7 @@ func trackOnce(t *testing.T, results []multicallResult) (entity.Pool, error) {
 		Tokens: []*entity.PoolToken{{Address: "0x1111111111111111111111111111111111111111"},
 			{Address: "0x2222222222222222222222222222222222222222"}},
 		Reserves:    entity.PoolReserves{"900", "1900"},
-		Extra:       `{"fee":30,"feePrecision":10000}`,
+		Extra:       extra,
 		BlockNumber: 10,
 	}
 	var (

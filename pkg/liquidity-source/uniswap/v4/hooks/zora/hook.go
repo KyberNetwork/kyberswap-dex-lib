@@ -23,6 +23,10 @@ const (
 	launchSeconds int64               = 10
 )
 
+// afterSwapGas is the average cost of the hook's afterSwap, which collects the LP fees and swaps them along the coin's
+// payout path on every swap. Both hook calls of 60 mined Base swaps: 543k to 2.33M, average 912k.
+const afterSwapGas = 900_000
+
 // trendHook is the only hook version that charges trendLpFee (v2.6.0).
 var trendHook = common.HexToAddress("0x0469a4Bd3724DC86C9542F4694c976DA13C450c0")
 
@@ -104,6 +108,10 @@ func (h *Hook) BeforeSwap(_ *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 		DeltaUnspecified: bignumber.ZeroBI,
 		SwapFee:          uniswapv4.OverrideFeeFlag | h.fee(now),
 	}, nil
+}
+
+func (h *Hook) AfterSwap(_ *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
+	return &uniswapv4.AfterSwapResult{HookFee: bignumber.ZeroBI, Gas: afterSwapGas}, nil
 }
 
 // fee is ZoraV4CoinHook._calculateLaunchFee: the launch fee decays linearly from 99% to the LP fee

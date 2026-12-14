@@ -108,6 +108,8 @@ func (r *VaultReader) readTokensData(ctx context.Context, address string, vault 
 	usdfAmounts := make([]*big.Int, tokensLen)
 	maxUSDFAmounts := make([]*big.Int, tokensLen)
 	tokenWeights := make([]*big.Int, tokensLen)
+	tokenBalances := make([]*big.Int, tokensLen)
+	balances := make([]*big.Int, tokensLen)
 
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)
 	callParamsFactory := CallParamsFactory(r.abi, address)
@@ -123,6 +125,13 @@ func (r *VaultReader) readTokensData(ctx context.Context, address string, vault 
 		rpcRequest.AddCall(callParamsFactory(vaultMethodUSDFAmounts, []any{tokenAddress}), []any{&usdfAmounts[i]})
 		rpcRequest.AddCall(callParamsFactory(vaultMethodMaxUSDFAmounts, []any{tokenAddress}), []any{&maxUSDFAmounts[i]})
 		rpcRequest.AddCall(callParamsFactory(vaultMethodTokenWeights, []any{tokenAddress}), []any{&tokenWeights[i]})
+		rpcRequest.AddCall(callParamsFactory(vaultMethodTokenBalances, []any{tokenAddress}), []any{&tokenBalances[i]})
+		rpcRequest.AddCall(&ethrpc.Call{
+			ABI:    erc20ABI,
+			Target: token,
+			Method: erc20MethodBalanceOf,
+			Params: []any{common.HexToAddress(address)},
+		}, []any{&balances[i]})
 	}
 
 	response, err := rpcRequest.TryBlockAndAggregate()
@@ -139,6 +148,8 @@ func (r *VaultReader) readTokensData(ctx context.Context, address string, vault 
 		vault.USDFAmounts[token] = usdfAmounts[i]
 		vault.MaxUSDFAmounts[token] = maxUSDFAmounts[i]
 		vault.TokenWeights[token] = tokenWeights[i]
+		vault.TokenBalances[token] = tokenBalances[i]
+		vault.Balances[token] = balances[i]
 	}
 
 	return response.BlockNumber, nil

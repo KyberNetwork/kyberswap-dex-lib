@@ -26,6 +26,8 @@ type BeforeSwapParams struct {
 	AmountSpecified *big.Int // CalcOut: amountIn; CalcIn: amountOut
 	// SqrtPriceX96 is the pool's current sqrt price, before this swap. Read-only; copy it to keep it.
 	SqrtPriceX96 *uint256.Int
+	// Tick is the pool's current tick (slot0.tick), before this swap.
+	Tick int
 }
 
 type BeforeSwapResult struct {
@@ -68,9 +70,15 @@ type AfterSwapParams struct {
 	*BeforeSwapParams
 	AmountIn  *big.Int
 	AmountOut *big.Int
+	// RemainingAmountIn is the input the pool did not consume (a price limit or exhausted liquidity), CalcOut only;
+	// nil when unknown. A hook that charged its fee on the full input reverts on a partial fill.
+	RemainingAmountIn *big.Int
 	// BeforeSwapResult is this quote's BeforeSwap result (nil if the hook has none), so a hook can pass
 	// quote-scoped values to AfterSwap without writing its own state.
 	BeforeSwapResult *BeforeSwapResult
+	// Tick, NextTick are the pool's ticks before and after the swap. Only the pancake infinity cl simulator sets
+	// them and TickSpacing.
+	Tick, NextTick, TickSpacing int
 }
 
 type FeeAmount = uniswapv3.FeeAmount

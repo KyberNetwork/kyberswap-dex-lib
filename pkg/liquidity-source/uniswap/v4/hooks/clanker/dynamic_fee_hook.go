@@ -330,6 +330,7 @@ func (h *DynamicFeeHook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswa
 		DeltaSpecified:   beforeSwapDelta(params, params.ZeroForOne != h.ClankerIsToken0, hc.ProtocolFee),
 		DeltaUnspecified: bignumber.ZeroBI,
 		SwapFee:          uniswapv4.FeeAmount(lpFee), // to overwrite swap fee of pool
+		Gas:              hookGas,
 		SwapInfo:         si,
 	}, nil
 }
