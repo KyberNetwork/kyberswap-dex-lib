@@ -1,6 +1,7 @@
 package monolith
 
 import (
+	"errors"
 	"math/big"
 	"time"
 
@@ -168,6 +169,58 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		Gas:            lo.Ternary(isBuy, buyGas, sellGas),
 		SwapInfo: &SwapInfo{IsBuy: isBuy, Assets: &assets, Shares: &shares, PsmUsds: &psmUsds,
 			PsmAssets: &psmAssets},
+	}, nil
+}
+
+// CalcAmountIn binary searches CalcAmountOut, which is non-decreasing in amountIn until a liquidity
+// limit rejects it. Above the limit, the largest accepted input is returned as a partial fill.
+func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	want := params.TokenAmountOut.Amount
+	if want.Sign() <= 0 {
+		return nil, ErrZeroAmount
+	}
+	var in big.Int
+	quote := func(amountIn *big.Int) (*pool.CalcAmountOutResult, error) {
+		return s.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: params.TokenIn, Amount: amountIn},
+			TokenOut:      params.TokenAmountOut.Token,
+		})
+	}
+	// Invariant: lo falls short of want, hi reaches it or is rejected.
+	var lo, hi big.Int
+	for hi.SetUint64(1); hi.BitLen() < 256; hi.Lsh(&hi, 1) {
+		if res, err := quote(&hi); (err != nil && !errors.Is(err, ErrZeroAmount)) ||
+			(err == nil && res.TokenAmountOut.Amount.Cmp(want) >= 0) {
+			break
+		}
+		lo.Set(&hi)
+	}
+	for one := big.NewInt(1); in.Sub(&hi, &lo).Cmp(one) > 0; {
+		in.Rsh(in.Add(&lo, &hi), 1)
+		if res, err := quote(&in); errors.Is(err, ErrZeroAmount) ||
+			(err == nil && res.TokenAmountOut.Amount.Cmp(want) < 0) {
+			lo.Set(&in)
+		} else {
+			hi.Set(&in)
+		}
+	}
+
+	amountIn, remaining := &hi, new(big.Int)
+	res, err := quote(amountIn)
+	if err != nil {
+		amountIn = &lo
+		if res, err = quote(amountIn); err != nil {
+			return nil, err
+		}
+		remaining.Sub(want, res.TokenAmountOut.Amount)
+	}
+
+	return &pool.CalcAmountInResult{
+		TokenAmountIn:           &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn},
+		RemainingTokenAmountOut: &pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: remaining},
+		Fee:                     res.Fee,
+		Gas:                     res.Gas,
+		SwapInfo:                res.SwapInfo,
 	}, nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -102,6 +103,23 @@ func TestUpdateBalance(t *testing.T) {
 	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
 	// Sell debits the pre-rounding 5000e18, buy credits the vault-rounded 4999...999.
 	assert.Equal(t, free0.Sub(free0, uint256.NewInt(1)).Dec(), sim.FreePsmAssets.Dec())
+}
+
+func TestCalcAmountIn(t *testing.T) {
+	for name, sim := range map[string]func(*testing.T) *PoolSimulator{"susds": newInvUSD, "spark": newGoldUSD} {
+		t.Run(name, func(t *testing.T) { testutil.TestCalcAmountIn(t, sim(t)) })
+	}
+}
+
+// Above the liquidity limit the exact-out quote fills what the pool holds and reports the rest.
+func TestCalcAmountInPartialFill(t *testing.T) {
+	sim := newInvUSD(t)
+	want, _ := new(big.Int).SetString("1000000000000000000000000", 10)
+	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: usds, Amount: want}, TokenIn: invCoin})
+	require.NoError(t, err)
+	assert.Equal(t, sim.FreePsmAssets.Dec(), res.TokenAmountIn.Amount.String())
+	assert.Positive(t, res.RemainingTokenAmountOut.Amount.Sign())
 }
 
 func TestChiMatchesChain(t *testing.T) {
