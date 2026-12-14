@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/KyberNetwork/logger"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -71,12 +72,16 @@ type gasCell struct {
 	gas    int64
 }
 
-// cellsOf are the table's cells of a hook build, a chain, a venue kind and a side.
+// cellsOf are the table's cells of a hook build, a chain, a venue kind and a side, and a pending build's measured ones
+// (pendingCells): a cell at gasNotMeasured, or any other figure not above zero, is none.
 func cellsOf(family string, chain valueobject.ChainID, kind uint8, sale bool) []Cell {
 	var cs []Cell
-	for _, c := range gasCells {
-		if strings.EqualFold(c.family, family) && c.chain == chain && c.kind == kind && c.sale == sale {
-			cs = append(cs, Cell{Path: c.path, Gas: c.gas})
+	for _, table := range [][]gasCell{gasCells, pendingCells} {
+		for _, c := range table {
+			if c.gas > 0 && strings.EqualFold(c.family, family) && c.chain == chain && c.kind == kind &&
+				c.sale == sale {
+				cs = append(cs, Cell{Path: c.path, Gas: c.gas})
+			}
 		}
 	}
 	return cs
@@ -93,11 +98,15 @@ type gasSecondFill struct {
 	gas    int64
 }
 
-// secondOf is the table's second-fill charge of a hook build, a chain, a venue kind and a side; false: none measured.
+// secondOf is the table's second-fill charge of a hook build, a chain, a venue kind and a side, or a pending build's
+// measured one (pendingSecondFills); false: none measured, a charge at gasNotMeasured included.
 func secondOf(family string, chain valueobject.ChainID, kind uint8, sale bool) (int64, bool) {
-	for _, s := range gasSecondFills {
-		if strings.EqualFold(s.family, family) && s.chain == chain && s.kind == kind && s.sale == sale {
-			return s.gas, true
+	for _, table := range [][]gasSecondFill{gasSecondFills, pendingSecondFills} {
+		for _, s := range table {
+			if s.gas > 0 && strings.EqualFold(s.family, family) && s.chain == chain && s.kind == kind &&
+				s.sale == sale {
+				return s.gas, true
+			}
 		}
 	}
 	return 0, false
@@ -168,6 +177,12 @@ func (t *PoolTracker) charges(st *poolState, family string, i, j int) (chargeRea
 		cs := cellsOf(family, t.cfg.ChainID, uint8(k), i == 0)
 		second, ok := secondOf(family, t.cfg.ChainID, uint8(k), i == 0)
 		if len(cs) == 0 || !ok || second <= 0 {
+			// a known build with no fill measured on this chain, kind and side (a pending one among them): said once,
+			// so its pools do not go dark unseen
+			t.warnOnce(unmeasuredKind{family: strings.ToLower(family), kind: uint8(k), sale: i == 0},
+				logger.Fields{"dexId": t.cfg.DexID, "chainId": t.cfg.ChainID, "build": family, "venueKind": k,
+					"sale": i == 0},
+				"a hook build with no measured fill for this chain, venue kind and side: its pairs are not routed")
 			return r, false
 		}
 		if r.second == 0 || second < r.second {

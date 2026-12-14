@@ -54,7 +54,31 @@ type PoolTracker struct {
 	// starved is asked at twice its cap, up to maxCap, until an answer spends under 7/8 of the default on every
 	// probe.
 	caps map[string]uint64
+
+	// warned holds what this tracker has logged at Warn as leaving pairs unrouted, each once (warnOnce): a hook whose
+	// code is of no known build, and a build with no measured fill for a chain, a venue kind and a side.
+	warned sync.Map
 }
+
+// warnOnce logs msg at Warn with fields the first time this tracker meets key, and reports whether it did.
+func (t *PoolTracker) warnOnce(key any, fields logger.Fields, msg string) bool {
+	if _, seen := t.warned.LoadOrStore(key, struct{}{}); seen {
+		return false
+	}
+	logger.WithFields(fields).Warn(msg)
+	return true
+}
+
+// unknownBuild and unmeasuredKind are warnOnce's keys: a contract whose code is of no known build, and a known
+// build with no measured cell or second-fill charge for a chain, a venue kind and a side.
+type (
+	unknownBuild   common.Address
+	unmeasuredKind struct {
+		family string
+		kind   uint8
+		sale   bool
+	}
+)
 
 var _ = pooltrack.RegisterFactoryCE0(DexType, NewPoolTracker)
 
@@ -540,6 +564,13 @@ func (t *PoolTracker) familyAt(ctx context.Context, a common.Address, block *big
 		t.mu.Lock()
 		t.family[a] = f
 		t.mu.Unlock()
+	}
+	// a contract of no known build is not routed, as no fill of it was measured: said once, with its code's hash, so
+	// a new build's pools do not go dark unseen
+	if f < 0 && len(code) != 0 {
+		t.warnOnce(unknownBuild(a), logger.Fields{"dexId": t.cfg.DexID, "contract": hexutil.Encode(a[:]),
+			"codeHash": crypto.Keccak256Hash(code).Hex(), "codeBytes": len(code)},
+			"a hook whose code is of no known build: its pairs are not routed until its build and cells are listed")
 	}
 	return f, nil
 }
