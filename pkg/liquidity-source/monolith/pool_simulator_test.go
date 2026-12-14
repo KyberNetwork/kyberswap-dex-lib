@@ -121,6 +121,11 @@ func TestCalcAmountInPartialFill(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, sim.FreePsmAssets.Dec(), res.TokenAmountIn.Amount.String())
 	assert.Positive(t, res.RemainingTokenAmountOut.Amount.Sign())
+
+	sim.Deadline = forkNow
+	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: invCoin, Amount: want}, TokenIn: usds})
+	assert.ErrorIs(t, err, ErrDeadlinePassed, "the rejection reason survives the search")
 }
 
 func TestChiMatchesChain(t *testing.T) {

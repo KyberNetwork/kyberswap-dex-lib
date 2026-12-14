@@ -183,35 +183,38 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if want.Sign() <= 0 {
 		return nil, ErrZeroAmount
 	}
-	var in big.Int
-	quote := func(amountIn *big.Int) (*pool.CalcAmountOutResult, error) {
+	quote := func(amountIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
 		return s.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: params.TokenIn, Amount: amountIn},
+			TokenAmountIn: pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
 			TokenOut:      params.TokenAmountOut.Token,
 		})
 	}
 	// Invariant: lo falls short of want, hi reaches it or is rejected.
-	var lo, hi big.Int
-	for hi.SetUint64(1); hi.BitLen() < 256; hi.Lsh(&hi, 1) {
+	var lo, hi, mid uint256.Int
+	for hi.SetOne(); hi.BitLen() < 256; hi.Lsh(&hi, 1) {
 		if res, err := quote(&hi); (err != nil && !errors.Is(err, ErrZeroAmount)) ||
 			(err == nil && res.TokenAmountOut.Amount.Cmp(want) >= 0) {
 			break
 		}
 		lo.Set(&hi)
 	}
-	for one := big.NewInt(1); in.Sub(&hi, &lo).Cmp(one) > 0; {
-		in.Rsh(in.Add(&lo, &hi), 1)
-		if res, err := quote(&in); errors.Is(err, ErrZeroAmount) ||
+	for mid.Sub(&hi, &lo).GtUint64(1) {
+		mid.Add(&lo, mid.Rsh(&mid, 1))
+		if res, err := quote(&mid); errors.Is(err, ErrZeroAmount) ||
 			(err == nil && res.TokenAmountOut.Amount.Cmp(want) < 0) {
-			lo.Set(&in)
+			lo.Set(&mid)
 		} else {
-			hi.Set(&in)
+			hi.Set(&mid)
 		}
+		mid.Sub(&hi, &lo)
 	}
 
 	amountIn, remaining := &hi, new(big.Int)
 	res, err := quote(amountIn)
 	if err != nil {
+		if lo.IsZero() {
+			return nil, err
+		}
 		amountIn = &lo
 		if res, err = quote(amountIn); err != nil {
 			return nil, err
@@ -220,7 +223,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}
 
 	return &pool.CalcAmountInResult{
-		TokenAmountIn:           &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn},
+		TokenAmountIn:           &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
 		RemainingTokenAmountOut: &pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: remaining},
 		Fee:                     res.Fee,
 		Gas:                     res.Gas,
