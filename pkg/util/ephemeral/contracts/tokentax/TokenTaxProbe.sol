@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.37;
 
-// How the sell went, in TokenTaxProber.Measured: through, reverted, or reverted on the venue's lock.
+// How the sell went, in TokenTaxProber.Measured: through, reverted, or not run: reverted on the lock
+// of a PoolManager this run unlocked, or a pair still in its flash swap, not sold to.
 uint256 constant SELL_OK_OUTCOME = 0;
 uint256 constant SELL_REVERTED_OUTCOME = 1;
 uint256 constant SELL_LOCKED_OUTCOME = 2;
@@ -34,20 +35,22 @@ uint256 constant SELL_LOCKED_OUTCOME = 2;
 /// in one transaction from one address, so a token that blocks that (anti-bot rules on same-block
 /// sells) reads as sell reverted, as with Uniswap's FeeOnTransferDetector.
 ///
-/// Without a quote source the sell runs while the venue is still inside the call that sent the token
-/// (a pair's flash swap, the PoolManager's unlock). A token that sells its collected fees back
-/// through that same venue then hits the venue's lock: that is no ban on selling, which happens
-/// outside the lock, so such a sell reads as SELL_LOCKED with the sell rate taken equal to the buy
-/// rate, as Uniswap's FeeOnTransferDetector reports it. Only a revert identical to the venue's own
-/// lock counts (see TokenTaxProber._isLock); a token's own revert naming a lock is a ban. With a quote source a V2
-/// pair is bought from for real and is unlocked for the sell, which then measures as a user's does.
+/// A V2 pair is sold to only once bought from for real (with a quote source): unlocked, as a user's
+/// sell finds it. A pair that only flash-swapped the token is still inside that swap's lock, which a
+/// user's sell never meets: a token that sells its collected fees back through the pair would hit
+/// the lock, or swallow it and read some other rate. So that sell is not run, and reads as
+/// SELL_LOCKED with the sell rate taken equal to the buy rate, as Uniswap's FeeOnTransferDetector
+/// reports a locked one. A PoolManager's sell runs inside the unlock, as a user's swap settles. A
+/// sell that hits the lock of a PoolManager this run unlocked reads as SELL_LOCKED too; only a revert
+/// identical to that lock counts (see TokenTaxProber._isLock), and a token's own revert naming a
+/// lock is a ban.
 contract TokenTaxProbe {
     /// @notice A token's measured tax.
     /// @param status 0: measured. 1: the sell transfer reverted (sellBps is 10000). The rest are not
     /// measured, the rates 0: 2, the venue's transfer reverted or the token misbehaved (also a
     /// launch token before trading opens); 3, the venue holds too little of the token (a pool just
-    /// created); 4, the measurement ran out of its share of the gas. 5: the sell hit the venue's lock
-    /// (sellBps is buyBps).
+    /// created); 4, the measurement ran out of its share of the gas. 5: the sell was not run, the pair
+    /// still in its flash swap, or hit the lock of a PoolManager this run unlocked (sellBps is buyBps).
     struct TokenTax {
         uint8 status;
         uint256 buyBps;
@@ -242,9 +245,10 @@ contract TokenTaxProber {
             require(is0 || ITokenTaxVenue(venue_).token1() == token_); // not the pair's: no answer
             // Buying for real, with the pair's other token taken from the PoolManager, leaves the pair
             // unlocked once its swap returns, so a token that sells its fees back through the pair on a
-            // sell does so as on a user's sell. Otherwise the sell runs inside the flash swap's lock.
-            // If that buy fails (the pair wants more than it is paid, the quote source is no
-            // PoolManager, the quote token will not move), the flash swap is the answer still.
+            // sell does so as on a user's sell. Otherwise the flash swap measures the buy alone: the
+            // pair, still locked, is not sold to (see fallback). If that buy fails (the pair wants more
+            // than it is paid, the quote source is no PoolManager, the quote token will not move), the
+            // flash swap is the answer still.
             if (quoteSource_ != address(0)) {
                 address q = is0 ? ITokenTaxVenue(venue_).token1() : ITokenTaxVenue(venue_).token0();
                 uint256 qIn = _quoteIn(venue_, is0, amount_);
@@ -317,6 +321,8 @@ contract TokenTaxProber {
         if (kind == V4_POOL_MANAGER) ITokenTaxVenue(v).take(address(t), address(this), sent);
         uint256 received = t.balanceOf(address(this)) - startBalance;
         if (received == 0) revert Measured(sent, 0, 0, 0, SELL_OK_OUTCOME); // nothing to sell back: a 100% sell tax
+        // a pair that only flash-swapped the token is still locked: no user's sell (see TokenTaxProbe)
+        if (kind == V2_PAIR && quoteSource == address(0)) revert Measured(sent, received, 0, 0, SELL_LOCKED_OUTCOME);
         uint256 sellAmount = received < SELL_ROUNDING ? received : received - received % SELL_ROUNDING;
 
         uint256 venueBefore = t.balanceOf(v);
@@ -349,21 +355,14 @@ contract TokenTaxProber {
     }
 
     /// @dev Whether the sell reverted on a lock this run holds: its revert is, byte for byte, what
-    /// the locked venue reverts with when entered once more now: the pair inside its flash swap
-    /// (whatever its family's lock says: "UniswapV2: LOCKED", "Pancake: LOCKED", OpenZeppelin's
-    /// "ReentrancyGuard: reentrant call" as Velodrome and Aerodrome pools have, ...), else the
-    /// PoolManager this run unlocked (AlreadyUnlocked()). Bought for real, the pair is not locked. A
-    /// token's own revert (TRADING_LOCKED, Locked()) is a ban, as is a lock that reverts with nothing.
+    /// the PoolManager this run unlocked (the venue, or the quote source a pair was bought with)
+    /// reverts with when unlocked once more now (AlreadyUnlocked()). A pair is sold to only once
+    /// bought for real, unlocked. A token's own revert (TRADING_LOCKED, Locked()) is a ban, as is a
+    /// lock that reverts with nothing.
     function _isLock(bytes memory ret) private returns (bool) {
         if (ret.length == 0) return false;
-        bool entered;
-        bytes memory lockRet;
-        if (kind == V4_POOL_MANAGER || quoteSource != address(0)) {
-            address manager = kind == V4_POOL_MANAGER ? venue : quoteSource;
-            (entered, lockRet) = manager.call(abi.encodeCall(ITokenTaxVenue.unlock, ("")));
-        } else {
-            (entered, lockRet) = venue.call(abi.encodeCall(ITokenTaxVenue.swap, (0, 0, address(this), "")));
-        }
+        address manager = kind == V4_POOL_MANAGER ? venue : quoteSource;
+        (bool entered, bytes memory lockRet) = manager.call(abi.encodeCall(ITokenTaxVenue.unlock, ("")));
         return !entered && keccak256(ret) == keccak256(lockRet);
     }
 }

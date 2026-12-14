@@ -25,7 +25,7 @@ func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
 		StaticExtra: `{"feePrecision":10000,"decimal0":"1000000000000000000","decimal1":"1000000000000000000",` +
 			`"stable":false}`,
 		Extra: `{"isPaused":false,"fee":100,"tT":{"token":"` + degen +
-			`","buyTax":"100","sellTax":"300","checked":true,"taxCheckVersion":2}}`,
+			`","buyTax":"100","sellTax":"300","pv":2}}`,
 	}
 	sim, err := velodromev2.NewPoolSimulator(p)
 	require.NoError(t, err)

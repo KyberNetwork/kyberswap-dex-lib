@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -128,8 +129,19 @@ func TestPoolTracker_FlapSellTax(t *testing.T) {
 
 	stored := func(sell, base uint64) string {
 		return fmt.Sprintf(`{"fee":25,"feePrecision":10000,"taxInfo":{"token":"%s","buyTax":"300","sellTax":"%d",`+
-			`"baseSellTax":"%d","nC":%d,"cI":7200,"b":50}}`, flapToken, sell, base, future)
+			`"baseSellTax":"%d","nC":%d,"cI":7200,"b":50,"pv":2}}`, flapToken, sell, base, future)
 	}
+
+	t.Run("an older probe's record, not due: its sell dropped, the token's own raised", func(t *testing.T) {
+		n := newFlapNode(t, flushed, measured...)
+		got := n.refresh(t, valueobject.ExchangePancake, strings.Replace(stored(493, 300), `,"pv":2`, "", 1))
+		assert.Zero(t, n.probes.Load())
+		assert.Equal(t, bps(300), got.BuyTaxBps)
+		assert.Equal(t, bps(493), got.SellTaxBps)
+		assert.Equal(t, bps(0), got.BaseSellTaxBps, "the older probe's 300 is no base")
+		assert.EqualValues(t, tokentax.CurrentProbeVersion, got.ProbeVersion)
+		assert.Equal(t, future, got.NextCheckAt)
+	})
 
 	t.Run("not due, the fee sale gone: the base rate, unprobed", func(t *testing.T) {
 		n := newFlapNode(t, [2]int64{1000, 1000}, measured...)
@@ -149,6 +161,17 @@ func TestPoolTracker_FlapSellTax(t *testing.T) {
 		assert.Equal(t, bps(300), got.BaseSellTaxBps)
 		assert.Equal(t, future, got.NextCheckAt)
 		assert.Equal(t, int64(7200), got.CheckInterval)
+	})
+
+	t.Run("a stored 100% sell, not due: no rate that stands, the token's own raised", func(t *testing.T) {
+		n := newFlapNode(t, flushed, measured...)
+		got := n.refresh(t, valueobject.ExchangePancake, fmt.Sprintf(`{"fee":25,"feePrecision":10000,"taxInfo":{"token":"%s",`+
+			`"buyTax":"300","sellTax":"10000","nC":%d,"cI":7200,"b":50}}`, flapToken, future))
+		assert.Zero(t, n.probes.Load())
+		assert.Equal(t, bps(300), got.BuyTaxBps)
+		assert.Equal(t, bps(493), got.SellTaxBps)
+		assert.Equal(t, bps(0), got.BaseSellTaxBps)
+		assert.Equal(t, future, got.NextCheckAt)
 	})
 
 	t.Run("another exchange: not raised", func(t *testing.T) {
@@ -173,11 +196,11 @@ func TestPoolTracker_FlapSellTax(t *testing.T) {
 		assert.Nil(t, got.BaseSellTaxBps)
 	})
 
-	t.Run("a sell the probe saw revert is never lowered", func(t *testing.T) {
+	t.Run("a sell the probe saw revert is no rate: the token's sell rate, raised", func(t *testing.T) {
 		n := newFlapNode(t, flushed, tokentaxtest.Probed(0, 0, 0), tokentaxtest.Probed(1, 300, 10000))
 		got := n.refresh(t, valueobject.ExchangePancake, `{"fee":25,"feePrecision":10000}`)
-		assert.Equal(t, bps(10000), got.SellTaxBps)
-		assert.Nil(t, got.BaseSellTaxBps)
+		assert.Equal(t, bps(493), got.SellTaxBps)
+		assert.Equal(t, bps(0), got.BaseSellTaxBps)
 	})
 
 	// Without a quote source the probe's sell hits the pair's lock: no sell rate (0). The token's

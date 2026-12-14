@@ -16,11 +16,6 @@ import (
 )
 
 var (
-	// ErrTokenTaxed: a token's transfer tax takes the whole amount on the side a swap uses.
-	ErrTokenTaxed = errors.New("token transfer tax takes the whole amount")
-	// ErrTaxedPartialFill: a taxed swap the pool fills only in part. The unused input would be
-	// handed back, taxed again, which is not modelled.
-	ErrTaxedPartialFill = errors.New("partial fill of a taxed swap")
 	// ErrInvalidAmount: an amount that is not positive, or past uint256.
 	ErrInvalidAmount = errors.New("invalid amount for a taxed swap")
 )
@@ -45,8 +40,9 @@ type Config struct {
 	MaxInterval durationjson.Duration `json:"maxInterval" mapstructure:"maxInterval"`
 	// QuoteSource is a V4 PoolManager on the dex's chain. For a V2 pair or Solidly-style pool the
 	// probe takes the pair's other token from it to buy the token for real, so that the sell runs with
-	// the pair unlocked (see TokenTaxProbe); empty, it flash-swaps and a sell hitting the pair's lock
-	// is not run, so its rate is untaxed (see resolve).
+	// the pair unlocked, as a user's does (see TokenTaxProbe). Empty, or when that buy fails, it
+	// flash-swaps and runs no sell: a pair's sell rate is then untaxed (see resolve), its buy rate
+	// measured.
 	QuoteSource string `json:"quoteSource" mapstructure:"quoteSource"`
 	// ProbeOrigin is the address the probe's eth_call is sent from, so its tx.origin: a wallet's, as a
 	// swap has, where some tokens refuse the zero address. One unused, exempt from no token's fees nor
@@ -224,7 +220,7 @@ func backoff(interval, lo, hi int64) int64 {
 }
 
 // moreSevere reports whether a taxes more than b: a higher of its two rates, then a higher sell
-// rate (a sell that reverts is 10000), then a higher buy rate. A pool's TaxInfo holds one token:
+// rate, then a higher buy rate. A pool's TaxInfo holds one token:
 // when both are taxed, the more severe is kept, whatever the tokens' order.
 func moreSevere(a, b *TaxInfo) bool {
 	ma, mb := maxBps(a), maxBps(b)

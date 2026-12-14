@@ -25,7 +25,7 @@ const (
 	aeroWETH  = "0x4200000000000000000000000000000000000006"
 	aeroDEGEN = "0xde5ed76e7c05ec5e4572cfc88d1acea165109e44"
 	// DEGEN taxes 1% out of the pool (buy) and 3% into it (sell).
-	degenTaxed = `{"token":"` + aeroDEGEN + `","buyTax":"100","sellTax":"300","checked":true,"taxCheckVersion":2}`
+	degenTaxed = `{"token":"` + aeroDEGEN + `","buyTax":"100","sellTax":"300","pv":2}`
 )
 
 // taxedAeroPool is the Aerodrome WETH/DEGEN fixture with taxInfo (JSON, "" for none) in its Extra.

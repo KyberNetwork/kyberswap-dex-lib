@@ -1,6 +1,7 @@
 package tokentax
 
 import (
+	"errors"
 	"math/big"
 	"testing"
 
@@ -14,8 +15,8 @@ import (
 
 // The pricing wrappers around a stand-in for a pool's untaxed quote.
 var (
-	sellTaxedA = NewHandler(&TaxInfo{Token: "0xa", SellTaxBps: uint256.NewInt(9000)})
-	buyTaxedB  = NewHandler(&TaxInfo{Token: "0xb", BuyTaxBps: uint256.NewInt(100)})
+	sellTaxedA = NewHandler(&TaxInfo{ProbeVersion: CurrentProbeVersion, Token: "0xa", SellTaxBps: uint256.NewInt(9000)})
+	buyTaxedB  = NewHandler(&TaxInfo{ProbeVersion: CurrentProbeVersion, Token: "0xb", BuyTaxBps: uint256.NewInt(100)})
 )
 
 func outQuote(out, remaining *big.Int) func(pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
@@ -65,7 +66,7 @@ func TestCalcAmountOut(t *testing.T) {
 // A swap neither side of which is taxed is the quote's, untouched, partial fill included.
 func TestUntaxedPassesThrough(t *testing.T) {
 	t.Parallel()
-	for _, h := range []Handler{{}, NewHandler(&TaxInfo{Token: "0xc", SellTaxBps: uint256.NewInt(500)})} {
+	for _, h := range []Handler{{}, NewHandler(&TaxInfo{ProbeVersion: CurrentProbeVersion, Token: "0xc", SellTaxBps: uint256.NewInt(500)})} {
 		res, taxed, err := CalcAmountOut(h, sell(1000), outQuote(big.NewInt(500), big.NewInt(1)))
 		require.NoError(t, err)
 		assert.Equal(t, big.NewInt(500), res.TokenAmountOut.Amount)
@@ -80,15 +81,76 @@ func TestUntaxedPassesThrough(t *testing.T) {
 	}
 }
 
-// A taxed swap the pool fills only in part is an error, either side taxed, exact-in and exact-out.
+// cappedOut and cappedIn are a pool trading 1:1 up to filled a side; exact-in it refuses an amount of 1.
+func cappedOut(filled int64) func(pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	return func(p pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+		in := p.TokenAmountIn.Amount.Int64()
+		if in <= 1 {
+			return nil, errTooSmall
+		}
+		return outQuote(big.NewInt(min(in, filled)), big.NewInt(max(in-filled, 0)))(p)
+	}
+}
+
+func cappedIn(filled int64) func(pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	return func(p pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+		out := p.TokenAmountOut.Amount.Int64()
+		return inQuote(big.NewInt(min(out, filled)), big.NewInt(max(out-filled, 0)))(p)
+	}
+}
+
+var errTooSmall = errors.New("too small")
+
+// A taxed swap the pool fills in part is priced with its tax on the part filled, what is left over or
+// unfilled in the swapper's amounts; what exact-out asks for, exact-in gives.
 func TestTaxedPartialFill(t *testing.T) {
 	t.Parallel()
-	for name, h := range map[string]Handler{"sell taxed": sellTaxedA, "buy taxed": buyTaxedB} {
-		_, _, err := CalcAmountOut(h, sell(1_000_000), outQuote(big.NewInt(500), big.NewInt(1)))
-		assert.ErrorIs(t, err, ErrTaxedPartialFill, name)
-		_, _, err = CalcAmountIn(h, buy(500), inQuote(big.NewInt(1_000_000), big.NewInt(1)))
-		assert.ErrorIs(t, err, ErrTaxedPartialFill, name)
+	sell10 := NewHandler(&TaxInfo{ProbeVersion: CurrentProbeVersion, Token: "0xa", SellTaxBps: uint256.NewInt(1000)})
+	buy10 := NewHandler(&TaxInfo{ProbeVersion: CurrentProbeVersion, Token: "0xb", BuyTaxBps: uint256.NewInt(1000)})
+	for name, tc := range map[string]struct {
+		h                         Handler
+		in, wantOut, wantLeft     int64 // exact-in
+		out, wantIn, wantUnfilled int64 // exact-out
+		effective, gross          int64 // what the pool moves, both ways
+	}{
+		// 1111 in delivers 1111-111 = 1000, the pool's fill; 1110 delivers 999.
+		"sell taxed": {sell10, 2000, 1000, 889, 1100, 1111, 100, 1000, 1000},
+		"buy taxed":  {buy10, 2000, 900, 1000, 950, 1000, 50, 1000, 1000},
+	} {
+		res, taxed, err := CalcAmountOut(tc.h, sell(tc.in), cappedOut(1000))
+		require.NoError(t, err, name)
+		assert.Equal(t, big.NewInt(tc.wantOut), res.TokenAmountOut.Amount, name)
+		assert.Equal(t, big.NewInt(tc.wantLeft), res.RemainingTokenAmountIn.Amount, name)
+		assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(tc.effective), GrossAmountOut: big.NewInt(tc.gross)}, taxed, name)
+
+		resIn, taxed, err := CalcAmountIn(tc.h, buy(tc.out), cappedIn(1000))
+		require.NoError(t, err, name)
+		assert.Equal(t, big.NewInt(tc.wantIn), resIn.TokenAmountIn.Amount, name)
+		assert.Equal(t, big.NewInt(tc.wantUnfilled), resIn.RemainingTokenAmountOut.Amount, name)
+		assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(tc.effective), GrossAmountOut: big.NewInt(tc.gross)}, taxed, name)
+
+		back, _, err := CalcAmountOut(tc.h, sell(tc.wantIn), cappedOut(1000))
+		require.NoError(t, err, name)
+		assert.Equal(t, big.NewInt(tc.out-tc.wantUnfilled), back.TokenAmountOut.Amount, "%s: the round trip", name)
+		assert.Zero(t, back.RemainingTokenAmountIn.Amount.Sign(), name)
 	}
+
+	// a remainder past what was asked of the pool, in units of its own: never an error
+	res, taxed, err := CalcAmountOut(sell10, sell(1000), outQuote(big.NewInt(5), big.NewInt(900)))
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(900), res.RemainingTokenAmountIn.Amount)
+	assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(900), GrossAmountOut: big.NewInt(5)}, taxed)
+	resIn, taxed, err := CalcAmountIn(buy10, buy(900), inQuote(big.NewInt(5), big.NewInt(1001)))
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(1001), resIn.RemainingTokenAmountOut.Amount)
+	assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(5), GrossAmountOut: big.NewInt(999)}, taxed)
+}
+
+// What the pool refuses of what the sell tax leaves is the pool's error, as the swap would give nothing.
+func TestTaxedPoolErrorStands(t *testing.T) {
+	t.Parallel()
+	_, _, err := CalcAmountOut(sellTaxedA, sell(2), cappedOut(1000)) // 90%: 1 of 2 arrives
+	assert.ErrorIs(t, err, errTooSmall)
 }
 
 // Under a heavy sell tax the input can exceed 2^128 while what the pool is credited stays small:
@@ -121,15 +183,23 @@ func TestHeavyTaxRoundTrip(t *testing.T) {
 	assert.Equal(t, -1, seen.Cmp(credited), "a wei less credits less: the input is the least")
 }
 
-// A 100% tax on the side used, or a gross-up past uint256, is an error; never a zero or
-// MaxUint256 amount handed on.
-func TestTaxedErrors(t *testing.T) {
+// A stored 100% tax is quoted untaxed. The least amount a tax leaves is never zero, and a gross-up
+// past uint256 is an error, never a MaxUint256 amount handed on.
+func TestFullAndHeavyTax(t *testing.T) {
 	t.Parallel()
-	blocked := NewHandler(&TaxInfo{Token: "0xa", SellTaxBps: uint256.NewInt(10000)})
-	_, _, err := CalcAmountOut(blocked, sell(1000), outQuote(big.NewInt(1), nil))
-	assert.ErrorIs(t, err, ErrTokenTaxed)
-	_, _, err = CalcAmountIn(blocked, buy(1), inQuote(big.NewInt(1), nil))
-	assert.ErrorIs(t, err, ErrTokenTaxed)
+	full := NewHandler(&TaxInfo{ProbeVersion: CurrentProbeVersion, Token: "0xa", SellTaxBps: uint256.NewInt(10000)})
+	res, taxed, err := CalcAmountOut(full, sell(1000), outQuote(big.NewInt(7), nil))
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(7), res.TokenAmountOut.Amount)
+	assert.Equal(t, Taxed{}, taxed)
+	resIn, _, err := CalcAmountIn(full, buy(1), inQuote(big.NewInt(7), nil))
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(7), resIn.TokenAmountIn.Amount)
+
+	heavy := NewHandler(&TaxInfo{ProbeVersion: CurrentProbeVersion, Token: "0xa", SellTaxBps: uint256.NewInt(9999)})
+	_, taxed, err = CalcAmountOut(heavy, sell(1), outQuote(big.NewInt(7), nil))
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(1), taxed.EffectiveAmountIn)
 
 	max := bignumber.MaxUint256
 	_, _, err = CalcAmountIn(buyTaxedB, pool.CalcAmountInParams{

@@ -7,6 +7,8 @@ package tokentax
 
 import (
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // TaxInfo is the normalized transfer-tax state persisted in pool Extra.
@@ -28,6 +30,9 @@ type TaxInfo struct {
 	// BaseSellTaxBps is the sell rate as measured when SellTaxBps is raised for a Flap token's fee
 	// sale into its PancakeSwap pair (uniswap-v2 only). The schedule is given the base rate.
 	BaseSellTaxBps *uint256.Int `json:"baseSellTax,omitempty"`
+	// ProbeVersion is the probe whose rules the rates follow (CurrentProbeVersion), 0 for an older record,
+	// whose sell rate is not one (see current).
+	ProbeVersion uint8 `json:"pv,omitempty"`
 }
 
 // Handler applies normalized transfer tax around the AMM calculation. Its zero value is a no-op
@@ -47,6 +52,34 @@ func SameRates(a, b *TaxInfo) bool {
 	}
 	return a.Token == b.Token && bpsOf(a.BuyTaxBps).Eq(bpsOf(b.BuyTaxBps)) &&
 		bpsOf(a.SellTaxBps).Eq(bpsOf(b.SellTaxBps))
+}
+
+// current is info as the probe now measures it: no rate of 10000 bps or more, as a swap is priced
+// (see priced), which an older record holds for a sell that reverted in the probe; and, of a record
+// from an older probe (ProbeVersion below CurrentProbeVersion), no sell rate. That probe sold to a
+// pair inside its flash swap and kept a sell measured on a few wei, which can read rates no trader
+// pays; its buy rates are measured as now. A record it drops a rate of is the current probe's after.
+// info itself when it has nothing to drop; never modified.
+func (info *TaxInfo) current() *TaxInfo {
+	if info == nil {
+		return nil
+	}
+	fullBuy, fullSell := !bpsOf(info.BuyTaxBps).Lt(big256.UBasisPoint), !bpsOf(info.SellTaxBps).Lt(big256.UBasisPoint)
+	oldSell := info.ProbeVersion < CurrentProbeVersion && !bpsOf(info.SellTaxBps).IsZero()
+	if !fullBuy && !fullSell && !oldSell {
+		return info
+	}
+	next := *info
+	if fullBuy {
+		next.BuyTaxBps = new(uint256.Int)
+	}
+	if fullSell || oldSell {
+		next.SellTaxBps = new(uint256.Int)
+	}
+	if oldSell {
+		next.BaseSellTaxBps, next.ProbeVersion = nil, CurrentProbeVersion
+	}
+	return &next
 }
 
 func isNonzeroTax(info TaxInfo) bool {
