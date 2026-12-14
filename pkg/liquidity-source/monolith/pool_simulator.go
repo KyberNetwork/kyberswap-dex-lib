@@ -162,11 +162,15 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if amountOut.IsZero() {
 		return nil, ErrZeroAmount
 	}
+	gas := lo.Ternary(isBuy, buyGas, sellGas)
+	if s.SUsds != "" {
+		gas = lo.Ternary(isBuy, sparkBuyGas, sparkSellGas)
+	}
 
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: fee.ToBig()},
-		Gas:            lo.Ternary(isBuy, buyGas, sellGas),
+		Gas:            gas,
 		SwapInfo: &SwapInfo{IsBuy: isBuy, Assets: &assets, Shares: &shares, PsmUsds: &psmUsds,
 			PsmAssets: &psmAssets},
 	}, nil

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -195,6 +196,7 @@ func TestSparkVaultMatchesChain(t *testing.T) {
 			res, err := calc(sim, tc.in, tc.out, tc.amt)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, res.TokenAmountOut.Amount.String())
+			assert.Equal(t, lo.Ternary(tc.in == usdcAddr, sparkBuyGas, sparkSellGas), res.Gas)
 		})
 	}
 }

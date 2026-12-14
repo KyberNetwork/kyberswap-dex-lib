@@ -33,9 +33,12 @@ const (
 
 	coinDecimals = 18
 
-	// Exact integer average of the gasUsed of the two reference buy / sell txs (invUSD, swanUSD).
-	buyGas  int64 = 231085
-	sellGas int64 = 189617
+	// Executor helper hop minus its approve, exact integer averages: invUSD and swanUSD (sUSDS
+	// vault), goldUSD (Spark sUSDC vault, which also swaps through the Lite PSM).
+	buyGas       int64 = 222306
+	sellGas      int64 = 217589
+	sparkBuyGas  int64 = 446019
+	sparkSellGas int64 = 389525
 )
 
 var (
