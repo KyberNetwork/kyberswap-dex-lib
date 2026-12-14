@@ -10,8 +10,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-// A pair the curve alone prices (curveOnly): no walk carries a tier label, so no walk reads the pool's request, and
-// the tracker reads it once for the pair, the buy taking the sale's legs swapped. The sale's top pays past the
+// A pair the curve alone prices (curveOnly): no walk carries a tier label, so the sampler reads each walk's request
+// alone, and on the plain path the tracker reads it once for the pair, the buy taking the sale's legs swapped. The sale's top pays past the
 // 3,000,000 USDC the pool holds and frees, its output owing nothing: it borrows, and is charged a first borrow
 // (600,000 test gas). Before, the legs stayed unread on any pair whose output no venue holding a minimum position
 // lends, and the same fill was charged the least venue path, a withdrawal (400,000).
@@ -30,7 +30,7 @@ func TestACurveOnlySaleIsChargedTheBorrowItMakes(t *testing.T) {
 				m, _, ok := decode(poolABI, c.data)
 				return !c.inner && ok && m.Name == "pairRequest"
 			})
-			require.Len(t, reads, 1, "one read a pair")
+			require.Len(t, reads, lo.Ternary(disable, 1, 0), "the sampler reads it, else the tracker once a pair")
 
 			ladders := lo.SliceToMap(extraOf(t, p).Ladders, func(l Ladder) (uint8, Ladder) { return l.In, l })
 			require.Len(t, ladders, 2)

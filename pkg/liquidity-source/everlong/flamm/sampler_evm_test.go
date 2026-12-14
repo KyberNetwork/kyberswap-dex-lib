@@ -976,10 +976,15 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 	require.Zero(t, aboveOf(topOf(t, buy, last.Ask)).Cmp(last.Ask), "at used + (used >> 10) + 1 of the top")
 	t.Logf("the probe above on the buy: %s", last.Ask)
 
-	// a buy whose leverage wins only on dust reads nothing
+	// a buy whose leverage wins only on dust carries no tier label past it: its request is read alone, at its lowest
+	// probe that counts, for its band, USD words and legs, with no curve fee and no levState
 	a, frames = run(base.with(m2Buy+rtLevR, 7_000, m2Buy+rtLevX, 5_000_000))
-	require.Zero(t, a.Walks[1].BandWad)
-	require.Empty(t, callsOf(frames, pairRequestSelector, false))
+	require.Equal(t, base.at(m2Band).Uint64(), a.Walks[1].BandWad)
+	require.Len(t, callsOf(frames, pairRequestSelector, false), 1)
+	require.Empty(t, callsOf(frames, quotePairSelector, false))
+	require.Empty(t, callsOf(frames, levStateSelector, false))
+	require.Zero(t, a.Walks[1].CurveFeeWad.Sign())
+	require.Zero(t, a.Walks[1].BidWad.Sign())
 	require.NotZero(t, a.Walks[0].BandWad)
 }
 
