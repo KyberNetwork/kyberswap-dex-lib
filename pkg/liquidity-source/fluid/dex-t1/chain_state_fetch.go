@@ -3,6 +3,7 @@ package dexT1
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"math/big"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ func DetectModule(ctx context.Context, client *ethrpc.Client, liquidity string, 
 		Method: "getSigsImplementation",
 		Params: []any{operateSig},
 	}, []any{&impl}).Call(); err != nil {
-		return 0, false, err
+		return 0, false, fmt.Errorf("%w: %w", errPinnedRead, err)
 	}
 	var thr *big.Int
 	if _, err := client.R().SetContext(ctx).SetBlockNumber(blockNumber).AddCall(&ethrpc.Call{
@@ -73,7 +74,7 @@ func DetectModule(ctx context.Context, client *ethrpc.Client, liquidity string, 
 			moduleCache.Store(key, mi)
 			return 0, true, nil
 		}
-		return 0, false, err
+		return 0, false, fmt.Errorf("%w: %w", errPinnedRead, err)
 	}
 	if thr == nil || thr.Sign() <= 0 || !thr.IsUint64() {
 		return 0, false, errors.Errorf("invalid STORAGE_UPDATE_THRESHOLD %v on %s impl %s", thr, liquidity, impl.Hex())

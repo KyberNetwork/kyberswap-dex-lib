@@ -2,6 +2,8 @@ package dexT1
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math/big"
 	"time"
 
@@ -54,15 +56,16 @@ func (t *PoolTracker) getNewPoolState(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (entity.Pool, error) {
 	// Pin every read to the RPC head: eth_blockNumber is the L2 number on Arbitrum, unlike the
-	// multicall's Solidity block.number. A pinned block may be pruned or lag on some nodes: on
-	// failure re-read the head and rerun the whole refresh once, never mixing unpinned reads in.
+	// multicall's Solidity block.number. A pinned block may be pruned or lag on some nodes: when a
+	// pinned read fails, re-read the head and rerun the whole refresh once, never mixing unpinned
+	// reads in. Other failures (state that cannot decode or build) would fail again: no retry.
 	for attempt := 0; ; attempt++ {
 		head, err := t.ethrpcClient.GetBlockNumber(ctx)
 		if err != nil {
 			return p, err
 		}
 		out, err := t.refresh(ctx, p, overrides, new(big.Int).SetUint64(head))
-		if err == nil || attempt == 1 {
+		if err == nil || attempt == 1 || !errors.Is(err, errPinnedRead) {
 			return out, err
 		}
 		logger.WithFields(logger.Fields{"dexType": DexType, "address": p.Address, "error": err}).
@@ -89,7 +92,7 @@ func (t *PoolTracker) refresh(
 
 	if _, err := req.Aggregate(); err != nil {
 		logger.WithFields(logger.Fields{"dexType": DexType, "error": err}).Error("Failed to get pool reserves")
-		return p, err
+		return p, fmt.Errorf("%w: %w", errPinnedRead, err)
 	}
 
 	if constants == nil {
@@ -97,7 +100,7 @@ func (t *PoolTracker) refresh(
 		req2 := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 		d.Fetch.AddCalls(func(c *ethrpc.Call, o []any) { req2.AddCall(c, o) }, p.Address, t.config.DexReservesResolver, constants)
 		if _, err := req2.Aggregate(); err != nil {
-			return p, err
+			return p, fmt.Errorf("%w: %w", errPinnedRead, err)
 		}
 	}
 	// Persist newly-resolved constants so existing pools converge to a single aggregate next refresh.
@@ -116,6 +119,10 @@ func (t *PoolTracker) refresh(
 
 	return BuildPoolState(p, d, blockNumber)
 }
+
+// errPinnedRead marks an RPC read at the pinned head that failed: the only refresh failure a rerun
+// at a fresh head can fix.
+var errPinnedRead = errors.New("pinned read failed")
 
 // RPCData holds the result targets of one refresh batch (also used by the lazy tracker).
 type RPCData struct {

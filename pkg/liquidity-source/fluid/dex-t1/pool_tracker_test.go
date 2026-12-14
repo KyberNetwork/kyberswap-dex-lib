@@ -276,3 +276,23 @@ func TestPoolTrackerRetriesOnceAtFreshHead(t *testing.T) {
 		require.Contains(t, []string{"0x100", "0x200"}, tag, "no unpinned reads on either attempt")
 	}
 }
+
+// A failure that is not a pinned RPC read (here a StaticExtra that does not decode) would fail the
+// same way at any head: no retry, so one head read. Without the errPinnedRead gate this reads twice.
+func TestPoolTrackerNoRetryOnStateError(t *testing.T) {
+	t.Parallel()
+	mock := &rpcHeadMock{heads: []string{"0x100", "0x200"}}
+	srv := httptest.NewServer(mock)
+	defer srv.Close()
+	client := ethrpc.New(srv.URL).SetMulticallContract(common.HexToAddress("0xcA11bde05977b3631167028862bE2a173976CA11"))
+	tracker := NewPoolTracker(&Config{DexReservesResolver: "0x05Bd8269A20C472b148246De20E6852091BF16Ff"}, client)
+
+	p := uncachedTestPool()
+	p.StaticExtra = `{"constants":1}`
+	_, err := tracker.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.Error(t, err)
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+	require.Equal(t, 1, mock.n)
+	require.Empty(t, mock.tags)
+}

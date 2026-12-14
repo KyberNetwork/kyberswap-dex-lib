@@ -29,7 +29,10 @@ var (
 // limits recomputes the resolver getDexLimits "available" amounts from the current chain state in
 // uint256, capped by the Liquidity-layer token balance exactly as the resolver caps expandsTo
 // (dexReserves/main.sol: balanceOf(LIQUIDITY), `if expandsTo > balanceLiquidity` -> set to it).
-// TestChainStateLimitsMatchFixture asserts the recomputation matches the tracked values.
+// Only the legacy paths read these limits (CalcAmountIn, and CalcAmountOut after an exact-out leg
+// drops ChainState); the chain-state path enforces the limits itself in evolveDecoded/fFinish.
+// On the arbitrum fixture pool the withdrawable amounts equal the tracked resolver values and
+// borrowable is within 1e-12.
 func (cs *ChainState) limits() DexLimits {
 	mk := func(v *uint256.Int) TokenLimit {
 		b := v.ToBig()
