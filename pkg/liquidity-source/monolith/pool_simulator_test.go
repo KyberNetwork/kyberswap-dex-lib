@@ -150,7 +150,6 @@ func TestBuyAppliesFee(t *testing.T) {
 	sim := newInvUSD(t)
 	sim.DeployTimestamp = forkNow - 1500
 	sim.Deadline = forkNow + 500 // 50% into the ramp: 50 bps
-	sim.Extra.Deadline = sim.Deadline
 	res, err := calc(sim, usds, invCoin, "5000000000000000000000")
 	require.NoError(t, err)
 	// vault rounding leaves 4999999999999999999999; fee = floor(x * 50 / 10000).

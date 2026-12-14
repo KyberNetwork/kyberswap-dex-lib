@@ -44,7 +44,6 @@ const (
 var (
 	ray = u256.TenPow(27)
 	wad = u256.TenPow(18)
-	bps = u256.TenPow(4)
 )
 
 var (
