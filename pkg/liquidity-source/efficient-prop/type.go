@@ -77,6 +77,11 @@ type Extra struct {
 	// less the inclusion allowance, so its Allowance is 0 (the allowance is AllowanceMs); and it is refreshed on the wall
 	// clock (NextUpdateAt).
 	Builder bool `json:"builder,omitempty"`
+	// Ladder is whether the listing's front is of the second generation (its desks answer the 128-bit quote,
+	// ladderCellHashes; its doorView the listing's step base): each direction's class figure is gasOfLadder's, and it
+	// takes one fill a route, since that front's board counts each fill's output rounded up to the output token's board
+	// unit, which can carry a later fill past a level's end or the side's total (Repeat is nil).
+	Ladder bool `json:"ladder,omitempty"`
 	// Gas, where set, is the listing's own gas with its base token in ([0]) and with its quote token in ([1]), from
 	// its front's config (Front.ListingGas): it stands in place of the class's figure the flags above pick.
 	Gas *[2]int64 `json:"gas,omitempty"`

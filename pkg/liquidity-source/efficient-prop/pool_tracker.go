@@ -317,6 +317,9 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	block := h.block
 	v := view.View
+	// the front's second generation answers the listing's step base, the 25th word (unpackView): its depth words are
+	// the quote's high half and each side's "left", its controls carry no age, and its board counts each fill's output
+	ladder := v.StepPpm != 0
 	// a block-count clock reads the chain's millisecond time, the front's configured BaseTime; a front read through
 	// /state reads none, and is quoted only on the block's second (below)
 	if f := t.cfg.front(staticExtra.Front); f != nil && !builder {
@@ -342,7 +345,8 @@ func (t *PoolTracker) GetNewPoolState(
 		NoneHeld:   noneHeld,
 		BaseToken1: v.PairWord == nil || v.PairWord.Bit(8) == 0,
 		Print:      printed(v.Scopes) || v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1,
-		Past:       v.BaseIndex != 0 || v.QuoteIndex != 1}
+		Past:       v.BaseIndex != 0 || v.QuoteIndex != 1,
+		Ladder:     ladder}
 	// a listing with a credit mode only on a front that names it, with its gas
 	var credit *CreditListing
 	if f != nil {
@@ -357,11 +361,28 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 	}
+	// the front's generation as its desk code hash names it (ladderDesk, read by the maker gate and kept) must be its
+	// answer's: 25 words with a step base the front answers on the second generation, 24 on the live one. A listing
+	// whose front and answer disagree is read by no layout here, and is not quoted
+	if quoted {
+		cell, err := t.hashes.cell(ctx, *f)
+		if err != nil {
+			return p, err
+		}
+		quoted = ladderDesk(cell) == ladder && (!ladder || validStepPpm(v.StepPpm))
+	}
 	// a listing's own gas, where its front's config names it; never a credit listing's, whose figures are its credit
 	// entry's
 	if f != nil && v.CreditMode == 0 {
 		if g := f.listingGas(staticExtra.Listing); g != nil {
 			extra.Gas = &[2]int64{g.BaseIn, g.QuoteIn}
+		}
+	}
+	// a listing of the second generation is charged its class's figure, none of which is measured yet (gasOfLadder):
+	// it is quoted only with figures of its own, as a class with no figure is
+	if ladder && v.CreditMode == 0 && extra.Gas == nil {
+		if _, _, ok := gasOfLadder(builder, extra.Past); !ok {
+			quoted = false
 		}
 	}
 	// a listing of an asset-module pair (a tokenized stock's): its fill also runs its module's checks, whose cost no
@@ -399,6 +420,14 @@ func (t *PoolTracker) GetNewPoolState(
 			quoted, extra.Idle = false, true
 		}
 	}
+	// the second generation: nothing fills under its dark flags (the controls' verdict among them), and its view is
+	// read only where each side's "left" is the chain's own (ladderLefts); a side with nothing left is asked nothing
+	var lefts [2]*big.Int
+	if quoted && ladder {
+		var ok bool
+		lefts, ok = ladderLefts(v, h.rungs)
+		quoted = ok && v.Flags&flagsDark == 0
+	}
 	door := common.HexToAddress(p.Address)
 	front := common.HexToAddress(staticExtra.Front)
 	var lanes []common.Address
@@ -428,7 +457,8 @@ func (t *PoolTracker) GetNewPoolState(
 	var points [2][]*big.Int
 	var ask *askInputs
 	if quoted {
-		ask = &askInputs{view: v, tops: tops, rungs: h.rungs, reserves: reserves, credit: plan != nil, layout: layout}
+		ask = &askInputs{view: v, tops: tops, rungs: h.rungs, reserves: reserves, credit: plan != nil, layout: layout,
+			ladder: ladder, lefts: lefts}
 		ask.topsOK[0], ask.topsOK[1] = h.result[4], h.result[5]
 		points = ask.sizes(t, sizingPool(p, h.ce.getGuide()))
 	}
@@ -503,10 +533,19 @@ func (t *PoolTracker) GetNewPoolState(
 			}
 			// a credit listing's ladders ride in Credit alone: a simulator that predates it quotes none
 			extra.Ladders = [2][]Point{}
-		} else if layout && !f.oneFill(staticExtra.Listing) {
+		} else if layout && !f.oneFill(staticExtra.Listing) && !ladder {
 			// a direction takes a further fill a route where its ladder proves what one pays; its board unit is read
-			// by the layout
+			// by the layout. Never on the second generation's front (Extra.Ladder): one fill a direction a route
 			extra.Repeat = repeatOf(v, h.rungs, h.fee, points, extra.Ladders, samples)
+		}
+		if ladder && plan == nil {
+			// the second generation's fill pays no more than its side has left (its walk's bound): a ladder whose top
+			// passes it is not what the chain answered, and is not quoted
+			for dir, l := range extra.Ladders {
+				if len(l) > 0 && (lefts[dir] == nil || l[len(l)-1][1].ToBig().Cmp(lefts[dir]) > 0) {
+					extra.Ladders[dir] = nil
+				}
+			}
 		}
 		// valid to the end of the window sampled, never later: route finding checks no other bound once the
 		// simulator is built
@@ -648,8 +687,8 @@ func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (
 func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtra, tokens [2]common.Address,
 	custody common.Address, maxIn *big.Int) (h headRead, err error) {
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).
-		AddCall(&ethrpc.Call{ABI: frontABI, Target: se.Front, Method: "doorView",
-			Params: []any{big.NewInt(int64(se.Listing))}}, []any{&h.view})
+		AddCall(&ethrpc.Call{ABI: frontABI, UnpackABI: viewABIs, Target: se.Front, Method: "doorView",
+			Params: []any{big.NewInt(int64(se.Listing))}}, []any{&h.view, &h.view})
 	for i, token := range tokens {
 		req.AddCall(&ethrpc.Call{ABI: abi.Erc20ABI, Target: token.Hex(), Method: "balanceOf",
 			Params: []any{custody}}, []any{&h.balances[i]})
@@ -753,6 +792,9 @@ type askInputs struct {
 	reserves [2]*big.Int
 	credit   bool
 	layout   bool
+	// ladder: the view is the second generation's, whose sides' "left" (ladderLefts) is lefts, by direction
+	ladder bool
+	lefts  [2]*big.Int
 }
 
 // sizes are each direction's sizes to ask the door at on p's state: the shared ladder grid (probeSizes) and the
@@ -766,15 +808,26 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 	points = [2][]*big.Int{t.probeSizes(p, 0, gridReserve(p, 1, a.reserves[1], a.credit)),
 		t.probeSizes(p, 1, gridReserve(p, 0, a.reserves[0], a.credit))}
 	for dir := range points {
+		// a side of the second generation with nothing left (sold, or off by its quote) fills nothing: no size is
+		// asked of it
+		if a.ladder && (a.lefts[dir] == nil || a.lefts[dir].Sign() == 0) {
+			points[dir] = nil
+			continue
+		}
 		if top := a.tops[dir].FillableAmountIn; a.topsOK[dir] && top != nil && top.Sign() > 0 &&
 			top.Cmp(maxPointInput) < 0 {
 			points[dir] = withSize(points[dir], top)
 		}
 		// a point on every rung boundary: between two neighbouring sizes the walk is then on one rung. Not on a
 		// listing with a credit mode: it takes one fill a route whatever the state says, so the middles buy it
-		// nothing, and each size there costs a plan beside its quote in the one pinned call
+		// nothing, and each size there costs a plan beside its quote in the one pinned call. On the second
+		// generation's front the levels end at amounts of the output, read from the quote's high half (ladderEdges)
 		if a.layout && !a.credit {
-			points[dir] = withEdges(points[dir], rungEdges(a.view, dir, a.rungs))
+			edges := rungEdges(a.view, dir, a.rungs)
+			if a.ladder {
+				edges = ladderEdges(a.view, dir, a.rungs)
+			}
+			points[dir] = withEdges(points[dir], edges)
 			// and one at the listing's minimum fill, so the ladder starts where the listing does
 			var first Point
 			if l := last.ladders()[dir]; len(l) > 0 {
@@ -1013,13 +1066,17 @@ type window struct {
 }
 
 // ends is each direction's last second a fill quoted from the state lands in: the state's age bound plus the
-// inclusion allowance after its block, never after the side's word and depth end.
+// inclusion allowance after its block, never after the side's word and depth end. On the second generation's front no
+// depth word ends: its word and its controls' consent do (ladderUntil).
 func (t *PoolTracker) ends(v DoorView, s pinned, c frontClock) (ends [2]uint64) {
 	for dir := range 2 {
 		var only [2]bool
 		only[dir] = true
-		ends[dir] = min(validUntil(v, c.MaxTtlMs.Uint64(), c.AgeSlackMs.Uint64(), only),
-			s.time+uint64(maxAge/time.Second)+t.cfg.inclusionAllowance())
+		until := validUntil(v, c.MaxTtlMs.Uint64(), c.AgeSlackMs.Uint64(), only)
+		if v.StepPpm != 0 {
+			until = ladderUntil(v, c.MaxTtlMs.Uint64(), c.AgeSlackMs.Uint64(), s.controls)
+		}
+		ends[dir] = min(until, s.time+uint64(maxAge/time.Second)+t.cfg.inclusionAllowance())
 	}
 	return ends
 }
@@ -1277,7 +1334,10 @@ func (t *PoolTracker) window(v DoorView, s pinned, c frontClock, ends [2]uint64,
 		if (dir == 0) == baseIsToken0 {
 			d0 = v.Depth[0]
 		}
-		if bits(ctl, 136, 20) != 0 || bits(d0, 92, 20) != 0 {
+		// the second generation's front ages no level: its controls hold the key epoch where the age fields sat
+		// (136-167) and its depth words are the quote's high half and each side's "left", so neither is read here
+		aging := v.StepPpm == 0
+		if aging && (bits(ctl, 136, 20) != 0 || bits(d0, 92, 20) != 0) {
 			w.cap[dir] = s.time
 			if lead := max(999, ageSlackMs); makerMs+bits(ctl, 192, 16) >= lead {
 				w.cap[dir] = max(s.time, (makerMs+bits(ctl, 192, 16)-lead)/1000)
@@ -1288,7 +1348,7 @@ func (t *PoolTracker) window(v DoorView, s pinned, c frontClock, ends [2]uint64,
 		if !ok {
 			w.blind[dir] = true
 		}
-		if premium := bits(ctl, 156, 20); premium != 0 {
+		if premium := bits(ctl, 156, 20); aging && premium != 0 {
 			start := max(makerMs, bits(d0, 12, 48), bits(ctl, 16, 48))
 			// a premium that ends after the state's moment and by end's last millisecond ends inside the window
 			if pend := start + bits(ctl, 176, 16); pend > s.ms && pend <= end*1000+999 {

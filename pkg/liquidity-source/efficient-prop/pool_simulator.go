@@ -110,6 +110,13 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		baseIn, quoteIn, ok = gasOfBuilder(extra.Print, extra.Guarded, extra.Past, extra.NoAsset,
 			extra.AssetQuote)
 	}
+	if extra.Ladder {
+		// the second generation: its own class figures, and one fill a direction in a route
+		if extra.Repeat != nil {
+			return nil, ErrInvalidState
+		}
+		baseIn, quoteIn, ok = gasOfLadder(extra.Builder, extra.Past)
+	}
 	if g := extra.Gas; g != nil {
 		if g[0] <= 0 || g[1] <= 0 {
 			return nil, ErrInvalidState
@@ -460,6 +467,24 @@ func gasOf(print, guarded, past bool) (baseIn, quoteIn int64, ok bool) {
 		baseIn, quoteIn = baseIn+gasPrintBaseIn, quoteIn+gasPrintQuoteIn
 	}
 	return baseIn, quoteIn, true
+}
+
+// gasOfLadder is the class figures of a listing of the second generation's front, by its build (builder: read through
+// /state) and whether its pair is past its pool's hook pair: ok only where both figures were measured (constant.go,
+// gasLadder*), none yet. Any other listing there is quoted only with figures of its own (Front.ListingGas,
+// Front.CreditListings).
+func gasOfLadder(builder, past bool) (baseIn, quoteIn int64, ok bool) {
+	switch {
+	case builder && past:
+		baseIn, quoteIn = gasLadderBuilderPastBaseIn, gasLadderBuilderPastQuoteIn
+	case builder:
+		baseIn, quoteIn = gasLadderBuilderHookBaseIn, gasLadderBuilderHookQuoteIn
+	case past:
+		baseIn, quoteIn = gasLadderStoragePastBaseIn, gasLadderStoragePastQuoteIn
+	default:
+		baseIn, quoteIn = gasLadderStorageHookBaseIn, gasLadderStorageHookQuoteIn
+	}
+	return baseIn, quoteIn, baseIn > 0 && quoteIn > 0
 }
 
 // gasOfBuilder is the class figures of a listing read through /state, measured on Ethereum (the tracker quotes no class
