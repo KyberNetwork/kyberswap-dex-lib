@@ -141,10 +141,10 @@ func (f *builderFacts) hint() *factsHint {
 }
 
 // probeFixed are the words probe reads beside its multicall that the head fixes: the listing's controls, the front's
-// implementation, and where asked the live source and session words. quoted and session say which were asked.
+// implementation, and where asked the session word. quoted and session say which were asked.
 type probeFixed struct {
-	quoted, session, lanes bool
-	ctl, impl, live, ses   hexutil.Bytes
+	quoted, session bool
+	ctl, impl, ses  hexutil.Bytes
 }
 
 // pricedOut is a refresh's result under one override: the pool's fields the refresh writes, and what the gate that
@@ -318,13 +318,13 @@ func (e *headEntry) setSources(ok bool, lanes []common.Address) {
 }
 
 // getFixed is the held probe words where they were read for the same asks.
-func (e *headEntry) getFixed(quoted, session, lanes bool) *probeFixed {
+func (e *headEntry) getFixed(quoted, session bool) *probeFixed {
 	if e == nil {
 		return nil
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if f := e.fixed; f != nil && f.quoted == quoted && f.session == session && f.lanes == lanes {
+	if f := e.fixed; f != nil && f.quoted == quoted && f.session == session {
 		return f
 	}
 	return nil

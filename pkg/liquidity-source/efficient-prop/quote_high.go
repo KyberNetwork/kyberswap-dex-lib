@@ -6,13 +6,13 @@ import (
 	"github.com/holiman/uint256"
 )
 
-// The second generation's ladder, ported to the unit from the front (PropAMMWords.hTotal to hLeft, PropAMMFront's
-// _levelQ and _ladder). A desk of that generation (ladderDesk) answers a 128-bit quote whose high half says, of each
-// side, a hard total in board units of the token the side pays, the share its first tier takes at the side's quoted
-// price, the rungs the rest is split into and the step between them, and its reference: the side's running paid
-// amount as its maker had seen it, rounded up. The front fills a side from its place on that ladder, net of all it has
-// paid past the reference's edge, a whole order or nothing, and the side's board counts what it PAYS, each fill's
-// output rounded up to a board unit of the output token (the live generation's counts its input).
+// The front's ladder, ported to the unit (PropAMMWords.hTotal to hLeft, PropAMMFront's _levelQ and _ladder). A desk
+// (generationCellHashes) answers a 128-bit quote whose high half says, of each side, a hard total in board units of
+// the token the side pays, the share its first tier takes at the side's quoted price, the rungs the rest is split into
+// and the step between them, and its reference: the side's running paid amount as its maker had seen it, rounded up.
+// The front fills a side from its place on that ladder, net of all it has paid past the reference's edge, a whole
+// order or nothing, and the side's board counts what it PAYS, each fill's output rounded up to a board unit of the
+// output token.
 //
 // The tracker reads it to check its decode of doorView against the chain's own "left" of each side (ladderLefts), to
 // ask a side with nothing left nothing, and to put a size on every level's end (ladderEdges). It prices nothing: every
@@ -285,8 +285,8 @@ func tenTo(e uint64) *big.Int {
 	return new(big.Int).Exp(big.NewInt(10), new(big.Int).SetUint64(e), nil)
 }
 
-// ladderHigh is the quote's high half a second-generation view holds (depth[0], 64 bits), with its word 1 empty;
-// false on any other view.
+// ladderHigh is the quote's high half a view holds (depth[0], 64 bits), with its word 1 empty and a step base the
+// front answers; false on any other view.
 func ladderHigh(v DoorView) (uint64, bool) {
 	if v.StepPpm == 0 || !validStepPpm(v.StepPpm) || v.PairWord == nil || v.Depth[0] == nil ||
 		v.Depth[0].BitLen() > 64 || v.Depth[1] == nil || v.Depth[1].Sign() != 0 {
@@ -295,13 +295,13 @@ func ladderHigh(v DoorView) (uint64, bool) {
 	return v.Depth[0].Uint64(), true
 }
 
-// ladderLefts is each direction's "left" as the chain answers it in a second-generation doorView (the bid's depth[2],
+// ladderLefts is each direction's "left" as the chain answers it in doorView (the bid's depth[2],
 // the ask's depth[3]: base units of the token the side pays), where the view's own words say the same: each side's
 // highLeft of the quote's high half (depth[0]) over the board read beside it (r, the head read's extSloads: the bid's
 // board word 8, the ask's 9, their running amount at bits 52-91) times the board unit of the token the side pays
-// (PropAMMLandingCore._left: 10 to the pair word's board exponent of the other side). ok is false where the view is not
-// the second generation's, r was not read, or any of it disagrees: the decode is then not the chain's, and the listing
-// is not quoted.
+// (PropAMMLandingCore._left: 10 to the pair word's board exponent of the other side). ok is false where the view holds
+// no high half (ladderHigh), r was not read, or any of it disagrees: the decode is then not the chain's, and the
+// listing is not quoted.
 func ladderLefts(v DoorView, r rungRead) (left [2]*big.Int, ok bool) {
 	h, isLadder := ladderHigh(v)
 	if !isLadder || !r.ok {
@@ -327,14 +327,12 @@ func ladderLefts(v DoorView, r rungRead) (left [2]*big.Int, ok bool) {
 	return left, true
 }
 
-// ladderEdges are direction dir's sizes at each level's end from its side's place (ladderBook.edges), the second
-// generation's rungEdges: the side's quote from the view's high half and step base, its place from the board read
+// ladderEdges are direction dir's sizes at each level's end from its side's place (ladderBook.edges): the side's quote from the view's high half and step base, its place from the board read
 // beside it (r), the anchor the word's mantissa (bits 8-71) times 10 to the pair word's price-unit exponent (bits
 // 96-103), the side's quoted offset the word's skew (the bid's bits 136-151, the ask's 152-167), and no fence. That is
 // the fill's own walk on a listing that reads no price (WORD or NONE); on one that reads a print the fence may hold the
 // first levels to its price, and a size then lies near its level's end, not on it. Sizes to ask the door at, never
-// prices: none where the view is not the second generation's, the side has nothing left, or the anchor is one the
-// front refuses.
+// prices: none where the view holds no high half, the side has nothing left, or the anchor is one the front refuses.
 func ladderEdges(v DoorView, dir int, r rungRead) []*big.Int {
 	h, isLadder := ladderHigh(v)
 	if !isLadder || !r.ok || v.Word == nil {

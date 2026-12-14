@@ -1,7 +1,6 @@
 package efficientprop
 
 import (
-	"math"
 	"math/big"
 	"strings"
 	"time"
@@ -22,27 +21,15 @@ type PoolSimulator struct {
 	curves [2]curve
 	// custody is what the listing's pool holds of each token: it pays every listing of that pool.
 	custody [2]uint256.Int
-	// filled marks a direction that took a fill in this route: the fill moved the side's fill memory, rounded up to
-	// the listing's board unit, so a later fill walks from further up. used is how far, in base units of the
-	// direction's input: each of the route's fills rounded up to unit, the side's board unit. A later fill is priced
-	// from the ladder shifted by used where the state says what the ladder proves of one (repeat, Extra.Repeat's
-	// kind), and not quoted where it says nothing, nor on a listing with a credit mode.
+	// filled marks a direction that took a fill in this route: it takes no other. The fill moved the side's board by
+	// its output, rounded up to a board unit of the output token, which can carry a later fill past a level's end or
+	// the side's total where the route's own amounts would not
 	filled [2]bool
-	used   [2]uint256.Int
-	unit   [2]uint256.Int
-	repeat [2]uint8
-	// fills is how many fills of the route each direction has taken, and outUnit the unit its pool debits the output
-	// token in (10^max(0, decimals - 6), FLAMMLane.unitOf): the pool books each fill's payout rounded up to it, so
-	// n + 1 fills that end at the ladder's top are debited up to n units more than the one fill the refresh sampled
-	// (curve.quoteAfter)
-	fills   [2]uint8
-	outUnit [2]uint256.Int
 
 	staticExtra StaticExtra
 	tipCapWei   uint64
-	// gas is each direction's (0: token0 in, 1: token1 in), by whether the listing is past its pool's
-	// hook pair, by whether its fill reads a price source or an asset module, and by whether its input is the base or
-	// the quote token (gasOf); on a listing with a credit mode, its fills' inside the custody (Credit)
+	// gas is each direction's (0: token0 in, 1: token1 in): the listing's own figures (Extra.Gas), else its class's
+	// (gasOfClass); on a listing with a credit mode, its fills' inside the custody (Credit)
 	gas [2]int64
 	// credit is whether the listing has a credit mode (Extra.Credit): a fill at or past its ladder's first routed point
 	// is a route, charged routeGas and paid past the custody, and a fill in either direction ends both, since a fill
@@ -105,18 +92,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 	// a listing's gas: its own figures where its front's config names them (Extra.Gas), its credit figures where it
 	// has a credit mode (below), else its class's
-	baseIn, quoteIn, ok := gasOf(extra.Print, extra.Guarded, extra.Past)
-	if extra.Builder {
-		baseIn, quoteIn, ok = gasOfBuilder(extra.Print, extra.Guarded, extra.Past, extra.NoAsset,
-			extra.AssetQuote)
-	}
-	if extra.Ladder {
-		// the second generation: its own class figures, and one fill a direction in a route
-		if extra.Repeat != nil {
-			return nil, ErrInvalidState
-		}
-		baseIn, quoteIn, ok = gasOfLadder(extra.Builder, extra.Past)
-	}
+	baseIn, quoteIn, ok := gasOfClass(extra.Builder, extra.Past)
 	if g := extra.Gas; g != nil {
 		if g[0] <= 0 || g[1] <= 0 {
 			return nil, ErrInvalidState
@@ -187,21 +163,6 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	} else if extra.CreditMode != 0 && (len(extra.Ladders[0]) > 0 || len(extra.Ladders[1]) > 0) {
 		return nil, ErrInvalidState
 	}
-	if r := extra.Repeat; r != nil {
-		// never on a listing with a credit mode: a fill moves its pool's custody and debt, which its route's output
-		// reads, so it takes one fill a route whatever the state says
-		for i := range 2 {
-			if r.Kind[i] > repeatOwn || r.Unit[i] > maxBoardExp || s.credit {
-				return nil, ErrInvalidState
-			}
-			s.repeat[i] = r.Kind[i]
-			s.unit[i].Exp(uint256.NewInt(10), uint256.NewInt(uint64(r.Unit[i])))
-		}
-	}
-	for i := range 2 {
-		// the unit the pool books the token paid out of this direction in
-		s.outUnit[i].Exp(uint256.NewInt(10), uint256.NewInt(uint64(max(int(ep.Tokens[1-i].Decimals)-6, 0))))
-	}
 	for i := range 2 {
 		c, err := newCurve(ladders[i], from[i])
 		if err != nil {
@@ -224,7 +185,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if s.staleCheck && !s.validAtMs(uint64(time.Now().UnixMilli())) {
 		return nil, ladder.ErrStale
 	}
-	if s.filled[in] && s.repeat[in] == 0 {
+	if s.filled[in] {
 		return nil, ErrSecondFill
 	}
 	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
@@ -236,13 +197,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 
 	var amountOut uint256.Int
-	if s.filled[in] {
-		// the remaining depth: the ladder past what the route's fills took
-		own := s.repeat[in] == repeatOwn
-		if err := s.curves[in].quoteAfter(&s.used[in], amountIn, own, s.poolSlack(in), &amountOut); err != nil {
-			return nil, err
-		}
-	} else if err := s.curves[in].quote(amountIn, &amountOut); err != nil {
+	if err := s.curves[in].quote(amountIn, &amountOut); err != nil {
 		return nil, err
 	}
 	if amountOut.IsZero() {
@@ -302,23 +257,6 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	if s.credit {
 		s.filled[out] = true
 	}
-	if s.fills[in] < math.MaxUint8 {
-		s.fills[in]++
-	}
-	if s.repeat[in] != 0 {
-		// the front's fill memory rises by the input rounded up to the board unit (PropAMMFront._evaluate)
-		var units, rem uint256.Int
-		units.DivMod(amountIn, &s.unit[in], &rem)
-		if !rem.IsZero() {
-			units.AddUint64(&units, 1)
-		}
-		if _, overflow := units.MulOverflow(&units, &s.unit[in]); overflow {
-			units.SetAllOne()
-		}
-		if _, overflow := s.used[in].AddOverflow(&s.used[in], &units); overflow {
-			s.used[in].SetAllOne()
-		}
-	}
 	if _, overflow := s.custody[in].AddOverflow(&s.custody[in], amountIn); overflow {
 		s.custody[in].SetAllOne()
 	}
@@ -348,18 +286,6 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-// poolSlack is how far under its last output the ladder must answer at the end of direction in's next fill: n units of
-// the output token for the n fills before it, and 2 more for a steady ladder's slack. The pool debits each fill's
-// payout rounded up to its bucket unit, and the top fill the refresh sampled passed, so the level is at least the top
-// over the unit, rounded up: n + 1 fills that end under the top by that much round up at most n units more than the
-// one, and the bucket holds them.
-func (s *PoolSimulator) poolSlack(in int) *uint256.Int {
-	var slack uint256.Int
-	slack.SetUint64(uint64(s.fills[in]))
-	slack.Mul(&slack, &s.outUnit[in])
-	return slack.AddUint64(&slack, 2)
-}
-
 // routedFill is whether a fill of amountIn in direction in, which UpdateBalance applies, was a route: its SwapInfo's
 // class, or where it carries none, on a listing with a credit mode, the class of its size on the ladder.
 func (s *PoolSimulator) routedFill(info any, in int, amountIn *uint256.Int) bool {
@@ -375,7 +301,7 @@ func (s *PoolSimulator) routedFill(info any, in int, amountIn *uint256.Int) bool
 }
 
 // validAt reports whether a fill quoted in unix second now, landing within the allowance, lands within the sampled
-// window, where the sampled word and depth certainly stand.
+// window, where the sampled word and its maker's consent certainly stand.
 func (s *PoolSimulator) validAt(now uint64) bool {
 	return s.validAtMs(now * 1000)
 }
@@ -386,8 +312,8 @@ func (s *PoolSimulator) validAtMs(now uint64) bool {
 		AllowanceMs: s.allowanceMs}.validAt(now)
 }
 
-// CloneState copies what UpdateBalance writes: the custody, filled and used arrays are values, and Info.Reserves is
-// replaced whole. The curves never change after construction, so clones share them.
+// CloneState copies what UpdateBalance writes: the custody and filled arrays are values, and Info.Reserves is replaced
+// whole. The curves never change after construction, so clones share them.
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *s
 	cloned.Info.Reserves = []*big.Int{new(big.Int).Set(s.Info.Reserves[0]), new(big.Int).Set(s.Info.Reserves[1])}
@@ -449,64 +375,19 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	}
 }
 
-// gasOf is a fill's gas with the base in and with the quote in, by whether the listing's fill reads a price source or an
-// asset module (print), whether a source it reads is guarded (guarded), and whether its pair is past its pool's hook
-// pair (past).
-func gasOf(print, guarded, past bool) (baseIn, quoteIn int64, ok bool) {
-	if past {
-		baseIn, quoteIn = gasWordBaseInPast, gasWordQuoteInPast
-	} else {
-		baseIn, quoteIn = gasWordBaseIn, gasWordQuoteIn
-	}
-	switch {
-	case guarded && !past:
-		baseIn, quoteIn = gasGuardedBaseIn, gasGuardedQuoteIn
-	case guarded:
-		baseIn, quoteIn = baseIn+gasGuardedBaseInDiff, quoteIn+gasGuardedQuoteInDiff
-	case print:
-		baseIn, quoteIn = baseIn+gasPrintBaseIn, quoteIn+gasPrintQuoteIn
-	}
-	return baseIn, quoteIn, true
-}
-
-// gasOfLadder is the class figures of a listing of the second generation's front, by its build (builder: read through
-// /state) and whether its pair is past its pool's hook pair: ok only where both figures were measured (constant.go,
-// gasLadder*), none yet. Any other listing there is quoted only with figures of its own (Front.ListingGas,
-// Front.CreditListings).
-func gasOfLadder(builder, past bool) (baseIn, quoteIn int64, ok bool) {
+// gasOfClass is a listing's class figures, by its front's build (builder: read through /state) and whether its pair is
+// past its pool's hook pair: ok only where both were measured (constant.go), none yet. A listing of a class with no
+// figure is quoted only with figures of its own (Front.ListingGas, Front.CreditListings).
+func gasOfClass(builder, past bool) (baseIn, quoteIn int64, ok bool) {
 	switch {
 	case builder && past:
-		baseIn, quoteIn = gasLadderBuilderPastBaseIn, gasLadderBuilderPastQuoteIn
+		baseIn, quoteIn = gasBuilderPastBaseIn, gasBuilderPastQuoteIn
 	case builder:
-		baseIn, quoteIn = gasLadderBuilderHookBaseIn, gasLadderBuilderHookQuoteIn
+		baseIn, quoteIn = gasBuilderHookBaseIn, gasBuilderHookQuoteIn
 	case past:
-		baseIn, quoteIn = gasLadderStoragePastBaseIn, gasLadderStoragePastQuoteIn
+		baseIn, quoteIn = gasStoragePastBaseIn, gasStoragePastQuoteIn
 	default:
-		baseIn, quoteIn = gasLadderStorageHookBaseIn, gasLadderStorageHookQuoteIn
+		baseIn, quoteIn = gasStorageHookBaseIn, gasStorageHookQuoteIn
 	}
 	return baseIn, quoteIn, baseIn > 0 && quoteIn > 0
-}
-
-// gasOfBuilder is the class figures of a listing read through /state, measured on Ethereum (the tracker quotes no class
-// figure on a chain whose build was not measured, builderClock.classGas), whether its
-// fill reads a price source (print), whether its pair is past its pool's hook pair (past) and, past it, whether
-// neither of its tokens is the pool's asset (noAsset). A class has a figure only where it was measured on the deployed
-// build, each the least first fill over the pairs measured (constant.go): a listing that reads a price source, on the
-// hook pair, past it with the pool's asset its base, or past it with neither token the asset. ok is false for every
-// other class, whose listings are quoted only with figures of their own (Front.ListingGas): a listing that reads no
-// price source (WORD or NONE), one past the hook pair whose quote is the pool's asset (assetQuote), and one bound to
-// a guarded entry, which is never quoted there (its sources are price contracts, never guarded).
-func gasOfBuilder(print, guarded, past, noAsset, assetQuote bool) (baseIn, quoteIn int64, ok bool) {
-	if guarded || !print {
-		return 0, 0, false
-	}
-	switch {
-	case !past:
-		return gasEthPrintBaseIn, gasEthPrintQuoteIn, true
-	case noAsset:
-		return gasEthPrintBaseInPastNoAsset, gasEthPrintQuoteInPastNoAsset, true
-	case !assetQuote:
-		return gasEthPrintAssetInPast, gasEthPrintOtherInPast, true
-	}
-	return 0, 0, false
 }

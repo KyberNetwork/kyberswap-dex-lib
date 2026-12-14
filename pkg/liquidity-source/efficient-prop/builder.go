@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -128,8 +127,8 @@ func (a *answer) covers(l listingSlots, carryLife bool) (ok, carried bool) {
 	}
 	// a firm quote the answer gives no firm word for takes the head's: it counts only where the head's quote word is
 	// of the desk's epoch and firm too
-	if _, wroteFirm := acct.StateDiff[l.firmAt]; l.firm(w) && !wroteFirm {
-		if !l.headKnown || !l.firm(l.headQuote) || !l.fresh(l.headQuote) {
+	if _, wroteFirm := acct.StateDiff[l.firmAt]; firm(w) && !wroteFirm {
+		if !l.headKnown || !firm(l.headQuote) || !l.fresh(l.headQuote) {
 			return false, false
 		}
 	}
@@ -464,19 +463,17 @@ func pick(answers []answer, l listingSlots, carryLife bool, need ...common.Addre
 }
 
 // headRead is a listing's head read: its doorView, its pool's balances of both tokens, the front's clock, each side's
-// top (the door's quoteFillable of the most the front takes) and the words its rung boundaries are read from (rungs),
-// result saying which of the nine answered, the block they were read at and the multicall that read them (nil where
+// top (the door's quoteFillable of the most the front takes) and the words its level ends are read from (rungs),
+// result saying which of the seven answered, the block they were read at and the multicall that read them (nil where
 // the node's answer did not name it). On a front read through /state, carried is whether the listing's update in the
 // answer is stamped with the block before the target's, which a fill reads in the target block alone
 // (readBuilderHead).
 type headRead struct {
-	view     doorViewOut
-	balances [2]*big.Int
-	clock    frontClock
-	tops     [2]fillableOut
-	rungs    rungRead
-	// fee is whether the listing's pool is read as taking a fee (takesFee)
-	fee       bool
+	view      doorViewOut
+	balances  [2]*big.Int
+	clock     frontClock
+	tops      [2]fillableOut
+	rungs     rungRead
 	result    []bool
 	block     *big.Int
 	multicall *common.Address
@@ -611,10 +608,9 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 }
 
 // headReads is how many calls a head read makes (headCalls).
-const headReads = 9
+const headReads = 7
 
-// headCalls are a listing's seven head reads, in headRead's order. The caller adds the two that read its pool's fee
-// (feeCalls), which are the eighth and ninth of the head read (headReads).
+// headCalls are a listing's seven head reads, in headRead's order.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
 	maxIn *big.Int) []call {
 	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(listing))}}}
@@ -878,7 +874,7 @@ type headAsk struct {
 	batch                      []rpc.BatchElem
 }
 
-// askHead is the head read of plan hp pinned to block: the listing's head calls and its pool's fee, the block's time
+// askHead is the head read of plan hp pinned to block: the listing's head calls, the block's time
 // and number, the slot rule's read again and, where set, the millisecond precompile, all run in the plan's override;
 // and where the plan is ahead and the listing's last quoted refresh named its next sizes (next), the door's quotes
 // (and plans) at them in the same multicall and each window sample at them beside it.
@@ -888,7 +884,6 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	o := hp.o
 	ha := &headAsk{multicall: multicall, msAt: -1}
 	calls := headCalls(front, door, se.Listing, tokens, common.HexToAddress(se.Custody), maxIn)
-	calls = append(calls, feeCalls(common.HexToAddress(se.Factory), common.HexToAddress(se.Custody))...)
 	ha.head = len(calls)
 	calls = append(calls, blockCalls(multicall, o)...)
 	ha.slotsAt = len(calls)
@@ -947,9 +942,11 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 	for k, ret := range rets[:head] {
 		h.result[k] = ret != nil
 	}
-	// a call that answered something else is left zero, as the head read's own unpacking leaves it
+	// the view of another layout refuses the front (ErrGeneration)
 	if h.result[0] {
-		_ = unpackView(rets[0], &h.view)
+		if err := unpackView(rets[0], &h.view); err != nil {
+			return false, err
+		}
 	}
 	for i := range h.balances {
 		h.balances[i] = unpackUint(&abi.Erc20ABI, "balanceOf", rets[1+i])
@@ -963,7 +960,6 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		}
 	}
 	h.rungs = unpackRungRead(rets[6])
-	h.fee = feeOf(rets[7], rets[8])
 	if ha.msAt >= 0 {
 		h.msAnswered = len(rets[ha.msAt]) >= common.HashLength
 	}
@@ -1004,9 +1000,7 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		}
 		cacheable = true
 	} else {
-		resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).
-			AddCall(&ethrpc.Call{ABI: frontABI, UnpackABI: viewABIs, Target: se.Front, Method: "doorView",
-				Params: []any{big.NewInt(int64(se.Listing))}}, []any{&bf.at, &bf.at}).
+		resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(viewCall(se.Front, se.Listing, &bf.at)).
 			TryBlockAndAggregate()
 		if err != nil {
 			return nil, false, err
@@ -1021,6 +1015,11 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		bf.multicall = *resp.Request.RawCallMsg.To
 		t.setMulticall(bf.multicall)
 		bf.atOK = resp.Result[0]
+		if bf.atOK {
+			if err := viewOf(bf.at.View); err != nil {
+				return nil, false, err
+			}
+		}
 		cacheable = probed && hd.number != nil && hd.number.Cmp(bf.block) == 0
 		if cacheable {
 			bf.headMs = hd.ms
@@ -1145,9 +1144,11 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 		return false, err
 	}
 	bf.block, bf.multicall = block, multicall
-	bf.atOK = unpackView(rets[0], &bf.at)
-	if !bf.atOK {
-		bf.at = doorViewOut{}
+	if rets[0] != nil {
+		if err := unpackView(rets[0], &bf.at); err != nil {
+			return false, err
+		}
+		bf.atOK = true
 	}
 	got, _ := unpackWords(rets[3])
 	if !bf.atOK || bf.at.View.Desk != hint.desk || bf.at.View.WordIndex != hint.wordIndex || len(got) != len(words) {

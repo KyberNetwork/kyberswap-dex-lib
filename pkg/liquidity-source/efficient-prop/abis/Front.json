@@ -119,6 +119,11 @@
             "name": "depth",
             "type": "uint256[4]",
             "internalType": "uint256[4]"
+          },
+          {
+            "name": "stepPpm",
+            "type": "uint8",
+            "internalType": "uint8"
           }
         ]
       }

@@ -3,7 +3,6 @@ package efficientprop
 import (
 	"fmt"
 	neturl "net/url"
-	"slices"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -118,21 +117,9 @@ type Front struct {
 	// default.
 	CreditListings []CreditListing `json:"creditListings,omitempty"`
 	// ListingGas are listings charged their own measured gas in place of their class's figure (README, Execution and
-	// gas). A class's figure is the least of the listings it was measured on, and two listings of one class may differ
-	// by a few thousand gas (their tokens' own transfer costs), so the dearer one is under-charged by the class: name
-	// it here with its own figures. On a builder chain, where only some classes have a measured
-	// figure, a listing of a class with none is quoted only where it is named here. A listing with a credit mode takes
-	// its figures from CreditListings, never from here. None by default.
+	// gas). No class figure is measured yet, so a listing with no credit mode is quoted only where it is named here. A
+	// listing with a credit mode takes its figures from CreditListings, never from here. None by default.
 	ListingGas []ListingGas `json:"listingGas,omitempty"`
-	// OneFillListings are listings that take one fill a route in each direction whatever their pool's fee: an override
-	// of the fee read (a pool that takes a fee in the token it pays out takes one base-in fill a route by that read
-	// alone). Each is a listing id in 1 to 2^24 - 1, named once. None by default.
-	OneFillListings []uint32 `json:"oneFillListings,omitempty"`
-}
-
-// oneFill is whether listing takes one fill a route in each direction (OneFillListings).
-func (f Front) oneFill(listing uint32) bool {
-	return slices.Contains(f.OneFillListings, listing)
 }
 
 // ListingGas is one listing's own gas, with its base token in and with its quote token in: each the least first fill
@@ -336,14 +323,6 @@ func (c *Config) validate() error {
 // custody figures measured.
 func (c *Config) validateBuilder(i int) error {
 	f := &c.Fronts[i]
-	one := make(map[uint32]bool, len(f.OneFillListings))
-	for k, id := range f.OneFillListings {
-		if id == 0 || id >= 1<<24 || one[id] {
-			return fmt.Errorf("%w: fronts[%d].oneFillListings[%d]=%d: not a listing id, or named twice", ErrInvalidConfig,
-				i, k, id)
-		}
-		one[id] = true
-	}
 	named := make(map[uint32]bool, len(f.ListingGas))
 	for k, g := range f.ListingGas {
 		if g.Listing == 0 || g.Listing >= 1<<24 || named[g.Listing] || f.creditListing(g.Listing) != nil {

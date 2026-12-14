@@ -213,8 +213,8 @@ func shownURL(url string) string {
 var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
 
 // GetNewPoolState samples the door's own quote at a ladder of sizes in both directions, every read pinned to one
-// block. The front prices a listing from its operator's posted words and levels and from its fill memory, which this
-// source does not replicate: the door's quote is what its fill pays at that state, for a listing that reads no price
+// block. The front prices a listing from its desk's word and quote and from the side's board, which this source does
+// not replicate: the door's quote is what its fill pays at that state, for a listing that reads no price
 // source or only approved ones (below).
 //
 // The quotes are made by eth_call with no gas price, so at a tip of 0: the door takes the tip from the call
@@ -240,13 +240,13 @@ var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
 //
 // Each side's top, the door's quoteFillable of the most the front takes, is sampled too, so the depth above the grid's
 // last size is quoted. Every size is sampled again at the later block times of the state's window (window,
-// sampleWindow), and the least output kept, so the ladder holds for every fill quoted from it on a listing whose
-// levels drift or widen with age. A listing that reads a price print is quoted only as far as that print lives on the
+// sampleWindow), and the least output kept, so the ladder holds for every fill quoted from it while the word, a print
+// or the bucket's room moves with time. A listing that reads a price print is quoted only as far as that print lives on the
 // sampled state (printLife): no later print is assumed.
 //
 // The state is valid until the end of the window sampled: the state's age bound plus the inclusion allowance after its
-// block, never after the last second in which a fill certainly finds the sampled word standing and the sampled sides'
-// depth unexpired (validUntil, from doorView and the front's clock() read at the same block). Its timestamp is the
+// block, never after the last second in which a fill certainly finds the sampled word standing and its maker's consent
+// unlapsed (validUntil, from doorView, the controls and the front's clock() read at the same block). Its timestamp is the
 // block's own time, read in the pinned probe, so its age runs from the state it holds.
 //
 // A front on a builder chain (Ethereum, BNB Chain) is read through /state (Front.Titan): there a desk's update lands
@@ -317,9 +317,6 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	block := h.block
 	v := view.View
-	// the front's second generation answers the listing's step base, the 25th word (unpackView): its depth words are
-	// the quote's high half and each side's "left", its controls carry no age, and its board counts each fill's output
-	ladder := v.StepPpm != 0
 	// a block-count clock reads the chain's millisecond time, the front's configured BaseTime; a front read through
 	// /state reads none, and is quoted only on the block's second (below)
 	if f := t.cfg.front(staticExtra.Front); f != nil && !builder {
@@ -344,9 +341,7 @@ func (t *PoolTracker) GetNewPoolState(
 	extra := Extra{TipCapWei: tipCapWei(v.TipCap), CreditMode: v.CreditMode, Allowance: t.cfg.inclusionAllowance(),
 		NoneHeld:   noneHeld,
 		BaseToken1: v.PairWord == nil || v.PairWord.Bit(8) == 0,
-		Print:      printed(v.Scopes) || v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1,
-		Past:       v.BaseIndex != 0 || v.QuoteIndex != 1,
-		Ladder:     ladder}
+		Past:       v.BaseIndex != 0 || v.QuoteIndex != 1}
 	// a listing with a credit mode only on a front that names it, with its gas
 	var credit *CreditListing
 	if f != nil {
@@ -361,16 +356,6 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 	}
-	// the front's generation as its desk code hash names it (ladderDesk, read by the maker gate and kept) must be its
-	// answer's: 25 words with a step base the front answers on the second generation, 24 on the live one. A listing
-	// whose front and answer disagree is read by no layout here, and is not quoted
-	if quoted {
-		cell, err := t.hashes.cell(ctx, *f)
-		if err != nil {
-			return p, err
-		}
-		quoted = ladderDesk(cell) == ladder && (!ladder || validStepPpm(v.StepPpm))
-	}
 	// a listing's own gas, where its front's config names it; never a credit listing's, whose figures are its credit
 	// entry's
 	if f != nil && v.CreditMode == 0 {
@@ -378,17 +363,12 @@ func (t *PoolTracker) GetNewPoolState(
 			extra.Gas = &[2]int64{g.BaseIn, g.QuoteIn}
 		}
 	}
-	// a listing of the second generation is charged its class's figure, none of which is measured yet (gasOfLadder):
-	// it is quoted only with figures of its own, as a class with no figure is
-	if ladder && v.CreditMode == 0 && extra.Gas == nil {
-		if _, _, ok := gasOfLadder(builder, extra.Past); !ok {
-			quoted = false
-		}
-	}
-	// a listing of an asset-module pair (a tokenized stock's): its fill also runs its module's checks, whose cost no
-	// class figure holds, so it is quoted only with gas of its own (a credit listing's is its credit entry's)
-	if v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1 && v.CreditMode == 0 && extra.Gas == nil {
-		quoted = false
+	// a listing is charged its own figures or its class's, none of which is measured yet (gasOfClass); a listing of
+	// an asset-module pair (a tokenized stock's), whose fill also runs its module's checks, which no class figure
+	// holds, its own alone (a credit listing's are its credit entry's)
+	if v.CreditMode == 0 && extra.Gas == nil {
+		_, _, ok := gasOfClass(builder, extra.Past)
+		quoted = quoted && ok && (v.PairWord == nil || v.PairWord.Bit(pairAssetBit) == 0)
 	}
 	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its tip
 	// cap, a credit mode its front does not name, a class with no gas figure), or not live
@@ -398,7 +378,6 @@ func (t *PoolTracker) GetNewPoolState(
 		// a time override places
 		extra.Builder, extra.Allowance = true, 0
 		extra.AllowanceMs = t.cfg.builderAllowanceMs()
-		extra.NoAsset, extra.AssetQuote = v.BaseIndex != 0 && v.QuoteIndex != 0, v.QuoteIndex == 0
 		clk := t.cfg.clock()
 		mode := clock.ClockMode.Uint64()
 		quoted = quoted && mapped && (mode == clockSeconds || mode == clockPrecompile && clk.msPrecompile &&
@@ -406,24 +385,16 @@ func (t *PoolTracker) GetNewPoolState(
 		if !mapped {
 			o0 = override{}
 		}
-		// a class with no measured figure, or any class on a chain whose builder build was
-		// not measured, is quoted only with figures of its own
-		if v.CreditMode == 0 && extra.Gas == nil {
-			if _, _, ok := gasOfBuilder(extra.Print, false, extra.Past, extra.NoAsset,
-				extra.AssetQuote); !ok || !clk.classGas {
-				quoted, extra.Idle = false, true
-			}
-		}
 		// a chain whose builder places a desk's update ahead of its bundles alone: quoted only where the front's
 		// config states every route goes to it as a bundle
 		if clk.bundleOnly && (f == nil || !f.BundleOnly) {
 			quoted, extra.Idle = false, true
 		}
 	}
-	// the second generation: nothing fills under its dark flags (the controls' verdict among them), and its view is
-	// read only where each side's "left" is the chain's own (ladderLefts); a side with nothing left is asked nothing
+	// nothing fills under the listing's dark flags (the controls' verdict among them), and its view is read only where
+	// each side's "left" is the chain's own (ladderLefts); a side with nothing left is asked nothing
 	var lefts [2]*big.Int
-	if quoted && ladder {
+	if quoted {
 		var ok bool
 		lefts, ok = ladderLefts(v, h.rungs)
 		quoted = ok && v.Flags&flagsDark == 0
@@ -458,7 +429,7 @@ func (t *PoolTracker) GetNewPoolState(
 	var ask *askInputs
 	if quoted {
 		ask = &askInputs{view: v, tops: tops, rungs: h.rungs, reserves: reserves, credit: plan != nil, layout: layout,
-			ladder: ladder, lefts: lefts}
+			lefts: lefts}
 		ask.topsOK[0], ask.topsOK[1] = h.result[4], h.result[5]
 		points = ask.sizes(t, sizingPool(p, h.ce.getGuide()))
 	}
@@ -481,8 +452,6 @@ func (t *PoolTracker) GetNewPoolState(
 	if s.unplaced {
 		quoted = false
 	}
-	// the gas class follows the source the listing reads now; the hold is sampled where either bound entry is guarded
-	extra.Guarded = quoted && s.liveGuarded
 	if session && closedSession(s.session) {
 		quoted = false
 	}
@@ -508,10 +477,9 @@ func (t *PoolTracker) GetNewPoolState(
 					return p, err
 				}
 			}
-			w = t.window(v, s, clock, ends, life)
+			w = t.window(s, clock, ends, life)
 		}
-		outputs, caps, samples, err := t.sampleWindow(ctx, multicall, door, tokens, points, block, s, w, plan,
-			h.prefetch)
+		outputs, caps, err := t.sampleWindow(ctx, multicall, door, tokens, points, block, s, w, plan, h.prefetch)
 		if err != nil {
 			return p, err
 		}
@@ -533,14 +501,9 @@ func (t *PoolTracker) GetNewPoolState(
 			}
 			// a credit listing's ladders ride in Credit alone: a simulator that predates it quotes none
 			extra.Ladders = [2][]Point{}
-		} else if layout && !f.oneFill(staticExtra.Listing) && !ladder {
-			// a direction takes a further fill a route where its ladder proves what one pays; its board unit is read
-			// by the layout. Never on the second generation's front (Extra.Ladder): one fill a direction a route
-			extra.Repeat = repeatOf(v, h.rungs, h.fee, points, extra.Ladders, samples)
-		}
-		if ladder && plan == nil {
-			// the second generation's fill pays no more than its side has left (its walk's bound): a ladder whose top
-			// passes it is not what the chain answered, and is not quoted
+		} else {
+			// a fill pays no more than its side has left (its walk's bound): a ladder whose top passes it is not what
+			// the chain answered, and is not quoted
 			for dir, l := range extra.Ladders {
 				if len(l) > 0 && (lefts[dir] == nil || l[len(l)-1][1].ToBig().Cmp(lefts[dir]) > 0) {
 					extra.Ladders[dir] = nil
@@ -631,7 +594,7 @@ func (t *PoolTracker) GetNewPoolState(
 }
 
 // NextUpdateAt asks for the next refresh refreshEvery after the state's block time: a desk re-posts its word every few
-// seconds, and the front's fill memory moves with every fill, which the logs the parser maps (EventParser) bring
+// seconds, and the side's board moves with every fill, which the logs the parser maps (EventParser) bring
 // sooner where the service follows them. So no state is asked to stand past its ValidUntil but one whose word ends in
 // its own block's second, which route finding never quotes (it stops the inclusion allowance before ValidUntil); asking
 // for that state's refresh at once would repeat the same block's read.
@@ -683,12 +646,10 @@ func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (
 }
 
 // readHead is a listing's head read at the head, in one multicall: its block, the front's clock, the listing as it
-// stands there and the words its rung boundaries are read from.
+// stands there and the words its level ends and each side's "left" are read from.
 func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtra, tokens [2]common.Address,
 	custody common.Address, maxIn *big.Int) (h headRead, err error) {
-	req := t.ethrpcClient.NewRequest().SetContext(ctx).
-		AddCall(&ethrpc.Call{ABI: frontABI, UnpackABI: viewABIs, Target: se.Front, Method: "doorView",
-			Params: []any{big.NewInt(int64(se.Listing))}}, []any{&h.view, &h.view})
+	req := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(viewCall(se.Front, se.Listing, &h.view))
 	for i, token := range tokens {
 		req.AddCall(&ethrpc.Call{ABI: abi.Erc20ABI, Target: token.Hex(), Method: "balanceOf",
 			Params: []any{custody}}, []any{&h.balances[i]})
@@ -701,11 +662,6 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 	var words [][32]byte
 	req.AddCall(&ethrpc.Call{ABI: slotsABI, Target: se.Front, Method: "extSloads",
 		Params: []any{rungSlots(se.Listing)}}, []any{&words})
-	var ratesOut *big.Int
-	var shareRead shareOut
-	req.AddCall(&ethrpc.Call{ABI: feeFactoryABI, Target: common.HexToAddress(se.Factory).Hex(), Method: "spreadFeeRatesOf",
-		Params: []any{custody}}, []any{&ratesOut})
-	req.AddCall(&ethrpc.Call{ABI: poolFeeABI, Target: custody.Hex(), Method: "operatorShare"}, []any{&shareRead})
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
 		return h, err
@@ -714,21 +670,14 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 		return h, ErrNoBlockNumber
 	}
 	h.result, h.block = resp.Result, resp.BlockNumber
+	// a view of another layout refuses the front: it is never read as a listing never reserved
+	if len(h.result) > 0 && h.result[0] {
+		if err := viewOf(h.view.View); err != nil {
+			return h, err
+		}
+	}
 	if len(h.result) == headReads && h.result[6] {
 		h.rungs = rungReadOf(words)
-	}
-	if len(h.result) == headReads {
-		// a call that reverted leaves its output nil: read as a fee
-		var rates *big.Int
-		var share *shareOut
-		if h.result[7] {
-			rates = ratesOut
-		}
-		if h.result[8] {
-			share = &shareOut{}
-			*share = shareRead
-		}
-		h.fee = takesFee(rates, share)
 	}
 	if resp.Request != nil && resp.Request.RawCallMsg.To != nil {
 		multicall := *resp.Request.RawCallMsg.To
@@ -792,14 +741,13 @@ type askInputs struct {
 	reserves [2]*big.Int
 	credit   bool
 	layout   bool
-	// ladder: the view is the second generation's, whose sides' "left" (ladderLefts) is lefts, by direction
-	ladder bool
-	lefts  [2]*big.Int
+	// lefts are each direction's "left" (ladderLefts)
+	lefts [2]*big.Int
 }
 
 // sizes are each direction's sizes to ask the door at on p's state: the shared ladder grid (probeSizes) and the
 // side's top, and on a front whose words are read by their layout and a listing with no credit mode, a point on every
-// rung boundary and the listing's minimum fill.
+// level's end and the listing's minimum fill.
 func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) {
 	var last Extra
 	if a.layout && p.Extra != "" {
@@ -808,9 +756,8 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 	points = [2][]*big.Int{t.probeSizes(p, 0, gridReserve(p, 1, a.reserves[1], a.credit)),
 		t.probeSizes(p, 1, gridReserve(p, 0, a.reserves[0], a.credit))}
 	for dir := range points {
-		// a side of the second generation with nothing left (sold, or off by its quote) fills nothing: no size is
-		// asked of it
-		if a.ladder && (a.lefts[dir] == nil || a.lefts[dir].Sign() == 0) {
+		// a side with nothing left (sold, or off by its quote) fills nothing: no size is asked of it
+		if a.lefts[dir] == nil || a.lefts[dir].Sign() == 0 {
 			points[dir] = nil
 			continue
 		}
@@ -818,16 +765,11 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 			top.Cmp(maxPointInput) < 0 {
 			points[dir] = withSize(points[dir], top)
 		}
-		// a point on every rung boundary: between two neighbouring sizes the walk is then on one rung. Not on a
-		// listing with a credit mode: it takes one fill a route whatever the state says, so the middles buy it
-		// nothing, and each size there costs a plan beside its quote in the one pinned call. On the second
-		// generation's front the levels end at amounts of the output, read from the quote's high half (ladderEdges)
+		// a point on every level's end, read from the quote's high half (ladderEdges): between two neighbouring sizes
+		// the walk is then on one level. Not on a listing with a credit mode, where each size costs a plan beside its
+		// quote in the one pinned call
 		if a.layout && !a.credit {
-			edges := rungEdges(a.view, dir, a.rungs)
-			if a.ladder {
-				edges = ladderEdges(a.view, dir, a.rungs)
-			}
-			points[dir] = withEdges(points[dir], edges)
+			points[dir] = withEdges(points[dir], ladderEdges(a.view, dir, a.rungs))
 			// and one at the listing's minimum fill, so the ladder starts where the listing does
 			var first Point
 			if l := last.ladders()[dir]; len(l) > 0 {
@@ -882,10 +824,6 @@ type pinned struct {
 	// lanes, defaultHoldMs for one that does not answer
 	guarded bool
 	holdMs  uint64
-	// liveGuarded is whether the source the listing reads now is guarded: the guard (bit 247) of its record word 2,
-	// the live source's copy a fill reads alone, where that word was read and is set; else whether either bound entry
-	// is (guarded)
-	liveGuarded bool
 	// unplaced: the read was to run in a block override's block (a /state answer's target block), and its block's
 	// time or number was another
 	unplaced bool
@@ -927,7 +865,7 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		rets = append(slices.Clone(pf.block), asked...)
 	}
 	var raw hexutil.Bytes
-	var ctl, ses, impl, live hexutil.Bytes
+	var ctl, ses, impl hexutil.Bytes
 	var batch []rpc.BatchElem
 	if rets == nil {
 		elem, err := multicallElem(multicall, calls, block, o, &raw)
@@ -937,10 +875,10 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		batch = append(batch, elem)
 	}
 	// the words the head fixes, read once a head where the refresh keeps them (ce)
-	fixed := ce.getFixed(quoted, session, len(lanes) > 0)
-	reads, liveAt, sesAt, implAt := len(batch), -1, -1, -1
+	fixed := ce.getFixed(quoted, session)
+	reads, sesAt, implAt := len(batch), -1, -1
 	if fixed != nil {
-		ctl, impl, live, ses = fixed.ctl, fixed.impl, fixed.live, fixed.ses
+		ctl, impl, ses = fixed.ctl, fixed.impl, fixed.ses
 	} else {
 		// the controls word and the implementation the head read took from the front's storage at block (r), where
 		// the front answered them: the same words
@@ -957,11 +895,6 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 			implAt = len(batch)
 			batch = append(batch, rpc.BatchElem{Method: "eth_getStorageAt",
 				Args: []any{front, implementationSlot, hexutil.EncodeBig(block)}, Result: &impl})
-		}
-		if len(lanes) > 0 {
-			liveAt = len(batch)
-			batch = append(batch, rpc.BatchElem{Method: "eth_getStorageAt",
-				Args: []any{front, liveSourceSlot(listing), hexutil.EncodeBig(block)}, Result: &live})
 		}
 		if session {
 			sesAt = len(batch)
@@ -981,8 +914,8 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		}
 	}
 	if fixed != nil {
-		// held words were read whole: an implementation, live or session word that did not answer was not held
-		implAt, liveAt, sesAt = -2, -2, -2
+		// held words were read whole: an implementation or session word that did not answer was not held
+		implAt, sesAt = -2, -2
 	}
 	failed := func(at int) bool { return at >= 0 && batch[at].Error != nil }
 	// an implementation not read is the zero address, which no front lists
@@ -993,9 +926,8 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	if session && !failed(sesAt) && len(ses) == common.HashLength {
 		s.session = new(big.Int).SetBytes(ses)
 	}
-	if fixed == nil && ce != nil && !failed(implAt) && !failed(liveAt) && !failed(sesAt) {
-		ce.setFixed(&probeFixed{quoted: quoted, session: session, lanes: len(lanes) > 0,
-			ctl: ctl, impl: impl, live: live, ses: ses})
+	if fixed == nil && ce != nil && !failed(implAt) && !failed(sesAt) {
+		ce.setFixed(&probeFixed{quoted: quoted, session: session, ctl: ctl, impl: impl, ses: ses})
 	}
 	if rets == nil {
 		if rets, err = unpackTry(raw, len(calls)); err != nil {
@@ -1017,12 +949,6 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	}
 	// a lane whose hold is not read holds for the most any lane does
 	s.guarded = len(lanes) > 0
-	s.liveGuarded = s.guarded
-	if s.guarded && !failed(liveAt) && len(live) == common.HashLength {
-		if w := new(big.Int).SetBytes(live); w.Sign() != 0 {
-			s.liveGuarded = w.Bit(entryGuardBit) == 1
-		}
-	}
 	for _, ret := range rets[holds:head] {
 		hold := uint64(defaultHoldMs)
 		if v := unpackUint(&laneABI, "HOLD_MS", ret); v != nil && v.IsUint64() {
@@ -1066,19 +992,11 @@ type window struct {
 }
 
 // ends is each direction's last second a fill quoted from the state lands in: the state's age bound plus the
-// inclusion allowance after its block, never after the side's word and depth end. On the second generation's front no
-// depth word ends: its word and its controls' consent do (ladderUntil).
+// inclusion allowance after its block, never after the listing's word and its maker's consent end (validUntil).
 func (t *PoolTracker) ends(v DoorView, s pinned, c frontClock) (ends [2]uint64) {
-	for dir := range 2 {
-		var only [2]bool
-		only[dir] = true
-		until := validUntil(v, c.MaxTtlMs.Uint64(), c.AgeSlackMs.Uint64(), only)
-		if v.StepPpm != 0 {
-			until = ladderUntil(v, c.MaxTtlMs.Uint64(), c.AgeSlackMs.Uint64(), s.controls)
-		}
-		ends[dir] = min(until, s.time+uint64(maxAge/time.Second)+t.cfg.inclusionAllowance())
-	}
-	return ends
+	until := min(validUntil(v, c.MaxTtlMs.Uint64(), c.AgeSlackMs.Uint64(), s.controls),
+		s.time+uint64(maxAge/time.Second)+t.cfg.inclusionAllowance())
+	return [2]uint64{until, until}
 }
 
 // sourcesApproved is whether every price source a listing is bound to is one its front's config approves (see the
@@ -1284,39 +1202,25 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 }
 
 // window plans the samples a direction's ladder needs to hold for every fill quoted from it. A fill quoted from the
-// state lands by the state's age bound plus the inclusion allowance after the block, and never after the side's word
-// and depth end, nor, on a listing that reads a price print, after that print's life (life): that second, end. Over
-// [block time, end] the front's discount on every listing quoted (drift x age and widening x sqrt(age) past the
-// controls' grace, the side's skew, and a premium while the clock is under the window after the latest of the word's
-// maker time, the side's depth nonce and the controls' nonce) only rises with age but for the premium's end and, on a
-// guarded source, its hold's end, so the least a size pays in the window is at the block's time, in end's last block,
-// in the premium window's last block, or in a block of the hold:
-// those are sampled, each in the block in which the front's clock reads that latest moment (place; where it reads
-// BaseTime, at the moment itself, end's at its second's last millisecond), so a sample is never younger than a fill in
-// its second, nor past the premium's end. Where the premium ends inside the window, the first block at or after its end
-// (firstFrom) is sampled too: the side pays the most there, the premium lifted and the age barely moved, so a side
-// bound by its output (a desk's bucket, the pool's room) refuses there a size it fills before and after, and that size
-// is no point. A premium that ends by the state's own moment (pinned.ms), earlier in its second, is over in every block
-// a fill can land in, and is not sampled. A guarded source prices a side at the worst print its lane still holds,
-// and once the lane's hold (HOLD_MS, read from the lane at the state's block; defaultHoldMs where it cannot be read)
-// has passed since the post that replaced a print, at the kept print alone, a better price: so every block from the
-// state's to the first at or after the hold's end is sampled, the side's top refused there where its output bound
-// binds. A listing whose discount may fall as its print ages in other ways (tied; a SESSION listing with a closed
-// phase) is not quoted.
+// state lands by the state's age bound plus the inclusion allowance after the block, and never after the listing's
+// word and its maker's consent end, nor, on a listing that reads a price print, after that print's life (life): that
+// second, end. No level moves with age: over [block time, end] a size pays least at the block's time, in end's last
+// block (where a word, a print or the consent ends), or, on a guarded source, in a block of its hold. Those are
+// sampled, each in the block in which the front's clock reads that latest moment (place; where it reads BaseTime, at
+// the moment itself, end's at its second's last millisecond), so a sample is never younger than a fill in its second.
+// A guarded source prices a side at the worst print its lane still holds, and once the lane's hold (HOLD_MS, read from
+// the lane at the state's block; defaultHoldMs where it cannot be read) has passed since the post that replaced a
+// print, at the kept print alone, a better price: so every block from the state's to the first at or after the hold's
+// end is sampled, the side's top refused there where its output bound binds. A listing whose price may fall as its
+// print ages in other ways (tied; a SESSION listing with a closed phase) is not quoted.
 //
 // Where the node refuses a block override or ignores one (its block, or BaseTime's state), or the front's clock is one
-// no override places, a direction whose drift or widening is nonzero is quoted no later than its grace's last second,
-// within which the age moves no level, and one whose premium ends inside the window no later than the last second
-// wholly before that end (cap); so is one whose premium edge no override places. A direction whose print life could
-// not be read is quoted no later than the block's time. On a guarded listing a direction any of whose samples is not
-// placed or read is not quoted (sampleWindow), nor is any direction where the front's clock reads BaseTime: a block
-// there may store any sub-second, so the hold's blocks are not a few steps from the state's.
-func (t *PoolTracker) window(v DoorView, s pinned, c frontClock, ends [2]uint64, life printLife) window {
+// no override places, the direction is blind. A direction whose print life could not be read is quoted no later than
+// the block's time. On a guarded listing a direction any of whose samples is not placed or read is not quoted
+// (sampleWindow), nor is any direction where the front's clock reads BaseTime: a block there may store any sub-second,
+// so the hold's blocks are not a few steps from the state's.
+func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printLife) window {
 	var w window
-	ageSlackMs := c.AgeSlackMs.Uint64()
-	ctl := s.controls
-	makerMs := bits(v.Word, 72, 48)
-	baseIsToken0 := v.PairWord != nil && v.PairWord.Bit(8) == 1
 	for dir := range 2 {
 		end := ends[dir]
 		if life.read {
@@ -1330,55 +1234,9 @@ func (t *PoolTracker) window(v DoorView, s pinned, c frontClock, ends [2]uint64,
 		if end <= s.time {
 			continue
 		}
-		d0 := v.Depth[2]
-		if (dir == 0) == baseIsToken0 {
-			d0 = v.Depth[0]
-		}
-		// the second generation's front ages no level: its controls hold the key epoch where the age fields sat
-		// (136-167) and its depth words are the quote's high half and each side's "left", so neither is read here
-		aging := v.StepPpm == 0
-		if aging && (bits(ctl, 136, 20) != 0 || bits(d0, 92, 20) != 0) {
-			w.cap[dir] = s.time
-			if lead := max(999, ageSlackMs); makerMs+bits(ctl, 192, 16) >= lead {
-				w.cap[dir] = max(s.time, (makerMs+bits(ctl, 192, 16)-lead)/1000)
-			}
-		}
-
 		last, ok := c.place(end*1000 + 999)
 		if !ok {
 			w.blind[dir] = true
-		}
-		if premium := bits(ctl, 156, 20); aging && premium != 0 {
-			start := max(makerMs, bits(d0, 12, 48), bits(ctl, 16, 48))
-			// a premium that ends after the state's moment and by end's last millisecond ends inside the window
-			if pend := start + bits(ctl, 176, 16); pend > s.ms && pend <= end*1000+999 {
-				// the last second no block of which reads the premium's end
-				before := s.time
-				if pend >= 1000 {
-					before = max(s.time, (pend-1000)/1000)
-				}
-				if w.cap[dir] == 0 || before < w.cap[dir] {
-					w.cap[dir] = before
-				}
-				edges := 0
-				if o, ok := c.place(pend - 1); ok && o.time >= s.time {
-					edges++
-					if o != last {
-						w.at[dir] = append(w.at[dir], o)
-					}
-				}
-				if o, ok := c.firstFrom(pend); ok && o.time <= end {
-					edges++
-					if o != last {
-						w.at[dir] = append(w.at[dir], o)
-					}
-				} else if ok {
-					edges++ // no block of the window reads it: no fill lands past the premium
-				}
-				if edges < 2 {
-					w.blind[dir] = true
-				}
-			}
 		}
 		// a guarded source prices the side at the worst print its lane holds, and once the hold ends at the kept print
 		// alone, a better price: every block from the state's to the first at or after the hold's end. Where the front
@@ -1412,8 +1270,7 @@ func (t *PoolTracker) window(v DoorView, s pinned, c frontClock, ends [2]uint64,
 }
 
 // sampleWindow asks the door's quote at every size again in each of the window's blocks, on the pinned block's
-// state, in one batch, and keeps per size the least output of every sample (nil where any refused); samples[dir] is
-// each sample kept of the direction, size by size, the pinned block's first. Each sample reads
+// state, in one batch, and keeps per size the least output of every sample (nil where any refused). Each sample reads
 // the block's time and number first, beside its quotes: a sample in which they are not the override's, from a node
 // that took the override and ignored it, is no sample. caps[dir] is the direction's quoting bound where a sample it
 // needed was not read, or where a direction the window keeps (w.keep) was refused every size there (0: none); on a
@@ -1422,11 +1279,8 @@ func (t *PoolTracker) window(v DoorView, s pinned, c frontClock, ends [2]uint64,
 // block's (s.routed), is no point.
 func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
 	points [2][]*big.Int, block *big.Int, s pinned, w window, plan *planRead, pf *prefetch) (outputs [2][]*big.Int,
-	caps [2]uint64, samples [2][][]*big.Int, err error) {
+	caps [2]uint64, err error) {
 	outputs = s.outputs
-	for dir := range 2 {
-		samples[dir] = [][]*big.Int{slices.Clone(s.outputs[dir])}
-	}
 	var drop [2]bool
 	for dir := range 2 {
 		if w.blind[dir] {
@@ -1451,7 +1305,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 		}
 	}
 	if len(blocks) == 0 {
-		return outputs, caps, samples, nil
+		return outputs, caps, nil
 	}
 	raws := make([]hexutil.Bytes, len(blocks))
 	masks := make([][2]bool, len(blocks))
@@ -1474,14 +1328,14 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 		calls = append(calls, plan.calls(door, tokens, sized)...)
 		elem, err := multicallElem(multicall, calls, block, o, &raws[k])
 		if err != nil {
-			return outputs, caps, samples, err
+			return outputs, caps, err
 		}
 		batch, asked = append(batch, elem), append(asked, k)
 	}
 	if len(batch) > 0 {
 		if err := eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), batch,
 			eth.DefaultBatchRetry); err != nil {
-			return outputs, caps, samples, err
+			return outputs, caps, err
 		}
 	}
 	failed := make([]bool, len(blocks))
@@ -1503,7 +1357,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 		if rets == nil && !failed[k] {
 			head := len(blockCalls(multicall, blocks[k]))
 			if rets, err = unpackTry(raws[k], head+perSize*(len(sized[0])+len(sized[1]))); err != nil {
-				return outputs, caps, samples, err
+				return outputs, caps, err
 			}
 		}
 		number := blocks[k].number
@@ -1535,9 +1389,6 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 				caps[dir] = w.cap[dir]
 				continue
 			}
-			if masks[k][dir] {
-				samples[dir] = append(samples[dir], classed[dir])
-			}
 			for i, out := range classed[dir] {
 				if plan != nil && out != nil && routed[dir][i] != s.routed[dir][i] {
 					out = nil // a size the front routes in one block and fills inside custody in the other
@@ -1548,7 +1399,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			}
 		}
 	}
-	return outputs, caps, samples, nil
+	return outputs, caps, nil
 }
 
 // blockCalls read the block's time and number, the block a sample in o ran in, and where o sets BaseTime, BaseTime.
