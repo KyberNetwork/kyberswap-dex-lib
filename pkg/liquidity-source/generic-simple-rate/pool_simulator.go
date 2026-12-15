@@ -93,14 +93,14 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 }
 
 var _ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
+var _ pool.ICalcAmtIn = (*PoolSimulator)(nil)
 
-// CalcAmountIn returns the minimal amountIn for which CalcAmountOut gives at least TokenAmountOut.
-// Reserves are not checked, as CalcAmountOut ignores them.
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// CalcAmtIn returns the minimal amountIn for which CalcAmtOut gives at least TokenAmountOut.
+// Reserves are not checked, as CalcAmtOut ignores them.
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if p.paused {
 		return nil, ErrPoolPaused
 	}
-
 	tokenAmountOut := param.TokenAmountOut
 	tokenInIndex := p.GetTokenIndex(param.TokenIn)
 	tokenOutIndex := p.GetTokenIndex(tokenAmountOut.Token)
@@ -110,22 +110,33 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	if tokenInIndex == 1 && !p.isBidirectional {
 		return nil, ErrUnidirectional
 	}
-
-	amountIn, err := p.calcAmountIn(tokenInIndex, tokenAmountOut.Amount)
+	amountIn, err := p.calcAmountIn(tokenInIndex, &tokenAmountOut.Amount)
 	if err != nil {
 		return nil, err
 	}
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: param.TokenIn, Amount: *amountIn},
+		Gas:           p.gas,
+	}, nil
+}
 
+// CalcAmountIn is the legacy big.Int form of CalcAmtIn.
+func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	var out uint256.Int
+	if param.TokenAmountOut.Amount == nil || param.TokenAmountOut.Amount.Sign() < 0 || out.SetFromBig(param.TokenAmountOut.Amount) {
+		return nil, ErrOverflow
+	}
+	res, err := p.CalcAmtIn(pool.CalcAmtInParams{
+		TokenAmountOut: pool.TokenAmt{Token: param.TokenAmountOut.Token, Amount: out},
+		TokenIn:        param.TokenIn,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  param.TokenIn,
-			Amount: amountIn.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  param.TokenIn,
-			Amount: bignumber.ZeroBI,
-		},
-		Gas: p.gas,
+		TokenAmountIn: &pool.TokenAmount{Token: param.TokenIn, Amount: res.TokenAmountIn.Amount.ToBig()},
+		Fee:           &pool.TokenAmount{Token: param.TokenIn, Amount: bignumber.ZeroBI},
+		Gas:           res.Gas,
 	}, nil
 }
 
@@ -208,11 +219,7 @@ func (p *PoolSimulator) calcAmountOut(tokenInIndex int, amountIn *uint256.Int) *
 }
 
 // calcAmountIn inverts calcAmountOut with ceiling rounding.
-func (p *PoolSimulator) calcAmountIn(tokenInIndex int, amountOut *big.Int) (*uint256.Int, error) {
-	var out uint256.Int
-	if out.SetFromBig(amountOut) {
-		return nil, ErrOverflow
-	}
+func (p *PoolSimulator) calcAmountIn(tokenInIndex int, out *uint256.Int) (*uint256.Int, error) {
 	if out.IsZero() || p.rate.IsZero() || p.rateUnit.IsZero() {
 		return nil, ErrZeroAmount
 	}
@@ -220,12 +227,12 @@ func (p *PoolSimulator) calcAmountIn(tokenInIndex int, amountOut *big.Int) (*uin
 	amountIn := new(uint256.Int)
 	if p.isRateInversed == (tokenInIndex == 0) {
 		// out = in*unit/rate  =>  in = ceil(out*rate/unit)
-		_, overflow := amountIn.MulDivOverflow(&out, p.rate, p.rateUnit)
+		_, overflow := amountIn.MulDivOverflow(out, p.rate, p.rateUnit)
 		if overflow {
 			return nil, ErrOverflow
 		}
 		var rem uint256.Int
-		if !rem.MulMod(&out, p.rate, p.rateUnit).IsZero() {
+		if !rem.MulMod(out, p.rate, p.rateUnit).IsZero() {
 			if _, carry := amountIn.AddOverflow(amountIn, uint256.NewInt(1)); carry {
 				return nil, ErrOverflow
 			}
@@ -233,7 +240,7 @@ func (p *PoolSimulator) calcAmountIn(tokenInIndex int, amountOut *big.Int) (*uin
 	} else {
 		// out = (in/unit)*rate  =>  in = ceil(out/rate)*unit
 		var rem uint256.Int
-		amountIn.DivMod(&out, p.rate, &rem)
+		amountIn.DivMod(out, p.rate, &rem)
 		if !rem.IsZero() {
 			amountIn.AddUint64(amountIn, 1)
 		}

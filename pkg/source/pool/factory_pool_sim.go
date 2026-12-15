@@ -5,6 +5,8 @@ import (
 
 	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // PoolSimFactoryFn builds a pool that implements IPoolSim.
@@ -28,20 +30,46 @@ func FactoryPoolSim(poolType string) PoolSimFactoryFn {
 
 // AsIPoolSim returns sim as an IPoolSim: as-is when it already implements IPoolSim, else wrapped by legacyAdapter.
 func AsIPoolSim(sim any) IPoolSim {
+	if sim == nil {
+		return nil
+	}
 	if u, ok := sim.(IPoolSim); ok {
 		return u
 	}
-	a := legacyAdapter{IPoolSimulator: sim.(IPoolSimulator)}
-	if meta, ok := sim.(basePoolAccess); ok {
-		return legacyMetaAdapter{a, meta}
+	legacy := sim.(IPoolSimulator)
+	a := legacyAdapter{IPoolSimulator: legacy}
+	var out IPoolSim = a
+	if _, ok := calcAmtInAdapter(legacy); ok {
+		out = legacyCalcAmtInAdapter{a}
 	}
-	return a
+	if meta, ok := sim.(basePoolAccess); ok {
+		return legacyMetaAdapter{IPoolSim: out, basePoolAccess: meta}
+	}
+	return out
 }
 
 // legacyAdapter exposes a legacy big.Int IPoolSimulator as IPoolSim. Each uint256 call converts to big.Int, calls
 // the legacy method, and converts the result back.
 type legacyAdapter struct {
 	IPoolSimulator
+}
+
+// Unwrap returns the original legacy simulator.
+func (a legacyAdapter) Unwrap() IPoolSimulator { return a.IPoolSimulator }
+
+// SwapReceiveNativeIn and SwapReturnNativeOut forward the native-token swap capability.
+func (a legacyAdapter) SwapReceiveNativeIn(tokenIn, tokenOut string, chainID valueobject.ChainID) bool {
+	if native, ok := a.IPoolSimulator.(IPoolSupportNativeSwap); ok {
+		return native.SwapReceiveNativeIn(tokenIn, tokenOut, chainID)
+	}
+	return false
+}
+
+func (a legacyAdapter) SwapReturnNativeOut(tokenIn, tokenOut string, chainID valueobject.ChainID) bool {
+	if native, ok := a.IPoolSimulator.(IPoolSupportNativeSwap); ok {
+		return native.SwapReturnNativeOut(tokenIn, tokenOut, chainID)
+	}
+	return false
 }
 
 func (a legacyAdapter) CalcAmtOut(params CalcAmtOutParams) (*CalcAmtOutResult, error) {
@@ -200,8 +228,32 @@ func SwapInfoFee(swapInfo any) TokenAmount {
 	return TokenAmount{Amount: new(big.Int)}
 }
 
-type legacyMetaAdapter struct {
+type legacyCalcAmtInAdapter struct {
 	legacyAdapter
+}
+
+func (a legacyCalcAmtInAdapter) CalcAmtIn(params CalcAmtInParams) (*CalcAmtInResult, error) {
+	exact, ok := calcAmtInAdapter(a.IPoolSimulator)
+	if !ok {
+		return nil, errors.Errorf("pool %s has no CalcAmountIn", a.GetAddress())
+	}
+	return exact.CalcAmtIn(params)
+}
+
+// calcAmtInAdapter returns the exact-out implementation for a raw simulator: native ICalcAmtIn is
+// preferred, else legacy IPoolExactOutSimulator is adapted.
+func calcAmtInAdapter(raw any) (ICalcAmtIn, bool) {
+	if native, ok := raw.(ICalcAmtIn); ok {
+		return native, true
+	}
+	if legacy, ok := raw.(IPoolExactOutSimulator); ok {
+		return legacyExactOut{legacy}, true
+	}
+	return nil, false
+}
+
+type legacyMetaAdapter struct {
+	IPoolSim
 	basePoolAccess
 }
 
@@ -210,9 +262,14 @@ func UnwrapPoolSim(sim IPoolSim) any {
 	switch a := sim.(type) {
 	case legacyAdapter:
 		return a.IPoolSimulator
-	case legacyMetaAdapter:
+	case legacyCalcAmtInAdapter:
 		return a.IPoolSimulator
+	case legacyMetaAdapter:
+		return a.basePoolAccess
 	default:
+		if u, ok := sim.(interface{ Unwrap() IPoolSimulator }); ok {
+			return u.Unwrap()
+		}
 		return sim
 	}
 }

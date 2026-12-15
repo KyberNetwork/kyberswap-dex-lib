@@ -57,7 +57,7 @@ func (h *ConstantProductHook) GetReserves(ctx context.Context, param *uniswapv4.
 }
 
 func (h *ConstantProductHook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
-	amtSpecified := params.AmountSpecified
+	amtSpecified := new(uint256.Int).Set(params.AmountSpecified)
 	reserveIn, reserveOut := h.Reserves[1], h.Reserves[0]
 	if params.ZeroForOne {
 		reserveIn, reserveOut = reserveOut, reserveIn
@@ -69,13 +69,13 @@ func (h *ConstantProductHook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*u
 	amountOut := numerator.Div(&numerator, &denominator)
 	amtUnspecified := new(uint256.Int).Neg(amountOut)
 
-	swapInfo := [2]*uint256.Int{amountOut.Neg(amountOut), amtSpecified}
+	swapInfo := [2]*uint256.Int{amountOut.Neg(amountOut), new(uint256.Int).Set(amtSpecified)}
 	if params.ZeroForOne {
 		swapInfo[0], swapInfo[1] = swapInfo[1], swapInfo[0]
 	}
 
 	return &uniswapv4.BeforeSwapResult{
-		DeltaSpecified:   params.AmountSpecified,
+		DeltaSpecified:   new(uint256.Int).Set(amtSpecified),
 		DeltaUnspecified: amtUnspecified,
 		SwapInfo:         swapInfo,
 	}, nil
@@ -87,6 +87,6 @@ func (h *ConstantProductHook) CloneState() uniswapv4.Hook {
 
 func (h *ConstantProductHook) UpdateBalance(swapInfoAny any) {
 	swapInfo := swapInfoAny.([2]*uint256.Int)
-	h.Reserves[0] = swapInfo[0].Add(h.Reserves[0], swapInfo[0])
-	h.Reserves[1] = swapInfo[1].Add(h.Reserves[1], swapInfo[1])
+	h.Reserves[0] = new(uint256.Int).Add(h.Reserves[0], swapInfo[0])
+	h.Reserves[1] = new(uint256.Int).Add(h.Reserves[1], swapInfo[1])
 }

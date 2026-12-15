@@ -87,7 +87,7 @@ func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams,
 	}
 	// The exchanger and the atomic volume are big.Int math. Convert the input once here.
 	amountIn := tokenAmountIn.Amount.ToBig()
-	amountOutAfterFees, feeAmount, err := p.getAmountOut(
+	amountOutAfterFees, _, err := p.getAmountOut(
 		p.getCurrencyKeyFromToken(tokenAmountIn.Token),
 		p.getCurrencyKeyFromToken(tokenOut),
 		amountIn,
@@ -95,9 +95,15 @@ func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams,
 	if err != nil {
 		return nil, err
 	}
+	if amountOutAfterFees == nil || amountOutAfterFees.Sign() < 0 {
+		return nil, ErrInvalidAmountOut
+	}
+	amountOut, overflow := uint256.FromBig(amountOutAfterFees)
+	if overflow {
+		return nil, ErrInvalidAmountOut
+	}
 
-	tokenAmountOut := &pool.TokenAmt{Token: tokenOut, Amount: *uint256.MustFromBig(amountOutAfterFees)}
-	_ = &pool.TokenAmt{Token: tokenOut, Amount: *uint256.MustFromBig(feeAmount)}
+	tokenAmountOut := &pool.TokenAmt{Token: tokenOut, Amount: *amountOut}
 
 	var estimatedGas int64
 	if p.poolStateVersion == PoolStateVersionAtomic {

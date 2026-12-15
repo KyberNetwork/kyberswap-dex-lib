@@ -190,6 +190,9 @@ func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	if amountOut.IsZero() {
 		return nil, errors.New("zero output")
 	}
+	if t.outputWouldGoNegative(indexOut, amountOut) {
+		return nil, ErrNegativeResult
+	}
 	return &pool.CalcAmtOutResult{
 		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: *amountOut},
 		Gas:            t.gas.Exchange,
@@ -213,6 +216,26 @@ func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			t.Info.Reserves[i] = new(uint256.Int).Sub(t.Info.Reserves[i], &outputAmount)
 		}
 	}
+}
+
+// outputWouldGoNegative reports whether the output reserve cannot cover amountOut plus its admin share.
+func (t *PoolSimulator) outputWouldGoNegative(tokenIndexOut int, amountOut *uint256.Int) bool {
+	if tokenIndexOut < 0 || tokenIndexOut >= len(t.Info.Reserves) {
+		return true
+	}
+	var share, need uint256.Int
+	if _, overflow := share.MulOverflow(amountOut, t.Info.SwapFee); overflow {
+		return true
+	}
+	share.Div(&share, FeeDenominator)
+	if _, overflow := share.MulOverflow(&share, t.AdminFee); overflow {
+		return true
+	}
+	share.Div(&share, FeeDenominator)
+	if _, overflow := need.AddOverflow(amountOut, &share); overflow {
+		return true
+	}
+	return t.Info.Reserves[tokenIndexOut].Cmp(&need) < 0
 }
 
 func (t *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

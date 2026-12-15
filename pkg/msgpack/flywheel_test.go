@@ -1,13 +1,11 @@
 package msgpack
 
 import (
-	"bytes"
 	"os"
 	"testing"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/klauspost/compress/snappy"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -45,16 +43,10 @@ func TestFlywheelCompositeSerialization(t *testing.T) {
 		p.StaticExtra = string(b)
 		before, err := flywheel.NewPoolSimulatorWithBases(p, bases)
 		require.NoError(t, err)
-		var buf bytes.Buffer
-		zw := snappy.NewBufferedWriter(&buf)
-		en := NewEncoder(zw)
-		require.NoError(t, en.Encode(map[string]pool.IPoolSim{p.Address: before}))
-		PutEncoder(en)
-		require.NoError(t, zw.Close())
-		decoded := map[string]pool.IPoolSim{}
-		de := NewDecoder(snappy.NewReader(bytes.NewReader(buf.Bytes())))
-		require.NoError(t, de.Decode(&decoded))
-		PutDecoder(de)
+		encoded, err := EncodePoolSimsMap(map[string]pool.IPoolSim{p.Address: before})
+		require.NoError(t, err)
+		decoded, err := DecodePoolSimsMap(encoded)
+		require.NoError(t, err)
 		var amountIn uint256.Int
 		amountIn.SetUint64(1000000000)
 		params := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: flywheel.WETH, Amount: amountIn}, TokenOut: p.Address}

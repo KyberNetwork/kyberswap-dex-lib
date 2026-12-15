@@ -152,8 +152,15 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if err != nil {
 		return nil, err
 	}
+	if res == nil || res.TokenAmountOut == nil || res.TokenAmountOut.Amount == nil || res.TokenAmountOut.Amount.Sign() < 0 {
+		return nil, pool.ErrInvalidLegacyAmount
+	}
+	amountOut, overflow := uint256.FromBig(res.TokenAmountOut.Amount)
+	if overflow {
+		return nil, pool.ErrInvalidLegacyAmount
+	}
 	return &pool.CalcAmtOutResult{
-		TokenAmountOut: &pool.TokenAmt{Token: res.TokenAmountOut.Token, Amount: *uint256.MustFromBig(res.TokenAmountOut.Amount)},
+		TokenAmountOut: &pool.TokenAmt{Token: res.TokenAmountOut.Token, Amount: *amountOut},
 		Gas:            res.Gas,
 		SwapInfo:       res.SwapInfo,
 	}, nil

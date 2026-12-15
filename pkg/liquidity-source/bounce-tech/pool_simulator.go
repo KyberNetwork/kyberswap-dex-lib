@@ -26,6 +26,8 @@ type PoolSimulator struct {
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
+var _ pool.ICalcAmtIn = (*PoolSimulator)(nil)
+
 func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	var extra Extra
 	if err := json.Unmarshal([]byte(ep.Extra), &extra); err != nil {
@@ -126,83 +128,92 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}, nil
 }
 
-// CalcAmountIn computes the input required for a mint (USDC→LT) or redeem (LT→USDC) swap
-// to produce at least tokenAmountOut. It inverts the flooring done by CalcAmountOut, so the
-// returned amountIn is rounded up (ceiling) to guarantee the requested output is met.
+// CalcAmtIn computes the input required for a mint (USDC→LT) or redeem (LT→USDC) swap to produce at
+// least tokenAmountOut. It inverts the flooring done by CalcAmtOut, so the returned amountIn is
+// rounded up (ceiling).
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	amountIn, fee, isMint, gas, err := s.calcAmtIn(params.TokenIn, params.TokenAmountOut.Token, &params.TokenAmountOut.Amount)
+	if err != nil {
+		return nil, err
+	}
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
+		Gas:           gas,
+		SwapInfo:      SwapInfo{IsMint: isMint, Fee: *fee},
+	}, nil
+}
+
+// CalcAmountIn is the legacy big.Int form of CalcAmtIn.
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
-
-	indexIn := s.GetTokenIndex(tokenIn)
-	indexOut := s.GetTokenIndex(tokenAmountOut.Token)
-	if indexIn < 0 || indexOut < 0 {
-		return nil, ErrInvalidToken
-	}
-	if tokenAmountOut.Amount == nil || tokenAmountOut.Amount.Sign() <= 0 {
+	if params.TokenAmountOut.Amount == nil || params.TokenAmountOut.Amount.Sign() <= 0 {
 		return nil, ErrZeroAmount
 	}
-	if s.exchangeRate.IsZero() {
-		return nil, ErrZeroExchangeRate
-	}
-
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
+	var amountOut uint256.Int
+	if overflow := amountOut.SetFromBig(params.TokenAmountOut.Amount); overflow {
 		return nil, ErrZeroAmount
 	}
-
-	isMint := indexIn == 0
-	if isMint && s.mintPaused {
-		return nil, ErrMintPaused
+	amountIn, fee, isMint, gas, err := s.calcAmtIn(params.TokenIn, params.TokenAmountOut.Token, &amountOut)
+	if err != nil {
+		return nil, err
 	}
-
-	var amountIn *uint256.Int
-	var fee *uint256.Int
-	var gas int64
-
-	if isMint {
-		amountIn = s.calcMintIn(amountOut)
-		fee = new(uint256.Int)
-		gas = mintGas
-
-		if !s.minTxSize.IsZero() && amountIn.Lt(s.minTxSize) {
-			return nil, ErrBelowMinAmount
-		}
-	} else {
-		grossUsdc, err := s.calcRedeemGrossOut(amountOut)
-		if err != nil {
-			return nil, err
-		}
-		gas = redeemGas
-
-		if !s.minTxSize.IsZero() && grossUsdc.Lt(s.minTxSize) {
-			return nil, ErrBelowMinAmount
-		}
-
-		reserve := s.Info.Reserves[0] // USDC reserve = baseAssetBalance
-		if grossUsdc.ToBig().Cmp(reserve) > 0 {
-			return nil, ErrInsufficientBalance
-		}
-
-		fee = new(uint256.Int).Mul(grossUsdc, s.redemptionFee)
-		fee.Div(fee, precision) // / 1e18
-		fee.Mul(fee, s.targetLeverage)
-		fee.Div(fee, precision) // / 1e18
-		if fee.Gt(grossUsdc) {
-			fee.Set(grossUsdc)
-		}
-
-		amountIn = big256.MulDivUp(new(uint256.Int), grossUsdc, mintScale, s.exchangeRate)
-	}
-
-	if amountIn.IsZero() {
-		return nil, ErrZeroAmount
-	}
-
 	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig()},
+		TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
 		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: fee.ToBig()},
 		Gas:           gas,
 		SwapInfo:      SwapInfo{IsMint: isMint, Fee: *fee},
 	}, nil
+}
+
+func (s *PoolSimulator) calcAmtIn(tokenIn, tokenOut string, amountOut *uint256.Int) (
+	amountIn, fee *uint256.Int, isMint bool, gas int64, err error) {
+	indexIn := s.GetTokenIndex(tokenIn)
+	indexOut := s.GetTokenIndex(tokenOut)
+	if indexIn < 0 || indexOut < 0 {
+		return nil, nil, false, 0, ErrInvalidToken
+	}
+	if amountOut == nil || amountOut.IsZero() {
+		return nil, nil, false, 0, ErrZeroAmount
+	}
+	if s.exchangeRate.IsZero() {
+		return nil, nil, false, 0, ErrZeroExchangeRate
+	}
+	isMint = indexIn == 0
+	if isMint && s.mintPaused {
+		return nil, nil, false, 0, ErrMintPaused
+	}
+	if isMint {
+		amountIn = s.calcMintIn(amountOut)
+		fee = new(uint256.Int)
+		gas = mintGas
+		if !s.minTxSize.IsZero() && amountIn.Lt(s.minTxSize) {
+			return nil, nil, false, 0, ErrBelowMinAmount
+		}
+	} else {
+		grossUsdc, err := s.calcRedeemGrossOut(amountOut)
+		if err != nil {
+			return nil, nil, false, 0, err
+		}
+		gas = redeemGas
+		if !s.minTxSize.IsZero() && grossUsdc.Lt(s.minTxSize) {
+			return nil, nil, false, 0, ErrBelowMinAmount
+		}
+		reserve := s.Info.Reserves[0]
+		if grossUsdc.ToBig().Cmp(reserve) > 0 {
+			return nil, nil, false, 0, ErrInsufficientBalance
+		}
+		fee = new(uint256.Int).Mul(grossUsdc, s.redemptionFee)
+		fee.Div(fee, precision)
+		fee.Mul(fee, s.targetLeverage)
+		fee.Div(fee, precision)
+		if fee.Gt(grossUsdc) {
+			fee.Set(grossUsdc)
+		}
+		amountIn = big256.MulDivUp(new(uint256.Int), grossUsdc, mintScale, s.exchangeRate)
+	}
+	if amountIn.IsZero() {
+		return nil, nil, false, 0, ErrZeroAmount
+	}
+	return amountIn, fee, isMint, gas, nil
 }
 
 // calcMintIn inverts calcMintOut: usdcIn = ceil(ltOut * exchangeRate / 1e30)

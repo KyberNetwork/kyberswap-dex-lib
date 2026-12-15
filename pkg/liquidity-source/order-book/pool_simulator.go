@@ -166,6 +166,9 @@ func (p *PoolSimulator) calcOutAmt(amountIn *uint256.Int, tokenIn, tokenOut *ent
 	amtOutF := amtOutAfterDecimals * math.Pow10(int(tokenOut.Decimals))
 	amtOutF *= 1 - p.fee
 	amountOut, _ := big.NewFloat(amtOutF).Int(nil)
+	if amountOut == nil || amountOut.Sign() < 0 {
+		return nil, ErrAmountOutOverflow
+	}
 	var amountOutU uint256.Int
 	if amountOutU.SetFromBig(amountOut) {
 		return nil, ErrAmountOutOverflow

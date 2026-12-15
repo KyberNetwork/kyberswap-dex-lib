@@ -14,7 +14,7 @@ func SubSigned(mag *uint256.Int, neg bool, d *uint256.Int) (newNeg, overflow boo
 	// mag - d == mag + (-d), and -d has sign !dNeg.
 	if neg == !dNeg {
 		_, overflow = mag.AddOverflow(mag, &dMag)
-		return neg, overflow
+		return neg && !mag.IsZero(), overflow
 	}
 	if mag.Lt(&dMag) {
 		mag.Sub(&dMag, mag)

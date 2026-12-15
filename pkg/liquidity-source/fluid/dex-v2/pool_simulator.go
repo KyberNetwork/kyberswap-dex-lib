@@ -371,12 +371,17 @@ func (p *PoolSimulator) calcAmtOut(tokenIn, tokenOut string, in *uint256.Int, li
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	v3Pool := *p.V3Pool
 	cloned.V3Pool = &v3Pool
 	// tokenReserves, vars and liquidityLimits are value arrays, so the copy is already deep.
 	return &cloned
+}
+
+// GetReserves returns the pool's tracked token reserves.
+func (p *PoolSimulator) GetReserves() []uint256.Int {
+	return []uint256.Int{p.tokenReserves[0], p.tokenReserves[1]}
 }
 
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {

@@ -1,6 +1,3 @@
-//go:build msgpack_held
-
-// Held out: the msgpack registry does not compile on this branch. Remove this tag when pkg/msgpack builds.
 package stableng_test
 
 import (
@@ -23,19 +20,20 @@ func TestDCacheAfterMsgpackRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(poolJSON), &p))
 	sim, err := stableng.NewPoolSimulator(p)
 	require.NoError(t, err)
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{p.Address: sim})
 	require.NoError(t, err)
-	sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	sims, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
+	decoded := sims[p.Address]
 
 	for _, amount := range []uint64{1e15, 1e17, 1e18, 9e18} {
 		in := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: sim.Info.Tokens[0], Amount: *uint256.NewInt(amount)},
 			TokenOut: sim.Info.Tokens[1]}
 		want, err := sim.CalcAmtOut(in)
 		require.NoError(t, err)
-		got, err := sims[p.Address].(pool.ICalcAmtOut).CalcAmtOut(in)
+		got, err := decoded.CalcAmtOut(in)
 		require.NoError(t, err)
 		require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-		require.Equal(t, want.Fee.Amount, got.Fee.Amount)
+		require.Equal(t, want.Gas, got.Gas)
 	}
 }

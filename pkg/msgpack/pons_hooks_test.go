@@ -1,13 +1,11 @@
 package msgpack
 
 import (
-	"bytes"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/klauspost/compress/snappy"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -46,16 +44,10 @@ func TestPonsFamilyHooksRoundTrip(t *testing.T) {
 			}, valueobject.ChainIDEthereum)
 			require.NoError(t, err)
 
-			var buf bytes.Buffer
-			zw := snappy.NewBufferedWriter(&buf)
-			en := NewEncoder(zw)
-			require.NoError(t, en.Encode(map[string]pool.IPoolSim{sim.GetAddress(): sim}))
-			PutEncoder(en)
-			require.NoError(t, zw.Close())
-			decoded := map[string]pool.IPoolSim{}
-			de := NewDecoder(snappy.NewReader(bytes.NewReader(buf.Bytes())))
-			require.NoError(t, de.Decode(&decoded))
-			PutDecoder(de)
+			encoded, err := EncodePoolSimsMap(map[string]pool.IPoolSim{sim.GetAddress(): sim})
+			require.NoError(t, err)
+			decoded, err := DecodePoolSimsMap(encoded)
+			require.NoError(t, err)
 			restored := decoded[sim.GetAddress()].(*v4.PoolSimulator)
 
 			tokens := sim.Info.Tokens

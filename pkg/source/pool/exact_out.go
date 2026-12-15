@@ -3,14 +3,10 @@ package pool
 // AsCalcAmtIn reports exact-out support even when AsIPoolSim wrapped a legacy pool.
 // Pools without exact-out support must still use the caller's approximation.
 func AsCalcAmtIn(sim IPoolSim) (ICalcAmtIn, bool) {
-	raw := UnwrapPoolSim(sim)
-	if native, ok := raw.(ICalcAmtIn); ok {
-		return native, true
+	if sim == nil {
+		return nil, false
 	}
-	if legacy, ok := raw.(IPoolExactOutSimulator); ok {
-		return legacyExactOut{legacy}, true
-	}
-	return nil, false
+	return calcAmtInAdapter(UnwrapPoolSim(sim))
 }
 
 type legacyExactOut struct {

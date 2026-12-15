@@ -326,15 +326,29 @@ func (p *PoolSimulator) quoteLiquidity(limit limitGetter, in, out int, dexType u
 	return
 }
 
-func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	if !p.staticExtra.TrackLiquidityLimits {
 		return nil
 	}
-	result := make(map[string]*big.Int, 2*liquidityFieldCount)
+	result := make(map[string]*uint256.Int, 2*liquidityFieldCount)
 	for i := range 2 {
-		for field, value := range p.liquidityLimits[i].values() {
-			result[p.liquidityKey(i, field)] = value.ToBig()
+		values := p.liquidityLimits[i].values()
+		for field := range values {
+			value := new(uint256.Int).Set(&values[field])
+			result[p.liquidityKey(i, field)] = value
 		}
+	}
+	return result
+}
+
+func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
+	limits := p.CalcLimit()
+	if limits == nil {
+		return nil
+	}
+	result := make(map[string]*big.Int, len(limits))
+	for key, value := range limits {
+		result[key] = value.ToBig()
 	}
 	return result
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -154,8 +155,7 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	// far past the pool's liquidity, where the swap only partially fills.
 	remaining := res.RemainingTokenAmountIn.Amount
 
-	var fee, poolAmountInUsed uint256.Int
-	fee.Sub(&amountIn, &poolAmountIn)
+	var poolAmountInUsed uint256.Int
 	poolAmountInUsed.Sub(&poolAmountIn, &remaining)
 
 	return &pool.CalcAmtOutResult{
@@ -333,10 +333,12 @@ func deductBps(amount *uint256.Int, bps uint16) error {
 		return nil
 	}
 	var tax uint256.Int
-	if _, overflow := tax.MulOverflow(amount, uint256.NewInt(uint64(bps))); overflow {
+	var bpsU uint256.Int
+	bpsU.SetUint64(uint64(bps))
+	if _, overflow := tax.MulOverflow(amount, &bpsU); overflow {
 		return ErrOverflow
 	}
-	tax.Div(&tax, uint256.NewInt(bpsDenominator))
+	tax.Div(&tax, big256.UBasisPoint)
 	amount.Sub(amount, &tax)
 	return nil
 }
@@ -349,12 +351,12 @@ func grossUpBps(amount *uint256.Int, bps uint16) error {
 	}
 	var den, rem uint256.Int
 	den.SetUint64(bpsDenominator - uint64(bps))
-	rem.MulMod(amount, uint256.NewInt(bpsDenominator), &den)
-	if _, overflow := amount.MulDivOverflow(amount, uint256.NewInt(bpsDenominator), &den); overflow {
+	rem.MulMod(amount, big256.UBasisPoint, &den)
+	if _, overflow := amount.MulDivOverflow(amount, big256.UBasisPoint, &den); overflow {
 		return ErrOverflow
 	}
 	if !rem.IsZero() {
-		if _, overflow := amount.AddOverflow(amount, uint256.NewInt(1)); overflow {
+		if _, overflow := amount.AddOverflow(amount, big256.U1); overflow {
 			return ErrOverflow
 		}
 	}

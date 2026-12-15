@@ -82,7 +82,7 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 
 	if limit := params.Limit; limit != nil {
 		inventoryLimit := limit.GetLimit(tokenOut)
-		if inventoryLimit != nil && amountOut.Gt(inventoryLimit) {
+		if inventoryLimit == nil || amountOut.Gt(inventoryLimit) {
 			return nil, pool.ErrNotEnoughInventory
 		}
 	}

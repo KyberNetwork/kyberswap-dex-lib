@@ -6,6 +6,8 @@ import (
 
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // legacyFake is a legacy big.Int pool. It returns out = in * 2 and records the update it receives.
@@ -86,4 +88,48 @@ func TestBigToU256OrZeroClampsReservesAndLimits(t *testing.T) {
 	require.True(t, bigToU256OrZero(nil).IsZero())
 	require.True(t, bigToU256OrZero(big.NewInt(-4)).IsZero())
 	require.Equal(t, uint64(4), bigToU256OrZero(big.NewInt(4)).Uint64())
+}
+
+type optionalLegacyFake struct {
+	legacyFake
+}
+
+func (f *optionalLegacyFake) CalcAmountIn(p CalcAmountInParams) (*CalcAmountInResult, error) {
+	return &CalcAmountInResult{TokenAmountIn: &TokenAmount{Token: p.TokenIn, Amount: p.TokenAmountOut.Amount}}, nil
+}
+
+func (f *optionalLegacyFake) GetLimitMergePolicy(string) SwapLimitMergePolicy {
+	return SwapLimitMergeMin
+}
+
+func (f *optionalLegacyFake) SwapReceiveNativeIn(string, string, valueobject.ChainID) bool {
+	return true
+}
+
+func (f *optionalLegacyFake) SwapReturnNativeOut(string, string, valueobject.ChainID) bool {
+	return true
+}
+
+func TestLegacyAdapterPreservesOptionalInterfaces(t *testing.T) {
+	require.Nil(t, AsIPoolSim(nil))
+
+	raw := &optionalLegacyFake{}
+	sim := AsIPoolSim(raw)
+	require.Same(t, raw, UnwrapPoolSim(sim), "unwrap returns the original simulator")
+
+	_, ok := sim.(IPoolSupportNativeSwap)
+	require.True(t, ok, "native swap capability is forwarded")
+	_, ok = sim.(ICalcAmtIn)
+	require.True(t, ok, "exact-out capability is exposed")
+	exact, ok := AsCalcAmtIn(sim)
+	require.True(t, ok)
+	require.NotNil(t, exact)
+
+	policy, ok := UnwrapPoolSim(sim).(ISwapLimitMergePolicy)
+	require.True(t, ok)
+	require.Equal(t, SwapLimitMergeMin, policy.GetLimitMergePolicy("a"))
+
+	limits := map[string]*uint256.Int{"a": uint256.NewInt(100)}
+	MergeSwapLimits(limits, sim)
+	require.Equal(t, uint64(50), limits["a"].Uint64(), "min policy keeps the clamped limit")
 }

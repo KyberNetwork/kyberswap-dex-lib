@@ -339,19 +339,6 @@ func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	return swapResult, nil
 }
 
-// tokenAmtFromBigV4 converts a big.Int amount to uint256 at the hook boundary. Amounts from the shared
-// CalcAmountOut body are non-negative and fit 256 bits, so a nil result is returned only for a nil input.
-func tokenAmtFromBigV4(t *pool.TokenAmount) *pool.TokenAmt {
-	if t == nil {
-		return nil
-	}
-	out := &pool.TokenAmt{Token: t.Token, AmountUsd: t.AmountUsd}
-	if t.Amount != nil {
-		out.Amount = *uint256.MustFromBig(t.Amount)
-	}
-	return out
-}
-
 // unwrapNativeU256 rescales a native-flagged amount to the wrapped-native decimals of valueobject's
 // UnwrapNativeAmount. Only Arc rescales; it reports overflow like a failed big.Int product would revert.
 func (p *PoolSimulator) unwrapNativeU256(amount *uint256.Int) (overflow bool) {
