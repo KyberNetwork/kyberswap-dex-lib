@@ -17,6 +17,8 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/conditional"
 )
 
 const DefaultTimeout = 10 * time.Second
@@ -39,11 +41,8 @@ type Config struct {
 	Timeout time.Duration `json:"timeout,omitempty"`
 }
 
-type State struct {
-	Overrides      map[common.Address]gethclient.OverrideAccount
-	BlockNumber    *big.Int
-	BlockTimestamp uint64
-}
+// State is the shared builder snapshot, see package conditional.
+type State = conditional.State
 
 type statePayload struct {
 	StateOverride map[string]stateDiff `json:"stateOverride"`
