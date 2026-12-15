@@ -50,8 +50,9 @@ type forkCheck struct {
 // EFFICIENT_PROP_CREDIT_LISTINGS the front's credit listings (the config's JSON list; default none, so a listing that
 // borrows on fill quotes nothing), EFFICIENT_PROP_LISTING_GAS the listings' own gas (the config's JSON list; default
 // none, so no listing is quoted: no class figure is measured), and EFFICIENT_PROP_OUT a file the checks are written to. Each pool's meta must name
-// its door's front and listing, and the front must name the listing's pool (payPoolOf), so the
-// adapter takes the paid entry whose gas is declared.
+// its door's front and listing, and, on a listing with no credit mode, the front must name the listing's pool
+// (payPoolOf), so the adapter takes the paid entry whose gas is declared; a credit listing's adapter takes the pull,
+// whatever payPoolOf answers, the entry its creditListings figures are measured on.
 //
 // EFFICIENT_PROP_STATE names a file of refreshed pools. Where it holds an earlier run's, their simulators are first
 // priced against the door now (gapToNow): with no refresh trigger logged since, never over it; after a post or a
@@ -231,8 +232,10 @@ func forkImplementation(front string) common.Address {
 	return common.BytesToAddress(b)
 }
 
-// checkMeta checks the pool's meta against the chain: the door answers its front and listing, and
-// the front names the listing's pool (payPoolOf), the paid entry the declared gas was measured on.
+// checkMeta checks the pool's meta against the chain: the door answers its front and listing, and, on a listing with
+// no credit mode, the front names the listing's pool (payPoolOf), the paid entry the declared gas was measured on. A
+// listing with a credit mode fills by the pull whatever payPoolOf answers (the adapter reads the mode), so its answer
+// is logged alone.
 func (f *forkRun) checkMeta(p entity.Pool, se StaticExtra) {
 	t := f.t
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
@@ -253,9 +256,12 @@ func (f *forkRun) checkMeta(p entity.Pool, se StaticExtra) {
 	require.NoError(t, err)
 	require.Len(t, out, 32)
 	payPool := common.BytesToAddress(out)
-	require.Equal(t, se.Custody, hexutil.Encode(payPool[:]), "the front pays a quoted listing's pool directly")
-	t.Logf("door %s: data front %s listing %d, payPoolOf %s", p.Address, meta.Front, meta.Listing,
-		hexutil.Encode(payPool[:]))
+	credit := f.view(p).CreditMode
+	if credit == 0 {
+		require.Equal(t, se.Custody, hexutil.Encode(payPool[:]), "the front pays a quoted listing's pool directly")
+	}
+	t.Logf("door %s: data front %s listing %d, credit mode %d, payPoolOf %s", p.Address, meta.Front, meta.Listing,
+		credit, hexutil.Encode(payPool[:]))
 }
 
 // forkRun is one fork test's chain.
