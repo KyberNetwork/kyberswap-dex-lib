@@ -67,6 +67,12 @@ type Extra struct {
 	// and zero): a fill with that token in writes the pool's balance of it from zero, and is charged gasFirstOfInput
 	// more. Reserves does not say it: a side with no ladder zeroes its output's reserve.
 	NoneHeld uint8 `json:"noneHeld,omitempty"`
+	// FeeDoor, where set, is the listing's verified PropAMMFeeDoor as observed at the refresh block.
+	// Empty when no fee door exists for this listing or FeeDoorFactory is unset, routing directly to the front.
+	FeeDoor string `json:"feeDoor,omitempty"`
+	// FeeDoorGas is the extra gas of the fee-door route over the front route (required positive when FeeDoor is set),
+	// added to Gas and to any non-zero SwapInfo.GasLimit.
+	FeeDoorGas int64 `json:"feeDoorGas,omitempty"`
 }
 
 // Credit is a credit-mode listing's ladders, their classes and gas. A ladder's points from From[dir] on are sizes the
@@ -106,14 +112,15 @@ func (e *Extra) ladders() [2][]Point {
 	return e.Ladders
 }
 
-// PoolMeta is what the encoder needs: the executor data is abi.encode(front, listing). On a listing with a credit mode
-// (read from the listing, doorView) the adapter approves the front and calls its named entry; on any other it pays the
-// input to the listing's pool and calls the front's paid entry, or where the front names no pool, approves the front
-// and calls its named entry. ApprovalAddress is the one contract the adapter may approve: always the front.
+// PoolMeta is what the encoder needs: the executor data is two words abi.encode(front, listing) on a front route, or
+// four words abi.encode(front, listing, feeDoor, extraFeePpm) when FeeDoor is named. Word 4 (extraFeePpm) is written
+// by the router's encoder with its own per-swap alpha fee and is never carried in PoolMeta; this source quotes gross.
+// ApprovalAddress is the one contract the adapter may approve: the fee door when FeeDoor is named, else the front.
 type PoolMeta struct {
 	BlockNumber     uint64 `json:"blockNumber"`
 	Front           string `json:"front"`
 	Listing         uint32 `json:"listing"`
 	ApprovalAddress string `json:"approvalAddress"`
 	TipCapWei       uint64 `json:"tipCapWei,omitempty"`
+	FeeDoor         string `json:"feeDoor,omitempty"`
 }

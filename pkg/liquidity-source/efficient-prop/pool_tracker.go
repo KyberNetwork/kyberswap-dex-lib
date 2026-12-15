@@ -43,6 +43,8 @@ type PoolTracker struct {
 	warned     map[string]time.Time
 	// hashes are the code hashes the fronts and their door factories answer, read once
 	hashes *codeHashes
+	// feeDoors caches validated fee-door factory codehashes and opened per-listing fee doors
+	feeDoors *feeDoorCache
 	// desks is the maker gate: the desk contracts whose listings are quoted
 	desks *approvedDesks
 	// shared is each front's last /state answers, by its address, kept for stateEvery (the chain's shareWindow)
@@ -80,7 +82,7 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 	}
 	t := &PoolTracker{cfg: cfg, ethrpcClient: ethrpcClient, titan: map[string][]stateClient{}, now: time.Now,
 		warned: map[string]time.Time{}, warn: warn,
-		hashes: newCodeHashes(ethrpcClient), desks: newApprovedDesks(cfg),
+		hashes: newCodeHashes(ethrpcClient), feeDoors: newFeeDoorCache(ethrpcClient), desks: newApprovedDesks(cfg),
 		shared: map[string]*sharedAnswers{}, stateEvery: stateShareWindow, cache: newListingCache(),
 		heads: map[string]*sharedHead{}}
 	if clk := cfg.clock(); clk.shareWindow != 0 {
@@ -342,6 +344,12 @@ func (t *PoolTracker) GetNewPoolState(
 		NoneHeld:   noneHeld,
 		BaseToken1: v.PairWord == nil || v.PairWord.Bit(8) == 0,
 		Past:       v.BaseIndex != 0 || v.QuoteIndex != 1}
+	if f != nil && f.FeeDoorFactory != "" {
+		if fd := t.feeDoors.resolve(ctx, *f, staticExtra.Listing, tokens[0], tokens[1], block); fd != (common.Address{}) {
+			extra.FeeDoor = hexutil.Encode(fd[:])
+			extra.FeeDoorGas = f.FeeDoorGas
+		}
+	}
 	// a listing with a credit mode only on a front that names it, with its gas
 	var credit *CreditListing
 	if f != nil {

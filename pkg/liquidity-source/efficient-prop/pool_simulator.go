@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -51,6 +53,10 @@ type PoolSimulator struct {
 	validUntilMs uint64
 	allowanceMs  uint64
 	staleCheck   bool
+	// feeDoor, where set, is the listing's verified PropAMMFeeDoor (lowercase hex); empty routes directly to the front.
+	// feeDoorGas is the extra gas of the door route over the front route (added to Gas and non-zero GasLimit).
+	feeDoor    string
+	feeDoorGas int64
 }
 
 var (
@@ -110,6 +116,24 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		!extra.validAt(uint64(time.Now().UnixMilli())) {
 		return nil, ladder.ErrStale
 	}
+	// Extra.FeeDoor is the single source of truth for the fee-door route (never fall back to StaticExtra).
+	feeDoor := extra.FeeDoor
+	feeDoorGas := extra.FeeDoorGas
+	if feeDoor != "" {
+		if !common.IsHexAddress(feeDoor) || common.HexToAddress(feeDoor) == (common.Address{}) {
+			return nil, ErrInvalidState
+		}
+		if feeDoorGas == 0 {
+			feeDoorGas, _ = feeDoorClassGas()
+		}
+		if feeDoorGas <= 0 {
+			return nil, ErrInvalidState
+		}
+		addr := common.HexToAddress(feeDoor)
+		feeDoor = hexutil.Encode(addr[:])
+	} else if feeDoorGas != 0 {
+		return nil, ErrInvalidState
+	}
 
 	s := &PoolSimulator{
 		Pool: pool.Pool{Info: pool.PoolInfo{
@@ -129,6 +153,8 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		allowanceMs:  extra.AllowanceMs,
 		staleCheck:   params.Opts.StaleCheck,
 		noneHeld:     [2]bool{extra.NoneHeld&1 != 0, extra.NoneHeld&2 != 0},
+		feeDoor:      feeDoor,
+		feeDoorGas:   feeDoorGas,
 	}
 	if extra.BaseToken1 {
 		s.gas = [2]int64{quoteIn, baseIn}
@@ -196,33 +222,42 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ladder.ErrAmountInTooLarge
 	}
 
-	var amountOut uint256.Int
-	if err := s.curves[in].quote(amountIn, &amountOut); err != nil {
+	var grossOut uint256.Int
+	if err := s.curves[in].quote(amountIn, &grossOut); err != nil {
 		return nil, err
 	}
-	if amountOut.IsZero() {
+	if grossOut.IsZero() {
 		return nil, ladder.ErrNoQuote
 	}
 	// a route pays past the custody (it may borrow the token it pays): its reach is its ladder's, sampled on the
 	// custody as the refresh found it, so it is quoted only on a pool no fill of the route has touched
 	routed := s.credit && s.curves[in].routes(amountIn)
-	if !routed && amountOut.Gt(&s.custody[out]) {
+	// the pool always pays grossOut out of its custody; on a fee-door route the door keeps fee and forwards net
+	if !routed && grossOut.Gt(&s.custody[out]) {
 		return nil, ladder.ErrInsufficientLiquidity
 	}
-	outBig := amountOut.ToBig()
+	grossBig := grossOut.ToBig()
 	if limit := params.Limit; limit != nil {
 		open := limit.GetLimit(s.poolKey())
 		if routed && (open == nil || open.Cmp(poolOpen) != 0) || open != nil && open.Sign() <= 0 {
 			return nil, pool.ErrNotEnoughInventory
 		}
-		if l := limit.GetLimit(s.limitKey(out)); !routed && (l == nil || outBig.Cmp(l) > 0) {
+		if l := limit.GetLimit(s.limitKey(out)); !routed && (l == nil || grossBig.Cmp(l) > 0) {
 			return nil, pool.ErrNotEnoughInventory
 		}
 	}
 
+	// On a fee-door route the partner quotes GROSS output (identical to the front route); the router applies its own
+	// per-swap extraFeePpm to the gross output and writes word 4 of the executor calldata.
 	gas, info := s.gas[in], SwapInfo{Routed: routed}
 	if routed {
 		gas, info.GasLimit = s.routeGas[in], s.routeLimit[in]
+	}
+	if s.feeDoor != "" {
+		gas += s.feeDoorGas
+		if info.GasLimit > 0 {
+			info.GasLimit += s.feeDoorGas
+		}
 	}
 	// the pool's first write of the input: charged once a route, so not where a fill of another listing of the pool
 	// has paid it the token in this route already (the shared first-write key, closed)
@@ -236,7 +271,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		gas += gasFirstOfInput
 	}
 	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: outBig},
+		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: grossBig},
 		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: new(big.Int)},
 		Gas:            gas,
 		SwapInfo:       info,
@@ -278,7 +313,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		// the fill touched the pool: no route of it is quoted after it, and after a route nothing of it is
 		if open := limit.GetLimit(s.poolKey()); open != nil && open.Sign() > 0 {
 			taken := big.NewInt(1)
-			if s.routedFill(params.SwapInfo, in, amountIn) {
+			if s.routedFill(params.SwapInfo) {
 				taken = new(big.Int).Set(open)
 			}
 			_, _, _ = limit.UpdateLimit(s.poolKey(), s.poolKey(), taken, new(big.Int))
@@ -286,9 +321,10 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-// routedFill is whether a fill of amountIn in direction in, which UpdateBalance applies, was a route: its SwapInfo's
-// class, or where it carries none, on a listing with a credit mode, the class of its size on the ladder.
-func (s *PoolSimulator) routedFill(info any, in int, amountIn *uint256.Int) bool {
+// routedFill is whether a fill UpdateBalance applies closes the pool's route key: its SwapInfo's class, or where
+// SwapInfo is absent, cautiously true on a credit listing or a fee-door route so the pool's route key closes without
+// re-evaluating the ladder.
+func (s *PoolSimulator) routedFill(info any) bool {
 	switch si := info.(type) {
 	case SwapInfo:
 		return si.Routed
@@ -297,7 +333,7 @@ func (s *PoolSimulator) routedFill(info any, in int, amountIn *uint256.Int) bool
 			return si.Routed
 		}
 	}
-	return s.credit && s.curves[in].routes(amountIn)
+	return s.credit || s.feeDoor != ""
 }
 
 // validAt reports whether a fill quoted in unix second now, landing within the allowance, lands within the sampled
@@ -362,16 +398,22 @@ func (s *PoolSimulator) poolKey() string {
 	return strings.ToLower(s.staticExtra.Custody) + ":route"
 }
 
-// GetMetaInfo names what the executor data is built from, abi.encode(front, listing), and the contract the adapter may
-// approve: the front.
+// GetMetaInfo names what the executor data is built from and the contract the adapter may approve:
+// the fee door when this listing routes through one, else the front. On a door route, word 4 of the
+// executor data (extraFeePpm) is written by the router's encoder per swap and is never carried here.
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	front := strings.ToLower(s.staticExtra.Front)
+	approval := front
+	if s.feeDoor != "" {
+		approval = s.feeDoor
+	}
 	return PoolMeta{
 		BlockNumber:     s.Info.BlockNumber,
 		Front:           front,
 		Listing:         s.staticExtra.Listing,
-		ApprovalAddress: front,
+		ApprovalAddress: approval,
 		TipCapWei:       s.tipCapWei,
+		FeeDoor:         s.feeDoor,
 	}
 }
 

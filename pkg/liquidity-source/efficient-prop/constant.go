@@ -33,6 +33,7 @@ const (
 	gasBuilderHookQuoteIn = 0 // MEASURE: builder build (Ethereum), the pool's hook pair, the quote in
 	gasBuilderPastBaseIn  = 0 // MEASURE: builder build (Ethereum), past the hook pair, the base in
 	gasBuilderPastQuoteIn = 0 // MEASURE: builder build (Ethereum), past the hook pair, the quote in
+	gasFeeDoor            = 0 // MEASURE: extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front route
 
 	// dustRefundGap is what a figure measured from a caller that held none of the input adds to its receipt: the refund
 	// of an input balance cleared to zero (19,900) less that of one returned to the one base unit Kyber's executor keeps

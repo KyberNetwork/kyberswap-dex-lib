@@ -120,6 +120,13 @@ type Front struct {
 	// gas). No class figure is measured yet, so a listing with no credit mode is quoted only where it is named here. A
 	// listing with a credit mode takes its figures from CreditListings, never from here. None by default.
 	ListingGas []ListingGas `json:"listingGas,omitempty"`
+	// FeeDoorFactory, where set, is the PropAMMFeeDoors factory serving this front: empty until the factory is
+	// deployed, when every listing routes directly to the front. When set, each listing's fee door is derived locally
+	// from CREATE2, checked for deployed code and matching immutables by the tracker, and carried in Extra.
+	FeeDoorFactory string `json:"feeDoorFactory,omitempty"`
+	// FeeDoorGas, required whenever FeeDoorFactory is set, is the extra gas of a fee-door route over the front route
+	// (the fee door plus the adapter's forwarding transfer), added to Gas and to any non-zero GasLimit.
+	FeeDoorGas int64 `json:"feeDoorGas,omitempty"`
 }
 
 // ListingGas is one listing's own gas, with its base token in and with its quote token in: each the least first fill
@@ -304,6 +311,9 @@ func (c *Config) validate() error {
 				return fmt.Errorf("%w: fronts[%d].baseTime=%q", ErrInvalidConfig, i, f.BaseTime)
 			}
 			f.BaseTime = strings.ToLower(f.BaseTime)
+		}
+		if err := validateFeeDoorConfig(i, f); err != nil {
+			return err
 		}
 		if err := c.validateBuilder(i); err != nil {
 			return err
