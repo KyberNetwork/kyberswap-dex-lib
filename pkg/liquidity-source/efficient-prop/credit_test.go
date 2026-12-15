@@ -299,11 +299,12 @@ func TestCreditListingsConfig(t *testing.T) {
 	noID.Listing = 0
 	wide := testCredit
 	wide.Listing = 1 << 24
+	// the test front's listings each carry gas of their own (testConfig): setCredit drops a credit listing's
 	base := *testConfig()
-	base.Fronts[0].CreditListings = []CreditListing{testCredit}
+	setCredit(&base, testCredit)
 	require.NoError(t, base.validate(), "on Base")
 	baseZero := *testConfig()
-	baseZero.Fronts[0].CreditListings = []CreditListing{zero}
+	setCredit(&baseZero, zero)
 	for name, bad := range map[string]Config{
 		"a figure missing":             eth(zero),
 		"a figure too high":            eth(huge),
@@ -693,7 +694,7 @@ func TestCreditListingOnAFrontReadAtTheHead(t *testing.T) {
 	assert.Empty(t, extraOf(t, got).Ladders[0])
 
 	cfg := testConfig()
-	cfg.Fronts[0].CreditListings = []CreditListing{testCredit}
+	setCredit(cfg, testCredit)
 	tr, err := NewPoolTracker(cfg, n.client())
 	require.NoError(t, err)
 	before := len(n.calls())
