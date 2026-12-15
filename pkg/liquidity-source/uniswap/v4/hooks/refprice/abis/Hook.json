@@ -1,0 +1,107 @@
+[
+  {
+    "type": "function",
+    "name": "base",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "quoteToken",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "chainlink",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "source",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "limits",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "stop",
+        "type": "uint64"
+      },
+      {
+        "name": "maxQuoteDeviation",
+        "type": "uint64"
+      },
+      {
+        "name": "maxFill",
+        "type": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "holdings",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "baseHeld",
+        "type": "uint256"
+      },
+      {
+        "name": "quoteHeld",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "quote",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "takerBuysBase",
+        "type": "bool"
+      },
+      {
+        "name": "amountIn",
+        "type": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "amountOut",
+        "type": "uint256"
+      }
+    ]
+  }
+]
