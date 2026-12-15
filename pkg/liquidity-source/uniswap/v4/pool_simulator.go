@@ -168,12 +168,22 @@ func newPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID, stale
 		lpFee:         lpFee,
 		taxHandler:    tokentax.NewHandler(extra.TaxInfo),
 	}
-	p.tokens = p.computeTokens()
-	p.canSwapTo = make(map[string][]string, len(p.tokens))
-	for _, token := range p.tokens {
-		p.canSwapTo[token] = p.computeCanSwapTo(token)
-	}
+	p.initTokenLists()
 	return p, nil
+}
+
+// initTokenLists populates p.tokens and p.canSwapTo. canSwapTo is built into a
+// local map and published only at the end because computeCanSwapTo calls
+// CanSwapTo for wrap tokens, which must still compute rather than read a
+// half-built map while the cache is being populated.
+func (p *PoolSimulator) initTokenLists() {
+	p.tokens = p.computeTokens()
+	p.canSwapTo = nil
+	canSwapTo := make(map[string][]string, len(p.tokens))
+	for _, token := range p.tokens {
+		canSwapTo[token] = p.computeCanSwapTo(token)
+	}
+	p.canSwapTo = canSwapTo
 }
 
 // unwrapFew returns the underlying balance left in the contract of the Few token at pool index
@@ -557,9 +567,14 @@ func (p *PoolSimulator) CanSwapFrom(address string) []string {
 }
 
 // CanSwapTo returns a slice shared with the simulator and its clones: callers must not modify it.
+//
+// canSwapTo holds every token in p.tokens, so a miss when the map is populated
+// means address is neither a pool token nor an unwrap token of one (for which
+// computeCanSwapTo returns nil, guarded by TestCanSwapToMapIsComplete). A nil
+// map (e.g. a msgpack-decoded simulator) falls back to computing per call.
 func (p *PoolSimulator) CanSwapTo(address string) []string {
-	if tokens, ok := p.canSwapTo[address]; ok {
-		return tokens
+	if p.canSwapTo != nil {
+		return p.canSwapTo[address]
 	}
 	return p.computeCanSwapTo(address)
 }
