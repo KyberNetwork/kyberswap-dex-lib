@@ -80,7 +80,7 @@ func isContractCode(code []byte) bool {
 	if len(code) == 0 {
 		return false
 	}
-	return !(len(code) == 23 && code[0] == 0xef && code[1] == 0x01 && code[2] == 0x00)
+	return len(code) != 23 || code[0] != 0xef || code[1] != 0x01 || code[2] != 0x00
 }
 
 func blockTagOf(block *big.Int) string {

@@ -35,12 +35,6 @@ const (
 	gasBuilderPastQuoteIn = 0 // MEASURE: builder build (Ethereum), past the hook pair, the quote in
 	gasFeeDoor            = 0 // MEASURE: extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front route
 
-	// dustRefundGap is what a figure measured from a caller that held none of the input adds to its receipt: the refund
-	// of an input balance cleared to zero (19,900) less that of one returned to the one base unit Kyber's executor keeps
-	// (2,800). A token the executor has never routed, and so holds none of, earns the larger refund on its first route
-	// alone.
-	dustRefundGap = 17_100
-
 	// gasFirstOfInput is what a fill costs more where its pool holds none of the input token before it: the pool's
 	// balance of the token is then written from zero. The least difference measured, on the wstETH/WETH listing with
 	// WETH in, the pool holding no WETH against the pool holding some, was 17,068 through the front; the EVM's own

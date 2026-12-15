@@ -344,17 +344,6 @@ func TestBNBQuotesOnlyAFrontWhoseRoutesAreBundles(t *testing.T) {
 	assert.True(t, extraOf(t, got).Idle)
 }
 
-// bnbPrintChain is printChain on BNB Chain: listing 1 PRINT on its pool's hook pair, bound to two price contracts, a
-// class Ethereum's build has a figure for.
-func bnbPrintChain() *fakeChain {
-	chain := printChain(false, false)
-	chain.clockMode, chain.ageSlackMs = clockPrecompile, 999
-	for _, l := range chain.listings {
-		l.view.TipCap = 0x8001
-	}
-	return chain
-}
-
 // A tip cap of 0 is no cap on a builder build, so a BNB Chain listing with none is quoted, and while it waits for its
 // next block's update it is not idle: it is asked for again at once (the rule that idles a cap of 0 is the storage
 // build's, where such a listing fills nothing).

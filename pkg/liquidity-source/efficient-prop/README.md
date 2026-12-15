@@ -188,7 +188,7 @@ the output token; take the dearer of the listing's PRINT and WORD binding where 
   pool, pays the pool some.
 - **Refunds.** Kyber's executor runs the adapter in its own frame and keeps one base unit of each token it has routed.
   A fill returns the executor's input balance to that unit, which earns 2,800. A figure measured from a caller that
-  held none of the input earns 19,900: add 17,100 (`dustRefundGap`). A refund is paid up to one fifth of its
+  held none of the input earns 19,900: add 17,100. A refund is paid up to one fifth of its
   transaction's gas.
 - **Gas limits.** Every figure is what a fill adds to a receipt, never a limit: each call forwards at most 63/64 of the
   gas left. Set a route's limit at 1.3 times its expected gas or more.

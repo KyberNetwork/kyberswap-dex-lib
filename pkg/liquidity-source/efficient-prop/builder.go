@@ -487,7 +487,7 @@ func hexDigits(s string) (string, bool) {
 	}
 	for i := range len(d) {
 		c := d[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 			return "", false
 		}
 	}

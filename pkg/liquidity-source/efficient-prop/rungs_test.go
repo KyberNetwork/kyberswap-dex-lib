@@ -47,36 +47,12 @@ type fakeBook struct {
 	discount uint64
 }
 
-// at is the side in a block where the front's discount is ppm more.
-func (b *fakeBook) at(ppm uint64) *fakeBook {
-	c := *b
-	c.discount += ppm
-	return &c
-}
-
 // memory is the fill memory the side fills from, board units: none under another post's tag.
 func (b *fakeBook) memory() uint64 {
 	if b.tag != b.nonce {
 		return 0
 	}
 	return b.filled
-}
-
-// fill is a fill of amountIn, all or nothing as quote, which moves the side as the front's does: the fill memory by
-// the input rounded up to the board unit, under the post's tag, the sequence by one, and the output bound by what it
-// paid (PropAMMFront._evaluate, the side's new board state).
-func (b *fakeBook) fill(amountIn *big.Int) (*big.Int, error) {
-	out, err := b.quote(amountIn)
-	if err != nil {
-		return nil, err
-	}
-	units := new(big.Int).Add(amountIn, b.unit())
-	units.Sub(units, big.NewInt(1)).Quo(units, b.unit())
-	b.filled, b.tag, b.seq = b.memory()+units.Uint64(), b.nonce, b.seq+1
-	if b.outBound != nil {
-		b.outBound = new(big.Int).Sub(b.outBound, out)
-	}
-	return out, nil
 }
 
 func shl(v uint64, n uint) *big.Int { return new(big.Int).Lsh(new(big.Int).SetUint64(v), n) }

@@ -649,13 +649,8 @@ type fakeChain struct {
 	clockMode, clockBlock0, clockMs0, subMs, ageSlackMs, maxLeadMs uint64
 }
 
-// clockAt is the front's clock and age clock in a block of second at and number on the head's state
-// (PropAMMClock.read).
-func (c *fakeChain) clockAt(at, number uint64) (nowMs, ageNow uint64) {
-	return c.clockAtSub(at, number, -1)
-}
-
-// clockAtSub is clockAt where BaseTime stores the sub-second sub (-1: the head's, subMs).
+// clockAtSub is the front's clock and age clock in a block of second at and number on the head's state, where
+// BaseTime stores the sub-second sub (-1: the head's, subMs) (PropAMMClock.read).
 func (c *fakeChain) clockAtSub(at, number uint64, sub int64) (nowMs, ageNow uint64) {
 	switch c.clockMode {
 	case 0:
