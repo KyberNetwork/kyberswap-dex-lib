@@ -587,6 +587,22 @@ func TestCreditPlanHeldToTheOutCapIsNoPoint(t *testing.T) {
 	assert.Positive(t, top.Sign())
 }
 
+// A credit listing's ladder is bounded by its side's doorView "left" just like a plain listing: if a door's output
+// exceeds lefts[dir], that direction's credit ladder is dropped while the other side stands.
+func TestCreditLadderExceedingLeftsIsDropped(t *testing.T) {
+	chain := creditChain()
+	l := chain.listings[1]
+	// Bid pays USDC with explicit boardExp=4 (non-zero so fakeListing keeps it): m=100, x=0 -> total=100 * 10^4 =
+	// 1,000,000 wei (1 USDC), far below creditChain's 14,967 USDC top quote; ask m=511, x=15 stays well within left.
+	l.view.PairWord = qhPairWord(24, 12, 4)
+	l.high = qhHigh(qhSide{m: 100, x: 0, tier: 7, rungs: 1}, qhSide{m: 511, x: 15, tier: 7, rungs: 1})
+	got, _, _ := creditTrack(t, chain, false, testCredit)
+	e := extraOf(t, got)
+	require.NotNil(t, e.Credit)
+	assert.Empty(t, e.Credit.Ladders[0], "credit bid ladder exceeding lefts[0] must be dropped")
+	assert.NotEmpty(t, e.Credit.Ladders[1], "credit ask ladder within lefts[1] stays published")
+}
+
 // Where the carried block refuses every size of a side, the side keeps the target block's ladder and classes, valid
 // to the target block's second, as any listing's does.
 func TestCreditCarriedBlockThatRefusesKeepsTheTargetBlock(t *testing.T) {

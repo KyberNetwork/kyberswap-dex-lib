@@ -138,7 +138,7 @@ func ethFront(urls ...string) Front {
 	return Front{
 		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
 		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
-		CellCodehash:    "0x9D1E3C1C5F0C7B0F6A2E4D7B8C3A5E1F2B4D6C8A0E9F1A3B5C7D9E0F2A4B6C8D",
+		CellCodehash:    "0x531DBE74BE7F7326B30D9D2BF030853193A26AADF59185A30B26F4A3C17A9E07",
 		Layout:          LayoutBuilder,
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 		Titan:           &titan.Config{URLs: urls, Timeout: 2 * time.Second},
@@ -250,12 +250,15 @@ func TestConfigLayoutAndCellCodehashByChain(t *testing.T) {
 	f := ethFront("https://state.example/v1/1/state")
 	require.NoError(t, (&Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{f}}).validate())
 	for name, bad := range map[string]Front{
-		"no layout":      withLayout(f, ""),
-		"another layout": withLayout(f, "storage"),
-		"layout in caps": withLayout(f, "Builder"),
-		"no codehash":    withCell(f, ""),
-		"zero codehash":  withCell(f, "0x"+strings.Repeat("0", 64)),
-		"short codehash": withCell(f, "0x4b9c"),
+		"no layout":                    withLayout(f, ""),
+		"another layout":               withLayout(f, "storage"),
+		"layout in caps":               withLayout(f, "Builder"),
+		"no codehash":                  withCell(f, ""),
+		"zero codehash":                withCell(f, "0x"+strings.Repeat("0", 64)),
+		"short codehash":               withCell(f, "0x4b9c"),
+		"unknown codehash":             withCell(f, "0x9d1e3c1c5f0c7b0f6a2e4d7b8c3a5e1f2b4d6c8a0e9f1a3b5c7d9e0f2a4b6c8d"),
+		"old-gen builder codehash":     withCell(f, "0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de"),
+		"storage codehash on Ethereum": withCell(f, "0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6"),
 	} {
 		cfg := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{bad}}
 		err := cfg.validate()

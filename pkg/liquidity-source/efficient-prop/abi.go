@@ -3,7 +3,9 @@ package efficientprop
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"math/big"
+	mbits "math/bits"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -286,12 +288,23 @@ func (c *frontClock) pin(sec, number uint64, baseTimeMs *big.Int) (stepsBack boo
 
 // valid is whether every word of the clock was read and fits 64 bits.
 func (c frontClock) valid() bool {
-	for _, v := range []*big.Int{c.MaxTtlMs, c.AgeSlackMs, c.ClockMode, c.ClockBlock, c.ClockMs} {
+	for _, v := range []*big.Int{c.MaxLeadMs, c.MaxTtlMs, c.AgeSlackMs, c.ClockMode, c.ClockBlock, c.ClockMs} {
 		if v == nil || !v.IsUint64() {
 			return false
 		}
 	}
 	return true
+}
+
+// sightMs is the front's exponent-cut sight grace, ms (PropAMMLandingCore._left): MAX_LEAD_MS + AGE_SLACK_MS +
+// SIGHT_SLACK_MS. Requires a valid clock.
+func (c frontClock) sightMs() uint64 {
+	s, carry1 := mbits.Add64(c.MaxLeadMs.Uint64(), c.AgeSlackMs.Uint64(), 0)
+	s, carry2 := mbits.Add64(s, sightSlackMs, 0)
+	if carry1 != 0 || carry2 != 0 {
+		return math.MaxUint64
+	}
+	return s
 }
 
 // bits is the n-bit field of w from bit lo up.

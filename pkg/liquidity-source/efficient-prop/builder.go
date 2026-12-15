@@ -88,8 +88,11 @@ type splitValues struct {
 	account bool
 }
 
-// whole is whether a holds account with none of its values split.
+// whole is whether a is well-formed and holds account with none of its values split.
 func (a *answer) whole(account common.Address) bool {
+	if a.malformed {
+		return false
+	}
 	_, held := a.accounts[account]
 	return held && a.split[account] == nil
 }
@@ -157,8 +160,8 @@ type statePayload struct {
 
 type stateAccount struct {
 	StateDiff map[string]string `json:"stateDiff"`
-	Balance   string            `json:"balance"`
-	Nonce     string            `json:"nonce"`
+	Balance   *string           `json:"balance"`
+	Nonce     *string           `json:"nonce"`
 }
 
 // stateClient is one of a front's /state urls, as a log names it (shownURL), and its client.
@@ -371,6 +374,7 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 			a.time = beaconGenesis + slotSeconds*slot
 		}
 	}
+	nonceSet := map[common.Address]bool{}
 	mark := func(account common.Address) *splitValues {
 		s := a.split[account]
 		if s == nil {
@@ -400,20 +404,49 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 			continue
 		}
 		for addr, sd := range p.StateOverride {
+			account, ok := parseHexAddress(addr)
+			if !ok {
+				a.malformed = true
+				continue
+			}
+			var balance *big.Int
+			if sd.Balance != nil {
+				balance, ok = parseHexBig(*sd.Balance)
+				if !ok {
+					a.malformed = true
+					continue
+				}
+			}
+			var nonce uint64
+			hasNonce := sd.Nonce != nil
+			if hasNonce {
+				nonce, ok = parseHexUint64(*sd.Nonce)
+				if !ok {
+					a.malformed = true
+					continue
+				}
+			}
 			if len(sd.StateDiff) == 0 {
 				continue
 			}
-			account := common.HexToAddress(addr)
-			balance, nonce := common.HexToHash(sd.Balance).Big(), common.HexToHash(sd.Nonce).Big().Uint64()
 			acct, seen := a.accounts[account]
 			if !seen {
-				acct = gethclient.OverrideAccount{StateDiff: make(map[common.Hash]common.Hash, len(sd.StateDiff)),
-					Balance: balance, Nonce: nonce}
-			} else if acct.Balance.Cmp(balance) != 0 || acct.Nonce != nonce {
+				acct = gethclient.OverrideAccount{
+					StateDiff: make(map[common.Hash]common.Hash, len(sd.StateDiff)),
+					Balance:   balance,
+					Nonce:     nonce,
+				}
+				nonceSet[account] = hasNonce
+			} else if !sameBig(acct.Balance, balance) || acct.Nonce != nonce || nonceSet[account] != hasNonce {
 				mark(account).account = true
 			}
 			for s, v := range sd.StateDiff {
-				k, val := common.HexToHash(s), common.HexToHash(v)
+				k, okK := parseHexWord(s)
+				val, okV := parseHexWord(v)
+				if !okK || !okV {
+					a.malformed = true
+					continue
+				}
 				if old, ok := acct.StateDiff[k]; ok && old != val {
 					mark(account).slots[k] = true
 				}
@@ -433,6 +466,66 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 		a.accounts[account] = acct
 	}
 	return a
+}
+
+// sameBig reports whether two optional big integers agree (both nil, or both non-nil and equal).
+func sameBig(a, b *big.Int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Cmp(b) == 0
+}
+
+// hexDigits strips a required 0x/0X prefix and checks that 1..64 ASCII hex digits remain.
+func hexDigits(s string) (string, bool) {
+	if len(s) < 3 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
+		return "", false
+	}
+	d := s[2:]
+	if len(d) > 64 {
+		return "", false
+	}
+	for i := range len(d) {
+		c := d[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return "", false
+		}
+	}
+	return d, true
+}
+
+func parseHexAddress(s string) (common.Address, bool) {
+	if len(s) != 42 {
+		return common.Address{}, false
+	}
+	if _, ok := hexDigits(s); !ok {
+		return common.Address{}, false
+	}
+	return common.HexToAddress(s), true
+}
+
+func parseHexWord(s string) (common.Hash, bool) {
+	if _, ok := hexDigits(s); !ok {
+		return common.Hash{}, false
+	}
+	return common.HexToHash(s), true
+}
+
+func parseHexBig(s string) (*big.Int, bool) {
+	d, ok := hexDigits(s)
+	if !ok {
+		return nil, false
+	}
+	n, _ := new(big.Int).SetString(d, 16)
+	return n, true
+}
+
+func parseHexUint64(s string) (uint64, bool) {
+	n, ok := parseHexBig(s)
+	if !ok || !n.IsUint64() {
+		return 0, false
+	}
+	return n.Uint64(), true
 }
 
 // pick is the answer a listing is read from: of the answers for the highest block any names, the first in the url

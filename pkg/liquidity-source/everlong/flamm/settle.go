@@ -37,12 +37,14 @@ type sampled struct {
 }
 
 // pairWords are the words of a direction's pool request (`pairRequest`) that settle reads, and on a buy the
-// lever-up's top bid (word 6 of the hook's `levState` on that request). Zero: not read.
+// lever-up's top bid (word 6 of the hook's `levState` on that request). read is whether pairRequest answered these
+// words (a band-off pool answers band == 0 with valid legs).
 type pairWords struct {
 	band, usdIn, usdOut *big.Int
 	// legs: heldIn, suppliedIn, postedIn, owedIn, heldOut, suppliedOut, postedOut, owedOut
 	legs [8]*big.Int
 	bid  *big.Int
+	read bool
 }
 
 // settleIn is one direction to settle.

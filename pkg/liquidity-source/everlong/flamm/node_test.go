@@ -91,6 +91,7 @@ type node struct {
 	code      func(common.Address) []byte
 	storage   func(common.Address, common.Hash) common.Hash
 	callError func(to common.Address, data []byte) map[string]any
+	codeError func(common.Address) map[string]any
 
 	recorded      bool
 	dropOverride  bool
@@ -320,6 +321,12 @@ func (n *node) answer(m rpcMessage) map[string]any {
 			return fail(err)
 		}
 		n.keep(sent{to: a, tag: tag})
+		if n.codeError != nil {
+			if e := n.codeError(a); e != nil {
+				reply["error"] = e
+				return reply
+			}
+		}
 		reply["result"] = hexutil.Encode(n.code(a))
 	case "eth_call":
 		c, ov, err := callOf(m)

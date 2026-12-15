@@ -102,8 +102,8 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([
 		return nil, fmt.Errorf("%w: front %s answers %s, the config names %s", ErrCellCodehash, f.Address,
 			hexutil.Encode(cell[:]), f.CellCodehash)
 	}
-	// and the one of the generation this source reads: no listing of any other is read
-	if err := generationOf(f.Address, cell); err != nil {
+	// and the one of the generation and build kind this source reads: no listing of any other is read
+	if err := generationOf(f.Address, cell, u.cfg.builder()); err != nil {
 		return nil, err
 	}
 	block := resp.BlockNumber

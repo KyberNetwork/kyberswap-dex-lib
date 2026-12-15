@@ -345,7 +345,7 @@ func TestTrackerDropsARevokedDeskWithinOneRefresh(t *testing.T) {
 	chain := trackedChain()
 	n := chain.node(t, 1234)
 	p := listed(t, n)
-	srv := newDeskListServer(t, uint64(valueobject.ChainIDBase), cellOf(testDesk))
+	srv := newDeskListServer(t, uint64(valueobject.ChainIDBase), storageCellOf(testDesk))
 	cfg := testConfig()
 	cfg.ApprovedDesks, cfg.ApprovedDesksURL = nil, srv.URL
 	tr, err := NewPoolTracker(cfg, n.client())

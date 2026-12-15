@@ -96,6 +96,7 @@ func slotTime(slot uint64) uint64 { return beaconGenesis + 12*slot }
 func ethChain() *fakeChain {
 	chain := trackedChain()
 	chain.clockMode, chain.subMs, chain.ageSlackMs = clockSeconds, 0, 2_000
+	chain.cellHash = testCellHash
 	chain.listings[1].view.Desk = 7
 	// a tip cap at Ethereum's default floor, 2 gwei
 	for _, l := range chain.listings {
@@ -599,13 +600,14 @@ func TestEventParserOnABuilderChain(t *testing.T) {
 	assert.Empty(t, storageReads(chain, n, recordSlot(1, 10)), "no lane binding read")
 	assert.Empty(t, storageReads(chain, n, sourceEntrySlot(1)), "no source entry read")
 
-	// the same logs on Base map a desk's post and its lane's
+	// the same logs on Base map a desk's post (its storage desk cell) and its lane's
 	base := testChain()
 	base.listings[1].view.Desk, base.listings[1].view.Scopes, base.listings[1].sourceIds = 7, 0, big.NewInt(1)
+	storagePush := types.Log{Address: storageCellA, Topics: push.Topics}
 	got, err = NewPoolFactory(testConfig(), base.node(t, 900).client()).Decode(context.Background(),
-		[]types.Log{push, post})
+		[]types.Log{storagePush, post})
 	require.NoError(t, err)
-	assert.Equal(t, map[string][]types.Log{door(1): {push, post}}, got)
+	assert.Equal(t, map[string][]types.Log{door(1): {storagePush, post}}, got)
 }
 
 // A listing of a class with no measured figure (one reading no price source) is quoted only where its front's config

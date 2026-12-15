@@ -511,6 +511,8 @@ type fakeListing struct {
 	// minIn, where a direction's is set, is the least input the door fills of it: the minimum fill of the side with
 	// the quote in, which the front counts on the input
 	minIn [2]int64
+	// high, where nonzero, is the quote's high half answered in doorView.Depth[0] in place of fakeHigh.
+	high uint64
 }
 
 // fakeRoute is a credit-mode listing's side past its pool's custody: a size above the custody's cut fills through the
@@ -642,8 +644,9 @@ type fakeChain struct {
 	// the front's clock (clock()): clockMode 2, Base's, reads clockMs0 at block clockBlock0 and 200 ms a block on,
 	// where that agrees with the block's second, else BaseTime, the block's second plus the sub-second it stores,
 	// subMs on the head's state; mode 0 the block's second, plus ageSlackMs on the age clock. node anchors mode 2 at
-	// its head, so the head reads its second plus subMs, a nonzero sub-second unless a test sets it.
-	clockMode, clockBlock0, clockMs0, subMs, ageSlackMs uint64
+	// its head, so the head reads its second plus subMs, a nonzero sub-second unless a test sets it. maxLeadMs defaults
+	// to 1000 when zero.
+	clockMode, clockBlock0, clockMs0, subMs, ageSlackMs, maxLeadMs uint64
 }
 
 // clockAt is the front's clock and age clock in a block of second at and number on the head's state
@@ -686,19 +689,30 @@ func (c *fakeChain) baseSub(sub int64) uint64 {
 // testDoorCodehash is the doors' creation code hash the test config names.
 var testDoorCodehash = common.HexToHash("0x4b9c446404a722489fdd14d3dbb84f6bca1f4f94cd6521fba7208aeb9f1fa0b8")
 
-// testCellHash is the desk contracts' creation code hash the test config names (the front's CELL_CODEHASH()): the
-// builder desk's of the generation the source reads (generationCellHashes).
+// testCellHash is the builder desk contracts' creation code hash (Ethereum, BNB Chain).
 var testCellHash = common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
 
-// cellOf is desk's contract: the CREATE2 child of the test front at salt (1 << 252) | desk under testCellHash.
+// testStorageCellHash is the storage packed desk contracts' creation code hash (Base).
+var testStorageCellHash = common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6")
+
+// cellOf is desk's builder contract: the CREATE2 child of the test front at salt (1 << 252) | desk under testCellHash.
 func cellOf(desk uint32) common.Address { return deskContractOf(testFront, testCellHash, desk) }
+
+// storageCellOf is desk's storage contract: the CREATE2 child of the test front under testStorageCellHash.
+func storageCellOf(desk uint32) common.Address {
+	return deskContractOf(testFront, testStorageCellHash, desk)
+}
 
 // cellFor is desk's contract as the fake front answers deskCellOf.
 func (c *fakeChain) cellFor(desk uint32) common.Address {
 	if a, ok := c.cells[desk]; ok {
 		return a
 	}
-	return cellOf(desk)
+	h := testCellHash
+	if c.cellHash != (common.Hash{}) {
+		h = c.cellHash
+	}
+	return deskContractOf(c.front, h, desk)
 }
 
 // deskWord is the desk word of desk at the head.
@@ -803,9 +817,13 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		m, err := frontABI.MethodById(data[:4])
 
 		if err == nil && m.Name == "clock" && !c.noClock {
-			// Base's: a 1 s lead, a 30 s cap on a word's life, the clock's age slack, mode and anchor
+			// Base's: a 1 s lead (or maxLeadMs where set), a 30 s cap on a word's life, the clock's age slack, mode and anchor
 			u := func(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
-			return true, packOut(frontABI, "clock", big.NewInt(1000), big.NewInt(30_000), new(big.Int),
+			lead := c.maxLeadMs
+			if lead == 0 {
+				lead = 1000
+			}
+			return true, packOut(frontABI, "clock", u(lead), big.NewInt(30_000), new(big.Int),
 				u(c.ageSlackMs), u(c.clockMode), u(c.clockBlock0), u(c.clockMs0))
 		}
 		if err == nil && m.Name == "deskCellOf" {
@@ -840,7 +858,11 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		id := uint32(args[0].(*big.Int).Uint64())
 		v := zeroView()
 		if l, ok := c.listings[id]; ok {
-			v = l.answered()
+			lead := c.maxLeadMs
+			if lead == 0 {
+				lead = 1000
+			}
+			v = l.answeredAt(lead + c.ageSlackMs + 4_096)
 		}
 		return true, packOut(frontABI, "doorView", v)
 	case c.factory:
@@ -1021,9 +1043,11 @@ func fakeHigh(bid, ask uint64) uint64 {
 
 // answered is the listing's doorView as the front answers it: its step base (10 ppm where the fixture names none), the
 // pair word's board exponents (16 where the fixture names none, so a side's "left" covers any fixture's output), and
-// its depth words, the quote's high half (fakeHigh) and each side's "left" over the boards the front stores
-// (PropAMMLandingCore._left), so the tracker's reading of them is the chain's.
-func (l *fakeListing) answered() DoorView {
+// its depth words, the quote's high half (l.high or fakeHigh) and each side's "left" over the boards the front stores
+// (PropAMMLandingCore._left, including PropAMMWords.hCut), so the tracker's reading of them is the chain's.
+func (l *fakeListing) answered() DoorView { return l.answeredAt(1000 + 4_096) }
+
+func (l *fakeListing) answeredAt(sightMs uint64) DoorView {
 	v := l.view
 	if v.Pool == (common.Address{}) {
 		return v
@@ -1042,8 +1066,20 @@ func (l *fakeListing) answered() DoorView {
 	}
 	v.PairWord = pw
 	filled := [2]uint64{bits(l.boards[0], 52, 40), bits(l.boards[1], 52, 40)}
-	h := fakeHigh(filled[0], filled[1])
+	h := l.high
+	if h == 0 {
+		h = fakeHigh(filled[0], filled[1])
+	}
+	ts := bits(v.Word, 72, 48)
 	left := func(bid bool, side int) *big.Int {
+		b := l.boards[side]
+		sideExp := (h >> 22) & 15
+		if bid {
+			sideExp = (h >> 9) & 15
+		}
+		if ts < bits(b, 4, 48)+sightMs && bits(b, 247, 4) > sideExp {
+			return new(big.Int)
+		}
 		exp, _ := boardExp(pw, !bid)
 		return new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, bid, filled[side])), tenTo(uint64(exp)))
 	}

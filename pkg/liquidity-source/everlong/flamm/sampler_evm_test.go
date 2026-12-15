@@ -902,7 +902,7 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 		require.Zero(t, word(words, 3).Cmp(big.NewInt(int64(k))), "word 3 is 1 on a buy")
 		require.Equal(t, base.at(m2Band).Uint64(), w.BandWad)
 		require.Equal(t, requestOf(words),
-			pairWords{band: word(words, 10), usdIn: w.UsdIn, usdOut: w.UsdOut, legs: w.Legs})
+			pairWords{band: word(words, 10), usdIn: w.UsdIn, usdOut: w.UsdOut, legs: w.Legs, read: true})
 		require.Zero(t, w.CurveFeeWad.Sign(), "two labels: no curve fee")
 		require.Empty(t, callsOf(frames, quotePairSelector, sale))
 		lev := callsOf(frames, levStateSelector, sale)

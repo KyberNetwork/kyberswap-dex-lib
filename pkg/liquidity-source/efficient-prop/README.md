@@ -182,10 +182,11 @@ door refuses every size. So on chain 1 the source reads the state the next block
 
 - **The read path.** Each front names a `titan` block: the urls answering `titan_getPammStateOverrides` (or
   `titan_getPammVenues`, set by the front's `stateMethod`; the old method stays the default, and either answer shape is
-  read whichever method asked), dialled and awaited as Kyber's `titan` package does, except that the merge window
-  closes at once when url 0 has answered with an account for the highest block seen, so a slow later url cannot hold
-  the front's lock. An answer names its target block, its beacon slot and, per quote contract, the slots that block's
-  update writes; a venues answer names them per venue, and its venues are grouped by block.
+  read whichever method asked), dialled and awaited in parallel as Kyber's `titan` package does, until every url has
+  answered or failed, or until the merge window expires after the first answer that holds an account, or the fetch
+  timeout (`defaultStateTimeout`, 1 s on Ethereum; 400 ms on BNB Chain). An answer names its target block, its beacon
+  slot and, per quote contract, the slots that block's update writes; a venues answer names them per venue, and its
+  venues are grouped by block.
 - **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
   url order, of those for the highest block, that holds the listing's own update whole. A slot two entries of one
   answer disagree on is left out.

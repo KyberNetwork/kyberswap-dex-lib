@@ -89,14 +89,15 @@ func testChain() *fakeChain {
 		sources: map[uint32]*big.Int{1: testEntry(testSource, false), 2: testEntry(testOther, true),
 			3: testEntry(testThird, false), 4: testEntry(testSource, true), 65_537: testEntry(testThird, false),
 			65_538: testEntry(testSource, false)},
-		// Base's clock, mode 2, its head 400 ms into its second
+		// Base's clock, mode 2, its head 400 ms into its second; storage build's packed desk hash
 		clockMode: 2,
 		subMs:     400,
+		cellHash:  testStorageCellHash,
 	}
 }
 
-// testDesk is the desk the test listings are bound to, unless a test binds another, and testDesks the desk contracts
-// the test configs approve: the test front's desks 1, 7, 8 and 9.
+// testDesk is the desk the test listings are bound to, unless a test binds another, and testDesks / storageTestDesks
+// are the desk contracts the test configs approve: the test front's desks 1, 7, 8 and 9.
 const testDesk = 1
 
 func testDesks() []string {
@@ -108,13 +109,22 @@ func testDesks() []string {
 	return out
 }
 
+func storageTestDesks() []string {
+	var out []string
+	for _, d := range []uint32{testDesk, 7, 8, 9} {
+		c := storageCellOf(d)
+		out = append(out, hexutil.Encode(c[:]))
+	}
+	return out
+}
+
 // testConfig is the test front on Base, its test listings 1 to 9 with gas of their own: no class figure is measured.
 func testConfig() *Config {
 	var gas []ListingGas
 	for id := uint32(1); id <= 9; id++ {
 		gas = append(gas, ListingGas{Listing: id, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn})
 	}
-	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: testDesks(), Fronts: []Front{{
+	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: storageTestDesks(), Fronts: []Front{{
 		Address:     hexutil.Encode(testFront[:]),
 		DoorFactory: hexutil.Encode(testFactory[:]),
 		// the source the print-reading tests bind
@@ -335,11 +345,22 @@ func TestListerRefusesAFrontWhoseCellCodehashIsNotTheConfigs(t *testing.T) {
 	assert.ErrorIs(t, err, ErrGeneration, "a desk code hash of no generation this source reads")
 	assert.Empty(t, pools)
 
-	// the packed desk's hash, the storage build's: the approved desks are the children under it
+	// a builder desk's hash answered on Base (storage chain) is refused as the wrong build kind
+	wrongKind := testChain()
+	wrongKind.cellHash = testCellHash
+	nwk := wrongKind.node(t, 900)
+	u, err = NewPoolsListUpdater(testConfig(), nwk.client())
+	require.NoError(t, err)
+	pools, _, err = u.GetNewPools(context.Background(), nil)
+	assert.ErrorIs(t, err, ErrGeneration, "builder desk hash on storage chain refused")
+	assert.Empty(t, pools)
+
+	// the packed desk's hash, the storage build's: the approved desks are the children under it, never another hash's
 	base := testChain()
-	base.cellHash = common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6")
 	nb := base.node(t, 900)
-	u, err = NewPoolsListUpdater(testConfig(), nb.client())
+	wrongDesks := testConfig()
+	wrongDesks.ApprovedDesks = testDesks() // children under builder hash, not storage hash
+	u, err = NewPoolsListUpdater(wrongDesks, nb.client())
 	require.NoError(t, err)
 	pools, _, err = u.GetNewPools(context.Background(), nil)
 	require.NoError(t, err)

@@ -349,22 +349,28 @@ the package carries none of these.
 - Provenance: only pools of the configured `factories` (several per chain), `isPool` re-read on every refresh.
   List the Efficient pools' Factories only: the Factory of the cbBTC/USDC pool this source quoted before is not
   one, and that pool fails the reads.
-- Hook code: the pricer of a pair (the pair hook where its mask names the pair, else the swap hook) must run code of a
-  listed family: keccak256 of the runtime code with its immutable ranges zeroed. With no `hookFamilies` in the config,
-  the families are the protocol-listed builds (the swap hook builds the gas table measures, `gas_table.go`, and each
-  chain's PropAMM front, `families.go`); a `hookFamilies` list replaces them, so a new family is a config entry. The
-  family must state the shape its output takes (`shape: everlong`, the only one): a family stating none, or another,
-  is not routed. A family's hook is asked its `params()` once, for its leverage row; a hook of the `everlong` shape
-  prices tokens 0 and 1 only.
-- Proxies: a hook is judged by its own code, whatever its storage holds: a proxy is not routed, nor is a copy of a
-  front's build (`front: true`), and a hook the Factory lists as a front (`isListedFront`) is not routed by this
-  build.
+- Pool swap hook (listing and every refresh): this source lists and routes a pool ONLY when the pool's own swap hook
+  (`hooks().hook`) runs code of a listed automated family (`front: false`, `shape: everlong`), is not listed as a front
+  by the Factory (`isListedFront`), and the pool's cheap lane is off (`lane()` version 0). A pool whose swap hook is
+  anything else — a PropAMM front included, whatever pairs anyone prices on it — is neither listed nor routed (including
+  any `pairHook` pairs on that pool). Both `hooks()` and `lane()` are re-read in the refresh's first multicall on every
+  refresh because a pool without the cheap lane can change its swap hook via a delayed ceremony while paused (whereas an
+  open cheap lane locks the swap hook for the pool's life); if a pool's swap hook changes away or its cheap lane opens,
+  the pool drops out whole at that refresh. A failed `hooks()`, `lane()`, code, or `isListedFront` read fails closed
+  without blocking other pools.
+- Hook code: each routed pair's pricer (the pair hook where its mask names the pair, else the swap hook) must run code
+  of a listed automated family: keccak256 of the runtime code with its immutable ranges zeroed. With no `hookFamilies`
+  in the config, the families are the protocol-listed builds (the swap hook builds the gas table measures,
+  `gas_table.go`, and each chain's PropAMM front marked `front: true`, `families.go`); a `hookFamilies` list replaces
+  them, so a new family is a config entry. The family must state the shape its output takes (`shape: everlong`, the only
+  one): a family stating none, or another, is not routed. A family's hook is asked its `params()` once, for its leverage
+  row; a hook of the `everlong` shape prices tokens 0 and 1 only.
+- Proxies and fronts: a hook is judged by its own code, whatever its storage holds: a proxy is not routed, nor is a copy
+  of a front's build (`front: true`), nor any hook the Factory lists as a front (`isListedFront`), nor any pool whose
+  cheap lane is open. Front-hooked pools belong to `efficient-prop`.
 - `anyHook` adds the builds the gas table measures to a `hookFamilies` list that names others, and lifts no gate: a
   hook of no measured build has no cells, so it is never routed, whatever the list says.
 - A pricer of no listed family is never probed, so a pool only costs probes once its hook is a listed build.
-- PropAMM fronts: pairs a front prices (the swap hook of a pool whose cheap lane is on, or any pricer the Factory
-  lists as a front) are not routed by this build, whatever `skipFrontPriced` says: their listings are reached through
-  their own entries.
 - State: paused pools and pairs closed in the trade mask (`tradablePairs`, bit `16*i + j`) have no ladder.
 
 ## Config
@@ -380,7 +386,6 @@ hookFamilies:                 # optional; default: the protocol-listed builds (f
     shape: everlong           # how its output settles; none: not routed
     front: false              # true: a front's build, not routed by this build
 venueKinds: [0, 1]            # optional; narrows the chain's routed venue kinds, never widens them (see Gas)
-skipFrontPriced: true         # optional; does nothing in this build, which routes no front
 anyHook: false                # optional; true adds the measured builds to hookFamilies (see Gates)
 taker: "0x8f10b468b06c6fd214b65f87778827f7d113f996"  # optional; the executor, where the sampler runs
 probeGas: 5000000             # optional; the sampler's cap on each call into a pool, doubled up to 20000000
@@ -402,8 +407,8 @@ starves at the default cap on it alone.
 On Ethereum (`chainID: 1`) the Factory is `0x04D65671C15c0a230b05290c640E0292edd35C75`,
 and its pools run the EverlongHook build whose cells the table names for Ethereum (family `0x8d897c2c…7d55`): venue
 kinds 0 (Morpho Blue), 1 (Aave V3), 16 and 17 (Aave V4's Core and Prime Hubs). A pool with no live venue on a pair is
-not routed by this source (no fill of such a pool is in the table), and a pair a front prices is not routed here
-either: `efficient-prop` quotes its listings.
+not routed by this source (no fill of such a pool is in the table), and a pool whose swap hook is a front is neither
+listed nor routed here: `efficient-prop` quotes its listings.
 
 ## Fork check
 

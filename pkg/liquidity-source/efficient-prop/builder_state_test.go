@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1207,6 +1208,137 @@ func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 			e := extraOf(t, refresh(first))
 			require.NotEmpty(t, e.Ladders[0], "the pinned read asked ahead ran in the target block")
 			assert.Equal(t, targetMs, e.ValidUntilMs, "the sample run elsewhere is none: to the cap")
+		})
+	}
+}
+
+// An omitted balance or nonce stays omitted in the OverrideAccount (never turned into a non-nil 0x0 balance override);
+// merging two entries with omitted balance agrees without panicking; omitted vs explicit 0x0 splits cleanly; and any
+// invalid hex or invalid address marks the answer malformed rather than silently decoding as zero.
+func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
+	slotKey := quoteKey(0).Hex()
+	slotVal := common.BigToHash(deskSlot0(1235, false)).Hex()
+	rawOf := func(m map[string]any) map[string]json.RawMessage {
+		b, err := json.Marshal(m)
+		require.NoError(t, err)
+		var out map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(b, &out))
+		return out
+	}
+
+	t.Run("omitted balance stays nil and absent from wire JSON", func(t *testing.T) {
+		a := parseAnswer(0, rawOf(map[string]any{
+			"blockNumber": "0x4d3",
+			"entry": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+		}))
+		require.False(t, a.malformed)
+		acct, ok := a.accounts[testCellA]
+		require.True(t, ok)
+		assert.Nil(t, acct.Balance, "omitted balance must stay nil")
+		assert.Zero(t, acct.Nonce, "omitted nonce must stay 0")
+		wire, err := json.Marshal(acct)
+		require.NoError(t, err)
+		assert.NotContains(t, string(wire), `"balance"`, "omitted balance must not be sent as a state override")
+		assert.NotContains(t, string(wire), `"nonce"`, "omitted nonce must not be sent as a state override")
+	})
+
+	t.Run("explicit zero balance is preserved as non-nil 0x0", func(t *testing.T) {
+		a := parseAnswer(0, rawOf(map[string]any{
+			"blockNumber": "0x4d3",
+			"entry": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{
+					"balance":   "0x0",
+					"nonce":     "0x0",
+					"stateDiff": map[string]string{slotKey: slotVal},
+				},
+			}},
+		}))
+		require.False(t, a.malformed)
+		acct, ok := a.accounts[testCellA]
+		require.True(t, ok)
+		require.NotNil(t, acct.Balance)
+		assert.Zero(t, acct.Balance.Sign())
+		wire, err := json.Marshal(acct)
+		require.NoError(t, err)
+		assert.Contains(t, string(wire), `"balance":"0x0"`)
+	})
+
+	t.Run("two entries both omitting balance agree without split or panic", func(t *testing.T) {
+		entry := map[string]any{"stateOverride": map[string]any{
+			testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
+		}}
+		a := parseAnswer(0, rawOf(map[string]any{"blockNumber": "0x4d3", "a": entry, "b": entry}))
+		require.False(t, a.malformed)
+		assert.True(t, a.whole(testCellA))
+		assert.Nil(t, a.accounts[testCellA].Balance)
+	})
+
+	t.Run("omitted balance vs explicit 0x0 splits cleanly without panic", func(t *testing.T) {
+		a := parseAnswer(0, rawOf(map[string]any{
+			"blockNumber": "0x4d3",
+			"a": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+			"b": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"balance": "0x0", "stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+		}))
+		require.False(t, a.malformed)
+		require.NotNil(t, a.split[testCellA])
+		assert.True(t, a.split[testCellA].account)
+		assert.Nil(t, a.accounts[testCellA].Balance)
+	})
+
+	t.Run("omitted nonce vs explicit 0x0 splits cleanly", func(t *testing.T) {
+		a := parseAnswer(0, rawOf(map[string]any{
+			"blockNumber": "0x4d3",
+			"a": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+			"b": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"nonce": "0x0", "stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+		}))
+		require.False(t, a.malformed)
+		require.NotNil(t, a.split[testCellA])
+		assert.True(t, a.split[testCellA].account)
+		assert.Zero(t, a.accounts[testCellA].Nonce)
+	})
+
+	for _, tc := range []struct {
+		name string
+		so   map[string]any
+	}{
+		{"invalid balance hex", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "not-hex", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"empty balance string", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"bare 0x balance", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "0x", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"balance without 0x prefix", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "10", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"balance over 256 bits", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "0x1" + strings.Repeat("0", 64), "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"invalid nonce hex", map[string]any{testCellA.Hex(): map[string]any{
+			"nonce": "0xzz", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"nonce overflows uint64", map[string]any{testCellA.Hex(): map[string]any{
+			"nonce": "0x10000000000000000", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"invalid stateDiff slot key", map[string]any{testCellA.Hex(): map[string]any{
+			"stateDiff": map[string]string{"not-a-slot": slotVal}}}},
+		{"invalid stateDiff value", map[string]any{testCellA.Hex(): map[string]any{
+			"stateDiff": map[string]string{slotKey: "0xgg"}}}},
+		{"invalid account address", map[string]any{"not-an-address": map[string]any{
+			"stateDiff": map[string]string{slotKey: slotVal}}}},
+	} {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			a := parseAnswer(0, rawOf(map[string]any{
+				"blockNumber": "0x4d3",
+				"entry":       map[string]any{"stateOverride": tc.so},
+			}))
+			assert.True(t, a.malformed, "invalid input must mark answer malformed")
+			assert.False(t, a.whole(testCellA), "malformed answer must not report account whole")
 		})
 	}
 }

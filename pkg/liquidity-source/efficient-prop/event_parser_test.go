@@ -27,9 +27,11 @@ import (
 )
 
 var (
-	// the desk contracts of desks 7 and 9
-	testCellA = cellOf(7)
-	testCellB = cellOf(9)
+	// the desk contracts of desks 7 and 9 (builder build and storage build)
+	testCellA    = cellOf(7)
+	testCellB    = cellOf(9)
+	storageCellA = storageCellOf(7)
+	storageCellB = storageCellOf(9)
 )
 
 func door(id uint32) string {
@@ -108,8 +110,8 @@ func TestEventParserMapsADesksCellToItsListings(t *testing.T) {
 	chain.listings[4].view.Desk = 7
 	n := chain.node(t, 900)
 	p := NewPoolFactory(testConfig(), n.client())
-	push := types.Log{Address: testCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
-	fill := types.Log{Address: testCellA, Topics: []common.Hash{cellABI.Events["LaneFill"].ID}}
+	push := types.Log{Address: storageCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+	fill := types.Log{Address: storageCellA, Topics: []common.Hash{cellABI.Events["LaneFill"].ID}}
 	got, err := p.Decode(context.Background(), []types.Log{push, fill})
 	require.NoError(t, err)
 	assert.Len(t, got, 2)
@@ -120,7 +122,7 @@ func TestEventParserMapsADesksCellToItsListings(t *testing.T) {
 	chain.listings[4].view.Desk = 9
 	bound := types.Log{Address: testFront,
 		Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(2)}}
-	pushB := types.Log{Address: testCellB, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+	pushB := types.Log{Address: storageCellB, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
 	got, err = p.Decode(context.Background(), []types.Log{bound, push, pushB})
 	require.NoError(t, err)
 	assert.Equal(t, []types.Log{push}, got[door(1)])
@@ -149,7 +151,7 @@ func TestEventParserMapsADesksCellToAListingRelistedLater(t *testing.T) {
 	chain.listings[4].view.Flags = 0
 	n := chain.node(t, 900)
 	p := NewPoolFactory(testConfig(), n.client())
-	push := types.Log{Address: testCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+	push := types.Log{Address: storageCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
 	_, err := p.Decode(context.Background(), []types.Log{push})
 	require.NoError(t, err)
 
@@ -168,7 +170,7 @@ func TestEventParserLearnsAgainAfterAReservation(t *testing.T) {
 	chain.listings[1].view.Desk = 7
 	n := chain.node(t, 900)
 	p := NewPoolFactory(testConfig(), n.client())
-	push := types.Log{Address: testCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+	push := types.Log{Address: storageCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
 	got, err := p.Decode(context.Background(), []types.Log{push})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(1): {push}}, got)
@@ -355,7 +357,7 @@ func manyPrintListings(count uint32) *fakeChain {
 func TestEventParserReadsTheLanesInBatches(t *testing.T) {
 	chain := manyPrintListings(120)
 	client, largest := limitedNode(t, chain.node(t, 900), func(msgs []rpcMessage) bool { return len(msgs) > 100 })
-	push := types.Log{Address: testCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+	push := types.Log{Address: storageCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
 	post := posted(testSource, 1)
 	got, err := NewPoolFactory(testConfig(), client).Decode(context.Background(), []types.Log{push, post})
 	require.NoError(t, err)
@@ -378,7 +380,7 @@ func TestEventParserKeepsTheCellsWhereTheLanesAreRefused(t *testing.T) {
 		return refusing.Load() && slices.ContainsFunc(msgs, func(m rpcMessage) bool { return m.Method == "eth_getStorageAt" })
 	})
 	p := NewPoolFactory(testConfig(), client)
-	push := types.Log{Address: testCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+	push := types.Log{Address: storageCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
 	post := posted(testSource, 1)
 	got, err := p.Decode(context.Background(), []types.Log{push, post})
 	require.NoError(t, err)
@@ -488,4 +490,35 @@ func TestEventTopics(t *testing.T) {
 		frontABI.Events["PoolFill"].ID)
 	assert.Equal(t, common.HexToHash("0x1eeaa4acf3c225a4033105c2647625dbb298dec93b14e16253c4231e26c02b1d"), topicSwapped)
 	assert.Equal(t, crypto.Keccak256Hash([]byte("Posted(uint256)")), topicPosted, "a stored price lane's post")
+}
+
+// On a storage chain (Base), EventParser.learn must verify the front's CELL_CODEHASH() against storageCellHashes
+// (rejecting unknown hashes and builder hashes alike) and require deskCellOf(desk) to match the CREATE2 child under
+// that hash rather than mapping arbitrary addresses.
+func TestEventParserValidatesCellCodehashAndCreate2OnStorageChain(t *testing.T) {
+	t.Run("builder hash refused on storage chain", func(t *testing.T) {
+		chain := testChain()
+		chain.cellHash = testCellHash // builder hash on Base (storage chain)
+		chain.listings[1].view.Desk = 7
+		n := chain.node(t, 900)
+		p := NewPoolFactory(testConfig(), n.client())
+		push := types.Log{Address: cellOf(7), Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+		got, err := p.Decode(context.Background(), []types.Log{push})
+		require.NoError(t, err)
+		assert.Empty(t, got, "storage-chain front answering builder CELL_CODEHASH must not be learned")
+	})
+
+	t.Run("non-CREATE2 deskCellOf ignored on storage chain", func(t *testing.T) {
+		chain := testChain()
+		chain.cellHash = common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6")
+		chain.listings[1].view.Desk = 7
+		spoof := common.HexToAddress("0x000000000000000000000000000000000000beef")
+		chain.cells = map[uint32]common.Address{7: spoof}
+		n := chain.node(t, 900)
+		p := NewPoolFactory(testConfig(), n.client())
+		push := types.Log{Address: spoof, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+		got, err := p.Decode(context.Background(), []types.Log{push})
+		require.NoError(t, err)
+		assert.Empty(t, got, "non-CREATE2 deskCellOf must not be mapped on storage chain")
+	})
 }

@@ -185,7 +185,8 @@ var (
 	ErrCellCodehash  = errors.New("efficient-prop: front does not answer the desk code hash the config names")
 	ErrNoBlockNumber = errors.New("efficient-prop: multicall returned no block number")
 	ErrSecondFill    = errors.New("efficient-prop: direction already filled in this route, no further fill is proven")
-	// ErrGeneration: the front is not of the generation this source reads. Its desk code hash is not one of
-	// generationCellHashes, or its doorView answered other than 25 words naming a listing's step base.
+	// ErrGeneration: the front is not of the generation or build kind this source reads. Its desk code hash is not one
+	// of builderCellHashes/storageCellHashes for its chain, or its doorView answered other than 25 words naming a
+	// listing's step base.
 	ErrGeneration = errors.New("efficient-prop: front is not of the generation this source reads")
 )

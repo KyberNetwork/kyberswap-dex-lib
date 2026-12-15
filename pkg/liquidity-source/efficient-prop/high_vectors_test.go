@@ -17,8 +17,9 @@ import (
 // each first tier at 1 and 16 rungs, each step code on each step base, the reference across a unit boundary and the
 // 40-bit wrap, a side's place and what it has left on a board, the pair word's board unit, and the controls word's
 // version, nonce and key epoch.
-// The offers rows a cut to a smaller exponent holds (hCut) leave a side at zero in the chain's doorView while it still
-// has its place's left: there the decode disagrees with the chain (ladderLefts), and the listing is not quoted.
+// The offers rows a cut to a smaller exponent holds (hCut) leave that side at zero in the chain's doorView while it
+// still has its place's left: highCut reproduces every row's held verdict so ladderLefts matches the chain on that
+// side and keeps the opposite side quoting.
 func TestHighHalfMatchesTheContractsVectors(t *testing.T) {
 	raw, err := os.ReadFile("testdata/high_vectors.json")
 	require.NoError(t, err)
@@ -46,11 +47,12 @@ func TestHighHalfMatchesTheContractsVectors(t *testing.T) {
 			High                                        string
 		}
 		Offers []struct {
-			Name                              string
-			Bid, Held                         bool
-			Filled, Total, Paid, Lifted, Left uint64
-			Offer                             uint64
-			High                              string
+			Name                             string
+			Bid, Held                        bool
+			Filled, Tag, PayerExp, MakerTs   uint64
+			LeadMs, AgeSlackMs               uint64
+			Total, Paid, Lifted, Left, Offer uint64
+			High                             string
 		}
 		Units []struct {
 			Name, PairWord string
@@ -123,13 +125,17 @@ func TestHighHalfMatchesTheContractsVectors(t *testing.T) {
 		h := high(r.High)
 		total, paid, lifted := highPlace(h, r.Bid, r.Filled)
 		assert.Equal(t, [3]uint64{r.Total, r.Paid, r.Lifted}, [3]uint64{total, paid, lifted}, r.Name)
-		assert.Equal(t, r.Left, highLeft(h, r.Bid, r.Filled), r.Name)
-		if r.Held {
+		left := highLeft(h, r.Bid, r.Filled)
+		assert.Equal(t, r.Left, left, r.Name)
+		board := qhBoardWord(r.Tag, r.Filled, r.PayerExp)
+		gotHeld := highCut(h, r.Bid, board, r.MakerTs, r.LeadMs+r.AgeSlackMs+sightSlackMs)
+		assert.Equal(t, r.Held, gotHeld, r.Name)
+		gotOffer := left
+		if gotHeld {
+			gotOffer = 0
 			held++
-			assert.Zero(t, r.Offer, r.Name)
-		} else {
-			assert.Equal(t, r.Left, r.Offer, r.Name)
 		}
+		assert.Equal(t, r.Offer, gotOffer, r.Name)
 	}
 	assert.Equal(t, 8, held, "the rows the cut holds")
 	for _, r := range v.Units {

@@ -396,7 +396,7 @@ func (t *PoolTracker) GetNewPoolState(
 	var lefts [2]*big.Int
 	if quoted {
 		var ok bool
-		lefts, ok = ladderLefts(v, h.rungs)
+		lefts, ok = ladderLefts(v, h.rungs, clock.sightMs())
 		quoted = ok && v.Flags&flagsDark == 0
 	}
 	door := common.HexToAddress(p.Address)
@@ -491,6 +491,14 @@ func (t *PoolTracker) GetNewPoolState(
 			}
 			extra.Ladders[dir], from[dir] = collectClassedRun(points[dir], outputs[dir], ok, s.routed[dir])
 		}
+		// a fill pays no more than its side has left (its walk's bound): a ladder whose top passes it is not what
+		// the chain answered, and is not quoted (on plain and credit listings alike)
+		for dir, l := range extra.Ladders {
+			if len(l) > 0 && (lefts[dir] == nil || l[len(l)-1][1].ToBig().Cmp(lefts[dir]) > 0) {
+				extra.Ladders[dir] = nil
+				from[dir] = 0
+			}
+		}
 		if plan != nil {
 			// a side whose route has no measured figure is quoted inside its custody alone
 			extra.Credit = creditOf(credit, extra.BaseToken1, from, extra.Ladders)
@@ -501,14 +509,6 @@ func (t *PoolTracker) GetNewPoolState(
 			}
 			// a credit listing's ladders ride in Credit alone: a simulator that predates it quotes none
 			extra.Ladders = [2][]Point{}
-		} else {
-			// a fill pays no more than its side has left (its walk's bound): a ladder whose top passes it is not what
-			// the chain answered, and is not quoted
-			for dir, l := range extra.Ladders {
-				if len(l) > 0 && (lefts[dir] == nil || l[len(l)-1][1].ToBig().Cmp(lefts[dir]) > 0) {
-					extra.Ladders[dir] = nil
-				}
-			}
 		}
 		// valid to the end of the window sampled, never later: route finding checks no other bound once the
 		// simulator is built
@@ -638,7 +638,7 @@ func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (
 	if f == nil || desk == 0 {
 		return false, nil
 	}
-	cell, err := t.hashes.cell(ctx, *f)
+	cell, err := t.hashes.cell(ctx, *f, t.cfg.builder())
 	if err != nil {
 		return false, err
 	}

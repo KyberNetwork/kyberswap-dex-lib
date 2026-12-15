@@ -60,9 +60,10 @@ type (
 
 // walk is one direction's answer, the sampler's or the plain path's: its probes ascending by ask, what settle reads
 // of the pool's request and, on a buy, the hook's top bid, and the curve's fee (zero: not read). bySampler is set on
-// the sampler's answer, whose walks each read the request themselves (`_request`, or `_legs` where no probe carries
-// a tier label), so its words are the pool's answer even where they read as unread (legsRead): a pool with no market
-// band answers a band of zero.
+// an untruncated sampler walk, which already ran `_request` or `_legs` itself, so readHeldLegs does not re-issue a
+// pairRequest batch for it (keeping single-call nodes working when all request words legitimately read zero or the
+// pool refused pairRequest). A truncated walk did not finish and leaves bySampler false so readHeldLegs fetches its
+// pairRequest.
 type walk struct {
 	probes    []sampled
 	words     pairWords
@@ -140,9 +141,12 @@ func reverseRead(dirs []direction, walks []walk, k int) int {
 // direction's output, the legs and the band its guard (keepHeld) takes. One read a pair: a direction whose reverse
 // was read takes its words, swapped. One batch at the refresh block, each at the ask of the direction's first probe
 // priced or clipped paying at least dustOut. A read the pool refuses, or answers in another size, leaves the legs
-// unread: the charge then takes the least of the paths, and the guard publishes nothing of the direction. On the
-// sampler's answer only the guard's directions are read here: the sampler read the request of every walk it did
-// not stop, and no batch is sent where the guard needs none, so a node that refuses batches still serves the refresh.
+// unread: the charge then takes the least of the paths, and the guard publishes nothing of the direction. An
+// untruncated sampler walk (bySampler) already ran `_request` or `_legs` itself, so legsRead holds whenever the pool
+// answered any non-zero band, USD word, or leg — including a band-off pool whose output a held-repay venue lends —
+// and no outer batch is sent, keeping nodes that refuse batches working; where a sampler walk read all zero words on a
+// guarded direction (d.heldOut != nil, e.g. an older recorded sampler fixture or a reverted inner read), or where a
+// sampler walk was truncated (bySampler false), pairRequest is read here unless its pair already read.
 func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poolState, dirs []direction,
 	walks []walk, overrides map[common.Address]gethclient.OverrideAccount) ([]pairWords, error) {
 	legs := make([]pairWords, len(dirs))
@@ -357,8 +361,18 @@ func (t *PoolTracker) walksOf(poolAddr string, capGas, base uint64, a *sampleAns
 	var starved, firstStarved bool
 	cool := true
 	for k, sw := range a.Walks {
-		w := walk{curveFee: sw.CurveFeeWad, words: pairWords{band: new(big.Int).SetUint64(sw.BandWad),
-			usdIn: sw.UsdIn, usdOut: sw.UsdOut, legs: sw.Legs, bid: sw.BidWad}, bySampler: true}
+		w := walk{
+			curveFee: sw.CurveFeeWad,
+			words: pairWords{
+				band:   new(big.Int).SetUint64(sw.BandWad),
+				usdIn:  sw.UsdIn,
+				usdOut: sw.UsdOut,
+				legs:   sw.Legs,
+				bid:    sw.BidWad,
+				read:   sampleWordsRead(sw),
+			},
+			bySampler: !sw.Truncated,
+		}
 		first := true
 		for _, sp := range sw.Probes {
 			p := sampled{ask: sp.Ask, used: sp.Used, out: sp.Out, fee: sp.FeeWad, status: statusOf(sp)}
@@ -388,6 +402,23 @@ func (t *PoolTracker) walksOf(poolAddr string, capGas, base uint64, a *sampleAns
 		return nil, fmt.Errorf("%w: a direction's first probe starved at the most cap, %d", ErrRead, capGas)
 	}
 	return walks, nil
+}
+
+// sampleWordsRead reports whether the sampler's request read (`_request` / `_legs`) populated the walk's pair words.
+// FlammSampler returns no separate "read" bit and leaves every request word zero when the read did not run or
+// reverted, whereas a pool with a disabled market band legitimately answers BandWad == 0 alongside non-zero legs or
+// USD words.
+func sampleWordsRead(sw sampleWalk) bool {
+	if slices.Contains(sw.Legs[:], nil) {
+		return false
+	}
+	if sw.BandWad != 0 ||
+		(sw.UsdIn != nil && sw.UsdIn.Sign() > 0) ||
+		(sw.UsdOut != nil && sw.UsdOut.Sign() > 0) ||
+		(sw.BidWad != nil && sw.BidWad.Sign() > 0) {
+		return true
+	}
+	return slices.ContainsFunc(sw.Legs[:], func(l *big.Int) bool { return l.Sign() > 0 })
 }
 
 // statusOf is a sampler probe's status: an answer the sampler priced or clipped that cannot be a fill, or a status
@@ -801,7 +832,7 @@ func (t *PoolTracker) keep(ctx context.Context, calls []eth.BatchCall, keep []fu
 // requestOf is what settle reads of the pool's request: the band (word 10), the USD words (11, 12) and the legs
 // (15-22).
 func requestOf(ret []byte) pairWords {
-	p := pairWords{band: word(ret, 10), usdIn: word(ret, 11), usdOut: word(ret, 12)}
+	p := pairWords{band: word(ret, 10), usdIn: word(ret, 11), usdOut: word(ret, 12), read: true}
 	for k := range p.legs {
 		p.legs[k] = word(ret, 15+k)
 	}

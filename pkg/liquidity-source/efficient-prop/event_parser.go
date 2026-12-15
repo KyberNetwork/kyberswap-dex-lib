@@ -326,9 +326,14 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 	block := new(big.Int).SetUint64(head)
 	for _, f := range p.cfg.Fronts {
 		front := common.HexToAddress(f.Address)
-		// a front whose door hash cannot be read, or on a builder chain whose desk hash is not the config's, is left
-		// out of this learning; the others carry on
+		// a front whose door hash cannot be read, or whose desk hash is not of its build kind (or, on a builder chain,
+		// not the config's), is left out of this learning; the others carry on
 		doorHash, err := p.hashes.door(ctx, f)
+		if err != nil {
+			p.skipFront(f, err)
+			continue
+		}
+		cellHash, err := p.hashes.cell(ctx, f, p.builder)
 		if err != nil {
 			p.skipFront(f, err)
 			continue
@@ -338,13 +343,7 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 			p.skipFront(f, err)
 			continue
 		}
-		var rule deskRule
-		if p.builder {
-			if rule, err = slotRuleOf(ctx, p.hashes, &f); err != nil {
-				p.skipFront(f, err)
-				continue
-			}
-		}
+		rule := deskRule{cellHash: cellHash}
 		// the slot rule's calls, each sent once (several listings, as a desk's under one quote contract per desk,
 		// may share one), and each bound listing's door and call
 		type bound struct {
@@ -408,21 +407,12 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 			if !resp.Result[b.read] {
 				continue
 			}
-			cell, _ := holders[b.read].(*common.Address)
-			if cell == nil {
+			// only the desk's CREATE2 child under the front's validated CELL_CODEHASH
+			s, ok := rule.slots(front, b.b, holders[b.read])
+			if !ok {
 				continue
 			}
-			if p.builder {
-				// the per-desk rule: only the desk's CREATE2 child
-				s, ok := rule.slots(front, b.b, holders[b.read])
-				if !ok {
-					continue
-				}
-				cell = &s.account
-			} else if *cell == (common.Address{}) {
-				continue
-			}
-			l.accounts[*cell] = append(l.accounts[*cell], b.door)
+			l.accounts[s.account] = append(l.accounts[s.account], b.door)
 		}
 	}
 	return l, nil

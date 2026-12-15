@@ -112,6 +112,8 @@ type poolState struct {
 	venues      []liveVenue
 	idleDebt    uint16
 	venueUnread bool
+	swapChecked bool
+	swapVerdict pricerVerdict
 }
 
 // liveVenue is a live venue's record and the actions it allows now (venueActions); actionsOk false: that read
@@ -203,6 +205,17 @@ func (t *PoolTracker) track(ctx context.Context, p entity.Pool,
 		}
 	}
 
+	// A pool without the cheap lane can change its swap hook through a delayed ceremony while paused, whereas an open
+	// cheap lane locks the swap hook for the pool's life; hooks() and lane() are re-read in read() on every refresh so
+	// a pool whose swap hook moved away (or opened the cheap lane) drops out whole here, before any venue or probe read.
+	ok, err := t.checkSwapHook(ctx, se.Factory, st, overrides)
+	if err != nil {
+		return p, err
+	}
+	if !ok {
+		return dark(p, st.block), nil
+	}
+
 	if err := t.readVenues(ctx, p.Address, st, overrides); err != nil {
 		return p, err
 	}
@@ -279,15 +292,39 @@ func (t *PoolTracker) read(ctx context.Context, poolAddr, factory string, n int,
 	return st, nil
 }
 
-// directions applies the gates every routed pair passes: the trade mask, the front check, the pricer's code family
-// and the shape it states, and the kind gate (charges): the pair's live venues are of kinds the chain routes, with
-// gas cells for the pricer's build. The pricer of a pair is the pool's pair hook where its mask names the pair, else
-// the swap hook. A pricer of the everlong shape prices its hook pair only, tokens 0 and 1, which come first.
+// checkSwapHook enforces the pool-level swap-hook gate: the pool's own swap hook must be nonzero, its cheap lane must
+// be off, and its swap hook must be a routed automated hook (not a front).
+func (t *PoolTracker) checkSwapHook(ctx context.Context, factory string, st *poolState,
+	overrides map[common.Address]gethclient.OverrideAccount) (bool, error) {
+	if st.swapChecked {
+		return st.swapVerdict.routed, nil
+	}
+	swapHook := st.hooks.Set.Hook
+	if swapHook == (common.Address{}) || laneVersion(st.lane.LaneConfig) != 0 {
+		st.swapChecked = true
+		return false, nil
+	}
+	v, err := t.judge(ctx, factory, swapHook, st.block, overrides)
+	if err != nil {
+		return false, err
+	}
+	st.swapChecked, st.swapVerdict = true, v
+	return v.routed, nil
+}
+
+// directions applies the per-pair gates on a pool whose swap hook passes the pool-level gate: the trade mask, the
+// pair's pricer (pair hook where its mask names the pair, else the swap hook), the pricer's code family and shape, and
+// the kind gate (charges): the pair's live venues are of kinds the chain routes, with gas cells for the pricer's
+// build. A pricer of the everlong shape prices its hook pair only, tokens 0 and 1, which come first.
 func (t *PoolTracker) directions(ctx context.Context, factory string, n int, st *poolState,
 	overrides map[common.Address]gethclient.OverrideAccount) ([]direction, error) {
-	swapHook, laneOn := st.hooks.Set.Hook, laneVersion(st.lane.LaneConfig) != 0
+	ok, err := t.checkSwapHook(ctx, factory, st, overrides)
+	if err != nil || !ok {
+		return nil, err
+	}
+	swapHook := st.hooks.Set.Hook
 	liveBand := new(big.Int).SetUint64(st.tokens[1].Config.SwapPriceBandWad) // the hook pair's band: token 0 has none
-	verdicts := map[common.Address]pricerVerdict{}
+	verdicts := map[common.Address]pricerVerdict{swapHook: st.swapVerdict}
 	var dirs []direction
 	for i := range n {
 		for j := range n {
@@ -298,14 +335,6 @@ func (t *PoolTracker) directions(ctx context.Context, factory string, n int, st 
 			if i < pairHookTokens && j < pairHookTokens && st.pairHook.Hook != (common.Address{}) &&
 				st.pairHook.Mask.Bit(pairBit(i, j)) == 1 {
 				pricer = st.pairHook.Hook
-			}
-			if pricer == (common.Address{}) {
-				continue
-			}
-			// A front prices the swap hook's pairs of a pool whose cheap lane is on, for good, though the Factory
-			// may delist it: this build routes no pair a front prices, whatever SkipFrontPriced says.
-			if laneOn && pricer == swapHook {
-				continue
 			}
 			v, seen := verdicts[pricer]
 			if !seen {
@@ -333,10 +362,10 @@ func (t *PoolTracker) directions(ctx context.Context, factory string, n int, st 
 	return dirs, nil
 }
 
-// judge reads what the refresh needs of a pricer, once. A pricer the Factory lists is a front, not routed by this
-// build whatever SkipFrontPriced or AnyHook say: that check comes first, before the family and params() reads. A
-// family's pricer is routed under the shape the family states, with the leverage row its params() gives; a pricer
-// of no family has no gas cells and is not routed.
+// judge reads what the refresh needs of a pricer, once. A pricer the Factory lists is a front, never routed by this
+// source whatever AnyHook says: that check comes first, before the family and params() reads. A family's pricer is
+// routed under the shape the family states, with the leverage row its params() gives; a pricer of no family has no gas
+// cells and is not routed.
 func (t *PoolTracker) judge(ctx context.Context, factory string, pricer common.Address, block *big.Int,
 	overrides map[common.Address]gethclient.OverrideAccount) (pricerVerdict, error) {
 	var v pricerVerdict
@@ -345,7 +374,7 @@ func (t *PoolTracker) judge(ctx context.Context, factory string, pricer common.A
 		return v, err
 	}
 	var family int
-	if family, v.routed, err = t.familyOfHook(ctx, pricer, false, block); err != nil || !v.routed {
+	if family, v.routed, err = t.familyOfHook(ctx, pricer, block); err != nil || !v.routed {
 		return v, err
 	}
 	f := t.cfg.families()[family]
@@ -415,27 +444,14 @@ func (t *PoolTracker) isListedFront(ctx context.Context, factory string, hook co
 	return listed, err
 }
 
-// familyOfHook is the configured family `hook`'s code is of (-1: none), and whether it is routed: a configured
-// family's, not a front's. Only a front the Factory lists would be told by the implementation in its ERC-1967 slot,
-// a branch this build never takes, as it routes no front: any pool creator's contract can hold any word there and
-// any bytes in its code, so every other hook is judged by its own code, where a front build does not pass.
-func (t *PoolTracker) familyOfHook(ctx context.Context, hook common.Address, front bool,
-	block *big.Int) (int, bool, error) {
-	code := hook
-	if front {
-		slot, err := t.ethrpcClient.GetETHClient().StorageAt(ctx, hook, erc1967Slot, block)
-		if err != nil {
-			return -1, false, err
-		}
-		if impl := common.BytesToAddress(slot); impl != (common.Address{}) {
-			code = impl
-		}
-	}
-	f, err := t.familyAt(ctx, code, block)
+// familyOfHook is the configured family `hook`'s own runtime code is of (-1: none), and whether it is routed: a
+// configured automated family's, never a front's or a proxy's.
+func (t *PoolTracker) familyOfHook(ctx context.Context, hook common.Address, block *big.Int) (int, bool, error) {
+	f, err := t.familyAt(ctx, hook, block)
 	if err != nil {
 		return -1, false, err
 	}
-	if f >= 0 && (front || !t.cfg.families()[f].Front) {
+	if f >= 0 && !t.cfg.families()[f].Front {
 		return f, true, nil
 	}
 	logger.WithFields(logger.Fields{"dexId": t.cfg.DexID, "hook": hexutil.Encode(hook[:])}).
@@ -573,6 +589,13 @@ func (t *PoolTracker) familyAt(ctx context.Context, a common.Address, block *big
 			"a hook whose code is of no known build: its pairs are not routed until its build and cells are listed")
 	}
 	return f, nil
+}
+
+// isAutomatedHookFamily reports whether code matches a configured automated hook family (not a front, and of a shape
+// this source settles).
+func isAutomatedHookFamily(families []HookFamily, code []byte) bool {
+	f := familyOf(families, code)
+	return f >= 0 && !families[f].Front && families[f].Shape == shapeEverlong
 }
 
 // familyOf is the index of the first family whose hash the code has with that family's immutables zeroed, or -1.

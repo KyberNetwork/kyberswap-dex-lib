@@ -218,11 +218,11 @@ func leastByPath(to, cs []Cell) []Cell {
 }
 
 // readLegs sets the charge's reads from the pool's request for this direction (legs: heldIn, suppliedIn, postedIn,
-// owedIn, then the same of the output), where they read: the band word is not zero. Freed is what the pool frees
-// of the output before a draw, its held, supplied and posted output. PostedIn is whether the input has collateral
-// posted. A repay is certain where the input owes and the venues lending it take repays now (repayOk), and, where
-// one of them holds a minimum position (heldIn), where it is the only one and the debt is past its minimum by the
-// margin (heldRepayOk), as it takes nothing of a partial repay that would leave less.
+// owedIn, then the same of the output), where they read (legsRead, including on a band-off pool where band == 0).
+// Freed is what the pool frees of the output before a draw, its held, supplied and posted output. PostedIn is whether
+// the input has collateral posted. A repay is certain where the input owes and the venues lending it take repays now
+// (repayOk), and, where one of them holds a minimum position (heldIn), where it is the only one and the debt is past
+// its minimum by the margin (heldRepayOk), as it takes nothing of a partial repay that would leave less.
 func (l *Ladder) readLegs(w pairWords, repayOk bool, heldIn *heldRepay) {
 	if !legsRead(w) {
 		return
@@ -246,9 +246,9 @@ func (l *Ladder) readLegs(w pairWords, repayOk bool, heldIn *heldRepay) {
 	}
 }
 
-// legsRead: the request's words read, its band word not zero.
+// legsRead reports whether the request's words were read (including on a band-off pool where band == 0).
 func legsRead(w pairWords) bool {
-	if w.band == nil || w.band.Sign() == 0 {
+	if !w.read || w.band == nil {
 		return false
 	}
 	return !slices.Contains(w.legs[:], nil)

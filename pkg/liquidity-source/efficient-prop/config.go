@@ -275,7 +275,7 @@ func (c *Config) validate() error {
 					ErrInvalidConfig, i, f.Layout, LayoutBuilder)
 			}
 			if h, err := hexutil.Decode(f.CellCodehash); err != nil || len(h) != common.HashLength ||
-				common.BytesToHash(h) == (common.Hash{}) {
+				!builderCellHashes[common.BytesToHash(h)] {
 				return fmt.Errorf("%w: fronts[%d].cellCodehash=%q", ErrInvalidConfig, i, f.CellCodehash)
 			}
 			f.CellCodehash = strings.ToLower(f.CellCodehash)

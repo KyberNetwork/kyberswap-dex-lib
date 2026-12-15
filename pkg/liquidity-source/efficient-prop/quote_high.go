@@ -2,12 +2,13 @@ package efficientprop
 
 import (
 	"math/big"
+	mbits "math/bits"
 
 	"github.com/holiman/uint256"
 )
 
 // The front's ladder, ported to the unit (PropAMMWords.hTotal to hLeft, PropAMMFront's _levelQ and _ladder). A desk
-// (generationCellHashes) answers a 128-bit quote whose high half says, of each side, a hard total in board units of
+// (builderCellHashes/storageCellHashes) answers a 128-bit quote whose high half says, of each side, a hard total in board units of
 // the token the side pays, the share its first tier takes at the side's quoted price, the rungs the rest is split into
 // and the step between them, and its reference: the side's running paid amount as its maker had seen it, rounded up.
 // The front fills a side from its place on that ladder, net of all it has paid past the reference's edge, a whole
@@ -28,6 +29,9 @@ const (
 	ladderPPM = 1_000_000
 	// ladderPriceBits: the front refuses an anchor at or above 2^200 (PRICE_BOUND)
 	ladderPriceBits = 200
+	// sightSlackMs is PropAMMWords.SIGHT_SLACK_MS (4,096 ms), added to MAX_LEAD_MS + AGE_SLACK_MS for the
+	// exponent-cut hold grace (PropAMMLandingCore._left).
+	sightSlackMs uint64 = 4_096
 )
 
 var (
@@ -102,6 +106,22 @@ func highLeft(h uint64, bid bool, filled uint64) uint64 {
 		return t - paid
 	}
 	return 0
+}
+
+// highCut is PropAMMWords.hCut: whether side `bid` of the quote of high half `h` and maker time `ts` (ms) is held at
+// zero on board `b` because the side's last named fill (tag at bits 4-51) lies less than `sightMs` before `ts` and was
+// paid by a quote of a strictly larger exponent (payerExp at bits 247-250 > side exponent at bits 9-12 or 22-25).
+func highCut(h uint64, bid bool, b *big.Int, ts, sightMs uint64) bool {
+	tag := bits(b, 4, 48)
+	end, carry := mbits.Add64(tag, sightMs, 0)
+	if carry == 0 && ts >= end {
+		return false
+	}
+	sideExp := (h >> 22) & 15
+	if bid {
+		sideExp = (h >> 9) & 15
+	}
+	return bits(b, 247, 4) > sideExp
 }
 
 // ladderBook is the fields of PropAMMFront.Book the walk reads: the side's total and its place on it (cursor), the
@@ -299,14 +319,17 @@ func ladderHigh(v DoorView) (uint64, bool) {
 // the ask's depth[3]: base units of the token the side pays), where the view's own words say the same: each side's
 // highLeft of the quote's high half (depth[0]) over the board read beside it (r, the head read's extSloads: the bid's
 // board word 8, the ask's 9, their running amount at bits 52-91) times the board unit of the token the side pays
-// (PropAMMLandingCore._left: 10 to the pair word's board exponent of the other side). ok is false where the view holds
-// no high half (ladderHigh), r was not read, or any of it disagrees: the decode is then not the chain's, and the
-// listing is not quoted.
-func ladderLefts(v DoorView, r rungRead) (left [2]*big.Int, ok bool) {
+// (PropAMMLandingCore._left: 10 to the pair word's board exponent of the other side), held at zero while highCut
+// holds on that side (PropAMMWords.hCut, using the front's sight grace sightMs). When only one side's exponent was
+// cut inside the grace, that side matches doorView's 0 and stays held while the healthy opposite side keeps quoting.
+// ok is false where the view holds no high half (ladderHigh), r was not read, or any of it disagrees: the decode is
+// then not the chain's, and the listing is not quoted.
+func ladderLefts(v DoorView, r rungRead, sightMs uint64) (left [2]*big.Int, ok bool) {
 	h, isLadder := ladderHigh(v)
 	if !isLadder || !r.ok {
 		return left, false
 	}
+	ts := bits(v.Word, 72, 48)
 	for dir := range 2 {
 		bid := sideIsBid(v.PairWord, dir)
 		side, want := 1, v.Depth[3]
@@ -317,8 +340,13 @@ func ladderLefts(v DoorView, r rungRead) (left [2]*big.Int, ok bool) {
 		if !expOK || want == nil || r.board[side] == nil {
 			return [2]*big.Int{}, false
 		}
-		l := new(big.Int).SetUint64(highLeft(h, bid, bits(r.board[side], 52, 40)))
-		l.Mul(l, tenTo(uint64(exp)))
+		var l *big.Int
+		if highCut(h, bid, r.board[side], ts, sightMs) {
+			l = new(big.Int)
+		} else {
+			l = new(big.Int).SetUint64(highLeft(h, bid, bits(r.board[side], 52, 40)))
+			l.Mul(l, tenTo(uint64(exp)))
+		}
 		if l.Cmp(want) != 0 {
 			return [2]*big.Int{}, false
 		}

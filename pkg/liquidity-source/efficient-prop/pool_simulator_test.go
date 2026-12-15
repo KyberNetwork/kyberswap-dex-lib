@@ -156,7 +156,7 @@ func TestSimulatorChordAndEdges(t *testing.T) {
 
 	res, err := calc(sim, simWETH, simUSDC, bi("1500000000000000000"), nil)
 	require.NoError(t, err)
-	assert.Equal(t, "4498500000", res.TokenAmountOut.Amount.String(), "(3000e6 + 5997e6) / 2")
+	assert.Equal(t, "4498499999", res.TokenAmountOut.Amount.String(), "shifted chord: 3000e6 + floor((0.5e18 - 16) * 2997e6 / 1e18)")
 
 	res, err = calc(sim, simWETH, simUSDC, bi("1000000000000000001"), nil)
 	require.NoError(t, err)
@@ -180,7 +180,7 @@ func TestSimulatorQuotesThePointBelowAcrossAConvexSpan(t *testing.T) {
 	c := sim.curves[0]
 	assert.Equal(t, []bool{false, false, false, true}, c.chord)
 
-	for amount, want := range map[int64]int64{150: 100, 250: 190, 350: 345} {
+	for amount, want := range map[int64]int64{150: 100, 250: 190, 350: 330} {
 		res, err := calc(sim, simWETH, simUSDC, big.NewInt(amount), nil)
 		require.NoError(t, err)
 		assert.Equal(t, want, res.TokenAmountOut.Amount.Int64(), "amount %d", amount)
