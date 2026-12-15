@@ -38,3 +38,12 @@ func TestCanSwapToIsEmptyWhileSwapsAreDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestCloneFeeVault(t *testing.T) {
+	v := new(Vault)
+	orig := &PoolSimulator{vault: v, vaultUtils: NewVaultUtils(v)}
+	cloned := orig.CloneState().(*PoolSimulator)
+	require.NotSame(t, v, cloned.vault)
+	require.Same(t, cloned.vault, cloned.vaultUtils.vault)
+	require.Same(t, v, orig.vaultUtils.vault)
+}

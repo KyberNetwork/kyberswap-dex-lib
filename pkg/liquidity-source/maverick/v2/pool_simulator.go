@@ -81,8 +81,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	// scale to AMM Amount 10^18
 	scaledAmountIn := scaleFromAmount(amountIn, p.decimals[tokenInIndex])
 
-	newState := p.state.Clone(true)
-	amountOut, binCrossed, err := swap(newState, scaledAmountIn, tokenInIndex == 0, false)
+	newState := *p.state
+	newState.changedTicks = nil
+	amountOut, binCrossed, err := swap(&newState, scaledAmountIn, tokenInIndex == 0, false)
 	if err != nil {
 		return nil, fmt.Errorf("can not get amount out, err: %w", err)
 	}
@@ -100,9 +101,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		},
 		Gas: GasSwap + GasCrossBin*int64(binCrossed),
 		SwapInfo: maverickSwapInfo{
-			activeTick: newState.ActiveTick,
-			bins:       newState.Bins,
-			ticks:      newState.Ticks,
+			activeTick:   newState.ActiveTick,
+			bins:         newState.Bins,
+			ticks:        newState.Ticks,
+			changedTicks: newState.changedTicks,
 		},
 	}, nil
 }
@@ -122,8 +124,9 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	// scale to AMM Amount 10^18
 	scaledAmountOut := scaleFromAmount(amountOut, p.decimals[tokenOutIndex])
 
-	newState := p.state.Clone(true)
-	amountIn, binCrossed, err := swap(newState, scaledAmountOut, tokenInIndex == 0, true)
+	newState := *p.state
+	newState.changedTicks = nil
+	amountIn, binCrossed, err := swap(&newState, scaledAmountOut, tokenInIndex == 0, true)
 	if err != nil {
 		return nil, fmt.Errorf("can not get amount out, err: %w", err)
 	}
@@ -141,9 +144,10 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		},
 		Gas: GasSwap + GasCrossBin*int64(binCrossed),
 		SwapInfo: maverickSwapInfo{
-			activeTick: newState.ActiveTick,
-			bins:       newState.Bins,
-			ticks:      newState.Ticks,
+			activeTick:   newState.ActiveTick,
+			bins:         newState.Bins,
+			ticks:        newState.Ticks,
+			changedTicks: newState.changedTicks,
 		},
 	}, nil
 }
@@ -171,7 +175,8 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	// Update the primary state values from swap result
 	p.state.ActiveTick = newState.activeTick
 	p.state.Bins = newState.bins
-	p.state.Ticks = newState.ticks
+	p.state.Ticks = maps.Clone(newState.ticks)
+	maps.Copy(p.state.Ticks, newState.changedTicks)
 	if startingTick != p.state.ActiveTick {
 		// moveBins writes into the bins and ticks. The quote that made newState shares them with the pool it
 		// quoted on, so the move must run on copies of them.
@@ -257,7 +262,7 @@ func swapTick(state *MaverickPoolState, delta *Delta, tickLimit int32) (*Delta, 
 	crossedBin := false
 
 	for {
-		if tickData, ok := state.Ticks[activeTick]; ok &&
+		if tickData, ok := state.tick(activeTick); ok &&
 			(tickData.ReserveA.BitLen() > 0 || tickData.ReserveB.BitLen() > 0) {
 			break
 		}
@@ -282,7 +287,7 @@ func swapTick(state *MaverickPoolState, delta *Delta, tickLimit int32) (*Delta, 
 	newDelta := lo.Ternary(delta.ExactOutput, computeSwapExactOut, computeSwapExactIn)(
 		state, delta.Excess, tokenAIn, tickDataFromLiquidity, sqrtPrice)
 
-	// allocateSwapValuesToTick (tick map was shadow-cloned, clone to a new tick)
+	// allocateSwapValuesToTick (writes a copy of the tick to changedTicks)
 	allocateSwapValuesToTick(state, &newDelta, tokenAIn, state.ActiveTick)
 
 	// If there's excess remaining, we need to move to the next tick
@@ -893,7 +898,7 @@ func reserveValue(tickReserve, tickBalance, tickTotalSupply *uint256.Int) *uint2
 }
 
 func getTickDataWithZeroLiquidity(state *MaverickPoolState, tick int32) TickData {
-	tickState, ok := state.Ticks[tick]
+	tickState, ok := state.tick(tick)
 	if !ok {
 		return TickData{
 			CurrentReserveA: big256.U0,
@@ -1068,15 +1073,15 @@ func tickSqrtPriceAndLiquidity(state *MaverickPoolState, tick int32) (sqrtP *uin
 	return sqrtPrice, tickData
 }
 
-// allocateSwapValuesToTick assumes shadow-cloned tick map, cloning to a new tick
+// allocateSwapValuesToTick writes a copy of the tick, with cloned reserves, to changedTicks
 func allocateSwapValuesToTick(state *MaverickPoolState, delta *Delta, tokenAIn bool, tick int32) {
-	tickState, ok := state.Ticks[tick]
+	tickState, ok := state.tick(tick)
 	if !ok {
 		return
 	}
 	reserveA, reserveB := tickState.ReserveA.Clone(), tickState.ReserveB.Clone()
 	tickState.ReserveA, tickState.ReserveB = reserveA, reserveB
-	state.Ticks[tick] = tickState
+	state.setTick(tick, tickState)
 
 	if tokenAIn {
 		reserveA.Add(reserveA, delta.DeltaInBinInternal)

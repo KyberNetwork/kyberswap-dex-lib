@@ -148,6 +148,18 @@ fills, and asserts the round trip. Pass a smaller run count only for a slow simu
 - Pin exact-in values with `testutil.TestCalcAmountOut(t, poolSim, map[idxIn]map[idxOut]map[amtIn]expectedOut)`; an empty expected value means the call must error.
 - Build test simulators from real `entity.Pool` fixtures. Keep fixtures small and current.
 
+#### Tombstone tests
+
+A tombstone test only proves that a one-time change was safe, such as a hash of the old code's output or a sweep over
+every simulator. Afterwards it fails on every intended change and explains nothing.
+
+1. Commit the tombstone test and check that it passes.
+2. Before the PR is merged, remove it in a new commit, with its fixtures, scripts and dependencies. Do not amend the
+   first commit: the PR history keeps the proof.
+3. If it alone covers a behavior, add a small test of that behavior in the removal commit.
+
+Keep tests that state a rule, such as a regression test for a fixed bug or a value taken from the chain.
+
 #### Test data size
 
 This repo is a dependency of several other backend services, so bloated `testdata/` is a cost

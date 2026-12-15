@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 //go:embed sample_pool_data.txt
@@ -42,7 +43,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		samplePath := []string{eth, anchor1, bnt}
 		result, err := poolSim.rateByPath(samplePath, new(big.Int).SetUint64(1000))
 		assert.Nil(t, err)
-		assert.Equal(t, "3899370", result.String())
+		assert.Equal(t, "3899370", result[1].String())
 	})
 
 	t.Run("Test rateByPath can't calc with 0 reserves of pools", func(t *testing.T) {
@@ -69,4 +70,19 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			"0xb8c77482e45f1f44de1745f52c74426c631bdd52"})
 		t.Log(path, err)
 	})
+}
+
+func TestUpdateUsesIntermediateAmount(t *testing.T) {
+	pair := func(a, b string) *entity.Pool {
+		return &entity.Pool{Tokens: []*entity.PoolToken{{Address: a}, {Address: b}}, Reserves: entity.PoolReserves{"1000", "1000"}}
+	}
+	s := PoolSimulator{innerPoolByAnchor: map[string]*entity.Pool{"x": pair("a", "b"), "y": pair("b", "c")}}
+	path := []string{"a", "x", "b", "y", "c"}
+	amounts, err := s.rateByPath(path, big.NewInt(100))
+	if !assert.NoError(t, err) {
+		return
+	}
+	s.UpdateBalance(poolpkg.UpdateBalanceParams{SwapInfo: SwapInfo{ConversionPath: path, amounts: amounts}})
+	assert.Equal(t, entity.PoolReserves{"1100", "910"}, s.innerPoolByAnchor["x"].Reserves)
+	assert.Equal(t, entity.PoolReserves{"1090", "918"}, s.innerPoolByAnchor["y"].Reserves)
 }

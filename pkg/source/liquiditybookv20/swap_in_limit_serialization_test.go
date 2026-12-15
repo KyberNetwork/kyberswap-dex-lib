@@ -14,7 +14,7 @@ import (
 )
 
 // Swap-in limits are not serialized: a decoded simulator walks the bins for every quote and must quote the same as
-// the one it came from, which has learned its limits.
+// the one it came from, which has its limits.
 func TestSwapInLimitAfterMsgpackRoundTrip(t *testing.T) {
 	extra, err := json.Marshal(map[string]any{
 		"rpcBlockTimestamp": 1705345186,

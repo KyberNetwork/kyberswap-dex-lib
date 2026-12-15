@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -131,20 +132,23 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			return &pool.CalcAmountOutResult{}, ErrZero
 		}
 
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: amountOut.ToBig(),
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: adminFee.ToBig(),
-			},
-			Gas: t.gas.Exchange,
-		}, nil
+		b := &calcAmountOutBacking{}
+		b.out = pool.TokenAmount{Token: tokenOut, Amount: big256.ToBigBacked(&b.outBI, &b.outWords, &amountOut)}
+		b.fee = pool.TokenAmount{Token: tokenOut, Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, &adminFee)}
+		b.res = pool.CalcAmountOutResult{TokenAmountOut: &b.out, Fee: &b.fee, Gas: t.gas.Exchange}
+		return &b.res, nil
 	}
 
 	return &pool.CalcAmountOutResult{}, fmt.Errorf("tokenIndexFrom %v or TokenOutIndex %v is not correct", tokenIndexFrom, tokenIndexTo)
+}
+
+// calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one allocation
+// instead of seven.
+type calcAmountOutBacking struct {
+	res                pool.CalcAmountOutResult
+	out, fee           pool.TokenAmount
+	outBI, feeBI       big.Int
+	outWords, feeWords [4]big.Word
 }
 
 func (t *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
