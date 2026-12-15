@@ -79,6 +79,7 @@ const (
 	ExchangeCarbon                      = "carbon"
 	ExchangeClear                       = "clear"
 	ExchangeClearRFQ                    = "clear-rfq"
+	ExchangeClearV2                     = "clear-v2"
 	ExchangeClipper                     = "clipper"
 	ExchangeCloberOB                    = "clober-ob"
 	ExchangeCoinhaneV3ECLP              = "coinhane-v3-eclp"

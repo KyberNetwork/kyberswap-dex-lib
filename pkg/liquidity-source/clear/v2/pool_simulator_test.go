@@ -1,0 +1,226 @@
+package clearv2
+
+import (
+	"math/big"
+	"os"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/goccy/go-json"
+	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+)
+
+// testdata/pools.json: block 26633781 of Ethereum. Base reserve USDC/USDT is as on mainnet (USDC to
+// USDT open, max 108007881729). Meta USDG (0xd09f31..) has its native accountedBalance forced to
+// 5503488652 on a fork, so bLP is over-weight and USDG to bLP is open (max 1494016504). Meta PYUSD
+// is as on mainnet, in balance. Expected values are previewRebalance / maxRebalanceAmountIn at that
+// block (see TestLiveParity).
+const (
+	baseAddr = "0xd1b4d7f6f651c13b687a22fc97b718aad3a0e41d"
+	usdc     = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+	usdt     = "0xdac17f958d2ee523a2206206994597c13d831ec7"
+	usdg     = "0xe343167631d89b6ffc58b88d6b7fb0228795491d"
+	pyusd    = "0x6c3ea9036406852006290770bedfcaba0e23a0e8"
+)
+
+func loadPools(t *testing.T, mutate func(*entity.Pool), staleCheck bool) map[string]*PoolSimulator {
+	raw, err := os.ReadFile("testdata/pools.json")
+	require.NoError(t, err)
+	var eps []entity.Pool
+	require.NoError(t, json.Unmarshal(raw, &eps))
+	baseMap, sims := map[string]pool.IPoolSimulator{}, map[string]*PoolSimulator{}
+	for _, ep := range eps {
+		if mutate != nil {
+			mutate(&ep)
+		}
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: ep, BasePoolMap: baseMap,
+			Opts: pool.FactoryOpts{StaleCheck: staleCheck}})
+		require.NoError(t, err)
+		if sim.b != nil {
+			baseMap[ep.Address] = sim
+		}
+		sims[ep.Address[:8]] = sim
+	}
+	return sims
+}
+
+const (
+	metaUSDG  = "0xd09f31"
+	metaPYUSD = "0x4ff500"
+	baseKey   = "0xd1b4d7"
+)
+
+func TestCalcAmountOut(t *testing.T) {
+	t.Parallel()
+	sims := loadPools(t, nil, false)
+	// "" expects an error: past maxRebalanceAmountIn, or the direction is closed.
+	testutil.TestCalcAmountOut(t, sims[baseKey], map[int]map[int]map[string]string{
+		0: {1: {"1": "1", "1000000": "1000600", "1000000000": "1000600360",
+			"108007881729": "108072725364", "108007881730": "", "1000000000000": ""}},
+		1: {0: {"1000000": ""}},
+	})
+	testutil.TestCalcAmountOut(t, sims[metaUSDG], map[int]map[int]map[string]string{
+		1: {0: {"1": "981168617421", "1000000": "981168617421709702", "1494016504": "1465882107634896224773",
+			"1494016505": "", "1000000000000": ""}},
+		0: {1: {"1000000000000000000": ""}},
+	})
+	// PYUSD is in balance: neither direction is open.
+	testutil.TestCalcAmountOut(t, sims[metaPYUSD], map[int]map[int]map[string]string{
+		0: {1: {"1000000000000000000": ""}}, 1: {0: {"1000000": ""}},
+	})
+}
+
+func TestCalcAmountIn(t *testing.T) {
+	t.Parallel()
+	sims := loadPools(t, nil, false)
+	for _, k := range []string{baseKey, metaUSDG} {
+		testutil.TestCalcAmountIn(t, sims[k])
+	}
+}
+
+func TestCanSwap(t *testing.T) {
+	t.Parallel()
+	sims := loadPools(t, nil, false)
+	require.Equal(t, []string{usdt}, sims[baseKey].CanSwapFrom(usdc))
+	require.Empty(t, sims[baseKey].CanSwapFrom(usdt))
+	require.Equal(t, []string{baseAddr}, sims[metaUSDG].CanSwapFrom(usdg))
+	require.Empty(t, sims[metaUSDG].CanSwapFrom(baseAddr))
+	require.Empty(t, sims[metaPYUSD].CanSwapFrom(pyusd))
+}
+
+// A base-reserve swap moves its NAV per share, so the meta quote must follow it.
+func TestMetaFollowsBase(t *testing.T) {
+	t.Parallel()
+	sims := loadPools(t, nil, false)
+	meta, base := sims[metaUSDG], sims[baseKey]
+	quote := func() *big.Int {
+		res, err := meta.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: usdg, Amount: big.NewInt(1e6)}, TokenOut: baseAddr})
+		require.NoError(t, err)
+		return res.TokenAmountOut.Amount
+	}
+	before := quote()
+	in := pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}
+	res, err := base.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: usdt})
+	require.NoError(t, err)
+	base.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut})
+	// the swap moves base NAV and the net-weighted average redemption price, both inputs of the bLP value
+	require.NotEqual(t, before, quote())
+}
+
+func TestCloneStateIsolation(t *testing.T) {
+	t.Parallel()
+	sims := loadPools(t, nil, false)
+	orig := sims[metaUSDG]
+	want, err := orig.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: usdg, Amount: big.NewInt(1e9)}, TokenOut: baseAddr})
+	require.NoError(t, err)
+
+	cl := orig.CloneState().(*PoolSimulator)
+	in := pool.TokenAmount{Token: usdg, Amount: big.NewInt(1e9)}
+	cl.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *want.TokenAmountOut})
+	// the clone's state moved; the original must not
+	again, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: baseAddr})
+	require.NoError(t, err)
+	require.Equal(t, want.TokenAmountOut.Amount, again.TokenAmountOut.Amount)
+	require.NotEqual(t, orig.Info.Reserves[1].String(), cl.Info.Reserves[1].String())
+	// a clone also owns its base reserve
+	require.NotSame(t, orig.basePool.b, cl.basePool.b)
+}
+
+func TestGates(t *testing.T) {
+	t.Parallel()
+	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}, TokenOut: usdt}
+
+	expired := loadPools(t, func(ep *entity.Pool) {
+		var e Extra
+		require.NoError(t, json.Unmarshal([]byte(ep.Extra), &e))
+		e.Expiry = 1
+		b, _ := json.Marshal(e)
+		ep.Extra = string(b)
+	}, true)
+	_, err := expired[baseKey].CalcAmountOut(in)
+	require.ErrorIs(t, err, ErrStaleOracle)
+	// the indexer runs with StaleCheck off and must not reject on age
+	expiredNoCheck := loadPools(t, func(ep *entity.Pool) {
+		var e Extra
+		require.NoError(t, json.Unmarshal([]byte(ep.Extra), &e))
+		e.Expiry = 1
+		b, _ := json.Marshal(e)
+		ep.Extra = string(b)
+	}, false)
+	_, err = expiredNoCheck[baseKey].CalcAmountOut(in)
+	require.NoError(t, err)
+
+	paused := loadPools(t, func(ep *entity.Pool) {
+		var e Extra
+		require.NoError(t, json.Unmarshal([]byte(ep.Extra), &e))
+		e.Paused = true
+		b, _ := json.Marshal(e)
+		ep.Extra = string(b)
+	}, false)
+	_, err = paused[baseKey].CalcAmountOut(in)
+	require.ErrorIs(t, err, ErrNotTriggered)
+	require.Empty(t, paused[baseKey].CanSwapFrom(usdc))
+
+	// tokenIn 4 bps under its redemption price is above swapSpreadMinBps (3): not priceable
+	depegged := loadPools(t, func(ep *entity.Pool) {
+		var e Extra
+		require.NoError(t, json.Unmarshal([]byte(ep.Extra), &e))
+		if ep.Address == baseAddr {
+			e.Price[0], e.Redemption[0] = bignumber.NewUint256("999600000000000000"), bignumber.NewUint256("1000000000000000000")
+		}
+		b, _ := json.Marshal(e)
+		ep.Extra = string(b)
+	}, false)
+	_, err = depegged[baseKey].CalcAmountOut(in)
+	require.ErrorIs(t, err, ErrNotTriggered)
+}
+
+func TestMetaNeedsBasePool(t *testing.T) {
+	t.Parallel()
+	raw, _ := os.ReadFile("testdata/pools.json")
+	var eps []entity.Pool
+	require.NoError(t, json.Unmarshal(raw, &eps))
+	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: eps[2], BasePoolMap: map[string]pool.IPoolSimulator{}})
+	require.ErrorIs(t, err, ErrInvalidBase)
+}
+
+func TestDecodePoolCreated(t *testing.T) {
+	t.Parallel()
+	factory := common.HexToAddress(liveFactory)
+	reserve := common.HexToAddress(baseAddr)
+	ev := clearABI.Events["NewClearReserve"]
+	for _, tc := range []struct {
+		reserveType uint8
+		tokens      []common.Address
+		basePool    string
+	}{
+		{0, []common.Address{common.HexToAddress(usdc), common.HexToAddress(usdt)}, ""},
+		{1, []common.Address{reserve, common.HexToAddress(usdg)}, baseAddr},
+	} {
+		data, err := ev.Inputs.NonIndexed().Pack(tc.reserveType, common.HexToAddress(pyusd),
+			"n", "s", tc.tokens)
+		require.NoError(t, err)
+		d := NewPoolFactoryDecoder(&Config{DexID: DexType, Factory: liveFactory})
+		p, err := d.DecodePoolCreated(types.Log{Address: factory, Data: data,
+			Topics: []common.Hash{ev.ID, common.BigToHash(big.NewInt(0)), common.BigToHash(big.NewInt(1))}})
+		require.NoError(t, err)
+		require.Len(t, p.Tokens, 2)
+		require.Equal(t, DexType, p.Exchange)
+		var se StaticExtra
+		if p.StaticExtra != "" {
+			require.NoError(t, json.Unmarshal([]byte(p.StaticExtra), &se))
+		}
+		require.Equal(t, tc.basePool, se.BasePool)
+		if tc.basePool == "" {
+			require.NotContains(t, p.StaticExtra, "basePool", "the router tells base from meta by this key")
+		}
+	}
+}
