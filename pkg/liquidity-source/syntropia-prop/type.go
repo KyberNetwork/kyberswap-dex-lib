@@ -11,6 +11,10 @@ import (
 type Extra struct {
 	orderbook.Extra
 	Expiry int64 `json:"e"`
+	// DecayMax (millionths of the output) is the fee added by the last DecayWindow seconds before
+	// Expiry, ramping up linearly. Pools stored without them quote no decay.
+	DecayMax    uint16 `json:"dm,omitempty"`
+	DecayWindow uint8  `json:"dw,omitempty"`
 }
 
 type StaticExtra struct {
