@@ -179,7 +179,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amtOut.ToBig()},
 		Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: bignumber.ZeroBI},
-		Gas:            defaultGas,
+		Gas:            p.gas(),
 	}, nil
 }
 
@@ -224,7 +224,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	res := &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: param.TokenIn, Amount: hi.ToBig()},
 		Fee:           &pool.TokenAmount{Token: param.TokenIn, Amount: bignumber.ZeroBI},
-		Gas:           defaultGas,
+		Gas:           p.gas(),
 	}
 	if remaining != nil {
 		res.RemainingTokenAmountOut = &pool.TokenAmount{Token: param.TokenAmountOut.Token, Amount: remaining}
@@ -289,4 +289,11 @@ func (p *PoolSimulator) engine() engine {
 		return p.b
 	}
 	return p.m
+}
+
+func (p *PoolSimulator) gas() int64 {
+	if p.m != nil {
+		return metaGas
+	}
+	return baseGas
 }

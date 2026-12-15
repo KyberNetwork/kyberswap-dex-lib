@@ -224,3 +224,17 @@ func TestDecodePoolCreated(t *testing.T) {
 		}
 	}
 }
+
+// A second swap in the same block sees the first: filling the cap leaves nothing to rebalance.
+func TestSecondSwapSeesFirst(t *testing.T) {
+	t.Parallel()
+	base := loadPools(t, nil, false)[baseKey]
+	in := pool.TokenAmount{Token: usdc, Amount: big.NewInt(108007881729)} // maxRebalanceAmountIn
+	res, err := base.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: usdt})
+	require.NoError(t, err)
+	base.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut})
+	_, err = base.CalcAmountOut(pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}, TokenOut: usdt})
+	require.Error(t, err)
+	require.Empty(t, base.CanSwapFrom(usdc))
+}

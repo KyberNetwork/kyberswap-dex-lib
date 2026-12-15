@@ -5,8 +5,11 @@ import "errors"
 const (
 	DexType = "clear-v2"
 
-	// defaultGas is the mean gas_used of rebalanceSwap through the executor (see NOTES).
-	defaultGas = 150_000
+	// Mean gas_used of the rebalanceSwap call itself, from Tenderly simulations of the executor:
+	// base 174705 (USDC to USDT) and 155802 (USDT to USDC); meta 399855 (USDG to bLP) and 383400
+	// (bLP to USDG). A meta reserve also reads the base reserve and the oracle.
+	baseGas = 165_253
+	metaGas = 391_627
 
 	// reserveTypeMeta is ClearReserveFactory.ReserveType.META_RESERVE.
 	reserveTypeMeta = 1
