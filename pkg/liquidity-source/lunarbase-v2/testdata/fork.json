@@ -1,0 +1,484 @@
+[
+  {
+    "label": "partner",
+    "rawPairs": {
+      "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE": [
+        "167401099158214498641980415152943684574674476969594634699452033144154255109",
+        "0",
+        "12",
+        "10"
+      ]
+    },
+    "snapshots": {
+      "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE": {
+        "curve": {
+          "gEqPpm": "1000",
+          "gImbPpm": "2000",
+          "qMaxBps": "5000",
+          "sMaxBps": "5000",
+          "dMinBps": "25",
+          "dMaxBps": "4975"
+        },
+        "oracle": {
+          "price": "650123456000000000000",
+          "validThroughBlock": "139489039",
+          "bidRetreatPpm": "161600",
+          "askRetreatPpm": "80800"
+        },
+        "principalCash": "1000000000000000000000",
+        "principalTargetBps": "300000",
+        "cash": {
+          "balance": "1000000000000000000000",
+          "treasuryFees": "0",
+          "partnerFees": "0",
+          "escrowedAssets": "0",
+          "lp": {
+            "claimLiability": "0",
+            "claimLiabilityRemainder": "0",
+            "weightedYieldRateBps": "100000000000000000000000000",
+            "lastAccruedAt": "1797245222"
+          }
+        },
+        "base": {
+          "balance": "100000000000000000000",
+          "treasuryFees": "0",
+          "partnerFees": "0",
+          "escrowedAssets": "0",
+          "lp": {
+            "claimLiability": "0",
+            "claimLiabilityRemainder": "0",
+            "weightedYieldRateBps": "0",
+            "lastAccruedAt": "0"
+          }
+        },
+        "cashPartner": {
+          "active": true,
+          "sharePpm": "500000",
+          "markupPpm": "10000",
+          "remainder": "0",
+          "cumulativeFees": "0"
+        },
+        "basePartner": {
+          "active": true,
+          "sharePpm": "500000",
+          "markupPpm": "1500",
+          "remainder": "0",
+          "cumulativeFees": "0"
+        },
+        "lanePaused": false,
+        "corePaused": false,
+        "feeMultiplier": "1"
+      }
+    },
+    "ctx": {
+      "blockNumber": "139489029",
+      "timestamp": "1797337502"
+    },
+    "cash": "0x55d398326f99059fF775485246999027B3197955",
+    "whitelisted": true,
+    "cases": [
+      {
+        "market": "BNB",
+        "side": "Bid",
+        "mode": "ExactIn",
+        "amount": "10000000000000000",
+        "expected": "5352954005840000000",
+        "paid": "10000000000000000",
+        "received": "5352954005840000000",
+        "fee": "81346697432000000",
+        "treasury": "16334351832000000",
+        "remainder": "0"
+      },
+      {
+        "market": "BNB",
+        "side": "Bid",
+        "mode": "ExactOut",
+        "amount": "5000000000000000000",
+        "expected": "9340636953997864",
+        "paid": "9340636953997864",
+        "received": "5000000000000000000",
+        "fee": "75982996811902234",
+        "treasury": "15257325034158191",
+        "remainder": "500000"
+      },
+      {
+        "market": "BNB",
+        "side": "Ask",
+        "mode": "ExactIn",
+        "amount": "5000000000000000000",
+        "expected": "7073506658387244",
+        "paid": "5000000000000000000",
+        "received": "7073506658387244",
+        "fee": "28205607800319",
+        "treasury": "17595347812738",
+        "remainder": "0"
+      },
+      {
+        "market": "BNB",
+        "side": "Ask",
+        "mode": "ExactOut",
+        "amount": "10000000000000000",
+        "expected": "7068629806224000000",
+        "paid": "7068629806224000000",
+        "received": "10000000000000000",
+        "fee": "39875000000000",
+        "treasury": "24875000000000",
+        "remainder": "0"
+      }
+    ]
+  },
+  {
+    "label": "standard",
+    "rawPairs": {
+      "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE": [
+        "210136713802937891600742114004893478342269926566037767466905591778246684416",
+        "0",
+        "12",
+        "10"
+      ],
+      "0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c": [
+        "115339776388732929035197660848497721272045216490250463164077282960781215821568",
+        "2",
+        "12",
+        "10"
+      ],
+      "0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436": [
+        "210136713802937891600742114004893478342269926566037767466905591778246684416",
+        "1",
+        "12",
+        "10"
+      ]
+    },
+    "snapshots": {
+      "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE": {
+        "curve": {
+          "gEqPpm": "1000",
+          "gImbPpm": "2000",
+          "qMaxBps": "5000",
+          "sMaxBps": "5000",
+          "dMinBps": "25",
+          "dMaxBps": "4975"
+        },
+        "oracle": {
+          "price": "650123456000000000000",
+          "validThroughBlock": "139489034",
+          "bidRetreatPpm": "202400",
+          "askRetreatPpm": "100800"
+        },
+        "principalCash": "1000000000000000000000",
+        "principalTargetBps": "300000",
+        "cash": {
+          "balance": "1000000000000000000000",
+          "treasuryFees": "0",
+          "partnerFees": "0",
+          "escrowedAssets": "0",
+          "lp": {
+            "claimLiability": "0",
+            "claimLiabilityRemainder": "0",
+            "weightedYieldRateBps": "100000000000000000000000000",
+            "lastAccruedAt": "1797245222"
+          }
+        },
+        "base": {
+          "balance": "100000000000000000000",
+          "treasuryFees": "0",
+          "partnerFees": "0",
+          "escrowedAssets": "0",
+          "lp": {
+            "claimLiability": "0",
+            "claimLiabilityRemainder": "0",
+            "weightedYieldRateBps": "0",
+            "lastAccruedAt": "0"
+          }
+        },
+        "cashPartner": {
+          "active": false,
+          "sharePpm": "0",
+          "markupPpm": "0",
+          "remainder": "0",
+          "cumulativeFees": "0"
+        },
+        "basePartner": {
+          "active": false,
+          "sharePpm": "0",
+          "markupPpm": "0",
+          "remainder": "0",
+          "cumulativeFees": "0"
+        },
+        "lanePaused": false,
+        "corePaused": false,
+        "feeMultiplier": "1"
+      },
+      "0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c": {
+        "curve": {
+          "gEqPpm": "1000",
+          "gImbPpm": "2000",
+          "qMaxBps": "5000",
+          "sMaxBps": "5000",
+          "dMinBps": "25",
+          "dMaxBps": "4975"
+        },
+        "oracle": {
+          "price": "95000123456000000000000",
+          "validThroughBlock": "139489034",
+          "bidRetreatPpm": "260800",
+          "askRetreatPpm": "163200"
+        },
+        "principalCash": "1000000000000000000000",
+        "principalTargetBps": "300000",
+        "cash": {
+          "balance": "1000000000000000000000",
+          "treasuryFees": "0",
+          "partnerFees": "0",
+          "escrowedAssets": "0",
+          "lp": {
+            "claimLiability": "0",
+            "claimLiabilityRemainder": "0",
+            "weightedYieldRateBps": "100000000000000000000000000",
+            "lastAccruedAt": "1797245222"
+          }
+        },
+        "base": {
+          "balance": "2000000000000000000",
+          "treasuryFees": "0",
+          "partnerFees": "0",
+          "escrowedAssets": "0",
+          "lp": {
+            "claimLiability": "0",
+            "claimLiabilityRemainder": "0",
+            "weightedYieldRateBps": "0",
+            "lastAccruedAt": "0"
+          }
+        },
+        "cashPartner": {
+          "active": false,
+          "sharePpm": "0",
+          "markupPpm": "0",
+          "remainder": "0",
+          "cumulativeFees": "0"
+        },
+        "basePartner": {
+          "active": false,
+          "sharePpm": "0",
+          "markupPpm": "0",
+          "remainder": "0",
+          "cumulativeFees": "0"
+        },
+        "lanePaused": false,
+        "corePaused": false,
+        "feeMultiplier": "1"
+      },
+      "0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436": {
+        "curve": {
+          "gEqPpm": "1000",
+          "gImbPpm": "2000",
+          "qMaxBps": "5000",
+          "sMaxBps": "5000",
+          "dMinBps": "25",
+          "dMaxBps": "4975"
+        },
+        "oracle": {
+          "price": "180123456000000000000",
+          "validThroughBlock": "139489034",
+          "bidRetreatPpm": "190400",
+          "askRetreatPpm": "94400"
+        },
+        "principalCash": "1000000000000000000000",
+        "principalTargetBps": "300000",
+        "cash": {
+          "balance": "1000000000000000000000",
+          "treasuryFees": "0",
+          "partnerFees": "0",
+          "escrowedAssets": "0",
+          "lp": {
+            "claimLiability": "0",
+            "claimLiabilityRemainder": "0",
+            "weightedYieldRateBps": "100000000000000000000000000",
+            "lastAccruedAt": "1797245222"
+          }
+        },
+        "base": {
+          "balance": "20000000000000000000",
+          "treasuryFees": "0",
+          "partnerFees": "0",
+          "escrowedAssets": "0",
+          "lp": {
+            "claimLiability": "0",
+            "claimLiabilityRemainder": "0",
+            "weightedYieldRateBps": "0",
+            "lastAccruedAt": "0"
+          }
+        },
+        "cashPartner": {
+          "active": false,
+          "sharePpm": "0",
+          "markupPpm": "0",
+          "remainder": "0",
+          "cumulativeFees": "0"
+        },
+        "basePartner": {
+          "active": false,
+          "sharePpm": "0",
+          "markupPpm": "0",
+          "remainder": "0",
+          "cumulativeFees": "0"
+        },
+        "lanePaused": false,
+        "corePaused": false,
+        "feeMultiplier": "1"
+      }
+    },
+    "ctx": {
+      "blockNumber": "139489024",
+      "timestamp": "1797337500"
+    },
+    "cash": "0x55d398326f99059fF775485246999027B3197955",
+    "whitelisted": false,
+    "cases": [
+      {
+        "market": "BNB",
+        "side": "Bid",
+        "mode": "ExactIn",
+        "amount": "10000000000000000",
+        "expected": "5152715981392000000",
+        "paid": "10000000000000000",
+        "received": "5152715981392000000",
+        "fee": "0",
+        "treasury": "32668703664000000",
+        "remainder": "0"
+      },
+      {
+        "market": "BNB",
+        "side": "Bid",
+        "mode": "ExactOut",
+        "amount": "5000000000000000000",
+        "expected": "9703620416992703",
+        "paid": "9703620416992703",
+        "received": "5000000000000000000",
+        "fee": "0",
+        "treasury": "31700469987067472",
+        "remainder": "0"
+      },
+      {
+        "market": "BNB",
+        "side": "Ask",
+        "mode": "ExactIn",
+        "amount": "5000000000000000000",
+        "expected": "6955164433992440",
+        "paid": "5000000000000000000",
+        "received": "6955164433992440",
+        "fee": "0",
+        "treasury": "34601943059112",
+        "remainder": "0"
+      },
+      {
+        "market": "BNB",
+        "side": "Ask",
+        "mode": "ExactOut",
+        "amount": "10000000000000000",
+        "expected": "7188902645584000000",
+        "paid": "7188902645584000000",
+        "received": "10000000000000000",
+        "fee": "0",
+        "treasury": "49750000000000",
+        "remainder": "0"
+      },
+      {
+        "market": "BTCB",
+        "side": "Bid",
+        "mode": "ExactIn",
+        "amount": "100000000000000",
+        "expected": "6974671563830880000",
+        "paid": "100000000000000",
+        "received": "6974671563830880000",
+        "fee": "0",
+        "treasury": "47737562036640000",
+        "remainder": "0"
+      },
+      {
+        "market": "BTCB",
+        "side": "Bid",
+        "mode": "ExactOut",
+        "amount": "5000000000000000000",
+        "expected": "71687963429403",
+        "paid": "71687963429403",
+        "received": "5000000000000000000",
+        "fee": "0",
+        "treasury": "34222086014915053",
+        "remainder": "0"
+      },
+      {
+        "market": "BTCB",
+        "side": "Ask",
+        "mode": "ExactIn",
+        "amount": "5000000000000000000",
+        "expected": "45054474330285",
+        "paid": "5000000000000000000",
+        "received": "45054474330285",
+        "fee": "0",
+        "treasury": "224146009793",
+        "remainder": "0"
+      },
+      {
+        "market": "BTCB",
+        "side": "Ask",
+        "mode": "ExactOut",
+        "amount": "100000000000000",
+        "expected": "11097676921821280000",
+        "paid": "11097676921821280000",
+        "received": "100000000000000",
+        "fee": "0",
+        "treasury": "497500000000",
+        "remainder": "0"
+      },
+      {
+        "market": "NVDAB",
+        "side": "Bid",
+        "mode": "ExactIn",
+        "amount": "10000000000000000",
+        "expected": "1449228296112000000",
+        "paid": "10000000000000000",
+        "received": "1449228296112000000",
+        "fee": "0",
+        "treasury": "9051203664000000",
+        "remainder": "0"
+      },
+      {
+        "market": "NVDAB",
+        "side": "Bid",
+        "mode": "ExactOut",
+        "amount": "5000000000000000000",
+        "expected": "34501120447441136",
+        "paid": "34501120447441136",
+        "received": "5000000000000000000",
+        "fee": "0",
+        "treasury": "31227666780598452",
+        "remainder": "0"
+      },
+      {
+        "market": "NVDAB",
+        "side": "Ask",
+        "mode": "ExactIn",
+        "amount": "5000000000000000000",
+        "expected": "25249563601136965",
+        "paid": "5000000000000000000",
+        "received": "25249563601136965",
+        "fee": "0",
+        "treasury": "125616578915656",
+        "remainder": "0"
+      },
+      {
+        "market": "NVDAB",
+        "side": "Ask",
+        "mode": "ExactOut",
+        "amount": "10000000000000000",
+        "expected": "1980232244400000000",
+        "paid": "1980232244400000000",
+        "received": "10000000000000000",
+        "fee": "0",
+        "treasury": "49750000000000",
+        "remainder": "0"
+      }
+    ]
+  }
+]

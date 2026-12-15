@@ -200,6 +200,7 @@ const (
 	ExchangeLO1inch                     = "lo1inch"
 	ExchangeLoopLiquid                  = "loop-liquid"
 	ExchangeLunarBase                   = "lunarbase"
+	ExchangeLunarBaseV2                 = "lunarbase-v2"
 	ExchangeLunya                       = "lunya"
 	ExchangeLunyaFun                    = "lunya-fun"
 	ExchangeMakerLido                   = "lido"

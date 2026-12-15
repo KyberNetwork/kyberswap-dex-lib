@@ -135,6 +135,7 @@ import (
 	listastake "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lista/stake"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/litepsm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lunarbase"
+	lunarbasev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lunarbase-v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lunya"
 	lunyafun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lunya-fun"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/machima"
@@ -513,6 +514,7 @@ type Types struct {
 	SpireHyperCoreProp         string
 	LiquidityParty             string
 	LunarBase                  string
+	LunarBaseV2                string
 	FrxUSD                     string
 	Elfomofi                   string
 	EtherfiLiquid              string
@@ -797,6 +799,7 @@ var (
 		SpireHyperCoreProp:         spirehypercoreprop.DexType,
 		LiquidityParty:             liquidityparty.DexType,
 		LunarBase:                  lunarbase.DexType,
+		LunarBaseV2:                lunarbasev2.DexType,
 		FrxUSD:                     frxusd.DexType,
 		Elfomofi:                   elfomofi.DexType,
 		EtherfiLiquid:              liquid.DexType,
