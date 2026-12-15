@@ -33,11 +33,12 @@ type State struct {
 	Shares [maxTokens]ShareBalance `json:"shares"`
 }
 type Extra struct {
-	State            State  `json:"state"`
-	CapturedAtMs     int64  `json:"capturedAtMs,omitempty"`
-	BlockTimestamp   uint64 `json:"blockTimestamp,omitempty"`
-	BlockTimeMs      int64  `json:"blockTimeMs,omitempty"`
-	MaxSnapshotAgeMs int64  `json:"maxSnapshotAgeMs,omitempty"`
+	State                  State  `json:"state"`
+	CapturedAtMs           int64  `json:"capturedAtMs,omitempty"`
+	BlockTimestamp         uint64 `json:"blockTimestamp,omitempty"`
+	BlockTimeMs            int64  `json:"blockTimeMs,omitempty"`
+	MaxSnapshotAgeMs       int64  `json:"maxSnapshotAgeMs,omitempty"`
+	OutputBalanceBufferBps int64  `json:"outputBalanceBufferBps,omitempty"`
 }
 
 type MetaInfo struct {
@@ -64,5 +65,6 @@ type SwapInfo struct {
 	InputUnits, OutputUnits     uint256.Int
 	QuoteBlock                  uint64 `json:"quoteBlock"`
 	SnapshotAgeMs               int64  `json:"snapshotAgeMs"`
+	freshOutflowDelta           uint256.Int
 }
 type Fraction struct{ Numerator, Denominator uint256.Int }

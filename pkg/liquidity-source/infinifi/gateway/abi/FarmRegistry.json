@@ -1,0 +1,9 @@
+[
+  {
+    "type": "function",
+    "name": "isFarm",
+    "inputs": [{ "name": "_farm", "type": "address", "internalType": "address" }],
+    "outputs": [{ "name": "", "type": "bool", "internalType": "bool" }],
+    "stateMutability": "view"
+  }
+]

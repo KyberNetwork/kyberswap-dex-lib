@@ -31,7 +31,11 @@ func AsIPoolSim(sim any) IPoolSim {
 	if u, ok := sim.(IPoolSim); ok {
 		return u
 	}
-	return legacyAdapter{IPoolSimulator: sim.(IPoolSimulator)}
+	a := legacyAdapter{IPoolSimulator: sim.(IPoolSimulator)}
+	if meta, ok := sim.(basePoolAccess); ok {
+		return legacyMetaAdapter{a, meta}
+	}
+	return a
 }
 
 // legacyAdapter exposes a legacy big.Int IPoolSimulator as IPoolSim. Each uint256 call converts to big.Int, calls
@@ -65,7 +69,7 @@ func (a legacyAdapter) CloneState() IPoolSim {
 	if cloned == nil {
 		return nil
 	}
-	return legacyAdapter{IPoolSimulator: cloned}
+	return AsIPoolSim(cloned)
 }
 
 func (a legacyAdapter) UpdateState(params UpdateStateParams) {
@@ -194,4 +198,21 @@ func SwapInfoFee(swapInfo any) TokenAmount {
 		return *info.Fee
 	}
 	return TokenAmount{Amount: new(big.Int)}
+}
+
+type legacyMetaAdapter struct {
+	legacyAdapter
+	basePoolAccess
+}
+
+// UnwrapPoolSim returns the original simulator for optional interface checks.
+func UnwrapPoolSim(sim IPoolSim) any {
+	switch a := sim.(type) {
+	case legacyAdapter:
+		return a.IPoolSimulator
+	case legacyMetaAdapter:
+		return a.IPoolSimulator
+	default:
+		return sim
+	}
 }

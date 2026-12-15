@@ -62,7 +62,7 @@ type SwapLimitBig interface {
 // MergeSwapLimits combines a simulator's snapshot into shared limits without
 // mutating either snapshot's integers. Values must be non-nil and remain read-only.
 func MergeSwapLimits(limits map[string]*uint256.Int, simulator IPoolSim) {
-	policy, hasPolicy := simulator.(ISwapLimitMergePolicy)
+	policy, hasPolicy := UnwrapPoolSim(simulator).(ISwapLimitMergePolicy)
 	for key, value := range simulator.CalcLimit() {
 		old, exists := limits[key]
 		useMin := hasPolicy && policy.GetLimitMergePolicy(key) == SwapLimitMergeMin

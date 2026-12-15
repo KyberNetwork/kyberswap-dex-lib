@@ -92,6 +92,7 @@ func (h *StaticFeeHook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswap
 		DeltaSpecified:   beforeSwapDelta(params, swappingForClanker, h.ProtocolFee),
 		DeltaUnspecified: new(uint256.Int),
 		SwapFee:          lo.Ternary(swappingForClanker, h.PairedFee, h.ClankerFee),
+		Gas:              hookGas,
 	}, nil
 }
 

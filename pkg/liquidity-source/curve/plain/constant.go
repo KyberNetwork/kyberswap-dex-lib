@@ -38,6 +38,7 @@ var (
 	ErrInvalidStoredRates           = errors.New("invalid stored rates")
 	ErrInvalidNumToken              = errors.New("invalid number of token")
 	ErrInvalidAValue                = errors.New("invalid A value")
+	ErrInvalidAPrecision            = errors.New("invalid A precision")
 	ErrZero                         = errors.New("zero")
 	ErrOverflow                     = errors.New("uint256 overflow")
 	ErrBalancesMustMatchMultipliers = errors.New("balances must match multipliers")

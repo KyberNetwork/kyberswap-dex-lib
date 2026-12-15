@@ -2,6 +2,7 @@ package balancerv1
 
 import (
 	"errors"
+	"maps"
 	"math/big"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -135,28 +136,27 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.totalAmountsIn[params.TokenAmountIn.Token] = newTotalAmountIn
 }
 
-// CloneState copies the maps UpdateBalance writes into, and the fee. The uint256 values are cloned too,
-// so a later write through a pointer cannot reach the original.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
-	cloned := *s
-	cloned.records = make(map[string]Record, len(s.records))
-	for k, v := range s.records {
-		cloned.records[k] = v
+// CanSwapTo lists no tokens while public swaps are off: every swap then fails, with ErrSwapNotPublic (or
+// ErrNotBound first, for an unbound token).
+func (s *PoolSimulator) CanSwapTo(address string) []string {
+	if !s.publicSwap {
+		return nil
 	}
-	cloned.totalAmountsIn = cloneUint256Map(s.totalAmountsIn)
-	cloned.maxTotalAmountsIn = cloneUint256Map(s.maxTotalAmountsIn)
-	if s.swapFee != nil {
-		cloned.swapFee = s.swapFee.Clone()
-	}
-	return &cloned
+	return s.Pool.CanSwapTo(address)
 }
 
-func cloneUint256Map(m map[string]*uint256.Int) map[string]*uint256.Int {
-	out := make(map[string]*uint256.Int, len(m))
-	for k, v := range m {
-		out[k] = v.Clone()
-	}
-	return out
+func (s *PoolSimulator) CanSwapFrom(address string) []string {
+	return s.CanSwapTo(address)
+}
+
+// CloneState copies what UpdateBalance writes: it stores new entries in records and totalAmountsIn and never
+// changes a number in place (BAdd and BSub return new ones), so copies of the two maps are enough. Without it,
+// the generic clone fallback copied the whole simulator by reflection.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.records = maps.Clone(s.records)
+	cloned.totalAmountsIn = maps.Clone(s.totalAmountsIn)
+	return &cloned
 }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {

@@ -35,6 +35,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bedrock/unieth"
 	beetsss "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/beets-ss"
 	biconomyprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/biconomy-prop"
+	boltprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bolt-prop"
 	bouncetech "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bounce-tech"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/brownfi"
 	btrprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/btr-prop"
@@ -101,6 +102,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/frxusd"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth"
 	sfrxethconvertor "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth-convertor"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fxsave"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/gblin"
 	genericarm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/generic-arm"
 	genericsimplerate "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/generic-simple-rate"
@@ -149,6 +151,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/mimswap"
 	miromigrator "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/miro-migrator"
 	mkrsky "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/mkr-sky"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/monolith"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/mooniswap"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nabla"
 	nadfun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nad-fun"
@@ -174,6 +177,7 @@ import (
 	rangev3weighted "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/range/weighted"
 	_ "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/range/weighted/lazy"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/renzo/ezeth"
+	rhammprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/rhamm-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ringswap"
 	_ "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ringswap/lazy"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/rocketpool/reth"
@@ -184,6 +188,7 @@ import (
 	solidlyv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/solidly-v2"
 	someswapv1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/someswap/v1"
 	someswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/someswap/v2"
+	spirehypercoreprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/spire-hypercore-prop"
 	spireprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/spire-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/staderethx"
 	stonkbrokersfunv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/stonkbrokers-fun/v2"
@@ -194,12 +199,14 @@ import (
 	syncswapv2classic "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/syncswapv2/classic"
 	syncswapv2stable "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/syncswapv2/stable"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/synthereum"
+	syntropiaprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/syntropia-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/tessera"
 	thogprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/thog-prop"
 	tidefiprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/tidefi-prop"
 	umbraedamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/umbrae/damm"
 	umbraedlmm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/umbrae/dlmm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool"
+	unipoolv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3"
 	uniswaplo "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/lo"
 	uniswapv1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v1"
 	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
@@ -348,6 +355,7 @@ type Types struct {
 	Integral                   string
 	Fxdx                       string
 	UniPool                    string
+	UniPoolV3                  string
 	UniswapV1                  string
 	UniswapV2                  string
 	QuickPerps                 string
@@ -454,6 +462,7 @@ type Types struct {
 	HyperAMM                   string
 	Ghost                      string
 	MimSwap                    string
+	Monolith                   string
 	Mooniswap                  string
 	InfinityPools              string
 	Brownfi                    string
@@ -499,6 +508,7 @@ type Types struct {
 	UmbraeDlmm                 string
 	LiquidCore                 string
 	USCoreProp                 string
+	SpireHyperCoreProp         string
 	LiquidityParty             string
 	LunarBase                  string
 	FrxUSD                     string
@@ -523,12 +533,16 @@ type Types struct {
 	BounceTech                 string
 	AltFun                     string
 	FlywheelFun                string
+	FxSave                     string
 	Prop1010                   string
 	OneInchAqua                string
 	DopplerAMM                 string
 	BiconomyProp               string
 	DaikonProp                 string
 	EfraProp                   string
+	SyntropiaProp              string
+	RhammProp                  string
+	BoltProp                   string
 	FermiProp                  string
 	Machima                    string
 	MetronomeSwap              string
@@ -624,6 +638,7 @@ var (
 		Integral:                   integral.DexTypeIntegral,
 		Fxdx:                       fxdx.DexTypeFxdx,
 		UniPool:                    unipool.DexType,
+		UniPoolV3:                  unipoolv3.DexType,
 		UniswapV1:                  uniswapv1.DexType,
 		UniswapV2:                  uniswapv2.DexType,
 		QuickPerps:                 quickperps.DexTypeQuickperps,
@@ -726,6 +741,7 @@ var (
 		HyperAMM:                   hyperamm.DexType,
 		Ghost:                      ghost.DexType,
 		MimSwap:                    mimswap.DexType,
+		Monolith:                   monolith.DexType,
 		Mooniswap:                  mooniswap.DexType,
 		InfinityPools:              infinitypools.DexType,
 		Brownfi:                    brownfi.DexType,
@@ -775,6 +791,7 @@ var (
 		UmbraeDlmm:                 umbraedlmm.DexType,
 		LiquidCore:                 liquidcore.DexType,
 		USCoreProp:                 uscoreprop.DexType,
+		SpireHyperCoreProp:         spirehypercoreprop.DexType,
 		LiquidityParty:             liquidityparty.DexType,
 		LunarBase:                  lunarbase.DexType,
 		FrxUSD:                     frxusd.DexType,
@@ -799,12 +816,16 @@ var (
 		BounceTech:                 bouncetech.DexType,
 		AltFun:                     altfun.DexType,
 		FlywheelFun:                flywheelfun.DexType,
+		FxSave:                     fxsave.DexType,
 		Prop1010:                   prop1010.DexType,
 		OneInchAqua:                oneinchaqua.DexType,
 		DopplerAMM:                 doppleramm.DexType,
 		BiconomyProp:               biconomyprop.DexType,
 		DaikonProp:                 daikonprop.DexType,
 		EfraProp:                   efraprop.DexType,
+		SyntropiaProp:              syntropiaprop.DexType,
+		RhammProp:                  rhammprop.DexType,
+		BoltProp:                   boltprop.DexType,
 		FermiProp:                  valueobject.ExchangeFermiProp,
 		Machima:                    machima.DexType,
 		MetronomeSwap:              metronomeswap.DexType,

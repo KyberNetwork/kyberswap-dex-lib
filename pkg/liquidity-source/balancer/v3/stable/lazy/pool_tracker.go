@@ -204,7 +204,7 @@ func buildPoolState(
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
 
-	if rpcRes.IsPoolDisabled || extra.IsRisky || !shared.IsHookSupported(staticExtra.HookType) {
+	if rpcRes.IsPoolDisabled || extra.IsRisky || !shared.IsHookSupported(staticExtra.HookType) || staticExtra.HasUnreviewedRateProvider {
 		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	} else {
 		p.Reserves = lo.Map(rpcRes.PoolData.BalancesRaw, func(v *big.Int, _ int) string { return v.String() })

@@ -81,10 +81,18 @@ The factory honours `FactoryParams.Opts.StaleCheck`:
 
 `CalcAmountOut` equals the contract's `makerQuoteExactInput` at the quote block,
 including share rounding and the caps a read-only quote applies (90% of each
-inventory cap). `SwapInfo` carries the post-swap balances; `UpdateBalance`
-applies them without recomputing and `CloneState` copies all mutable state, so a
-route can visit the pool more than once. A failed quote changes nothing and
-leaves the pool's other pairs quotable.
+inventory cap), plus an output-balance safety headroom (`outputBalanceBufferBps`,
+default 200 bp / 2% of the snapshot output balance, evaluated at zero quote age).
+Keeping routing below 100% of `Balances[output]` prevents `TRANSFER_FAILED`
+reverts in `swapWithExtraFees` / `makerSwapExactInput` when a fresh price push
+removes age widening or the output token price ticks down between quote and
+settlement. `State.QuoteExactInput*`, `State.QuoteExecution`, and `State.Limits`
+retain exact contract parity without the routing headroom. `SwapInfo` carries
+the post-swap balances; `UpdateBalance` applies them without recomputing and
+`CloneState` copies all mutable state (preserving the snapshot output-balance
+floor and carried zero-age outflow across multi-leg routes), so a route can
+visit the pool more than once. A
+failed quote changes nothing and leaves the pool's other pairs quotable.
 
 Two settlement adjustments are outside `CalcAmountOut`:
 
@@ -117,13 +125,25 @@ Two settlement adjustments are outside `CalcAmountOut`:
 categories: averages of the `swapWithExtraFees` frame in simulated router
 transactions on Monad (ranges 270,713–275,413 and 538,985–597,354).
 
+### On-chain transient quote cache (`preheatMakerQuote`)
+
+Routers that call `makerQuoteExactInput(address,address,uint256)` (`0xa42b1498`)
+before `swapWithExtraFees` (`0xee744696`) in the same transaction can call
+`preheatMakerQuote(address tokenIn, address tokenOut)` (`0x52ae6d1f`) once per
+pair (or use `makerQuoteExactInputCached(address,address,uint256)`, `0xc7124e5b`)
+to populate ThogAMM's EIP-1153 transient cache. That reduces subsequent on-chain
+`makerQuoteExactInput` calls on the warmed pair from ~220–298k gas to ~20–36k
+gas and cuts the following swap's portfolio-scan cost as well.
+
 ## Configuration
 
 `proxy` and `poolId` are required. A zero selects the default for the rest:
 `blockTimeMs` 300 (block interval used to estimate the quote block),
 `maxSnapshotAgeMs` 15000 (oldest snapshot a routing quote may use),
-`requestTimeoutMs` 2000 (deadline of one refresh attempt), and `disableLens`
-false (true reads through Multicall3 only).
+`requestTimeoutMs` 2000 (deadline of one refresh attempt),
+`outputBalanceBufferBps` 200 (2% output-balance headroom reserved below
+physical inventory for routing quotes), and `disableLens` false (true reads
+through Multicall3 only).
 
 ## Tests
 

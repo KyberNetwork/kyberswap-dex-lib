@@ -1,8 +1,6 @@
 package meta
 
 import (
-	"time"
-
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/holiman/uint256"
 
@@ -56,7 +54,7 @@ func (t *PoolSimulator) _get_D(xp []*uint256.Int, a *uint256.Int) (*uint256.Int,
 
 func (t *PoolSimulator) _A() *uint256.Int {
 	t1, a1 := t.FutureATime, t.FutureA
-	now := time.Now().Unix()
+	now := t.unixNow()
 	if t1 <= now {
 		return a1
 	}
@@ -97,7 +95,7 @@ func (t *PoolSimulator) _get_y(
 	}
 	var nCoins = uint256.NewInt(uint64(numTokens))
 	a := t._A()
-	d, err := t._get_D(xp, a)
+	d, err := t.currentD(xp, a)
 	if err != nil {
 		return nil, err
 	}
@@ -245,6 +243,7 @@ func (t *PoolSimulator) GetDyUnderlying(i int, j int, _dx *uint256.Int) (*uint25
 }
 
 func (t *PoolSimulator) Exchange(i int, j int, dx *uint256.Int) (*uint256.Int, error) {
+	defer t.cacheD()
 	nCoins := len(t.Info.Tokens)
 	vPrice, _, err := t.basePool.GetVirtualPrice()
 	if err != nil {
@@ -284,6 +283,7 @@ func (t *PoolSimulator) Exchange(i int, j int, dx *uint256.Int) (*uint256.Int, e
 }
 
 func (t *PoolSimulator) ExchangeUnderlying(i int, j int, dx *uint256.Int) (*uint256.Int, error) {
+	defer t.cacheD()
 	nCoins := len(t.Info.Tokens)
 	maxCoins := nCoins - 1
 	baseNCoins := len(t.basePool.GetInfo().Tokens)

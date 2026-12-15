@@ -2,7 +2,6 @@ package plain
 
 import (
 	"errors"
-	"time"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/holiman/uint256"
@@ -17,7 +16,7 @@ import (
 func (t *PoolSimulator) _A() *uint256.Int {
 	var t1 = t.extra.FutureATime
 	var a1 = t.extra.FutureA
-	var now = time.Now().Unix()
+	var now = t.unixNow()
 	if t1 > now {
 		var t0 = t.extra.InitialATime
 		var a0 = t.extra.InitialA
@@ -183,7 +182,7 @@ func (t *PoolSimulator) getY(
 	if dCached != nil {
 		d.Set(dCached)
 	} else {
-		err := t.getD(xp, a, &d)
+		err := t.currentD(xp, a, &d)
 		if err != nil {
 			return err
 		}
@@ -445,7 +444,7 @@ func (t *PoolSimulator) CalculateWithdrawOneCoinU256(
 	var amp = t._A()
 	var xp = xpMem(t.extra.RateMultipliers, t.balances())
 	var D0, newY, newYD uint256.Int
-	err := t.getD(xp, amp, &D0)
+	err := t.currentD(xp, amp, &D0)
 	if err != nil {
 		return err
 	}
@@ -493,7 +492,7 @@ func (t *PoolSimulator) CalculateTokenAmountU256(
 	var numTokens = len(t.Info.Tokens)
 	var a = t._A()
 	var d0, d1, d2 uint256.Int
-	err := t.get_D_mem(t.extra.RateMultipliers, t.balances(), a, &d0)
+	err := t.currentD(xpMem(t.extra.RateMultipliers, t.balances()), a, &d0)
 	if err != nil {
 		return err
 	}
@@ -555,7 +554,7 @@ func (t *PoolSimulator) AddLiquidityU256(amounts []uint256.Int) (*uint256.Int, e
 		old_balances[i].Set(t.Info.Reserves[i])
 	}
 	var D0, D1, D2 uint256.Int
-	err := t.get_D_mem(t.extra.RateMultipliers, old_balances, amp, &D0)
+	err := t.currentD(xpMem(t.extra.RateMultipliers, old_balances), amp, &D0)
 	if err != nil {
 		return nil, err
 	}
@@ -599,6 +598,7 @@ func (t *PoolSimulator) AddLiquidityU256(amounts []uint256.Int) (*uint256.Int, e
 		mint_amount.Set(&D1)
 	}
 	t.LpSupply.Add(&t.LpSupply, &mint_amount)
+	t.cacheD()
 	return &mint_amount, nil
 }
 
@@ -609,7 +609,7 @@ func (t *PoolSimulator) ApplyAddLiquidity(amounts, feeAmounts []uint256.Int, min
 	}
 
 	t.LpSupply.Add(&t.LpSupply, mintAmount)
-
+	t.cacheD()
 	return nil
 }
 
@@ -621,12 +621,14 @@ func (t *PoolSimulator) RemoveLiquidityOneCoinU256(tokenAmount *uint256.Int, i i
 	}
 	t.Info.Reserves[i].Sub(t.Info.Reserves[i], number.Add(&dy, number.Div(number.Mul(&dyFee, t.extra.AdminFee), FeeDenominator)))
 	t.LpSupply.Sub(&t.LpSupply, tokenAmount)
+	t.cacheD()
 	return &dy, nil
 }
 
 func (t *PoolSimulator) ApplyRemoveLiquidityOneCoinU256(i int, tokenAmount, dy, dyFee *uint256.Int) error {
 	t.Info.Reserves[i].Sub(t.Info.Reserves[i], number.Add(dy, number.Div(number.Mul(dyFee, t.extra.AdminFee), FeeDenominator)))
 	t.LpSupply.Sub(&t.LpSupply, tokenAmount)
+	t.cacheD()
 	return nil
 }
 
@@ -636,7 +638,7 @@ func (t *PoolSimulator) GetVirtualPriceU256(vPrice, D *uint256.Int) error {
 	}
 	var xp = xpMem(t.extra.RateMultipliers, t.balances())
 	var A = t._A()
-	var err = t.getD(xp, A, D)
+	var err = t.currentD(xp, A, D)
 	if err != nil {
 		return err
 	}

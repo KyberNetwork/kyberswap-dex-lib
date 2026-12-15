@@ -163,7 +163,10 @@ func SamplePointsU256(p entity.Pool, dir int, currentInputReserve, currentOutput
 
 	nearCap := EstimateNearCapacityAmountU256(prevLadder, prevOutputReserve, currentOutputReserve)
 	if nearCap == nil {
-		return firstProbePointsU256(p, dir), nil
+		if dir < 0 || dir >= len(p.Tokens) {
+			return nil, nil
+		}
+		return BuildNoKneePointsU256(p.Tokens[dir].Decimals, EstimateFarthestProbedAmountU256(prevLadder, prevOutputReserve, currentOutputReserve))
 	}
 
 	grid, err := BuildSamplePointsFromU256(nearCap, SampleSize)
@@ -318,4 +321,21 @@ func CollectLadderU256(points []*uint256.Int, results []*uint256.Int) []Point {
 		pts = append(pts, Point{amt.Float64(), out.Float64()})
 	}
 	return pts
+}
+
+// BuildNoKneePointsU256 extends the sweep by at most another decimalsSweepSteps.
+func BuildNoKneePointsU256(decimals uint8, farthest *uint256.Int) ([]*uint256.Int, error) {
+	points := BuildDecimalsSweepU256(decimals)
+	if len(points) == 0 || farthest == nil || farthest.IsZero() {
+		return points, nil
+	}
+	var ceil uint256.Int
+	if !powOverflowU256(&ceil, decimalsSweepStepMultiplier, decimalsSweepSteps) {
+		return nil, ErrOverflow
+	}
+	if _, overflow := ceil.MulOverflow(&ceil, points[len(points)-1]); overflow {
+		return nil, ErrOverflow
+	}
+	points = appendClampedU256(points, farthest, &ceil)
+	return withGrowthCanariesU256(points, farthest, &ceil)
 }

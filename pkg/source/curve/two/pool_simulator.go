@@ -272,12 +272,12 @@ func (t *PoolSimulator) Swap(
 		return nil, nil, 0, err
 	}
 	return &pool.TokenAmount{
-		Token:  tokenOut,
-		Amount: amountOut,
-	}, &pool.TokenAmount{
-		Token:  tokenOut,
-		Amount: bignumber.ZeroBI,
-	}, t.gas.Exchange, nil
+			Token:  tokenOut,
+			Amount: amountOut,
+		}, &pool.TokenAmount{
+			Token:  tokenOut,
+			Amount: bignumber.ZeroBI,
+		}, t.gas.Exchange, nil
 }
 
 // GetDy returns the amount out (after fee) for swapping dx of coin i to coin j, and the fee rate (10**10 = 100%).

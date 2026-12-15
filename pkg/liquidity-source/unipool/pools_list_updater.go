@@ -2,6 +2,7 @@ package unipool
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 	"time"
 
@@ -26,10 +27,13 @@ type (
 	}
 )
 
-var _ = poollist.RegisterFactoryCE(DexType, NewPoolsListUpdater)
+var _ = poollist.RegisterFactoryCE1(DexType, NewPoolsListUpdater)
 
-func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client) *PoolsListUpdater {
-	return &PoolsListUpdater{config: cfg, ethrpcClient: ethrpcClient}
+func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolsListUpdater, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	return &PoolsListUpdater{config: cfg, ethrpcClient: ethrpcClient}, nil
 }
 
 func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
@@ -49,7 +53,11 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		logger.WithFields(logger.Fields{"dex_id": dexID, "err": err}).Warn("getOffset failed")
 	}
 
-	batchSize := u.getBatchSize(allPairsLength, u.config.NewPoolLimit, offset)
+	limit := u.config.NewPoolLimit
+	if limit <= 0 {
+		limit = defaultNewPoolLimit
+	}
+	batchSize := u.getBatchSize(allPairsLength, limit, offset)
 
 	pairAddresses, err := u.listPairAddresses(ctx, offset, batchSize)
 	if err != nil {
@@ -105,8 +113,10 @@ func (u *PoolsListUpdater) getOffset(metadataBytes []byte) (int, error) {
 	return m.Offset, nil
 }
 
+// listPairAddresses returns the pairs at [offset, offset+batchSize), every index below getAllPairsLength. A read
+// that fails, or a zero address, fails the page: the offset only moves past pairs that were listed.
 func (u *PoolsListUpdater) listPairAddresses(ctx context.Context, offset, batchSize int) ([]common.Address, error) {
-	results := make([]common.Address, batchSize)
+	pairs := make([]common.Address, batchSize)
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	for i := range batchSize {
 		req.AddCall(&ethrpc.Call{
@@ -114,19 +124,15 @@ func (u *PoolsListUpdater) listPairAddresses(ctx context.Context, offset, batchS
 			Target: u.config.FactoryAddress,
 			Method: factoryMethodGetPairAtIndex,
 			Params: []any{big.NewInt(int64(offset + i))},
-		}, []any{&results[i]})
+		}, []any{&pairs[i]})
 	}
-	resp, err := req.TryAggregate()
-	if err != nil {
+	if _, err := req.Aggregate(); err != nil {
 		return nil, err
 	}
-
-	pairs := make([]common.Address, 0, batchSize)
-	for i, ok := range resp.Result {
-		if !ok {
-			continue
+	for i, pair := range pairs {
+		if pair == (common.Address{}) {
+			return nil, fmt.Errorf("%w: no pair at index %d", ErrInvalidPair, offset+i)
 		}
-		pairs = append(pairs, results[i])
 	}
 	return pairs, nil
 }

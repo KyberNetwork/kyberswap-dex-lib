@@ -24,6 +24,11 @@ type Vault struct {
 	MaxUSDFAmounts  map[string]*big.Int `json:"maxUsdfAmounts"`
 	TokenWeights    map[string]*big.Int `json:"tokenWeights"`
 
+	// TokenBalances is the vault's own record of its balance, used by _transferIn; Balances is the real ERC20 balance
+	// paid out by _transferOut. They differ once tokens leave the vault outside of swap, e.g. through upgradeVault.
+	TokenBalances map[string]*big.Int `json:"tokenBalances"`
+	Balances      map[string]*big.Int `json:"balances"`
+
 	PriceFeedAddress common.Address  `json:"-"`
 	PriceFeed        *VaultPriceFeed `json:"priceFeed"`
 
@@ -45,6 +50,8 @@ func NewVault() *Vault {
 		USDFAmounts:     make(map[string]*big.Int),
 		MaxUSDFAmounts:  make(map[string]*big.Int),
 		TokenWeights:    make(map[string]*big.Int),
+		TokenBalances:   make(map[string]*big.Int),
+		Balances:        make(map[string]*big.Int),
 	}
 }
 
@@ -71,8 +78,11 @@ const (
 	vaultMethodUSDFAmounts     = "usdfAmounts"
 	vaultMethodMaxUSDFAmounts  = "maxUsdfAmounts"
 	vaultMethodTokenWeights    = "tokenWeights"
+	vaultMethodTokenBalances   = "tokenBalances"
 
 	vaultMethodFeeUtils = "feeUtils"
+
+	erc20MethodBalanceOf = "balanceOf"
 )
 
 func (v *Vault) GetMinPrice(token string) (*big.Int, error) {
@@ -117,6 +127,54 @@ func (v *Vault) GetTargetUSDFAmount(token string) *big.Int {
 	weight := v.TokenWeights[token]
 
 	return new(big.Int).Div(new(big.Int).Mul(weight, supply), v.TotalTokenWeights)
+}
+
+// hasBalances reports whether both balances are known for the token. Pool state stored before these fields existed,
+// or a failed balanceOf read, leaves them nil; the simulator must then behave as it did without them.
+func (v *Vault) hasBalances(token string) bool {
+	return v.TokenBalances[token] != nil && v.Balances[token] != nil
+}
+
+// TransferInAmount returns the amount the vault's _transferIn credits for amount sent to it: the balance growth over
+// the vault's own record, tokenBalances.
+func (v *Vault) TransferInAmount(token string, amount *big.Int) (*big.Int, error) {
+	if !v.hasBalances(token) {
+		return amount, nil
+	}
+
+	nextBalance := new(big.Int).Add(v.Balances[token], amount)
+
+	switch nextBalance.Cmp(v.TokenBalances[token]) {
+	case -1:
+		return nil, ErrVaultTransferInUnderflow
+	case 0:
+		return nil, ErrVaultInvalidAmountIn
+	}
+
+	return new(big.Int).Sub(nextBalance, v.TokenBalances[token]), nil
+}
+
+// TransferIn records amount received by the vault and returns the amount its _transferIn credits.
+func (v *Vault) TransferIn(token string, amount *big.Int) (*big.Int, error) {
+	amountIn, err := v.TransferInAmount(token, amount)
+	if err != nil || !v.hasBalances(token) {
+		return amountIn, err
+	}
+
+	v.Balances[token] = new(big.Int).Add(v.Balances[token], amount)
+	v.TokenBalances[token] = v.Balances[token]
+
+	return amountIn, nil
+}
+
+// TransferOut records amount paid out by the vault's _transferOut, which re-syncs tokenBalances to the real balance.
+func (v *Vault) TransferOut(token string, amount *big.Int) {
+	if !v.hasBalances(token) {
+		return
+	}
+
+	v.Balances[token] = new(big.Int).Sub(v.Balances[token], amount)
+	v.TokenBalances[token] = v.Balances[token]
 }
 
 func (v *Vault) IncreaseUSDFAmount(token string, amount *big.Int) {

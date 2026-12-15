@@ -1,9 +1,10 @@
 package ozlimitorder
 
 import (
+	"github.com/holiman/uint256"
+
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
-	"github.com/holiman/uint256"
 )
 
 // fillGas is the extra gas of the hook's afterSwap when a swap crosses a limit order: it removes that order's

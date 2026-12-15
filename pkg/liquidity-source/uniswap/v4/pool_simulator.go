@@ -18,6 +18,7 @@ import (
 	sharedv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -59,6 +60,7 @@ type PoolSimulator struct {
 	// (slot0.lpFee, or the pool's SwapFee while the protocol fee is off).
 	protocolFee uint32
 	lpFee       FeeAmount
+	taxHandler  tokentax.Handler
 }
 
 var _ = pool.RegisterFactory(DexType, func(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -161,13 +163,24 @@ func newPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID, stale
 		fewWrapperIdx: fewWrapperIdx,
 		protocolFee:   protocolFee,
 		lpFee:         lpFee,
+		taxHandler:    tokentax.NewHandler(extra.TaxInfo),
 	}
-	p.tokens = p.computeTokens()
-	p.canSwapTo = make(map[string][]string, len(p.tokens))
-	for _, token := range p.tokens {
-		p.canSwapTo[token] = p.computeCanSwapTo(token)
-	}
+	p.initTokenLists()
 	return p, nil
+}
+
+// initTokenLists populates p.tokens and p.canSwapTo. canSwapTo is built into a
+// local map and published only at the end because computeCanSwapTo calls
+// CanSwapTo for wrap tokens, which must still compute rather than read a
+// half-built map while the cache is being populated.
+func (p *PoolSimulator) initTokenLists() {
+	p.tokens = p.computeTokens()
+	p.canSwapTo = nil
+	canSwapTo := make(map[string][]string, len(p.tokens))
+	for _, token := range p.tokens {
+		canSwapTo[token] = p.computeCanSwapTo(token)
+	}
+	p.canSwapTo = canSwapTo
 }
 
 // arcNativeScale is the 1e12 decimals gap of valueobject's arcNativeDecimalsScale, for uint256 math.
@@ -180,7 +193,7 @@ func (p *PoolSimulator) hookSwaps() bool {
 }
 
 // CalcAmtOut is CalcAmountOut with uint256 amounts, including the BeforeSwap and AfterSwap hook terms.
-func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	originalTokenIn, originalTokenOut := params.TokenAmountIn.Token, params.TokenOut
 	amountIn := params.TokenAmountIn.Amount
 	var wrapAdditionalGas int64
@@ -217,6 +230,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 		unwrapIdx = p.fewWrapperIdx
 	}
 
+	specified := amountIn
 	zeroForOne := p.GetTokenIndex(tokenIn) == 0
 	var beforeSwapResult *BeforeSwapResult
 	var afterSwapResult *AfterSwapResult
@@ -230,6 +244,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 			ZeroForOne:      zeroForOne,
 			AmountSpecified: new(uint256.Int).Set(&amountIn),
 			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+			Tick:            p.V3Pool.TickCurrent,
 		}); err != nil {
 			return nil, fmt.Errorf("[BeforeSwap] %w", err)
 		} else if err = ValidateBeforeSwapResult(beforeSwapResult); err != nil {
@@ -264,10 +279,12 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 				ZeroForOne:      zeroForOne,
 				AmountSpecified: new(uint256.Int).Set(&amountIn),
 				SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+				Tick:            p.V3Pool.TickCurrent,
 			},
-			AmountIn:         new(uint256.Int).Set(&amountIn),
-			AmountOut:        new(uint256.Int).Set(&swapResult.TokenAmountOut.Amount),
-			BeforeSwapResult: beforeSwapResult,
+			AmountIn:          new(uint256.Int).Set(&amountIn),
+			AmountOut:         new(uint256.Int).Set(&swapResult.TokenAmountOut.Amount),
+			RemainingAmountIn: &swapResult.RemainingTokenAmountIn.Amount,
+			BeforeSwapResult:  beforeSwapResult,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("[AfterSwap] %w", err)
@@ -300,6 +317,9 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}
 	if outOverflow {
 		return nil, uniswapv3.ErrOverflow
+	}
+	if specified.BitLen() > 127 || amountOut.BitLen() > 127 {
+		return nil, ErrAmountExceedsInt128
 	}
 	if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
 		p.wrapNativeU256(amountOut)
@@ -393,7 +413,7 @@ func (p *PoolSimulator) withSwapFee(fee FeeAmount) *uniswapv3.PoolSimulator {
 
 // CalcAmtIn reverses exact-in with uint256 amounts: hooks get CalcOut=false and must invert their exact-in
 // fees, not simulate on-chain exact-out, since the swap is always executed exact-in.
-func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+func (p *PoolSimulator) calcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	originalTokenOut, originalTokenIn := params.TokenAmountOut.Token, params.TokenIn
 	amountOut := params.TokenAmountOut.Amount
 	var wrapAdditionalGas int64
@@ -436,6 +456,7 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 		}
 	}
 
+	specified := amountOut
 	zeroForOne := p.GetTokenIndex(tokenOut) == 1
 	var beforeSwapResult *BeforeSwapResult
 	var afterSwapResult *AfterSwapResult
@@ -447,6 +468,7 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 			ZeroForOne:      zeroForOne,
 			AmountSpecified: new(uint256.Int).Set(&amountOut),
 			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+			Tick:            p.V3Pool.TickCurrent,
 		}); err != nil {
 			return nil, fmt.Errorf("[BeforeSwap] %w", err)
 		} else if err = ValidateBeforeSwapResult(beforeSwapResult); err != nil {
@@ -482,6 +504,7 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 				ZeroForOne:      zeroForOne,
 				AmountSpecified: new(uint256.Int).Set(&amountOut),
 				SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+				Tick:            p.V3Pool.TickCurrent,
 			},
 			AmountIn:         new(uint256.Int).Set(&swapResult.TokenAmountIn.Amount),
 			AmountOut:        new(uint256.Int).Set(&amountOut),
@@ -515,6 +538,9 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	if inOverflow {
 		return nil, uniswapv3.ErrOverflow
 	}
+	if specified.BitLen() > 127 || amountIn.BitLen() > 127 {
+		return nil, ErrAmountExceedsInt128
+	}
 	if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] {
 		p.wrapNativeU256(amountIn)
 		inNeg = inNeg && !amountIn.IsZero() // big.Int Quo truncates a small negative to zero
@@ -531,9 +557,14 @@ func (p *PoolSimulator) CanSwapFrom(address string) []string {
 }
 
 // CanSwapTo returns a slice shared with the simulator and its clones: callers must not modify it.
+//
+// canSwapTo holds every token in p.tokens, so a miss when the map is populated
+// means address is neither a pool token nor an unwrap token of one (for which
+// computeCanSwapTo returns nil, guarded by TestCanSwapToMapIsComplete). A nil
+// map (e.g. a msgpack-decoded simulator) falls back to computing per call.
 func (p *PoolSimulator) CanSwapTo(address string) []string {
-	if tokens, ok := p.canSwapTo[address]; ok {
-		return tokens
+	if p.canSwapTo != nil {
+		return p.canSwapTo[address]
 	}
 	return p.computeCanSwapTo(address)
 }
@@ -646,6 +677,12 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		p.fewReserves[v4SwapInfo.FewIdx] = new(uint256.Int).Set(v4SwapInfo.FewReserve)
 	}
 	params.SwapInfo = v4SwapInfo.PoolSwapInfo
+	if v4SwapInfo.EffectiveAmountIn != nil {
+		params.TokenAmountIn.Amount.SetFromBig(v4SwapInfo.EffectiveAmountIn)
+	}
+	if v4SwapInfo.GrossAmountOut != nil {
+		params.TokenAmountOut.Amount.SetFromBig(v4SwapInfo.GrossAmountOut)
+	}
 
 	// p.PoolSimulator tracks reserves at each currency's real on-chain decimals (see
 	// NewPoolSimulator); TokenAmountIn/Out here are in the wrapped-native address's decimals
@@ -747,7 +784,8 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		HookAddress:       p.staticExtra.HooksAddress,
 		HookData:          p.hook.GetHookData(),
 		PriceLimit:        priceLimit,
-		PoolManager:       p.poolManager(),
+		PoolManager:       poolManagerOf(p.staticExtra, p.chainID),
+		BuyTaxed:          p.taxHandler.HasBuyTax(tokenOut),
 		TokenWrapMetadata: wrapMetadata,
 
 		TicksBasedStateBlock: p.StateBlockMeta(),
@@ -762,15 +800,4 @@ func (s *PoolSimulator) SwapReceiveNativeIn(tokenIn, tokenOut string, _ valueobj
 func (s *PoolSimulator) SwapReturnNativeOut(tokenIn, tokenOut string, _ valueobject.ChainID) bool {
 	meta := s.GetMetaInfo(tokenIn, tokenOut).(PoolMetaInfo)
 	return meta.TokenOut == NativeTokenAddress
-}
-
-// poolManager is the pool's own manager, else the official one for the chain, else nil.
-func (p *PoolSimulator) poolManager() *common.Address {
-	if p.staticExtra.PoolManager != nil {
-		return p.staticExtra.PoolManager
-	}
-	if pm, ok := PoolManager[p.chainID]; ok {
-		return &pm
-	}
-	return nil
 }

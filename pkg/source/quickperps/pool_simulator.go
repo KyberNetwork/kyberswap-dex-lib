@@ -96,6 +96,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	vault.USDQAmounts = maps.Clone(p.vault.USDQAmounts)
 	vault.PoolAmounts = maps.Clone(p.vault.PoolAmounts)
 	cloned.vault = &vault
+	cloned.vaultUtils = NewVaultUtils(&vault)
 	return &cloned
 }
 
@@ -120,6 +121,11 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 func (p *PoolSimulator) CanSwapFrom(address string) []string { return p.CanSwapTo(address) }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
+	// With swaps disabled, the vault lists no tokens: every swap fails with ErrVaultSwapsNotEnabled.
+	if !p.vault.IsSwapEnabled {
+		return nil
+	}
+
 	whitelistedTokens := p.vault.WhitelistedTokens
 
 	isTokenExists := false

@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
+	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -132,6 +133,9 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if outOverflow {
 		return nil, uniswapv3.ErrOverflow
 	}
+	if amountIn.BitLen() > 127 || amountOut.BitLen() > 127 {
+		return nil, uniswapv4.ErrAmountExceedsInt128
+	}
 	if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
 		if p.chainID == valueobject.ChainIDArc {
 			amountOut.Div(amountOut, arcNativeScale)
@@ -157,6 +161,7 @@ func (p *PoolSimulator) calcAmtOutHooked(tokenIn, tokenOut string, amountIn uint
 		CalcOut:         true,
 		ZeroForOne:      zeroForOne,
 		AmountSpecified: new(uint256.Int).Set(&amountIn),
+		SqrtPriceX96:    &p.V3Pool.SqrtRatioX96, Tick: p.V3Pool.TickCurrent,
 	}); err != nil {
 		return nil, nil, nil, fmt.Errorf("[BeforeSwap] %w", err)
 	} else if err = ValidateBeforeSwapResult(beforeSwapResult); err != nil {
@@ -195,11 +200,17 @@ func (p *PoolSimulator) calcAmtOutHooked(tokenIn, tokenOut string, amountIn uint
 		return nil, nil, nil, err
 	}
 
-	if afterSwapResult, err = p.hook.AfterSwap(&AfterSwapParams{
+	var remaining *uint256.Int
+	if swapResult.RemainingTokenAmountIn != nil {
+		remaining = &swapResult.RemainingTokenAmountIn.Amount
+	}
+	if afterSwapResult, err = p.hook.AfterSwap(&AfterSwapParams{RemainingAmountIn: remaining,
+		Tick: p.V3Pool.TickCurrent, NextTick: swapResult.SwapInfo.(PoolSwapInfo).NextStateTickCurrent, TickSpacing: int(p.staticExtra.TickSpacing),
 		BeforeSwapParams: &BeforeSwapParams{
 			CalcOut:         true,
 			ZeroForOne:      zeroForOne,
 			AmountSpecified: new(uint256.Int).Set(&amountIn),
+			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96, Tick: p.V3Pool.TickCurrent,
 		},
 		AmountIn:  new(uint256.Int).Set(&amountIn),
 		AmountOut: new(uint256.Int).Set(&swapResult.TokenAmountOut.Amount),
@@ -260,6 +271,9 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	if inOverflow {
 		return nil, uniswapv3.ErrOverflow
 	}
+	if amountOut.BitLen() > 127 || amountIn.BitLen() > 127 {
+		return nil, uniswapv4.ErrAmountExceedsInt128
+	}
 	if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] &&
 		p.chainID == valueobject.ChainIDArc {
 		amountIn.Div(amountIn, arcNativeScale)
@@ -284,6 +298,7 @@ func (p *PoolSimulator) calcAmtInHooked(tokenIn, tokenOut string, amountOut uint
 		CalcOut:         false,
 		ZeroForOne:      zeroForOne,
 		AmountSpecified: new(uint256.Int).Set(&amountOut),
+		SqrtPriceX96:    &p.V3Pool.SqrtRatioX96, Tick: p.V3Pool.TickCurrent,
 	}); err != nil {
 		return nil, nil, nil, fmt.Errorf("[BeforeSwap] %w", err)
 	} else if err = ValidateBeforeSwapResult(beforeSwapResult); err != nil {
@@ -325,10 +340,12 @@ func (p *PoolSimulator) calcAmtInHooked(tokenIn, tokenOut string, amountOut uint
 	}
 
 	if afterSwapResult, err = p.hook.AfterSwap(&AfterSwapParams{
+		Tick: p.V3Pool.TickCurrent, NextTick: swapResult.SwapInfo.(PoolSwapInfo).NextStateTickCurrent, TickSpacing: int(p.staticExtra.TickSpacing),
 		BeforeSwapParams: &BeforeSwapParams{
 			CalcOut:         false,
 			ZeroForOne:      zeroForOne,
 			AmountSpecified: new(uint256.Int).Set(&amountOut),
+			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96, Tick: p.V3Pool.TickCurrent,
 		},
 		AmountIn:  new(uint256.Int).Set(&swapResult.TokenAmountIn.Amount),
 		AmountOut: new(uint256.Int).Set(&amountOut),

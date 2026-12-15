@@ -220,6 +220,14 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
+// CloneState copies only the reserves slice: UpdateBalance replaces its elements with new values
+// and writes nothing else.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	return &cloned
+}
+
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
@@ -238,14 +246,6 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	deltaOut := lo.Ternary(swapInfo.IsUnwrapOut, params.TokenAmountOut.Amount, bignumber.ZeroBI)
 
 	_, _, _ = params.SwapLimitBig.UpdateLimit(swapInfo.WTokenOut, swapInfo.WTokenIn, deltaOut, deltaIn)
-}
-
-// CloneState copies the reserve slice UpdateBalance writes by index. The big.Int reserves are replaced
-// on write, not changed in place, so sharing them is safe.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
-	cloned := *s
-	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
-	return &cloned
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {

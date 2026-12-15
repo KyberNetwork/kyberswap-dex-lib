@@ -108,9 +108,13 @@ type IPoolExactOutSimulator interface {
 }
 
 type IMetaPoolSimulator interface {
-	IPoolSimulator
-	GetBasePools() []IPoolSimulator      // get base pools
-	SetBasePool(basePool IPoolSimulator) // set base pool
+	IPoolSim
+	basePoolAccess
+}
+
+type basePoolAccess interface {
+	GetBasePools() []IPoolSim
+	SetBasePool(basePool IPoolSim)
 }
 
 type IPoolSupportNativeSwap interface {

@@ -23,13 +23,14 @@ type (
 	}
 
 	Extra struct {
-		Gas          Gas            `json:"g"`
-		MaxDeposit   *uint256.Int   `json:"mD,omitempty"`
-		MaxRedeem    *uint256.Int   `json:"mR,omitempty"`
-		MinDeposit   *uint256.Int   `json:"minD,omitempty"`
-		DepositRates []*uint256.Int `json:"dR,omitempty"`
-		RedeemRates  []*uint256.Int `json:"rR,omitempty"`
-		TotalAssets  *uint256.Int   `json:"tA,omitempty"`
+		FraxConversion *FraxConversion `json:"frax,omitempty"`
+		Gas            Gas             `json:"g"`
+		MaxDeposit     *uint256.Int    `json:"mD,omitempty"`
+		MaxRedeem      *uint256.Int    `json:"mR,omitempty"`
+		MinDeposit     *uint256.Int    `json:"minD,omitempty"`
+		DepositRates   []*uint256.Int  `json:"dR,omitempty"`
+		RedeemRates    []*uint256.Int  `json:"rR,omitempty"`
+		TotalAssets    *uint256.Int    `json:"tA,omitempty"`
 		// DepositsPaused is set only for vaults with DepositsPausedMethod.
 		DepositsPaused bool `json:"p,omitempty"`
 		// MintHeadroom is maxSupply - totalSupply, the shares still mintable; nil = no cap tracked.

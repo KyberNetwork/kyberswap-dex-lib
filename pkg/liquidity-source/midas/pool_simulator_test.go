@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type PoolSimulatorTestSuite struct {
@@ -198,4 +199,50 @@ func TestCalcAmountOutShouldNotPanic(t *testing.T) {
 		r := recover()
 		assert.Nil(t, r, "The code did panic")
 	}()
+}
+
+// A swap on a clone must leave the original as it was: every fixture's original still equals a simulator built anew
+// from the same entity, after clones quote and swap on several goroutines while the original quotes. Both USTB
+// fixtures hold less USDC than the swap pays out, so the rest comes out of the USTB balance.
+func (ts *PoolSimulatorTestSuite) TestCloneStateIsolatesSwaps() {
+	amounts := map[string]string{
+		"dv-mHYPER":              "10000000000000",
+		"dv-mBTC":                "600000000",
+		"rv-mBTC":                "60000000000000000",
+		"rv-ustb-mTBILL":         "11000000000000000000",
+		"rv-swapper-ustb-mHYPER": "1000000000000000",
+		"rv-swapper-rv-mBASIC":   "100000000000000000000000", // over the vault's own USDC: redeems through mTBILL
+	}
+	for name, poolStr := range ts.pools {
+		ts.T().Run(name, func(t *testing.T) {
+			var ep entity.Pool
+			require.NoError(t, json.Unmarshal([]byte(poolStr), &ep))
+			orig, err := NewPoolSimulator(ep)
+			require.NoError(t, err)
+			fresh, err := NewPoolSimulator(ep)
+			require.NoError(t, err)
+
+			tokenIn, tokenOut := orig.Info.Tokens[0], orig.Info.Tokens[1]
+			if orig.isDv {
+				tokenIn, tokenOut = tokenOut, tokenIn
+			}
+			params := pool.CalcAmountOutParams{
+				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignum.NewBig(amounts[name])},
+				TokenOut:      tokenOut,
+			}
+			_, err = testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+				cloned := orig.CloneState()
+				res, err := cloned.CalcAmountOut(params)
+				if err != nil {
+					return nil, err
+				}
+				cloned.UpdateBalance(pool.UpdateBalanceParams{
+					TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+				assert.NotEqual(t, fresh, cloned, "the swap must move the clone")
+				return orig.CalcAmountOut(params)
+			})
+			require.NoError(t, err)
+			require.Equal(t, fresh, orig, "a swap on a clone moved the original")
+		})
+	}
 }

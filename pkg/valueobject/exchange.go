@@ -122,6 +122,8 @@ const (
 	ExchangeEtherfiEETH                 = "etherfi-eeth"
 	ExchangeEtherfiLiquid               = "etherfi-liquid"
 	ExchangeEfraProp                    = "efra-prop"
+	ExchangeRhammProp                   = "rhamm-prop"
+	ExchangeBoltProp                    = "bolt-prop"
 	ExchangeEtherfiVampire              = "etherfi-vampire"
 	ExchangeEtherfiWEETH                = "etherfi-weeth"
 	ExchangeEtherVista                  = "ether-vista"
@@ -134,6 +136,7 @@ const (
 	ExchangeFermiProp                   = "fermi-prop"
 	ExchangeFlap                        = "flap"
 	ExchangeFlowstateC1                 = "flowstate-c1"
+	ExchangeFxSave                      = "fxsave"
 	ExchangeFluidDexLite                = "fluid-dex-lite"
 	ExchangeFluidDexT1                  = "fluid-dex-t1"
 	ExchangeFluidDexV2                  = "fluid-dex-v2"
@@ -187,6 +190,7 @@ const (
 	ExchangeKyberSwapLimitOrderDS       = "kyberswap-limit-order-v2"
 	ExchangeLiquidCore                  = "liquidcore"
 	ExchangeUSCoreProp                  = "uscore-prop"
+	ExchangeSpireHyperCoreProp          = "spire-hypercore-prop"
 	ExchangeLiquidityParty              = "liquidity-party"
 	ExchangeIguanaDexStable             = "iguanadex-stable"
 	ExchangeListaStable                 = "lista-stable"
@@ -218,6 +222,7 @@ const (
 	ExchangeMiroMigrator                = "miro-migrator"
 	ExchangeMkrSky                      = "mkr-sky"
 	ExchangeMMF                         = "mmf"
+	ExchangeMonolith                    = "monolith"
 	ExchangeMooniswap                   = "mooniswap"
 	ExchangeMorpheus                    = "morpheus"
 	ExchangeMuteSwitch                  = "muteswitch"
@@ -284,6 +289,8 @@ const (
 	ExchangePrimeETH                    = "primeeth"
 	ExchangePrismProp                   = "prism-prop"
 	ExchangePufferPufETH                = "puffer-pufeth"
+	ExchangeRaExchange                  = "ra-exchange"
+	ExchangeRaExchangeV2                = "ra-exchange-v2"
 	ExchangeRamses                      = "ramses"
 	ExchangeRangeV3Weighted             = "range-v3-weighted"
 	ExchangeRenzoEZETH                  = "renzo-ezeth"
@@ -324,6 +331,7 @@ const (
 	ExchangeSyncSwapV2Stable            = "syncswapv2-stable"
 	ExchangeSynthereum                  = "synthereum"
 	ExchangeSynthetix                   = "synthetix"
+	ExchangeSyntropiaProp               = "syntropia-prop"
 	ExchangeTessera                     = "tessera"
 	ExchangeThenaFusionV3               = "thena-fusion-v3"
 	ExchangeThogProp                    = "thog-prop"
@@ -331,6 +339,7 @@ const (
 	ExchangeUmbraeDamm                  = "umbrae-damm"
 	ExchangeUmbraeDlmm                  = "umbrae-dlmm"
 	ExchangeUniPool                     = "unipool"
+	ExchangeUniPoolV3                   = "unipool-v3"
 	ExchangeUniSwap                     = "uniswap"
 	ExchangeUniswapLO                   = "uniswap-lo"
 	ExchangeUniSwapV1                   = "uniswap-v1"
@@ -366,6 +375,7 @@ const (
 	ExchangeUniswapV4GlueHook           = "uniswap-v4-gluehook"
 	ExchangeUniswapV4HyFiProp           = "uniswap-v4-hyfiprop"
 	ExchangeUniswapV4Inverse            = "uniswap-v4-inverse"
+	ExchangeUniswapV4Kalos              = "uniswap-v4-kalos"
 	ExchangeUniswapV4Kem                = "uniswap-v4-kem"
 	ExchangeUniswapV4Livo               = "uniswap-v4-livo"
 	ExchangeUniswapV4LotFlow            = "uniswap-v4-lotflow"
@@ -395,6 +405,8 @@ const (
 	ExchangeValantisStex                = "valantis-stex"
 	ExchangeVelocoreV2CPMM              = "velocore-v2-cpmm"
 	ExchangeVelocoreV2WombatStable      = "velocore-v2-wombat-stable"
+	ExchangeVelodromeCL2                = "velodrome-cl-2"
+	ExchangeVelodromeCL3                = "velodrome-cl-3"
 	ExchangeVelodromeV2                 = "velodrome-v2"
 	ExchangeVirtualFun                  = "virtual-fun"
 	ExchangeVirtualFunV2                = "virtual-fun-v2"
@@ -515,6 +527,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeThogProp:           {},
 	ExchangeSpireProp:          {},
 	ExchangeUSCoreProp:         {},
+	ExchangeSpireHyperCoreProp: {},
 	ExchangeNemoProp:           {},
 	ExchangeBTRProp:            {},
 	ExchangeUniswapV4HyFiProp:  {},
@@ -523,7 +536,10 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeDaikonProp:         {},
 	ExchangeStelaxisProp:       {},
 	ExchangeEfraProp:           {},
+	ExchangeRhammProp:          {},
 	ExchangeNightlyProp:        {},
+	ExchangeSyntropiaProp:      {},
+	ExchangeBoltProp:           {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {

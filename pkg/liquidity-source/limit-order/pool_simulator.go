@@ -2,6 +2,7 @@ package limitorder
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"strings"
 
@@ -109,15 +110,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *p
-	cloned.ordersMapping = lo.MapEntries(p.ordersMapping, func(k int64, v *order) (int64, *order) {
-		c := *v
-		c.FilledTakingAmount = new(big.Int).Set(v.FilledTakingAmount)
-		c.FilledMakingAmount = new(big.Int).Set(v.FilledMakingAmount)
-		if c.AvailableMakingAmount != nil {
-			c.AvailableMakingAmount = new(big.Int).Set(v.AvailableMakingAmount)
-		}
-		return k, &c
-	})
+	cloned.ordersMapping = maps.Clone(p.ordersMapping)
 	return &cloned
 }
 
@@ -132,7 +125,10 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		return
 	}
 	for _, filledOrderInfo := range swapInfo.FilledOrders {
-		order := p.ordersMapping[filledOrderInfo.OrderID]
+		// Copy before writing: clones share the order structs (see CloneState).
+		updated := *p.ordersMapping[filledOrderInfo.OrderID]
+		order := &updated
+		p.ordersMapping[filledOrderInfo.OrderID] = order
 
 		filledTakingAmount, _ := new(big.Int).SetString(filledOrderInfo.FilledTakingAmount, 10)
 		filledMakingAmount, _ := new(big.Int).SetString(filledOrderInfo.FilledMakingAmount, 10)

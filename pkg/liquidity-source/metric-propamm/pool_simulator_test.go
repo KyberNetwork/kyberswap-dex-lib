@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -277,4 +278,135 @@ func convertPoolState(d PairData, c *Config) (Extra, []string, error) {
 		InitBid: bignumber.NewBig(d.Bid), InitAsk: bignumber.NewBig(d.Ask), QuoteAvailable: d.QuoteAvailable,
 		MaxAge: c.MaxAge, IsV2: c.IsV2, Bids: ConvertBins(d.Depth.Bids), Asks: ConvertBins(d.Depth.Asks),
 	}, []string{d.TotalToken0Available, d.TotalToken1Available}, nil
+}
+
+func TestCloneStateConcurrentIsolation(t *testing.T) {
+	t.Parallel()
+	file, err := os.ReadFile("./pool_state_test.json")
+	require.NoError(t, err)
+	var pairData PairData
+	require.NoError(t, json.Unmarshal(file, &pairData))
+
+	const weth, usdc = "0x4200000000000000000000000000000000000006", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+	buildSim := func(withCumulativeInput bool) *PoolSimulator {
+		extra, reserves, err := convertPoolState(pairData, &Config{MaxAge: 3600, IsV2: true})
+		require.NoError(t, err)
+		if !withCumulativeInput {
+			for i := range extra.Bids {
+				extra.Bids[i].CumulativeInput = nil
+			}
+			for i := range extra.Asks {
+				extra.Asks[i].CumulativeInput = nil
+			}
+		} else {
+			for i := range extra.Bids {
+				extra.Bids[i].CumulativeInput = big.NewInt(int64(i+1) * 5e17)
+			}
+			for i := range extra.Asks {
+				extra.Asks[i].CumulativeInput = big.NewInt(int64(i+1) * 1e9)
+			}
+		}
+		return &PoolSimulator{
+			Info: pool.PoolInfo{
+				Address:  "0xa07938ea73e9d8eb23535816d073c2731ea24946",
+				Exchange: DexType,
+				Type:     DexType,
+				Tokens:   []string{weth, usdc},
+				Reserves: []*big.Int{bignumber.NewBig(reserves[0]), bignumber.NewBig(reserves[1])},
+			},
+			poolTimestamp: time.Now().Unix(),
+			extra:         extra,
+			decimalsDiff:  12,
+		}
+	}
+
+	for _, tc := range []struct {
+		name      string
+		withInput bool
+	}{
+		{name: "legacy", withInput: false},
+		{name: "cumulative_depth", withInput: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := buildSim(tc.withInput)
+			bidIn := pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("200000000000000000")}
+			askIn := pool.TokenAmount{Token: usdc, Amount: bignumber.NewBig("400000000")}
+
+			wantBid, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+			require.NoError(t, err)
+			wantAsk, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
+			require.NoError(t, err)
+			origRes0, origRes1 := new(big.Int).Set(orig.Info.Reserves[0]), new(big.Int).Set(orig.Info.Reserves[1])
+
+			var wg sync.WaitGroup
+			for range 16 {
+				wg.Go(func() {
+					c := orig.CloneState().(*PoolSimulator)
+					for step := range 3 {
+						in, outTok := bidIn, usdc
+						if step%2 == 1 {
+							in, outTok = askIn, weth
+						}
+						res, err := c.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: outTok})
+						if !assert.NoError(t, err) {
+							return
+						}
+						c.UpdateBalance(pool.UpdateBalanceParams{
+							TokenAmountIn:  in,
+							TokenAmountOut: *res.TokenAmountOut,
+							Fee:            *res.Fee,
+							SwapInfo:       res.SwapInfo,
+						})
+					}
+					// Sibling clone after updates must still quote cleanly.
+					sibling := c.CloneState()
+					_, err := sibling.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+					assert.NoError(t, err)
+				})
+			}
+			wg.Wait()
+
+			gotBid, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+			require.NoError(t, err)
+			gotAsk, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
+			require.NoError(t, err)
+			require.Equal(t, wantBid.TokenAmountOut.Amount.String(), gotBid.TokenAmountOut.Amount.String())
+			require.Equal(t, wantAsk.TokenAmountOut.Amount.String(), gotAsk.TokenAmountOut.Amount.String())
+			require.Equal(t, origRes0.String(), orig.Info.Reserves[0].String())
+			require.Equal(t, origRes1.String(), orig.Info.Reserves[1].String())
+		})
+	}
+}
+
+var cloneStateSink pool.IPoolSimulator
+
+func BenchmarkCloneState(b *testing.B) {
+	file, err := os.ReadFile("./pool_state_test.json")
+	require.NoError(b, err)
+	var pairData PairData
+	require.NoError(b, json.Unmarshal(file, &pairData))
+	extra, reserves, err := convertPoolState(pairData, &Config{MaxAge: 3600, IsV2: true})
+	require.NoError(b, err)
+	for i := range extra.Bids {
+		extra.Bids[i].CumulativeInput = big.NewInt(int64(i+1) * 5e17)
+	}
+	for i := range extra.Asks {
+		extra.Asks[i].CumulativeInput = big.NewInt(int64(i+1) * 1e9)
+	}
+	p := &PoolSimulator{
+		Info: pool.PoolInfo{
+			Address:  "0xa07938ea73e9d8eb23535816d073c2731ea24946",
+			Exchange: DexType,
+			Type:     DexType,
+			Tokens:   []string{"0x4200000000000000000000000000000000000006", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"},
+			Reserves: []*big.Int{bignumber.NewBig(reserves[0]), bignumber.NewBig(reserves[1])},
+		},
+		poolTimestamp: time.Now().Unix(),
+		extra:         extra,
+		decimalsDiff:  12,
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		cloneStateSink = p.CloneState()
+	}
 }

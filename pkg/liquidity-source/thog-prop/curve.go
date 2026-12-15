@@ -170,24 +170,30 @@ func sqrtDiscriminantCeil(m *arithmetic, b, kBudget uint256.Int) uint256.Int {
 	}
 	return x
 }
-func (c *curve) quote(amount uint256.Int, friction uint64) (q Quote, err error) {
+func (c *curve) quote(amount uint256.Int, friction uint64) (Quote, error) {
+	q, _, _, err := c.quoteWithAvailable(amount, friction)
+	return q, err
+}
+
+func (c *curve) quoteWithAvailable(amount uint256.Int, friction uint64) (q Quote, afterSpread, available uint256.Int, err error) {
 	q.AmountIn = amount
 	q.PostedBlock = c.posted
 	if amount.Gt(&c.inputLimit) {
-		return q, ErrUnavailable
+		return q, afterSpread, available, ErrUnavailable
 	}
 	m := arithmetic{}
 	q.Notional = m.md(saturatingSub(amount, c.inputDust), c.priceIn, c.inputScale, false)
 	if q.Notional.IsZero() {
-		return q, m.err
+		return q, afterSpread, available, m.err
 	}
-	available := m.md(q.Notional, m.sub(u(1000000), c.spread), u(1000000), false)
+	afterSpread = m.md(q.Notional, m.sub(u(1000000), c.spread), u(1000000), false)
+	available = afterSpread
 	q.Penalty = c.penalty(&m, q.Notional)
 	q.VolumeCost = m.md(m.mul(q.Notional, q.Notional), c.volumeRate, powers[27], true)
 	entry := c.entryCost(&m, q.Notional)
 	for _, charge := range [3]uint256.Int{q.Penalty, q.VolumeCost, entry} {
 		if charge.Cmp(&available) >= 0 {
-			return q, m.err
+			return q, afterSpread, uint256.Int{}, m.err
 		}
 		available = m.sub(available, charge)
 	}
@@ -197,7 +203,7 @@ func (c *curve) quote(amount uint256.Int, friction uint64) (q Quote, err error) 
 		q.AmountOut = applyExecutionFriction(&m, q.AmountOut, friction)
 	}
 	q.AmountOut = saturatingSub(q.AmountOut, c.outputDust)
-	return q, m.err
+	return q, afterSpread, available, m.err
 }
 func (c *curve) remainingSlope(m *arithmetic, amount uint256.Int) uint256.Int {
 	n := m.md(saturatingSub(amount, c.inputDust), c.priceIn, c.inputScale, false)

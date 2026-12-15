@@ -477,9 +477,9 @@ func TestCalcAmountOut_FromPool(t *testing.T) {
 	t.Parallel()
 	res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 		return testutil.CalcAmountOutNative(ps, pool.TokenAmount{
-				Token:  "0x21be370d5312f44cb42ce377bc9b8a0cef1a4c83",
-				Amount: big.NewInt(100000000000000),
-			}, "0xfe7eda5f2c56160d406869a8aa4b2f365d544c7b", nil)
+			Token:  "0x21be370d5312f44cb42ce377bc9b8a0cef1a4c83",
+			Amount: big.NewInt(100000000000000),
+		}, "0xfe7eda5f2c56160d406869a8aa4b2f365d544c7b", nil)
 	})
 
 	require.NoError(t, err)
@@ -500,9 +500,9 @@ func TestCalcAmountOut_Ver_1_2(t *testing.T) {
 	t.Parallel()
 	res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 		return testutil.CalcAmountOutNative(thenaPS, pool.TokenAmount{
-				Token:  "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
-				Amount: big.NewInt(1e16),
-			}, "0x55d398326f99059ff775485246999027b3197955", nil)
+			Token:  "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+			Amount: big.NewInt(1e16),
+		}, "0x55d398326f99059ff775485246999027b3197955", nil)
 	})
 
 	require.NoError(t, err)

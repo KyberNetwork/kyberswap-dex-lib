@@ -2,6 +2,8 @@ package shared
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -142,6 +144,18 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, subgraphPools []*Subgr
 		}
 	}
 
+	var allowedRPs map[[2]common.Address]struct{}
+	requireReviewedRP := u.requireReviewedRateProvider()
+	if requireReviewedRP && lo.SomeBy(subgraphPools, func(p *SubgraphPool) bool {
+		return hasUnreviewedRateProvider(p.PoolTokens, nil)
+	}) {
+		var err error
+		allowedRPs, err = u.queryAllowedRateProviders(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	pools := make([]entity.Pool, len(subgraphPools))
 	for i, subgraphPool := range subgraphPools {
 		bufferTokens := make([]string, len(subgraphPool.PoolTokens))
@@ -171,9 +185,10 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, subgraphPools []*Subgr
 		}
 
 		staticExtraBytes, _ := json.Marshal(&StaticExtra{
-			Hook:         subgraphPool.Hook.Address,
-			HookType:     subgraphPool.Hook.Type,
-			BufferTokens: bufferTokens,
+			Hook:                      subgraphPool.Hook.Address,
+			HookType:                  subgraphPool.Hook.Type,
+			BufferTokens:              bufferTokens,
+			HasUnreviewedRateProvider: requireReviewedRP && hasUnreviewedRateProvider(subgraphPool.PoolTokens, allowedRPs),
 		})
 
 		pools[i] = entity.Pool{
@@ -188,4 +203,51 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, subgraphPools []*Subgr
 	}
 
 	return pools, nil
+}
+
+func (u *PoolsListUpdater) requireReviewedRateProvider() bool {
+	if u.config.RequireReviewedRateProvider != nil {
+		return *u.config.RequireReviewedRateProvider
+	}
+	prefix, _, _ := strings.Cut(u.config.DexID, "-")
+	return prefix == "frontier"
+}
+
+func (u *PoolsListUpdater) queryAllowedRateProviders(ctx context.Context) (map[[2]common.Address]struct{}, error) {
+	if u.graphqlClient == nil || u.config.SubgraphChain == "" {
+		return nil, errors.New("tokenGetRateProviders requires graphql client and subgraphChain")
+	}
+
+	var response struct {
+		RateProviders []SubgraphTokenRateProvider `json:"tokenGetRateProviders"`
+	}
+	req := graphqlpkg.NewRequest(SubgraphRateProvidersQuery)
+	req.Var(VarChain, u.config.SubgraphChain)
+	if err := u.graphqlClient.Run(ctx, req, &response); err != nil {
+		return nil, err
+	}
+
+	allowed := make(map[[2]common.Address]struct{}, len(response.RateProviders))
+	for _, e := range response.RateProviders {
+		if e.PriceRateProviderData.Reviewed && strings.EqualFold(e.PriceRateProviderData.Summary, "safe") {
+			allowed[[2]common.Address{
+				common.HexToAddress(e.TokenAddress),
+				common.HexToAddress(e.PriceRateProviderData.Address),
+			}] = struct{}{}
+		}
+	}
+	return allowed, nil
+}
+
+func hasUnreviewedRateProvider(tokens []SubgraphToken, allowed map[[2]common.Address]struct{}) bool {
+	for _, t := range tokens {
+		rp := common.HexToAddress(t.PriceRateProvider)
+		if rp == valueobject.AddrZero {
+			continue
+		}
+		if _, ok := allowed[[2]common.Address{common.HexToAddress(t.Address), rp}]; !ok {
+			return true
+		}
+	}
+	return false
 }

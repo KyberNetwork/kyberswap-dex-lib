@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 	"github.com/sourcegraph/conc/pool"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
@@ -31,10 +33,11 @@ import (
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/metrics"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ticklens"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-var _ = pooltrack.RegisterFactoryCEG0(DexType, NewPoolTracker)
+var _ = pooltrack.RegisterFactoryCEG(DexType, NewPoolTracker)
 
 // NowFn is the wall clock (unix seconds) behind the activity Timestamp; a variable so tests can pin it.
 var NowFn = func() int64 { return time.Now().Unix() }
@@ -50,13 +53,16 @@ func NewPoolTracker(
 	config *Config,
 	ethrpcClient *ethrpc.Client,
 	graphqlClient *graphqlpkg.Client,
-) *PoolTracker {
+) (*PoolTracker, error) {
+	if err := config.TokenTax.Validate(); err != nil {
+		return nil, err
+	}
 	return &PoolTracker{
 		config:        config,
 		ethrpcClient:  ethrpcClient,
 		graphqlClient: graphqlClient,
 		lensGuard:     ephemeral.NewGuard(config.LensGuard),
-	}
+	}, nil
 }
 
 // newHook builds the pool's hook and its HookParam from StaticExtra and the persisted hX.
@@ -160,6 +166,7 @@ func (t *PoolTracker) fetchOnchainState(
 	if res.BlockNumber != nil && len(overrides) == 0 { // overridden state exists at no block
 		result.StateBlock = res.BlockNumber.Uint64()
 	}
+	result.staticExtra = staticExtra
 
 	// SwapFee is the zeroForOne fee (https://github.com/Uniswap/v4-core/blob/main/src/libraries/ProtocolFeeLibrary.sol#L38).
 	// The protocol fee differs per direction, so ToExtra also stores slot0's packed fees (pF) and
@@ -176,13 +183,36 @@ type poolState struct {
 	extra    string
 	swapFee  float64
 	reserves entity.PoolReserves
+	// block is the pool's BlockNumber, the tick-sync cursor.
+	block uint64
 	// stateBlock is the sB of extra: the change test leaves it out, it moves on every read.
 	stateBlock uint64
+	// lensDue is the block a lens read of the pool must reach (see tickspkg.LensDue), 0 if none.
+	lensDue uint64
+	// tax is the tT of extra: the tracker's own, so the change test counts its rates only.
+	tax *tokentax.TaxInfo
 }
 
 func snapshotState(p *entity.Pool) poolState {
-	return poolState{extra: p.Extra, swapFee: p.SwapFee, reserves: slices.Clone(p.Reserves),
-		stateBlock: tickspkg.TicksBasedStateBlockOf(p.Extra)}
+	var head struct { // the few fields of extra read here, in one pass
+		StateBlock uint64            `json:"sB"`
+		LensDue    uint64            `json:"lensDue"`
+		TaxInfo    *tokentax.TaxInfo `json:"tT"`
+	}
+	_ = json.Unmarshal([]byte(p.Extra), &head)
+	return poolState{extra: p.Extra, swapFee: p.SwapFee, reserves: slices.Clone(p.Reserves), block: p.BlockNumber,
+		stateBlock: head.StateBlock, lensDue: head.LensDue, tax: head.TaxInfo}
+}
+
+// taxOf is the pool's TaxInfo for this refresh (trackTokenTax), once its state is accepted: read at
+// hookParam.BlockNumber, the exchange its hook gives it, and behind no block the pool was read,
+// logged (logs of this refresh, in either order, included) or due at before. Here, not in
+// fetchOnchainState, so that a refresh that fails while reading its state spends no probe.
+func (t *PoolTracker) taxOf(ctx context.Context, hookParam *HookParam, rpc *FetchRPCResult, prev poolState,
+	logs []ethtypes.Log, overrides bool) *tokentax.TaxInfo {
+	seen := max(prev.block, prev.stateBlock, prev.lensDue, eth.GetBlockNumberFromLogs(logs))
+	return t.trackTokenTax(ctx, hookParam.Pool, hookParam.Pool.Exchange, rpc.staticExtra, taxRequest{
+		stored: prev.tax, block: hookParam.BlockNumber, seen: seen, overrides: overrides, now: NowFn()})
 }
 
 // buildExtra marshals the pool's new Extra and reports whether the pool state changed against
@@ -194,6 +224,9 @@ func snapshotState(p *entity.Pool) poolState {
 func buildExtra(hook Hook, res *FetchRPCResult, ticks []Tick, prev poolState, now int64) ([]byte, bool, error) {
 	extra := res.ToExtra(ticks)
 	extra.StateBlock = prev.stateBlock
+	if tokentax.SameRates(res.TaxInfo, prev.tax) {
+		extra.TaxInfo = prev.tax
+	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
 		return nil, false, err
@@ -207,7 +240,7 @@ func buildExtra(hook Hook, res *FetchRPCResult, ticks []Tick, prev poolState, no
 			restamp = true
 		}
 	}
-	if restamp || res.StateBlock != prev.stateBlock {
+	if restamp || res.StateBlock != prev.stateBlock || !reflect.DeepEqual(res.TaxInfo, prev.tax) {
 		extraBytes, err = json.Marshal(res.ToExtra(ticks))
 	}
 	return extraBytes, changed, err
@@ -462,6 +495,7 @@ func (t *PoolTracker) withState(ctx context.Context, p entity.Pool, rpcData *Fet
 	}
 	// The hook names the pool's exchange on the pool hookParam points at, the caller's, not p.
 	p.Exchange = hookParam.Pool.Exchange
+	rpcData.TaxInfo = t.taxOf(ctx, hookParam, rpcData, prev, param.Logs, false)
 
 	extraBytes, changed, err := buildExtra(hook, rpcData, ticks, prev, now)
 	if err != nil {
@@ -622,16 +656,32 @@ func (t *PoolTracker) getPoolTicksFromStateView(
 	})
 
 	var extra Extra
-	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
-		return nil, errors.New("failed to unmarshal pool extra")
+	if p.Extra != "" { // a pool the lister just added has no extra yet
+		if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal pool extra: %w", err)
+		}
+	}
+	if extra.Extra == nil {
+		extra.Extra = &uniswapv3.Extra{}
 	}
 
-	changedTicks := ticklens.GetChangedTicks(param.Logs)
+	changedTicks, err := changedTicksFromLogs(common.HexToHash(p.Address), param.Logs)
+	if err != nil {
+		return nil, err
+	}
 	l.Infof("Fetch changed ticks %v", changedTicks)
 
+	// A read without logs (a bootstrap or a resync), a pool never tracked with no stored ticks to patch, or more
+	// changed ticks than are worth reading one by one reads every initialized tick. A tracked pool whose ticks are
+	// all gone (drained) is patched from its logs like any other, rather than read in full on every event. Logs
+	// that change no tick keep the stored ticks.
 	changedTicksCount := len(changedTicks)
-	if changedTicksCount == 0 || changedTicksCount > maxChangedTicks {
-		return nil, ErrTooManyChangedTicks
+	neverTracked := p.Extra == "" || p.BlockNumber == 0
+	switch {
+	case len(param.Logs) == 0 || (len(extra.Ticks) == 0 && neverTracked) || changedTicksCount > maxChangedTicks:
+		return t.readTicksFromStateView(ctx, p)
+	case changedTicksCount == 0:
+		return storedTickResps(extra.Ticks), nil
 	}
 
 	rpcRequest := t.ethrpcClient.NewRequest()
@@ -654,7 +704,7 @@ func (t *PoolTracker) getPoolTicksFromStateView(
 
 	resp, err := rpcRequest.Aggregate()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to read %d changed ticks: %w", changedTicksCount, err)
 	}
 	if t.useExtsload() {
 		for i := range stateViewTicks {
@@ -669,29 +719,27 @@ func (t *PoolTracker) getPoolTicksFromStateView(
 
 	combined := make([]ticklens.TickResp, 0, len(changedTicks)+len(extra.Ticks))
 	for _, t := range extra.Ticks {
-		tIdx := int64(t.Index)
-		if slices.Contains(changedTicks, tIdx) {
-			tick := resTicks[tIdx]
-			if tick.LiquidityNet == nil || tick.LiquidityNet.Sign() == 0 {
-				// some changed ticks might be consumed entirely, delete them
-				logger.Debugf("deleted tick %v %v", p.Address, t)
-				continue
-			}
-
-			// changed, use new value
-			combined = append(combined, ticklens.TickResp{
-				TickIdx:        strconv.FormatInt(tIdx, 10),
-				LiquidityGross: tick.LiquidityGross.String(),
-				LiquidityNet:   tick.LiquidityNet.String(),
-			})
-		} else {
-			// use old value
+		if !slices.Contains(changedTicks, int64(t.Index)) { // unchanged, use old value
 			combined = append(combined, ticklens.TickResp{
 				TickIdx:        strconv.Itoa(t.Index),
 				LiquidityGross: t.LiquidityGross.String(),
 				LiquidityNet:   t.LiquidityNet.String(),
 			})
 		}
+	}
+	for _, tIdx := range changedTicks {
+		tick := resTicks[tIdx]
+		if tick.LiquidityNet == nil || tick.LiquidityNet.Sign() == 0 {
+			// a changed tick consumed entirely (or never initialized) is dropped
+			logger.Debugf("deleted tick %v %v", p.Address, tIdx)
+			continue
+		}
+		// changed or newly initialized, use the read value
+		combined = append(combined, ticklens.TickResp{
+			TickIdx:        strconv.FormatInt(tIdx, 10),
+			LiquidityGross: tick.LiquidityGross.String(),
+			LiquidityNet:   tick.LiquidityNet.String(),
+		})
 	}
 
 	// Sort the ticks because function NewTickListDataProvider needs
@@ -1162,6 +1210,7 @@ func (t *PoolTracker) updateState(
 		return p, err
 	}
 
+	rpcState.TaxInfo = t.taxOf(ctx, hookParam, rpcState, prev, logs, len(overrides) > 0)
 	rpcState.LensBlock = ticksBasedPool.LensBlock
 	extraBytes, changed, err := buildExtra(hook, rpcState, entityPoolTicks, prev, now)
 	if err != nil {

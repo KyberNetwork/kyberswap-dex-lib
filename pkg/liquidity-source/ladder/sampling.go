@@ -278,3 +278,15 @@ func toBigs(us []*uint256.Int) []*big.Int {
 	}
 	return out
 }
+
+func BuildNoKneePoints(decimals uint8, farthest *big.Int) []*big.Int {
+	u, ok := fromBigOrNil(farthest)
+	if !ok {
+		return nil
+	}
+	points, err := BuildNoKneePointsU256(decimals, u)
+	if err != nil {
+		return nil
+	}
+	return toBigs(points)
+}

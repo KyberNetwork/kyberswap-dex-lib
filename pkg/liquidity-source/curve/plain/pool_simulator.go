@@ -28,6 +28,9 @@ type PoolSimulator struct {
 
 	extra       Extra
 	staticExtra StaticExtra
+
+	dCache dCache       `msgpack:"-"` // D of the current state (d_cache.go); a decoded simulator solves D per quote
+	now    func() int64 `msgpack:"-"` // test clock; nil means time.Now
 }
 
 var _ pool.IPoolSim = (*PoolSimulator)(nil)
@@ -64,6 +67,9 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &sim.staticExtra); err != nil {
 		return nil, err
+	}
+	if sim.staticExtra.APrecision == nil || sim.staticExtra.APrecision.IsZero() {
+		return nil, ErrInvalidAPrecision
 	}
 
 	if err := json.Unmarshal([]byte(entityPool.Extra), &sim.extra); err != nil {
@@ -146,6 +152,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 	sim.numTokens = numTokens
 	sim.numTokensU256.SetUint64(uint64(numTokens))
+	sim.cacheD()
 	return sim, nil
 }
 
@@ -271,6 +278,7 @@ func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			t.Info.Reserves[i] = new(uint256.Int).Sub(t.Info.Reserves[i], &outputAmount)
 		}
 	}
+	t.cacheD()
 }
 
 func cloneU256s(xs []*uint256.Int) []*uint256.Int {
