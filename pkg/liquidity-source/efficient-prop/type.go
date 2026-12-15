@@ -106,9 +106,10 @@ func (e *Extra) ladders() [2][]Point {
 	return e.Ladders
 }
 
-// PoolMeta is what the encoder needs: the executor data is abi.encode(front, listing). The adapter pays the input to
-// the listing's pool and calls the front's paid entry, or where the front names no pool, approves the front and calls
-// its named entry. ApprovalAddress is the one contract the adapter may approve: always the front.
+// PoolMeta is what the encoder needs: the executor data is abi.encode(front, listing). On a listing with a credit mode
+// (read from the listing, doorView) the adapter approves the front and calls its named entry; on any other it pays the
+// input to the listing's pool and calls the front's paid entry, or where the front names no pool, approves the front
+// and calls its named entry. ApprovalAddress is the one contract the adapter may approve: always the front.
 type PoolMeta struct {
 	BlockNumber     uint64 `json:"blockNumber"`
 	Front           string `json:"front"`

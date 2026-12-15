@@ -149,9 +149,10 @@ block:
 
 The adapter fills through the front only. Each pool carries the front, the listing and the pool's address
 (`StaticExtra` and `PoolMeta`: `front`, `listing`), and the consumer builds the adapter's data from them,
-`abi.encode(front, listing)`. The adapter reads `front.payPoolOf(listing)`: where it names a pool, it pays the input to
-that pool and calls the front's paid entry, `swapExactInPaid`; where it names none (a listing with a credit mode), it
-approves the front for exactly the input and calls `swapSender`, which pulls all of it.
+`abi.encode(front, listing)`. The adapter reads the listing's credit mode, `doorView(listing).creditMode`: a listing
+with one fills through `swapSender`, whatever `payPoolOf` answers, the front approved for exactly the input, which it
+pulls whole; a listing with none, where `front.payPoolOf(listing)` names a pool, pays the input to that pool and calls
+the front's paid entry, `swapExactInPaid`. A credit listing's figures (`creditListings`) are measured on that pull.
 
 Quotes come from the door's `quote`, which answers what the front's fill pays. `PoolMeta.approvalAddress` is always the
 front, the one contract the adapter may approve.
