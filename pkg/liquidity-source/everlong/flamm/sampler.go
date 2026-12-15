@@ -69,6 +69,7 @@ type walk struct {
 	words     pairWords
 	curveFee  *big.Int
 	bySampler bool
+	truncated bool
 }
 
 var (
@@ -153,6 +154,7 @@ func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poo
 	asked := make([]bool, len(dirs))
 	var batch []eth.BatchCall
 	var keep []func(callAnswer)
+	onlyTruncated := true
 	for k, d := range dirs {
 		if (walks[k].bySampler && d.heldOut == nil) || legsRead(walks[k].words) ||
 			reverseRead(dirs, walks, k) >= 0 || reverseIndex(dirs, k, func(m int) bool { return asked[m] }) >= 0 {
@@ -168,6 +170,7 @@ func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poo
 			return nil, err
 		}
 		asked[k] = true
+		onlyTruncated = onlyTruncated && walks[k].truncated
 		batch = append(batch, eth.BatchCall{To: poolAddr, Data: data})
 		keep = append(keep, func(a callAnswer) {
 			if len(a.ret) == 32*requestWords {
@@ -176,6 +179,11 @@ func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poo
 		})
 	}
 	if err := t.keep(ctx, batch, keep, st.block, overrides); err != nil {
+		if len(batch) > 0 && onlyTruncated {
+			// Only truncated sampler walks asked: a node that refuses batches keeps serving the refresh with the
+			// legs unread, as before these walks were read here.
+			return make([]pairWords, len(dirs)), nil
+		}
 		return legs, err
 	}
 	for k := range dirs {
@@ -372,6 +380,7 @@ func (t *PoolTracker) walksOf(poolAddr string, capGas, base uint64, a *sampleAns
 				read:   sampleWordsRead(sw),
 			},
 			bySampler: !sw.Truncated,
+			truncated: sw.Truncated,
 		}
 		first := true
 		for _, sp := range sw.Probes {

@@ -89,6 +89,7 @@ func TestTheSamplersRequestReadOfABandlessPoolIsNotReadAgain(t *testing.T) {
 				require.Len(t, outer, 1, "the plain path reads pairRequest once a pair")
 			}
 
+			require.Len(t, extraOf(t, p).Ladders, 2, "one ladder a direction, none twice")
 			ladders := lo.SliceToMap(extraOf(t, p).Ladders, func(l Ladder) (uint8, Ladder) { return l.In, l })
 			require.Len(t, ladders, 2)
 			sale, buy := ladders[0], ladders[1]
@@ -225,4 +226,38 @@ func TestATruncatedSamplerWalkReadsPairRequest(t *testing.T) {
 			require.Zero(t, held[0].legs[4].Cmp(big.NewInt(300_000_000_000)))
 		})
 	}
+}
+
+// A truncated sampler walk on a node that refuses batches: the outer pairRequest read fails, and the refresh keeps
+// serving with the legs unread, as it did before truncated walks were read here.
+func TestATruncatedSamplerWalkOnANodeThatRefusesBatchesLeavesTheLegsUnread(t *testing.T) {
+	w, fp := tierWorld()
+	cfg := testConfig()
+	curveOnly(w, fp, cfg)
+	fp.legs[1][0] = big.NewInt(300_000_000_000)
+	n, pools := listed(t, w, cfg)
+	n.refuseBatches = true
+	tr := NewPoolTracker(cfg, n.client())
+	poolAddr := pools[0].Address
+
+	ans := &sampleAnswer{Walks: []sampleWalk{{
+		Truncated: true,
+		Probes: []sampleProbe{{
+			Ask: big.NewInt(100_000_000), Used: big.NewInt(100_000_000), Out: big.NewInt(9_899_000_000),
+			FeeWad: big.NewInt(1e15), GasUsed: big.NewInt(100_000), Status: big.NewInt(1),
+		}},
+	}}}
+	walks, err := tr.walksOf(poolAddr, 1_000_000, 1_000_000, ans)
+	require.NoError(t, err)
+	st := &poolState{
+		block: big.NewInt(1),
+		tokens: []tokenConfigResult{
+			{Config: tokenConfig{Token: common.HexToAddress(cbBTC), Decimals: 8}},
+			{Config: tokenConfig{Token: common.HexToAddress(usdc), Decimals: 6}},
+		},
+	}
+	held, err := tr.readHeldLegs(context.Background(), poolAddr, st, []direction{{in: 0, out: 1}}, walks, nil)
+	require.NoError(t, err, "a node that refuses batches still serves the refresh")
+	require.Len(t, held, 1)
+	require.False(t, legsRead(held[0]), "the legs stay unread")
 }
