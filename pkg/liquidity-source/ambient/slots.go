@@ -7,6 +7,7 @@ package ambient
 
 import (
 	"encoding/binary"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"golang.org/x/crypto/sha3"
@@ -22,6 +23,15 @@ const (
 	TerminusMapSlot uint64 = 65543 // (inferred)  terminus_
 	PoolsMapSlot    uint64 = 65545 // (inferred)  pools_
 	CurvesMapSlot   uint64 = 65551 // (CrocSlots) curves_
+)
+
+// StorageLayout head: slot 0 packs lockHolder_ (bytes 0-19), sudoMode_, msgValSpent_,
+// hotPathOpen_, inSafeMode_ (bytes 20-23, counted from the low end); proxyPaths_[i] is slot 1+i.
+const inSafeModeByte = 23
+
+var (
+	flagsSlot     = common.BigToHash(big.NewInt(0))
+	swapProxySlot = common.BigToHash(big.NewInt(2)) // proxyPaths_[SWAP_PROXY_IDX=1]
 )
 
 func keccak256(parts ...[]byte) common.Hash {
