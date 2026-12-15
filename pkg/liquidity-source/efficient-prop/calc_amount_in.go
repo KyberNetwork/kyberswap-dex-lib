@@ -49,8 +49,7 @@ func (s *PoolSimulator) canSwap(in int) bool {
 // which CalcAmountOut delivers at least TokenAmountOut, or a partial fill with
 // RemainingTokenAmountOut when liquidity or a swap limit caps the output. Every candidate input is
 // evaluated through the public CalcAmountOut entry so exact-in pricing, rounding, custody, limits,
-// staleness, credit routing, and fee-door net deductions apply identically without duplicating
-// curve.quote.
+// staleness, and credit routing apply identically without duplicating curve.quote.
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	in, out := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if in < 0 || out < 0 || in == out {

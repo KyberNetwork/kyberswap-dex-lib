@@ -33,6 +33,7 @@ func TestReleaseCheckGasClassesMeasured(t *testing.T) {
 		{"gasBuilderHookQuoteIn", gasBuilderHookQuoteIn},
 		{"gasBuilderPastBaseIn", gasBuilderPastBaseIn},
 		{"gasBuilderPastQuoteIn", gasBuilderPastQuoteIn},
+		{"gasFeeDoor", gasFeeDoor},
 	}
 	for _, c := range classes {
 		assert.Positive(t, c.gas, "release blocker: %s is unmeasured (%d)", c.name, c.gas)

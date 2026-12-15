@@ -639,6 +639,133 @@ func TestFeeDoorTrackerNoDoorOfFallbackAndBackoff(t *testing.T) {
 	})
 }
 
+// feeDoorRefresh lists the tracked chain's first pool and refreshes it once under cfg against n.
+func feeDoorRefresh(t *testing.T, cfg *Config, n *node) *PoolSimulator {
+	t.Helper()
+	u, err := NewPoolsListUpdater(cfg, n.client())
+	require.NoError(t, err)
+	pools, _, err := u.GetNewPools(context.Background(), nil)
+	require.NoError(t, err)
+	p := pools[0]
+	p.Tokens[0].Decimals, p.Tokens[1].Decimals = 18, 6
+	tr, err := NewPoolTracker(cfg, n.client())
+	require.NoError(t, err)
+	st, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.NoError(t, err, "a refused fee door must never fail a refresh")
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: st})
+	require.NoError(t, err)
+	return sim
+}
+
+func feeDoorTestConfig(gas int64) *Config {
+	cfg := testConfig()
+	cfg.Fronts[0].FeeDoorFactory = hexutil.Encode(testFeeFactory[:])
+	cfg.Fronts[0].FeeDoorGas = gas
+	return cfg
+}
+
+// TestFeeDoorFactoryOfAnotherFrontIsRefused: a factory whose FRONT() is not the configured front is
+// refused, so the pool routes to the front although its door would otherwise verify.
+func TestFeeDoorFactoryOfAnotherFrontIsRefused(t *testing.T) {
+	chain := trackedChain()
+	doors := map[uint32]*fakeFeeDoor{1: {open: true}}
+
+	// Control: the matching factory yields the door route.
+	good, _ := feeDoorNode(t, chain, 900, testFeeFactory, common.Address{}, false, false, doors)
+	assert.NotEmpty(t, feeDoorRefresh(t, feeDoorTestConfig(testFeeDoorGas), good).GetMetaInfo("", "").(PoolMeta).FeeDoor)
+
+	bad, _ := feeDoorNode(t, chain, 900, testFeeFactory, testPoolB, false, false, doors)
+	meta := feeDoorRefresh(t, feeDoorTestConfig(testFeeDoorGas), bad).GetMetaInfo("", "").(PoolMeta)
+	assert.Empty(t, meta.FeeDoor, "a factory answering another front must give no door route")
+	assert.Equal(t, hexutil.Encode(testFront[:]), meta.ApprovalAddress, "the pool must route to the front")
+}
+
+// TestFeeDoorFactoryWithZeroCodehashIsRefused: a factory answering a zero DOOR_CODEHASH is refused,
+// even when a door with code and matching immutables sits at the address derived from that zero hash.
+func TestFeeDoorFactoryWithZeroCodehashIsRefused(t *testing.T) {
+	chain := trackedChain()
+	doors := map[uint32]*fakeFeeDoor{1: {open: true}}
+	n, _ := feeDoorNode(t, chain, 900, testFeeFactory, common.Address{}, false, false, doors)
+
+	realDoor := feeDoorCreate2(testFeeFactory, testFeeDoorHash, 1)
+	zeroDoor := feeDoorCreate2(testFeeFactory, common.Hash{}, 1)
+	baseRespond, baseCode := n.respond, n.code
+	n.code = func(a common.Address) []byte {
+		if a == zeroDoor {
+			a = realDoor
+		}
+		return baseCode(a)
+	}
+	n.respond = func(to common.Address, data []byte, at, number uint64, sub int64) (bool, []byte) {
+		if to == testFeeFactory {
+			if m, err := factoryABI.MethodById(data[:4]); err == nil && m.Name == "DOOR_CODEHASH" {
+				return true, packOut(factoryABI, "DOOR_CODEHASH", common.Hash{})
+			}
+		}
+		if to == zeroDoor {
+			to = realDoor
+		}
+		return baseRespond(to, data, at, number, sub)
+	}
+
+	meta := feeDoorRefresh(t, feeDoorTestConfig(testFeeDoorGas), n).GetMetaInfo("", "").(PoolMeta)
+	assert.Empty(t, meta.FeeDoor, "a zero DOOR_CODEHASH must give no door route")
+	assert.Equal(t, hexutil.Encode(testFront[:]), meta.ApprovalAddress, "the pool must route to the front")
+}
+
+// TestFeeDoorConfiguredGasReachesQuoteAndSwapInfo: a configured FeeDoorGas of N, taken through the
+// tracker, makes the door route quote Gas and SwapInfo.GasLimit exactly N above the same pool's front route.
+func TestFeeDoorConfiguredGasReachesQuoteAndSwapInfo(t *testing.T) {
+	const doorGas int64 = 41_234
+	require.NotEqual(t, testFeeDoorGas, doorGas)
+	chain := trackedChain()
+	doors := map[uint32]*fakeFeeDoor{1: {open: true}}
+	n, _ := feeDoorNode(t, chain, 900, testFeeFactory, common.Address{}, false, false, doors)
+
+	doorSim := feeDoorRefresh(t, feeDoorTestConfig(doorGas), n)
+	frontSim := feeDoorRefresh(t, testConfig(), n)
+	require.NotEmpty(t, doorSim.GetMetaInfo("", "").(PoolMeta).FeeDoor)
+	require.Empty(t, frontSim.GetMetaInfo("", "").(PoolMeta).FeeDoor)
+
+	weth, usdc := hexutil.Encode(testWETH[:]), hexutil.Encode(testUSDC[:])
+	fRes, err := calc(frontSim, weth, usdc, big.NewInt(1e18), nil)
+	require.NoError(t, err)
+	dRes, err := calc(doorSim, weth, usdc, big.NewInt(1e18), nil)
+	require.NoError(t, err)
+	assert.Equal(t, fRes.Gas+doorGas, dRes.Gas, "door route Gas must be the front route's plus the configured FeeDoorGas")
+	assert.Zero(t, dRes.SwapInfo.(SwapInfo).GasLimit, "a zero GasLimit must stay zero")
+
+	// A routed (credit) quote carries a non-zero GasLimit, which must add the same FeeDoorGas.
+	ep := loadFixturePool(t)
+	var ex Extra
+	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
+	routeLim := [2]int64{1_200_000, 0}
+	ex.Credit.Limit = &routeLim
+	build := func(door string, gas int64) *PoolSimulator {
+		e := ex
+		e.FeeDoor, e.FeeDoorGas = door, gas
+		b, err := json.Marshal(e)
+		require.NoError(t, err)
+		p := ep
+		p.Extra = string(b)
+		s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		require.NoError(t, err)
+		return s
+	}
+	fCredit := build("", 0)
+	dCredit := build("0x4444444444444444444444444444444444444401", doorGas)
+	tokIn, tokOut := fCredit.Info.Tokens[0], fCredit.Info.Tokens[1]
+	x := fCredit.curves[0].x[1].ToBig()
+	fc, err := calc(fCredit, tokIn, tokOut, x, nil)
+	require.NoError(t, err)
+	dc, err := calc(dCredit, tokIn, tokOut, x, nil)
+	require.NoError(t, err)
+	require.Positive(t, fc.SwapInfo.(SwapInfo).GasLimit, "fixture must give a non-zero GasLimit")
+	assert.Equal(t, fc.Gas+doorGas, dc.Gas)
+	assert.Equal(t, fc.SwapInfo.(SwapInfo).GasLimit+doorGas, dc.SwapInfo.(SwapInfo).GasLimit,
+		"door route GasLimit must add the configured FeeDoorGas")
+}
+
 // TestReleaseCheckFeeDoorGasMeasured enforces R1 before a release PR: gasFeeDoor must be measured
 // on the deployed build through the adapter and fee door, with no MEASURE: placeholder remaining.
 // Run alongside the other lane's TestReleaseCheckGasClassesMeasured with:
