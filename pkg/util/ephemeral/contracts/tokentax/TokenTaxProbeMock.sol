@@ -40,6 +40,8 @@ contract TokenTaxProbeMock {
     uint8 public constant SELL_HITS_POOL_MANAGER = 29; // 1% both ways; a transfer to the venue unlocks feeVenue
     uint8 public constant FAKES_MEASURED_HUGE = 30; // as FAKES_MEASURED, of a received and sold past any rate
     uint8 public constant BUY_REJECTS_UNPAID = 31; // a transfer from a pair not yet paid in the other token reverts
+    uint8 public constant SELL_KEEPS_SHARE = 32; // 10% both ways; a transfer to the venue of over 9999/10000 of the sender's balance reverts
+    uint8 public constant SELL_LEAVES_AMOUNT = 33; // 10% both ways; a transfer to the venue leaving the sender under 1e14 reverts
 
     uint8 public constant STEEP_PAIR = 248; // a V2 pair that counts a third of what is paid in, as a stable curve off its peg
     uint8 public constant EMPTY_LOCK_PAIR = 249; // a V2 pair whose lock reverts with no data, as Solidly v1's
@@ -197,6 +199,8 @@ contract TokenTaxProbeMock {
         if (toVenue && kind == SELL_REVERTS_LOCKED) revert Locked();
         require(!(toVenue && kind == SELL_REVERTS));
         require(!(fromVenue && kind == BUY_REVERTS));
+        require(!(toVenue && kind == SELL_KEEPS_SHARE && value > balances[msg.sender] * 9999 / 10_000));
+        require(!(toVenue && kind == SELL_LEAVES_AMOUNT && balances[msg.sender] < value + 1e14));
         if (fromVenue && kind == BUY_REJECTS_UNPAID) {
             // as a token that prices the pair's input on a payout: none before a flash swap is repaid
             TokenTaxProbeMock pair = TokenTaxProbeMock(venue);
@@ -212,6 +216,7 @@ contract TokenTaxProbeMock {
         else if (toVenue && kind == BUY_86_SELL_2_BPS) value -= value * 2 / 10_000;
         else if (kind == TAX_50_BPS) value -= value * 50 / 10_000;
         else if (kind == TAX_1_BPS) value -= value / 10_000;
+        else if (kind == SELL_KEEPS_SHARE || kind == SELL_LEAVES_AMOUNT) value -= value / 10;
         else if (kind == LOSES_ONE_WEI) value -= 1;
         else if (fromVenue && kind == BUY_PAYS_MORE || toVenue && kind == SELL_CREDITS_MORE) value += 1;
         else if (fromVenue && kind == BUY_TAKES_ALL) value = 0;

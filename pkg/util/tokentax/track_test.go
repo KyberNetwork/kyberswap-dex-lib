@@ -377,8 +377,10 @@ func TestTrack(t *testing.T) {
 			amount int64
 			sell   int64
 		}{
-			"buy 8999: 10005 wei sold":    {probed(0, 8999, 9000), probeAmount, 9000},
-			"buy 9000: maybe 9995 wei":    {probed(0, 9000, 9000), probeAmount, 10000},
+			"buy 8989: 10003 wei sold":    {probed(0, 8989, 9000), probeAmount, 9000},
+			"buy 8990: maybe 9994 wei":    {probed(0, 8990, 9000), probeAmount, 10000},
+			"buy 8999: maybe 9904 wei":    {probed(0, 8999, 9000), probeAmount, 10000},
+			"buy 9000: maybe 9895 wei":    {probed(0, 9000, 9000), probeAmount, 10000},
 			"buy 9999: 10 wei sold":       {probed(0, 9999, 9000), probeAmount, 10000},
 			"buy 9999 of 1e9: 1e5 sold":   {probed(0, 9999, 9999), 1e9, 9999},
 			"no buy tax":                  {probed(0, 0, 300), probeAmount, 300},
