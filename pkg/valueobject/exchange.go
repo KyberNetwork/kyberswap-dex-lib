@@ -130,6 +130,7 @@ const (
 	ExchangeEulerSwap                   = "euler-swap"
 	ExchangeEulerSwapV2                 = "euler-swap-v2"
 	ExchangeEverlongFlamm               = "everlong-flamm"
+	ExchangeEfficientProp               = "efficient-prop"
 	ExchangeFakePool                    = "fake-pool"
 	ExchangeFeltir                      = "feltir"
 	ExchangeFermi                       = "fermi"
@@ -538,6 +539,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeEfraProp:           {},
 	ExchangeRhammProp:          {},
 	ExchangeNightlyProp:        {},
+	ExchangeEfficientProp:      {},
 	ExchangeSyntropiaProp:      {},
 	ExchangeBoltProp:           {},
 }
