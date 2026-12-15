@@ -308,11 +308,16 @@ func (p *PoolSimulator) swap(tokenIn, tokenOut string, amtRequired *uint256.Int,
 	return p.calculateSwap(overrideFee, pluginFee, v.lastFee, zeroForOne, amtRequired, &priceLimit, o)
 }
 
+// clonedState is a CloneState result with its own liquidity and price, in one allocation.
+type clonedState struct {
+	sim              PoolSimulator
+	liquidity, price uint256.Int
+}
+
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
-	cloned := *p
-	cloned.liquidity = p.liquidity.Clone()
-	cloned.globalState.Price = p.globalState.Price.Clone()
-	return &cloned
+	c := &clonedState{sim: *p, liquidity: *p.liquidity, price: *p.globalState.Price}
+	c.sim.liquidity, c.sim.globalState.Price = &c.liquidity, &c.price
+	return &c.sim
 }
 
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
@@ -715,21 +720,17 @@ func (p *PoolSimulator) calculateSwap(overrideFee, pluginFee uint32, lastFee uin
 // must not alias the inputs.
 func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity, amountAvailable *uint256.Int,
 	fee uint64, resultPrice, input, output, feeAmount *uint256.Int) error {
-	getInputTokenAmount, getOutputTokenAmount := getInputTokenDelta10, getOutputTokenDelta10
-	if zeroToOne {
-		getInputTokenAmount, getOutputTokenAmount = getInputTokenDelta01, getOutputTokenDelta01
-	}
-
+	// The token deltas are direct calls, not function values: an indirect call makes every pointer
+	// argument escape, which put the caller's step cache and price limit on the heap on every quote.
 	var feeDenoMinusFee uint256.Int
 	feeDenoMinusFee.SubUint64(FEE_DENOMINATOR, fee)
 	if amountAvailable.Sign() >= 0 {
 		var amountAvailableAfterFee uint256.Int
-		if _, overflow := amountAvailableAfterFee.MulDivOverflow(amountAvailable, &feeDenoMinusFee,
-			FEE_DENOMINATOR); overflow {
+		if mulDivFeeDenominator(&amountAvailableAfterFee, amountAvailable, &feeDenoMinusFee) {
 			return ErrOverflow
 		}
 
-		if err := getInputTokenAmount(input, targetPrice, currentPrice, liquidity); err != nil {
+		if err := inputTokenDelta(zeroToOne, input, targetPrice, currentPrice, liquidity); err != nil {
 			return err
 		}
 
@@ -749,17 +750,17 @@ func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity
 				return fmt.Errorf("target price should not equal result price")
 			}
 
-			if err := getInputTokenAmount(input, resultPrice, currentPrice, liquidity); err != nil {
+			if err := inputTokenDelta(zeroToOne, input, resultPrice, currentPrice, liquidity); err != nil {
 				return err
 			}
 
 			feeAmount.Sub(amountAvailable, input)
 		}
 
-		return getOutputTokenAmount(output, resultPrice, currentPrice, liquidity)
+		return outputTokenDelta(zeroToOne, output, resultPrice, currentPrice, liquidity)
 	}
 
-	if err := getOutputTokenAmount(output, targetPrice, currentPrice, liquidity); err != nil {
+	if err := outputTokenDelta(zeroToOne, output, targetPrice, currentPrice, liquidity); err != nil {
 		return err
 	}
 
@@ -776,7 +777,7 @@ func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity
 		}
 
 		if !targetPrice.Eq(resultPrice) {
-			if err := getOutputTokenAmount(output, resultPrice, currentPrice, liquidity); err != nil {
+			if err := outputTokenDelta(zeroToOne, output, resultPrice, currentPrice, liquidity); err != nil {
 				return err
 			}
 		}
@@ -786,7 +787,7 @@ func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity
 		}
 	}
 
-	if err := getInputTokenAmount(input, resultPrice, currentPrice, liquidity); err != nil {
+	if err := inputTokenDelta(zeroToOne, input, resultPrice, currentPrice, liquidity); err != nil {
 		return err
 	}
 

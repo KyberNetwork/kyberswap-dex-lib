@@ -325,11 +325,16 @@ type calcAmountInBacking struct {
 	inWords, remainingWords [4]big.Word
 }
 
+// clonedState is a CloneState result with its own V3Pool, in one allocation.
+type clonedState struct {
+	sim PoolSimulator
+	v3  Pool
+}
+
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
-	cloned := *p
-	v3Pool := *p.V3Pool
-	cloned.V3Pool = &v3Pool
-	return &cloned
+	c := &clonedState{sim: *p, v3: *p.V3Pool}
+	c.sim.V3Pool = &c.v3
+	return &c.sim
 }
 
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
