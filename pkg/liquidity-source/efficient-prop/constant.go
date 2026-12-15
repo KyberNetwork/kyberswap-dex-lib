@@ -23,7 +23,8 @@ const (
 	// the fill earns through Kyber's executor, which keeps one base unit of each token it has routed, plus
 	// dustRefundGap where the measuring caller held none of the input; the dearer of a PRINT and a WORD listing, since a
 	// figure under a fill's gas leaves its route's gas limit short. A gas limit is set from the gas before refunds, never
-	// from these (README, Gas limits).
+	// from these (README, Gas limits). Each is filled from receipts of the deployed build, its release bytes on a fork
+	// holding the deployed front, never from a test or development build, whose code and gas differ.
 	gasStorageHookBaseIn  = 0 // MEASURE: storage build (Base), the pool's hook pair, the base in
 	gasStorageHookQuoteIn = 0 // MEASURE: storage build (Base), the pool's hook pair, the quote in
 	gasStoragePastBaseIn  = 0 // MEASURE: storage build (Base), past the hook pair, the base in
