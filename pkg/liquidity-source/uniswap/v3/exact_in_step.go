@@ -23,6 +23,11 @@ type exactInLoop struct {
 	zeroForOne bool
 	limit      uint256.Int
 	upEdges    *upEdgeTable
+
+	limitTick      int // the tick at limit, once haveLimitTick
+	haveLimitTick  bool
+	run            floatRun // the last float run of empty words walked
+	runWordsPriced int      // words priced into run, for tests
 }
 
 func newExactInLoop(p *Pool, zeroForOne bool) exactInLoop {
@@ -151,8 +156,8 @@ func (l *exactInLoop) step(st *swapState) (fixed bool, err error) {
 		if slicePos == noSlicePos && (st.liquidity.IsZero() || st.paidWords >= floatWalkAfterWords) {
 			var words int
 			var all bool
-			if st.tick, words, all, err = p.walkWordsFloat(zeroForOne, true, st.tick, st.listTick, &st.liquidity,
-				&l.limit, &st.price, &st.remaining, &st.calculated); err != nil {
+			if st.tick, words, all, err = l.walkRun(st.tick, st.listTick, &st.liquidity, &st.price, &st.remaining,
+				&st.calculated); err != nil {
 				return false, err
 			}
 			st.crossEmptyWordLoops += words
