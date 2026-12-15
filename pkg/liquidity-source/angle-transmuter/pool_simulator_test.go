@@ -1274,7 +1274,7 @@ func TestFactoryQuoteTimeStaleness(t *testing.T) {
 
 	indexed, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
-	out, err := indexed.CalcAmountOut(mint)
+	out, err := testutil.QuoteOut(indexed, mint)
 	require.NoError(t, err)
 	require.Positive(t, out.TokenAmountOut.Amount.Sign())
 
@@ -1282,13 +1282,13 @@ func TestFactoryQuoteTimeStaleness(t *testing.T) {
 		EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: true},
 	})
 	require.NoError(t, err)
-	_, err = routing.CalcAmountOut(mint)
+	_, err = testutil.QuoteOut(routing, mint)
 	require.ErrorIs(t, err, ErrInvalidChainlinkRate)
 
 	ep.Timestamp = 0
 	noSnapshot, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
-	_, err = noSnapshot.CalcAmountOut(mint)
+	_, err = testutil.QuoteOut(noSnapshot, mint)
 	require.ErrorIs(t, err, ErrInvalidChainlinkRate)
 }
 

@@ -38,7 +38,7 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 	A, gamma := t._A_gamma()
 	if err = t.tweak_price(A, gamma, swapInfo.Xp, nil, &swapInfo.K0,
-		swapInfo.LastPrices[:], swapInfo.PriceScale[:], &swapInfo.XcpProfit, &swapInfo.D,
+		swapInfo.LastPrices[:], swapInfo.PriceScale[:], swapInfo.PriceOracle[:], &swapInfo.PriceOracleTimestamp, &swapInfo.XcpProfit, &swapInfo.D,
 		&swapInfo.VirtualPrice); err != nil {
 		return nil, errors.WithMessage(err, "tweak price")
 	}

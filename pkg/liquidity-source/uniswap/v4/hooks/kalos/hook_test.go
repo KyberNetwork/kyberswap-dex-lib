@@ -60,14 +60,14 @@ func unhooked(t *testing.T, p entity.Pool, fee uint32) *uniswapv4.PoolSimulator 
 	return sim
 }
 
-func quoteOut(sim pool.IPoolSimulator, p entity.Pool, zeroForOne bool, amountIn *big.Int) (*pool.CalcAmountOutResult,
+func quoteOut(sim pool.IPoolSim, p entity.Pool, zeroForOne bool, amountIn *big.Int) (*pool.CalcAmountOutResult,
 	error) {
 	tokenIn, tokenOut := tokensOf(p, zeroForOne)
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.QuoteOut(sim, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut})
 }
 
-func outErr(sim pool.IPoolSimulator, p entity.Pool, zeroForOne bool, amountIn *big.Int) (*big.Int, error) {
+func outErr(sim pool.IPoolSim, p entity.Pool, zeroForOne bool, amountIn *big.Int) (*big.Int, error) {
 	res, err := quoteOut(sim, p, zeroForOne, amountIn)
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func outErr(sim pool.IPoolSimulator, p entity.Pool, zeroForOne bool, amountIn *b
 	return res.TokenAmountOut.Amount, nil
 }
 
-func out(t *testing.T, sim pool.IPoolSimulator, p entity.Pool, zeroForOne bool, amountIn *big.Int) *big.Int {
+func out(t *testing.T, sim pool.IPoolSim, p entity.Pool, zeroForOne bool, amountIn *big.Int) *big.Int {
 	t.Helper()
 	amount, err := outErr(sim, p, zeroForOne, amountIn)
 	require.NoError(t, err)
@@ -164,7 +164,7 @@ func TestKinds_CalcAmountIn(t *testing.T) {
 			for _, q := range fp.Quotes[1:] {
 				tokenIn, tokenOut := tokensOf(fp.Pool, q.ZeroForOne)
 				target := out(t, sim, fp.Pool, q.ZeroForOne, bigOf(q.AmountIn))
-				resIn, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+				resIn, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: target}, TokenIn: tokenIn})
 				require.NoError(t, err)
 				back := out(t, sim, fp.Pool, q.ZeroForOne, resIn.TokenAmountIn.Amount)
@@ -187,7 +187,7 @@ func TestFixture_RoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		for _, q := range fp.Quotes[1:] {
 			tokenIn, tokenOut := tokensOf(fp.Pool, q.ZeroForOne)
-			resIn, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			resIn, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: bigOf(q.AmountOut)}, TokenIn: tokenIn})
 			require.NoError(t, err)
 			require.LessOrEqual(t, resIn.TokenAmountIn.Amount.Cmp(bigOf(q.AmountIn)), 0, "%s zfo=%v", fp.Name,
@@ -214,8 +214,7 @@ func TestFixture_CloneAndUpdateBalance(t *testing.T) {
 
 		cloned := sim.CloneState()
 		tokenIn, _ := tokensOf(fp.Pool, q.ZeroForOne)
-		cloned.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
-			TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee, SwapInfo: first.SwapInfo})
+		cloned.UpdateState(pool.UpdateStateParams{TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: *uint256.MustFromBig(amountIn)}, TokenAmountOut: pool.TokenAmt{Token: first.TokenAmountOut.Token, Amount: *uint256.MustFromBig(first.TokenAmountOut.Amount)}, SwapInfo: first.SwapInfo})
 		info := first.SwapInfo.(uniswapv4.SwapInfo).HookSwapInfo.(*SwapInfo)
 		require.Equal(t, uint64(fp.Pool.Timestamp), info.State.LastSwap, "%s", fp.Name)
 
@@ -427,24 +426,24 @@ func TestNextTrackAt(t *testing.T) {
 func TestAfterSwap_PartialFill(t *testing.T) {
 	t.Parallel()
 	h := &Hook{}
-	params := func(feeIn bool, remaining *big.Int) *uniswapv4.AfterSwapParams {
+	params := func(feeIn bool, remaining *uint256.Int) *uniswapv4.AfterSwapParams {
 		return &uniswapv4.AfterSwapParams{
 			BeforeSwapParams:  &uniswapv4.BeforeSwapParams{CalcOut: true},
-			AmountIn:          big.NewInt(1e18),
-			AmountOut:         big.NewInt(1e18),
+			AmountIn:          uint256.NewInt(1e18),
+			AmountOut:         uint256.NewInt(1e18),
 			RemainingAmountIn: remaining,
 			BeforeSwapResult: &uniswapv4.BeforeSwapResult{
 				SwapInfo: &SwapInfo{HookFee: 3_000, FeeIn: feeIn}},
 		}
 	}
 
-	_, err := h.AfterSwap(params(true, big.NewInt(1)))
+	_, err := h.AfterSwap(params(true, uint256.NewInt(1)))
 	require.ErrorIs(t, err, ErrPartialFill)
 
 	for name, p := range map[string]*uniswapv4.AfterSwapParams{
-		"fee in, filled":   params(true, new(big.Int)),
+		"fee in, filled":   params(true, new(uint256.Int)),
 		"fee in, unknown":  params(true, nil),
-		"fee out, partial": params(false, big.NewInt(1)),
+		"fee out, partial": params(false, uint256.NewInt(1)),
 	} {
 		_, err := h.AfterSwap(p)
 		require.NoError(t, err, name)
@@ -453,14 +452,14 @@ func TestAfterSwap_PartialFill(t *testing.T) {
 
 type remainingHook struct {
 	uniswapv4.BaseHook
-	remaining *big.Int
+	remaining *uint256.Int
 }
 
 func (h *remainingHook) CanAfterSwap(common.Address) bool { return true }
 
 func (h *remainingHook) AfterSwap(p *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
 	h.remaining = p.RemainingAmountIn
-	return &uniswapv4.AfterSwapResult{HookFee: new(big.Int)}, nil
+	return &uniswapv4.AfterSwapResult{HookFee: new(uint256.Int)}, nil
 }
 
 // The v4 simulator hands the pool's unspent input to AfterSwap.
@@ -475,5 +474,5 @@ func TestRemainingAmountIn_Simulator(t *testing.T) {
 	_, err = outErr(sim, p, true, big.NewInt(1e15))
 	require.NoError(t, err)
 	require.NotNil(t, hook.remaining)
-	require.Zero(t, hook.remaining.Sign())
+	require.True(t, hook.remaining.IsZero())
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -58,7 +59,7 @@ func TestLiveBoltArbitrum(t *testing.T) {
 					AddCall(&ethrpc.Call{ABI: boltABI, Target: sim.staticExtra.Pool, Method: "simulateSwap",
 						Params: []any{common.HexToAddress(quote), amtIn, anyRecipient}}, []any{&want}).Aggregate()
 				require.NoError(t, err)
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amtIn}, TokenOut: base})
 				require.NoError(t, err)
 				wantF, _ := want.BaseOut.Float64()

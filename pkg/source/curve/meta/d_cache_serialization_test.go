@@ -1,7 +1,6 @@
 package meta_test
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve/base"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve/meta"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The D cache is not serialized, including a cached error (an error value does not encode): a decoded meta pool
@@ -36,9 +36,9 @@ func TestDCacheAfterMsgpackRoundTrip(t *testing.T) {
 				Extra:    `{"initialA":"10000","futureA":"25000","initialATime":1649327847,"futureATime":1649925962,"swapFee":"4000000","adminFee":"0"}`,
 				StaticExtra: `{"lpToken":"LPMeta","basePool":"0xbase","rateMultiplier":"1000000000000000000",` +
 					`"aPrecision":"100","underlyingTokens":["0x1","0x2","0x3","0x4"],"precisionMultipliers":["1","1"],"rates":["",""]}`,
-			}, map[string]pool.IPoolSimulator{"0xbase": basePool})
+			}, map[string]pool.IPoolSim{"0xbase": basePool})
 			require.NoError(t, err)
-			encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"0xmeta": sim, "0xbase": basePool})
+			encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"0xmeta": sim})
 			require.NoError(t, err)
 			sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
 			require.NoError(t, err)
@@ -46,8 +46,8 @@ func TestDCacheAfterMsgpackRoundTrip(t *testing.T) {
 
 			for _, pair := range [][2]string{{"Am", "Bm"}, {"Bm", "Am"}, {"Am", "A"}, {"B", "Am"}} {
 				in := pool.TokenAmount{Token: pair[0], Amount: big.NewInt(1e15)}
-				want, wantErr := pool.CalcAmountOut(context.Background(), sim, in, pair[1], nil)
-				got, gotErr := pool.CalcAmountOut(context.Background(), decoded, in, pair[1], nil)
+				want, wantErr := testutil.CalcAmountOutNative(sim, in, pair[1], nil)
+				got, gotErr := testutil.CalcAmountOutNative(decoded, in, pair[1], nil)
 				if wantErr != nil {
 					require.EqualError(t, gotErr, wantErr.Error())
 					continue

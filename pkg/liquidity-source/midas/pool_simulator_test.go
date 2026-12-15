@@ -232,7 +232,7 @@ func (ts *PoolSimulatorTestSuite) TestCloneStateIsolatesSwaps() {
 			}
 			_, err = testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 				cloned := orig.CloneState()
-				res, err := cloned.CalcAmountOut(params)
+				res, err := testutil.QuoteOut(cloned, params)
 				if err != nil {
 					return nil, err
 				}

@@ -69,7 +69,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	original := sim.CloneState().(*PoolSimulator)
 	quote := func(s pool.IPoolSimulator, token, amount string) (*pool.CalcAmountOutResult, pool.TokenAmount) {
 		in := pool.TokenAmount{Token: token, Amount: bignumber.NewBig(amount)}
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: fxSave})
+		res, err := testutil.QuoteOut(s, pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: fxSave})
 		require.NoError(t, err)
 		return res, in
 	}

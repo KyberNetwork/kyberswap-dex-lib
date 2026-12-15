@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
@@ -188,20 +189,20 @@ func TestSharedQuoteLimit(t *testing.T) {
 	require.Equal(t, a.quoteLimitKey(), b.quoteLimitKey())
 	require.NotEqual(t, a.quoteLimitKey(), other.quoteLimitKey())
 
-	limits := map[string]*big.Int{}
+	limits := map[string]*uint256.Int{}
 	for _, s := range []*PoolSimulator{a, b} {
-		pool.MergeSwapLimits(limits, s)
+		pool.MergeSwapLimits(limits, pool.AsIPoolSim(s))
 	}
 	b.Extra.FreeQuoteBalance.SetUint64(1) // a staler, smaller snapshot wins the merge
-	pool.MergeSwapLimits(limits, b)
-	require.Equal(t, big.NewInt(1), limits[a.quoteLimitKey()])
+	pool.MergeSwapLimits(limits, pool.AsIPoolSim(b))
+	require.Equal(t, uint256.NewInt(1), limits[a.quoteLimitKey()])
 
-	limit := swaplimit.NewInventory(valueobject.ExchangeSpireProp, map[string]*big.Int{a.quoteLimitKey(): a.CalculateLimit()[a.quoteLimitKey()]})
+	limit := pool.AsSwapLimitBig(swaplimit.NewInventory(valueobject.ExchangeSpireProp, pool.AsIPoolSim(a).CalcLimit()))
 	sell, err := a.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: a.Info.Tokens[0], Amount: big.NewInt(1e16)},
 		TokenOut: a.Info.Tokens[1], Limit: limit})
 	require.NoError(t, err)
 	before := new(big.Int).Set(limit.GetLimit(a.quoteLimitKey()))
-	a.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: sell.SwapInfo, SwapLimit: limit})
+	a.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: sell.SwapInfo, SwapLimitBig: limit})
 	require.Equal(t, -1, limit.GetLimit(a.quoteLimitKey()).Cmp(before), "the sell must lower the shared limit")
 	// Drain the shared limit: the sibling pair can no longer pay out quote.
 	_, _, err = limit.UpdateLimit(a.quoteLimitKey(), a.quoteLimitKey(), limit.GetLimit(a.quoteLimitKey()), new(big.Int))

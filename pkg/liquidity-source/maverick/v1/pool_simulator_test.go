@@ -469,7 +469,7 @@ func TestTokenBalance(t *testing.T) {
 		return sim
 	}
 	amountOut := func(sim pool.IPoolSimulator, tokenIn, amountIn, tokenOut string) (*pool.CalcAmountOutResult, error) {
-		return sim.CalcAmountOut(pool.CalcAmountOutParams{
+		return testutil.QuoteOut(sim, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amountIn)},
 			TokenOut:      tokenOut,
 		})

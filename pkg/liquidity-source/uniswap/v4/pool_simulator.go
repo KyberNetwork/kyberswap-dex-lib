@@ -318,8 +318,8 @@ func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if outOverflow {
 		return nil, uniswapv3.ErrOverflow
 	}
-	if specified.BitLen() > 127 || amountOut.BitLen() > 127 {
-		return nil, ErrAmountExceedsInt128
+	if err := CheckInt128(&specified, amountOut); err != nil {
+		return nil, err
 	}
 	if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
 		p.wrapNativeU256(amountOut)
@@ -538,8 +538,8 @@ func (p *PoolSimulator) calcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	if inOverflow {
 		return nil, uniswapv3.ErrOverflow
 	}
-	if specified.BitLen() > 127 || amountIn.BitLen() > 127 {
-		return nil, ErrAmountExceedsInt128
+	if err := CheckInt128(&specified, amountIn); err != nil {
+		return nil, err
 	}
 	if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] {
 		p.wrapNativeU256(amountIn)
@@ -800,4 +800,14 @@ func (s *PoolSimulator) SwapReceiveNativeIn(tokenIn, tokenOut string, _ valueobj
 func (s *PoolSimulator) SwapReturnNativeOut(tokenIn, tokenOut string, _ valueobject.ChainID) bool {
 	meta := s.GetMetaInfo(tokenIn, tokenOut).(PoolMetaInfo)
 	return meta.TokenOut == NativeTokenAddress
+}
+
+// CheckInt128 bounds both legs of the swap before native rescaling.
+func CheckInt128(amounts ...*uint256.Int) error {
+	for _, amount := range amounts {
+		if amount.BitLen() > 127 {
+			return ErrAmountExceedsInt128
+		}
+	}
+	return nil
 }

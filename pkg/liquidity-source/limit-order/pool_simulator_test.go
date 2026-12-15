@@ -1629,9 +1629,9 @@ func TestPool_CloneState(t *testing.T) {
 	params := pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
 		TokenOut:      "B",
-		Limit:         swaplimit.NewInventory("", sim.CalculateLimit()),
+		Limit:         NewInventory(sim.CalculateLimit()),
 	}
-	testutil.TestCloneState(t, sim, params, params.Limit)
+	testutil.TestCloneState(t, sim, params, swapLimitFromBig(params.Limit))
 }
 
 // Clones share the original's orders, so clones swapping on several goroutines may only read them:
@@ -1644,7 +1644,7 @@ func TestPool_CloneStateConcurrent(t *testing.T) {
 		return pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
 			TokenOut:      "B",
-			Limit:         swaplimit.NewInventory("", orig.CalculateLimit()),
+			Limit:         NewInventory(orig.CalculateLimit()),
 		}
 	}
 	want, err := orig.CalcAmountOut(params())

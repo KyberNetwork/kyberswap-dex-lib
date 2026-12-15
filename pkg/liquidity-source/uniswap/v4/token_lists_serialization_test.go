@@ -2,7 +2,6 @@ package uniswapv4_test
 
 import (
 	"bytes"
-	"math/big"
 	"strings"
 	"testing"
 
@@ -152,17 +151,13 @@ func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
 	}
 	sim, err := uniswapv4.NewPoolSimulator(p, valueobject.ChainIDArbitrumOne)
 	require.NoError(t, err)
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
-	decoded := sims[p.Address]
+	decoded := roundTripSims(t, map[string]pool.IPoolSim{p.Address: sim})[p.Address]
 
-	for _, in := range []pool.TokenAmount{{Token: mPendle, Amount: big.NewInt(1e15)}, {Token: usdc, Amount: big.NewInt(1e6)}} {
+	for _, in := range []pool.TokenAmt{{Token: mPendle, Amount: *uint256.NewInt(1e15)}, {Token: usdc, Amount: *uint256.NewInt(1e6)}} {
 		out := map[string]string{usdc: mPendle, mPendle: usdc}[in.Token]
-		want, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out})
+		want, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: out})
 		require.NoError(t, err)
-		got, err := decoded.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out})
+		got, err := decoded.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: out})
 		require.NoError(t, err)
 		require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount, in.Token)
 	}
@@ -170,10 +165,10 @@ func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
 		SwapFee: p.SwapFee, Reserves: p.Reserves, Tokens: p.Tokens, StaticExtra: p.StaticExtra,
 		Extra: p.Extra[:strings.Index(p.Extra, `,"tT"`)] + "}"}, valueobject.ChainIDArbitrumOne)
 	require.NoError(t, err)
-	in := pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e6)} // mPendle out, a 1% buy tax on it
-	plain, err := untaxed.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: mPendle})
+	in := pool.TokenAmt{Token: usdc, Amount: *uint256.NewInt(1e6)} // mPendle out, a 1% buy tax on it
+	plain, err := untaxed.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: mPendle})
 	require.NoError(t, err)
-	taxed, err := decoded.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: mPendle})
+	taxed, err := decoded.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: mPendle})
 	require.NoError(t, err)
-	require.Less(t, taxed.TokenAmountOut.Amount.Cmp(plain.TokenAmountOut.Amount), 0, "the decoded simulator taxes")
+	require.Less(t, taxed.TokenAmountOut.Amount.Cmp(&plain.TokenAmountOut.Amount), 0, "the decoded simulator taxes")
 }

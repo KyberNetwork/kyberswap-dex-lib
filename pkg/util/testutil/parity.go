@@ -63,3 +63,14 @@ func CalcAmountInNative(sim any, param pool.CalcAmountInParams) (*pool.CalcAmoun
 		SwapInfo:                res.SwapInfo,
 	}, nil
 }
+
+// QuoteOut accepts legacy test fixtures for either simulator API.
+func QuoteOut(sim any, params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	if old, ok := sim.(pool.ILegacyCalcAmountOut); ok {
+		return old.CalcAmountOut(params)
+	}
+	if params.Limit != nil {
+		panic("use CalcAmountOutNative for quotes with a uint256 inventory")
+	}
+	return CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, nil)
+}

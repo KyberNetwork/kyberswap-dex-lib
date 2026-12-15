@@ -732,7 +732,7 @@ func (s *PoolSimulator) GetReserves() []uint256.Int {
 }
 
 func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	tokens, reserves := s.GetTokens(), s.GetReserves()
+	tokens, reserves := s.Info.Tokens, s.GetReserves()
 	inventory := make(map[string]*uint256.Int, len(tokens))
 	for i, token := range tokens {
 		inventory[token] = &reserves[i]
@@ -812,19 +812,7 @@ func _downscaleUp(amount *uint256.Int, scalingFactor *uint256.Int) (*uint256.Int
 }
 
 func (s *PoolSimulator) GetTokens() []string {
-	tokenSet := make(map[string]struct{})
-
-	for _, basePool := range s.basePools {
-		for _, token := range basePool.GetTokens() {
-			tokenSet[token] = struct{}{}
-		}
-	}
-
-	for _, token := range s.GetInfo().Tokens {
-		tokenSet[token] = struct{}{}
-	}
-
-	return lo.Keys(tokenSet)
+	return shared.PoolTokens(s.Info.Tokens, s.basePools)
 }
 
 func (s *PoolSimulator) CanSwapFrom(address string) []string { return s.CanSwapTo(address) }

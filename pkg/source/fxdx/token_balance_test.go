@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -244,6 +245,7 @@ func TestUpdateBalanceWithoutBalanceData(t *testing.T) {
 		TokenAmountIn:  pool.TokenAmount{Token: cbETH, Amount: amountIn},
 		TokenAmountOut: *result.TokenAmountOut,
 		Fee:            *result.Fee,
+		SwapInfo:       result.SwapInfo,
 	})
 
 	// as before this change: the full amount is booked, and no balance maps are created
@@ -299,6 +301,7 @@ func TestUpdateBalanceTracksTokenBalances(t *testing.T) {
 		TokenAmountIn:  pool.TokenAmount{Token: cbETH, Amount: amountIn},
 		TokenAmountOut: *result.TokenAmountOut,
 		Fee:            *result.Fee,
+		SwapInfo:       result.SwapInfo,
 	})
 	sim := poolSim.(*PoolSimulator).vault
 
@@ -329,7 +332,7 @@ func TestUpdateBalanceTracksTokenBalances(t *testing.T) {
 	// the cbETH gap is closed, so the credited amount now needs no gap on top; the DAI balance is halved by each swap:
 	// one more swap of that size passes, the next pays out more than is left
 	amountIn = amountInCredited
-	result, err = poolSim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
+	result, err = testutil.QuoteOut(poolSim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
 	require.NoError(t, err)
 	require.Equal(t, "114086083964856773", result.TokenAmountOut.Amount.String())
 
@@ -337,7 +340,8 @@ func TestUpdateBalanceTracksTokenBalances(t *testing.T) {
 		TokenAmountIn:  pool.TokenAmount{Token: cbETH, Amount: amountIn},
 		TokenAmountOut: *result.TokenAmountOut,
 		Fee:            *result.Fee,
+		SwapInfo:       result.SwapInfo,
 	})
-	_, err = poolSim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
+	_, err = testutil.QuoteOut(poolSim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
 	require.ErrorIs(t, err, ErrVaultInsufficientTokenBalance)
 }

@@ -133,8 +133,8 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if outOverflow {
 		return nil, uniswapv3.ErrOverflow
 	}
-	if amountIn.BitLen() > 127 || amountOut.BitLen() > 127 {
-		return nil, uniswapv4.ErrAmountExceedsInt128
+	if err := uniswapv4.CheckInt128(&amountIn, amountOut); err != nil {
+		return nil, err
 	}
 	if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
 		if p.chainID == valueobject.ChainIDArc {
@@ -271,8 +271,8 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	if inOverflow {
 		return nil, uniswapv3.ErrOverflow
 	}
-	if amountOut.BitLen() > 127 || amountIn.BitLen() > 127 {
-		return nil, uniswapv4.ErrAmountExceedsInt128
+	if err := uniswapv4.CheckInt128(&amountOut, amountIn); err != nil {
+		return nil, err
 	}
 	if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] &&
 		p.chainID == valueobject.ChainIDArc {

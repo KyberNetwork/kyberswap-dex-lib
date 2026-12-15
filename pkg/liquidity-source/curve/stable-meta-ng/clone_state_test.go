@@ -4,17 +4,17 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/plain"
 	stableng "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/stable-ng"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-// cloneCases are two meta pools from TestUpdateBalance: one on a curve-stable-ng base pool, one on a
+// cloneCases are two meta pools from TestUpdateState: one on a curve-stable-ng base pool, one on a
 // curve-stable-plain base pool, with a swap from the meta coin to a base coin (the meta <-> base path,
 // which goes through the base pool's ApplyRemoveLiquidityOneCoinU256).
 var cloneCases = []struct {
@@ -40,11 +40,11 @@ var cloneCases = []struct {
 }
 
 // newMetaAndBase builds the base pool and a meta pool on it, as a pool manager does.
-func newMetaAndBase(t *testing.T, base, meta string) (*PoolSimulator, pool.IPoolSimulator) {
+func newMetaAndBase(t *testing.T, base, meta string) (*PoolSimulator, pool.IPoolSim) {
 	t.Helper()
 	var be entity.Pool
 	require.NoError(t, json.Unmarshal([]byte(base), &be))
-	var baseSim pool.IPoolSimulator
+	var baseSim pool.IPoolSim
 	var err error
 	switch be.Exchange {
 	case stableng.DexType:
@@ -55,20 +55,27 @@ func newMetaAndBase(t *testing.T, base, meta string) (*PoolSimulator, pool.IPool
 	require.NoError(t, err)
 	var me entity.Pool
 	require.NoError(t, json.Unmarshal([]byte(meta), &me))
-	metaSim, err := NewPoolSimulator(me, map[string]pool.IPoolSimulator{be.Address: baseSim})
+	metaSim, err := NewPoolSimulator(me, map[string]pool.IPoolSim{be.Address: baseSim})
 	require.NoError(t, err)
 	return metaSim, baseSim
 }
 
 // A meta <-> base swap on a clone of a meta pool changes only the clone: the original meta pool and the base pool it
 // shares with other meta pools keep their reserves, also while clones swap on several goroutines.
-func TestUpdateBalanceOnACloneLeavesTheOriginal(t *testing.T) {
+func TestUpdateStateOnACloneLeavesTheOriginal(t *testing.T) {
 	for _, tc := range cloneCases {
 		t.Run(tc.name, func(t *testing.T) {
 			meta, base := newMetaAndBase(t, tc.base, tc.meta)
-			testutil.TestCloneIsolation(t, meta, map[string]testutil.CloneOp{
-				"meta to base coin": testutil.SwapOp(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.amount)}, TokenOut: tc.out}),
+			testutil.TestCloneIsolationU256(t, meta, map[string]testutil.CloneOpU256{
+				"meta to base coin": func(t testing.TB, sim pool.IPoolSim) {
+					params := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: tc.in, Amount: *uint256.MustFromDecimal(tc.amount)}, TokenOut: tc.out}
+					res, err := sim.CalcAmtOut(params)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+				},
 			}, base)
 		})
 	}

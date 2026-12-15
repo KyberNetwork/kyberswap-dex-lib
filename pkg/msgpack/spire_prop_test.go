@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	spireprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/spire-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The router serializes simulators between processes: the restored one must recompile
@@ -34,7 +35,7 @@ func TestSpirePropRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	want, err := sim.CalcAmountOut(params)
 	require.NoError(t, err)
-	got, err := decoded["p"].CalcAmountOut(params)
+	got, err := testutil.QuoteOut(decoded["p"], params)
 	require.NoError(t, err)
 	require.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
 	require.Equal(t, sim.CalculateLimit(), decoded["p"].CalculateLimit())

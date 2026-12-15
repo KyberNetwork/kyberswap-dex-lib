@@ -1,7 +1,6 @@
 package alphix
 
 import (
-	"math/big"
 	"os"
 	"testing"
 
@@ -14,6 +13,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -179,12 +179,12 @@ func TestBeforeSwap_NoJitWithoutReserves(t *testing.T) {
 	result, err := hook.BeforeSwap(&uniswapv4.BeforeSwapParams{
 		CalcOut:         true,
 		ZeroForOne:      true,
-		AmountSpecified: big.NewInt(1_000_000),
+		AmountSpecified: uint256.NewInt(1_000_000),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, uniswapv4.FeeAmount(5000), result.SwapFee)
-	assert.Equal(t, int64(0), result.DeltaSpecified.Int64())
-	assert.Equal(t, int64(0), result.DeltaUnspecified.Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.DeltaSpecified).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.DeltaUnspecified).Int64())
 }
 
 // TestBeforeSwap_NoJitWithNullReserves: stored hook state may carry explicit nulls for the reserves
@@ -210,12 +210,12 @@ func TestBeforeSwap_NoJitWithNullReserves(t *testing.T) {
 			result, err := hook.BeforeSwap(&uniswapv4.BeforeSwapParams{
 				CalcOut:         true,
 				ZeroForOne:      true,
-				AmountSpecified: big.NewInt(1_000_000),
+				AmountSpecified: uint256.NewInt(1_000_000),
 			})
 			require.NoError(t, err)
 			assert.Equal(t, uniswapv4.FeeAmount(5000), result.SwapFee)
-			assert.Equal(t, int64(0), result.DeltaSpecified.Int64())
-			assert.Equal(t, int64(0), result.DeltaUnspecified.Int64())
+			assert.Equal(t, int64(0), big256.ToBig(result.DeltaSpecified).Int64())
+			assert.Equal(t, int64(0), big256.ToBig(result.DeltaUnspecified).Int64())
 		})
 	}
 }

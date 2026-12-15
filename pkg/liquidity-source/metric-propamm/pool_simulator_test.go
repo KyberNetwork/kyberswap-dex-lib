@@ -360,7 +360,7 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 					}
 					// Sibling clone after updates must still quote cleanly.
 					sibling := c.CloneState()
-					_, err := sibling.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+					_, err := testutil.QuoteOut(sibling, pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
 					assert.NoError(t, err)
 				})
 			}

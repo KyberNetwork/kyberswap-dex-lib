@@ -29,7 +29,7 @@ var dCachePairs = [][2]string{{"Am", "Bm"}, {"Bm", "Am"}, {"Am", "A"}, {"Am", "B
 // the meta reserves scaled by scale/1000 so that random states differ.
 func newDCachePools(t testing.TB, plainBase bool, scale int64) *PoolSimulator {
 	t.Helper()
-	var basePool pool.IPoolSimulator
+	var basePool pool.IPoolSim
 	var err error
 	if plainBase {
 		basePool, err = plain.NewPoolSimulator(entity.Pool{
@@ -61,7 +61,7 @@ func newDCachePools(t testing.TB, plainBase bool, scale int64) *PoolSimulator {
 		Extra:    `{"initialA":"10000","futureA":"25000","initialATime":1649327847,"futureATime":1649925962,"swapFee":"4000000","adminFee":"5000000000"}`,
 		StaticExtra: `{"lpToken":"LPMeta","basePool":"` + dCacheBaseAddr + `","rateMultiplier":"1000000000000000000",` +
 			`"aPrecision":"100","underlyingTokens":["0x1","0x2","0x3","0x4"],"precisionMultipliers":["1","1"],"rates":["",""]}`,
-	}, map[string]pool.IPoolSimulator{dCacheBaseAddr: basePool})
+	}, map[string]pool.IPoolSim{dCacheBaseAddr: basePool})
 	require.NoError(t, err)
 	return p
 }
@@ -149,7 +149,7 @@ func requireWarm(t *testing.T, p *PoolSimulator, what string) {
 	require.True(t, p.dCache.ok, "%s: cold cache", what)
 	bVPrice, _, err := p.basePool.GetVirtualPrice()
 	require.NoError(t, err)
-	xp, _ := p._xp_mem(p.Reserves, uint256.MustFromBig(bVPrice))
+	xp, _ := p._xp_mem(p.Reserves, bVPrice)
 	want, err := p._get_D(xp, p._A())
 	require.NoError(t, err)
 	got, err := p.currentD(xp, p._A())
@@ -175,9 +175,9 @@ func TestDCacheWarmAfterEveryWriter(t *testing.T) {
 	}
 	c := p.CloneState().(*PoolSimulator)
 	other := newDCachePools(t, true, 1000)
-	other.basePool.(*plain.PoolSimulator).UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: "A", Amount: new(big.Int).Exp(big.NewInt(10), big.NewInt(24), nil)},
-		TokenAmountOut: pool.TokenAmount{Token: "B", Amount: big.NewInt(1e11)}, Fee: pool.TokenAmount{Amount: big.NewInt(0)}})
+	other.basePool.(*plain.PoolSimulator).UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: "A", Amount: *uint256.MustFromDecimal("1000000000000000000000000")},
+		TokenAmountOut: pool.TokenAmt{Token: "B", Amount: *uint256.NewInt(1e11)}})
 	c.SetBasePool(other.basePool)
 	requireWarm(t, c, "SetBasePool")
 }
@@ -206,9 +206,9 @@ func TestDCacheIsUsed(t *testing.T) {
 func TestDCacheIgnoredAfterStateChangeWithoutWriter(t *testing.T) {
 	t.Parallel()
 	p := newDCachePools(t, true, 1000)
-	p.basePool.(*plain.PoolSimulator).UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: "A", Amount: new(big.Int).Exp(big.NewInt(10), big.NewInt(24), nil)},
-		TokenAmountOut: pool.TokenAmount{Token: "B", Amount: big.NewInt(1e11)}, Fee: pool.TokenAmount{Amount: big.NewInt(0)}})
+	p.basePool.(*plain.PoolSimulator).UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: "A", Amount: *uint256.MustFromDecimal("1000000000000000000000000")},
+		TokenAmountOut: pool.TokenAmt{Token: "B", Amount: *uint256.NewInt(1e11)}})
 	require.Equal(t, quoteAll(uncached(p), rand.New(rand.NewPCG(1, 1))), quoteAll(p, rand.New(rand.NewPCG(1, 1))))
 
 	q := newDCachePools(t, false, 1000)
@@ -295,7 +295,7 @@ func TestDCacheKey(t *testing.T) {
 	p := newDCachePools(t, false, 1000)
 	bVPrice, _, err := p.basePool.GetVirtualPrice()
 	require.NoError(t, err)
-	xp, _ := p._xp_mem(p.Reserves, uint256.MustFromBig(bVPrice))
+	xp, _ := p._xp_mem(p.Reserves, bVPrice)
 	a := p._A()
 	got, err := p.currentD(xp, a)
 	require.NoError(t, err)
@@ -320,7 +320,9 @@ func TestDCacheKey(t *testing.T) {
 // panickingBase is a base pool whose virtual price panics, as a degenerate base state can.
 type panickingBase struct{ ICurveBasePool }
 
-func (panickingBase) GetVirtualPrice() (*big.Int, *big.Int, error) { panic("degenerate base pool") }
+func (panickingBase) GetVirtualPrice() (*uint256.Int, *uint256.Int, error) {
+	panic("degenerate base pool")
+}
 
 // Solving eagerly must not panic where nothing panicked before (construction, SetBasePool): nothing is cached.
 func TestDCacheNotCachedWhenBasePanics(t *testing.T) {
