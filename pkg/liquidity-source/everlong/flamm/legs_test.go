@@ -54,3 +54,26 @@ func TestACurveOnlySaleIsChargedTheBorrowItMakes(t *testing.T) {
 		})
 	}
 }
+
+// A pool with no market band (FLAMMStore.bandOff: token 1's band zero) answers its request with a band of zero, which
+// reads as unread (legsRead). On the sampler's path the sampler read it already, so the tracker sends no read of its
+// own, and a node that refuses batches still serves the refresh. Before, the tracker read it again in a batch, which
+// such a node refuses, and the refresh failed.
+func TestTheSamplersRequestReadOfABandlessPoolIsNotReadAgain(t *testing.T) {
+	w, fp := tierWorld()
+	cfg := testConfig()
+	curveOnly(w, fp, cfg)
+	fp.tokens[1].SwapPriceBandWad = 0
+	n, pools := listed(t, w, cfg)
+	n.refuseBatches = true
+	before := len(n.seen())
+	p, err := track(t, n, cfg, pools[0])
+	require.NoError(t, err, "no batch")
+	reads := lo.Filter(n.seen()[before:], func(c sent, _ int) bool {
+		m, _, ok := decode(poolABI, c.data)
+		return ok && m.Name == "pairRequest"
+	})
+	require.Len(t, reads, 2, "the sampler's, one a walk, and none of the tracker's")
+	require.True(t, lo.EveryBy(reads, func(c sent) bool { return c.inner }), "the sampler's")
+	require.Len(t, extraOf(t, p).Ladders, 2)
+}

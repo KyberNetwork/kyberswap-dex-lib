@@ -59,11 +59,15 @@ type (
 )
 
 // walk is one direction's answer, the sampler's or the plain path's: its probes ascending by ask, what settle reads
-// of the pool's request and, on a buy, the hook's top bid, and the curve's fee (zero: not read).
+// of the pool's request and, on a buy, the hook's top bid, and the curve's fee (zero: not read). bySampler is set on
+// the sampler's answer, whose walks each read the request themselves (`_request`, or `_legs` where no probe carries
+// a tier label), so its words are the pool's answer even where they read as unread (legsRead): a pool with no market
+// band answers a band of zero.
 type walk struct {
-	probes   []sampled
-	words    pairWords
-	curveFee *big.Int
+	probes    []sampled
+	words     pairWords
+	curveFee  *big.Int
+	bySampler bool
 }
 
 var (
@@ -129,14 +133,16 @@ func reverseRead(dirs []direction, walks []walk, k int) int {
 	return -1
 }
 
-// readHeldLegs reads the pool's request (pairRequest) for each direction whose pair no walk read it of, as a walk
-// reads it only past a tier-labelled probe, so a pair the curve alone prices reads none: the legs its charge takes
+// readHeldLegs reads the pool's request (pairRequest) for each direction whose pair no walk read it of, as a plain
+// walk reads it only past a tier-labelled probe, so a pair the curve alone prices reads none: the legs its charge takes
 // (what the pool frees before a draw, each token's debt, whether a repay is certain), without which a fill that
 // borrows or repays is charged the least of every path, and, where a live venue holding a minimum position lends the
 // direction's output, the legs and the band its guard (keepHeld) takes. One read a pair: a direction whose reverse
 // was read takes its words, swapped. One batch at the refresh block, each at the ask of the direction's first probe
 // priced or clipped paying at least dustOut. A read the pool refuses, or answers in another size, leaves the legs
-// unread: the charge then takes the least of the paths, and the guard publishes nothing of the direction.
+// unread: the charge then takes the least of the paths, and the guard publishes nothing of the direction. On the
+// sampler's answer only the guard's directions are read here: the sampler read the request of every walk it did
+// not stop, and no batch is sent where the guard needs none, so a node that refuses batches still serves the refresh.
 func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poolState, dirs []direction,
 	walks []walk, overrides map[common.Address]gethclient.OverrideAccount) ([]pairWords, error) {
 	legs := make([]pairWords, len(dirs))
@@ -144,8 +150,8 @@ func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poo
 	var batch []eth.BatchCall
 	var keep []func(callAnswer)
 	for k, d := range dirs {
-		if legsRead(walks[k].words) || reverseRead(dirs, walks, k) >= 0 ||
-			reverseIndex(dirs, k, func(m int) bool { return asked[m] }) >= 0 {
+		if (walks[k].bySampler && d.heldOut == nil) || legsRead(walks[k].words) ||
+			reverseRead(dirs, walks, k) >= 0 || reverseIndex(dirs, k, func(m int) bool { return asked[m] }) >= 0 {
 			continue
 		}
 		at := slices.IndexFunc(walks[k].probes, func(p sampled) bool { return live(p) && p.out.Cmp(dust) >= 0 })
@@ -352,7 +358,7 @@ func (t *PoolTracker) walksOf(poolAddr string, capGas, base uint64, a *sampleAns
 	cool := true
 	for k, sw := range a.Walks {
 		w := walk{curveFee: sw.CurveFeeWad, words: pairWords{band: new(big.Int).SetUint64(sw.BandWad),
-			usdIn: sw.UsdIn, usdOut: sw.UsdOut, legs: sw.Legs, bid: sw.BidWad}}
+			usdIn: sw.UsdIn, usdOut: sw.UsdOut, legs: sw.Legs, bid: sw.BidWad}, bySampler: true}
 		first := true
 		for _, sp := range sw.Probes {
 			p := sampled{ask: sp.Ask, used: sp.Used, out: sp.Out, fee: sp.FeeWad, status: statusOf(sp)}
