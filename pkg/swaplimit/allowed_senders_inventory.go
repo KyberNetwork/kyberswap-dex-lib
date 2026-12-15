@@ -1,7 +1,6 @@
 package swaplimit
 
 import (
-	"maps"
 	"math/big"
 	"sync"
 
@@ -30,18 +29,8 @@ func (i *InventoryWithAllowedSenders) GetAllowedSenders() string {
 	return i.AllowedSenders
 }
 
-func (i *InventoryWithAllowedSenders) UpdateLimit(
-	decreaseTokenAddress, increaseTokenAddress string,
-	decreaseDelta, increaseDelta *big.Int,
-) (*big.Int, *big.Int, error) {
-	return i.updateLimit(decreaseTokenAddress, increaseTokenAddress, decreaseDelta, increaseDelta)
-}
-
 func (i *InventoryWithAllowedSenders) Clone() pool.SwapLimit {
-	return &InventoryWithAllowedSenders{
-		exchange:       i.exchange,
-		lock:           &sync.RWMutex{},
-		balance:        maps.Clone(i.balance),
-		AllowedSenders: i.AllowedSenders,
-	}
+	cloned := NewInventoryWithAllowedSenders(i.exchange, nil, i.AllowedSenders)
+	i.shareWith(&cloned.Inventory)
+	return cloned
 }

@@ -30,9 +30,6 @@ const (
 // -short, and when the vault is paused or its price is stale (it reverts every quote then).
 func TestLive_TrackerMatchesVault(t *testing.T) {
 	test.SkipCI(t)
-	if testing.Short() {
-		t.Skip("live-network test, skipped under -short")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 

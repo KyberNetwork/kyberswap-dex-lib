@@ -129,11 +129,25 @@ func (s *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInsufficientOutputAmount
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
+	b := &calcAmountOutBacking{}
+	b.out = pool.TokenAmount{Token: s.Info.Tokens[indexOut],
+		Amount: big256.ToBigBacked(&b.outBI, &b.outWords, amountOut)}
+	b.fee = pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI}
+	b.res = pool.CalcAmountOutResult{
+		TokenAmountOut: &b.out,
+		Fee:            &b.fee,
 		Gas:            lo.CoalesceOrEmpty(s.Gas, defaultGas+extraGasByExchange[s.GetExchange()]),
-	}, nil
+	}
+	return &b.res, nil
+}
+
+// calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one allocation
+// instead of four.
+type calcAmountOutBacking struct {
+	res      pool.CalcAmountOutResult
+	out, fee pool.TokenAmount
+	outBI    big.Int
+	outWords [4]big.Word
 }
 
 // calcAmountIn is the pair's own exact-out quote, untaxed.

@@ -93,12 +93,41 @@ func TestDepthInsufficientAndUpdateBalance(t *testing.T) {
 }
 
 func TestCloneStateKeepsCumulativeInput(t *testing.T) {
-	s := &PoolSimulator{}
-	s.extra.Asks = []Bin{{CumulativeVolume: big.NewInt(1), CumulativeInput: big.NewInt(2)}}
-	s.extra.Bids = []Bin{{CumulativeVolume: big.NewInt(3), CumulativeInput: big.NewInt(4)}}
+	bids := []PairBin{
+		{BinIdx: -1, Price: "49937913286041055521250", CummlativeVolume: "7430706558", CumulativeInput: "2744786401520641763"},
+		{BinIdx: -2, Price: "49932918995283375647711", CummlativeVolume: "21731301391", CumulativeInput: "8027598362225637937"},
+	}
+	asks := []PairBin{
+		{BinIdx: 1, Price: "50000000000000000000000", CummlativeVolume: "5000000000000000000", CumulativeInput: "10000000000"},
+	}
+	s := depthSim(12, bids, asks)
+	origBidQuote := quote(t, s, "a", "b", "1000000000000000000")
+	origAskQuote := quote(t, s, "b", "a", "5000000000")
+
 	c := s.CloneState().(*PoolSimulator)
-	require.Equal(t, "2", c.extra.Asks[0].CumulativeInput.String())
-	require.Equal(t, "4", c.extra.Bids[0].CumulativeInput.String())
+	require.Equal(t, "2744786401520641763", c.extra.Bids[0].CumulativeInput.String())
+	require.Equal(t, "10000000000", c.extra.Asks[0].CumulativeInput.String())
+
+	// Mutating the clone via UpdateBalance on both sides must not alter the original's depth or quotes.
+	c.UpdateBalance(pool.UpdateBalanceParams{
+		TokenAmountIn:  pool.TokenAmount{Token: "a", Amount: bignumber.NewBig("1000000000000000000")},
+		TokenAmountOut: pool.TokenAmount{Token: "b", Amount: bignumber.NewBig(origBidQuote)},
+	})
+	c.UpdateBalance(pool.UpdateBalanceParams{
+		TokenAmountIn:  pool.TokenAmount{Token: "b", Amount: bignumber.NewBig("5000000000")},
+		TokenAmountOut: pool.TokenAmount{Token: "a", Amount: bignumber.NewBig(origAskQuote)},
+	})
+
+	require.Equal(t, "2744786401520641763", s.extra.Bids[0].CumulativeInput.String())
+	require.Equal(t, "7430706558", s.extra.Bids[0].CumulativeVolume.String())
+	require.Equal(t, "10000000000", s.extra.Asks[0].CumulativeInput.String())
+	require.Equal(t, "5000000000000000000", s.extra.Asks[0].CumulativeVolume.String())
+	require.Equal(t, origBidQuote, quote(t, s, "a", "b", "1000000000000000000"))
+	require.Equal(t, origAskQuote, quote(t, s, "b", "a", "5000000000"))
+
+	require.Equal(t, "1744786401520641763", c.extra.Bids[0].CumulativeInput.String())
+	require.Equal(t, "5000000000", c.extra.Asks[0].CumulativeInput.String())
+	require.NotSame(t, s.extra.Bids[0].CumulativeInput, c.extra.Bids[0].CumulativeInput)
 	require.NotSame(t, s.extra.Asks[0].CumulativeInput, c.extra.Asks[0].CumulativeInput)
 }
 

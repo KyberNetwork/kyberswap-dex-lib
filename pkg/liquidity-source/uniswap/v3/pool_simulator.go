@@ -288,7 +288,7 @@ func (p *PoolSimulator) CalcAmountOutWithPriceLimit(param pool.CalcAmountOutPara
 
 	b.remaining = pool.TokenAmount{Token: tokenIn, Amount: bignumber.ZeroBI}
 	if !result.RemainingAmountIn.IsZero() {
-		b.remaining.Amount = big256.ToBigBacked(&b.remainingBI, &b.remainingWords, &b.remainingIn)
+		b.remaining.Amount = b.remainingIn.ToBig() // rare: kept out of the backing to keep it small
 	}
 	b.out, b.fee = pool.TokenAmount{Token: tokenOut, Amount: amountOutBI}, pool.TokenAmount{Token: tokenIn}
 	b.res = pool.CalcAmountOutResult{
@@ -307,13 +307,13 @@ func (p *PoolSimulator) CalcAmountOutWithPriceLimit(param pool.CalcAmountOutPara
 }
 
 // calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one
-// allocation for it plus the SwapInfo interface box instead of eight.
+// allocation for it plus the SwapInfo interface box instead of eight. 272 B (288 B size class).
 type calcAmountOutBacking struct {
-	res                      pool.CalcAmountOutResult
-	out, remaining, fee      pool.TokenAmount
-	remainingIn, sqrtPrice   uint256.Int // SwapInfo points here
-	outBI, remainingBI       big.Int
-	outWords, remainingWords [4]big.Word
+	res                    pool.CalcAmountOutResult
+	out, remaining, fee    pool.TokenAmount
+	remainingIn, sqrtPrice uint256.Int // SwapInfo points here
+	outBI                  big.Int
+	outWords               [4]big.Word
 }
 
 // calcAmountInBacking is calcAmountOutBacking for CalcAmountIn.
