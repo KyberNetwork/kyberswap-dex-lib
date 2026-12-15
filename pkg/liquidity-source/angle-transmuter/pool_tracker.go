@@ -3,6 +3,9 @@ package angletransmuter
 import (
 	"context"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
 	"math/big"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -30,6 +34,10 @@ type PoolTracker struct {
 }
 
 var _ pool.IPoolTrackerWithOverrides = (*PoolTracker)(nil)
+
+// errReaderMulticall marks a failure of the code-override reader multicall itself, so the retry
+// loop knows the reader (not an earlier read) is what failed on the previous attempt.
+var errReaderMulticall = errors.New("code-override reader multicall failed")
 
 type DecodedOracleConfig struct {
 	OracleType      uint8
@@ -152,13 +160,41 @@ func (t *PoolTracker) getNewPoolState(
 	_ pool.GetNewPoolStateParams,
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (entity.Pool, error) {
+	// Pin every read to the RPC head: eth_blockNumber is the L2 number on Arbitrum, unlike the
+	// multicall's Solidity block.number. A pinned block may be pruned or lag on some nodes: on
+	// failure re-read the head and rerun the whole refresh once, never mixing unpinned reads in.
+	readerFailed := false
+	for attempt := 0; ; attempt++ {
+		head, err := t.ethrpcClient.GetBlockNumber(ctx)
+		if err != nil {
+			return p, err
+		}
+		out, err := t.refresh(ctx, p, overrides, new(big.Int).SetUint64(head), readerFailed)
+		readerFailed = errors.Is(err, errReaderMulticall)
+		if err == nil || attempt == 1 {
+			return out, err
+		}
+		logger.WithFields(klog.Fields{"exchange": p.Exchange, "address": p.Address, "error": err}).
+			Warn("pinned refresh failed; retrying once at a fresh head")
+	}
+}
+
+func (t *PoolTracker) refresh(
+	ctx context.Context,
+	p entity.Pool,
+	overrides map[common.Address]gethclient.OverrideAccount,
+	blockNumber *big.Int,
+	readerFailed bool,
+) (entity.Pool, error) {
 	var collateralList []common.Address
-	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
+	_, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
+		SetBlockNumber(blockNumber).
 		AddCall(&ethrpc.Call{
 			ABI:    transmuterABI,
 			Target: t.config.Transmuter,
 			Method: "getCollateralList",
-		}, []any{&collateralList}).Aggregate(); err != nil {
+		}, []any{&collateralList}).Aggregate()
+	if err != nil {
 		return p, err
 	}
 
@@ -169,7 +205,7 @@ func (t *PoolTracker) getNewPoolState(
 	collateralBalances := make([]*big.Int, len(collateralList))
 	var totalStablecoinIssued *big.Int
 
-	calls := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
+	calls := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 	for i, collateral := range collateralList {
 		collateralInfo[i] = &CollateralInfo{}
 		calls.AddCall(&ethrpc.Call{
@@ -211,7 +247,6 @@ func (t *PoolTracker) getNewPoolState(
 		Target: t.config.Transmuter,
 		Method: "getTotalIssued",
 	}, []any{&totalStablecoinIssued})
-
 	if _, err := calls.TryAggregate(); err != nil {
 		return p, err
 	}
@@ -246,7 +281,25 @@ func (t *PoolTracker) getNewPoolState(
 		make([]*uint256.Int, len(collateralList)), // target
 	}
 
-	calls = t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
+	// Read the packed ts.normalizedStables|normalizer word from both families' storage positions
+	// with a code-override SLOAD reader on the transmuter. This multicall makes no other call to
+	// the transmuter, so the override is safe here and the reads cost no extra RPC round trip.
+	// Victim storage overrides are kept.
+	readerOverrides := maps.Clone(overrides)
+	if readerOverrides == nil {
+		readerOverrides = make(map[common.Address]gethclient.OverrideAccount, 1)
+	}
+	transmuterAddr := common.HexToAddress(t.config.Transmuter)
+	readerAcct := readerOverrides[transmuterAddr]
+	readerAcct.Code = storageReaderRuntime
+	readerOverrides[transmuterAddr] = readerAcct
+
+	type oracleCall struct {
+		call *ethrpc.Call
+		dest []any
+	}
+	var oracleCalls []oracleCall
+	addCall := func(c *ethrpc.Call, dest []any) { oracleCalls = append(oracleCalls, oracleCall{c, dest}) }
 	for i, collat := range oracleConfigs {
 		configs := []struct {
 			typ  OracleReadType
@@ -278,7 +331,7 @@ func (t *PoolTracker) getNewPoolState(
 					RawStates:    make([]DecodedPythStateTuple, len(decodedPyth.FeedIds)),
 				}
 				for k := range decodedPyth.FeedIds {
-					calls.AddCall(&ethrpc.Call{
+					addCall(&ethrpc.Call{
 						ABI:    pythABI,
 						Target: decodedPyth.Pyth.Hex(),
 						Method: "getPriceUnsafe",
@@ -299,7 +352,7 @@ func (t *PoolTracker) getNewPoolState(
 				chainlinks[j][i] = chainlink
 				chainlinks[j][i].RawStates = make([]DecodedChainlink, len(chainlink.CircuitChainlink))
 				for k := range chainlink.CircuitChainlink {
-					calls.AddCall(&ethrpc.Call{
+					addCall(&ethrpc.Call{
 						ABI:    chainlinkABI,
 						Target: chainlink.CircuitChainlink[k].Hex(),
 						Method: "latestRoundData",
@@ -321,7 +374,7 @@ func (t *PoolTracker) getNewPoolState(
 					NormalizationFactor: uint256.MustFromBig(decodedMorpho.NormalizationFactor),
 				}
 
-				calls.AddCall(&ethrpc.Call{
+				addCall(&ethrpc.Call{
 					ABI:    morphoABI,
 					Target: decodedMorpho.Oracle.Hex(),
 					Method: "price",
@@ -341,10 +394,65 @@ func (t *PoolTracker) getNewPoolState(
 		}
 	}
 
-	res, err := calls.Aggregate()
-	if err != nil {
-		return p, err
+	var normalizedStates [2][32]byte
+	buildCalls := func(withReader bool) *ethrpc.Request {
+		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
+		if withReader {
+			req.SetOverrides(readerOverrides).AddCall(&ethrpc.Call{
+				ABI:    storageReaderABI,
+				Target: t.config.Transmuter,
+				Method: "extsload",
+				Params: []any{parallelizerNormalizedStateSlot, angleNormalizedStateSlot},
+			}, []any{&normalizedStates})
+		} else {
+			req.SetOverrides(overrides)
+		}
+		for _, c := range oracleCalls {
+			req.AddCall(c.call, c.dest)
+		}
+		return req
 	}
+	if _, err := buildCalls(true).Aggregate(); err != nil {
+		// A revert (JSON-RPC code 3) means the node ran the multicall without applying the code
+		// override: the real transmuter has no extsload. Any other error is an RPC error -- a
+		// transient 429/timeout/lagging backend or an RPC-level override rejection: return it so
+		// the retry loop reruns the whole refresh at a fresh head (pool-service keeps the last
+		// good state meanwhile); fail closed only on a confirmed revert or when the reader
+		// multicall itself also failed on the previous attempt.
+		var rpcErr rpc.Error
+		isRevert := errors.As(err, &rpcErr) && rpcErr.ErrorCode() == 3
+		if !isRevert && !readerFailed {
+			return p, fmt.Errorf("%w: %w", errReaderMulticall, err)
+		}
+		// The reader override is the only difference between these two multicalls: if the same
+		// reads succeed without it at the same block, the node ignores or rejects code overrides.
+		// Store the pool unquotable instead of the legacy nil-normalizer path, whose denormalized
+		// cap approximation can quote a swap the deployed cap check reverts.
+		if _, probeErr := buildCalls(false).Aggregate(); probeErr != nil {
+			return p, err
+		}
+		logger.WithFields(klog.Fields{"exchange": p.Exchange, "address": p.Address, "error": err}).
+			Warn("node rejected the code-override reader; storing pool unquotable")
+		return storeUnquotable(p, blockNumber)
+	}
+
+	// Both families pack ts.normalizedStables (low 128 bits) | ts.normalizer (high 128 bits) at
+	// position+1. Keep the position holding a nonzero normalizer. Zero in both means the node
+	// answered without applying the override (or an unknown storage layout): fail closed like an
+	// override rejection, never fall back to the legacy denormalized path.
+	normalizedState, isAngle := normalizedStates[0], false
+	if new(uint256.Int).SetBytes(normalizedStates[0][:16]).Sign() == 0 {
+		normalizedState, isAngle = normalizedStates[1], true
+	}
+	normalizer := new(uint256.Int).SetBytes(normalizedState[:16])
+	if normalizer.Sign() == 0 {
+		logger.WithFields(klog.Fields{"exchange": p.Exchange, "address": p.Address}).
+			Warn("code-override reader returned zero normalizer in both slots; storing pool unquotable")
+		return storeUnquotable(p, blockNumber)
+	}
+	transmuterState.Normalizer = normalizer
+	transmuterState.NormalizedStables = new(uint256.Int).SetBytes(normalizedState[16:])
+	transmuterState.IsAngle = isAngle
 
 	for i := range collateralList {
 		collatInfo := collateralInfo[i]
@@ -353,6 +461,7 @@ func (t *PoolTracker) getNewPoolState(
 			IsManaged:         collatInfo.IsManaged != 0,
 			IsBurnLive:        collatInfo.IsBurnLive != 0,
 			IsMintLive:        collatInfo.IsMintLive != 0,
+			OnlyWhitelisted:   collatInfo.OnlyWhitelisted != 0,
 			Balance:           uint256.MustFromBig(collateralBalances[i]),
 			NormalizedStables: uint256.MustFromBig(collatInfo.NormalizedStables),
 			Fees: Fees{
@@ -400,7 +509,7 @@ func (t *PoolTracker) getNewPoolState(
 		logger.WithFields(klog.Fields{"error": err}).Error("failed to marshal extra data")
 		return p, err
 	}
-	p.BlockNumber = res.BlockNumber.Uint64()
+	p.BlockNumber = blockNumber.Uint64()
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
 	p.Tokens = append(lo.Map(collateralList, func(token common.Address, _ int) *entity.PoolToken {
@@ -421,6 +530,20 @@ func (t *PoolTracker) getNewPoolState(
 	return p, nil
 }
 
+// storeUnquotable persists an empty transmuter state with zero reserves so the simulator rejects
+// every quote (Collaterals empty -> ErrInvalidToken) instead of pricing off unverified state.
+func storeUnquotable(p entity.Pool, blockNumber *big.Int) (entity.Pool, error) {
+	extraBytes, err := json.Marshal(Extra{})
+	if err != nil {
+		return p, err
+	}
+	p.Extra = string(extraBytes)
+	p.Reserves = lo.Map(p.Reserves, func(string, int) string { return "0" })
+	p.BlockNumber = blockNumber.Uint64()
+	p.Timestamp = time.Now().Unix()
+	return p, nil
+}
+
 func (t *PoolTracker) getOracleFeed(oracleOrTarget int, index int, oracleCfg DecodedOracleConfig,
 	pyths [2][]Pyth, chainlinks [2][]Chainlink, morphos [2][]Morpho, maxes [2][]*uint256.Int) OracleFeed {
 	oracleType := OracleReadType(lo.Ternary(oracleOrTarget == 0, oracleCfg.OracleType, oracleCfg.TargetType))
@@ -431,8 +554,15 @@ func (t *PoolTracker) getOracleFeed(oracleOrTarget int, index int, oracleCfg Dec
 		Pyth: lo.Ternary(oracleType == PYTH, func() *Pyth {
 			pyths[oracleOrTarget][index].PythState = lo.Map(pyths[oracleOrTarget][index].RawStates,
 				func(item DecodedPythStateTuple, _ int) PythState {
+					// getPriceUnsafe returns int64; keep the sign at the ABI boundary. A
+					// nonpositive price becomes zero, which the simulator's InvalidRate gate
+					// rejects, instead of wrapping through uint64 into a huge positive price.
+					price := new(uint256.Int)
+					if item.Price > 0 {
+						price.SetUint64(uint64(item.Price))
+					}
 					return PythState{
-						Price:     uint256.NewInt(uint64(item.Price)),
+						Price:     price,
 						Expo:      uint256.MustFromBig(big.NewInt(int64(item.Expo))),
 						Timestamp: uint256.MustFromBig(item.PublishTime),
 					}
