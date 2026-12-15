@@ -61,11 +61,6 @@ func (t *PoolTracker) GetNewPoolState(
 	if err != nil {
 		return entity.Pool{}, err
 	}
-	if headroom := haircutBps(s.rules); t.config.Buffer > 10_000-headroom {
-		return entity.Pool{}, fmt.Errorf("%w: buffer=%d, the rules need %d bps headroom",
-			ErrBufferTooHigh, t.config.Buffer, headroom)
-	}
-
 	book := s.book.Book
 	bids, err := levelsToOrderbook(book.BidCumulativeLevels, p.Tokens[0].Decimals, p.Tokens[1].Decimals, t.config.Buffer)
 	if err != nil {
@@ -76,8 +71,10 @@ func (t *PoolTracker) GetNewPoolState(
 		return entity.Pool{}, err
 	}
 	extraBytes, err := json.Marshal(Extra{
-		Extra:  orderbook.Extra{LevelsFrom: [2][]orderbook.Level{bids, asks}},
-		Expiry: int64(s.pairState.Expiry),
+		Extra:       orderbook.Extra{LevelsFrom: [2][]orderbook.Level{bids, asks}},
+		Expiry:      int64(s.pairState.Expiry),
+		DecayMax:    s.rules.DecayMax,
+		DecayWindow: s.rules.DecayWindow,
 	})
 	if err != nil {
 		return entity.Pool{}, err
@@ -139,12 +136,6 @@ func pairKey(a, b common.Address) [32]byte {
 		a, b = b, a
 	}
 	return crypto.Keccak256Hash(common.LeftPadBytes(a[:], 32), common.LeftPadBytes(b[:], 32))
-}
-
-// haircutBps is the most, in bps rounded up, a fill can pay below the lens: the decay fee near
-// expiry plus the priority-fee penalty. The lens's gasless call triggers neither.
-func haircutBps(r rules) int64 {
-	return (int64(r.DecayMax) + int64(r.PriorityPenalty) + 99) / 100
 }
 
 // levelsToOrderbook turns cumulative probes into marginal levels at each stretch's average

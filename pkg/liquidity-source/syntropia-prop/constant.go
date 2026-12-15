@@ -4,6 +4,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -16,6 +18,9 @@ const (
 	// The maker reprices about once a second and a price lives at most 60 s.
 	maxAge = 15 * time.Second
 
+	// The pool's decay fee is in millionths of the output.
+	pipsOne = 1_000_000
+
 	// The swap lands blocks later, and the pool reverts once block time passes the expiry.
 	expiryMargin = 2 * time.Second
 )
@@ -26,5 +31,6 @@ var (
 	ErrInvalidBook   = errors.New("syntropia-prop: lens returned an invalid book")
 	ErrPriceExpired  = errors.New("syntropia-prop: pair price is expired or about to expire")
 	ErrZeroAmountOut = errors.New("syntropia-prop: zero amount out")
-	ErrBufferTooHigh = errors.New("syntropia-prop: buffer is above what the pool's rules allow")
 )
+
+var pipsOneU256 = uint256.NewInt(pipsOne)

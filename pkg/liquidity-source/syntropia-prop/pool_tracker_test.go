@@ -60,7 +60,6 @@ func TestConfigValidate(t *testing.T) {
 	for _, bad := range []Config{
 		{Lens: testLens, Buffer: 9_990},
 		{Pool: testPool, Lens: "0x0000000000000000000000000000000000000000", Buffer: 9_990},
-		{Pool: testPool, Lens: testLens},
 		{Pool: testPool, Lens: testLens, Buffer: 10_000},
 		{Pool: testPool, Lens: testLens, Buffer: 10_001},
 	} {
@@ -77,9 +76,11 @@ func TestPairKey(t *testing.T) {
 	require.Equal(t, pairKey(weth, usdc), pairKey(usdc, weth))
 }
 
-func TestHaircutBps(t *testing.T) {
+// No buffer in the config means the lens output is quoted as is.
+func TestConfigValidate_NoBuffer(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, int64(8), haircutBps(rules{PriorityPenalty: 500, DecayMax: 300}))
-	require.Equal(t, int64(1), haircutBps(rules{PriorityPenalty: 1}))
-	require.Equal(t, int64(0), haircutBps(rules{}))
+	cfg := Config{Pool: testPool, Lens: testLens}
+	require.NoError(t, cfg.validate())
+	require.Equal(t, int64(10_000), cfg.Buffer)
+	require.ErrorIs(t, (&Config{Pool: testPool, Lens: testLens, Buffer: -1}).validate(), ErrInvalidConfig)
 }

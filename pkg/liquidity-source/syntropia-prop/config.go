@@ -11,7 +11,8 @@ type Config struct {
 	DexID string `json:"dexID"`
 	Pool  string `json:"pool"`
 	Lens  string `json:"lens"`
-	// Buffer is the bps of each lens output that is quoted, in (0, 10000).
+	// Buffer is an optional extra margin: the bps of each lens output that is quoted, in (0, 10000).
+	// Zero quotes the lens output as is; the simulator applies the pool's expiry decay itself.
 	Buffer int64 `json:"buffer"`
 }
 
@@ -23,8 +24,11 @@ func (c *Config) validate() error {
 		}
 		*addr = hexutil.Encode(a[:])
 	}
-	if c.Buffer <= 0 || c.Buffer >= 10_000 {
-		return fmt.Errorf("%w: buffer=%d, want bps in (0, 10000)", ErrInvalidConfig, c.Buffer)
+	if c.Buffer < 0 || c.Buffer >= 10_000 {
+		return fmt.Errorf("%w: buffer=%d, want bps in [0, 10000)", ErrInvalidConfig, c.Buffer)
+	}
+	if c.Buffer == 0 {
+		c.Buffer = 10_000
 	}
 	return nil
 }

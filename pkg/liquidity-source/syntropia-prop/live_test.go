@@ -28,7 +28,7 @@ func TestLive(t *testing.T) {
 	if url == "" {
 		t.Skip("set SYNTROPIA_PROP_RPC to compare with the pool on chain")
 	}
-	cfg := &Config{DexID: DexType, Pool: testPool, Lens: testLens, Buffer: 9_990}
+	cfg := &Config{DexID: DexType, Pool: testPool, Lens: testLens, }
 	if v := os.Getenv("SYNTROPIA_PROP_POOL"); v != "" {
 		cfg.Pool = v
 	}
