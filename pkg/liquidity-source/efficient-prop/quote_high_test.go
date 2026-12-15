@@ -393,20 +393,22 @@ func TestQuoteHighEachStepBasePricesItsRungs(t *testing.T) {
 }
 
 // The refusal by name (ErrGeneration): a front is read only where its desk code hash is one of the generation's, its
-// builder desk's or its packed desk's; any other, the earlier generation's builder desk (b4f7512e) and packed desk
-// (0972dba2) among them, is refused. And its doorView answer must be exactly 25 words (IPropAMMDoorFront.DoorView at
-// 6eb2075a4, the listing's step base last) naming a step base the front answers: an answer of 24 words, of 26, or one
-// naming step base 3 is refused, never read as a listing never reserved. A 25-word answer reads whole.
+// builder desk's or its packed desk's; any other, the earlier generation's builder desk (b4f7512e), packed desk
+// (0972dba2), and unmarked packed desk (a271c3b5) among them, is refused. And its doorView answer must be exactly 25
+// words (IPropAMMDoorFront.DoorView at 6eb2075a4, the listing's step base last) naming a step base the front answers:
+// an answer of 24 words, of 26, or one naming step base 3 is refused, never read as a listing never reserved. A 25-word
+// answer reads whole.
 func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
 	front := "0x00000000000000000000000000000000000f0f0f"
 	builderHash := common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
-	storageHash := common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6")
+	storageHash := common.HexToHash("0x1e9be167f3d15af4012f3b72e6ecaf86a3f992663637dcb3ee217aa530861bc5")
 	assert.NoError(t, generationOf(front, builderHash, true))
 	assert.NoError(t, generationOf(front, storageHash, false))
 	assert.ErrorIs(t, generationOf(front, builderHash, false), ErrGeneration, "builder hash rejected on storage chain")
 	assert.ErrorIs(t, generationOf(front, storageHash, true), ErrGeneration, "storage hash rejected on builder chain")
 	for _, h := range []string{"0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de",
-		"0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1", "0x00"} {
+		"0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1",
+		"0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6", "0x00"} {
 		assert.ErrorIs(t, generationOf(front, common.HexToHash(h), true), ErrGeneration, h)
 		assert.ErrorIs(t, generationOf(front, common.HexToHash(h), false), ErrGeneration, h)
 	}

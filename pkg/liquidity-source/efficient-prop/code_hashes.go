@@ -124,7 +124,7 @@ var (
 		common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07"): true,
 	}
 	storageCellHashes = map[common.Hash]bool{
-		common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6"): true,
+		common.HexToHash("0x1e9be167f3d15af4012f3b72e6ecaf86a3f992663637dcb3ee217aa530861bc5"): true,
 	}
 )
 

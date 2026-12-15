@@ -26,7 +26,7 @@ The front and its door factory each have one address on every chain, each chain'
 
 The source reads one generation of the front: the one whose desks answer a 128-bit quote, its desk code hash
 (`CELL_CODEHASH()`, read once and kept, and which no upgrade of a front may change) `0x531dbe74…9e07` on its builder
-build and `0xa271c3b5…9da6` on its storage build. Its `doorView` answers 25 words, the listing's step base last. A front
+build and `0x1e9be167…1bc5` on its storage build. Its `doorView` answers 25 words, the listing's step base last. A front
 of any other desk code hash, or a `doorView` answer of any other length, is refused by name (`ErrGeneration`): never
 read as a listing never reserved.
 
@@ -329,7 +329,7 @@ rules. A desk's contract is the CREATE2 child of the front under its desk code h
 the front's at salt `(1 << 252) | 1` under `0x531dbe74…9e07`.
 
 A front on Base, read at the head, names no `layout`, `cellCodehash` or `titan` (its desk code hash is the front's own
-answer, `0xa271c3b5…9da6`), and names the chain's millisecond-time predeploy:
+answer, `0x1e9be167…1bc5`), and names the chain's millisecond-time predeploy:
 
 ```json
 {

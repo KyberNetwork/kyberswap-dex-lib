@@ -258,7 +258,7 @@ func TestConfigLayoutAndCellCodehashByChain(t *testing.T) {
 		"short codehash":               withCell(f, "0x4b9c"),
 		"unknown codehash":             withCell(f, "0x9d1e3c1c5f0c7b0f6a2e4d7b8c3a5e1f2b4d6c8a0e9f1a3b5c7d9e0f2a4b6c8d"),
 		"old-gen builder codehash":     withCell(f, "0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de"),
-		"storage codehash on Ethereum": withCell(f, "0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6"),
+		"storage codehash on Ethereum": withCell(f, "0x1e9be167f3d15af4012f3b72e6ecaf86a3f992663637dcb3ee217aa530861bc5"),
 	} {
 		cfg := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{bad}}
 		err := cfg.validate()
