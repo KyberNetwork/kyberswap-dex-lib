@@ -131,7 +131,16 @@ func checkParity(t *testing.T, c *ethrpc.Client, sim *PoolSimulator, ep entity.P
 					require.Equal(t, res.AmountOut.String(), q.Dec(), "%s quote %d->%d in=%s", ep.Address, in, out, amt.Dec())
 				}
 				_, _, err := sim.calc(in, out, amt)
-				require.Equal(t, res.Triggered, err == nil, "%s triggered %d->%d in=%s err=%v", ep.Address, in, out, amt.Dec(), err)
+				if !wantMax.IsZero() && amt.Gt(&wantMax) {
+					// maxRebalanceAmountIn rounds down, so the chain may still accept a few units above it;
+					// the simulator caps at it (the partner's stated limit).
+					require.Error(t, err, "%s %d->%d in=%s", ep.Address, in, out, amt.Dec())
+				} else if res.AmountOut.Sign() == 0 && res.Triggered {
+					// the chain allows a zero-output swap; repo convention rejects it
+					require.ErrorIs(t, err, ErrZeroOut)
+				} else {
+					require.Equal(t, res.Triggered, err == nil, "%s triggered %d->%d in=%s err=%v", ep.Address, in, out, amt.Dec(), err)
+				}
 				t.Logf("%s %d->%d in=%s out=%s open=%v triggered=%v max=%s", ep.Address[:8], in, out, amt.Dec(), res.AmountOut, open, res.Triggered, wantMax.Dec())
 			}
 		}

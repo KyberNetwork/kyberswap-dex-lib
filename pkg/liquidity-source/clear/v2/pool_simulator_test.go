@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
@@ -237,4 +238,70 @@ func TestSecondSwapSeesFirst(t *testing.T) {
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}, TokenOut: usdt})
 	require.Error(t, err)
 	require.Empty(t, base.CanSwapFrom(usdc))
+}
+
+func loadFile(t *testing.T, file string, baseMap map[string]pool.IPoolSimulator) *PoolSimulator {
+	raw, err := os.ReadFile(file)
+	require.NoError(t, err)
+	var eps []entity.Pool
+	require.NoError(t, json.Unmarshal(raw, &eps))
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: eps[0], BasePoolMap: baseMap})
+	require.NoError(t, err)
+	return sim
+}
+
+// The directions mainnet has closed (USDT, and so bLP, trade under their redemption price) were
+// captured on a fork with the oracle's USDT price set to par; expected values are previewRebalance and
+// maxRebalanceAmountIn from that fork (TestLiveParity).
+// base_rev.json: base USDT accounted forced to 3415953640, so USDC is over-weight and USDT to USDC is
+// open (cap 25991986, redemption USDT < USDC). meta_rev.json: meta USDG native balance forced to
+// 10503488652 (base_par.json: the base reserve of that fork, USDT oracle price at par), so USDG is over-weight and bLP to USDG is open (tokenIn is the bLP leg, valued through
+// the base reserve's convertToShares).
+func TestReverseDirections(t *testing.T) {
+	t.Parallel()
+	base := loadFile(t, "testdata/base_rev.json", nil)
+	testutil.TestCalcAmountOut(t, base, map[int]map[int]map[string]string{
+		1: {0: {"1000000": "999400", "25991986": "25976390", "25991987": "", "1000000000": ""}},
+		0: {1: {"1000000": ""}},
+	})
+	testutil.TestCalcAmountIn(t, base)
+
+	metaBase := loadFile(t, "testdata/base_par.json", nil)
+	meta := loadFile(t, "testdata/meta_rev.json", map[string]pool.IPoolSimulator{baseAddr: metaBase})
+	testutil.TestCalcAmountOut(t, meta, map[int]map[int]map[string]string{
+		0: {1: {"1000000000000000000": "1019192", "1000000000000000000000": "1019192809",
+			"1968208052616701035739": "2005983495", "1968208052616701035740": ""}},
+		1: {0: {"1000000": ""}},
+	})
+	testutil.TestCalcAmountIn(t, meta)
+}
+
+// Real NewClearReserve logs from mainnet blocks 26280856 (base reserve 0xd1b4d7.., reserve index 0) and
+// 26282872 (meta reserve 0x4ff500.., index 1).
+func TestDecodeRealLogs(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/real_logs.json")
+	require.NoError(t, err)
+	var logs []struct {
+		Address common.Address
+		Topics  []common.Hash
+		Data    hexutil.Bytes
+	}
+	require.NoError(t, json.Unmarshal(raw, &logs))
+	require.Len(t, logs, 2)
+	d := NewPoolFactoryDecoder(&Config{DexID: DexType, Factory: liveFactory})
+	require.True(t, d.IsEventSupported(logs[0].Topics[0]))
+
+	base, err := d.DecodePoolCreated(types.Log{Address: logs[0].Address, Topics: logs[0].Topics, Data: logs[0].Data})
+	require.NoError(t, err)
+	require.Equal(t, baseAddr, base.Address)
+	require.Equal(t, DexType, base.Exchange)
+	require.Equal(t, []string{usdc, usdt}, []string{base.Tokens[0].Address, base.Tokens[1].Address})
+	require.Empty(t, base.StaticExtra, "a base reserve has no basePool")
+
+	meta, err := d.DecodePoolCreated(types.Log{Address: logs[1].Address, Topics: logs[1].Topics, Data: logs[1].Data})
+	require.NoError(t, err)
+	require.Equal(t, "0x4ff500233d1898ae2ac5ad61296780ba35dcaed4", meta.Address)
+	require.Equal(t, []string{baseAddr, pyusd}, []string{meta.Tokens[0].Address, meta.Tokens[1].Address})
+	require.JSONEq(t, `{"basePool":"`+baseAddr+`"}`, meta.StaticExtra)
 }
