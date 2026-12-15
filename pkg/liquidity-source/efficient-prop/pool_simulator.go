@@ -1,6 +1,7 @@
 package efficientprop
 
 import (
+	"errors"
 	"math"
 	"math/big"
 	"strings"
@@ -279,6 +280,102 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		Gas:            gas,
 		SwapInfo:       info,
 	}, nil
+}
+
+// CalcAmountIn is CalcAmountOut's inverse: the least input whose quote pays the wanted output. Past what the ladder
+// pays it returns the input of the largest fill and the unfilled output. It searches CalcAmountOut itself, so the
+// limit, second-fill, custody and credit rules are the quote's. The credit step pays nothing: it counts as enough
+// where the wanted output is within the last custody point, which keeps the search monotone.
+func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	in, out := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token)
+	if in < 0 || out < 0 || in == out {
+		return nil, ladder.ErrInvalidToken
+	}
+	var want uint256.Int
+	if amt := params.TokenAmountOut.Amount; amt == nil || amt.Sign() <= 0 {
+		return nil, ladder.ErrZeroAmountIn
+	} else if want.SetFromBig(amt) {
+		return nil, ladder.ErrAmountInTooLarge
+	}
+	c := &s.curves[in]
+	if len(c.x) == 0 {
+		return nil, ladder.ErrNoQuote
+	}
+	// the span of inputs one fill may take: from the first point to the last, less what the route's fills took
+	lo, hi := c.x[0], c.x[len(c.x)-1]
+	if s.filled[in] {
+		if hi.Lt(&s.used[in]) || hi.Sub(&hi, &s.used[in]).Lt(&lo) {
+			return nil, ErrSecondFill
+		}
+	}
+	// stepBelow: the wanted output is past the last custody point, so a size in the credit step is not enough
+	var stepBelow bool
+	if c.from > 0 && c.from < len(c.x) {
+		stepBelow = c.y[c.from-1].Lt(&want)
+	}
+	// paid is what amount a pays, and whether it is a size the quote answers at all
+	paid := func(a *uint256.Int) (res *pool.CalcAmountOutResult, answered bool, enough bool) {
+		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: params.TokenIn, Amount: a.ToBig()},
+			TokenOut:      params.TokenAmountOut.Token, Limit: params.Limit})
+		switch {
+		case err == nil:
+			return res, true, res.TokenAmountOut.Amount.Cmp(params.TokenAmountOut.Amount) >= 0
+		case errors.Is(err, ErrCreditStep):
+			return nil, true, !stepBelow
+		}
+		return nil, false, false
+	}
+
+	// the largest size the quote answers: the span's end, or below it where a limit or the custody stops the fill
+	top := hi
+	if _, answered, _ := paid(&top); !answered {
+		a, b := lo, hi
+		for a.Lt(&b) {
+			var mid uint256.Int
+			mid.Add(&a, &b).AddUint64(&mid, 1).Rsh(&mid, 1)
+			if _, ok, _ := paid(&mid); ok {
+				a = mid
+			} else {
+				b.SubUint64(&mid, 1)
+			}
+		}
+		top = a
+	}
+	res, answered, enough := paid(&top)
+	if !answered || res == nil {
+		// the span's end is in the credit step, or the first size is refused: nothing to fill
+		if _, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{
+			Token: params.TokenIn, Amount: lo.ToBig()}, TokenOut: params.TokenAmountOut.Token,
+			Limit: params.Limit}); err != nil {
+			return nil, err
+		}
+		return nil, ladder.ErrNoQuote
+	}
+	result := &pool.CalcAmountInResult{Fee: &pool.TokenAmount{Token: params.TokenIn, Amount: new(big.Int)}}
+	if !enough {
+		rem := new(big.Int).Sub(params.TokenAmountOut.Amount, res.TokenAmountOut.Amount)
+		result.RemainingTokenAmountOut = &pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: rem}
+	} else {
+		// the least size that pays enough
+		a, b := lo, top
+		for a.Lt(&b) {
+			var mid uint256.Int
+			mid.Add(&a, &b).Rsh(&mid, 1)
+			if _, _, ok := paid(&mid); ok {
+				b = mid
+			} else {
+				a.AddUint64(&mid, 1)
+			}
+		}
+		if res, answered, enough = paid(&a); !answered || res == nil || !enough {
+			return nil, ladder.ErrNoQuote
+		}
+		top = a
+	}
+	result.TokenAmountIn = &pool.TokenAmount{Token: params.TokenIn, Amount: top.ToBig()}
+	result.Gas, result.SwapInfo = res.Gas, res.SwapInfo
+	return result, nil
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
