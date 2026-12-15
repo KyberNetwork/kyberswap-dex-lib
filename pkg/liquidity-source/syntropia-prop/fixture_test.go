@@ -52,9 +52,9 @@ func bi(value string) *big.Int {
 
 func fixturePool(t testing.TB, age, expiresIn time.Duration) entity.Pool {
 	t.Helper()
-	bids, err := levelsToOrderbook(fixtureBids, 18, 6, 9_990)
+	bids, err := levelsToOrderbook(fixtureBids, 18, 6, 10_000)
 	require.NoError(t, err)
-	asks, err := levelsToOrderbook(fixtureAsks, 6, 18, 9_990)
+	asks, err := levelsToOrderbook(fixtureAsks, 6, 18, 10_000)
 	require.NoError(t, err)
 	snapshot := time.Now().Add(-age)
 	extra, err := json.Marshal(Extra{

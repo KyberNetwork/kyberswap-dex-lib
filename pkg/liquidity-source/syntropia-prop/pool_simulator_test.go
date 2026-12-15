@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
@@ -154,4 +155,74 @@ func TestPoolSimulator_Expiry(t *testing.T) {
 		})
 		require.ErrorIs(t, err, tc.want, "%+v", tc)
 	}
+}
+
+// decaySimulator is the fixture pool with the pool's rules in its extra, quoted `remaining`
+// before its price expires.
+func decaySimulator(t *testing.T, remaining time.Duration, decayMax uint16, window uint8) *PoolSimulator {
+	t.Helper()
+	p := fixturePool(t, 0, remaining)
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
+	extra.DecayMax, extra.DecayWindow = decayMax, window
+	b, err := json.Marshal(extra)
+	require.NoError(t, err)
+	p.Extra = string(b)
+	s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.NoError(t, err)
+	return s
+}
+
+func calcOut(t *testing.T, s *PoolSimulator, in string) *big.Int {
+	t.Helper()
+	r, err := testutil.QuoteOut(s, pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: bi(in)},
+		TokenOut:      testUSDC,
+	})
+	require.NoError(t, err)
+	return r.TokenAmountOut.Amount
+}
+
+// The decay fee ramps from 0 to decayMax over the window before expiry, read where the swap
+// lands (expiryMargin after the quote). Without it the quote exceeds what the pool pays.
+func TestPoolSimulator_Decay(t *testing.T) {
+	t.Parallel()
+	const in = "10000000000000000000"
+	full := calcOut(t, fixtureSimulator(t), in)
+	for _, tc := range []struct {
+		remaining time.Duration
+		pips      int64 // expected decay in ppm of the undecayed output
+	}{
+		{30 * time.Second, 0}, // before the window
+		{12 * time.Second, 0}, // lands at the window's start
+		{11 * time.Second, 100},
+		{9 * time.Second, 300},
+		{7 * time.Second, 500},
+		{4 * time.Second, 800},
+		{3 * time.Second, 900},
+	} {
+		got := calcOut(t, decaySimulator(t, tc.remaining, 1000, 10), in)
+		want := new(big.Int).Div(new(big.Int).Mul(full, big.NewInt(1_000_000-tc.pips)), big.NewInt(1_000_000))
+		require.Equal(t, want.String(), got.String(), "remaining %s", tc.remaining)
+	}
+	// A pool stored without the fields, or with zero rules, quotes no decay.
+	require.Equal(t, full, calcOut(t, decaySimulator(t, 3*time.Second, 0, 10), in))
+	require.Equal(t, full, calcOut(t, decaySimulator(t, 3*time.Second, 1000, 0), in))
+}
+
+// CalcAmountIn must ask for enough input that the decayed output covers the request.
+func TestPoolSimulator_DecayCalcAmountIn(t *testing.T) {
+	t.Parallel()
+	s := decaySimulator(t, 3*time.Second, 1000, 10)
+	want := big.NewInt(5_000_000_000)
+	in, err := s.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: want},
+		TokenIn:        testWETH,
+	})
+	require.NoError(t, err)
+	out, err := testutil.QuoteOut(s, pool.CalcAmountOutParams{TokenAmountIn: *in.TokenAmountIn, TokenOut: testUSDC})
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, out.TokenAmountOut.Amount.Cmp(want), 0)
+	slack := new(big.Int).Div(want, big.NewInt(100_000)) // within 0.001%
+	require.LessOrEqual(t, new(big.Int).Sub(out.TokenAmountOut.Amount, want).Cmp(slack), 0)
 }

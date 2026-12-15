@@ -49,6 +49,7 @@ import (
 	pkg_liquiditysource_capricornpamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/capricorn-pamm"
 	pkg_liquiditysource_carbon "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/carbon"
 	pkg_liquiditysource_clear "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clear"
+	pkg_liquiditysource_clear_v2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clear/v2"
 	pkg_liquiditysource_clipper "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clipper"
 	pkg_liquiditysource_cloberob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clober-ob"
 	pkg_liquiditysource_compound_v2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/compound/v2"
@@ -371,6 +372,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_capricornpamm.PoolSimulator{},
 	&pkg_liquiditysource_carbon.PoolSimulator{},
 	&pkg_liquiditysource_clear.PoolSimulator{},
+	&pkg_liquiditysource_clear_v2.PoolSimulator{},
 	&pkg_liquiditysource_clipper.PoolSimulator{},
 	&pkg_liquiditysource_cloberob.PoolSimulator{},
 	&pkg_liquiditysource_compound_v2.PoolSimulator{},

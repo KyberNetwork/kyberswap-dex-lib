@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
@@ -16,6 +17,9 @@ type PoolSimulator struct {
 	pool      string
 	lastQuote int64
 	quoteTime time.Time
+	expiry    int64
+	decayMax  uint64
+	decayWin  uint64
 }
 
 var (
@@ -45,6 +49,9 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		pool:          staticExtra.Pool,
 		lastQuote:     extra.Expiry - int64(expiryMargin/time.Second),
 		quoteTime:     pool.QuoteTime(params.Opts.StaleCheck, params.EntityPool.Timestamp),
+		expiry:        extra.Expiry,
+		decayMax:      uint64(extra.DecayMax),
+		decayWin:      uint64(extra.DecayWindow),
 	}, nil
 }
 
@@ -56,7 +63,11 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if err != nil {
 		return nil, err
 	}
-	if result.TokenAmountOut.Amount.Sign() <= 0 {
+	if keep := s.keepPips(); keep < pipsOne {
+		amt := &result.TokenAmountOut.Amount
+		amt.MulDivOverflow(amt, uint256.NewInt(keep), pipsOneU256) // result <= amt: cannot overflow
+	}
+	if result.TokenAmountOut.Amount.IsZero() {
 		return nil, ErrZeroAmountOut
 	}
 	return result, nil
@@ -66,7 +77,32 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if s.expired() {
 		return nil, ErrPriceExpired
 	}
-	return s.PoolSimulator.CalcAmountIn(params)
+	keep := s.keepPips()
+	if keep == pipsOne {
+		return s.PoolSimulator.CalcAmountIn(params)
+	}
+	// Ask the book for enough output to still deliver amountOut after the decay.
+	var out uint256.Int
+	out.SetFromBig(params.TokenAmountOut.Amount)
+	if _, overflow := out.MulDivOverflow(&out, pipsOneU256, uint256.NewInt(keep)); overflow {
+		return nil, orderbook.ErrInsufficientLiquidity
+	}
+	out.AddUint64(&out, 1)
+	grossed := params
+	grossed.TokenAmountOut.Amount = out.ToBig()
+	return s.PoolSimulator.CalcAmountIn(grossed)
+}
+
+// keepPips is the share of the output, in millionths, left after the decay fee. The swap lands
+// about expiryMargin after the quote, so the fee is read there: it ramps linearly from 0 to
+// decayMax over the last decayWin seconds before expiry.
+func (s *PoolSimulator) keepPips() uint64 {
+	if s.decayMax == 0 || s.decayWin == 0 {
+		return pipsOne
+	}
+	landing := lo.Ternary(s.quoteTime.IsZero(), time.Now(), s.quoteTime).Unix() + int64(expiryMargin/time.Second)
+	elapsed := min(max(int64(s.decayWin)-(s.expiry-landing), 0), int64(s.decayWin))
+	return pipsOne - (s.decayMax*uint64(elapsed)+s.decayWin-1)/s.decayWin
 }
 
 func (s *PoolSimulator) expired() bool {
