@@ -73,7 +73,7 @@ type gasCell struct {
 }
 
 // cellsOf are the table's cells of a hook build, a chain, a venue kind and a side, and a pending build's measured ones
-// (pendingCells): a cell at gasNotMeasured, or any other figure not above zero, is none.
+// (pendingCells): a figure not above zero is none.
 func cellsOf(family string, chain valueobject.ChainID, kind uint8, sale bool) []Cell {
 	var cs []Cell
 	for _, table := range [][]gasCell{gasCells, pendingCells} {
@@ -99,7 +99,7 @@ type gasSecondFill struct {
 }
 
 // secondOf is the table's second-fill charge of a hook build, a chain, a venue kind and a side, or a pending build's
-// measured one (pendingSecondFills); false: none measured, a charge at gasNotMeasured included.
+// measured one (pendingSecondFills); false: none measured, any non-positive figure included.
 func secondOf(family string, chain valueobject.ChainID, kind uint8, sale bool) (int64, bool) {
 	for _, table := range [][]gasSecondFill{gasSecondFills, pendingSecondFills} {
 		for _, s := range table {
