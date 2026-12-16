@@ -105,7 +105,7 @@ func (a legacyAdapter) UpdateState(params UpdateStateParams) {
 		native.UpdateState(params)
 		return
 	}
-	a.IPoolSimulator.UpdateBalance(UpdateBalanceParams{
+	a.UpdateBalance(UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountFromAmt(&params.TokenAmountIn),
 		TokenAmountOut: tokenAmountFromAmt(&params.TokenAmountOut),
 		SwapInfo:       params.SwapInfo,
@@ -114,7 +114,7 @@ func (a legacyAdapter) UpdateState(params UpdateStateParams) {
 }
 
 func (a legacyAdapter) CalcLimit() map[string]*uint256.Int {
-	return limitsToU256(a.IPoolSimulator.CalculateLimit())
+	return limitsToU256(a.CalculateLimit())
 }
 
 func (a legacyAdapter) GetReserves() []uint256.Int {

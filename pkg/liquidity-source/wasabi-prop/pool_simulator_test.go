@@ -115,7 +115,7 @@ func TestCloneStateIsIPoolSim(t *testing.T) {
 	t.Parallel()
 
 	sim := newParitySim(t)
-	var clone pool.IPoolSim = sim.CloneState()
+	clone := sim.CloneState()
 	require.NotNil(t, clone)
 	require.Equal(t, DexType, clone.GetType())
 }

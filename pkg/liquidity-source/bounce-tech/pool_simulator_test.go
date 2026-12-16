@@ -112,7 +112,7 @@ func otherToken(token string) string {
 func TestCloneStateIsIPoolSim(t *testing.T) {
 	s := newBounceTechTestSimulator(t, "1000000000")
 
-	var clone pool.IPoolSim = s.CloneState()
+	clone := s.CloneState()
 	require.NotNil(t, clone)
 	require.Equal(t, DexType, clone.GetType())
 }

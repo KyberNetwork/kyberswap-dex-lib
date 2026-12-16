@@ -74,9 +74,6 @@ func TestLegacyAdapterRejectsInvalidAmounts(t *testing.T) {
 			RemainingTokenAmountIn: &TokenAmount{Amount: amt}})
 		require.ErrorIs(t, err, ErrInvalidLegacyAmount, "remaining %s", name)
 	}
-	_, err := calcAmtOutResultFromBig(&CalcAmountOutResult{TokenAmountOut: &TokenAmount{Amount: big.NewInt(1)},
-		Fee: &TokenAmount{Amount: big.NewInt(-1)}})
-
 	res, err := calcAmtOutResultFromBig(&CalcAmountOutResult{TokenAmountOut: &TokenAmount{Amount: big.NewInt(7)},
 		Fee: &TokenAmount{}})
 	require.NoError(t, err)

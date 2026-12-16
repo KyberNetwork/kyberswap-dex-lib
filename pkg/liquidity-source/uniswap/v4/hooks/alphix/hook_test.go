@@ -14,7 +14,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -72,8 +71,8 @@ func TestBeforeSwap_ReturnsDynamicFee(t *testing.T) {
 
 	// Alphix returns the dynamic fee but does NOT take a delta
 	assert.Equal(t, uniswapv4.FeeAmount(5000), result.SwapFee)
-	assert.Equal(t, int64(0), u256.ToBig(result.DeltaSpecified).Int64())
-	assert.Equal(t, int64(0), u256.ToBig(result.DeltaUnspecified).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.DeltaSpecified).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.DeltaUnspecified).Int64())
 }
 
 func TestAfterSwap_Noop(t *testing.T) {
@@ -91,7 +90,7 @@ func TestAfterSwap_Noop(t *testing.T) {
 		AmountOut: uint256.NewInt(999_500),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), u256.ToBig(result.HookFee).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.HookFee).Int64())
 }
 
 func TestBeforeSwap_JitSimulation(t *testing.T) {
@@ -126,11 +125,11 @@ func TestBeforeSwap_JitSimulation(t *testing.T) {
 
 	// JIT should absorb some of the swap
 	assert.Equal(t, uniswapv4.FeeAmount(3000), result.SwapFee)
-	assert.True(t, u256.ToBig(result.DeltaSpecified).Sign() > 0, "JIT should consume some input")
-	assert.True(t, u256.ToBig(result.DeltaUnspecified).Sign() < 0, "JIT should produce output (negative)")
+	assert.True(t, big256.ToBig(result.DeltaSpecified).Sign() > 0, "JIT should consume some input")
+	assert.True(t, big256.ToBig(result.DeltaUnspecified).Sign() < 0, "JIT should produce output (negative)")
 
 	t.Logf("JIT deltaSpecified: %s, deltaUnspecified: %s",
-		u256.ToBig(result.DeltaSpecified).String(), u256.ToBig(result.DeltaUnspecified).String())
+		big256.ToBig(result.DeltaSpecified).String(), big256.ToBig(result.DeltaUnspecified).String())
 }
 
 func TestBeforeSwap_NoJitWhenNoReserves(t *testing.T) {
@@ -159,8 +158,8 @@ func TestBeforeSwap_NoJitWhenNoReserves(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, uniswapv4.FeeAmount(5000), result.SwapFee)
-	assert.Equal(t, int64(0), u256.ToBig(result.DeltaSpecified).Int64())
-	assert.Equal(t, int64(0), u256.ToBig(result.DeltaUnspecified).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.DeltaSpecified).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.DeltaUnspecified).Int64())
 }
 
 // TestBeforeSwap_NoJitWithoutReserves: stored hook state may lack the yield sources' reserves ("0",
@@ -303,8 +302,8 @@ func TestLvrFeeHook_BeforeSwap(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, uniswapv4.FeeAmount(499), result.SwapFee)
-	assert.Equal(t, int64(0), u256.ToBig(result.DeltaSpecified).Int64())
-	assert.Equal(t, int64(0), u256.ToBig(result.DeltaUnspecified).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.DeltaSpecified).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.DeltaUnspecified).Int64())
 }
 
 func TestLvrFeeHook_AfterSwap_NoHookFee(t *testing.T) {
@@ -322,7 +321,7 @@ func TestLvrFeeHook_AfterSwap_NoHookFee(t *testing.T) {
 		AmountOut: uint256.NewInt(999_500),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), u256.ToBig(result.HookFee).Int64())
+	assert.Equal(t, int64(0), big256.ToBig(result.HookFee).Int64())
 }
 
 func TestLvrFeeHook_AfterSwap_WithHookFee(t *testing.T) {
@@ -346,7 +345,7 @@ func TestLvrFeeHook_AfterSwap_WithHookFee(t *testing.T) {
 	})
 	require.NoError(t, err)
 	// 999_500_000 * 5000 / 1_000_000 = 4_997_500
-	assert.Equal(t, int64(4_997_500), u256.ToBig(result.HookFee).Int64())
+	assert.Equal(t, int64(4_997_500), big256.ToBig(result.HookFee).Int64())
 }
 
 func TestLvrFeeHook_CloneState(t *testing.T) {

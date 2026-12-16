@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
@@ -723,7 +722,7 @@ func TestPoolSimulator_CloneState(t *testing.T) {
 		testutil.SwapOp(poolpkg.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: "0xt0", Amount: bignumber.NewBig("125224746")},
 			TokenOut:      "0xt1",
-			Limit:         pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(original.CalculateLimit()))),
+			Limit:         poolpkg.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(original.CalculateLimit()))),
 		})(t, sim)
 	}
 	testutil.TestCloneIsolation(t, original, map[string]testutil.CloneOp{"swap t0 to t1": swap})

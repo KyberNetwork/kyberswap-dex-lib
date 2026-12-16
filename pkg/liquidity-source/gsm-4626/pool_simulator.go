@@ -66,13 +66,12 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 
 	var (
 		amountOut   *uint256.Int
-		fee         *uint256.Int
 		grossAmount *uint256.Int
 	)
 
 	isBuy := strings.EqualFold(tokenIn, s.Info.Tokens[0])
 	if isBuy {
-		amountOut, fee, grossAmount = s.getAssetAmountForBuyAsset(amountIn)
+		amountOut, _, grossAmount = s.getAssetAmountForBuyAsset(amountIn)
 
 		if amountOut.Sign() <= 0 {
 			return nil, ErrInvalidAmount
@@ -81,6 +80,7 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 			return nil, ErrInsufficientAvailableExogenousAssetLiquidity
 		}
 	} else {
+		var fee *uint256.Int
 		amountOut, fee = s.getGhoAmountForSellAsset(amountIn)
 		grossAmount = new(uint256.Int).Add(amountOut, fee)
 
