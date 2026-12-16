@@ -248,6 +248,7 @@ import (
 	pkg_liquiditysource_uniswap_v4_hooks_livo "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/livo"
 	pkg_liquiditysource_uniswap_v4_hooks_lotflow "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/lotflow"
 	pkg_liquiditysource_uniswap_v4_hooks_mofo "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/mofo"
+	pkg_liquiditysource_uniswap_v4_hooks_moonpot "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/moonpot"
 	pkg_liquiditysource_uniswap_v4_hooks_navjit "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/navjit"
 	pkg_liquiditysource_uniswap_v4_hooks_nft_strategy "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/nft_strategy"
 	pkg_liquiditysource_uniswap_v4_hooks_o1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/o1"
@@ -571,6 +572,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_uniswap_v4_hooks_livo.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_lotflow.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_mofo.Hook{},
+	&pkg_liquiditysource_uniswap_v4_hooks_moonpot.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_navjit.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_nft_strategy.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_o1.Hook{},
