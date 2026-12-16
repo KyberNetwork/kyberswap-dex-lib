@@ -99,29 +99,29 @@ func quoteAll(r *rand.Rand, p *PoolSimulator) []string {
 	n := p.numTokens
 	var out []string
 	vp, d, err := p.GetVirtualPrice()
-	out = append(out, outcome([]*big.Int{vp, d}, err))
+	out = append(out, outcome([]*uint256.Int{vp, d}, err))
 	for k := 0; k < 3; k++ {
 		i, j := r.Intn(n), r.Intn(n)
 		if i == j {
 			j = (i + 1) % n
 		}
-		amt := new(big.Int).Div(p.Info.Reserves[i], big.NewInt(1+r.Int63n(10000)))
-		res, err := p.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: p.Info.Tokens[i], Amount: amt}, TokenOut: p.Info.Tokens[j]})
+		amt := new(uint256.Int).Div(p.Info.Reserves[i], uint256.NewInt(uint64(1+r.Int63n(10000))))
+		res, err := p.CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: p.Info.Tokens[i], Amount: *amt}, TokenOut: p.Info.Tokens[j]})
 		if err == nil {
-			out = append(out, outcome([]any{res.TokenAmountOut, res.Fee, res.Gas}, nil))
+			out = append(out, outcome([]any{res.TokenAmountOut, res.SwapInfo, res.Gas}, nil))
 		} else {
 			out = append(out, outcome(nil, err))
 		}
-		amounts := make([]*big.Int, n)
+		amounts := make([]*uint256.Int, n)
 		for x := range amounts {
-			amounts[x] = new(big.Int).Div(p.Info.Reserves[x], big.NewInt(1+r.Int63n(1000)))
+			amounts[x] = new(uint256.Int).Div(p.Info.Reserves[x], uint256.NewInt(uint64(1+r.Int63n(1000))))
 		}
-		in, err := p.CalcAmountIn(pool.CalcAmountInParams{
-			TokenAmountOut: pool.TokenAmount{Token: p.Info.Tokens[j], Amount: new(big.Int).Div(amt, big.NewInt(3))},
+		in, err := p.CalcAmtIn(pool.CalcAmtInParams{
+			TokenAmountOut: pool.TokenAmt{Token: p.Info.Tokens[j], Amount: *new(uint256.Int).Div(amt, uint256.NewInt(uint64(3)))},
 			TokenIn:        p.Info.Tokens[i]})
 		if err == nil {
-			out = append(out, outcome([]any{in.TokenAmountIn, in.Fee, in.Gas}, nil))
+			out = append(out, outcome([]any{in.TokenAmountIn, in.SwapInfo, in.Gas}, nil))
 		} else {
 			out = append(out, outcome(nil, err))
 		}
@@ -129,9 +129,9 @@ func quoteAll(r *rand.Rand, p *PoolSimulator) []string {
 		out = append(out, outcome(mint, err))
 		added, err := p.CloneState().(*PoolSimulator).AddLiquidity(amounts)
 		out = append(out, outcome(added, err))
-		lp := new(big.Int).Div(p.LpSupply.ToBig(), big.NewInt(1+r.Int63n(1000)))
+		lp := new(uint256.Int).Div(&p.LpSupply, uint256.NewInt(uint64(1+r.Int63n(1000))))
 		dy, fee, err := p.CalculateWithdrawOneCoin(lp, i)
-		out = append(out, outcome([]*big.Int{dy, fee}, err))
+		out = append(out, outcome([]*uint256.Int{dy, fee}, err))
 	}
 	return out
 }
@@ -142,24 +142,24 @@ func mutate(t testing.TB, r *rand.Rand, a, b *PoolSimulator) {
 	n := a.numTokens
 	i := r.Intn(n)
 	j := (i + 1 + r.Intn(n-1)) % n
-	amt := new(big.Int).Div(a.Info.Reserves[i], big.NewInt(1+r.Int63n(100)))
+	amt := new(uint256.Int).Div(a.Info.Reserves[i], uint256.NewInt(uint64(1+r.Int63n(100))))
 	lp := new(uint256.Int).Div(&a.LpSupply, uint256.NewInt(uint64(2+r.Intn(1000))))
 	amounts := make([]uint256.Int, n)
 	for x := range amounts {
-		amounts[x].Div(&a.reserves[x], uint256.NewInt(uint64(1+r.Intn(1000))))
+		amounts[x].Div(a.Info.Reserves[x], uint256.NewInt(uint64(1+r.Intn(1000))))
 	}
 	op := r.Intn(5)
 	for _, p := range []*PoolSimulator{a, b} {
 		switch op {
 		case 0:
-			res, err := p.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: p.Info.Tokens[i], Amount: amt}, TokenOut: p.Info.Tokens[j]})
+			res, err := p.CalcAmtOut(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: p.Info.Tokens[i], Amount: *amt}, TokenOut: p.Info.Tokens[j]})
 			if err != nil {
 				return
 			}
-			p.UpdateBalance(pool.UpdateBalanceParams{
-				TokenAmountIn:  pool.TokenAmount{Token: p.Info.Tokens[i], Amount: amt},
-				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+			p.UpdateState(pool.UpdateStateParams{
+				TokenAmountIn:  pool.TokenAmt{Token: p.Info.Tokens[i], Amount: *amt},
+				TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 		case 1:
 			if _, err := p.AddLiquidityU256(amounts); err != nil {
 				return
@@ -222,11 +222,11 @@ func TestDCacheGoldenMatchesUncached(t *testing.T) {
 
 func requireWarm(t *testing.T, p *PoolSimulator, what string) {
 	t.Helper()
-	d, err := p.cachedD(xpMem(p.extra.RateMultipliers, p.reserves), p._A())
+	d, err := p.cachedD(xpMem(p.extra.RateMultipliers, p.balances()), p._A())
 	require.NoError(t, err, what)
 	require.NotNil(t, d, "%s: cold cache", what)
 	var want uint256.Int
-	require.NoError(t, p.getD(xpMem(p.extra.RateMultipliers, p.reserves), p._A(), &want))
+	require.NoError(t, p.getD(xpMem(p.extra.RateMultipliers, p.balances()), p._A(), &want))
 	require.Equal(t, want, *d, what)
 }
 
@@ -237,12 +237,12 @@ func TestDCacheWarmAfterEveryWriter(t *testing.T) {
 	p := newClonePool(t)
 	requireWarm(t, p, "NewPoolSimulator")
 	c := p.CloneState().(*PoolSimulator)
-	amountIn := pool.TokenAmount{Token: c.Info.Tokens[0], Amount: big.NewInt(1e18)}
-	res, err := c.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: amountIn, TokenOut: c.Info.Tokens[2]})
+	amountIn := pool.TokenAmt{Token: c.Info.Tokens[0], Amount: *uint256.NewInt(1e18)}
+	res, err := c.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: amountIn, TokenOut: c.Info.Tokens[2]})
 	require.NoError(t, err)
-	c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: amountIn, TokenAmountOut: *res.TokenAmountOut,
-		Fee: *res.Fee})
-	requireWarm(t, c, "UpdateBalance")
+	c.UpdateState(pool.UpdateStateParams{TokenAmountIn: amountIn, TokenAmountOut: *res.TokenAmountOut,
+		SwapInfo: res.SwapInfo})
+	requireWarm(t, c, "UpdateState")
 	for _, name := range []string{"AddLiquidityU256", "ApplyAddLiquidity",
 		"RemoveLiquidityOneCoinU256", "ApplyRemoveLiquidityOneCoinU256"} {
 		c := p.CloneState().(*PoolSimulator)
@@ -257,11 +257,11 @@ func TestDCacheWarmAfterEveryWriter(t *testing.T) {
 func TestDCacheIsUsed(t *testing.T) {
 	t.Parallel()
 	p := newClonePool(t)
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Info.Tokens[0],
-		Amount: big.NewInt(1e18)}, TokenOut: p.Info.Tokens[1]}
-	lp := big.NewInt(1e18)
-	amounts := []*big.Int{big.NewInt(1e18), big.NewInt(1e6), big.NewInt(1e6)}
-	wantOut, err := p.CalcAmountOut(in)
+	in := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: p.Info.Tokens[0],
+		Amount: *uint256.NewInt(1e18)}, TokenOut: p.Info.Tokens[1]}
+	lp := uint256.NewInt(1e18)
+	amounts := []*uint256.Int{uint256.NewInt(1e18), uint256.NewInt(1e6), uint256.NewInt(1e6)}
+	wantOut, err := p.CalcAmtOut(in)
 	require.NoError(t, err)
 	wantVP, _, err := p.GetVirtualPrice()
 	require.NoError(t, err)
@@ -273,7 +273,7 @@ func TestDCacheIsUsed(t *testing.T) {
 	require.NoError(t, err)
 
 	p.dCache.d.Sub(&p.dCache.d, new(uint256.Int).Div(&p.dCache.d, uint256.NewInt(10_000)))
-	gotOut, err := p.CalcAmountOut(in)
+	gotOut, err := p.CalcAmtOut(in)
 	require.NoError(t, err)
 	require.NotEqual(t, wantOut.TokenAmountOut.Amount, gotOut.TokenAmountOut.Amount)
 	gotVP, _, err := p.GetVirtualPrice()
@@ -291,9 +291,9 @@ func TestDCacheIsUsed(t *testing.T) {
 
 	planted := errors.New("planted")
 	p.dCache.err = planted
-	_, err = p.CalcAmountOut(in)
+	_, err = p.CalcAmtOut(in)
 	require.ErrorIs(t, err, planted)
-	_, err = p.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: *wantOut.TokenAmountOut, TokenIn: p.Info.Tokens[0]})
+	_, err = p.CalcAmtIn(pool.CalcAmtInParams{TokenAmountOut: *wantOut.TokenAmountOut, TokenIn: p.Info.Tokens[0]})
 	require.ErrorIs(t, err, planted)
 	_, _, err = p.GetVirtualPrice()
 	require.ErrorIs(t, err, planted)
@@ -315,10 +315,10 @@ func TestDCacheKeepsDFailure(t *testing.T) {
 			quoteAll(rand.New(rand.NewSource(int64(k))), p))
 	}
 	for _, token := range p.Info.Tokens { // same token in and out: ErrTokenFromEqualsTokenTo, not D's error
-		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: token, Amount: big.NewInt(1e6)},
+		in := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: token, Amount: *uint256.NewInt(1e6)},
 			TokenOut: token}
-		_, gotErr := p.CalcAmountOut(in)
-		_, wantErr := ref.CalcAmountOut(in)
+		_, gotErr := p.CalcAmtOut(in)
+		_, wantErr := ref.CalcAmtOut(in)
 		require.ErrorIs(t, gotErr, ErrTokenFromEqualsTokenTo)
 		require.Equal(t, wantErr.Error(), gotErr.Error())
 	}
@@ -329,9 +329,8 @@ func TestDCacheKeepsDFailure(t *testing.T) {
 func TestDCacheIgnoredAfterDirectReserveWrite(t *testing.T) {
 	t.Parallel()
 	p := newClonePool(t)
-	p.reserves[1].Add(&p.reserves[1], p.reserves[1].Clone())
-	p.Info.Reserves[1] = p.reserves[1].ToBig()
-	d, err := p.cachedD(xpMem(p.extra.RateMultipliers, p.reserves), p._A())
+	p.Info.Reserves[1].Lsh(p.Info.Reserves[1], 1)
+	d, err := p.cachedD(xpMem(p.extra.RateMultipliers, p.balances()), p._A())
 	require.Nil(t, d)
 	require.NoError(t, err)
 	for k := range 5 {
@@ -356,7 +355,7 @@ func TestDCacheNotUsedWhileARamps(t *testing.T) {
 	p.cacheD()
 	require.True(t, p.dCache.ok)
 	p.now = func() int64 { return now } // the clock back inside the ramp: the cache must not be served
-	d, err := p.cachedD(xpMem(p.extra.RateMultipliers, p.reserves), p._A())
+	d, err := p.cachedD(xpMem(p.extra.RateMultipliers, p.balances()), p._A())
 	require.Nil(t, d)
 	require.NoError(t, err)
 	ref := uncached(p)
@@ -370,7 +369,7 @@ func TestDCacheNotUsedWhileARamps(t *testing.T) {
 func TestDCacheKey(t *testing.T) {
 	t.Parallel()
 	p := newClonePool(t)
-	xp := xpMem(p.extra.RateMultipliers, p.reserves)
+	xp := xpMem(p.extra.RateMultipliers, p.balances())
 	a := p._A()
 	d, err := p.cachedD(xp, a)
 	require.NoError(t, err)
@@ -444,8 +443,8 @@ func FuzzDCacheMatchesUncached(f *testing.F) {
 func BenchmarkDCache(b *testing.B) {
 	lp := uint256.MustFromDecimal("1000000000000000000000")
 	amounts := []uint256.Int{*uint256.NewInt(1_000_000), {}, {}}
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "0x6b175474e89094c44da98b954eedeac495271d0f",
-		Amount: big.NewInt(1e18)}, TokenOut: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"}
+	in := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: "0x6b175474e89094c44da98b954eedeac495271d0f",
+		Amount: *uint256.NewInt(1e18)}, TokenOut: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"}
 	ops := map[string]func(p *PoolSimulator){
 		"VirtualPrice": func(p *PoolSimulator) {
 			var vp, d uint256.Int
@@ -460,11 +459,11 @@ func BenchmarkDCache(b *testing.B) {
 			var fees [3]uint256.Int
 			_ = p.CalculateTokenAmountU256(amounts, true, &mint, fees[:])
 		},
-		"CalcAmountOut": func(p *PoolSimulator) {
-			_, _ = p.CalcAmountOut(in)
+		"CalcAmtOut": func(p *PoolSimulator) {
+			_, _ = p.CalcAmtOut(in)
 		},
 	}
-	for _, name := range []string{"VirtualPrice", "WithdrawOneCoin", "TokenAmount", "CalcAmountOut"} {
+	for _, name := range []string{"VirtualPrice", "WithdrawOneCoin", "TokenAmount", "CalcAmtOut"} {
 		for _, on := range []bool{false, true} {
 			b.Run(fmt.Sprintf("%s/cache=%v", name, on), func(b *testing.B) {
 				p := newClonePool(b)
@@ -480,9 +479,9 @@ func BenchmarkDCache(b *testing.B) {
 	}
 }
 
-// A state whose D overflows panics in getD. Solving it eagerly must not panic the constructor: nothing is cached,
-// and quotes panic (or, through pool.CalcAmountOut, fail) as they did before.
-func TestDCacheOverflowNotCached(t *testing.T) {
+// A state whose D overflows fails getD with ErrOverflow. Solving it eagerly must not panic the constructor: the
+// failure is cached and quotes report the same error instead of panicking.
+func TestDCacheOverflowCachesFailure(t *testing.T) {
 	t.Parallel()
 	st := randMemoState(rand.New(rand.NewSource(8)))
 	st.futureTime = 0
@@ -491,7 +490,7 @@ func TestDCacheOverflowNotCached(t *testing.T) {
 		st.reserves[i] = "1" + strings.Repeat("0", 70)
 	}
 	p := newMemoPool(t, st)
-	require.False(t, p.dCache.ok)
+	require.True(t, p.dCache.ok)
 	var vp, d uint256.Int
-	require.Panics(t, func() { _ = p.GetVirtualPriceU256(&vp, &d) })
+	require.ErrorIs(t, p.GetVirtualPriceU256(&vp, &d), ErrOverflow)
 }

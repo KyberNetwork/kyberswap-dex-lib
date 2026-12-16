@@ -35,7 +35,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if err != nil || taxed.EffectiveAmountIn == nil { // untaxed: the pool's own quote
 		return res, err
 	}
-	res.SwapInfo = SwapInfo{EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
+	res.SwapInfo = SwapInfo{Fee: res.Fee, EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
 	return res, nil
 }
 
@@ -45,6 +45,6 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if err != nil || taxed.EffectiveAmountIn == nil { // untaxed: the pool's own quote
 		return res, err
 	}
-	res.SwapInfo = SwapInfo{EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
+	res.SwapInfo = SwapInfo{Fee: res.Fee, EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
 	return res, nil
 }

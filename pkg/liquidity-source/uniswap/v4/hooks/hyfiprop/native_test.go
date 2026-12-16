@@ -1,12 +1,12 @@
 package hyfiprop
 
 import (
-	"math/big"
 	"os"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -72,13 +72,13 @@ func TestTrack_NativeCurrencyPaysFromEthBalance(t *testing.T) {
 		setNow(t, &h, max(s.Now, f.BookTimestamp))
 		in := u(s.In)
 		res, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: s.ZeroForOne,
-			AmountSpecified: in.ToBig()})
+			AmountSpecified: &in})
 		if !s.OK {
 			require.ErrorIs(t, err, ErrInsufficientInv, "step %d: the contract cannot pay the ETH", i)
 			continue
 		}
 		require.NoError(t, err, "step %d", i)
-		assert.Equal(t, s.Out, new(big.Int).Neg(res.DeltaUnspecified).String(), "step %d out", i)
+		assert.Equal(t, s.Out, new(uint256.Int).Neg(res.DeltaUnspecified).Dec(), "step %d out", i)
 		h.UpdateBalance(res.SwapInfo)
 	}
 }

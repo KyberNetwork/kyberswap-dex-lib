@@ -18,13 +18,13 @@ type CloneOp func(t testing.TB, sim pool.IPoolSimulator)
 func SwapOp(params ...pool.CalcAmountOutParams) CloneOp {
 	return func(t testing.TB, sim pool.IPoolSimulator) {
 		for _, p := range params {
-			res, err := sim.CalcAmountOut(p)
+			res, err := sim.(pool.ILegacyCalcAmountOut).CalcAmountOut(p)
 			if err != nil {
 				t.Error(err)
 				return
 			}
 			sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
-				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo, SwapLimit: p.Limit})
+				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo, SwapLimitBig: p.Limit})
 		}
 	}
 }
@@ -37,21 +37,40 @@ func SwapOp(params ...pool.CalcAmountOutParams) CloneOp {
 func TestCloneIsolation(t *testing.T, orig pool.IPoolSimulator, ops map[string]CloneOp,
 	watched ...pool.IPoolSimulator) {
 	t.Helper()
+	testCloneIsolation(t, orig, ops, func(s pool.IPoolSimulator) []string { return reserveStrings(s.GetReserves()) }, watched...)
+}
+
+type CloneOpU256 func(testing.TB, pool.IPoolSim)
+
+func TestCloneIsolationU256(t *testing.T, orig pool.IPoolSim, ops map[string]CloneOpU256, watched ...pool.IPoolSim) {
+	t.Helper()
+	testCloneIsolation(t, orig, ops, func(s pool.IPoolSim) []string {
+		reserves := s.GetReserves()
+		out := make([]string, len(reserves))
+		for i := range reserves {
+			out[i] = reserves[i].String()
+		}
+		return out
+	}, watched...)
+}
+
+func testCloneIsolation[T interface{ CloneState() T }, F ~func(testing.TB, T)](t *testing.T, orig T, ops map[string]F, snapshot func(T) []string, watched ...T) {
+	t.Helper()
 	for name, op := range ops {
 		t.Run(name, func(t *testing.T) {
-			before := reserveStrings(orig.GetReserves())
+			before := snapshot(orig)
 			watchedBefore := make([][]string, len(watched))
 			for i, w := range watched {
-				watchedBefore[i] = reserveStrings(w.GetReserves())
+				watchedBefore[i] = snapshot(w)
 			}
 
 			clone := orig.CloneState()
 			require.NotNil(t, clone, "CloneState returned nil")
 			op(t, clone)
-			require.NotEqual(t, before, reserveStrings(clone.GetReserves()), "the op did not move the clone's reserves")
-			require.Equal(t, before, reserveStrings(orig.GetReserves()), "an op on a clone moved the original's reserves")
+			require.NotEqual(t, before, snapshot(clone), "the op did not move the clone's reserves")
+			require.Equal(t, before, snapshot(orig), "an op on a clone moved the original's reserves")
 			for i, w := range watched {
-				require.Equal(t, watchedBefore[i], reserveStrings(w.GetReserves()),
+				require.Equal(t, watchedBefore[i], snapshot(w),
 					"an op on a clone moved watched simulator %d's reserves", i)
 			}
 
@@ -65,7 +84,7 @@ func TestCloneIsolation(t *testing.T, orig pool.IPoolSimulator, ops map[string]C
 			}
 			wg.Go(func() {
 				for range 200 {
-					if got := reserveStrings(orig.GetReserves()); !slices.Equal(got, before) {
+					if got := snapshot(orig); !slices.Equal(got, before) {
 						t.Errorf("read the original's reserves %v while clones changed, want %v", got, before)
 						return
 					}

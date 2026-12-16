@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -45,7 +46,7 @@ func TestRehypeGasByFeeLegs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := tc.hook.AfterSwap(&uniswapv4.AfterSwapParams{
 				BeforeSwapParams: &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: tc.zeroForOne},
-				AmountIn:         big.NewInt(1_000_000), AmountOut: big.NewInt(1_000_000),
+				AmountIn:         uint256.NewInt(1_000_000), AmountOut: uint256.NewInt(1_000_000),
 			}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tc.gas, res.Gas)

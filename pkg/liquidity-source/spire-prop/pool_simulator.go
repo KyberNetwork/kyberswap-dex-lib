@@ -205,7 +205,7 @@ func (s *PoolSimulator) QuoteAt(params pool.CalcAmountOutParams, block uint64) (
 	return s.quotePrepared(buy, out, &amountIn, curve, &start, fee, inventory)
 }
 
-func (s *PoolSimulator) prepareQuote(in int, block uint64, limit pool.SwapLimit) (
+func (s *PoolSimulator) prepareQuote(in int, block uint64, limit pool.SwapLimitBig) (
 	buy bool, curve *CurveV2, start uint256.Int, fee uint32, inventory *quoteInventory, err error,
 ) {
 	e := &s.Extra
@@ -424,7 +424,7 @@ func (s *PoolSimulator) quoteLimitKey() string {
 
 // Without a SwapLimit the exact free balance and bucket apply. With one, a single
 // value min(free, bucket) is shared by all pairs of the vault, so it caps both.
-func (s *PoolSimulator) quoteInventory(limit pool.SwapLimit) *quoteInventory {
+func (s *PoolSimulator) quoteInventory(limit pool.SwapLimitBig) *quoteInventory {
 	if limit == nil {
 		return &quoteInventory{free: s.Extra.FreeQuoteBalance, bucket: s.Extra.QuoteBucketAvail}
 	}
@@ -477,11 +477,11 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		}
 		freeAfter.Sub(&e.FreeQuoteBalance, &debit)
 		bucketAfter.Sub(&e.QuoteBucketAvail, &swap.amountOut)
-		if params.SwapLimit != nil {
+		if params.SwapLimitBig != nil {
 			// Buys leave the shared limit untouched: a larger value could hide that
 			// the bucket binds, so only outflow lowers it.
 			key := s.quoteLimitKey()
-			if _, _, err := params.SwapLimit.UpdateLimit(key, key, debit.ToBig(), new(big.Int)); err != nil {
+			if _, _, err := params.SwapLimitBig.UpdateLimit(key, key, debit.ToBig(), new(big.Int)); err != nil {
 				return
 			}
 		}

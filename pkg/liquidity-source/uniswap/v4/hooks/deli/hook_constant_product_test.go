@@ -6,6 +6,7 @@ import (
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,7 +14,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -49,7 +49,7 @@ func TestCP_Track(t *testing.T) {
 
 func TestCPCalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, cpPoolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, cpPoolSim, map[int]map[int]map[string]string{
 		0: {
 			1: {
 				"3758651075753225": "4403",
@@ -65,39 +65,38 @@ func TestCPCalcAmountOut(t *testing.T) {
 	})
 }
 
-func Test_CP_CloneState_UpdateBalance(t *testing.T) {
+func Test_CP_CloneState_UpdateState(t *testing.T) {
 	cloned := cpPoolSim.CloneState()
-	tokenAmountIn := pool.TokenAmount{
+	tokenAmountIn := pool.TokenAmt{
 		Token:  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
-		Amount: bignumber.NewBig10("4451"),
+		Amount: *uint256.MustFromDecimal("4451"),
 	}
 	tokenOut := "0x4e74d4db6c0726ccded4656d0bce448876bb4c7a"
-	result, err := cpPoolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := cpPoolSim.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: tokenAmountIn,
 		TokenOut:      tokenOut,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, bignumber.NewBig10("3718123998780767"), result.TokenAmountOut.Amount)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	assert.Equal(t, "3718123998780767", result.TokenAmountOut.Amount.Dec())
+	cloned.UpdateState(pool.UpdateStateParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *result.TokenAmountOut,
-		Fee:            *result.Fee,
 		SwapInfo:       result.SwapInfo,
 	})
 
-	result, err = cpPoolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err = cpPoolSim.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: tokenAmountIn,
 		TokenOut:      tokenOut,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, bignumber.NewBig10("3718123998780767"), result.TokenAmountOut.Amount)
+	assert.Equal(t, "3718123998780767", result.TokenAmountOut.Amount.Dec())
 
-	result, err = cloned.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err = cloned.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: tokenAmountIn,
 		TokenOut:      tokenOut,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, bignumber.NewBig10("3646033418782424"), result.TokenAmountOut.Amount)
+	assert.Equal(t, "3646033418782424", result.TokenAmountOut.Amount.Dec())
 }
 
 // Fork-verified (Base, protocol fee 500/1000 set on the pool, same-block V4Quoter, reserves
@@ -109,7 +108,7 @@ func TestCPCalcAmountOut_ProtocolFee(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"address":"0xb10b10215cb7e7ddf94ad812a427c6c99929b3f73b278604280c1a00b1f1bb9a","swapFee":1999,"exchange":"uniswap-v4","type":"uniswap-v4","reserves":["300000000000000000","340000"],"tokens":[{"address":"0x4e74d4db6c0726ccded4656d0bce448876bb4c7a","decimals":18,"swappable":true},{"address":"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913","decimals":6,"swappable":true}],"extra":"{\"liquidity\":0,\"sqrtPriceX96\":79228162514264337593543950336,\"tickSpacing\":1,\"tick\":0,\"ticks\":[],\"pF\":16779265000}","staticExtra":"{\"0x0\":[false,false],\"fee\":1000,\"tS\":1,\"hooks\":\"0x00c9da9abc5303219ead3cf0307b5a8a7644bac8\"}"}`), &p))
 	sim, err := uniswapv4.NewPoolSimulator(p, 8453)
 	require.NoError(t, err)
-	testutil.TestCalcAmountOut(t, sim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, sim, map[int]map[int]map[string]string{
 		0: {1: {"10000000000000007": "10957", "3333333333333333": "3732"}},
 		1: {0: {"20001": "16651711386577934", "7777": "6702050514688587"}},
 	})

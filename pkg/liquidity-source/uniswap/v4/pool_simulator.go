@@ -17,7 +17,7 @@ import (
 	few_v2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/few/v2"
 	sharedv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -60,10 +60,7 @@ type PoolSimulator struct {
 	// (slot0.lpFee, or the pool's SwapFee while the protocol fee is off).
 	protocolFee uint32
 	lpFee       FeeAmount
-
-	// taxHandler applies the transfer tax a pool token charges against the PoolManager (Extra's
-	// TaxInfo); its zero value, for an untaxed or untracked pool, applies none.
-	taxHandler tokentax.Handler
+	taxHandler  tokentax.Handler
 }
 
 var _ = pool.RegisterFactory(DexType, func(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -186,18 +183,188 @@ func (p *PoolSimulator) initTokenLists() {
 	p.canSwapTo = canSwapTo
 }
 
-// unwrapFew returns the underlying balance left in the contract of the Few token at pool index
-// idx after unwrapping amount of it, or ErrFewUnwrapExceeded when the balance can't cover it
-// (FewWrappedToken.unwrapTo would revert). nil, nil when idx is not a tracked Few token.
-func (p *PoolSimulator) unwrapFew(idx int, amount *big.Int) (*uint256.Int, error) {
+// arcNativeScale is the 1e12 decimals gap of valueobject's arcNativeDecimalsScale, for uint256 math.
+var arcNativeScale = uint256.NewInt(1e12)
+
+// hookSwaps reports whether the pool's hook runs in BeforeSwap or AfterSwap for this pool.
+func (p *PoolSimulator) hookSwaps() bool {
+	return p.hook != nil && (p.hook.CanBeforeSwap(p.staticExtra.HooksAddress) ||
+		p.hook.CanAfterSwap(p.staticExtra.HooksAddress))
+}
+
+// CalcAmtOut is CalcAmountOut with uint256 amounts, including the BeforeSwap and AfterSwap hook terms.
+func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	originalTokenIn, originalTokenOut := params.TokenAmountIn.Token, params.TokenOut
+	amountIn := params.TokenAmountIn.Amount
+	var wrapAdditionalGas int64
+	unwrapIdx := -1
+
+	if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] {
+		if overflow := p.unwrapNativeU256(&amountIn); overflow {
+			return nil, uniswapv3.ErrOverflow
+		}
+	}
+
+	tokenIn, tokenOut := originalTokenIn, originalTokenOut
+	if p.GetTokenIndex(tokenIn) == -1 {
+		for _, wrapper := range p.tokenWrappers {
+			metadata, canWrap := wrapper.CanWrap(p.chainID, tokenIn)
+			if canWrap {
+				tokenIn = metadata.GetWrapToken()
+				wrapAdditionalGas += p.Gas.BaseGas
+				break
+			}
+		}
+	}
+	if p.GetTokenIndex(tokenOut) == -1 {
+		for _, wrapper := range p.tokenWrappers {
+			metadata, canUnwrap := wrapper.CanWrap(p.chainID, tokenOut)
+			if canUnwrap {
+				tokenOut = metadata.GetWrapToken()
+				unwrapIdx = p.GetTokenIndex(tokenOut)
+				wrapAdditionalGas += p.Gas.BaseGas
+				break
+			}
+		}
+	} else if p.fewWrapperIdx >= 0 && p.GetTokenIndex(tokenIn) == p.fewWrapperIdx {
+		unwrapIdx = p.fewWrapperIdx
+	}
+
+	specified := amountIn
+	zeroForOne := p.GetTokenIndex(tokenIn) == 0
+	var beforeSwapResult *BeforeSwapResult
+	var afterSwapResult *AfterSwapResult
+	var amountInOverflow bool // the hook's negative DeltaSpecified pushed the input past 256 bits
+	hooked := p.hookSwaps()
+
+	if hooked && p.hook.CanBeforeSwap(p.staticExtra.HooksAddress) {
+		var err error
+		if beforeSwapResult, err = p.hook.BeforeSwap(&BeforeSwapParams{
+			CalcOut:         true,
+			ZeroForOne:      zeroForOne,
+			AmountSpecified: new(uint256.Int).Set(&amountIn),
+			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+			Tick:            p.V3Pool.TickCurrent,
+		}); err != nil {
+			return nil, fmt.Errorf("[BeforeSwap] %w", err)
+		} else if err = ValidateBeforeSwapResult(beforeSwapResult); err != nil {
+			return nil, fmt.Errorf("[BeforeSwap] validation failed: %w", err)
+		}
+
+		var neg bool
+		if neg, amountInOverflow = big256.SubSigned(&amountIn, false, beforeSwapResult.DeltaSpecified); neg {
+			return nil, ErrInvalidAmountIn
+		}
+	}
+
+	swapFee, err := p.swapFee(zeroForOne, beforeSwapResult)
+	if err != nil {
+		return nil, err
+	} else if amountInOverflow {
+		return nil, uniswapv3.ErrOverflow
+	}
+
+	swapResult, err := p.withSwapFee(swapFee).CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: amountIn},
+		TokenOut:      tokenOut,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if hooked && p.hook.CanAfterSwap(p.staticExtra.HooksAddress) {
+		afterSwapResult, err = p.hook.AfterSwap(&AfterSwapParams{
+			BeforeSwapParams: &BeforeSwapParams{
+				CalcOut:         true,
+				ZeroForOne:      zeroForOne,
+				AmountSpecified: new(uint256.Int).Set(&amountIn),
+				SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
+				Tick:            p.V3Pool.TickCurrent,
+			},
+			AmountIn:          new(uint256.Int).Set(&amountIn),
+			AmountOut:         new(uint256.Int).Set(&swapResult.TokenAmountOut.Amount),
+			RemainingAmountIn: &swapResult.RemainingTokenAmountIn.Amount,
+			BeforeSwapResult:  beforeSwapResult,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("[AfterSwap] %w", err)
+		} else if err = ValidateAfterSwapResult(afterSwapResult); err != nil {
+			return nil, fmt.Errorf("[AfterSwap] validation failed: %w", err)
+		}
+	}
+
+	swapResult.TokenAmountOut.Token = originalTokenOut
+	swapResult.RemainingTokenAmountIn.Token = originalTokenIn
+	swapResult.Gas += wrapAdditionalGas
+
+	// Hook deltas are signed: out -= DeltaUnspecified, out -= HookFee. A negative value below zero is
+	// checked after the native rescale, like the big.Int body.
+	amountOut := &swapResult.TokenAmountOut.Amount
+	var outNeg, outOverflow bool
+	v4SwapInfo := SwapInfo{PoolSwapInfo: swapResult.SwapInfo.(PoolSwapInfo)}
+	if beforeSwapResult != nil {
+		var overflow bool
+		outNeg, overflow = big256.SubSigned(amountOut, outNeg, beforeSwapResult.DeltaUnspecified)
+		outOverflow = outOverflow || overflow
+		swapResult.Gas += beforeSwapResult.Gas
+		v4SwapInfo.HookSwapInfo = beforeSwapResult.SwapInfo
+	}
+	if afterSwapResult != nil {
+		var overflow bool
+		outNeg, overflow = big256.SubSigned(amountOut, outNeg, afterSwapResult.HookFee)
+		outOverflow = outOverflow || overflow
+		swapResult.Gas += afterSwapResult.Gas
+	}
+	if outOverflow {
+		return nil, uniswapv3.ErrOverflow
+	}
+	if err := CheckInt128(&specified, amountOut); err != nil {
+		return nil, err
+	}
+	if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
+		p.wrapNativeU256(amountOut)
+		outNeg = outNeg && !amountOut.IsZero() // big.Int Quo truncates a small negative to zero
+	}
+	if outNeg {
+		return nil, ErrInvalidAmountOut
+	}
+	fewReserve, err := p.unwrapFewU256(unwrapIdx, &swapResult.TokenAmountOut.Amount)
+	if err != nil {
+		return nil, err
+	}
+	if fewReserve != nil {
+		v4SwapInfo.FewReserve, v4SwapInfo.FewIdx = fewReserve, unwrapIdx
+	}
+	swapResult.SwapInfo = v4SwapInfo
+	return swapResult, nil
+}
+
+// unwrapNativeU256 rescales a native-flagged amount to the wrapped-native decimals of valueobject's
+// UnwrapNativeAmount. Only Arc rescales; it reports overflow like a failed big.Int product would revert.
+func (p *PoolSimulator) unwrapNativeU256(amount *uint256.Int) (overflow bool) {
+	if p.chainID != valueobject.ChainIDArc {
+		return false
+	}
+	_, overflow = amount.MulOverflow(amount, arcNativeScale)
+	return overflow
+}
+
+// wrapNativeU256 is the inverse of unwrapNativeU256, matching valueobject's WrapNativeAmount (truncating).
+func (p *PoolSimulator) wrapNativeU256(amount *uint256.Int) {
+	if p.chainID == valueobject.ChainIDArc {
+		amount.Div(amount, arcNativeScale)
+	}
+}
+
+// unwrapFewU256 is unwrapFew for a uint256 amount.
+func (p *PoolSimulator) unwrapFewU256(idx int, amount *uint256.Int) (*uint256.Int, error) {
 	if idx < 0 || p.fewReserves[idx] == nil {
 		return nil, nil
 	}
-	amt, overflow := uint256.FromBig(amount)
-	if overflow || amt.Gt(p.fewReserves[idx]) {
+	if amount.Gt(p.fewReserves[idx]) {
 		return nil, ErrFewUnwrapExceeded
 	}
-	return amt.Sub(p.fewReserves[idx], amt), nil
+	return new(uint256.Int).Sub(p.fewReserves[idx], amount), nil
 }
 
 // swapFee is the fee PoolManager.swap charges in the given direction: the LP fee (a dynamic-fee
@@ -231,287 +398,62 @@ func (p *PoolSimulator) withSwapFee(fee FeeAmount) *uniswapv3.PoolSimulator {
 	return &cloned
 }
 
-// CheckInt128 mirrors the toInt128 casts of PoolManager.swap (Pool.swap's delta, then the
-// hook-adjusted BalanceDelta): a swap amount above 2^127-1 reverts with SafeCastOverflow.
-func CheckInt128(amounts ...*big.Int) error {
-	for _, amount := range amounts {
-		if amount.CmpAbs(bignumber.MaxInt128) > 0 {
-			return ErrAmountExceedsInt128
-		}
-	}
-	return nil
-}
-
-func (p *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams) (swapResult *pool.CalcAmountOutResult, err error) {
-	originalTokenIn, originalTokenOut := param.TokenAmountIn.Token, param.TokenOut
+// CalcAmtIn reverses exact-in with uint256 amounts: hooks get CalcOut=false and must invert their exact-in
+// fees, not simulate on-chain exact-out, since the swap is always executed exact-in.
+func (p *PoolSimulator) calcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	originalTokenOut, originalTokenIn := params.TokenAmountOut.Token, params.TokenIn
+	amountOut := params.TokenAmountOut.Amount
 	var wrapAdditionalGas int64
-	var beforeSwapResult *BeforeSwapResult
-	var afterSwapResult *AfterSwapResult
 	unwrapIdx := -1 // pool index of the Few token this swap unwraps
 
 	// A native-flagged side trades at native's own decimals on-chain, not the wrapped-native
 	// address's used in p.Tokens; only Arc's differ (18 vs 6). Rescale around the v3 math below.
-	if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] {
-		param.TokenAmountIn.Amount = valueobject.UnwrapNativeAmount(p.chainID, param.TokenAmountIn.Amount)
+	if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] &&
+		p.unwrapNativeU256(&amountOut) {
+		amountOut.Set(big256.UMax) // the big.Int body kept the exact product, which v3 rejects as above the reserves
 	}
-
-	defer func() { // modify result before return
-		if swapResult == nil {
-			return
-		}
-		v4SwapInfo := SwapInfo{
-			PoolSwapInfo: swapResult.SwapInfo.(PoolSwapInfo),
-		}
-
-		if swapResult.TokenAmountOut != nil {
-			swapResult.TokenAmountOut.Token = originalTokenOut
-
-			if beforeSwapResult != nil {
-				swapResult.TokenAmountOut.Amount.Sub(swapResult.TokenAmountOut.Amount, beforeSwapResult.DeltaUnspecified)
-				swapResult.Gas += beforeSwapResult.Gas
-				v4SwapInfo.HookSwapInfo = beforeSwapResult.SwapInfo
-			}
-
-			if afterSwapResult != nil {
-				swapResult.TokenAmountOut.Amount.Sub(swapResult.TokenAmountOut.Amount, afterSwapResult.HookFee)
-				swapResult.Gas += afterSwapResult.Gas
-			}
-
-			// Amounts the swapper settles, still in on-chain units (the native wrap below rescales).
-			if err = CheckInt128(param.TokenAmountIn.Amount, swapResult.TokenAmountOut.Amount); err != nil {
-				swapResult = nil
-				return
-			}
-
-			if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
-				swapResult.TokenAmountOut.Amount = valueobject.WrapNativeAmount(p.chainID, swapResult.TokenAmountOut.Amount)
-			}
-		}
-		swapResult.SwapInfo = v4SwapInfo
-
-		if swapResult.RemainingTokenAmountIn != nil {
-			swapResult.RemainingTokenAmountIn.Token = originalTokenIn
-		}
-
-		swapResult.Gas += wrapAdditionalGas
-
-		if swapResult.TokenAmountOut.Amount.Sign() < 0 {
-			swapResult = nil
-			err = ErrInvalidAmountOut
-		} else if v4SwapInfo.FewReserve, err = p.unwrapFew(unwrapIdx,
-			swapResult.TokenAmountOut.Amount); err != nil {
-			swapResult = nil
-		} else if v4SwapInfo.FewReserve != nil {
-			v4SwapInfo.FewIdx = unwrapIdx
-			swapResult.SwapInfo = v4SwapInfo
-		}
-	}()
 
 	// Wrap/unwrap tokens if needed and calculate wrap gas
-	if p.GetTokenIndex(param.TokenAmountIn.Token) == -1 {
+	tokenIn, tokenOut := originalTokenIn, originalTokenOut
+	if p.GetTokenIndex(tokenOut) == -1 {
 		for _, wrapper := range p.tokenWrappers {
-			metadata, canWrap := wrapper.CanWrap(p.chainID, param.TokenAmountIn.Token)
+			metadata, canWrap := wrapper.CanWrap(p.chainID, tokenOut)
 			if canWrap {
-				param.TokenAmountIn.Token = metadata.GetWrapToken()
+				tokenOut = metadata.GetWrapToken()
+				unwrapIdx = p.GetTokenIndex(tokenOut)
 				wrapAdditionalGas += p.Gas.BaseGas
 				break
 			}
 		}
-	}
-	if p.GetTokenIndex(param.TokenOut) == -1 {
-		for _, wrapper := range p.tokenWrappers {
-			metadata, canUnwrap := wrapper.CanWrap(p.chainID, param.TokenOut)
-			if canUnwrap {
-				param.TokenOut = metadata.GetWrapToken()
-				unwrapIdx = p.GetTokenIndex(param.TokenOut)
-				wrapAdditionalGas += p.Gas.BaseGas
-				break
-			}
-		}
-	} else if p.fewWrapperIdx >= 0 && p.GetTokenIndex(param.TokenAmountIn.Token) == p.fewWrapperIdx {
+	} else if p.fewWrapperIdx >= 0 && p.GetTokenIndex(tokenIn) == p.fewWrapperIdx {
 		unwrapIdx = p.fewWrapperIdx
 	}
-
-	tokenIn := param.TokenAmountIn.Token
-	zeroForOne := p.GetTokenIndex(tokenIn) == 0
-
-	// If no hooks, just do swap
-	if p.hook == nil {
-		swapFee, _ := p.swapFee(zeroForOne, nil)
-		return p.withSwapFee(swapFee).CalcAmountOut(param)
-	}
-
-	amountIn := new(big.Int).Set(param.TokenAmountIn.Amount)
-
-	if p.hook.CanBeforeSwap(p.staticExtra.HooksAddress) {
-		if beforeSwapResult, err = p.hook.BeforeSwap(&BeforeSwapParams{
-			CalcOut:         true,
-			ZeroForOne:      zeroForOne,
-			AmountSpecified: amountIn,
-			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
-			Tick:            p.V3Pool.TickCurrent,
-		}); err != nil {
-			return nil, fmt.Errorf("[BeforeSwap] %w", err)
-		} else if err = ValidateBeforeSwapResult(beforeSwapResult); err != nil {
-			return nil, fmt.Errorf("[BeforeSwap] validation failed: %w", err)
-		}
-
-		if amountIn.Sub(amountIn, beforeSwapResult.DeltaSpecified).Sign() < 0 {
-			return nil, ErrInvalidAmountIn
-		}
-	}
-
-	swapFee, err := p.swapFee(zeroForOne, beforeSwapResult)
+	fewReserve, err := p.unwrapFewU256(unwrapIdx, &amountOut)
 	if err != nil {
 		return nil, err
 	}
-
-	if swapResult, err = p.withSwapFee(swapFee).CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn,
-		},
-		TokenOut: param.TokenOut,
-	}); err != nil {
-		return nil, err
-	}
-
-	if p.hook.CanAfterSwap(p.staticExtra.HooksAddress) {
-		var remainingAmountIn *big.Int
-		if swapResult.RemainingTokenAmountIn != nil {
-			remainingAmountIn = swapResult.RemainingTokenAmountIn.Amount
-		}
-		afterSwapResult, err = p.hook.AfterSwap(&AfterSwapParams{
-			BeforeSwapParams: &BeforeSwapParams{
-				CalcOut:         true,
-				ZeroForOne:      zeroForOne,
-				AmountSpecified: amountIn,
-				SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
-				Tick:            p.V3Pool.TickCurrent,
-			},
-			AmountIn:          amountIn,
-			AmountOut:         swapResult.TokenAmountOut.Amount,
-			RemainingAmountIn: remainingAmountIn,
-			BeforeSwapResult:  beforeSwapResult,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("[AfterSwap] %w", err)
-		} else if err = ValidateAfterSwapResult(afterSwapResult); err != nil {
-			return nil, fmt.Errorf("[AfterSwap] validation failed: %w", err)
+	if p.GetTokenIndex(tokenIn) == -1 {
+		for _, wrapper := range p.tokenWrappers {
+			metadata, canUnwrap := wrapper.CanWrap(p.chainID, tokenIn)
+			if canUnwrap {
+				tokenIn = metadata.GetWrapToken()
+				wrapAdditionalGas += p.Gas.BaseGas
+				break
+			}
 		}
 	}
 
-	return
-}
-
-// calcAmountIn reverses exact-in: hooks get CalcOut=false and must invert their exact-in fees,
-// not simulate on-chain exact-out, since the swap is always executed exact-in.
-func (p *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (swapResult *pool.CalcAmountInResult, err error) {
-	originalTokenOut, originalTokenIn := param.TokenAmountOut.Token, param.TokenIn
-	var wrapAdditionalGas int64
+	specified := amountOut
+	zeroForOne := p.GetTokenIndex(tokenOut) == 1
 	var beforeSwapResult *BeforeSwapResult
 	var afterSwapResult *AfterSwapResult
-	unwrapIdx := -1 // pool index of the Few token this swap unwraps
-	var fewReserve *uint256.Int
+	var amountOutOverflow bool // the hook's positive DeltaSpecified pushed the output past 256 bits
 
-	// A native-flagged side trades at native's own decimals on-chain, not the wrapped-native
-	// address's used in p.Tokens; only Arc's differ (18 vs 6). Rescale around the v3 math below.
-	if idx := p.GetTokenIndex(originalTokenOut); idx >= 0 && p.staticExtra.IsNative[idx] {
-		param.TokenAmountOut.Amount = valueobject.UnwrapNativeAmount(p.chainID, param.TokenAmountOut.Amount)
-	}
-
-	defer func() { // modify result before return
-		if swapResult == nil {
-			return
-		}
-		v4SwapInfo := SwapInfo{
-			PoolSwapInfo: swapResult.SwapInfo.(PoolSwapInfo),
-			FewReserve:   fewReserve,
-			FewIdx:       unwrapIdx,
-		}
-
-		if swapResult.TokenAmountIn != nil {
-			swapResult.TokenAmountIn.Token = originalTokenIn
-
-			if beforeSwapResult != nil {
-				swapResult.TokenAmountIn.Amount.Add(swapResult.TokenAmountIn.Amount, beforeSwapResult.DeltaUnspecified)
-				swapResult.Gas += beforeSwapResult.Gas
-				v4SwapInfo.HookSwapInfo = beforeSwapResult.SwapInfo
-			}
-
-			if afterSwapResult != nil {
-				swapResult.TokenAmountIn.Amount.Add(swapResult.TokenAmountIn.Amount, afterSwapResult.HookFee)
-				swapResult.Gas += afterSwapResult.Gas
-			}
-
-			// Amounts the swapper settles, still in on-chain units (the native wrap below rescales).
-			if err = CheckInt128(param.TokenAmountOut.Amount, swapResult.TokenAmountIn.Amount); err != nil {
-				swapResult = nil
-				return
-			}
-
-			if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] {
-				swapResult.TokenAmountIn.Amount = valueobject.WrapNativeAmount(p.chainID, swapResult.TokenAmountIn.Amount)
-			}
-		}
-		swapResult.SwapInfo = v4SwapInfo
-
-		if swapResult.RemainingTokenAmountOut != nil {
-			swapResult.RemainingTokenAmountOut.Token = originalTokenOut
-		}
-
-		swapResult.Gas += wrapAdditionalGas
-
-		if swapResult.TokenAmountIn.Amount.Sign() < 0 {
-			swapResult = nil
-			err = ErrInvalidAmountIn
-		}
-	}()
-
-	// Wrap/unwrap tokens if needed and calculate wrap gas
-	if p.GetTokenIndex(param.TokenAmountOut.Token) == -1 {
-		for _, wrapper := range p.tokenWrappers {
-			metadata, canWrap := wrapper.CanWrap(p.chainID, param.TokenAmountOut.Token)
-			if canWrap {
-				param.TokenAmountOut.Token = metadata.GetWrapToken()
-				unwrapIdx = p.GetTokenIndex(param.TokenAmountOut.Token)
-				wrapAdditionalGas += p.Gas.BaseGas
-				break
-			}
-		}
-	} else if p.fewWrapperIdx >= 0 && p.GetTokenIndex(param.TokenIn) == p.fewWrapperIdx {
-		unwrapIdx = p.fewWrapperIdx
-	}
-	if fewReserve, err = p.unwrapFew(unwrapIdx, param.TokenAmountOut.Amount); err != nil {
-		return nil, err
-	}
-	if p.GetTokenIndex(param.TokenIn) == -1 {
-		for _, wrapper := range p.tokenWrappers {
-			metadata, canUnwrap := wrapper.CanWrap(p.chainID, param.TokenIn)
-			if canUnwrap {
-				param.TokenIn = metadata.GetWrapToken()
-				wrapAdditionalGas += p.Gas.BaseGas
-				break
-			}
-		}
-	}
-
-	tokenOut := param.TokenAmountOut.Token
-	zeroForOne := p.GetTokenIndex(tokenOut) == 1
-
-	if p.hook == nil {
-		swapFee, _ := p.swapFee(zeroForOne, nil)
-		swapResult, err = p.withSwapFee(swapFee).CalcAmountIn(param)
-		return
-	}
-
-	amountOut := new(big.Int).Set(param.TokenAmountOut.Amount)
-
-	if p.hook.CanBeforeSwap(p.staticExtra.HooksAddress) {
+	if p.hook != nil && p.hook.CanBeforeSwap(p.staticExtra.HooksAddress) {
 		if beforeSwapResult, err = p.hook.BeforeSwap(&BeforeSwapParams{
 			CalcOut:         false,
 			ZeroForOne:      zeroForOne,
-			AmountSpecified: amountOut,
+			AmountSpecified: new(uint256.Int).Set(&amountOut),
 			SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
 			Tick:            p.V3Pool.TickCurrent,
 		}); err != nil {
@@ -520,7 +462,8 @@ func (p *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (swapResult 
 			return nil, fmt.Errorf("[BeforeSwap] validation failed: %w", err)
 		}
 
-		if amountOut.Add(amountOut, beforeSwapResult.DeltaSpecified).Sign() < 0 {
+		var neg bool
+		if neg, amountOutOverflow = big256.AddSigned(&amountOut, false, beforeSwapResult.DeltaSpecified); neg {
 			return nil, ErrInvalidAmountOut
 		}
 	}
@@ -528,29 +471,30 @@ func (p *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (swapResult 
 	swapFee, err := p.swapFee(zeroForOne, beforeSwapResult)
 	if err != nil {
 		return nil, err
+	} else if amountOutOverflow {
+		// The big.Int body kept the exact sum, which v3 rejects as above the pool's reserves.
+		amountOut.Set(big256.UMax)
 	}
 
-	if swapResult, err = p.withSwapFee(swapFee).CalcAmountIn(pool.CalcAmountInParams{
-		TokenAmountOut: pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut,
-		},
-		TokenIn: param.TokenIn,
-	}); err != nil {
+	swapResult, err := p.withSwapFee(swapFee).CalcAmtIn(pool.CalcAmtInParams{
+		TokenAmountOut: pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+		TokenIn:        tokenIn,
+	})
+	if err != nil {
 		return nil, err
 	}
 
-	if p.hook.CanAfterSwap(p.staticExtra.HooksAddress) {
+	if p.hook != nil && p.hook.CanAfterSwap(p.staticExtra.HooksAddress) {
 		if afterSwapResult, err = p.hook.AfterSwap(&AfterSwapParams{
 			BeforeSwapParams: &BeforeSwapParams{
 				CalcOut:         false,
 				ZeroForOne:      zeroForOne,
-				AmountSpecified: amountOut,
+				AmountSpecified: new(uint256.Int).Set(&amountOut),
 				SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
 				Tick:            p.V3Pool.TickCurrent,
 			},
-			AmountIn:         swapResult.TokenAmountIn.Amount,
-			AmountOut:        amountOut,
+			AmountIn:         new(uint256.Int).Set(&swapResult.TokenAmountIn.Amount),
+			AmountOut:        new(uint256.Int).Set(&amountOut),
 			BeforeSwapResult: beforeSwapResult,
 		}); err != nil {
 			return nil, fmt.Errorf("[AfterSwap] %w", err)
@@ -559,7 +503,40 @@ func (p *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (swapResult 
 		}
 	}
 
-	return
+	// Hook deltas are signed: in += DeltaUnspecified, in += HookFee. A negative value below zero is
+	// checked after the native rescale, like the big.Int body.
+	swapResult.TokenAmountIn.Token = originalTokenIn
+	swapResult.RemainingTokenAmountOut.Token = originalTokenOut
+	swapResult.Gas += wrapAdditionalGas
+	amountIn := &swapResult.TokenAmountIn.Amount
+	var inNeg, inOverflow, overflow bool
+	v4SwapInfo := SwapInfo{PoolSwapInfo: swapResult.SwapInfo.(PoolSwapInfo), FewReserve: fewReserve, FewIdx: unwrapIdx}
+	if beforeSwapResult != nil {
+		inNeg, overflow = big256.AddSigned(amountIn, inNeg, beforeSwapResult.DeltaUnspecified)
+		inOverflow = inOverflow || overflow
+		swapResult.Gas += beforeSwapResult.Gas
+		v4SwapInfo.HookSwapInfo = beforeSwapResult.SwapInfo
+	}
+	if afterSwapResult != nil {
+		inNeg, overflow = big256.AddSigned(amountIn, inNeg, afterSwapResult.HookFee)
+		inOverflow = inOverflow || overflow
+		swapResult.Gas += afterSwapResult.Gas
+	}
+	if inOverflow {
+		return nil, uniswapv3.ErrOverflow
+	}
+	if err := CheckInt128(&specified, amountIn); err != nil {
+		return nil, err
+	}
+	if idx := p.GetTokenIndex(originalTokenIn); idx >= 0 && p.staticExtra.IsNative[idx] {
+		p.wrapNativeU256(amountIn)
+		inNeg = inNeg && !amountIn.IsZero() // big.Int Quo truncates a small negative to zero
+	}
+	if inNeg {
+		return nil, ErrInvalidAmountIn
+	}
+	swapResult.SwapInfo = v4SwapInfo
+	return swapResult, nil
 }
 
 func (p *PoolSimulator) CanSwapFrom(address string) []string {
@@ -658,7 +635,7 @@ func (p *PoolSimulator) computeTokens() []string {
 	return tokens
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.PoolSimulator = p.PoolSimulator.CloneState().(*uniswapv3.PoolSimulator)
 	if cloned.hook != nil {
@@ -672,7 +649,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	if params.SwapInfo == nil {
 		return
 	}
@@ -687,12 +664,11 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		p.fewReserves[v4SwapInfo.FewIdx] = new(uint256.Int).Set(v4SwapInfo.FewReserve)
 	}
 	params.SwapInfo = v4SwapInfo.PoolSwapInfo
-	// A taxed swap moves the pool by its PoolManager-side amounts, not the swapper's.
 	if v4SwapInfo.EffectiveAmountIn != nil {
-		params.TokenAmountIn.Amount = v4SwapInfo.EffectiveAmountIn
+		params.TokenAmountIn.Amount.SetFromBig(v4SwapInfo.EffectiveAmountIn)
 	}
 	if v4SwapInfo.GrossAmountOut != nil {
-		params.TokenAmountOut.Amount = v4SwapInfo.GrossAmountOut
+		params.TokenAmountOut.Amount.SetFromBig(v4SwapInfo.GrossAmountOut)
 	}
 
 	// p.PoolSimulator tracks reserves at each currency's real on-chain decimals (see
@@ -700,13 +676,13 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	// for a native-flagged leg, so rescale before applying, mirroring the Unwrap/WrapNativeAmount
 	// pair CalcAmountOut/CalcAmountIn apply around the same v3 math.
 	if idx := p.GetTokenIndex(params.TokenAmountIn.Token); idx >= 0 && p.staticExtra.IsNative[idx] {
-		params.TokenAmountIn.Amount = valueobject.UnwrapNativeAmount(p.chainID, params.TokenAmountIn.Amount)
+		p.unwrapNativeU256(&params.TokenAmountIn.Amount)
 	}
 	if idx := p.GetTokenIndex(params.TokenAmountOut.Token); idx >= 0 && p.staticExtra.IsNative[idx] {
-		params.TokenAmountOut.Amount = valueobject.UnwrapNativeAmount(p.chainID, params.TokenAmountOut.Amount)
+		p.unwrapNativeU256(&params.TokenAmountOut.Amount)
 	}
 
-	p.PoolSimulator.UpdateBalance(params)
+	p.PoolSimulator.UpdateState(params)
 	if provider, ok := p.hook.(HookPoolStateProvider); ok {
 		state := provider.PoolState()
 		p.Info.Reserves = []*big.Int{new(big.Int).Set(state.Reserves[0]), new(big.Int).Set(state.Reserves[1])}
@@ -796,8 +772,8 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		HookData:          p.hook.GetHookData(),
 		PriceLimit:        priceLimit,
 		PoolManager:       poolManagerOf(p.staticExtra, p.chainID),
+		BuyTaxed:          p.taxHandler.HasBuyTax(tokenOut),
 		TokenWrapMetadata: wrapMetadata,
-		BuyTaxed:          p.taxHandler.HasBuyTax(tokenOut), // the token CalcAmountOut taxes
 
 		TicksBasedStateBlock: p.StateBlockMeta(),
 	}
@@ -811,4 +787,14 @@ func (s *PoolSimulator) SwapReceiveNativeIn(tokenIn, tokenOut string, _ valueobj
 func (s *PoolSimulator) SwapReturnNativeOut(tokenIn, tokenOut string, _ valueobject.ChainID) bool {
 	meta := s.GetMetaInfo(tokenIn, tokenOut).(PoolMetaInfo)
 	return meta.TokenOut == NativeTokenAddress
+}
+
+// CheckInt128 bounds both legs of the swap before native rescaling.
+func CheckInt128(amounts ...*uint256.Int) error {
+	for _, amount := range amounts {
+		if amount.BitLen() > 127 {
+			return ErrAmountExceedsInt128
+		}
+	}
+	return nil
 }

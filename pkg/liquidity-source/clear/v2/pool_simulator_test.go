@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -35,7 +36,7 @@ func loadPools(t *testing.T, mutate func(*entity.Pool), staleCheck bool) map[str
 	require.NoError(t, err)
 	var eps []entity.Pool
 	require.NoError(t, json.Unmarshal(raw, &eps))
-	baseMap, sims := map[string]pool.IPoolSimulator{}, map[string]*PoolSimulator{}
+	baseMap, sims := map[string]pool.IPoolSim{}, map[string]*PoolSimulator{}
 	for _, ep := range eps {
 		if mutate != nil {
 			mutate(&ep)
@@ -61,18 +62,18 @@ func TestCalcAmountOut(t *testing.T) {
 	t.Parallel()
 	sims := loadPools(t, nil, false)
 	// "" expects an error: past maxRebalanceAmountIn, or the direction is closed.
-	testutil.TestCalcAmountOut(t, sims[baseKey], map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, sims[baseKey], map[int]map[int]map[string]string{
 		0: {1: {"1": "1", "1000000": "1000600", "1000000000": "1000600360",
 			"108007881729": "108072725364", "108007881730": "", "1000000000000": ""}},
 		1: {0: {"1000000": ""}},
 	})
-	testutil.TestCalcAmountOut(t, sims[metaUSDG], map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, sims[metaUSDG], map[int]map[int]map[string]string{
 		1: {0: {"1": "981168617421", "1000000": "981168617421709702", "1494016504": "1465882107634896224773",
 			"1494016505": "", "1000000000000": ""}},
 		0: {1: {"1000000000000000000": ""}},
 	})
 	// PYUSD is in balance: neither direction is open.
-	testutil.TestCalcAmountOut(t, sims[metaPYUSD], map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, sims[metaPYUSD], map[int]map[int]map[string]string{
 		0: {1: {"1000000000000000000": ""}}, 1: {0: {"1000000": ""}},
 	})
 }
@@ -81,7 +82,7 @@ func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
 	sims := loadPools(t, nil, false)
 	for _, k := range []string{baseKey, metaUSDG} {
-		testutil.TestCalcAmountIn(t, sims[k])
+		requireExactOutRoundTrip(t, sims[k])
 	}
 }
 
@@ -100,17 +101,17 @@ func TestMetaFollowsBase(t *testing.T) {
 	t.Parallel()
 	sims := loadPools(t, nil, false)
 	meta, base := sims[metaUSDG], sims[baseKey]
-	quote := func() *big.Int {
-		res, err := meta.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: usdg, Amount: big.NewInt(1e6)}, TokenOut: baseAddr})
+	quote := func() uint256.Int {
+		res, err := meta.CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: usdg, Amount: *uint256.NewInt(1e6)}, TokenOut: baseAddr})
 		require.NoError(t, err)
 		return res.TokenAmountOut.Amount
 	}
 	before := quote()
-	in := pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}
-	res, err := base.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: usdt})
+	in := pool.TokenAmt{Token: usdc, Amount: *uint256.NewInt(1e9)}
+	res, err := base.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: usdt})
 	require.NoError(t, err)
-	base.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut})
+	base.UpdateState(pool.UpdateStateParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut})
 	// the swap moves base NAV and the net-weighted average redemption price, both inputs of the bLP value
 	require.NotEqual(t, before, quote())
 }
@@ -119,15 +120,15 @@ func TestCloneStateIsolation(t *testing.T) {
 	t.Parallel()
 	sims := loadPools(t, nil, false)
 	orig := sims[metaUSDG]
-	want, err := orig.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: usdg, Amount: big.NewInt(1e9)}, TokenOut: baseAddr})
+	want, err := orig.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: usdg, Amount: *uint256.NewInt(1e9)}, TokenOut: baseAddr})
 	require.NoError(t, err)
 
 	cl := orig.CloneState().(*PoolSimulator)
-	in := pool.TokenAmount{Token: usdg, Amount: big.NewInt(1e9)}
-	cl.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *want.TokenAmountOut})
+	in := pool.TokenAmt{Token: usdg, Amount: *uint256.NewInt(1e9)}
+	cl.UpdateState(pool.UpdateStateParams{TokenAmountIn: in, TokenAmountOut: *want.TokenAmountOut})
 	// the clone's state moved; the original must not
-	again, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: baseAddr})
+	again, err := orig.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: baseAddr})
 	require.NoError(t, err)
 	require.Equal(t, want.TokenAmountOut.Amount, again.TokenAmountOut.Amount)
 	require.NotEqual(t, orig.Info.Reserves[1].String(), cl.Info.Reserves[1].String())
@@ -137,7 +138,7 @@ func TestCloneStateIsolation(t *testing.T) {
 
 func TestGates(t *testing.T) {
 	t.Parallel()
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}, TokenOut: usdt}
+	in := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: usdc, Amount: *uint256.NewInt(1e9)}, TokenOut: usdt}
 
 	expired := loadPools(t, func(ep *entity.Pool) {
 		var e Extra
@@ -146,7 +147,7 @@ func TestGates(t *testing.T) {
 		b, _ := json.Marshal(e)
 		ep.Extra = string(b)
 	}, true)
-	_, err := expired[baseKey].CalcAmountOut(in)
+	_, err := expired[baseKey].CalcAmtOut(in)
 	require.ErrorIs(t, err, ErrStaleOracle)
 	// the indexer runs with StaleCheck off and must not reject on age
 	expiredNoCheck := loadPools(t, func(ep *entity.Pool) {
@@ -156,7 +157,7 @@ func TestGates(t *testing.T) {
 		b, _ := json.Marshal(e)
 		ep.Extra = string(b)
 	}, false)
-	_, err = expiredNoCheck[baseKey].CalcAmountOut(in)
+	_, err = expiredNoCheck[baseKey].CalcAmtOut(in)
 	require.NoError(t, err)
 
 	paused := loadPools(t, func(ep *entity.Pool) {
@@ -166,7 +167,7 @@ func TestGates(t *testing.T) {
 		b, _ := json.Marshal(e)
 		ep.Extra = string(b)
 	}, false)
-	_, err = paused[baseKey].CalcAmountOut(in)
+	_, err = paused[baseKey].CalcAmtOut(in)
 	require.ErrorIs(t, err, ErrNotTriggered)
 	require.Empty(t, paused[baseKey].CanSwapFrom(usdc))
 
@@ -180,7 +181,7 @@ func TestGates(t *testing.T) {
 		b, _ := json.Marshal(e)
 		ep.Extra = string(b)
 	}, false)
-	_, err = depegged[baseKey].CalcAmountOut(in)
+	_, err = depegged[baseKey].CalcAmtOut(in)
 	require.ErrorIs(t, err, ErrNotTriggered)
 }
 
@@ -189,7 +190,7 @@ func TestMetaNeedsBasePool(t *testing.T) {
 	raw, _ := os.ReadFile("testdata/pools.json")
 	var eps []entity.Pool
 	require.NoError(t, json.Unmarshal(raw, &eps))
-	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: eps[2], BasePoolMap: map[string]pool.IPoolSimulator{}})
+	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: eps[2], BasePoolMap: map[string]pool.IPoolSim{}})
 	require.ErrorIs(t, err, ErrInvalidBase)
 }
 
@@ -230,17 +231,17 @@ func TestDecodePoolCreated(t *testing.T) {
 func TestSecondSwapSeesFirst(t *testing.T) {
 	t.Parallel()
 	base := loadPools(t, nil, false)[baseKey]
-	in := pool.TokenAmount{Token: usdc, Amount: big.NewInt(108007881729)} // maxRebalanceAmountIn
-	res, err := base.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: usdt})
+	in := pool.TokenAmt{Token: usdc, Amount: *uint256.NewInt(108007881729)} // maxRebalanceAmountIn
+	res, err := base.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: usdt})
 	require.NoError(t, err)
-	base.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut})
-	_, err = base.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}, TokenOut: usdt})
+	base.UpdateState(pool.UpdateStateParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut})
+	_, err = base.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: usdc, Amount: *uint256.NewInt(1e9)}, TokenOut: usdt})
 	require.Error(t, err)
 	require.Empty(t, base.CanSwapFrom(usdc))
 }
 
-func loadFile(t *testing.T, file string, baseMap map[string]pool.IPoolSimulator) *PoolSimulator {
+func loadFile(t *testing.T, file string, baseMap map[string]pool.IPoolSim) *PoolSimulator {
 	raw, err := os.ReadFile(file)
 	require.NoError(t, err)
 	var eps []entity.Pool
@@ -260,20 +261,20 @@ func loadFile(t *testing.T, file string, baseMap map[string]pool.IPoolSimulator)
 func TestReverseDirections(t *testing.T) {
 	t.Parallel()
 	base := loadFile(t, "testdata/base_rev.json", nil)
-	testutil.TestCalcAmountOut(t, base, map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, base, map[int]map[int]map[string]string{
 		1: {0: {"1000000": "999400", "25991986": "25976390", "25991987": "", "1000000000": ""}},
 		0: {1: {"1000000": ""}},
 	})
-	testutil.TestCalcAmountIn(t, base)
+	requireExactOutRoundTrip(t, base)
 
 	metaBase := loadFile(t, "testdata/base_par.json", nil)
-	meta := loadFile(t, "testdata/meta_rev.json", map[string]pool.IPoolSimulator{baseAddr: metaBase})
-	testutil.TestCalcAmountOut(t, meta, map[int]map[int]map[string]string{
+	meta := loadFile(t, "testdata/meta_rev.json", map[string]pool.IPoolSim{baseAddr: metaBase})
+	testutil.TestCalcAmtOutIPoolSim(t, meta, map[int]map[int]map[string]string{
 		0: {1: {"1000000000000000000": "1019192", "1000000000000000000000": "1019192809",
 			"1968208052616701035739": "2005983495", "1968208052616701035740": ""}},
 		1: {0: {"1000000": ""}},
 	})
-	testutil.TestCalcAmountIn(t, meta)
+	requireExactOutRoundTrip(t, meta)
 }
 
 // Real NewClearReserve logs from mainnet blocks 26280856 (base reserve 0xd1b4d7.., reserve index 0) and
@@ -304,4 +305,27 @@ func TestDecodeRealLogs(t *testing.T) {
 	require.Equal(t, "0x4ff500233d1898ae2ac5ad61296780ba35dcaed4", meta.Address)
 	require.Equal(t, []string{baseAddr, pyusd}, []string{meta.Tokens[0].Address, meta.Tokens[1].Address})
 	require.JSONEq(t, `{"basePool":"`+baseAddr+`"}`, meta.StaticExtra)
+}
+
+// requireExactOutRoundTrip checks CalcAmtIn for sample outputs: paying the quoted input yields at least the wanted
+// output, unless the cap left a remainder.
+func requireExactOutRoundTrip(t *testing.T, sim *PoolSimulator) {
+	t.Helper()
+	for _, tokenIn := range sim.GetTokens() {
+		for _, tokenOut := range sim.CanSwapFrom(tokenIn) {
+			for _, exp := range []uint64{3, 4, 6, 9} {
+				var want uint256.Int
+				want.Exp(uint256.NewInt(10), uint256.NewInt(exp))
+				in, err := sim.CalcAmtIn(pool.CalcAmtInParams{TokenIn: tokenIn,
+					TokenAmountOut: pool.TokenAmt{Token: tokenOut, Amount: want}})
+				if err != nil || in.RemainingTokenAmountOut != nil {
+					continue
+				}
+				out, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: *in.TokenAmountIn, TokenOut: tokenOut})
+				require.NoError(t, err)
+				require.False(t, out.TokenAmountOut.Amount.Lt(&want), "%s->%s want %s got %s", tokenIn, tokenOut,
+					&want, &out.TokenAmountOut.Amount)
+			}
+		}
+	}
 }

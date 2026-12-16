@@ -46,7 +46,7 @@ func (t *PoolSimulator) cacheD() {
 			c.ok = false
 		}
 	}()
-	xp := xpMem(t.extra.RateMultipliers, t.reserves)
+	xp := xpMem(t.extra.RateMultipliers, t.balances())
 	c.err = t.getD(xp, t.extra.FutureA, &c.d)
 	c.n = copy(c.xp[:], xp)
 	c.amp.Set(t.extra.FutureA)

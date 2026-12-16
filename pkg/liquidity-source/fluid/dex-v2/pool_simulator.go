@@ -232,25 +232,35 @@ func (p *PoolSimulator) GetSqrtPriceLimit(zeroForOne bool, result *v3Utils.Uint1
 	return nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	if err := p.checkSupported(); err != nil {
+		return nil, err
+	}
+	var get limitGetter
+	if params.Limit != nil {
+		get = params.Limit.GetLimit
+	}
+	return p.calcAmtOut(params.TokenAmountIn.Token, params.TokenOut, &params.TokenAmountIn.Amount, get)
+}
+
+// checkSupported refuses a controller or dynamic-fee pool before any amount is read.
+func (p *PoolSimulator) checkSupported() error {
 	if p.staticExtra.Controller != "" && common.HexToAddress(p.staticExtra.Controller) != (common.Address{}) {
-		return nil, ErrUnsupportedController
+		return ErrUnsupportedController
 	}
-
 	if p.unsupportedDynamicFee {
-		return nil, ErrUnsupportedDynamicFee
+		return ErrUnsupportedDynamicFee
 	}
+	return nil
+}
 
-	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
+func (p *PoolSimulator) calcAmtOut(tokenIn, tokenOut string, in *uint256.Int, limit limitGetter) (*pool.CalcAmtOutResult, error) {
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if tokenInIndex < 0 || tokenOutIndex < 0 || tokenInIndex == tokenOutIndex {
 		return nil, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
-	var amountIn uint256.Int
-	if amt := param.TokenAmountIn.Amount; amt.Sign() < 0 || amountIn.SetFromBig(amt) {
-		return nil, ErrAmountOutOfLimits
-	}
+	amountIn := *in
 	if err := _verifyAmountLimits(&amountIn); err != nil {
 		return nil, err
 	}
@@ -336,7 +346,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			return nil, ErrOverflow
 		}
 	}
-	usage, err := p.quoteLiquidity(param.Limit, tokenInIndex, tokenOutIndex, dexType, &amountIn, &amountOut, &fees)
+	usage, err := p.quoteLiquidity(limit, tokenInIndex, tokenOutIndex, dexType, &amountIn, &amountOut, &fees)
 	if err != nil {
 		return nil, err
 	}
@@ -345,15 +355,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		gas += 10000
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenIn,
-		},
-		Gas: gas,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+		Gas:            gas,
 		SwapInfo: SwapInfo{
 			RemainingAmountIn:     amountOutResult.RemainingAmountIn,
 			NextStateSqrtRatioX96: amountOutResult.SqrtRatioX96,
@@ -367,7 +371,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	v3Pool := *p.V3Pool
 	cloned.V3Pool = &v3Pool
@@ -375,8 +379,21 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
+// GetReserves returns the pool's tracked token reserves.
+func (p *PoolSimulator) GetReserves() []uint256.Int {
+	return []uint256.Int{p.tokenReserves[0], p.tokenReserves[1]}
+}
+
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	si, ok := params.SwapInfo.(SwapInfo)
+	p.update(params.SwapInfo, params.TokenAmountIn.Token, params.TokenAmountOut.Token, updateLimitBig(params.SwapLimitBig))
+}
+
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	p.update(params.SwapInfo, params.TokenAmountIn.Token, params.TokenAmountOut.Token, updateLimit(params.SwapLimit))
+}
+
+func (p *PoolSimulator) update(swapInfo any, tokenIn, tokenOut string, limit limitUpdater) {
+	si, ok := swapInfo.(SwapInfo)
 	if !ok {
 		logger.Warn("failed to UpdateBalance for FluidDexV2 pool, wrong swapInfo type")
 		return
@@ -389,13 +406,10 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		p.V3Pool.dynamicPacked.Set(&si.nextDynamicPacked)
 	}
 
-	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenAmountOut.Token
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
-
 	p.tokenReserves[tokenInIndex].Add(&p.tokenReserves[tokenInIndex], &si.amountInRawAdjusted)
 	p.tokenReserves[tokenOutIndex].Sub(&p.tokenReserves[tokenOutIndex], &si.amountOutRawAdjusted)
-	p.applyLiquidity(si.liquidityUsage, params.SwapLimit)
-
+	p.applyLiquidity(si.liquidityUsage, limit)
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

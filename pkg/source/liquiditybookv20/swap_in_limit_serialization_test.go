@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/liquiditybookv20"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Swap-in limits are not serialized: a decoded simulator walks the bins for every quote and must quote the same as
@@ -43,7 +44,7 @@ func TestSwapInLimitAfterMsgpackRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	quote := func(s pool.IPoolSimulator, in, out string, amount int64) (*pool.CalcAmountOutResult, error) {
-		return s.CalcAmountOut(pool.CalcAmountOutParams{
+		return testutil.QuoteOut(s, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, TokenOut: out})
 	}
 	for _, pair := range [][2]string{{"0xa", "0xb"}, {"0xb", "0xa"}} {

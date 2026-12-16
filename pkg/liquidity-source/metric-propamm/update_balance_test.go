@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -42,7 +43,7 @@ func newTestSimulator(t *testing.T) *PoolSimulator {
 
 func quoteResult(t *testing.T, s pool.IPoolSimulator, tokenIn, tokenOut, amount string) (*pool.CalcAmountOutResult, error) {
 	t.Helper()
-	return s.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.QuoteOut(s, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(amount)},
 		TokenOut:      tokenOut,
 	})

@@ -1,11 +1,11 @@
 package clearv2_test
 
 import (
-	"math/big"
 	"os"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -27,23 +27,23 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	base, err := clearv2.NewPoolSimulator(pool.FactoryParams{EntityPool: load("testdata/base_par.json")})
 	require.NoError(t, err)
 	meta, err := clearv2.NewPoolSimulator(pool.FactoryParams{EntityPool: load("testdata/meta_rev.json"),
-		BasePoolMap: map[string]pool.IPoolSimulator{base.GetAddress(): base}})
+		BasePoolMap: map[string]pool.IPoolSim{base.GetAddress(): base}})
 	require.NoError(t, err)
 
-	enc, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"base": base, "meta": meta})
+	enc, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"base": base, "meta": meta})
 	require.NoError(t, err)
-	dec, err := msgpack.DecodePoolSimulatorsMap(enc)
+	dec, err := msgpack.DecodePoolSimsMap(enc)
 	require.NoError(t, err)
 
 	const bLP, usdg = "0xd1b4d7f6f651c13b687a22fc97b718aad3a0e41d", "0xe343167631d89b6ffc58b88d6b7fb0228795491d"
 	for _, tc := range []struct{ id, in, out string }{{"meta", bLP, usdg}, {"base", "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0xdac17f958d2ee523a2206206994597c13d831ec7"}} {
-		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(1e6)}, TokenOut: tc.out}
+		in := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: tc.in, Amount: *uint256.NewInt(1e6)}, TokenOut: tc.out}
 		if tc.id == "meta" {
-			in.TokenAmountIn.Amount = big.NewInt(1e18)
+			in.TokenAmountIn.Amount = *uint256.NewInt(1e18)
 		}
-		want, err := map[string]pool.IPoolSimulator{"base": base, "meta": meta}[tc.id].CalcAmountOut(in)
+		want, err := map[string]pool.IPoolSim{"base": base, "meta": meta}[tc.id].CalcAmtOut(in)
 		require.NoError(t, err)
-		got, err := dec[tc.id].CalcAmountOut(in)
+		got, err := dec[tc.id].CalcAmtOut(in)
 		require.NoError(t, err, tc.id)
 		require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount, tc.id)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -56,7 +57,7 @@ func newSim(t *testing.T, ep entity.Pool, staleCheck bool) *PoolSimulator {
 }
 
 func calc(sim pool.IPoolSimulator, in, out string, amt *big.Int) (*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.QuoteOut(sim, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 }
 

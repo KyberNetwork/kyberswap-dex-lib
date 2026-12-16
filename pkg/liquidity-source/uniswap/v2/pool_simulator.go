@@ -81,8 +81,8 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 // CalcAmountOut prices a swap with the tokens' transfer tax (tokentax.CalcAmountOut): the pair is
 // paid the input less its sell tax, and pays out the output the swapper gets before its buy tax.
 // The reserves move by those pair-side amounts, carried in SwapInfo.
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	res, taxed, err := tokentax.CalcAmountOut(s.taxHandler, param, s.calcAmountOut)
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	res, taxed, err := tokentax.CalcAmtOut(s.taxHandler, param, s.calcAmtOut)
 	if err != nil || taxed.EffectiveAmountIn == nil {
 		return res, err
 	}
@@ -101,53 +101,38 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 }
 
 // calcAmountOut is the pair's own exact-in quote, untaxed.
-func (s *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := tokenAmountIn.Amount
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
 	}
 
 	reserveIn := s.reserves[indexIn]
 	reserveOut := s.reserves[indexOut]
 
-	// The pair keeps balances in uint112; a swap that pushes the input-side balance past 2^112-1
-	// reverts on-chain with OVERFLOW. Headroom can be near zero for huge-supply tokens.
-	if CheckUint112Overflow(reserveIn, amountIn) {
+	effectiveAmountIn := &amountIn
+	if CheckUint112Overflow(reserveIn, effectiveAmountIn) {
 		return nil, ErrUint112Overflow
 	}
 
-	amountOut := s.getAmountOut(amountIn, reserveIn, reserveOut)
-	if !amountOut.Lt(reserveOut) {
+	grossAmountOut := s.getAmountOut(effectiveAmountIn, reserveIn, reserveOut)
+	if !grossAmountOut.Lt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
-	} else if amountOut.Sign() <= 0 {
+	} else if grossAmountOut.Sign() <= 0 {
 		return nil, ErrInsufficientOutputAmount
 	}
 
-	b := &calcAmountOutBacking{}
-	b.out = pool.TokenAmount{Token: s.Info.Tokens[indexOut],
-		Amount: big256.ToBigBacked(&b.outBI, &b.outWords, amountOut)}
-	b.fee = pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI}
-	b.res = pool.CalcAmountOutResult{
-		TokenAmountOut: &b.out,
-		Fee:            &b.fee,
+	result := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[indexOut], Amount: *grossAmountOut},
 		Gas:            lo.CoalesceOrEmpty(s.Gas, defaultGas+extraGasByExchange[s.GetExchange()]),
 	}
-	return &b.res, nil
-}
-
-// calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one allocation
-// instead of four.
-type calcAmountOutBacking struct {
-	res      pool.CalcAmountOutResult
-	out, fee pool.TokenAmount
-	outBI    big.Int
-	outWords [4]big.Word
+	return result, nil
 }
 
 // calcAmountIn is the pair's own exact-out quote, untaxed.

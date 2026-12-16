@@ -1,7 +1,6 @@
 package machima
 
 import (
-	"math/big"
 	"strings"
 	"time"
 
@@ -12,7 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -21,7 +20,7 @@ import (
 //
 // The embedded simulator is what makes the tick math available, but every method that the tax
 // layer changes the result of MUST be overridden here — a promoted method silently bypasses tax.
-// That currently means CalcAmountOut, CalcAmountIn, UpdateBalance, CloneState and GetMetaInfo.
+// That currently means CalcAmtOut, CalcAmountIn, UpdateState, CloneState and GetMetaInfo.
 type PoolSimulator struct {
 	*uniswapv3.PoolSimulator
 
@@ -41,8 +40,8 @@ type PoolSimulator struct {
 }
 
 var (
-	_ pool.IPoolSimulator         = (*PoolSimulator)(nil)
-	_ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
+	_ pool.IPoolSim   = (*PoolSimulator)(nil)
+	_ pool.ICalcAmtIn = (*PoolSimulator)(nil)
 
 	_ = pool.RegisterFactory1(DexType, NewPoolSimulator)
 )
@@ -97,10 +96,10 @@ func NewPoolSimulator(entityPool entity.Pool, _ valueobject.ChainID) (*PoolSimul
 	return sim, nil
 }
 
-// CalcAmountOut applies Machima's tax layer around the V3 swap:
+// CalcAmtOut applies Machima's tax layer around the V3 swap:
 //   - buy (counter asset -> token): tax is taken off the input, the remainder is swapped
 //   - sell (token -> counter asset): the V3 output is swapped first, then tax is taken off it
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if p.isInAntiSniperWindow() {
 		return nil, ErrAntiSniperActive
 	}
@@ -112,19 +111,22 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	amountIn := param.TokenAmountIn.Amount
-	poolAmountIn := amountIn
+	var poolAmountIn uint256.Int
+	poolAmountIn.Set(&amountIn)
 	if isBuy {
-		poolAmountIn = deductBps(amountIn, p.taxBps(true))
+		if err := deductBps(&poolAmountIn, p.taxBps(true)); err != nil {
+			return nil, err
+		}
 	}
-	if poolAmountIn.Sign() <= 0 {
+	if poolAmountIn.IsZero() {
 		return nil, ErrZeroAmount
 	}
 
 	// The embedded receiver is spelled out on purpose: this must reach the wrapped V3 simulator.
-	// If a Machima override of this method is ever added, the promoted form would recurse instead.
+	// A Machima override of CalcAmtOut would otherwise recurse.
 	//nolint:staticcheck // QF1008: explicit embedded selector is intentional, see above
-	res, err := p.PoolSimulator.CalcAmountOutWithPriceLimit(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: poolAmountIn},
+	res, err := p.PoolSimulator.CalcAmtOutWithPriceLimit(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: poolAmountIn},
 		TokenOut:      tokenOut,
 	}, p.sqrtPriceLimit(tokenIn, isBuy))
 	if err != nil {
@@ -139,9 +141,11 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	poolAmountOut := res.TokenAmountOut.Amount
 	amountOut := poolAmountOut
 	if !isBuy {
-		amountOut = deductBps(poolAmountOut, p.taxBps(false))
+		if err := deductBps(&amountOut, p.taxBps(false)); err != nil {
+			return nil, err
+		}
 	}
-	if amountOut.Sign() <= 0 {
+	if amountOut.IsZero() {
 		return nil, ErrZeroAmount
 	}
 
@@ -151,26 +155,26 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	// far past the pool's liquidity, where the swap only partially fills.
 	remaining := res.RemainingTokenAmountIn.Amount
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut:         &pool.TokenAmount{Token: tokenOut, Amount: amountOut},
-		RemainingTokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: remaining},
-		Fee:                    &pool.TokenAmount{Token: tokenIn, Amount: new(big.Int).Sub(amountIn, poolAmountIn)},
+	var poolAmountInUsed uint256.Int
+	poolAmountInUsed.Sub(&poolAmountIn, &remaining)
+
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+		RemainingTokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: remaining},
 		Gas:                    res.Gas,
 		SwapInfo: SwapInfo{
-			V3: v3SwapInfo,
-			// Fresh values: with a zero tax the amounts above alias the caller's and the V3 leg's
-			// big.Ints, and SwapInfo outlives the result that UpdateBalance is called with.
-			PoolAmountIn:  new(big.Int).Sub(poolAmountIn, remaining),
-			PoolAmountOut: new(big.Int).Set(poolAmountOut),
+			V3:            v3SwapInfo,
+			PoolAmountIn:  poolAmountInUsed,
+			PoolAmountOut: poolAmountOut,
 		},
 	}, nil
 }
 
-// CalcAmountIn inverts CalcAmountOut. It matters even though the pathfinder does not use exact-out:
-// onchain-price-service's ApproxAmountIn prefers a simulator's own CalcAmountIn over its
-// regula-falsi fallback, then re-checks the answer with CalcAmountOut and drops the pool when the
-// two disagree. An untaxed CalcAmountIn would therefore delete Machima pools from the price graph.
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// CalcAmtIn inverts CalcAmtOut. It matters even though the pathfinder does not use exact-out:
+// onchain-price-service's ApproxAmountIn prefers a simulator's own CalcAmtIn over its
+// regula-falsi fallback, then re-checks the answer with CalcAmtOut and drops the pool when the
+// two disagree. An untaxed CalcAmtIn would therefore delete Machima pools from the price graph.
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if p.isInAntiSniperWindow() {
 		return nil, ErrAntiSniperActive
 	}
@@ -184,16 +188,20 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	// Gross the requested output back up to what the pool has to produce before sell tax.
 	poolAmountOut := param.TokenAmountOut.Amount
 	if !isBuy {
-		poolAmountOut = grossUpBps(poolAmountOut, p.taxBps(false))
+		if err := grossUpBps(&poolAmountOut, p.taxBps(false)); err != nil {
+			// More than 2^256 out: no pool holds it, so the V3 reserve check rejects it (as for the
+			// legacy big.Int path) once the amount is saturated.
+			poolAmountOut.SetAllOne()
+		}
 	}
-	if poolAmountOut.Sign() <= 0 {
+	if poolAmountOut.IsZero() {
 		return nil, ErrZeroAmount
 	}
 
-	//nolint:staticcheck // QF1008: explicit embedded selector is intentional, see CalcAmountOut
-	res, err := p.PoolSimulator.CalcAmountInWithPriceLimit(pool.CalcAmountInParams{
+	//nolint:staticcheck // QF1008: explicit embedded selector is intentional, see CalcAmtOut
+	res, err := p.PoolSimulator.CalcAmtInWithPriceLimit(pool.CalcAmtInParams{
 		TokenIn:        tokenIn,
-		TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: poolAmountOut},
+		TokenAmountOut: pool.TokenAmt{Token: tokenOut, Amount: poolAmountOut},
 	}, p.sqrtPriceLimit(tokenIn, isBuy))
 	if err != nil {
 		return nil, err
@@ -208,38 +216,39 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	poolAmountIn := res.TokenAmountIn.Amount
 	amountIn := poolAmountIn
 	if isBuy {
-		amountIn = grossUpBps(poolAmountIn, p.taxBps(true))
+		if err := grossUpBps(&amountIn, p.taxBps(true)); err != nil {
+			return nil, err
+		}
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: amountIn},
-		Fee:           &pool.TokenAmount{Token: tokenIn, Amount: new(big.Int).Sub(amountIn, poolAmountIn)},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: amountIn},
 		Gas:           res.Gas,
 		SwapInfo: SwapInfo{
 			V3:            v3SwapInfo,
-			PoolAmountIn:  new(big.Int).Set(poolAmountIn),
-			PoolAmountOut: new(big.Int).Set(poolAmountOut),
+			PoolAmountIn:  poolAmountIn,
+			PoolAmountOut: poolAmountOut,
 		},
 	}, nil
 }
 
-// UpdateBalance forwards the pool-side amounts, not the user-facing ones: tax never reaches the
+// UpdateState forwards the pool-side amounts, not the user-facing ones: tax never reaches the
 // pool, so applying the taxed amounts to reserves would drift them on every update.
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warnf("failed to UpdateBalance for machima pool %s, wrong swapInfo type", p.GetAddress())
+		logger.Warnf("failed to UpdateState for machima pool %s, wrong swapInfo type", p.GetAddress())
 		return
 	}
 
-	p.PoolSimulator.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: si.PoolAmountIn},
-		TokenAmountOut: pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: si.PoolAmountOut},
+	p.PoolSimulator.UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: params.TokenAmountIn.Token, Amount: si.PoolAmountIn},
+		TokenAmountOut: pool.TokenAmt{Token: params.TokenAmountOut.Token, Amount: si.PoolAmountOut},
 		SwapInfo:       si.V3,
 	})
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.PoolSimulator = p.PoolSimulator.CloneState().(*uniswapv3.PoolSimulator)
 	return &cloned
@@ -317,24 +326,39 @@ func (p *PoolSimulator) isCounterAsset(token string) bool {
 	return token == p.weth || token == p.usdc || token == p.xma
 }
 
-// deductBps returns amount - floor(amount*bps/10000), matching the contract's rounding.
-func deductBps(amount *big.Int, bps uint16) *big.Int {
+// deductBps sets amount to amount - floor(amount*bps/10000). A product past 256 bits reverts on chain,
+// so it is an overflow error here.
+func deductBps(amount *uint256.Int, bps uint16) error {
 	if bps == 0 {
-		return amount
+		return nil
 	}
-	tax := new(big.Int).Mul(amount, big.NewInt(int64(bps)))
-	tax.Div(tax, bigBpsDenominator)
-	return tax.Sub(amount, tax)
+	var tax uint256.Int
+	var bpsU uint256.Int
+	bpsU.SetUint64(uint64(bps))
+	if _, overflow := tax.MulOverflow(amount, &bpsU); overflow {
+		return ErrOverflow
+	}
+	tax.Div(&tax, big256.UBasisPoint)
+	amount.Sub(amount, &tax)
+	return nil
 }
 
-// grossUpBps is the inverse of deductBps, rounded up so the grossed-up amount always clears the
-// target after the contract's flooring tax.
-func grossUpBps(amount *big.Int, bps uint16) *big.Int {
+// grossUpBps sets amount to ceil(amount*10000/(10000-bps)), the inverse of deductBps, rounded up so the grossed-up
+// amount always clears the target after the contract's flooring tax. A result past 256 bits is an overflow error.
+func grossUpBps(amount *uint256.Int, bps uint16) error {
 	if bps == 0 {
-		return amount
+		return nil
 	}
-	gross := new(big.Int).Mul(amount, bigBpsDenominator)
-	den := big.NewInt(int64(bpsDenominator - bps))
-	gross.Add(gross, new(big.Int).Sub(den, bignumber.One))
-	return gross.Div(gross, den)
+	var den, rem uint256.Int
+	den.SetUint64(bpsDenominator - uint64(bps))
+	rem.MulMod(amount, big256.UBasisPoint, &den)
+	if _, overflow := amount.MulDivOverflow(amount, big256.UBasisPoint, &den); overflow {
+		return ErrOverflow
+	}
+	if !rem.IsZero() {
+		if _, overflow := amount.AddOverflow(amount, big256.U1); overflow {
+			return ErrOverflow
+		}
+	}
+	return nil
 }

@@ -1,15 +1,12 @@
 package deli
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -28,7 +25,7 @@ func slot0LpFee(pool *entity.Pool) uint64 {
 // Hook of idle takes 3% fee of ETH token
 type Hook struct {
 	*uniswapv4.BaseHook
-	FeeTier      *big.Int
+	FeeTier      *uint256.Int
 	isWBTLToken0 bool
 }
 
@@ -37,32 +34,32 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 		BaseHook: &uniswapv4.BaseHook{Exchange: valueobject.ExchangeUniswapV4Deli},
 	}
 	if pool := param.Pool; pool != nil {
-		hook.FeeTier = big.NewInt(int64(slot0LpFee(param.Pool)))
+		hook.FeeTier = uint256.NewInt(slot0LpFee(param.Pool))
 		hook.isWBTLToken0 = param.Pool.Tokens[0].Address == wBLT
 	}
 	return hook
 }, HookAddresses...)
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
-	deltaSpecified := bignumber.ZeroBI
+	deltaSpecified := new(uint256.Int)
 	if params.ZeroForOne == h.isWBTLToken0 {
-		deltaSpecified = bignumber.MulDivUp(new(big.Int), params.AmountSpecified, h.FeeTier, FeeDenom)
+		big256.MulDivUp(deltaSpecified, params.AmountSpecified, h.FeeTier, UFeeDenom)
 	}
 	// The hook overrides the pool's LP fee to 0 and charges its own, so the pool adds only the protocol fee.
 	return &uniswapv4.BeforeSwapResult{
 		DeltaSpecified:   deltaSpecified,
-		DeltaUnspecified: bignumber.ZeroBI,
+		DeltaUnspecified: new(uint256.Int),
 		SwapFee:          uniswapv4.OverrideFeeFlag,
 	}, nil
 }
 
 func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
-	hookFeeAmt := bignumber.ZeroBI
+	hookFeeAmt := new(uint256.Int)
 	if params.ZeroForOne != h.isWBTLToken0 {
 		if params.CalcOut {
 			hookFeeAmt = h.wBLTFeeOnInput(params)
 		} else {
-			hookFeeAmt = bignumber.MulDivDown(new(big.Int), params.AmountIn, h.FeeTier, FeeDenom)
+			big256.MulDivDown(hookFeeAmt, params.AmountIn, h.FeeTier, UFeeDenom)
 		}
 	}
 	return &uniswapv4.AfterSwapResult{
@@ -72,14 +69,13 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 
 // wBLTFeeOnInput is the wBLT fee DeliHook.beforeSwap computes for an exact-input swap that buys wBLT: the
 // input amount's fee, rounded up, converted to wBLT at the pre-swap spot price (rounded up twice).
-func (h *Hook) wBLTFeeOnInput(params *uniswapv4.AfterSwapParams) *big.Int {
+func (h *Hook) wBLTFeeOnInput(params *uniswapv4.AfterSwapParams) *uint256.Int {
 	var fee, inter uint256.Int
-	feeTier := uint256.NewInt(h.FeeTier.Uint64())
-	big256.MulDivUp(&fee, big256.FromBig(params.AmountSpecified), feeTier, UFeeDenom)
+	big256.MulDivUp(&fee, params.AmountSpecified, h.FeeTier, UFeeDenom)
 	mul, div := params.SqrtPriceX96, Q96 // token0 in, so wBLT is token1: fee * price
 	if !params.ZeroForOne {
 		mul, div = Q96, params.SqrtPriceX96
 	}
 	big256.MulDivUp(&inter, &fee, mul, div)
-	return big256.MulDivUp(&fee, &inter, mul, div).ToBig()
+	return big256.MulDivUp(&fee, &inter, mul, div)
 }

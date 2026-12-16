@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -50,7 +51,7 @@ func less(amount *big.Int, bps int64) *big.Int { // amount - floor(amount*bps/10
 
 func quote(t *testing.T, sim *PoolSimulator, tokenIn string, amountIn *big.Int, tokenOut string) *pool.CalcAmountOutResult {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := nativeOut(sim, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut})
 	require.NoError(t, err)
 	return res
@@ -105,7 +106,22 @@ func TestUntaxedPoolQuotesAsBefore(t *testing.T) {
 // TestTaxedPool_CalcAmountIn: exact-out inverts exact-in with the tax on either side.
 func TestTaxedPool_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, taxPool(t, mPendleTaxed))
+	sim := taxPool(t, mPendleTaxed)
+	for _, tc := range []struct {
+		in, out  string
+		amountIn int64
+	}{{taxPoolMPendle, taxPoolUSDC, 1e15}, {taxPoolUSDC, taxPoolMPendle, 1_000_000}} {
+		quote, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: tc.in, Amount: *uint256.NewInt(uint64(tc.amountIn))},
+			TokenOut:      tc.out,
+		})
+		require.NoError(t, err)
+		result, err := sim.CalcAmtIn(pool.CalcAmtInParams{TokenIn: tc.in, TokenAmountOut: *quote.TokenAmountOut})
+		require.NoError(t, err)
+		round, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: *result.TokenAmountIn, TokenOut: tc.out})
+		require.NoError(t, err)
+		require.False(t, round.TokenAmountOut.Amount.Lt(&quote.TokenAmountOut.Amount))
+	}
 }
 
 // TestTaxedPool_WholeAmountTaxed: a token stored at 100%, as an older record is for a sell that
@@ -117,16 +133,16 @@ func TestTaxedPool_WholeAmountTaxed(t *testing.T) {
 	untaxed := taxPool(t, `{}`)
 	in := pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: taxPoolMPendle, Amount: big.NewInt(1e15)}, TokenOut: taxPoolUSDC}
-	got, err := sim.CalcAmountOut(in)
+	got, err := nativeOut(sim, in)
 	require.NoError(t, err)
-	want, err := untaxed.CalcAmountOut(in)
+	want, err := nativeOut(untaxed, in)
 	require.NoError(t, err)
 	assert.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
 	out := pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: taxPoolUSDC, Amount: big.NewInt(100)}, TokenIn: taxPoolMPendle}
-	gotIn, err := sim.CalcAmountIn(out)
+	gotIn, err := testutil.CalcAmountInNative(sim, out)
 	require.NoError(t, err)
-	wantIn, err := untaxed.CalcAmountIn(out)
+	wantIn, err := testutil.CalcAmountInNative(untaxed, out)
 	require.NoError(t, err)
 	assert.Equal(t, wantIn.TokenAmountIn, gotIn.TokenAmountIn)
 
@@ -147,14 +163,12 @@ func TestTaxedPool_UpdateBalance(t *testing.T) {
 		taxed, untaxed := taxPool(t, mPendleTaxed), taxPool(t, "")
 
 		got := quote(t, taxed, tc.tokenIn, tc.amountIn, tc.tokenOut)
-		taxed.UpdateBalance(pool.UpdateBalanceParams{
-			TokenAmountIn:  pool.TokenAmount{Token: tc.tokenIn, Amount: tc.amountIn},
-			TokenAmountOut: *got.TokenAmountOut, SwapInfo: got.SwapInfo})
+		taxed.UpdateState(pool.UpdateStateParams{
+			TokenAmountIn: pool.TokenAmt{Token: tc.tokenIn, Amount: *uint256.MustFromBig(tc.amountIn)}, TokenAmountOut: pool.TokenAmt{Token: got.TokenAmountOut.Token, Amount: *uint256.MustFromBig(got.TokenAmountOut.Amount)}, SwapInfo: got.SwapInfo})
 
 		want := quote(t, untaxed, tc.tokenIn, tc.credited, tc.tokenOut)
-		untaxed.UpdateBalance(pool.UpdateBalanceParams{
-			TokenAmountIn:  pool.TokenAmount{Token: tc.tokenIn, Amount: tc.credited},
-			TokenAmountOut: *want.TokenAmountOut, SwapInfo: want.SwapInfo})
+		untaxed.UpdateState(pool.UpdateStateParams{
+			TokenAmountIn: pool.TokenAmt{Token: tc.tokenIn, Amount: *uint256.MustFromBig(tc.credited)}, TokenAmountOut: pool.TokenAmt{Token: want.TokenAmountOut.Token, Amount: *uint256.MustFromBig(want.TokenAmountOut.Amount)}, SwapInfo: want.SwapInfo})
 
 		assert.Equal(t, untaxed.Info.Reserves, taxed.Info.Reserves, tc.tokenIn)
 		assert.Equal(t, untaxed.V3Pool.SqrtRatioX96, taxed.V3Pool.SqrtRatioX96, tc.tokenIn)
@@ -180,7 +194,7 @@ func TestTaxedPool_CalcAmountInIsMinimal(t *testing.T) {
 		sim := taxPool(t, tc.taxInfo)
 		for _, out := range tc.amountsOut {
 			amountOut := big.NewInt(out)
-			res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: tc.tokenOut, Amount: amountOut}, TokenIn: tc.tokenIn})
 			require.NoError(t, err, "%s out %d", tc.tokenOut, out)
 			require.NotNil(t, res.SwapInfo.(SwapInfo).EffectiveAmountIn, "taxed path")
@@ -189,7 +203,7 @@ func TestTaxedPool_CalcAmountInIsMinimal(t *testing.T) {
 			got := quote(t, sim, tc.tokenIn, amountIn, tc.tokenOut).TokenAmountOut.Amount
 			assert.True(t, got.Cmp(amountOut) >= 0, "%s out %d: %s in gives %s", tc.tokenOut, out, amountIn, got)
 
-			less1, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tc.tokenOut,
+			less1, err := nativeOut(sim, pool.CalcAmountOutParams{TokenOut: tc.tokenOut,
 				TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: new(big.Int).Sub(amountIn, big.NewInt(1))}})
 			if err == nil {
 				assert.True(t, less1.TokenAmountOut.Amount.Cmp(amountOut) < 0, "%s out %d: %s in is not the least",
@@ -213,7 +227,7 @@ func TestTaxedPool_PartialFill(t *testing.T) {
 		sim := taxPoolOf(t, strings.NewReplacer("871200", "887272", ":19800", ":1", `"30346"`, `"3034600"`).
 			Replace(taxPoolJSON), tc.taxInfo)
 		full := new(big.Int).Exp(big.NewInt(10), big.NewInt(36), nil)
-		exactIn, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		exactIn, err := nativeOut(sim, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: full}, TokenOut: tc.tokenOut})
 		require.NoError(t, err, name)
 		require.Positive(t, exactIn.RemainingTokenAmountIn.Amount.Sign(), "%s: filled in part", name)
@@ -222,7 +236,7 @@ func TestTaxedPool_PartialFill(t *testing.T) {
 		last := new(big.Int)
 		for _, pct := range []int64{80, 89, 91, 95, 99, 100, 105, 200} {
 			out := new(big.Int).Div(new(big.Int).Mul(most, big.NewInt(pct)), big.NewInt(100))
-			res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: tc.tokenOut, Amount: out}, TokenIn: tc.tokenIn})
 			require.NoError(t, err, "%s %d%%", name, pct)
 			in := res.TokenAmountIn.Amount
@@ -243,8 +257,7 @@ func TestTaxedPool_PartialFill(t *testing.T) {
 		assert.Equal(t, most, exact.TokenAmountOut.Amount, name)
 		after := func(in *big.Int, res *pool.CalcAmountOutResult) *PoolSimulator {
 			s := sim.CloneState().(*PoolSimulator)
-			s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: in},
-				TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+			s.UpdateState(pool.UpdateStateParams{TokenAmountIn: pool.TokenAmt{Token: tc.tokenIn, Amount: *uint256.MustFromBig(in)}, TokenAmountOut: pool.TokenAmt{Token: res.TokenAmountOut.Token, Amount: *uint256.MustFromBig(res.TokenAmountOut.Amount)}, SwapInfo: res.SwapInfo})
 			return s
 		}
 		a, b := after(full, exactIn), after(used, exact)
@@ -259,10 +272,10 @@ func TestTaxedPool_HugeAmount(t *testing.T) {
 	t.Parallel()
 	sim := taxPool(t, mPendleTaxed)
 	huge := new(big.Int).Lsh(big.NewInt(1), 250)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := nativeOut(sim, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: taxPoolMPendle, Amount: huge}, TokenOut: taxPoolUSDC})
 	assert.Error(t, err)
-	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: taxPoolMPendle, Amount: huge}, TokenIn: taxPoolUSDC})
 	assert.Error(t, err)
 }

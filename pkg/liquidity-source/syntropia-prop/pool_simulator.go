@@ -55,21 +55,19 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.expired() {
 		return nil, ErrPriceExpired
 	}
-	result, err := s.PoolSimulator.CalcAmountOut(params)
+	result, err := s.PoolSimulator.CalcAmtOut(params)
 	if err != nil {
 		return nil, err
 	}
 	if keep := s.keepPips(); keep < pipsOne {
-		var out uint256.Int
-		out.SetFromBig(result.TokenAmountOut.Amount)
-		out.MulDivOverflow(&out, uint256.NewInt(keep), pipsOneU256) // result <= out: cannot overflow
-		result.TokenAmountOut.Amount = out.ToBig()
+		amt := &result.TokenAmountOut.Amount
+		amt.MulDivOverflow(amt, uint256.NewInt(keep), pipsOneU256) // result <= amt: cannot overflow
 	}
-	if result.TokenAmountOut.Amount.Sign() <= 0 {
+	if result.TokenAmountOut.Amount.IsZero() {
 		return nil, ErrZeroAmountOut
 	}
 	return result, nil

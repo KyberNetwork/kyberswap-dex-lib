@@ -476,13 +476,10 @@ var (
 func TestCalcAmountOut_FromPool(t *testing.T) {
 	t.Parallel()
 	res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-		return ps.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{
-				Token:  "0x21be370d5312f44cb42ce377bc9b8a0cef1a4c83",
-				Amount: big.NewInt(100000000000000),
-			},
-			TokenOut: "0xfe7eda5f2c56160d406869a8aa4b2f365d544c7b",
-		})
+		return testutil.CalcAmountOutNative(ps, pool.TokenAmount{
+			Token:  "0x21be370d5312f44cb42ce377bc9b8a0cef1a4c83",
+			Amount: big.NewInt(100000000000000),
+		}, "0xfe7eda5f2c56160d406869a8aa4b2f365d544c7b", nil)
 	})
 
 	require.NoError(t, err)
@@ -502,13 +499,10 @@ var (
 func TestCalcAmountOut_Ver_1_2(t *testing.T) {
 	t.Parallel()
 	res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-		return thenaPS.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{
-				Token:  "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
-				Amount: big.NewInt(1e16),
-			},
-			TokenOut: "0x55d398326f99059ff775485246999027b3197955",
-		})
+		return testutil.CalcAmountOutNative(thenaPS, pool.TokenAmount{
+			Token:  "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+			Amount: big.NewInt(1e16),
+		}, "0x55d398326f99059ff775485246999027b3197955", nil)
 	})
 
 	require.NoError(t, err)
@@ -537,8 +531,7 @@ func quoteOn(t *testing.T, sim pool.IPoolSimulator, ep entity.Pool, zeroForOne b
 	if !zeroForOne {
 		in, out = out, in
 	}
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
+	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: in, Amount: amount}, out, nil)
 	require.NoError(t, err)
 	return res
 }
@@ -658,8 +651,7 @@ func TestSwapsInARowWhileTheClockTicks(t *testing.T) {
 						var gotIn, gotOut *big.Int
 						var info any
 						if sw.ExactIn {
-							res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
-								TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
+							res, err := testutil.CalcAmountOutNative(s, pool.TokenAmount{Token: in, Amount: amount}, out, nil)
 							require.NoError(t, err, "block %d swap %d of %+v", blk.Block, i, swaps)
 							gotIn, gotOut, info = amount, res.TokenAmountOut.Amount, res.SwapInfo
 						} else {
@@ -694,8 +686,7 @@ func TestQuoteLeavesTheReceiverUnchanged(t *testing.T) {
 			t0, t1 := ep.Tokens[0].Address, ep.Tokens[1].Address
 			for _, dir := range [][2]string{{t0, t1}, {t1, t0}} {
 				for _, amount := range []*big.Int{big.NewInt(1e6), big.NewInt(1e12), big.NewInt(1e15)} {
-					_, _ = sim.CalcAmountOut(pool.CalcAmountOutParams{
-						TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: amount}, TokenOut: dir[1]})
+					_, _ = testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: dir[0], Amount: amount}, dir[1], nil)
 					_, _ = sim.CalcAmountIn(pool.CalcAmountInParams{
 						TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: amount}, TokenIn: dir[0]})
 				}
@@ -769,7 +760,7 @@ func TestNamiBaseSwapReceipts(t *testing.T) {
 			sim.dynamicFee = &DynamicFeeConfig{BaseFee: 1000}
 			sim.namiFee = &nami.Config{}
 			tokens := sim.GetTokens()
-			result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[tc.direction], Amount: big.NewInt(tc.input)}, TokenOut: tokens[1-tc.direction]})
+			result, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokens[tc.direction], Amount: big.NewInt(tc.input)}, tokens[1-tc.direction], nil)
 			require.NoError(t, err)
 			require.Equal(t, big.NewInt(tc.output), result.TokenAmountOut.Amount)
 		})
@@ -812,7 +803,7 @@ func TestNamiUnsupportedStateCannotQuote(t *testing.T) {
 	sim := ps.CloneState().(*PoolSimulator)
 	sim.namiFee = &nami.Config{Unsupported: "Nami external fee source is not supported"}
 	tokens := sim.GetTokens()
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1000000)}, TokenOut: tokens[1]})
+	_, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1000000)}, tokens[1], nil)
 	require.ErrorContains(t, err, "Nami external fee source")
 }
 
@@ -827,7 +818,7 @@ func TestNamiSwapInfoDoesNotAliasUpdatedState(t *testing.T) {
 	sim.dynamicFee = &DynamicFeeConfig{BaseFee: 300}
 	sim.namiFee = &nami.Config{}
 	tokens := sim.GetTokens()
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, TokenOut: tokens[1]})
+	result, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, tokens[1], nil)
 	require.NoError(t, err)
 	update := result.SwapInfo.(StateUpdate)
 	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: update})
@@ -850,8 +841,7 @@ func TestNamiSwapSkipsThePendingWrite(t *testing.T) {
 	sim := p.CloneState().(*PoolSimulator)
 	sim.namiFee = &nami.Config{Floor: 100, Cap: 1000, Premium0For1: 100, Premium1For0: 200}
 	tokens := sim.GetTokens()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1e14)}, TokenOut: tokens[1]})
+	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1e14)}, tokens[1], nil)
 	require.NoError(t, err)
 	si := res.SwapInfo.(StateUpdate)
 	require.Nil(t, si.write)

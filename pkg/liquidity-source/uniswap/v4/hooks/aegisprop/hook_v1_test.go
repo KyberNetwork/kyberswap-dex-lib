@@ -1,7 +1,6 @@
 package aegisprop
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -45,12 +44,12 @@ func TestLaneDecode(t *testing.T) {
 func TestBeforeSwapV1(t *testing.T) {
 	h := testHookV1(1e6, 1e12)
 	bs := func(h *HookV1, calcOut, zfo bool, amt uint64) (*uniswapv4.BeforeSwapResult, error) {
-		return h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: calcOut, ZeroForOne: zfo, AmountSpecified: new(big.Int).SetUint64(amt)})
+		return h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: calcOut, ZeroForOne: zfo, AmountSpecified: new(uint256.Int).SetUint64(amt)})
 	}
 	// Bid depth is 1000<<40 raw token0 (~1.1e15 wei).
 	res, err := bs(h, true, true, 4e14)
 	require.NoError(t, err)
-	out := new(big.Int).Neg(res.DeltaUnspecified)
+	out := new(uint256.Int).Neg(res.DeltaUnspecified)
 	assert.Positive(t, out.Sign())
 
 	_, err = bs(h, true, true, 2e15)
@@ -74,7 +73,7 @@ func TestBeforeSwapV1(t *testing.T) {
 	want := uint64(1_000_000)
 	in, err := bs(h, false, true, want)
 	require.NoError(t, err)
-	f, err := h.fill(true, true, uint256.MustFromBig(in.DeltaUnspecified))
+	f, err := h.fill(true, true, in.DeltaUnspecified)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, f.takerOut.Uint64(), want)
 }

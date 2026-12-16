@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"math/big"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -13,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // quotesDigest is the sha256 of every quote of one fixed sweep over the replay fixtures' recorded refreshes (Base's,
@@ -26,8 +26,8 @@ func quotesDigest(t *testing.T, limit func() pool.SwapLimit) (string, int) {
 	t.Helper()
 	h, n := sha256.New(), 0
 	line := func(where string, s *PoolSimulator, p entity.Pool, l Ladder, amount *uint256.Int, lim pool.SwapLimit) {
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{
-			Token: p.Tokens[l.In].Address, Amount: amount.ToBig()}, TokenOut: p.Tokens[l.Out].Address, Limit: lim})
+		res, err := testutil.CalcAmountOutNative(s, pool.TokenAmount{
+			Token: p.Tokens[l.In].Address, Amount: amount.ToBig()}, p.Tokens[l.Out].Address, lim)
 		out := fmt.Sprint(err)
 		if err == nil {
 			out = fmt.Sprintf("%s %s %s %s %s %s %d %+v", res.TokenAmountOut.Token, res.TokenAmountOut.Amount,
@@ -67,8 +67,7 @@ func quotesDigest(t *testing.T, limit func() pool.SwapLimit) (string, int) {
 				for _, first := range ladders {
 					s, lim := fresh(), limit()
 					in := pool.TokenAmount{Token: p.Tokens[first.In].Address, Amount: first.Points[0][0].ToBig()}
-					res, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in,
-						TokenOut: p.Tokens[first.Out].Address, Limit: lim})
+					res, err := testutil.CalcAmountOutNative(s, in, p.Tokens[first.Out].Address, lim)
 					if err != nil {
 						continue
 					}
@@ -96,7 +95,7 @@ func TestQuotesAreUnchangedByTheRoutesSwapLimit(t *testing.T) {
 	t.Logf("%d quotes, sha256 %s", n, d)
 	require.Equal(t, quotesDigestPin, d, "no limit")
 	d, _ = quotesDigest(t, func() pool.SwapLimit {
-		return swaplimit.NewInventory(DexType, map[string]*big.Int{"filled": big.NewInt(3)})
+		return swaplimit.NewInventory(DexType, map[string]*uint256.Int{"filled": uint256.NewInt(3)})
 	})
 	require.Equal(t, quotesDigestPin, d, "a limit counting fills of other pools")
 }

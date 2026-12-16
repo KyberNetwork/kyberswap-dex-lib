@@ -13,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The router receives simulators through pkg/msgpack (unexported fields): the loan book, the vault records and
@@ -55,7 +56,7 @@ func TestMsgpackRoundTrip(t *testing.T) {
 			res, err := sim.CalcAmountOut(params(tc.tokenIn, tc.tokenOut, tc.chunk))
 			require.NoError(t, err)
 			// the pending liquidation is replayed the same way, and costs its gas
-			fresh, err := roundTrip(sim).CalcAmountOut(params(tc.tokenIn, tc.tokenOut, tc.chunk))
+			fresh, err := testutil.QuoteOut(roundTrip(sim), params(tc.tokenIn, tc.tokenOut, tc.chunk))
 			require.NoError(t, err)
 			assert.Equal(t, res.TokenAmountOut.Amount.String(), fresh.TokenAmountOut.Amount.String())
 			assert.Equal(t, res.Gas, fresh.Gas)
@@ -70,7 +71,7 @@ func TestMsgpackRoundTrip(t *testing.T) {
 				params(tc.tokenOut, tc.tokenIn, 1_000_000_000_000),
 			} {
 				want, wantErr := sim.CalcAmountOut(q)
-				got, gotErr := decoded.CalcAmountOut(q)
+				got, gotErr := testutil.QuoteOut(decoded, q)
 				require.Equal(t, wantErr, gotErr)
 				if wantErr == nil {
 					assert.Equal(t, want.TokenAmountOut.Amount.String(), got.TokenAmountOut.Amount.String())

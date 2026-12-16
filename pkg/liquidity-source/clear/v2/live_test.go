@@ -69,7 +69,7 @@ func TestLiveParity(t *testing.T) {
 		ep.StaticExtra = `{"basePool":"` + liveBase + `"}`
 		eps = append(eps, ep)
 	}
-	baseMap := map[string]pool.IPoolSimulator{}
+	baseMap := map[string]pool.IPoolSim{}
 	var dump []entity.Pool
 	for _, ep := range eps {
 		ep, err := tr.GetNewPoolState(ctx, ep, pool.GetNewPoolStateParams{})

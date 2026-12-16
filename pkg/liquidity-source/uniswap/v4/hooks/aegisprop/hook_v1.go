@@ -498,10 +498,10 @@ type SwapInfoV1 struct {
 }
 
 func (h *HookV1) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
-	amt, overflow := uint256.FromBig(params.AmountSpecified)
-	if params.AmountSpecified == nil || params.AmountSpecified.Sign() <= 0 || overflow {
+	if params.AmountSpecified == nil || params.AmountSpecified.Sign() <= 0 {
 		return nil, ErrInvalidAmount
 	}
+	amt := new(uint256.Int).Set(params.AmountSpecified)
 
 	var f fillV1
 	var err error
@@ -519,11 +519,11 @@ func (h *HookV1) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Befo
 	res := &uniswapv4.BeforeSwapResult{Gas: gasBeforeSwapV1,
 		SwapInfo: &SwapInfoV1{ZeroForOne: params.ZeroForOne, Token0: f.t0, Token1: f.t1}}
 	if params.CalcOut {
-		res.DeltaSpecified = new(big.Int).Set(params.AmountSpecified)
-		res.DeltaUnspecified = new(big.Int).Neg(f.takerOut.ToBig())
+		res.DeltaSpecified = new(uint256.Int).Set(params.AmountSpecified)
+		res.DeltaUnspecified = new(uint256.Int).Neg(&f.takerOut)
 	} else {
-		res.DeltaSpecified = new(big.Int).Neg(params.AmountSpecified)
-		res.DeltaUnspecified = f.takerIn.ToBig()
+		res.DeltaSpecified = new(uint256.Int).Neg(params.AmountSpecified)
+		res.DeltaUnspecified = new(uint256.Int).Set(&f.takerIn)
 	}
 	return res, nil
 }

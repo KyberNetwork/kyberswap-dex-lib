@@ -1,8 +1,9 @@
 package swaplimit
 
 import (
-	"math/big"
 	"sync"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
@@ -14,7 +15,7 @@ type InventoryWithAllowedSenders struct {
 
 func NewInventoryWithAllowedSenders(
 	exchange string,
-	balance map[string]*big.Int,
+	balance map[string]*uint256.Int,
 	allowedSenders string,
 ) *InventoryWithAllowedSenders {
 	return &InventoryWithAllowedSenders{

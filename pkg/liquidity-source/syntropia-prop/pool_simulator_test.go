@@ -31,7 +31,7 @@ func TestPoolSimulator_CalcAmountOut_AgainstPoolQuote(t *testing.T) {
 		{testUSDC, testWETH, "12000000000", "7121167362798628728"},
 		{testUSDC, testWETH, "30000000000", "17779087522502985544"},
 	} {
-		result, err := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.QuoteOut(simulator, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: bi(tc.amountIn)},
 			TokenOut:      tc.tokenOut,
 		})
@@ -53,7 +53,7 @@ func TestPoolSimulator_CalcAmountOut_AboveDepth(t *testing.T) {
 		{testWETH, testUSDC, "36000000000000000000"},
 		{testUSDC, testWETH, "34000000000"},
 	} {
-		_, err := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.QuoteOut(simulator, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: bi(tc.amountIn)},
 			TokenOut:      tc.tokenOut,
 		})
@@ -71,7 +71,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	half, whole := bi("5000000000000000000"), bi("10000000000000000000")
 	quote := func(s *PoolSimulator, amountIn *big.Int) *pool.CalcAmountOutResult {
-		result, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.QuoteOut(s, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: amountIn},
 			TokenOut:      testUSDC,
 		})
@@ -117,7 +117,7 @@ func TestPoolSimulator_MetaInfoAndLimit(t *testing.T) {
 
 func TestPoolSimulator_ZeroAmountOut(t *testing.T) {
 	t.Parallel()
-	_, err := fixtureSimulator(t).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.QuoteOut(fixtureSimulator(t), pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1)},
 		TokenOut:      testUSDC,
 	})
@@ -144,7 +144,7 @@ func TestPoolSimulator_Expiry(t *testing.T) {
 			Opts:       pool.FactoryOpts{StaleCheck: tc.staleCheck},
 		})
 		require.NoError(t, err)
-		_, err = simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = testutil.QuoteOut(simulator, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: bi("1000000000000000000")},
 			TokenOut:      testUSDC,
 		})
@@ -175,7 +175,7 @@ func decaySimulator(t *testing.T, remaining time.Duration, decayMax uint16, wind
 
 func calcOut(t *testing.T, s *PoolSimulator, in string) *big.Int {
 	t.Helper()
-	r, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	r, err := testutil.QuoteOut(s, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: bi(in)},
 		TokenOut:      testUSDC,
 	})
@@ -220,7 +220,7 @@ func TestPoolSimulator_DecayCalcAmountIn(t *testing.T) {
 		TokenIn:        testWETH,
 	})
 	require.NoError(t, err)
-	out, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *in.TokenAmountIn, TokenOut: testUSDC})
+	out, err := testutil.QuoteOut(s, pool.CalcAmountOutParams{TokenAmountIn: *in.TokenAmountIn, TokenOut: testUSDC})
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, out.TokenAmountOut.Amount.Cmp(want), 0)
 	slack := new(big.Int).Div(want, big.NewInt(100_000)) // within 0.001%
