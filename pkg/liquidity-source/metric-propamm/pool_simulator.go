@@ -35,6 +35,10 @@ func NewPoolSimulatorFromParams(params pool.FactoryParams) (*PoolSimulator, erro
 	s, err := NewPoolSimulator(params.EntityPool)
 	if err == nil {
 		s.noStaleCheck = !params.Opts.StaleCheck
+		// CalcAmountOut refuses the quote once poolTimestamp+MaxAge has passed.
+		if params.Opts.StaleCheck {
+			s.SetExpiresAt(pool.StaleAt(s.poolTimestamp, time.Duration(s.extra.MaxAge)*time.Second))
+		}
 	}
 	return s, err
 }

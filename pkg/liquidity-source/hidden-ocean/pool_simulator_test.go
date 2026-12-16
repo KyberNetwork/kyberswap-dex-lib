@@ -292,6 +292,15 @@ func TestNewPoolSimulator_StalePool(t *testing.T) {
 		Opts:       pool.FactoryOpts{StaleCheck: true},
 	})
 	assert.ErrorIs(t, err, ErrPoolStateStale)
+
+	entityPool.Timestamp = time.Now().Unix()
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entityPool, Opts: pool.FactoryOpts{StaleCheck: true}})
+	require.NoError(t, err)
+	assert.Equal(t, time.Unix(entityPool.Timestamp, 0).Add(MaxAge), sim.ExpiresAt())
+	assert.Equal(t, sim.ExpiresAt(), sim.CloneState().(*PoolSimulator).ExpiresAt(), "clones keep the expiry")
+	sim, err = NewPoolSimulator(pool.FactoryParams{EntityPool: entityPool})
+	require.NoError(t, err)
+	assert.True(t, sim.ExpiresAt().IsZero(), "indexing never expires")
 }
 
 func TestNewPoolSimulator_InvalidExtra(t *testing.T) {

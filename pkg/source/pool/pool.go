@@ -21,6 +21,11 @@ var (
 
 type Pool struct {
 	Info PoolInfo
+
+	// expiresAt is when the state goes stale, in unix seconds. 0 means never. See SetExpiresAt.
+	// msgpack encodes structs by position, so the field stays out of the encoding to keep the layout
+	// of snapshots written by older versions. A decoded simulator never expires.
+	expiresAt int64 `msgpack:"-"`
 }
 
 func (p *Pool) CloneState() IPoolSimulator {
@@ -175,7 +180,7 @@ func CalcAmountOut(ctx context.Context, pool IPoolSimulator, tokenAmountIn Token
 }
 
 func FromEntity(e entity.Pool) Pool {
-	return Pool{PoolInfo{
+	return Pool{Info: PoolInfo{
 		Address:     e.Address,
 		Exchange:    e.Exchange,
 		Type:        e.Type,

@@ -59,7 +59,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		reserves[i] = bignumber.NewBig(reserve)
 	}
 
-	return &PoolSimulator{
+	s := &PoolSimulator{
 		Info: pool.PoolInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,
@@ -74,7 +74,9 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		sqrtPaX96:    extra.SqrtPaX96,
 		sqrtPbX96:    extra.SqrtPbX96,
 		gas:          defaultGas,
-	}, nil
+	}
+	s.SetExpiresAt(pool.StaleAt(entityPool.Timestamp, maxAge))
+	return s, nil
 }
 
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
@@ -324,13 +326,7 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {
 
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     s.Info.Address,
-			Exchange:    s.Info.Exchange,
-			Type:        s.Info.Type,
-			Tokens:      s.Info.Tokens, // string slice, shared is fine
-			BlockNumber: s.Info.BlockNumber,
-		},
+		Pool:         s.Pool, // Tokens is shared, which is fine. Reserves is deep-copied below.
 		sqrtPriceX96: new(uint256.Int).Set(s.sqrtPriceX96),
 		liquidity:    new(uint256.Int).Set(s.liquidity),
 		fee:          s.fee,

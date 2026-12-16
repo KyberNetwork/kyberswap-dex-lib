@@ -495,8 +495,9 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 	staleCheck := pool.FactoryOpts{StaleCheck: true}
 	now := time.Now().Unix()
 
-	_, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(now - 5), Opts: staleCheck})
+	sim, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(now - 5), Opts: staleCheck})
 	require.NoError(t, err)
+	require.Equal(t, time.Unix(now-5, 0).Add(MaxAge), sim.(pool.IPoolSimulatorWithExpiry).ExpiresAt())
 
 	_, err = pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(now - int64(MaxAge.Seconds()) - 5), Opts: staleCheck})
 	require.ErrorIs(t, err, ErrStalePrice)
@@ -505,8 +506,9 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 	_, err = pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(0), Opts: staleCheck})
 	require.ErrorIs(t, err, ErrStalePrice)
 
-	_, err = pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(0)})
+	sim, err = pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(0)})
 	require.NoError(t, err)
+	require.True(t, sim.(pool.IPoolSimulatorWithExpiry).ExpiresAt().IsZero(), "indexing never expires")
 }
 
 // Surge fees (nabla-integration-reference ts/swapLogic.test.ts): the in-fee cuts amountIn before the input

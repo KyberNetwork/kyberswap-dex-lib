@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -267,6 +268,18 @@ func TestSimulatorRejectsMalformedCurve(t *testing.T) {
 	p.Extra = `{"l":[[[null,"1"]],null]}`
 	_, err := NewPoolSimulatorWith(p, math.MaxInt64)
 	require.Error(t, err)
+}
+
+func TestSimulatorExpiry(t *testing.T) {
+	p := testEntity()
+	p.Timestamp = time.Now().Unix()
+	sim, err := NewPoolSimulatorWith(p, MaxAge)
+	require.NoError(t, err)
+	require.Equal(t, time.Unix(p.Timestamp, 0).Add(MaxAge), sim.ExpiresAt())
+	require.Equal(t, sim.ExpiresAt(), sim.CloneState().(*PoolSimulator).ExpiresAt(), "clones keep the expiry")
+	sim, err = NewPoolSimulatorWith(p, math.MaxInt64)
+	require.NoError(t, err)
+	require.True(t, sim.ExpiresAt().IsZero(), "indexing never expires")
 }
 
 func TestSimulatorSplitAndClone(t *testing.T) {
