@@ -6,6 +6,7 @@ import (
 	uniswapv3uint256_entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	uniswapv3_entities "github.com/daoleno/uniswapv3-sdk/entities"
 
+	deli "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/deli"
 	few "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/few"
 	pkg_source_gmx "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/gmx"
 	pkg_source_gmxglp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/gmx-glp"
@@ -27,6 +28,8 @@ func init() {
 	// ETH pools that do not themselves use a Few wrapper.
 	mustNotError(msgpack.RegisterConcreteType(few.TokenWrapper{}))
 	mustNotError(msgpack.RegisterConcreteType(&few.TokenWrapper{}))
+	// The generator registers only a hook package's Hook.
+	mustNotError(msgpack.RegisterConcreteType(&deli.ConstantProductHook{}))
 	mustNotError(msgpack.RegisterConcreteType(&pkg_source_gmx.FastPriceFeedV1{}))
 	mustNotError(msgpack.RegisterConcreteType(&pkg_source_gmx.FastPriceFeedV2{}))
 
