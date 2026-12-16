@@ -1,0 +1,414 @@
+[
+ {
+  "name": "fresh-at-price",
+  "pool": {
+   "address": "0x079a6a5ec2aa0afd371fd5a4eaf55b7153d85c249be6f15087a804193087e1a1",
+   "swapFee": 500,
+   "exchange": "uniswap-v4-xtrahype",
+   "type": "uniswap-v4",
+   "timestamp": 1797000000,
+   "reserves": [
+    "1000000000000000",
+    "100000000000000000000000"
+   ],
+   "tokens": [
+    {
+     "address": "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
+     "decimals": 6,
+     "swappable": true
+    },
+    {
+     "address": "0xba876237b0f021a6c6d852d6c26e107997cc5e81",
+     "decimals": 18,
+     "swappable": true
+    }
+   ],
+   "extra": "{\"liquidity\":2700100000000000000,\"sqrtPriceX96\":13897539057619219886405627032210308,\"tickSpacing\":10,\"tick\":241509,\"ticks\":[{\"index\":-887270,\"liquidityGross\":100000000000000,\"liquidityNet\":100000000000000},{\"index\":239500,\"liquidityGross\":200000000000000000,\"liquidityNet\":200000000000000000},{\"index\":241200,\"liquidityGross\":1000000000000000000,\"liquidityNet\":1000000000000000000},{\"index\":241440,\"liquidityGross\":1500000000000000000,\"liquidityNet\":1500000000000000000},{\"index\":241540,\"liquidityGross\":1500000000000000000,\"liquidityNet\":-1500000000000000000},{\"index\":241750,\"liquidityGross\":1000000000000000000,\"liquidityNet\":-1000000000000000000},{\"index\":242000,\"liquidityGross\":500000000000000000,\"liquidityNet\":500000000000000000},{\"index\":243000,\"liquidityGross\":500000000000000000,\"liquidityNet\":-500000000000000000},{\"index\":243500,\"liquidityGross\":200000000000000000,\"liquidityNet\":-200000000000000000},{\"index\":887270,\"liquidityGross\":100000000000000,\"liquidityNet\":-100000000000000}],\"hX\":{\"l\":true,\"b\":500,\"s\":3000,\"m\":30000,\"dt\":1000,\"dm\":500,\"t0\":\"50000000000\",\"t1\":\"1500000000000000000000\",\"o\":true,\"p\":\"1000000000\",\"r\":\"30769230769230769230\",\"e\":1797000290}}",
+   "staticExtra": "{\"0x0\":[false,false],\"fee\":8388608,\"tS\":10,\"hooks\":\"0xa38bd13327a704cf2e48f7b2b27d6a7a20e42080\",\"uR\":\"0x0000000000000000000000000000000000000000\",\"pm2\":\"0x0000000000000000000000000000000000000000\",\"mc3\":\"0xca11bde05977b3631167028862be2a173976ca11\"}",
+   "blockNumber": 1
+  },
+  "quotes": [
+   {
+    "zeroForOne": true,
+    "amountIn": "1000000",
+    "amountOut": "30753844156926099",
+    "fee": 500
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "50000000000000000",
+    "amountOut": "1624187",
+    "fee": 500
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "250000000",
+    "amountOut": "7688336732976036088",
+    "fee": 500
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "8000000000000000000",
+    "amountOut": "259865612",
+    "fee": 500
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "10000000000",
+    "amountOut": "307338899100716099819",
+    "fee": 500
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "300000000000000000000",
+    "amountOut": "9738959356",
+    "fee": 500
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "49999000000",
+    "amountOut": "1532685607752997909164",
+    "fee": 500
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "1499000000000000000000",
+    "amountOut": "48487317885",
+    "fee": 500
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "50000000000",
+    "amountOut": "1528894830992251302710",
+    "fee": 3000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "1500000000000000000000",
+    "amountOut": "48398853908",
+    "fee": 3000
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "120000000000",
+    "amountOut": "3642293649233560940185",
+    "fee": 3000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "3000000000000000000000",
+    "amountOut": "96159488058",
+    "fee": 3000
+   }
+  ]
+ },
+ {
+  "name": "fresh-reference-below",
+  "pool": {
+   "address": "0x079a6a5ec2aa0afd371fd5a4eaf55b7153d85c249be6f15087a804193087e1a1",
+   "swapFee": 500,
+   "exchange": "uniswap-v4-xtrahype",
+   "type": "uniswap-v4",
+   "timestamp": 1797000100,
+   "reserves": [
+    "1000000000000000",
+    "100000000000000000000000"
+   ],
+   "tokens": [
+    {
+     "address": "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
+     "decimals": 6,
+     "swappable": true
+    },
+    {
+     "address": "0xba876237b0f021a6c6d852d6c26e107997cc5e81",
+     "decimals": 18,
+     "swappable": true
+    }
+   ],
+   "extra": "{\"liquidity\":2700100000000000000,\"sqrtPriceX96\":13897539057619219886405627032210308,\"tickSpacing\":10,\"tick\":241509,\"ticks\":[{\"index\":-887270,\"liquidityGross\":100000000000000,\"liquidityNet\":100000000000000},{\"index\":239500,\"liquidityGross\":200000000000000000,\"liquidityNet\":200000000000000000},{\"index\":241200,\"liquidityGross\":1000000000000000000,\"liquidityNet\":1000000000000000000},{\"index\":241440,\"liquidityGross\":1500000000000000000,\"liquidityNet\":1500000000000000000},{\"index\":241540,\"liquidityGross\":1500000000000000000,\"liquidityNet\":-1500000000000000000},{\"index\":241750,\"liquidityGross\":1000000000000000000,\"liquidityNet\":-1000000000000000000},{\"index\":242000,\"liquidityGross\":500000000000000000,\"liquidityNet\":500000000000000000},{\"index\":243000,\"liquidityGross\":500000000000000000,\"liquidityNet\":-500000000000000000},{\"index\":243500,\"liquidityGross\":200000000000000000,\"liquidityNet\":-200000000000000000},{\"index\":887270,\"liquidityGross\":100000000000000,\"liquidityNet\":-100000000000000}],\"hX\":{\"l\":true,\"b\":500,\"s\":3000,\"m\":30000,\"dt\":1000,\"dm\":500,\"t0\":\"50000000000\",\"t1\":\"1500000000000000000000\",\"o\":true,\"p\":\"1000000000\",\"r\":\"31250000000000000000\",\"e\":1797000395}}",
+   "staticExtra": "{\"0x0\":[false,false],\"fee\":8388608,\"tS\":10,\"hooks\":\"0xa38bd13327a704cf2e48f7b2b27d6a7a20e42080\",\"uR\":\"0x0000000000000000000000000000000000000000\",\"pm2\":\"0x0000000000000000000000000000000000000000\",\"mc3\":\"0xca11bde05977b3631167028862be2a173976ca11\"}",
+   "blockNumber": 1
+  },
+  "quotes": [
+   {
+    "zeroForOne": true,
+    "amountIn": "1000000",
+    "amountOut": "30753844156926099",
+    "fee": 500
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "50000000000000000",
+    "amountOut": "1599188",
+    "fee": 15884
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "250000000",
+    "amountOut": "7688336732976036088",
+    "fee": 500
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "8000000000000000000",
+    "amountOut": "255865906",
+    "fee": 15884
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "10000000000",
+    "amountOut": "307338899100716099819",
+    "fee": 500
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "300000000000000000000",
+    "amountOut": "9589153636",
+    "fee": 15884
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "49999000000",
+    "amountOut": "1532685607752997909164",
+    "fee": 500
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "1499000000000000000000",
+    "amountOut": "47745551072",
+    "fee": 15884
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "50000000000",
+    "amountOut": "1528894830992251302710",
+    "fee": 3000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "1500000000000000000000",
+    "amountOut": "47777209409",
+    "fee": 15884
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "120000000000",
+    "amountOut": "3642293649233560940185",
+    "fee": 3000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "3000000000000000000000",
+    "amountOut": "94935358321",
+    "fee": 15884
+   }
+  ]
+ },
+ {
+  "name": "fresh-reference-above",
+  "pool": {
+   "address": "0x079a6a5ec2aa0afd371fd5a4eaf55b7153d85c249be6f15087a804193087e1a1",
+   "swapFee": 500,
+   "exchange": "uniswap-v4-xtrahype",
+   "type": "uniswap-v4",
+   "timestamp": 1797000200,
+   "reserves": [
+    "1000000000000000",
+    "100000000000000000000000"
+   ],
+   "tokens": [
+    {
+     "address": "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
+     "decimals": 6,
+     "swappable": true
+    },
+    {
+     "address": "0xba876237b0f021a6c6d852d6c26e107997cc5e81",
+     "decimals": 18,
+     "swappable": true
+    }
+   ],
+   "extra": "{\"liquidity\":2700100000000000000,\"sqrtPriceX96\":13897539057619219886405627032210308,\"tickSpacing\":10,\"tick\":241509,\"ticks\":[{\"index\":-887270,\"liquidityGross\":100000000000000,\"liquidityNet\":100000000000000},{\"index\":239500,\"liquidityGross\":200000000000000000,\"liquidityNet\":200000000000000000},{\"index\":241200,\"liquidityGross\":1000000000000000000,\"liquidityNet\":1000000000000000000},{\"index\":241440,\"liquidityGross\":1500000000000000000,\"liquidityNet\":1500000000000000000},{\"index\":241540,\"liquidityGross\":1500000000000000000,\"liquidityNet\":-1500000000000000000},{\"index\":241750,\"liquidityGross\":1000000000000000000,\"liquidityNet\":-1000000000000000000},{\"index\":242000,\"liquidityGross\":500000000000000000,\"liquidityNet\":500000000000000000},{\"index\":243000,\"liquidityGross\":500000000000000000,\"liquidityNet\":-500000000000000000},{\"index\":243500,\"liquidityGross\":200000000000000000,\"liquidityNet\":-200000000000000000},{\"index\":887270,\"liquidityGross\":100000000000000,\"liquidityNet\":-100000000000000}],\"hX\":{\"l\":true,\"b\":500,\"s\":3000,\"m\":30000,\"dt\":1000,\"dm\":500,\"t0\":\"50000000000\",\"t1\":\"1500000000000000000000\",\"o\":true,\"p\":\"1000000000\",\"r\":\"30120481927710843373\",\"e\":1797000495}}",
+   "staticExtra": "{\"0x0\":[false,false],\"fee\":8388608,\"tS\":10,\"hooks\":\"0xa38bd13327a704cf2e48f7b2b27d6a7a20e42080\",\"uR\":\"0x0000000000000000000000000000000000000000\",\"pm2\":\"0x0000000000000000000000000000000000000000\",\"mc3\":\"0xca11bde05977b3631167028862be2a173976ca11\"}",
+   "blockNumber": 1
+  },
+  "quotes": [
+   {
+    "zeroForOne": true,
+    "amountIn": "1000000",
+    "amountOut": "30091136549753494",
+    "fee": 22038
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "50000000000000000",
+    "amountOut": "1624187",
+    "fee": 500
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "250000000",
+    "amountOut": "7522665130714429356",
+    "fee": 22038
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "8000000000000000000",
+    "amountOut": "259865612",
+    "fee": 500
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "10000000000",
+    "amountOut": "300720327491218336977",
+    "fee": 22038
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "300000000000000000000",
+    "amountOut": "9738959356",
+    "fee": 500
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "49999000000",
+    "amountOut": "1499762694128829377169",
+    "fee": 22038
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "1499000000000000000000",
+    "amountOut": "48487317885",
+    "fee": 500
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "50000000000",
+    "amountOut": "1499792594997795738882",
+    "fee": 22038
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "1500000000000000000000",
+    "amountOut": "48398853908",
+    "fee": 3000
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "120000000000",
+    "amountOut": "3573784705434941698217",
+    "fee": 22038
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "3000000000000000000000",
+    "amountOut": "96159488058",
+    "fee": 3000
+   }
+  ]
+ },
+ {
+  "name": "stale",
+  "pool": {
+   "address": "0x079a6a5ec2aa0afd371fd5a4eaf55b7153d85c249be6f15087a804193087e1a1",
+   "swapFee": 500,
+   "exchange": "uniswap-v4-xtrahype",
+   "type": "uniswap-v4",
+   "timestamp": 1797000600,
+   "reserves": [
+    "1000000000000000",
+    "100000000000000000000000"
+   ],
+   "tokens": [
+    {
+     "address": "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
+     "decimals": 6,
+     "swappable": true
+    },
+    {
+     "address": "0xba876237b0f021a6c6d852d6c26e107997cc5e81",
+     "decimals": 18,
+     "swappable": true
+    }
+   ],
+   "extra": "{\"liquidity\":2700100000000000000,\"sqrtPriceX96\":13897539057619219886405627032210308,\"tickSpacing\":10,\"tick\":241509,\"ticks\":[{\"index\":-887270,\"liquidityGross\":100000000000000,\"liquidityNet\":100000000000000},{\"index\":239500,\"liquidityGross\":200000000000000000,\"liquidityNet\":200000000000000000},{\"index\":241200,\"liquidityGross\":1000000000000000000,\"liquidityNet\":1000000000000000000},{\"index\":241440,\"liquidityGross\":1500000000000000000,\"liquidityNet\":1500000000000000000},{\"index\":241540,\"liquidityGross\":1500000000000000000,\"liquidityNet\":-1500000000000000000},{\"index\":241750,\"liquidityGross\":1000000000000000000,\"liquidityNet\":-1000000000000000000},{\"index\":242000,\"liquidityGross\":500000000000000000,\"liquidityNet\":500000000000000000},{\"index\":243000,\"liquidityGross\":500000000000000000,\"liquidityNet\":-500000000000000000},{\"index\":243500,\"liquidityGross\":200000000000000000,\"liquidityNet\":-200000000000000000},{\"index\":887270,\"liquidityGross\":100000000000000,\"liquidityNet\":-100000000000000}],\"hX\":{\"l\":true,\"b\":500,\"s\":3000,\"m\":30000,\"dt\":1000,\"dm\":500,\"t0\":\"50000000000\",\"t1\":\"1500000000000000000000\",\"o\":true,\"p\":\"1000000000\"}}",
+   "staticExtra": "{\"0x0\":[false,false],\"fee\":8388608,\"tS\":10,\"hooks\":\"0xa38bd13327a704cf2e48f7b2b27d6a7a20e42080\",\"uR\":\"0x0000000000000000000000000000000000000000\",\"pm2\":\"0x0000000000000000000000000000000000000000\",\"mc3\":\"0xca11bde05977b3631167028862be2a173976ca11\"}",
+   "blockNumber": 1
+  },
+  "quotes": [
+   {
+    "zeroForOne": true,
+    "amountIn": "1000000",
+    "amountOut": "29846151965371451",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "50000000000000000",
+    "amountOut": "1576249",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "250000000",
+    "amountOut": "7461420914483222444",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "8000000000000000000",
+    "amountOut": "252195867",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "10000000000",
+    "amountOut": "298273578654802854874",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "300000000000000000000",
+    "amountOut": "9451692831",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "49999000000",
+    "amountOut": "1487590845432488643003",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "1499000000000000000000",
+    "amountOut": "47064780866",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "50000000000",
+    "amountOut": "1487620504395121097677",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "1500000000000000000000",
+    "amountOut": "47095991345",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": true,
+    "amountIn": "120000000000",
+    "amountOut": "3545119756129509220409",
+    "fee": 30000
+   },
+   {
+    "zeroForOne": false,
+    "amountIn": "3000000000000000000000",
+    "amountOut": "93591736762",
+    "fee": 30000
+   }
+  ]
+ }
+]

@@ -1,0 +1,38 @@
+[
+  {
+    "type": "function",
+    "name": "quote",
+    "stateMutability": "view",
+    "inputs": [
+      { "name": "tokenIn", "type": "address" },
+      { "name": "tokenOut", "type": "address" },
+      { "name": "amountIn", "type": "uint256" }
+    ],
+    "outputs": [{ "name": "", "type": "uint256" }]
+  },
+  {
+    "type": "function",
+    "name": "priceTime",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "uint64" }]
+  },
+  {
+    "type": "function",
+    "name": "maxAge",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "uint32" }]
+  },
+  {
+    "type": "event",
+    "name": "Recorded",
+    "anonymous": false,
+    "inputs": [
+      { "name": "seq", "type": "uint64", "indexed": true },
+      { "name": "px", "type": "uint64", "indexed": false },
+      { "name": "time", "type": "uint64", "indexed": false },
+      { "name": "settled", "type": "bool", "indexed": false }
+    ]
+  }
+]
