@@ -27,7 +27,7 @@ The executor runs `executeSpireProp` with `abi.encode(vault, base)`: it approves
 ## Validation
 
 ```sh
-go test ./pkg/liquidity-source/spire-prop ./pkg/msgpack/... ./pkg/pooltypes
+go test ./pkg/liquidity-source/spire-prop ./pkg/pooltypes
 SPIRE_RPC_URL=<Base RPC> SPIRE_FIXTURE_PATH=$PWD/pkg/liquidity-source/spire-prop/testdata/base-fixture.json \
   go test -tags integration ./pkg/liquidity-source/spire-prop -run TestLiveParity -v
 ```

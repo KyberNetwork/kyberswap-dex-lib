@@ -1,14 +1,12 @@
 package nemoprop
 
 import (
-	"bytes"
 	"errors"
 	"maps"
 	"math/big"
 	"testing"
 	"time"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,28 +64,6 @@ func TestPoolSimulator_QuotesPoolStateLadders(t *testing.T) {
 	assert.Equal(t, int64(500), out.Int64())
 	assert.Equal(t, pool.MetaInfo{ApprovalAddress: hexAddr(testProxy), BlockNumber: 1001}, sim.GetMetaInfo("", ""))
 	assert.Equal(t, int64(defaultGas), sim.Gas)
-}
-
-// Routers decode cached simulators; a decoded one quotes the same, with no
-// connection or other live handle to restore.
-func TestPoolSimulator_MsgpackRoundTrip(t *testing.T) {
-	t.Parallel()
-	sim := newSim(t, pooledState(t, linearLadders(2, 0.5), reserves1e9, 0, 1000, 5000, 10))
-
-	require.NoError(t, msgpack.RegisterConcreteType(&PoolSimulator{}))
-	var buf bytes.Buffer
-	en := msgpack.NewEncoder(&buf)
-	en.IncludeUnexported(true)
-	en.SetForceAsArray(true)
-	require.NoError(t, en.Encode(map[string]pool.IPoolSim{"p": sim}))
-
-	de := msgpack.NewDecoder(&buf)
-	de.IncludeUnexported(true)
-	de.SetForceAsArray(true)
-	var decoded map[string]pool.IPoolSim
-	require.NoError(t, de.Decode(&decoded))
-	assert.Equal(t, int64(2000), quote1000(decoded["p"]))
-	assert.Equal(t, sim.GetMetaInfo("", ""), decoded["p"].GetMetaInfo("", ""))
 }
 
 // Past the fresh window a snapshot's outputs decay at DecayBps per second,

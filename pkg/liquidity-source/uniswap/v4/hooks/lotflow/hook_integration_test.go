@@ -1,10 +1,8 @@
 package lotflow
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -12,7 +10,6 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
-	wire "github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/holiman/uint256"
@@ -34,39 +31,6 @@ func integrationHook(t *testing.T, path string) (*Hook, *Case) {
 	h := hookOf(t, c, marketOf(t, c))
 	h.TrackedAt = time.Now().Unix()
 	return h, c
-}
-
-func TestHookIntegrationMsgpackMarket(t *testing.T) {
-	for _, path := range []string{"testdata/fixtures/navjit2-buy-1kusd.json", "testdata/mq/mq-buy-1kusd.json"} {
-		h, c := integrationHook(t, path)
-		if m := h.Market.Mq; m != nil {
-			// an RPC-tracked market carries lazy observation loaders; they must not reach the wire
-			fetch := func(int) (Observation, error) { return Observation{}, errors.New("not on the wire") }
-			m.ConvTwap.Fetch = fetch
-			for i := range h.Market.Constituents {
-				if q := h.Market.Constituents[i].Mq; q != nil && q.Twap != nil {
-					q.Twap.Fetch = fetch
-				}
-			}
-		}
-		var buf bytes.Buffer
-		en := wire.NewEncoder(&buf)
-		en.IncludeUnexported(true)
-		en.SetForceAsArray(true)
-		require.NoError(t, en.Encode(h.Extra), path)
-		de := wire.NewDecoder(&buf)
-		de.IncludeUnexported(true)
-		de.SetForceAsArray(true)
-		var back Extra
-		require.NoError(t, de.Decode(&back), path)
-		got, err := (&Hook{Extra: back}).BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true,
-			ZeroForOne: c.Input.ZeroForOne, AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())})
-		require.NoError(t, err, path)
-		want, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true,
-			ZeroForOne: c.Input.ZeroForOne, AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())})
-		require.NoError(t, err, path)
-		require.Equal(t, want.DeltaUnspecified, got.DeltaUnspecified, path)
-	}
 }
 
 func integrationPool(t *testing.T, h *Hook) entity.Pool {
@@ -102,17 +66,6 @@ func integrationPool(t *testing.T, h *Hook) entity.Pool {
 	return entity.Pool{Address: "0x0000000000000000000000000000000000000000000000000000000000000017",
 		Exchange: Exchange, Type: uniswapv4.DexType, Tokens: tokens, Reserves: reserves,
 		Extra: string(extra), StaticExtra: string(static)}
-}
-
-// FixturePoolForTest exposes the test-only fixture builder to the external serialization test.
-func FixturePoolForTest(t *testing.T, mq bool) entity.Pool {
-	t.Helper()
-	path := "testdata/a5/amznaapl-buy-1kusd-standing.json"
-	if mq {
-		path = "testdata/mq/mq-buy-1kusd.json"
-	}
-	h, _ := integrationHook(t, path)
-	return integrationPool(t, h)
 }
 
 func TestHookIntegrationPriceLimit(t *testing.T) {

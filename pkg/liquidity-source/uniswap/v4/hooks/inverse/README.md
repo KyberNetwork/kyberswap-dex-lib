@@ -102,7 +102,7 @@ calibration for the backend's actual executor.
 See [testdata/README.md](testdata/README.md) for pinned sources and reproduction.
 
 ```
-CI=true go test -race ./pkg/liquidity-source/uniswap/v4/... ./pkg/msgpack/...
+CI=true go test -race ./pkg/liquidity-source/uniswap/v4/...
 go test ./pkg/liquidity-source/uniswap/v4/hooks/inverse -run '^$' \
   -fuzz FuzzQuoteDoesNotMutate -fuzztime=30s
 ```
@@ -112,8 +112,7 @@ not a copy of the Go formula. Two additional cases come from mined Robinhood
 Universal Router buys and block-pinned RPC snapshots. They compare output and **every modeled post-swap field**,
 including LP fees, custody, native price/liquidity, index and rounding buffer.
 Tests also cover tracking failures, overrides, clone isolation, no mutation on
-quote failure, sequential v4 dispatch in both currency orderings and msgpack
-round trips.
+quote failure and sequential v4 dispatch in both currency orderings.
 
 The pinned source and artifact hashes match the reviewed release, and the actual
 runtime bytes (including all immutable arguments) were independently checked.

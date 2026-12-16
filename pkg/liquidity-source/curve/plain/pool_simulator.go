@@ -29,8 +29,8 @@ type PoolSimulator struct {
 	extra       Extra
 	staticExtra StaticExtra
 
-	dCache dCache       `msgpack:"-"` // D of the current state (d_cache.go); a decoded simulator solves D per quote
-	now    func() int64 `msgpack:"-"` // test clock; nil means time.Now
+	dCache dCache       // D of the current state (d_cache.go); when empty, D is solved per quote
+	now    func() int64 // test clock; nil means time.Now
 }
 
 var _ pool.IPoolSim = (*PoolSimulator)(nil)

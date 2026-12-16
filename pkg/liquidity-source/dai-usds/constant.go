@@ -12,6 +12,6 @@ const (
 	GasDaiToUsds int64 = 144433 // DAI (0x6b175474e89094c44da98b954eedeac495271d0f) -> USDS (0xdc035d45d973e3ec169d2276ddab16f1e407384f)
 	GasUsdsToDai int64 = 163472 // USDS -> DAI
 
-	// DefaultGas is only the value of the unused PoolSimulator.gas field, between the two directions.
+	// DefaultGas is the mean of the two directions. Quotes use GasDaiToUsds or GasUsdsToDai.
 	DefaultGas int64 = (GasDaiToUsds + GasUsdsToDai) / 2
 )

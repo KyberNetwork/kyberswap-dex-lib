@@ -17,7 +17,7 @@ type FeeUtilsV2 struct {
 	TaxBasisPoints     map[string]*big.Int `json:"taxBasisPoints"`
 	SwapFeeBasisPoints map[string]*big.Int `json:"swapFeeBasisPoints"`
 
-	Vault *Vault `json:"-" msgpack:"-"`
+	Vault *Vault `json:"-"`
 }
 
 func NewFeeUtilsV2() *FeeUtilsV2 {

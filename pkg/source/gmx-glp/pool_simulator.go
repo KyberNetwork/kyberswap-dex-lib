@@ -194,10 +194,3 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		BlockNumber:     p.Info.BlockNumber,
 	}
 }
-
-func (p *PoolSimulator) AfterMsgpackUnmarshal() error {
-	if p.vaultUtils != nil {
-		p.vaultUtils.vault = p.vault
-	}
-	return nil
-}

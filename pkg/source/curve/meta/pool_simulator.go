@@ -48,8 +48,8 @@ type PoolSimulator struct {
 	APrecision     *uint256.Int
 	gas            curve.Gas
 
-	dCache dCache       `msgpack:"-"` // own D of the current state (d_cache.go); a decoded simulator solves D per quote
-	now    func() int64 `msgpack:"-"` // test clock; nil means time.Now
+	dCache dCache       // own D of the current state (d_cache.go); when empty, D is solved per quote
+	now    func() int64 // test clock; nil means time.Now
 }
 
 var _ = pool.RegisterFactoryMeta(curve.PoolTypeMeta, NewPoolSimulator)

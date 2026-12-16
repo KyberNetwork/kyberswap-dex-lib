@@ -9,13 +9,12 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	boltprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bolt-prop"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-// The router stores simulators through msgpack; the pool address in the meta must survive it.
-func TestFactoryAndSerialization(t *testing.T) {
+// The registered factory builds a simulator that quotes and carries the pool address in its meta.
+func TestFactory(t *testing.T) {
 	factory := pool.Factory(boltprop.DexType)
 	require.NotNil(t, factory)
 	p := entity.Pool{
@@ -35,17 +34,8 @@ func TestFactoryAndSerialization(t *testing.T) {
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(150)},
 		TokenOut:      p.Tokens[1].Address,
 	}
-	want, err := testutil.QuoteOut(sim, q)
+	_, err = testutil.QuoteOut(sim, q)
 	require.NoError(t, err)
-
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	restored, err := msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
-	got, err := testutil.QuoteOut(restored[p.Address], q)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
-	require.Equal(t, sim.GetMetaInfo("", ""), restored[p.Address].GetMetaInfo("", ""))
 	require.Equal(t, boltprop.PoolMeta{BlockNumber: 7, Pool: "0x1111111111111111111111111111111111111111"},
-		restored[p.Address].GetMetaInfo("", ""))
+		sim.GetMetaInfo("", ""))
 }

@@ -3,7 +3,6 @@ package tickerdualpool
 import (
 	"testing"
 
-	wiremsgpack "github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -61,7 +60,7 @@ func TestPoolSnapshotQuoteAndUpdateAreIndependent(t *testing.T) {
 	require.Equal(t, otherQuote.SwapInfo.(Quote).NetOutput.Dec(), again.SwapInfo.(Quote).NetOutput.Dec())
 }
 
-func TestPoolSnapshotShortageSurvivesSerialization(t *testing.T) {
+func TestPoolSnapshotShortageIsRejected(t *testing.T) {
 	h := poolSnapshotFixture()
 	h.Reserves[0].Cash.SubUint64(h.Total0, 1)
 	before, err := json.Marshal(h.Snapshot)
@@ -78,13 +77,6 @@ func TestPoolSnapshotShortageSurvivesSerialization(t *testing.T) {
 	after, err := json.Marshal(h.Snapshot)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "rejected quotes must not mutate accounting state")
-
-	data, err := wiremsgpack.Marshal(h)
-	require.NoError(t, err)
-	var restored Hook
-	require.NoError(t, wiremsgpack.Unmarshal(data, &restored))
-	_, err = restored.BeforeSwap(snapshotSell())
-	require.ErrorIs(t, err, ErrVaultIlliquid, "saving and loading must preserve the pool's cash shortage")
 }
 
 func TestParentSimulatorUsesEachPoolSnapshot(t *testing.T) {

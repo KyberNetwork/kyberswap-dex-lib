@@ -184,8 +184,7 @@ that evaluates LOTFLOW many times pays roughly 100-300 times #1740's per-call co
 
 ```sh
 CI=1 go test ./pkg/liquidity-source/uniswap/v4/hooks/lotflow/... -count=1 -race
-CI=1 go test ./pkg/msgpack/... ./pkg/valueobject/... -count=1
-go generate ./pkg/msgpack/... && git diff --exit-code pkg/msgpack
+CI=1 go test ./pkg/valueobject/... -count=1
 LOTFLOW_RPC=https://rpc.mainnet.chain.robinhood.com/ \
   go test ./pkg/liquidity-source/uniswap/v4/hooks/lotflow/ -run '^(TestAdapterLive|TestLoaderEquivalenceLive)$' -count=1 -v
 go test ./pkg/liquidity-source/uniswap/v4/hooks/lotflow/ -run '^$' -fuzz '^FuzzHookFields$' -fuzztime 180s -fuzzminimizetime 2s
@@ -199,8 +198,8 @@ The offline suites replay the recorded fork fixtures in `testdata/` (base, seque
 and WETH-basket swaps) in raw units. The core keeps the recorded extreme-limit parity; the adapter
 may refuse some of those sizes at its buffered NAV limit, and the fixture test counts those refusals
 separately. Integration tests cover price-limit metadata, the spread guard, fresh reserves, invalid
-NAV, stale state, pinned reads, rejected overrides, clone independence under `-race`, WETH
-conversion-state updates and complete pool-simulator serialization through Kyber's msgpack registry.
+NAV, stale state, pinned reads, rejected overrides, clone independence under `-race` and WETH
+conversion-state updates.
 The fixtures sit in a nested module (`testdata/go.mod`) so they are not part of the dex-lib module,
 and are stored gzipped (`*.json.gz`, 3.6 MB instead of 20 MB); the loaders take the `.json` name and
 read the `.gz` beside it. `TestFixtureCorpusDigest` pins the case count per suite (85 base, 43 a5,

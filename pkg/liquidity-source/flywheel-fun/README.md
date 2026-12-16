@@ -46,5 +46,5 @@ volume matters: share parent markets as indexed base pools so every pool relinks
 ## Tests
 
 - 390 fee vectors from the frozen Solidity fee library; curve, simulator, tracker and lister tests; quote purity fuzzing (`-fuzz '^FuzzCompositeQuotePurity$'`).
-- Real replacement snapshots cover indexed V3/V4 bases, one/two native parents, shared liquidity, clone isolation and msgpack serialization.
+- Real replacement snapshots cover indexed V3/V4 bases, one/two native parents, shared liquidity and clone isolation.
 - `TestLocalForkQuoteExecutionParity` is opt-in: `testdata/runner/run-forks.cjs` (set `FLYWHEEL_RPC_URL`; an archive RPC and `FLYWHEEL_FORK_BLOCK` pin the fork) starts a local Anvil fork behind a read-only proxy and calls the settlement directly, as executeGeneric does (`buy`, `buyWithRefund` when `Refunds`, `sell`). Buy/sell outputs and refunds must match executed balance deltas exactly, including graduation refunds and one/two-parent routes. A test-only external-pool provider stands in for Kyber's pool service; production uses indexed base pools.
