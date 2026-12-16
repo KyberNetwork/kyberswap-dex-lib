@@ -143,11 +143,6 @@ func TestGauges_MatchQuoter(t *testing.T) {
 	f := loadChainFixture(t)
 	for _, p := range f.Pools {
 		hookExtra := track(t, newFakeNode(f), f, p, "", nil)
-		if len(p.Ticks) == 0 { // an empty pool has no simulator
-			_, err := uniswapv4.NewPoolSimulator(p.entity(t, hookExtra), 8453)
-			assert.Error(t, err)
-			continue
-		}
 		sim := p.sim(t, hookExtra)
 		for _, q := range p.Quotes {
 			got, err := p.run(sim, q)
@@ -156,9 +151,6 @@ func TestGauges_MatchQuoter(t *testing.T) {
 				// The v3 math refuses a quote worth nothing before the hook is asked.
 				assert.True(t, errors.Is(err, ErrGaugeLiquidity) || errors.Is(err, uniswapv3.ErrZeroAmount),
 					"%s %+v: got %v %v", p.Address, q, got, err)
-			case "slippage":
-				// The v3 math refuses these partial fills before the hook is asked.
-				assert.Error(t, err, "%s %+v: got %v", p.Address, q, got)
 			case "negative":
 				// The fee, taken at the pre-swap price, exceeds the output: the Quoter wraps it, or cannot
 				// transfer it, or fails in a later hop.

@@ -27,40 +27,35 @@ func TestHook_CalcAmtInInvertsExactIn(t *testing.T) {
 				wbltIn = 1
 			}
 			in, out := p.token(wbltIn), p.token(1-wbltIn)
-			exactIn := func(amount *uint256.Int) (*pool.CalcAmtOutResult, error) {
+			sell := func(sim *uniswapv4.PoolSimulator, amount *uint256.Int) (*pool.CalcAmtOutResult, error) {
 				return sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: in, Amount: *amount}, TokenOut: out})
 			}
-			for _, sell := range []string{"1000000000000000", "1234567890123456789", "100000000000000000000", drains} {
-				paid, errIn := exactIn(uint256.MustFromDecimal(sell))
-				if errIn != nil && hookExtra != "" { // the amount the pool pays without its gauges
-					var err error
-					sell := uint256.MustFromDecimal(sell)
-					if paid, err = p.sim(t, "").CalcAmtOut(pool.CalcAmtOutParams{
-						TokenAmountIn: pool.TokenAmt{Token: in, Amount: *sell}, TokenOut: out}); err != nil {
-						continue
-					}
-				} else if errIn != nil {
+			for _, amount := range []string{"1000000000000000", "1234567890123456789", "100000000000000000000", drains} {
+				label := p.Address[:10] + " sell " + amount
+				// What the pool pays without its gauges, so that the gauges may refuse it.
+				paid, err := sell(p.sim(t, ""), uint256.MustFromDecimal(amount))
+				if err != nil {
 					continue
 				}
 				want := paid.TokenAmountOut
 				got, err := sim.CalcAmtIn(pool.CalcAmtInParams{TokenAmountOut: *want, TokenIn: in})
-				if errIn != nil {
-					assert.ErrorIs(t, err, ErrGaugeLiquidity, "%s sell %s", p.Address[:10], sell)
+				if _, errIn := sell(sim, uint256.MustFromDecimal(amount)); errIn != nil {
+					assert.ErrorIs(t, err, ErrGaugeLiquidity, label)
 					refused++
 					continue
 				}
-				require.NoError(t, err, "%s sell %s", p.Address[:10], sell)
+				require.NoError(t, err, label)
 				quoted++
-				back, err := exactIn(&got.TokenAmountIn.Amount)
+				back, err := sell(sim, &got.TokenAmountIn.Amount)
 				require.NoError(t, err)
-				assert.False(t, back.TokenAmountOut.Amount.Lt(&want.Amount), "%s sell %s pays less", p.Address[:10], sell)
+				assert.False(t, back.TokenAmountOut.Amount.Lt(&want.Amount), label+" pays less")
 				assert.Equal(t, back.SwapInfo.(uniswapv4.SwapInfo).HookSwapInfo, got.SwapInfo.(uniswapv4.SwapInfo).HookSwapInfo)
-				if sell == drains {
+				if amount == drains {
 					continue
 				}
-				less, err := exactIn(new(uint256.Int).SubUint64(&got.TokenAmountIn.Amount, 1))
+				less, err := sell(sim, new(uint256.Int).SubUint64(&got.TokenAmountIn.Amount, 1))
 				require.NoError(t, err)
-				assert.True(t, less.TokenAmountOut.Amount.Lt(&want.Amount), "%s sell %s is not the smallest", p.Address[:10], sell)
+				assert.True(t, less.TokenAmountOut.Amount.Lt(&want.Amount), label+" is not the smallest")
 			}
 		}
 	}
