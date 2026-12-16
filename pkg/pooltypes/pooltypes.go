@@ -40,6 +40,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/brownfi"
 	btrprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/btr-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/caliberprop"
+	euclideanhub "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euclidean-hub"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/canonic"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/cap/cusd"
 	capricornpamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/capricorn-pamm"
@@ -423,6 +424,7 @@ type Types struct {
 	RingSwap                   string
 	PrimeETH                   string
 	CaliberProp                string
+	EuclideanHub               string
 	StaderETHx                 string
 	Feltir                     string
 	Flap                       string
@@ -703,6 +705,7 @@ var (
 		RingSwap:                   ringswap.DexType,
 		PrimeETH:                   primeeth.DexType,
 		CaliberProp:                caliberprop.DexType,
+		EuclideanHub:               euclideanhub.DexType,
 		StaderETHx:                 staderethx.DexType,
 		Feltir:                     feltir.DexType,
 		Flap:                       flap.DexType,
