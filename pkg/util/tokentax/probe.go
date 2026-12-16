@@ -52,9 +52,12 @@ const (
 	// 2 since a pair is sold to only once bought for real, and a sell measured on a few wei is dropped
 	// (coarse). A record without it drops its sell rate when read (TaxInfo.current, NewHandler).
 	CurrentProbeVersion = 2
-	// sellRounding is the probe contract's SELL_ROUNDING: it sells back a multiple of it of what it
-	// received, or all it received when that is less (see coarse).
+	// sellRounding is the probe contract's SELL_ROUNDING: it sells back a multiple of it of all but a
+	// 1/sellKeep part of what it received, or all of that part when it is less (see coarse).
 	sellRounding = 10_000
+	// sellKeep is the probe contract's SELL_KEEP: a 1/sellKeep part of what it received is not sold
+	// back, for a token refusing a sell of a seller's whole balance.
+	sellKeep = 100
 
 	statusMeasured     = 0
 	statusSellReverted = 1
@@ -198,19 +201,20 @@ func (r Request) retry(ctx context.Context, caller ephemeral.Caller,
 	return got
 }
 
-// coarse drops a sell rate the probe may have measured on fewer than sellRounding wei: all that a buy
-// of amount left it, under a buy tax near 100%. A token's own rounding on a few wei is not its rate
-// (10 wei sold at 9999 bps keep 1: 9000 bps). The least the buy left is amount*(1-buy) less half a
-// bps of amount, as the contract rounds the buy rate to the nearest. A dropped sell reads as one that
-// delivered nothing: untaxed, and the token doubtful, measured again with a larger amount (see
-// retry). A rate on sellRounding wei or more is within a bps of the token's.
+// coarse drops a sell rate the probe may have measured on fewer than sellRounding wei: all it sold
+// back of what a buy of amount left it, under a buy tax near 100%. A token's own rounding on a few
+// wei is not its rate (10 wei sold at 9999 bps keep 1: 9000 bps). The least the buy left is
+// amount*(1-buy) less half a bps of amount, as the contract rounds the buy rate to the nearest; of
+// that it sold back at least (sellKeep-1)/sellKeep. A dropped sell reads as one that delivered
+// nothing: untaxed, and the token doubtful, measured again with a larger amount (see retry). A rate
+// on sellRounding wei or more is within a bps of the token's.
 func coarse(tax taxEntry, amount *big.Int) taxEntry {
 	if !sold(tax) {
 		return tax
 	}
 	least := new(big.Int).Sub(bignumber.BasisPoint, tax.BuyBps) // 2*amount*(1-buy) - amount, in bps
-	least.Lsh(least, 1).Sub(least, bignumber.One).Mul(least, amount)
-	if least.Cmp(big.NewInt(2*sellRounding*10_000)) < 0 {
+	least.Lsh(least, 1).Sub(least, bignumber.One).Mul(least, amount).Mul(least, big.NewInt(sellKeep-1))
+	if least.Cmp(big.NewInt(2*sellRounding*10_000*sellKeep)) < 0 {
 		tax.SellBps = new(big.Int).Set(bignumber.BasisPoint)
 	}
 	return tax
