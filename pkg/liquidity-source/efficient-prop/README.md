@@ -300,23 +300,23 @@ every listing is read at the head and its window sampled by block overrides (Pri
 
 ## Config
 
-Every address is a config field with no default. A front on Ethereum, read through `/state`, with this build's front
-and its desk 1's contract as its deploy's address set gives them (they answer on chain from that deploy):
+Every address is a config field with no default. Fill every address and code hash below from the deployed contracts
+on chain (never from a deployment plan):
 
 ```json
 {
   "dexID": "efficient-prop",
   "chainID": 1,
   "inclusionAllowance": 1,
-  "approvedDesks": ["0x7B5E145257eCb84Aa35c748b9941df564750a1d0"],
+  "approvedDesks": ["TODO_FROM_DEPLOYED_CHAIN"],
   "fronts": [
     {
-      "address": "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
-      "doorFactory": "<door factory>",
+      "address": "TODO_FROM_DEPLOYED_CHAIN",
+      "doorFactory": "TODO_FROM_DEPLOYED_CHAIN",
       "layout": "builder",
-      "cellCodehash": "0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07",
-      "implementations": ["<the front's implementation>"],
-      "approvedSources": ["<price contract>"],
+      "cellCodehash": "TODO_FROM_DEPLOYED_CHAIN",
+      "implementations": ["TODO_FROM_DEPLOYED_CHAIN"],
+      "approvedSources": ["TODO_FROM_DEPLOYED_CHAIN"],
       "titan": {"urls": ["https://<api host>/v1/1/state"]},
       "listingGas": [{"listing": 1, "baseIn": "<measured>", "quoteIn": "<measured>"}]
     }
@@ -325,8 +325,9 @@ and its desk 1's contract as its deploy's address set gives them (they answer on
 ```
 
 The sample leaves `approvedDesksURL` out: it is added when the api serves the path, and until then `approvedDesks`
-rules. A desk's contract is the CREATE2 child of the front under its desk code hash (`deskCellOf`): desk 1's above is
-the front's at salt `(1 << 252) | 1` under `0x531dbe74…9e07`.
+rules. A desk's contract is the CREATE2 child of the front under its desk code hash (`deskCellOf`), at salt
+`(1 << 252) | desk` under the front's deployed `CELL_CODEHASH()`. Optional `feeDoorFactory` and `feeDoorGas` fields
+stay unset until a fee-door factory is deployed and measured.
 
 A front on Base, read at the head, names no `layout`, `cellCodehash` or `titan` (its desk code hash is the front's own
 answer, `0x1e9be167…1bc5`), and names the chain's millisecond-time predeploy:
