@@ -53,8 +53,11 @@ type Extra struct {
 	// BaseToken1 is whether the pair's base is token 1 (the pair word's bit 8 clear), which sets each direction's gas.
 	BaseToken1 bool `json:"base1,omitempty"`
 	// Past is whether the listing's pair is past its pool's hook pair (doorView's base index not 0 or quote index not
-	// 1), which with Builder picks each direction's class figure (gasOfClass).
+	// 1), which with PoolCodeVersion and Builder picks each direction's class figure (gasOfClass).
 	Past bool `json:"past,omitempty"`
+	// PoolCodeVersion is the listing pool's on-chain poolCodeVersion() read at the refresh block: keys class gas
+	// figures (gasOfClass). Zero (unread) or any unknown version fails closed unless explicit listing gas is set.
+	PoolCodeVersion uint32 `json:"poolCodeVersion,omitempty"`
 	// Builder is whether the listing's front is read through /state (Config's Front.Titan, a builder chain's): its
 	// ladders hold for the answer's target block, and the next where it carries; its ValidUntil is that block's time
 	// less the inclusion allowance, so its Allowance is 0 (the allowance is AllowanceMs); and it is refreshed on the wall

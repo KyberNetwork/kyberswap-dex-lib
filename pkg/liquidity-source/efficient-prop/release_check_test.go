@@ -21,18 +21,22 @@ func TestReleaseCheckGasClassesMeasured(t *testing.T) {
 		t.Skip("set RELEASE_CHECK=1 to enforce measured gas classes before release")
 	}
 
+	cur, hasCur := classGasByPoolVersion[poolCodeVersionCurrent]
+	require.True(t, hasCur, "release blocker: classGasByPoolVersion missing current poolCodeVersion %d",
+		poolCodeVersionCurrent)
+
 	classes := []struct {
 		name string
 		gas  int64
 	}{
-		{"gasStorageHookBaseIn", gasStorageHookBaseIn},
-		{"gasStorageHookQuoteIn", gasStorageHookQuoteIn},
-		{"gasStoragePastBaseIn", gasStoragePastBaseIn},
-		{"gasStoragePastQuoteIn", gasStoragePastQuoteIn},
-		{"gasBuilderHookBaseIn", gasBuilderHookBaseIn},
-		{"gasBuilderHookQuoteIn", gasBuilderHookQuoteIn},
-		{"gasBuilderPastBaseIn", gasBuilderPastBaseIn},
-		{"gasBuilderPastQuoteIn", gasBuilderPastQuoteIn},
+		{"storageHookBaseIn", cur.storageHookBaseIn},
+		{"storageHookQuoteIn", cur.storageHookQuoteIn},
+		{"storagePastBaseIn", cur.storagePastBaseIn},
+		{"storagePastQuoteIn", cur.storagePastQuoteIn},
+		{"builderHookBaseIn", cur.builderHookBaseIn},
+		{"builderHookQuoteIn", cur.builderHookQuoteIn},
+		{"builderPastBaseIn", cur.builderPastBaseIn},
+		{"builderPastQuoteIn", cur.builderPastQuoteIn},
 		{"gasFeeDoor", gasFeeDoor},
 	}
 	for _, c := range classes {
@@ -41,10 +45,17 @@ func TestReleaseCheckGasClassesMeasured(t *testing.T) {
 
 	for _, builder := range []bool{false, true} {
 		for _, past := range []bool{false, true} {
-			baseIn, quoteIn, ok := gasOfClass(builder, past)
-			assert.True(t, ok, "release blocker: gasOfClass(builder=%v, past=%v) is unmeasured", builder, past)
-			assert.Positive(t, baseIn, "release blocker: gasOfClass(builder=%v, past=%v) baseIn <= 0", builder, past)
-			assert.Positive(t, quoteIn, "release blocker: gasOfClass(builder=%v, past=%v) quoteIn <= 0", builder, past)
+			baseIn, quoteIn, ok := gasOfClass(poolCodeVersionCurrent, builder, past)
+			assert.True(t, ok, "release blocker: gasOfClass(ver=%d, builder=%v, past=%v) is unmeasured",
+				poolCodeVersionCurrent, builder, past)
+			assert.Positive(t, baseIn, "release blocker: gasOfClass(ver=%d, builder=%v, past=%v) baseIn <= 0",
+				poolCodeVersionCurrent, builder, past)
+			assert.Positive(t, quoteIn, "release blocker: gasOfClass(ver=%d, builder=%v, past=%v) quoteIn <= 0",
+				poolCodeVersionCurrent, builder, past)
+			for _, unknown := range []uint32{0, poolCodeVersionCurrent + 1, 999} {
+				_, _, uok := gasOfClass(unknown, builder, past)
+				assert.False(t, uok, "unknown poolCodeVersion=%d must fail closed", unknown)
+			}
 		}
 	}
 

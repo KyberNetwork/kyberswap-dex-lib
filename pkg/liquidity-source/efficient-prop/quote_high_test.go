@@ -664,22 +664,44 @@ func TestOneFillADirectionARoute(t *testing.T) {
 	assert.ErrorIs(t, err, ErrSecondFill, "no second fill in a route")
 }
 
-// The class figures are placeholders, none measured (constant.go): every class refuses, a state with no figure of its
-// own is refused, and one with the listing's own figures (Front.ListingGas) is charged them.
+// The class figures are keyed on poolCodeVersion() and are placeholders, none measured (constant.go): every class
+// refuses, unknown versions fail closed, a state with no figure of its own is refused, and one with the listing's own
+// figures (Front.ListingGas) is charged them.
 func TestOnlyMeasuredGasIsCharged(t *testing.T) {
-	for _, builder := range []bool{false, true} {
-		for _, past := range []bool{false, true} {
-			_, _, ok := gasOfClass(builder, past)
-			assert.False(t, ok, "no class is measured yet: builder %v, past %v", builder, past)
+	for _, ver := range []uint32{0, 1, 2, poolCodeVersionCurrent, poolCodeVersionCurrent + 1, 99} {
+		for _, builder := range []bool{false, true} {
+			for _, past := range []bool{false, true} {
+				_, _, ok := gasOfClass(ver, builder, past)
+				assert.False(t, ok, "unmeasured or unknown poolCodeVersion=%d: builder %v, past %v", ver, builder, past)
+			}
 		}
 	}
-	_, err := qhSim(t, Extra{Ladders: simLadders()})
+	_, err := qhSim(t, Extra{Ladders: simLadders(), PoolCodeVersion: poolCodeVersionCurrent})
 	assert.ErrorIs(t, err, ErrInvalidState, "no figure, no quote")
-	sim, err := qhSim(t, Extra{Ladders: simLadders(), Gas: &[2]int64{161_000, 152_000}})
+	_, err = qhSim(t, Extra{Ladders: simLadders(), PoolCodeVersion: 99})
+	assert.ErrorIs(t, err, ErrInvalidState, "unknown poolCodeVersion fails closed")
+	sim, err := qhSim(t, Extra{Ladders: simLadders(), PoolCodeVersion: poolCodeVersionCurrent, Gas: &[2]int64{161_000, 152_000}})
 	require.NoError(t, err)
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(161_000), res.Gas, "the listing's own figure, the base in")
+
+	// When the current poolCodeVersion has measured class figures, only that version quotes by class; unknown versions
+	// still fail closed.
+	saved := classGasByPoolVersion[poolCodeVersionCurrent]
+	t.Cleanup(func() { classGasByPoolVersion[poolCodeVersionCurrent] = saved })
+	classGasByPoolVersion[poolCodeVersionCurrent] = classGasTable{
+		builderHookBaseIn:  111_000,
+		builderHookQuoteIn: 112_000,
+	}
+	bIn, qIn, ok := gasOfClass(poolCodeVersionCurrent, true, false)
+	assert.True(t, ok)
+	assert.Equal(t, int64(111_000), bIn)
+	assert.Equal(t, int64(112_000), qIn)
+	_, _, unknownOK := gasOfClass(poolCodeVersionCurrent+1, true, false)
+	assert.False(t, unknownOK, "unknown poolCodeVersion must fail closed even when current version is measured")
+	_, _, zeroOK := gasOfClass(0, true, false)
+	assert.False(t, zeroOK, "zero/unread poolCodeVersion must fail closed")
 }
 
 // A side with nothing left is asked nothing (askInputs.sizes): the bid's 300 units sold past

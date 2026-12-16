@@ -119,3 +119,16 @@ func unpackUint(a *abi.ABI, method string, ret []byte) *big.Int {
 	v, _ := vals[0].(*big.Int)
 	return v
 }
+
+// unpackUint32 is a call's one uint32 answer; 0 where it reverted or answered something else.
+func unpackUint32(a *abi.ABI, method string, ret []byte) uint32 {
+	if ret == nil {
+		return 0
+	}
+	vals, err := a.Methods[method].Outputs.Unpack(ret)
+	if err != nil || len(vals) == 0 {
+		return 0
+	}
+	v, _ := vals[0].(uint32)
+	return v
+}

@@ -97,8 +97,8 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, err
 	}
 	// a listing's gas: its own figures where its front's config names them (Extra.Gas), its credit figures where it
-	// has a credit mode (below), else its class's
-	baseIn, quoteIn, ok := gasOfClass(extra.Builder, extra.Past)
+	// has a credit mode (below), else its class's (keyed on the pool's on-chain poolCodeVersion())
+	baseIn, quoteIn, ok := gasOfClass(extra.PoolCodeVersion, extra.Builder, extra.Past)
 	if g := extra.Gas; g != nil {
 		if g[0] <= 0 || g[1] <= 0 {
 			return nil, ErrInvalidState
@@ -417,19 +417,25 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	}
 }
 
-// gasOfClass is a listing's class figures, by its front's build (builder: read through /state) and whether its pair is
-// past its pool's hook pair: ok only where both were measured (constant.go), none yet. A listing of a class with no
-// figure is quoted only with figures of its own (Front.ListingGas, Front.CreditListings).
-func gasOfClass(builder, past bool) (baseIn, quoteIn int64, ok bool) {
+// gasOfClass is a listing's class figures, keyed on its pool's on-chain poolCodeVersion(), its front's build
+// (builder: read through /state), and whether its pair is past its pool's hook pair: ok only where the pool version
+// is known and both figures were measured (constant.go). Fails closed: an unknown or unread (0) poolCodeVersion, or
+// any unmeasured class, returns ok=false, so the listing is quoted only with figures of its own (Front.ListingGas,
+// Front.CreditListings).
+func gasOfClass(poolCodeVersion uint32, builder, past bool) (baseIn, quoteIn int64, ok bool) {
+	t, known := classGasByPoolVersion[poolCodeVersion]
+	if !known {
+		return 0, 0, false
+	}
 	switch {
 	case builder && past:
-		baseIn, quoteIn = gasBuilderPastBaseIn, gasBuilderPastQuoteIn
+		baseIn, quoteIn = t.builderPastBaseIn, t.builderPastQuoteIn
 	case builder:
-		baseIn, quoteIn = gasBuilderHookBaseIn, gasBuilderHookQuoteIn
+		baseIn, quoteIn = t.builderHookBaseIn, t.builderHookQuoteIn
 	case past:
-		baseIn, quoteIn = gasStoragePastBaseIn, gasStoragePastQuoteIn
+		baseIn, quoteIn = t.storagePastBaseIn, t.storagePastQuoteIn
 	default:
-		baseIn, quoteIn = gasStorageHookBaseIn, gasStorageHookQuoteIn
+		baseIn, quoteIn = t.storageHookBaseIn, t.storageHookQuoteIn
 	}
 	return baseIn, quoteIn, baseIn > 0 && quoteIn > 0
 }

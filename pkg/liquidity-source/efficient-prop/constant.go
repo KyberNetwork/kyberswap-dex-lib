@@ -13,27 +13,13 @@ import (
 const (
 	DexType = "efficient-prop"
 
-	// A listing's class figures, the gas a first fill adds to its transaction's receipt by its front's build (a storage
-	// build read at the head, Base; a builder build read through /state, Ethereum and BNB Chain) and the listing's place
-	// (on its pool's hook pair, or past it), with the base or the quote in: NOT YET MEASURED on this front's build. Each
-	// is a placeholder, and zero is unmeasured: a class whose figure is zero is quoted only where Front.ListingGas (or
-	// Front.CreditListings) names the listing with figures of its own (gasOfClass). Measure each (README, Execution and
-	// gas) as the least first fill of the class through the adapter (executeEfficientProp) and the front's own entries
-	// on a fork holding the front, the recipient holding the output token: the adapter call frame's gas less the refund
-	// the fill earns through Kyber's executor, which keeps one base unit of each token it has routed, plus
-	// dustRefundGap where the measuring caller held none of the input; the dearer of a PRINT and a WORD listing, since a
-	// figure under a fill's gas leaves its route's gas limit short. A gas limit is set from the gas before refunds, never
-	// from these (README, Gas limits). Each is filled from receipts of the deployed build, its release bytes on a fork
-	// holding the deployed front, never from a test or development build, whose code and gas differ.
-	gasStorageHookBaseIn  = 0 // MEASURE: storage build (Base), the pool's hook pair, the base in
-	gasStorageHookQuoteIn = 0 // MEASURE: storage build (Base), the pool's hook pair, the quote in
-	gasStoragePastBaseIn  = 0 // MEASURE: storage build (Base), past the hook pair, the base in
-	gasStoragePastQuoteIn = 0 // MEASURE: storage build (Base), past the hook pair, the quote in
-	gasBuilderHookBaseIn  = 0 // MEASURE: builder build (Ethereum), the pool's hook pair, the base in
-	gasBuilderHookQuoteIn = 0 // MEASURE: builder build (Ethereum), the pool's hook pair, the quote in
-	gasBuilderPastBaseIn  = 0 // MEASURE: builder build (Ethereum), past the hook pair, the base in
-	gasBuilderPastQuoteIn = 0 // MEASURE: builder build (Ethereum), past the hook pair, the quote in
-	gasFeeDoor            = 0 // MEASURE: extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front route
+	// poolCodeVersionCurrent is the on-chain poolCodeVersion() answered by the current pool build.
+	poolCodeVersionCurrent uint32 = 3
+
+	// gasFeeDoor is the extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front
+	// route: NOT YET MEASURED on the deployed build. Zero is unmeasured (stays behind a blank until deployed and
+	// measured from fork receipts).
+	gasFeeDoor = 0 // MEASURE: extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front route
 
 	// gasFirstOfInput is what a fill costs more where its pool holds none of the input token before it: the pool's
 	// balance of the token is then written from zero. The least difference measured, on the wstETH/WETH listing with
@@ -101,6 +87,45 @@ const (
 	// stored price lane holds a replaced print.
 	defaultHoldMs = 2_000
 )
+
+// classGasTable holds one poolCodeVersion()'s measured class gas figures: the gas a first fill adds to its
+// transaction's receipt by its front's build (a storage build read at the head, Base; a builder build read through
+// /state, Ethereum and BNB Chain) and the listing's place (on its pool's hook pair, or past it), with the base or the
+// quote in. Zero is unmeasured: a class whose figure is zero is quoted only where Front.ListingGas (or
+// Front.CreditListings) names the listing with figures of its own (gasOfClass). Measure each (README, Execution and
+// gas) as the least first fill of the class through the adapter (executeEfficientProp) and the front's own entries on
+// a fork holding the deployed front, the recipient holding the output token: the adapter call frame's gas less the
+// refund the fill earns through Kyber's executor, which keeps one base unit of each token it has routed, plus
+// dustRefundGap where the measuring caller held none of the input; the dearer of a PRINT and a WORD listing, since a
+// figure under a fill's gas leaves its route's gas limit short. A gas limit is set from the gas before refunds, never
+// from these (README, Gas limits). Each is filled from receipts of the deployed build, its release bytes on a fork
+// holding the deployed front, never from a test or development build, whose code and gas differ.
+type classGasTable struct {
+	storageHookBaseIn  int64
+	storageHookQuoteIn int64
+	storagePastBaseIn  int64
+	storagePastQuoteIn int64
+	builderHookBaseIn  int64
+	builderHookQuoteIn int64
+	builderPastBaseIn  int64
+	builderPastQuoteIn int64
+}
+
+// classGasByPoolVersion keys class gas figures on each listing pool's on-chain poolCodeVersion() (3 on the current
+// pool build): NOT YET MEASURED on this build. Any poolCodeVersion() absent from this map fails closed (gasOfClass
+// returns ok=false, quoting the listing only where Front.ListingGas or Front.CreditListings names it explicitly).
+var classGasByPoolVersion = map[uint32]classGasTable{
+	poolCodeVersionCurrent: {
+		storageHookBaseIn:  0, // MEASURE: storage build (Base), the pool's hook pair, the base in
+		storageHookQuoteIn: 0, // MEASURE: storage build (Base), the pool's hook pair, the quote in
+		storagePastBaseIn:  0, // MEASURE: storage build (Base), past the hook pair, the base in
+		storagePastQuoteIn: 0, // MEASURE: storage build (Base), past the hook pair, the quote in
+		builderHookBaseIn:  0, // MEASURE: builder build (Ethereum), the pool's hook pair, the base in
+		builderHookQuoteIn: 0, // MEASURE: builder build (Ethereum), the pool's hook pair, the quote in
+		builderPastBaseIn:  0, // MEASURE: builder build (Ethereum), past the hook pair, the base in
+		builderPastQuoteIn: 0, // MEASURE: builder build (Ethereum), past the hook pair, the quote in
+	},
+}
 
 // subSecondChains are the chains whose blocks are under a second apart, where the inclusion allowance defaults to
 // subSecondInclusionAllowance.

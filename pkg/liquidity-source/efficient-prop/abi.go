@@ -28,6 +28,9 @@ var (
 	laneABI = mustABI([]byte(`[{"type":"function","name":"HOLD_MS","stateMutability":"view","inputs":[],` +
 		`"outputs":[{"name":"","type":"uint256"}]},{"type":"event","name":"Posted","anonymous":false,` +
 		`"inputs":[{"name":"stored","type":"uint256","indexed":false}]}]`))
+	// poolABI reads a listing's pool code version on chain (FLAMM.poolCodeVersion()), which keys class gas figures.
+	poolABI = mustABI([]byte(`[{"type":"function","name":"poolCodeVersion","stateMutability":"pure","inputs":[],` +
+		`"outputs":[{"name":"","type":"uint32"}]}]`))
 )
 
 func mustABI(j []byte) abi.ABI {

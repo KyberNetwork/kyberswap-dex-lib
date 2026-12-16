@@ -562,12 +562,13 @@ func pick(answers []answer, l listingSlots, carryLife bool, need ...common.Addre
 // answer is stamped with the block before the target's, which a fill reads in the target block alone
 // (readBuilderHead).
 type headRead struct {
-	view      doorViewOut
-	balances  [2]*big.Int
-	clock     frontClock
-	tops      [2]fillableOut
-	rungs     rungRead
-	result    []bool
+	view            doorViewOut
+	balances        [2]*big.Int
+	clock           frontClock
+	tops            [2]fillableOut
+	rungs           rungRead
+	poolCodeVersion uint32
+	result          []bool
 	block     *big.Int
 	multicall *common.Address
 	carried   bool
@@ -701,9 +702,9 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 }
 
 // headReads is how many calls a head read makes (headCalls).
-const headReads = 7
+const headReads = 8
 
-// headCalls are a listing's seven head reads, in headRead's order.
+// headCalls are a listing's eight head reads, in headRead's order.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
 	maxIn *big.Int) []call {
 	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(listing))}}}
@@ -715,7 +716,8 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 		calls = append(calls, call{abi: &doorABI, target: door, method: "quoteFillable",
 			params: []any{tokens[dir], tokens[1-dir], maxIn}})
 	}
-	return append(calls, rungCall(front, listing))
+	calls = append(calls, rungCall(front, listing))
+	return append(calls, call{abi: &poolABI, target: custody, method: "poolCodeVersion"})
 }
 
 // readBuilderHead is the head read of a listing of a front read through /state (f, a builder chain's), in three steps:
@@ -1053,6 +1055,9 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		}
 	}
 	h.rungs = unpackRungRead(rets[6])
+	if h.result[7] {
+		h.poolCodeVersion = unpackUint32(&poolABI, "poolCodeVersion", rets[7])
+	}
 	if ha.msAt >= 0 {
 		h.msAnswered = len(rets[ha.msAt]) >= common.HashLength
 	}

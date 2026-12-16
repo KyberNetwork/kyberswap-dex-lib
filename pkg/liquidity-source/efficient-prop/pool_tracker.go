@@ -341,9 +341,10 @@ func (t *PoolTracker) GetNewPoolState(
 		}
 	}
 	extra := Extra{TipCapWei: tipCapWei(v.TipCap), CreditMode: v.CreditMode, Allowance: t.cfg.inclusionAllowance(),
-		NoneHeld:   noneHeld,
-		BaseToken1: v.PairWord == nil || v.PairWord.Bit(8) == 0,
-		Past:       v.BaseIndex != 0 || v.QuoteIndex != 1}
+		NoneHeld:        noneHeld,
+		BaseToken1:      v.PairWord == nil || v.PairWord.Bit(8) == 0,
+		Past:            v.BaseIndex != 0 || v.QuoteIndex != 1,
+		PoolCodeVersion: h.poolCodeVersion}
 	if f != nil && f.FeeDoorFactory != "" {
 		if fd := t.feeDoors.resolve(ctx, *f, staticExtra.Listing, tokens[0], tokens[1], block); fd != (common.Address{}) {
 			extra.FeeDoor = hexutil.Encode(fd[:])
@@ -375,7 +376,7 @@ func (t *PoolTracker) GetNewPoolState(
 	// an asset-module pair (a tokenized stock's), whose fill also runs its module's checks, which no class figure
 	// holds, its own alone (a credit listing's are its credit entry's)
 	if v.CreditMode == 0 && extra.Gas == nil {
-		_, _, ok := gasOfClass(builder, extra.Past)
+		_, _, ok := gasOfClass(extra.PoolCodeVersion, builder, extra.Past)
 		quoted = quoted && ok && (v.PairWord == nil || v.PairWord.Bit(pairAssetBit) == 0)
 	}
 	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its tip
@@ -670,6 +671,8 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 	var words [][32]byte
 	req.AddCall(&ethrpc.Call{ABI: slotsABI, Target: se.Front, Method: "extSloads",
 		Params: []any{rungSlots(se.Listing)}}, []any{&words})
+	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "poolCodeVersion"},
+		[]any{&h.poolCodeVersion})
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
 		return h, err
@@ -686,6 +689,9 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 	}
 	if len(h.result) == headReads && h.result[6] {
 		h.rungs = rungReadOf(words)
+	}
+	if len(h.result) == headReads && !h.result[7] {
+		h.poolCodeVersion = 0
 	}
 	if resp.Request != nil && resp.Request.RawCallMsg.To != nil {
 		multicall := *resp.Request.RawCallMsg.To

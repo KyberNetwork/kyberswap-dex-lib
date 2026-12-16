@@ -647,6 +647,10 @@ type fakeChain struct {
 	// its head, so the head reads its second plus subMs, a nonzero sub-second unless a test sets it. maxLeadMs defaults
 	// to 1000 when zero.
 	clockMode, clockBlock0, clockMs0, subMs, ageSlackMs, maxLeadMs uint64
+	// poolCodeVersion is what pools answer to poolCodeVersion(); poolCodeVersionCurrent when zero.
+	// noPoolCodeVersion makes pools revert poolCodeVersion().
+	poolCodeVersion   uint32
+	noPoolCodeVersion bool
 }
 
 // clockAtSub is the front's clock and age clock in a block of second at and number on the head's state, where
@@ -896,6 +900,16 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 			bal = new(big.Int)
 		}
 		return true, packOut(abiutil.Erc20ABI, "balanceOf", bal)
+	}
+	if m, err := poolABI.MethodById(data[:4]); err == nil && m.Name == "poolCodeVersion" {
+		if c.noPoolCodeVersion {
+			return false, nil
+		}
+		ver := c.poolCodeVersion
+		if ver == 0 {
+			ver = poolCodeVersionCurrent
+		}
+		return true, packOut(poolABI, "poolCodeVersion", ver)
 	}
 	id, l := c.doorListing(to)
 	if l == nil {
