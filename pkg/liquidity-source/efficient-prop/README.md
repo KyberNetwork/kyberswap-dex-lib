@@ -302,23 +302,22 @@ every listing is read at the head and its window sampled by block overrides (Pri
 
 ## Config
 
-Every address is a config field with no default. Fill every address and code hash below from the deployed contracts
-on chain (never from a deployment plan):
+Every address is a config field with no default. A front on Ethereum, read through `/state`:
 
 ```json
 {
   "dexID": "efficient-prop",
   "chainID": 1,
   "inclusionAllowance": 1,
-  "approvedDesks": ["TODO_FROM_DEPLOYED_CHAIN"],
+  "approvedDesks": ["<desk 1's contract>"],
   "fronts": [
     {
-      "address": "TODO_FROM_DEPLOYED_CHAIN",
-      "doorFactory": "TODO_FROM_DEPLOYED_CHAIN",
+      "address": "<front>",
+      "doorFactory": "<door factory>",
       "layout": "builder",
-      "cellCodehash": "TODO_FROM_DEPLOYED_CHAIN",
-      "implementations": ["TODO_FROM_DEPLOYED_CHAIN"],
-      "approvedSources": ["TODO_FROM_DEPLOYED_CHAIN"],
+      "cellCodehash": "<desk code hash>",
+      "implementations": ["<the front's implementation>"],
+      "approvedSources": ["<price contract>"],
       "titan": {"urls": ["https://<api host>/v1/1/state"]},
       "listingGas": [{"listing": 1, "baseIn": "<measured>", "quoteIn": "<measured>"}]
     }
@@ -328,8 +327,8 @@ on chain (never from a deployment plan):
 
 The sample leaves `approvedDesksURL` out: it is added when the api serves the path, and until then `approvedDesks`
 rules. A desk's contract is the CREATE2 child of the front under its desk code hash (`deskCellOf`), at salt
-`(1 << 252) | desk` under the front's deployed `CELL_CODEHASH()`. Optional `feeDoorFactory` and `feeDoorGas` fields
-stay unset until a fee-door factory is deployed and measured.
+`(1 << 252) | desk` under the front's `CELL_CODEHASH()`. Optional `feeDoorFactory` and `feeDoorGas` fields route fills
+through a fee door where configured.
 
 A front on Base, read at the head, names no `layout`, `cellCodehash` or `titan` (its desk code hash is the front's own
 answer, `0xa271c3b5…9da6`), and names the chain's millisecond-time predeploy:

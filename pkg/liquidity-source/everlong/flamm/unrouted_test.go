@@ -1,13 +1,10 @@
 package everlongflamm
 
 import (
-	"os"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -62,83 +59,35 @@ func TestAKnownBuildWithNoMeasuredFillIsUnroutedAndSaidOnce(t *testing.T) {
 	require.ElementsMatch(t, []any{unmeasuredKind{family, 0, true}, unmeasuredKind{family, 0, false}}, warnedKeys(tr))
 }
 
-// The new generation's EverlongHook build is known by its code and routes nothing until its fills are measured: it is
-// a default family of the everlong shape and of no measured build, it has no cell and no second-fill charge on any
-// chain, kind or side, and its plan holds every path of each side on each kind each chain routes, not measured. A
-// figure set in the plan is a cell, as the generator's would be in the table.
-func TestThePendingBuildRoutesNothingUntilItsCellsAreMeasured(t *testing.T) {
-	require.Len(t, pendingFamilies, 1)
-	f := pendingFamilies[0]
-	require.Equal(t, everlongHook1214, f.CodeHash)
-	require.Contains(t, defaultHookFamilies, f)
-	require.Equal(t, shapeEverlong, f.Shape)
-	require.False(t, slices.ContainsFunc(gasFamilies, func(g HookFamily) bool {
-		return strings.EqualFold(g.CodeHash, f.CodeHash)
-	}), "no measured build")
-	keys := 0
-	for chain, kinds := range chainKinds {
-		for _, kind := range kinds {
-			keys++
-			for _, sale := range []bool{true, false} {
-				require.Empty(t, cellsOf(f.CodeHash, chain, kind, sale), "chain %d kind %d sale %v", chain, kind, sale)
-				_, ok := secondOf(f.CodeHash, chain, kind, sale)
-				require.False(t, ok, "chain %d kind %d sale %v", chain, kind, sale)
-			}
-		}
-	}
-	require.Len(t, pendingCells, keys*len(pendingPaths))
-	require.Len(t, pendingSecondFills, 2*keys)
-	for _, c := range pendingCells {
-		require.Equal(t, gasNotMeasured, c.gas, "%+v", c)
-	}
-	for _, s := range pendingSecondFills {
-		require.Equal(t, gasNotMeasured, s.gas, "%+v", s)
-	}
+// Pending tables start empty once every known build is measured; cellsOf and secondOf ignore non-positive pending
+// entries and return measured positive entries.
+func TestPendingTablesSkipNonPositiveGas(t *testing.T) {
+	require.Empty(t, pendingFamilies)
+	require.Empty(t, pendingCells)
+	require.Empty(t, pendingSecondFills)
 
-	saved := pendingCells[0]
-	t.Cleanup(func() { pendingCells[0] = saved })
+	const fam = "0x1111111111111111111111111111111111111111111111111111111111111111"
+	savedCells, savedSeconds := pendingCells, pendingSecondFills
+	t.Cleanup(func() {
+		pendingCells = savedCells
+		pendingSecondFills = savedSeconds
+	})
+
+	pendingCells = []gasCell{
+		{fam, valueobject.ChainIDEthereum, 0, true, 0, -1},
+		{fam, valueobject.ChainIDEthereum, 0, true, pathOut, 0},
+	}
+	pendingSecondFills = []gasSecondFill{
+		{fam, valueobject.ChainIDEthereum, 0, true, -1},
+	}
+	require.Empty(t, cellsOf(fam, valueobject.ChainIDEthereum, 0, true))
+	_, ok := secondOf(fam, valueobject.ChainIDEthereum, 0, true)
+	require.False(t, ok)
+
 	pendingCells[0].gas = 123_000
-	require.Equal(t, []Cell{{Path: saved.path, Gas: 123_000}},
-		cellsOf(saved.family, saved.chain, saved.kind, saved.sale))
-}
-
-// The pending build's hash is its build's, as familyOf reads a deployed hook: the runtime code with its immutable
-// words zeroed, whatever they hold. Skipped unless EVERLONG_HOOK_ARTIFACT names the build's deploy-profile artifact
-// (out-deploy/EverlongHook.sol/EverlongHook.json), whose immutables solc leaves zero.
-func TestThePendingHookFamilyIsItsBuilds(t *testing.T) {
-	path := os.Getenv("EVERLONG_HOOK_ARTIFACT")
-	if path == "" {
-		t.Skip("EVERLONG_HOOK_ARTIFACT is not set")
-	}
-	raw, err := os.ReadFile(path)
-	require.NoError(t, err)
-	var art struct {
-		DeployedBytecode struct {
-			Object              string `json:"object"`
-			ImmutableReferences map[string][]struct {
-				Start  int `json:"start"`
-				Length int `json:"length"`
-			} `json:"immutableReferences"`
-		} `json:"deployedBytecode"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &art))
-	code := common.FromHex(art.DeployedBytecode.Object)
-	var ranges [][2]int
-	for _, refs := range art.DeployedBytecode.ImmutableReferences {
-		for _, r := range refs {
-			ranges = append(ranges, [2]int{r.Start, r.Length})
-		}
-	}
-	slices.SortFunc(ranges, func(a, b [2]int) int { return a[0] - b[0] })
-	require.Equal(t, everlongHook1214Immutables, ranges)
-	at := familyOf(defaultHookFamilies, code)
-	require.GreaterOrEqual(t, at, 0)
-	require.Equal(t, everlongHook1214, defaultHookFamilies[at].CodeHash)
-	deployed := slices.Clone(code)
-	for _, r := range ranges {
-		for k := range r[1] {
-			deployed[r[0]+k] = 0xab
-		}
-	}
-	require.Equal(t, at, familyOf(defaultHookFamilies, deployed), "a deployed hook's immutables leave its family")
+	pendingSecondFills[0].gas = 95_000
+	require.Equal(t, []Cell{{Path: 0, Gas: 123_000}}, cellsOf(fam, valueobject.ChainIDEthereum, 0, true))
+	sec, ok := secondOf(fam, valueobject.ChainIDEthereum, 0, true)
+	require.True(t, ok)
+	require.Equal(t, int64(95_000), sec)
 }
