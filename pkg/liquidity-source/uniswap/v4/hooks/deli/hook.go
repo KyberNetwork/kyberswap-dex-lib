@@ -27,6 +27,13 @@ type Hook struct {
 	*uniswapv4.BaseHook
 	FeeTier      *uint256.Int
 	isWBTLToken0 bool
+	// gauges is replaced, never written in place: quotes and clones share it.
+	gauges gauges
+}
+
+// swapInfo carries the gauges a quote leaves behind: BeforeSwap hands it out and AfterSwap fills it.
+type swapInfo struct {
+	gauges gauges
 }
 
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
@@ -37,30 +44,58 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 		hook.FeeTier = uint256.NewInt(slot0LpFee(param.Pool))
 		hook.isWBTLToken0 = param.Pool.Tokens[0].Address == wBLT
 	}
+	var extra hookExtra
+	if param.HookExtra.Unmarshal(&extra) == nil {
+		hook.gauges = extra.Gauges
+	}
 	return hook
 }, HookAddresses...)
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	deltaSpecified := new(uint256.Int)
-	if params.ZeroForOne == h.isWBTLToken0 {
+	if !params.CalcOut {
+		// With wBLT in, AfterSwap adds the fee to the input the pool takes.
+		if params.ZeroForOne != h.isWBTLToken0 {
+			return nil, ErrExactOut
+		} else if h.FeeTier.Cmp(UFeeDenom) >= 0 {
+			return nil, ErrInvalidFee
+		}
+	} else if params.ZeroForOne == h.isWBTLToken0 {
 		big256.MulDivUp(deltaSpecified, params.AmountSpecified, h.FeeTier, UFeeDenom)
 	}
 	// The hook overrides the pool's LP fee to 0 and charges its own, so the pool adds only the protocol fee.
-	return &uniswapv4.BeforeSwapResult{
+	result := &uniswapv4.BeforeSwapResult{
 		DeltaSpecified:   deltaSpecified,
 		DeltaUnspecified: new(uint256.Int),
 		SwapFee:          uniswapv4.OverrideFeeFlag,
-	}, nil
+	}
+	if len(h.gauges) > 0 {
+		result.SwapInfo = new(swapInfo)
+	}
+	return result, nil
 }
 
 func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
-	hookFeeAmt := new(uint256.Int)
-	if params.ZeroForOne != h.isWBTLToken0 {
-		if params.CalcOut {
-			hookFeeAmt = h.wBLTFeeOnInput(params)
-		} else {
-			big256.MulDivDown(hookFeeAmt, params.AmountIn, h.FeeTier, UFeeDenom)
+	if params.RemainingAmountIn != nil && !params.RemainingAmountIn.IsZero() {
+		return nil, ErrPartialFill
+	}
+	if len(h.gauges) > 0 && params.SqrtPriceX96After != nil {
+		next, err := h.gauges.poke(params.SqrtPriceX96After)
+		if err != nil {
+			return nil, err
 		}
+		if params.BeforeSwapResult != nil {
+			if info, ok := params.BeforeSwapResult.SwapInfo.(*swapInfo); ok {
+				info.gauges = next
+			}
+		}
+	}
+	hookFeeAmt := new(uint256.Int)
+	if !params.CalcOut {
+		// The fee of the smallest input that leaves AmountIn to the pool once its own fee, rounded up, is taken.
+		big256.MulDivUp(hookFeeAmt, params.AmountIn, h.FeeTier, new(uint256.Int).Sub(UFeeDenom, h.FeeTier))
+	} else if params.ZeroForOne != h.isWBTLToken0 {
+		hookFeeAmt = h.wBLTFeeOnInput(params)
 	}
 	return &uniswapv4.AfterSwapResult{
 		HookFee: hookFeeAmt,
@@ -78,4 +113,15 @@ func (h *Hook) wBLTFeeOnInput(params *uniswapv4.AfterSwapParams) *uint256.Int {
 	}
 	big256.MulDivUp(&inter, &fee, mul, div)
 	return big256.MulDivUp(&fee, &inter, mul, div)
+}
+
+func (h *Hook) CloneState() uniswapv4.Hook {
+	return new(*h)
+}
+
+// UpdateBalance moves the gauges to where the applied swap's pokePool left them.
+func (h *Hook) UpdateBalance(info any) {
+	if swap, ok := info.(*swapInfo); ok && swap.gauges != nil {
+		h.gauges = swap.gauges
+	}
 }

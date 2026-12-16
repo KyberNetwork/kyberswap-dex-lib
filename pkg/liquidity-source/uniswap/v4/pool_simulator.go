@@ -284,6 +284,7 @@ func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 			AmountIn:          new(uint256.Int).Set(&amountIn),
 			AmountOut:         new(uint256.Int).Set(&swapResult.TokenAmountOut.Amount),
 			RemainingAmountIn: &swapResult.RemainingTokenAmountIn.Amount,
+			SqrtPriceX96After: swapResult.SwapInfo.(PoolSwapInfo).NextStateSqrtRatioX96,
 			BeforeSwapResult:  beforeSwapResult,
 		})
 		if err != nil {
@@ -493,9 +494,10 @@ func (p *PoolSimulator) calcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 				SqrtPriceX96:    &p.V3Pool.SqrtRatioX96,
 				Tick:            p.V3Pool.TickCurrent,
 			},
-			AmountIn:         new(uint256.Int).Set(&swapResult.TokenAmountIn.Amount),
-			AmountOut:        new(uint256.Int).Set(&amountOut),
-			BeforeSwapResult: beforeSwapResult,
+			AmountIn:          new(uint256.Int).Set(&swapResult.TokenAmountIn.Amount),
+			AmountOut:         new(uint256.Int).Set(&amountOut),
+			SqrtPriceX96After: swapResult.SwapInfo.(PoolSwapInfo).NextStateSqrtRatioX96,
+			BeforeSwapResult:  beforeSwapResult,
 		}); err != nil {
 			return nil, fmt.Errorf("[AfterSwap] %w", err)
 		} else if err = ValidateAfterSwapResult(afterSwapResult); err != nil {
