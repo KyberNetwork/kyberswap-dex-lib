@@ -16,7 +16,7 @@ import (
 )
 
 // The front's vectors. Each test names its source: a test of the front's own rule
-// (test/propamm/ladder/LadderRule.t.sol, held to the model test/propamm/model/LadderRef.sol, at 6eb2075a4), or a case
+// (LadderRule.t.sol, held to the model LadderRef.sol), or a case
 // worked by hand in the front's own operations (PropAMMWords.hTotal to hLeft, PropAMMFront._levelQ and _ladder,
 // PropAMMLandingCore._left), the arithmetic in its comment.
 
