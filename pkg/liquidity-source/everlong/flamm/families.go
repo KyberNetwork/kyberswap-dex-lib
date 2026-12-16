@@ -11,14 +11,11 @@ import "slices"
 // and keeps their entries for the PropAMM listings.
 var defaultHookFamilies = slices.Concat(gasFamilies, pendingFamilies, frontFamilies)
 
-// frontFamilies lists each chain's PropAMM front implementation runtime hash with its immutables zeroed.
-// Each CodeHash (and its immutable ranges) stays a blank placeholder until derived from the deployed front
-// implementation's runtime bytecode on chain.
 var frontFamilies = []HookFamily{
 	{
 		Name:     "propamm-front-base",
 		Front:    true,
-		CodeHash: "TODO_FROM_DEPLOYED_CHAIN",
+		CodeHash: "0x441dcdec46a5acc18348319988b42adfe87d915702191280ac87209495bff964",
 		Immutables: [][2]int{
 			{114, 32}, {180, 32}, {1070, 32}, {1128, 32}, {1214, 32}, {1789, 32}, {1950, 32}, {2102, 32},
 			{2291, 32}, {2417, 32}, {2475, 32}, {2533, 32}, {2623, 32}, {2986, 32}, {8311, 32}, {8630, 32},
@@ -28,7 +25,7 @@ var frontFamilies = []HookFamily{
 	{
 		Name:     "propamm-front-ethereum",
 		Front:    true,
-		CodeHash: "TODO_FROM_DEPLOYED_CHAIN",
+		CodeHash: "0x4c6c3bdda414f39a82bf1f0109b5a2a55af6d6076ba18ea865abce9b5c3cf3e5",
 		Immutables: [][2]int{
 			{114, 32}, {180, 32}, {1217, 32}, {1275, 32}, {1361, 32}, {2033, 32}, {2194, 32}, {2346, 32},
 			{2535, 32}, {2661, 32}, {2719, 32}, {2777, 32}, {2867, 32}, {3230, 32}, {8841, 32}, {9154, 32},
@@ -38,7 +35,7 @@ var frontFamilies = []HookFamily{
 	{
 		Name:     "propamm-front-bnb",
 		Front:    true,
-		CodeHash: "TODO_FROM_DEPLOYED_CHAIN",
+		CodeHash: "0x28334baad461ee716922672eb385585730e51302cc9429e5970b51c1bc04615c",
 		Immutables: [][2]int{
 			{114, 32}, {180, 32}, {1217, 32}, {1275, 32}, {1361, 32}, {2033, 32}, {2194, 32}, {2346, 32},
 			{2535, 32}, {2661, 32}, {2719, 32}, {2777, 32}, {2867, 32}, {3230, 32}, {8841, 32}, {9154, 32},
