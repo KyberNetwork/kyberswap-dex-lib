@@ -18,8 +18,8 @@ uint256 constant SELL_LOCKED_OUTCOME = 2;
 /// A token's tax depends on who sends and who receives it, and the venue is the other side of every
 /// transfer a swap makes. So for each token the probe has the venue send it `amount` (a V2 flash
 /// swap, a V4 take, or a real swap paid with quote from a PoolManager), measures what arrives (the
-/// buy tax), sends a round amount of that back and measures what the venue gains of it (the sell
-/// tax), then reverts, which undoes all of it: nothing is ever repaid or settled. Rates are basis
+/// buy tax), sends a round amount of all but 1% of that back and measures what the venue gains of it
+/// (the sell tax), then reverts, which undoes all of it: nothing is ever repaid or settled. Rates are basis
 /// points rounded to the nearest: a whole-bps tax measures exactly on either side, while the few wei
 /// a share-based token such as stETH loses to rounding on every transfer (under 0.5 bps of `amount`
 /// when it is 10^5) is no tax.
@@ -225,6 +225,10 @@ contract TokenTaxProber {
     /// @dev A round amount is sold back: a tax of n/d of it, d any of 100, 1000, 10000, floors
     /// exactly, where the bare amount received would leave a remainder that reads a bps short.
     uint256 internal constant SELL_ROUNDING = 10_000;
+    /// @dev A 1/SELL_KEEP part of what was received is kept, not sold back: a token may refuse a sell
+    /// of the seller's whole balance (at most 9999/10000 of it), or one leaving it less than some
+    /// amount, which a user selling part of a balance never meets.
+    uint256 internal constant SELL_KEEP = 100;
 
     /// @notice Measures `token_` against `venue_`, and always reverts: with Measured, or with whatever
     /// stopped it.
@@ -323,7 +327,8 @@ contract TokenTaxProber {
         if (received == 0) revert Measured(sent, 0, 0, 0, SELL_OK_OUTCOME); // nothing to sell back: a 100% sell tax
         // a pair that only flash-swapped the token is still locked: no user's sell (see TokenTaxProbe)
         if (kind == V2_PAIR && quoteSource == address(0)) revert Measured(sent, received, 0, 0, SELL_LOCKED_OUTCOME);
-        uint256 sellAmount = received < SELL_ROUNDING ? received : received - received % SELL_ROUNDING;
+        uint256 sellable = received - received / SELL_KEEP; // > 0: received > 0
+        uint256 sellAmount = sellable < SELL_ROUNDING ? sellable : sellable - sellable % SELL_ROUNDING;
 
         uint256 venueBefore = t.balanceOf(v);
         uint256 sold;

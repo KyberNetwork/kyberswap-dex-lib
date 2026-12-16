@@ -61,6 +61,8 @@ const (
 	mockSellHitsPoolManager
 	mockFakesMeasuredHuge
 	mockBuyRejectsUnpaid
+	mockSellKeepsShare
+	mockSellLeavesAmount
 
 	mockSteepPair      = 248
 	mockEmptyLockPair  = 249
@@ -115,7 +117,13 @@ func (e *evm) probe(kind VenueKind, venue common.Address, tokens ...common.Addre
 
 // probeFunded is probe with a quote source: the PoolManager a V2 pair's other token is taken from.
 func (e *evm) probeFunded(kind VenueKind, venue, quoteSource common.Address, tokens ...common.Address) probeResult {
-	data, err := tokenTaxProbe.PackCall(uint8(kind), venue, tokens, big.NewInt(probeAmount), quoteSource)
+	return e.probeAmount(kind, venue, quoteSource, big.NewInt(probeAmount), tokens...)
+}
+
+// probeAmount is probeFunded with the amount the venue sends, as a retry sizes it.
+func (e *evm) probeAmount(kind VenueKind, venue, quoteSource common.Address, amount *big.Int,
+	tokens ...common.Address) probeResult {
+	data, err := tokenTaxProbe.PackCall(uint8(kind), venue, tokens, amount, quoteSource)
 	require.NoError(e.t, err)
 	rules := e.cfg.ChainConfig.Rules(e.cfg.BlockNumber, true, e.cfg.Time)
 	intrinsic, err := core.IntrinsicGas(data, nil, nil, true, rules, 0)
@@ -189,6 +197,8 @@ func TestProbeEVM(t *testing.T) {
 		"a token faking a measurement past any rate: failed alone": {mockFakesMeasuredHuge, measured{2, 0, 0}, measured{2, 0, 0}},
 		"a sell leaving the venue with less: 100% sell":            {mockSellDrainsVenue, measured{statusMeasured, 0, 10000}, measured{statusSellLocked, 0, 0}},
 		"the venue holds too little: short":                        {mockVenueShort, measured{statusVenueShort, 0, 0}, measured{statusVenueShort, 0, 0}},
+		"a sell of the whole balance refused: 99% of it sold":      {mockSellKeepsShare, measured{statusMeasured, 1000, 1000}, measured{statusSellLocked, 1000, 1000}},
+		"a sell needing 1e14 left, at a probe's amount: reverted":  {mockSellLeavesAmount, measured{statusSellReverted, 1000, 10000}, measured{statusSellLocked, 1000, 1000}},
 	}
 	t.Run("a pair sends strictly less than it holds; a PoolManager can send all", func(t *testing.T) {
 		t.Parallel()
@@ -248,6 +258,26 @@ func TestProbeEVM(t *testing.T) {
 						"%d: %s, token0: %v", venueMock, name, tokenIs0)
 				}
 			}
+		}
+	})
+
+	t.Run("a sell needing 1e14 left, at a retry's amount: the 1% kept leaves it, measured", func(t *testing.T) {
+		t.Parallel()
+		amount := new(big.Int).Exp(big.NewInt(10), big.NewInt(20), nil) // received 9e19, sold 8.91e19, 9e17 kept
+		for _, v := range []struct {
+			kind VenueKind
+			mock uint8
+		}{{VenueV2Pair, mockV2Pair}, {VenueV2Pair, mockSolidlyPool}, {VenueV4PoolManager, mockPoolManager}} {
+			e := newEVM(t)
+			pm := e.deploy(mockPoolManager, common.Address{})
+			venue := lo.Ternary(v.kind == VenueV4PoolManager, pm, e.deploy(v.mock, common.Address{}))
+			token, quote := e.deploy(mockSellLeavesAmount, venue), e.deploy(mockPlain, venue)
+			if v.kind == VenueV2Pair {
+				e.call(quote, "mint", pm, new(big.Int).Exp(big.NewInt(10), big.NewInt(30), nil))
+				e.call(venue, "setTokens", token, quote)
+			}
+			quoteSource := lo.Ternary(v.kind == VenueV2Pair, pm, common.Address{})
+			assert.Equal(t, measured{statusMeasured, 1000, 1000}, e.probeAmount(v.kind, venue, quoteSource, amount, token).at(0), v.mock)
 		}
 	})
 
