@@ -178,7 +178,7 @@ Register the simulator, lister, and tracker factories (keyed by `DexType`; doubl
 
 1. Add an exchange constant in `pkg/valueobject`.
 2. Add the dex type to `pkg/pooltypes`.
-3. Run `go generate ./pkg/pooltypes/...` so `pkg/pooltypes` imports the new package and its factories and hooks register.
+3. Add a blank import of the new package to `pkg/pooltypes/register_imports.go` so its factories and hooks register.
 
 ## uint256 Performance Rules
 
@@ -216,12 +216,6 @@ Run against every changed `.go` file (diffed from `origin/main`, excluding delet
 ```
 
 This strips blank lines inside `import (...)` blocks, then runs `goimports -local` (using this module's path) to regroup/format imports on exactly the changed files — not the whole tree.
-
-If any changed file adds/removes a `PoolSimulator` (pool_simulator.go) or a `Hook` (hook.go) package, also regenerate the registration imports:
-
-```sh
-go generate ./pkg/pooltypes/...
-```
 
 If a change touches the Solidity in `pkg/util/ephemeral/contracts/`, rebuild the contract files the
 packages embed and commit them with it:
