@@ -78,7 +78,7 @@ type TwapState struct {
 	Obs         map[int]Observation
 	// Fetch, when set, loads a ring slot the map lacks (an RPC loader reads observations lazily: the
 	// binary search touches ~log2(cardinality) slots).
-	Fetch func(i int) (Observation, error) `json:"-" msgpack:"-"`
+	Fetch func(i int) (Observation, error) `json:"-"`
 }
 
 func (s *TwapState) slot(i int) (Observation, error) {

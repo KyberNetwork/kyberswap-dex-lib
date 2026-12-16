@@ -12,7 +12,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	everlongflamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/everlong/flamm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
@@ -36,7 +35,7 @@ func TestTrackerFactoryServesOverridesAndASchedule(t *testing.T) {
 	require.Implements(t, (*pool.IPoolTrackerWithSchedule)(nil), tracker)
 }
 
-func TestFactoryAndSerialization(t *testing.T) {
+func TestFactory(t *testing.T) {
 	require.Equal(t, valueobject.ExchangeEverlongFlamm, everlongflamm.DexType)
 	factory := pool.Factory(everlongflamm.DexType)
 	require.NotNil(t, factory)
@@ -64,13 +63,6 @@ func TestFactoryAndSerialization(t *testing.T) {
 	first, err := pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(700_000), first.Gas, "past custody: the venue's path")
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	restored, err := msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
-	fresh, err := pool.DefaultCalcAmtOut(context.Background(), restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
-	require.NoError(t, err)
-	require.Equal(t, first, fresh, "the charge's reads survive the round trip")
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee,
 		SwapInfo: first.SwapInfo,
@@ -85,22 +77,10 @@ func TestFactoryAndSerialization(t *testing.T) {
 	expected, err := pool.DefaultCalcAmtOut(context.Background(), sim, back.TokenAmountIn, back.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(300_000), expected.Gas, "after a fill on the pool: the second fill")
-	encoded, err = msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	restored, err = msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
-	decoded := restored[p.Address]
-	require.IsType(t, &everlongflamm.PoolSimulator{}, decoded)
-	actual, err := pool.DefaultCalcAmtOut(context.Background(), decoded, back.TokenAmountIn, back.TokenOut, nil)
-	require.NoError(t, err)
-	require.Equal(t, expected, actual)
-	_, err = pool.DefaultCalcAmtOut(context.Background(), decoded, q.TokenAmountIn, q.TokenOut, nil)
-	require.ErrorIs(t, err, ladder.ErrNoQuote, "the one fill of the direction, after the round trip")
-	require.Equal(t, sim.GetReserves(), decoded.GetReserves())
 	require.Equal(t, everlongflamm.PoolMeta{ApprovalAddress: p.Address, BlockNumber: 123},
-		decoded.GetMetaInfo(q.TokenAmountIn.Token, q.TokenOut))
+		sim.GetMetaInfo(q.TokenAmountIn.Token, q.TokenOut))
 
-	// a direction with a flat span takes one fill, and still does once its simulator has been round-tripped
+	// a direction with a flat span takes one fill
 	p.Extra = `{"l":[{"i":0,"j":1,"p":[["100","200"],["200","390"],["400","770"]],"f":4,"cs":[{"p":1,"g":700000}],"sc":300000}],"h":1}`
 	sim, err = factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
@@ -112,27 +92,17 @@ func TestFactoryAndSerialization(t *testing.T) {
 	})
 	_, err = pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.ErrorIs(t, err, ladder.ErrNoQuote)
-	encoded, err = msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	restored, err = msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
-	_, err = pool.DefaultCalcAmtOut(context.Background(), restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
-	require.ErrorIs(t, err, ladder.ErrNoQuote, "the second fill, after the round trip")
 
-	// and a fresh one round-trips its flat span: the first fill quotes the point below it
+	// and on a fresh one the first fill of its flat span quotes the point below it
 	sim, err = factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	encoded, err = msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	restored, err = msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
 	q.TokenAmountIn.Amount = big.NewInt(300)
-	res, err := pool.DefaultCalcAmtOut(context.Background(), restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
+	res, err := pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, "390", res.TokenAmountOut.Amount.String())
 
 	// a sale past what the pool frees, the output owing nothing and the input's collateral posted, is charged an
-	// owing borrow, and still is once its simulator has been round-tripped
+	// owing borrow
 	p.Extra = `{"l":[{"i":0,"j":1,"p":[["100","200"],["200","390"],["400","770"]],` +
 		`"cs":[{"p":3,"g":900000},{"p":5,"g":800000}],"sc":300000,"fr":"100","oo":1,"pi":true}],"h":1}`
 	sim, err = factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
@@ -141,13 +111,6 @@ func TestFactoryAndSerialization(t *testing.T) {
 	first, err = pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(800_000), first.Gas, "collateral posted ahead: an owing borrow")
-	encoded, err = msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	restored, err = msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
-	fresh, err = pool.DefaultCalcAmtOut(context.Background(), restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
-	require.NoError(t, err)
-	require.Equal(t, first, fresh, "the posted read survives the round trip")
 
 	// another pool's fill does not lower this pool's first fill below its path's cell, also with a swap limit
 	// passed: nothing pools the two's gas, so the cell is charged and the charge never undercounts

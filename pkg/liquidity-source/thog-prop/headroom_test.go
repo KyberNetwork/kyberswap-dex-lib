@@ -1,7 +1,6 @@
 package thogprop
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"math/big"
@@ -10,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -185,24 +183,9 @@ func TestOutputBalanceHeadroomPersistsAcrossMultiLegUpdateBalance(t *testing.T) 
 	clone := sim.CloneState().(*PoolSimulator)
 	clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: leg1Res.SwapInfo})
 
-	// Msgpack round-trip preserves initialBalances and outputBalanceBufferBps
-	// even after UpdateBalance shrinks live Balances[outIdx].
-	var buf bytes.Buffer
-	enc := msgpack.NewEncoder(&buf)
-	enc.IncludeUnexported(true)
-	enc.SetForceAsArray(true)
-	require.NoError(t, enc.Encode(clone))
-	var decoded PoolSimulator
-	dec := msgpack.NewDecoder(&buf)
-	dec.IncludeUnexported(true)
-	dec.SetForceAsArray(true)
-	require.NoError(t, dec.Decode(&decoded))
-	require.Equal(t, sim.initialBalances[outIdx], decoded.initialBalances[outIdx])
-	require.Equal(t, sim.outputBalanceBufferBps, decoded.outputBalanceBufferBps)
-
 	// Leg 2 on the post-leg-1 simulator must still respect 2% of the INITIAL
 	// snapshot balance, not 2% of the remaining 20%.
-	maxLeg2In, maxLeg2Res := maxAcceptedInput(t, &decoded, inIdx, outIdx, decoded.capturedAtMs, big.NewInt(1), maxSingleIn)
+	maxLeg2In, maxLeg2Res := maxAcceptedInput(t, clone, inIdx, outIdx, clone.capturedAtMs, big.NewInt(1), maxSingleIn)
 	require.NotNil(t, maxLeg2In)
 	require.NotNil(t, maxLeg2Res)
 
@@ -379,29 +362,15 @@ func TestOutputBalanceHeadroomCarriesFreshOutflowAcrossTwoInputRoute(t *testing.
 			afterLeg1.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: leg1Res.SwapInfo})
 			require.Equal(t, leg1Swap.freshOutflowDelta, afterLeg1.extraFreshOutflow[outIdx])
 
-			// Round-trip the post-leg-1 simulator through msgpack to verify
-			// extraFreshOutflow survives router serialization.
-			var buf bytes.Buffer
-			enc := msgpack.NewEncoder(&buf)
-			enc.IncludeUnexported(true)
-			enc.SetForceAsArray(true)
-			require.NoError(t, enc.Encode(afterLeg1))
-			var decoded PoolSimulator
-			dec := msgpack.NewDecoder(&buf)
-			dec.IncludeUnexported(true)
-			dec.SetForceAsArray(true)
-			require.NoError(t, dec.Decode(&decoded))
-			require.Equal(t, afterLeg1.extraFreshOutflow[outIdx], decoded.extraFreshOutflow[outIdx])
-
 			// Leg 2 routes the second input token (AUSD -> WMON) up to the simulator's
 			// maximum accepted size.
-			leg2In, leg2Res := maxAcceptedInput(t, &decoded, in2Idx, outIdx, nowMs, big.NewInt(1), hi)
+			leg2In, leg2Res := maxAcceptedInput(t, afterLeg1, in2Idx, outIdx, nowMs, big.NewInt(1), hi)
 			require.NotNil(t, leg2In)
 			require.NotNil(t, leg2Res)
 
 			// Probing past leg2In must be rejected by the carried fresh-outflow check.
 			overLeg2 := new(big.Int).Add(leg2In, big.NewInt(1_000_000))
-			overRes, err := decoded.calcAmountOut(pool.CalcAmountOutParams{
+			overRes, err := afterLeg1.calcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: s.Tokens[in2Idx].Address, Amount: overLeg2},
 				TokenOut:      s.Tokens[outIdx].Address,
 			}, nowMs)

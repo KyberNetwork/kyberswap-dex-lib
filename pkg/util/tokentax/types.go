@@ -36,11 +36,11 @@ type TaxInfo struct {
 }
 
 // Handler applies normalized transfer tax around the AMM calculation. Its zero value is a no-op
-// handler. Simulators serialize it (msgpack, as a positional array): keep its fields as they are.
+// handler.
 type Handler struct {
-	TokenAddress string       `msgpack:"tokenAddress"`
-	BuyTaxBps    *uint256.Int `msgpack:"buyTaxBps"`
-	SellTaxBps   *uint256.Int `msgpack:"sellTaxBps"`
+	TokenAddress string
+	BuyTaxBps    *uint256.Int
+	SellTaxBps   *uint256.Int
 }
 
 // SameRates reports a and b price the same: the same taxed token at the same rates, or both untaxed

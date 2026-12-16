@@ -14,9 +14,6 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
-	// Unused: CalcAmountOut picks the gas by direction. Kept because a simulator is msgpack-encoded as a
-	// positional array, so removing a field breaks snapshots written by another version.
-	gas int64
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -47,7 +44,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
 		},
-		gas: DefaultGas,
 	}, nil
 }
 

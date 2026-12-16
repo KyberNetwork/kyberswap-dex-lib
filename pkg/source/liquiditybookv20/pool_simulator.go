@@ -23,8 +23,8 @@ type PoolSimulator struct {
 	bins           []Bin
 
 	// swapInLimits is swapInLimit per direction (index 1 when swapping X for Y): getSwapOut fails a larger amount at
-	// once. NewPoolSimulator sets it and quotes only read it. nil (after UpdateBalance or msgpack decoding) is unused.
-	swapInLimits [2]*big.Int `msgpack:"-"`
+	// once. NewPoolSimulator sets it and quotes only read it. nil (after UpdateBalance) is unused.
+	swapInLimits [2]*big.Int
 }
 
 var _ = pool.RegisterFactory0(DexTypeLiquidityBookV20, NewPoolSimulator)

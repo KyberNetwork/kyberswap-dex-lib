@@ -51,10 +51,10 @@ type PoolSimulator struct {
 
 	// tokens and canSwapTo cache GetTokens and CanSwapTo (keyed by each token of GetTokens): both
 	// depend only on the pool's tokens and the token wrappers, and the route finder calls them far
-	// more often than CalcAmountOut. Not serialized; a decoded simulator computes them per call.
-	exchange  string              `msgpack:"-"` // hook exchange with the fork dexID
-	tokens    []string            `msgpack:"-"`
-	canSwapTo map[string][]string `msgpack:"-"`
+	// more often than CalcAmountOut. When nil, they are computed per call.
+	exchange  string // hook exchange with the fork dexID
+	tokens    []string
+	canSwapTo map[string][]string
 
 	// protocolFee is slot0's packed protocol fee and lpFee the LP fee it applies on top of
 	// (slot0.lpFee, or the pool's SwapFee while the protocol fee is off).
@@ -550,7 +550,7 @@ func (p *PoolSimulator) CanSwapFrom(address string) []string {
 // canSwapTo holds every token in p.tokens, so a miss when the map is populated
 // means address is neither a pool token nor an unwrap token of one (for which
 // computeCanSwapTo returns nil, guarded by TestCanSwapToMapIsComplete). A nil
-// map (e.g. a msgpack-decoded simulator) falls back to computing per call.
+// map falls back to computing per call.
 func (p *PoolSimulator) CanSwapTo(address string) []string {
 	if p.canSwapTo != nil {
 		return p.canSwapTo[address]
@@ -601,7 +601,7 @@ func (p *PoolSimulator) GetExchange() string {
 	if p.exchange != "" {
 		return p.exchange
 	}
-	// Unexported fields are empty after a msgpack decode; Info.Exchange keeps the fork name.
+	// exchange is empty when the simulator was not built by NewPoolSimulator; Info.Exchange keeps the fork name.
 	return ExchangeOf(p.hook, "", p.Info.Exchange)
 }
 

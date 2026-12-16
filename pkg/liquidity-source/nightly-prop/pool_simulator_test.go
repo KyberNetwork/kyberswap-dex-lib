@@ -1,12 +1,10 @@
 package nightlyprop
 
 import (
-	"bytes"
 	"math/big"
 	"testing"
 	"time"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -247,50 +245,6 @@ func TestCloneState(t *testing.T) {
 	require.Equal(t, before.TokenAmountOut, after.TokenAmountOut)
 	require.Equal(t, simExtra(t, 0).Pool.Levels, clone.Extra.Pool.Levels)
 	require.Equal(t, math.Position{LevelID: 0, Fraction: math.Lower}, clone.Extra.Pool.Position)
-}
-
-// TestPoolSimulator_Msgpack: a simulator whose position is inside a level, after an update,
-// round-trips through msgpack with Kyber's encoder options and quotes the same.
-func TestPoolSimulator_Msgpack(t *testing.T) {
-	sim := newSim(t, simExtra(t, nowMs()), true)
-	result, err := quote(sim, arbitrumUsdc, usdcUnits(t, 7_000), arbitrumWeth)
-	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: result.SwapInfo})
-
-	var buffer bytes.Buffer
-	encoder := msgpack.NewEncoder(&buffer)
-	encoder.IncludeUnexported(true)
-	encoder.SetForceAsArray(true)
-	require.NoError(t, encoder.Encode(sim))
-	var decoded PoolSimulator
-	decoder := msgpack.NewDecoder(&buffer)
-	decoder.IncludeUnexported(true)
-	decoder.SetForceAsArray(true)
-	require.NoError(t, decoder.Decode(&decoded))
-
-	require.Equal(t, sim.Extra, decoded.Extra)
-	require.False(t, decoded.Extra.Pool.Position.Fraction.IsLower())
-	require.Equal(t, sim.StaticExtra, decoded.StaticExtra)
-	require.True(t, decoded.StaleCheck)
-	want, err := quote(sim, arbitrumWeth, wethUnits(t, 1), arbitrumUsdc)
-	require.NoError(t, err)
-	got, err := quote(&decoded, arbitrumWeth, wethUnits(t, 1), arbitrumUsdc)
-	require.NoError(t, err)
-	require.Equal(t, want.TokenAmountOut.Amount.String(), got.TokenAmountOut.Amount.String())
-}
-
-// Kyber stores simulator snapshots as arrays, so the executor keeps its original field position.
-func TestStaticExtra_MsgpackPreviousSnapshot(t *testing.T) {
-	var buffer bytes.Buffer
-	encoder := msgpack.NewEncoder(&buffer)
-	encoder.SetForceAsArray(true)
-	old := struct{ RouterAddress, PartnerAddress string }{simRouter, "0x000000000000000000000000000000000000cafe"}
-	require.NoError(t, encoder.Encode(old))
-	decoder := msgpack.NewDecoder(&buffer)
-	decoder.SetForceAsArray(true)
-	var got StaticExtra
-	require.NoError(t, decoder.Decode(&got))
-	require.Equal(t, StaticExtra{RouterAddress: old.RouterAddress, KyberExecutor: old.PartnerAddress}, got)
 }
 
 func TestPoolSimulator_Router(t *testing.T) {

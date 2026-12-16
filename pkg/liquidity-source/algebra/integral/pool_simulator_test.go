@@ -1,7 +1,6 @@
 package integral
 
 import (
-	"bytes"
 	altjson "encoding/json"
 	"math/big"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/int256"
-	"github.com/KyberNetwork/msgpack/v5"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -765,38 +763,6 @@ func TestNamiBaseSwapReceipts(t *testing.T) {
 			require.Equal(t, big.NewInt(tc.output), result.TokenAmountOut.Amount)
 		})
 	}
-}
-
-func TestNamiStateMsgpackRoundTrip(t *testing.T) {
-	oldTime := blockTimestamp
-	blockTimestamp = func() uint32 { return 101 }
-	t.Cleanup(func() { blockTimestamp = oldTime })
-	sim := ps.CloneState().(*PoolSimulator)
-	sim.globalState.PluginConfig |= BEFORE_SWAP_FLAG
-	sim.volatilityOracle = &VolatilityOraclePlugin{IsInitialized: true, LastTimepointTimestamp: 100}
-	sim.timepoints = NewTimepointStorage(map[uint16]Timepoint{0: {Initialized: true, BlockTimestamp: 100, Tick: sim.globalState.Tick, AverageTick: sim.globalState.Tick, VolatilityCumulative: uint256.NewInt(0)}})
-	sim.dynamicFee = &DynamicFeeConfig{BaseFee: 300}
-	sim.namiFee = &nami.Config{Floor: 100, Cap: 1000, Premium0For1: 100, Premium1For0: 200}
-	tokens := sim.GetTokens()
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, TokenOut: tokens[1]}
-	first, err := sim.CalcAmountOut(params)
-	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: first.SwapInfo})
-	var buf bytes.Buffer
-	enc := msgpack.NewEncoder(&buf)
-	enc.IncludeUnexported(true)
-	enc.SetForceAsArray(true)
-	require.NoError(t, enc.Encode(sim))
-	dec := msgpack.NewDecoder(&buf)
-	dec.IncludeUnexported(true)
-	dec.SetForceAsArray(true)
-	var restored PoolSimulator
-	require.NoError(t, dec.Decode(&restored))
-	want, err := sim.CalcAmountOut(params)
-	require.NoError(t, err)
-	got, err := restored.CalcAmountOut(params)
-	require.NoError(t, err)
-	require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 }
 
 func TestNamiUnsupportedStateCannotQuote(t *testing.T) {

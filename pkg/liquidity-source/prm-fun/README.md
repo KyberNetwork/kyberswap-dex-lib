@@ -33,7 +33,7 @@ Version 2 cursor metadata **replays an older ETH-only offset from zero** to reco
 previously omitted stock/PRM markets. Deduplicate/upsert by curve address. Tracker
 refreshes actual pair/native metadata, including older ETH rows. A persisted ETH row
 without `nQ` retains its native behavior until refreshed; new ERC-20 rows explicitly
-serialize `nQ: false`. The simulator's native flag also survives msgpack persistence.
+serialize `nQ: false`.
 
 Do not reuse Multicall's EVM `block.number` as a Robinhood L2 snapshot: it can be the
 L1 parent number. `Pool.BlockNumber` and `PoolMeta.blockNumber` use the pinned RPC head.
@@ -82,7 +82,7 @@ both direct pair↔meme and ETH↔pair↔meme routes pass in both directions.
   PRM and pHYPD test memes exist only on that fork; no production key is used.
 - Deterministic tests cover discovery/backfill, arbitrary new stock addresses,
   same-block RPC reads, failed reads, integer fees, final-fill conservation, native
-  compatibility, clone isolation and msgpack persistence.
+  compatibility and clone isolation.
 
 Measured PremiumRouter gas (excludes Kyber's outer executor):
 
@@ -104,7 +104,7 @@ Fixtures in `testdata/` are excluded from downstream module downloads by their n
 ```sh
 CI=true GOTOOLCHAIN=go1.25.10 go test -race ./pkg/liquidity-source/prm-fun
 CI=true GOTOOLCHAIN=go1.25.10 go vet ./pkg/liquidity-source/prm-fun
-CI=true GOTOOLCHAIN=go1.25.10 go test ./pkg/liquidity-source/uniswap/v4/hooks/premium ./pkg/pooltypes ./pkg/msgpack
+CI=true GOTOOLCHAIN=go1.25.10 go test ./pkg/liquidity-source/uniswap/v4/hooks/premium ./pkg/pooltypes
 ```
 
 Opt-in read-only parity (fixture path is relative to the package test directory):

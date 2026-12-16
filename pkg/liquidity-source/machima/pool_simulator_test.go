@@ -1,13 +1,11 @@
 package machima
 
 import (
-	"bytes"
 	"math/big"
 	"testing"
 	"time"
 
 	"github.com/KyberNetwork/int256"
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -439,42 +437,6 @@ func TestXmaSellFloorPartialFill(t *testing.T) {
 	// The price now sits exactly on the floor, so the pool rejects any further sell rather than
 	// quoting a fill it cannot deliver. This is the floor-pinned state the parity test also sees.
 	assert.Error(t, err, "price is pinned at the floor, further sells cannot fill")
-}
-
-// TestMsgpackRoundTrip guards the pool-service -> router-service hop. Every Machima-specific field
-// is unexported, so this only works because pkg/msgpack sets IncludeUnexported(true); a change
-// there would silently zero the tax and ship untaxed quotes.
-func TestMsgpackRoundTrip(t *testing.T) {
-	sim := newSim(t, func(e *Extra) {
-		e.HasTax, e.BuyTaxBps, e.SellTaxBps = true, 500, 300
-		e.PoolDeploymentTime = 1
-	})
-
-	// Mirrors pkg/msgpack's encoder/decoder settings; that package cannot be imported here
-	// because its generated registry imports this one.
-	var buf bytes.Buffer
-	enc := msgpack.NewEncoder(&buf)
-	enc.IncludeUnexported(true)
-	enc.SetForceAsArray(true)
-	require.NoError(t, enc.Encode(sim))
-
-	dec := msgpack.NewDecoder(&buf)
-	dec.IncludeUnexported(true)
-	var decoded PoolSimulator
-	require.NoError(t, dec.Decode(&decoded))
-
-	assert.Equal(t, sim.buyTaxBps, decoded.buyTaxBps)
-	assert.Equal(t, sim.sellTaxBps, decoded.sellTaxBps)
-	assert.Equal(t, sim.hasTax, decoded.hasTax)
-	assert.Equal(t, sim.routerAddress, decoded.routerAddress)
-	assert.Equal(t, sim.weth, decoded.weth)
-	assert.Equal(t, sim.xma, decoded.xma)
-	assert.Equal(t, sim.poolDeploymentTime, decoded.poolDeploymentTime)
-
-	// And the round-tripped simulator must still quote identically.
-	want := calcOut(t, sim, wethAddr, tokenAddr, 1e15)
-	got := calcOut(t, &decoded, wethAddr, tokenAddr, 1e15)
-	assert.Equal(t, want.TokenAmountOut.Amount.Dec(), got.TokenAmountOut.Amount.Dec())
 }
 
 // TestExtraRoundTripsBothDirections guards the load-bearing assumption of the tracker: Machima and

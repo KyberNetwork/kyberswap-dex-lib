@@ -33,10 +33,8 @@ type PoolSimulator struct {
 	maxTxToken  string
 	maxTxAmount *big.Int
 
-	// stateBlock is Extra.StateBlock. It stays out of the msgpack encoding (a positional array, so a new
-	// encoded field would break snapshots written by another version): a decoded simulator has no
-	// StateBlock and its meta falls back to BlockNumber.
-	stateBlock tickspkg.TicksBasedStateBlock `msgpack:"-"`
+	// stateBlock is Extra.StateBlock. A simulator built without it falls back to BlockNumber in its meta.
+	stateBlock tickspkg.TicksBasedStateBlock
 }
 
 // NewPoolSimulator reads entityPool.Type/Exchange straight through, so the same constructor
