@@ -44,21 +44,29 @@ var feeDoorABI = mustABI([]byte(`[
 	{"type":"event","name":"ExtraFeeTaken","anonymous":false,"inputs":[{"name":"caller","type":"address","indexed":true},{"name":"feeToken","type":"address","indexed":true},{"name":"feeBase","type":"uint256","indexed":false},{"name":"fee","type":"uint256","indexed":false},{"name":"extraFeePpm","type":"uint256","indexed":false}]}
 ]`))
 
-// feeDoorClassGas returns the measured fee-door gas class (constant.go, 0 until measured on the
-// deployed build through the adapter and fee door).
-func feeDoorClassGas() (int64, bool) {
+// resolveFeeDoorGas is the single source of truth for fee-door extra gas: an explicit positive override
+// (Front.FeeDoorGas / Extra.FeeDoorGas) takes precedence, otherwise the measured class constant gasFeeDoor
+// (constant.go, 0 until measured on the deployed build). Negative values or two zeros fail closed (ok=false).
+func resolveFeeDoorGas(configured int64) (int64, bool) {
+	if configured < 0 {
+		return 0, false
+	}
+	if configured > 0 {
+		return configured, true
+	}
 	return gasFeeDoor, gasFeeDoor > 0
 }
 
 // validateFeeDoorConfig validates Front.FeeDoorFactory and Front.FeeDoorGas.
-// A configured FeeDoorFactory requires a positive FeeDoorGas so door routes never under-report gas.
+// A configured FeeDoorFactory requires a resolved positive gas figure (either gasFeeDoor or Front.FeeDoorGas) so door
+// routes never under-report gas.
 func validateFeeDoorConfig(i int, f *Front) error {
 	if f.FeeDoorFactory != "" {
 		if !common.IsHexAddress(f.FeeDoorFactory) || common.HexToAddress(f.FeeDoorFactory) == (common.Address{}) {
 			return fmt.Errorf("%w: fronts[%d].feeDoorFactory=%q", ErrInvalidConfig, i, f.FeeDoorFactory)
 		}
-		if f.FeeDoorGas <= 0 {
-			return fmt.Errorf("%w: fronts[%d].feeDoorGas=%d must be positive when feeDoorFactory is set",
+		if _, ok := resolveFeeDoorGas(f.FeeDoorGas); !ok {
+			return fmt.Errorf("%w: fronts[%d].feeDoorGas=%d must be positive while gasFeeDoor is unmeasured",
 				ErrInvalidConfig, i, f.FeeDoorGas)
 		}
 		addr := common.HexToAddress(f.FeeDoorFactory)

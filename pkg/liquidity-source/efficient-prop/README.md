@@ -155,10 +155,10 @@ Two execution routes are supported, selected per listing at refresh time:
 - **Front route** (default when `feeDoorFactory` is unset, or when a listing's fee door is not open or fails
   verification): each pool carries the front and the listing (`StaticExtra` and `PoolMeta`: `front`, `listing`), and
   the consumer builds two-word executor data, `abi.encode(front, listing)`. `PoolMeta.approvalAddress` is the front.
-  The adapter reads the listing's credit mode, `doorView(listing).creditMode`: a listing with one fills through
-  `swapSender`, whatever `payPoolOf` answers, the front approved for exactly the input, which it pulls whole; a listing
-  with none, where `front.payPoolOf(listing)` names a pool, pays the input to that pool and calls the front's paid
-  entry, `swapExactInPaid`. A credit listing's figures (`creditListings`) are measured on that pull.
+  The adapter reads `doorView(listing)` once for the listing's `creditMode` and `pool`: a listing with a credit mode
+  fills through `swapSender`, the front approved for exactly the input, which it pulls whole; a listing with none,
+  where `doorView(listing).pool` is nonzero, pays the input to that pool and calls the front's paid entry,
+  `swapExactInPaid`. A credit listing's figures (`creditListings`) are measured on that pull.
 - **Fee door route** (when `feeDoorFactory` is set on the front in config and the listing's fee door is open and
   verified): the tracker reads `FRONT()` and `DOOR_CODEHASH()` once from `feeDoorFactory`, derives each listing's
   `PropAMMFeeDoor` address locally via CREATE2 (no `doorOf` call), verifies deployed contract bytecode (rejecting
@@ -175,13 +175,15 @@ Two execution routes are supported, selected per listing at refresh time:
 Quotes come from the door's `quote`, which answers the gross output the front's fill pays.
 
 Gas is one figure an input token and a listing: what the fill adds to its transaction's receipt, the adapter call
-frame's gas less the refund the fill earns through Kyber's executor (Refunds), the least first fill measured. **No class
-figure is measured on this front's build yet** (`constant.go`, each zero, including the fee-door gas class `gasFeeDoor`),
-so a listing is quoted only where `listingGas` (or `creditListings`) names it with figures measured on its own pool,
-and a front with `feeDoorFactory` configured must supply a positive `feeDoorGas` (added to `Gas` and to any non-zero
-`SwapInfo.GasLimit` whenever a pool routes through its fee door). Measure each on a fork holding the front, through the
-adapter and the front's (or fee door's) own entries, from a caller that held none of the input, the recipient holding
-the output token; take the dearer of the listing's PRINT and WORD binding where it may move between them.
+frame's gas less the refund the fill earns through Kyber's executor (Refunds), the least first fill measured. Class
+figures are keyed on the listing pool's on-chain `poolCodeVersion()` (`constant.go`, unknown versions fail closed).
+**No class figure is measured on this build yet** (each zero, including the fee-door gas class `gasFeeDoor`), so a
+listing is quoted only where `listingGas` (or `creditListings`) names it with figures measured on its own pool, and a
+front with `feeDoorFactory` configured requires either a measured `gasFeeDoor` or an explicit positive `feeDoorGas`
+override (resolved in one place, added to `Gas` and to any non-zero `SwapInfo.GasLimit` whenever a pool routes through
+its fee door). Measure each on a fork holding the front, through the adapter and the front's (or fee door's) own
+entries, from a caller that held none of the input, the recipient holding the output token; take the dearer of the
+listing's PRINT and WORD binding where it may move between them.
 
 - **A pool holding none of the input.** Such a fill writes the pool's balance from zero and costs 17,044 more. The
   state marks it (`noneHeld`), and the simulator charges it until a fill of the route, through any listing of the
@@ -368,7 +370,7 @@ list had left out: a failing url never brings a desk in. A list is refused whole
 | Field | Meaning |
 |---|---|
 | `fronts[].address`, `doorFactory` | Required. No door code hash is configured: the source reads `DOOR_CODEHASH()` from the factory |
-| `feeDoorFactory`, `feeDoorGas` | Optional `PropAMMFeeDoors` factory for the fee-door route; unset routes every listing directly to the front. When `feeDoorFactory` is set, positive `feeDoorGas` (extra gas of the door route over the front route, added to `Gas` and non-zero `GasLimit`) is required; the tracker derives each listing's door locally from CREATE2, verifies code and immutables, and quotes gross (the router writes `extraFeePpm` into data word 4 per swap) |
+| `feeDoorFactory`, `feeDoorGas` | Optional `PropAMMFeeDoors` factory for the fee-door route; unset routes every listing directly to the front. Uses measured `gasFeeDoor` by default, or an explicit positive `feeDoorGas` override (required while `gasFeeDoor` is unmeasured; added to `Gas` and non-zero `GasLimit`); the tracker derives each listing's door locally from CREATE2, verifies code and immutables, and quotes gross (the router writes `extraFeePpm` into data word 4 per swap) |
 | `implementations` | Required. List a new one only after checking its storage layout, clock and pricing rules are the ones this source reads. List the one the front runs and the one an upgrade installs together, so the front is quoted across the upgrade and a rollback; drop the old one only when no rollback is possible |
 | `approvedSources` | The price sources a listing may read and be quoted; none by default |
 | `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at most 10 s on Ethereum, 450 ms on BNB Chain) |

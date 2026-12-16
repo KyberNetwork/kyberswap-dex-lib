@@ -124,8 +124,9 @@ type Front struct {
 	// deployed, when every listing routes directly to the front. When set, each listing's fee door is derived locally
 	// from CREATE2, checked for deployed code and matching immutables by the tracker, and carried in Extra.
 	FeeDoorFactory string `json:"feeDoorFactory,omitempty"`
-	// FeeDoorGas, required whenever FeeDoorFactory is set, is the extra gas of a fee-door route over the front route
-	// (the fee door plus the adapter's forwarding transfer), added to Gas and to any non-zero GasLimit.
+	// FeeDoorGas is an optional per-front override for the extra gas of a fee-door route over the front route (the fee
+	// door plus the adapter's forwarding transfer), added to Gas and to any non-zero GasLimit. When zero, the measured
+	// class constant gasFeeDoor applies (required positive when FeeDoorFactory is set and gasFeeDoor is unmeasured).
 	FeeDoorGas int64 `json:"feeDoorGas,omitempty"`
 }
 

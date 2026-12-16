@@ -735,6 +735,20 @@ func TestFeeDoorConfiguredGasReachesQuoteAndSwapInfo(t *testing.T) {
 	assert.Equal(t, fRes.Gas+doorGas, dRes.Gas, "door route Gas must be the front route's plus the configured FeeDoorGas")
 	assert.Zero(t, dRes.SwapInfo.(SwapInfo).GasLimit, "a zero GasLimit must stay zero")
 
+	// Single source of truth: when gasFeeDoor is populated, a front with FeeDoorGas=0 passes config validation and
+	// quotes charge gasFeeDoor directly without requiring a duplicate per-front value.
+	const classDoorGas int64 = 29_876
+	savedFeeDoorGas := gasFeeDoor
+	t.Cleanup(func() { gasFeeDoor = savedFeeDoorGas })
+	gasFeeDoor = classDoorGas
+	classCfg := feeDoorTestConfig(0)
+	require.NoError(t, classCfg.validate(), "FeeDoorGas=0 must be accepted once gasFeeDoor is measured")
+	classSim := feeDoorRefresh(t, classCfg, n)
+	cRes, err := calc(classSim, weth, usdc, big.NewInt(1e18), nil)
+	require.NoError(t, err)
+	assert.Equal(t, fRes.Gas+classDoorGas, cRes.Gas, "door route with FeeDoorGas=0 must charge gasFeeDoor")
+	gasFeeDoor = savedFeeDoorGas
+
 	// A routed (credit) quote carries a non-zero GasLimit, which must add the same FeeDoorGas.
 	ep := loadFixturePool(t)
 	var ex Extra
@@ -776,8 +790,8 @@ func TestReleaseCheckFeeDoorGasMeasured(t *testing.T) {
 		t.Skip("set RELEASE_CHECK=1 to enforce measured fee-door gas class before release")
 	}
 
-	g, ok := feeDoorClassGas()
-	assert.True(t, ok, "release blocker: feeDoorClassGas() is unmeasured (%d)", g)
+	g, ok := resolveFeeDoorGas(0)
+	assert.True(t, ok, "release blocker: resolveFeeDoorGas(0) is unmeasured (%d)", g)
 	assert.Positive(t, gasFeeDoor, "release blocker: gasFeeDoor is unmeasured (%d)", gasFeeDoor)
 
 	raw, err := os.ReadFile("constant.go")

@@ -118,20 +118,18 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 	// Extra.FeeDoor is the single source of truth for the fee-door route (never fall back to StaticExtra).
 	feeDoor := extra.FeeDoor
-	feeDoorGas := extra.FeeDoorGas
+	var feeDoorGas int64
 	if feeDoor != "" {
 		if !common.IsHexAddress(feeDoor) || common.HexToAddress(feeDoor) == (common.Address{}) {
 			return nil, ErrInvalidState
 		}
-		if feeDoorGas == 0 {
-			feeDoorGas, _ = feeDoorClassGas()
-		}
-		if feeDoorGas <= 0 {
+		var ok bool
+		if feeDoorGas, ok = resolveFeeDoorGas(extra.FeeDoorGas); !ok {
 			return nil, ErrInvalidState
 		}
 		addr := common.HexToAddress(feeDoor)
 		feeDoor = hexutil.Encode(addr[:])
-	} else if feeDoorGas != 0 {
+	} else if extra.FeeDoorGas != 0 {
 		return nil, ErrInvalidState
 	}
 

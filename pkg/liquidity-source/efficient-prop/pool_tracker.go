@@ -346,9 +346,11 @@ func (t *PoolTracker) GetNewPoolState(
 		Past:            v.BaseIndex != 0 || v.QuoteIndex != 1,
 		PoolCodeVersion: h.poolCodeVersion}
 	if f != nil && f.FeeDoorFactory != "" {
-		if fd := t.feeDoors.resolve(ctx, *f, staticExtra.Listing, tokens[0], tokens[1], block); fd != (common.Address{}) {
-			extra.FeeDoor = hexutil.Encode(fd[:])
-			extra.FeeDoorGas = f.FeeDoorGas
+		if _, ok := resolveFeeDoorGas(f.FeeDoorGas); ok {
+			if fd := t.feeDoors.resolve(ctx, *f, staticExtra.Listing, tokens[0], tokens[1], block); fd != (common.Address{}) {
+				extra.FeeDoor = hexutil.Encode(fd[:])
+				extra.FeeDoorGas = f.FeeDoorGas
+			}
 		}
 	}
 	// a listing with a credit mode only on a front that names it, with its gas

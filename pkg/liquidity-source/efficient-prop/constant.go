@@ -16,11 +16,6 @@ const (
 	// poolCodeVersionCurrent is the on-chain poolCodeVersion() answered by the current pool build.
 	poolCodeVersionCurrent uint32 = 3
 
-	// gasFeeDoor is the extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front
-	// route: NOT YET MEASURED on the deployed build. Zero is unmeasured (stays behind a blank until deployed and
-	// measured from fork receipts).
-	gasFeeDoor = 0 // MEASURE: extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front route
-
 	// gasFirstOfInput is what a fill costs more where its pool holds none of the input token before it: the pool's
 	// balance of the token is then written from zero. The least difference measured, on the wstETH/WETH listing with
 	// WETH in, the pool holding no WETH against the pool holding some, was 17,068 through the front; the EVM's own
@@ -126,6 +121,11 @@ var classGasByPoolVersion = map[uint32]classGasTable{
 		builderPastQuoteIn: 0, // MEASURE: builder build (Ethereum), past the hook pair, the quote in
 	},
 }
+
+// gasFeeDoor is the single default for the extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding
+// transfer) over the front route: NOT YET MEASURED on the deployed build (0 = unmeasured; resolved through
+// resolveFeeDoorGas, where an explicit Front.FeeDoorGas overrides it while zero).
+var gasFeeDoor int64 = 0 // MEASURE: extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front route
 
 // subSecondChains are the chains whose blocks are under a second apart, where the inclusion allowance defaults to
 // subSecondInclusionAllowance.
