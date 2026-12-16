@@ -53,7 +53,14 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	deltaSpecified := new(uint256.Int)
-	if params.ZeroForOne == h.isWBTLToken0 {
+	if !params.CalcOut {
+		// With wBLT in, AfterSwap adds the fee to the input the pool takes.
+		if params.ZeroForOne != h.isWBTLToken0 {
+			return nil, ErrExactOut
+		} else if h.FeeTier.Cmp(UFeeDenom) >= 0 {
+			return nil, ErrInvalidFee
+		}
+	} else if params.ZeroForOne == h.isWBTLToken0 {
 		big256.MulDivUp(deltaSpecified, params.AmountSpecified, h.FeeTier, UFeeDenom)
 	}
 	// The hook overrides the pool's LP fee to 0 and charges its own, so the pool adds only the protocol fee.
@@ -84,12 +91,11 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 		}
 	}
 	hookFeeAmt := new(uint256.Int)
-	if params.ZeroForOne != h.isWBTLToken0 {
-		if params.CalcOut {
-			hookFeeAmt = h.wBLTFeeOnInput(params)
-		} else {
-			big256.MulDivDown(hookFeeAmt, params.AmountIn, h.FeeTier, UFeeDenom)
-		}
+	if !params.CalcOut {
+		// The fee of the smallest input that leaves AmountIn to the pool once its own fee, rounded up, is taken.
+		big256.MulDivUp(hookFeeAmt, params.AmountIn, h.FeeTier, new(uint256.Int).Sub(UFeeDenom, h.FeeTier))
+	} else if params.ZeroForOne != h.isWBTLToken0 {
+		hookFeeAmt = h.wBLTFeeOnInput(params)
 	}
 	return &uniswapv4.AfterSwapResult{
 		HookFee: hookFeeAmt,

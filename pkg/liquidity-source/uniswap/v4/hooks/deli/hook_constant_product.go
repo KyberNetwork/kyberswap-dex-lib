@@ -123,7 +123,8 @@ func (h *ConstantProductHook) swap(zeroForOne bool, amountIn *uint256.Int) (*uin
 
 func (h *ConstantProductHook) amountOut(in int, amountIn, feeBasis *uint256.Int) (*uint256.Int, error) {
 	var amountInWithFee, numerator, denominator uint256.Int
-	// amountIn and the reserves are below 2^128, so only the last product can pass uint256.
+	// With amountIn and the reserves below 2^128 only the last product can pass uint256. A larger amountIn may wrap
+	// here, and is refused later: by swap on the reserve it leaves, or by the simulator's int128 check.
 	amountInWithFee.Mul(amountIn, feeBasis)
 	denominator.Add(denominator.Mul(h.Reserves[in], UFeeDenom), &amountInWithFee)
 	if _, overflow := numerator.MulOverflow(&amountInWithFee, h.Reserves[1-in]); overflow {
