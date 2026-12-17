@@ -26,8 +26,9 @@ type exactInLoop struct {
 
 	limitTick      int // the tick at limit, once haveLimitTick
 	haveLimitTick  bool
-	run            floatRun // the last float run of empty words walked
-	runWordsPriced int      // words priced into run, for tests
+	run            floatRun   // the last float run of empty words walked
+	runWordsPriced int        // words priced into run, for tests
+	target         stepTarget // the input the last step needed to reach its target
 }
 
 func newExactInLoop(p *Pool, zeroForOne bool) exactInLoop {
@@ -109,19 +110,18 @@ func (l *exactInLoop) step(st *swapState) (fixed bool, err error) {
 		targetValue = sqrtPriceNextX96
 	}
 
-	var nxtSqrtPriceX96, amountIn, amountOut, feeAmount uint256.Int
+	var nxtSqrtPriceX96, amountInPlusFee, amountOut uint256.Int
 	if st.liquidity.IsZero() {
 		nxtSqrtPriceX96 = targetValue
-	} else if err = ComputeSwapStep(&st.price, &targetValue, &st.liquidity, &st.remaining, p.Fee,
-		&nxtSqrtPriceX96, &amountIn, &amountOut, &feeAmount); err != nil {
+	} else if err = l.computeStep(&st.price, &targetValue, &st.liquidity, &st.remaining, p.Fee,
+		&nxtSqrtPriceX96, &amountInPlusFee, &amountOut); err != nil {
 		return false, err
 	}
 	fixed = nxtSqrtPriceX96.Eq(&targetValue)
 
 	fullyCrossed := st.price.Set(&nxtSqrtPriceX96).Eq(&sqrtPriceNextX96)
 
-	amountInPlusFee := feeAmount.Add(&amountIn, &feeAmount)
-	st.remaining.Sub(&st.remaining, amountInPlusFee)
+	st.remaining.Sub(&st.remaining, &amountInPlusFee)
 	st.calculated.Sub(&st.calculated, &amountOut)
 	// A step that lands on its target only by rounding the price can take more than was left. The remaining amount
 	// then reads as negative (the quoter's inputs stay below 2^255) and the next step runs ComputeSwapStep's
