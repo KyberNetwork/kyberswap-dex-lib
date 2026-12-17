@@ -66,7 +66,7 @@ func (t *PoolTracker) GetNewPoolState(
 		AddCall(&ethrpc.Call{ABI: shareABI, Target: share, Method: "totalAssets"}, []any{&out[4]}).
 		AddCall(&ethrpc.Call{ABI: shareABI, Target: share, Method: "totalSupply"}, []any{&out[5]}).
 		AddCall(&ethrpc.Call{ABI: shareABI, Target: share, Method: "cooldownDuration"}, []any{&out[6]}).
-		// the ABI encoder takes a uint256 argument as a big.Int; ToBig converts the constant here only
+		// go-ethereum packs a uint256 argument only from its arbitrary-precision type: ToBig, at this edge only
 		AddCall(&ethrpc.Call{ABI: shareABI, Target: share, Method: preview, Params: []any{probeShares.ToBig()}},
 			[]any{&out[7]}).
 		TryBlockAndAggregate()
