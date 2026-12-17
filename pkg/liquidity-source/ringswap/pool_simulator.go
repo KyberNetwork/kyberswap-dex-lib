@@ -56,7 +56,16 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	var getLimit func(string) *uint256.Int
+	if param.Limit != nil {
+		getLimit = param.Limit.GetLimit
+	}
+	return s.calcAmtOut(param, getLimit)
+}
+
+// calcAmtOut is the shared uint256 core. getLimit is nil when the caller passed no swap limit.
+func (s *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, getLimit func(string) *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
@@ -74,11 +83,7 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	isWrapIn := indexIn < 2
 	isUnwrapOut := indexOut < 2
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, uniswapv2.ErrInvalidAmountIn
-	}
-
+	amountIn := &tokenAmountIn.Amount
 	if amountIn.Cmp(number.Zero) <= 0 {
 		return nil, uniswapv2.ErrInsufficientInputAmount
 	}
@@ -100,18 +105,18 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	// Ensure that amountOut does not exceed original reserve
 	if isUnwrapOut {
-		if param.Limit == nil {
+		if getLimit == nil {
 			return nil, ErrNoSwapLimit
 		}
-		if amountOut.CmpBig(param.Limit.GetLimit(wTokenOut)) >= 0 {
+		limit := getLimit(wTokenOut)
+		if limit == nil || amountOut.Cmp(limit) >= 0 {
 			return nil, uniswapv2.ErrInsufficientLiquidity
 		}
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[indexOut], Amount: *amountOut},
 		// NOTE: we don't use fee to update balance so that we don't need to calculate it. I put it number.Zero to avoid null pointer exception
-		Fee: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: integer.Zero()},
 		Gas: defaultGas,
 		SwapInfo: SwapInfo{
 			WTokenIn:    wTokenIn,
@@ -240,7 +245,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	deltaIn := lo.Ternary(swapInfo.IsWrapIn, params.TokenAmountIn.Amount, bignumber.ZeroBI)
 	deltaOut := lo.Ternary(swapInfo.IsUnwrapOut, params.TokenAmountOut.Amount, bignumber.ZeroBI)
 
-	_, _, _ = params.SwapLimit.UpdateLimit(swapInfo.WTokenOut, swapInfo.WTokenIn, deltaOut, deltaIn)
+	_, _, _ = params.SwapLimitBig.UpdateLimit(swapInfo.WTokenOut, swapInfo.WTokenIn, deltaOut, deltaIn)
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {

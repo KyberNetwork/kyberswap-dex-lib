@@ -56,7 +56,7 @@ func TestTrackTokenTax(t *testing.T) {
 		got := tracker.trackTokenTax(t.Context(), p, Extra{}, block, now)
 		assert.Equal(t, &tokentax.TaxInfo{Token: token1, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(500),
 			NextCheckAt:   now + tokentax.MinCheckInterval,
-			CheckInterval: tokentax.MinCheckInterval, Block: 77}, got)
+			CheckInterval: tokentax.MinCheckInterval, Block: 77, ProbeVersion: tokentax.CurrentProbeVersion}, got)
 		assert.Equal(t, int32(1), calls.Load())
 		assert.Equal(t, uint8(tokentax.VenueV2Pair), (*args)[0])
 		assert.Equal(t, common.HexToAddress(pair), (*args)[1])
@@ -99,7 +99,8 @@ func TestTrackTokenTax(t *testing.T) {
 	// rate when not due, and compared as it when due, so an unchanged tax still backs off.
 	flapBumped := func(nextCheckAt int64) *tokentax.TaxInfo {
 		return &tokentax.TaxInfo{Token: token1, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(463),
-			BaseSellTaxBps: uint256.NewInt(300), NextCheckAt: nextCheckAt, CheckInterval: 3600, Block: 70}
+			BaseSellTaxBps: uint256.NewInt(300), NextCheckAt: nextCheckAt, CheckInterval: 3600, Block: 70,
+			ProbeVersion: tokentax.CurrentProbeVersion}
 	}
 
 	t.Run("a Flap bump stored, not due: the base sell tax, unprobed", func(t *testing.T) {
@@ -136,43 +137,40 @@ func TestConfigTokenTaxFromProperties(t *testing.T) {
 // The meta marks a swap whose output is buy-taxed, for the encoder.
 func TestMetaBuyTaxed(t *testing.T) {
 	t.Parallel()
-	sim := &PoolSimulator{taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{Token: "0xb", BuyTaxBps: uint256.NewInt(100)}),
+	sim := &PoolSimulator{taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion, Token: "0xb", BuyTaxBps: uint256.NewInt(100)}),
 		fee: uint256.NewInt(3), feePrecision: uint256.NewInt(1000)}
 	assert.True(t, sim.GetMetaInfo("0xa", "0xb").(PoolMeta).BuyTaxed)
 	assert.False(t, sim.GetMetaInfo("0xb", "0xa").(PoolMeta).BuyTaxed)
 }
 
-// An exchange whose router has no fee-on-transfer swap cannot run a taxed swap: it is refused, while
-// an untaxed one on it, and a taxed one elsewhere, are quoted.
-func TestNoFOTExchangeRefusesTaxedSwaps(t *testing.T) {
+// A taxed swap is quoted on an exchange whose router has no fee-on-transfer swap as on any other: the
+// tax never fails a quote.
+func TestNoFOTExchangeQuotesTaxedSwaps(t *testing.T) {
 	t.Parallel()
 	sim := func(exchange string) *PoolSimulator {
 		return &PoolSimulator{
-			Pool:     pool.Pool{Info: pool.PoolInfo{Exchange: exchange, Tokens: []string{"0xa", "0xb", "0xc"}}},
-			reserves: []*uint256.Int{uint256.NewInt(1e18), uint256.NewInt(1e18), uint256.NewInt(1e18)},
+			Pool:     pool.Pool{Info: pool.PoolInfo{Exchange: exchange, Tokens: []string{"0xa", "0xb"}}},
+			reserves: []*uint256.Int{uint256.NewInt(1e18), uint256.NewInt(1e18)},
 			fee:      uint256.NewInt(3), feePrecision: uint256.NewInt(1000),
-			taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{Token: "0xb", BuyTaxBps: uint256.NewInt(100),
+			taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion, Token: "0xb", BuyTaxBps: uint256.NewInt(100),
 				SellTaxBps: uint256.NewInt(100)}),
 		}
 	}
-	out := func(s *PoolSimulator, in, out string) error {
-		_, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in,
-			Amount: big.NewInt(1e15)}, TokenOut: out})
-		return err
+	mesh, uni := sim(valueobject.ExchangeMeshSwap), sim(valueobject.ExchangeUniSwap)
+	for _, dir := range [][2]string{{"0xa", "0xb"}, {"0xb", "0xa"}} {
+		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
+		got, err := mesh.CalcAmountOut(in)
+		require.NoError(t, err)
+		want, err := uni.CalcAmountOut(in)
+		require.NoError(t, err)
+		assert.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
+		out := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
+		gotIn, err := mesh.CalcAmountIn(out)
+		require.NoError(t, err)
+		wantIn, err := uni.CalcAmountIn(out)
+		require.NoError(t, err)
+		assert.Equal(t, wantIn.TokenAmountIn, gotIn.TokenAmountIn)
 	}
-	exact := func(s *PoolSimulator, in, out string) error {
-		_, err := s.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: out,
-			Amount: big.NewInt(1e15)}, TokenIn: in})
-		return err
-	}
-	mesh := sim(valueobject.ExchangeMeshSwap)
-	assert.ErrorIs(t, out(mesh, "0xa", "0xb"), ErrTaxedNoFOT, "buy")
-	assert.ErrorIs(t, out(mesh, "0xb", "0xa"), ErrTaxedNoFOT, "sell")
-	assert.ErrorIs(t, exact(mesh, "0xa", "0xb"), ErrTaxedNoFOT, "exact out")
-	assert.NoError(t, out(mesh, "0xa", "0xc"), "untaxed")
-	assert.NoError(t, exact(mesh, "0xa", "0xc"), "untaxed, exact out")
-	assert.NoError(t, out(sim(valueobject.ExchangeUniSwap), "0xa", "0xb"))
-	assert.NoError(t, exact(sim(valueobject.ExchangeUniSwap), "0xa", "0xb"))
 }
 
 func TestNewPoolTracker_RejectsAMalformedQuoteSource(t *testing.T) {

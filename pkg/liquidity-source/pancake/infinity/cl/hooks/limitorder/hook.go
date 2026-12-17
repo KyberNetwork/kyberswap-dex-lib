@@ -2,9 +2,9 @@ package limitorder
 
 import (
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -31,7 +31,7 @@ func (h *Hook) AfterSwap(params *cl.AfterSwapParams) (*cl.AfterSwapResult, error
 	}
 	words := steps * stepWords
 	return &cl.AfterSwapResult{
-		HookFee: bignumber.ZeroBI,
+		HookFee: new(uint256.Int),
 		Gas:     baseGas + steps*stepGas + words*words/512,
 	}, nil
 }

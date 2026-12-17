@@ -10,6 +10,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -116,7 +117,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
-				taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{
+				taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
 					Token:      "0xff8104251e7761163fac3211ef5583fb3f8583d6",
 					BuyTaxBps:  uint256.NewInt(100),
 					SellTaxBps: uint256.NewInt(100),
@@ -147,6 +148,15 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				assert.ErrorIs(t, tc.expectedError, err)
 			} else {
 				assert.Equal(t, tc.expectedAmountOut, result.TokenAmountOut.Amount)
+				native, err := tc.poolSimulator.CalcAmtOut(pool.CalcAmtOutParams{
+					TokenAmountIn: pool.TokenAmt{Token: tc.tokenAmountIn.Token, Amount: *uint256.MustFromBig(tc.tokenAmountIn.Amount)},
+					TokenOut:      tc.tokenOut,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, result.TokenAmountOut.Amount.String(), native.TokenAmountOut.Amount.Dec(),
+					"native CalcAmtOut must match CalcAmountOut")
+				assert.Equal(t, result.Gas, native.Gas, "native gas must match")
+				assert.Equal(t, result.SwapInfo, native.SwapInfo, "native SwapInfo must match")
 				if tc.expectedSwapInfo {
 					assert.IsType(t, SwapInfo{}, result.SwapInfo)
 				} else {
@@ -239,7 +249,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
-				taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{
+				taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
 					Token:      "0xff8104251e7761163fac3211ef5583fb3f8583d6",
 					BuyTaxBps:  uint256.NewInt(100),
 					SellTaxBps: uint256.NewInt(100),
@@ -299,7 +309,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 		},
 		fee:          number.NewUint256("3"),
 		feePrecision: number.NewUint256("1000"),
-		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{
+		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
 			Token:      "0xff8104251e7761163fac3211ef5583fb3f8583d6",
 			BuyTaxBps:  uint256.NewInt(100),
 			SellTaxBps: uint256.NewInt(100),
@@ -398,7 +408,7 @@ func newTaxPoolSim() *PoolSimulator {
 		},
 		fee:          number.NewUint256("3"),
 		feePrecision: number.NewUint256("1000"),
-		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{
+		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
 			Token:      "0xff8104251e7761163fac3211ef5583fb3f8583d6",
 			BuyTaxBps:  uint256.NewInt(100),
 			SellTaxBps: uint256.NewInt(100),
@@ -569,7 +579,7 @@ func TestPoolSimulator_CalcAmountOut_Uint112Overflow(t *testing.T) {
 			name: "CERBERUS=>WBNB: 9% sell tax, raw amountIn whose effective amount crosses the cap should return ErrUint112Overflow",
 			poolSimulator: func() PoolSimulator {
 				s := newCapPoolSim(cerberus, wbnb, cerberusReserveIn, cerberusReserveOut)
-				s.taxHandler = tokentax.NewHandler(&tokentax.TaxInfo{
+				s.taxHandler = tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
 					Token:      cerberus,
 					SellTaxBps: uint256.NewInt(900),
 				})
@@ -873,8 +883,8 @@ func BenchmarkPoolSimulatorCalcAmountIn(b *testing.B) {
 	}
 }
 
-// A tax of 100% on the side a swap uses makes it impossible, exact-in and exact-out alike: never a
-// zero input or a division by zero.
+// A tax of 100%, as an older record holds for a sell that reverted in the probe, never fails a quote:
+// the pool is quoted as untaxed, exact-in and exact-out alike.
 func TestPoolSimulator_WholeAmountTaxed(t *testing.T) {
 	t.Parallel()
 	const tokenA, tokenB = "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b", "0xff8104251e7761163fac3211ef5583fb3f8583d6"
@@ -884,16 +894,24 @@ func TestPoolSimulator_WholeAmountTaxed(t *testing.T) {
 		reserves:     []*uint256.Int{uint256.MustFromDecimal("64759685176877841920"), uint256.MustFromDecimal("2092201468546951388637")},
 		fee:          number.NewUint256("3"),
 		feePrecision: number.NewUint256("1000"),
-		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{Token: tokenB, BuyTaxBps: uint256.NewInt(10000),
+		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion, Token: tokenB, BuyTaxBps: uint256.NewInt(10000),
 			SellTaxBps: uint256.NewInt(10000)}),
 	}
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
-		TokenAmountOut: pool.TokenAmount{Token: tokenA, Amount: big.NewInt(1e15)}, TokenIn: tokenB})
-	assert.ErrorIs(t, err, tokentax.ErrTokenTaxed, "selling B")
-	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
-		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: big.NewInt(1e15)}, TokenIn: tokenA})
-	assert.ErrorIs(t, err, tokentax.ErrTokenTaxed, "buying B")
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokenB, Amount: big.NewInt(1e15)}, TokenOut: tokenA})
-	assert.ErrorIs(t, err, tokentax.ErrTokenTaxed, "selling B exact-in")
+	untaxed := *sim
+	untaxed.taxHandler = tokentax.Handler{}
+	for _, dir := range [][2]string{{tokenB, tokenA}, {tokenA, tokenB}} {
+		in := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
+		got, err := sim.CalcAmountIn(in)
+		require.NoError(t, err)
+		want, err := untaxed.CalcAmountIn(in)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "exact-out, %s in", dir[0])
+
+		out := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
+		gotOut, err := sim.CalcAmountOut(out)
+		require.NoError(t, err)
+		wantOut, err := untaxed.CalcAmountOut(out)
+		require.NoError(t, err)
+		assert.Equal(t, wantOut, gotOut, "exact-in, %s in", dir[0])
+	}
 }

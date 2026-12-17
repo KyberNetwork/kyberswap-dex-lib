@@ -1,6 +1,7 @@
 package maverickv2
 
 import (
+	"context"
 	"fmt"
 	"math/big"
 	"os"
@@ -107,6 +108,9 @@ func TestSimpleSwaps_USDC_USDT(t *testing.T) {
 		require.Equal(t, len(swapInfo.ticks), len(poolSim.state.Ticks), "Ticks count should match swap info")
 		// Verify specific ticks are updated
 		for tickId, expectedTick := range swapInfo.ticks {
+			if changed, ok := swapInfo.changedTicks[tickId]; ok {
+				expectedTick = changed
+			}
 			actualTick, exists := poolSim.state.Ticks[tickId]
 			require.True(t, exists, "Tick %d should exist", tickId)
 			require.Equal(t, expectedTick.ReserveA.String(), actualTick.ReserveA.String(), "Tick %d reserve A should match", tickId)
@@ -204,11 +208,7 @@ func TestSimpleSwaps_MAV_WETH(t *testing.T) {
 	// Assert the expected amount of cloned pool stays the same
 	require.Equal(t, expectedAmount.String(), result.TokenAmountOut.Amount.String(), "Swap amount should match expected value")
 
-	result, err = cloned.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: tokenAmtIn,
-		TokenOut:      poolEntity.Tokens[1].Address, // WETH
-		Limit:         nil,
-	})
+	result, err = pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmtIn, poolEntity.Tokens[1].Address, nil)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 

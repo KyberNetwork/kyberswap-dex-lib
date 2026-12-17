@@ -381,7 +381,7 @@ func TestCalcAmountOut_SharedSwapLimit(t *testing.T) {
 	sim, err := NewPoolSimulator(makePool(10_000, 5_000_000, 10_000_000_000, "1", "1"))
 	require.NoError(t, err)
 
-	limit := swaplimit.NewInventory(DexType, map[string]*big.Int{token1: big.NewInt(500_000)})
+	limit := poolPkg.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{token1: big.NewInt(500_000)})))
 
 	result, err := sim.CalcAmountOut(poolPkg.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)},
@@ -403,7 +403,7 @@ func TestCalcAmountOut_SharedSwapLimit(t *testing.T) {
 	sim.UpdateBalance(poolPkg.UpdateBalanceParams{
 		TokenAmountIn:  poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(300_000)},
 		TokenAmountOut: *result.TokenAmountOut,
-		SwapLimit:      limit,
+		SwapLimitBig:   limit,
 	})
 
 	assert.Equal(t, new(big.Int).Sub(big.NewInt(500_000), result.TokenAmountOut.Amount), limit.GetLimit(token1))

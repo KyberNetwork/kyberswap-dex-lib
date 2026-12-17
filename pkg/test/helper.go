@@ -10,4 +10,7 @@ func SkipCI(t *testing.T) {
 	if os.Getenv("CI") != "" {
 		t.Skip("Skipping testing in CI environment")
 	}
+	if testing.Short() {
+		t.Skip("Skipping testing under -short")
+	}
 }

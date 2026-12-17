@@ -19,6 +19,7 @@ import (
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -67,11 +68,11 @@ func compareQuote(t *testing.T, f fixture, q quoteCase) {
 			sim = sim.CloneState().(*uniswapv4.PoolSimulator)
 		}
 		if q.ExactInput {
-			result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input, Amount: amount}, TokenOut: output})
+			result, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: input, Amount: amount}, output, nil)
 			require.NoError(t, err)
 			require.Equal(t, q.Expected, result.TokenAmountOut.Amount.String(), q.Name)
 		} else {
-			result, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: output, Amount: amount}, TokenIn: input})
+			result, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: output, Amount: amount}, TokenIn: input})
 			require.NoError(t, err)
 			require.Equal(t, q.Expected, result.TokenAmountIn.Amount.String(), q.Name)
 		}

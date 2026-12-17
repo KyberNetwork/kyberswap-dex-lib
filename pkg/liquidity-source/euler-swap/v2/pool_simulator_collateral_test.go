@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/internal/rpcreplay"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestDepositIntoAVaultNotEnabledAsCollateral tracks the Base pool 0x4687e171 (cbETH/WETH) at block 55170698 from a
@@ -19,7 +20,6 @@ import (
 // the WETH vault's account check counts only enabled collaterals, so the chain reverts it with E_AccountLiquidity.
 // The simulator counted the cbETH deposit as collateral at the WETH vault's LTV and quoted these swaps. Swaps that
 // need no new borrow still quote what the pool's computeQuote gives.
-//
 func TestDepositIntoAVaultNotEnabledAsCollateral(t *testing.T) {
 	srv := rpcreplay.New(t, "testdata/base-55170698-0x4687e171.json")
 	ctx := context.Background()
@@ -40,7 +40,7 @@ func TestDepositIntoAVaultNotEnabledAsCollateral(t *testing.T) {
 	)
 	quote := func(in, out, amount string) (*pool.CalcAmountOutResult, error) {
 		amt, _ := new(big.Int).SetString(amount, 10)
-		return sim.CloneState().CalcAmountOut(pool.CalcAmountOutParams{
+		return testutil.QuoteOut(sim.CloneState(), pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 	}
 

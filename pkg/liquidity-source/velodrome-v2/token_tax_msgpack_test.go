@@ -11,6 +11,7 @@ import (
 	velodromev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // A simulator sent through msgpack, as the router receives it, prices the tax as before: the tax
@@ -25,7 +26,7 @@ func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
 		StaticExtra: `{"feePrecision":10000,"decimal0":"1000000000000000000","decimal1":"1000000000000000000",` +
 			`"stable":false}`,
 		Extra: `{"isPaused":false,"fee":100,"tT":{"token":"` + degen +
-			`","buyTax":"100","sellTax":"300","checked":true,"taxCheckVersion":2}}`,
+			`","buyTax":"100","sellTax":"300","pv":2}}`,
 	}
 	sim, err := velodromev2.NewPoolSimulator(p)
 	require.NoError(t, err)
@@ -45,7 +46,7 @@ func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
 		param := pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out}
 		want, err := sim.CalcAmountOut(param)
 		require.NoError(t, err)
-		got, err := decoded.CalcAmountOut(param)
+		got, err := testutil.QuoteOut(decoded, param)
 		require.NoError(t, err)
 		assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount, in.Token)
 		plain, err := plainSim.CalcAmountOut(param)

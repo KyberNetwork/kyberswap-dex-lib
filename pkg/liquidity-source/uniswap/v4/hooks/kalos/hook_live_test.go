@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -306,8 +307,7 @@ func TestLiveQuotesMatchV4Quoter(t *testing.T) {
 			leg1, err := quoteOut(cloned, p, zfo, amountIn)
 			require.NoError(t, err)
 			tokenIn, _ := tokensOf(p, zfo)
-			cloned.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn,
-				Amount: amountIn}, TokenAmountOut: *leg1.TokenAmountOut, Fee: *leg1.Fee, SwapInfo: leg1.SwapInfo})
+			cloned.UpdateState(pool.UpdateStateParams{TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: *uint256.MustFromBig(amountIn)}, TokenAmountOut: pool.TokenAmt{Token: leg1.TokenAmountOut.Token, Amount: *uint256.MustFromBig(leg1.TokenAmountOut.Amount)}, SwapInfo: leg1.SwapInfo})
 			leg2, err := quoteOut(cloned, p, !zfo, leg1.TokenAmountOut.Amount)
 			require.NoError(t, err)
 			t.Logf("| %s round trip | %d | %v | %s | %s | %s | |", lp.name, p.BlockNumber, zfo, amountIn, res[0],

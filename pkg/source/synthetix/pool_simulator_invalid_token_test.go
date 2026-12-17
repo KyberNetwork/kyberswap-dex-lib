@@ -49,7 +49,7 @@ func TestPool_CalcAmountOut_InvalidSourceTokenRejected(t *testing.T) {
 				res, err = p.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: big.NewInt(1000)},
 					TokenOut:      sUSD,
-					Limit:         swaplimit.NewInventory(DexTypeSynthetix, nil),
+					Limit:         pool.AsSwapLimitBig(swaplimit.NewInventory(DexTypeSynthetix, nil)),
 				})
 			})
 			require.Nil(t, res)

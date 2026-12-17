@@ -6,6 +6,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
@@ -27,8 +28,9 @@ type PoolExtra struct {
 // SwapInfo is a taxed swap's pool-side amounts (tokentax.Taxed): the reserves move by them, not by
 // the swapper's. An untaxed swap has none.
 type SwapInfo struct {
-	EffectiveAmountIn *big.Int `json:"-"`
-	GrossAmountOut    *big.Int `json:"-"`
+	Fee               *pool.TokenAmount `json:"-"`
+	EffectiveAmountIn *big.Int          `json:"-"`
+	GrossAmountOut    *big.Int          `json:"-"`
 }
 
 type PoolMeta struct {

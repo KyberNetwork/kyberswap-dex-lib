@@ -120,7 +120,7 @@ func (s *PoolSimulator) snapshotLimit(i int) uint256.Int {
 
 // limitOf is the fillable cap of token i: the shared limit when the caller tracks one, else the pool's
 // own wallet snapshot. A key the shared limit does not hold means the maker has no balance.
-func (s *PoolSimulator) limitOf(i int, limit pool.SwapLimit) uint256.Int {
+func (s *PoolSimulator) limitOf(i int, limit pool.SwapLimitBig) uint256.Int {
 	if limit == nil {
 		return s.snapshotLimit(i)
 	}
@@ -150,26 +150,38 @@ type quoteAlloc struct {
 	feeBuffer [4]uint256.Int
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+// CalcAmtOut is CalcAmountOut in uint256: the amount in and the limit are uint256, and the amounts out are uint256.
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if in < 0 || out < 0 || in == out {
 		return nil, ErrInvalidToken
 	}
-	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
+	if params.TokenAmountIn.Amount.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
-	var amountIn uint256.Int
-	if amountIn.SetFromBig(params.TokenAmountIn.Amount) {
-		return nil, ErrInvalidAmountIn
+	amountIn := params.TokenAmountIn.Amount
+	q, err := s.quoteOut(in, out, &amountIn, pool.AsSwapLimitBig(params.Limit))
+	if err != nil {
+		return nil, err
 	}
+	info := q.result.SwapInfo.(*SwapInfo)
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[out], Amount: info.AmountOut},
+		Gas:            q.result.Gas,
+		SwapInfo:       info,
+	}, nil
+}
+
+// quoteOut runs the state guards and the quote for an amountIn that is already above zero.
+func (s *PoolSimulator) quoteOut(in, out int, amountIn *uint256.Int, limit pool.SwapLimitBig) (*quoteAlloc, error) {
 	if err := s.checkQuotable(); err != nil {
 		return nil, err
 	}
 	q := new(quoteAlloc)
-	if err := s.quote(q, in, out, &amountIn, params.Limit); err != nil {
+	if err := s.quote(q, in, out, amountIn, limit); err != nil {
 		return nil, err
 	}
-	return &q.result, nil
+	return q, nil
 }
 
 // tracked reports whether the tracker has read the strategy: the lister leaves BlockNumber at zero, and every
@@ -188,7 +200,7 @@ func (s *PoolSimulator) checkQuotable() error {
 }
 
 // quote prices an exact-in swap of amountIn (above zero) and fills q.result.
-func (s *PoolSimulator) quote(q *quoteAlloc, in, out int, amountIn *uint256.Int, limit pool.SwapLimit) error {
+func (s *PoolSimulator) quote(q *quoteAlloc, in, out int, amountIn *uint256.Int, limit pool.SwapLimitBig) error {
 	q.run.FeeIns = q.feeBuffer[:0]
 	tokenInLt := (in == 0) == s.token0Lt
 	if err := runProgram(&q.run, s.program, &s.State.Raw[in], &s.State.Raw[out], amountIn, tokenInLt); err != nil {
@@ -199,7 +211,7 @@ func (s *PoolSimulator) quote(q *quoteAlloc, in, out int, amountIn *uint256.Int,
 
 // settle turns the program result in q.run for amountIn into q.result. It is the one place the caps, the
 // fee pulls and the push bound are applied, for CalcAmountOut and for CalcAmountIn.
-func (s *PoolSimulator) settle(q *quoteAlloc, in, out int, amountIn *uint256.Int, limit pool.SwapLimit) error {
+func (s *PoolSimulator) settle(q *quoteAlloc, in, out int, amountIn *uint256.Int, limit pool.SwapLimitBig) error {
 	rawIn, rawOut := &s.State.Raw[in], &s.State.Raw[out]
 	amountOut := &q.run.AmountOut
 	if amountOut.IsZero() {
@@ -238,7 +250,7 @@ func (s *PoolSimulator) settle(q *quoteAlloc, in, out int, amountIn *uint256.Int
 // fee and the collected part in info. A pull needs the strategy's tokenIn balance and the maker's wallet
 // limit to cover it, after the pulls before it. The current router skips a pull it cannot make; the launch
 // router reverts, so the quote is refused.
-func (s *PoolSimulator) collectFees(info *SwapInfo, feeIns []uint256.Int, rawIn *uint256.Int, in int, limit pool.SwapLimit) error {
+func (s *PoolSimulator) collectFees(info *SwapInfo, feeIns []uint256.Int, rawIn *uint256.Int, in int, limit pool.SwapLimitBig) error {
 	if len(feeIns) == 0 {
 		return nil
 	}
@@ -289,21 +301,21 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	s.publishReserves()
 
-	if params.SwapLimit == nil {
+	if params.SwapLimitBig == nil {
 		return
 	}
 	credit := new(big.Int)
 	if s.State.Allowance[in].Cmp(uUnlimitedAllowance) >= 0 {
 		info.AmountIn.IntoBig(&credit)
 	}
-	if _, _, err := params.SwapLimit.UpdateLimit(s.limitKeys[out], s.limitKeys[in], info.AmountOut.ToBig(), credit); err != nil {
+	if _, _, err := params.SwapLimitBig.UpdateLimit(s.limitKeys[out], s.limitKeys[in], info.AmountOut.ToBig(), credit); err != nil {
 		return
 	}
 	if info.FeeIn.IsZero() {
 		return
 	}
 	// UpdateLimit refuses a decrease above the balance instead of flooring at zero.
-	cur := params.SwapLimit.GetLimit(s.limitKeys[in])
+	cur := params.SwapLimitBig.GetLimit(s.limitKeys[in])
 	if cur == nil {
 		return
 	}
@@ -312,7 +324,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		debit = new(big.Int).Set(cur)
 	}
 	if debit.Sign() > 0 {
-		_, _, _ = params.SwapLimit.UpdateLimit(s.limitKeys[in], s.limitKeys[in], debit, new(big.Int))
+		_, _, _ = params.SwapLimitBig.UpdateLimit(s.limitKeys[in], s.limitKeys[in], debit, new(big.Int))
 	}
 }
 

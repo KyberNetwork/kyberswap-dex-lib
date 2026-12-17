@@ -166,35 +166,12 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	}
 }
 
-func cloneBig(x *big.Int) *big.Int {
-	if x == nil {
-		return nil
-	}
-	return new(big.Int).Set(x)
-}
-
+// CloneState shallow-copies Asks and Bids because UpdateBalance replaces the
+// consumed side via consumeBins (which allocates a new slice and new big.Ints)
+// and never mutates existing Bin slices or their big.Int fields in place.
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
-	cloned.extra.Asks = make([]Bin, len(s.extra.Asks))
-	for i, ask := range s.extra.Asks {
-		cloned.extra.Asks[i] = Bin{
-			BinIdx:           ask.BinIdx,
-			Price:            ask.Price,
-			CumulativeVolume: new(big.Int).Set(ask.CumulativeVolume),
-			CumulativeInput:  cloneBig(ask.CumulativeInput),
-		}
-	}
-
-	cloned.extra.Bids = make([]Bin, len(s.extra.Bids))
-	for i, bid := range s.extra.Bids {
-		cloned.extra.Bids[i] = Bin{
-			BinIdx:           bid.BinIdx,
-			Price:            bid.Price,
-			CumulativeVolume: new(big.Int).Set(bid.CumulativeVolume),
-			CumulativeInput:  cloneBig(bid.CumulativeInput),
-		}
-	}
 	return &cloned
 }
 

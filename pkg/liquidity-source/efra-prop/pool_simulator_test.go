@@ -13,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -59,11 +60,7 @@ func mustSim(t *testing.T, ladders [2][]ladder.Point, ts int64) *PoolSimulator {
 
 func quote(t *testing.T, sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
 	t.Helper()
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)},
-		TokenOut:      tokenOut,
-		Limit:         swaplimit.NewInventory(DexType, sim.CalculateLimit()),
-	})
+	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit())))
 }
 
 func TestCalcAmountOut_BothDirections(t *testing.T) {
@@ -142,10 +139,7 @@ func TestCloneState_IsolatesConsumption(t *testing.T) {
 
 func TestCalcAmountOut_UnknownToken(t *testing.T) {
 	sim := mustSim(t, testLadders(), time.Now().Unix())
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: testUSDC, Amount: big.NewInt(1e6)},
-		TokenOut:      "0x3333333333333333333333333333333333333333",
-	})
+	_, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: testUSDC, Amount: big.NewInt(1e6)}, "0x3333333333333333333333333333333333333333", nil)
 	assert.ErrorIs(t, err, ladder.ErrInvalidToken)
 }
 

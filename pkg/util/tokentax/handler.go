@@ -7,16 +7,22 @@ import (
 )
 
 // NewHandler builds a Handler from persisted TaxInfo. info == nil (never tracked, or an ordinary
-// non-taxed pool) yields the zero-value Handler, which every method already treats as a no-op.
+// non-taxed pool) yields the zero-value Handler, which every method already treats as a no-op. An
+// older probe's record (see TaxInfo.current) is priced without its sell rate, unless that is a Flap
+// token's fee-sale rate (BaseSellTaxBps set), which the tracker reads from the token itself.
 func NewHandler(info *TaxInfo) Handler {
 	if info == nil {
 		return Handler{}
 	}
-	return Handler{
+	h := Handler{
 		TokenAddress: info.Token,
 		BuyTaxBps:    info.BuyTaxBps,
 		SellTaxBps:   info.SellTaxBps,
 	}
+	if info.ProbeVersion < CurrentProbeVersion && info.BaseSellTaxBps == nil {
+		h.SellTaxBps = nil
+	}
+	return h
 }
 
 // Taxes reports a swap of tokenIn for tokenOut the tax touches, on either side.
@@ -25,21 +31,18 @@ func (h Handler) Taxes(tokenIn, tokenOut string) bool {
 }
 
 func (h Handler) HasSellTax(tokenIn string) bool {
-	return tokenIn == h.TokenAddress && h.SellTaxBps != nil && !h.SellTaxBps.IsZero()
+	return tokenIn == h.TokenAddress && priced(h.SellTaxBps)
 }
 
 func (h Handler) HasBuyTax(tokenOut string) bool {
-	return tokenOut == h.TokenAddress && h.BuyTaxBps != nil && !h.BuyTaxBps.IsZero()
+	return tokenOut == h.TokenAddress && priced(h.BuyTaxBps)
 }
 
-// Blocked reports a tax that takes the whole amount on the side a swap uses: selling tokenIn or
-// buying tokenOut is then impossible.
-func (h Handler) Blocked(tokenIn, tokenOut string) bool {
-	return blocked(h.HasSellTax(tokenIn), h.SellTaxBps) || blocked(h.HasBuyTax(tokenOut), h.BuyTaxBps)
-}
-
-func blocked(taxed bool, taxBps *uint256.Int) bool {
-	return taxed && !taxBps.Lt(big256.UBasisPoint)
+// priced reports a rate a swap is priced with: in (0, 10000) bps. A rate of 10000 or more, which an
+// older record holds for a sell that reverted in the probe, is no rate a swap can be quoted at, and
+// the tax never fails a quote: that side is untaxed.
+func priced(taxBps *uint256.Int) bool {
+	return taxBps != nil && !taxBps.IsZero() && taxBps.Lt(big256.UBasisPoint)
 }
 
 // deductTax sets z to what a transfer of amount delivers: amount - floor(amount*taxBps/10000), in

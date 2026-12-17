@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const multicall3 = "0xcA11bde05977b3631167028862bE2a173976CA11"
@@ -28,7 +29,7 @@ func TestLive(t *testing.T) {
 	if url == "" {
 		t.Skip("set SYNTROPIA_PROP_RPC to compare with the pool on chain")
 	}
-	cfg := &Config{DexID: DexType, Pool: testPool, Lens: testLens, Buffer: 9_990}
+	cfg := &Config{DexID: DexType, Pool: testPool, Lens: testLens, }
 	if v := os.Getenv("SYNTROPIA_PROP_POOL"); v != "" {
 		cfg.Pool = v
 	}
@@ -70,7 +71,7 @@ func TestLive(t *testing.T) {
 				depth += level.Size()
 			}
 			if depth == 0 {
-				_, err := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+				_, err := testutil.QuoteOut(simulator, pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn.Address, Amount: big.NewInt(1_000_000)},
 					TokenOut:      tokenOut.Address,
 				})
@@ -89,7 +90,7 @@ func TestLive(t *testing.T) {
 						Params: []any{common.HexToAddress(tokenIn.Address), common.HexToAddress(tokenOut.Address), amountIn},
 					}, []any{&onChain}).Call()
 				require.NoError(t, err)
-				result, err := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+				result, err := testutil.QuoteOut(simulator, pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn.Address, Amount: amountIn},
 					TokenOut:      tokenOut.Address,
 				})

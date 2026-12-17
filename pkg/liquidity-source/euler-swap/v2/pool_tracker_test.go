@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/internal/rpcreplay"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestPinnedReadStaysAtThePin: a read pinned to a block is dated by it, and its later rounds are
@@ -45,7 +46,6 @@ func TestPinnedReadStaysAtThePin(t *testing.T) {
 // TestTrackVaultWithoutOracle tracks the Ethereum pool 0x0225eac3 at block 26340400 from a fixture of the node's
 // answers. A vault without an oracle gets no price calls; the tracker used to grow each collateral's price row only up
 // to the last vault with one, and indexed past its end (index out of range) when a later vault had none.
-//
 func TestTrackVaultWithoutOracle(t *testing.T) {
 	srv := rpcreplay.New(t, "testdata/ethereum-26340400-0x0225eac3.json")
 	ctx := context.Background()
@@ -71,7 +71,7 @@ func TestTrackVaultWithoutOracle(t *testing.T) {
 		{token, weth, "1000000000000000", "1053813200227429"},
 	} {
 		amount, _ := new(big.Int).SetString(tc.amount, 10)
-		res, err := sim.CloneState().CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.QuoteOut(sim.CloneState(), pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: amount}, TokenOut: tc.out})
 		if err != nil {
 			t.Errorf("%s -> %s %s: %v", tc.in, tc.out, tc.amount, err)

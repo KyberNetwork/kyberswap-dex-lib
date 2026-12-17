@@ -17,6 +17,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -30,9 +31,6 @@ const (
 // -short, and when the vault is paused or its price is stale (it reverts every quote then).
 func TestLive_TrackerMatchesVault(t *testing.T) {
 	test.SkipCI(t)
-	if testing.Short() {
-		t.Skip("live-network test, skipped under -short")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
@@ -64,7 +62,7 @@ func TestLive_TrackerMatchesVault(t *testing.T) {
 	// dir 0 sells the asset (kaufen=false), dir 1 buys it with USDG.
 	for dir, tokens := range [2][2]string{{p.Tokens[0].Address, p.Tokens[1].Address}, {p.Tokens[1].Address, p.Tokens[0].Address}} {
 		in, _ := new(big.Float).Quo(new(big.Float).SetFloat64(extra.Ladders[dir][0].AmountIn()), big.NewFloat(2)).Int(nil)
-		got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		got, err := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: in},
 			TokenOut:      tokens[1],
 		})

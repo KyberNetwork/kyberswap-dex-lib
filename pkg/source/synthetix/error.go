@@ -26,4 +26,5 @@ var (
 	ErrSurpassedVolumeLimit          = errors.New("surpassed volume limit")
 	ErrInvalidLastAtomicVolume       = errors.New("invalid LastAtomicVolume")
 	ErrNoSwapLimit                   = errors.New("swap limit is required for Synthetix")
+	ErrInvalidAmountOut              = errors.New("invalid amount out")
 )

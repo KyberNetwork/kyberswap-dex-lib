@@ -13,7 +13,6 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 )
@@ -21,6 +20,9 @@ import (
 //go:generate go run github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral/contracts TokenTaxProbe abi/token_tax_probe.json
 //go:embed abi/token_tax_probe.json
 var tokenTaxProbeJSON []byte
+
+// balanceOfSelector is ERC-20 balanceOf(address).
+var balanceOfSelector = common.FromHex("0x70a08231")
 
 // tokenTaxProbe is TokenTaxProbe, built from pkg/util/ephemeral/contracts/tokentax.
 var tokenTaxProbe = ephemeral.MustLoad("TokenTaxProbe", tokenTaxProbeJSON)
@@ -43,13 +45,26 @@ const (
 	// probeGas bounds the probe's eth_call by default (Config.ProbeGas): the prober's deployment and a
 	// few transfers per token, some of which run a token's own swap-back logic.
 	probeGas = 5_000_000
+	// retryShare sizes the amount a token is probed again with (see retry): a 1/retryShare part of what
+	// the venue holds of it, as a small trade moves.
+	retryShare = 10_000
+	// CurrentProbeVersion is the version of the probe's rules a TaxInfo it measures carries (ProbeVersion):
+	// 2 since a pair is sold to only once bought for real, and a sell measured on a few wei is dropped
+	// (coarse). A record without it drops its sell rate when read (TaxInfo.current, NewHandler).
+	CurrentProbeVersion = 2
+	// sellRounding is the probe contract's SELL_ROUNDING: it sells back a multiple of it of all but a
+	// 1/sellKeep part of what it received, or all of that part when it is less (see coarse).
+	sellRounding = 10_000
+	// sellKeep is the probe contract's SELL_KEEP: a 1/sellKeep part of what it received is not sold
+	// back, for a token refusing a sell of a seller's whole balance.
+	sellKeep = 100
 
 	statusMeasured     = 0
 	statusSellReverted = 1
 	statusFailed       = 2 // the venue's transfer of the token reverted, or no measurement: no answer
 	statusVenueShort   = 3
 	statusOutOfGas     = 4
-	statusSellLocked   = 5 // the sell hit the venue's lock: not run (its rate reported is the buy rate)
+	statusSellLocked   = 5 // the sell not run (a pair by flash swap) or it hit the venue's lock: its rate reported is the buy rate
 )
 
 // Request is one pool's tax tracking on a refresh.
@@ -83,9 +98,16 @@ type Request struct {
 // known stays. A read behind the block the stored rates stand at, or behind r.Seen, keeps them as
 // they are, unprobed, and raises their block to it: an older block never replaces what a newer one
 // showed. So does a read at an unknown block once a block is known.
+//
+// What the probe now would not record is dropped from the stored tax (TaxInfo.current), so that no
+// caller takes it for one that stands: a rate of 10000 bps or more, as an older record holds for a
+// sell that reverted in the probe, and an older probe's sell rate. Under overrides the record is kept
+// as it is.
 func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
+	asStored := r.Stored
+	r.Stored = r.Stored.current()
 	if r.Overrides { // a token's tax does not move with a pending tx's state
-		return r.Stored
+		return asStored
 	}
 	if r.Block != nil && r.Block.Sign() <= 0 {
 		r.Block = nil // unknown: the probe reads the latest block
@@ -96,9 +118,9 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	if c, ok := caller.(*ethclient.Client); ok && c == nil {
 		caller = nil // an ethrpc.Client built without a node: nothing to call
 	}
-	keep, probe := plan(r.Stored, r.Now, r.Pool, r.Config)
+	keep, probe := plan(asStored, r.Now, r.Pool, r.Config) // a detector's 100% is checked at once too
 	if !probe || caller == nil {
-		return keep
+		return keep.current()
 	}
 	if len(r.Tokens) == 0 {
 		return r.measuredAt(update(r.Stored, &TaxInfo{}, r.Now, r.Config))
@@ -115,10 +137,20 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 			caller = originCaller{caller, from}
 		}
 	}
-	err := ephemeral.Call(ctx, caller, tokenTaxProbe, &res, r.Config.gas(), r.Block, uint8(r.Kind), r.Venue, r.Tokens,
-		big.NewInt(probeAmount), quoteSource)
+	measure := func(res *probeResult, gas uint64, amount *big.Int, tokens ...common.Address) error {
+		return ephemeral.Call(ctx, caller, tokenTaxProbe, res, gas, r.Block, uint8(r.Kind), r.Venue, tokens, amount,
+			quoteSource)
+	}
+	amount := big.NewInt(probeAmount)
+	err := measure(&res, r.Config.gas(), amount, r.Tokens...)
 	if err == nil && len(res.Taxes) == len(r.Tokens) {
-		answer, why, ok := resolve(r.Tokens, res, r.Stored, r.Kind == VenueV4PoolManager)
+		for i, tax := range res.Taxes {
+			if tax = coarse(tax, amount); doubtful(tax) {
+				tax = r.retry(ctx, caller, measure, r.Tokens[i], tax)
+			}
+			res.Taxes[i] = tax
+		}
+		answer, why, ok := resolve(r.Tokens, res, r.Stored)
 		if ok {
 			return r.measuredAt(update(r.Stored, answer, r.Now, r.Config))
 		}
@@ -132,6 +164,72 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 	}
 	return missed(r.Stored, miss, r.Now, r.Config)
 }
+
+// doubtful reports a tax that says the token cannot be traded, or that ran out of gas: the probe's own
+// limits read so too. A token that swaps its fees back inside its transfer may need more gas than the
+// probe gives it, and fails on the few wei of tax that probeAmount leaves it to swap.
+func doubtful(tax taxEntry) bool {
+	return tax.Status == statusSellReverted || tax.Status == statusOutOfGas ||
+		tax.Status == statusMeasured && (!belowFull(tax.BuyBps) || !belowFull(tax.SellBps))
+}
+
+// retry measures a doubtful token again, alone, with the gas the node allows and an amount of a small
+// trade's size (probeAmount at least). Its answer replaces tax, but for a buy rate only the first run
+// observed, which stands; and tax stands when the token was not answered. (A doubtful tax holds no
+// sell rate to keep: its sell is none, or one on a few wei that coarse dropped.)
+func (r Request) retry(ctx context.Context, caller ephemeral.Caller,
+	measure func(*probeResult, uint64, *big.Int, ...common.Address) error, token common.Address, tax taxEntry) taxEntry {
+	amount := big.NewInt(probeAmount)
+	data := append(slices.Clone(balanceOfSelector), common.LeftPadBytes(r.Venue[:], 32)...)
+	if ret, err := caller.CallContract(ctx, ethereum.CallMsg{To: &token, Data: data}, r.Block); err == nil && len(ret) >= 32 {
+		held := new(big.Int).SetBytes(ret[:32])
+		if share := held.Quo(held, big.NewInt(retryShare)); share.Cmp(amount) > 0 {
+			amount = share
+		}
+	}
+	var again probeResult
+	if err := measure(&again, 0, amount, token); err != nil || len(again.Taxes) != 1 {
+		return tax
+	}
+	got := coarse(again.Taxes[0], amount)
+	if !answered(got) {
+		return tax
+	}
+	if answered(tax) && !belowFull(got.BuyBps) {
+		got.BuyBps = tax.BuyBps
+	}
+	return got
+}
+
+// coarse drops a sell rate the probe may have measured on fewer than sellRounding wei: all it sold
+// back of what a buy of amount left it, under a buy tax near 100%. A token's own rounding on a few
+// wei is not its rate (10 wei sold at 9999 bps keep 1: 9000 bps). The least the buy left is
+// amount*(1-buy) less half a bps of amount, as the contract rounds the buy rate to the nearest; of
+// that it sold back at least (sellKeep-1)/sellKeep. A dropped sell reads as one that delivered
+// nothing: untaxed, and the token doubtful, measured again with a larger amount (see retry). A rate
+// on sellRounding wei or more is within a bps of the token's.
+func coarse(tax taxEntry, amount *big.Int) taxEntry {
+	if !sold(tax) {
+		return tax
+	}
+	least := new(big.Int).Sub(bignumber.BasisPoint, tax.BuyBps) // 2*amount*(1-buy) - amount, in bps
+	least.Lsh(least, 1).Sub(least, bignumber.One).Mul(least, amount).Mul(least, big.NewInt(sellKeep-1))
+	if least.Cmp(big.NewInt(2*sellRounding*10_000*sellKeep)) < 0 {
+		tax.SellBps = new(big.Int).Set(bignumber.BasisPoint)
+	}
+	return tax
+}
+
+// answered reports a token the venue sent: its buy rate is an answer, whatever its sell did.
+func answered(tax taxEntry) bool {
+	return tax.Status == statusMeasured || tax.Status == statusSellReverted || tax.Status == statusSellLocked
+}
+
+// sold reports a sell that was run and delivered something: its rate is an answer.
+func sold(tax taxEntry) bool { return tax.Status == statusMeasured && belowFull(tax.SellBps) }
+
+// belowFull reports a rate below 10000 bps, one that a swap can be priced with.
+func belowFull(bps *big.Int) bool { return bps.Cmp(bignumber.BasisPoint) < 0 }
 
 // statuses is the probe's status per token, for a log: ints, as bytes would log as base64.
 func statuses(res probeResult) []int {
@@ -177,8 +275,10 @@ func (info *TaxInfo) seenAt(block uint64) *TaxInfo {
 	return &next
 }
 
-// measuredAt stamps an answer with the block it was measured at: the read's, else the stored one's.
+// measuredAt stamps an answer with the block it was measured at (the read's, else the stored one's)
+// and the probe's version.
 func (r Request) measuredAt(info *TaxInfo) *TaxInfo {
+	info.ProbeVersion = CurrentProbeVersion
 	if r.Block != nil {
 		info.Block = r.Block.Uint64()
 	} else if r.Stored != nil {
@@ -208,39 +308,37 @@ type probeResult struct {
 //
 // Only what the probe observed is recorded; a rate it did not observe is untaxed, as a pool without
 // tax tracking is quoted: a tax missed is improved on later, a wrong one misquotes every swap.
-//   - A sell that reverted (SELL_REVERTED), or that hit the lock a V4 swap runs in too (lockedInSwap:
-//     the swap pays the PoolManager inside its unlock): a 100% sell tax.
+//   - A side the probe could not trade is untaxed, never a 100% tax, which would fail every quote of
+//     it: a sell that reverted (SELL_REVERTED), also in the retry (see Request.retry), and a transfer
+//     that delivered nothing. The probe is a contract that buys and sells in one transaction, which a
+//     token may refuse while it trades for a wallet; a token that does refuse a wallet is quoted as
+//     it was without tax tracking.
 //   - A token the venue cannot send (FAILED) is not answered: what reverted is not a buy. A pair's
 //     flash swap pays out before it is paid, which a token may refuse while a buy goes through (one
 //     that prices the pair's input on a payout); a PoolManager's take runs no swap; and the probe is
 //     a contract. A buy that reverts for a wallet is not seen.
-//   - A sell not run: one that hit a pair's lock (SELL_LOCKED: the contract reports the buy rate
-//     for it), or after a 100% buy (nothing received to sell): untaxed.
-func resolve(tokens []common.Address, res probeResult, stored *TaxInfo, lockedInSwap bool) (*TaxInfo, missReason,
-	bool) {
+//   - A sell not run: a pair's by flash swap, whose lock a user's sell never meets, one that hit the
+//     lock of a PoolManager the probe unlocked (SELL_LOCKED: the contract reports the buy rate for
+//     both), or after a buy that delivered nothing: untaxed.
+func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInfo, missReason, bool) {
 	var worst *TaxInfo
 	allMeasured, soon, storedMeasured := true, false, false
 	storedTaxed := stored != nil && isNonzeroTax(*stored) && slices.ContainsFunc(tokens, func(t common.Address) bool {
 		return hexutil.Encode(t[:]) == stored.Token
 	}) // a stored token not probed here, as an older record's, never holds the answer back
 	for i, tax := range res.Taxes {
-		if tax.Status == statusSellLocked && lockedInSwap {
-			tax.Status, tax.SellBps = statusSellReverted, bignumber.BasisPoint
-		}
-		switch tax.Status {
-		case statusMeasured, statusSellReverted, statusSellLocked:
-		case statusVenueShort:
-			allMeasured, soon = false, true
-			continue
-		default: // FAILED or out of gas: no answer for the token
-			allMeasured = false
+		if !answered(tax) { // FAILED, out of gas, or the venue short of it: no answer for the token
+			allMeasured, soon = false, soon || tax.Status == statusVenueShort
 			continue
 		}
 		buy, sell := uint256.MustFromBig(tax.BuyBps), uint256.MustFromBig(tax.SellBps) // ABI uint256
 		token := hexutil.Encode(tokens[i][:])
 		isStored := storedTaxed && stored.Token == token
-		if tax.Status != statusSellReverted && (tax.Status != statusMeasured || !buy.Lt(big256.UBasisPoint)) {
-			sell.Clear() // the sell was not run
+		if !sold(tax) {
+			sell.Clear()
+		}
+		if !belowFull(tax.BuyBps) {
+			buy.Clear()
 		}
 		storedMeasured = storedMeasured || isStored
 		if buy.IsZero() && sell.IsZero() {

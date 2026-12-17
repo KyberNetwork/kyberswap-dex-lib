@@ -77,7 +77,8 @@ func (t *PoolTracker) requests(proxy common.Address, tokens []common.Address) (*
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
 
 func NewPoolTracker(cfg *Config, client *ethrpc.Client) (*PoolTracker, error) {
-	if cfg == nil || cfg.BlockTimeMs < 0 || cfg.MaxSnapshotAgeMs < 0 || cfg.RequestTimeoutMs < 0 || cfg.RequestTimeoutMs > 60_000 {
+	if cfg == nil || cfg.BlockTimeMs < 0 || cfg.MaxSnapshotAgeMs < 0 || cfg.RequestTimeoutMs < 0 || cfg.RequestTimeoutMs > 60_000 ||
+		cfg.OutputBalanceBufferBps < 0 || cfg.OutputBalanceBufferBps >= bpsDenominator {
 		return nil, fmt.Errorf("thog-prop: invalid refresh/freshness config")
 	}
 	return &PoolTracker{config: cfg, ethrpcClient: client}, nil
@@ -137,7 +138,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		cancel()
 		if err == nil {
 			extra, marshalErr := json.Marshal(&Extra{State: state, CapturedAtMs: started.UnixMilli(), BlockTimestamp: blockTimestamp,
-				BlockTimeMs: defaultMs(t.config.BlockTimeMs, defaultBlockTimeMs), MaxSnapshotAgeMs: defaultMs(t.config.MaxSnapshotAgeMs, defaultMaxSnapshotAgeMs)})
+				BlockTimeMs: defaultMs(t.config.BlockTimeMs, defaultBlockTimeMs), MaxSnapshotAgeMs: defaultMs(t.config.MaxSnapshotAgeMs, defaultMaxSnapshotAgeMs),
+				OutputBalanceBufferBps: defaultMs(t.config.OutputBalanceBufferBps, defaultOutputBalanceBufferBps)})
 			if marshalErr != nil {
 				return p, marshalErr
 			}

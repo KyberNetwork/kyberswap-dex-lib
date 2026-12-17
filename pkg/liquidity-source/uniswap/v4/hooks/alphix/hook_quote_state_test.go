@@ -55,7 +55,7 @@ func factoryHook(t *testing.T) *Hook {
 }
 
 func beforeSwap(h *Hook, zeroForOne, calcOut bool, amt *big.Int) (*uniswapv4.BeforeSwapResult, error) {
-	return h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: calcOut, ZeroForOne: zeroForOne, AmountSpecified: amt})
+	return h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: calcOut, ZeroForOne: zeroForOne, AmountSpecified: uint256.MustFromBig(amt)})
 }
 
 // TestBeforeSwap_LeavesHookUnchanged: a quote must not write the shared hook.

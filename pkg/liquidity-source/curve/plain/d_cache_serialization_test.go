@@ -1,10 +1,12 @@
 package plain_test
 
 import (
-	"math/big"
+	"bytes"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+	"github.com/klauspost/compress/snappy"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -12,6 +14,24 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
+
+func encodeIPoolSims(t *testing.T, sims map[string]pool.IPoolSim) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := snappy.NewBufferedWriter(&buf)
+	en := msgpack.NewEncoder(zw)
+	require.NoError(t, en.Encode(sims))
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func decodeIPoolSims(t *testing.T, encoded []byte) map[string]pool.IPoolSim {
+	t.Helper()
+	out := make(map[string]pool.IPoolSim)
+	de := msgpack.NewDecoder(snappy.NewReader(bytes.NewReader(encoded)))
+	require.NoError(t, de.Decode(&out))
+	return out
+}
 
 // The D cache is not serialized: the bytes equal those of a simulator whose cache was never filled, and a decoded
 // simulator solves for D per quote and must quote the same.
@@ -21,24 +41,22 @@ func TestDCacheAfterMsgpackRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(poolJSON), &p))
 	sim, err := plain.NewPoolSimulator(p)
 	require.NoError(t, err)
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
-	decoded := sims[p.Address].(*plain.PoolSimulator)
-	reEncoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: decoded})
-	require.NoError(t, err)
+	encoded := encodeIPoolSims(t, map[string]pool.IPoolSim{p.Address: sim})
+	decoded := decodeIPoolSims(t, encoded)[p.Address].(*plain.PoolSimulator)
+	reEncoded := encodeIPoolSims(t, map[string]pool.IPoolSim{p.Address: decoded})
 	require.Equal(t, encoded, reEncoded, "a filled cache must not reach the encoding")
 
-	for _, amount := range []int64{1e15, 1e17, 1e18, 9e18} {
-		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: big.NewInt(amount)},
-			TokenOut: sim.Info.Tokens[1]}
-		want, err := sim.CalcAmountOut(in)
+	for _, amount := range []uint64{1e15, 1e17, 1e18, 9e18} {
+		in := pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: sim.Info.Tokens[0], Amount: *uint256.NewInt(amount)},
+			TokenOut:      sim.Info.Tokens[1],
+		}
+		want, err := sim.CalcAmtOut(in)
 		require.NoError(t, err)
-		got, err := decoded.CalcAmountOut(in)
+		got, err := decoded.CalcAmtOut(in)
 		require.NoError(t, err)
 		require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-		require.Equal(t, want.Fee.Amount, got.Fee.Amount)
+		require.Equal(t, want.Gas, got.Gas)
 	}
 	wantVP, wantD, err := sim.GetVirtualPrice()
 	require.NoError(t, err)
@@ -46,7 +64,7 @@ func TestDCacheAfterMsgpackRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, wantVP, gotVP)
 	require.Equal(t, wantD, gotD)
-	lp := big.NewInt(1e18)
+	lp := uint256.NewInt(1e18)
 	wantDy, wantFee, err := sim.CalculateWithdrawOneCoin(lp, 1)
 	require.NoError(t, err)
 	gotDy, gotFee, err := decoded.CalculateWithdrawOneCoin(lp, 1)
@@ -65,10 +83,8 @@ func TestDCacheErrorAfterMsgpackRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	_, _, wantErr := sim.GetVirtualPrice()
 	require.ErrorIs(t, wantErr, plain.ErrZero)
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-	require.NoError(t, err)
-	sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
-	require.NoError(t, err)
-	_, _, gotErr := sims[p.Address].(*plain.PoolSimulator).GetVirtualPrice()
+	encoded := encodeIPoolSims(t, map[string]pool.IPoolSim{p.Address: sim})
+	decoded := decodeIPoolSims(t, encoded)[p.Address].(*plain.PoolSimulator)
+	_, _, gotErr := decoded.GetVirtualPrice()
 	require.ErrorIs(t, gotErr, plain.ErrZero)
 }

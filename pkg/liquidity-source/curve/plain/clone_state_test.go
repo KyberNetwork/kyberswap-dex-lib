@@ -1,7 +1,6 @@
 package plain
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -69,14 +68,14 @@ var cloneBaseOps = map[string]func(t testing.TB, p *PoolSimulator){
 // An operation on a clone changes only the clone, also while clones change on several goroutines and the original
 // is read.
 func TestCloneStateIsolatesBaseOps(t *testing.T) {
-	ops := make(map[string]testutil.CloneOp, len(cloneBaseOps))
+	ops := make(map[string]testutil.CloneOpU256, len(cloneBaseOps))
 	for name, op := range cloneBaseOps {
-		ops[name] = func(t testing.TB, sim pool.IPoolSimulator) { op(t, sim.(*PoolSimulator)) }
+		ops[name] = func(t testing.TB, sim pool.IPoolSim) { op(t, sim.(*PoolSimulator)) }
 	}
-	testutil.TestCloneIsolation(t, newClonePool(t), ops)
+	testutil.TestCloneIsolationU256(t, newClonePool(t), ops)
 }
 
-// BenchmarkCloneState measures CloneState alone, as a route finder calls it before each UpdateBalance.
+// BenchmarkCloneState measures CloneState alone, as a route finder calls it before each UpdateState.
 func BenchmarkCloneState(b *testing.B) {
 	p := newClonePool(&testing.T{})
 	b.ReportAllocs()
@@ -85,19 +84,19 @@ func BenchmarkCloneState(b *testing.B) {
 	}
 }
 
-// BenchmarkCloneSwapUpdate is a clone, a quote and an UpdateBalance on the clone.
+// BenchmarkCloneSwapUpdate is a clone, a quote and an UpdateState on the clone.
 func BenchmarkCloneSwapUpdate(b *testing.B) {
 	p := newClonePool(&testing.T{})
 	tokens := p.GetTokens()
-	in := pool.TokenAmount{Token: tokens[0], Amount: new(big.Int).Div(p.GetReserves()[0], big.NewInt(1000))}
+	in := pool.TokenAmt{Token: tokens[0], Amount: *new(uint256.Int).Div(&p.GetReserves()[0], uint256.NewInt(1000))}
 	b.ReportAllocs()
 	for b.Loop() {
 		c := p.CloneState()
-		res, err := c.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokens[1]})
+		res, err := c.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: tokens[1]})
 		if err != nil {
 			b.Fatal(err)
 		}
-		c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
-			Fee: *res.Fee, SwapInfo: res.SwapInfo})
+		c.UpdateState(pool.UpdateStateParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
+			SwapInfo: res.SwapInfo})
 	}
 }

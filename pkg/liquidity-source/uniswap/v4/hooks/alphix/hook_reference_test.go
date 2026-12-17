@@ -7,6 +7,8 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // getLiquidityForAmounts against v3-periphery's LiquidityAmounts test vectors (test/LiquidityAmounts.spec.ts): the
@@ -61,7 +63,7 @@ func TestInvariant_JitCloneMonotonicBounded(t *testing.T) {
 			for _, a := range []int64{1, 10, 1_000, 99_999, 1_000_000, 100_000_000, 999_999_999} {
 				r, err := beforeSwap(h, zfo, true, big.NewInt(a))
 				require.NoError(t, err)
-				out := new(big.Int).Neg(r.DeltaUnspecified)
+				out := new(big.Int).Neg(big256.ToBig(r.DeltaUnspecified))
 				assert.GreaterOrEqual(t, out.Cmp(prev), 0, "%s zfo=%v: not monotonic at %d", name, zfo, a)
 				avail := h.Amount1Available
 				if !zfo {
@@ -73,4 +75,3 @@ func TestInvariant_JitCloneMonotonicBounded(t *testing.T) {
 		}
 	}
 }
-

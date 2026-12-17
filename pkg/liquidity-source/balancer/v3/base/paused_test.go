@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/weighted"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // newWeightedPool is a 50/50 weighted pool of two 18-decimal tokens with the given reserve of each; reserves of 0
@@ -53,7 +54,7 @@ func TestCanSwapToIsEmptyWhilePaused(t *testing.T) {
 	}{{"0", true}, {"1000000000000000000000", false}} {
 		sim := newWeightedPool(t, tc.reserve)
 		for _, pair := range [][2]string{{"0xa", "0xb"}, {"0xb", "0xa"}} {
-			_, outErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, outErr := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: pair[0], Amount: big.NewInt(1e15)}, TokenOut: pair[1]})
 			_, inErr := sim.(pool.IPoolExactOutSimulator).CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: pair[1], Amount: big.NewInt(1e15)}, TokenIn: pair[0]})

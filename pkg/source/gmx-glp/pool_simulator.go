@@ -124,6 +124,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	vault.USDGAmounts = maps.Clone(p.vault.USDGAmounts)
 	vault.PoolAmounts = maps.Clone(p.vault.PoolAmounts)
 	cloned.vault = &vault
+	cloned.vaultUtils = NewVaultUtils(&vault)
 	yearnTokenVault := *p.yearnTokenVault
 	yearnTokenVault.TotalIdle = new(big.Int).Set(p.yearnTokenVault.TotalIdle)
 	yearnTokenVault.YearnStrategyMap = maps.Clone(p.yearnTokenVault.YearnStrategyMap)

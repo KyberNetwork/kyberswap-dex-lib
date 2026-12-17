@@ -25,7 +25,7 @@ const (
 	aeroWETH  = "0x4200000000000000000000000000000000000006"
 	aeroDEGEN = "0xde5ed76e7c05ec5e4572cfc88d1acea165109e44"
 	// DEGEN taxes 1% out of the pool (buy) and 3% into it (sell).
-	degenTaxed = `{"token":"` + aeroDEGEN + `","buyTax":"100","sellTax":"300","checked":true,"taxCheckVersion":2}`
+	degenTaxed = `{"token":"` + aeroDEGEN + `","buyTax":"100","sellTax":"300","pv":2}`
 )
 
 // taxedAeroPool is the Aerodrome WETH/DEGEN fixture with taxInfo (JSON, "" for none) in its Extra.
@@ -64,15 +64,17 @@ func TestTaxedAeroPool(t *testing.T) {
 	want := aeroQuote(t, untaxed, aeroDEGEN, less(sellIn, 300), aeroWETH)
 	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 	assert.Equal(t, want.Fee.Amount, got.Fee.Amount, "the pool's fee is on what it is paid")
-	assert.Equal(t, SwapInfo{EffectiveAmountIn: less(sellIn, 300), GrossAmountOut: want.TokenAmountOut.Amount}, got.SwapInfo)
+	assert.Equal(t, SwapInfo{Fee: want.Fee, EffectiveAmountIn: less(sellIn, 300), GrossAmountOut: want.TokenAmountOut.Amount}, got.SwapInfo)
 
 	buyIn := big.NewInt(1e16)
 	got = aeroQuote(t, taxed, aeroWETH, buyIn, aeroDEGEN)
-	gross := aeroQuote(t, untaxed, aeroWETH, buyIn, aeroDEGEN).TokenAmountOut.Amount
+	wantBuy := aeroQuote(t, untaxed, aeroWETH, buyIn, aeroDEGEN)
+	gross := wantBuy.TokenAmountOut.Amount
 	assert.Equal(t, less(gross, 100), got.TokenAmountOut.Amount)
-	assert.Equal(t, SwapInfo{EffectiveAmountIn: buyIn, GrossAmountOut: gross}, got.SwapInfo)
+	assert.Equal(t, SwapInfo{Fee: wantBuy.Fee, EffectiveAmountIn: buyIn, GrossAmountOut: gross}, got.SwapInfo)
 
-	assert.Nil(t, aeroQuote(t, untaxed, aeroDEGEN, sellIn, aeroWETH).SwapInfo, "an untaxed swap has none")
+	plain := aeroQuote(t, untaxed, aeroDEGEN, sellIn, aeroWETH)
+	assert.Equal(t, pool.FeeSwapInfo{Fee: plain.Fee}, plain.SwapInfo, "an untaxed swap carries its fee in SwapInfo")
 }
 
 // Exact-out inverts exact-in with the tax on either side.

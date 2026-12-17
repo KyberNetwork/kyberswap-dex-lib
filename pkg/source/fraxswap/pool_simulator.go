@@ -118,7 +118,8 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-// CloneState copies the reserve slice: UpdateBalance stores new reserve values into it.
+// CloneState copies the reserves slice UpdateBalance writes by index. Fee is read-only and the
+// big.Int reserves are replaced on write, so both can be shared.
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)

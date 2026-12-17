@@ -3,6 +3,7 @@ package maverickv2
 import (
 	"fmt"
 	"math/big"
+	"os"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -67,4 +68,37 @@ func TestUpdateBalanceMovingBinOnACloneKeepsTheOriginal(t *testing.T) {
 	require.NotEqual(t, before, stateDump(clone.state), "the movement bin did not move: the test shows nothing")
 	require.Equal(t, before, stateDump(orig.state), "a swap applied to a clone changed the original's bins or ticks")
 	require.Equal(t, "0", big256.U0.String(), "a shared zero was written")
+}
+
+// A quote keeps the ticks it rewrites to itself. UpdateBalance applies them to the clone, so a repeated swap gets less,
+// in both directions and across ticks.
+func TestQuotedTicksReachOnlyTheUpdatedClone(t *testing.T) {
+	data, err := os.ReadFile("./data/arb_pool_19d6.json")
+	require.NoError(t, err)
+	var ep entity.Pool
+	require.NoError(t, json.Unmarshal(data, &ep))
+	for in := range 2 {
+		cur, err := NewPoolSimulator(ep)
+		require.NoError(t, err)
+		startTick := cur.state.ActiveTick
+		params := pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: cur.Info.Tokens[in],
+				Amount: new(big.Int).Div(cur.Info.Reserves[in], big.NewInt(20))},
+			TokenOut: cur.Info.Tokens[1-in]}
+		for range 5 {
+			before := stateDump(cur.state)
+			res, err := cur.CalcAmountOut(params)
+			require.NoError(t, err)
+			next := cur.CloneState().(*PoolSimulator)
+			next.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+			require.Equal(t, before, stateDump(cur.state), "a quote or a clone's update changed the quoted pool")
+
+			again, err := next.CalcAmountOut(params)
+			require.NoError(t, err)
+			require.Negative(t, again.TokenAmountOut.Amount.Cmp(res.TokenAmountOut.Amount), "the clone lost the swap")
+			cur = next
+		}
+		require.NotEqual(t, startTick, cur.state.ActiveTick, "no swap crossed a tick")
+	}
 }

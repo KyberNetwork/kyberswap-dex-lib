@@ -9,9 +9,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -104,14 +104,14 @@ func (h *Hook) BeforeSwap(_ *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 		now = time.Now().Unix()
 	}
 	return &uniswapv4.BeforeSwapResult{
-		DeltaSpecified:   bignumber.ZeroBI,
-		DeltaUnspecified: bignumber.ZeroBI,
+		DeltaSpecified:   new(uint256.Int),
+		DeltaUnspecified: new(uint256.Int),
 		SwapFee:          uniswapv4.OverrideFeeFlag | h.fee(now),
 	}, nil
 }
 
 func (h *Hook) AfterSwap(_ *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
-	return &uniswapv4.AfterSwapResult{HookFee: bignumber.ZeroBI, Gas: afterSwapGas}, nil
+	return &uniswapv4.AfterSwapResult{HookFee: new(uint256.Int), Gas: afterSwapGas}, nil
 }
 
 // fee is ZoraV4CoinHook._calculateLaunchFee: the launch fee decays linearly from 99% to the LP fee

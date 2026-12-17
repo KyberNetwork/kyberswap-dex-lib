@@ -80,8 +80,8 @@ func taxTrackedPool(extra string, native bool) (*entity.Pool, StaticExtra) {
 }
 
 // scheduledTax is info as Track stores it, due again at at after waiting interval.
-func scheduledTax(info tokentax.TaxInfo, at, interval int64) *tokentax.TaxInfo {
-	info.NextCheckAt, info.CheckInterval = at, interval
+func scheduledTax(info tokentax.TaxInfo, at, interval int64) *tokentax.TaxInfo { // the current probe's
+	info.NextCheckAt, info.CheckInterval, info.ProbeVersion = at, interval, tokentax.CurrentProbeVersion
 	return &info
 }
 
@@ -214,10 +214,11 @@ func TestTokenTax_Refresh(t *testing.T) {
 	p := schedulePool(t, plainHookAddr, 0)
 	p.Tokens = []*entity.PoolToken{{Address: otherToken}, {Address: taxedToken}}
 	got := tr.refresh(t, p, 5_000, `{"a":1}`, nil, nil, nil)
-	assert.Equal(t, scheduledTax(tokentax.TaxInfo{}, 5_000+hour, hour), storedTaxInfo(&got), "no answer yet")
+	unanswered := &tokentax.TaxInfo{NextCheckAt: 5_000 + hour, CheckInterval: hour} // no probe's rates
+	assert.Equal(t, unanswered, storedTaxInfo(&got), "no answer yet")
 
 	again := tr.refresh(t, got, 6_000, `{"a":1}`, nil, nil, nil)
-	assert.Equal(t, scheduledTax(tokentax.TaxInfo{}, 5_000+hour, hour), storedTaxInfo(&again), "not due: unprobed")
+	assert.Equal(t, unanswered, storedTaxInfo(&again), "not due: unprobed")
 
 	var extra map[string]json.RawMessage
 	err := json.Unmarshal([]byte(got.Extra), &extra)

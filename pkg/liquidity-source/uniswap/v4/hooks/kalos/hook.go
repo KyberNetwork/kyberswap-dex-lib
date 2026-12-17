@@ -17,7 +17,6 @@ import (
 	"github.com/samber/lo"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -207,14 +206,14 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	if !h.Registered {
 		return nil, ErrPoolNotRegistered
 	}
-	if params.AmountSpecified.Cmp(bignumber.MaxInt128) > 0 {
+	if params.AmountSpecified.BitLen() > 127 {
 		return nil, ErrAmountTooLarge
 	}
 	zeroForOne := params.ZeroForOne
 	feeIn := h.feeAssetIn(zeroForOne)
 	res := &uniswapv4.BeforeSwapResult{
-		DeltaSpecified:   bignumber.ZeroBI,
-		DeltaUnspecified: bignumber.ZeroBI,
+		DeltaSpecified:   new(uint256.Int),
+		DeltaUnspecified: new(uint256.Int),
 		Gas:              lo.Ternary(feeIn, gasFeeAssetIn, gasFeeAssetOut),
 	}
 
@@ -233,13 +232,13 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 
 	if hookFee != 0 {
 		var amount uint256.Int
-		amount.SetFromBig(params.AmountSpecified)
+		amount.Set(params.AmountSpecified)
 		if params.CalcOut && feeIn {
 			fee := hookFeeOf(&amount, hookFee)
-			res.DeltaSpecified = fee.ToBig()
+			res.DeltaSpecified = &fee
 		} else if !params.CalcOut && !feeIn {
 			gross := grossOf(&amount, hookFee)
-			res.DeltaSpecified = gross.Sub(&gross, &amount).ToBig()
+			res.DeltaSpecified = gross.Sub(&gross, &amount)
 		}
 	}
 	return res, nil
@@ -248,7 +247,7 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 // AfterSwap mirrors KalosV4FeeHook._afterSwap: CalcOut takes the hook's part of the output when the fee asset is the
 // output; CalcIn grosses the input up when the fee asset is the input.
 func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
-	res := &uniswapv4.AfterSwapResult{HookFee: bignumber.ZeroBI}
+	res := &uniswapv4.AfterSwapResult{HookFee: new(uint256.Int)}
 	if params.BeforeSwapResult == nil {
 		return res, nil
 	}
@@ -261,13 +260,13 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 	}
 	var amount uint256.Int
 	if params.CalcOut && !info.FeeIn {
-		amount.SetFromBig(params.AmountOut)
+		amount.Set(params.AmountOut)
 		fee := hookFeeOf(&amount, info.HookFee)
-		res.HookFee = fee.ToBig()
+		res.HookFee = &fee
 	} else if !params.CalcOut && info.FeeIn {
-		amount.SetFromBig(params.AmountIn)
+		amount.Set(params.AmountIn)
 		gross := grossOf(&amount, info.HookFee)
-		res.HookFee = gross.Sub(&gross, &amount).ToBig()
+		res.HookFee = gross.Sub(&gross, &amount)
 	}
 	return res, nil
 }

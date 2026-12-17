@@ -21,7 +21,8 @@ import (
 // Uniswap's FeeOnTransferDetector (0xbc708b19..cf760) does, while the PoolManager pays 1% both ways.
 // stETH loses a wei or two to share rounding, which is no tax (the detector rounds it up to 1 bps);
 // WETH and USDC charge nothing. The V2 pairs are looked up from Uniswap's factory, and probed both
-// by flash swap and bought for real with WETH from the PoolManager (quoteSource), to the same answer.
+// by flash swap, which runs no sell (CORE reads untaxed), and bought for real with WETH from the
+// PoolManager (quoteSource).
 //
 //	TOKENTAX_RPC_URL=<ethereum rpc> go test ./pkg/util/tokentax/ -run LiveTrack -v
 func TestLiveTrack(t *testing.T) {
@@ -52,12 +53,13 @@ func TestLiveTrack(t *testing.T) {
 		venue  common.Address
 		tokens []string
 		want   *TaxInfo
+		flash  *TaxInfo // without a quote source, if not want
 	}{
 		"V2 pair CORE/WETH": {VenueV2Pair, lookup(v2Factory, getPair(core)), []string{core, weth},
-			&TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(100)}},
-		"V2 pair stETH/WETH":  {VenueV2Pair, lookup(v2Factory, getPair(stETH)), []string{stETH, weth}, &TaxInfo{}},
-		"V4 PoolManager CORE": {VenueV4PoolManager, common.HexToAddress(v4PM), []string{weth, core}, coreTaxed},
-		"V4 stETH, USDC":      {VenueV4PoolManager, common.HexToAddress(v4PM), []string{stETH, usdc}, &TaxInfo{}},
+			&TaxInfo{Token: core, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(100)}, &TaxInfo{}},
+		"V2 pair stETH/WETH":  {VenueV2Pair, lookup(v2Factory, getPair(stETH)), []string{stETH, weth}, &TaxInfo{}, nil},
+		"V4 PoolManager CORE": {VenueV4PoolManager, common.HexToAddress(v4PM), []string{weth, core}, coreTaxed, nil},
+		"V4 stETH, USDC":      {VenueV4PoolManager, common.HexToAddress(v4PM), []string{stETH, usdc}, &TaxInfo{}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tokens := make([]common.Address, len(tc.tokens))
@@ -71,8 +73,13 @@ func TestLiveTrack(t *testing.T) {
 					Block: new(big.Int).SetUint64(head), Now: 1, Config: Config{Enabled: lo.ToPtr(true), QuoteSource: quoteSource}})
 				require.NotNil(t, got)
 				assert.Equal(t, head, got.Block, "quote source %q: answered at the block, not a miss", quoteSource)
-				got.NextCheckAt, got.CheckInterval, got.Block = 0, 0, 0
-				assert.Equal(t, tc.want, got, "quote source %q", quoteSource)
+				assert.EqualValues(t, CurrentProbeVersion, got.ProbeVersion)
+				got.NextCheckAt, got.CheckInterval, got.Block, got.ProbeVersion = 0, 0, 0, 0
+				want := tc.want
+				if quoteSource == "" && tc.flash != nil {
+					want = tc.flash
+				}
+				assert.Equal(t, want, got, "quote source %q", quoteSource)
 			}
 		})
 	}
@@ -104,7 +111,7 @@ func TestLiveTrackAerodrome(t *testing.T) {
 			var res probeResult
 			require.NoError(t, ephemeral.Call(t.Context(), live.Eth, tokenTaxProbe, &res, probeGas, nil, uint8(VenueV2Pair),
 				venue, tokens, big.NewInt(probeAmount), common.HexToAddress(quoteSource)))
-			got, _, ok := resolve(tokens, res, nil, false)
+			got, _, ok := resolve(tokens, res, nil)
 			assert.True(t, ok, "%s, quote source %q: measured, not a miss", name, quoteSource)
 			assert.Equal(t, &TaxInfo{}, got, "%s, quote source %q: untaxed", name, quoteSource)
 		}

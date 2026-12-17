@@ -166,7 +166,7 @@ func TestConfig(t *testing.T) {
 
 func TestMoreSevere(t *testing.T) {
 	t.Parallel()
-	assert.True(t, moreSevere(taxed(0, 10000), taxed(500, 500)), "a sell that reverts beats any rate")
+	assert.True(t, moreSevere(taxed(0, 9999), taxed(500, 500)), "a heavy sell beats a lower rate")
 	assert.True(t, moreSevere(taxed(600, 0), taxed(500, 500)), "the higher rate wins")
 	assert.True(t, moreSevere(taxed(100, 500), taxed(500, 100)), "a tie on the higher rate goes to the sell")
 	assert.False(t, moreSevere(taxed(100, 100), taxed(100, 100)))
@@ -239,9 +239,9 @@ func TestConfigValidate(t *testing.T) {
 // tokens' order never decides which is kept.
 func TestMoreSevere_TokensOrderNeverDecides(t *testing.T) {
 	t.Parallel()
-	sellBan, bothBanned := taxed(0, 10000), taxed(10000, 10000)
-	assert.True(t, moreSevere(bothBanned, sellBan))
-	assert.False(t, moreSevere(sellBan, bothBanned))
+	sellHeavy, bothHeavy := taxed(0, 9000), taxed(9000, 9000)
+	assert.True(t, moreSevere(bothHeavy, sellHeavy))
+	assert.False(t, moreSevere(sellHeavy, bothHeavy))
 	assert.True(t, moreSevere(taxed(100, 900), taxed(900, 100)), "the same highest rate: the higher sell")
 	assert.False(t, moreSevere(taxed(300, 300), taxed(300, 300)), "the same: neither")
 }
