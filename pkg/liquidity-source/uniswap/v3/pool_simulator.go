@@ -252,16 +252,28 @@ func (p *PoolSimulator) CalcAmtOutWithPriceLimit(params pool.CalcAmtOutParams,
 	result, err := p.V3Pool.GetOutputAmountV2(zeroForOne, tokenAmountIn.Amount, sqrtPriceLimitX96)
 	if err != nil {
 		return nil, err
-	} else if !p.allowEmptyTicks && result.AmountCalculated.Sign() <= 0 {
-		return nil, ErrZeroAmount
+	} else if err = p.checkAmtOut(tokenOut, tokenOutIndex, &result); err != nil {
+		return nil, err
 	}
-	if cmpU256Big(&result.AmountCalculated, p.Info.Reserves[tokenOutIndex]) > 0 {
-		return nil, ErrInsufficientBalance
-	} else if p.exceedsMaxTxU256(tokenOut, &result.AmountCalculated) {
-		return nil, ErrMaxTxExceeded
-	}
+	return p.amtOutResult(tokenIn, tokenOut, &result, new(calcAmtOutBacking)), nil
+}
 
-	b := &calcAmtOutBacking{remainingIn: result.RemainingAmountIn, sqrtPrice: result.SqrtRatioX96}
+// checkAmtOut is CalcAmtOut's check of the exact-input swap result of the pool's token for tokenOut.
+func (p *PoolSimulator) checkAmtOut(tokenOut string, tokenOutIndex int, result *SwapResult) error {
+	if !p.allowEmptyTicks && result.AmountCalculated.Sign() <= 0 {
+		return ErrZeroAmount
+	} else if cmpU256Big(&result.AmountCalculated, p.Info.Reserves[tokenOutIndex]) > 0 {
+		return ErrInsufficientBalance
+	} else if p.exceedsMaxTxU256(tokenOut, &result.AmountCalculated) {
+		return ErrMaxTxExceeded
+	}
+	return nil
+}
+
+// amtOutResult is CalcAmtOut's result for the exact-input swap result of tokenIn for tokenOut, built in b.
+func (p *PoolSimulator) amtOutResult(tokenIn, tokenOut string, result *SwapResult,
+	b *calcAmtOutBacking) *pool.CalcAmtOutResult {
+	b.remainingIn, b.sqrtPrice = result.RemainingAmountIn, result.SqrtRatioX96
 	b.out = pool.TokenAmt{Token: tokenOut, Amount: result.AmountCalculated}
 	b.remaining = pool.TokenAmt{Token: tokenIn, Amount: b.remainingIn}
 	b.fee = pool.TokenAmt{Token: tokenIn}
@@ -277,7 +289,7 @@ func (p *PoolSimulator) CalcAmtOutWithPriceLimit(params pool.CalcAmtOutParams,
 			NextStateTickCurrent:  result.CurrentTick,
 		},
 	}
-	return &b.res, nil
+	return &b.res
 }
 
 // calcAmtOutBacking holds everything a CalcAmtOut result points to, with uint256 amounts held by value.

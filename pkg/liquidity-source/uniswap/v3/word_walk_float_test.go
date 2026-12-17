@@ -2,6 +2,7 @@ package uniswapv3
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -121,7 +122,7 @@ func TestWalkWordsFloatOvershootStepsBack(t *testing.T) {
 
 	l, price, rem := p.Liquidity, start, remaining
 	var calculated uint256.Int
-	_, words, err := p.walkWordsFloat(true, true, tick, -887272, &l, MinSqrtRatioU256P1, &price, &rem,
+	_, words, _, err := p.walkWordsFloat(true, true, tick, -887272, &l, MinSqrtRatioU256P1, &price, &rem,
 		&calculated)
 	require.NoError(t, err)
 	require.Equal(t, 1410, words)
@@ -136,4 +137,45 @@ func TestWalkWordsFloatOvershootStepsBack(t *testing.T) {
 	paid.Neg(&want.AmountCalculated)
 	require.False(t, got.Gt(&paid), "the float walk pays no more than the contract")
 	require.False(t, want.SqrtRatioX96.Gt(&price), "the contract reaches the walk's word edge")
+}
+
+// TestWalkWordsFloatReportsAllWords pins the third result: true when the run walked every word before its bounds (or
+// had none to walk), false when the remaining amount stopped it early or the overshoot step-back gave a word back.
+func TestWalkWordsFloatReportsAllWords(t *testing.T) {
+	t.Parallel()
+
+	const liquidity, tick = "6694992424", -4097
+	start := *uint256.MustFromDecimal("64556580881331167221767657720") // the edge of tick -4096
+	p, err := NewPool(100, start, *uint256.MustFromDecimal(liquidity), tick+1, fullRangeTicks(1, liquidity), 1)
+	require.NoError(t, err)
+	walk := func(liq uint256.Int, listTick int, remaining string) (int, bool) {
+		price, rem := start, *uint256.MustFromDecimal(remaining)
+		var calculated uint256.Int
+		_, words, all, err := p.walkWordsFloat(true, true, tick, listTick, &liq, MinSqrtRatioU256P1, &price, &rem,
+			&calculated)
+		require.NoError(t, err)
+		return words, all
+	}
+	edge := tick + 1
+	wholeRun := (edge - (-887272) - 1) / 256
+
+	words, all := walk(p.Liquidity, -887272, "1"+strings.Repeat("0", 60))
+	require.Equal(t, wholeRun, words)
+	require.True(t, all, "a remaining amount that pays for every word")
+
+	words, all = walk(p.Liquidity, -887272, "572856965202003819") // the overshoot case above: 1410 words
+	require.Equal(t, 1410, words)
+	require.False(t, all, "stopped by the remaining amount, after the step-back")
+
+	words, all = walk(p.Liquidity, -887272, "1000")
+	require.Zero(t, words)
+	require.False(t, all, "not even one word paid for")
+
+	words, all = walk(uint256.Int{}, -887272, "1")
+	require.Equal(t, wholeRun, words)
+	require.True(t, all, "zero liquidity jumps the whole run")
+
+	words, all = walk(p.Liquidity, tick-100, "1"+strings.Repeat("0", 60))
+	require.Zero(t, words)
+	require.True(t, all, "no whole word before the next tick")
 }

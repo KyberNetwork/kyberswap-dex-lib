@@ -331,7 +331,7 @@ func (p *Pool) swap(zeroForOne bool, amountSpecified, sqrtPriceLimitX96 uint256.
 			}
 			if slicePos == noSlicePos && (liquidity.IsZero() || paidWords >= floatWalkAfterWords) {
 				var words int
-				if tick, words, err = p.walkWordsFloat(zeroForOne, exactInput, tick, listTick, &liquidity,
+				if tick, words, _, err = p.walkWordsFloat(zeroForOne, exactInput, tick, listTick, &liquidity,
 					&sqrtPriceLimitX96, &sqrtPriceX96, &amountSpecifiedRemaining, &amountCalculated); err != nil {
 					return SwapResult{}, err
 				}

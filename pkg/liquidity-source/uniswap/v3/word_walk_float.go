@@ -20,13 +20,14 @@ const q96F = 1 << 96
 // constant liquidity. Each word mirrors the contract's rounding (amountIn and fee up, amountOut
 // down) in float64; at zero liquidity every amount is zero, so the run is jumped exactly. It stops
 // before listTick, the price limit, the tick bounds and any word the remaining amount may not fully
-// pay for; the exact loop prices those. Returns the new tick and the words walked.
+// pay for; the exact loop prices those. Returns the new tick, the words walked, and whether those are all the words
+// before those bounds: then the run does not depend on the remaining amount, beyond its paying for the run.
 func (p *Pool) walkWordsFloat(zeroForOne, exactInput bool, tick, listTick int,
 	liquidity, sqrtPriceLimitX96, sqrtPriceX96, amountSpecifiedRemaining, amountCalculated *uint256.Int,
-) (int, int, error) {
+) (int, int, bool, error) {
 	limitTick, err := GetTickAtSqrtRatio(sqrtPriceLimitX96)
 	if err != nil {
-		return tick, 0, err
+		return tick, 0, false, err
 	}
 	wordTicks := p.TickSpacing << 8
 	var edge, n int
@@ -38,7 +39,7 @@ func (p *Pool) walkWordsFloat(zeroForOne, exactInput bool, tick, listTick int,
 		n = (min(listTick, limitTick, MaxTick+1) - edge - 1) / wordTicks
 	}
 	if n <= 0 {
-		return tick, 0, nil
+		return tick, 0, true, nil
 	}
 
 	var upEdges *upEdgeTable
@@ -46,7 +47,8 @@ func (p *Pool) walkWordsFloat(zeroForOne, exactInput bool, tick, listTick int,
 		upEdges = upEdgeTableFor(p.TickSpacing)
 	}
 	if liquidity.IsZero() {
-		return p.landOnWordEdge(zeroForOne, edge, n, wordTicks, upEdges, sqrtPriceX96)
+		tick, j, err := p.landOnWordEdge(zeroForOne, edge, n, wordTicks, upEdges, sqrtPriceX96)
+		return tick, j, err == nil, err
 	}
 	var tmp uint256.Int
 	rem := tmp.Abs(amountSpecifiedRemaining).Float64()
@@ -69,7 +71,7 @@ func (p *Pool) walkWordsFloat(zeroForOne, exactInput bool, tick, listTick int,
 		} else if e := edge + (j+1)*wordTicks; upEdges != nil {
 			next = upEdges.floats[(e/p.TickSpacing)>>8-upEdges.minWord]
 		} else if err = GetSqrtRatioAtTick(e, &tmp); err != nil {
-			return tick, 0, err
+			return tick, 0, false, err
 		} else {
 			next = splitFloat(&tmp)
 		}
@@ -98,7 +100,7 @@ func (p *Pool) walkWordsFloat(zeroForOne, exactInput bool, tick, listTick int,
 		cur = next
 	}
 	if j == 0 {
-		return tick, 0, nil
+		return tick, 0, false, nil
 	}
 
 	var in, out uint256.Int
@@ -109,12 +111,12 @@ func (p *Pool) walkWordsFloat(zeroForOne, exactInput bool, tick, listTick int,
 	// to walk the whole run again from there, word after word.
 	if overshoots(exactInput, &in, &out, amountSpecifiedRemaining, &tmp) {
 		if j--; j == 0 {
-			return tick, 0, nil
+			return tick, 0, false, nil
 		}
 		setFloat(&in, sumIn-lastIn)
 		setFloat(&out, sumOut-lastOut)
 		if overshoots(exactInput, &in, &out, amountSpecifiedRemaining, &tmp) {
-			return tick, 0, nil
+			return tick, 0, false, nil
 		}
 	}
 	if exactInput {
@@ -125,7 +127,8 @@ func (p *Pool) walkWordsFloat(zeroForOne, exactInput bool, tick, listTick int,
 		amountCalculated.Add(amountCalculated, &in)
 	}
 
-	return p.landOnWordEdge(zeroForOne, edge, j, wordTicks, upEdges, sqrtPriceX96)
+	tick, j, err = p.landOnWordEdge(zeroForOne, edge, j, wordTicks, upEdges, sqrtPriceX96)
+	return tick, j, err == nil && j == n, err
 }
 
 // overshoots reports whether the run's amounts spend more than the swap has left.
