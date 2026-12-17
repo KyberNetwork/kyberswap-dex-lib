@@ -23,7 +23,7 @@ func denseGrid(from, to, factor float64) []uint256.Int {
 func TestExactInQuoterDenseInFloatRuns(t *testing.T) {
 	pools := quoterPools(t)
 	for _, name := range []string{"dust full range", "avax dust", "deep full range", "zero liquidity gap",
-		"concentrated gap", "int128 deep"} {
+		"concentrated gap", "int128 deep", "two liquidity runs"} {
 		for _, z := range []bool{true, false} {
 			quoteAll(t, pools[name], z, denseGrid(1e3, 1e33, 1.004), name+" dense")
 		}

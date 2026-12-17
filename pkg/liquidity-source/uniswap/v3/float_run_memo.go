@@ -59,7 +59,9 @@ func (l *exactInLoop) walkRun(tick, listTick int, liquidity, sqrtPriceX96, amoun
 		return tick, j, err == nil, err
 	}
 	run := &l.run
-	if run.tick != tick || !run.price.Eq(sqrtPriceX96) || !run.liquidity.Eq(liquidity) || len(run.words) == 0 {
+	// A run start's price is never 0, so a new loop's zero run never matches. Along one walk the price alone tells
+	// runs apart; the tick and liquidity are kept as a guard.
+	if run.tick != tick || !run.price.Eq(sqrtPriceX96) || !run.liquidity.Eq(liquidity) {
 		run.tick, run.price, run.liquidity, run.words = tick, *sqrtPriceX96, *liquidity, run.words[:0]
 		run.next = splitFloat(sqrtPriceX96)
 		if run.words == nil {

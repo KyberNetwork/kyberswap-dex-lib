@@ -127,6 +127,9 @@ func quoterPools(t *testing.T) map[string]*Pool {
 			position{-1500, 1500, "1000000000000000000"}, position{3000, 4500, "77777777777777777"}),
 		"spacing 1 ranges": positionsPool(t, 100, 1, 3, 0.5, position{-3, 4, "10000000000000000000"},
 			position{-300, 300, "40000000000"}, fullRange(1, "100")),
+		// two float runs of the same dust pool at different liquidity, a range ending inside the first
+		"two liquidity runs": positionsPool(t, 100, 1, 0, 0.5, position{-200000, 200000, "1000000000"},
+			fullRange(1, "4787383")),
 		// liquidity near the uint128 bound: inputs past int128 and up to 2^255 stay in range
 		"int128 deep": positionsPool(t, 500, 10, 3, 0.4,
 			fullRange(10, "170141183460469231731687303715884105727")),
