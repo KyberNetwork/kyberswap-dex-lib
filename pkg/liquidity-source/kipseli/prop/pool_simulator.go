@@ -15,6 +15,7 @@ type PoolSimulator struct {
 	*ladder.PoolSimulator
 
 	staticExtra StaticExtra
+	swapImpl    string
 }
 
 var (
@@ -36,9 +37,15 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	var extra Extra
+	if err := json.Unmarshal([]byte(ep.Extra), &extra); err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
 		PoolSimulator: base,
 		staticExtra:   staticExtra,
+		swapImpl:      extra.SwapImpl,
 	}, nil
 }
 
@@ -53,5 +60,6 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 		BlockNumber:     s.Info.BlockNumber,
 		RouterAddress:   s.staticExtra.RouterAddress,
 		ApprovalAddress: s.staticExtra.RouterAddress,
+		SwapImpl:        s.swapImpl,
 	}
 }
