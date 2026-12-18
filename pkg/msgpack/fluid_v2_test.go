@@ -1,11 +1,11 @@
 package msgpack
 
 import (
-	"math/big"
 	"os"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -32,25 +32,25 @@ func TestFluidV2UpdatedStateRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			sim, err := fluid.NewPoolSimulator(entity.Pool{Address: f.Address, Type: fluid.DexType, Exchange: fluid.DexType, Extra: string(extra), StaticExtra: string(static), Tokens: []*entity.PoolToken{{Address: f.Tokens[0], Decimals: 6}, {Address: f.Tokens[1], Decimals: 6}}, Reserves: []string{"10000000000", "10000000000"}}, valueobject.ChainIDEthereum)
 			require.NoError(t, err)
-			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: f.Tokens[0], Amount: big.NewInt(100_000_000)}, TokenOut: f.Tokens[1]}
-			first, err := sim.CalcAmountOut(params)
+			params := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: f.Tokens[0], Amount: *uint256.NewInt(100_000_000)}, TokenOut: f.Tokens[1]}
+			first, err := sim.CalcAmtOut(params)
 			require.NoError(t, err)
-			require.Equal(t, firstOutput, first.TokenAmountOut.Amount.Int64(), "deployed Tenderly output at fixture block")
-			sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, SwapInfo: first.SwapInfo})
-			encoded, err := EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{f.Address: sim})
+			require.Equal(t, uint64(firstOutput), first.TokenAmountOut.Amount.Uint64(), "deployed Tenderly output at fixture block")
+			sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, SwapInfo: first.SwapInfo})
+			encoded, err := EncodePoolSimsMap(map[string]pool.IPoolSim{f.Address: sim})
 			require.NoError(t, err)
-			decoded, err := DecodePoolSimulatorsMap(encoded)
+			decoded, err := DecodePoolSimsMap(encoded)
 			require.NoError(t, err)
 			restored := decoded[f.Address]
-			want, err := sim.CalcAmountOut(params)
+			want, err := sim.CalcAmtOut(params)
 			require.NoError(t, err)
-			got, err := restored.CalcAmountOut(params)
+			got, err := restored.CalcAmtOut(params)
 			require.NoError(t, err)
 			require.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
-			require.Equal(t, sim.CalculateLimit(), restored.CalculateLimit())
+			require.Equal(t, sim.CalcLimit(), restored.CalcLimit())
 			originalPolicy := any(sim).(pool.ISwapLimitMergePolicy)
 			restoredPolicy := restored.(pool.ISwapLimitMergePolicy)
-			for key := range sim.CalculateLimit() {
+			for key := range sim.CalcLimit() {
 				require.Equal(t, originalPolicy.GetLimitMergePolicy(key), restoredPolicy.GetLimitMergePolicy(key))
 			}
 		})

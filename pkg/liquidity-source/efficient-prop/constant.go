@@ -166,10 +166,11 @@ type builderClock struct {
 	// (defaultStateTimeout on Ethereum), maxTimeout the longest one configured: on BNB Chain each is a fraction of its
 	// 450 ms block, past which a state is for a block already built
 	shareWindow, mergeWindow, timeout, maxTimeout time.Duration
-	// msPrecompile: the chain's millisecond precompile (BEP-706, msPrecompile) is read beside the head read, and a
-	// front whose clock reads it (mode 3) is quoted only while it answers nothing, when the front reads the block's
-	// second (its seal time); once it answers, the clock reads the block's own milliseconds, which no block override
-	// sets, so nothing is quoted
+	// msPrecompile: the chain's millisecond precompile (BEP-706, msPrecompile) is read at the head and in each
+	// overridden block, with the sample's sub-second remainder (0..999) placed through the eth_call block override's
+	// prevRandao; a mode-3 front is quoted both when 0x70 answers that exact millisecond and before BEP-706 when 0x70
+	// answers nothing (falling back to the block's second), and refused if the node ignores prevRandao or disagrees
+	// with milliTimestamp at the head
 	msPrecompile bool
 	// bundleOnly: the chain's builder places a desk's update ahead of the bundles sent to it alone, so a fill sent any
 	// other way lands with no update and reverts (NoWord) at the taker's gas. A front there is quoted only where its

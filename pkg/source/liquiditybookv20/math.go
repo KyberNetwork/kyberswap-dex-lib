@@ -2,11 +2,41 @@ package liquiditybookv20
 
 import (
 	"math/big"
+	"sync"
+	"sync/atomic"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
+// binPrices keeps calcPriceFromID's prices by bin step and id: a bin's price depends on nothing else, and every
+// quote prices each bin it crosses with a 128.128 power. Callers never write to a price (pow already returns the
+// shared scale for the bin at 2^23). Prices are never removed: it stops taking new ones at maxBinPrices, about
+// 7 MB at some 220 bytes a price, and computes the rest as before.
+var (
+	binPrices     sync.Map // uint64(binStep)<<32 | uint64(id) -> *big.Int
+	binPriceCount atomic.Int64
+)
+
+const maxBinPrices = 1 << 15
+
 func getPriceFromID(id uint32, binStep uint16) (*big.Int, error) {
+	key := uint64(binStep)<<32 | uint64(id)
+	if price, ok := binPrices.Load(key); ok {
+		return price.(*big.Int), nil
+	}
+	price, err := calcPriceFromID(id, binStep)
+	if err != nil {
+		return nil, err
+	}
+	if binPriceCount.Load() < maxBinPrices {
+		if _, loaded := binPrices.LoadOrStore(key, price); !loaded {
+			binPriceCount.Add(1)
+		}
+	}
+	return price, nil
+}
+
+func calcPriceFromID(id uint32, binStep uint16) (*big.Int, error) {
 	var base, exponent big.Int
 	getBase(binStep, &base)
 	getExponent(id, &exponent)

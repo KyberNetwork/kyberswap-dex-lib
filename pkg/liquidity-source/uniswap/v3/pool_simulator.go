@@ -12,7 +12,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -169,69 +168,48 @@ func (p *PoolSimulator) GetSqrtPriceLimit(zeroForOne bool) *uint256.Int {
 	}
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	return p.CalcAmountInWithPriceLimit(param, uint256.Int{})
+// CalcAmtIn is CalcAmtInWithPriceLimit with no price limit.
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	return p.CalcAmtInWithPriceLimit(params, uint256.Int{})
 }
 
-// CalcAmountInWithPriceLimit is CalcAmountIn with an explicit sqrtPriceLimitX96. A zero limit means
-// "no limit" and reproduces plain CalcAmountIn. Forks that pin a price floor/ceiling (e.g. machima's
-// XMA sell floor) call this so they do not have to rebuild the result and SwapInfo by hand.
-func (p *PoolSimulator) CalcAmountInWithPriceLimit(param pool.CalcAmountInParams,
-	sqrtPriceLimitX96 uint256.Int) (*pool.CalcAmountInResult, error) {
-	tokenIn, tokenAmountOut := param.TokenIn, param.TokenAmountOut
+// CalcAmtInWithPriceLimit is CalcAmtIn with an explicit sqrtPriceLimitX96. A zero limit means "no limit".
+// It runs the same checks in the same order as CalcAmountInWithPriceLimit.
+func (p *PoolSimulator) CalcAmtInWithPriceLimit(params pool.CalcAmtInParams,
+	sqrtPriceLimitX96 uint256.Int) (*pool.CalcAmtInResult, error) {
+	tokenIn, tokenAmountOut := params.TokenIn, params.TokenAmountOut
 	tokenOut := tokenAmountOut.Token
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return nil, ErrInvalidToken
 	} else if p.isBuyRestricted(tokenOut) {
 		return nil, ErrBuyRestricted
-	} else if tokenAmountOut.Amount.Cmp(p.GetReserves()[tokenOutIndex]) > 0 {
+	} else if cmpU256Big(&tokenAmountOut.Amount, p.Info.Reserves[tokenOutIndex]) > 0 {
 		return nil, ErrInsufficientBalance
-	} else if p.exceedsMaxTx(tokenOut, tokenAmountOut.Amount) {
-		// tokenAmountOut is the launched token here (a buy): it moves pool -> user, the same
-		// leg OdysToken._move caps by maxTx.
+	} else if p.exceedsMaxTxU256(tokenOut, &tokenAmountOut.Amount) {
 		return nil, ErrMaxTxExceeded
 	}
 
-	zeroForOne := tokenInIndex == 0
-
-	var amountOut uint256.Int
-	if overflow := amountOut.SetFromBig(tokenAmountOut.Amount); overflow {
-		return nil, ErrOverflow
-	}
-
-	// A swap is executed exact in, so the pool ends where the exact-in swap of this input leaves it,
-	// which the exact-out walk's rounding does not reach: UpdateBalance takes that state.
-	result, next, err := p.V3Pool.GetInputAmountExactInEnd(zeroForOne, amountOut, sqrtPriceLimitX96)
+	// A swap is executed exact in, so the pool ends where the exact-in swap of this input leaves it:
+	// UpdateState takes that state, see GetInputAmountExactInEnd.
+	result, next, err := p.V3Pool.GetInputAmountExactInEnd(tokenInIndex == 0, tokenAmountOut.Amount,
+		sqrtPriceLimitX96)
 	if err != nil {
 		return nil, err
-	}
-
-	if !p.allowEmptyTicks && result.AmountCalculated.Sign() <= 0 {
+	} else if !p.allowEmptyTicks && result.AmountCalculated.Sign() <= 0 {
 		return nil, ErrZeroAmount
-	}
-	b := &calcAmountInBacking{sqrtPrice: next.SqrtRatioX96}
-	// The walk can reach the price limit with output still owed, as the pool's own swap stops there
-	// and pays less, though the pool may hold that much of the token outside the range: the quote
-	// fills partly and reports what it does not pay, as CalcAmountOut reports its unspent input.
-	b.remaining = pool.TokenAmount{Token: tokenOut, Amount: bignumber.ZeroBI}
-	if !result.RemainingAmountIn.IsZero() {
-		var owed uint256.Int
-		owed.Neg(&result.RemainingAmountIn)
-		b.remaining.Amount = big256.ToBigBacked(&b.remainingBI, &b.remainingWords, &owed)
-	}
-	amountInBI := big256.ToBigBacked(&b.inBI, &b.inWords, &result.AmountCalculated)
-	if p.exceedsMaxTx(tokenIn, amountInBI) {
-		// tokenIn is the launched token here (a sell): it moves user -> pool, the same leg
-		// OdysToken._move caps by maxTx.
+	} else if p.exceedsMaxTxU256(tokenIn, &result.AmountCalculated) {
 		return nil, ErrMaxTxExceeded
 	}
 
-	b.in, b.fee = pool.TokenAmount{Token: tokenIn, Amount: amountInBI}, pool.TokenAmount{Token: tokenIn}
-	b.res = pool.CalcAmountInResult{
+	b := &calcAmtInBacking{sqrtPrice: next.SqrtRatioX96}
+	b.in = pool.TokenAmt{Token: tokenIn, Amount: result.AmountCalculated}
+	// The walk can stop at the price limit with output still owed: the quote fills partly and reports it.
+	b.remaining = pool.TokenAmt{Token: tokenOut}
+	b.remaining.Amount.Neg(&result.RemainingAmountIn)
+	b.res = pool.CalcAmtInResult{
 		TokenAmountIn:           &b.in,
 		RemainingTokenAmountOut: &b.remaining,
-		Fee:                     &b.fee,
 		Gas: p.Gas.BaseGas + p.Gas.CrossInitTickGas*int64(result.CrossInitTickLoops) +
 			p.Gas.CrossEmptyWordGas*int64(result.CrossEmptyWordLoops),
 		SwapInfo: SwapInfo{
@@ -243,57 +221,53 @@ func (p *PoolSimulator) CalcAmountInWithPriceLimit(param pool.CalcAmountInParams
 	return &b.res, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	return p.CalcAmountOutWithPriceLimit(param, uint256.Int{})
+// calcAmtInBacking holds everything a CalcAmtIn result points to, with uint256 amounts held by value.
+type calcAmtInBacking struct {
+	res           pool.CalcAmtInResult
+	in, remaining pool.TokenAmt
+	sqrtPrice     uint256.Int // SwapInfo points here
 }
 
-// CalcAmountOutWithPriceLimit is CalcAmountOut with an explicit sqrtPriceLimitX96. A zero limit means
-// "no limit" and reproduces plain CalcAmountOut. When the limit is hit the swap only partially fills
-// and the unspent input is reported in RemainingTokenAmountIn.
-func (p *PoolSimulator) CalcAmountOutWithPriceLimit(param pool.CalcAmountOutParams,
-	sqrtPriceLimitX96 uint256.Int) (*pool.CalcAmountOutResult, error) {
-	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
+// CalcAmtOut is CalcAmtOutWithPriceLimit with no price limit.
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	return p.CalcAmtOutWithPriceLimit(params, uint256.Int{})
+}
+
+// CalcAmtOutWithPriceLimit is CalcAmtOut with an explicit sqrtPriceLimitX96. A zero limit means
+// "no limit". It runs the same checks in the same order as CalcAmountOutWithPriceLimit.
+func (p *PoolSimulator) CalcAmtOutWithPriceLimit(params pool.CalcAmtOutParams,
+	sqrtPriceLimitX96 uint256.Int) (*pool.CalcAmtOutResult, error) {
+	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 	tokenIn := tokenAmountIn.Token
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return nil, ErrInvalidToken
 	} else if p.isBuyRestricted(tokenOut) {
 		return nil, ErrBuyRestricted
-	} else if p.exceedsMaxTx(tokenIn, tokenAmountIn.Amount) {
-		// tokenIn is the launched token here (a sell): it moves user -> pool, the same leg
-		// OdysToken._move caps by maxTx.
+	} else if p.exceedsMaxTxU256(tokenIn, &tokenAmountIn.Amount) {
 		return nil, ErrMaxTxExceeded
 	}
 
-	var amountIn uint256.Int
-	if overflow := amountIn.SetFromBig(tokenAmountIn.Amount); overflow {
-		return nil, ErrOverflow
-	}
 	zeroForOne := tokenInIndex == 0
-	result, err := p.V3Pool.GetOutputAmountV2(zeroForOne, amountIn, sqrtPriceLimitX96)
+	result, err := p.V3Pool.GetOutputAmountV2(zeroForOne, tokenAmountIn.Amount, sqrtPriceLimitX96)
 	if err != nil {
 		return nil, err
 	} else if !p.allowEmptyTicks && result.AmountCalculated.Sign() <= 0 {
 		return nil, ErrZeroAmount
 	}
-	b := &calcAmountOutBacking{remainingIn: result.RemainingAmountIn, sqrtPrice: result.SqrtRatioX96}
-	amountOutBI := big256.ToBigBacked(&b.outBI, &b.outWords, &result.AmountCalculated)
-	if amountOutBI.Cmp(p.GetReserves()[tokenOutIndex]) > 0 {
+	if cmpU256Big(&result.AmountCalculated, p.Info.Reserves[tokenOutIndex]) > 0 {
 		return nil, ErrInsufficientBalance
-	} else if p.exceedsMaxTx(tokenOut, amountOutBI) {
-		// tokenOut is the launched token here (a buy): it moves pool -> user, the same leg
-		// OdysToken._move caps by maxTx.
+	} else if p.exceedsMaxTxU256(tokenOut, &result.AmountCalculated) {
 		return nil, ErrMaxTxExceeded
 	}
 
-	b.remaining = pool.TokenAmount{Token: tokenIn, Amount: bignumber.ZeroBI}
-	if !result.RemainingAmountIn.IsZero() {
-		b.remaining.Amount = big256.ToBigBacked(&b.remainingBI, &b.remainingWords, &b.remainingIn)
-	}
-	b.out, b.fee = pool.TokenAmount{Token: tokenOut, Amount: amountOutBI}, pool.TokenAmount{Token: tokenIn}
-	b.res = pool.CalcAmountOutResult{
+	b := &calcAmtOutBacking{remainingIn: result.RemainingAmountIn, sqrtPrice: result.SqrtRatioX96}
+	b.out = pool.TokenAmt{Token: tokenOut, Amount: result.AmountCalculated}
+	b.remaining = pool.TokenAmt{Token: tokenIn, Amount: b.remainingIn}
+	b.fee = pool.TokenAmt{Token: tokenIn}
+	b.res = pool.CalcAmtOutResult{
 		TokenAmountOut:         &b.out,
-		RemainingTokenAmountIn: &b.remaining, Fee: &b.fee,
+		RemainingTokenAmountIn: &b.remaining,
 		Gas: p.Gas.BaseGas + p.Gas.CrossInitTickGas*int64(result.CrossInitTickLoops) +
 			p.Gas.CrossEmptyWordGas*int64(result.CrossEmptyWordLoops),
 		SwapInfo: SwapInfo{
@@ -306,36 +280,24 @@ func (p *PoolSimulator) CalcAmountOutWithPriceLimit(param pool.CalcAmountOutPara
 	return &b.res, nil
 }
 
-// calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one
-// allocation for it plus the SwapInfo interface box instead of eight.
-type calcAmountOutBacking struct {
-	res                      pool.CalcAmountOutResult
-	out, remaining, fee      pool.TokenAmount
-	remainingIn, sqrtPrice   uint256.Int // SwapInfo points here
-	outBI, remainingBI       big.Int
-	outWords, remainingWords [4]big.Word
+// calcAmtOutBacking holds everything a CalcAmtOut result points to, with uint256 amounts held by value.
+type calcAmtOutBacking struct {
+	res                    pool.CalcAmtOutResult
+	out, remaining, fee    pool.TokenAmt
+	remainingIn, sqrtPrice uint256.Int // SwapInfo points here
 }
 
-// calcAmountInBacking is calcAmountOutBacking for CalcAmountIn.
-type calcAmountInBacking struct {
-	res                     pool.CalcAmountInResult
-	in, remaining, fee      pool.TokenAmount
-	sqrtPrice               uint256.Int // SwapInfo points here
-	inBI, remainingBI       big.Int
-	inWords, remainingWords [4]big.Word
-}
-
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	v3Pool := *p.V3Pool
 	cloned.V3Pool = &v3Pool
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for UniV3 pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for UniV3 pool, wrong swapInfo type")
 		return
 	}
 	p.V3Pool.SqrtRatioX96.Set(si.NextStateSqrtRatioX96)
@@ -343,12 +305,37 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	p.V3Pool.TickCurrent = si.NextStateTickCurrent
 	tokenAmtIn, tokenAmtOut := params.TokenAmountIn, params.TokenAmountOut
 	if p.GetTokenIndex(tokenAmtIn.Token) == 0 {
-		p.Info.Reserves = []*big.Int{new(big.Int).Add(p.Info.Reserves[0], tokenAmtIn.Amount),
-			new(big.Int).Sub(p.Info.Reserves[1], tokenAmtOut.Amount)}
+		p.Info.Reserves = []*big.Int{new(big.Int).Add(p.Info.Reserves[0], tokenAmtIn.Amount.ToBig()),
+			new(big.Int).Sub(p.Info.Reserves[1], tokenAmtOut.Amount.ToBig())}
 	} else {
-		p.Info.Reserves = []*big.Int{new(big.Int).Sub(p.Info.Reserves[0], tokenAmtOut.Amount),
-			new(big.Int).Add(p.Info.Reserves[1], tokenAmtIn.Amount)}
+		p.Info.Reserves = []*big.Int{new(big.Int).Sub(p.Info.Reserves[0], tokenAmtOut.Amount.ToBig()),
+			new(big.Int).Add(p.Info.Reserves[1], tokenAmtIn.Amount.ToBig())}
 	}
+}
+
+func (p *PoolSimulator) GetReserves() []uint256.Int {
+	out := make([]uint256.Int, len(p.Info.Reserves))
+	for i, r := range p.Info.Reserves {
+		out[i] = *reserveToU256(r)
+	}
+	return out
+}
+
+// CalcLimit returns nil: uniswap-v3 pools have no shared inventory limit.
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
+	return nil
+}
+
+// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
+func reserveToU256(b *big.Int) *uint256.Int {
+	if b == nil || b.Sign() < 0 {
+		return new(uint256.Int)
+	}
+	u, overflow := uint256.FromBig(b)
+	if overflow {
+		return new(uint256.Int)
+	}
+	return u
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {
@@ -375,6 +362,24 @@ func (p *PoolSimulator) isBuyRestricted(tokenOut string) bool {
 // OdysToken's maxTx() launch guard.
 func (p *PoolSimulator) exceedsMaxTx(token string, amount *big.Int) bool {
 	return p.maxTxAmount != nil && strings.EqualFold(token, p.maxTxToken) && amount.Cmp(p.maxTxAmount) > 0
+}
+
+// exceedsMaxTxU256 is exceedsMaxTx for a uint256 amount; it returns the same result.
+func (p *PoolSimulator) exceedsMaxTxU256(token string, amount *uint256.Int) bool {
+	return p.maxTxAmount != nil && strings.EqualFold(token, p.maxTxToken) && cmpU256Big(amount, p.maxTxAmount) > 0
+}
+
+// cmpU256Big returns u.Cmp(b) exactly, without allocating. A negative b is below every uint256,
+// and a b above 2^256-1 is above every uint256.
+func cmpU256Big(u *uint256.Int, b *big.Int) int {
+	if b.Sign() < 0 {
+		return 1
+	}
+	var z uint256.Int
+	if z.SetFromBig(b) {
+		return -1
+	}
+	return u.Cmp(&z)
 }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {

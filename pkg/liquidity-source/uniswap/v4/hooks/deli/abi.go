@@ -8,6 +8,7 @@ import (
 
 var (
 	constantProductABI abi.ABI
+	deliHookABI        abi.ABI
 )
 
 func init() {
@@ -16,6 +17,7 @@ func init() {
 		data []byte
 	}{
 		{&constantProductABI, constantProductABIJson},
+		{&deliHookABI, deliHookABIJson},
 	}
 
 	for _, b := range builder {

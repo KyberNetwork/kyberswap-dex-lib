@@ -13,11 +13,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-func calcIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int, limit pool.SwapLimit) (
+func calcIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int, limit pool.SwapLimitBig) (
 	*pool.CalcAmountInResult, error) {
 	return sim.CalcAmountIn(pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut},
@@ -126,7 +125,7 @@ func TestCalcAmountInGatesMatchCalcAmountOut(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Closed poolKey in SwapLimit -> ErrNotEnoughInventory.
-	inv := swaplimit.NewInventory(DexType, map[string]*big.Int{
+	inv := invFromBig(map[string]*big.Int{
 		sim.limitKey(0): bi("100000000000000000000"),
 		sim.limitKey(1): big.NewInt(8991e6),
 		sim.poolKey():   big.NewInt(0),
@@ -271,7 +270,7 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	assert.GreaterOrEqual(t, fwd.TokenAmountOut.Amount.Cmp(big.NewInt(8000e6)), 0)
 
 	// Touched poolKey (poolOpen - 1): routed points are forbidden, so 8000e6 partially fills at custody top (3000e6).
-	touchedInv := swaplimit.NewInventory(DexType, map[string]*big.Int{
+	touchedInv := invFromBig(map[string]*big.Int{
 		sim.limitKey(0): bi("100000000000000000000"),
 		sim.limitKey(1): big.NewInt(3000e6),
 		sim.poolKey():   new(big.Int).Sub(poolOpen, big.NewInt(1)),

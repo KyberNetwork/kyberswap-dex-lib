@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -780,9 +779,9 @@ func TestFeeDoorConfiguredGasReachesQuoteAndSwapInfo(t *testing.T) {
 		"door route GasLimit must add the configured FeeDoorGas")
 }
 
-// TestReleaseCheckFeeDoorGasMeasured enforces R1 before a release PR: gasFeeDoor must be measured
+// TestReleaseCheckFeeDoorGasMeasured enforces before a release PR that gasFeeDoor is measured
 // on the deployed build through the adapter and fee door, with no MEASURE: placeholder remaining.
-// Run alongside the other lane's TestReleaseCheckGasClassesMeasured with:
+// Run alongside TestReleaseCheckGasClassesMeasured with:
 //
 //	RELEASE_CHECK=1 GOFLAGS=-mod=mod GOPROXY=off go test -v -run TestReleaseCheck ./pkg/liquidity-source/efficient-prop/...
 func TestReleaseCheckFeeDoorGasMeasured(t *testing.T) {
@@ -824,24 +823,24 @@ func TestFeeDoorUpdateBalanceWithSwapInfoVsMissing(t *testing.T) {
 
 	// Normal path with SwapInfo{Routed: false}: poolKey decrements by 1 (not closed).
 	s1 := makeDoorPool()
-	inv1 := swaplimit.NewInventory(DexType, s1.CalculateLimit())
+	inv1 := invFromBig(s1.CalculateLimit())
 	res, err := calc(s1, simWETH, simUSDC, big.NewInt(1e18), inv1)
 	require.NoError(t, err)
 	s1.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
-		SwapLimit:      inv1,
+		SwapLimitBig:   inv1,
 	})
 	assert.Equal(t, new(big.Int).Sub(poolOpen, big.NewInt(1)), inv1.GetLimit(s1.poolKey()))
 
 	// Missing SwapInfo (nil) on a fee-door route: closes poolKey to 0.
 	s2 := makeDoorPool()
-	inv2 := swaplimit.NewInventory(DexType, s2.CalculateLimit())
+	inv2 := invFromBig(s2.CalculateLimit())
 	s2.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimit:      inv2,
+		SwapLimitBig:   inv2,
 	})
 	assert.Zero(t, inv2.GetLimit(s2.poolKey()).Sign(), "missing SwapInfo on door route must close poolKey (L3)")
 }

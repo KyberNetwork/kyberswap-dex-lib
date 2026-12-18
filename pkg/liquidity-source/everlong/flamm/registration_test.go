@@ -1,10 +1,12 @@
 package everlongflamm_test
 
 import (
+	"context"
 	"math/big"
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -59,28 +61,28 @@ func TestFactoryAndSerialization(t *testing.T) {
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(125)},
 		TokenOut:      p.Tokens[1].Address,
 	}
-	first, err := sim.CalcAmountOut(q)
+	first, err := pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(700_000), first.Gas, "past custody: the venue's path")
 	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
 	require.NoError(t, err)
 	restored, err := msgpack.DecodePoolSimulatorsMap(encoded)
 	require.NoError(t, err)
-	fresh, err := restored[p.Address].CalcAmountOut(q)
+	fresh, err := pool.DefaultCalcAmtOut(context.Background(), restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, first, fresh, "the charge's reads survive the round trip")
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee,
 		SwapInfo: first.SwapInfo,
 	})
-	_, err = sim.CalcAmountOut(q)
+	_, err = pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.ErrorIs(t, err, ladder.ErrNoQuote, "a direction takes one fill per route")
 	// the other direction is quoted, at its second-fill charge
 	back := pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: big.NewInt(200)},
 		TokenOut:      p.Tokens[0].Address,
 	}
-	expected, err := sim.CalcAmountOut(back)
+	expected, err := pool.DefaultCalcAmtOut(context.Background(), sim, back.TokenAmountIn, back.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(300_000), expected.Gas, "after a fill on the pool: the second fill")
 	encoded, err = msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
@@ -89,10 +91,10 @@ func TestFactoryAndSerialization(t *testing.T) {
 	require.NoError(t, err)
 	decoded := restored[p.Address]
 	require.IsType(t, &everlongflamm.PoolSimulator{}, decoded)
-	actual, err := decoded.CalcAmountOut(back)
+	actual, err := pool.DefaultCalcAmtOut(context.Background(), decoded, back.TokenAmountIn, back.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, expected, actual)
-	_, err = decoded.CalcAmountOut(q)
+	_, err = pool.DefaultCalcAmtOut(context.Background(), decoded, q.TokenAmountIn, q.TokenOut, nil)
 	require.ErrorIs(t, err, ladder.ErrNoQuote, "the one fill of the direction, after the round trip")
 	require.Equal(t, sim.GetReserves(), decoded.GetReserves())
 	require.Equal(t, everlongflamm.PoolMeta{ApprovalAddress: p.Address, BlockNumber: 123},
@@ -102,19 +104,19 @@ func TestFactoryAndSerialization(t *testing.T) {
 	p.Extra = `{"l":[{"i":0,"j":1,"p":[["100","200"],["200","390"],["400","770"]],"f":4,"cs":[{"p":1,"g":700000}],"sc":300000}],"h":1}`
 	sim, err = factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	first, err = sim.CalcAmountOut(q)
+	first, err = pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee,
 		SwapInfo: first.SwapInfo,
 	})
-	_, err = sim.CalcAmountOut(q)
+	_, err = pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.ErrorIs(t, err, ladder.ErrNoQuote)
 	encoded, err = msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
 	require.NoError(t, err)
 	restored, err = msgpack.DecodePoolSimulatorsMap(encoded)
 	require.NoError(t, err)
-	_, err = restored[p.Address].CalcAmountOut(q)
+	_, err = pool.DefaultCalcAmtOut(context.Background(), restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
 	require.ErrorIs(t, err, ladder.ErrNoQuote, "the second fill, after the round trip")
 
 	// and a fresh one round-trips its flat span: the first fill quotes the point below it
@@ -125,7 +127,7 @@ func TestFactoryAndSerialization(t *testing.T) {
 	restored, err = msgpack.DecodePoolSimulatorsMap(encoded)
 	require.NoError(t, err)
 	q.TokenAmountIn.Amount = big.NewInt(300)
-	res, err := restored[p.Address].CalcAmountOut(q)
+	res, err := pool.DefaultCalcAmtOut(context.Background(), restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, "390", res.TokenAmountOut.Amount.String())
 
@@ -136,14 +138,14 @@ func TestFactoryAndSerialization(t *testing.T) {
 	sim, err = factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
 	q.TokenAmountIn.Amount = big.NewInt(125)
-	first, err = sim.CalcAmountOut(q)
+	first, err = pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(800_000), first.Gas, "collateral posted ahead: an owing borrow")
 	encoded, err = msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
 	require.NoError(t, err)
 	restored, err = msgpack.DecodePoolSimulatorsMap(encoded)
 	require.NoError(t, err)
-	fresh, err = restored[p.Address].CalcAmountOut(q)
+	fresh, err = pool.DefaultCalcAmtOut(context.Background(), restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, first, fresh, "the posted read survives the round trip")
 
@@ -157,17 +159,17 @@ func TestFactoryAndSerialization(t *testing.T) {
 	other.Address = "0x4444444444444444444444444444444444444444"
 	otherSim, err := factory(pool.FactoryParams{EntityPool: other, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	q.Limit = swaplimit.NewInventory(everlongflamm.DexType, map[string]*big.Int{})
-	alone, err := sim.CalcAmountOut(q)
+	limit := swaplimit.NewInventory(everlongflamm.DexType, map[string]*uint256.Int{})
+	alone, err := pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, limit)
 	require.NoError(t, err)
 	require.Equal(t, int64(700_000), alone.Gas, "past custody: the venue's path")
-	otherFill, err := otherSim.CalcAmountOut(q)
+	otherFill, err := pool.DefaultCalcAmtOut(context.Background(), otherSim, q.TokenAmountIn, q.TokenOut, limit)
 	require.NoError(t, err)
 	otherSim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *otherFill.TokenAmountOut, Fee: *otherFill.Fee,
-		SwapInfo: otherFill.SwapInfo, SwapLimit: q.Limit,
+		SwapInfo: otherFill.SwapInfo, SwapLimitBig: pool.AsSwapLimitBig(limit),
 	})
-	after, err := sim.CalcAmountOut(q)
+	after, err := pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, limit)
 	require.NoError(t, err)
 	require.Equal(t, alone, after, "after another pool's fill: the same cell")
 }

@@ -1,6 +1,7 @@
 package msgpack
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -14,7 +15,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/machima"
 	nativev3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/native/v3"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -29,6 +29,11 @@ const (
 // pool with and without sB in its Extra encodes to the same simulator, and a decoded simulator has no
 // StateBlock, so its meta falls back to blockNumber. A pancake-infinity-cl simulator is not in the
 // table: its hook does not decode from msgpack, with or without the StateBlock (it panics on main too).
+// anySim is a simulator of either interface; both only need GetMetaInfo here.
+type anySim interface {
+	GetMetaInfo(tokenIn, tokenOut string) any
+}
+
 func TestStateBlockStaysOutOfMsgpack(t *testing.T) {
 	const ticks = `"ticks":[{"index":-60,"liquidityGross":1000,"liquidityNet":1000},{"index":60,"liquidityGross":1000,"liquidityNet":-1000}]`
 	v3Extra := func(sB string) string {
@@ -42,26 +47,26 @@ func TestStateBlockStaysOutOfMsgpack(t *testing.T) {
 	for name, tc := range map[string]struct {
 		extra       func(sB string) string // the Extra with the sB field, or without it for ""
 		staticExtra string
-		newSim      func(entity.Pool) (pool.IPoolSimulator, error)
+		newSim      func(entity.Pool) (anySim, error)
 	}{
-		"uniswap-v3": {v3Extra, "", func(p entity.Pool) (pool.IPoolSimulator, error) {
+		"uniswap-v3": {v3Extra, "", func(p entity.Pool) (anySim, error) {
 			return uniswapv3.NewPoolSimulator(p, valueobject.ChainIDEthereum)
 		}},
 		"algebra-v1": {func(sB string) string {
 			return `{"liquidity":1000,"globalState":{"price":79228162514264337593543950336,"tick":0,"feeZto":100,"feeOtz":100,` +
 				`"timepoint_index":0,"community_fee_token0":0,"community_fee_token1":0,"unlocked":true},` + ticks + `,"tickSpacing":60` + sB + `}`
-		}, "", func(p entity.Pool) (pool.IPoolSimulator, error) { return algebrav1.NewPoolSimulator(p) }},
+		}, "", func(p entity.Pool) (anySim, error) { return algebrav1.NewPoolSimulator(p) }},
 		"algebra-integral": {func(sB string) string {
 			return `{"liq":"1000","gS":{"price":"79228162514264337593543950336","tick":0,"lF":100,"pC":0,"cF":0,"un":true},` +
 				`"ticks":[{"Index":-60,"LiquidityGross":"1000","LiquidityNet":"1000"},{"Index":60,"LiquidityGross":"1000","LiquidityNet":"-1000"}],"tS":60` + sB + `}`
-		}, `{}`, func(p entity.Pool) (pool.IPoolSimulator, error) { return integral.NewPoolSimulator(p) }},
+		}, `{}`, func(p entity.Pool) (anySim, error) { return integral.NewPoolSimulator(p) }},
 		"native-v3": {func(sB string) string {
 			return `{"unlocked":true,"liquidity":1000,"sqrtPriceX96":79228162514264337593543950336,"tick":0,` + ticks +
 				`,"vaults":[` + vault + `,` + vault + `]` + sB + `}`
-		}, `{"tickSpacing":60,"scan":true}`, func(p entity.Pool) (pool.IPoolSimulator, error) {
+		}, `{"tickSpacing":60,"scan":true}`, func(p entity.Pool) (anySim, error) {
 			return nativev3.NewPoolSimulator(p, valueobject.ChainIDEthereum)
 		}},
-		"machima": {v3Extra, string(machimaStatic), func(p entity.Pool) (pool.IPoolSimulator, error) {
+		"machima": {v3Extra, string(machimaStatic), func(p entity.Pool) (anySim, error) {
 			return machima.NewPoolSimulator(p, valueobject.ChainIDBase)
 		}},
 	} {
@@ -76,13 +81,14 @@ func TestStateBlockStaysOutOfMsgpack(t *testing.T) {
 					Extra: tc.extra(sB), StaticExtra: tc.staticExtra,
 				}
 			}
-			roundTrip := func(p entity.Pool) (with pool.IPoolSimulator, decoded pool.IPoolSimulator) {
+			roundTrip := func(p entity.Pool) (with anySim, decoded anySim) {
 				sim, err := tc.newSim(p)
 				require.NoError(t, err)
-				encoded, err := EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
-				require.NoError(t, err)
-				out, err := DecodePoolSimulatorsMap(encoded)
-				require.NoError(t, err)
+				var buf bytes.Buffer
+				en := NewEncoder(&buf)
+				require.NoError(t, en.Encode(map[string]anySim{p.Address: sim}))
+				out := map[string]anySim{}
+				require.NoError(t, NewDecoder(&buf).Decode(&out))
 				return sim, out[p.Address]
 			}
 
@@ -93,7 +99,7 @@ func TestStateBlockStaysOutOfMsgpack(t *testing.T) {
 			assert.Empty(t, cmp.Diff(decodedPlain, decodedStamped, testutil.CmpOpts()...),
 				"the StateBlock must not be part of the msgpack encoding")
 
-			meta := func(sim pool.IPoolSimulator) string {
+			meta := func(sim anySim) string {
 				out, err := json.Marshal(sim.GetMetaInfo(sbToken0, sbToken1))
 				require.NoError(t, err)
 				return string(out)

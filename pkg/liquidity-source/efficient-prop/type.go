@@ -116,7 +116,7 @@ func (e *Extra) ladders() [2][]Point {
 }
 
 // PoolMeta is what the encoder needs: the executor data is two words abi.encode(front, listing) on a front route, or
-// four words abi.encode(front, listing, feeDoor, extraFeePpm) when FeeDoor is named. Word 4 (extraFeePpm) is written
+// four words abi.encode(front, listing, feeDoor, extraFeePpm) when FeeDoor is named. Word 3 (0-indexed; 4th word, bytes 96..127: extraFeePpm) is written
 // by the router's encoder with its own per-swap alpha fee and is never carried in PoolMeta; this source quotes gross.
 // ApprovalAddress is the one contract the adapter may approve: the fee door when FeeDoor is named, else the front.
 type PoolMeta struct {

@@ -230,7 +230,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	// a route pays past the custody (it may borrow the token it pays): its reach is its ladder's, sampled on the
 	// custody as the refresh found it, so it is quoted only on a pool no fill of the route has touched
 	routed := s.credit && s.curves[in].routes(amountIn)
-	// the pool always pays grossOut out of its custody; on a fee-door route the door keeps fee and forwards net
+	// the pool pays grossOut (from custody when !routed, or via its credit route when routed); on a fee-door route the door keeps fee and forwards net
 	if !routed && grossOut.Gt(&s.custody[out]) {
 		return nil, ladder.ErrInsufficientLiquidity
 	}
@@ -246,7 +246,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 
 	// On a fee-door route the partner quotes GROSS output (identical to the front route); the router applies its own
-	// per-swap extraFeePpm to the gross output and writes word 4 of the executor calldata.
+	// per-swap extraFeePpm to the gross output and writes word 3 (0-indexed; 4th word, bytes 96..127) of the executor calldata.
 	gas, info := s.gas[in], SwapInfo{Routed: routed}
 	if routed {
 		gas, info.GasLimit = s.routeGas[in], s.routeLimit[in]
@@ -300,7 +300,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	s.Info.Reserves = []*big.Int{s.custody[0].ToBig(), s.custody[1].ToBig()}
 
-	if limit := params.SwapLimit; limit != nil {
+	if limit := params.SwapLimitBig; limit != nil {
 		_, _, _ = limit.UpdateLimit(s.limitKey(out), s.limitKey(in),
 			params.TokenAmountOut.Amount, params.TokenAmountIn.Amount)
 		// the fill paid the pool the input: no later fill of the route, of any listing of the pool, writes its balance
@@ -397,7 +397,7 @@ func (s *PoolSimulator) poolKey() string {
 }
 
 // GetMetaInfo names what the executor data is built from and the contract the adapter may approve:
-// the fee door when this listing routes through one, else the front. On a door route, word 4 of the
+// the fee door when this listing routes through one, else the front. On a door route, word 3 (0-indexed; 4th word, bytes 96..127) of the
 // executor data (extraFeePpm) is written by the router's encoder per swap and is never carried here.
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	front := strings.ToLower(s.staticExtra.Front)

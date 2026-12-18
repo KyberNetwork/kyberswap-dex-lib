@@ -18,12 +18,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 )
 
 const (
 	simDoor    = "0x5555555555555555555555555555555555555555"
-	simFront   = "0x0000000000403aeb66691063cc2fd42e71d6acd6"
+	simFront   = "0x0000000000aa12e24c43369a03a4b916d3cd7ced"
 	simCustody = "0x7000000000000000000000000000000000000a11"
 	simWETH    = "0x4200000000000000000000000000000000000006"
 	simUSDC    = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
@@ -71,9 +70,9 @@ func mustSim(t *testing.T, ladders [2][]Point) *PoolSimulator {
 	return s
 }
 
-func calc(sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, limit pool.SwapLimit) (
+func calc(sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, limit pool.SwapLimitBig) (
 	*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return sim.(*PoolSimulator).CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 		Limit:         limit,
@@ -353,13 +352,13 @@ func TestSimulatorCustodyAndSharedLimit(t *testing.T) {
 		simCustody + ":route":      poolOpen,                 // no fill of the pool yet
 	}, limits)
 
-	inv := swaplimit.NewInventory(DexType, limits)
+	inv := invFromBig(limits)
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), inv)
 	require.NoError(t, err)
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimit:      inv,
+		SwapLimitBig:   inv,
 	})
 	assert.Equal(t, big.NewInt(1000e6), inv.GetLimit(simCustody+":"+simUSDC))
 
@@ -533,13 +532,13 @@ func TestSimulatorLimitIsWhatTheLadderProves(t *testing.T) {
 			limits[k] = v
 		}
 	}
-	inv := swaplimit.NewInventory(DexType, limits)
+	inv := invFromBig(limits)
 	res, err := calc(large, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
 	large.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(3e18)},
 		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimit:      inv,
+		SwapLimitBig:   inv,
 	})
 	_, err = calc(small, simWETH, simUSDC, big.NewInt(1e17), inv)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory, "the larger ladder's top is spent")
@@ -548,7 +547,7 @@ func TestSimulatorLimitIsWhatTheLadderProves(t *testing.T) {
 // A limit with no entry for the pool's token is no room: nothing is quoted.
 func TestSimulatorRefusesAMissingLimit(t *testing.T) {
 	sim := mustSim(t, simLadders())
-	inv := swaplimit.NewInventory(DexType, map[string]*big.Int{simCustody + ":" + simWETH: bi("1000000000000000000")})
+	inv := invFromBig(map[string]*big.Int{simCustody + ":" + simWETH: bi("1000000000000000000")})
 	_, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), inv)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
 }
@@ -573,7 +572,7 @@ func TestFirstWriteOfAnInputIsChargedOnceAcrossAPoolsListings(t *testing.T) {
 		return sim
 	}
 	size := big.NewInt(1e17)
-	gasOf := func(sim *PoolSimulator, limit pool.SwapLimit) int64 {
+	gasOf := func(sim *PoolSimulator, limit pool.SwapLimitBig) int64 {
 		res, err := calc(sim, simWETH, simUSDC, size, limit)
 		require.NoError(t, err)
 		return res.Gas

@@ -150,7 +150,7 @@ func TestTesseraDebugFailingCases(t *testing.T) {
 				fmt.Printf("Quoter output: %s\n", quoterRes.AmountOut.String())
 			}
 
-			limit := swaplimit.NewInventory("tessera", sim.CalculateLimit())
+			limit := pool.AsSwapLimitBig(swaplimit.NewInventory("tessera", swaplimit.ToU256Balances(sim.CalculateLimit())))
 
 			simRes, simErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
@@ -220,7 +220,7 @@ func TestTesseraMultipleSwapsVsSingleSwap(t *testing.T) {
 
 	sim2 := sim1.CloneState()
 
-	limit1 := swaplimit.NewInventory("tessera", sim1.CalculateLimit())
+	limit1 := pool.AsSwapLimitBig(swaplimit.NewInventory("tessera", swaplimit.ToU256Balances(sim1.CalculateLimit())))
 	totalOut1 := big.NewInt(0)
 	for range numSwaps {
 		res, err := sim1.CalcAmountOut(pool.CalcAmountOutParams{
@@ -235,15 +235,11 @@ func TestTesseraMultipleSwapsVsSingleSwap(t *testing.T) {
 		sim1.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: p.Tokens[0].Address, Amount: amountPerSwap},
 			TokenAmountOut: *res.TokenAmountOut,
-			SwapLimit:      limit1,
+			SwapLimitBig:   limit1,
 		})
 	}
 
-	res2, err := sim2.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: totalAmount},
-		TokenOut:      p.Tokens[1].Address,
-		Limit:         swaplimit.NewInventory("tessera", sim2.CalculateLimit()),
-	})
+	res2, err := pool.DefaultCalcAmtOut(context.Background(), sim2, pool.TokenAmount{Token: p.Tokens[0].Address, Amount: totalAmount}, p.Tokens[1].Address, swaplimit.NewInventory("tessera", swaplimit.ToU256Balances(sim2.CalculateLimit())))
 
 	if err == nil {
 		diff := new(big.Int).Abs(new(big.Int).Sub(totalOut1, res2.TokenAmountOut.Amount))

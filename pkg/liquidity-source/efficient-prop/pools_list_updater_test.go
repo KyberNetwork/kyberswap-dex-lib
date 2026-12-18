@@ -17,8 +17,8 @@ import (
 )
 
 var (
-	testFront   = common.HexToAddress("0x0000000000403aeb66691063cc2fd42e71d6acd6")
-	testFactory = common.HexToAddress("0x39ed9993449c96503f6a629ccd2bb5f132d7cc93")
+	testFront   = common.HexToAddress("0x0000000000aA12e24c43369A03A4b916D3Cd7CED")
+	testFactory = common.HexToAddress("0x96aff8335B2Ad024557885e76338A519DE788e95")
 	testWETH    = common.HexToAddress("0x4200000000000000000000000000000000000006")
 	testUSDC    = common.HexToAddress("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913")
 	testPoolA   = common.HexToAddress("0x7000000000000000000000000000000000000a11")

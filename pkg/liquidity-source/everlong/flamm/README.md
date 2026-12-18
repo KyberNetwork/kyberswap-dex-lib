@@ -378,7 +378,7 @@ the package carries none of these.
 ```yaml
 dexID: everlong-flamm
 chainID: 1
-factories: ["0x04D65671C15c0a230b05290c640E0292edd35C75"]   # the protocol's Factory on Ethereum
+factories: ["0x04D65671C15c0a230b05290c640E0292edd35C75"]   # historical passive deployment Factory on Ethereum
 hookFamilies:                 # optional; default: the protocol-listed builds (families.go)
   - name: everlong-hook
     codeHash: "0x..."
@@ -404,7 +404,7 @@ unrouted, never quoted over, until its seed grows. A Venus Core preview costs ab
 of both directions reaches the sampler's gas gate, which ends it with fewer points: never a failed refresh, and no probe
 starves at the default cap on it alone.
 
-On Ethereum (`chainID: 1`) the Factory is `0x04D65671C15c0a230b05290c640E0292edd35C75`,
+On Ethereum (`chainID: 1`) the historical passive deployment's Factory is `0x04D65671C15c0a230b05290c640E0292edd35C75` (pools launched on the front-priced pool factory are excluded here and routed via `efficient-prop`),
 and its pools run the EverlongHook build whose cells the table names for Ethereum (family `0x8d897c2c…7d55`): venue
 kinds 0 (Morpho Blue), 1 (Aave V3), 16 and 17 (Aave V4's Core and Prime Hubs). A pool with no live venue on a pair is
 not routed by this source (no fill of such a pool is in the table), and a pool whose swap hook is a front is neither

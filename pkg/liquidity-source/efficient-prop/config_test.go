@@ -15,14 +15,14 @@ import (
 
 func TestConfigValidate(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
-		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
-		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
+		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 		BaseTime:        "0x4200000000000000000000000000000000000030",
 	}}}
 	require.NoError(t, cfg.validate())
-	assert.Equal(t, "0x0000000000403aeb66691063cc2fd42e71d6acd6", cfg.Fronts[0].Address)
-	assert.Equal(t, "0x39ed9993449c96503f6a629ccd2bb5f132d7cc93", cfg.Fronts[0].DoorFactory)
+	assert.Equal(t, "0x0000000000aa12e24c43369a03a4b916d3cd7ced", cfg.Fronts[0].Address)
+	assert.Equal(t, "0x96aff8335b2ad024557885e76338a519de788e95", cfg.Fronts[0].DoorFactory)
 	assert.Equal(t, defaultMaxListings, cfg.maxListings())
 	assert.Equal(t, DexType, cfg.dexID())
 
@@ -75,8 +75,8 @@ func withSources(f Front, srcs ...string) Front {
 // front approves exactly those.
 func TestConfigApprovedSources(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
-		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
-		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
+		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 	}}}
 	require.NoError(t, cfg.validate())
@@ -101,8 +101,8 @@ func withImpls(f Front, impls ...string) Front {
 // a nonzero address, kept lowercased.
 func TestConfigImplementations(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
-		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
-		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
+		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000aBc", "0x6000000000000000000000000000000000000DEF"},
 	}}}
 	require.NoError(t, cfg.validate())
@@ -136,8 +136,8 @@ func TestConfigInclusionAllowance(t *testing.T) {
 // ethFront is a front on Ethereum: the /state read at urls.
 func ethFront(urls ...string) Front {
 	return Front{
-		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
-		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
+		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		CellCodehash:    "0x531DBE74BE7F7326B30D9D2BF030853193A26AADF59185A30B26F4A3C17A9E07",
 		Layout:          LayoutBuilder,
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
@@ -394,43 +394,45 @@ func TestListingGasConfig(t *testing.T) {
 }
 
 // A front upgrade moves the proxy to a new implementation and a rollback puts the old one back, so a config that lists
-// both keeps the front quoted across either, and one that lists the old alone loses it at the upgrade. For each chain
-// the config holds the live implementation and the upgrade's reviewed one: each is listed, and a third is not.
-// BNB Chain has no reviewed implementation yet: its config holds the live one alone.
+// both keeps the front quoted across either, and one that lists the old alone loses it at the upgrade. Exercises the
+// landed Ethereum implementation beside synthetic upgrade allow-list candidates across supported chains.
 func TestConfigImplementationsHoldTheLiveAndTheUpgradedOne(t *testing.T) {
-	const live = "0x48C6efab497EeC8501483Ceb23B6623f626d8371"
+	const (
+		current          = "0xB375Cd472B8a13Ef11446F5b28D4fE7723C204a3" // landed Ethereum implementation
+		synthEthUpgraded = "0x6000000000000000000000000000000000000101"
+	)
 	third := common.HexToAddress("0x000000000000000000000000000000000000dead")
 	for _, c := range []struct {
 		name     string
 		cfg      func() *Config
 		upgraded string
 	}{
-		{"Ethereum", func() *Config { return ethConfig("http://state") }, "0x8458507f488BFB365794ac96Dd0488AF0029aE38"},
+		{"Ethereum", func() *Config { return ethConfig("http://state") }, synthEthUpgraded},
 		{"BNB Chain", func() *Config { return bnbConfig("http://state") }, ""},
-		{"Base", func() *Config { return testConfig() }, "0x474C9d3a9ae09EC37cE3234996A58F62487d2B66"},
+		{"Base", func() *Config { return testConfig() }, "0x6000000000000000000000000000000000000102"},
 		{"Arbitrum One", func() *Config {
 			cfg := testConfig()
 			cfg.ChainID = valueobject.ChainIDArbitrumOne
 			return cfg
-		}, "0x5f116E6B013680c5F6da58Ecd2Cb887AA9d77223"},
+		}, "0x6000000000000000000000000000000000000103"},
 		{"Robinhood Chain", func() *Config {
 			cfg := testConfig()
 			cfg.ChainID = valueobject.ChainIDRobinhood
 			return cfg
-		}, "0xC5aC46FddC3c7C0011bDe6c45f4F38f8155eeC0C"},
+		}, "0x6000000000000000000000000000000000000104"},
 	} {
-		listed := []string{live}
+		listed := []string{current}
 		if c.upgraded != "" {
-			listed = []string{live, c.upgraded}
+			listed = []string{current, c.upgraded}
 		}
 		for _, order := range [][]string{listed, {listed[len(listed)-1], listed[0]}} {
 			cfg := c.cfg()
 			cfg.Fronts[0].Implementations = order
 			require.NoError(t, cfg.validate(), c.name)
 			f := cfg.Fronts[0]
-			assert.True(t, f.implements(common.HexToAddress(live)), "%s: the live implementation", c.name)
+			assert.True(t, f.implements(common.HexToAddress(current)), "%s: the current implementation", c.name)
 			if c.upgraded != "" {
-				assert.True(t, f.implements(common.HexToAddress(c.upgraded)), "%s: the upgraded one", c.name)
+				assert.True(t, f.implements(common.HexToAddress(c.upgraded)), "%s: the synthetic upgraded one", c.name)
 			}
 			assert.False(t, f.implements(third), "%s: a third", c.name)
 			assert.False(t, f.implements(common.Address{}), "%s: none read", c.name)
@@ -438,10 +440,47 @@ func TestConfigImplementationsHoldTheLiveAndTheUpgradedOne(t *testing.T) {
 		// the list of one chain names no other chain's implementation
 		if c.name != "Ethereum" {
 			cfg := c.cfg()
-			cfg.Fronts[0].Implementations = []string{live}
+			cfg.Fronts[0].Implementations = []string{current}
 			require.NoError(t, cfg.validate(), c.name)
-			assert.False(t, cfg.Fronts[0].implements(common.HexToAddress("0x8458507f488BFB365794ac96Dd0488AF0029aE38")),
-				"%s: Ethereum's upgraded implementation is a third here", c.name)
+			assert.False(t, cfg.Fronts[0].implements(common.HexToAddress(synthEthUpgraded)),
+				"%s: Ethereum's synthetic upgraded implementation is a third here", c.name)
 		}
 	}
+}
+
+// The landed Ethereum listing 1 (wstETH/WETH, creditMode=2) config uses creditListings with landed front,
+// listing-door factory, implementation, Desk 1, and Stork Fast ID 1 source contract.
+func TestConfigLandedEthereumListing1CreditExample(t *testing.T) {
+	cfg := Config{
+		DexID:              DexType,
+		ChainID:            valueobject.ChainIDEthereum,
+		InclusionAllowance: 1,
+		ApprovedDesks:      []string{"0x7B5E145257eCb84Aa35c748b9941df564750a1d0"},
+		Fronts: []Front{{
+			Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+			DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
+			Layout:          LayoutBuilder,
+			CellCodehash:    "0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07",
+			Implementations: []string{"0xB375Cd472B8a13Ef11446F5b28D4fE7723C204a3"},
+			ApprovedSources: []string{"0xa9cf6aE895ADf960fc890cA6D1F6A61f339D9E5E"},
+			Titan:           &titan.Config{URLs: []string{"https://state.example/v1/1/state"}},
+			CreditListings: []CreditListing{{
+				Listing:        1,
+				CustodyBaseIn:  168_000,
+				CustodyQuoteIn: 167_000,
+				RouteBaseIn:    0,
+				RouteQuoteIn:   0,
+			}},
+		}},
+	}
+	require.NoError(t, cfg.validate())
+	f := cfg.Fronts[0]
+	assert.True(t, f.implements(common.HexToAddress("0xB375Cd472B8a13Ef11446F5b28D4fE7723C204a3")))
+	assert.True(t, f.approves(priceContract(common.HexToAddress(f.Address), 1)))
+	cg := f.creditListing(1)
+	require.NotNil(t, cg)
+	assert.Equal(t, int64(168_000), cg.CustodyBaseIn)
+	assert.Equal(t, int64(167_000), cg.CustodyQuoteIn)
+	assert.Zero(t, cg.RouteBaseIn, "unmeasured credit routes stay disabled")
+	assert.Zero(t, cg.RouteQuoteIn, "unmeasured credit routes stay disabled")
 }

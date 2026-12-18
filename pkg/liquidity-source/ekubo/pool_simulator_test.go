@@ -1,7 +1,9 @@
 package ekubo
 
 import (
+	"context"
 	"math/big"
+	"sync"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -142,10 +144,7 @@ func TestBasePool(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, expectedToken0Amount, resExactOutAfterUpdate.TokenAmountOut.Amount)
 
-	resExactOutCloned, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: tokenAmountIn,
-		TokenOut:      token0.Hex(),
-	})
+	resExactOutCloned, err := pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, token0.Hex(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, expectedToken0Amount, resExactOutCloned.TokenAmountOut.Amount)
 }
@@ -209,10 +208,7 @@ func TestOraclePool(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, expectedToken0Amount, resExactOutAfterUpdate.TokenAmountOut.Amount)
 
-	resExactOutCloned, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: tokenAmountIn,
-		TokenOut:      token0.Hex(),
-	})
+	resExactOutCloned, err := pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, token0.Hex(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, expectedToken0Amount, resExactOutCloned.TokenAmountOut.Amount)
 }
@@ -487,4 +483,29 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountIn() {
 func TestPoolSimulatorTestSuite(t *testing.T) {
 	t.Parallel()
 	suite.Run(t, new(PoolSimulatorTestSuite))
+}
+
+// Router shares one simulator across concurrent requests, so GetMetaInfo must be race-free
+// and return the on-chain config: extension(20) | fee(8) | tickSpacing(4).
+func (ts *PoolSimulatorTestSuite) TestGetMetaInfoConcurrent() {
+	for name, want := range map[string]string{
+		"lvlUSD-USDC-base":       "0x00000000000000000000000000000000000000000000000000000000000000c8",
+		"ETH-EKUBO-base":         "0x00000000000000000000000000000000000000000028f5c28f5c28f5c00004d5a",
+		"ETH-USDC-oracle-42527c": "0x51d02a5948496a67827242eabc5725531342527c000000000000000000000000",
+	} {
+		var ep entity.Pool
+		ts.Require().NoError(json.Unmarshal([]byte(ts.pools[name]), &ep))
+		sim, err := NewPoolSimulator(ep)
+		ts.Require().NoError(err)
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ts.Equal(common.HexToHash(want), sim.GetMetaInfo("", "").(Meta).PoolKey.Config, name)
+			}()
+		}
+		wg.Wait()
+	}
 }

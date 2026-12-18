@@ -2,6 +2,9 @@ package gateway
 
 import (
 	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 // Extra contains the pool state data that gets updated from on-chain
@@ -15,6 +18,34 @@ type Extra struct {
 
 	// liUSD bucket data - each bucket has its own exchange rate
 	LIUSDBuckets []bucket `json:"liusdBuckets"`
+
+	// State the iUSD -> USDC redeem path depends on. Nil until the tracker has refreshed the pool.
+	Redeem *RedeemState `json:"redeem,omitempty"`
+}
+
+// RedeemState mirrors what RedeemController.redeem and its beforeRedeemHook read on-chain.
+type RedeemState struct {
+	Controller   common.Address `json:"controller"`
+	Hook         common.Address `json:"hook"`
+	Rebalancer   common.Address `json:"rebalancer"`
+	FarmRegistry common.Address `json:"farmRegistry"`
+
+	Ratio            *uint256.Int `json:"ratio"`       // asset wei paid per 1e18 receipt wei (receiptToAsset(1e18))
+	Liquidity        *uint256.Int `json:"liquidity"`   // RedeemController.liquidity()
+	QueueLength      *uint256.Int `json:"queueLength"` // pending redemptions; non-empty queue pays nothing
+	MinAmount        *uint256.Int `json:"minAmount"`   // RedeemController.minRedemptionAmount()
+	Paused           bool         `json:"paused"`      // RedeemController.paused()
+	HookPaused       bool         `json:"hookPaused"`  // hook paused: no farm is drained
+	RebalancerPaused bool         `json:"rebalancerPaused"`
+	Unreadable       bool         `json:"unreadable,omitempty"` // the last refresh could not read this state
+	Farms            []RedeemFarm `json:"farms"`                // hook priority order
+}
+
+type RedeemFarm struct {
+	Address   common.Address `json:"address"`
+	Liquidity *uint256.Int   `json:"liquidity"`
+	Paused    bool           `json:"paused"`
+	IsFarm    bool           `json:"isFarm"`
 }
 
 // Meta contains metadata about the pool state

@@ -72,6 +72,6 @@ func TestPoolListUpdater(t *testing.T) {
 
 		pk := staticExtra.PoolKey
 
-		return pk.Token0.Cmp(testPk.Token0) == 0 && pk.Token1.Cmp(testPk.Token1) == 0 && slices.Equal(pk.Config.Compressed(), testPk.Config.Compressed())
+		return pk.Token0.Cmp(testPk.Token0) == 0 && pk.Token1.Cmp(testPk.Token1) == 0 && pk.Config.Compressed() == testPk.Config.Compressed()
 	}))
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -73,6 +74,12 @@ func (s *PoolSimulator) CanSwapFrom(token string) []string {
 }
 
 func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	// Only stETH/wstETH -> eETH/weETH is quoted (CanSwapFrom/CanSwapTo); other pairs would be priced as eETH.
+	if tIn := param.TokenAmountIn.Token; tIn != common.STETH && tIn != common.WSTETH ||
+		param.TokenOut != common.EETH && param.TokenOut != common.WEETH {
+		return nil, ErrInvalidTokenPair
+	}
+
 	gasUsed := int64(0)
 	amountIn := new(big.Int).Set(param.TokenAmountIn.Amount)
 
@@ -145,9 +152,11 @@ func (s *PoolSimulator) vampireDepositWithERC20StETH(amountIn *big.Int) (*big.In
 	var amount big.Int
 	amount.Set(amountIn)
 	if s.Vampire.QuoteStEthWithCurve {
-		quoteWithCurve, _, _ := s.curveStETHToETHSimulator.GetDy(1, 0, amountIn, nil)
-		if quoteWithCurve.Cmp(&amount) < 0 {
-			amount.Set(quoteWithCurve)
+		var amountInU256 uint256.Int
+		amountInU256.SetFromBig(amountIn)
+		quoteWithCurve, _, _ := s.curveStETHToETHSimulator.GetDy(1, 0, &amountInU256, nil)
+		if quoteWithCurve != nil && quoteWithCurve.ToBig().Cmp(&amount) < 0 {
+			amount.Set(quoteWithCurve.ToBig())
 		}
 	}
 

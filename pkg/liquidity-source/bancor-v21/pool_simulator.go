@@ -104,29 +104,27 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if len(path) == 0 {
 		return nil, ErrInvalidPath
 	}
-	amountOut, err := s.rateByPath(path, tokenAmountIn.Amount)
+	amounts, err := s.rateByPath(path, tokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
 
 	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut},
+		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amounts[len(amounts)-1]},
 		// NOTE: we don't use fee to update balance so that we don't need to calculate it. I put it number.Zero to avoid null pointer exception
 		Fee:      &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: integer.Zero()},
 		Gas:      s.gas.Swap,
-		SwapInfo: SwapInfo{ConversionPath: path},
+		SwapInfo: SwapInfo{ConversionPath: path, amounts: amounts},
 	}, nil
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	var path []string
-	if err := json.Unmarshal([]byte(params.SwapInfo.(string)), &path); err != nil {
-		logger.WithFields(logger.Fields{
-			"poolAddress": s.Pool.Info.Address,
-		}).Errorf("failed to unmarshal banchor conversionPath")
-
+	info, ok := params.SwapInfo.(SwapInfo)
+	if !ok || len(info.ConversionPath) != 2*len(info.amounts)-1 {
+		logger.Errorf("invalid Bancor swap info for %s", s.Info.Address)
 		return
 	}
+	path := info.ConversionPath
 	for i := 2; i < len(path); i += 2 {
 		sourceToken := path[i-2]
 		anchor := path[i-1]
@@ -171,8 +169,8 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			return
 		}
 
-		p.Reserves[indexIn] = new(big.Int).Add(oldReserveIn, params.TokenAmountIn.Amount).String()
-		p.Reserves[indexOut] = new(big.Int).Sub(oldReserveOut, params.TokenAmountOut.Amount).String()
+		p.Reserves[indexIn] = new(big.Int).Add(oldReserveIn, info.amounts[i/2-1]).String()
+		p.Reserves[indexOut] = new(big.Int).Sub(oldReserveOut, info.amounts[i/2]).String()
 	}
 }
 
@@ -344,27 +342,28 @@ func (s *PoolSimulator) getReturn(anchor, sourceToken, targetToken string, sourc
 	return amountOut, fee, nil
 }
 
-// rateByPath calculates amountOut for given path and sourceAmount
+// rateByPath retains the input and each hop output for reserve updates.
 // https://github.com/bancorprotocol/contracts-solidity/blob/c6e79a330a1c3f97df3fb3d02925886eba98259d/contracts/BancorNetwork.sol#L100
-func (s *PoolSimulator) rateByPath(path []string, sourceAmount *big.Int) (*big.Int, error) {
+func (s *PoolSimulator) rateByPath(path []string, sourceAmount *big.Int) ([]*big.Int, error) {
 	var err error
 	// Verify that the number of elements is larger than 2 and odd.
 	if len(path) <= 2 || len(path)%2 != 1 {
 		return nil, fmt.Errorf("ERR_INVALID_PATH")
 	}
 
-	amount := new(big.Int).Set(sourceAmount)
+	amounts := make([]*big.Int, len(path)/2+1)
+	amounts[0] = sourceAmount
 
 	// Iterate over the conversion path.
 	for i := 2; i < len(path); i += 2 {
 		sourceToken := path[i-2]
 		anchor := path[i-1]
 		targetToken := path[i]
-		amount, _, err = s.getReturn(anchor, sourceToken, targetToken, amount)
+		amounts[i/2], _, err = s.getReturn(anchor, sourceToken, targetToken, amounts[i/2-1])
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	return amount, nil
+	return amounts, nil
 }

@@ -1,0 +1,114 @@
+[
+ {
+  "inputs": [],
+  "name": "constantsView",
+  "outputs": [
+   {
+    "components": [
+     {
+      "internalType": "uint256",
+      "name": "dexId",
+      "type": "uint256"
+     },
+     {
+      "internalType": "address",
+      "name": "liquidity",
+      "type": "address"
+     },
+     {
+      "internalType": "address",
+      "name": "factory",
+      "type": "address"
+     },
+     {
+      "components": [
+       {
+        "internalType": "address",
+        "name": "shift",
+        "type": "address"
+       },
+       {
+        "internalType": "address",
+        "name": "admin",
+        "type": "address"
+       },
+       {
+        "internalType": "address",
+        "name": "colOperations",
+        "type": "address"
+       },
+       {
+        "internalType": "address",
+        "name": "debtOperations",
+        "type": "address"
+       },
+       {
+        "internalType": "address",
+        "name": "perfectOperationsAndOracle",
+        "type": "address"
+       }
+      ],
+      "internalType": "struct IFluidDexT1.Implementations",
+      "name": "implementations",
+      "type": "tuple"
+     },
+     {
+      "internalType": "address",
+      "name": "deployerContract",
+      "type": "address"
+     },
+     {
+      "internalType": "address",
+      "name": "token0",
+      "type": "address"
+     },
+     {
+      "internalType": "address",
+      "name": "token1",
+      "type": "address"
+     },
+     {
+      "internalType": "bytes32",
+      "name": "supplyToken0Slot",
+      "type": "bytes32"
+     },
+     {
+      "internalType": "bytes32",
+      "name": "borrowToken0Slot",
+      "type": "bytes32"
+     },
+     {
+      "internalType": "bytes32",
+      "name": "supplyToken1Slot",
+      "type": "bytes32"
+     },
+     {
+      "internalType": "bytes32",
+      "name": "borrowToken1Slot",
+      "type": "bytes32"
+     },
+     {
+      "internalType": "bytes32",
+      "name": "exchangePriceToken0Slot",
+      "type": "bytes32"
+     },
+     {
+      "internalType": "bytes32",
+      "name": "exchangePriceToken1Slot",
+      "type": "bytes32"
+     },
+     {
+      "internalType": "uint256",
+      "name": "oracleMapping",
+      "type": "uint256"
+     }
+    ],
+    "internalType": "struct IFluidDexT1.ConstantViews",
+    "name": "constantsView_",
+    "type": "tuple"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ }
+]

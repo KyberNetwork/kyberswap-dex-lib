@@ -29,25 +29,127 @@ func bnbChain() *fakeChain {
 	return chain
 }
 
+// bnbPrecompile is how a test BNB Chain node's millisecond precompile (0x70, BEP-706) answers.
+type bnbPrecompile uint8
+
+const (
+	// precompileSilent: 0x70 answers empty data, as before BEP-706 or on a local fork without the precompile.
+	precompileSilent bnbPrecompile = iota
+	// precompileBEP706: live BSC geth BEP-706 behavior — answers headMs at the pinned head when no prevRandao override
+	// is set, and at*1000 + prevRandao (0 when prevRandao is omitted) under a block override.
+	precompileBEP706
+	// precompileIgnoresRandao: a broken node whose eth_call block override ignores prevRandao and answers at*1000.
+	precompileIgnoresRandao
+	// precompileHeadMismatch: a broken node whose 0x70 at the head disagrees with the header's milliTimestamp.
+	precompileHeadMismatch
+	// precompileHeadCrossSecondMismatch: a broken node whose header carries milliTimestamp from another second while
+	// 0x70 answers in the head's second.
+	precompileHeadCrossSecondMismatch
+	// precompileWrongSecond: a broken node whose 0x70 answers outside the block's own unix second.
+	precompileWrongSecond
+	// precompileReverts: 0x70 reverts (inner tryAggregate failure; PropAMMClock falls back to seal, tracker refuses).
+	precompileReverts
+	// precompileShort: 0x70 answers 16 bytes (< 32 bytes; PropAMMClock falls back to seal, tracker refuses).
+	precompileShort
+	// precompileShort31: 0x70 answers 31 bytes (< 32 bytes; PropAMMClock falls back to seal, tracker refuses).
+	precompileShort31
+	// precompileOverlong: 0x70 answers 64 bytes at the head and 32 bytes under override (tracker requires exact 32 B).
+	precompileOverlong
+	// precompileOverrideReverts: 0x70 answers valid 32 B at the head, then reverts under block overrides.
+	precompileOverrideReverts
+	// precompileOverrideShort: 0x70 answers valid 32 B at the head, then answers short (< 32 B) under block overrides.
+	precompileOverrideShort
+	// precompileOverrideOverlong: 0x70 answers valid 32 B at the head, then answers 64 B under block overrides.
+	precompileOverrideOverlong
+)
+
 // bnbNode is the chain behind a BNB Chain node at block, whose head's milliseconds are headMs, which its block answer
-// gives where ms is set (milliTimestamp). Its millisecond precompile answers nothing, as before BNB Chain's upgrade
-// that adds it, unless answers is set, when it answers the block's second in milliseconds.
+// gives where ms is set (milliTimestamp). Its millisecond precompile answers nothing unless answers is set, when it
+// answers as live BSC geth's BEP-706 precompile does (headMs at the head, at*1000 + prevRandao under a block override).
 func bnbNode(t *testing.T, chain *fakeChain, block, headMs uint64, ms bool, answers *bool) *node {
+	mode := precompileSilent
+	if answers != nil && *answers {
+		mode = precompileBEP706
+	}
+	return bnbNodeMode(t, chain, block, headMs, ms, &mode)
+}
+
+func bnbNodeMode(t *testing.T, chain *fakeChain, block, headMs uint64, ms bool, mode *bnbPrecompile) *node {
 	n := chain.node(t, block)
 	n.time = headMs / 1000
 	if ms {
 		n.ms = headMs
 	}
-	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64,
-		state stateDiffs) (bool, []byte) {
-		if to == msPrecompile {
-			if answers != nil && *answers {
-				return true, packOut(baseTimeABI, "timestampMs", new(big.Int).SetUint64(at*1000))
+	if mode != nil && *mode == precompileHeadCrossSecondMismatch {
+		n.ms = (headMs/1000+1)*1000 + 200
+	}
+	chain.precompile = func(at, number uint64, randao int64) (bool, []byte) {
+		m := precompileSilent
+		if mode != nil {
+			m = *mode
+		}
+		pack := func(v uint64) (bool, []byte) {
+			return true, packOut(baseTimeABI, "timestampMs", new(big.Int).SetUint64(v))
+		}
+		atHead := number == block && randao < 0 && at == headMs/1000
+		sub := uint64(0)
+		if randao >= 0 {
+			sub = uint64(randao)
+		}
+		switch m {
+		case precompileBEP706, precompileHeadCrossSecondMismatch:
+			if atHead {
+				return pack(headMs)
 			}
+			return pack(at*1000 + sub)
+		case precompileIgnoresRandao:
+			if atHead {
+				return pack(headMs)
+			}
+			return pack(at * 1000)
+		case precompileHeadMismatch:
+			if atHead {
+				return pack(headMs/1000*1000 + (headMs%1000+500)%1000)
+			}
+			return pack(at*1000 + sub)
+		case precompileWrongSecond:
+			return pack((at + 1) * 1000)
+		case precompileReverts:
+			return false, nil
+		case precompileShort:
+			_, b := pack(at*1000 + sub)
+			return true, b[16:]
+		case precompileShort31:
+			_, b := pack(at*1000 + sub)
+			return true, b[1:]
+		case precompileOverlong:
+			if atHead {
+				_, b := pack(headMs)
+				return true, append(b, make([]byte, common.HashLength)...)
+			}
+			return pack(at*1000 + sub)
+		case precompileOverrideReverts:
+			if atHead {
+				return pack(headMs)
+			}
+			return false, nil
+		case precompileOverrideShort:
+			if atHead {
+				return pack(headMs)
+			}
+			_, b := pack(at*1000 + sub)
+			return true, b[12:]
+		case precompileOverrideOverlong:
+			if atHead {
+				return pack(headMs)
+			}
+			_, b := pack(at*1000 + sub)
+			return true, append(b, make([]byte, common.HashLength)...)
+		default:
 			return true, nil
 		}
-		return chain.builderRespond(to, data, at, number, sub, state)
 	}
+	n.respondCall = chain.builderRespondAt
 	return n
 }
 
@@ -177,30 +279,55 @@ func TestBNBAnswerMustBeTheHeadsNextBlock(t *testing.T) {
 	}
 }
 
-// BNB Chain's front reads the millisecond precompile (mode 3), which answers nothing before the chain's upgrade that
-// adds it: the front then reads the block's second, as a seal clock does, and is quoted. Once the precompile answers,
-// the front reads the block's own milliseconds, which no block override sets, so nothing is quoted. A front on the
-// seal clock (mode 0) is quoted whatever the precompile answers, and Ethereum's reads never call it.
-func TestBNBQuotesThePrecompileModeOnlyWhileItAnswersNothing(t *testing.T) {
+// BNB Chain's front reads the millisecond precompile (mode 3, BEP-706): before the precompile activates (or on a local
+// fork where 0x70 answers nothing) the front falls back to the block's second plus ageSlackMs; once 0x70 answers, the
+// tracker places the target, late ((T+1).999) and carried blocks' exact sub-second milliseconds via eth_call block
+// override prevRandao and verifies 0x70 both at the head and in each overridden block. While PropAMMClock.sol falls
+// back to (block.timestamp*1000, exact=false) when 0x70 reverts, answers short or answers another second, the tracker
+// fails closed (refusing to quote under mismatched slack) whenever 0x70 reverts, answers non-32-byte data, ignores
+// prevRandao, disagrees with milliTimestamp (same second or across seconds), or answers outside the block's second. A
+// front on the seal clock (mode 0) is quoted whatever 0x70 answers, and Ethereum's reads never call 0x70.
+func TestBNBPrecompileModeGates(t *testing.T) {
 	now := uint64(time.Now().Unix())
-	yes, no := true, false
 	for _, c := range []struct {
-		name    string
-		mode    uint64
-		answers *bool
-		quoted  bool
+		name         string
+		mode         uint64
+		prec         bnbPrecompile
+		quoted       bool
+		contractFill bool
 	}{
-		{"mode 3, no precompile", clockPrecompile, &no, true},
-		{"mode 3, the precompile answers", clockPrecompile, &yes, false},
-		{"mode 0, the precompile answers", clockSeconds, &yes, true},
-		{"a block-count clock", clockBlocks, &no, false},
+		{"mode 3, no precompile (silent fallback)", clockPrecompile, precompileSilent, true, true},
+		{"mode 3, the precompile answers (BEP-706)", clockPrecompile, precompileBEP706, true, true},
+		{"mode 3, the precompile ignores prevRandao", clockPrecompile, precompileIgnoresRandao, false, true},
+		{"mode 3, the precompile disagrees with milliTimestamp at head", clockPrecompile, precompileHeadMismatch, false, true},
+		{"mode 3, the precompile disagrees with milliTimestamp across seconds", clockPrecompile, precompileHeadCrossSecondMismatch, false, true},
+		{"mode 3, the precompile answers outside the block's second", clockPrecompile, precompileWrongSecond, false, true},
+		{"mode 3, the precompile reverts at head", clockPrecompile, precompileReverts, false, true},
+		{"mode 3, the precompile answers short (16 bytes) at head", clockPrecompile, precompileShort, false, true},
+		{"mode 3, the precompile answers short (31 bytes) at head", clockPrecompile, precompileShort31, false, true},
+		{"mode 3, the precompile answers overlong (64 bytes) at head", clockPrecompile, precompileOverlong, false, true},
+		{"mode 3, the precompile reverts under block override", clockPrecompile, precompileOverrideReverts, false, true},
+		{"mode 3, the precompile answers short under block override", clockPrecompile, precompileOverrideShort, false, true},
+		{"mode 3, the precompile answers overlong under block override", clockPrecompile, precompileOverrideOverlong, false, true},
+		{"mode 0, the precompile answers", clockSeconds, precompileBEP706, true, true},
+		{"mode 0, the precompile ignores prevRandao", clockSeconds, precompileIgnoresRandao, true, true},
+		{"mode 0, the precompile reverts", clockSeconds, precompileReverts, true, true},
+		{"mode 0, the precompile answers short", clockSeconds, precompileShort, true, true},
+		{"a block-count clock", clockBlocks, precompileSilent, false, false},
 	} {
 		chain := bnbChain()
 		chain.clockMode = c.mode
-		n := bnbNode(t, chain, 1234, now*1000+100, true, c.answers)
+		prec := c.prec
+		headMs := now*1000 + 100
+		n := bnbNodeMode(t, chain, 1234, headMs, true, &prec)
 		st := newStateServer(t)
 		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 		cfg := bnbConfig(st.URL)
+		if c.contractFill {
+			out, err := chain.quoteAtMs(chain.listings[1], 0, big.NewInt(1e18), headMs+450, 1235)
+			require.NoError(t, err, "%s: PropAMMClock fallback still quotes on-chain", c.name)
+			require.Positive(t, out.Sign(), c.name)
+		}
 		got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
 		if c.quoted {
 			assert.NotEmpty(t, extraOf(t, got).Ladders[0], c.name)
@@ -220,6 +347,232 @@ func TestBNBQuotesThePrecompileModeOnlyWhileItAnswersNothing(t *testing.T) {
 	// a front in the precompile's mode on a chain that has none is not quoted: nothing reads what its clock reads
 	chain.clockMode = clockPrecompile
 	unserved(t, ethTrack(t, n, cfg, p), "the precompile's mode on Ethereum")
+}
+
+// On live BNB Chain (BEP-706), 0x70 answers the block's exact millisecond timestamp, and eth_call block overrides set
+// the sub-second remainder (0..999) through prevRandao. Verify exact sub-second placement across target, late (+1 s)
+// and carried (+450 ms) blocks (no 999 ms seal slack added when 0x70 answers), whole-second .000 boundaries
+// (prevRandao explicitly set to 0), and headers stripped of milliTimestamp (headMs recovered from 0x70 at the head).
+func TestBNBPlacesPrecompileSubSecondThroughPrevRandao(t *testing.T) {
+	now := uint64(time.Now().Unix()) + 5
+	yes := true
+
+	t.Run("sub-second target, late and carried blocks", func(t *testing.T) {
+		chain := bnbChain()
+		l := chain.listings[1]
+		l.view.Scopes = 2 | 8
+		headMs := now*1000 + 700
+		targetMs := headMs + 450               // (now+1).150 -> prevRandao 150
+		lateMs := (targetMs/1000+1)*1000 + 999 // (now+2).999 -> prevRandao 999 (covers whole late second)
+		nextMs := targetMs + 450               // (now+1).600 -> prevRandao 600
+		n := bnbNode(t, chain, 1234, headMs, true, &yes)
+		st := newStateServer(t)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, true)})
+		cfg := bnbConfig(st.URL)
+		p := ethListed(t, n, cfg)
+		before := len(n.calls())
+
+		e := extraOf(t, ethTrack(t, n, cfg, p))
+		assert.Equal(t, nextMs, e.ValidUntilMs)
+		seenTarget, seenLate, seenNext := 0, 0, 0
+		for _, q := range quotesAfter(n, before) {
+			switch {
+			case q.number == 1235 && q.at == now+1:
+				assert.Equal(t, int64(150), q.randao, "target block prevRandao")
+				seenTarget++
+			case q.number == 1235 && q.at == now+2:
+				assert.Equal(t, int64(999), q.randao, "late block prevRandao")
+				seenLate++
+			case q.number == 1236 && q.at == now+1:
+				assert.Equal(t, int64(600), q.randao, "carried block prevRandao")
+				seenNext++
+			default:
+				t.Fatalf("unexpected quote block=%d at=%d randao=%d", q.number, q.at, q.randao)
+			}
+		}
+		assert.Positive(t, seenTarget)
+		assert.Positive(t, seenLate)
+		assert.Positive(t, seenNext)
+
+		for dir := range 2 {
+			require.NotEmpty(t, e.Ladders[dir], "direction %d", dir)
+			for _, pt := range e.Ladders[dir] {
+				on, err := chain.quoteAtMs(l, dir, pt[0].ToBig(), targetMs, 1235)
+				require.NoError(t, err)
+				late, err := chain.quoteAtMs(l, dir, pt[0].ToBig(), lateMs, 1235)
+				require.NoError(t, err)
+				carried, err := chain.quoteAtMs(l, dir, pt[0].ToBig(), nextMs, 1236)
+				require.NoError(t, err)
+				assert.Equal(t, minBig(minBig(on, late), carried), pt[1].ToBig(),
+					"exact millisecond decay across target, late and carried samples")
+			}
+		}
+	})
+
+	t.Run("whole-second .000 target boundary sets prevRandao to 0", func(t *testing.T) {
+		chain := bnbChain()
+		headMs := now*1000 + 550 // targetMs = (now+1).000 -> prevRandao 0
+		n := bnbNode(t, chain, 1234, headMs, true, &yes)
+		st := newStateServer(t)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := bnbConfig(st.URL)
+		p := ethListed(t, n, cfg)
+		before := len(n.calls())
+
+		e := extraOf(t, ethTrack(t, n, cfg, p))
+		require.NotEmpty(t, e.Ladders[0])
+		assert.Equal(t, (now+1)*1000, e.ValidUntilMs)
+		quotes := quotesAfter(n, before)
+		require.NotEmpty(t, quotes)
+		seenTarget, seenLate := 0, 0
+		for _, q := range quotes {
+			switch q.at {
+			case now + 1:
+				assert.Equal(t, int64(0), q.randao, "target block prevRandao explicitly set to 0 at .000 boundary")
+				seenTarget++
+			case now + 2:
+				assert.Equal(t, int64(999), q.randao, "late block prevRandao covers whole late second")
+				seenLate++
+			default:
+				t.Fatalf("unexpected quote at=%d randao=%d", q.at, q.randao)
+			}
+		}
+		assert.Positive(t, seenTarget)
+		assert.Positive(t, seenLate)
+	})
+
+	t.Run("header without milliTimestamp learns headMs from 0x70 at head", func(t *testing.T) {
+		chain := bnbChain()
+		headMs := now*1000 + 700
+		n := bnbNode(t, chain, 1234, headMs, false, &yes)
+		st := newStateServer(t)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := bnbConfig(st.URL)
+		e := extraOf(t, ethTrack(t, n, cfg, ethListed(t, n, cfg)))
+		require.NotEmpty(t, e.Ladders[0])
+		assert.Equal(t, headMs+450, e.ValidUntilMs)
+	})
+
+	t.Run("consecutive heads prefetch with readFactsAhead under BEP-706", func(t *testing.T) {
+		chain := bnbChain()
+		headMs := now*1000 + 250
+		n := bnbNode(t, chain, 1234, headMs, true, &yes)
+		st := newStateServer(t)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := bnbConfig(st.URL)
+		clock := time.UnixMilli(int64(headMs))
+		tr := ethTracker(t, n, cfg, clock)
+		tr.now = func() time.Time { return clock }
+
+		first, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		require.NotEmpty(t, extraOf(t, first).Ladders[0])
+		assert.Equal(t, headMs+450, extraOf(t, first).ValidUntilMs)
+
+		// advance the chain one 450 ms block to 1235
+		headMs2 := headMs + 450
+		n.block, n.time, n.ms = 1235, headMs2/1000, headMs2
+		chain.precompile = func(at, number uint64, randao int64) (bool, []byte) {
+			if number == 1235 && randao < 0 && at == headMs2/1000 {
+				return true, packOut(baseTimeABI, "timestampMs", new(big.Int).SetUint64(headMs2))
+			}
+			sub := uint64(0)
+			if randao >= 0 {
+				sub = uint64(randao)
+			}
+			return true, packOut(baseTimeABI, "timestampMs", new(big.Int).SetUint64(at*1000+sub))
+		}
+		st.set(1236, 1236, map[common.Address]*big.Int{testCellA: deskSlot0(1236, false)})
+		clock = clock.Add(450 * time.Millisecond)
+
+		before := n.requestCounts()["eth_call"]
+		second, err := tr.GetNewPoolState(context.Background(), first, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		e2 := extraOf(t, second)
+		require.NotEmpty(t, e2.Ladders[0])
+		assert.Equal(t, headMs2+450, e2.ValidUntilMs)
+		assert.Equal(t, 3, n.requestCounts()["eth_call"]-before,
+			"readFactsAhead + parallel askHead + late window sample")
+	})
+
+	t.Run("quote expiring mid-late-second is refused by .999 late sample", func(t *testing.T) {
+		chain := bnbChain()
+		l := chain.listings[1]
+		headMs := now*1000 + 700
+		targetMs := headMs + 450 // (now+1).150; late second is (now+2).000..(now+2).999
+		l.printMs = now * 1000
+		// expires at (now+2).500: alive at old late sample (now+2).150, expired before (now+2).999
+		l.printMaxAgeMs = 2500
+		n := bnbNode(t, chain, 1234, headMs, true, &yes)
+		st := newStateServer(t)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := bnbConfig(st.URL)
+		p := ethListed(t, n, cfg)
+
+		_, err := chain.quoteAtMs(l, 0, big.NewInt(1e18), targetMs+1000, 1235)
+		require.NoError(t, err, "still alive at (T+1).150")
+		_, err = chain.quoteAtMs(l, 0, big.NewInt(1e18), (now+2)*1000+999, 1235)
+		require.Error(t, err, "expired by (T+1).999")
+		unserved(t, ethTrack(t, n, cfg, p), "quote expiring at (T+1).500 refused")
+
+		// boundary: expiring at (now+2).998 still refused; surviving through (now+2).999 quoted
+		l.printMaxAgeMs = 2998
+		n.reorg++
+		unserved(t, ethTrack(t, n, cfg, p), "quote expiring at (T+1).998 refused")
+
+		l.printMaxAgeMs = 2999
+		n.reorg++
+		require.NotEmpty(t, extraOf(t, ethTrack(t, n, cfg, p)).Ladders[0],
+			"quote surviving through (T+1).999 quoted")
+	})
+
+	t.Run("header milliTimestamp from another second disagreeing with 0x70 refuses", func(t *testing.T) {
+		for _, badHeaderMs := range []uint64{(now+1)*1000 + 200, (now-1)*1000 + 800} {
+			chain := bnbChain()
+			headMs := now*1000 + 700
+			n := bnbNode(t, chain, 1234, headMs, false, &yes)
+			n.ms = badHeaderMs
+			st := newStateServer(t)
+			st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+			cfg := bnbConfig(st.URL)
+			unserved(t, ethTrack(t, n, cfg, ethListed(t, n, cfg)),
+				"fresh refresh refuses cross-second header milliTimestamp mismatch")
+		}
+
+		// also verify readFactsAhead on a consecutive head refuses cross-second header milliTimestamp mismatch
+		chain := bnbChain()
+		headMs := now*1000 + 250
+		n := bnbNode(t, chain, 1234, headMs, true, &yes)
+		st := newStateServer(t)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := bnbConfig(st.URL)
+		clock := time.UnixMilli(int64(headMs))
+		tr := ethTracker(t, n, cfg, clock)
+		tr.now = func() time.Time { return clock }
+
+		first, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		require.NotEmpty(t, extraOf(t, first).Ladders[0])
+
+		headMs2 := headMs + 450 // now.700
+		n.block, n.time, n.ms = 1235, headMs2/1000, (headMs2/1000+1)*1000+200
+		chain.precompile = func(at, number uint64, randao int64) (bool, []byte) {
+			if number == 1235 && randao < 0 && at == headMs2/1000 {
+				return true, packOut(baseTimeABI, "timestampMs", new(big.Int).SetUint64(headMs2))
+			}
+			sub := uint64(0)
+			if randao >= 0 {
+				sub = uint64(randao)
+			}
+			return true, packOut(baseTimeABI, "timestampMs", new(big.Int).SetUint64(at*1000+sub))
+		}
+		st.set(1236, 1236, map[common.Address]*big.Int{testCellA: deskSlot0(1236, false)})
+		clock = clock.Add(450 * time.Millisecond)
+
+		second, err := tr.GetNewPoolState(context.Background(), first, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		unserved(t, second, "readFactsAhead refuses cross-second header milliTimestamp mismatch")
+	})
 }
 
 // Where the listing and the word both carry, a fill may still read the word in the block after the target, one block
@@ -489,33 +842,42 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		bnb  bool
-		gate func(cfg *Config, tr *PoolTracker, precompile *bool)
+		gate func(cfg *Config, tr *PoolTracker, n *node, precompile *bnbPrecompile)
 		idle bool
 		// the config's inclusionAllowanceMs (0: the chain's), and a quoted state's allowance and end in whole seconds
 		// (allow 0: a gate refuses the listing)
 		set, allow, until uint64
 	}{
-		{name: "BNB Chain, no gate", bnb: true, allow: 100, until: now - 1},
-		{name: "BNB Chain, a 50 ms allowance", bnb: true, set: 50, allow: 50, until: now},
+		{name: "BNB Chain, BEP-706 active, no gate", bnb: true, allow: 100, until: now - 1},
+		{name: "BNB Chain, BEP-706 active, a 50 ms allowance", bnb: true, set: 50, allow: 50, until: now},
 		{name: "BNB Chain, bundleOnly unset", bnb: true, idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *bool) { cfg.Fronts[0].BundleOnly = false }},
+			gate: func(cfg *Config, _ *PoolTracker, _ *node, _ *bnbPrecompile) { cfg.Fronts[0].BundleOnly = false }},
 		{name: "BNB Chain, no gas of its own", bnb: true, idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *bool) { cfg.Fronts[0].ListingGas = nil }},
-		{name: "BNB Chain, the precompile answers", bnb: true,
-			gate: func(_ *Config, _ *PoolTracker, precompile *bool) { *precompile = true }},
+			gate: func(cfg *Config, _ *PoolTracker, _ *node, _ *bnbPrecompile) { cfg.Fronts[0].ListingGas = nil }},
+		{name: "BNB Chain, the precompile ignores prevRandao", bnb: true,
+			gate: func(_ *Config, _ *PoolTracker, _ *node, precompile *bnbPrecompile) {
+				*precompile = precompileIgnoresRandao
+			}},
+		{name: "BNB Chain, the precompile disagrees at a new head", bnb: true,
+			gate: func(_ *Config, _ *PoolTracker, n *node, precompile *bnbPrecompile) {
+				*precompile = precompileHeadMismatch
+				n.reorg = 1
+			}},
 		{name: "Ethereum, a class with no figure", idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *bool) { cfg.Fronts[0].ListingGas = nil }},
+			gate: func(cfg *Config, _ *PoolTracker, _ *node, _ *bnbPrecompile) { cfg.Fronts[0].ListingGas = nil }},
 		{name: "Ethereum, the desk not approved", idle: true,
-			gate: func(_ *Config, tr *PoolTracker, _ *bool) { tr.desks.static = map[common.Address]struct{}{} }},
+			gate: func(_ *Config, tr *PoolTracker, _ *node, _ *bnbPrecompile) {
+				tr.desks.static = map[common.Address]struct{}{}
+			}},
 	} {
-		chain, precompile := ethChain(), false
+		chain, precompile := ethChain(), precompileBEP706
 		var n *node
 		var cfg *Config
 		st := newStateServer(t)
 		slot := uint64(1235)
 		if c.bnb {
 			chain = bnbChain()
-			n = bnbNode(t, chain, 1234, headMs, true, &precompile)
+			n = bnbNodeMode(t, chain, 1234, headMs, true, &precompile)
 			cfg = bnbConfig(st.URL)
 		} else {
 			n = builderNode(t, chain, 1234)
@@ -547,14 +909,14 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 		require.NotEmpty(t, extraOf(t, last).Ladders[0], c.name)
 
 		if c.gate != nil {
-			c.gate(cfg, tr, &precompile)
+			c.gate(cfg, tr, n, &precompile)
 		}
 		post(2)
 		got, calls, asked := refresh(tr, last)
 		assert.Positive(t, asked, "%s: the sizes asked ahead in the head read", c.name)
 		fresh := ethTracker(t, n, cfg, clock)
 		if c.gate != nil {
-			c.gate(cfg, fresh, &precompile)
+			c.gate(cfg, fresh, n, &precompile)
 		}
 		want, _, _ := refresh(fresh, last)
 		assert.Equal(t, want.Extra, got.Extra, "%s: the state a tracker that asked nothing ahead reads", c.name)

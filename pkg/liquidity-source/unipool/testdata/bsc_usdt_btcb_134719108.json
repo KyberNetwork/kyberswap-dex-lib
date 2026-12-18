@@ -1,0 +1,22 @@
+{
+  "address": "0xce3b00f6badbceb506d97b6b32e0ac68c2cafd6b",
+  "exchange": "unipool",
+  "type": "unipool",
+  "reserves": [
+    "1008042139954979045937",
+    "24865434532484654"
+  ],
+  "tokens": [
+    {
+      "address": "0x55d398326f99059ff775485246999027b3197955",
+      "swappable": true
+    },
+    {
+      "address": "0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9c",
+      "swappable": true
+    }
+  ],
+  "extra": "{\"reserve0\":1008042139954979045937,\"reserve1\":24865434532484654,\"vr0In\":1173826778121624319557,\"vr0Out\":934023983625277619971,\"vr1In\":25332888165648604,\"vr1Out\":21813242529293660,\"lastUpdateTs\":1795188449,\"priceDecay\":120,\"feeLpBps\":4,\"feePoolBps\":1,\"totalBorrowed0\":559053451966360528,\"totalBorrowed1\":24479539913,\"swapPriceToleranceBps\":1000,\"lending\":{\"borrowLimitBps\":8500,\"sides\":[{\"interestMultiplier\":\"1088308550182380863723268504\",\"totalLoans\":\"1\",\"optimalPointBps\":9000,\"interestRateBaseBps\":0,\"interestRateOptimalBps\":1500,\"interestRateAddBps\":18500,\"lowestTick\":-1086,\"ticks\":[{\"t\":-1086,\"v\":\"0\",\"l\":\"1\",\"a\":\"559053451966360528\",\"s\":\"11429926904133\"}]},{\"interestMultiplier\":\"1000070044269326267693552456\",\"totalLoans\":\"1\",\"optimalPointBps\":9000,\"interestRateBaseBps\":0,\"interestRateOptimalBps\":1500,\"interestRateAddBps\":18500,\"lowestTick\":1469,\"ticks\":[{\"t\":1469,\"v\":\"0\",\"l\":\"1\",\"a\":\"24479539913\",\"s\":\"62747897456343287\"}]}],\"vault\":[{\"totalBalance\":\"56377300104955200\",\"totalShares\":\"62747897456343287\",\"isIdle\":false,\"aaveSupported\":true,\"aavePaused\":false,\"liquidityIndex\":\"1130560372277203620441099391\",\"liquidityRate\":\"27377079204343305067984755\",\"aaveUpdatedAt\":1795188446,\"scaledBalance\":\"56377300104955200\",\"aaveLiquidity\":\"14799989195054899275554573\"},{\"totalBalance\":\"11422306279858\",\"totalShares\":\"11429926904133\",\"isIdle\":false,\"aaveSupported\":true,\"aavePaused\":false,\"liquidityIndex\":\"1000782018599233622098962630\",\"liquidityRate\":\"89197910529415659615690\",\"aaveUpdatedAt\":1795188448,\"scaledBalance\":\"11422306279858\",\"aaveLiquidity\":\"1082328512629074714597\"}]}}",
+  "staticExtra": "{\"factoryAddress\":\"0xabD8DC06559634e59F6698c33A5E65e90e917b91\",\"vault\":\"0xb15e7a89e71b8468c23eb330f837caf0f2ff7628\",\"aavePool\":\"0x6807dc923806fe8fd134338eabca509979a7e0cb\"}",
+  "blockNumber": 134719108
+}

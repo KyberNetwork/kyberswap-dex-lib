@@ -34,7 +34,7 @@ func TestUpdateBalanceConsumesSwapInfoNeverRecomputes(t *testing.T) {
 		a.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e17)},
 			TokenAmountOut: pool.TokenAmount{Token: simUSDC, Amount: big.NewInt(300e6)},
-			SwapLimit:      inv,
+			SwapLimitBig:   inv,
 		})
 		assert.Zero(t, inv.GetLimit(a.poolKey()).Sign(),
 			"missing SwapInfo on a credit listing must close poolKey without recomputing the ladder")
@@ -49,7 +49,7 @@ func TestUpdateBalanceConsumesSwapInfoNeverRecomputes(t *testing.T) {
 			TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(3e18)},
 			TokenAmountOut: pool.TokenAmount{Token: simUSDC, Amount: big.NewInt(8991e6)},
 			SwapInfo:       SwapInfo{Routed: false},
-			SwapLimit:      inv,
+			SwapLimitBig:   inv,
 		})
 		want := new(big.Int).Sub(poolOpen, big.NewInt(1))
 		assert.Equal(t, want, inv.GetLimit(a.poolKey()),
@@ -63,7 +63,7 @@ func TestUpdateBalanceConsumesSwapInfoNeverRecomputes(t *testing.T) {
 			TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e17)},
 			TokenAmountOut: pool.TokenAmount{Token: simUSDC, Amount: big.NewInt(300e6)},
 			SwapInfo:       &SwapInfo{Routed: true},
-			SwapLimit:      invB,
+			SwapLimitBig:   invB,
 		})
 		assert.Zero(t, invB.GetLimit(b.poolKey()).Sign(),
 			"*SwapInfo{Routed: true} must close poolKey even for a custody-sized input")
@@ -77,7 +77,7 @@ func TestUpdateBalanceConsumesSwapInfoNeverRecomputes(t *testing.T) {
 		a.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(3e18)},
 			TokenAmountOut: pool.TokenAmount{Token: simUSDC, Amount: big.NewInt(8991e6)},
-			SwapLimit:      inv,
+			SwapLimitBig:   inv,
 		})
 		assert.Zero(t, inv.GetLimit(a.poolKey()).Sign(),
 			"altered curve must not affect UpdateBalance when SwapInfo is absent")
@@ -89,7 +89,7 @@ func TestUpdateBalanceConsumesSwapInfoNeverRecomputes(t *testing.T) {
 		sim.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
 			TokenAmountOut: pool.TokenAmount{Token: simUSDC, Amount: big.NewInt(3000e6)},
-			SwapLimit:      inv,
+			SwapLimitBig:   inv,
 		})
 		want := new(big.Int).Sub(poolOpen, big.NewInt(1))
 		assert.Equal(t, want, inv.GetLimit(sim.poolKey()))
@@ -110,7 +110,7 @@ func TestUpdateBalanceConsumesSwapInfoNeverRecomputes(t *testing.T) {
 		sim.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
 			TokenAmountOut: pool.TokenAmount{Token: simUSDC, Amount: big.NewInt(3000e6)},
-			SwapLimit:      inv,
+			SwapLimitBig:   inv,
 		})
 		assert.Zero(t, inv.GetLimit(sim.poolKey()).Sign(),
 			"missing SwapInfo on a fee-door route must close poolKey")

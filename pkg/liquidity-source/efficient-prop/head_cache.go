@@ -106,12 +106,17 @@ type builderFacts struct {
 	headTime  *big.Int
 	clock     frontClock
 	clockOK   bool
-	// headMs is the head's milliseconds where the probe that named this head read them (headID.ms; 0: not read)
-	headMs    uint64
-	slots     listingSlots
-	slotted   bool
-	ids, live *big.Int
-	entries   map[uint32]*big.Int
+	// headMs is the head's milliseconds (taken from 0x70 whenever it answers a valid 32-byte reading in headTime's
+	// second, else headID.ms; 0: not read)
+	headMs uint64
+	// msAnswered is whether BNB Chain's millisecond precompile (0x70) answered data at the head, and msOK whether its
+	// head answer is valid (empty pre-BEP-706, or an exact 32-byte millisecond timestamp in headTime's second agreeing
+	// with milliTimestamp whenever present, even across seconds)
+	msAnswered, msOK bool
+	slots            listingSlots
+	slotted          bool
+	ids, live        *big.Int
+	entries          map[uint32]*big.Int
 }
 
 // factsHint is what a listing's facts named at an earlier head: its desk, its pair slot and its source ids. The next
@@ -121,6 +126,35 @@ type factsHint struct {
 	desk      uint32
 	wordIndex uint8
 	ids       *big.Int
+}
+
+// setPrecompile validates BNB Chain's millisecond precompile (0x70) reading ret at the head against headTime and the
+// probed block header's milliTimestamp (headerMs; 0 when omitted).
+func (f *builderFacts) setPrecompile(ret []byte, headerMs uint64) {
+	f.msAnswered, f.msOK = false, false
+	if f.headTime == nil || !f.headTime.IsUint64() || ret == nil {
+		f.msAnswered = ret == nil
+		return
+	}
+	headSec := f.headTime.Uint64()
+	if len(ret) == 0 {
+		f.msOK = true
+		return
+	}
+	f.msAnswered = true
+	if len(ret) != common.HashLength {
+		return
+	}
+	ms := unpackUint(&baseTimeABI, "timestampMs", ret)
+	if ms == nil || !ms.IsUint64() || ms.Uint64()/1000 != headSec {
+		return
+	}
+	v := ms.Uint64()
+	if headerMs != 0 && headerMs != v {
+		return
+	}
+	f.headMs = v
+	f.msOK = true
 }
 
 // guessAt is f as a guess of the facts of head hd, read before they are: f's binding, slots and words, at hd's block and
@@ -361,13 +395,17 @@ func (e *headEntry) setPriced(key string, out *pricedOut) {
 }
 
 // overrideKey is the bytes of the listing's own override in a form that names it whole: its target block's number and
-// second, and each account with its balance, nonce and slots in order. "none" where the head is read with no override.
+// second (and its BEP-706 sub-second and precompile mode where set), and each account with its balance, nonce and slots
+// in order. "none" where the head is read with no override.
 func overrideKey(o override) string {
 	if o.time == 0 || o.state == nil {
 		return "none"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d:%d", o.number, o.time)
+	if o.precompile {
+		fmt.Fprintf(&b, ".%03d:%t", o.precompileMs%1000, o.msAnswered)
+	}
 	accounts := make([]common.Address, 0, len(o.state.Overrides))
 	for a := range o.state.Overrides {
 		accounts = append(accounts, a)

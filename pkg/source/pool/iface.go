@@ -70,10 +70,6 @@ type IPoolTrackerWithBootstrap interface {
 }
 
 type IPoolSimulator interface {
-	// CalcAmountOut amountOut, fee, gas
-	// the required params is TokenAmountIn and TokenOut.
-	// SwapLimit is optional, individual dex logic will choose to ignore it if it is nil
-	CalcAmountOut(params CalcAmountOutParams) (*CalcAmountOutResult, error)
 	// CloneState clones IPoolSimulator to back up old balance state before UpdateBalance by a swap.
 	// Only clones fields updated by UpdateBalance. Returns nil if unimplemented.
 	CloneState() IPoolSimulator
@@ -93,19 +89,32 @@ type IPoolSimulator interface {
 	GetApprovalAddress(tokenIn, tokenOut string) string
 }
 
+// ILegacyCalcAmountOut is the big.Int CalcAmountOut that legacy pools implement. DefaultCalcAmtOut uses it when a
+// pool has no native CalcAmtOut. Remove it with the last legacy pool.
+type ILegacyCalcAmountOut interface {
+	// CalcAmountOut amountOut, fee, gas
+	// the required params is TokenAmountIn and TokenOut.
+	// SwapLimitBig is optional, individual dex logic will choose to ignore it if it is nil
+	CalcAmountOut(params CalcAmountOutParams) (*CalcAmountOutResult, error)
+}
+
 type IPoolExactOutSimulator interface {
 	// CalcAmountIn returns amountIn, fee, gas.
 	// It reverses exact-in: the min amountIn for which CalcAmountOut gives TokenAmountOut. It is NOT on-chain
 	// exact-out; swaps are always executed exact-in, so exact-in fees/rounding apply, not exact-out branches.
 	// the required params is TokenAmountOut and TokenIn.
-	// SwapLimit is optional, individual dex logic will choose to ignore it if it is nil
+	// SwapLimitBig is optional, individual dex logic will choose to ignore it if it is nil
 	CalcAmountIn(param CalcAmountInParams) (*CalcAmountInResult, error)
 }
 
 type IMetaPoolSimulator interface {
-	IPoolSimulator
-	GetBasePools() []IPoolSimulator      // get base pools
-	SetBasePool(basePool IPoolSimulator) // set base pool
+	IPoolSim
+	basePoolAccess
+}
+
+type basePoolAccess interface {
+	GetBasePools() []IPoolSim
+	SetBasePool(basePool IPoolSim)
 }
 
 type IPoolSupportNativeSwap interface {
@@ -122,21 +131,21 @@ type (
 
 	// ICustomCalcAmountOut can CalcAmountOut and customize this function
 	ICustomCalcAmountOut interface {
-		CalcAmountOut(ctx context.Context, pool IPoolSimulator, tokenAmountIn TokenAmount, tokenOut string,
-			swapLimit SwapLimit) (*CalcAmountOutResult, error)
+		CalcAmountOut(ctx context.Context, pool IPoolSim, tokenAmountIn TokenAmt, tokenOut string,
+			swapLimit SwapLimit) (*CalcAmtOutResult, error)
 		SetCustomCalcAmountOutFunc(f CalcAmountOutFunc)
 	}
 	// ICustomClone can ClonePool and CloneSwapLimit and customize these functions
 	ICustomClone interface {
-		ClonePool(ctx context.Context, pool IPoolSimulator) IPoolSimulator
+		ClonePool(ctx context.Context, pool IPoolSim) IPoolSim
 		SetCustomClonePoolFunc(f ClonePoolFunc)
 		CloneSwapLimit(ctx context.Context, limit SwapLimit) SwapLimit
 		SetCustomCloneSwapLimitFunc(f CloneSwapLimitFunc)
 	}
 
-	CalcAmountOutFunc func(ctx context.Context, pool IPoolSimulator, tokenAmountIn TokenAmount,
-		tokenOut string, swapLimit SwapLimit) (*CalcAmountOutResult, error)
-	ClonePoolFunc      func(ctx context.Context, pool IPoolSimulator) IPoolSimulator
+	CalcAmountOutFunc func(ctx context.Context, pool IPoolSim, tokenAmountIn TokenAmt,
+		tokenOut string, swapLimit SwapLimit) (*CalcAmtOutResult, error)
+	ClonePoolFunc      func(ctx context.Context, pool IPoolSim) IPoolSim
 	CloneSwapLimitFunc func(ctx context.Context, limit SwapLimit) SwapLimit
 )
 

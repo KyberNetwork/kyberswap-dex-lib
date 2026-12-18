@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/conditional"
 )
 
 const DefaultTimeout = 10 * time.Second
@@ -38,11 +41,8 @@ type Config struct {
 	Timeout time.Duration `json:"timeout,omitempty"`
 }
 
-type State struct {
-	Overrides      map[common.Address]gethclient.OverrideAccount
-	BlockNumber    *big.Int
-	BlockTimestamp uint64
-}
+// State is the shared builder snapshot, see package conditional.
+type State = conditional.State
 
 type statePayload struct {
 	StateOverride map[string]stateDiff `json:"stateOverride"`
@@ -129,6 +129,61 @@ collect:
 		return State{}
 	}
 	return state
+}
+
+// Venue is one entry of titan_getPammVenues: the maker's name and the addresses it quotes
+// through. PricedAddresses includes QuoteAddress and may hold more contracts than the venue itself.
+type Venue struct {
+	Maker           string
+	QuoteAddress    common.Address
+	PricedAddresses []common.Address
+}
+
+// FetchVenues returns the venues of titan_getPammVenues, merged across every client by
+// QuoteAddress. Regions each carry only some venues, so one call can miss one; callers cache.
+func FetchVenues(ctx context.Context, clients []*rpc.Client, timeout time.Duration) []Venue {
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	type response struct {
+		Venues []struct {
+			Maker           string           `json:"maker"`
+			QuoteAddress    common.Address   `json:"quoteAddress"`
+			PricedAddresses []common.Address `json:"pricedAddresses"`
+		} `json:"venues"`
+	}
+	results := make(chan response, len(clients))
+	for _, client := range clients {
+		go func() {
+			var result response
+			if err := client.CallContext(ctx, &result, "titan_getPammVenues"); err != nil {
+				logger.WithFields(logger.Fields{"error": err.Error()}).Warn("titan RPC failed")
+			}
+			results <- result
+		}()
+	}
+
+	var venues []Venue
+	byQuote := make(map[common.Address]int)
+	for range clients {
+		for _, v := range (<-results).Venues {
+			i, ok := byQuote[v.QuoteAddress]
+			if !ok {
+				i = len(venues)
+				byQuote[v.QuoteAddress] = i
+				venues = append(venues, Venue{Maker: v.Maker, QuoteAddress: v.QuoteAddress})
+			}
+			for _, a := range v.PricedAddresses {
+				if !slices.Contains(venues[i].PricedAddresses, a) {
+					venues[i].PricedAddresses = append(venues[i].PricedAddresses, a)
+				}
+			}
+		}
+	}
+	return venues
 }
 
 // mergeResponses keeps only the responses for the highest block number, then

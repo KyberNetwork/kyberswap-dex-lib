@@ -583,8 +583,9 @@ type headRead struct {
 	// targetMs is the time of the answer's target block, ms, where the read is ahead (0: none): its beacon slot's
 	// second on Ethereum, the head's milliseconds plus one block on a chain with no beacon slot
 	targetMs uint64
-	// msAnswered: the chain's millisecond precompile answered a word in the target block (builderClock.msPrecompile)
-	msAnswered bool
+	// msOK: on a chain with BEP-706's millisecond precompile (builderClock.msPrecompile), 0x70 answered consistently at
+	// the head and in the target block's override (either empty pre-BEP-706 or the exact targetMs placed via prevRandao)
+	msOK bool
 	// headSec is the head's second as the facts read it (0: not read), and entries the entries of the listing's
 	// source ids read with them (builderFacts.entries)
 	headSec uint64
@@ -840,7 +841,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	// no answer covers the listing's update for the head's next block: nothing of it is quoted this refresh, and its
 	// state is what the head's facts say (its doorView and the front's clock at the head), with no read of its own
 	if !hp.ahead && h.headSec != 0 && bf.clockOK {
-		h.view, h.clock = bf.at, bf.clock
+		h.view, h.clock, h.msOK = bf.at, bf.clock, bf.msOK
 		h.result = make([]bool, headReads)
 		h.result[0], h.result[3] = bf.atOK, true
 		return h, o, false, nil
@@ -874,6 +875,7 @@ type headPlan struct {
 	ahead    bool
 	targetMs uint64
 	carried  bool
+	msOK     bool
 	b        binding
 	slots    listingSlots
 }
@@ -895,7 +897,7 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 	}
 	hp.b = binding{listing: se.Listing, desk: desk, wordIndex: at.View.WordIndex}
 	headTime, slots, slotted := bf.headTime, bf.slots, bf.slotted
-	hp.slots = slots
+	hp.slots, hp.msOK = slots, bf.msOK
 	keep := []common.Address{slots.account}
 	if bf.ids != nil {
 		for _, id := range []uint64{bits(bf.ids, 0, 32), bits(bf.ids, 32, 32)} {
@@ -952,6 +954,9 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 	}
 	hp.o = override{time: targetMs / 1000, number: a.number.Uint64(),
 		state: &titan.State{Overrides: accounts, BlockNumber: a.number, BlockTimestamp: targetMs / 1000}}
+	if clk.msPrecompile && (!bf.clockOK || bf.clock.ClockMode.Uint64() == clockPrecompile) {
+		hp.o.precompile, hp.o.precompileMs, hp.o.msAnswered = true, targetMs, bf.msAnswered
+	}
 	return hp
 }
 
@@ -959,36 +964,31 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 // again, the door's calls asked ahead (pf), and the batch that asks it all (the multicall first, then each window
 // sample asked ahead).
 type headAsk struct {
-	multicall                  common.Address
-	calls                      []call
-	head, slotsAt, msAt, asked int
-	again                      call
-	againHolder                any
-	raw                        hexutil.Bytes
-	pf                         *prefetch
-	batch                      []rpc.BatchElem
+	multicall            common.Address
+	calls                []call
+	head, slotsAt, asked int
+	again                call
+	againHolder          any
+	raw                  hexutil.Bytes
+	pf                   *prefetch
+	batch                []rpc.BatchElem
 }
 
-// askHead is the head read of plan hp pinned to block: the listing's head calls, the block's time
-// and number, the slot rule's read again and, where set, the millisecond precompile, all run in the plan's override;
+// askHead is the head read of plan hp pinned to block: the listing's head calls, the block's time, number and (on a
+// mode-3 chain) millisecond precompile (blockCalls), and the slot rule's read again, all run in the plan's override;
 // and where the plan is ahead and the listing's last quoted refresh named its next sizes (next), the door's quotes
 // (and plans) at them in the same multicall and each window sample at them beside it.
 func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens [2]common.Address, maxIn *big.Int,
 	multicall common.Address, block *big.Int, hp headPlan, next *nextAsk, rule deskRule,
 	clk builderClock) (*headAsk, error) {
 	o := hp.o
-	ha := &headAsk{multicall: multicall, msAt: -1}
+	ha := &headAsk{multicall: multicall}
 	calls := headCalls(front, door, se.Listing, tokens, common.HexToAddress(se.Custody), maxIn)
 	ha.head = len(calls)
 	calls = append(calls, blockCalls(multicall, o)...)
 	ha.slotsAt = len(calls)
 	ha.again, ha.againHolder = rule.read(front, hp.b)
 	calls = append(calls, ha.again)
-	// the chain's millisecond precompile, in the target block: a mode-3 clock reads it where it answers
-	if clk.msPrecompile {
-		ha.msAt = len(calls)
-		calls = append(calls, call{abi: &baseTimeABI, target: msPrecompile, method: "timestampMs"})
-	}
 	// the door's calls the pinned read and the window will make, asked ahead at the sizes the listing's last quoted
 	// refresh named for this one: in the head multicall, and each window sample beside it in the same batch
 	var asks []call
@@ -1058,17 +1058,17 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 	if h.result[7] {
 		h.poolCodeVersion = unpackUint32(&poolABI, "poolCodeVersion", rets[7])
 	}
-	if ha.msAt >= 0 {
-		h.msAnswered = len(rets[ha.msAt]) >= common.HashLength
-	}
+	blockRets := rets[head:ha.slotsAt]
+	h.msOK = hp.msOK && o.precompile && len(blockRets) > 2 &&
+		readsPrecompile(blockRets[2], o.msAnswered, o.precompileMs)
 	if pf := ha.pf; pf != nil {
-		pf.block, pf.asked = rets[head:ha.slotsAt], rets[ha.asked:]
+		pf.block, pf.asked = blockRets, rets[ha.asked:]
 		for k := range pf.at {
 			pf.ok[k] = ha.batch[1+k].Error == nil
 		}
 		h.prefetch = pf
 	}
-	if !hp.ahead || !readsBlock(rets[head:ha.slotsAt], o, o.number) {
+	if !hp.ahead || !readsBlockPlacement(blockRets, o, o.number) {
 		return false, nil
 	}
 	pinned, ok := slotsOf(rule, front, hp.b, ha.again, ha.againHolder, rets[ha.slotsAt])
@@ -1087,12 +1087,13 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticExtra, front common.Address, hd headID,
 	probed bool, hint *factsHint) (bf *builderFacts, cacheable bool, err error) {
 	bf = &builderFacts{}
+	var hdMs uint64
 	if multicall, known := t.multicallOf(); known && probed && hd.number != nil && hint != nil {
+		bf.headMs, hdMs = hd.ms, hd.ms
 		done, err := t.readFactsAhead(ctx, f, se, front, hd.number, multicall, hint, bf)
 		if err != nil {
 			return nil, false, err
 		}
-		bf.headMs = hd.ms
 		if done {
 			return bf, true, nil
 		}
@@ -1120,7 +1121,7 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		}
 		cacheable = probed && hd.number != nil && hd.number.Cmp(bf.block) == 0
 		if cacheable {
-			bf.headMs = hd.ms
+			bf.headMs, hdMs = hd.ms, hd.ms
 		}
 	}
 	desk := uint32(0)
@@ -1136,11 +1137,15 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 	named, holder := rule.read(front, b)
 	block := bf.block
 
-	// the head's second, the front's clock, the listing's slots and its price contracts, at the head
+	// the head's second, the front's clock, the listing's slots, its price contracts and (on BNB Chain) 0x70, at the head
 	var factsRaw, ids, live, deskWord, headQuote, headFirm hexutil.Bytes
-	factsElem, err := multicallElem(multicall, []call{
+	factCalls := []call{
 		{abi: &abi.Multicall3ABI, target: multicall, method: "getCurrentBlockTimestamp"}, named,
-		{abi: &frontABI, target: front, method: "clock"}}, block, override{}, &factsRaw)
+		{abi: &frontABI, target: front, method: "clock"}}
+	if t.cfg.clock().msPrecompile {
+		factCalls = append(factCalls, call{abi: &baseTimeABI, target: msPrecompile, method: "timestampMs"})
+	}
+	factsElem, err := multicallElem(multicall, factCalls, block, override{}, &factsRaw)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1168,10 +1173,13 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		return nil, false, err
 	}
 	if facts[0].Error == nil {
-		if r, err := unpackTry(factsRaw, 3); err == nil {
+		if r, err := unpackTry(factsRaw, len(factCalls)); err == nil {
 			bf.headTime = unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", r[0])
 			bf.slots, bf.slotted = slotsOf(rule, front, b, named, holder, r[1])
 			bf.clock, bf.clockOK = clockOf(r[2])
+			if len(r) > 3 {
+				bf.setPrecompile(r[3], hdMs)
+			}
 		}
 	}
 	if bf.slotted && guarded {
@@ -1211,8 +1219,15 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 		{abi: &frontABI, target: front, method: "clock"},
 		{abi: &slotsABI, target: front, method: "extSloads", params: []any{words}},
 	}
+	namedAt := -1
 	if hint.desk != 0 {
+		namedAt = len(calls)
 		calls = append(calls, named)
+	}
+	msAt := -1
+	if t.cfg.clock().msPrecompile {
+		msAt = len(calls)
+		calls = append(calls, call{abi: &baseTimeABI, target: msPrecompile, method: "timestampMs"})
 	}
 	var raw, deskWord, headQuote, headFirm hexutil.Bytes
 	elem, err := multicallElem(multicall, calls, block, override{}, &raw)
@@ -1254,8 +1269,11 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 	}
 	bf.headTime = unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", rets[1])
 	bf.clock, bf.clockOK = clockOf(rets[2])
-	if hint.desk != 0 {
-		bf.slots, bf.slotted = slotsOf(rule, front, b, named, holder, rets[4])
+	if namedAt >= 0 {
+		bf.slots, bf.slotted = slotsOf(rule, front, b, named, holder, rets[namedAt])
+	}
+	if msAt >= 0 {
+		bf.setPrecompile(rets[msAt], bf.headMs)
 	}
 	if bf.slotted && guarded {
 		bf.slots.setDeskWords(batch[1:], deskWord, headQuote, headFirm)
@@ -1379,7 +1397,8 @@ func (clk builderClock) lastSecond(ms uint64) uint64 {
 // that block), the direction keeps the target block's outputs, valid to that block's (cap, keep). An update already
 // carried into the target block (carried: stamped with the block before it) is read in no later block, so its window
 // is the target block alone. No other moment needs a sample: a fill lands only in those blocks, and the front's clock
-// (the block's second, SEAL, or the precompile's mode while it answers nothing) reads the same throughout one.
+// (the block's second, SEAL, or BNB Chain's BEP-706 millisecond precompile placed via prevRandao — at targetMs, at
+// (o.time+1)*1000+999 covering the whole late second, and at nextMs) reads that sample's moment.
 func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowanceMs, targetMs uint64,
 	carried bool) (w window) {
 	end := uint64(0)
@@ -1390,6 +1409,9 @@ func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowance
 	if end != 0 && !clk.beacon {
 		late := o
 		late.time = o.time + 1
+		if late.precompile {
+			late.precompileMs = (o.time+1)*1000 + 999
+		}
 		at = append(at, late)
 	}
 	carry := carries(v) && !carried && end != 0
@@ -1397,6 +1419,9 @@ func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowance
 	if carry {
 		next := o
 		next.time, next.number = nextMs/1000, s.number+1
+		if next.precompile {
+			next.precompileMs = nextMs
+		}
 		at, keep = append(at, next), append(keep, next)
 	}
 	for dir := range 2 {

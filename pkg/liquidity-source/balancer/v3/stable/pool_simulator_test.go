@@ -1,6 +1,7 @@
 package stable
 
 import (
+	"context"
 	"math/big"
 	"testing"
 
@@ -295,10 +296,7 @@ func TestUpdateBalanceSwapToUnderlyingConsumesWrappedReserve(t *testing.T) {
 		waEthLidowstETH = "0x775f661b0bd1739349b9a2a3ef60be277c5d2d29"
 	)
 	quote := func(sim pool.IPoolSimulator, amountIn *big.Int, tokenOut string) (*pool.CalcAmountOutResult, error) {
-		return sim.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: amountIn},
-			TokenOut:      tokenOut,
-		})
+		return pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{Token: weth, Amount: amountIn}, tokenOut, nil)
 	}
 
 	sim := poolSim.CloneState()
@@ -368,13 +366,10 @@ func TestCalcAmountOutPanic(t *testing.T) {
 	})
 	assert.NoError(t, err)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{
-			Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
-			Amount: big.NewInt(10_000_000),
-		},
-		TokenOut: "0x8292bb45bf1ee4d140127049757c2e0ff06317ed",
-	})
+	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{
+		Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+		Amount: big.NewInt(10_000_000),
+	}, "0x8292bb45bf1ee4d140127049757c2e0ff06317ed", nil)
 	assert.NoError(t, err)
 
 	defer func() {

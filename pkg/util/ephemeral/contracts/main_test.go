@@ -21,7 +21,8 @@ var (
 		regexp.QuoteMeta(dir) + ` (\w+) (\S+\.json)$`)
 )
 
-// TestEveryContractFileIsGenerated: every contract file a package embeds, {"abi", "bytecode"}, has
+// TestEveryContractFileIsGenerated: every contract file a package embeds, {"abi", "bytecode"}, its tests
+// included (a test double built here is embedded by the test that runs it), has
 // the go:generate that writes it right above its go:embed, and the contract it names is declared in
 // one file here, so go generate rebuilds every one and nothing else. It needs no forge.
 func TestEveryContractFileIsGenerated(t *testing.T) {
@@ -109,7 +110,7 @@ func testRoot(t *testing.T) string {
 func generated(t *testing.T, root string) map[string]string {
 	files := map[string]string{}
 	err := filepath.WalkDir(filepath.Join(root, "pkg"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
 			return err
 		}
 		raw, err := os.ReadFile(path)

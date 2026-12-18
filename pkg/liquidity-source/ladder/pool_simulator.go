@@ -93,13 +93,34 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
+// CalcAmtOut is the native uint256 quote. It shares quote with CalcAmountOut and
+// differs only in reading the swap limit as uint256.
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	amountOut, err := s.quote(params.TokenAmountIn.Token, params.TokenOut, u256ToFloat(&params.TokenAmountIn.Amount))
+	if err != nil {
+		return nil, err
+	}
+
+	if limit := params.Limit; limit != nil {
+		if l := limit.GetLimit(params.TokenOut); l == nil || amountOut.Gt(l) {
+			return nil, pool.ErrNotEnoughInventory
+		}
+	}
+
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *amountOut},
+		Gas:            s.Gas,
+	}, nil
+}
+
+// quote returns the ladder amount out for amountInF of tokenIn, net of the amount already consumed in that
+// direction. It does not check the swap limit; the callers do.
+func (s *PoolSimulator) quote(tokenIn, tokenOut string, amountInF float64) (*uint256.Int, error) {
+	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
 	}
 
-	amountInF, _ := params.TokenAmountIn.Amount.Float64()
 	if amountInF <= 0 {
 		return nil, ErrZeroAmountIn
 	}
@@ -121,23 +142,136 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrNoQuote
 	}
 
-	amountOutBig, _ := big.NewFloat(amountOutF).Int(nil)
-	if amountOutBig.Sign() <= 0 {
+	amountOut, ok := u256FromFloat(amountOutF)
+	if !ok {
+		return nil, ErrInsufficientLiquidity
+	} else if amountOut.IsZero() {
 		return nil, ErrNoQuote
-	} else if reserveOut != nil && amountOutBig.Cmp(reserveOut.ToBig()) > 0 {
+	} else if reserveOut != nil && amountOut.Gt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
 	}
+	return amountOut, nil
+}
 
-	if limit := params.Limit; limit != nil {
-		if amountOutBig.Cmp(limit.GetLimit(params.TokenOut)) > 0 {
-			return nil, pool.ErrNotEnoughInventory
-		}
+// u256FromFloat truncates a positive finite float64 to uint256, matching big.Float.Int. It reports false when the
+// value does not fit 256 bits.
+func u256FromFloat(f float64) (*uint256.Int, bool) {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil, false
+	}
+	f = math.Trunc(f)
+	if f < 1<<64 {
+		return new(uint256.Int).SetUint64(uint64(f)), true
+	}
+	// Frexp gives f = frac * 2^exp with a 53-bit exact mantissa, so the shift is exact.
+	frac, exp := math.Frexp(f)
+	if exp > 256 {
+		return nil, false
+	}
+	z := new(uint256.Int).SetUint64(uint64(math.Ldexp(frac, 53)))
+	return z.Lsh(z, uint(exp-53)), true
+}
+
+// u256ToFloat converts to the nearest float64, matching big.Int.Float64. uint256.Float64 truncates, which
+// diverges from the legacy big.Int path above 2^64.
+func u256ToFloat(x *uint256.Int) float64 {
+	bitLen := x.BitLen()
+	if bitLen <= 64 {
+		return float64(x.Uint64())
+	}
+	shift := uint(bitLen - 64)
+	var top, back uint256.Int
+	top.Rsh(x, shift)
+	hi := top.Uint64()
+	// A set sticky bit keeps the dropped low bits from turning a non-tie into a tie.
+	if back.Lsh(&top, shift); !back.Eq(x) {
+		hi |= 1
+	}
+	return math.Ldexp(float64(hi), int(shift))
+}
+
+// UpdateState is UpdateBalance with uint256 amounts. It moves the same float counters and reserves.
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
+	if indexIn < 0 || indexIn > 1 {
+		return
+	}
+	inU, outU := params.TokenAmountIn.Amount, params.TokenAmountOut.Amount
+
+	s.consumedIn[indexIn] += u256ToFloat(&inU)
+	s.consumedOut[indexIn] += u256ToFloat(&outU)
+
+	if indexIn == 0 {
+		s.Reserve0 = new(uint256.Int).Add(s.Reserve0, &inU)
+		s.Reserve1 = new(uint256.Int).Sub(s.Reserve1, &outU)
+	} else {
+		s.Reserve1 = new(uint256.Int).Add(s.Reserve1, &inU)
+		s.Reserve0 = new(uint256.Int).Sub(s.Reserve0, &outU)
+	}
+	s.Info.Reserves[0] = s.Reserve0.ToBig()
+	s.Info.Reserves[1] = s.Reserve1.ToBig()
+
+	if limit := params.SwapLimit; limit != nil {
+		_, _, _ = limit.UpdateLimit(params.TokenAmountOut.Token, params.TokenAmountIn.Token, &outU, &inU)
+	}
+}
+
+// QuoteAmountIn is the exact-out inverse of CalcAmountOut. It is not named
+// CalcAmountIn on purpose: a promoted CalcAmountIn would enable exact-out for
+// every embedder, including ones that override CalcAmountOut. Embedders opt in
+// by defining CalcAmountIn themselves.
+func (s *PoolSimulator) QuoteAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	amountOut := params.TokenAmountOut.Amount
+	indexIn, indexOut := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token)
+	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
+		return nil, ErrInvalidToken
+	} else if amountOut == nil || amountOut.Sign() <= 0 {
+		return nil, ErrNoQuote
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOutBig},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: bignum.ZeroBI},
-		Gas:            s.Gas,
+	spline, reserveOut := s.splines[0], s.Reserve1
+	if indexIn == 1 {
+		spline, reserveOut = s.splines[1], s.Reserve0
+	}
+	if reserveOut != nil && reserveOut.CmpBig(amountOut) < 0 {
+		return nil, ErrInsufficientLiquidity
+	} else if limit := params.Limit; limit != nil && amountOut.Cmp(limit.GetLimit(params.TokenAmountOut.Token)) > 0 {
+		return nil, pool.ErrNotEnoughInventory
+	}
+
+	// Round the target up so reaching it in float means reaching amountOut in wei.
+	amountOutF, acc := amountOut.Float64()
+	if acc == big.Below {
+		amountOutF = math.Nextafter(amountOutF, math.Inf(1))
+	}
+	consumedIn, consumedOut := s.consumedIn[indexIn], s.consumedOut[indexIn]
+	totalIn, err := spline.QuoteAmountIn(consumedOut + amountOutF)
+	if err != nil {
+		return nil, err
+	}
+	amountInF := math.Ceil(totalIn - consumedIn)
+	if amountInF <= 0 {
+		return nil, ErrNoQuote
+	}
+	// Float rounding and CalcAmountOut's truncation can leave the forward quote
+	// a wei short: nudge amountIn up, bounded, until the forward path reaches it.
+	for i, step := 0, max(1, amountInF*1e-15); ; i, step = i+1, step*4 {
+		totalOut, err := spline.QuoteAmountOut(consumedIn + amountInF)
+		if err != nil {
+			return nil, ErrInsufficientLiquidity
+		} else if totalOut-consumedOut >= amountOutF {
+			break
+		} else if i == 8 {
+			return nil, ErrNoQuote
+		}
+		amountInF = math.Ceil(amountInF + step)
+	}
+	amountIn, _ := big.NewFloat(amountInF).Int(nil)
+
+	return &pool.CalcAmountInResult{
+		TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn},
+		Fee:           &pool.TokenAmount{Token: params.TokenIn, Amount: bignum.ZeroBI},
+		Gas:           s.Gas,
 	}, nil
 }
 
@@ -167,7 +301,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.Info.Reserves[0] = s.Reserve0.ToBig()
 	s.Info.Reserves[1] = s.Reserve1.ToBig()
 
-	if limit := params.SwapLimit; limit != nil {
+	if limit := params.SwapLimitBig; limit != nil {
 		_, _, _ = limit.UpdateLimit(
 			params.TokenAmountOut.Token,
 			params.TokenAmountIn.Token,

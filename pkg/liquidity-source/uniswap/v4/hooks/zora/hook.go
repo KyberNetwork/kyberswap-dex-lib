@@ -9,9 +9,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -22,6 +22,10 @@ const (
 	launchFee     uniswapv4.FeeAmount = 990_000
 	launchSeconds int64               = 10
 )
+
+// afterSwapGas is the average cost of the hook's afterSwap, which collects the LP fees and swaps them along the coin's
+// payout path on every swap. Both hook calls of 60 mined Base swaps: 543k to 2.33M, average 912k.
+const afterSwapGas = 900_000
 
 // trendHook is the only hook version that charges trendLpFee (v2.6.0).
 var trendHook = common.HexToAddress("0x0469a4Bd3724DC86C9542F4694c976DA13C450c0")
@@ -100,10 +104,14 @@ func (h *Hook) BeforeSwap(_ *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 		now = time.Now().Unix()
 	}
 	return &uniswapv4.BeforeSwapResult{
-		DeltaSpecified:   bignumber.ZeroBI,
-		DeltaUnspecified: bignumber.ZeroBI,
+		DeltaSpecified:   new(uint256.Int),
+		DeltaUnspecified: new(uint256.Int),
 		SwapFee:          uniswapv4.OverrideFeeFlag | h.fee(now),
 	}, nil
+}
+
+func (h *Hook) AfterSwap(_ *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
+	return &uniswapv4.AfterSwapResult{HookFee: new(uint256.Int), Gas: afterSwapGas}, nil
 }
 
 // fee is ZoraV4CoinHook._calculateLaunchFee: the launch fee decays linearly from 99% to the LP fee

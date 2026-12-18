@@ -10,14 +10,13 @@ import (
 const (
 	DexType = valueobject.ExchangeTideFiProp
 
-	defaultGas = 150_000
+	// defaultGas is the average pool gas of 16 v2 router swaps simulated on Base
+	// and Robinhood (range 246968-352477, rising with the makers filled).
+	defaultGas = 281_694
 
-	// MaxAge gates how long a sampled ladder stays routable: TideFi's own
-	// quote() prices off a per-token config with an on-chain expiry
-	// (observed ~60s validity window), so a snapshot that's gone stale
-	// shouldn't stay routable indefinitely -- same reasoning as
-	// manta-prop/fermi-prop's freshness gate. Kept well under the observed
-	// 60s on-chain expiry.
+	// MaxAge gates how long a sampled ladder stays routable when the tracker
+	// stalls. It is not the on-chain book expiry: v2 makers go stale 2-7s after
+	// an update and keep re-posting, so swaps fill on newer books.
 	MaxAge = 15 * time.Second
 
 	// swapFeePpm is TideFi's per-caller fee tier (parts per million of
@@ -32,4 +31,7 @@ const (
 	takerAPITimeout = 10 * time.Second
 )
 
-var ErrInsufficientLiquidity = errors.New("insufficient liquidity")
+var (
+	ErrInsufficientLiquidity = errors.New("insufficient liquidity")
+	ErrNoEngine              = errors.New("tidefi-prop: no engine from getEngine()")
+)

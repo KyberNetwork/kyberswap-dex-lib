@@ -149,7 +149,8 @@ func (p *PoolSimulator) handleBufferConversion(
 	return convertedAmount, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+// CalcAmtOut mirrors CalcAmountOut in uint256 with the same checks, order and rounding.
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 	tokenIn := tokenAmountIn.Token
 	if tokenIn == tokenOut {
@@ -169,29 +170,18 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, shared.ErrInvalidAmountIn
-	}
+	amountIn := tokenAmountIn.Amount.Clone()
 
-	// Check if this is a same-index underlying/wrapped token conversion
 	if p.isBufferSwap(indexIn, indexOut, isTokenInUnderlying, isTokenOutUnderlying) {
 		amountOut, err := p.handleBufferConversion(indexIn, amountIn, isTokenInUnderlying, false)
 		if err != nil {
 			return nil, err
 		}
 
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: amountOut.ToBig(),
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenIn,
-				Amount: bignumber.ZeroBI, // No swap fee for direct conversions
-			},
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 			SwapInfo: shared.SwapInfo{
-				AggregateFee: bignumber.ZeroBI, // No aggregate fee for direct conversions
+				AggregateFee: bignumber.ZeroBI,
 			},
 			Gas: bufferGas,
 		}, nil
@@ -210,7 +200,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		gas += bufferGas
 	}
 
-	amountOut, totalSwapFee, aggregateFee, err := p.vault.Swap(shared.VaultSwapParams{
+	amountOut, _, aggregateFee, err := p.vault.Swap(shared.VaultSwapParams{
 		Kind:           shared.ExactIn,
 		IndexIn:        indexIn,
 		IndexOut:       indexOut,
@@ -220,8 +210,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	var amountOutBeforeConvert uint256.Int
-	amountOutBeforeConvert.Set(amountOut)
+	amountOutBeforeConvert := amountOut.ToBig()
 
 	if isTokenOutUnderlying {
 		if indexOut >= len(p.buffers) || p.buffers[indexOut] == nil {
@@ -235,18 +224,11 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		gas += bufferGas
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: totalSwapFee.ToBig(),
-		},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		SwapInfo: shared.SwapInfo{
 			AggregateFee:           aggregateFee.ToBig(),
-			AmountOutBeforeConvert: amountOutBeforeConvert.ToBig(),
+			AmountOutBeforeConvert: amountOutBeforeConvert,
 		},
 		Gas: gas,
 	}, nil
@@ -453,6 +435,11 @@ func (p *PoolSimulator) GetTokens() []string {
 }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
+	// A paused pool lists no tokens: CalcAmountOut fails every swap with ErrPoolIsPaused, buffer swaps included.
+	if p.paused {
+		return nil
+	}
+
 	// Check if address exists in pool tokens
 	poolTokenIndex := p.GetTokenIndex(address)
 	// Check if address exists in buffer tokens

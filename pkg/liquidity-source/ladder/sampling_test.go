@@ -5,10 +5,22 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
+
+func u(b *big.Int) *uint256.Int { return uint256.MustFromBig(b) }
+
+func u256s(vs ...int64) []*uint256.Int {
+	out := make([]*uint256.Int, len(vs))
+	for i, v := range vs {
+		out[i] = uint256.NewInt(uint64(v))
+	}
+	return out
+}
 
 // TestEstimateNearCapacityAmount_Found uses liquidcoreUSDCkHYPELadder (block
 // 41125109, reserve1=260569475582118373524 at capture time) as the
@@ -186,11 +198,12 @@ func TestWithGrowthCanaries(t *testing.T) {
 		t.Parallel()
 		nearCap := big.NewInt(1000)
 		reserve := big.NewInt(1_000_000_000) // far larger than any canary should reach
-		got := withGrowthCanaries([]*big.Int{big.NewInt(500), big.NewInt(1000)}, nearCap, reserve)
+		got, err := withGrowthCanariesU256(u256s(500, 1000), u(nearCap), u(reserve))
+		require.NoError(t, err)
 		want := []int64{500, 1000, 2000, 4000} // nearCap*2, nearCap*4 appended
 		if assert.Len(t, got, len(want)) {
 			for i, w := range want {
-				assert.Equal(t, w, got[i].Int64())
+				assert.Equal(t, uint64(w), got[i].Uint64())
 			}
 		}
 	})
@@ -199,11 +212,12 @@ func TestWithGrowthCanaries(t *testing.T) {
 		t.Parallel()
 		nearCap := big.NewInt(600_000) // *2 and *4 both exceed reserve below
 		reserve := big.NewInt(1_000_000)
-		got := withGrowthCanaries([]*big.Int{big.NewInt(300_000)}, nearCap, reserve)
+		got, err := withGrowthCanariesU256(u256s(300_000), u(nearCap), u(reserve))
+		require.NoError(t, err)
 		want := []int64{300_000, 1_000_000} // both canaries clamp to reserve and dedupe into one
 		if assert.Len(t, got, len(want)) {
 			for i, w := range want {
-				assert.Equal(t, w, got[i].Int64())
+				assert.Equal(t, uint64(w), got[i].Uint64())
 			}
 		}
 	})
@@ -226,4 +240,59 @@ func TestZeroUnquotedReserves(t *testing.T) {
 		"no 1->0 quote: token0 unobtainable")
 	assert.Equal(t, entity.PoolReserves{"0", "0"},
 		ZeroUnquotedReserves(entity.PoolReserves{"10", "20"}, [2][]Point{}))
+}
+
+// refreshNoKnee runs n refreshes of direction 0 (18 decimals) through
+// SamplePoints -> quote -> CollectLadder and returns each ladder's top
+// amountIn in whole tokens. No refresh may probe more than 3 points past the sweep.
+func refreshNoKnee(t *testing.T, n int, quote func(in *big.Int) *big.Int) []float64 {
+	p := entity.Pool{
+		Tokens:   []*entity.PoolToken{{Decimals: 18}, {Decimals: 6}},
+		Reserves: entity.PoolReserves{"0", "1"},
+	}
+	maxProbes := len(BuildDecimalsSweep(18)) + 3
+	tops := make([]float64, 0, n)
+	for range n {
+		// A small input reserve must not cap a sell's growth.
+		points := SamplePoints(p, 0, big.NewInt(1e18), big.NewInt(1))
+		assert.LessOrEqual(t, len(points), maxProbes)
+		outs := make([]*big.Int, len(points))
+		for i, pt := range points {
+			outs[i] = quote(pt)
+		}
+		l := CollectLadder(points, outs)
+		_, knee := DepletionAmountIn(l)
+		assert.False(t, knee, "linear venue must stay on the no-knee path")
+		extra, err := json.Marshal(Extra{Ladders: [2][]Point{l, nil}})
+		assert.NoError(t, err)
+		p.Extra = string(extra)
+		tops = append(tops, l[len(l)-1].AmountIn()/1e18)
+	}
+	return tops
+}
+
+// A venue that quotes linearly until it runs out of inventory never shows a
+// knee. The sweep alone tops at 32,768 tokens; the ladder must grow past it
+// (4x per refresh) and stop at the last amount that quoted, never past the revert.
+func TestSamplePoints_NoKneeGrowsUntilRevert(t *testing.T) {
+	t.Parallel()
+	limit := new(big.Int).Mul(big.NewInt(645_000), big.NewInt(1e18))
+	tops := refreshNoKnee(t, 6, func(in *big.Int) *big.Int {
+		if in.Cmp(limit) > 0 {
+			return nil // venue reverts: inventory exhausted
+		}
+		return new(big.Int).Div(in, big.NewInt(1e12))
+	})
+	assert.InDeltaSlice(t, []float64{32_768, 131_072, 524_288, 524_288, 524_288, 524_288}, tops, 1e-6)
+}
+
+// A venue that never reverts must stay bounded: growth stops at the sweep top
+// * 32^noKneeGrowthSteps (2^30 tokens at 18 decimals) however many refreshes run.
+func TestSamplePoints_NoKneeNeverRevertsStaysBounded(t *testing.T) {
+	t.Parallel()
+	tops := refreshNoKnee(t, 20, func(in *big.Int) *big.Int { return new(big.Int).Set(in) })
+	for _, top := range tops {
+		assert.LessOrEqual(t, top, float64(1<<30))
+	}
+	assert.InDelta(t, float64(1<<30), tops[len(tops)-1], 1e-6)
 }

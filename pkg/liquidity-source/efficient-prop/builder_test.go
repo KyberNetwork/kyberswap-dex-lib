@@ -131,6 +131,11 @@ func (c *fakeChain) stands(l *fakeListing, number uint64, state stateDiffs) bool
 // front's NoWord, which its door answers as NoFill).
 func (c *fakeChain) builderRespond(to common.Address, data []byte, at, number uint64, sub int64,
 	state stateDiffs) (bool, []byte) {
+	return c.builderRespondAt(to, data, at, number, sub, -1, state)
+}
+
+func (c *fakeChain) builderRespondAt(to common.Address, data []byte, at, number uint64, sub, randao int64,
+	state stateDiffs) (bool, []byte) {
 	if to == c.front {
 		// the front's plan answers 0 to a word that does not stand in the call's block (its NoWord, a state refusal)
 		if m, err := frontABI.MethodById(data[:4]); err == nil && m.Name == "quoteFrom" {
@@ -163,7 +168,7 @@ func (c *fakeChain) builderRespond(to common.Address, data []byte, at, number ui
 			return false, crypto.Keccak256([]byte("NoFill()"))[:4]
 		}
 	}
-	return c.respond(to, data, at, number, sub)
+	return c.respondAt(to, data, at, number, sub, randao)
 }
 
 // builderNode is the chain behind a node of a builder chain at block, its head's second on the beacon grid (the first

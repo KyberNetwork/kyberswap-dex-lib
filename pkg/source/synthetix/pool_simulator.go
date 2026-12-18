@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -67,34 +68,42 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(
-	param pool.CalcAmountOutParams,
-) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	if param.Limit == nil {
+		return nil, ErrNoSwapLimit
+	}
+	return p.calcAmtOut(param, param.Limit.GetLimit)
+}
+
+// calcAmtOut is the shared uint256 core. getLimit returns the volume allowance for a block timestamp key.
+func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams,
+	getLimit func(string) *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
-		limit         = param.Limit
 	)
-	if limit == nil {
+	if getLimit == nil {
 		return nil, ErrNoSwapLimit
 	}
-	amountOutAfterFees, feeAmount, err := p.getAmountOut(
+	// The exchanger and the atomic volume are big.Int math. Convert the input once here.
+	amountIn := tokenAmountIn.Amount.ToBig()
+	amountOutAfterFees, _, err := p.getAmountOut(
 		p.getCurrencyKeyFromToken(tokenAmountIn.Token),
 		p.getCurrencyKeyFromToken(tokenOut),
-		tokenAmountIn.Amount,
+		amountIn,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if amountOutAfterFees == nil || amountOutAfterFees.Sign() < 0 {
+		return nil, ErrInvalidAmountOut
+	}
+	amountOut, overflow := uint256.FromBig(amountOutAfterFees)
+	if overflow {
+		return nil, ErrInvalidAmountOut
+	}
 
-	tokenAmountOut := &pool.TokenAmount{
-		Token:  tokenOut,
-		Amount: amountOutAfterFees,
-	}
-	tokenAmountFee := &pool.TokenAmount{
-		Token:  tokenOut,
-		Amount: feeAmount,
-	}
+	tokenAmountOut := &pool.TokenAmt{Token: tokenOut, Amount: *amountOut}
 
 	var estimatedGas int64
 	if p.poolStateVersion == PoolStateVersionAtomic {
@@ -103,25 +112,23 @@ func (p *PoolSimulator) CalcAmountOut(
 		estimatedGas = p.gas.Exchange
 	}
 
-	synthetixTradeVolume, err := p.GetAtomicVolume(tokenAmountIn, tokenOut)
+	synthetixTradeVolume, err := p.GetAtomicVolume(pool.TokenAmount{Token: tokenAmountIn.Token, Amount: amountIn}, tokenOut)
 	if err != nil {
-		return &pool.CalcAmountOutResult{
+		return &pool.CalcAmtOutResult{
 			TokenAmountOut: tokenAmountOut,
-			Fee:            tokenAmountFee,
 			Gas:            estimatedGas,
 		}, err
 	}
 	if synthetixTradeVolume != nil {
-		allowedVol := limit.GetLimit(strconv.FormatUint(p.poolState.BlockTimestamp, 10))
+		allowedVol := getLimit(strconv.FormatUint(p.poolState.BlockTimestamp, 10))
 
-		if allowedVol.Cmp(synthetixTradeVolume) < 0 {
+		if allowedVol == nil || allowedVol.CmpBig(synthetixTradeVolume) < 0 {
 			return nil, ErrSurpassedVolumeLimit
 		}
 	}
 
-	return &pool.CalcAmountOutResult{
+	return &pool.CalcAmtOutResult{
 		TokenAmountOut: tokenAmountOut,
-		Fee:            tokenAmountFee,
 		Gas:            estimatedGas,
 	}, nil
 }
@@ -217,6 +224,11 @@ func (p *PoolSimulator) useAtomicExchange() bool {
 func (p *PoolSimulator) validateAmountIn(currencyKey string, amount *big.Int) error {
 	currencyKeyTotalSupply := p.poolState.SynthsTotalSupply[currencyKey]
 
+	// A token missing from CurrencyKeyBySynth yields an empty key and a nil supply.
+	if currencyKey == "" || currencyKeyTotalSupply == nil {
+		return ErrInvalidToken
+	}
+
 	// Check if the amount of synth is bigger than the total supply of synth
 	// If true, return error
 	if amount.Cmp(currencyKeyTotalSupply) > 0 {
@@ -253,6 +265,6 @@ type AtomicLimits = swaplimit.Inventory
 
 // NewLimits has key: "blockTimeStamp", value: limit and only decrease without increasing.
 // Deprecated: directly use swaplimit.NewInventory.
-func NewLimits(atomicMaxVolumePerBlocks map[string]*big.Int) pool.SwapLimit {
-	return swaplimit.NewInventory(DexTypeSynthetix, atomicMaxVolumePerBlocks)
+func NewLimits(atomicMaxVolumePerBlocks map[string]*big.Int) pool.SwapLimitBig {
+	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexTypeSynthetix, swaplimit.ToU256Balances(atomicMaxVolumePerBlocks)))
 }

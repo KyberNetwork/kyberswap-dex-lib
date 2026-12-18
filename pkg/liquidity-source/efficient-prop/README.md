@@ -167,8 +167,8 @@ Two execution routes are supported, selected per listing at refresh time:
   (`Extra` is the sole source of truth, so emptying `feeDoorFactory` switches every pool back to the front on its next
   refresh). Any factory or door lookup failure logs once, backs off (`backoff`), and routes that listing to the front
   without failing the refresh. On a door route, `PoolMeta.approvalAddress` is the fee door, and executor data is four
-  words: `abi.encode(front, listing, feeDoor, extraFeePpm)` (or five words with `minAmountOut`). **Word 4
-  (`extraFeePpm`) is written by the router's encoder per swap and is never carried in `PoolMeta`; this source always
+  words: `abi.encode(front, listing, feeDoor, extraFeePpm)` (or five words with `minAmountOut`). **Word 3 (0-indexed; 4th word, bytes 96..127:
+  `extraFeePpm`) is written by the router's encoder per swap and is never carried in `PoolMeta`; this source always
   quotes GROSS output (identical to the front route's quote).** The adapter checks the door has contract code and that
   its `FRONT()` and `LISTING()` match words 0 and 1 before approving `feeDoor` and calling `swapWithExtraFees`.
 
@@ -271,9 +271,12 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
   logs that once a minute at most a front. `validUntil`, in whole seconds, is the last second wholly before the end
   less the allowance, so a reader that counts any moment of a second as in it never quotes past the end.
 - **The clock.** The front's clock is mode 3: it reads BNB Chain's millisecond precompile (BEP-706, address `0x70`)
-  and, while that answers nothing, the block's second. The precompile answers nothing today. Every head read asks it,
-  and a front in mode 3 is quoted only while it answers nothing: once it answers, the front reads each block's own
-  milliseconds, which no block override sets, and nothing is quoted until this source places them.
+  and, while that answers nothing, falls back to the block's second plus `ageSlackMs`. On live BSC geth, `0x70` answers
+  the block's exact `milliTimestamp` at the head, and `eth_call` block overrides place the sub-second remainder (`0..999`)
+  via `prevRandao` (`BEP-520`/`BEP-706`). Every refresh verifies `0x70` at the head (recovering `headMs` from `0x70`
+  when `eth_getBlockByNumber` omits `milliTimestamp`, and refusing if `0x70` disagrees with `milliTimestamp` — even
+  across seconds — or falls outside the head's second) and in each target, late (`(T+1).999`, covering the whole late
+  second) and carried (`+450 ms`) block override, failing closed if the node ignores `prevRandao`.
 - **Gas.** A listing is quoted only where `listingGas` or `creditListings` names it with figures measured on its own
   pool, and is idle otherwise.
 - **Tip cap.** `minTipCapWei` defaults to 0.1 gwei. BNB Chain's base fee is 0; on 25 Nov 2026 a block's tips were 0.05
@@ -302,33 +305,46 @@ every listing is read at the head and its window sampled by block overrides (Pri
 
 ## Config
 
-Every address is a config field with no default. A front on Ethereum, read through `/state`:
+Every address is a config field with no default. The landed Ethereum front (listing 1, `wstETH/WETH`, `creditMode: 2`,
+read through `/state`; because listing 1 has a credit mode it requires `creditListings` rather than `listingGas`, which
+is ignored on credit-mode listings):
 
 ```json
 {
   "dexID": "efficient-prop",
   "chainID": 1,
   "inclusionAllowance": 1,
-  "approvedDesks": ["<desk 1's contract>"],
+  "approvedDesks": ["0x7B5E145257eCb84Aa35c748b9941df564750a1d0"],
   "fronts": [
     {
-      "address": "<front>",
-      "doorFactory": "<door factory>",
+      "address": "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+      "doorFactory": "0x96aff8335B2Ad024557885e76338A519DE788e95",
       "layout": "builder",
-      "cellCodehash": "<desk code hash>",
-      "implementations": ["<the front's implementation>"],
-      "approvedSources": ["<price contract>"],
+      "cellCodehash": "0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07",
+      "implementations": ["0xB375Cd472B8a13Ef11446F5b28D4fE7723C204a3"],
+      "approvedSources": ["0xa9cf6aE895ADf960fc890cA6D1F6A61f339D9E5E"],
       "titan": {"urls": ["https://<api host>/v1/1/state"]},
-      "listingGas": [{"listing": 1, "baseIn": "<measured>", "quoteIn": "<measured>"}]
+      "creditListings": [
+        {
+          "listing": 1,
+          "custodyBaseIn": "<measured custody sell-base gas>",
+          "custodyQuoteIn": "<measured custody buy-base gas>",
+          "routeBaseIn": 0,
+          "routeQuoteIn": 0
+        }
+      ]
     }
   ]
 }
 ```
 
-The sample leaves `approvedDesksURL` out: it is added when the api serves the path, and until then `approvedDesks`
-rules. A desk's contract is the CREATE2 child of the front under its desk code hash (`deskCellOf`), at salt
-`(1 << 252) | desk` under the front's `CELL_CODEHASH()`. Optional `feeDoorFactory` and `feeDoorGas` fields route fills
-through a fee door where configured.
+Replace the two `<measured ...>` custody gas placeholders with positive integer receipts measured on the live listing (leaving `routeBaseIn` and `routeQuoteIn` at `0` keeps unmeasured credit-route sizes disabled per `config.go`) before
+enabling live quoting (while `creditListings` is omitted or unmeasured, listing 1 stays idle; `listingGas` applies only
+to non-credit listings with `creditMode == 0`). The sample leaves `approvedDesksURL` out: it is added when the api
+serves the path, and until then `approvedDesks` rules. A desk's contract is the CREATE2 child of the front under its
+desk code hash (`deskCellOf`), at salt `(1 << 252) | desk` under the front's `CELL_CODEHASH()`. Optional
+`feeDoorFactory` (landed Ethereum factory `0xe58e2a94d84ad2366964e4aACa917fc375fd4C1f`; keep unset until a listing's fee
+door is opened on chain) and `feeDoorGas` fields route fills through a fee door where configured.
 
 A front on Base, read at the head, names no `layout`, `cellCodehash` or `titan` (its desk code hash is the front's own
 answer, `0xa271c3b5…9da6`), and names the chain's millisecond-time predeploy:
@@ -369,7 +385,7 @@ list had left out: a failing url never brings a desk in. A list is refused whole
 | Field | Meaning |
 |---|---|
 | `fronts[].address`, `doorFactory` | Required. No door code hash is configured: the source reads `DOOR_CODEHASH()` from the factory |
-| `feeDoorFactory`, `feeDoorGas` | Optional `PropAMMFeeDoors` factory for the fee-door route; unset routes every listing directly to the front. Uses measured `gasFeeDoor` by default, or an explicit positive `feeDoorGas` override (required while `gasFeeDoor` is unmeasured; added to `Gas` and non-zero `GasLimit`); the tracker derives each listing's door locally from CREATE2, verifies code and immutables, and quotes gross (the router writes `extraFeePpm` into data word 4 per swap) |
+| `feeDoorFactory`, `feeDoorGas` | Optional `PropAMMFeeDoors` factory for the fee-door route; unset routes every listing directly to the front. Uses measured `gasFeeDoor` by default, or an explicit positive `feeDoorGas` override (required while `gasFeeDoor` is unmeasured; added to `Gas` and non-zero `GasLimit`); the tracker derives each listing's door locally from CREATE2, verifies code and immutables, and quotes gross (the router writes `extraFeePpm` into data word 3 (0-indexed; 4th word, bytes 96..127) per swap) |
 | `implementations` | Required. List a new one only after checking its storage layout, clock and pricing rules are the ones this source reads. List the one the front runs and the one an upgrade installs together, so the front is quoted across the upgrade and a rollback; drop the old one only when no rollback is possible |
 | `approvedSources` | The price sources a listing may read and be quoted; none by default |
 | `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at most 10 s on Ethereum, 450 ms on BNB Chain) |

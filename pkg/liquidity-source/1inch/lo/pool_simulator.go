@@ -146,9 +146,28 @@ func decodeOrders(orders []*Order) error {
 	return nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	tokenAmountIn := param.TokenAmountIn
-	tokenOut := param.TokenOut
+// CalcAmtOut is CalcAmountOut in uint256: the amount in and the limit are uint256.
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	res, err := p.quoteOut(params.TokenAmountIn.Token, params.TokenOut, &params.TokenAmountIn.Amount, pool.AsSwapLimitBig(params.Limit))
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || res.TokenAmountOut == nil || res.TokenAmountOut.Amount == nil || res.TokenAmountOut.Amount.Sign() < 0 {
+		return nil, pool.ErrInvalidLegacyAmount
+	}
+	amountOut, overflow := uint256.FromBig(res.TokenAmountOut.Amount)
+	if overflow {
+		return nil, pool.ErrInvalidLegacyAmount
+	}
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: res.TokenAmountOut.Token, Amount: *amountOut},
+		Gas:            res.Gas,
+		SwapInfo:       res.SwapInfo,
+	}, nil
+}
+
+func (p *PoolSimulator) quoteOut(tokenIn, tokenOut string, amountIn *uint256.Int, limit pool.SwapLimitBig) (*pool.CalcAmountOutResult, error) {
+	tokenAmountIn := pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig()}
 
 	swapSide := p.getSwapSide(tokenAmountIn.Token)
 	if swapSide == SwapSideUnknown {
@@ -198,7 +217,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		// the actual available balance might be less than `order.RemainingMakerAmount`
 		// for example: in this pool, we have used another order for the same maker and makerAsset:takerAsset pair in the previous loop
 		if makerRemainingBalance := getMakerRemainingBalance(
-			param.Limit,
+			limit,
 			filledMakingAmountByMaker,
 			order.Maker,
 			order.MakerAsset,
@@ -279,7 +298,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 				orderRemainingMakingAmount := number.Set(order.RemainingMakerAmount)
 				if makerRemainingBalance := getMakerRemainingBalance(
-					param.Limit,
+					limit,
 					filledMakingAmountByMaker,
 					order.Maker,
 					order.MakerAsset,
@@ -391,7 +410,7 @@ func addFilledMakingAmount(
 }
 
 func getMakerRemainingBalance(
-	limit pool.SwapLimit,
+	limit pool.SwapLimitBig,
 	filledMakingAmountByMaker map[string]*uint256.Int,
 	maker, makerAsset string,
 ) *uint256.Int {
@@ -471,8 +490,8 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		order.MakerBalance = filledOrderInfo.MakerBalance
 		order.MakerAllowance = filledOrderInfo.MakerAllowance
 
-		if params.SwapLimit != nil {
-			_, _, _ = params.SwapLimit.UpdateLimit(
+		if params.SwapLimitBig != nil {
+			_, _, _ = params.SwapLimitBig.UpdateLimit(
 				newMakerAndAsset(order.Maker, order.MakerAsset),
 				newMakerAndAsset(order.Maker, order.TakerAsset),
 				filledOrderInfo.FilledMakingAmount.ToBig(),

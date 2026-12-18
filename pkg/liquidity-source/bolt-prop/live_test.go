@@ -1,0 +1,76 @@
+package boltprop
+
+import (
+	"math"
+	"math/big"
+	"os"
+	"testing"
+
+	"github.com/KyberNetwork/ethrpc"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+)
+
+const (
+	arbSwapFees = "0x4605A10E574e70F90116C03BE468F4ceB1838576"
+	// ArbMulticall2: Multicall3 reports the L1 block on Arbitrum, which cannot pin a read.
+	arbMulticall = "0x7eCfBaa8742fDf5756DAC92fbc8b90a19b8815bF"
+	arbUSDC      = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
+)
+
+// TestLiveBoltArbitrum lists the Arbitrum pools and compares the simulator with simulateSwap at
+// the tracker's block, at every ladder node and between nodes, in both directions.
+// Set BOLT_RPC_URL to an Arbitrum One RPC.
+func TestLiveBoltArbitrum(t *testing.T) {
+	url := os.Getenv("BOLT_RPC_URL")
+	if url == "" {
+		t.Skip("set BOLT_RPC_URL for the live Bolt check")
+	}
+	client := ethrpc.New(url).SetMulticallContract(common.HexToAddress(arbMulticall))
+	pools, _, err := NewPoolsListUpdater(&Config{DexID: DexType, SwapFees: arbSwapFees}, client).
+		GetNewPools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, pools, 2, "USDC->WETH and WETH->USDC")
+
+	for _, p := range pools {
+		p.Tokens[0].Decimals, p.Tokens[1].Decimals = 18, 6
+		if p.Tokens[0].Address == arbUSDC {
+			p.Tokens[0].Decimals, p.Tokens[1].Decimals = 6, 18
+		}
+		p, err = NewPoolTracker(nil, client).GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		t.Logf("%s block=%d reserves=%v extra=%s", p.Address, p.BlockNumber, p.Reserves, p.Extra)
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
+		require.NoError(t, err)
+		quote, base := p.Tokens[0].Address, p.Tokens[1].Address
+		nodes := sim.Extra.Ladders[0]
+		require.NotEmpty(t, nodes)
+
+		var maxRel float64
+		prev := 0.
+		for _, node := range nodes {
+			for _, in := range []float64{(prev + node.AmountIn()) / 2, node.AmountIn()} {
+				amtIn, _ := big.NewFloat(in).Int(nil)
+				var want swapResult
+				_, err := client.NewRequest().SetContext(t.Context()).SetBlockNumber(new(big.Int).SetUint64(p.BlockNumber)).
+					AddCall(&ethrpc.Call{ABI: boltABI, Target: sim.staticExtra.Pool, Method: "simulateSwap",
+						Params: []any{common.HexToAddress(quote), amtIn, anyRecipient}}, []any{&want}).Aggregate()
+				require.NoError(t, err)
+				res, err := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
+					TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amtIn}, TokenOut: base})
+				require.NoError(t, err)
+				wantF, _ := want.BaseOut.Float64()
+				gotF, _ := res.TokenAmountOut.Amount.Float64()
+				rel := gotF/wantF - 1
+				maxRel = math.Max(maxRel, math.Abs(rel))
+				t.Logf("  in=%s sim=%s chain=%s rel=%.2e", amtIn, res.TokenAmountOut.Amount, want.BaseOut, rel)
+				require.InDelta(t, 0, rel, 1e-4)
+			}
+			prev = node.AmountIn()
+		}
+		t.Logf("  max |rel| = %.2e", maxRel)
+	}
+}

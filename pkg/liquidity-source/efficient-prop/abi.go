@@ -178,7 +178,8 @@ const (
 
 // The front's clock modes (clock().clockMode) an override can place: mode 0 reads the block's second, mode 2 the
 // block number's milliseconds from its anchor, blockMs a block, where they agree with the block's second. Mode 3
-// reads BNB Chain's millisecond precompile, and the block's second while that answers nothing (builderClock).
+// reads BNB Chain's BEP-706 millisecond precompile (placed via block override prevRandao on builder reads), falling
+// back to the block's second while that answers nothing (builderClock).
 const (
 	clockSeconds    = 0
 	clockBlocks     = 2

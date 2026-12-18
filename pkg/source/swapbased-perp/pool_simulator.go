@@ -85,6 +85,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: tokenAmountOut,
 		Fee:            tokenAmountFee,
+		SwapInfo:       pool.FeeSwapInfo{Fee: tokenAmountFee},
 		Gas:            p.gas.Swap,
 	}, nil
 }
@@ -95,13 +96,14 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	vault.USDBAmounts = maps.Clone(p.vault.USDBAmounts)
 	vault.PoolAmounts = maps.Clone(p.vault.PoolAmounts)
 	cloned.vault = &vault
+	cloned.vaultUtils = NewVaultUtils(&vault)
 	return &cloned
 }
 
 // UpdateBalance update UsdbAmount only
 // https://github.com/gmx-io/gmx-contracts/blob/787d767e033c411f6d083f2725fb54b7fa956f7e/contracts/core/Vault.sol#L547-L548
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	input, output, fee := params.TokenAmountIn, params.TokenAmountOut, params.Fee
+	input, output, fee := params.TokenAmountIn, params.TokenAmountOut, pool.SwapInfoFee(params.SwapInfo)
 	priceIn, err := p.vault.GetMinPrice(input.Token)
 	if err != nil {
 		return
@@ -119,6 +121,11 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 func (p *PoolSimulator) CanSwapFrom(address string) []string { return p.CanSwapTo(address) }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
+	// With swaps disabled, the vault lists no tokens: every swap fails with ErrVaultSwapsNotEnabled.
+	if !p.vault.IsSwapEnabled {
+		return nil
+	}
+
 	whitelistedTokens := p.vault.WhitelistedTokens
 
 	isTokenExists := false

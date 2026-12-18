@@ -126,15 +126,21 @@ func targetCalls(n *node, number uint64) []sent {
 }
 
 // A builder build's price contract of a source is the front's CREATE3 child of the source's id, as the front calls it.
+// Verifies the landed Ethereum front's Stork Fast ID 1 source contract plus multi-ID vectors on a synthetic front.
 func TestPriceContractIsTheFrontsCreate3Child(t *testing.T) {
+	const storkFastID1 = "0xa9cf6aE895ADf960fc890cA6D1F6A61f339D9E5E"
+	assert.Equal(t, common.HexToAddress(storkFastID1), priceContract(testFront, 1), "landed Ethereum Stork Fast source 1")
+	assert.Equal(t, common.HexToAddress(storkFastID1), create3Child(testFront, 1), "landed Ethereum Stork Fast source 1")
+
+	synthFront := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	for id, want := range map[uint32]string{
-		1: "0xF166e802fb1994929b522f1ca5410a5f5BD1A366",
-		2: "0xCa143657998DbeFb3AC6bb78342B8Cf3Db04dee8",
-		3: "0xb9e048a763b0A6e57c8dEA7F53559b39B6c58949",
-		4: "0x8f8F0f5c14F11024DBa87D3737Dd1c403F7d8D9b",
+		1:  "0x8F8AC3d5949b67dF67773534AfFEa941B160394c",
+		2:  "0xbA59bfE0D969e841F7e97c727442254842071703",
+		7:  "0x4E648D09Fc633AAFD829DC1A7DF2c2A4aA163433",
+		42: "0x15e5D71119a3E36D898d3b3FD870240BbDfBCb02",
 	} {
-		assert.Equal(t, common.HexToAddress(want), priceContract(testFront, id), "source %d", id)
-		assert.Equal(t, common.HexToAddress(want), create3Child(testFront, id), "source %d", id)
+		assert.Equal(t, common.HexToAddress(want), priceContract(synthFront, id), "synthetic source %d", id)
+		assert.Equal(t, common.HexToAddress(want), create3Child(synthFront, id), "synthetic source %d", id)
 	}
 }
 

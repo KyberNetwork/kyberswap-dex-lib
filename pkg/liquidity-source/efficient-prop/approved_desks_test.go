@@ -205,7 +205,7 @@ func TestApprovedDesksIgnoresUnknownFields(t *testing.T) {
 
 // An address of the list is taken in lower case and checksummed alike.
 func TestApprovedDesksParsesLowerCaseAndChecksummedAddresses(t *testing.T) {
-	const checksummed = "0x4f8dd270acE370dE2f6Ac5EBf3230cBE099a0753"
+	const checksummed = "0x7B5E145257eCb84Aa35c748b9941df564750a1d0"
 	desk := common.HexToAddress(checksummed)
 	require.NotEqual(t, checksummed, strings.ToLower(checksummed))
 	for name, written := range map[string]string{"checksummed": checksummed, "lower case": strings.ToLower(checksummed)} {

@@ -58,6 +58,14 @@ func (t *PoolTracker) getNewPoolState(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (entity.Pool, error) {
 	vaultAddr, shareToken, vaultCfg := t.resolve(&p)
+	if vaultCfg.FraxMintRedeemer {
+		req, apply := fraxPoolRequest(ctx, t.ethrpcClient, p, vaultCfg, overrides)
+		resp, err := req.Aggregate()
+		if err != nil {
+			return p, err
+		}
+		return apply(resp.BlockNumber)
+	}
 	// totalSupply is read from the share token (Tokens[0]); all logic getters target the vault entrypoint
 	_, state, err := erc4626lazy.FetchAssetAndState(ctx, t.ethrpcClient, vaultAddr, shareToken, vaultCfg, false, overrides)
 	if err != nil {

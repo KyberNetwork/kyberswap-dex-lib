@@ -263,8 +263,9 @@ var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
 // reads at the head, since a desk's update writes only those contracts. A listing is quoted only where the answer's
 // block is the head's next (on Ethereum its slot the head's slot plus one, its second the head's plus 12 s; on BNB
 // Chain its slot, where it names one, that block's number, its time the head's milliseconds plus 450 ms), and the
-// front's clock is the block's second (SEAL, or on BNB Chain the millisecond precompile's mode while the precompile
-// answers nothing), which a time override places; a listing bound to a guarded entry is not quoted there. The window
+// front's clock is either the block's second (SEAL) or BNB Chain's BEP-706 millisecond precompile (mode 3, placed via
+// eth_call block override prevRandao and verified at the head and in each overridden block); a listing bound to a
+// guarded entry is not quoted there. The window
 // is that block, a second later too on BNB Chain where the block comes late, and the next block where the listing and
 // the word both carry and the update is the target block's own (builderWindow). Every other rule above holds there.
 func (t *PoolTracker) GetNewPoolState(
@@ -392,7 +393,7 @@ func (t *PoolTracker) GetNewPoolState(
 		clk := t.cfg.clock()
 		mode := clock.ClockMode.Uint64()
 		quoted = quoted && mapped && (mode == clockSeconds || mode == clockPrecompile && clk.msPrecompile &&
-			!h.msAnswered)
+			h.msOK)
 		if !mapped {
 			o0 = override{}
 		}
@@ -861,9 +862,9 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		calls = calls[:1]
 	}
 	timed := len(calls)
-	// in a block override's block (o), its number too, so a sample run elsewhere is caught
+	// in a block override's block (o), its number (and BEP-706 precompile where set) too, so a sample run elsewhere is caught
 	if o.time != 0 {
-		calls = append(calls, call{abi: &abi.Multicall3ABI, target: multicall, method: "getBlockNumber"})
+		calls = append(calls, blockCalls(multicall, o)[1:]...)
 	}
 	holds := len(calls)
 	for _, lane := range lanes {
@@ -961,6 +962,9 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	if o.time != 0 {
 		n := unpackUint(&abi.Multicall3ABI, "getBlockNumber", rets[timed])
 		s.unplaced = s.time != o.time || n == nil || !n.IsUint64() || n.Uint64() != o.number
+		if timed == 1 {
+			s.unplaced = !readsBlock(rets[:holds], o, o.number)
+		}
 		s.number = o.number
 	}
 	// a lane whose hold is not read holds for the most any lane does
@@ -1418,21 +1422,23 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 	return outputs, caps, nil
 }
 
-// blockCalls read the block's time and number, the block a sample in o ran in, and where o sets BaseTime, BaseTime.
+// blockCalls read the block's time and number, the block a sample in o ran in, and where o sets BaseTime or BNB
+// Chain's BEP-706 millisecond precompile, that clock's timestampMs.
 func blockCalls(multicall common.Address, o override) []call {
 	calls := []call{{abi: &abi.Multicall3ABI, target: multicall, method: "getCurrentBlockTimestamp"},
 		{abi: &abi.Multicall3ABI, target: multicall, method: "getBlockNumber"}}
 	if o.baseTimeMs != 0 {
 		calls = append(calls, call{abi: &baseTimeABI, target: o.baseTime, method: "timestampMs"})
 	}
+	if o.precompile {
+		calls = append(calls, call{abi: &baseTimeABI, target: msPrecompile, method: "timestampMs"})
+	}
 	return calls
 }
 
-// readsBlock is whether blockCalls' answers, the first of rets, are o's block time, number (the pinned block's where
-// o names none) and BaseTime's reading: a node that takes an override and ignores it, the block's or the state's,
-// ran the sample elsewhere.
-func readsBlock(rets [][]byte, o override, number uint64) bool {
-	if len(rets) < len(blockCalls(common.Address{}, o)) {
+// readsBlockPlacement is whether blockCalls' time and number answers (and BaseTime's where set) match o.
+func readsBlockPlacement(rets [][]byte, o override, number uint64) bool {
+	if len(rets) < 2 {
 		return false
 	}
 	ts := unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", rets[0])
@@ -1443,8 +1449,37 @@ func readsBlock(rets [][]byte, o override, number uint64) bool {
 	if o.baseTimeMs == 0 {
 		return true
 	}
+	if len(rets) < 3 {
+		return false
+	}
 	ms := unpackUint(&baseTimeABI, "timestampMs", rets[2])
 	return ms != nil && ms.IsUint64() && ms.Uint64() == o.baseTimeMs
+}
+
+// readsPrecompile is whether BNB Chain's millisecond precompile (0x70) answered wantMs when active at the head
+// (msAnswered), or empty data when inactive.
+func readsPrecompile(ret []byte, msAnswered bool, wantMs uint64) bool {
+	if !msAnswered {
+		return ret != nil && len(ret) == 0
+	}
+	if len(ret) != common.HashLength {
+		return false
+	}
+	ms := unpackUint(&baseTimeABI, "timestampMs", ret)
+	return ms != nil && ms.IsUint64() && ms.Uint64() == wantMs
+}
+
+// readsBlock is whether blockCalls' answers, the first of rets, are o's block time, number (the pinned block's where
+// o names none) and BaseTime's or BEP-706's millisecond reading: a node that takes an override and ignores it, the
+// block's, prevRandao's or the state's, ran the sample elsewhere.
+func readsBlock(rets [][]byte, o override, number uint64) bool {
+	if len(rets) < len(blockCalls(common.Address{}, o)) || !readsBlockPlacement(rets, o, number) {
+		return false
+	}
+	if !o.precompile {
+		return true
+	}
+	return readsPrecompile(rets[len(blockCalls(common.Address{}, o))-1], o.msAnswered, o.precompileMs)
 }
 
 // quoteCalls asks the door's quote at every size of both directions.
