@@ -52,3 +52,18 @@ func NewOutQuoter(sim IPoolSim, tokenIn, tokenOut string) IOutQuoter {
 	}
 	return f.(func(any, string, string) IOutQuoter)(raw, tokenIn, tokenOut)
 }
+
+// CalcAmtOutWithLegacy is the IPoolSim adapter's CalcAmtOut of a legacy simulator, with calc in place of its
+// CalcAmountOut: what a legacy simulator's out-quoter returns to quote as the adapter does.
+func CalcAmtOutWithLegacy(params CalcAmtOutParams,
+	calc func(CalcAmountOutParams) (*CalcAmountOutResult, error)) (*CalcAmtOutResult, error) {
+	res, err := calc(CalcAmountOutParams{
+		TokenAmountIn: tokenAmountFromAmt(&params.TokenAmountIn),
+		TokenOut:      params.TokenOut,
+		Limit:         AsSwapLimitBig(params.Limit),
+	})
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return calcAmtOutResultFromBig(res)
+}
