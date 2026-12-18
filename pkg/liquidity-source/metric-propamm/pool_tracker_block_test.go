@@ -154,8 +154,8 @@ func (n *fakeNode) used() []string {
 	return append([]string(nil), n.methods...)
 }
 
-func (n *fakeNode) tracker(flag, withClient bool) *PoolTracker {
-	cfg := &Config{DexID: DexType, ChainID: 8453, QuoteBlockFromRPC: flag, HTTPConfig: HTTPConfig{BaseURL: n.srv.URL}}
+func (n *fakeNode) tracker(withClient bool) *PoolTracker {
+	cfg := &Config{DexID: DexType, ChainID: 8453, HTTPConfig: HTTPConfig{BaseURL: n.srv.URL}}
 	if !withClient {
 		return NewPoolTracker(cfg, nil)
 	}
@@ -164,7 +164,6 @@ func (n *fakeNode) tracker(flag, withClient bool) *PoolTracker {
 
 type blockCase struct {
 	name      string
-	flag      bool
 	rpcFail   bool
 	noClient  bool
 	whitelist bool
@@ -176,13 +175,12 @@ type blockCase struct {
 
 func blockCases() []blockCase {
 	return []blockCase{
-		{name: "flag off keeps stored block", stored: 100, head: 500, want: 100, method: "tryAggregate"},
-		{name: "flag on read above stored", flag: true, stored: 100, head: 500, want: 500, method: "tryBlockAndAggregate"},
-		{name: "flag on read below stored", flag: true, stored: 500, head: 100, want: 500, method: "tryBlockAndAggregate"},
-		{name: "flag on stored zero", flag: true, stored: 0, head: 500, want: 500, method: "tryBlockAndAggregate"},
-		{name: "flag on read failed", flag: true, rpcFail: true, stored: 100, head: 500, want: 100, method: ""},
-		{name: "flag on no client", flag: true, noClient: true, stored: 100, head: 500, want: 100},
-		{name: "flag on whitelisted only", flag: true, whitelist: true, stored: 100, head: 500, want: 100},
+		{name: "read above stored", stored: 100, head: 500, want: 500, method: "tryBlockAndAggregate"},
+		{name: "read below stored", stored: 500, head: 100, want: 500, method: "tryBlockAndAggregate"},
+		{name: "stored zero", stored: 0, head: 500, want: 500, method: "tryBlockAndAggregate"},
+		{name: "read failed", rpcFail: true, stored: 100, head: 500, want: 100, method: ""},
+		{name: "no client", noClient: true, stored: 100, head: 500, want: 100},
+		{name: "whitelisted only", whitelist: true, stored: 100, head: 500, want: 100},
 	}
 }
 
@@ -206,7 +204,7 @@ func TestGetNewPoolStatesQuoteBlock(t *testing.T) {
 	for _, c := range blockCases() {
 		t.Run(c.name, func(t *testing.T) {
 			n := newFakeNode(t, c.head, c.rpcFail)
-			out, errs := n.tracker(c.flag, !c.noClient).GetNewPoolStates(context.Background(), []entity.Pool{c.pool()})
+			out, errs := n.tracker(!c.noClient).GetNewPoolStates(context.Background(), []entity.Pool{c.pool()})
 			require.NoError(t, errs[0])
 			require.Equal(t, c.want, out[0].BlockNumber)
 			require.Equal(t, c.wantMethods(), n.used())
@@ -218,7 +216,7 @@ func TestGetNewPoolStateQuoteBlock(t *testing.T) {
 	for _, c := range blockCases() {
 		t.Run(c.name, func(t *testing.T) {
 			n := newFakeNode(t, c.head, c.rpcFail)
-			out, err := n.tracker(c.flag, !c.noClient).GetNewPoolState(context.Background(), c.pool(), poolpkg.GetNewPoolStateParams{})
+			out, err := n.tracker(!c.noClient).GetNewPoolState(context.Background(), c.pool(), poolpkg.GetNewPoolStateParams{})
 			require.NoError(t, err)
 			require.Equal(t, c.want, out.BlockNumber)
 			// The single path always uses `aggregate`, which already returns the block.

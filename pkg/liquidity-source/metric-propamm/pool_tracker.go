@@ -121,7 +121,7 @@ func (t *PoolTracker) getNewPoolState(ctx context.Context, p entity.Pool) (entit
 				Warnf("failed to read on-chain pause state: %v", err)
 		} else {
 			unswappable = slot0[31] != 0
-			if t.config.QuoteBlockFromRPC && resp.BlockNumber != nil {
+			if resp.BlockNumber != nil {
 				readBlock = resp.BlockNumber.Uint64()
 			}
 		}

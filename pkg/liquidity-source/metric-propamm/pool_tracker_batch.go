@@ -96,7 +96,8 @@ func (t *PoolTracker) GetNewPoolStates(ctx context.Context, pools []entity.Pool)
 
 // unswappablePools mirrors the single-pool checks: whitelisted pools and pools paused on-chain
 // (one multicall for all pools). A failed read leaves the pool swappable.
-// With QuoteBlockFromRPC it also returns the block of that read, else 0 (also 0 when no read happened or it failed).
+// It also returns the block of that read, the chain head just before the HTTP fetch (0 when no read happened or it
+// failed), which buildPool stamps on the pools so their BlockNumber follows the fetch.
 func (t *PoolTracker) unswappablePools(ctx context.Context, pools []entity.Pool) ([]bool, uint64) {
 	res := make([]bool, len(pools))
 	if t.ethrpcClient == nil {
@@ -123,13 +124,7 @@ func (t *PoolTracker) unswappablePools(ctx context.Context, pools []entity.Pool)
 	if len(idx) == 0 {
 		return res, 0
 	}
-	var resp *ethrpc.Response
-	var err error
-	if t.config.QuoteBlockFromRPC {
-		resp, err = req.TryBlockAndAggregate()
-	} else {
-		resp, err = req.TryAggregate()
-	}
+	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
 		logger.WithFields(logger.Fields{"dexType": DexType}).Warnf("failed to read on-chain pause state: %v", err)
 		return res, 0
@@ -140,7 +135,7 @@ func (t *PoolTracker) unswappablePools(ctx context.Context, pools []entity.Pool)
 		}
 	}
 	var readBlock uint64
-	if t.config.QuoteBlockFromRPC && resp.BlockNumber != nil {
+	if resp.BlockNumber != nil {
 		readBlock = resp.BlockNumber.Uint64()
 	}
 	return res, readBlock
