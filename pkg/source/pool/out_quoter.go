@@ -18,7 +18,17 @@ var outQuoters sync.Map
 // RegisterOutQuoter registers make as the out-quoter maker of simulators of type T exactly: a type that
 // embeds T, and may quote differently, gets none of T's.
 func RegisterOutQuoter[T IPoolSim](make func(sim T, tokenIn, tokenOut string) IOutQuoter) bool {
-	outQuoters.Store(reflect.TypeFor[T](), func(sim IPoolSim, tokenIn, tokenOut string) IOutQuoter {
+	outQuoters.Store(reflect.TypeFor[T](), func(sim any, tokenIn, tokenOut string) IOutQuoter {
+		return make(sim.(T), tokenIn, tokenOut)
+	})
+	return true
+}
+
+// RegisterLegacyOutQuoter registers make as the out-quoter maker of legacy simulators of type T exactly, which
+// NewOutQuoter finds behind their IPoolSim adapter (UnwrapPoolSim). Such an out-quoter quotes as the adapter's
+// CalcAmtOut does.
+func RegisterLegacyOutQuoter[T IPoolSimulator](make func(sim T, tokenIn, tokenOut string) IOutQuoter) bool {
+	outQuoters.Store(reflect.TypeFor[T](), func(sim any, tokenIn, tokenOut string) IOutQuoter {
 		return make(sim.(T), tokenIn, tokenOut)
 	})
 	return true
@@ -30,9 +40,15 @@ func NewOutQuoter(sim IPoolSim, tokenIn, tokenOut string) IOutQuoter {
 	if sim == nil {
 		return nil
 	}
-	f, ok := outQuoters.Load(reflect.TypeOf(sim))
+	var raw any = sim
+	f, ok := outQuoters.Load(reflect.TypeOf(raw))
 	if !ok {
-		return nil
+		raw = UnwrapPoolSim(sim)
+		if t := reflect.TypeOf(raw); t == reflect.TypeOf(sim) {
+			return nil
+		} else if f, ok = outQuoters.Load(t); !ok {
+			return nil
+		}
 	}
-	return f.(func(IPoolSim, string, string) IOutQuoter)(sim, tokenIn, tokenOut)
+	return f.(func(any, string, string) IOutQuoter)(raw, tokenIn, tokenOut)
 }

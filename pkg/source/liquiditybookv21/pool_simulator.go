@@ -89,6 +89,32 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
+// calcAmtOut quotes as CalcAmountOut does, through its IPoolSim adapter, with uint256 amounts and the
+// swap made by getSwapOut.
+func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams,
+	getSwapOut func(amountIn *uint256.Int, swapForY bool) (*swapResult, error)) (*pool.CalcAmtOutResult, error) {
+	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
+	if err := p.validateTokens([]string{tokenIn, tokenOut}); err != nil {
+		return nil, err
+	}
+	swapForY := tokenIn == p.Info.Tokens[0]
+	amountIn := params.TokenAmountIn.Amount
+	swapOutResult, err := getSwapOut(&amountIn, swapForY)
+	if err != nil {
+		return nil, err
+	}
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: *swapOutResult.Amount},
+		RemainingTokenAmountIn: &pool.TokenAmt{Token: tokenIn},
+		Gas:                    baseGas + perBinGas*int64(len(swapOutResult.BinsReserveChanges)),
+		SwapInfo: SwapInfo{
+			BinsReserveChanges: swapOutResult.BinsReserveChanges,
+			NewParameters:      swapOutResult.Parameters,
+			NewActiveID:        swapOutResult.NewActiveID,
+		},
+	}, nil
+}
+
 func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	tokenIn, tokenAmountOut := params.TokenIn, params.TokenAmountOut
 	if err := p.validateTokens([]string{tokenIn, tokenAmountOut.Token}); err != nil {
@@ -314,24 +340,48 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*swapResul
 	if overflow {
 		return nil, ErrInvalidAmount
 	}
+	return p.getSwapOutU256(amountsInLeft, swapForY)
+}
+
+// getSwapOutU256 is getSwapOut of a uint256 amount, which it uses up.
+func (p *PoolSimulator) getSwapOutU256(amountIn *uint256.Int, swapForY bool) (*swapResult, error) {
+	st := p.swapOutStart()
+	return p.swapOutFrom(&st, amountIn, swapForY, nil)
+}
+
+// swapOutState is where a swap of an amount in stands at the top of its loop over bins: the bin it
+// is at, the fee parameters, and what it has taken out, paid and put into the bins before it.
+type swapOutState struct {
+	id                 uint32
+	params             parameters
+	amountOut, swapFee uint256.Int
+	binsReserveChanges []binReserveChanges
+}
+
+// swapOutStart is the state a swap starts at.
+func (p *PoolSimulator) swapOutStart() swapOutState {
+	params := p.copyParameters()
+	params = params.updateReferences(p.blockTimestamp)
+	return swapOutState{id: params.ActiveBinID, params: *params}
+}
+
+// swapOutFrom goes on with the swap at st with amountsInLeft still to swap. When atTop is set, it is
+// called at the top of each loop after the first with the state and what is left, and stops the
+// swap, with no result, when it answers false.
+func (p *PoolSimulator) swapOutFrom(st *swapOutState, amountsInLeft *uint256.Int, swapForY bool,
+	atTop func(*swapOutState, *uint256.Int) bool) (*swapResult, error) {
 	var (
-		binStep            = p.binStep
-		amountOut          uint256.Int
-		swapFee            uint256.Int
-		binsReserveChanges []binReserveChanges
-		protocolShare      uint256.Int
+		binStep       = p.binStep
+		protocolShare uint256.Int
 
 		// one bin's amounts, reused bin after bin
 		amountsInWithFees, amountsOutOfBin, totalFees, pFee uint256.Int
 	)
 	protocolShare.SetUint64(uint64(p.staticFeeParams.ProtocolShare))
 
-	params := p.copyParameters()
-	id := params.ActiveBinID
-
-	params = params.updateReferences(p.blockTimestamp)
-
+	params := &st.params
 	for {
+		id := st.id
 		binArrIdx, err := p.findBinArrIndex(id)
 		if err != nil {
 			return nil, err
@@ -347,14 +397,14 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*swapResul
 
 			if amountsInWithFees.Sign() > 0 {
 				amountsInLeft.Sub(amountsInLeft, &amountsInWithFees)
-				amountOut.Add(&amountOut, &amountsOutOfBin)
-				swapFee.Add(&swapFee, &totalFees)
+				st.amountOut.Add(&st.amountOut, &amountsOutOfBin)
+				st.swapFee.Add(&st.swapFee, &totalFees)
 
 				if err := scalarMulDivBasisPointRoundDown(&pFee, &totalFees, &protocolShare); err != nil {
 					return nil, err
 				}
 				amountsInWithFees.Sub(&amountsInWithFees, &pFee)
-				binsReserveChanges = append(binsReserveChanges,
+				st.binsReserveChanges = append(st.binsReserveChanges,
 					newBinReserveChanges(id, !swapForY, &amountsInWithFees, &amountsOutOfBin))
 			}
 
@@ -369,17 +419,20 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*swapResul
 			return nil, ErrNotFoundBinID
 		}
 
-		id = nextID
+		st.id = nextID
+		if atTop != nil && !atTop(st, amountsInLeft) {
+			return nil, nil
+		}
 	}
 
-	params.ActiveBinID = id
+	params.ActiveBinID = st.id
 
 	ret := swapResult{
-		Amount:             &amountOut,
-		Fee:                &swapFee,
-		BinsReserveChanges: binsReserveChanges,
+		Amount:             &st.amountOut,
+		Fee:                &st.swapFee,
+		BinsReserveChanges: st.binsReserveChanges,
 		Parameters:         params,
-		NewActiveID:        id,
+		NewActiveID:        st.id,
 	}
 
 	return &ret, nil
