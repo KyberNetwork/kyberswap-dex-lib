@@ -78,34 +78,50 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if overflow {
 		return nil, ErrOverflow
 	}
+	amountOut, gas, swapInfo, err := p.calcAmountOut(amountIn, tokenInIndex, tokenOutIndex, swapOut)
+	if err != nil {
+		return nil, err
+	}
+	return &pool.CalcAmountOutResult{
+		TokenAmountOut: &pool.TokenAmount{
+			Token:  tokenOut,
+			Amount: amountOut.ToBig(),
+		},
+		Fee: &pool.TokenAmount{
+			Token: tokenAmountIn.Token,
+		},
+		Gas:      gas,
+		SwapInfo: swapInfo,
+	}, nil
+}
+
+// swapOut is swap of an exact input scaledIn on a copy of state, which it may change.
+func swapOut(state *MaverickPoolState, scaledIn *uint256.Int, tokenAIn bool) (*uint256.Int, uint32, error) {
+	return swap(state, scaledIn, tokenAIn, false)
+}
+
+// calcAmountOut is CalcAmountOut's amount out, gas and swap info for amountIn (which it may change), with
+// swapper as its swap.
+func (p *PoolSimulator) calcAmountOut(amountIn *uint256.Int, tokenInIndex, tokenOutIndex int,
+	swapper func(*MaverickPoolState, *uint256.Int, bool) (*uint256.Int, uint32, error),
+) (*uint256.Int, int64, maverickSwapInfo, error) {
 	// scale to AMM Amount 10^18
 	scaledAmountIn := scaleFromAmount(amountIn, p.decimals[tokenInIndex])
 
 	newState := *p.state
 	newState.changedTicks = nil
-	amountOut, binCrossed, err := swap(&newState, scaledAmountIn, tokenInIndex == 0, false)
+	amountOut, binCrossed, err := swapper(&newState, scaledAmountIn, tokenInIndex == 0)
 	if err != nil {
-		return nil, fmt.Errorf("can not get amount out, err: %w", err)
+		return nil, 0, maverickSwapInfo{}, fmt.Errorf("can not get amount out, err: %w", err)
 	}
 
 	// scale back to token amount
 	scaledAmountOut := ScaleToAmount(amountOut, p.decimals[tokenOutIndex])
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: scaledAmountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenAmountIn.Token,
-		},
-		Gas: GasSwap + GasCrossBin*int64(binCrossed),
-		SwapInfo: maverickSwapInfo{
-			activeTick:   newState.ActiveTick,
-			bins:         newState.Bins,
-			ticks:        newState.Ticks,
-			changedTicks: newState.changedTicks,
-		},
+	return scaledAmountOut, GasSwap + GasCrossBin*int64(binCrossed), maverickSwapInfo{
+		activeTick:   newState.ActiveTick,
+		bins:         newState.Bins,
+		ticks:        newState.Ticks,
+		changedTicks: newState.changedTicks,
 	}, nil
 }
 
@@ -218,19 +234,21 @@ func swap(state *MaverickPoolState, amount *uint256.Int, tokenAIn, exactOutput b
 		ExactOutput:        exactOutput,
 	}
 
-	startingTick := state.ActiveTick
+	return swapFrom(state, delta, swapTickLimit(state.ActiveTick, tokenAIn), 0)
+}
 
-	// Set tickLimit based on tokenAIn (in JS this is computed in estimateSwap)
-	var tickLimit int32
+// swapTickLimit is a swap's tick limit from its starting tick (in JS this is computed in estimateSwap).
+func swapTickLimit(startingTick int32, tokenAIn bool) int32 {
 	if tokenAIn {
-		tickLimit = startingTick + 100
-	} else {
-		tickLimit = startingTick - 100
+		return startingTick + 100
 	}
+	return startingTick - 100
+}
 
-	// Handle main swap operation
-	var binCrossed uint32
-
+// swapFrom is swap's loop from state and delta, with binCrossed bins crossed so far.
+func swapFrom(state *MaverickPoolState, delta *Delta, tickLimit int32, binCrossed uint32) (*uint256.Int, uint32,
+	error) {
+	exactOutput := delta.ExactOutput
 	// Iteratively swap through ticks until the amount is consumed
 	for !delta.Excess.IsZero() {
 		newDelta, crossedBin, err := swapTick(state, delta, tickLimit)
@@ -324,6 +342,7 @@ func computeSwapExactIn(state *MaverickPoolState, amountIn *uint256.Int, tokenAI
 	var feeBasis *uint256.Int
 
 	// Logic for determining actual binAmountIn and fees - lines 85-97 in TypeScript
+	delta.binIn = binAmountIn
 	if userBinAmountIn.Lt(binAmountIn) {
 		binAmountIn = userBinAmountIn
 		delta.DeltaInErc = amountIn

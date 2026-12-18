@@ -151,6 +151,8 @@ type Delta struct {
 	TokenAIn           bool
 	ExactOutput        bool
 	SkipCombine        bool
+
+	binIn *uint256.Int // computeSwapExactIn's bin input space for the whole tick, for the out-quoter
 }
 
 // Tick represents a tick's liquidity state
