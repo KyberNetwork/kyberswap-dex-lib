@@ -180,6 +180,7 @@ import (
 	pkg_liquiditysource_prismprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/prism-prop"
 	pkg_liquiditysource_prmfun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/prm-fun"
 	pkg_liquiditysource_puffer_pufeth "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/puffer/pufeth"
+	pkg_liquiditysource_quartzbackstop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/quartz-backstop"
 	pkg_liquiditysource_range_weighted "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/range/weighted"
 	pkg_liquiditysource_renzo_ezeth "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/renzo/ezeth"
 	pkg_liquiditysource_rhammprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/rhamm-prop"
@@ -504,6 +505,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_prismprop.PoolSimulator{},
 	&pkg_liquiditysource_prmfun.PoolSimulator{},
 	&pkg_liquiditysource_puffer_pufeth.PoolSimulator{},
+	&pkg_liquiditysource_quartzbackstop.PoolSimulator{},
 	&pkg_liquiditysource_range_weighted.PoolSimulator{},
 	&pkg_liquiditysource_renzo_ezeth.PoolSimulator{},
 	&pkg_liquiditysource_rhammprop.PoolSimulator{},
