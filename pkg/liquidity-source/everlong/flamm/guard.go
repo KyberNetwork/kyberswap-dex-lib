@@ -76,7 +76,7 @@ func ceilDiv(a, b *big.Int) *big.Int {
 // keepHeld is the range of a settled ladder's points (x, y: the pool's outputs, each at most what it paid there) that
 // a direction whose output g's venue lends may publish: all of them, none, or one piece. legs are the pool's
 // positions as its request read them at the refresh block, the direction's input first, nil where no read of it
-// answered (its band word zero), and band that read's band word; probes give each point's label (the largest fee
+// answered (legsRead false), and band that read's band word; probes give each point's label (the largest fee
 // priced or clipped at or under its input) and the pool's own answer at its input.
 //
 // Where the legs did not read nothing is published. The low piece is the points whose
