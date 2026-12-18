@@ -8,6 +8,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
 
@@ -87,7 +88,8 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 
 	extraBytes, err := json.Marshal(Extra{
-		Ladders: ladders,
+		Ladders:  ladders,
+		SwapImpl: hexutil.Encode(snap.SwapImpl[:]),
 	})
 	if err != nil {
 		return p, err

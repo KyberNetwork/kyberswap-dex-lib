@@ -8,6 +8,8 @@ import (
 // router-service fetches its own snapshot for build-time simulation.
 type Extra struct {
 	Ladders [2][]ladder.Point `json:"l"`
+	// SwapImpl is the router's swap implementation; the encoder calls its preSwapQuote.
+	SwapImpl string `json:"s,omitempty"`
 }
 
 type StaticExtra struct {
@@ -23,4 +25,5 @@ type PoolMetaInfo struct {
 	BlockNumber     uint64 `json:"blockNumber"`
 	RouterAddress   string `json:"routerAddress"`
 	ApprovalAddress string `json:"approvalAddress"`
+	SwapImpl        string `json:"swapImpl,omitempty"`
 }

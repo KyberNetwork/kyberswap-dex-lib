@@ -131,3 +131,25 @@ func TestExtra_NoStateOverrides(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(out), `"so"`)
 }
+
+// The encoder quotes through quoteKipseliTitan, which calls preSwapQuote on the router's swapImpl
+// (the router has none), so the pool's Extra must carry it into the swap meta.
+func TestPoolSimulator_MetaCarriesSwapImpl(t *testing.T) {
+	const swapImpl = "0x054f0377e07d2f460151f935dffc4d880017e63a"
+	sim := mustSim(t, [2][]ladder.Point{}, big.NewInt(1), big.NewInt(1))
+	require.Empty(t, sim.GetMetaInfo(testWETH, testUSDC).(PoolMetaInfo).SwapImpl, "pools stored before swapImpl was tracked")
+
+	extra, err := json.Marshal(Extra{SwapImpl: swapImpl})
+	require.NoError(t, err)
+	ep := entity.Pool{
+		Address: "p", Exchange: DexType, Type: DexType, Extra: string(extra),
+		StaticExtra: `{"routerAddress":"0x5cdbe59400cc2efdcc2b54acca4a99fe00dd588c"}`,
+		Tokens:      []*entity.PoolToken{{Address: testWETH, Decimals: 18}, {Address: testUSDC, Decimals: 6}},
+		Reserves:    entity.PoolReserves{"1", "1"}, Timestamp: time.Now().Unix(),
+	}
+	sim, err = NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
+	require.NoError(t, err)
+	meta := sim.GetMetaInfo(testWETH, testUSDC).(PoolMetaInfo)
+	require.Equal(t, swapImpl, meta.SwapImpl)
+	require.Equal(t, "0x5cdbe59400cc2efdcc2b54acca4a99fe00dd588c", meta.RouterAddress)
+}
