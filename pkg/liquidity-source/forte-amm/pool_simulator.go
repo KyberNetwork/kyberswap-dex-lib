@@ -273,14 +273,17 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 			hiOut = nil
 		}
 	}
-	amountIn, gotOut, next := hi, hiOut, (*curve)(nil)
+	amountIn, gotOut := hi, hiOut
 	if hiOut == nil { // capped: take the largest feasible input
 		if lo.IsZero() {
 			return nil, ErrZeroOutput
 		}
 		amountIn = lo
 	}
-	var err error
+	var (
+		next *curve
+		err  error
+	)
 	if gotOut, next, err = s.quote(sellingX, amountIn); err != nil {
 		return nil, err
 	}
