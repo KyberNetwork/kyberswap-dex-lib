@@ -86,15 +86,14 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 		var swapFee = float64(p.Fee)
 		var newPool = entity.Pool{
-			Address:      p.Address,
-			ReserveUsd:   0,
-			AmplifiedTvl: 0,
-			SwapFee:      swapFee,
-			Exchange:     d.config.DexID,
-			Type:         DexTypeiZiSwap,
-			Timestamp:    time.Now().Unix(),
-			Reserves:     reserves,
-			Tokens:       tokens,
+			Address:    p.Address,
+			ReserveUsd: 0,
+			SwapFee:    swapFee,
+			Exchange:   d.config.DexID,
+			Type:       DexTypeiZiSwap,
+			Timestamp:  time.Now().Unix(),
+			Reserves:   reserves,
+			Tokens:     tokens,
 		}
 		pools = append(pools, newPool)
 		if latestTimestamp < p.Timestamp {

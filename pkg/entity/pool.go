@@ -40,8 +40,10 @@ func ClonePoolTokens(poolTokens []*PoolToken) []*PoolToken {
 }
 
 type Pool struct {
-	Address      string       `json:"address,omitempty"`
-	ReserveUsd   float64      `json:"reserveUsd,omitempty"`
+	Address    string  `json:"address,omitempty"`
+	ReserveUsd float64 `json:"reserveUsd,omitempty"`
+	// Deprecated: AmplifiedTvl is no longer set by any liquidity source. It is kept only so stored pools still
+	// decode, and will be removed.
 	AmplifiedTvl float64      `json:"amplifiedTvl,omitempty"`
 	SwapFee      float64      `json:"swapFee,omitempty"`
 	Exchange     string       `json:"exchange,omitempty"`
@@ -88,6 +90,8 @@ func (p *Pool) HasReserve(reserve string) bool {
 }
 
 // HasAmplifiedTvl check if the pool has amplifiedTvl or not
+//
+// Deprecated: AmplifiedTvl is no longer set; see Pool.AmplifiedTvl.
 func (p *Pool) HasAmplifiedTvl() bool {
 	return p.AmplifiedTvl > 0
 }
