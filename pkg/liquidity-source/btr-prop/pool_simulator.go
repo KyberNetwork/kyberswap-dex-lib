@@ -57,9 +57,14 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, ErrBTRBadState
 	}
 
+	// A halted or swap-disabled leg has no route: getSwapQuote ignores both, so a ladder through
+	// it would only quote swaps that revert.
 	ladders := make([][]Point, n*n)
 	for from := 0; from < min(n, len(extra.Ladders)); from++ {
 		for to := 0; to < min(n, len(extra.Ladders[from])); to++ {
+			if !swappable(extra.Flags[from]) || !swappable(extra.Flags[to]) {
+				continue
+			}
 			if pts := extra.Ladders[from][to].points(); from != to && validPoints(pts) {
 				ladders[from*n+to] = pts
 			}
@@ -88,7 +93,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		},
 		extra:      extra,
 		ladders:    ladders,
-		gated:      lo.SomeBy(extra.Flags, func(f uint16) bool { return gate(f, extra.GateOK) != nil }),
+		gated:      lo.SomeBy(extra.Flags, func(f uint16) bool { return gate(f, extra.callerOK()) != nil }),
 		staleCheck: params.Opts.StaleCheck,
 	}, nil
 }
@@ -107,13 +112,17 @@ func validPoints(pts []Point) bool {
 	return true
 }
 
-// gate mirrors swap_qe's checks: halted or swap-disabled legs revert, and a
-// SWAP_GATED leg reverts unless the executor is in the pool's swap gate (gateOK).
-func gate(flags uint16, gateOK bool) error {
-	if flags&HaltMask != 0 || flags&SwapEnabledBit == 0 {
+// swappable reports whether a leg's flags let a public swap through it: not halted, swap enabled.
+func swappable(flags uint16) bool { return flags&(HaltMask|SwapEnabledBit) == SwapEnabledBit }
+
+// gate mirrors swap_qe's checks (SwapKernel._gates): a halted or swap-disabled leg reverts, and
+// while the pool's swap gate is closed every swap reverts unless the executor is a member
+// (callerOK: gate open, or the executor in it).
+func gate(flags uint16, callerOK bool) error {
+	if !swappable(flags) {
 		return ErrBTRGated
 	}
-	if flags&SwapGatedBit != 0 && !gateOK {
+	if !callerOK {
 		return ErrBTRGatedCaller
 	}
 	return nil
@@ -233,8 +242,8 @@ func invert(pts []Point, y, res *uint256.Int) {
 }
 
 // CalcAmountOut returns the BTR output for an exact-in amount, from the sampled
-// ladder. It refuses a leg the executor cannot swap: halted, disabled, or
-// SWAP_GATED with the executor outside the swap gate.
+// ladder. It refuses a leg the executor cannot swap: halted or disabled, or any leg while the
+// pool's swap gate is closed and the executor is outside it.
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	i, j := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
@@ -245,10 +254,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if amt := params.TokenAmountIn.Amount; amt == nil || amt.Sign() <= 0 || amountIn.SetFromBig(amt) {
 		return nil, ErrBTRInvalidAmount
 	}
-	if err := gate(s.extra.Flags[i], s.extra.GateOK); err != nil {
+	if err := gate(s.extra.Flags[i], s.extra.callerOK()); err != nil {
 		return nil, err
 	}
-	if err := gate(s.extra.Flags[j], s.extra.GateOK); err != nil {
+	if err := gate(s.extra.Flags[j], s.extra.callerOK()); err != nil {
 		return nil, err
 	}
 
