@@ -117,6 +117,15 @@ func TestSimulatorReplaysGoldenBook(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.ID, err)
 		}
+		isBuy := c.Fn == "buy"
+		meta, ok := s.GetMetaInfo(p.TokenAmountIn.Token, p.TokenOut).(MetaInfo)
+		if !ok || meta.IsBuy != isBuy || meta.FloorAmm != "0xf100" || meta.LaunchID != 7 {
+			t.Fatalf("%s: unexpected metadata: %+v", c.ID, meta)
+		}
+		si, ok := res.SwapInfo.(*SwapInfo)
+		if !ok || si.IsBuy != isBuy || si.FloorAmm != "0xf100" || si.LaunchID != 7 {
+			t.Fatalf("%s: unexpected swap info: %+v", c.ID, res.SwapInfo)
+		}
 		var want, back *big.Int
 		if c.Fn == "buy" {
 			want = new(big.Int).Mul(mustU(t, c.Out["tokens"]).ToBig(), scale)

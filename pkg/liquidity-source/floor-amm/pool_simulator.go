@@ -134,7 +134,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: s.quoteAmount(&r.Out)},
 		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: s.quoteAmount(feeSum(&r.Fees))},
 		Gas:            sellGas,
-		SwapInfo:       &SwapInfo{LaunchID: s.launchID, FloorAmm: s.floorAmm, after: &book},
+		SwapInfo:       &SwapInfo{IsBuy: false, LaunchID: s.launchID, FloorAmm: s.floorAmm, after: &book},
 	}
 	// tokens the book could not take (the walk's step bound, nothing left to bid) come back with the sub-unit rest
 	var back uint256.Int
@@ -192,8 +192,8 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
-	return MetaInfo{BlockNumber: s.Info.BlockNumber, FloorAmm: s.floorAmm, LaunchID: s.launchID, IsNative: s.isNative}
+func (s *PoolSimulator) GetMetaInfo(tokenIn, _ string) any {
+	return MetaInfo{IsBuy: s.GetTokenIndex(tokenIn) == 0, BlockNumber: s.Info.BlockNumber, FloorAmm: s.floorAmm, LaunchID: s.launchID, IsNative: s.isNative}
 }
 
 func (s *PoolSimulator) SwapReceiveNativeIn(tokenIn, _ string, _ valueobject.ChainID) bool {

@@ -31,6 +31,7 @@ type SwapInfo struct {
 
 // MetaInfo: what the executor needs.
 type MetaInfo struct {
+	IsBuy       bool   `json:"isBuy"`
 	BlockNumber uint64 `json:"blockNumber"`
 	FloorAmm    string `json:"floorAmm"`
 	LaunchID    uint64 `json:"launchId"`
