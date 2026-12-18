@@ -4,7 +4,7 @@ import "slices"
 
 // StateEqual reports whether a and b hold the same pool state: every field a pool simulator is built from.
 //
-// Address, ReserveUsd, AmplifiedTvl, Timestamp and BlockNumber are metadata and are not compared: a refresh that
+// Address, ReserveUsd, Timestamp and BlockNumber are metadata and are not compared: a refresh that
 // changes only them leaves the simulator's quotes unchanged (a staleness-gated source sees a newer Timestamp through
 // its consumer's heartbeat, not through this). TestPoolFieldsClassified fails when a field is added to Pool without
 // being classified here, so a new field cannot be skipped by accident.

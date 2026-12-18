@@ -9,19 +9,18 @@ import (
 // Every Pool field is either state (compared by StateEqual) or metadata (ignored by it).
 var (
 	poolStateFields = []string{"Exchange", "Type", "SwapFee", "Extra", "StaticExtra", "TotalSupply", "Reserves", "Tokens"}
-	poolMetaFields  = []string{"Address", "ReserveUsd", "AmplifiedTvl", "Timestamp", "BlockNumber"}
+	poolMetaFields  = []string{"Address", "ReserveUsd", "Timestamp", "BlockNumber"}
 )
 
 func samplePoolForState() Pool {
 	return Pool{
-		Address:      "0x0000000000000000000000000000000000000001",
-		ReserveUsd:   1000,
-		AmplifiedTvl: 2000,
-		SwapFee:      0.003,
-		Exchange:     "uniswap-v3",
-		Type:         "uniswap-v3",
-		Timestamp:    1_700_000_000,
-		Reserves:     PoolReserves{"100", "200"},
+		Address:    "0x0000000000000000000000000000000000000001",
+		ReserveUsd: 1000,
+		SwapFee:    0.003,
+		Exchange:   "uniswap-v3",
+		Type:       "uniswap-v3",
+		Timestamp:  1_700_000_000,
+		Reserves:   PoolReserves{"100", "200"},
 		Tokens: []*PoolToken{
 			{Address: "0x00000000000000000000000000000000000000a0", Symbol: "A", Decimals: 18, Swappable: true},
 			{Address: "0x00000000000000000000000000000000000000b0", Symbol: "B", Decimals: 6, Swappable: true},
