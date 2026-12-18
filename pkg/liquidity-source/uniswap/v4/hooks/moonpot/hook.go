@@ -55,6 +55,8 @@ type Hook struct {
 	Extra
 }
 
+var _ uniswapv4.HookPriceLimitProvider = (*Hook)(nil)
+
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
 	h := &Hook{Hook: &uniswapv4.BaseHook{Exchange: valueobject.ExchangeUniswapV4Moonpot}}
 	_ = param.HookExtra.Unmarshal(&h.Extra)
@@ -129,8 +131,8 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	}
 	deltaSpecified := new(uint256.Int)
 	if !params.CalcOut {
-		gross := h.grossFor(params.AmountSpecified)
-		deltaSpecified.Sub(gross, params.AmountSpecified)
+		h.grossFor(deltaSpecified, params.AmountSpecified)
+		deltaSpecified.Sub(deltaSpecified, params.AmountSpecified)
 	}
 	return &uniswapv4.BeforeSwapResult{
 		DeltaSpecified:   deltaSpecified,
@@ -184,20 +186,20 @@ func (h *Hook) fee(dst, amount *uint256.Int) *uint256.Int {
 // rounds down by less than one unit, so g - fee(g) <= g * keep / bps + 1, and no g below
 // (net - 1) * bps / keep qualifies: the answer is at most bps / keep + 1 under g0, i.e. 2 for any fee
 // up to 50%.
-func (h *Hook) grossFor(net *uint256.Int) *uint256.Int {
-	var fee, kept uint256.Int
+func (h *Hook) grossFor(dst, net *uint256.Int) *uint256.Int {
+	var fee, kept, prev uint256.Int
 	keep := uint256.NewInt(bps - h.FeeBps)
-	gross := new(uint256.Int).Mul(net, uBps)
-	gross.Add(gross, new(uint256.Int).SubUint64(keep, 1)).Div(gross, keep)
+	dst.Mul(net, uBps)
+	dst.Add(dst, prev.SubUint64(keep, 1)).Div(dst, keep)
 	for range 3 {
-		if gross.IsZero() {
+		if dst.IsZero() {
 			break
 		}
-		prev := new(uint256.Int).SubUint64(gross, 1)
-		if kept.Sub(prev, h.fee(&fee, prev)); kept.Lt(net) {
+		prev.SubUint64(dst, 1)
+		if kept.Sub(&prev, h.fee(&fee, &prev)); kept.Lt(net) {
 			break
 		}
-		gross = prev
+		dst.Set(&prev)
 	}
-	return gross
+	return dst
 }

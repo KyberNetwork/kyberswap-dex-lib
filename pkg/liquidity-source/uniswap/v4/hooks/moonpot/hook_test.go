@@ -146,7 +146,7 @@ func TestGrossFor(t *testing.T) {
 	for range 20_000 {
 		h := &Hook{Extra: Extra{FeeBps: r.Uint64N(101)}}
 		net := uint256.NewInt(r.Uint64N(1 << uint(r.IntN(63))))
-		gross := h.grossFor(net)
+		gross := h.grossFor(new(uint256.Int), net)
 		var fee, kept uint256.Int
 		require.False(t, kept.Sub(gross, h.fee(&fee, gross)).Lt(net), "fee %d net %s gross %s", h.FeeBps, net, gross)
 		if !gross.IsZero() {
