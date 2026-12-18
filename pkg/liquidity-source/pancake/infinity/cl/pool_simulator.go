@@ -87,6 +87,18 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 // CalcAmtOut is CalcAmountOut with uint256 amounts. It shadows the embedded v3 CalcAmtOut, which would skip
 // this pool's hook logic.
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	return p.calcAmtOutWith(params, v3CalcAmtOut)
+}
+
+// v3CalcAmtOut is the v3 swap CalcAmtOut runs: sim's own CalcAmtOut.
+func v3CalcAmtOut(sim *uniswapv3.PoolSimulator, params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	return sim.CalcAmtOut(params)
+}
+
+// calcAmtOutWith is CalcAmtOut with inner as its v3 swap: inner(sim, params) must be sim.CalcAmtOut(params).
+func (p *PoolSimulator) calcAmtOutWith(params pool.CalcAmtOutParams,
+	inner func(*uniswapv3.PoolSimulator, pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error),
+) (*pool.CalcAmtOutResult, error) {
 	originalTokenIn, originalTokenOut := params.TokenAmountIn.Token, params.TokenOut
 	amountIn := params.TokenAmountIn.Amount
 
@@ -102,14 +114,14 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	var swapResult *pool.CalcAmtOutResult
 	var err error
 	if p.hook == nil {
-		if swapResult, err = p.PoolSimulator.CalcAmtOut(pool.CalcAmtOutParams{
+		if swapResult, err = inner(p.PoolSimulator, pool.CalcAmtOutParams{
 			TokenAmountIn: pool.TokenAmt{Token: originalTokenIn, Amount: amountIn},
 			TokenOut:      originalTokenOut,
 		}); err != nil {
 			return nil, err
 		}
 	} else if swapResult, beforeSwapResult, afterSwapResult, err = p.calcAmtOutHooked(originalTokenIn, originalTokenOut,
-		amountIn); err != nil {
+		amountIn, inner); err != nil {
 		return nil, err
 	}
 
@@ -154,7 +166,9 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 
 // calcAmtOutHooked runs the hook's BeforeSwap, the v3 swap on the adjusted input, and AfterSwap. It returns
 // the v3 result before the hook output deltas are applied.
-func (p *PoolSimulator) calcAmtOutHooked(tokenIn, tokenOut string, amountIn uint256.Int) (swapResult *pool.CalcAmtOutResult,
+func (p *PoolSimulator) calcAmtOutHooked(tokenIn, tokenOut string, amountIn uint256.Int,
+	inner func(*uniswapv3.PoolSimulator, pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error),
+) (swapResult *pool.CalcAmtOutResult,
 	beforeSwapResult *BeforeSwapResult, afterSwapResult *AfterSwapResult, err error) {
 	zeroForOne := p.GetTokenIndex(tokenIn) == 0
 	if beforeSwapResult, err = p.hook.BeforeSwap(&BeforeSwapParams{
@@ -193,7 +207,7 @@ func (p *PoolSimulator) calcAmtOutHooked(tokenIn, tokenOut string, amountIn uint
 			TokenAmountOut: &pool.TokenAmt{Token: tokenOut},
 			SwapInfo:       PoolSwapInfo{},
 		}
-	} else if swapResult, err = poolSim.CalcAmtOut(pool.CalcAmtOutParams{
+	} else if swapResult, err = inner(poolSim, pool.CalcAmtOutParams{
 		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	}); err != nil {
