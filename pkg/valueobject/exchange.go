@@ -55,6 +55,7 @@ const (
 	ExchangeDaikonProp                  = "daikon-prop"
 	ExchangeDopplerAMM                  = "doppler-amm"
 	ExchangeDopplerFun                  = "doppler-fun"
+	ExchangeForteAMM                    = "forte-amm"
 	ExchangeBeetsSS                     = "beets-ss"
 	ExchangeBeracaine                   = "beracaine"
 	ExchangeBeraSwapComposableStable    = "beraswap-composable-stable"

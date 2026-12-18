@@ -94,6 +94,7 @@ import (
 	pkg_liquiditysource_fluid_dexv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/dex-v2"
 	pkg_liquiditysource_fluid_vaultt1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/vault-t1"
 	pkg_liquiditysource_flywheelfun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/flywheel-fun"
+	pkg_liquiditysource_forteamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/forte-amm"
 	pkg_liquiditysource_frax_sfrxeth "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth"
 	pkg_liquiditysource_frax_sfrxethconvertor "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth-convertor"
 	pkg_liquiditysource_fxsave "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fxsave"
@@ -417,6 +418,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_fluid_dexv2.PoolSimulator{},
 	&pkg_liquiditysource_fluid_vaultt1.PoolSimulator{},
 	&pkg_liquiditysource_flywheelfun.PoolSimulator{},
+	&pkg_liquiditysource_forteamm.PoolSimulator{},
 	&pkg_liquiditysource_frax_sfrxeth.PoolSimulator{},
 	&pkg_liquiditysource_frax_sfrxethconvertor.PoolSimulator{},
 	&pkg_liquiditysource_fxsave.PoolSimulator{},

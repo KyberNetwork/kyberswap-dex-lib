@@ -100,6 +100,7 @@ import (
 	fluidVaultT1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/vault-t1"
 	_ "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/vault-t1/lazy"
 	flywheelfun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/flywheel-fun"
+	forteamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/forte-amm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/frxusd"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth"
 	sfrxethconvertor "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth-convertor"
@@ -535,6 +536,7 @@ type Types struct {
 	BounceTech                 string
 	AltFun                     string
 	FlywheelFun                string
+	ForteAMM                   string
 	FxSave                     string
 	Prop1010                   string
 	OneInchAqua                string
@@ -819,6 +821,7 @@ var (
 		BounceTech:                 bouncetech.DexType,
 		AltFun:                     altfun.DexType,
 		FlywheelFun:                flywheelfun.DexType,
+		ForteAMM:                   forteamm.DexType,
 		FxSave:                     fxsave.DexType,
 		Prop1010:                   prop1010.DexType,
 		OneInchAqua:                oneinchaqua.DexType,
