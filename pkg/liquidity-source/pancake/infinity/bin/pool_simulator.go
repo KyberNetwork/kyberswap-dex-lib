@@ -100,12 +100,31 @@ func (p *PoolSimulator) GetExchange() string {
 
 // swapU is swap on a uint256 amount. It consumes amountsLeft.
 func (p *PoolSimulator) swapU(exactIn, swapForY bool, amountsLeft *uint256.Int) (*swapResult, error) {
-	protocolFee := getZeroForOneFee(p.protocolFee)
+	protocolFee, swapFee, err := p.swapStart(exactIn, swapForY, amountsLeft)
+	if err != nil {
+		return nil, err
+	}
+	return p.swapFrom(exactIn, swapForY, protocolFee, swapFee, &swapState{id: p.activeId, amountsLeft: amountsLeft}, false)
+}
+
+// swapState is where a swap stands as it walks the bins.
+type swapState struct {
+	id                 uint32
+	amountsLeft        *uint256.Int
+	amountsUnspecified uint256.Int
+	pFee               *uint256.Int
+	binsReserveChanges []binReserveChanges
+}
+
+// swapStart is a swap's fees, with amountsLeft changed to the amount it walks the bins with.
+func (p *PoolSimulator) swapStart(exactIn, swapForY bool, amountsLeft *uint256.Int) (protocolFee, swapFee *uint256.Int,
+	err error) {
+	protocolFee = getZeroForOneFee(p.protocolFee)
 	if !swapForY {
 		protocolFee = getOneForZeroFee(p.protocolFee)
 	}
 
-	swapFee := p.swapFee
+	swapFee = p.swapFee
 
 	if p.hookSwapFee > 0 {
 		// beforeSwap: fee = floor(amount * hookSwapFee / 1e6) of the specified amount, taken
@@ -117,95 +136,120 @@ func (p *PoolSimulator) swapU(exactIn, swapForY bool, amountsLeft *uint256.Int) 
 		if exactIn {
 			amountsLeft.Sub(amountsLeft, &hookFee)
 		} else if _, overflow := amountsLeft.AddOverflow(amountsLeft, &hookFee); overflow {
-			return nil, shared.ErrInvalidAmountIn
+			return nil, nil, shared.ErrInvalidAmountIn
 		}
 		if amountsLeft.IsZero() {
-			return nil, ErrInsufficientAmountUnSpecified
+			return nil, nil, ErrInsufficientAmountUnSpecified
 		}
 	}
+	return protocolFee, swapFee, nil
+}
 
-	id := p.activeId
-	var (
-		amountsUnspecified                                 uint256.Int
-		amountsInWithFees, amountsOutOfBin, totalFee, pFee *uint256.Int
-		binsReserveChanges                                 []binReserveChanges
-	)
-
+// swapFrom walks the bins from st: from the bin st.id, or, when done, from after it, as a swap goes on
+// once it has swapped through that bin.
+func (p *PoolSimulator) swapFrom(exactIn, swapForY bool, protocolFee, swapFee *uint256.Int, st *swapState,
+	done bool) (*swapResult, error) {
+	var err error
+	if done {
+		if st.amountsLeft.IsZero() {
+			return st.result()
+		}
+		if st.id, err = GetNextNonEmptyBin(swapForY, p.bins, st.id); err != nil {
+			return nil, err
+		}
+	}
 	for {
-		bin, err := GetBinById(p.bins, id)
+		bin, err := GetBinById(p.bins, st.id)
 		if err != nil {
 			return nil, err
 		}
 
 		if !bin.IsEmpty(!swapForY) {
-			if exactIn {
-				amountsInWithFees, amountsOutOfBin, totalFee, err = bin.GetAmountsOut(swapFee, p.binStep, swapForY, amountsLeft)
-				amountsLeft.Sub(amountsLeft, amountsInWithFees)
-				amountsUnspecified.Add(&amountsUnspecified, amountsOutOfBin)
-			} else {
-				amountsInWithFees, amountsOutOfBin, totalFee, err = bin.GetAmountsIn(swapFee, p.binStep, swapForY, amountsLeft)
-				amountsLeft.Sub(amountsLeft, amountsOutOfBin)
-				amountsUnspecified.Add(&amountsUnspecified, amountsInWithFees)
-			}
-
-			if err != nil {
+			if err = p.swapBin(exactIn, swapForY, protocolFee, swapFee, &bin, st); err != nil {
 				return nil, err
 			}
-
-			if amountsInWithFees.Sign() > 0 {
-				pFee = getProtocolFeeAmt(totalFee, protocolFee, swapFee)
-				if !pFee.IsZero() {
-					amountsInWithFees.Sub(amountsInWithFees, pFee)
-				}
-			}
-
-			newBin := bin.Clone()
-			if swapForY {
-				newBin.ReserveX.Sub(newBin.ReserveX, amountsInWithFees)
-				newBin.ReserveY.Add(newBin.ReserveY, amountsOutOfBin)
-			} else {
-				newBin.ReserveX.Add(newBin.ReserveX, amountsOutOfBin)
-				newBin.ReserveY.Sub(newBin.ReserveY, amountsInWithFees)
-			}
-
-			price, err := getPriceFromID(id, p.binStep)
-			if err != nil {
-				return nil, err
-			}
-
-			liquidity, err := newBin.GetLiquidity(price)
-			if err != nil {
-				return nil, err
-			}
-
-			if liquidity.Gt(_MAX_LIQUIDITY_PER_BIN) {
-				return nil, ErrMaxLiquidityPerBin
-			}
-
-			binsReserveChanges = append(binsReserveChanges, newBinReserveChanges(
-				id, !swapForY, amountsInWithFees, amountsOutOfBin,
-			))
 		}
 
-		if amountsLeft.IsZero() {
+		if st.amountsLeft.IsZero() {
 			break
 		}
 
-		id, err = GetNextNonEmptyBin(swapForY, p.bins, id)
+		st.id, err = GetNextNonEmptyBin(swapForY, p.bins, st.id)
 		if err != nil {
 			return nil, err
 		}
 	}
+	return st.result()
+}
 
-	if amountsUnspecified.IsZero() {
+// swapBin swaps through the bin st.id, which is bin.
+func (p *PoolSimulator) swapBin(exactIn, swapForY bool, protocolFee, swapFee *uint256.Int, bin *Bin,
+	st *swapState) error {
+	var (
+		amountsInWithFees, amountsOutOfBin, totalFee *uint256.Int
+		err                                          error
+	)
+	id, amountsLeft := st.id, st.amountsLeft
+	if exactIn {
+		amountsInWithFees, amountsOutOfBin, totalFee, err = bin.GetAmountsOut(swapFee, p.binStep, swapForY, amountsLeft)
+		amountsLeft.Sub(amountsLeft, amountsInWithFees)
+		st.amountsUnspecified.Add(&st.amountsUnspecified, amountsOutOfBin)
+	} else {
+		amountsInWithFees, amountsOutOfBin, totalFee, err = bin.GetAmountsIn(swapFee, p.binStep, swapForY, amountsLeft)
+		amountsLeft.Sub(amountsLeft, amountsOutOfBin)
+		st.amountsUnspecified.Add(&st.amountsUnspecified, amountsInWithFees)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if amountsInWithFees.Sign() > 0 {
+		st.pFee = getProtocolFeeAmt(totalFee, protocolFee, swapFee)
+		if !st.pFee.IsZero() {
+			amountsInWithFees.Sub(amountsInWithFees, st.pFee)
+		}
+	}
+
+	newBin := bin.Clone()
+	if swapForY {
+		newBin.ReserveX.Sub(newBin.ReserveX, amountsInWithFees)
+		newBin.ReserveY.Add(newBin.ReserveY, amountsOutOfBin)
+	} else {
+		newBin.ReserveX.Add(newBin.ReserveX, amountsOutOfBin)
+		newBin.ReserveY.Sub(newBin.ReserveY, amountsInWithFees)
+	}
+
+	price, err := getPriceFromID(id, p.binStep)
+	if err != nil {
+		return err
+	}
+
+	liquidity, err := newBin.GetLiquidity(price)
+	if err != nil {
+		return err
+	}
+
+	if liquidity.Gt(_MAX_LIQUIDITY_PER_BIN) {
+		return ErrMaxLiquidityPerBin
+	}
+
+	st.binsReserveChanges = append(st.binsReserveChanges, newBinReserveChanges(
+		id, !swapForY, amountsInWithFees, amountsOutOfBin,
+	))
+	return nil
+}
+
+func (st *swapState) result() (*swapResult, error) {
+	if st.amountsUnspecified.IsZero() {
 		return nil, ErrInsufficientAmountUnSpecified
 	}
 
 	return &swapResult{
-		Amount:             &amountsUnspecified,
-		Fee:                pFee,
-		NewActiveID:        id,
-		BinsReserveChanges: binsReserveChanges,
+		Amount:             &st.amountsUnspecified,
+		Fee:                st.pFee,
+		NewActiveID:        st.id,
+		BinsReserveChanges: st.binsReserveChanges,
 	}, nil
 }
 
@@ -218,6 +262,14 @@ func (p *PoolSimulator) gas() int64 {
 
 // CalcAmtOut is CalcAmountOut with uint256 amounts.
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	return p.calcAmtOut(params, func(swapForY bool, amountIn *uint256.Int) (*swapResult, error) {
+		return p.swapU(true, swapForY, amountIn)
+	})
+}
+
+// calcAmtOut is CalcAmtOut, with swap as its exact-in swap. swap consumes amountIn.
+func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams,
+	swap func(swapForY bool, amountIn *uint256.Int) (*swapResult, error)) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
@@ -236,7 +288,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 		}
 	}
 
-	res, err := p.swapU(true, indexIn == 0, &amountIn)
+	res, err := swap(indexIn == 0, &amountIn)
 	if err != nil {
 		return nil, err
 	}
