@@ -63,7 +63,7 @@ func calc(sim pool.IPoolSimulator, in, out string, amt *big.Int) (*pool.CalcAmou
 
 func TestABISelectors(t *testing.T) {
 	for sig, name := range map[string]string{
-		"simulateSwap(address,uint256,address)": "simulateSwap", "getPools()": "getPools",
+		"simulateSwap(address,uint256,address)": "simulateSwap", "getAllPoolFeeConfigs()": "getAllPoolFeeConfigs",
 		"getConfig()": "getConfig", "getQuoteTokens()": "getQuoteTokens", "getBaseReserve()": "getBaseReserve",
 	} {
 		assert.Equal(t, crypto.Keccak256([]byte(sig))[:4], boltABI.Methods[name].ID, sig)

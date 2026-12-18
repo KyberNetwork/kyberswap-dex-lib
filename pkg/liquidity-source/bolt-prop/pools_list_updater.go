@@ -25,7 +25,7 @@ func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client) *PoolsListUpd
 	return &PoolsListUpdater{cfg: cfg, ethrpcClient: ethrpcClient}
 }
 
-// GetNewPools lists one route per (pool, quote token) from SwapFees.getPools(), the pool's
+// GetNewPools lists one route per (pool, quote token) from the pools in SwapFees.getAllPoolFeeConfigs(), the pool's
 // getConfig().baseToken and getQuoteTokens(). Routes are not probed: an inactive route
 // (PriceNotFound/ExposureNotFound) or an expired price (PriceStale) just yields an empty
 // ladder in the tracker, and probing here would hide a route that hit a stale quote at
@@ -35,11 +35,20 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, nil
 	}
 
-	var pools []common.Address
+	var feeConfigs []poolQuote
 	if _, err := u.ethrpcClient.NewRequest().SetContext(ctx).
-		AddCall(&ethrpc.Call{ABI: boltABI, Target: u.cfg.SwapFees, Method: "getPools"}, []any{&pools}).
+		AddCall(&ethrpc.Call{ABI: boltABI, Target: u.cfg.SwapFees, Method: "getAllPoolFeeConfigs"}, []any{&feeConfigs}).
 		Aggregate(); err != nil {
 		return nil, metadataBytes, err
+	}
+	// SwapFees no longer has getPools(): collect the distinct pools that have a fee config.
+	var pools []common.Address
+	seen := make(map[common.Address]struct{}, len(feeConfigs))
+	for _, fc := range feeConfigs {
+		if _, ok := seen[fc.Pool]; !ok {
+			seen[fc.Pool] = struct{}{}
+			pools = append(pools, fc.Pool)
+		}
 	}
 
 	configs := make([]poolConfig, len(pools))

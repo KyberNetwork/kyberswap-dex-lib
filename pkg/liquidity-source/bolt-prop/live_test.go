@@ -18,8 +18,15 @@ const (
 	arbSwapFees = "0x4605A10E574e70F90116C03BE468F4ceB1838576"
 	// ArbMulticall2: Multicall3 reports the L1 block on Arbitrum, which cannot pin a read.
 	arbMulticall = "0x7eCfBaa8742fDf5756DAC92fbc8b90a19b8815bF"
-	arbUSDC      = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
 )
+
+var arbDecimals = map[string]uint8{
+	"0xaf88d065e77c8cc2239327c5edb3a432268e5831": 6,  // USDC
+	"0x004b506865409877c9fa29bfb1eba929984b9bbc": 6,  // USDG
+	"0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9": 6,  // USDT
+	"0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f": 8,  // WBTC
+	"0x82af49447d8a07e3bd95bd0d56f35241523fbab1": 18, // WETH
+}
 
 // TestLiveBoltArbitrum lists the Arbitrum pools and compares the simulator with simulateSwap at
 // the tracker's block, at every ladder node and between nodes, in both directions.
@@ -33,12 +40,11 @@ func TestLiveBoltArbitrum(t *testing.T) {
 	pools, _, err := NewPoolsListUpdater(&Config{DexID: DexType, SwapFees: arbSwapFees}, client).
 		GetNewPools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, pools, 2, "USDC->WETH and WETH->USDC")
+	require.Len(t, pools, 12, "5 pools, 12 (pool, quote) routes")
 
 	for _, p := range pools {
-		p.Tokens[0].Decimals, p.Tokens[1].Decimals = 18, 6
-		if p.Tokens[0].Address == arbUSDC {
-			p.Tokens[0].Decimals, p.Tokens[1].Decimals = 6, 18
+		for _, tk := range p.Tokens {
+			tk.Decimals = arbDecimals[tk.Address]
 		}
 		p, err = NewPoolTracker(nil, client).GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
@@ -67,7 +73,10 @@ func TestLiveBoltArbitrum(t *testing.T) {
 				rel := gotF/wantF - 1
 				maxRel = math.Max(maxRel, math.Abs(rel))
 				t.Logf("  in=%s sim=%s chain=%s rel=%.2e", amtIn, res.TokenAmountOut.Amount, want.BaseOut, rel)
-				require.InDelta(t, 0, rel, 1e-4)
+				// 1 unit of slack: WBTC (8 decimals) outputs can be a few thousand units.
+				if math.Abs(gotF-wantF) > 1 {
+					require.InDelta(t, 0, rel, 1e-4)
+				}
 			}
 			prev = node.AmountIn()
 		}

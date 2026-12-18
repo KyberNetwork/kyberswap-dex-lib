@@ -21,6 +21,12 @@ type poolConfig struct {
 	ProtocolFeeRecipientAddress common.Address `abi:"protocolFeeRecipientAddress"`
 }
 
+// poolQuote is one element of SwapFees.getAllPoolFeeConfigs().
+type poolQuote struct {
+	Pool  common.Address `abi:"pool"`
+	Quote common.Address `abi:"quote"`
+}
+
 // swapResult is the decode target of simulateSwap(); only BaseOut is used.
 type swapResult struct {
 	BaseOut     *big.Int `abi:"baseOut"`
