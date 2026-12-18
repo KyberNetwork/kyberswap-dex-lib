@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	DexType    = "kipseli-prop"
-	defaultGas = 125_000
+	DexType = "kipseli-prop"
+	// Measured executeKipseliTitan on Ethereum (router swap + swapImpl, cold state): 372,188.
+	defaultGas = 370_000
 
 	// maxAge bounds how long a probed ladder may be quoted against before a
 	// fresher one is required — mirrors titan-prop's freshnessTTL.

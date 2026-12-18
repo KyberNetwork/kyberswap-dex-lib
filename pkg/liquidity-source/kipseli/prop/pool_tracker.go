@@ -88,7 +88,7 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 
 	extraBytes, err := json.Marshal(Extra{
-		Ladders: ladders,
+		Ladders:  ladders,
 		SwapImpl: hexutil.Encode(snap.SwapImpl[:]),
 	})
 	if err != nil {
