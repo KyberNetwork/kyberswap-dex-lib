@@ -30,6 +30,12 @@ func swap(
 		ExactOutput:        exactOutput,
 	}
 
+	return swapFrom(state, delta, 0, isForPricing)
+}
+
+// swapFrom is swap's loop from state and delta, with ticksSwapped ticks swapped so far.
+func swapFrom(state *MaverickPoolState, delta *Delta, ticksSwapped int, isForPricing bool) (amtIn, amtOut *uint256.Int,
+	_ int, err error) {
 	for delta.Excess.Sign() > 0 {
 		newDelta, err := swapTick(delta, state)
 		if err != nil {
@@ -266,6 +272,7 @@ func computeSwapExactIn(
 	if err != nil {
 		return nil, err
 	}
+	delta.binIn = binAmountIn
 	if tmp.Cmp(binAmountIn) >= 0 {
 		feeBasis, err = mulDiv(binAmountIn, state.Fee, new(uint256.Int).Sub(big256.BONE, state.Fee), true)
 		if err != nil {

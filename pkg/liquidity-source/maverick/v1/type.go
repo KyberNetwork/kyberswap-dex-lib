@@ -107,6 +107,8 @@ type Delta struct {
 	SwappedToMaxPrice  bool
 	SkipCombine        bool
 	DecrementTick      bool
+
+	binIn *uint256.Int // computeSwapExactIn's bin input to its edge price, for the out-quoter
 }
 
 type Active struct {
