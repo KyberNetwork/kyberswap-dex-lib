@@ -28,7 +28,7 @@ var (
 	ErrZeroAmount       = errors.New("zero amount")
 	ErrPoolPaused       = errors.New("pool paused")
 	ErrXOutOfBounds     = errors.New("x out of bounds")
-	ErrDnTooLarge       = errors.New("Dn too large")
+	ErrDnTooLarge       = errors.New("dn too large")
 	ErrZeroOutput       = errors.New("zero output")
 	ErrInvalidState     = errors.New("invalid pool state")
 	ErrInsufficientFees = errors.New("fees exceed amount")

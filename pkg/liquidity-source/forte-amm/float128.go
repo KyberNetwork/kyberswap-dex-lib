@@ -34,7 +34,7 @@ var (
 	pow10Table [78]uint256.Int
 
 	mMin, mMax, lMin, lMax, max75, max76 uint256.Int
-	e34, e35, e38, e4, e3, e37, e71, e72 *uint256.Int
+	e34, e35, e38, e4, e3, e37, e72      *uint256.Int
 	ten                                  = uint256.NewInt(10)
 
 	// Float2 is 2 encoded as a packed float.
@@ -52,8 +52,8 @@ func init() {
 	lMin, lMax = pow10Table[71], *new(uint256.Int).Sub(&pow10Table[72], uint256.NewInt(1))
 	max75 = *new(uint256.Int).Sub(&pow10Table[75], uint256.NewInt(1))
 	max76 = *new(uint256.Int).Sub(&pow10Table[76], uint256.NewInt(1))
-	e34, e35, e38, e4, e3, e37, e71, e72 = &pow10Table[34], &pow10Table[35], &pow10Table[38], &pow10Table[4],
-		&pow10Table[3], &pow10Table[37], &pow10Table[71], &pow10Table[72]
+	e34, e35, e38, e4, e3, e37, e72 = &pow10Table[34], &pow10Table[35], &pow10Table[38], &pow10Table[4],
+		&pow10Table[3], &pow10Table[37], &pow10Table[72]
 }
 
 func fromParts(neg, l bool, exp int64, man string) uint256.Int {
@@ -190,7 +190,7 @@ func fAdd(a, b *uint256.Int) (uint256.Int, error) {
 		return uint256.Int{}, nil
 	}
 	if isSub {
-		if !(isM(&sum) || isL(&sum)) {
+		if !isM(&sum) && !isL(&sum) {
 			red := numDigits(&sum) - digitsM
 			if maxExponent < rExp-zeroOffset+red {
 				red -= digitDiffLM
@@ -604,7 +604,6 @@ func fCmp(a, b *uint256.Int) int {
 	return r
 }
 
-func fLt(a, b *uint256.Int) bool { return fCmp(a, b) < 0 }
 func fGt(a, b *uint256.Int) bool { return fCmp(a, b) > 0 }
 
 // toFloat is Float128.toPackedFloat(mantissa, exponent) for mantissa >= 0.
@@ -617,7 +616,7 @@ func toFloat(mantissa *uint256.Int, exponent int64) (uint256.Int, error) {
 	}
 	m, l := *mantissa, false
 	switch {
-	case !(isM(&m) || isL(&m)):
+	case !isM(&m) && !isL(&m):
 		mm := numDigits(&m) - digitsM
 		if mm >= 0 || maxExponent < exponent+mm {
 			mm -= digitDiffLM
