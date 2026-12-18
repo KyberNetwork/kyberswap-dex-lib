@@ -1,13 +1,17 @@
 [
   {
     "type": "function",
-    "name": "getPools",
+    "name": "getAllPoolFeeConfigs",
     "stateMutability": "view",
     "inputs": [],
     "outputs": [
       {
         "name": "",
-        "type": "address[]"
+        "type": "tuple[]",
+        "components": [
+          {"name": "pool", "type": "address"},
+          {"name": "quote", "type": "address"}
+        ]
       }
     ]
   },
