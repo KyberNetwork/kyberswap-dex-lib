@@ -20,13 +20,33 @@ type PoolParams struct {
 }
 
 func SwapToLimit(curve *CurveState, accum *SwapAccum, swap *SwapDirective, pool *PoolParams, bumpTick int32) {
+	swapToLimit(curve, accum, swap, pool, bumpTick, nil)
+}
+
+// swapToLimit is SwapToLimit; rec, when not nil, is told what the swap needs of swap.Qty to reach
+// limitPrice as it did.
+func swapToLimit(curve *CurveState, accum *SwapAccum, swap *SwapDirective, pool *PoolParams, bumpTick int32,
+	rec *sweepRecorder) {
 	limitPrice := determineLimit(bumpTick, swap.LimitPrice, swap.IsBuy)
+	if rec != nil {
+		rec.toLimit(curve, swap, limitPrice, false)
+	}
 
 	paidBase, paidQuote, paidProto := bookExchFees(curve, &swap.Qty, pool, swap.InBaseQty, limitPrice)
 	accum.Accumulate(paidBase, paidQuote, paidProto)
 
+	if rec != nil {
+		rec.toLimit(curve, swap, limitPrice, true)
+	}
+	var qty uint256.Int
+	if rec != nil {
+		qty = swap.Qty
+	}
 	paidBase, paidQuote, swap.Qty = swapOverCurve(curve, swap.InBaseQty, swap.IsBuy, swap.Qty, limitPrice)
 	accum.Accumulate(paidBase, paidQuote, uint256.Int{})
+	if rec != nil {
+		rec.spent(&qty, swap)
+	}
 }
 
 func CalcLimitFlows(curve *CurveState, swapQty *uint256.Int, inBaseQty bool, limitPrice uint256.Int) uint256.Int {

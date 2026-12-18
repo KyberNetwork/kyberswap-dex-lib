@@ -73,13 +73,29 @@ func SweepSwap(
 	if sweepTrace != nil {
 		sweepTrace("start", midTick, swap, curve)
 	}
+	return sweepFrom(curve, accum, swap, pool, bmp, midTick, nil)
+}
 
+// sweepFrom is SweepSwap's sweep from midTick on, with accum as it stands. rec, when not nil, is
+// told where the sweep stands before each round and what each step needs of swap.Qty.
+func sweepFrom(
+	curve *CurveState,
+	accum *SwapAccum,
+	swap *SwapDirective,
+	pool *PoolParams,
+	bmp BitmapView,
+	midTick int32,
+	rec *sweepRecorder,
+) (*SwapAccum, error) {
 	for doMore := true; doMore; {
+		if rec != nil && !rec.mark(curve, accum, swap, midTick) {
+			return accum, nil
+		}
 		bumpTick, spillsOver := bmp.PinBitmap(swap.IsBuy, midTick)
 		if sweepTrace != nil {
 			sweepTrace("pin", bumpTick, swap, curve)
 		}
-		SwapToLimit(curve, accum, swap, pool, bumpTick)
+		swapToLimit(curve, accum, swap, pool, bumpTick, rec)
 		if sweepTrace != nil {
 			sweepTrace("post-swap1", bumpTick, swap, curve)
 		}
@@ -94,7 +110,7 @@ func SweepSwap(
 			tightSpill := bumpTick == liqTick
 			bumpTick = liqTick
 			if !tightSpill {
-				SwapToLimit(curve, accum, swap, pool, bumpTick)
+				swapToLimit(curve, accum, swap, pool, bumpTick, rec)
 				if sweepTrace != nil {
 					sweepTrace("post-swap2", bumpTick, swap, curve)
 				}
@@ -104,7 +120,7 @@ func SweepSwap(
 		}
 
 		if doMore {
-			next, err := adjTickLiq(accum, bumpTick, curve, swap, bmp)
+			next, err := adjTickLiq(accum, bumpTick, curve, swap, bmp, rec)
 			if err != nil {
 				return nil, err
 			}
@@ -136,6 +152,7 @@ func adjTickLiq(
 	curve *CurveState,
 	swap *SwapDirective,
 	bmp BitmapView,
+	rec *sweepRecorder,
 ) (int32, error) {
 	if !isTickFinite(bumpTick) {
 		return bumpTick, nil
@@ -179,6 +196,9 @@ func adjTickLiq(
 		}
 	}
 
+	if rec != nil {
+		rec.shave(curve, swap)
+	}
 	paidBase, paidQuote, burnSwap, err := ShaveAtBump(curve, swap.InBaseQty, swap.IsBuy, swap.Qty)
 	if err != nil {
 		return 0, err
