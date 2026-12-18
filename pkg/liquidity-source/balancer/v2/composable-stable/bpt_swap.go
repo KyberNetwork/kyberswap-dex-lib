@@ -29,7 +29,7 @@ type bptSimulator struct {
 
 	poolTypeVer int
 
-	memo *invariantMemo // nil but in an out-quoter's copy
+	memo *invariantMemo // nil but in an amount-out quoter's copy
 }
 
 // https://etherscan.io/address/0x2ba7aa2213fa2c909cd9e46fed5a0059542b36b0#code#F1#L301

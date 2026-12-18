@@ -240,7 +240,7 @@ func (p *PoolSimulator) CalcAmtOutWithPriceLimit(params pool.CalcAmtOutParams,
 	return p.calcAmtOut(params, sqrtPriceLimitX96, nil)
 }
 
-// calcAmtOut is CalcAmtOutWithPriceLimit, swapping with output when it is given (an OutQuoter's ladder,
+// calcAmtOut is CalcAmtOutWithPriceLimit, swapping with output when it is given (an AmtOutQuoter's checkpoints,
 // for the zero limit) instead of the pool's own GetOutputAmountV2.
 func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams, sqrtPriceLimitX96 uint256.Int,
 	output func(uint256.Int) (SwapResult, error)) (*pool.CalcAmtOutResult, error) {

@@ -152,7 +152,7 @@ type Delta struct {
 	ExactOutput        bool
 	SkipCombine        bool
 
-	binIn *uint256.Int // computeSwapExactIn's bin input space for the whole tick, for the out-quoter
+	binIn *uint256.Int // computeSwapExactIn's bin input space for the whole tick, for the amount-out quoter
 }
 
 // Tick represents a tick's liquidity state

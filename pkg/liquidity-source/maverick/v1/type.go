@@ -108,7 +108,7 @@ type Delta struct {
 	SkipCombine        bool
 	DecrementTick      bool
 
-	binIn *uint256.Int // computeSwapExactIn's bin input to its edge price, for the out-quoter
+	binIn *uint256.Int // computeSwapExactIn's bin input to its edge price, for the amount-out quoter
 }
 
 type Active struct {
