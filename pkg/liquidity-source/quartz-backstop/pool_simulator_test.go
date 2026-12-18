@@ -260,7 +260,7 @@ func TestPoolSimulator_Errors(t *testing.T) {
 	require.Empty(t, seasoned.CanSwapTo(strUSD))
 }
 
-// The executor calls the adapter with data = abi.encode(vault) and the vault is the spender.
+// The executor approves the vault and calls instantExit on it: the vault is the spender.
 func TestPoolSimulator_MetaInfo(t *testing.T) {
 	t.Parallel()
 	sim := fixtureSim(t, strUSDVault, strUSD, trUSD, kindCooldown, seasonedStrUSD)

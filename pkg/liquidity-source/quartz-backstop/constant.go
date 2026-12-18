@@ -20,13 +20,10 @@ const (
 	// vaultOf(which) reverts past the last queue; the lister asks for this many.
 	maxQueues = 8
 
-	// Gas of one sale through QuartzBackstopAdapter (KyberNetwork/ks-dex-adapter-lib#27, head
-	// 66f754b), each adapter call its own transaction (forge --isolate, lastCallGas.gasTotalUsed),
-	// on a mainnet fork at block 26,648,383: 100,000 shares sold into a vault seeded with 5,000,000
-	// and seasoned 25 h. A later sale of a vault costs strUSD 553,057, sENA 533,495 (cooldown kind)
-	// and Axis sUSDx 886,474; the constants are the larger value of each kind. The first sale of a
-	// vault writes fresh storage and costs about 120k-140k more (strUSD 692,301, sENA 655,639,
-	// sUSDx 1,014,821); it happens once per vault.
+	// Gas of one instantExit (a later sale of a vault; the first sale of a vault writes fresh storage and
+	// costs about 120k-140k more), measured on a mainnet fork at block 26,655,432 by TestForkExactness:
+	// strUSD 549,044 and sENA 527,730 (cooldown kind), Axis sUSDx 882,459. The constants are the
+	// author's round figures from KyberNetwork/ks-dex-adapter-lib#27, at or above these.
 	gasCooldown = 553_057
 	gasAxis     = 886_474
 )

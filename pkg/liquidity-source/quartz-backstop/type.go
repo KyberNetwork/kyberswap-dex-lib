@@ -35,8 +35,8 @@ type SwapInfo struct {
 	Face *uint256.Int `json:"face"`
 }
 
-// PoolMeta is what the executor needs: the adapter is called with data = abi.encode(vault), and
-// approves the vault for the exact input itself (instantExit pulls the shares from the caller).
+// PoolMeta is what the executor needs: it approves the vault for the exact input and calls
+// instantExit(shares, 0, recipient) on it (the vault pulls the shares from the caller).
 type PoolMeta struct {
 	BlockNumber     uint64 `json:"blockNumber"`
 	Vault           string `json:"vault"`
