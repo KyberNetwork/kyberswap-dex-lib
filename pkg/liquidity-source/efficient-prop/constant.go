@@ -154,8 +154,9 @@ type builderClock struct {
 	// blockMs is the time from one block to the next, ms
 	blockMs uint64
 	// beacon: an answer's slot is the beacon chain's, whose second is its target block's (Ethereum). Else its target
-	// block's time is no field of the answer: it is the head's milliseconds (BNB Chain's milliTimestamp, else the start
-	// of the head's second) plus one block, and the block may be late, so the second after it is sampled too
+	// block's time is no field of the answer: it is the head's milliseconds (BNB Chain's 0x70 reading, else its
+	// milliTimestamp, else the start of the head's second) plus one block, and the block may be late, so the second
+	// after it is sampled too
 	beacon bool
 	// allowanceMs is the default inclusion allowance (Config.InclusionAllowanceMs): how long before its target block
 	// a route quoted from a state must reach the block's builder; minAllowanceMs the least one configured

@@ -386,8 +386,8 @@ func (t *PoolTracker) GetNewPoolState(
 	// cap, a credit mode its front does not name, a class with no gas figure), or not live
 	extra.Idle = !quoted || v.Flags&flagLive == 0
 	if builder {
-		// its allowance is taken off validUntil (builderWindow); its front's clock must be the block's second, which
-		// a time override places
+		// its allowance is taken off validUntil (builderWindow); its front's clock is the block's second (mode 0) or
+		// the 0x70 precompile's millisecond (mode 3), which a time override places
 		extra.Builder, extra.Allowance = true, 0
 		extra.AllowanceMs = t.cfg.builderAllowanceMs()
 		clk := t.cfg.clock()

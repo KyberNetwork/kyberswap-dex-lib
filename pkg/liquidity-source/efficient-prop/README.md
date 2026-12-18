@@ -145,8 +145,9 @@ block:
   `TestBuilderNewHeadAsksTheHeadReadBesideTheFacts`, `TestBuilderListingNoAnswerCoversReadsTheFactsAlone`,
   `TestPrefetchedReadPassesNoGate`, `TestBuilderListingsRefreshedTogetherShareOneStateFetch`). The listings of a front
   refreshed within 250 ms (100 ms on BNB Chain) share one `/state` read of each url. On BNB Chain the window also
-  samples the second after the target block's, and the head read asks the millisecond precompile, one more inner call of
-  its multicall. At the head a refresh makes 3 to 16 `eth_call` by the listing's kind.
+  samples the second after the target block's, and the head read asks the millisecond precompile, one more call in the
+  facts read, the head read and every window sample. At the head a refresh makes 3 to 16 `eth_call` by the listing's
+  kind.
 
 ## Execution and gas
 
@@ -260,9 +261,9 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
 
 - **Blocks.** 450 ms apart (450.4 ms on average over the 30,000 blocks to 135,693,393). An answer's `slot` is its
   block's number, or absent, and gives no time. Its block must be the head's next. The target block is taken at the
-  head's milliseconds (`milliTimestamp` in the node's block; the start of its second where the node gives none) plus
-  450 ms. The window samples that block's second and the second after, where a block comes late, and where the listing
-  and its word carry, the block after, 450 ms on; each size keeps its least output.
+  head's milliseconds (`0x70`'s reading where it answers, else `milliTimestamp` in the node's block, else the start of
+  its second) plus 450 ms. The window samples that block's second and the second after, where a block comes late, and
+  where the listing and its word carry, the block after, 450 ms on; each size keeps its least output.
 - **Validity.** `validUntilMs` is the target block's time in milliseconds, and the allowance (`inclusionAllowanceMs`)
   is 100 ms by default: route finding stops 100 ms before the block. An allowance of a block or more is refused, as is
   one under 50 ms. The 100 ms is not measured: how long before a block the builder must hold a bundle to place the
