@@ -16,6 +16,11 @@ type Config struct {
 
 	IsV2 bool `json:"isV2"`
 
+	// QuoteBlockFromRPC stamps pool.BlockNumber with the chain head of the pause read made just before
+	// the HTTP fetch, so fpv2 measures the pool at the fetch block. Enable only where Metric's oracle is
+	// pushed continuously (base), not on Ethereum, where updates are conditional on builder blocks.
+	QuoteBlockFromRPC bool `json:"quoteBlockFromRpc"`
+
 	HTTPConfig HTTPConfig `json:"httpConfig"`
 }
 
