@@ -114,3 +114,12 @@ func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
 	testutil.TestCalcAmountIn(t, poolSim)
 }
+
+// A pool stored before the tracker backfilled maxTradeSizeRatio must not build: every quote multiplies by it.
+func TestNewPoolSimulator_MissingMaxTradeSizeRatio(t *testing.T) {
+	t.Parallel()
+	p := entityPool
+	p.StaticExtra = `{"buffs":["","",""]}`
+	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	assert.ErrorIs(t, err, ErrMissingMaxTradeSizeRatio)
+}

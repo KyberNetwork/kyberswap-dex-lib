@@ -390,14 +390,13 @@ func newExamplePool(t *testing.T, sellOrders, buyOrders []*order) entity.Pool {
 	t.Helper()
 
 	return entity.Pool{
-		Address:      "pool_limit_order_",
-		ReserveUsd:   1000000000,
-		AmplifiedTvl: 0,
-		SwapFee:      0,
-		Exchange:     "kyberswap_limit-order",
-		Type:         "limit-order",
-		Timestamp:    0,
-		Reserves:     []string{"10000000000000000000", "10000000000000000000"},
+		Address:    "pool_limit_order_",
+		ReserveUsd: 1000000000,
+		SwapFee:    0,
+		Exchange:   "kyberswap_limit-order",
+		Type:       "limit-order",
+		Timestamp:  0,
+		Reserves:   []string{"10000000000000000000", "10000000000000000000"},
 		Tokens: []*entity.PoolToken{
 			{
 				Address:   tokenUSDT,

@@ -36,14 +36,13 @@ func TestPool_CalcAmountOut(t *testing.T) {
 		{
 			name: "Should return correct CalcAmountOutResult when swapSide is BUY(strings.ToLower(tokeIn) <= strings.ToLower(TokenOut))",
 			poolEntity: entity.Pool{
-				Address:      "pool_limit_order_",
-				ReserveUsd:   1000000000,
-				AmplifiedTvl: 0,
-				SwapFee:      0,
-				Exchange:     "kyberswap_limit-order",
-				Type:         "limit-order",
-				Timestamp:    0,
-				Reserves:     []string{"10000000000000000000", "10000000000000000000"},
+				Address:    "pool_limit_order_",
+				ReserveUsd: 1000000000,
+				SwapFee:    0,
+				Exchange:   "kyberswap_limit-order",
+				Type:       "limit-order",
+				Timestamp:  0,
+				Reserves:   []string{"10000000000000000000", "10000000000000000000"},
 				Tokens: []*entity.PoolToken{
 					{
 						Address:   "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
@@ -202,14 +201,13 @@ func TestPool_CalcAmountOut(t *testing.T) {
 		{
 			name: "Should return correct CalcAmountOutResult when swapSide is SELL(strings.ToLower(tokeIn) > strings.ToLower(TokenOut))",
 			poolEntity: entity.Pool{
-				Address:      "pool_limit_order_",
-				ReserveUsd:   1000000000,
-				AmplifiedTvl: 0,
-				SwapFee:      0,
-				Exchange:     "kyberswap_limit-order",
-				Type:         "limit-order",
-				Timestamp:    0,
-				Reserves:     []string{"10000000000000000000", "10000000000000000000"},
+				Address:    "pool_limit_order_",
+				ReserveUsd: 1000000000,
+				SwapFee:    0,
+				Exchange:   "kyberswap_limit-order",
+				Type:       "limit-order",
+				Timestamp:  0,
+				Reserves:   []string{"10000000000000000000", "10000000000000000000"},
 				Tokens: []*entity.PoolToken{
 					{
 						Address:   "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
@@ -364,14 +362,13 @@ func TestPool_CalcAmountOut(t *testing.T) {
 		{
 			name: "Should return correct CalcAmountOutResult when swapSide is BUY(strings.ToLower(tokeIn) <= strings.ToLower(TokenOut)) and orders has MakerTokenFeePercent",
 			poolEntity: entity.Pool{
-				Address:      "pool_limit_order_",
-				ReserveUsd:   1000000000,
-				AmplifiedTvl: 0,
-				SwapFee:      0,
-				Exchange:     "kyberswap_limit-order",
-				Type:         "limit-order",
-				Timestamp:    0,
-				Reserves:     []string{"10000000000000000000", "10000000000000000000"},
+				Address:    "pool_limit_order_",
+				ReserveUsd: 1000000000,
+				SwapFee:    0,
+				Exchange:   "kyberswap_limit-order",
+				Type:       "limit-order",
+				Timestamp:  0,
+				Reserves:   []string{"10000000000000000000", "10000000000000000000"},
 				Tokens: []*entity.PoolToken{
 					{
 						Address:   "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
@@ -526,14 +523,13 @@ func TestPool_CalcAmountOut(t *testing.T) {
 		{
 			name: "Should return correct CalcAmountOutResult and list orders(include fallback orders) when swapSide is SELL(strings.ToLower(tokeIn) > strings.ToLower(TokenOut))",
 			poolEntity: entity.Pool{
-				Address:      "pool_limit_order_",
-				ReserveUsd:   1000000000,
-				AmplifiedTvl: 0,
-				SwapFee:      0,
-				Exchange:     "kyberswap_limit-order",
-				Type:         "limit-order",
-				Timestamp:    0,
-				Reserves:     []string{"10000000000000000000", "10000000000000000000"},
+				Address:    "pool_limit_order_",
+				ReserveUsd: 1000000000,
+				SwapFee:    0,
+				Exchange:   "kyberswap_limit-order",
+				Type:       "limit-order",
+				Timestamp:  0,
+				Reserves:   []string{"10000000000000000000", "10000000000000000000"},
 				Tokens: []*entity.PoolToken{
 					{
 						Address:   "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
@@ -766,14 +762,13 @@ func TestPool_CalcAmountOut(t *testing.T) {
 		{
 			name: "Should return correct error(ErrCannotFulfillAmountIn) when cannot fulfill amountIn buy the orders",
 			poolEntity: entity.Pool{
-				Address:      "pool_limit_order_",
-				ReserveUsd:   1000000000,
-				AmplifiedTvl: 0,
-				SwapFee:      0,
-				Exchange:     "kyberswap_limit-order",
-				Type:         "limit-order",
-				Timestamp:    0,
-				Reserves:     []string{"10000000000000000000", "10000000000000000000"},
+				Address:    "pool_limit_order_",
+				ReserveUsd: 1000000000,
+				SwapFee:    0,
+				Exchange:   "kyberswap_limit-order",
+				Type:       "limit-order",
+				Timestamp:  0,
+				Reserves:   []string{"10000000000000000000", "10000000000000000000"},
 				Tokens: []*entity.PoolToken{
 					{
 						Address:   "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",

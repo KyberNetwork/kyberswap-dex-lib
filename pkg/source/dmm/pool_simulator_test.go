@@ -45,9 +45,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 							Swappable: true,
 						},
 					},
-					Extra:        "{\"vReserves\":[\"867857435362478004\",\"2348002479022720085946\"],\"feeInPrecision\":\"1503833623506882\"}",
-					ReserveUsd:   100000,
-					AmplifiedTvl: 100000,
+					Extra:      "{\"vReserves\":[\"867857435362478004\",\"2348002479022720085946\"],\"feeInPrecision\":\"1503833623506882\"}",
+					ReserveUsd: 100000,
 				},
 			},
 			args: args{

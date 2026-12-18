@@ -184,17 +184,16 @@ func (p *PoolsListUpdater) getPools(
 		}
 
 		pools = append(pools, entity.Pool{
-			Address:      state.Address,
-			ReserveUsd:   0,
-			AmplifiedTvl: 0,
-			SwapFee:      0,
-			Exchange:     p.config.DexID,
-			Type:         getPoolTypeByPriceOracle(hexutil.Encode(state.PriceOracle[:])),
-			Timestamp:    time.Now().Unix(),
-			Reserves:     reserves,
-			Extra:        string(extraBytes),
-			StaticExtra:  "",
-			Tokens:       newPoolTokens(state.TokenAddresses),
+			Address:     state.Address,
+			ReserveUsd:  0,
+			SwapFee:     0,
+			Exchange:    p.config.DexID,
+			Type:        getPoolTypeByPriceOracle(hexutil.Encode(state.PriceOracle[:])),
+			Timestamp:   time.Now().Unix(),
+			Reserves:    reserves,
+			Extra:       string(extraBytes),
+			StaticExtra: "",
+			Tokens:      newPoolTokens(state.TokenAddresses),
 		})
 	}
 
