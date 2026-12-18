@@ -53,7 +53,7 @@ type quoteEntry struct {
 func (t *PoolTracker) GetNewPoolStates(ctx context.Context, pools []entity.Pool) ([]entity.Pool, []error) {
 	out := make([]entity.Pool, len(pools))
 	errs := make([]error, len(pools))
-	unswappable, readBlock := t.unswappablePools(ctx, pools)
+	unswappable, blockNumber := t.unswappablePools(ctx, pools)
 
 	addrs := make([]string, 0, len(pools))
 	for i, p := range pools {
@@ -89,7 +89,7 @@ func (t *PoolTracker) GetNewPoolStates(ctx context.Context, pools []entity.Pool)
 				continue
 			}
 		}
-		out[i], errs[i] = t.buildPool(p, extensions, unswappable[i], ba, fetchErr, readBlock)
+		out[i], errs[i] = t.buildPool(p, extensions, unswappable[i], ba, fetchErr, blockNumber)
 	}
 	return out, errs
 }
@@ -134,11 +134,11 @@ func (t *PoolTracker) unswappablePools(ctx context.Context, pools []entity.Pool)
 			res[i] = true
 		}
 	}
-	var readBlock uint64
+	var blockNumber uint64
 	if resp.BlockNumber != nil {
-		readBlock = resp.BlockNumber.Uint64()
+		blockNumber = resp.BlockNumber.Uint64()
 	}
-	return res, readBlock
+	return res, blockNumber
 }
 
 func whitelisted(p entity.Pool) bool {

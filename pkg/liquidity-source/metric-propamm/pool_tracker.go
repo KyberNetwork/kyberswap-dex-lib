@@ -105,7 +105,7 @@ func (t *PoolTracker) getNewPoolState(ctx context.Context, p entity.Pool) (entit
 	}
 
 	unswappable := false
-	var readBlock uint64
+	var blockNumber uint64
 	var staticExtra StaticExtra
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err == nil && staticExtra.SwapWhitelistingEnabled {
 		unswappable = true
@@ -122,7 +122,7 @@ func (t *PoolTracker) getNewPoolState(ctx context.Context, p entity.Pool) (entit
 		} else {
 			unswappable = slot0[31] != 0
 			if resp.BlockNumber != nil {
-				readBlock = resp.BlockNumber.Uint64()
+				blockNumber = resp.BlockNumber.Uint64()
 			}
 		}
 	}
@@ -140,16 +140,16 @@ func (t *PoolTracker) getNewPoolState(ctx context.Context, p entity.Pool) (entit
 			fetchErr = fmt.Errorf("bid_ask API error: %s", res.String())
 		}
 	}
-	return t.buildPool(p, extensions, unswappable, &ba, fetchErr, readBlock)
+	return t.buildPool(p, extensions, unswappable, &ba, fetchErr, blockNumber)
 }
 
 // buildPool turns a fetched quote (or the reason there is none) into the pool state.
-// readBlock is the chain head of this round's on-chain read (0 if none); it only ever raises BlockNumber,
+// blockNumber is the chain head of this round's on-chain read (0 if none); it only ever raises BlockNumber,
 // because pool-service drops a save whose block is lower than the stored one.
 func (t *PoolTracker) buildPool(
-	p entity.Pool, extensions int, unswappable bool, ba *bidAsk, fetchErr error, readBlock uint64,
+	p entity.Pool, extensions int, unswappable bool, ba *bidAsk, fetchErr error, blockNumber uint64,
 ) (entity.Pool, error) {
-	p.BlockNumber = max(p.BlockNumber, readBlock)
+	p.BlockNumber = max(p.BlockNumber, blockNumber)
 	poolAddr := strings.ToLower(p.Address)
 	if !unswappable && fetchErr == nil && !ba.quotable() {
 		logger.WithFields(logger.Fields{"dexType": DexType, "pool": poolAddr, "status": ba.PriceProviderStatus}).
