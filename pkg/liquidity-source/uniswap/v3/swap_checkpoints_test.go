@@ -98,7 +98,7 @@ func randBelow(rng *rand.Rand, n *uint256.Int) *uint256.Int {
 // float walk's marks were met.
 func TestSwapCheckpointsMatchSwap(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
-	var quotes, walkMarks int
+	var quotes, walkMarks, keptWords int
 	for range 3000 {
 		p := randomLadderPool(t, rng)
 		if p == nil {
@@ -150,6 +150,9 @@ func TestSwapCheckpointsMatchSwap(t *testing.T) {
 					}
 				}
 			}
+			for _, run := range l.runs {
+				keptWords += len(run.pre)
+			}
 			fresh := p.NewSwapCheckpoints(zeroForOne, limit)
 			for _, a := range edges {
 				if a.BitLen() > 199 {
@@ -165,8 +168,40 @@ func TestSwapCheckpointsMatchSwap(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d quotes, %d float-walk marks", quotes, walkMarks)
+	t.Logf("%d quotes, %d float-walk marks, %d words kept", quotes, walkMarks, keptWords)
 	require.Positive(t, walkMarks)
+	require.Positive(t, keptWords)
+}
+
+// Quotes that end inside one long run of empty words read its kept words: each is Swap's, in any order.
+func TestSwapCheckpointsKeptWordsMatchSwap(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	var kept int
+	for _, spacing := range []int{1, 10, 60, 200} {
+		for _, liquidity := range []string{"6694992424", "123456789012345678901", "1000"} {
+			p, err := NewPool(FeeMedium, *uint256.MustFromDecimal("79228162514264337593543950336"),
+				*uint256.MustFromDecimal(liquidity), 0, fullRangeTicks(spacing, liquidity), spacing)
+			require.NoError(t, err)
+			for _, zeroForOne := range []bool{true, false} {
+				l := p.NewSwapCheckpoints(zeroForOne, uint256.Int{})
+				var amounts []uint256.Int
+				for range 400 {
+					amounts = append(amounts, *randBelow(rng, new(uint256.Int).Lsh(uint256.NewInt(1), uint(1+rng.Intn(100)))))
+				}
+				for _, a := range amounts {
+					want, werr := p.Swap(zeroForOne, a, uint256.Int{})
+					got, gerr := l.Swap(a)
+					require.Equal(t, werr, gerr, "amount %v", a.Dec())
+					require.Equal(t, want, got, "amount %v", a.Dec())
+				}
+				for _, run := range l.runs {
+					kept += len(run.pre)
+				}
+			}
+		}
+	}
+	t.Logf("%d words kept", kept)
+	require.Positive(t, kept)
 }
 
 // The amount-out quoter is registered for the uniswap-v3 simulator itself, not for a type that embeds it.

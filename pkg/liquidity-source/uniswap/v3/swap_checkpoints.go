@@ -49,6 +49,7 @@ type SwapCheckpoints struct {
 	limit      uint256.Int
 	limitGiven bool // checked against the price as Swap checks a limit it is given
 	upEdges    *upEdgeTable
+	runs       wordRuns // the float runs walked, for the quotes that walk them again
 	marks      []swapCheckpoint
 	live       swapCursor // the cursor after the last mark, with the spare input
 	ended      bool       // the loop ended: the price limit, or no tick left
@@ -62,7 +63,7 @@ var checkpointSpare = new(uint256.Int).Lsh(uint256.NewInt(1), 200)
 // NewSwapCheckpoints makes exact-input checkpoints for zeroForOne swaps on p's current state, to the price limit
 // sqrtPriceLimitX96 (zero: the end of the price range, as Swap).
 func (p *Pool) NewSwapCheckpoints(zeroForOne bool, sqrtPriceLimitX96 uint256.Int) *SwapCheckpoints {
-	l := &SwapCheckpoints{p: p, zeroForOne: zeroForOne, limitGiven: !sqrtPriceLimitX96.IsZero()}
+	l := &SwapCheckpoints{p: p, zeroForOne: zeroForOne, limitGiven: !sqrtPriceLimitX96.IsZero(), runs: wordRuns{}}
 	if sqrtPriceLimitX96.IsZero() {
 		if zeroForOne {
 			sqrtPriceLimitX96 = *MinSqrtRatioU256P1
@@ -104,7 +105,7 @@ func (l *SwapCheckpoints) Swap(amountIn uint256.Int) (SwapResult, error) {
 	cur := l.marks[k].cur
 	var remaining uint256.Int
 	remaining.Sub(&amountIn, &cur.used)
-	if err := l.p.resume(l.zeroForOne, true, &l.limit, &cur, &remaining, &l.upEdges); err != nil {
+	if err := l.p.resume(l.zeroForOne, true, &l.limit, &cur, &remaining, &l.upEdges, l.runs); err != nil {
 		return SwapResult{}, err
 	}
 	return SwapResult{
@@ -138,7 +139,8 @@ func (l *SwapCheckpoints) extend() {
 		return
 	}
 	cur := prev
-	walked, err := l.p.iterate(l.zeroForOne, true, &l.limit, &cur, &remaining, &l.upEdges)
+	// no runs: the spare input walks each run to its end, and quotes keep only the words they reach
+	walked, err := l.p.iterate(l.zeroForOne, true, &l.limit, &cur, &remaining, &l.upEdges, nil)
 	if err != nil {
 		l.err, l.ended = err, true
 		return
@@ -172,9 +174,9 @@ func (l *SwapCheckpoints) extend() {
 
 // resume runs the swap loop from cur with remaining until it ends, as swap does.
 func (p *Pool) resume(zeroForOne, exactInput bool, limit *uint256.Int, cur *swapCursor, remaining *uint256.Int,
-	upEdges **upEdgeTable) error {
+	upEdges **upEdgeTable, runs wordRuns) error {
 	for !remaining.IsZero() && !limit.Eq(&cur.sqrtPriceX96) {
-		if _, err := p.iterate(zeroForOne, exactInput, limit, cur, remaining, upEdges); err != nil {
+		if _, err := p.iterate(zeroForOne, exactInput, limit, cur, remaining, upEdges, runs); err != nil {
 			return err
 		}
 	}
@@ -184,7 +186,7 @@ func (p *Pool) resume(zeroForOne, exactInput bool, limit *uint256.Int, cur *swap
 // iterate is one iteration of swap's loop on cur, word for word; walked reports that it priced a run
 // of empty words in float.
 func (p *Pool) iterate(zeroForOne, exactInput bool, sqrtPriceLimitX96 *uint256.Int, cur *swapCursor,
-	amountSpecifiedRemaining *uint256.Int, upEdges **upEdgeTable) (walked bool, err error) {
+	amountSpecifiedRemaining *uint256.Int, upEdges **upEdgeTable, runs wordRuns) (walked bool, err error) {
 	sqrtPriceX96, tick, liquidity := &cur.sqrtPriceX96, cur.tick, &cur.liquidity
 	sqrtPriceStartX96 := *sqrtPriceX96
 	var sqrtPriceNextX96 uint256.Int
@@ -275,7 +277,7 @@ func (p *Pool) iterate(zeroForOne, exactInput bool, sqrtPriceLimitX96 *uint256.I
 		if slicePos == noSlicePos && (liquidity.IsZero() || cur.paidWords >= floatWalkAfterWords) {
 			var words int
 			if tick, words, err = p.walkWordsFloat(zeroForOne, exactInput, tick, cur.listTick, liquidity,
-				sqrtPriceLimitX96, sqrtPriceX96, amountSpecifiedRemaining, &cur.amountCalculated); err != nil {
+				sqrtPriceLimitX96, sqrtPriceX96, amountSpecifiedRemaining, &cur.amountCalculated, runs); err != nil {
 				return false, err
 			}
 			cur.crossEmptyWordLoops += words
