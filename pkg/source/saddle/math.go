@@ -181,7 +181,8 @@ func getD(xp []uint256.Int, a, d *uint256.Int) error {
  * @param xp balances of the tokens in the pool
  * @return the amount of TO token that should remain in the pool (into y)
  */
-func getY(a *uint256.Int, tokenIndexFrom, tokenIndexTo int, x *uint256.Int, xp []uint256.Int, y *uint256.Int) error {
+func getY(a *uint256.Int, tokenIndexFrom, tokenIndexTo int, x *uint256.Int, xp []uint256.Int, y *uint256.Int,
+	dc *dCache) error {
 	numTokens := len(xp)
 	if tokenIndexFrom == tokenIndexTo {
 		return errSameToken
@@ -190,7 +191,12 @@ func getY(a *uint256.Int, tokenIndexFrom, tokenIndexTo int, x *uint256.Int, xp [
 		return errTokensNotInPool
 	}
 	var d uint256.Int
-	if err := getD(xp, a, &d); err != nil {
+	if cached, err, ok := dc.get(xp, a); ok {
+		if err != nil {
+			return err
+		}
+		d.Set(cached)
+	} else if err := getD(xp, a, &d); err != nil {
 		return err
 	}
 
@@ -339,6 +345,7 @@ func calculateSwap(
 	a, swapFee *uint256.Int,
 	tokenIndexFrom, tokenIndexTo int,
 	dx, dy, dyFee *uint256.Int,
+	dc *dCache,
 ) error {
 	if len(balances) > maxTokens {
 		return errTooManyTokens
@@ -356,7 +363,7 @@ func calculateSwap(
 	if _, overflow := x.AddOverflow(&x, &xp[tokenIndexFrom]); overflow {
 		return errOverflow
 	}
-	if err := getY(a, tokenIndexFrom, tokenIndexTo, &x, xp, &y); err != nil {
+	if err := getY(a, tokenIndexFrom, tokenIndexTo, &x, xp, &y, dc); err != nil {
 		return err
 	}
 	// dy = xp[to] - y - 1, less the fee, at token to's precision
@@ -649,7 +656,7 @@ func getDyUnderlying(
 	if _, overflow := x.AddOverflow(&x, &xp[tokenIndexFrom]); overflow {
 		return errOverflow
 	}
-	if err := getY(a, tokenIndexFrom, tokenIndexTo, &x, xp, &y); err != nil {
+	if err := getY(a, tokenIndexFrom, tokenIndexTo, &x, xp, &y, nil); err != nil {
 		return err
 	}
 	// dy = (xp[to] - y) / multiplier[to]
@@ -763,7 +770,7 @@ func CalculateSwap(
 		return nil, nil, err
 	}
 	if err := calculateSwap(p.balances, p.multipliers, &p.a, &fee, tokenIndexFrom, tokenIndexTo, &amount, &dy,
-		&dyFee); err != nil {
+		&dyFee, nil); err != nil {
 		return nil, nil, err
 	}
 	return dy.ToBig(), dyFee.ToBig(), nil
