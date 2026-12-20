@@ -38,7 +38,7 @@ func (t *PoolSimulator) getDy(i, j int, dx, dy, fee *uint256.Int) error {
 		return err
 	}
 	var y uint256.Int
-	if err := t.getY(i, j, &x, xp, &a, nil, &y); err != nil {
+	if err := t.getY(i, j, &x, xp, &a, t.dCache.get(xp, &a), &y); err != nil {
 		return err
 	}
 
