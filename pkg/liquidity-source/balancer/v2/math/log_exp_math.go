@@ -59,6 +59,7 @@ func init() {
 		x11:                  bignumber.NewBig10("6250000000000000000"),
 		a11:                  bignumber.NewBig10("106449445891785942956"),
 	}
+	lec = newLogExpConsts(LogExpMath)
 }
 
 type logExpMath struct {
@@ -109,11 +110,16 @@ func (l *logExpMath) Pow(x *uint256.Int, y *uint256.Int) (*uint256.Int, error) {
 	if !new(uint256.Int).Rsh(x, 255).IsZero() {
 		return nil, ErrXOutOfBounds
 	}
-	x_int256 := x.ToBig()
-
 	if y.Cmp(l.MILD_EXPONENT_BOUND) >= 0 {
 		return nil, ErrYOutOfBounds
 	}
+
+	return lec.pow(x, y) // the math below on int256, as the contract runs it: the same result as on big.Int
+}
+
+// powBig is Pow's math past its bounds checks on big.Int, the reference lec.pow is checked against.
+func (l *logExpMath) powBig(x *uint256.Int, y *uint256.Int) (*uint256.Int, error) {
+	x_int256 := x.ToBig()
 	y_int256 := y.ToBig()
 
 	var logXTimesY *big.Int
