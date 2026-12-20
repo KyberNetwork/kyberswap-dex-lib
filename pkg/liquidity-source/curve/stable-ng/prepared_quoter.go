@@ -40,7 +40,7 @@ func (q *PreparedQuoter) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if !q.ok {
 		return t.CalcAmtOut(param)
 	}
-	return t.calcAmtOut(param, q.to, q.getDy)
+	return t.calcAmtOut(param, q.from, q.to, q)
 }
 
 // getDy is GetDy(from, to, dx, nil, dy, adminFee) with xp, A and D prepared.
