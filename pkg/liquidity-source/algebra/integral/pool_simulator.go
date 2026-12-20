@@ -195,18 +195,14 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	return &b.res, nil
 }
 
-// calculateSwapFunc is calculateSwap's signature.
-type calculateSwapFunc func(overrideFee, pluginFee uint32, lastFee uint16, zeroToOne bool, amountRequired,
-	limitSqrtPrice *uint256.Int, o *swapOutcome) error
-
 // calcAmtOut quotes as CalcAmountOut does, through its IPoolSim adapter, with uint256 amounts and the
-// swap's steps made by calc.
-func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, calc calculateSwapFunc) (*pool.CalcAmtOutResult,
+// swap's steps made by q.
+func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, q *SwapCheckpoints) (*pool.CalcAmtOutResult,
 	error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
 	amtRequired := param.TokenAmountIn.Amount
 	o := &swapOutcome{}
-	if err := p.swapWith(tokenIn, tokenOut, &amtRequired, o, calc); err != nil {
+	if err := p.swapWith(tokenIn, tokenOut, &amtRequired, o, q); err != nil {
 		return nil, err
 	} else if o.calculated.IsZero() {
 		return nil, ErrZeroAmountCalculated
@@ -289,12 +285,13 @@ type calcAmountInBacking struct {
 
 // swap quotes amtRequired (positive exact-in, negative exact-out) into o, consuming amtRequired.
 func (p *PoolSimulator) swap(tokenIn, tokenOut string, amtRequired *uint256.Int, o *swapOutcome) error {
-	return p.swapWith(tokenIn, tokenOut, amtRequired, o, p.calculateSwap)
+	return p.swapWith(tokenIn, tokenOut, amtRequired, o, nil)
 }
 
-// swapWith is swap with its steps made by calc.
+// swapWith is swap with its steps made by q, or by calculateSwap when q is nil. Both are called directly, not
+// through a func value, so that escape analysis keeps the plain path's amounts and outcome on the caller's stack.
 func (p *PoolSimulator) swapWith(tokenIn, tokenOut string, amtRequired *uint256.Int, o *swapOutcome,
-	calc calculateSwapFunc) error {
+	q *SwapCheckpoints) error {
 	if !p.globalState.Unlocked {
 		return ErrPoolLocked
 	}
@@ -335,7 +332,10 @@ func (p *PoolSimulator) swapWith(tokenIn, tokenOut string, amtRequired *uint256.
 		return err
 	}
 	o.write, o.writeFee = v.pending, v.lastFee
-	return calc(overrideFee, pluginFee, v.lastFee, zeroForOne, amtRequired, &priceLimit, o)
+	if q != nil {
+		return q.calculateSwap(overrideFee, pluginFee, v.lastFee, zeroForOne, amtRequired, &priceLimit, o)
+	}
+	return p.calculateSwap(overrideFee, pluginFee, v.lastFee, zeroForOne, amtRequired, &priceLimit, o)
 }
 
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
@@ -679,10 +679,11 @@ func (p *PoolSimulator) calculateSwapStart(overrideFee, pluginFee uint32, lastFe
 	return st, c, nil
 }
 
-// calculateSwapFrom goes on with the swap at st into o. When atTop is set, it is called at the top
-// of each loop after the first with the state, and stops the swap, answering false, when it does.
+// calculateSwapFrom goes on with the swap at st into o. When rec is set, its atTop is called at the top
+// of each loop after the first with the state, and stops the swap, answering false, when it does. rec is a
+// concrete type, not a func value, so that escape analysis keeps the plain path's st on the caller's stack.
 func (p *PoolSimulator) calculateSwapFrom(st *swapState, c *swapConsts, zeroToOne bool,
-	limitSqrtPrice *uint256.Int, o *swapOutcome, atTop func(*swapState) bool) (bool, error) {
+	limitSqrtPrice *uint256.Int, o *swapOutcome, rec *walkRecorder) (bool, error) {
 	exactInput, fee, pluginFee := c.exactInput, c.fee, c.pluginFee
 	pluginFeeU, feeU, communityFee := &c.pluginFeeU, &c.feeU, &c.communityFee
 	amountRequired := &st.amountRequired
@@ -693,7 +694,7 @@ func (p *PoolSimulator) calculateSwapFrom(st *swapState, c *swapConsts, zeroToOn
 	// swap until there is remaining input or output tokens, or we reach the price limit.
 	// limit by maxSwapLoop to make sure we won't loop infinitely because of a bug somewhere
 	for st.loops < maxSwapLoop {
-		if st.loops > 0 && atTop != nil && !atTop(st) {
+		if st.loops > 0 && rec != nil && !rec.atTop(st) {
 			return false, nil
 		}
 		st.loops++
@@ -797,11 +798,6 @@ func (p *PoolSimulator) calculateSwapFrom(st *swapState, c *swapConsts, zeroToOn
 // must not alias the inputs.
 func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity, amountAvailable *uint256.Int,
 	fee uint64, resultPrice, input, output, feeAmount *uint256.Int) error {
-	getInputTokenAmount, getOutputTokenAmount := getInputTokenDelta10, getOutputTokenDelta10
-	if zeroToOne {
-		getInputTokenAmount, getOutputTokenAmount = getInputTokenDelta01, getOutputTokenDelta01
-	}
-
 	var feeDenoMinusFee uint256.Int
 	feeDenoMinusFee.SubUint64(FEE_DENOMINATOR, fee)
 	if amountAvailable.Sign() >= 0 {
@@ -811,7 +807,7 @@ func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity
 			return ErrOverflow
 		}
 
-		if err := getInputTokenAmount(input, targetPrice, currentPrice, liquidity); err != nil {
+		if err := inputTokenDelta(zeroToOne, input, targetPrice, currentPrice, liquidity); err != nil {
 			return err
 		}
 
@@ -831,17 +827,17 @@ func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity
 				return fmt.Errorf("target price should not equal result price")
 			}
 
-			if err := getInputTokenAmount(input, resultPrice, currentPrice, liquidity); err != nil {
+			if err := inputTokenDelta(zeroToOne, input, resultPrice, currentPrice, liquidity); err != nil {
 				return err
 			}
 
 			feeAmount.Sub(amountAvailable, input)
 		}
 
-		return getOutputTokenAmount(output, resultPrice, currentPrice, liquidity)
+		return outputTokenDelta(zeroToOne, output, resultPrice, currentPrice, liquidity)
 	}
 
-	if err := getOutputTokenAmount(output, targetPrice, currentPrice, liquidity); err != nil {
+	if err := outputTokenDelta(zeroToOne, output, targetPrice, currentPrice, liquidity); err != nil {
 		return err
 	}
 
@@ -858,7 +854,7 @@ func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity
 		}
 
 		if !targetPrice.Eq(resultPrice) {
-			if err := getOutputTokenAmount(output, resultPrice, currentPrice, liquidity); err != nil {
+			if err := outputTokenDelta(zeroToOne, output, resultPrice, currentPrice, liquidity); err != nil {
 				return err
 			}
 		}
@@ -868,7 +864,7 @@ func movePriceTowardsTarget(zeroToOne bool, currentPrice, targetPrice, liquidity
 		}
 	}
 
-	if err := getInputTokenAmount(input, resultPrice, currentPrice, liquidity); err != nil {
+	if err := inputTokenDelta(zeroToOne, input, resultPrice, currentPrice, liquidity); err != nil {
 		return err
 	}
 
