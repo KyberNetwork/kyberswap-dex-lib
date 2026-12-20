@@ -277,7 +277,6 @@ func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams, sqrtPriceLimitX
 	b := &calcAmtOutBacking{remainingIn: result.RemainingAmountIn, sqrtPrice: result.SqrtRatioX96}
 	b.out = pool.TokenAmt{Token: tokenOut, Amount: result.AmountCalculated}
 	b.remaining = pool.TokenAmt{Token: tokenIn, Amount: b.remainingIn}
-	b.fee = pool.TokenAmt{Token: tokenIn}
 	b.res = pool.CalcAmtOutResult{
 		TokenAmountOut:         &b.out,
 		RemainingTokenAmountIn: &b.remaining,
@@ -296,7 +295,7 @@ func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams, sqrtPriceLimitX
 // calcAmtOutBacking holds everything a CalcAmtOut result points to, with uint256 amounts held by value.
 type calcAmtOutBacking struct {
 	res                    pool.CalcAmtOutResult
-	out, remaining, fee    pool.TokenAmt
+	out, remaining         pool.TokenAmt
 	remainingIn, sqrtPrice uint256.Int // SwapInfo points here
 }
 
