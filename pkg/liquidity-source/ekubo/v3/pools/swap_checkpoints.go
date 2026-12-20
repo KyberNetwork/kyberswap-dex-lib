@@ -104,7 +104,7 @@ func (q *concentratedSwapCheckpoints) walk() {
 		if err != nil || !leastWhole(&sw, stepSqrtRatioLimit, step, p.key.Config.Fee, &least) {
 			return
 		}
-		if err = p.applyStep(&sw, nextInitTick, step); err != nil || sw.amountRemaining.IsZero() {
+		if err = p.applyStep(&sw, &nextInitTick, step); err != nil || sw.amountRemaining.IsZero() {
 			return
 		}
 		var m swapCheckpoint

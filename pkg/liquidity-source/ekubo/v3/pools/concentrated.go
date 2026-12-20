@@ -242,17 +242,134 @@ func (p *ConcentratedPool) SetSwapState(state any) {
 	p.ConcentratedPoolSwapState = state.(*ConcentratedPoolSwapState)
 }
 
+// Quote keeps its loop inline: the amount-out quoter (swap_checkpoints.go) takes the same steps through
+// startSwap, swapStep and swapQuote, but sharing them here costs the plain quote a few percent (calls per
+// step and the swap state on the heap). The quoter's tests check that both give the same quotes.
 func (p *ConcentratedPool) Quote(amount *uint256.Int, isToken1 bool) (*quoting.Quote, error) {
-	sw := p.startSwap(amount, isToken1)
-	for !sw.done() {
-		if err := p.swapStep(&sw); err != nil {
-			return nil, err
+	var liquidity uint256.Int
+	sqrtRatio := p.SqrtRatio.Clone()
+	liquidity.Set(p.Liquidity)
+	activeTickIndex := p.ActiveTickIndex
+
+	isIncreasing := ekubomath.IsPriceIncreasing(amount, isToken1)
+
+	sqrtRatioLimit := p.executedSqrtRatioLimit(isIncreasing)
+
+	var calculatedAmount, feesPaid, amountRemaining, tmp uint256.Int
+	var initializedTicksCrossed uint32 = 0
+	amountRemaining.Set(amount)
+
+	startingSqrtRatio := p.SqrtRatio
+
+	for !amountRemaining.IsZero() && !sqrtRatio.Eq(sqrtRatioLimit) {
+		var nextInitTick *nextInitializedTick
+		if isIncreasing {
+			nextTickIndex := activeTickIndex + 1
+			if nextTickIndex < len(p.SortedTicks) {
+				tick := &p.SortedTicks[nextTickIndex]
+				nextInitTick = &nextInitializedTick{
+					Tick:      tick,
+					index:     nextTickIndex,
+					sqrtRatio: ekubomath.ToSqrtRatio(tick.Number),
+				}
+			}
+		} else if activeTickIndex != -1 {
+			tick := &p.SortedTicks[activeTickIndex]
+			nextInitTick = &nextInitializedTick{
+				Tick:      tick,
+				index:     activeTickIndex,
+				sqrtRatio: ekubomath.ToSqrtRatio(tick.Number),
+			}
+		}
+
+		var stepSqrtRatioLimit *uint256.Int
+		if nextInitTick == nil {
+			stepSqrtRatioLimit = sqrtRatioLimit
+		} else {
+			nextRatio := nextInitTick.sqrtRatio
+			stepSqrtRatioLimit = lo.Ternary(nextRatio.Lt(sqrtRatioLimit) == isIncreasing, nextRatio, sqrtRatioLimit)
+		}
+
+		step, err := ekubomath.ComputeStep(
+			sqrtRatio,
+			&liquidity,
+			stepSqrtRatioLimit,
+			&amountRemaining,
+			isToken1,
+			p.key.Config.Fee,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("swap step computation: %w", err)
+		}
+
+		amountRemaining.Sub(&amountRemaining, step.ConsumedAmount)
+		calculatedAmount.Add(&calculatedAmount, step.CalculatedAmount)
+		feesPaid.Add(&feesPaid, step.FeeAmount)
+		sqrtRatio = step.SqrtRatioNext
+
+		if nextInitTick != nil {
+			tickIndex := nextInitTick.index
+			if sqrtRatio.Eq(nextInitTick.sqrtRatio) {
+				if isIncreasing {
+					activeTickIndex = tickIndex
+				} else {
+					activeTickIndex = tickIndex - 1
+				}
+
+				initializedTicksCrossed += 1
+
+				liquidityDelta := nextInitTick.LiquidityDelta
+				liquidityDeltaAbs := tmp.Abs((*uint256.Int)(liquidityDelta))
+				if (liquidityDelta.Sign() > 0) == isIncreasing {
+					liquidity.Add(&liquidity, liquidityDeltaAbs)
+				} else {
+					liquidity.Sub(&liquidity, liquidityDeltaAbs)
+					if liquidity.Sign() < 0 {
+						return nil, fmt.Errorf("crossing tick %d: %w", nextInitTick.Number, ekubomath.ErrUnderflow)
+					}
+				}
+			}
 		}
 	}
-	return p.swapQuote(&sw), nil
+
+	tickSpacingsCrossed := ekubomath.ApproximateNumberOfTickSpacingsCrossed(startingSqrtRatio, sqrtRatio,
+		p.key.Config.TypeConfig.TickSpacing)
+	extraDistinctBitmapLookups := approximateExtraDistinctTickBitmapLookups(
+		startingSqrtRatio,
+		sqrtRatio,
+		p.key.Config.TypeConfig.TickSpacing,
+	)
+
+	skipAhead := suggestedSkipAhead(initializedTicksCrossed, extraDistinctBitmapLookups)
+
+	initializedTicksCrossedSigned, extraDistinctBitmapLookupsSigned := int64(initializedTicksCrossed), int64(extraDistinctBitmapLookups)
+
+	priceLimit := ekubomath.FixedSqrtRatioToFloat(sqrtRatioLimit, isIncreasing)
+
+	return &quoting.Quote{
+		ConsumedAmount:   amountRemaining.Sub(amount, &amountRemaining),
+		CalculatedAmount: &calculatedAmount,
+		FeesPaid:         &feesPaid,
+		Gas: quoting.BaseGasCostOfOneConcentratedLiquiditySwap +
+			initializedTicksCrossedSigned*quoting.GasCostOfOneInitializedTickCrossed +
+			extraDistinctBitmapLookupsSigned*quoting.GasCostOfOneExtraTickBitmapSload +
+			(initializedTicksCrossedSigned+extraDistinctBitmapLookupsSigned)*quoting.GasCostOfOneExtraConcentratedMathRound,
+		SwapInfo: quoting.SwapInfo{
+			SkipAhead:  skipAhead,
+			IsToken1:   isToken1,
+			PriceLimit: priceLimit,
+			SwapStateAfter: NewConcentratedPoolSwapState(
+				sqrtRatio,
+				&liquidity,
+				activeTickIndex,
+			),
+			TickSpacingsCrossed: tickSpacingsCrossed,
+		},
+	}, nil
 }
 
-// concentratedSwap is a swap of Quote between two steps of its loop: amountRemaining of amount is left.
+// concentratedSwap is a swap of Quote between two steps of its loop, as the amount-out quoter takes it:
+// amountRemaining of amount is left.
 type concentratedSwap struct {
 	amount, sqrtRatioLimit  *uint256.Int
 	isToken1, isIncreasing  bool
@@ -283,14 +400,15 @@ func (sw *concentratedSwap) done() bool {
 	return sw.amountRemaining.IsZero() || sw.sqrtRatio.Eq(sw.sqrtRatioLimit)
 }
 
-// nextStep is the next initialized tick of the swap's next step, if any, and the price the step goes up to.
-func (p *ConcentratedPool) nextStep(sw *concentratedSwap) (*nextInitializedTick, *uint256.Int) {
-	var nextInitTick *nextInitializedTick
+// nextStep is the next initialized tick of the swap's next step (Tick nil if there is none) and the price
+// the step goes up to. The tick is returned by value so that it stays on the caller's stack.
+func (p *ConcentratedPool) nextStep(sw *concentratedSwap) (nextInitTick nextInitializedTick,
+	stepSqrtRatioLimit *uint256.Int) {
 	if sw.isIncreasing {
 		nextTickIndex := sw.activeTickIndex + 1
 		if nextTickIndex < len(p.SortedTicks) {
 			tick := &p.SortedTicks[nextTickIndex]
-			nextInitTick = &nextInitializedTick{
+			nextInitTick = nextInitializedTick{
 				Tick:      tick,
 				index:     nextTickIndex,
 				sqrtRatio: ekubomath.ToSqrtRatio(tick.Number),
@@ -298,15 +416,15 @@ func (p *ConcentratedPool) nextStep(sw *concentratedSwap) (*nextInitializedTick,
 		}
 	} else if sw.activeTickIndex != -1 {
 		tick := &p.SortedTicks[sw.activeTickIndex]
-		nextInitTick = &nextInitializedTick{
+		nextInitTick = nextInitializedTick{
 			Tick:      tick,
 			index:     sw.activeTickIndex,
 			sqrtRatio: ekubomath.ToSqrtRatio(tick.Number),
 		}
 	}
 
-	if nextInitTick == nil {
-		return nil, sw.sqrtRatioLimit
+	if nextInitTick.Tick == nil {
+		return nextInitTick, sw.sqrtRatioLimit
 	}
 	nextRatio := nextInitTick.sqrtRatio
 	return nextInitTick, lo.Ternary(nextRatio.Lt(sw.sqrtRatioLimit) == sw.isIncreasing, nextRatio, sw.sqrtRatioLimit)
@@ -326,10 +444,10 @@ func (p *ConcentratedPool) swapStep(sw *concentratedSwap) error {
 	if err != nil {
 		return fmt.Errorf("swap step computation: %w", err)
 	}
-	return p.applyStep(sw, nextInitTick, step)
+	return p.applyStep(sw, &nextInitTick, step)
 }
 
-// applyStep moves the swap by step, the next step's result.
+// applyStep moves the swap by step, the next step's result; nextInitTick is nextStep's (Tick nil if none).
 func (p *ConcentratedPool) applyStep(sw *concentratedSwap, nextInitTick *nextInitializedTick,
 	step *ekubomath.SwapResult) error {
 	var tmp uint256.Int
@@ -338,7 +456,7 @@ func (p *ConcentratedPool) applyStep(sw *concentratedSwap, nextInitTick *nextIni
 	sw.feesPaid.Add(&sw.feesPaid, step.FeeAmount)
 	sw.sqrtRatio = step.SqrtRatioNext
 
-	if nextInitTick != nil {
+	if nextInitTick.Tick != nil {
 		tickIndex := nextInitTick.index
 		if sw.sqrtRatio.Eq(nextInitTick.sqrtRatio) {
 			if sw.isIncreasing {
