@@ -41,6 +41,8 @@ type PoolSimulator struct {
 
 	poolType    string
 	poolTypeVer int
+
+	values *valuesEntry `msgpack:"-"` // values of the state the pool was made with (values_cache.go); a decoded simulator finds them per quote
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -76,7 +78,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		BlockNumber: entityPool.BlockNumber,
 	}
 
-	return &PoolSimulator{
+	sim := &PoolSimulator{
 		Info:              poolInfo,
 		paused:            extra.Paused,
 		scalingFactors:    staticExtra.ScalingFactors,
@@ -86,7 +88,9 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		poolID:            staticExtra.PoolID,
 		poolType:          staticExtra.PoolType,
 		poolTypeVer:       staticExtra.PoolTypeVer,
-	}, nil
+	}
+	sim.cacheValues()
+	return sim, nil
 }
 
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
@@ -201,6 +205,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			)
 		}
 	}
+	s.values = nil // a changed state is solved per quote, as before
 }
 
 func (s *PoolSimulator) _upscale(amount, scalingFactor *uint256.Int) (*uint256.Int, error) {
@@ -228,12 +233,10 @@ func (s *PoolSimulator) _calculateCurrentValues(
 		balances = []*uint256.Int{balanceTokenOut, balanceTokenIn}
 	}
 
-	currentInvariant, err := Gyro2CLPMath._calculateInvariant(balances, s.sqrtParameters[0], s.sqrtParameters[1])
-	if err != nil {
-		return nil, nil, nil, err
+	currentInvariant, virtualParam, err, ok := s.cachedValues(balances)
+	if !ok {
+		currentInvariant, virtualParam, err = s.currentValues(balances)
 	}
-
-	virtualParam, err := s._getVirtualParameters(s.sqrtParameters, currentInvariant)
 	if err != nil {
 		return nil, nil, nil, err
 	}
