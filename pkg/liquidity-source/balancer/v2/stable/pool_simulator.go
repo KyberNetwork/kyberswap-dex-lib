@@ -47,6 +47,8 @@ type PoolSimulator struct {
 	poolTypeVer int
 
 	batchSwapEnabled bool
+
+	invariant *invariantEntry `msgpack:"-"` // invariant of the state the pool was made with (invariant_cache.go); a decoded simulator computes it per quote
 }
 
 var (
@@ -96,7 +98,7 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 		BlockNumber: entityPool.BlockNumber,
 	}
 
-	return &PoolSimulator{
+	sim := &PoolSimulator{
 		Info:                      poolInfo,
 		basePools:                 basePools,
 		paused:                    extra.Paused,
@@ -110,7 +112,9 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 		poolType:                  staticExtra.PoolType,
 		poolTypeVer:               staticExtra.PoolTypeVer,
 		batchSwapEnabled:          staticExtra.BatchSwapEnabled,
-	}, nil
+	}
+	sim.cacheInvariant()
+	return sim, nil
 }
 
 func (s *PoolSimulator) GetPoolId() string {
@@ -138,7 +142,7 @@ func (s *PoolSimulator) OnJoin(tokenIn string, amountIn *uint256.Int) (*uint256.
 		}
 	}
 
-	invariant, err := calculateInvariant(s.poolType, s.poolTypeVer, s.amp, scaledBalances)
+	invariant, err := s.invariantOf(scaledBalances)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +169,7 @@ func (s *PoolSimulator) OnExit(tokenOut string, bptAmountIn *uint256.Int) (*uint
 		return nil, err
 	}
 
-	invariant, err := calculateInvariant(s.poolType, s.poolTypeVer, s.amp, scaledBalances)
+	invariant, err := s.invariantOf(scaledBalances)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +216,7 @@ func (s *PoolSimulator) OnSwap(tokenIn, tokenOut string, amountIn *uint256.Int) 
 		return nil, err
 	}
 
-	invariant, err := calculateInvariant(s.poolType, s.poolTypeVer, s.amp, scaledBalances)
+	invariant, err := s.invariantOf(scaledBalances)
 	if err != nil {
 		return nil, err
 	}
@@ -581,7 +585,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, err
 	}
 
-	invariant, err := calculateInvariant(s.poolType, s.poolTypeVer, s.amp, balances)
+	invariant, err := s.invariantOf(balances)
 	if err != nil {
 		return nil, err
 	}
@@ -705,6 +709,7 @@ func (s *PoolSimulator) updateBalance(tokenIn, tokenOut string, amountIn, amount
 			s.Info.Reserves[idx] = new(big.Int).Sub(s.Info.Reserves[idx], amountOut.ToBig())
 		}
 	}
+	s.invariant = nil // a changed state is computed per quote, as before
 }
 
 // CloneState copies the reserves slice that UpdateState writes by index, and clones each base pool.
