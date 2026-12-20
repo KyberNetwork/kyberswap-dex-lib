@@ -14,7 +14,9 @@ func SwapY2X(amount *uint256.Int, highPt int, pool PoolInfoU256) (SwapResult, er
 	if amount.Sign() <= 0 {
 		return SwapResult{}, errors.New("AP")
 	}
-	return NewSwapLoop(amount, highPt, pool, false).Run(), nil
+	var s SwapLoop
+	s.init(amount, highPt, pool, false)
+	return s.Run(), nil
 }
 
 func SwapY2XDesireX(desireX *uint256.Int, highPt int, pool PoolInfoU256) (SwapResult, error) {

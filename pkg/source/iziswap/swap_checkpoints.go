@@ -46,7 +46,7 @@ func (p *PoolSimulator) newAmtOutQuoter(_, _ string) pool.IAmtOutQuoter {
 // CalcAmtOut is the pool's IPoolSim adapter's CalcAmtOut.
 func (q *SwapCheckpoints) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	return pool.CalcAmtOutWithLegacy(param, func(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-		return q.p.calcAmountOut(param, q.swapAmountIn)
+		return q.p.calcAmountOut(param, q)
 	})
 }
 

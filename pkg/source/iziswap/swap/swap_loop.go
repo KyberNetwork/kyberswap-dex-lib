@@ -30,10 +30,20 @@ type SwapLoop struct {
 	fee        int
 }
 
+// sqrtRate96 is calc.GetSqrtPrice(1), which every swap reads and none changes, so swaps share it.
+var sqrtRate96, _ = calc.GetSqrtPrice(1)
+
 // NewSwapLoop starts a swap of amount, which it takes and changes, from pool's state down to lowPt
 // (x2y) or up to highPt.
 func NewSwapLoop(amount *uint256.Int, limitPt int, pool PoolInfoU256, x2y bool) *SwapLoop {
-	s := &SwapLoop{
+	s := new(SwapLoop)
+	s.init(amount, limitPt, pool, x2y)
+	return s
+}
+
+// init sets s to NewSwapLoop(amount, limitPt, pool, x2y), so that a swap run once can keep s on its stack.
+func (s *SwapLoop) init(amount *uint256.Int, limitPt int, pool PoolInfoU256, x2y bool) {
+	*s = SwapLoop{
 		Amount:       amount,
 		AmountX:      uint256.NewInt(0),
 		AmountY:      uint256.NewInt(0),
@@ -45,7 +55,7 @@ func NewSwapLoop(amount *uint256.Int, limitPt int, pool PoolInfoU256, x2y bool) 
 		fee:          pool.Fee,
 	}
 	s.sqrtPrice96, _ = calc.GetSqrtPrice(pool.CurrentPoint)
-	s.sqrtRate96, _ = calc.GetSqrtPrice(1)
+	s.sqrtRate96 = sqrtRate96
 	if x2y {
 		s.limitPt = max(limitPt, pool.LeftMostPt)
 		s.orderData = InitX2Y(pool.Liquidities, pool.LimitOrders, pool.CurrentPoint)
@@ -53,7 +63,6 @@ func NewSwapLoop(amount *uint256.Int, limitPt int, pool PoolInfoU256, x2y bool) 
 		s.limitPt = min(limitPt, pool.RightMostPt)
 		s.orderData = InitY2X(pool.Liquidities, pool.LimitOrders, pool.CurrentPoint)
 	}
-	return s
 }
 
 // Done is whether the swap is over.
@@ -124,26 +133,31 @@ func eqU256(a, b *uint256.Int) bool {
 	return a.Eq(b)
 }
 
-func (s *SwapLoop) feeOf(cost, amountNoFee *uint256.Int) *uint256.Int {
+// feeOf sets z to the fee on cost and returns it.
+func (s *SwapLoop) feeOf(z, cost, amountNoFee *uint256.Int) *uint256.Int {
 	fee := s.fee
 	if cost.Cmp(amountNoFee) >= 0 {
-		return new(uint256.Int).Sub(s.Amount, cost)
+		return z.Sub(s.Amount, cost)
 	}
 	// cost <= uint128.max
-	feeAmount := new(uint256.Int).Mul(cost, uint256.NewInt(uint64(fee)))
-	feeAmount.Div(feeAmount, uint256.NewInt(uint64(1e6-fee)))
-	mod := new(uint256.Int).Mod(new(uint256.Int).Mul(cost, uint256.NewInt(uint64(fee))),
-		uint256.NewInt(uint64(1e6-fee)))
+	var feeU, rateU, product, mod uint256.Int
+	feeU.SetUint64(uint64(fee))
+	rateU.SetUint64(uint64(1e6 - fee))
+	product.Mul(cost, &feeU)
+	z.Div(&product, &rateU)
+	mod.Mod(&product, &rateU)
 	if mod.Sign() > 0 {
-		feeAmount.Add(feeAmount, uint256.NewInt(1))
+		z.AddUint64(z, 1)
 	}
-	return feeAmount
+	return z
 }
 
-func (s *SwapLoop) amountNoFee() *uint256.Int {
+// amountNoFee sets z to what is left of the amount after the fee and returns it.
+func (s *SwapLoop) amountNoFee(z *uint256.Int) *uint256.Int {
 	// amount <= uint128.max
-	amountNoFee := new(uint256.Int).Mul(s.Amount, uint256.NewInt(uint64(1e6-s.fee)))
-	return amountNoFee.Div(amountNoFee, uint256.NewInt(1e6))
+	var rate uint256.Int
+	z.Mul(s.Amount, rate.SetUint64(uint64(1e6-s.fee)))
+	return z.Div(z, rate.SetUint64(1e6))
 }
 
 func (s *SwapLoop) stepY2X() {
@@ -153,7 +167,8 @@ func (s *SwapLoop) stepY2X() {
 	}
 	orderData := &s.orderData
 	if orderData.IsLimitOrder(s.currentPoint) {
-		amountNoFee := s.amountNoFee()
+		var noFee, fee uint256.Int
+		amountNoFee := s.amountNoFee(&noFee)
 		if amountNoFee.Sign() > 0 {
 			// clear limit order first
 			currX := orderData.UnsafeGetLimitSellingX()
@@ -161,7 +176,7 @@ func (s *SwapLoop) stepY2X() {
 			if acquireX.Cmp(currX) < 0 || costY.Cmp(amountNoFee) >= 0 {
 				s.finished = true
 			}
-			feeAmount := s.feeOf(costY, amountNoFee)
+			feeAmount := s.feeOf(&fee, costY, amountNoFee)
 			s.Amount.Sub(s.Amount, new(uint256.Int).Add(costY, feeAmount))
 			s.AmountY.Add(s.AmountY, new(uint256.Int).Add(costY, feeAmount))
 			s.AmountX.Add(s.AmountX, acquireX)
@@ -189,7 +204,8 @@ func (s *SwapLoop) stepY2X() {
 			s.liquidityX = s.liquidity
 		}
 	} else {
-		amountNoFee := s.amountNoFee()
+		var noFee, fee uint256.Int
+		amountNoFee := s.amountNoFee(&noFee)
 		if amountNoFee.Sign() > 0 {
 			st := utils.State{
 				LiquidityX:   new(uint256.Int).Set(s.liquidityX),
@@ -201,7 +217,7 @@ func (s *SwapLoop) stepY2X() {
 			s.crossedPoints++
 
 			s.finished = retState.Finished
-			feeAmount := s.feeOf(retState.CostY, amountNoFee)
+			feeAmount := s.feeOf(&fee, retState.CostY, amountNoFee)
 
 			s.AmountX.Add(s.AmountX, retState.AcquireX)
 			s.AmountY.Add(s.AmountY, new(uint256.Int).Add(retState.CostY, feeAmount))
@@ -231,7 +247,8 @@ func (s *SwapLoop) stepX2Y() {
 	}
 	orderData := &s.orderData
 	if orderData.IsLimitOrder(s.currentPoint) {
-		amountNoFee := s.amountNoFee()
+		var noFee, fee uint256.Int
+		amountNoFee := s.amountNoFee(&noFee)
 		if amountNoFee.Sign() > 0 {
 			currY := orderData.UnsafeGetLimitSellingY()
 			costX, acquireY := swapmath.X2YAtPrice(amountNoFee, s.sqrtPrice96, currY)
@@ -240,7 +257,7 @@ func (s *SwapLoop) stepX2Y() {
 				s.finished = true
 			}
 
-			feeAmount := s.feeOf(costX, amountNoFee)
+			feeAmount := s.feeOf(&fee, costX, amountNoFee)
 
 			s.Amount.Sub(s.Amount, costX)
 			s.Amount.Sub(s.Amount, feeAmount)
@@ -263,7 +280,8 @@ func (s *SwapLoop) stepX2Y() {
 
 	// step2: clear the liquidity if the currentPoint is an endpoint
 	if orderData.IsLiquidity(s.currentPoint) {
-		amountNoFee := s.amountNoFee()
+		var noFee, fee uint256.Int
+		amountNoFee := s.amountNoFee(&noFee)
 		if amountNoFee.Sign() > 0 {
 			if s.liquidity.Sign() > 0 {
 				st := utils.State{
@@ -276,7 +294,7 @@ func (s *SwapLoop) stepX2Y() {
 				s.crossedPoints++
 				s.finished = retState.Finished
 
-				feeAmount := s.feeOf(retState.CostX, amountNoFee)
+				feeAmount := s.feeOf(&fee, retState.CostX, amountNoFee)
 
 				s.AmountX.Add(s.AmountX, retState.CostX)
 				s.AmountX.Add(s.AmountX, feeAmount)
@@ -311,7 +329,8 @@ func (s *SwapLoop) stepX2Y() {
 		s.currentPoint = nextPt
 		s.sqrtPrice96, _ = calc.GetSqrtPrice(s.currentPoint)
 	} else {
-		amountNoFee := s.amountNoFee()
+		var noFee, fee uint256.Int
+		amountNoFee := s.amountNoFee(&noFee)
 		if amountNoFee.Sign() > 0 {
 			st := utils.State{
 				LiquidityX:   new(uint256.Int).Set(s.liquidityX),
@@ -322,7 +341,7 @@ func (s *SwapLoop) stepX2Y() {
 			retState := swapmath.X2YRange(st, nextPt, s.sqrtRate96, new(uint256.Int).Set(amountNoFee))
 			s.crossedPoints++
 			s.finished = retState.Finished
-			feeAmount := s.feeOf(retState.CostX, amountNoFee)
+			feeAmount := s.feeOf(&fee, retState.CostX, amountNoFee)
 			s.AmountY.Add(s.AmountY, retState.AcquireY)
 			s.AmountX.Add(s.AmountX, retState.CostX)
 			s.AmountX.Add(s.AmountX, feeAmount)

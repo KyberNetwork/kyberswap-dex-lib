@@ -50,7 +50,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 }
 
 func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	return p.calcAmountOut(param, p.swapAmountIn)
+	return p.calcAmountOut(param, nil)
 }
 
 // swapAmountIn swaps amount, which it takes and changes, from the pool's state down to lowPt (x2y) or up to
@@ -62,9 +62,10 @@ func (p *PoolSimulator) swapAmountIn(amount *uint256.Int, limitPt int, x2y bool)
 	return swap.SwapY2X(amount, limitPt, p.PoolInfo)
 }
 
-// calcAmountOut is CalcAmountOut with swapFn in place of swapAmountIn.
-func (p *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams,
-	swapFn func(amount *uint256.Int, limitPt int, x2y bool) (swap.SwapResult, error)) (*pool.CalcAmountOutResult, error) {
+// calcAmountOut is CalcAmountOut, with q's swapAmountIn in place of swapAmountIn when q is not nil. A plain
+// quote calls swapAmountIn directly, not through a func value, so that its amount can stay on the stack.
+func (p *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams, q *SwapCheckpoints) (*pool.CalcAmountOutResult,
+	error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenIn, tokenOut := tokenAmountIn.Token, param.TokenOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
@@ -85,7 +86,13 @@ func (p *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams,
 		ptLimit += SIMULATOR_PT_RANGE
 	}
 
-	ret, err := swapFn(tokenAmountInAmount, ptLimit, x2y)
+	var ret swap.SwapResult
+	var err error
+	if q != nil {
+		ret, err = q.swapAmountIn(tokenAmountInAmount, ptLimit, x2y)
+	} else {
+		ret, err = p.swapAmountIn(tokenAmountInAmount, ptLimit, x2y)
+	}
 	if err != nil {
 		return nil, err
 	}
