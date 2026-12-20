@@ -269,18 +269,16 @@ func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn ui
 			SwapSide:     swapSide,
 			AmountIn:     amountIn.Dec(),
 		},
-		usedByMaker: make(map[string]uint256.Int, len(p.allMakersBalanceAllowance)),
-		balances:    makerBalances{limit: limit},
+		balances: makerBalances{limit: limit},
 	}
-	return p.fillFrom(&st, orderIDs, 0, limit)
+	return p.fillFrom(&st, make(map[string]uint256.Int, len(p.allMakersBalanceAllowance)), orderIDs, 0, limit)
 }
 
 // fillState is where a fill stands as it goes through the side's orders.
 type fillState struct {
-	amountIn    uint256.Int // what is left to fill
-	swapInfo    SwapInfo
-	usedByMaker map[string]uint256.Int
-	balances    makerBalances
+	amountIn uint256.Int // what is left to fill
+	swapInfo SwapInfo
+	balances makerBalances
 
 	totalAmountOut, totalFeeAmount, totalMakingAmount             uint256.Int
 	ownMaking, remainingMaking, remainingTaking, amountInAfterFee uint256.Int
@@ -299,11 +297,12 @@ const (
 	stepDone                        // the order took all of amountIn: the fill is done
 )
 
-// fillFrom fills orderIDs from index from on, as calcAmountOutWithSwapInfo does from st.
-func (p *PoolSimulator) fillFrom(st *fillState, orderIDs []int64, from int, limit pool.SwapLimit) (uint256.Int,
-	uint256.Int, SwapInfo, bool, error) {
+// fillFrom fills orderIDs from index from on, as calcAmountOutWithSwapInfo does from st and usedByMaker, the
+// making set aside so far by maker. usedByMaker is kept out of st so that it can stay on the caller's stack.
+func (p *PoolSimulator) fillFrom(st *fillState, usedByMaker map[string]uint256.Int, orderIDs []int64, from int,
+	limit pool.SwapLimit) (uint256.Int, uint256.Int, SwapInfo, bool, error) {
 	for i := from; i < len(orderIDs); i++ {
-		step, err := p.fillOne(st, orderIDs, i, limit)
+		step, err := p.fillOne(st, usedByMaker, orderIDs, i, limit)
 		if err != nil {
 			return uint256.Int{}, uint256.Int{}, st.swapInfo, false, err
 		}
@@ -315,7 +314,8 @@ func (p *PoolSimulator) fillFrom(st *fillState, orderIDs []int64, from int, limi
 }
 
 // fillOne fills orderIDs[i] with what st has left of amountIn.
-func (p *PoolSimulator) fillOne(st *fillState, orderIDs []int64, i int, limit pool.SwapLimit) (fillStep, error) {
+func (p *PoolSimulator) fillOne(st *fillState, usedByMaker map[string]uint256.Int, orderIDs []int64, i int,
+	limit pool.SwapLimit) (fillStep, error) {
 	orderID := orderIDs[i]
 	order, ok := p.ordersMapping[orderID]
 	if !ok {
@@ -324,7 +324,7 @@ func (p *PoolSimulator) fillOne(st *fillState, orderIDs []int64, i int, limit po
 	terms, fill := &st.terms, &st.fill
 
 	// Get remaining making amount, taking amount
-	if !order.remainingAmount(terms, &st.ownMaking, &st.remainingMaking, &st.remainingTaking, limit, st.usedByMaker) {
+	if !order.remainingAmount(terms, &st.ownMaking, &st.remainingMaking, &st.remainingTaking, limit, usedByMaker) {
 		return stepNoRemaining, nil
 	}
 
@@ -354,7 +354,7 @@ func (p *PoolSimulator) fillOne(st *fillState, orderIDs []int64, i int, limit po
 	info.MakerBalance = st.balances.of(order)
 	st.swapInfo.FilledOrders = append(st.swapInfo.FilledOrders, info)
 	// like the executor, set the order's whole capped making aside, not just its fill
-	addUsedMaking(st.usedByMaker, order.Maker, &st.remainingMaking)
+	addUsedMaking(usedByMaker, order.Maker, &st.remainingMaking)
 	if !done {
 		st.amountIn.Sub(&st.amountIn, &fill.spent)
 		return stepUsedUp, nil
@@ -374,7 +374,7 @@ func (p *PoolSimulator) fillOne(st *fillState, orderIDs []int64, i int, limit po
 			continue
 		}
 		if !order.remainingAmount(terms, &st.ownMaking, &st.remainingMaking, &st.remainingTaking, limit,
-			st.usedByMaker) {
+			usedByMaker) {
 			continue
 		}
 

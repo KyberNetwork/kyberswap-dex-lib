@@ -92,20 +92,20 @@ func (q *SwapCheckpoints) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAm
 			SwapSide:     side,
 			AmountIn:     amountIn.Dec(),
 		},
-		usedByMaker:       make(map[string]uint256.Int, len(p.allMakersBalanceAllowance)),
 		balances:          makerBalances{limit: limit},
 		totalAmountOut:    m.totalAmountOut,
 		totalFeeAmount:    m.totalFeeAmount,
 		totalMakingAmount: m.totalMakingAmount,
 	}
 	st.amountIn.Sub(&amountIn, &m.spent)
+	usedByMaker := make(map[string]uint256.Int, len(p.allMakersBalanceAllowance))
 	copies := make([]FilledOrderInfo, m.infos)
 	for i, info := range q.infos[:m.infos] {
 		copies[i] = *info
 		st.swapInfo.FilledOrders[i] = &copies[i]
 	}
 	for _, u := range q.used[:m.used] {
-		addUsedMaking(st.usedByMaker, u.maker, &u.making)
+		addUsedMaking(usedByMaker, u.maker, &u.making)
 	}
 	if m.balances > 0 {
 		st.balances.byMaker = make(map[string]string, max(m.balances, 4))
@@ -113,7 +113,7 @@ func (q *SwapCheckpoints) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAm
 			st.balances.byMaker[b.maker] = b.balance
 		}
 	}
-	amountOut, _, swapInfo, _, err := p.fillFrom(&st, q.orderIDs, m.index+1, limit)
+	amountOut, _, swapInfo, _, err := p.fillFrom(&st, usedByMaker, q.orderIDs, m.index+1, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -151,10 +151,10 @@ func (q *SwapCheckpoints) walk(side SwapSide, limit pool.SwapLimit, senders stri
 		rec = &readRecorder{SwapLimit: limit, q: q, seen: map[string]bool{}}
 	}
 	st := fillState{
-		swapInfo:    SwapInfo{FilledOrders: []*FilledOrderInfo{}},
-		usedByMaker: make(map[string]uint256.Int, len(p.allMakersBalanceAllowance)),
-		balances:    makerBalances{limit: rec},
+		swapInfo: SwapInfo{FilledOrders: []*FilledOrderInfo{}},
+		balances: makerBalances{limit: rec},
 	}
+	usedByMaker := make(map[string]uint256.Int, len(p.allMakersBalanceAllowance))
 	shown := map[string]bool{}
 	var start, need, spent, x uint256.Int
 	start.SetAllOne()
@@ -166,7 +166,7 @@ func (q *SwapCheckpoints) walk(side SwapSide, limit pool.SwapLimit, senders stri
 			return
 		}
 		spent.Sub(&start, &st.amountIn) // what the orders before i took
-		step, err := p.fillOne(&st, q.orderIDs, i, rec)
+		step, err := p.fillOne(&st, usedByMaker, q.orderIDs, i, rec)
 		if err != nil {
 			return
 		}
