@@ -13,8 +13,9 @@ import (
 // AmtOutQuoter quotes amounts of one direction of a concentrated pool's state, without an extension or with MEV
 // capture, as CalcAmountOut does (pools.AmtOutQuoter).
 type AmtOutQuoter struct {
-	p *PoolSimulator
-	q pools.AmtOutQuoter
+	p        *PoolSimulator
+	q        pools.AmtOutQuoter
+	isToken1 bool
 }
 
 var _ = pool.RegisterLegacyAmtOutQuoter((*PoolSimulator).newAmtOutQuoter)
@@ -30,7 +31,7 @@ func (p *PoolSimulator) newAmtOutQuoter(tokenIn, _ string) pool.IAmtOutQuoter {
 	default:
 		return nil
 	}
-	return &AmtOutQuoter{p: p, q: q}
+	return &AmtOutQuoter{p: p, q: q, isToken1: isToken1}
 }
 
 // CalcAmtOut is the pool's IPoolSim adapter's CalcAmtOut.
@@ -40,6 +41,9 @@ func (q *AmtOutQuoter) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOut
 	})
 }
 
-func (q *AmtOutQuoter) quote(amount *uint256.Int, _ bool) (*quoting.Quote, error) {
+func (q *AmtOutQuoter) quote(amount *uint256.Int, isToken1 bool) (*quoting.Quote, error) {
+	if isToken1 != q.isToken1 {
+		return q.p.Quote(amount, isToken1) // the other direction
+	}
 	return q.q.Quote(amount)
 }

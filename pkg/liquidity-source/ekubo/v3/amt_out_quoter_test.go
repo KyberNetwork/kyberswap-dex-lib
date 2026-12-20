@@ -101,6 +101,7 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 			if q == nil {
 				t.Fatal("no amount-out quoter")
 			}
+			other := pool.NewAmtOutQuoter(sim, out, in)
 			var amounts []*big.Int
 			for x := 1.0; x < 1e45; x *= 1.4 {
 				a, _ := big.NewFloat(x).Int(nil)
@@ -132,6 +133,13 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 				}
 				if !reflect.DeepEqual(want, got) {
 					t.Fatalf("pool %d %s %s: results differ:\n%+v\n%+v", i, in, a, want, got)
+				}
+				// The quoter of the other direction quotes this one as the pool does.
+				otherWant, otherErrWant := sim.CalcAmtOut(param)
+				otherGot, otherErrGot := other.CalcAmtOut(param)
+				if !reflect.DeepEqual(otherErrWant, otherErrGot) || !reflect.DeepEqual(otherWant, otherGot) {
+					t.Fatalf("pool %d %s %s: the other direction's quoter differs:\n%+v %v\n%+v %v", i, in, a,
+						otherWant, otherErrWant, otherGot, otherErrGot)
 				}
 				if errWant == nil {
 					valid++
