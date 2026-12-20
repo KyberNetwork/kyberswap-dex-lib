@@ -180,9 +180,17 @@ func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 		return nil, fmt.Errorf("tokenIndexFrom %v or TokenOutIndex %v is not correct", tokenIndexFrom, tokenIndexTo)
 	}
 
+	return t.calcAmtOut(param, tokenIndexTo, func(amount, amountOut, adminFee *uint256.Int) error {
+		return t.GetDy(tokenIndexFrom, tokenIndexTo, amount, nil, amountOut, adminFee)
+	})
+}
+
+// calcAmtOut is CalcAmtOut once the token indexes are valid, with getDy for GetDy(from, to, amount, nil, ...).
+func (t *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, tokenIndexTo int,
+	getDy func(amount, amountOut, adminFee *uint256.Int) error) (*pool.CalcAmtOutResult, error) {
 	var amountOut, adminFee uint256.Int
 	amount := param.TokenAmountIn.Amount
-	if err := t.GetDy(tokenIndexFrom, tokenIndexTo, &amount, nil, &amountOut, &adminFee); err != nil {
+	if err := getDy(&amount, &amountOut, &adminFee); err != nil {
 		return nil, err
 	}
 	if amountOut.IsZero() {
