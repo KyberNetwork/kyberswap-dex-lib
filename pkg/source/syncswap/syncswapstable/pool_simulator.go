@@ -3,6 +3,7 @@ package syncswapstable
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/KyberNetwork/blockchain-toolkit/integer"
@@ -158,6 +159,14 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		},
 		Gas: p.gas.Swap,
 	}, nil
+}
+
+// CloneState is a copy of p that UpdateBalance can change without changing p: UpdateBalance only puts new
+// reserves into Info.Reserves, so the copy gets a slice of its own, and the rest is never changed after it is made.
+func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *p
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
+	return &cloned
 }
 
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {

@@ -3,6 +3,7 @@ package gyro2clp
 import (
 	"errors"
 	"math/big"
+	"slices"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -174,6 +175,14 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 
 func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {
 	return s.vault
+}
+
+// CloneState is a copy of s that UpdateBalance can change without changing s: UpdateBalance only puts new
+// reserves into Info.Reserves, so the copy gets a slice of its own, and the rest is never changed after it is made.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {

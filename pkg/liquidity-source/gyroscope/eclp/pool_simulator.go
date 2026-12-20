@@ -2,6 +2,7 @@ package gyroeclp
 
 import (
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/int256"
@@ -252,6 +253,14 @@ func (s *PoolSimulator) _scalingFactor(token0 bool) *uint256.Int {
 		return s.scalingFactors[0]
 	}
 	return s.scalingFactors[1]
+}
+
+// CloneState is a copy of s that UpdateBalance can change without changing s: UpdateBalance only puts new
+// reserves into Info.Reserves, so the copy gets a slice of its own, and the rest is never changed after it is made.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
