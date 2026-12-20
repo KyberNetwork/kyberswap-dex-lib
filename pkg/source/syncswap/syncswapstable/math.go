@@ -16,8 +16,9 @@ func getAmountOut(
 	swapFee *big.Int,
 	tokenInPrecisionMultiplier *big.Int,
 	tokenOutPrecisionMultiplier *big.Int,
+	dc *dCache,
 ) *big.Int {
-	amountOut, _ := getExactQuote(swapFee, amountIn, reserveIn, reserveOut, tokenInPrecisionMultiplier, tokenOutPrecisionMultiplier)
+	amountOut, _ := getExactQuote(swapFee, amountIn, reserveIn, reserveOut, tokenInPrecisionMultiplier, tokenOutPrecisionMultiplier, dc)
 
 	return amountOut
 }
@@ -70,6 +71,7 @@ func getExactQuote(
 	reserveOut *big.Int,
 	tokenInPrecisionMultiplier *big.Int,
 	tokenOutPrecisionMultiplier *big.Int,
+	dc *dCache,
 ) (*big.Int, *big.Int) {
 	var amountOut *big.Int
 	amountOut = big.NewInt(0)
@@ -83,7 +85,10 @@ func getExactQuote(
 	var adjustedReserveOut = new(big.Int).Mul(reserveOut, tokenOutPrecisionMultiplier)
 
 	var feeDeductedAmountIn, feeIn = calAmountAfterFee(amountIn, swapFee)
-	var d = computeDFromAdjustedBalances(adjustedReserveIn, adjustedReserveOut)
+	var d = dc.get(adjustedReserveIn, adjustedReserveOut)
+	if d == nil {
+		d = computeDFromAdjustedBalances(adjustedReserveIn, adjustedReserveOut)
+	}
 
 	var x = new(big.Int).Add(adjustedReserveIn, new(big.Int).Mul(feeDeductedAmountIn, tokenInPrecisionMultiplier))
 	var y = getY(x, d)

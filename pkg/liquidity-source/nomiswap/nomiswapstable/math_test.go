@@ -17,7 +17,7 @@ func TestCalculateSwap(t *testing.T) {
 	amountOutExpect := uint256.MustFromDecimal("1000031964522011533")
 	swapFee := uint256.NewInt(6)
 	A := uint256.NewInt(200000)
-	out := getAmountOut(amountIn, reserves[0], reserves[1], swapFee, tokenPrecisions[0], tokenPrecisions[1], A)
+	out := getAmountOut(amountIn, reserves[0], reserves[1], swapFee, tokenPrecisions[0], tokenPrecisions[1], A, nil)
 	fmt.Println(out)
 	assert.Equal(t, amountOutExpect, out)
 }
