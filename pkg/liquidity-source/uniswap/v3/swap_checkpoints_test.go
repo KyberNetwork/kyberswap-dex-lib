@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // randomLadderPool is a pool of a few positions at random ranges and sizes, some far apart and some
@@ -99,7 +100,7 @@ func randBelow(rng *rand.Rand, n *uint256.Int) *uint256.Int {
 func TestSwapCheckpointsMatchSwap(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	var quotes, walkMarks, keptWords int
-	for range 3000 {
+	for range testutil.Rounds(3000) {
 		p := randomLadderPool(t, rng)
 		if p == nil {
 			continue
@@ -219,7 +220,7 @@ func TestOutQuoterIsRegisteredForTheV3SimulatorOnly(t *testing.T) {
 func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	rng := rand.New(rand.NewSource(11))
 	var quotes int
-	for range 400 {
+	for range testutil.Rounds(400) {
 		p := randomLadderPool(t, rng)
 		if p == nil {
 			continue

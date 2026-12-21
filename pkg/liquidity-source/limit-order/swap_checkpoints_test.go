@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // randLOAmount is a random amount below 10^(1 to maxExp).
@@ -120,7 +121,7 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 		amounts = append(amounts, uint256.MustFromDecimal(strconv.FormatFloat(x, 'f', 0, 64)))
 	}
 	quotes, failed, marked := 0, 0, 0
-	for id := range 400 {
+	for id := range testutil.Rounds(400) {
 		p, limits := randomLOPool(t, rng, id)
 		sim := pool.AsIPoolSim(p)
 		for _, dir := range [][2]string{{"a", "b"}, {"b", "a"}} {

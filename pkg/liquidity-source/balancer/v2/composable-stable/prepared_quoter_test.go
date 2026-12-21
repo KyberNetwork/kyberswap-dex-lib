@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // outQuoterPoolJSON is a 3-coin composable stable pool with its BPT at index 1, from the CalcAmountIn tests.
@@ -108,7 +109,7 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewSource(7))
 	var quotes, failed int
-	for range 150 {
+	for range testutil.Rounds(150) {
 		p := randomAmtOutQuoterPool(t, rng)
 		toks := append(p.GetTokens(), "unknown")
 		for _, in := range toks {

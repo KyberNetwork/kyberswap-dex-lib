@@ -8,6 +8,7 @@ import (
 	"github.com/holiman/uint256"
 
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // logBig is log as it was, on big.Int: the reference the uint256 log must match.
@@ -128,7 +129,7 @@ func TestLogMatchesBig(t *testing.T) {
 	}
 	rng := rand.New(rand.NewSource(1))
 	span := new(uint256.Int).Sub(maxX, logUpperBound)
-	for i := 0; i < 300_000; i++ {
+	for range testutil.Rounds(300_000) {
 		r, _ := uint256.FromBig(new(big.Int).Rand(rng, span.ToBig()))
 		check(r.Add(r, logUpperBound))
 		bits := rng.Intn(span.BitLen())

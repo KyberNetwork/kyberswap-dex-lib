@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type quoteOutcome struct {
@@ -92,7 +93,7 @@ func TestPreparedQuoterMatchesCalcAmtOut(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	bigRng := mrand.New(mrand.NewSource(3))
 	quotes, valid := 0, 0
-	for n := 0; n < 400; n++ {
+	for n := range testutil.Rounds(400) {
 		var clock int64
 		s := randomPreparedQuoterPool(t, rng, &clock)
 		tokens := s.Info.Tokens

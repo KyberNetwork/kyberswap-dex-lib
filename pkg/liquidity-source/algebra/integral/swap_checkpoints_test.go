@@ -15,6 +15,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // randBelow is a random amount below n.
@@ -94,7 +95,7 @@ func randomAmtOutQuoterPool(t *testing.T, rng *rand.Rand) *PoolSimulator {
 func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	quotes, edges := 0, 0
-	for i := 0; i < 1500; i++ {
+	for i := range testutil.Rounds(1500) {
 		p := randomAmtOutQuoterPool(t, rng)
 		sim := pool.AsIPoolSim(p)
 		for _, in := range []string{"a", "b"} {

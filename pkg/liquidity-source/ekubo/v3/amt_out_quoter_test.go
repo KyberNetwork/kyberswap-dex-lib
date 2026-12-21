@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/pools"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func randomAmtOutQuoterPool(rng *rand.Rand) *PoolSimulator {
@@ -92,7 +93,7 @@ func randomAmtOutQuoterPool(rng *rand.Rand) *PoolSimulator {
 func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	quotes, valid := 0, 0
-	for i := 0; i < 300; i++ {
+	for i := range testutil.Rounds(300) {
 		p := randomAmtOutQuoterPool(rng)
 		for _, in := range []string{"t0", "t1"} {
 			out := map[string]string{"t0": "t1", "t1": "t0"}[in]

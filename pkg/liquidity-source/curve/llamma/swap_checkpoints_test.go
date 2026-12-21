@@ -13,6 +13,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func randomAmtOutQuoterPool(t *testing.T, rng *rand.Rand) *PoolSimulator {
@@ -65,7 +66,7 @@ func randomAmtOutQuoterPool(t *testing.T, rng *rand.Rand) *PoolSimulator {
 func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	quotes, edges, marks := 0, 0, 0
-	for i := 0; i < 800; i++ {
+	for i := range testutil.Rounds(800) {
 		p := randomAmtOutQuoterPool(t, rng)
 		for _, in := range []string{"b", "c"} {
 			out := map[string]string{"b": "c", "c": "b"}[in]

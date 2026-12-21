@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func randAmbientAmount(rng *rand.Rand, maxExp int) *big.Int {
@@ -112,7 +113,8 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 		amounts = append(amounts, *uint256.MustFromBig(v))
 	}
 	quotes, marks := 0, 0
-	for id := range 400 {
+	rounds := testutil.Rounds(400)
+	for id := range rounds {
 		p := randomAmbientPool(t, rng)
 		sim := pool.AsIPoolSim(p)
 		toks := sim.GetTokens()
@@ -151,5 +153,5 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 		}
 	}
 	t.Logf("%d quotes, %d marks", quotes, marks)
-	require.Greater(t, marks, 5000)
+	require.Greater(t, marks, 5000*rounds/400)
 }

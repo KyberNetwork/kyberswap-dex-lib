@@ -13,6 +13,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func pow10(n int) *uint256.Int {
@@ -93,7 +94,7 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewSource(7))
 	var quotes, failed int
-	for range 150 {
+	for range testutil.Rounds(150) {
 		p := randomAmtOutQuoterPool(t, rng)
 		toks := p.GetTokens()
 		if rng.Intn(10) == 0 {

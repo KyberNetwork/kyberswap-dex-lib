@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func calcOutRecovered(q pool.IAmtOutQuoter, p pool.CalcAmtOutParams) (r *pool.CalcAmtOutResult, err error) {
@@ -77,7 +78,8 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewSource(3))
 	var quotes, failed, marks int
-	for range 300 {
+	rounds := testutil.Rounds(300)
+	for range rounds {
 		p := randomAmtOutQuoterPool(t, rng)
 		sim := pool.AsIPoolSim(p)
 		a, b := p.Info.Tokens[0], p.Info.Tokens[1]
@@ -112,5 +114,5 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	}
 	t.Logf("%d quotes, %d errors, %d marks past the pools' own states", quotes, failed, marks)
 	require.Greater(t, quotes-failed, quotes/4)
-	require.Greater(t, marks, 500)
+	require.Greater(t, marks, 500*rounds/300)
 }

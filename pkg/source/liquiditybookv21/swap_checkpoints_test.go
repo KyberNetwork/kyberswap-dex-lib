@@ -9,6 +9,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func randomAmtOutQuoterPool(rng *rand.Rand) *PoolSimulator {
@@ -62,7 +63,7 @@ func gridAmounts() []*uint256.Int {
 func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	quotes, edges := 0, 0
-	for i := 0; i < 1500; i++ {
+	for i := range testutil.Rounds(1500) {
 		p := randomAmtOutQuoterPool(rng)
 		sim := pool.AsIPoolSim(p)
 		for _, in := range []string{"x", "y"} {

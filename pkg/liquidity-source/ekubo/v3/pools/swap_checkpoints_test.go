@@ -12,6 +12,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/math"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func randomAmtOutQuoterPool(rng *rand.Rand) (*ConcentratedPool, *MevCapturePool) {
@@ -83,7 +84,7 @@ func randomAmtOutQuoterPool(rng *rand.Rand) (*ConcentratedPool, *MevCapturePool)
 func TestAmtOutQuotersMatchQuote(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	quotes, valid, edges, marks := 0, 0, 0, 0
-	for i := 0; i < 1500; i++ {
+	for i := range testutil.Rounds(1500) {
 		cp, mp := randomAmtOutQuoterPool(rng)
 		for _, isToken1 := range []bool{false, true} {
 			cq := NewConcentratedSwapCheckpoints(cp, isToken1)

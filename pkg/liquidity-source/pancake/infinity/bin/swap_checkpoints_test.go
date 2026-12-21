@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -102,7 +103,7 @@ func TestAmtOutQuoterMatchesCalcAmtOut(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewSource(7))
 	var quotes, failed int
-	for range 400 {
+	for range testutil.Rounds(400) {
 		p := randomAmtOutQuoterPool(t, rng)
 		for _, pair := range [][2]string{{"x", "y"}, {"y", "x"}, {"x", "z"}} {
 			q := pool.NewAmtOutQuoter(p, pair[0], pair[1])
