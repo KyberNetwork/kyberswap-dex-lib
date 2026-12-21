@@ -43,7 +43,7 @@ var _ = pool.RegisterLegacyAmtOutQuoter(func(p *PoolSimulator, _, _ string) pool
 })
 
 func (q *SwapCheckpoints) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
-	return q.p.calcAmtOut(param, q.swap)
+	return q.p.calcAmtOut(param, q)
 }
 
 func (q *SwapCheckpoints) swap(zeroToOne bool, amountRequired *v3Utils.Int256, limitSqrtPrice *v3Utils.Uint160) (
@@ -88,18 +88,29 @@ func (p *PoolSimulator) extend(l *swapWalk, zeroToOne bool, x *uint256.Int) {
 	}
 	st := last.st
 	st.currentLiquidity = last.st.currentLiquidity.Clone()
-	loops := st.loops
-	res, err := p.swapFrom(&st, zeroToOne, &l.limit, func(at *swapState) bool {
-		if at.loops == loops { // the state the walk went on from
-			return true
-		}
-		m := swapCheckpoint{st: *at}
-		m.st.currentLiquidity = at.currentLiquidity.Clone()
-		m.used.Sub(walkIn, (*uint256.Int)(&at.cache.amountRequired))
-		l.marks = append(l.marks, m)
-		return m.used.Cmp(x) < 0
-	})
+	rec := walkRecorder{l: l, loops: st.loops, x: x}
+	res, err := p.swapFrom(&st, zeroToOne, &l.limit, &rec)
 	if res != nil || err != nil {
 		l.ended = true
 	}
+}
+
+// walkRecorder keeps a walk's marks as swapFrom goes on from the state with loops loops, until one has used at
+// least x.
+type walkRecorder struct {
+	l     *swapWalk
+	loops int
+	x     *uint256.Int
+}
+
+// atTop keeps a mark of at, the state at the top of a loop, and says whether the walk goes on.
+func (r *walkRecorder) atTop(at *swapState) bool {
+	if at.loops == r.loops { // the state the walk went on from
+		return true
+	}
+	m := swapCheckpoint{st: *at}
+	m.st.currentLiquidity = at.currentLiquidity.Clone()
+	m.used.Sub(walkIn, (*uint256.Int)(&at.cache.amountRequired))
+	r.l.marks = append(r.l.marks, m)
+	return m.used.Cmp(r.x) < 0
 }

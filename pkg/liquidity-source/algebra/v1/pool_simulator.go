@@ -172,10 +172,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 }
 
 // calcAmtOut quotes as CalcAmountOut does, through its IPoolSim adapter, with uint256 amounts and the
-// swap made by swap.
-func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams,
-	swap func(zeroToOne bool, amountRequired *v3Utils.Int256, limitSqrtPrice *v3Utils.Uint160) (*SwapResult, error),
-) (*pool.CalcAmtOutResult, error) {
+// swap made by q, called directly rather than through a func value so that the amount and price limit stay on
+// the stack.
+func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, q *SwapCheckpoints) (*pool.CalcAmtOutResult,
+	error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
 	if p.GetTokenIndex(tokenIn) < 0 || p.GetTokenIndex(tokenOut) < 0 {
 		return nil, ErrInvalidToken
@@ -191,7 +191,7 @@ func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams,
 		return nil, errors.WithMessage(err, "CalcAmountOut")
 	}
 
-	swapResult, err := swap(zeroForOne, &amountIn, &priceLimit)
+	swapResult, err := q.swap(zeroForOne, &amountIn, &priceLimit)
 	if err != nil {
 		return nil, fmt.Errorf("_calculateSwapAndLock failed: %v", err)
 	} else if swapResult.amountCalculated.Sign() >= 0 {
