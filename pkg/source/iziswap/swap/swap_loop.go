@@ -161,7 +161,7 @@ func (s *SwapLoop) amountNoFee(z *uint256.Int) *uint256.Int {
 }
 
 func (s *SwapLoop) stepY2X() {
-	if !(s.currentPoint < s.limitPt && !s.finished) {
+	if s.currentPoint >= s.limitPt || s.finished {
 		s.done = true
 		return
 	}
@@ -241,7 +241,7 @@ func (s *SwapLoop) stepY2X() {
 }
 
 func (s *SwapLoop) stepX2Y() {
-	if !(s.limitPt <= s.currentPoint && !s.finished) {
+	if s.limitPt > s.currentPoint || s.finished {
 		s.done = true
 		return
 	}

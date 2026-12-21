@@ -19,11 +19,10 @@ const maxSwapCheckpoints = 1 << 12
 // that mark took. A quote's result is CalcAmtOut's, unit for unit; its reserve changes for the bins
 // before that mark are shared by the quotes that pass them.
 type SwapCheckpoints struct {
-	p                    *PoolSimulator
-	swapForY             bool
-	walked               bool
-	protocolFee, swapFee *uint256.Int
-	marks                []swapCheckpoint // after the bins a swap takes all of, by amount taken
+	p        *PoolSimulator
+	swapForY bool
+	walked   bool
+	marks    []swapCheckpoint // after the bins a swap takes all of, by amount taken
 }
 
 // swapCheckpoint is where a swap stands once it has taken all of the bin id and those before it: taken is the
