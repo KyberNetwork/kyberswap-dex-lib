@@ -1,0 +1,34 @@
+[
+  {
+    "type": "function",
+    "name": "LIMIT_ORDERS",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "address", "internalType": "contract ILimitOrders" }],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "getDepthInRange",
+    "inputs": [
+      { "name": "token0", "type": "address", "internalType": "address" },
+      { "name": "token1", "type": "address", "internalType": "address" },
+      { "name": "isToken1", "type": "bool", "internalType": "bool" },
+      { "name": "startLevel", "type": "int24", "internalType": "int24" },
+      { "name": "limitLevel", "type": "int24", "internalType": "int24" },
+      { "name": "maxLevels", "type": "uint256", "internalType": "uint256" }
+    ],
+    "outputs": [
+      {
+        "name": "levels",
+        "type": "tuple[]",
+        "internalType": "struct LevelDepth[]",
+        "components": [
+          { "name": "level", "type": "int24", "internalType": "int24" },
+          { "name": "remaining", "type": "uint112", "internalType": "uint112" },
+          { "name": "queued", "type": "uint112", "internalType": "uint112" }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  }
+]

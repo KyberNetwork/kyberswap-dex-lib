@@ -75,6 +75,7 @@ import (
 	doppleramm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/doppler-amm"
 	efraprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/efra-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo"
+	ekuboob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo-ob"
 	ekubov3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/elfomofi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/erc4626"
@@ -458,6 +459,7 @@ type Types struct {
 	PandaFun                   string
 	PonsV2                     string
 	Ekubo                      string
+	EkuboOB                    string
 	EkuboV3                    string
 	ERC4626                    string
 	ERC7575                    string
@@ -740,6 +742,7 @@ var (
 		PandaFun:                   pandafun.DexType,
 		PonsV2:                     ponsv2.DexType,
 		Ekubo:                      ekubo.DexType,
+		EkuboOB:                    ekuboob.DexType,
 		EkuboV3:                    ekubov3.DexType,
 		ERC4626:                    erc4626.DexType,
 		ERC7575:                    erc7575.DexType,
