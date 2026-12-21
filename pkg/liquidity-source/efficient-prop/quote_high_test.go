@@ -1,6 +1,7 @@
 package efficientprop
 
 import (
+	"math"
 	"math/big"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // The front's vectors. Each test names its source: a test of the front's own rule
@@ -400,13 +402,14 @@ func TestQuoteHighEachStepBasePricesItsRungs(t *testing.T) {
 func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
 	front := "0x00000000000000000000000000000000000f0f0f"
 	builderHash := common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
-	storageHash := common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6")
+	storageHash := common.HexToHash("0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0")
 	assert.NoError(t, generationOf(front, builderHash, true))
 	assert.NoError(t, generationOf(front, storageHash, false))
 	assert.ErrorIs(t, generationOf(front, builderHash, false), ErrGeneration, "builder hash rejected on storage chain")
 	assert.ErrorIs(t, generationOf(front, storageHash, true), ErrGeneration, "storage hash rejected on builder chain")
 	for _, h := range []string{"0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de",
-		"0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1", "0x00"} {
+		"0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1",
+		"0x1111111111111111111111111111111111111111111111111111111111111111", "0x00"} {
 		assert.ErrorIs(t, generationOf(front, common.HexToHash(h), true), ErrGeneration, h)
 		assert.ErrorIs(t, generationOf(front, common.HexToHash(h), false), ErrGeneration, h)
 	}
@@ -664,44 +667,95 @@ func TestOneFillADirectionARoute(t *testing.T) {
 	assert.ErrorIs(t, err, ErrSecondFill, "no second fill in a route")
 }
 
-// The class figures are keyed on poolCodeVersion() and are placeholders, none measured (constant.go): every class
-// refuses, unknown versions fail closed, a state with no figure of its own is refused, and one with the listing's own
-// figures (Front.ListingGas) is charged them.
+// Class gas figures are keyed on chain and poolCodeVersion() (5 on the current pool build): no class figure is
+// published yet until standalone whole-transaction executor measurements exist, so every chain (Ethereum, Base, BNB
+// Chain, Arbitrum One, Robinhood Chain), every class, every build-kind mismatch, and every unknown or earlier
+// poolCodeVersion() fails closed unless explicit ListingGas (or CreditListings for credit-mode listings) is set.
 func TestOnlyMeasuredGasIsCharged(t *testing.T) {
-	for _, ver := range []uint32{0, 1, 2, poolCodeVersionCurrent, poolCodeVersionCurrent + 1, 99} {
-		for _, builder := range []bool{false, true} {
-			for _, past := range []bool{false, true} {
-				_, _, ok := gasOfClass(ver, builder, past)
-				assert.False(t, ok, "unmeasured or unknown poolCodeVersion=%d: builder %v, past %v", ver, builder, past)
+	allChains := []valueobject.ChainID{
+		0,
+		valueobject.ChainIDEthereum,
+		valueobject.ChainIDBase,
+		valueobject.ChainIDBSC,
+		valueobject.ChainIDArbitrumOne,
+		valueobject.ChainIDRobinhood,
+	}
+
+	// Every chain and class at poolCodeVersion() == 5 — including Ethereum hook-pair — fails closed until measured,
+	// as do unknown, unread (0), and earlier poolCodeVersion values.
+	for _, cid := range allChains {
+		for _, ver := range []uint32{0, 1, 2, 3, 4, poolCodeVersionCurrent, poolCodeVersionCurrent + 1, 99, math.MaxUint32} {
+			for _, builder := range []bool{false, true} {
+				for _, past := range []bool{false, true} {
+					_, _, ok := gasOfClass(cid, ver, builder, past)
+					assert.False(t, ok, "chain %d unmeasured or unknown poolCodeVersion=%d must fail closed: builder=%v past=%v",
+						cid, ver, builder, past)
+				}
 			}
 		}
 	}
-	_, err := qhSim(t, Extra{Ladders: simLadders(), PoolCodeVersion: poolCodeVersionCurrent})
-	assert.ErrorIs(t, err, ErrInvalidState, "no figure, no quote")
-	_, err = qhSim(t, Extra{Ladders: simLadders(), PoolCodeVersion: 99})
-	assert.ErrorIs(t, err, ErrInvalidState, "unknown poolCodeVersion fails closed")
-	sim, err := qhSim(t, Extra{Ladders: simLadders(), PoolCodeVersion: poolCodeVersionCurrent, Gas: &[2]int64{161_000, 152_000}})
-	require.NoError(t, err)
-	res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
-	require.NoError(t, err)
-	assert.Equal(t, int64(161_000), res.Gas, "the listing's own figure, the base in")
 
-	// When the current poolCodeVersion has measured class figures, only that version quotes by class; unknown versions
-	// still fail closed.
-	saved := classGasByPoolVersion[poolCodeVersionCurrent]
-	t.Cleanup(func() { classGasByPoolVersion[poolCodeVersionCurrent] = saved })
-	classGasByPoolVersion[poolCodeVersionCurrent] = classGasTable{
-		builderHookBaseIn:  111_000,
-		builderHookQuoteIn: 112_000,
+	// Simulator enforces the same fail-closed rules for all five chains (including Ethereum poolCodeVersion=5) and
+	// unknown/earlier versions unless explicit ListingGas is provided.
+	for _, tc := range []struct {
+		name    string
+		chainID valueobject.ChainID
+		builder bool
+	}{
+		{"Ethereum", valueobject.ChainIDEthereum, true},
+		{"BNB Chain", valueobject.ChainIDBSC, true},
+		{"Base", valueobject.ChainIDBase, false},
+		{"Arbitrum One", valueobject.ChainIDArbitrumOne, false},
+		{"Robinhood Chain", valueobject.ChainIDRobinhood, false},
+	} {
+		_, err := qhSim(t, Extra{Ladders: simLadders(), Builder: tc.builder, PoolCodeVersion: poolCodeVersionCurrent, ChainID: tc.chainID})
+		assert.ErrorIs(t, err, ErrInvalidState, "%s without ListingGas fails closed", tc.name)
+		simExplicit, err := qhSim(t, Extra{Ladders: simLadders(), Builder: tc.builder, PoolCodeVersion: poolCodeVersionCurrent, ChainID: tc.chainID, Gas: &[2]int64{161_000, 152_000}})
+		require.NoError(t, err, "%s with explicit ListingGas loads", tc.name)
+		res, err := calc(simExplicit, simWETH, simUSDC, big.NewInt(1e18), nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(161_000), res.Gas, "%s explicit ListingGas, base in", tc.name)
 	}
-	bIn, qIn, ok := gasOfClass(poolCodeVersionCurrent, true, false)
+	for _, badVer := range []uint32{0, 3, 4, poolCodeVersionCurrent + 1, 99, math.MaxUint32} {
+		_, err := qhSim(t, Extra{Ladders: simLadders(), Builder: true, PoolCodeVersion: badVer, ChainID: valueobject.ChainIDEthereum})
+		assert.ErrorIs(t, err, ErrInvalidState, "poolCodeVersion=%d must fail closed", badVer)
+	}
+
+	// When a chain and poolCodeVersion has measured class figures, only that chain, build kind, and version quotes by
+	// class; other chains, build-kind mismatches, and unknown versions still fail closed, and explicit ListingGas
+	// overrides class gas.
+	ethKey := classGasKey{chainID: valueobject.ChainIDEthereum, poolCodeVersion: poolCodeVersionCurrent}
+	saved := classGasByChainVersion[ethKey]
+	t.Cleanup(func() { classGasByChainVersion[ethKey] = saved })
+	classGasByChainVersion[ethKey] = chainClassGas{
+		hookBaseIn:  111_000,
+		hookQuoteIn: 112_000,
+	}
+	bIn, qIn, ok := gasOfClass(valueobject.ChainIDEthereum, poolCodeVersionCurrent, true, false)
 	assert.True(t, ok)
 	assert.Equal(t, int64(111_000), bIn)
 	assert.Equal(t, int64(112_000), qIn)
-	_, _, unknownOK := gasOfClass(poolCodeVersionCurrent+1, true, false)
+
+	_, _, mismatchOK := gasOfClass(valueobject.ChainIDEthereum, poolCodeVersionCurrent, false, false)
+	assert.False(t, mismatchOK, "build-kind mismatch on Ethereum must fail closed")
+	_, _, bscOK := gasOfClass(valueobject.ChainIDBSC, poolCodeVersionCurrent, true, false)
+	assert.False(t, bscOK, "BNB Chain must not inherit Ethereum class gas")
+	_, _, unknownOK := gasOfClass(valueobject.ChainIDEthereum, poolCodeVersionCurrent+1, true, false)
 	assert.False(t, unknownOK, "unknown poolCodeVersion must fail closed even when current version is measured")
-	_, _, zeroOK := gasOfClass(0, true, false)
+	_, _, zeroOK := gasOfClass(valueobject.ChainIDEthereum, 0, true, false)
 	assert.False(t, zeroOK, "zero/unread poolCodeVersion must fail closed")
+
+	simClass, err := qhSim(t, Extra{Ladders: simLadders(), Builder: true, PoolCodeVersion: poolCodeVersionCurrent, ChainID: valueobject.ChainIDEthereum})
+	require.NoError(t, err)
+	resClass, err := calc(simClass, simWETH, simUSDC, big.NewInt(1e18), nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(111_000), resClass.Gas)
+
+	simOverride, err := qhSim(t, Extra{Ladders: simLadders(), Builder: true, PoolCodeVersion: poolCodeVersionCurrent, ChainID: valueobject.ChainIDEthereum, Gas: &[2]int64{161_000, 152_000}})
+	require.NoError(t, err)
+	resOverride, err := calc(simOverride, simWETH, simUSDC, big.NewInt(1e18), nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(161_000), resOverride.Gas, "explicit ListingGas overrides class gas")
 }
 
 // A side with nothing left is asked nothing (askInputs.sizes): the bid's 300 units sold past

@@ -732,8 +732,8 @@ var testDoorCodehash = common.HexToHash("0x4b9c446404a722489fdd14d3dbb84f6bca1f4
 // testCellHash is the builder desk contracts' creation code hash (Ethereum, BNB Chain).
 var testCellHash = common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
 
-// testStorageCellHash is the storage packed desk contracts' creation code hash (Base).
-var testStorageCellHash = common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6")
+// testStorageCellHash is the storage packed desk contracts' creation code hash (Base, Arbitrum One, Robinhood Chain).
+var testStorageCellHash = common.HexToHash("0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0")
 
 // cellOf is desk's builder contract: the CREATE2 child of the test front at salt (1 << 252) | desk under testCellHash.
 func cellOf(desk uint32) common.Address { return deskContractOf(testFront, testCellHash, desk) }

@@ -60,8 +60,9 @@ import (
 // elsewhere. On BNB Chain the builder's own door (a block door, which settles bundles it places a desk's update ahead
 // of) logs no Swapped either: the desk's contract logs it, as for any other caller.
 //
-// On Base the desk is the packed desk, which logs DeskPush only where its record asks (byte 13, bit 5) and logs no
-// LaneFill: a post it does not log is seen at the listing's next scheduled refresh, a second after its state's block.
+// On the storage chains (Base, Arbitrum One, Robinhood Chain) the desk is the packed desk, which logs DeskPush only
+// where its record asks (byte 13, bit 5) and logs no LaneFill: a post it does not log is seen at the listing's next
+// scheduled refresh, a second after its state's block.
 type EventParser struct {
 	cfg          *Config
 	cfgErr       error

@@ -14,7 +14,7 @@ const (
 	DexType = "efficient-prop"
 
 	// poolCodeVersionCurrent is the on-chain poolCodeVersion() answered by the current pool build.
-	poolCodeVersionCurrent uint32 = 3
+	poolCodeVersionCurrent uint32 = 5
 
 	// gasFirstOfInput is what a fill costs more where its pool holds none of the input token before it: the pool's
 	// balance of the token is then written from zero. The least difference measured, on the wstETH/WETH listing with
@@ -83,42 +83,66 @@ const (
 	defaultHoldMs = 2_000
 )
 
-// classGasTable holds one poolCodeVersion()'s measured class gas figures: the gas a first fill adds to its
-// transaction's receipt by its front's build (a storage build read at the head, Base; a builder build read through
-// /state, Ethereum and BNB Chain) and the listing's place (on its pool's hook pair, or past it), with the base or the
-// quote in. Zero is unmeasured: a class whose figure is zero is quoted only where Front.ListingGas (or
-// Front.CreditListings) names the listing with figures of its own (gasOfClass). Measure each (README, Execution and
-// gas) as the least first fill of the class through the adapter (executeEfficientProp) and the front's own entries on
-// a fork holding the deployed front, the recipient holding the output token: the adapter call frame's gas less the
-// refund the fill earns through Kyber's executor, which keeps one base unit of each token it has routed, plus
-// dustRefundGap where the measuring caller held none of the input; the dearer of a PRINT and a WORD listing, since a
-// figure under a fill's gas leaves its route's gas limit short. A gas limit is set from the gas before refunds, never
-// from these (README, Gas limits). Each is filled from receipts of the deployed build, its release bytes on a fork
-// holding the deployed front, never from a test or development build, whose code and gas differ.
-type classGasTable struct {
-	storageHookBaseIn  int64
-	storageHookQuoteIn int64
-	storagePastBaseIn  int64
-	storagePastQuoteIn int64
-	builderHookBaseIn  int64
-	builderHookQuoteIn int64
-	builderPastBaseIn  int64
-	builderPastQuoteIn int64
+// classGasKey keys measured class gas figures on (chain, poolCodeVersion()).
+type classGasKey struct {
+	chainID         valueobject.ChainID
+	poolCodeVersion uint32
 }
 
-// classGasByPoolVersion keys class gas figures on each listing pool's on-chain poolCodeVersion() (3 on the current
-// pool build): NOT YET MEASURED on this build. Any poolCodeVersion() absent from this map fails closed (gasOfClass
-// returns ok=false, quoting the listing only where Front.ListingGas or Front.CreditListings names it explicitly).
-var classGasByPoolVersion = map[uint32]classGasTable{
-	poolCodeVersionCurrent: {
-		storageHookBaseIn:  0, // MEASURE: storage build (Base), the pool's hook pair, the base in
-		storageHookQuoteIn: 0, // MEASURE: storage build (Base), the pool's hook pair, the quote in
-		storagePastBaseIn:  0, // MEASURE: storage build (Base), past the hook pair, the base in
-		storagePastQuoteIn: 0, // MEASURE: storage build (Base), past the hook pair, the quote in
-		builderHookBaseIn:  0, // MEASURE: builder build (Ethereum), the pool's hook pair, the base in
-		builderHookQuoteIn: 0, // MEASURE: builder build (Ethereum), the pool's hook pair, the quote in
-		builderPastBaseIn:  0, // MEASURE: builder build (Ethereum), past the hook pair, the base in
-		builderPastQuoteIn: 0, // MEASURE: builder build (Ethereum), past the hook pair, the quote in
+// chainClassGas holds one (chain, poolCodeVersion())'s measured class gas figures: the gas a first fill adds to its
+// transaction's receipt by the listing's place (on its pool's hook pair, or past it), with the base or the quote in.
+// Zero is unmeasured: a class whose figure is zero is quoted only where Front.ListingGas (or Front.CreditListings)
+// names the listing with figures of its own (gasOfClass). Measure each (README, Execution and gas) as the least first
+// fill of the class through the adapter (executeEfficientProp) and the front's own entries on a fork holding the
+// deployed front, the recipient holding the output token: the adapter call frame's gas less the refund the fill earns
+// through Kyber's executor, which keeps one base unit of each token it has routed, plus dustRefundGap where the
+// measuring caller held none of the input; the dearer of a PRINT and a WORD listing, since a figure under a fill's gas
+// leaves its route's gas limit short. A gas limit is set from the gas before refunds, never from these (README, Gas
+// limits). Each is filled from receipts of the deployed build, its release bytes on a fork holding the deployed front,
+// never from a test or development build, whose code and gas differ.
+type chainClassGas struct {
+	hookBaseIn  int64
+	hookQuoteIn int64
+	pastBaseIn  int64
+	pastQuoteIn int64
+}
+
+// classGasByChainVersion keys class gas figures on each chain and listing pool's on-chain poolCodeVersion() (5 on the
+// current pool build) across all five production chains (Ethereum, Base, BNB Chain, Arbitrum One, Robinhood Chain).
+// No class figure is published yet until standalone whole-transaction executor measurements exist on each deployed
+// front; every chain and class remains 0 and fails closed (gasOfClass returns ok=false), so listings quote only where
+// Front.ListingGas (for non-credit listings) or Front.CreditListings (for credit-mode listings) names them explicitly.
+// Any chain or poolCodeVersion() absent from this map, or any build-kind mismatch, also fails closed.
+var classGasByChainVersion = map[classGasKey]chainClassGas{
+	{chainID: valueobject.ChainIDEthereum, poolCodeVersion: poolCodeVersionCurrent}: {
+		hookBaseIn:  0, // MEASURE: builder build (Ethereum), the pool's hook pair, the base in
+		hookQuoteIn: 0, // MEASURE: builder build (Ethereum), the pool's hook pair, the quote in
+		pastBaseIn:  0, // MEASURE: builder build (Ethereum), past the hook pair, the base in
+		pastQuoteIn: 0, // MEASURE: builder build (Ethereum), past the hook pair, the quote in
+	},
+	{chainID: valueobject.ChainIDBase, poolCodeVersion: poolCodeVersionCurrent}: {
+		hookBaseIn:  0, // MEASURE: storage build (Base), the pool's hook pair, the base in
+		hookQuoteIn: 0, // MEASURE: storage build (Base), the pool's hook pair, the quote in
+		pastBaseIn:  0, // MEASURE: storage build (Base), past the hook pair, the base in
+		pastQuoteIn: 0, // MEASURE: storage build (Base), past the hook pair, the quote in
+	},
+	{chainID: valueobject.ChainIDBSC, poolCodeVersion: poolCodeVersionCurrent}: {
+		hookBaseIn:  0, // MEASURE: builder build (BNB Chain), the pool's hook pair, the base in
+		hookQuoteIn: 0, // MEASURE: builder build (BNB Chain), the pool's hook pair, the quote in
+		pastBaseIn:  0, // MEASURE: builder build (BNB Chain), past the hook pair, the base in
+		pastQuoteIn: 0, // MEASURE: builder build (BNB Chain), past the hook pair, the quote in
+	},
+	{chainID: valueobject.ChainIDArbitrumOne, poolCodeVersion: poolCodeVersionCurrent}: {
+		hookBaseIn:  0, // MEASURE: storage build (Arbitrum One), the pool's hook pair, the base in
+		hookQuoteIn: 0, // MEASURE: storage build (Arbitrum One), the pool's hook pair, the quote in
+		pastBaseIn:  0, // MEASURE: storage build (Arbitrum One), past the hook pair, the base in
+		pastQuoteIn: 0, // MEASURE: storage build (Arbitrum One), past the hook pair, the quote in
+	},
+	{chainID: valueobject.ChainIDRobinhood, poolCodeVersion: poolCodeVersionCurrent}: {
+		hookBaseIn:  0, // MEASURE: storage build (Robinhood Chain), the pool's hook pair, the base in
+		hookQuoteIn: 0, // MEASURE: storage build (Robinhood Chain), the pool's hook pair, the quote in
+		pastBaseIn:  0, // MEASURE: storage build (Robinhood Chain), past the hook pair, the base in
+		pastQuoteIn: 0, // MEASURE: storage build (Robinhood Chain), past the hook pair, the quote in
 	},
 }
 
@@ -127,9 +151,16 @@ var classGasByPoolVersion = map[uint32]classGasTable{
 // resolveFeeDoorGas, where an explicit Front.FeeDoorGas overrides it while zero).
 var gasFeeDoor int64 = 0 // MEASURE: extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding transfer) over the front route
 
-// subSecondChains are the chains whose blocks are under a second apart, where the inclusion allowance defaults to
-// subSecondInclusionAllowance.
-var subSecondChains = map[valueobject.ChainID]bool{valueobject.ChainIDBase: true}
+// subSecondChains are the chains whose blocks are under a second apart, where the whole-second inclusion allowance
+// defaults to subSecondInclusionAllowance (Base 200 ms, BNB Chain 450 ms, Arbitrum One and Robinhood Chain sub-second
+// blocks (varies with activity, whole-second timestamp); BNB Chain is a builder chain and uses
+// builderClock.allowanceMs on /state refreshes).
+var subSecondChains = map[valueobject.ChainID]bool{
+	valueobject.ChainIDBase:        true,
+	valueobject.ChainIDBSC:         true,
+	valueobject.ChainIDArbitrumOne: true,
+	valueobject.ChainIDRobinhood:   true,
+}
 
 // defaultMinTipCapWei is each chain's tip cap floor where the config names none (Config.MinTipCapWei): a listing
 // whose cap is under it reverts fills an ordinary transaction would send, at the taker's gas, so it is not quoted.
@@ -185,7 +216,7 @@ var msPrecompile = common.HexToAddress("0x00000000000000000000000000000000000000
 // builderClocks are the builder chains' clocks. Ethereum: 12 s slots, each block at its beacon slot's second, a 1 s
 // allowance and no shorter one (a whole second, as before the allowance took milliseconds). BNB Chain: 450 ms blocks
 // (450.4 ms on average over the 30,000 blocks to 135,693,393, 25 Nov 2026), each header's milliseconds in its
-// milliTimestamp, fills only through its builder's bundles (48 Club), an allowance of 100 ms and none under 50, and a
+// milliTimestamp, fills only through its block builder's bundles, an allowance of 100 ms and none under 50, and a
 // /state timeout of at most one block. The 100 ms is not measured: how long before a block the builder must hold a
 // route's bundle to place the desk's update ahead of it is unknown; the builder's stated 100 ms is its cut-off for a
 // desk's update, not for a bundle. Where the /state answer comes later than that, the window is empty and nothing is

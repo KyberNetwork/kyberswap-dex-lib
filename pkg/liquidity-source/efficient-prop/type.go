@@ -1,6 +1,9 @@
 package efficientprop
 
-import "github.com/holiman/uint256"
+import (
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
+	"github.com/holiman/uint256"
+)
 
 // StaticExtra is a listing door's immutable routing data. The pool's address is the door itself.
 type StaticExtra struct {
@@ -58,6 +61,8 @@ type Extra struct {
 	// PoolCodeVersion is the listing pool's on-chain poolCodeVersion() read at the refresh block: keys class gas
 	// figures (gasOfClass). Zero (unread) or any unknown version fails closed unless explicit listing gas is set.
 	PoolCodeVersion uint32 `json:"poolCodeVersion,omitempty"`
+	// ChainID is the chain the pool state was read on: keys chain-specific class gas figures (gasOfClass).
+	ChainID valueobject.ChainID `json:"chainId,omitempty"`
 	// Builder is whether the listing's front is read through /state (Config's Front.Titan, a builder chain's): its
 	// ladders hold for the answer's target block, and the next where it carries; its ValidUntil is that block's time
 	// less the inclusion allowance, so its Allowance is 0 (the allowance is AllowanceMs); and it is refreshed on the wall

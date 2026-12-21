@@ -345,7 +345,8 @@ func (t *PoolTracker) GetNewPoolState(
 		NoneHeld:        noneHeld,
 		BaseToken1:      v.PairWord == nil || v.PairWord.Bit(8) == 0,
 		Past:            v.BaseIndex != 0 || v.QuoteIndex != 1,
-		PoolCodeVersion: h.poolCodeVersion}
+		PoolCodeVersion: h.poolCodeVersion,
+		ChainID:         t.cfg.ChainID}
 	if f != nil && f.FeeDoorFactory != "" {
 		if _, ok := resolveFeeDoorGas(f.FeeDoorGas); ok {
 			if fd := t.feeDoors.resolve(ctx, *f, staticExtra.Listing, tokens[0], tokens[1], block); fd != (common.Address{}) {
@@ -375,11 +376,11 @@ func (t *PoolTracker) GetNewPoolState(
 			extra.Gas = &[2]int64{g.BaseIn, g.QuoteIn}
 		}
 	}
-	// a listing is charged its own figures or its class's, none of which is measured yet (gasOfClass); a listing of
-	// an asset-module pair (a tokenized stock's), whose fill also runs its module's checks, which no class figure
-	// holds, its own alone (a credit listing's are its credit entry's)
+	// a listing is charged its own figures or its measured class's (gasOfClass, fail-closed for unmeasured chains
+	// and classes); a listing of an asset-module pair (a tokenized stock's), whose fill also runs its module's checks,
+	// which no class figure holds, requires its own figures alone (a credit listing's are its credit entry's)
 	if v.CreditMode == 0 && extra.Gas == nil {
-		_, _, ok := gasOfClass(extra.PoolCodeVersion, builder, extra.Past)
+		_, _, ok := gasOfClass(t.cfg.ChainID, extra.PoolCodeVersion, builder, extra.Past)
 		quoted = quoted && ok && (v.PairWord == nil || v.PairWord.Bit(pairAssetBit) == 0)
 	}
 	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its tip

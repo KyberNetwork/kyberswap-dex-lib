@@ -47,8 +47,8 @@ type Config struct {
 
 	// InclusionAllowance is the time a routed fill takes to land, seconds: route finding quotes a listing only where a
 	// fill landing that much later still finds its word standing. Zero: 1 s on a chain whose blocks are under a second
-	// apart (Base), 3 s on any other (README, Config); on a front read through /state (Front.Titan), the chain's
-	// allowance before its target block's time (InclusionAllowanceMs).
+	// apart (Base, BNB Chain, Arbitrum One, Robinhood Chain), 3 s on any other (README, Config); on a front read
+	// through /state (Front.Titan), the chain's allowance before its target block's time (InclusionAllowanceMs).
 	InclusionAllowance uint64 `json:"inclusionAllowance,omitempty"`
 	// InclusionAllowanceMs is the same on a builder chain in milliseconds, which it takes in place of
 	// InclusionAllowance: how long before a state's target block a route quoted from it must reach the block's
@@ -103,7 +103,7 @@ type Front struct {
 	// (parseAnswers), so a url that answers the other shape is still read. Read on a builder chain only.
 	StateMethod string `json:"stateMethod,omitempty"`
 	// BundleOnly states that every route through this front's listings goes to the chain's builder as a bundle. On BNB
-	// Chain the builder (48 Club) places a desk's update ahead of the bundles sent to it alone, so a fill sent to the
+	// Chain the block builder places a desk's update ahead of the bundles sent to it alone, so a fill sent to the
 	// public mempool lands with no update and reverts (NoWord) at the taker's gas: a front there is listed but quoted
 	// only where this is set. Off by default; refused on a chain whose fills need no bundle.
 	BundleOnly bool `json:"bundleOnly,omitempty"`
@@ -112,13 +112,13 @@ type Front struct {
 	// swap past it (its credit route, which may borrow), so its fill's output and gas depend on the size. Its ladder
 	// marks each size the front routes (README, Credit-mode listings). The gas of a route belongs to its pool (its
 	// venue, its tokens, its caps), so no figure of this source's own can stand for it: only a listing named here, with
-	// figures measured on its pool, is quoted. On every chain: on a front read at the head (Base) each size's class is
-	// asked of the front's plan at every moment the window samples, as on a builder chain in its blocks. None by
-	// default.
+	// figures measured on its pool, is quoted. On every chain: on a front read at the head (Base, Arbitrum One,
+	// Robinhood Chain) each size's class is asked of the front's plan at every moment the window samples, as on a
+	// builder chain in its blocks. None by default.
 	CreditListings []CreditListing `json:"creditListings,omitempty"`
 	// ListingGas are listings charged their own measured gas in place of their class's figure (README, Execution and
-	// gas). No class figure is measured yet, so a listing with no credit mode is quoted only where it is named here. A
-	// listing with a credit mode takes its figures from CreditListings, never from here. None by default.
+	// gas). No class gas figure is published yet, so a listing with no credit mode is quoted only where it is named
+	// here. A listing with a credit mode takes its figures from CreditListings, never from here. None by default.
 	ListingGas []ListingGas `json:"listingGas,omitempty"`
 	// FeeDoorFactory, where set, is the PropAMMFeeDoors factory serving this front: empty until the factory is
 	// deployed, when every listing routes directly to the front. When set, each listing's fee door is derived locally

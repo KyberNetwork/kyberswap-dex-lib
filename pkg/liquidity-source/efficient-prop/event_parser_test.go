@@ -510,7 +510,7 @@ func TestEventParserValidatesCellCodehashAndCreate2OnStorageChain(t *testing.T) 
 
 	t.Run("non-CREATE2 deskCellOf ignored on storage chain", func(t *testing.T) {
 		chain := testChain()
-		chain.cellHash = common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6")
+		chain.cellHash = testStorageCellHash
 		chain.listings[1].view.Desk = 7
 		spoof := common.HexToAddress("0x000000000000000000000000000000000000beef")
 		chain.cells = map[uint32]common.Address{7: spoof}

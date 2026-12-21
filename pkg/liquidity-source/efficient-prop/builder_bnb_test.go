@@ -842,7 +842,7 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		bnb  bool
-		gate func(cfg *Config, tr *PoolTracker, n *node, precompile *bnbPrecompile)
+		gate func(cfg *Config, tr *PoolTracker, chain *fakeChain, n *node, precompile *bnbPrecompile)
 		idle bool
 		// the config's inclusionAllowanceMs (0: the chain's), and a quoted state's allowance and end in whole seconds
 		// (allow 0: a gate refuses the listing)
@@ -851,22 +851,28 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 		{name: "BNB Chain, BEP-706 active, no gate", bnb: true, allow: 100, until: now - 1},
 		{name: "BNB Chain, BEP-706 active, a 50 ms allowance", bnb: true, set: 50, allow: 50, until: now},
 		{name: "BNB Chain, bundleOnly unset", bnb: true, idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *node, _ *bnbPrecompile) { cfg.Fronts[0].BundleOnly = false }},
+			gate: func(cfg *Config, _ *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {
+				cfg.Fronts[0].BundleOnly = false
+			}},
 		{name: "BNB Chain, no gas of its own", bnb: true, idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *node, _ *bnbPrecompile) { cfg.Fronts[0].ListingGas = nil }},
+			gate: func(cfg *Config, _ *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {
+				cfg.Fronts[0].ListingGas = nil
+			}},
 		{name: "BNB Chain, the precompile ignores prevRandao", bnb: true,
-			gate: func(_ *Config, _ *PoolTracker, _ *node, precompile *bnbPrecompile) {
+			gate: func(_ *Config, _ *PoolTracker, _ *fakeChain, _ *node, precompile *bnbPrecompile) {
 				*precompile = precompileIgnoresRandao
 			}},
 		{name: "BNB Chain, the precompile disagrees at a new head", bnb: true,
-			gate: func(_ *Config, _ *PoolTracker, n *node, precompile *bnbPrecompile) {
+			gate: func(_ *Config, _ *PoolTracker, _ *fakeChain, n *node, precompile *bnbPrecompile) {
 				*precompile = precompileHeadMismatch
 				n.reorg = 1
 			}},
 		{name: "Ethereum, a class with no figure", idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *node, _ *bnbPrecompile) { cfg.Fronts[0].ListingGas = nil }},
+			gate: func(cfg *Config, _ *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {
+				cfg.Fronts[0].ListingGas = nil
+			}},
 		{name: "Ethereum, the desk not approved", idle: true,
-			gate: func(_ *Config, tr *PoolTracker, _ *node, _ *bnbPrecompile) {
+			gate: func(_ *Config, tr *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {
 				tr.desks.static = map[common.Address]struct{}{}
 			}},
 	} {
@@ -909,14 +915,14 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 		require.NotEmpty(t, extraOf(t, last).Ladders[0], c.name)
 
 		if c.gate != nil {
-			c.gate(cfg, tr, n, &precompile)
+			c.gate(cfg, tr, chain, n, &precompile)
 		}
 		post(2)
 		got, calls, asked := refresh(tr, last)
 		assert.Positive(t, asked, "%s: the sizes asked ahead in the head read", c.name)
 		fresh := ethTracker(t, n, cfg, clock)
 		if c.gate != nil {
-			c.gate(cfg, fresh, n, &precompile)
+			c.gate(cfg, fresh, chain, n, &precompile)
 		}
 		want, _, _ := refresh(fresh, last)
 		assert.Equal(t, want.Extra, got.Extra, "%s: the state a tracker that asked nothing ahead reads", c.name)

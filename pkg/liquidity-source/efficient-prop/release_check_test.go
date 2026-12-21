@@ -8,10 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-// TestReleaseCheckGasClassesMeasured enforces that all eight class gas figures have been measured on the deployed
-// front builds and that no pre-measurement placeholder markers remain before opening a release PR.
+// TestReleaseCheckGasClassesMeasured enforces that all production chains' class gas figures have been measured on the
+// deployed front builds and that no pre-measurement placeholder markers remain before opening a release PR.
 //
 // Run during release verification with:
 //
@@ -21,43 +23,54 @@ func TestReleaseCheckGasClassesMeasured(t *testing.T) {
 		t.Skip("set RELEASE_CHECK=1 to enforce measured gas classes before release")
 	}
 
-	cur, hasCur := classGasByPoolVersion[poolCodeVersionCurrent]
-	require.True(t, hasCur, "release blocker: classGasByPoolVersion missing current poolCodeVersion %d",
-		poolCodeVersionCurrent)
-
-	classes := []struct {
-		name string
-		gas  int64
+	chains := []struct {
+		name    string
+		chainID valueobject.ChainID
+		builder bool
 	}{
-		{"storageHookBaseIn", cur.storageHookBaseIn},
-		{"storageHookQuoteIn", cur.storageHookQuoteIn},
-		{"storagePastBaseIn", cur.storagePastBaseIn},
-		{"storagePastQuoteIn", cur.storagePastQuoteIn},
-		{"builderHookBaseIn", cur.builderHookBaseIn},
-		{"builderHookQuoteIn", cur.builderHookQuoteIn},
-		{"builderPastBaseIn", cur.builderPastBaseIn},
-		{"builderPastQuoteIn", cur.builderPastQuoteIn},
-		{"gasFeeDoor", gasFeeDoor},
-	}
-	for _, c := range classes {
-		assert.Positive(t, c.gas, "release blocker: %s is unmeasured (%d)", c.name, c.gas)
+		{"Ethereum", valueobject.ChainIDEthereum, true},
+		{"Base", valueobject.ChainIDBase, false},
+		{"BNB Chain", valueobject.ChainIDBSC, true},
+		{"Arbitrum One", valueobject.ChainIDArbitrumOne, false},
+		{"Robinhood Chain", valueobject.ChainIDRobinhood, false},
 	}
 
-	for _, builder := range []bool{false, true} {
+	for _, ch := range chains {
+		cur, hasCur := classGasByChainVersion[classGasKey{chainID: ch.chainID, poolCodeVersion: poolCodeVersionCurrent}]
+		require.True(t, hasCur, "release blocker: classGasByChainVersion missing %s (chain %d, poolCodeVersion %d)",
+			ch.name, ch.chainID, poolCodeVersionCurrent)
+
+		for _, c := range []struct {
+			name string
+			gas  int64
+		}{
+			{"hookBaseIn", cur.hookBaseIn},
+			{"hookQuoteIn", cur.hookQuoteIn},
+			{"pastBaseIn", cur.pastBaseIn},
+			{"pastQuoteIn", cur.pastQuoteIn},
+		} {
+			assert.Positive(t, c.gas, "release blocker: %s %s is unmeasured (%d)", ch.name, c.name, c.gas)
+		}
+
 		for _, past := range []bool{false, true} {
-			baseIn, quoteIn, ok := gasOfClass(poolCodeVersionCurrent, builder, past)
-			assert.True(t, ok, "release blocker: gasOfClass(ver=%d, builder=%v, past=%v) is unmeasured",
-				poolCodeVersionCurrent, builder, past)
-			assert.Positive(t, baseIn, "release blocker: gasOfClass(ver=%d, builder=%v, past=%v) baseIn <= 0",
-				poolCodeVersionCurrent, builder, past)
-			assert.Positive(t, quoteIn, "release blocker: gasOfClass(ver=%d, builder=%v, past=%v) quoteIn <= 0",
-				poolCodeVersionCurrent, builder, past)
+			baseIn, quoteIn, ok := gasOfClass(ch.chainID, poolCodeVersionCurrent, ch.builder, past)
+			assert.True(t, ok, "release blocker: gasOfClass(chain=%s, ver=%d, builder=%v, past=%v) is unmeasured",
+				ch.name, poolCodeVersionCurrent, ch.builder, past)
+			assert.Positive(t, baseIn, "release blocker: gasOfClass(chain=%s, ver=%d, builder=%v, past=%v) baseIn <= 0",
+				ch.name, poolCodeVersionCurrent, ch.builder, past)
+			assert.Positive(t, quoteIn, "release blocker: gasOfClass(chain=%s, ver=%d, builder=%v, past=%v) quoteIn <= 0",
+				ch.name, poolCodeVersionCurrent, ch.builder, past)
+
+			_, _, mismatchOK := gasOfClass(ch.chainID, poolCodeVersionCurrent, !ch.builder, past)
+			assert.False(t, mismatchOK, "build-kind mismatch on %s must fail closed", ch.name)
+
 			for _, unknown := range []uint32{0, poolCodeVersionCurrent + 1, 999} {
-				_, _, uok := gasOfClass(unknown, builder, past)
-				assert.False(t, uok, "unknown poolCodeVersion=%d must fail closed", unknown)
+				_, _, uok := gasOfClass(ch.chainID, unknown, ch.builder, past)
+				assert.False(t, uok, "unknown poolCodeVersion=%d on %s must fail closed", unknown, ch.name)
 			}
 		}
 	}
+	assert.Positive(t, gasFeeDoor, "release blocker: gasFeeDoor is unmeasured (%d)", gasFeeDoor)
 
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)

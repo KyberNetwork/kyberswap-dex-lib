@@ -116,15 +116,17 @@ func (h *codeHashes) cell(ctx context.Context, f Front, builder bool) (common.Ha
 }
 
 // builderCellHashes and storageCellHashes are the desk code hashes (CELL_CODEHASH) of the fronts this source reads,
-// split by build kind: builder-chain desks (Ethereum, BNB Chain) and storage-chain packed desks (Base). Every upgrade
-// of a front keeps its answer (the front refuses one to a build of another desk code hash), so the hash a front
-// answers once names its layout for good.
+// split by build kind: builder-chain desks (Ethereum, BNB Chain) and storage-chain packed desks (Base, Arbitrum One,
+// Robinhood Chain). Every upgrade of a front keeps its answer (the front refuses one to a build of another desk code
+// hash), so the hash a front answers once names its layout for good. The storage packed-desk code hash below
+// (0xade6bed4...aef0) is provisional and to be confirmed on-chain once the Base, Arbitrum One, and Robinhood Chain
+// storage fronts deploy.
 var (
 	builderCellHashes = map[common.Hash]bool{
 		common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07"): true,
 	}
 	storageCellHashes = map[common.Hash]bool{
-		common.HexToHash("0xa271c3b5fd9cd3f417cc5110458bbb7b88876cd9dd3df8ec47d01d98192b9da6"): true,
+		common.HexToHash("0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0"): true,
 	}
 )
 

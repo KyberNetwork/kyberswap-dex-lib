@@ -615,12 +615,13 @@ func TestEventParserOnABuilderChain(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {storagePush, post}}, got)
 }
 
-// A listing of a class with no measured figure (one reading no price source) is quoted only where its front's config
-// names its own gas: then its state carries the figures, and its pool's meta names the front as the one contract the
-// adapter approves.
+// A listing of a class with no measured figure (including poolCodeVersion() == 5 until standalone whole-transaction
+// executor measurements exist) is quoted only where its front's config names its own gas: then its state carries the
+// figures, and its pool's meta names the front as the one contract the adapter approves.
 func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
-	track := func(g ...ListingGas) entity.Pool {
+	track := func(ver uint32, g ...ListingGas) entity.Pool {
 		chain := ethChain()
+		chain.poolCodeVersion = ver
 		n := builderNode(t, chain, 1234)
 		st := newStateServer(t)
 		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
@@ -630,14 +631,17 @@ func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
 	}
 	own := ListingGas{Listing: 1, BaseIn: 141_000, QuoteIn: 133_000}
 
-	dark := track()
+	// Current poolCodeVersion() == 5 has no published class figure yet, so without explicit ListingGas it stays unquoted.
+	dark := track(poolCodeVersionCurrent)
 	e := extraOf(t, dark)
 	assert.Empty(t, e.Ladders[0], "no figure, none of its own: not quoted")
 	assert.Empty(t, e.Ladders[1])
+	assert.True(t, e.Idle)
 	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: dark})
 	require.NoError(t, err, "an empty pool")
 
-	lit := track(own)
+	// With explicit Front.ListingGas, the listing quotes using its own figures.
+	lit := track(poolCodeVersionCurrent, own)
 	e = extraOf(t, lit)
 	require.NotEmpty(t, e.Ladders[0])
 	require.NotNil(t, e.Gas)
@@ -654,7 +658,6 @@ func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
 	meta := sim.GetMetaInfo("", "").(PoolMeta)
 	assert.Equal(t, uint32(1), meta.Listing)
 	assert.Equal(t, hexutil.Encode(testFront[:]), meta.ApprovalAddress, "the front is the one contract approved")
-
 }
 
 // A pool that holds none of a token: the state says so (Extra.NoneHeld, from the pool's balance read, never from the

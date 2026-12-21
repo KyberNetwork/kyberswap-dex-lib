@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // PoolSimulator quotes one listing door from the ladders its tracker sampled at one block (curve).
@@ -97,8 +98,8 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, err
 	}
 	// a listing's gas: its own figures where its front's config names them (Extra.Gas), its credit figures where it
-	// has a credit mode (below), else its class's (keyed on the pool's on-chain poolCodeVersion())
-	baseIn, quoteIn, ok := gasOfClass(extra.PoolCodeVersion, extra.Builder, extra.Past)
+	// has a credit mode (below), else its class's (keyed on chain and the pool's on-chain poolCodeVersion())
+	baseIn, quoteIn, ok := gasOfClass(extra.ChainID, extra.PoolCodeVersion, extra.Builder, extra.Past)
 	if g := extra.Gas; g != nil {
 		if g[0] <= 0 || g[1] <= 0 {
 			return nil, ErrInvalidState
@@ -415,25 +416,24 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	}
 }
 
-// gasOfClass is a listing's class figures, keyed on its pool's on-chain poolCodeVersion(), its front's build
-// (builder: read through /state), and whether its pair is past its pool's hook pair: ok only where the pool version
-// is known and both figures were measured (constant.go). Fails closed: an unknown or unread (0) poolCodeVersion, or
-// any unmeasured class, returns ok=false, so the listing is quoted only with figures of its own (Front.ListingGas,
-// Front.CreditListings).
-func gasOfClass(poolCodeVersion uint32, builder, past bool) (baseIn, quoteIn int64, ok bool) {
-	t, known := classGasByPoolVersion[poolCodeVersion]
+// gasOfClass is a listing's class figures, keyed on its chain, its pool's on-chain poolCodeVersion(), its front's
+// build (builder: read through /state), and whether its pair is past its pool's hook pair: ok only where builder
+// matches the chain's build kind (builderChains), the (chain, poolCodeVersion) pair is known, and both figures were
+// measured (constant.go). Fails closed: an unknown or unread (0) poolCodeVersion, a build-kind mismatch, or any
+// unmeasured chain or class (currently all five chains until standalone whole-transaction executor measurements exist)
+// returns ok=false, so a listing is quoted only with figures of its own (Front.ListingGas, Front.CreditListings).
+func gasOfClass(chainID valueobject.ChainID, poolCodeVersion uint32, builder, past bool) (baseIn, quoteIn int64, ok bool) {
+	if builder != builderChains[chainID] {
+		return 0, 0, false
+	}
+	t, known := classGasByChainVersion[classGasKey{chainID: chainID, poolCodeVersion: poolCodeVersion}]
 	if !known {
 		return 0, 0, false
 	}
-	switch {
-	case builder && past:
-		baseIn, quoteIn = t.builderPastBaseIn, t.builderPastQuoteIn
-	case builder:
-		baseIn, quoteIn = t.builderHookBaseIn, t.builderHookQuoteIn
-	case past:
-		baseIn, quoteIn = t.storagePastBaseIn, t.storagePastQuoteIn
-	default:
-		baseIn, quoteIn = t.storageHookBaseIn, t.storageHookQuoteIn
+	if past {
+		baseIn, quoteIn = t.pastBaseIn, t.pastQuoteIn
+	} else {
+		baseIn, quoteIn = t.hookBaseIn, t.hookQuoteIn
 	}
 	return baseIn, quoteIn, baseIn > 0 && quoteIn > 0
 }
