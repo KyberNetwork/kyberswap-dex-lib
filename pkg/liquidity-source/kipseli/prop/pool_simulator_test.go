@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 const (
@@ -61,6 +62,61 @@ func calcOut(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountI
 		return nil, err
 	}
 	return res.TokenAmountOut.Amount.ToBig(), nil
+}
+
+func TestPoolSimulator_GasByChain(t *testing.T) {
+	ladders := [2][]ladder.Point{
+		{{1e18, 3000e6}},
+		{{3000e6, 1e18}},
+	}
+	extraBytes, err := json.Marshal(Extra{Ladders: ladders})
+	require.NoError(t, err)
+	staticBytes, err := json.Marshal(StaticExtra{RouterAddress: "0x5cdbe59400cc2efdcc2b54acca4a99fe00dd588c"})
+	require.NoError(t, err)
+
+	p := entity.Pool{
+		Address:  "kipseli-prop_" + testWETH + "_" + testUSDC,
+		Exchange: DexType,
+		Type:     DexType,
+		Tokens: []*entity.PoolToken{
+			{Address: testWETH, Decimals: 18, Swappable: true},
+			{Address: testUSDC, Decimals: 6, Swappable: true},
+		},
+		Reserves:    entity.PoolReserves{"9000000000000000000", "30000000000"},
+		Extra:       string(extraBytes),
+		StaticExtra: string(staticBytes),
+		Timestamp:   time.Now().Unix(),
+	}
+
+	cases := []struct {
+		name    string
+		chainID valueobject.ChainID
+		wantGas int64
+	}{
+		{name: "ethereum", chainID: valueobject.ChainIDEthereum, wantGas: defaultGasByChain[valueobject.ChainIDEthereum]},
+		{name: "base", chainID: valueobject.ChainIDBase, wantGas: defaultGas},
+		{name: "other chain fallback", chainID: valueobject.ChainIDArbitrumOne, wantGas: defaultGas},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sim, err := NewPoolSimulator(pool.FactoryParams{
+				EntityPool: p,
+				ChainID:    tc.chainID,
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantGas, sim.Gas)
+
+			limit := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit()))
+			res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: testWETH, Amount: *uint256.NewInt(1e18)},
+				TokenOut:      testUSDC,
+				Limit:         limit,
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantGas, res.Gas)
+		})
+	}
 }
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {

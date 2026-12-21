@@ -30,7 +30,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	if err != nil {
 		return nil, err
 	}
-	base.Gas = defaultGas
+	base.Gas = lo.ValueOr(defaultGasByChain, params.ChainID, defaultGas)
 
 	var staticExtra StaticExtra
 	if err := json.Unmarshal([]byte(ep.StaticExtra), &staticExtra); err != nil {
