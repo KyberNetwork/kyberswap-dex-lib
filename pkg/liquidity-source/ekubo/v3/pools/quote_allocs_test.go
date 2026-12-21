@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestQuoteAllocs pins the heap allocations of Quote and of the amount-out quoter, summed over random pools both
@@ -18,10 +20,10 @@ func TestQuoteAllocs(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		cp, _ := randomAmtOutQuoterPool(rng)
 		for _, isToken1 := range []bool{false, true} {
-			plain += testing.AllocsPerRun(20, func() { _, _ = cp.Quote(amount, isToken1) })
+			plain += testutil.Allocs(20, func() { _, _ = cp.Quote(amount, isToken1) })
 			q := NewConcentratedSwapCheckpoints(cp, isToken1)
 			_, _ = q.Quote(amount) // the walk
-			quoted += testing.AllocsPerRun(20, func() { _, _ = q.Quote(amount) })
+			quoted += testutil.Allocs(20, func() { _, _ = q.Quote(amount) })
 		}
 	}
 	if plain > maxQuote || quoted > maxQuoter {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestCalcAmountOutAllocs pins CalcAmountOut's heap allocations, summed over random pools both ways: the swap's
@@ -21,7 +22,7 @@ func TestCalcAmountOutAllocs(t *testing.T) {
 		for _, in := range []string{"a", "b"} {
 			param := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
 				TokenOut: map[string]string{"a": "b", "b": "a"}[in]}
-			total += testing.AllocsPerRun(20, func() { _, _ = p.CalcAmountOut(param) })
+			total += testutil.Allocs(20, func() { _, _ = p.CalcAmountOut(param) })
 		}
 	}
 	if total > maxAllocs {
