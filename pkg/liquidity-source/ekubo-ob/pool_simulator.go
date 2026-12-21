@@ -23,7 +23,7 @@ var (
 
 // PoolSimulator simulates Ekubo's on-chain LimitOrders._take to the wei in pure uint256 math.
 // Asks and bids slices are immutable for a tracked snapshot; UpdateState advances value-typed
-// (askIndex, askSpent, bidIndex, bidSpent, reserves) cursors, making CloneState zero-allocation
+// (askIndex, askSpent, bidIndex, bidSpent, reserves) cursors, making CloneState a shallow copy
 // and concurrency-safe without shared mutable integer pointers.
 type PoolSimulator struct {
 	pool.Pool
@@ -57,7 +57,7 @@ type sideFillOutcome struct {
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	ep := params.EntityPool
-	if len(ep.Tokens) != 2 || ep.Tokens[0] == nil || ep.Tokens[1] == nil {
+	if len(ep.Tokens) != 2 || ep.Tokens[0] == nil || ep.Tokens[1] == nil || strings.EqualFold(ep.Tokens[0].Address, ep.Tokens[1].Address) {
 		return nil, ErrInvalidPool
 	}
 
@@ -69,12 +69,19 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, ErrInvalidPool
 	}
 
-	// Honour FactoryOpts.StaleCheck when an explicit maxAgeSec is configured; skip age gating when
-	// StaleCheck is false (liquidity indexer) or when maxAgeSec == 0 (event-tracked GTC book).
-	if params.Opts.StaleCheck && staticExtra.MaxAgeSec > 0 {
-		if ep.Timestamp <= 0 || time.Since(time.Unix(ep.Timestamp, 0)) > time.Duration(staticExtra.MaxAgeSec)*time.Second {
-			return nil, ErrStaleState
+	if params.ChainID != 0 && !IsSupportedChain(params.ChainID) {
+		return nil, ErrUnsupportedChain
+	}
+	for i, raw := range []string{staticExtra.Token0, staticExtra.Token1} {
+		if params.ChainID == 0 && valueobject.IsZero(raw) {
+			continue // Only an explicit chain identifies the wrapped native token.
 		}
+		if !strings.EqualFold(ep.Tokens[i].Address, valueobject.ZeroToWrappedLower(raw, params.ChainID)) {
+			return nil, ErrInvalidPool
+		}
+	}
+	if params.Opts.StaleCheck && (ep.Timestamp <= 0 || time.Now().Unix()-ep.Timestamp > maxAgeSeconds(staticExtra.MaxAgeSec)) {
+		return nil, ErrStaleState
 	}
 
 	var extra Extra
@@ -187,7 +194,6 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}
 
 	var remainingIn *pool.TokenAmt
-	allowPartial := false
 	if outcome.consumed.Lt(amountIn) {
 		var rem uint256.Int
 		rem.Sub(amountIn, &outcome.consumed)
@@ -195,7 +201,6 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 			Token:  params.TokenAmountIn.Token,
 			Amount: rem,
 		}
-		allowPartial = true
 	}
 
 	return &pool.CalcAmtOutResult{
@@ -206,15 +211,17 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 		RemainingTokenAmountIn: remainingIn,
 		Gas:                    EstimateTakeGas(outcome.exhaustedLevels, outcome.extraBitmapWords),
 		SwapInfo: SwapInfo{
-			Forwardee:        p.LimitOrders,
-			Token0:           p.Token0,
-			Token1:           p.Token1,
-			IsToken1:         isToken1,
-			IsExactOut:       false,
-			StartLevel:       outcome.startLevel,
-			LimitLevel:       outcome.limitLevel,
-			AllowPartial:     allowPartial,
-			ConsumeAll:       !allowPartial,
+			Forwardee:  p.LimitOrders,
+			Token0:     p.Token0,
+			Token1:     p.Token1,
+			IsToken1:   isToken1,
+			IsExactOut: false,
+			StartLevel: outcome.startLevel,
+			LimitLevel: outcome.limitLevel,
+			// Kyber splits the remainder off-chain. Execute only the allocated
+			// input and reject short fills, including in a multi-hop route.
+			AllowPartial:     false,
+			ConsumeAll:       true,
 			ConsumedAmount:   outcome.consumed,
 			NetCostAmount:    outcome.netCost,
 			bookSideIsToken1: bookSideIsToken1,
@@ -278,42 +285,25 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	totalRemaining.Add(&totalRemaining, &limitRemaining)
 
 	var remainingOut *pool.TokenAmt
-	allowPartial := false
 	if !totalRemaining.IsZero() {
-		remainingOut = &pool.TokenAmt{
-			Token:  params.TokenAmountOut.Token,
-			Amount: totalRemaining,
-		}
-		allowPartial = true
+		remainingOut = &pool.TokenAmt{Token: params.TokenAmountOut.Token, Amount: totalRemaining}
 	}
 
-	// Under exact-in execution (Kyber's standard router path), isToken1 is whether tokenIn is token1.
-	isToken1In := idxIn == 1
-
+	// Kyber executes exact-in. At prices below one, a single input unit may
+	// buy more than requested. Use the executed amount for inventory, limits
+	// and gas so subsequent splits cannot spend the same liquidity twice.
+	input := &pool.TokenAmt{Token: params.TokenIn, Amount: outcome.calculated}
+	execution, err := p.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: *input, TokenOut: params.TokenAmountOut.Token, Limit: params.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &pool.CalcAmtInResult{
-		TokenAmountIn: &pool.TokenAmt{
-			Token:  params.TokenIn,
-			Amount: outcome.calculated,
-		},
+		TokenAmountIn:           input,
 		RemainingTokenAmountOut: remainingOut,
-		Gas:                     EstimateTakeGas(outcome.exhaustedLevels, outcome.extraBitmapWords),
-		SwapInfo: SwapInfo{
-			Forwardee:        p.LimitOrders,
-			Token0:           p.Token0,
-			Token1:           p.Token1,
-			IsToken1:         isToken1In,
-			IsExactOut:       false,
-			StartLevel:       outcome.startLevel,
-			LimitLevel:       outcome.limitLevel,
-			AllowPartial:     false,
-			ConsumeAll:       !allowPartial,
-			ConsumedAmount:   outcome.calculated,
-			NetCostAmount:    outcome.calculated,
-			bookSideIsToken1: bookSideIsToken1,
-			nextIndex:        outcome.nextIndex,
-			nextSpent:        outcome.nextSpent,
-			filledOut:        outcome.consumed,
-		},
+		Gas:                     execution.Gas,
+		SwapInfo:                execution.SwapInfo,
 	}, nil
 }
 

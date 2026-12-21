@@ -36,7 +36,7 @@ func PackTakeParameters(
 	}
 	if amount.IsZero() {
 		if isExactOut {
-			return out, ErrAmountOverflow
+			return out, ErrZeroAmount
 		}
 	} else if isExactOut {
 		// Exact-out negative int128 allows magnitudes up to 2^127 (int128.min), though Core debt bounds calculated <= 2^127 - 1.
@@ -128,6 +128,9 @@ func EncodeYulRouterHop(info SwapInfo) ([68]byte, error) {
 		return hop, ErrInvalidLevel
 	}
 
+	if info.AllowPartial && info.ConsumedAmount.IsZero() {
+		return hop, ErrZeroAmount
+	}
 	increasing := info.IsExactOut != info.IsToken1
 	if !info.ConsumedAmount.IsZero() {
 		if (increasing && info.StartLevel > info.LimitLevel) || (!increasing && info.StartLevel < info.LimitLevel) {

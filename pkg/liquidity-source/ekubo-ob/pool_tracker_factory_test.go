@@ -310,11 +310,26 @@ func TestPoolTracker_PinnedSnapshotLogsReorgAndTruncation(t *testing.T) {
 	require.Equal(t, uint64(26_674_532), reorgRecovered.BlockNumber)
 	require.Equal(t, "1500000000000000", reorgRecovered.Reserves[0])
 
-	// 5. ResetPoolState clears Extra and forces next update onto RPC.
+	// 5. A reset requires a replacement snapshot at least as recent as the last reset request.
 	resetPool, ok := tracker.ResetPoolState(reorgRecovered, 26_674_532)
 	require.True(t, ok)
-	require.Equal(t, "{}", resetPool.Extra)
+	require.JSONEq(t, `{"resetDue":26674532}`, resetPool.Extra)
 	require.Zero(t, resetPool.BlockNumber)
+
+	resetPool, ok = tracker.ResetPoolState(resetPool, 26_674_531)
+	require.True(t, ok)
+	stub.At(26_674_531, 1_797_804_988)
+	_, err = tracker.GetNewPoolState(t.Context(), resetPool, pool.GetNewPoolStateParams{})
+	require.ErrorIs(t, err, ErrUnpinnedBlock)
+	stub.At(26_674_532, 1_797_805_000)
+	restored, err := tracker.GetNewPoolState(t.Context(), resetPool, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	require.Equal(t, tracked.Extra, restored.Extra)
+
+	// A mismatching log forces a full refresh, which cannot silently miss that log.
+	badLog := types.Log{Address: loAddr, Data: []byte{1}, BlockNumber: 26_674_533}
+	_, err = tracker.GetNewPoolState(t.Context(), tracked, pool.GetNewPoolStateParams{Logs: []types.Log{badLog}})
+	require.ErrorIs(t, err, ErrUnpinnedBlock)
 
 	// 6. Truncation check: MaxLevelsPerSide=1 marks AsksTruncated=true when >1 ask levels exist.
 	truncStub := testutil.NewMulticallStub(t, func(_ common.Address, callData []byte) (bool, []byte) {
@@ -350,4 +365,75 @@ func TestPoolTracker_PinnedSnapshotLogsReorgAndTruncation(t *testing.T) {
 	require.False(t, truncExtra.BidsTruncated)
 	require.Len(t, truncExtra.Asks, 1)
 	require.Equal(t, "100", truncState.Reserves[0])
+}
+
+func TestTrackerAdvancesOnlyOnMatchingNewLogs(t *testing.T) {
+	t.Parallel()
+	cfg := validMainnetConfig()
+	cfg.MaxLevelsPerSide = 1
+	lo := common.HexToAddress(cfg.LimitOrders)
+	usdc := common.HexToAddress(mainnetUSDCAddr)
+	tr, err := NewPoolTracker(&cfg, nil)
+	require.NoError(t, err)
+	seed, err := buildBookEntityPool(&cfg, lo, common.Address{}, usdc, 123)
+	require.NoError(t, err)
+	seed.Extra = `{"tracked":true}`
+	seed.BlockNumber = 100
+	require.Zero(t, tr.NextUpdateAt(*seed))
+
+	place := types.Log{Address: lo, Data: hexutil.MustDecode(mainnetPlaceLogHex), BlockNumber: 101, Index: 3}
+	other := place
+	other.Data = bytes.Clone(place.Data)
+	other.Data[59] ^= 1 // a different token1 on the same singleton
+	other.BlockNumber = 110
+	got, err := tr.GetNewPoolState(t.Context(), *seed, pool.GetNewPoolStateParams{Logs: []types.Log{other, place, place}})
+	require.NoError(t, err)
+	require.Equal(t, uint64(101), got.BlockNumber)
+	require.Equal(t, "1500000000000000", got.Reserves[0])
+	require.Greater(t, tr.NextUpdateAt(got), got.Timestamp)
+	got.Timestamp = 123
+	unchanged, err := tr.GetNewPoolState(t.Context(), got, pool.GetNewPoolStateParams{Logs: []types.Log{place, other}})
+	require.NoError(t, err)
+	require.Equal(t, got, unchanged)
+
+	better := place
+	better.BlockNumber = 102
+	better.Data = bytes.Clone(place.Data)
+	encodeInt24(better.Data[107:110], -204356)
+	capped, err := tr.GetNewPoolState(t.Context(), got, pool.GetNewPoolStateParams{Logs: []types.Log{better}})
+	require.NoError(t, err)
+	var after Extra
+	require.NoError(t, json.Unmarshal([]byte(capped.Extra), &after))
+	require.True(t, after.AsksTruncated)
+	require.Len(t, after.Asks, 1)
+	require.Equal(t, int32(-204356), after.Asks[0].Level)
+	require.Equal(t, "1500000000000000", capped.Reserves[0])
+}
+
+func TestConfigAndFactoryRejectUnrouteableBooks(t *testing.T) {
+	t.Parallel()
+	cfg := validMainnetConfig()
+	cfg.MaxLevelsPerSide = ^uint64(0)
+	require.ErrorIs(t, cfg.validate(), ErrInvalidConfig)
+	cfg.MaxLevelsPerSide = 0
+	cfg.Pairs = []PairConfig{{TokenA: valueobject.NativeAddress, TokenB: mainnetWETHAddr}}
+	require.ErrorIs(t, cfg.validate(), ErrInvalidConfig)
+	cfg.Pairs = nil
+	factory, err := NewPoolFactory(poolfactory.PoolsDecoderParams[Config]{Cfg: &cfg})
+	require.NoError(t, err)
+	lg := types.Log{Address: common.HexToAddress(cfg.LimitOrders), Data: hexutil.MustDecode(mainnetPlaceLogHex)}
+	invalid := []types.Log{lg, lg, lg, lg}
+	invalid[0].Removed = true
+	invalid[1].Address = common.Address{}
+	invalid[2].Topics = []common.Hash{{}}
+	invalid[3].Data = bytes.Clone(lg.Data)
+	copy(invalid[3].Data[40:60], common.HexToAddress(mainnetWETHAddr).Bytes())
+	for _, event := range invalid {
+		result, err := factory.DecodePoolCreated(event)
+		require.NoError(t, err)
+		require.Nil(t, result)
+	}
+	lg.Data = lg.Data[:64]
+	_, err = factory.DecodePoolCreated(lg)
+	require.ErrorIs(t, err, ErrInvalidLog)
 }

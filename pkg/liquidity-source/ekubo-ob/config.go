@@ -1,11 +1,15 @@
 package ekuboob
 
 import (
+	"bytes"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
+	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -76,12 +80,21 @@ func (c *Config) validate() error {
 	if c.Core == c.LimitOrders || c.LimitOrders == c.DataFetcher || c.Core == c.DataFetcher {
 		return fmt.Errorf("%w: contract addresses must be distinct", ErrInvalidConfig)
 	}
-	if c.MaxAgeSec < 0 {
+	// Each depth query asks for one extra row to detect truncation. Bound the
+	// memory and gas of a dense window as well as the size of persisted books.
+	if c.MaxLevelsPerSide > 1024 {
+		return fmt.Errorf("%w: maxLevelsPerSide=%d exceeds 1024", ErrInvalidConfig, c.MaxLevelsPerSide)
+	}
+	if c.MaxAgeSec < 0 || c.MaxAgeSec > math.MaxInt64/int64(time.Second) {
 		return fmt.Errorf("%w: maxAgeSec=%d", ErrInvalidConfig, c.MaxAgeSec)
 	}
 	for i, pair := range c.Pairs {
-		if _, _, err := normalizeBookPair(pair.TokenA, pair.TokenB); err != nil {
+		a, b, err := normalizeBookPair(pair.TokenA, pair.TokenB)
+		if err != nil {
 			return fmt.Errorf("%w: pairs[%d]: %v", ErrInvalidConfig, i, err)
+		}
+		if sameGraphToken(a, b, c.ChainID) {
+			return fmt.Errorf("%w: pairs[%d] connects a native token to its wrapper", ErrInvalidConfig, i)
 		}
 	}
 	return nil
@@ -125,13 +138,16 @@ func parseBookToken(raw string) (common.Address, error) {
 }
 
 func compareAddress(a, b common.Address) int {
-	for i := range len(a) {
-		if a[i] < b[i] {
-			return -1
-		}
-		if a[i] > b[i] {
-			return 1
-		}
+	return bytes.Compare(a[:], b[:])
+}
+
+func sameGraphToken(a, b common.Address, chain valueobject.ChainID) bool {
+	return a == (common.Address{}) && b == common.HexToAddress(valueobject.WrappedNativeMap[chain])
+}
+
+func maxAgeSeconds(seconds int64) int64 {
+	if seconds == 0 {
+		return int64(orderbook.MaxAge / time.Second)
 	}
-	return 0
+	return seconds
 }

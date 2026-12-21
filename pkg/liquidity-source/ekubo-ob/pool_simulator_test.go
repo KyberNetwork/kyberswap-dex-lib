@@ -802,7 +802,8 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 				info := res.SwapInfo.(ekuboob.SwapInfo)
 				require.Equal(t, tc.expectedStartLevel, info.StartLevel)
 				require.Equal(t, tc.expectedLimitLevel, info.LimitLevel)
-				require.Equal(t, tc.expectedPartial, info.AllowPartial)
+				require.False(t, info.AllowPartial)
+				require.True(t, info.ConsumeAll)
 				hop, err := ekuboob.EncodeYulRouterHop(info)
 				require.NoError(t, err)
 				require.Equal(t, ekuboob.YulRouterHopTypeLimitOrders, hop[0])
@@ -818,7 +819,8 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 				info := res.SwapInfo.(ekuboob.SwapInfo)
 				require.Equal(t, tc.expectedStartLevel, info.StartLevel)
 				require.Equal(t, tc.expectedLimitLevel, info.LimitLevel)
-				require.Equal(t, tc.expectedPartial, info.AllowPartial)
+				require.False(t, info.AllowPartial)
+				require.True(t, info.ConsumeAll)
 				require.Equal(t, tc.expectedConsumed, info.ConsumedAmount.Dec())
 
 				if tc.expectedPartial {
@@ -873,4 +875,77 @@ func BenchmarkPoolSimulator_CalcAmtOutAndCloneState(b *testing.B) {
 			SwapInfo:       out.SwapInfo,
 		})
 	}
+}
+
+func TestExactInExecutionOfInverseQuote(t *testing.T) {
+	t.Parallel()
+
+	// One micro-USDC buys 749929516 wei at the historical ETH ask. Quoting
+	// a single wei and then executing the required input consumes all of it.
+	ep := makeEntityPool(t, testZero, testUSDC, ekuboob.Extra{
+		Tracked: true, Asks: []ekuboob.Level{{Level: -204355, Depth: uint256.NewInt(749929516)}},
+	}, 26674532, 0, time.Now().Unix())
+	s, err := ekuboob.NewPoolSimulator(pool.FactoryParams{EntityPool: ep, ChainID: valueobject.ChainIDEthereum})
+	require.NoError(t, err)
+	request := pool.CalcAmtInParams{TokenIn: testUSDC, TokenAmountOut: pool.TokenAmt{Token: testWETH, Amount: *uint256.NewInt(1)}}
+	inv, err := s.CalcAmtIn(request)
+	require.NoError(t, err)
+	require.Equal(t, "1", inv.TokenAmountIn.Amount.Dec())
+	require.Nil(t, inv.RemainingTokenAmountOut)
+	forward, err := s.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: *inv.TokenAmountIn, TokenOut: testWETH})
+	require.NoError(t, err)
+	require.Equal(t, "749929516", forward.TokenAmountOut.Amount.Dec())
+	require.Equal(t, forward.SwapInfo, inv.SwapInfo)
+	require.Equal(t, forward.Gas, inv.Gas)
+
+	request.Limit = swaplimit.NewInventory(ekuboob.DexType, map[string]*uint256.Int{testWETH: uint256.NewInt(1)})
+	_, err = s.CalcAmtIn(request)
+	require.ErrorIs(t, err, ekuboob.ErrSwapLimitExceeded)
+
+	s.UpdateState(pool.UpdateStateParams{SwapInfo: inv.SwapInfo})
+	require.Empty(t, s.CanSwapFrom(testUSDC))
+	require.True(t, s.GetReserves()[0].IsZero())
+}
+
+func TestRemainderStaysOutsideStrictHop(t *testing.T) {
+	t.Parallel()
+	ep := makeEntityPool(t, testTokenA, testTokenB, ekuboob.Extra{
+		Tracked: true, Asks: []ekuboob.Level{{Level: 0, Depth: uint256.NewInt(20)}},
+	}, 1, 0, time.Now().Unix())
+	s, err := ekuboob.NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
+	require.NoError(t, err)
+	inv, err := s.CalcAmtIn(pool.CalcAmtInParams{
+		TokenIn: testTokenB, TokenAmountOut: pool.TokenAmt{Token: testTokenA, Amount: *uint256.NewInt(24)},
+		Limit: swaplimit.NewInventory(ekuboob.DexType, map[string]*uint256.Int{testTokenA: uint256.NewInt(10)}),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "14", inv.RemainingTokenAmountOut.Amount.Dec())
+	require.Equal(t, "10", inv.TokenAmountIn.Amount.Dec())
+	fwd, err := s.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: testTokenB, Amount: *uint256.NewInt(24)}, TokenOut: testTokenA,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "4", fwd.RemainingTokenAmountIn.Amount.Dec())
+	for _, v := range []any{inv.SwapInfo, fwd.SwapInfo} {
+		info := v.(ekuboob.SwapInfo)
+		require.False(t, info.AllowPartial)
+		require.True(t, info.ConsumeAll)
+		hop, err := ekuboob.EncodeYulRouterHop(info)
+		require.NoError(t, err)
+		require.Zero(t, hop[67])
+	}
+}
+
+func TestDefaultBookFreshnessAndTokenMapping(t *testing.T) {
+	t.Parallel()
+	ep := makeEntityPool(t, testZero, testUSDC, ekuboob.Extra{Tracked: true}, 1, 0, time.Now().Add(-2*time.Minute).Unix())
+	params := pool.FactoryParams{EntityPool: ep, ChainID: valueobject.ChainIDEthereum, Opts: pool.FactoryOpts{StaleCheck: true}}
+	_, err := ekuboob.NewPoolSimulator(params)
+	require.ErrorIs(t, err, ekuboob.ErrStaleState)
+	params.Opts.StaleCheck = false
+	_, err = ekuboob.NewPoolSimulator(params)
+	require.NoError(t, err)
+	params.EntityPool.Tokens[0].Address = testTokenB
+	_, err = ekuboob.NewPoolSimulator(params)
+	require.ErrorIs(t, err, ekuboob.ErrInvalidPool)
 }

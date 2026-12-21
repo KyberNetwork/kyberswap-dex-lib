@@ -36,6 +36,7 @@ type StaticExtra struct {
 
 // Extra holds the mutable tracked book depth snapshot.
 type Extra struct {
+	ResetDue      uint64  `json:"resetDue,omitempty"`
 	Tracked       bool    `json:"tracked"`
 	Asks          []Level `json:"asks,omitempty"`
 	Bids          []Level `json:"bids,omitempty"`

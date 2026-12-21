@@ -1,6 +1,8 @@
 package ekuboob
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"math/big"
@@ -27,6 +29,7 @@ var (
 	_ pool.IPoolTracker              = (*PoolTracker)(nil)
 	_ pool.IPoolTrackerWithOverrides = (*PoolTracker)(nil)
 	_ pool.IPoolTrackerWithReset     = (*PoolTracker)(nil)
+	_ pool.IPoolTrackerWithSchedule  = (*PoolTracker)(nil)
 )
 
 type PoolTracker struct {
@@ -70,9 +73,33 @@ func (t *PoolTracker) GetNewPoolStateWithOverrides(
 	}, params.Overrides)
 }
 
-// ResetPoolState drops incremental log-built depth so the next GetNewPoolState reads the book whole from RPC.
-func (t *PoolTracker) ResetPoolState(p entity.Pool, _ uint64) (entity.Pool, bool) {
-	p.Extra = "{}"
+// Refresh quiet, nonempty books before route finding rejects them for age.
+// Empty books are reactivated by the next placement.
+func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
+	if len(p.Reserves) != 2 || (p.Reserves[0] == "0" && p.Reserves[1] == "0") {
+		return 0
+	}
+	age := maxAgeSeconds(t.cfg.MaxAgeSec)
+	return p.Timestamp + age - age/4
+}
+
+// ResetPoolState preserves the height the replacement snapshot must reach,
+// even when several resets arrive before a successful refresh.
+func (t *PoolTracker) ResetPoolState(p entity.Pool, block uint64) (entity.Pool, bool) {
+	var due struct {
+		ResetDue uint64 `json:"resetDue"`
+	}
+	if p.Extra != "" {
+		if err := json.Unmarshal([]byte(p.Extra), &due); err != nil {
+			return p, false
+		}
+	}
+	due.ResetDue = max(block, due.ResetDue)
+	raw, err := json.Marshal(due)
+	if err != nil {
+		return p, false
+	}
+	p.Extra = string(raw)
 	p.Reserves = entity.PoolReserves{"0", "0"}
 	p.BlockNumber = 0
 	return p, true
@@ -94,6 +121,11 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
+	if common.HexToAddress(staticExtra.LimitOrders) != t.limitOrders ||
+		common.HexToAddress(staticExtra.Core) != common.HexToAddress(t.cfg.Core) ||
+		common.HexToAddress(staticExtra.DataFetcher) != common.HexToAddress(t.cfg.DataFetcher) {
+		return p, ErrInvalidConfig
+	}
 	var extra Extra
 	if p.Extra != "" {
 		if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
@@ -108,6 +140,9 @@ func (t *PoolTracker) getNewPoolState(
 		if err != nil {
 			lg.Warnf("incremental log update failed (%v), falling back to pinned RPC snapshot", err)
 			needRPC = true
+		} else if newBlock == blockNumber {
+			// A duplicate or unrelated log must not make stale state look fresh.
+			return p, nil
 		} else {
 			blockNumber = newBlock
 		}
@@ -117,7 +152,23 @@ func (t *PoolTracker) getNewPoolState(
 		if t.ethrpcClient == nil {
 			return p, fmt.Errorf("%w: nil ethrpcClient for RPC refresh", ErrInvalidConfig)
 		}
-		fetchedExtra, fetchedBlock, err := t.fetchBookSnapshot(ctx, &staticExtra, token0, token1, overrides)
+		due := extra.ResetDue
+		reorg := false
+		for i := range params.Logs {
+			l := &params.Logs[i]
+			if l.Address != t.limitOrders || len(l.Topics) != 0 {
+				continue
+			}
+			if l.Removed {
+				reorg = true
+				continue
+			}
+			due = max(due, l.BlockNumber)
+		}
+		if !reorg {
+			due = max(due, p.BlockNumber)
+		}
+		fetchedExtra, fetchedBlock, err := t.fetchBookSnapshot(ctx, &staticExtra, token0, token1, overrides, due)
 		if err != nil {
 			return p, err
 		}
@@ -146,55 +197,66 @@ func (t *PoolTracker) applyLogs(
 	currentBlock uint64,
 	token0, token1 common.Address,
 ) (uint64, error) {
-	for i := range rawLogs {
-		if rawLogs[i].Removed {
-			return 0, ErrReorg
-		}
-	}
-
 	logs := slices.Clone(rawLogs)
 	slices.SortFunc(logs, func(a, b types.Log) int {
-		if a.BlockNumber != b.BlockNumber {
-			if a.BlockNumber < b.BlockNumber {
-				return -1
-			}
-			return 1
+		if n := cmp.Compare(a.BlockNumber, b.BlockNumber); n != 0 {
+			return n
 		}
-		if a.Index < b.Index {
-			return -1
-		}
-		if a.Index > b.Index {
-			return 1
-		}
-		return 0
+		return cmp.Compare(a.Index, b.Index)
 	})
-
 	maxBlock := currentBlock
+	var prev *types.Log
 	for i := range logs {
 		lg := &logs[i]
-		// State at currentBlock already reflects all events up to and including currentBlock.
-		if lg.BlockNumber <= currentBlock {
-			continue
-		}
 		if lg.Address != t.limitOrders || len(lg.Topics) != 0 {
 			continue
 		}
+		if lg.Removed {
+			return 0, ErrReorg
+		}
+		// pool-service supplies complete blocks. A snapshot includes its block.
+		if lg.BlockNumber <= currentBlock {
+			continue
+		}
+		if prev != nil && prev.BlockNumber == lg.BlockNumber {
+			if prev.BlockHash != lg.BlockHash {
+				return 0, ErrReorg
+			}
+			if prev.Index == lg.Index {
+				if !bytes.Equal(prev.Data, lg.Data) {
+					return 0, ErrBookStateDrift
+				}
+				continue
+			}
+		}
+		prev = lg
 		parsed, err := ParseLimitOrdersLog(lg.Data)
 		if err != nil {
 			return 0, err
 		}
+		if parsed.Token0 != token0 || parsed.Token1 != token1 {
+			continue
+		}
 		if err := ApplyParsedLog(extra, token0, token1, parsed); err != nil {
 			return 0, err
 		}
-		if lg.BlockNumber > maxBlock {
-			maxBlock = lg.BlockNumber
+		// Keep the same bounded, best-price prefix as a snapshot.
+		n := t.cfg.maxLevelsPerSide()
+		if uint64(len(extra.Asks)) > n {
+			extra.Asks = extra.Asks[:n]
+			extra.AsksTruncated = true
 		}
+		if uint64(len(extra.Bids)) > n {
+			extra.Bids = extra.Bids[:n]
+			extra.BidsTruncated = true
+		}
+		maxBlock = lg.BlockNumber
 	}
 
 	return maxBlock, nil
 }
 
-// fetchBookSnapshot reads asks and bids across 3 bounded bitmap windows per side (~6.2M gas max per eth_call),
+// fetchBookSnapshot reads asks and bids across 3 bounded bitmap windows per side (~6.2M gas per empty window),
 // pinning every subsequent call to the exact block number returned by the first Multicall3.aggregate call
 // and validating that LIMIT_ORDERS() on the lens matches staticExtra.LimitOrders.
 func (t *PoolTracker) fetchBookSnapshot(
@@ -202,6 +264,7 @@ func (t *PoolTracker) fetchBookSnapshot(
 	staticExtra *StaticExtra,
 	token0, token1 common.Address,
 	overrides map[common.Address]gethclient.OverrideAccount,
+	due uint64,
 ) (Extra, uint64, error) {
 	maxLevels := t.cfg.maxLevelsPerSide()
 	expectedLimitOrders := common.HexToAddress(staticExtra.LimitOrders)
@@ -255,6 +318,9 @@ func (t *PoolTracker) fetchBookSnapshot(
 				return nil, false, fmt.Errorf("%w: missing multicall block number", ErrUnpinnedBlock)
 			}
 			if pinnedBlock == nil {
+				if resp.BlockNumber.Uint64() < due {
+					return nil, false, fmt.Errorf("%w: snapshot %s is behind required block %d", ErrUnpinnedBlock, resp.BlockNumber, due)
+				}
 				pinnedBlock = new(big.Int).Set(resp.BlockNumber)
 			} else if resp.BlockNumber.Cmp(pinnedBlock) != 0 {
 				return nil, false, fmt.Errorf("%w: got %s, pinned %s", ErrUnpinnedBlock, resp.BlockNumber, pinnedBlock)

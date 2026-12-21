@@ -57,7 +57,7 @@ func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	if parsed.Kind != LogKindSetBatch || !parsed.SetBatch.HasPlaced {
+	if parsed.Kind != LogKindSetBatch || !parsed.SetBatch.HasPlaced || sameGraphToken(parsed.Token0, parsed.Token1, f.cfg.ChainID) {
 		return nil, nil
 	}
 	return buildBookEntityPool(f.cfg, f.limitOrders, parsed.Token0, parsed.Token1, time.Now().Unix())
