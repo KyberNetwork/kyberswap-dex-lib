@@ -1,9 +1,13 @@
 package poolfactory
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
@@ -87,4 +91,67 @@ func TestFilterLogsBackfiller_Backfill_DoneShortCircuitsWithoutRPC(t *testing.T)
 	require.True(t, done)
 	require.Empty(t, pools)
 	require.Equal(t, doneMetadata, newMetadata)
+}
+
+type topiclessDecoder struct{}
+
+func (topiclessDecoder) IsEventSupported(topic common.Hash) bool {
+	return topic == (common.Hash{})
+}
+
+func (topiclessDecoder) DecodePoolCreated(l types.Log) (*entity.Pool, error) {
+	if len(l.Topics) != 0 || len(l.Data) == 0 {
+		return nil, nil
+	}
+	return &entity.Pool{Address: hexutil.Encode(l.Data)}, nil
+}
+
+// TestFilterLogsBackfiller_TopiclessLogsOptIn verifies that standard decoders continue to skip
+// topicless (LOG0) logs while decoders that explicitly opt into topic0 == common.Hash{} receive them.
+func TestFilterLogsBackfiller_TopiclessLogsOptIn(t *testing.T) {
+	factoryAddr := common.HexToAddress("0x4595274bb18aaa81fefcf9e4dbcb018dd0d4b05a")
+	logs := []types.Log{
+		{Address: factoryAddr, Topics: []common.Hash{}, Data: []byte{0xaa, 0xbb}, BlockNumber: 105},
+		{Address: factoryAddr, Topics: []common.Hash{common.HexToHash("0x9999")}, Data: []byte{0xcc}, BlockNumber: 106},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		reply := map[string]any{"jsonrpc": "2.0", "id": req.ID}
+		switch req.Method {
+		case "eth_blockNumber":
+			reply["result"] = hexutil.EncodeUint64(110)
+		case "eth_getLogs":
+			reply["result"] = logs
+		}
+		require.NoError(t, json.NewEncoder(w).Encode(reply))
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := BackfillConfig{
+		FactoryAddresses:     []common.Address{factoryAddr},
+		StartBlock:           100,
+		MaxBlockRangePerScan: 100,
+	}
+
+	// Standard decoder (IsEventSupported(common.Hash{}) == false) ignores LOG0 logs.
+	stdBackfiller, err := NewFilterLogsBackfiller(fakeDecoder{}, ethrpc.New(srv.URL), cfg)
+	require.NoError(t, err)
+	pools, _, done, err := stdBackfiller.Backfill(t.Context(), nil)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Empty(t, pools)
+
+	// Opt-in decoder receives LOG0 logs and ignores non-matching topic-bearing logs.
+	optInBackfiller, err := NewFilterLogsBackfiller(topiclessDecoder{}, ethrpc.New(srv.URL), cfg)
+	require.NoError(t, err)
+	pools, _, done, err = optInBackfiller.Backfill(t.Context(), nil)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Len(t, pools, 1)
+	require.Equal(t, "0xaabb", pools[0].Address)
 }
