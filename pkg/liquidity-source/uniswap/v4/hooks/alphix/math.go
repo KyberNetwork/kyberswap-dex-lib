@@ -105,12 +105,10 @@ func computeJitSwap(
 		sqrtPriceTargetX96 = sqrtPriceUpperX96
 	}
 
-	// If price is outside JIT range, JIT cannot contribute
-	if zeroForOne && sqrtPriceX96.Cmp(sqrtPriceLowerX96) <= 0 {
-		return big256.U0, big256.U0, sqrtPriceX96
-	}
-	if !zeroForOne && sqrtPriceX96.Cmp(sqrtPriceUpperX96) >= 0 {
-		return big256.U0, big256.U0, sqrtPriceX96
+	// BeforeSwap negates the output in place. Even a no-fill quote needs its own deltas.
+	if (zeroForOne && sqrtPriceX96.Cmp(sqrtPriceLowerX96) <= 0) ||
+		(!zeroForOne && sqrtPriceX96.Cmp(sqrtPriceUpperX96) >= 0) {
+		return new(uint256.Int), new(uint256.Int), sqrtPriceX96
 	}
 
 	// Convert amountSpecified to int256 for the V3 SDK
@@ -131,7 +129,7 @@ func computeJitSwap(
 		&sqrtPriceNextX96, &amountIn, &amountOut, &feeAmount,
 	)
 	if err != nil {
-		return big256.U0, big256.U0, sqrtPriceX96
+		return new(uint256.Int), new(uint256.Int), sqrtPriceX96
 	}
 
 	totalIn := amountIn.Add(&amountIn, &feeAmount)
