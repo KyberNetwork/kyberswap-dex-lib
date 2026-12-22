@@ -151,6 +151,49 @@ func TestAnotherMakersLaterBlockHidesNoAnswer(t *testing.T) {
 	}
 }
 
+// Each venue names its own slot too, so a slot another maker's venue names, or none, says nothing of ours: our update is
+// read at the slot its own venue names, wherever the other stands in the list. An answer that names no slot, or another
+// than the head's next, is passed over for the next url's.
+func TestAVenueIsReadAtItsOwnSlot(t *testing.T) {
+	stranger := common.HexToAddress("0x9999999999999999999999999999999999999999")
+	chain := ethChain()
+	n := builderNode(t, chain, 1234)
+	slot := slotAfter(n.time)
+	venue := func(cell common.Address, at any) map[string]any {
+		v := venueJSON(cell, "0x4d3", slot, common.BigToHash(deskSlot0(1235, false)).Hex())
+		if v["slot"] = at; at == nil {
+			delete(v, "slot")
+		}
+		return v
+	}
+	ours := venue(testCellA, slot)
+	read := func(name string, quoted bool, urls ...[]map[string]any) {
+		var names []string
+		for _, vs := range urls {
+			st := newStateServer(t)
+			st.setVenues(vs...)
+			names = append(names, st.URL)
+		}
+		cfg := ethConfig(names[0])
+		cfg.Fronts[0].Titan.URLs = names
+		got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+		if quoted {
+			assert.NotEmpty(t, extraOf(t, got).Ladders[0], name)
+			assert.NotEmpty(t, extraOf(t, got).Ladders[1], name)
+		} else {
+			unserved(t, got, name)
+		}
+	}
+	for name, at := range map[string]any{"no slot": nil, "slot 0": 0, "a string": "15751079", "a slot later": slot + 1} {
+		other := venue(stranger, at)
+		read("another maker's with "+name+", after ours", true, []map[string]any{ours, other})
+		read("another maker's with "+name+", before ours", true, []map[string]any{other, ours})
+		mine := venue(testCellA, at)
+		read("ours with "+name, false, []map[string]any{mine})
+		read("ours with "+name+", then whole from the next url", true, []map[string]any{mine}, []map[string]any{ours})
+	}
+}
+
 func dialClients(t *testing.T, urls ...string) []stateClient {
 	var cs []stateClient
 	for _, u := range urls {
