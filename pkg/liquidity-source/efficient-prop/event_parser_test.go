@@ -42,7 +42,7 @@ func door(id uint32) string {
 
 func id(n uint32) common.Hash { return common.BigToHash(big.NewInt(int64(n))) }
 
-// The tracker asks to be refreshed every second after the state's block time.
+// The tracker asks to be refreshed a second after the state's block time, where no read of it is named.
 func TestTrackerSchedulesARefreshEverySecond(t *testing.T) {
 	var _ pool.IPoolTrackerWithSchedule = (*PoolTracker)(nil)
 	tr, err := NewPoolTracker(testConfig(), nil)
@@ -58,8 +58,9 @@ func TestTrackerSchedulesARefreshEverySecond(t *testing.T) {
 }
 
 // A chain that makes a block only when a transaction comes (Arbitrum One, Robinhood Chain), or a node that is behind,
-// leaves the head's second behind the clock. The refresh after one that read such a head is asked for its interval after
-// that read, not at once again and again; a head read within the interval keeps the schedule by its block's second.
+// leaves the head's second behind the clock, and so does every block of a chain whose blocks are two seconds apart (Base)
+// in its last second. The refresh after a read is asked for its interval after the later of the head's second and that
+// read: were it due at the read's own second, every tick of the service would refresh again until the next.
 func TestTrackerPacesARefreshOfAnOldHead(t *testing.T) {
 	n := trackedChain().node(t, 1234)
 	p := listed(t, n)
@@ -71,10 +72,10 @@ func TestTrackerPacesARefreshOfAnOldHead(t *testing.T) {
 		age, due int64
 	}{
 		{"the head's second", testConfig(), 0, 1},
-		{"a second behind", testConfig(), 1, 1},
+		{"a second behind", testConfig(), 1, 2},
 		{"two seconds behind", testConfig(), 2, 3},
 		{"half a minute behind", testConfig(), 30, 31},
-		{"idle, four seconds behind", unapproved, 4, 5},
+		{"idle, four seconds behind", unapproved, 4, 9},
 		{"idle, half a minute behind", unapproved, 30, 35},
 	} {
 		tr, err := NewPoolTracker(c.cfg, n.client())

@@ -723,10 +723,11 @@ func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 	got, err := tr.GetNewPoolState(context.Background(), bp, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
 	assert.True(t, extraOf(t, got).Idle)
-	assert.Equal(t, got.Timestamp+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(got))
+	assert.Equal(t, max(got.Timestamp, extraOf(t, got).ReadAt)+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(got))
 	quoted := track(t, bn, bp)
 	assert.False(t, extraOf(t, quoted).Idle)
-	assert.Equal(t, quoted.Timestamp+int64(refreshEvery/time.Second), tr.NextUpdateAt(quoted))
+	assert.Equal(t, max(quoted.Timestamp, extraOf(t, quoted).ReadAt)+int64(refreshEvery/time.Second),
+		tr.NextUpdateAt(quoted))
 }
 
 // A service may ask NextUpdateAt once, after a refresh, or again and again of the state it holds. A state read through
