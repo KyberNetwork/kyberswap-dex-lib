@@ -16,8 +16,9 @@ var HookAddresses = []common.Address{
 	common.HexToAddress("0x2378c8F9c005c3F46545779E6219f37A4F9220c0"),
 }
 
-// exchange keeps Hermes pools under the exchange the generic hook handling already lists them as.
-const exchange = valueobject.Exchange("uniswap-v4-fee")
+// exchange is in valueobject.SingleSwapSourceSet: the afterSwap capture moves the sister price only if it
+// is profitable, which the main pool's own hook decides, so a route cannot price a second swap.
+const exchange = valueobject.ExchangeUniswapV4Hermes
 
 const (
 	// hookGas is the gas a swap through a Hermes pool can spend in the hook on top of the pool's own
@@ -38,7 +39,6 @@ var (
 	ErrNotTracked  = errors.New("hermes: sister pool state not tracked")
 	ErrStale       = errors.New("hermes: main pool state too old")
 	ErrAcrossTicks = errors.New("hermes: capture crosses an initialized tick")
-	ErrUsed        = errors.New("hermes: one swap per route, the afterSwap capture is not predictable")
 
 	uQ96  = new(uint256.Int).Lsh(uint256.NewInt(1), 96)
 	u1e6  = uint256.NewInt(1e6)

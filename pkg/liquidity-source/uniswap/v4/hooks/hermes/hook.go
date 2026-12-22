@@ -34,9 +34,6 @@ type Hook struct {
 	Lower, Upper uint256.Int `json:"-"`
 	Tracked      bool        `json:"-"`
 	Stale        bool        `json:"-"`
-	// Used is set once a route has swapped here: the afterSwap capture then moves the sister price only
-	// if it is profitable, which depends on what the main pool's own hook takes.
-	Used bool `json:"-"`
 }
 
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
@@ -176,8 +173,6 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 		return nil, ErrNotTracked
 	} else if h.Stale {
 		return nil, ErrStale
-	} else if h.Used {
-		return nil, ErrUsed
 	}
 	res := &uniswapv4.BeforeSwapResult{
 		DeltaSpecified:   new(uint256.Int),
@@ -206,8 +201,6 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	}
 	return res, nil
 }
-
-func (h *Hook) UpdateBalance(any) { h.Used = true }
 
 func (h *Hook) NextTrackAt(param *uniswapv4.HookParam) int64 {
 	if param == nil || param.TrackedAt == 0 {

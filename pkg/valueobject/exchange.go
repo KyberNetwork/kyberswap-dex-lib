@@ -377,6 +377,7 @@ const (
 	ExchangeUniswapV4Flaunch            = "uniswap-v4-flaunch"
 	ExchangeUniswapV4GlueHook           = "uniswap-v4-gluehook"
 	ExchangeUniswapV4HyFiProp           = "uniswap-v4-hyfiprop"
+	ExchangeUniswapV4Hermes             = "uniswap-v4-hermes"
 	ExchangeUniswapV4Inverse            = "uniswap-v4-inverse"
 	ExchangeUniswapV4Kalos              = "uniswap-v4-kalos"
 	ExchangeUniswapV4Kem                = "uniswap-v4-kem"
@@ -564,6 +565,7 @@ var SingleSwapSourceSet = map[Exchange]struct{}{
 	ExchangeEulerSwapV2:      {},
 	ExchangeUniswapV4Euler:   {},
 	ExchangeUniswapV4EulerV2: {},
+	ExchangeUniswapV4Hermes:  {},
 	ExchangeWooFiV3:          {},
 }
 

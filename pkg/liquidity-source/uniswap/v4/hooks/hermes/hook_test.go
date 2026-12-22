@@ -123,20 +123,10 @@ func TestRejects(t *testing.T) {
 	assert.ErrorContains(t, err, hermes.ErrAcrossTicks.Error())
 }
 
-// The afterSwap capture only runs if profitable, which the main pool's own hook decides, so the pool
-// refuses a second swap in the same route instead of guessing its price.
-func TestOneSwapPerRoute(t *testing.T) {
-	const in = "363951015378628705604"
+// The afterSwap capture only runs if profitable, which the main pool's own hook decides, so a route
+// must not swap here twice.
+func TestSingleSwapPerRoute(t *testing.T) {
 	sim := newSim(t, "native quote", true, 0, -887220, 887220)
-	clone := sim.CloneState()
-	res, err := quote(sim, false, in)
-	require.NoError(t, err)
-	sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: pool.TokenAmt{Token: token1,
-		Amount: *uint256.MustFromDecimal(in)}, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
-	for _, zeroForOne := range []bool{true, false} {
-		_, err = quote(sim, zeroForOne, in)
-		assert.ErrorContains(t, err, hermes.ErrUsed.Error())
-	}
-	_, err = quote(clone, false, in)
-	assert.NoError(t, err, "a clone taken before the swap is unaffected")
+	assert.Equal(t, string(valueobject.ExchangeUniswapV4Hermes), sim.GetExchange())
+	assert.True(t, valueobject.IsSingleSwapSource(sim.GetExchange()))
 }
