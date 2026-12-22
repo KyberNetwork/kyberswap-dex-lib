@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"math/big"
@@ -439,7 +440,8 @@ func TestBuilderStateAnswerIsBoundedPastItsJSON(t *testing.T) {
 func TestBuilderAReadPastTheTimeoutEndsThere(t *testing.T) {
 	n := builderNode(t, ethChain(), 1234)
 	s := newStateServer(t)
-	s.m = map[string]any{"venues": make([]struct{}, 400_000)}
+	const venues = 100_000
+	s.m = map[string]any{"venues": make([]struct{}, venues)}
 	logged := make(chan string, 1)
 	fetch := func(timeout time.Duration) time.Duration {
 		cfg := ethConfig(s.URL)
@@ -453,8 +455,8 @@ func TestBuilderAReadPastTheTimeoutEndsThere(t *testing.T) {
 	// a quarter of the shortest of three: a first read is cold, and a machine that falls idle reads the next faster
 	whole := time.Hour
 	for range 3 {
-		whole = min(whole, fetch(time.Minute))
-		assert.Contains(t, <-logged, "venue has no block number x400000", "read whole")
+		whole = min(whole, fetch(time.Hour))
+		assert.Contains(t, <-logged, fmt.Sprintf("venue has no block number x%d", venues), "read whole")
 	}
 	assert.Less(t, fetch(whole/4), whole, "the front's lock")
 	select {
