@@ -41,7 +41,6 @@ var (
 	ErrAcrossTicks = errors.New("hermes: capture crosses an initialized tick")
 
 	uQ96  = new(uint256.Int).Lsh(uint256.NewInt(1), 96)
-	u1e6  = uint256.NewInt(1e6)
 	u1e18 = uint256.NewInt(1e18)
 	u1e30 = uint256.MustFromDecimal("1000000000000000000000000000000")
 	u1e36 = uint256.MustFromDecimal("1000000000000000000000000000000000000")

@@ -102,7 +102,7 @@ func TestLiveFeeMatchesChain(t *testing.T) {
 			Params: []any{liveKey, sellsBase}}, []any{&out}).Call()
 		require.NoError(t, err)
 
-		var gap, storm string = "0", "0"
+		var gap, storm = "0", "0"
 		if h.Signals.Mark != 0 {
 			g, s := combine(&h.Cfg, &h.Signals, &h.Sample, sqrtP, header.Time)
 			gap, storm = g.Dec(), s.Dec()
