@@ -111,7 +111,7 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 		t.heads[f.Address] = &sharedHead{}
 		for _, url := range f.Titan.URLs {
 			if f.StateMethod == methodStream {
-				t.streams[f.Address] = append(t.streams[f.Address], club48.Shared(club48.Config{URL: url}))
+				t.streams[f.Address] = append(t.streams[f.Address], club48.Shared(club48.Config{URL: url, APIKey: cfg.Club48.APIKey}))
 				continue
 			}
 			// one url at a time, so each client keeps its url; a url that does not dial is logged as a failed one

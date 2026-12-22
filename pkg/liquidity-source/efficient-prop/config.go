@@ -19,6 +19,12 @@ type Config struct {
 	DexID   string              `json:"dexID"`
 	ChainID valueobject.ChainID `json:"chainID"`
 
+	// Club48 is the key sent to 48club's stream (a front's stateMethod pamm_subscribe): without it the builder pushes
+	// only some of the venues.
+	Club48 struct {
+		APIKey string `json:"apiKey,omitempty"`
+	} `json:"club48"`
+
 	// Fronts are the fronts listed, each with its listing-door factory.
 	Fronts []Front `json:"fronts"`
 

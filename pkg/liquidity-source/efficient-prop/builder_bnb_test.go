@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"context"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -706,10 +707,15 @@ func TestBNBQuotesFromThe48clubStream(t *testing.T) {
 	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
 	srv := rpc.NewServer()
 	require.NoError(t, srv.RegisterName("pamm", pammAPI{}))
-	ts := httptest.NewServer(srv.WebsocketHandler([]string{"*"}))
+	ws, keys := srv.WebsocketHandler([]string{"*"}), make(chan string, 1)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys <- r.Header.Get("x-48-api-key")
+		ws.ServeHTTP(w, r)
+	}))
 	t.Cleanup(ts.Close)
 	cfg := bnbConfig("ws" + strings.TrimPrefix(ts.URL, "http"))
 	cfg.Fronts[0].StateMethod = methodStream
+	cfg.Club48.APIKey = "k"
 	require.NoError(t, cfg.validate())
 	p := ethListed(t, n, cfg)
 	tr := ethTracker(t, n, cfg, time.Now())
@@ -718,6 +724,7 @@ func TestBNBQuotesFromThe48clubStream(t *testing.T) {
 		require.NoError(t, err)
 		return len(extraOf(t, got).Ladders[0]) > 0
 	}, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, "k", <-keys)
 }
 
 // A tip cap of 0 is no cap on a builder build, so a BNB Chain listing with none is quoted, and while it waits for its

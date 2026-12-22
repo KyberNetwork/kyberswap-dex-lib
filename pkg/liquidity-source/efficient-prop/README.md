@@ -284,7 +284,8 @@ transactions that read it. A fill in another builder's block finds no update, un
 the swap then runs on another source instead.
 
 The builder is 48club, which only pushes its quotes: a front sets `stateMethod` to `pamm_subscribe` and names its
-websocket in `titan.urls` (`wss://pamm.48.club`, no key). A frame's `blockNumber` is the block its quotes are for, as
+websocket in `titan.urls` (`wss://pamm.48.club`). `club48.apiKey` is sent with the subscription: without a key 48club
+pushes only some of the venues. A frame's `blockNumber` is the block its quotes are for, as
 an answer's is. A url that answers `titan_getPammStateOverrides` for chain 56 is read as on Ethereum.
 
 BNB Chain's front is the builder build with Ethereum's desk code, so it is read as on Ethereum, through `/state`
