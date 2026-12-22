@@ -158,7 +158,8 @@ pinned to that block:
   - a side with nothing left (sold, or off by its quote) is asked nothing;
   - the grid holds every level's end, and the middle of each level: between two sizes the walk is on one level, at one
     price. On a listing that reads no price the ends are exact; on one that reads a print the fence can hold the first
-    levels to its price, and a size then lies near its level's end. A listing with a credit mode gets no level sizes.
+    levels to its price, and a size then lies near its level's end. A listing with a credit mode gets no level sizes,
+    but a few about the end of its pool's own tokens (below), and once it has a ladder none past its side's last level.
 - The grid holds a size at the listing's minimum fill (credit mode or none), read from its settings word in the head read. With the quote in
   it is an input, the size the minimum itself; with the base in it is an output, and the sizes are the two inputs that
   bracket it on the last ladder's first point and one a little above them.
@@ -341,7 +342,12 @@ How a size is classed and quoted:
   whether the size is routed: in each block a state is sampled in on a builder chain, and at each moment the window
   samples on the storage chains (Base, Arbitrum One, Robinhood Chain), whose fronts have the same credit route and
   entries. A side's ladder is its custody points, then its routed points, and the simulator quotes nothing strictly
-  between the two (`ErrCreditStep`).
+  between the two (`ErrCreditStep`). A routed size that pays less than the last custody point, its pool's fee taken, is
+  no point.
+- No read says where the custody's part ends, so from its second refresh on a side is asked 1/256 under the input that
+  pays the pool's balance and 1/256 over it. Where the front routes a size the balance would pay (a bucket, a cap or a
+  fee owed ends the part sooner), the sizes are about the middle of the two points, and the gap halves at each refresh.
+  A side that ends where its lender does is also asked 5/4 and 3/2 of its last top.
 - A route borrows or repays, which moves what every listing of the pool fills: a route is quoted only on a pool no
   fill of the route has touched, and once taken no listing of that pool is quoted again in that route.
 - The route reads state the sample cannot pin (the lending venue's rate, a feed update). A fill that meets a change

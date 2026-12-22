@@ -822,8 +822,8 @@ type askInputs struct {
 }
 
 // sizes are each direction's sizes to ask the door at on p's state: the shared ladder grid (probeSizes) and the
-// side's top, and on a front whose words are read by their layout, the listing's minimum fill and, with no credit
-// mode, a point on every level's end.
+// side's top, and on a front whose words are read by their layout, the listing's minimum fill and a point on every
+// level's end, or with a credit mode the sizes about the end of what its pool fills from its own tokens (endSizes).
 func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) {
 	var last Extra
 	if a.layout && p.Extra != "" {
@@ -847,22 +847,33 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 			points[dir] = underDepth(points[dir], depth)
 			continue
 		}
-		// a point on every level's end, read from the quote's high half (ladderEdges): between two neighbouring sizes
-		// the walk is then on one level. Not on a listing with a credit mode, where each size costs a plan beside its
-		// quote in the one pinned call
-		if !a.credit {
-			points[dir] = withEdges(points[dir], ladderEdges(a.view, dir, a.rungs))
-		}
 		// one at the listing's minimum fill, credit mode or none: where the minimum is near the depth, the grid alone
 		// finds one passing size and the ladder quotes only it
 		var first Point
-		if l := last.ladders()[dir]; len(l) > 0 {
+		l := last.ladders()[dir]
+		if len(l) > 0 {
 			first = l[0]
 		}
-		for _, size := range minSizes(a.view, dir, a.rungs, first) {
+		sizes := minSizes(a.view, dir, a.rungs, first)
+		// a point on every level's end, read from the quote's high half (ladderEdges): between two neighbouring sizes
+		// the walk is then on one level. Not on a listing with a credit mode, where each size costs a plan beside its
+		// quote in the one pinned call: once it has a ladder it is asked about the end of what its pool fills from its
+		// own tokens, and nothing past the side's last level, which no route fills either
+		edges := ladderEdges(a.view, dir, a.rungs)
+		if !a.credit {
+			points[dir] = withEdges(points[dir], edges)
+		} else if last.Credit != nil {
+			sizes = append(sizes, endSizes(l, last.Credit.From[dir], a.reserves[1-dir])...)
+		}
+		for _, size := range sizes {
 			if size.Sign() > 0 && size.Cmp(maxPointInput) < 0 {
 				points[dir] = withSize(points[dir], size)
 			}
+		}
+		if a.credit && len(l) > 0 && len(edges) > 0 {
+			points[dir] = slices.DeleteFunc(points[dir], func(s *big.Int) bool {
+				return s.Cmp(edges[len(edges)-1]) > 0 && (depth == nil || s.Cmp(depth) > 0)
+			})
 		}
 		points[dir] = underDepth(points[dir], depth)
 	}

@@ -378,8 +378,14 @@ func TestCollectClassedRun(t *testing.T) {
 	assert.Zero(t, from)
 	falling := []*big.Int{big.NewInt(10), big.NewInt(20), big.NewInt(15), big.NewInt(40), big.NewInt(50)}
 	run, from = collectClassedRun(sizes, falling, ok, []bool{false, false, true, true, true})
-	assert.Len(t, run, 2, "a route that pays less than the custody ends the run")
+	require.Len(t, run, 4, "a routed size that pays less than the custody is no point")
+	assert.Equal(t, uint64(4), run[2][0].Uint64())
 	assert.Equal(t, 2, from)
+	run, from = collectClassedRun(sizes[:3], falling, ok, []bool{false, false, true})
+	assert.Len(t, run, 2)
+	assert.Equal(t, 2, from)
+	run, _ = collectClassedRun(sizes, falling, ok, []bool{false, true, true, true, true})
+	assert.Len(t, run, 2, "a route's own falling output ends the run")
 
 	// classify: tagged and nonzero routes; untagged and equal is custody; anything else no point
 	tag := func(v int64) *big.Int { return new(big.Int).Or(big.NewInt(v), routedTagTest) }
@@ -596,4 +602,109 @@ func TestCreditListingPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	assert.Equal(t, want.Reserves, got.Reserves)
 	assert.Equal(t, want.BlockNumber, got.BlockNumber)
 	assert.Equal(t, want.Timestamp, got.Timestamp)
+}
+
+// A credit listing's own tokens end inside its side, where no read says, and its lender may fund less than the side.
+// Within a few refreshes its ladder's own part reaches that end and its routed part starts there, whatever bounds the
+// own part (the pool's balance, or a bucket below it) and whatever the route's fee, every point the door's answer and
+// its class. The routed part ends at the side's end, or for a side its lender bounds within a step of the lender's.
+func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
+	wethIn := []fakeRung{{1e18, 3000, 1e12}, {9e18, 2999, 1e12}}
+	usdcIn := []fakeRung{{30_000e6, 333_333_333, 1}, {1_500_000e6, 333_300_000, 1}}
+	for _, c := range []struct {
+		name      string
+		dir       int
+		rungs     []fakeRung
+		own       int64    // the most the pool fills from its own tokens
+		held      *big.Int // its balance of the token paid
+		reach     int64    // the most its lender funds; 0: the whole side
+		feePpm    int64
+		kind      uint8
+		refreshes int
+	}{
+		{"the quote in", 1, usdcIn, 360_000e6, bi("119988999990000000000"), 0, 0, 1, 3},
+		{"the base in", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 0, 1, 3},
+		{"a route that takes 1%", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 10_000, 1, 4},
+		{"a lender short of the side", 0, wethIn, 26e17, big.NewInt(7_798_400_000), 49e17, 0, 1, 5},
+		{"a lender whose loans are not quoted", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 0, 3, 4},
+		{"a bucket below the balance", 0, wethIn, 35e17, big.NewInt(25_000e6), 0, 0, 1, 12},
+		{"a bucket and a route that takes 1%", 0, wethIn, 35e17, big.NewInt(25_000e6), 0, 10_000, 1, 12},
+	} {
+		chain := trackedChain()
+		lentBy(chain, fakeLender{0, 1, c.kind})
+		l := chain.listings[1]
+		l.sides[c.dir] = fakeSide{rungs: c.rungs, minOut: 1}
+		l.route = [2]*fakeRoute{}
+		l.route[c.dir] = &fakeRoute{custodyTo: c.own, routeTo: c.reach, feePpm: c.feePpm}
+		chain.balances[[2]common.Address{[2]common.Address{testUSDC, testWETH}[c.dir], testPoolA}] = c.held
+		whole := c.rungs[len(c.rungs)-1].upTo
+		if c.reach != 0 {
+			// the door answers the pool's own part where its lender cannot fund the side
+			l.outCap[c.dir], l.fillableUnderCap = c.held.Int64(), true
+			whole = c.reach
+		}
+		n := chain.node(t, 900)
+		p := listed(t, n)
+		for range c.refreshes {
+			p = track(t, n, p)
+		}
+		credit := extraOf(t, p).Credit
+		require.NotNil(t, credit, c.name)
+		run, from := credit.Ladders[c.dir], credit.From[c.dir]
+		require.Positive(t, from, c.name)
+		for k, pt := range run {
+			want, err := chain.quoteAt(l, c.dir, pt[0].ToBig(), n.time, 900)
+			require.NoError(t, err, c.name)
+			assert.Equal(t, want, pt[1].ToBig(), "%s: the door's answer at %s", c.name, pt[0])
+			assert.Equal(t, k >= from, pt[0].Uint64() > uint64(c.own), "%s: the class of %s", c.name, pt[0])
+		}
+		assert.Greater(t, run[from-1][0].Uint64(), uint64(c.own-c.own/100), "%s: its own part's end", c.name)
+		if c.kind == lenderMoolah {
+			assert.Len(t, run, from, c.name)
+			continue
+		}
+		require.Less(t, from, len(run), c.name)
+		assert.Less(t, run[from][0].Uint64(), uint64(c.own+c.own/100+c.own/1_000_000*c.feePpm*11/10),
+			"%s: the first routed size", c.name)
+		if c.reach == 0 {
+			whole -= whole / 100
+		} else {
+			whole -= whole / 5
+		}
+		assert.Greater(t, run[len(run)-1][0].Uint64(), uint64(whole), "%s: the top", c.name)
+	}
+}
+
+// Once it has a ladder, a credit listing asks nothing past its side's last level, so the sizes about its own tokens'
+// end leave a side no more of them than the old grid's most.
+func TestCreditListingAsksNothingPastItsSide(t *testing.T) {
+	const whole = 4_997_120_000_000_000_000 // 14,991.36 USDC at 3,000
+	for _, c := range []struct {
+		name  string
+		reach int64
+	}{{"a lender that funds the side", 0}, {"a lender short of it", 31e17}} {
+		chain := trackedChain()
+		lentBy(chain, fakeLender{0, 1, 0})
+		l := chain.listings[1]
+		l.view.PairWord = qhPairWord(12, 12, 4)
+		l.high = qhHigh(qhSide{m: 366, x: 6, tier: 7, rungs: 1}, qhSide{m: 511, x: 15, tier: 7, rungs: 1})
+		l.settings = shl(5|7<<18, 160)
+		l.sides[0] = fakeSide{rungs: []fakeRung{{whole, 3000, 1e12}}, minOut: 50e6}
+		if l.route[0].routeTo = c.reach; c.reach != 0 {
+			l.outCap[0], l.fillableUnderCap = 6_000e6, true
+		}
+		n := chain.node(t, 1234)
+		p := track(t, n, listed(t, n))
+		for range 5 {
+			before := len(n.calls())
+			p = track(t, n, p)
+			asked := quotedSizes(t, n, before)[0]
+			assert.LessOrEqual(t, len(asked), 22, c.name)
+			for s := range asked {
+				assert.LessOrEqual(t, bi(s).Cmp(big.NewInt(whole+whole/1000)), 0, "%s: %s", c.name, s)
+			}
+		}
+		credit := extraOf(t, p).Credit
+		require.Less(t, credit.From[0], len(credit.Ladders[0]), c.name)
+	}
 }
