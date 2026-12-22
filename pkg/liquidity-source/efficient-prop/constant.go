@@ -162,6 +162,16 @@ var subSecondChains = map[valueobject.ChainID]bool{
 	valueobject.ChainIDRobinhood:   true,
 }
 
+// arbitrumChains are the chains on Arbitrum's stack, where a contract reads the parent chain's block as block.number:
+// Multicall3 answers that one, and the chain's own, by which a node names blocks, is ArbSys's to answer.
+var arbitrumChains = map[valueobject.ChainID]bool{
+	valueobject.ChainIDArbitrumOne: true,
+	valueobject.ChainIDRobinhood:   true,
+}
+
+// arbSys is Arbitrum's system precompile.
+var arbSys = common.HexToAddress("0x0000000000000000000000000000000000000064")
+
 // defaultMinTipCapWei is each chain's tip cap floor where the config names none (Config.MinTipCapWei): a listing
 // whose cap is under it reverts fills an ordinary transaction would send, at the taker's gas, so it is not quoted.
 // Ethereum's is 2 gwei, from eth_feeHistory over the 7,168 blocks to 26,486,699 (one day to 24 Nov 2026, a public

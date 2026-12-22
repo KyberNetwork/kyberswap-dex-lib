@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"math/big"
 
+	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -66,6 +67,39 @@ func multicallElem(multicall common.Address, calls []call, block *big.Int, o ove
 	}
 	args := []any{map[string]any{"to": multicall, "data": hexutil.Bytes(data)}, hexutil.EncodeBig(block)}
 	return rpc.BatchElem{Method: "eth_call", Args: append(args, overrideArgs(o)...), Result: out}, nil
+}
+
+// tryHead sends req's calls at the head in one multicall. The answer's BlockNumber is the chain's own block they were
+// read in, nil where it was not read: on an Arbitrum chain the multicall may answer the parent chain's, so ArbSys is
+// asked beside them.
+func (c *Config) tryHead(req *ethrpc.Request) (*ethrpc.Response, error) {
+	if !arbitrumChains[c.ChainID] {
+		return req.TryBlockAndAggregate()
+	}
+	var own *big.Int
+	calls := len(req.Calls)
+	resp, err := req.AddCall(&ethrpc.Call{ABI: arbSysABI, Target: hexutil.Encode(arbSys[:]), Method: "arbBlockNumber"},
+		[]any{&own}).TryBlockAndAggregate()
+	if err != nil {
+		return resp, err
+	}
+	resp.BlockNumber = nil
+	if len(resp.Result) == calls+1 {
+		if resp.Result[calls] {
+			resp.BlockNumber = own
+		}
+		resp.Result = resp.Result[:calls]
+	}
+	return resp, nil
+}
+
+// blockCalls are blockCalls on the config's chain: on an Arbitrum chain the block's number is ArbSys's.
+func (c *Config) blockCalls(multicall common.Address, o override) []call {
+	calls := blockCalls(multicall, o)
+	if arbitrumChains[c.ChainID] {
+		calls[1] = call{abi: &arbSysABI, target: arbSys, method: "arbBlockNumber"}
+	}
+	return calls
 }
 
 // overrideArgs are an eth_call's state and block overrides for o; none where o.time is zero.

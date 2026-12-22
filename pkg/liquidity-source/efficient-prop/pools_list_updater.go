@@ -113,7 +113,7 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "FRONT"}, []any{&factoryFront}).
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "DOOR_CODEHASH"}, []any{&codehash}).
 		AddCall(&ethrpc.Call{ABI: frontABI, Target: f.Address, Method: "CELL_CODEHASH"}, []any{&cell})
-	resp, err := req.TryBlockAndAggregate()
+	resp, err := u.cfg.tryHead(req)
 	if err != nil {
 		return nil, err
 	}

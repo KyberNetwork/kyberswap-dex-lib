@@ -712,7 +712,7 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 		Params: []any{rungSlots(se.Listing)}}, []any{&words})
 	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "poolCodeVersion"},
 		[]any{&h.poolCodeVersion})
-	resp, err := req.TryBlockAndAggregate()
+	resp, err := t.cfg.tryHead(req)
 	if err != nil {
 		return h, err
 	}
@@ -1217,7 +1217,7 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 	raws := make([]hexutil.Bytes, len(probes))
 	batch := make([]rpc.BatchElem, len(probes))
 	for k, pr := range probes {
-		calls := append(blockCalls(multicall, pr.o), quoteCalls(door, tokens, pr.sized)...)
+		calls := append(t.cfg.blockCalls(multicall, pr.o), quoteCalls(door, tokens, pr.sized)...)
 		if batch[k], err = multicallElem(multicall, calls, block, pr.o, &raws[k]); err != nil {
 			return life, err
 		}
@@ -1384,7 +1384,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			served[k] = rets
 			continue
 		}
-		calls := append(blockCalls(multicall, o), quoteCalls(door, tokens, sized)...)
+		calls := append(t.cfg.blockCalls(multicall, o), quoteCalls(door, tokens, sized)...)
 		calls = append(calls, plan.calls(door, tokens, sized)...)
 		elem, err := multicallElem(multicall, calls, block, o, &raws[k])
 		if err != nil {

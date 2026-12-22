@@ -333,6 +333,9 @@ with activity, whole-second timestamp — on Arbitrum One and Robinhood Chain), 
     sample sets by an override.
   - On **Arbitrum One (`42161`)** and **Robinhood Chain (`4663`)**, the front's clock uses the block's whole-second
     timestamp (`clockMode=0`); `baseTime` is left unset.
+- **The block.** A read is pinned to the chain's own block number. On Arbitrum One and Robinhood Chain a contract's
+  `block.number` is the parent chain's, which `Multicall3` answers, so the number is `ArbSys`'s (`arbBlockNumber`),
+  asked in the same multicall: either multicall serves, `Multicall3` or one that answers the chain's own number.
 - **Refresh.** The packed desk logs `DeskPush` only where its record asks and never `LaneFill`, so a post it does not
   log is quoted at the listing's next scheduled refresh, a second after its state's block. A fill through the front's
   entries logs the front's `PoolFill` alone, which maps to the door.
