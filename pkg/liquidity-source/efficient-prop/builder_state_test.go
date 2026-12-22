@@ -870,6 +870,38 @@ func TestBuilderPassesOverTopLevelMembersThatAreNoEntry(t *testing.T) {
 	}
 }
 
+// A top-level member of the entries' shape that stands under an address and is no object is an entry that cannot be read:
+// what is lost may be that account's. Under the listing's desk contract the answer leaves it unquoted, though another
+// entry writes its update whole. Under another address, or a name that is no address, it costs nothing.
+func TestAMemberUnderAnAddressThatIsNoObjectCannotBeRead(t *testing.T) {
+	stranger := common.HexToAddress("0x9999999999999999999999999999999999999999")
+	for name, member := range map[string]any{"null": nil, "a string": "x", "a number": 7, "a list": []any{1, 2}} {
+		for _, c := range []struct {
+			key     string
+			covered bool
+		}{
+			{testCellA.Hex(), false},
+			{strings.ToLower(testCellA.Hex()), false},
+			{stranger.Hex(), true},
+			{"timestamp", true},
+		} {
+			n := builderNode(t, ethChain(), 1234)
+			st := newStateServer(t)
+			st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+			st.mu.Lock()
+			st.m[c.key] = member
+			st.mu.Unlock()
+			cfg := ethConfig(st.URL)
+			got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+			if c.covered {
+				assert.NotEmpty(t, extraOf(t, got).Ladders[0], "%s under %s", name, c.key)
+			} else {
+				unserved(t, got, name+" under "+c.key)
+			}
+		}
+	}
+}
+
 // One tracker refreshing one listing: at a new head the refresh costs what it did, at the same head under a new
 // override the override's calls alone, and at the same head under the same override nothing but the head's hash. A
 // head the chain replaced at the same height (another hash) is read again whole.
