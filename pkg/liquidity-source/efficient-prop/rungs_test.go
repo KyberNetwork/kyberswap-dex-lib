@@ -635,3 +635,18 @@ func TestCreditListingKeepsTheOldGrid(t *testing.T) {
 		assert.Equal(t, routedOld[dir], routed[dir], "direction %d: a credit listing asks the sizes it asked before", dir)
 	}
 }
+
+// The top size asked is under the door's depth, so the ladder never quotes a fill of all of it; a size past the depth,
+// a route's, stays.
+func TestUnderDepth(t *testing.T) {
+	sizes := func(v ...int64) (s []*big.Int) {
+		for _, x := range v {
+			s = append(s, big.NewInt(x))
+		}
+		return s
+	}
+	got := underDepth(sizes(1000, 1023000, 1024000, 5000000), big.NewInt(1024000))
+	assert.Equal(t, sizes(1000, 1023000, 5000000), got)
+	assert.Equal(t, sizes(1000, 1023000), underDepth(sizes(1000, 1023500, 1024000), big.NewInt(1024000)))
+	assert.Equal(t, sizes(1000), underDepth(sizes(1000), nil))
+}

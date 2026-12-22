@@ -36,13 +36,14 @@ type PoolSimulator struct {
 	gas [2]int64
 	// credit is whether the listing has a credit mode (Extra.Credit): a fill at or past its ladder's first routed point
 	// is a route, charged routeGas and paid past the custody, and a fill in either direction ends both, since a fill
-	// moves the custody and a route the pool's debt, which every later quote of either side reads (poolKey)
+	// moves the custody and a route the pool's debt, which every later quote of either side reads. Its pool's other
+	// listings are out of the route with it: the source takes one swap a route (valueobject.SingleSwapSourceSet)
 	credit   bool
 	routeGas [2]int64
 	// routeLimit is, per direction, the gas limit its config states for a route fill, 0 where it states none
 	routeLimit [2]int64
 	// noneHeld is, per token, whether the pool held none of it at the state's block (Extra.NoneHeld): a fill with it
-	// in is charged gasFirstOfInput more, until a fill of the route pays the pool some
+	// in is charged gasFirstOfInput more
 	noneHeld [2]bool
 	// validUntil is the last unix second a fill quoted from the state may land, the end of the sampled window
 	// (Extra.ValidUntil); route finding (staleCheck) quotes no fill that lands after it, a fill landing allowance
@@ -65,13 +66,6 @@ var (
 	// Listings of one pool pay out of the same custody: share the limit across them, keyed by pool and token.
 	_ = pool.RegisterUseSwapLimit(DexType)
 )
-
-// poolOpen is every listing's value of its pool's route key (poolKey): a fill of the pool's in a route takes 1 off it,
-// and a credit route all of it. A route is quoted only on a pool no fill of the route has touched (the key still
-// poolOpen), and once one is taken, no listing of the pool is quoted again in that route (the key 0): a route borrows
-// or repays, which moves what every listing of the pool fills (a cheap fill of a token the pool owes is refused, and
-// a mode-2 bid routes, until a flush).
-var poolOpen = new(big.Int).Lsh(big.NewInt(1), 62)
 
 // SwapInfo is a fill's class: whether it is a credit route, and where its listing's config states one, the gas limit
 // a route fill needs. The limit is not the charge: Gas is the least route fill's, which a route through the pool's
@@ -236,12 +230,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ladder.ErrInsufficientLiquidity
 	}
 	grossBig := grossOut.ToBig()
-	if limit := params.Limit; limit != nil {
-		open := limit.GetLimit(s.poolKey())
-		if routed && (open == nil || open.Cmp(poolOpen) != 0) || open != nil && open.Sign() <= 0 {
-			return nil, pool.ErrNotEnoughInventory
-		}
-		if l := limit.GetLimit(s.limitKey(out)); !routed && (l == nil || grossBig.Cmp(l) > 0) {
+	if limit := params.Limit; limit != nil && !routed {
+		if l := limit.GetLimit(s.limitKey(out)); l == nil || grossBig.Cmp(l) > 0 {
 			return nil, pool.ErrNotEnoughInventory
 		}
 	}
@@ -258,15 +248,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			info.GasLimit += s.feeDoorGas
 		}
 	}
-	// the pool's first write of the input: charged once a route, so not where a fill of another listing of the pool
-	// has paid it the token in this route already (the shared first-write key, closed)
-	first := s.noneHeld[in]
-	if first && params.Limit != nil {
-		if l := params.Limit.GetLimit(s.firstKey(in)); l != nil && l.Sign() <= 0 {
-			first = false
-		}
-	}
-	if first {
+	if s.noneHeld[in] {
 		gas += gasFirstOfInput
 	}
 	return &pool.CalcAmountOutResult{
@@ -304,35 +286,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	if limit := params.SwapLimitBig; limit != nil {
 		_, _, _ = limit.UpdateLimit(s.limitKey(out), s.limitKey(in),
 			params.TokenAmountOut.Amount, params.TokenAmountIn.Amount)
-		// the fill paid the pool the input: no later fill of the route, of any listing of the pool, writes its balance
-		// of it from zero
-		if l := limit.GetLimit(s.firstKey(in)); l != nil && l.Sign() > 0 {
-			_, _, _ = limit.UpdateLimit(s.firstKey(in), s.firstKey(in), l, new(big.Int))
-		}
-		// the fill touched the pool: no route of it is quoted after it, and after a route nothing of it is
-		if open := limit.GetLimit(s.poolKey()); open != nil && open.Sign() > 0 {
-			taken := big.NewInt(1)
-			if s.routedFill(params.SwapInfo) {
-				taken = new(big.Int).Set(open)
-			}
-			_, _, _ = limit.UpdateLimit(s.poolKey(), s.poolKey(), taken, new(big.Int))
-		}
 	}
-}
-
-// routedFill is whether a fill UpdateBalance applies closes the pool's route key: its SwapInfo's class, or where
-// SwapInfo is absent, cautiously true on a credit listing or a fee-door route so the pool's route key closes without
-// re-evaluating the ladder.
-func (s *PoolSimulator) routedFill(info any) bool {
-	switch si := info.(type) {
-	case SwapInfo:
-		return si.Routed
-	case *SwapInfo:
-		if si != nil {
-			return si.Routed
-		}
-	}
-	return s.credit || s.feeDoor != ""
 }
 
 // validAt reports whether a fill quoted in unix second now, landing within the allowance, lands within the sampled
@@ -359,12 +313,10 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 // custody: its last point's output inside the custody (a credit listing's last custody point), no more than the pool
 // holds (none where no ladder pays it). It is keyed by pool and token, so the listings of one pool share it, the larger
 // of theirs standing (the default merge): a pool's room for a token (its balance less any fee owed, its outflow
-// bucket, its cap) is shared by its listings and may be under its balance, and each ladder's top is a fill the room
-// took at the refresh. A route's reach past the custody is its own listing's (CalcAmountOut). Beside them, the pool's
-// route key at poolOpen, which every listing of the pool reports alike, and for each token the pool holds none of, its
-// first-write key at 1: open until a fill of the route pays the pool that token.
+// bucket, its cap) is shared by its listings and may be under its balance, and each ladder's top is under a fill the
+// room took at the refresh. A route's reach past the custody is its own listing's (CalcAmountOut).
 func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
-	limits := make(map[string]*big.Int, 5)
+	limits := make(map[string]*big.Int, 2)
 	for out := range 2 {
 		var l uint256.Int
 		if c := &s.curves[1-out]; c.from > 0 {
@@ -374,27 +326,12 @@ func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
 			l.Set(&s.custody[out])
 		}
 		limits[s.limitKey(out)] = l.ToBig()
-		if s.noneHeld[out] {
-			limits[s.firstKey(out)] = big.NewInt(1)
-		}
 	}
-	limits[s.poolKey()] = new(big.Int).Set(poolOpen)
 	return limits
 }
 
 func (s *PoolSimulator) limitKey(i int) string {
 	return strings.ToLower(s.staticExtra.Custody) + ":" + s.Info.Tokens[i]
-}
-
-// firstKey is the key of the pool's first write of token i, shared by its listings: 1 while the pool holds none of the
-// token and no fill of the route has paid it some, so the write from zero (gasFirstOfInput) is charged once a route.
-func (s *PoolSimulator) firstKey(i int) string {
-	return s.limitKey(i) + ":first"
-}
-
-// poolKey is the pool's route key, shared by its listings: poolOpen until a fill of the route touches the pool.
-func (s *PoolSimulator) poolKey() string {
-	return strings.ToLower(s.staticExtra.Custody) + ":route"
 }
 
 // GetMetaInfo names what the executor data is built from and the contract the adapter may approve:

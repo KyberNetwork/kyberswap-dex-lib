@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
@@ -15,9 +14,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/msgpack/v5"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // testCredit is listing 1's configured gas: a custody fill and a route fill, the base (WETH) in and the quote in.
@@ -138,7 +140,6 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	assert.Equal(t, int64(166_000), res.Gas, "the quote in, inside the custody")
 	limits := sim.CalculateLimit()
 	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKey(1)], "the shared limit is the custody's last point")
-	assert.Equal(t, poolOpen, limits[sim.poolKey()])
 
 	// a simulator that reads only the ladders a state held before credit data quotes nothing
 	var old struct {
@@ -466,84 +467,25 @@ func sharedLimit(sims ...*PoolSimulator) pool.SwapLimitBig {
 	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, limits))
 }
 
-// fillSim applies a quoted fill of sim to its state and the shared limit, as route finding does.
-func fillSim(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, inv pool.SwapLimitBig) {
-	t.Helper()
-	res, err := calc(sim, tokenIn, tokenOut, amountIn, inv)
-	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
-		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo, SwapLimitBig: inv})
-}
-
 // A credit route is quoted only on a pool no fill of the route has touched, past the pool's balance, and once taken
 // closes the pool to every listing of it in that route: the route borrows, after which the pool's cheap fills of the
 // borrowed token are refused and its mode-2 bids route. A credit listing's custody fills share the pool's limit with
 // its other listings, as any listing's do: the custody's last point, never the route's reach.
-func TestCreditRouteClosesItsPoolInTheRoute(t *testing.T) {
-	// listing A routes from 2 WETH on a pool holding 7,000 USDC; listing B is a cheap listing of the same pool
-	newA := func() *PoolSimulator {
-		p := creditPool(t, 2, nil)
-		p.Reserves = entity.PoolReserves{"100000000000000000000", "7000000000"}
-		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-		require.NoError(t, err)
-		return sim
-	}
-	newB := func() *PoolSimulator {
-		p := creditPool(t, 2, func(e *Extra) { e.CreditMode, e.Credit = 0, nil; e.Ladders = simLadders() })
-		p.Address = "0x6666666666666666666666666666666666666666"
-		p.Reserves = entity.PoolReserves{"100000000000000000000", "7000000000"}
-		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-		require.NoError(t, err)
-		return sim
-	}
-	a, b := newA(), newB()
-	inv := sharedLimit(a, b)
-	assert.Equal(t, big.NewInt(7_000e6), inv.GetLimit(a.limitKey(1)), "the custody, never the route's reach")
-	assert.Equal(t, poolOpen, inv.GetLimit(a.poolKey()))
+// A route pays past the pool's balance, which the token limit never holds it to, while custody fills of the pool's
+// listings share that balance. A second swap on the source after a route is the route finder's to refuse.
+func TestCreditRoutePaysPastTheCustody(t *testing.T) {
+	p := creditPool(t, 2, nil)
+	p.Reserves = entity.PoolReserves{"100000000000000000000", "7000000000"}
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.NoError(t, err)
+	inv := sharedLimit(sim)
+	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKey(1)), "the custody, never the route's reach")
 
-	// a route past the balance, on an untouched pool
-	res, err := calc(a, simWETH, simUSDC, big.NewInt(3e18), inv)
+	res, err := calc(sim, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(8991e6), res.TokenAmountOut.Amount, "past the 7,000 the pool holds")
 	assert.Equal(t, SwapInfo{Routed: true}, res.SwapInfo)
-
-	// B fills first: A's route is not quoted after it, and A's custody fills share what B left
-	fillSim(t, b, simWETH, simUSDC, big.NewInt(2e18), inv)
-	_, err = calc(a, simWETH, simUSDC, big.NewInt(3e18), inv)
-	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory, "no route on a pool the route touched")
-	_, err = calc(a, simWETH, simUSDC, big.NewInt(1e18), inv)
-	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory, "1,003 USDC left of the custody")
-	res, err = calc(a, simWETH, simUSDC, big.NewInt(1e17), inv)
-	require.NoError(t, err)
-	assert.Equal(t, int64(171_000), res.Gas)
-
-	// A routes first: neither listing of the pool is quoted after it
-	a, b = newA(), newB()
-	inv = sharedLimit(a, b)
-	fillSim(t, a, simWETH, simUSDC, big.NewInt(3e18), inv)
-	assert.Zero(t, inv.GetLimit(a.poolKey()).Sign(), "the route closed the pool")
-	_, err = calc(b, simWETH, simUSDC, big.NewInt(1e17), inv)
-	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
-	_, err = calc(b, simUSDC, simWETH, big.NewInt(300e6), inv)
-	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
-
-	// a fill whose class the route finder did not hand back is classed by its size
-	a, b = newA(), newB()
-	inv = sharedLimit(a, b)
-	res, err = calc(a, simWETH, simUSDC, big.NewInt(3e18), inv)
-	require.NoError(t, err)
-	a.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: simWETH, Amount: big.NewInt(3e18)},
-		TokenAmountOut: *res.TokenAmountOut, SwapLimitBig: inv})
-	assert.Zero(t, inv.GetLimit(a.poolKey()).Sign())
-
-	// a limit without the pool's route key quotes no route, and the custody fills as before
-	a = newA()
-	bare := invFromBig(map[string]*big.Int{a.limitKey(0): bi("100000000000000000000"),
-		a.limitKey(1): big.NewInt(7_000e6)})
-	_, err = calc(a, simWETH, simUSDC, big.NewInt(3e18), bare)
-	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
-	_, err = calc(a, simWETH, simUSDC, big.NewInt(1e18), bare)
-	assert.NoError(t, err)
+	assert.True(t, valueobject.IsSingleSwapSource(DexType))
 }
 
 // Credit mode 3 routes every fill the pool's switches let it: a side whose every size routes is quoted from its first

@@ -124,14 +124,6 @@ func TestCalcAmountInGatesMatchCalcAmountOut(t *testing.T) {
 	_, err = calcIn(cloned, simUSDC, simWETH, bi("99900099900099900"), nil)
 	assert.NoError(t, err)
 
-	// Closed poolKey in SwapLimit -> ErrNotEnoughInventory.
-	inv := invFromBig(map[string]*big.Int{
-		sim.limitKey(0): bi("100000000000000000000"),
-		sim.limitKey(1): big.NewInt(8991e6),
-		sim.poolKey():   big.NewInt(0),
-	})
-	_, err = calcIn(sim, simWETH, simUSDC, big.NewInt(300e6), inv)
-	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
 }
 
 // TestCalcAmountInExactPointsChordsPartialsAndPlateaus checks exact points, below-first-point,
@@ -218,7 +210,7 @@ func TestCalcAmountInExactPointsChordsPartialsAndPlateaus(t *testing.T) {
 	assert.Equal(t, res.TokenAmountIn.Amount, res2.TokenAmountIn.Amount)
 	testutil.TestCalcAmountIn(t, capped, 16)
 
-	// gasFirstOfInput charged when pool holds none of tokenIn, cleared when shared firstKey is closed.
+	// gasFirstOfInput charged when pool holds none of tokenIn, cleared by a fill.
 	pNone := simPool(t, simLadders(), time.Now().Unix())
 	var e Extra
 	require.NoError(t, json.Unmarshal([]byte(pNone.Extra), &e))
@@ -234,8 +226,7 @@ func TestCalcAmountInExactPointsChordsPartialsAndPlateaus(t *testing.T) {
 }
 
 // TestCalcAmountInCreditListingAndSharedLimit tests mixed custody + routed credit listings:
-// crossing ErrCreditStep jumps to x[from] with routed Gas/SwapInfo, a touched poolKey blocks
-// routed points and caps at custody, and depleted custody falls through to routed fills when open.
+// crossing ErrCreditStep jumps to x[from] with routed Gas/SwapInfo, and depleted custody falls through to routed fills.
 func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	limitGas := [2]int64{1_400_000, 0}
 	p := creditPool(t, 2, func(e *Extra) { e.Credit.Limit = &limitGas })
@@ -269,21 +260,7 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, fwd.TokenAmountOut.Amount.Cmp(big.NewInt(8000e6)), 0)
 
-	// Touched poolKey (poolOpen - 1): routed points are forbidden, so 8000e6 partially fills at custody top (3000e6).
-	touchedInv := invFromBig(map[string]*big.Int{
-		sim.limitKey(0): bi("100000000000000000000"),
-		sim.limitKey(1): big.NewInt(3000e6),
-		sim.poolKey():   new(big.Int).Sub(poolOpen, big.NewInt(1)),
-	})
-	res, err = calcIn(sim, simWETH, simUSDC, big.NewInt(8000e6), touchedInv)
-	require.NoError(t, err)
-	assert.Equal(t, big.NewInt(1e18), res.TokenAmountIn.Amount)
-	assert.Equal(t, int64(171_000), res.Gas)
-	assert.Equal(t, SwapInfo{}, res.SwapInfo)
-	require.NotNil(t, res.RemainingTokenAmountOut)
-	assert.Equal(t, big.NewInt(5000e6), res.RemainingTokenAmountOut.Amount)
-
-	// Depleted custody (100e6 < 300e6 first point) with untouched poolKey: falls through to routed x[2]=2e18.
+	// Depleted custody (100e6 < 300e6 first point) falls through to routed x[2]=2e18.
 	pLow := creditPool(t, 2, nil)
 	pLow.Reserves = entity.PoolReserves{"100000000000000000000", "100000000"}
 	lowSim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: pLow})

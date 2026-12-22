@@ -779,11 +779,14 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 			points[dir] = nil
 			continue
 		}
+		var depth *big.Int
 		if top := a.tops[dir].FillableAmountIn; a.topsOK[dir] && top != nil && top.Sign() > 0 &&
 			top.Cmp(maxPointInput) < 0 {
-			points[dir] = withSize(points[dir], top)
+			depth = top
+			points[dir] = withSize(points[dir], depth)
 		}
 		if !a.layout {
+			points[dir] = underDepth(points[dir], depth)
 			continue
 		}
 		// a point on every level's end, read from the quote's high half (ladderEdges): between two neighbouring sizes
@@ -803,6 +806,7 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 				points[dir] = withSize(points[dir], size)
 			}
 		}
+		points[dir] = underDepth(points[dir], depth)
 	}
 	return points
 }

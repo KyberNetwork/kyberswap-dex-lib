@@ -96,7 +96,9 @@ block:
 
 - Sizes come from the shared `ladder` grid, dense at the last ladder's knee, and each side's top (the door's
   `quoteFillable` of the most the front takes). A size the door refuses is no point. A direction's ladder is the run of
-  passing sizes up to the first refusal or falling output, at most 64 points. On Ethereum and BNB Chain a state no
+  passing sizes up to the first refusal or falling output, at most 64 points. No size is asked in the top 0.1% of the
+  depth (`depth - depth/1024` is asked in its place): a fill is all or nothing, so one near the depth reverts once a
+  price moves for the taker before it lands. On Ethereum and BNB Chain a state no
   answer covered holds no ladder, so the tracker keeps the listing's last ladder and draws the next quoted refresh's
   grid from it (sizes only, never a price).
 - A side's quote states its size in its high half (`doorView`'s `depth[0]`): a hard total in board units of the token
@@ -130,6 +132,8 @@ block:
   unit of the output token, so a later fill of the same side can start past a level's end, or find the side's total
   reached, where the route's own amounts would not. A listing with a credit mode takes one fill a route in all, since
   a fill moves the custody and the debt its route reads.
+- **One swap a route on the source** (`valueobject.SingleSwapSourceSet`), so a route never fills two listings of one
+  pool.
 - `StaleCheck`: route finding refuses a ladder older than 10 s and stops `inclusionAllowance` seconds before the
   ladder's `validUntil`: the word's end or the maker's consent's (the controls' nonce plus 14 days), whichever is first.
   With `StaleCheck` off, no age gate applies.

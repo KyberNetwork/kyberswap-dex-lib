@@ -688,7 +688,8 @@ func TestClockPin(t *testing.T) {
 	assert.Equal(t, override{time: 1_700_000_030}, o)
 }
 
-// The door's quoteFillable finds each side's top, so the depth above the last sampled size is quoted up to it.
+// The door's quoteFillable finds each side's top, so the depth above the last sampled size is quoted up to
+// 0.1% under it: a fill of all of it would revert once a price moved for the taker.
 func TestTrackerSamplesEachSidesTop(t *testing.T) {
 	chain := trackedChain()
 	l := chain.listings[1]
@@ -698,8 +699,8 @@ func TestTrackerSamplesEachSidesTop(t *testing.T) {
 	p = track(t, n, p)
 	ladder0 := extraOf(t, p).Ladders[0]
 	top := ladder0[len(ladder0)-1]
-	assert.Equal(t, uint64(7e18), top[0].Uint64())
-	want, err := l.sides[0].quote(big.NewInt(7e18))
+	assert.Equal(t, uint64(7e18-7e18/1024), top[0].Uint64())
+	want, err := l.sides[0].quote(top[0].ToBig())
 	require.NoError(t, err)
 	assert.Equal(t, want, top[1].ToBig())
 }

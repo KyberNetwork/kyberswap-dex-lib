@@ -2,6 +2,7 @@ package efficientprop
 
 import (
 	"math/big"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -108,6 +109,18 @@ func withEdges(sizes, edges []*big.Int) []*big.Int {
 		prev = e
 	}
 	return sizes
+}
+
+// underDepth ends sizes 1/1024 (0.1%) under depth, the door's remaining depth (nil: not known). A fill is all or
+// nothing, so one near the depth reverts once a price moves for the taker before it lands.
+func underDepth(sizes []*big.Int, depth *big.Int) []*big.Int {
+	if depth == nil {
+		return sizes
+	}
+	top := new(big.Int).Rsh(depth, 10)
+	top.Sub(depth, top)
+	sizes = slices.DeleteFunc(sizes, func(s *big.Int) bool { return s.Cmp(top) > 0 && s.Cmp(depth) <= 0 })
+	return withSize(sizes, top)
 }
 
 // minFill is the listing's minimum fill, from its settings word: a 24-bit amount at bits 160-183, an 18-bit mantissa
