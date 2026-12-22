@@ -802,6 +802,19 @@ func TestForkBuilderMapsAFillsSwappedToItsDoor(t *testing.T) {
 	require.NotZero(t, fills, "block %d holds no fill through a door of the front", at)
 }
 
+// TestForkReadersReadTheListingsView checks, with no fork, the two readers the fork tests ask the node through beside the
+// tracker's own (view and cellOf): on the package's fake node they answer the listing's doorView and its desk contract.
+func TestForkReadersReadTheListingsView(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	p := ethListed(t, n, ethConfig("http://127.0.0.1:1"))
+	b := &builderFork{forkRun: forkRun{t: t, ctx: context.Background(), client: n.client()}}
+	v := b.view(p)
+	require.Equal(t, p.Tokens[0].Address, hexutil.Encode(v.Token0[:]))
+	require.Equal(t, p.Tokens[1].Address, hexutil.Encode(v.Token1[:]))
+	require.NotZero(t, v.Desk)
+	require.Equal(t, testCellA, b.cellOf(p))
+}
+
 // TestBuilderForkConfigReadsItsEnvironment checks, with no node, that the builder fork tests' config takes a credit
 // listing and a listing's own gas from the environment in the form the other fork tests take them (the config's JSON
 // lists): a front whose listings all have a credit mode is quoted by TestForkBuilderFillsTheSampledQuote only so.
