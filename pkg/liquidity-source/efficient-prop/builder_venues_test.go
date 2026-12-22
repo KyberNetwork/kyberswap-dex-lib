@@ -302,6 +302,71 @@ func TestAnUnreadableEntryIsTheAccountsItStandsUnder(t *testing.T) {
 	}
 }
 
+// A builder names a desk contract before its update for the block arrives: an entry with a stateOverride that is empty, or
+// that holds another account's balance and nonce alone. It writes nothing of ours and nothing of it is unreadable, so it
+// costs nothing, in either shape: at the head's next block, at the same block under another slot or under none, and at a
+// later block, in the answer that holds our update or in another url's.
+func TestAnEntryOfOurDeskThatWritesNothingCostsNothing(t *testing.T) {
+	funder := common.HexToAddress("0x9999999999999999999999999999999999999999")
+	n := builderNode(t, ethChain(), 1234)
+	slot := slotAfter(n.time)
+	paid := map[string]any{"balance": "0x162c", "nonce": "0x1"}
+	ours := venueJSON(testCellA, "0x4d3", slot, common.BigToHash(deskSlot0(1235, false)).Hex())
+	whole := ours["stateOverride"].(map[string]any)
+	whole[funder.Hex()] = paid
+	ladders := func(answers ...map[string]any) [2][]Point {
+		var urls []string
+		for _, m := range answers {
+			st := newStateServer(t)
+			st.mu.Lock()
+			st.m = m
+			st.mu.Unlock()
+			urls = append(urls, st.URL)
+		}
+		cfg := ethConfig(urls[0])
+		cfg.Fronts[0].Titan.URLs = urls
+		return extraOf(t, ethTrack(t, n, cfg, ethListed(t, n, cfg))).Ladders
+	}
+	venues := func(vs ...map[string]any) map[string]any { return map[string]any{"venues": vs} }
+	want := ladders(venues(ours))
+	require.NotEmpty(t, want[0])
+	require.NotEmpty(t, want[1])
+	for name, override := range map[string]map[string]any{
+		"no account":                          {},
+		"another account's balance and nonce": {funder.Hex(): paid},
+	} {
+		for _, c := range []struct {
+			at    string
+			block string
+			slot  any // nil: the entry names none
+		}{
+			{"the next block", "0x4d3", slot},
+			{"the next block at another slot", "0x4d3", slot + 1},
+			{"the next block at no slot", "0x4d3", nil},
+			{"a later block", "0x4d4", slot + 1},
+			{"a far later block", "0xffffffffffffffff", slot + 9},
+			{"the block before", "0x4d2", slot - 1},
+		} {
+			empty := map[string]any{"maker": nil, "quoteAddress": testCellA.Hex(), "assetPairs": []string{},
+				"pairSequences": []string{}, "blockNumber": c.block, "stateOverride": override}
+			entries := map[string]any{"blockNumber": c.block, testCellA.Hex(): map[string]any{"stateOverride": override}}
+			if c.slot != nil {
+				empty["slot"], entries["slot"] = c.slot, c.slot
+			}
+			msg := name + ", " + c.at
+			assert.Equal(t, want, ladders(venues(empty, ours)), "%s, before ours in one answer", msg)
+			assert.Equal(t, want, ladders(venues(ours, empty)), "%s, after ours in one answer", msg)
+			assert.Equal(t, want, ladders(venues(empty), venues(ours)), "%s, in the url before", msg)
+			assert.Equal(t, want, ladders(venues(ours), venues(empty)), "%s, in the url after", msg)
+			assert.Equal(t, want, ladders(entries, venues(ours)), "%s, in the url before, by its key", msg)
+			assert.Equal(t, want, ladders(venues(ours), entries), "%s, in the url after, by its key", msg)
+		}
+		assert.Equal(t, want, ladders(map[string]any{"slot": slot, "blockNumber": "0x4d3",
+			testCellA.Hex(): map[string]any{"stateOverride": override}, "ours": map[string]any{"stateOverride": whole}}),
+			"%s, beside ours in one answer by key", name)
+	}
+}
+
 // One answer names a listing's desk contract, and the price contract it reads, at one slot of the head's next block.
 // Where a second venue of the same answer writes either for that block at another slot, or at none, or cannot be read
 // under its name, which of the two the builder places is unknown (the second may be the maker's stop), so the answer
