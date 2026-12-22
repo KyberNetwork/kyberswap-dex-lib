@@ -764,8 +764,8 @@ type askInputs struct {
 }
 
 // sizes are each direction's sizes to ask the door at on p's state: the shared ladder grid (probeSizes) and the
-// side's top, and on a front whose words are read by their layout and a listing with no credit mode, a point on every
-// level's end and the listing's minimum fill.
+// side's top, and on a front whose words are read by their layout, the listing's minimum fill and, with no credit
+// mode, a point on every level's end.
 func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) {
 	var last Extra
 	if a.layout && p.Extra != "" {
@@ -783,20 +783,24 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 			top.Cmp(maxPointInput) < 0 {
 			points[dir] = withSize(points[dir], top)
 		}
+		if !a.layout {
+			continue
+		}
 		// a point on every level's end, read from the quote's high half (ladderEdges): between two neighbouring sizes
 		// the walk is then on one level. Not on a listing with a credit mode, where each size costs a plan beside its
 		// quote in the one pinned call
-		if a.layout && !a.credit {
+		if !a.credit {
 			points[dir] = withEdges(points[dir], ladderEdges(a.view, dir, a.rungs))
-			// and one at the listing's minimum fill, so the ladder starts where the listing does
-			var first Point
-			if l := last.ladders()[dir]; len(l) > 0 {
-				first = l[0]
-			}
-			for _, size := range minSizes(a.view, dir, a.rungs, first) {
-				if size.Sign() > 0 && size.Cmp(maxPointInput) < 0 {
-					points[dir] = withSize(points[dir], size)
-				}
+		}
+		// one at the listing's minimum fill, credit mode or none: where the minimum is near the depth, the grid alone
+		// finds one passing size and the ladder quotes only it
+		var first Point
+		if l := last.ladders()[dir]; len(l) > 0 {
+			first = l[0]
+		}
+		for _, size := range minSizes(a.view, dir, a.rungs, first) {
+			if size.Sign() > 0 && size.Cmp(maxPointInput) < 0 {
+				points[dir] = withSize(points[dir], size)
 			}
 		}
 	}

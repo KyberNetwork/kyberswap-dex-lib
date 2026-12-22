@@ -146,5 +146,7 @@ func minSizes(v DoorView, dir int, r rungRead, first Point) []*big.Int {
 	lo.Add(lo, big.NewInt(1))
 	hi := new(big.Int).Add(mx, y)
 	hi.Sub(hi, big.NewInt(1)).Quo(hi, y)
-	return []*big.Int{lo, hi}
+	// and one 1/256 above, for a price that has fallen since first: without it, both refused, the ladder starts at
+	// its next grid size, which may be its top
+	return []*big.Int{lo, hi, new(big.Int).Add(hi, new(big.Int).Rsh(hi, 8))}
 }

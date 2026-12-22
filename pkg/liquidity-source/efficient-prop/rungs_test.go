@@ -473,7 +473,8 @@ func TestMinSizes(t *testing.T) {
 	assert.Empty(t, minSizes(v, 0, r, Point{}), "the base in, no ladder yet")
 	// 0.03 WETH paid 90.000001 USDC: 50 USDC takes over 50e6 * 3e16 / 90000002 and at most 50e6 * 3e16 / 90000001
 	first := Point{uint256.NewInt(3e16), uint256.NewInt(90_000_001)}
-	assert.Equal(t, []*big.Int{bi("16666666296296305"), bi("16666666481481484")}, minSizes(v, 0, r, first))
+	assert.Equal(t, []*big.Int{bi("16666666296296305"), bi("16666666481481484"), bi("16731770647424771")},
+		minSizes(v, 0, r, first), "the bracket, and one 1/256 above it for a price that fell")
 	v.PairWord = new(big.Int) // the base is token 1
 	assert.Equal(t, []*big.Int{big.NewInt(50e6)}, minSizes(v, 0, r, Point{}))
 	assert.Empty(t, minSizes(v, 0, rungRead{settings: new(big.Int), ok: true}, first), "no minimum")
@@ -568,6 +569,24 @@ func TestTrackerStartsTheLadderAtTheMinimumFill(t *testing.T) {
 	assert.Equal(t, len(k.multis)-kMultis, len(n.multis)-multis)
 }
 
+// A credit listing's ladder starts at its minimum fill too. Without that size, a minimum near the depth leaves the
+// grid one passing point, and the listing quotes that exact input only.
+func TestCreditListingStartsTheLadderAtTheMinimumFill(t *testing.T) {
+	chain := rungEthChain(true)
+	l := chain.listings[1]
+	l.settings = shl(5|7<<18, 160)
+	l.sides[0].minOut, l.minIn[1] = 50e6, 50e6
+	n := builderNode(t, chain, 1234)
+	st := newStateServer(t)
+	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+	cfg := ethConfig(st.URL)
+	setCredit(cfg, testCredit)
+	p := ethListed(t, n, cfg)
+	before := len(n.calls())
+	ethTrack(t, n, cfg, p)
+	assert.True(t, quotedSizes(t, n, before)[1]["50000000"], "the quote in: the minimum is asked")
+}
+
 // rungEthChain is rungChain's listing 1 under the Ethereum config, with a credit mode where credit is set (as
 // creditChain's: its WETH-in side routed past 2 WETH).
 func rungEthChain(credit bool) *fakeChain {
@@ -600,9 +619,9 @@ func askedSizes(t *testing.T, credit bool, impl common.Address) [2]map[string]bo
 	return quotedSizes(t, n, before)
 }
 
-// A listing with a credit mode keeps the grid it had: it takes one fill a route whatever the state says, so the rung
-// middles and the minimum fill's sizes buy it nothing, and each size there costs a plan beside its quote in the one
-// pinned call. A listing without one takes the new grid, which is larger.
+// A listing with a credit mode asks no rung sizes: it takes one fill a route whatever the state says, so the rung
+// middles buy it nothing, and each size there costs a plan beside its quote in the one pinned call. A listing without
+// one takes the new grid, which is larger.
 func TestCreditListingKeepsTheOldGrid(t *testing.T) {
 	unlisted := common.HexToAddress("0x6000000000000000000000000000000000000002")
 	oldGrid := askedSizes(t, false, unlisted)

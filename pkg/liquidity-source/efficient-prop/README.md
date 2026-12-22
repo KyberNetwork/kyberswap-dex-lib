@@ -109,8 +109,8 @@ block:
   - a side with nothing left (sold, or off by its quote) is asked nothing;
   - the grid holds every level's end, and the middle of each level: between two sizes the walk is on one level, at one
     price. On a listing that reads no price the ends are exact; on one that reads a print the fence can hold the first
-    levels to its price, and a size then lies near its level's end. A listing with a credit mode keeps the shared grid.
-- The grid holds a size at the listing's minimum fill, read from its settings word in the head read. With the quote in
+    levels to its price, and a size then lies near its level's end. A listing with a credit mode gets no level sizes.
+- The grid holds a size at the listing's minimum fill (credit mode or none), read from its settings word in the head read. With the quote in
   it is an input, the size the minimum itself; with the base in it is an output, and the sizes are the two inputs that
   bracket it on the last ladder's first point.
 - The ladder holds for its whole window: every size is sampled again at the window's last block, and on a guarded
