@@ -6,6 +6,8 @@ import (
 	"errors"
 	"maps"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -374,6 +376,27 @@ func TestBuilderStateAnswerIsBounded(t *testing.T) {
 			assert.Equal(t, []string{"the answer is above 4194304 bytes"}, logged, c.name)
 		}
 		mu.Unlock()
+	}
+}
+
+// A url that answers with a redirect is a failed read, and what it names is never asked.
+func TestBuilderStateRedirectIsNotFollowed(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	named := newStateServer(t)
+	named.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+	asked := httptest.NewServer(http.RedirectHandler(named.URL, http.StatusTemporaryRedirect))
+	t.Cleanup(asked.Close)
+	cfg := ethConfig(asked.URL)
+	tr := ethTracker(t, n, cfg, time.Now())
+	logged := make(chan string, 1)
+	tr.warn = func(_ string, err error) { logged <- err.Error() }
+	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	assert.Zero(t, named.hits.Load(), "the host the redirect names")
+	select {
+	case text := <-logged:
+		assert.Contains(t, text, "307")
+	default:
+		assert.Fail(t, "the redirect is not logged")
 	}
 }
 
