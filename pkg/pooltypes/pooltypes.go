@@ -45,6 +45,7 @@ import (
 	capricornpamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/capricorn-pamm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/carbon"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clear"
+	clearv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clear/v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clipper"
 	cloberob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clober-ob"
 	compoundv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/compound/v2"
@@ -435,6 +436,7 @@ type Types struct {
 	OndoUSDY                   string
 	Baseline                   string
 	Clear                      string
+	ClearV2                    string
 	Clipper                    string
 	DeltaSwapV1                string
 	Ammalgam                   string
@@ -715,6 +717,7 @@ var (
 		OndoUSDY:                   ondousdy.DexType,
 		Baseline:                   baseline.DexType,
 		Clear:                      clear.DexType,
+		ClearV2:                    clearv2.DexType,
 		Clipper:                    clipper.DexType,
 		DeltaSwapV1:                deltaswapv1.DexType,
 		Ammalgam:                   ammalgam.DexType,

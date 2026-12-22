@@ -46,7 +46,7 @@ func TestHookIsRegistered(t *testing.T) {
 // USDC in -> WMON out matches the chain exactly: the hook never changes a swap's amounts.
 func TestCalcAmountOutMatchesChain(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, poolSim, map[int]map[int]map[string]string{
 		1: {
 			0: {
 				"1000000000":  "53201999728098375278079",
@@ -60,7 +60,7 @@ func TestCloneStateKeepsHook(t *testing.T) {
 	t.Parallel()
 	cloned := poolSim.CloneState()
 	in := pool.TokenAmount{Token: "0x754704bc059f8c67012fed69bc8a327a5aafb603", Amount: bignumber.NewBig10("1000000000")}
-	res, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: "0x3bd359c1119da7da1d913d1c4d2b7c461115433a"})
+	res, err := testutil.CalcAmountOutNative(cloned, in, "0x3bd359c1119da7da1d913d1c4d2b7c461115433a", nil)
 	require.NoError(t, err)
 	require.Equal(t, "53201999728098375278079", res.TokenAmountOut.Amount.String())
 }
@@ -70,6 +70,6 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	param := pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: "0x3bd359c1119da7da1d913d1c4d2b7c461115433a"}
 	b.ReportAllocs()
 	for b.Loop() {
-		_, _ = poolSim.CalcAmountOut(param)
+		_, _ = testutil.CalcAmountOutNative(poolSim, param.TokenAmountIn, param.TokenOut, nil)
 	}
 }

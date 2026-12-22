@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -89,8 +88,11 @@ type splitValues struct {
 	account bool
 }
 
-// whole is whether a holds account with none of its values split.
+// whole is whether a is well-formed and holds account with none of its values split.
 func (a *answer) whole(account common.Address) bool {
+	if a.malformed {
+		return false
+	}
 	_, held := a.accounts[account]
 	return held && a.split[account] == nil
 }
@@ -158,8 +160,8 @@ type statePayload struct {
 
 type stateAccount struct {
 	StateDiff map[string]string `json:"stateDiff"`
-	Balance   string            `json:"balance"`
-	Nonce     string            `json:"nonce"`
+	Balance   *string           `json:"balance"`
+	Nonce     *string           `json:"nonce"`
 }
 
 // stateClient is one of a front's /state urls, as a log names it (shownURL), and its client.
@@ -372,6 +374,7 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 			a.time = beaconGenesis + slotSeconds*slot
 		}
 	}
+	nonceSet := map[common.Address]bool{}
 	mark := func(account common.Address) *splitValues {
 		s := a.split[account]
 		if s == nil {
@@ -401,20 +404,49 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 			continue
 		}
 		for addr, sd := range p.StateOverride {
+			account, ok := parseHexAddress(addr)
+			if !ok {
+				a.malformed = true
+				continue
+			}
+			var balance *big.Int
+			if sd.Balance != nil {
+				balance, ok = parseHexBig(*sd.Balance)
+				if !ok {
+					a.malformed = true
+					continue
+				}
+			}
+			var nonce uint64
+			hasNonce := sd.Nonce != nil
+			if hasNonce {
+				nonce, ok = parseHexUint64(*sd.Nonce)
+				if !ok {
+					a.malformed = true
+					continue
+				}
+			}
 			if len(sd.StateDiff) == 0 {
 				continue
 			}
-			account := common.HexToAddress(addr)
-			balance, nonce := common.HexToHash(sd.Balance).Big(), common.HexToHash(sd.Nonce).Big().Uint64()
 			acct, seen := a.accounts[account]
 			if !seen {
-				acct = gethclient.OverrideAccount{StateDiff: make(map[common.Hash]common.Hash, len(sd.StateDiff)),
-					Balance: balance, Nonce: nonce}
-			} else if acct.Balance.Cmp(balance) != 0 || acct.Nonce != nonce {
+				acct = gethclient.OverrideAccount{
+					StateDiff: make(map[common.Hash]common.Hash, len(sd.StateDiff)),
+					Balance:   balance,
+					Nonce:     nonce,
+				}
+				nonceSet[account] = hasNonce
+			} else if !sameBig(acct.Balance, balance) || acct.Nonce != nonce || nonceSet[account] != hasNonce {
 				mark(account).account = true
 			}
 			for s, v := range sd.StateDiff {
-				k, val := common.HexToHash(s), common.HexToHash(v)
+				k, okK := parseHexWord(s)
+				val, okV := parseHexWord(v)
+				if !okK || !okV {
+					a.malformed = true
+					continue
+				}
 				if old, ok := acct.StateDiff[k]; ok && old != val {
 					mark(account).slots[k] = true
 				}
@@ -434,6 +466,66 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 		a.accounts[account] = acct
 	}
 	return a
+}
+
+// sameBig reports whether two optional big integers agree (both nil, or both non-nil and equal).
+func sameBig(a, b *big.Int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Cmp(b) == 0
+}
+
+// hexDigits strips a required 0x/0X prefix and checks that 1..64 ASCII hex digits remain.
+func hexDigits(s string) (string, bool) {
+	if len(s) < 3 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
+		return "", false
+	}
+	d := s[2:]
+	if len(d) > 64 {
+		return "", false
+	}
+	for i := range len(d) {
+		c := d[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return "", false
+		}
+	}
+	return d, true
+}
+
+func parseHexAddress(s string) (common.Address, bool) {
+	if len(s) != 42 {
+		return common.Address{}, false
+	}
+	if _, ok := hexDigits(s); !ok {
+		return common.Address{}, false
+	}
+	return common.HexToAddress(s), true
+}
+
+func parseHexWord(s string) (common.Hash, bool) {
+	if _, ok := hexDigits(s); !ok {
+		return common.Hash{}, false
+	}
+	return common.HexToHash(s), true
+}
+
+func parseHexBig(s string) (*big.Int, bool) {
+	d, ok := hexDigits(s)
+	if !ok {
+		return nil, false
+	}
+	n, _ := new(big.Int).SetString(d, 16)
+	return n, true
+}
+
+func parseHexUint64(s string) (uint64, bool) {
+	n, ok := parseHexBig(s)
+	if !ok || !n.IsUint64() {
+		return 0, false
+	}
+	return n.Uint64(), true
 }
 
 // pick is the answer a listing is read from: of the answers for the highest block any names, the first in the url
@@ -464,23 +556,22 @@ func pick(answers []answer, l listingSlots, carryLife bool, need ...common.Addre
 }
 
 // headRead is a listing's head read: its doorView, its pool's balances of both tokens, the front's clock, each side's
-// top (the door's quoteFillable of the most the front takes) and the words its rung boundaries are read from (rungs),
-// result saying which of the nine answered, the block they were read at and the multicall that read them (nil where
-// the node's answer did not name it). On a front read through /state, carried is whether the listing's update in the
-// answer is stamped with the block before the target's, which a fill reads in the target block alone
-// (readBuilderHead).
+// top (the door's quoteFillable of the most the front takes), the words its level ends are read from (rungs), and the
+// pool's code version, result saying which of the eight answered, the block they were read at and the multicall that
+// read them (nil where the node's answer did not name it). On a front read through /state, carried is whether the
+// listing's update in the answer is stamped with the block before the target's, which a fill reads in the target block
+// alone (readBuilderHead).
 type headRead struct {
-	view     doorViewOut
-	balances [2]*big.Int
-	clock    frontClock
-	tops     [2]fillableOut
-	rungs    rungRead
-	// fee is whether the listing's pool is read as taking a fee (takesFee)
-	fee       bool
-	result    []bool
-	block     *big.Int
-	multicall *common.Address
-	carried   bool
+	view            doorViewOut
+	balances        [2]*big.Int
+	clock           frontClock
+	tops            [2]fillableOut
+	rungs           rungRead
+	poolCodeVersion uint32
+	result          []bool
+	block           *big.Int
+	multicall       *common.Address
+	carried         bool
 	// ce is the listing's cache entry at the head the refresh read (nil: none), key the bytes of its override, and held
 	// what was priced under both before: the refresh then reads nothing more
 	ce   *headEntry
@@ -492,8 +583,9 @@ type headRead struct {
 	// targetMs is the time of the answer's target block, ms, where the read is ahead (0: none): its beacon slot's
 	// second on Ethereum, the head's milliseconds plus one block on a chain with no beacon slot
 	targetMs uint64
-	// msAnswered: the chain's millisecond precompile answered a word in the target block (builderClock.msPrecompile)
-	msAnswered bool
+	// msOK: on a chain with BEP-706's millisecond precompile (builderClock.msPrecompile), 0x70 answered consistently at
+	// the head and in the target block's override (either empty pre-BEP-706 or the exact targetMs placed via prevRandao)
+	msOK bool
 	// headSec is the head's second as the facts read it (0: not read), and entries the entries of the listing's
 	// source ids read with them (builderFacts.entries)
 	headSec uint64
@@ -539,7 +631,7 @@ func (pf *prefetch) sample(multicall common.Address, o override, sized [2][]*big
 	if k < 0 || !pf.ok[k] {
 		return nil, false
 	}
-	head := len(blockCalls(multicall, false, o))
+	head := len(blockCalls(multicall, o))
 	per := 1
 	if pf.plan {
 		per = 2
@@ -611,10 +703,9 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 }
 
 // headReads is how many calls a head read makes (headCalls).
-const headReads = 9
+const headReads = 8
 
-// headCalls are a listing's seven head reads, in headRead's order. The caller adds the two that read its pool's fee
-// (feeCalls), which are the eighth and ninth of the head read (headReads).
+// headCalls are a listing's eight head reads, in headRead's order.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
 	maxIn *big.Int) []call {
 	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(listing))}}}
@@ -626,7 +717,8 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 		calls = append(calls, call{abi: &doorABI, target: door, method: "quoteFillable",
 			params: []any{tokens[dir], tokens[1-dir], maxIn}})
 	}
-	return append(calls, rungCall(front, listing))
+	calls = append(calls, rungCall(front, listing))
+	return append(calls, call{abi: &poolABI, target: custody, method: "poolCodeVersion"})
 }
 
 // readBuilderHead is the head read of a listing of a front read through /state (f, a builder chain's), in three steps:
@@ -749,7 +841,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	// no answer covers the listing's update for the head's next block: nothing of it is quoted this refresh, and its
 	// state is what the head's facts say (its doorView and the front's clock at the head), with no read of its own
 	if !hp.ahead && h.headSec != 0 && bf.clockOK {
-		h.view, h.clock = bf.at, bf.clock
+		h.view, h.clock, h.msOK = bf.at, bf.clock, bf.msOK
 		h.result = make([]bool, headReads)
 		h.result[0], h.result[3] = bf.atOK, true
 		return h, o, false, nil
@@ -783,6 +875,7 @@ type headPlan struct {
 	ahead    bool
 	targetMs uint64
 	carried  bool
+	msOK     bool
 	b        binding
 	slots    listingSlots
 }
@@ -804,7 +897,7 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 	}
 	hp.b = binding{listing: se.Listing, desk: desk, wordIndex: at.View.WordIndex}
 	headTime, slots, slotted := bf.headTime, bf.slots, bf.slotted
-	hp.slots = slots
+	hp.slots, hp.msOK = slots, bf.msOK
 	keep := []common.Address{slots.account}
 	if bf.ids != nil {
 		for _, id := range []uint64{bits(bf.ids, 0, 32), bits(bf.ids, 32, 32)} {
@@ -861,6 +954,9 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 	}
 	hp.o = override{time: targetMs / 1000, number: a.number.Uint64(),
 		state: &titan.State{Overrides: accounts, BlockNumber: a.number, BlockTimestamp: targetMs / 1000}}
+	if clk.msPrecompile && (!bf.clockOK || bf.clock.ClockMode.Uint64() == clockPrecompile) {
+		hp.o.precompile, hp.o.precompileMs, hp.o.msAnswered = true, targetMs, bf.msAnswered
+	}
 	return hp
 }
 
@@ -868,37 +964,31 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 // again, the door's calls asked ahead (pf), and the batch that asks it all (the multicall first, then each window
 // sample asked ahead).
 type headAsk struct {
-	multicall                  common.Address
-	calls                      []call
-	head, slotsAt, msAt, asked int
-	again                      call
-	againHolder                any
-	raw                        hexutil.Bytes
-	pf                         *prefetch
-	batch                      []rpc.BatchElem
+	multicall            common.Address
+	calls                []call
+	head, slotsAt, asked int
+	again                call
+	againHolder          any
+	raw                  hexutil.Bytes
+	pf                   *prefetch
+	batch                []rpc.BatchElem
 }
 
-// askHead is the head read of plan hp pinned to block: the listing's head calls and its pool's fee, the block's time
-// and number, the slot rule's read again and, where set, the millisecond precompile, all run in the plan's override;
+// askHead is the head read of plan hp pinned to block: the listing's head calls, the block's time, number and (on a
+// mode-3 chain) millisecond precompile (blockCalls), and the slot rule's read again, all run in the plan's override;
 // and where the plan is ahead and the listing's last quoted refresh named its next sizes (next), the door's quotes
 // (and plans) at them in the same multicall and each window sample at them beside it.
 func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens [2]common.Address, maxIn *big.Int,
 	multicall common.Address, block *big.Int, hp headPlan, next *nextAsk, rule deskRule,
 	clk builderClock) (*headAsk, error) {
 	o := hp.o
-	ha := &headAsk{multicall: multicall, msAt: -1}
+	ha := &headAsk{multicall: multicall}
 	calls := headCalls(front, door, se.Listing, tokens, common.HexToAddress(se.Custody), maxIn)
-	calls = append(calls, feeCalls(common.HexToAddress(se.Factory), common.HexToAddress(se.Custody))...)
 	ha.head = len(calls)
-	calls = append(calls, blockCalls(multicall, false, o)...)
+	calls = append(calls, blockCalls(multicall, o)...)
 	ha.slotsAt = len(calls)
 	ha.again, ha.againHolder = rule.read(front, hp.b)
 	calls = append(calls, ha.again)
-	// the chain's millisecond precompile, in the target block: a mode-3 clock reads it where it answers
-	if clk.msPrecompile {
-		ha.msAt = len(calls)
-		calls = append(calls, call{abi: &baseTimeABI, target: msPrecompile, method: "timestampMs"})
-	}
 	// the door's calls the pinned read and the window will make, asked ahead at the sizes the listing's last quoted
 	// refresh named for this one: in the head multicall, and each window sample beside it in the same batch
 	var asks []call
@@ -922,8 +1012,7 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	ha.batch = []rpc.BatchElem{elem}
 	if ha.pf != nil {
 		for k, at := range ha.pf.at {
-			e, err := multicallElem(multicall, append(blockCalls(multicall, false, at), asks...), block, at,
-				&ha.pf.raws[k])
+			e, err := multicallElem(multicall, append(blockCalls(multicall, at), asks...), block, at, &ha.pf.raws[k])
 			if err != nil {
 				return nil, err
 			}
@@ -948,9 +1037,11 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 	for k, ret := range rets[:head] {
 		h.result[k] = ret != nil
 	}
-	// a call that answered something else is left zero, as the head read's own unpacking leaves it
+	// the view of another layout refuses the front (ErrGeneration)
 	if h.result[0] {
-		_ = frontABI.UnpackIntoInterface(&h.view, "doorView", rets[0])
+		if err := unpackView(rets[0], &h.view); err != nil {
+			return false, err
+		}
 	}
 	for i := range h.balances {
 		h.balances[i] = unpackUint(&abi.Erc20ABI, "balanceOf", rets[1+i])
@@ -964,18 +1055,20 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		}
 	}
 	h.rungs = unpackRungRead(rets[6])
-	h.fee = feeOf(rets[7], rets[8])
-	if ha.msAt >= 0 {
-		h.msAnswered = len(rets[ha.msAt]) >= common.HashLength
+	if h.result[7] {
+		h.poolCodeVersion = unpackUint32(&poolABI, "poolCodeVersion", rets[7])
 	}
+	blockRets := rets[head:ha.slotsAt]
+	h.msOK = hp.msOK && o.precompile && len(blockRets) > 2 &&
+		readsPrecompile(blockRets[2], o.msAnswered, o.precompileMs)
 	if pf := ha.pf; pf != nil {
-		pf.block, pf.asked = rets[head:ha.slotsAt], rets[ha.asked:]
+		pf.block, pf.asked = blockRets, rets[ha.asked:]
 		for k := range pf.at {
 			pf.ok[k] = ha.batch[1+k].Error == nil
 		}
 		h.prefetch = pf
 	}
-	if !hp.ahead || !readsBlock(rets[head:ha.slotsAt], o, o.number) {
+	if !hp.ahead || !readsBlockPlacement(blockRets, o, o.number) {
 		return false, nil
 	}
 	pinned, ok := slotsOf(rule, front, hp.b, ha.again, ha.againHolder, rets[ha.slotsAt])
@@ -994,20 +1087,19 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticExtra, front common.Address, hd headID,
 	probed bool, hint *factsHint) (bf *builderFacts, cacheable bool, err error) {
 	bf = &builderFacts{}
+	var hdMs uint64
 	if multicall, known := t.multicallOf(); known && probed && hd.number != nil && hint != nil {
+		bf.headMs, hdMs = hd.ms, hd.ms
 		done, err := t.readFactsAhead(ctx, f, se, front, hd.number, multicall, hint, bf)
 		if err != nil {
 			return nil, false, err
 		}
-		bf.headMs = hd.ms
 		if done {
 			return bf, true, nil
 		}
 		cacheable = true
 	} else {
-		resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).
-			AddCall(&ethrpc.Call{ABI: frontABI, Target: se.Front, Method: "doorView",
-				Params: []any{big.NewInt(int64(se.Listing))}}, []any{&bf.at}).
+		resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(viewCall(se.Front, se.Listing, &bf.at)).
 			TryBlockAndAggregate()
 		if err != nil {
 			return nil, false, err
@@ -1022,9 +1114,14 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		bf.multicall = *resp.Request.RawCallMsg.To
 		t.setMulticall(bf.multicall)
 		bf.atOK = resp.Result[0]
+		if bf.atOK {
+			if err := viewOf(bf.at.View); err != nil {
+				return nil, false, err
+			}
+		}
 		cacheable = probed && hd.number != nil && hd.number.Cmp(bf.block) == 0
 		if cacheable {
-			bf.headMs = hd.ms
+			bf.headMs, hdMs = hd.ms, hd.ms
 		}
 	}
 	desk := uint32(0)
@@ -1040,11 +1137,15 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 	named, holder := rule.read(front, b)
 	block := bf.block
 
-	// the head's second, the front's clock, the listing's slots and its price contracts, at the head
+	// the head's second, the front's clock, the listing's slots, its price contracts and (on BNB Chain) 0x70, at the head
 	var factsRaw, ids, live, deskWord, headQuote, headFirm hexutil.Bytes
-	factsElem, err := multicallElem(multicall, []call{
+	factCalls := []call{
 		{abi: &abi.Multicall3ABI, target: multicall, method: "getCurrentBlockTimestamp"}, named,
-		{abi: &frontABI, target: front, method: "clock"}}, block, override{}, &factsRaw)
+		{abi: &frontABI, target: front, method: "clock"}}
+	if t.cfg.clock().msPrecompile {
+		factCalls = append(factCalls, call{abi: &baseTimeABI, target: msPrecompile, method: "timestampMs"})
+	}
+	factsElem, err := multicallElem(multicall, factCalls, block, override{}, &factsRaw)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1072,10 +1173,13 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		return nil, false, err
 	}
 	if facts[0].Error == nil {
-		if r, err := unpackTry(factsRaw, 3); err == nil {
+		if r, err := unpackTry(factsRaw, len(factCalls)); err == nil {
 			bf.headTime = unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", r[0])
 			bf.slots, bf.slotted = slotsOf(rule, front, b, named, holder, r[1])
 			bf.clock, bf.clockOK = clockOf(r[2])
+			if len(r) > 3 {
+				bf.setPrecompile(r[3], hdMs)
+			}
 		}
 	}
 	if bf.slotted && guarded {
@@ -1115,8 +1219,15 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 		{abi: &frontABI, target: front, method: "clock"},
 		{abi: &slotsABI, target: front, method: "extSloads", params: []any{words}},
 	}
+	namedAt := -1
 	if hint.desk != 0 {
+		namedAt = len(calls)
 		calls = append(calls, named)
+	}
+	msAt := -1
+	if t.cfg.clock().msPrecompile {
+		msAt = len(calls)
+		calls = append(calls, call{abi: &baseTimeABI, target: msPrecompile, method: "timestampMs"})
 	}
 	var raw, deskWord, headQuote, headFirm hexutil.Bytes
 	elem, err := multicallElem(multicall, calls, block, override{}, &raw)
@@ -1146,9 +1257,11 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 		return false, err
 	}
 	bf.block, bf.multicall = block, multicall
-	bf.atOK = rets[0] != nil && frontABI.UnpackIntoInterface(&bf.at, "doorView", rets[0]) == nil
-	if !bf.atOK {
-		bf.at = doorViewOut{}
+	if rets[0] != nil {
+		if err := unpackView(rets[0], &bf.at); err != nil {
+			return false, err
+		}
+		bf.atOK = true
 	}
 	got, _ := unpackWords(rets[3])
 	if !bf.atOK || bf.at.View.Desk != hint.desk || bf.at.View.WordIndex != hint.wordIndex || len(got) != len(words) {
@@ -1156,8 +1269,11 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 	}
 	bf.headTime = unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", rets[1])
 	bf.clock, bf.clockOK = clockOf(rets[2])
-	if hint.desk != 0 {
-		bf.slots, bf.slotted = slotsOf(rule, front, b, named, holder, rets[4])
+	if namedAt >= 0 {
+		bf.slots, bf.slotted = slotsOf(rule, front, b, named, holder, rets[namedAt])
+	}
+	if msAt >= 0 {
+		bf.setPrecompile(rets[msAt], bf.headMs)
 	}
 	if bf.slotted && guarded {
 		bf.slots.setDeskWords(batch[1:], deskWord, headQuote, headFirm)
@@ -1281,7 +1397,8 @@ func (clk builderClock) lastSecond(ms uint64) uint64 {
 // that block), the direction keeps the target block's outputs, valid to that block's (cap, keep). An update already
 // carried into the target block (carried: stamped with the block before it) is read in no later block, so its window
 // is the target block alone. No other moment needs a sample: a fill lands only in those blocks, and the front's clock
-// (the block's second, SEAL, or the precompile's mode while it answers nothing) reads the same throughout one.
+// (the block's second, SEAL, or BNB Chain's BEP-706 millisecond precompile placed via prevRandao — at targetMs, at
+// (o.time+1)*1000+999 covering the whole late second, and at nextMs) reads that sample's moment.
 func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowanceMs, targetMs uint64,
 	carried bool) (w window) {
 	end := uint64(0)
@@ -1292,6 +1409,9 @@ func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowance
 	if end != 0 && !clk.beacon {
 		late := o
 		late.time = o.time + 1
+		if late.precompile {
+			late.precompileMs = (o.time+1)*1000 + 999
+		}
 		at = append(at, late)
 	}
 	carry := carries(v) && !carried && end != 0
@@ -1299,6 +1419,9 @@ func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowance
 	if carry {
 		next := o
 		next.time, next.number = nextMs/1000, s.number+1
+		if next.precompile {
+			next.precompileMs = nextMs
+		}
 		at, keep = append(at, next), append(keep, next)
 	}
 	for dir := range 2 {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -37,7 +38,7 @@ type lpFeeOverrideHook struct {
 }
 
 func (h *lpFeeOverrideHook) BeforeSwap(*BeforeSwapParams) (*BeforeSwapResult, error) {
-	return &BeforeSwapResult{DeltaSpecified: new(big.Int), DeltaUnspecified: new(big.Int), SwapFee: h.Fee}, nil
+	return &BeforeSwapResult{DeltaSpecified: new(uint256.Int), DeltaUnspecified: new(uint256.Int), SwapFee: h.Fee}, nil
 }
 
 func (h *lpFeeOverrideHook) CloneState() Hook { return h }

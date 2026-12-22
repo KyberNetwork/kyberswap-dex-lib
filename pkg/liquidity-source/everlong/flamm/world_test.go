@@ -25,6 +25,7 @@ type fakePool struct {
 	pairMask   *big.Int
 	laneConfig *big.Int
 	noCount    bool // tokenCount reverts
+	noHooks    bool // hooks() reverts
 	router     common.Address
 	venues     []venueView   // the Router's record of the pool's venues
 	badVenue   map[int]bool  // records that revert
@@ -281,6 +282,9 @@ func (w *world) respond(from, to common.Address, data []byte) (bool, []byte) {
 	case "tradablePairs":
 		return pack(m, p.tradable, zero, zero, zero, zero)
 	case "hooks":
+		if p.noHooks {
+			return false, nil
+		}
 		return pack(m, hookSet{Hook: p.hook})
 	case "pairHook":
 		return pack(m, p.pairHook, p.pairMask)

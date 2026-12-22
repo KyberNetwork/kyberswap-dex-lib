@@ -75,11 +75,11 @@ func (s *stateServer) set(slot, number uint64, cells map[common.Address]*big.Int
 }
 
 // deskSlot0 is a desk contract's quote word as the desk's relay entry for block target writes it at desk epoch 0: its
-// stamp, the block's low 32 bits, and where carry, the quote's carry (bit 201).
+// stamp, the block's low 32 bits, and where carry, the quote's carry (bit 63, PropAMMDesk).
 func deskSlot0(target uint64, carry bool) *big.Int {
 	w := new(big.Int).SetUint64(target & 0xffffffff)
 	if carry {
-		w.SetBit(w, 201, 1)
+		w.SetBit(w, 63, 1)
 	}
 	return w
 }
@@ -96,6 +96,7 @@ func slotTime(slot uint64) uint64 { return beaconGenesis + 12*slot }
 func ethChain() *fakeChain {
 	chain := trackedChain()
 	chain.clockMode, chain.subMs, chain.ageSlackMs = clockSeconds, 0, 2_000
+	chain.cellHash = testCellHash
 	chain.listings[1].view.Desk = 7
 	// a tip cap at Ethereum's default floor, 2 gwei
 	for _, l := range chain.listings {
@@ -106,7 +107,7 @@ func ethChain() *fakeChain {
 
 // stands is whether listing l's quote word stands in block number on the call's state: the state carries its desk
 // contract's quote word at its pair slot (0x100 + wordIndex) stamped with that block, or with the block before where
-// the listing (scopes bit 3) and the word (bit 201) both carry and its fence kind is not NONE, as the front's freshness
+// the listing (scopes bit 3) and the word (bit 63) both carry and its fence kind is not NONE, as the front's freshness
 // reads it; and the desk, as the chain's head holds its desk word, is not stopped and holds the word's desk epoch.
 func (c *fakeChain) stands(l *fakeListing, number uint64, state stateDiffs) bool {
 	w, ok := state[c.cellFor(l.view.Desk)][quoteKey(l.view.WordIndex)]
@@ -121,7 +122,7 @@ func (c *fakeChain) stands(l *fakeListing, number uint64, state stateDiffs) bool
 		return true
 	}
 	return number&0xffffffff == stamp+1 && (l.view.Scopes>>3)&1 == 1 && (l.view.Scopes>>1)&3 != 2 &&
-		w.Big().Bit(201) == 1
+		w.Big().Bit(63) == 1
 }
 
 // builderRespond is the chain behind a builder chain's node: doorView answers the word with the stamp and carry of
@@ -129,6 +130,11 @@ func (c *fakeChain) stands(l *fakeListing, number uint64, state stateDiffs) bool
 // where unset), and a door refuses every size where the listing's word does not stand in the call's block (the
 // front's NoWord, which its door answers as NoFill).
 func (c *fakeChain) builderRespond(to common.Address, data []byte, at, number uint64, sub int64,
+	state stateDiffs) (bool, []byte) {
+	return c.builderRespondAt(to, data, at, number, sub, -1, state)
+}
+
+func (c *fakeChain) builderRespondAt(to common.Address, data []byte, at, number uint64, sub, randao int64,
 	state stateDiffs) (bool, []byte) {
 	if to == c.front {
 		// the front's plan answers 0 to a word that does not stand in the call's block (its NoWord, a state refusal)
@@ -141,14 +147,14 @@ func (c *fakeChain) builderRespond(to common.Address, data []byte, at, number ui
 		if m, err := frontABI.MethodById(data[:4]); err == nil && m.Name == "doorView" {
 			args, _ := m.Inputs.Unpack(data[4:])
 			if l, ok := c.listings[uint32(args[0].(*big.Int).Uint64())]; ok {
-				v := l.view
+				v := l.answered()
 				v.Word = new(big.Int).Set(l.view.Word)
 				if w, ok := state[c.cellFor(l.view.Desk)][quoteKey(l.view.WordIndex)]; ok {
 					stamp := new(big.Int).SetUint64(w.Big().Uint64() & 0xffffffff)
 					keep := new(big.Int).Lsh(big.NewInt(0xffffffff), 168)
 					v.Word.AndNot(v.Word, keep).Or(v.Word, stamp.Lsh(stamp, 168))
 					v.Word.AndNot(v.Word, big.NewInt(0xf0))
-					if w.Big().Bit(201) == 1 {
+					if w.Big().Bit(63) == 1 {
 						v.Word.SetBit(v.Word, max(l.carryBit, 4), 1)
 					}
 				}
@@ -162,7 +168,7 @@ func (c *fakeChain) builderRespond(to common.Address, data []byte, at, number ui
 			return false, crypto.Keccak256([]byte("NoFill()"))[:4]
 		}
 	}
-	return c.respond(to, data, at, number, sub)
+	return c.respondAt(to, data, at, number, sub, randao)
 }
 
 // builderNode is the chain behind a node of a builder chain at block, its head's second on the beacon grid (the first
@@ -174,8 +180,8 @@ func builderNode(t *testing.T, chain *fakeChain, block uint64) *node {
 	return n
 }
 
-// ethConfig is the test front on Ethereum, read through the /state server at url. Its config names listings 1 and 4
-// with gas of their own, which they are charged in place of their class's figures (WORD, on the hook pair).
+// ethConfig is the test front on Ethereum, read through the /state server at url. Its test listings read no price
+// source (WORD), a class with no figure on Ethereum, so the config names listings 1 and 4 with gas of their own.
 func ethConfig(url string) *Config {
 	return &Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesks: testDesks(), Fronts: []Front{{
 		Address:         hexutil.Encode(testFront[:]),
@@ -599,122 +605,23 @@ func TestEventParserOnABuilderChain(t *testing.T) {
 	assert.Empty(t, storageReads(chain, n, recordSlot(1, 10)), "no lane binding read")
 	assert.Empty(t, storageReads(chain, n, sourceEntrySlot(1)), "no source entry read")
 
-	// the same logs on Base map a desk's post and its lane's
+	// the same logs on Base map a desk's post (its storage desk cell) and its lane's
 	base := testChain()
 	base.listings[1].view.Desk, base.listings[1].view.Scopes, base.listings[1].sourceIds = 7, 0, big.NewInt(1)
+	storagePush := types.Log{Address: storageCellA, Topics: push.Topics}
 	got, err = NewPoolFactory(testConfig(), base.node(t, 900).client()).Decode(context.Background(),
-		[]types.Log{push, post})
+		[]types.Log{storagePush, post})
 	require.NoError(t, err)
-	assert.Equal(t, map[string][]types.Log{door(1): {push, post}}, got)
+	assert.Equal(t, map[string][]types.Log{door(1): {storagePush, post}}, got)
 }
 
-// A listing read through /state is charged Ethereum's figures, by whether its fill reads a price source, by its pair's
-// place (on its pool's hook pair, past it with the pool's asset its base, or past it with neither token the asset) and
-// by its input token: the least first fill measured of its class on the deployed build. A class never measured there
-// has no figure: a pair past the hook pair whose quote is the pool's asset, and a listing bound to a guarded entry. A
-// state with a ladder of such a class is no pool, and one with no ladder is an empty pool. A listing's own figures,
-// where its state carries them, stand in place of its class's.
-func TestSimulatorChargesEthereumsGas(t *testing.T) {
-	want := map[[4]bool][2]int64{
-		// {print, past, noAsset, assetQuote}: base in, quote in
-		{true, false, false, false}: [2]int64{122_358, 122_990},
-		{true, true, false, false}:  [2]int64{138_370, 139_147},
-		{true, true, true, false}:   [2]int64{142_221, 142_806},
-		// noAsset sets nothing on the hook pair, whose base is the pool's asset
-		{true, false, true, false}: [2]int64{122_358, 122_990},
-		// no price source read (WORD or NONE)
-		{false, false, false, false}: [2]int64{112_412, 112_844},
-		{false, true, false, false}:  [2]int64{128_424, 129_001},
-		{false, true, true, false}:   [2]int64{132_275, 132_660},
-		{false, false, true, false}:  [2]int64{112_412, 112_844},
-	}
-	// past the hook pair, the quote the pool's asset
-	unmeasured := [][4]bool{{true, true, false, true}, {false, true, false, true}}
-	builderPool := func(k [4]bool, guarded, base1 bool) entity.Pool {
-		p := simPool(t, simLadders(), time.Now().Unix())
-		var e Extra
-		require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-		e.Builder, e.BaseToken1, e.Print, e.Guarded, e.Past, e.NoAsset = true, base1, k[0], guarded, k[1], k[2]
-		e.AssetQuote = k[3]
-		b, err := json.Marshal(e)
-		require.NoError(t, err)
-		p.Extra = string(b)
-		return p
-	}
-	for k, w := range want {
-		for _, base1 := range []bool{false, true} {
-			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, false, base1)})
-			require.NoError(t, err)
-			token0, token1 := w[0], w[1]
-			if base1 {
-				token0, token1 = token1, token0
-			}
-			res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
-			require.NoError(t, err)
-			assert.Equal(t, token0, res.Gas, "token 0 in: %v, base token 1 %v", k, base1)
-			res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
-			require.NoError(t, err)
-			assert.Equal(t, token1, res.Gas, "token 1 in: %v, base token 1 %v", k, base1)
-		}
-		_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, true, false)})
-		assert.ErrorIs(t, err, ErrInvalidState, "no guarded class on a builder chain: %v", k)
-	}
-	for _, k := range unmeasured {
-		_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: builderPool(k, false, false)})
-		assert.ErrorIs(t, err, ErrInvalidState, "a class never measured: %v", k)
-	}
-	// a class with no figure and no ladder is an empty pool, not an error
-	empty := builderPool([4]bool{true, true, false, true}, false, false)
-	var e Extra
-	require.NoError(t, json.Unmarshal([]byte(empty.Extra), &e))
-	e.Ladders = [2][]Point{}
-	b, err := json.Marshal(e)
-	require.NoError(t, err)
-	empty.Extra = string(b)
-	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: empty})
-	require.NoError(t, err)
-	// a listing's own figures stand in place of its class's, by base and quote
-	{
-		for _, base1 := range []bool{false, true} {
-			p := builderPool([4]bool{true, false, false, false}, false, base1)
-			var e Extra
-			require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-			e.Gas = &[2]int64{145_430, 136_333}
-			b, err := json.Marshal(e)
-			require.NoError(t, err)
-			p.Extra = string(b)
-			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-			require.NoError(t, err)
-			token0, token1 := int64(145_430), int64(136_333)
-			if base1 {
-				token0, token1 = token1, token0
-			}
-			res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
-			require.NoError(t, err)
-			assert.Equal(t, token0, res.Gas, "its own figure, token 0 in, base token 1 %v", base1)
-			res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
-			require.NoError(t, err)
-			assert.Equal(t, token1, res.Gas, "its own figure, token 1 in, base token 1 %v", base1)
-		}
-	}
-	bad := builderPool([4]bool{true, true, false, false}, false, false)
-	e = Extra{}
-	require.NoError(t, json.Unmarshal([]byte(bad.Extra), &e))
-	e.Gas = &[2]int64{145_430, 0}
-	b, err = json.Marshal(e)
-	require.NoError(t, err)
-	bad.Extra = string(b)
-	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: bad})
-	assert.ErrorIs(t, err, ErrInvalidState, "a figure of its own missing")
-}
-
-// A listing of a class with no measured figure (one past its pool's hook pair whose quote is the pool's asset) is
-// quoted only where its front's config names its own gas: then its state carries the figures, and its pool's meta names
-// the front as the one contract the adapter approves.
+// A listing of a class with no measured figure (including poolCodeVersion() == 5 until standalone whole-transaction
+// executor measurements exist) is quoted only where its front's config names its own gas: then its state carries the
+// figures, and its pool's meta names the front as the one contract the adapter approves.
 func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
-	track := func(g ...ListingGas) entity.Pool {
+	track := func(ver uint32, g ...ListingGas) entity.Pool {
 		chain := ethChain()
-		chain.listings[1].view.BaseIndex, chain.listings[1].view.QuoteIndex = 2, 0
+		chain.poolCodeVersion = ver
 		n := builderNode(t, chain, 1234)
 		st := newStateServer(t)
 		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
@@ -724,14 +631,17 @@ func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
 	}
 	own := ListingGas{Listing: 1, BaseIn: 141_000, QuoteIn: 133_000}
 
-	dark := track()
+	// Current poolCodeVersion() == 5 has no published class figure yet, so without explicit ListingGas it stays unquoted.
+	dark := track(poolCodeVersionCurrent)
 	e := extraOf(t, dark)
 	assert.Empty(t, e.Ladders[0], "no figure, none of its own: not quoted")
 	assert.Empty(t, e.Ladders[1])
+	assert.True(t, e.Idle)
 	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: dark})
 	require.NoError(t, err, "an empty pool")
 
-	lit := track(own)
+	// With explicit Front.ListingGas, the listing quotes using its own figures.
+	lit := track(poolCodeVersionCurrent, own)
 	e = extraOf(t, lit)
 	require.NotEmpty(t, e.Ladders[0])
 	require.NotNil(t, e.Gas)
@@ -748,7 +658,6 @@ func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
 	meta := sim.GetMetaInfo("", "").(PoolMeta)
 	assert.Equal(t, uint32(1), meta.Listing)
 	assert.Equal(t, hexutil.Encode(testFront[:]), meta.ApprovalAddress, "the front is the one contract approved")
-
 }
 
 // A pool that holds none of a token: the state says so (Extra.NoneHeld, from the pool's balance read, never from the
@@ -818,15 +727,13 @@ func TestAPoolHoldingNoneOfTheInputIsChargedItsFirstWrite(t *testing.T) {
 	}
 }
 
-// On a builder chain a listing's class also says whether neither of its tokens is its pool's asset (token 0), so the
-// pool asset's pairs past the hook pair and its other pairs are charged apart, and whether its quote token is the
-// asset, so each side is charged by whether its input is the asset. Base's state carries neither.
-func TestBuilderMarksAPairWithoutThePoolsAsset(t *testing.T) {
+// A listing's class says whether its pair is past its pool's hook pair (doorView's base index not 0 or quote index
+// not 1), on a builder chain and on Base alike (gasOfClass).
+func TestTrackerMarksAPairPastTheHookPair(t *testing.T) {
 	for _, c := range []struct {
-		base, quote               uint8
-		past, noAsset, assetQuote bool
-	}{{0, 1, false, false, false}, {0, 2, true, false, false}, {2, 0, true, false, true}, {1, 0, true, false, true},
-		{2, 1, true, true, false}, {1, 2, true, true, false}} {
+		base, quote uint8
+		past        bool
+	}{{0, 1, false}, {0, 2, true}, {2, 0, true}, {1, 0, true}, {2, 1, true}, {1, 2, true}} {
 		chain := ethChain()
 		chain.listings[1].view.BaseIndex, chain.listings[1].view.QuoteIndex = c.base, c.quote
 		n := builderNode(t, chain, 1234)
@@ -836,15 +743,12 @@ func TestBuilderMarksAPairWithoutThePoolsAsset(t *testing.T) {
 		e := extraOf(t, ethTrack(t, n, cfg, ethListed(t, n, cfg)))
 		require.NotEmpty(t, e.Ladders[0])
 		assert.Equal(t, c.past, e.Past, "base index %d, quote index %d", c.base, c.quote)
-		assert.Equal(t, c.noAsset, e.NoAsset, "base index %d, quote index %d", c.base, c.quote)
-		assert.Equal(t, c.assetQuote, e.AssetQuote, "base index %d, quote index %d", c.base, c.quote)
 
 		base := trackedChain()
 		base.listings[1].view.BaseIndex, base.listings[1].view.QuoteIndex = c.base, c.quote
 		bn := base.node(t, 1234)
 		e = extraOf(t, track(t, bn, listed(t, bn)))
-		assert.False(t, e.NoAsset, "Base's state")
-		assert.False(t, e.AssetQuote, "Base's state")
+		assert.Equal(t, c.past, e.Past, "Base's state, base index %d, quote index %d", c.base, c.quote)
 	}
 }
 

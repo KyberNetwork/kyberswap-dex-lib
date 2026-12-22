@@ -15,14 +15,14 @@ import (
 
 func TestConfigValidate(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
-		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
-		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
+		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 		BaseTime:        "0x4200000000000000000000000000000000000030",
 	}}}
 	require.NoError(t, cfg.validate())
-	assert.Equal(t, "0x0000000000403aeb66691063cc2fd42e71d6acd6", cfg.Fronts[0].Address)
-	assert.Equal(t, "0x39ed9993449c96503f6a629ccd2bb5f132d7cc93", cfg.Fronts[0].DoorFactory)
+	assert.Equal(t, "0x0000000000aa12e24c43369a03a4b916d3cd7ced", cfg.Fronts[0].Address)
+	assert.Equal(t, "0x96aff8335b2ad024557885e76338a519de788e95", cfg.Fronts[0].DoorFactory)
 	assert.Equal(t, defaultMaxListings, cfg.maxListings())
 	assert.Equal(t, DexType, cfg.dexID())
 
@@ -75,8 +75,8 @@ func withSources(f Front, srcs ...string) Front {
 // front approves exactly those.
 func TestConfigApprovedSources(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
-		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
-		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
+		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 	}}}
 	require.NoError(t, cfg.validate())
@@ -101,8 +101,8 @@ func withImpls(f Front, impls ...string) Front {
 // a nonzero address, kept lowercased.
 func TestConfigImplementations(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
-		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
-		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
+		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000aBc", "0x6000000000000000000000000000000000000DEF"},
 	}}}
 	require.NoError(t, cfg.validate())
@@ -114,9 +114,9 @@ func TestConfigImplementations(t *testing.T) {
 	assert.False(t, cfg.Fronts[0].implements(common.Address{}))
 }
 
-// The inclusion allowance defaults to 1 s on a chain whose blocks are under a second apart (Base, Arbitrum One,
-// Robinhood), where a routed fill lands within about a second, and to 3 s on any other; a configured allowance stands
-// on every chain.
+// The inclusion allowance defaults to 1 s on chains whose blocks are under a second apart (Base, BNB Chain,
+// Arbitrum One, Robinhood Chain), where a routed fill lands within about a second, and to 3 s on any other; a
+// configured allowance stands on every chain.
 func TestConfigInclusionAllowance(t *testing.T) {
 	for _, c := range []struct {
 		chain      valueobject.ChainID
@@ -124,71 +124,27 @@ func TestConfigInclusionAllowance(t *testing.T) {
 		want       uint64
 	}{
 		{valueobject.ChainIDBase, 0, 1},
+		{valueobject.ChainIDBSC, 0, 1},
 		{valueobject.ChainIDArbitrumOne, 0, 1},
 		{valueobject.ChainIDRobinhood, 0, 1},
-		{valueobject.ChainIDRobinhood, 2, 2},
 		{valueobject.ChainIDEthereum, 0, 3},
-		{valueobject.ChainIDBSC, 0, 3},
+		{valueobject.ChainIDPolygon, 0, 3},
 		{valueobject.ChainIDBase, 3, 3},
 		{valueobject.ChainIDEthereum, 1, 1},
+		{valueobject.ChainIDArbitrumOne, 2, 2},
+		{valueobject.ChainIDRobinhood, 2, 2},
 	} {
 		cfg := Config{ChainID: c.chain, InclusionAllowance: c.configured}
 		assert.Equal(t, c.want, cfg.inclusionAllowance(), "chain %d, configured %d", c.chain, c.configured)
 	}
 }
 
-// Arbitrum One and Robinhood are read at the head, as Base is: a front there names no layout, desk code hash, titan
-// block or bundleOnly, and no millisecond allowance, and needs no BaseTime (its clock is the seal time). Their own block
-// number is ArbSys's; Base's is its block.number. A chain no table names (neither read at the head nor a builder
-// chain) is refused whatever its front: the source was checked on no other.
-func TestConfigHeadChains(t *testing.T) {
-	head := func(id valueobject.ChainID) Config {
-		cfg := *testConfig()
-		cfg.ChainID, cfg.Fronts = id, []Front{testConfig().Fronts[0]}
-		cfg.Fronts[0].BaseTime = ""
-		return cfg
-	}
-	for _, id := range []valueobject.ChainID{valueobject.ChainIDArbitrumOne, valueobject.ChainIDRobinhood} {
-		cfg := head(id)
-		require.NoError(t, cfg.validate(), "chain %d", id)
-		assert.False(t, cfg.builder(), "chain %d is read at the head", id)
-		assert.False(t, cfg.Fronts[0].builder())
-		assert.True(t, cfg.arbNumber(), "chain %d: its own number is ArbSys's", id)
-		assert.False(t, headChains[id].classGas, "chain %d: no class was measured there", id)
-
-		titanFront := head(id)
-		titanFront.Fronts[0].Titan = &titan.Config{URLs: []string{"https://state.example/v1/42161/state"}}
-		layoutFront := head(id)
-		layoutFront.Fronts[0].Layout = LayoutBuilder
-		cellFront := head(id)
-		cellFront.Fronts[0].CellCodehash = "0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1"
-		bundleFront := head(id)
-		bundleFront.Fronts[0].BundleOnly = true
-		msAllowance := head(id)
-		msAllowance.InclusionAllowanceMs = 500
-		for name, bad := range map[string]Config{"a titan block": titanFront, "a layout": layoutFront,
-			"a desk code hash": cellFront, "bundleOnly": bundleFront, "a millisecond allowance": msAllowance} {
-			assert.ErrorIs(t, bad.validate(), ErrInvalidConfig, "chain %d: %s", id, name)
-		}
-	}
-	base := head(valueobject.ChainIDBase)
-	require.NoError(t, base.validate())
-	assert.False(t, base.arbNumber(), "Base's own number is its block.number")
-	assert.True(t, headChains[valueobject.ChainIDBase].classGas)
-
-	for _, id := range []valueobject.ChainID{valueobject.ChainIDOptimism, valueobject.ChainIDPolygon,
-		valueobject.ChainIDArbitrumRinkeby, 999} {
-		cfg := head(id)
-		assert.ErrorIs(t, cfg.validate(), ErrInvalidConfig, "chain %d is in no table", id)
-	}
-}
-
 // ethFront is a front on Ethereum: the /state read at urls.
 func ethFront(urls ...string) Front {
 	return Front{
-		Address:         "0x0000000000403AEB66691063CC2FD42E71D6ACD6",
-		DoorFactory:     "0x39ED9993449C96503F6A629CCD2BB5F132D7CC93",
-		CellCodehash:    "0x9D1E3C1C5F0C7B0F6A2E4D7B8C3A5E1F2B4D6C8A0E9F1A3B5C7D9E0F2A4B6C8D",
+		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
+		CellCodehash:    "0x531DBE74BE7F7326B30D9D2BF030853193A26AADF59185A30B26F4A3C17A9E07",
 		Layout:          LayoutBuilder,
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
 		Titan:           &titan.Config{URLs: urls, Timeout: 2 * time.Second},
@@ -264,11 +220,15 @@ func TestConfigBuilderInclusionAllowance(t *testing.T) {
 		{chain: valueobject.ChainIDBSC, ms: 450, refused: true, titleNote: "a whole BNB block"},
 		{chain: valueobject.ChainIDBSC, seconds: 1, refused: true, titleNote: "a second on BNB Chain"},
 		{chain: valueobject.ChainIDBase, ms: 100, refused: true, titleNote: "ms on Base"},
+		{chain: valueobject.ChainIDArbitrumOne, ms: 100, refused: true, titleNote: "ms on Arbitrum One"},
+		{chain: valueobject.ChainIDRobinhood, ms: 100, refused: true, titleNote: "ms on Robinhood Chain"},
 	} {
 		f := ethFront("https://state.example/v1/1/state")
 		switch c.chain {
 		case valueobject.ChainIDBase:
 			f = testConfig().Fronts[0]
+		case valueobject.ChainIDArbitrumOne, valueobject.ChainIDRobinhood:
+			f = withBaseTime(testConfig().Fronts[0], "")
 		case valueobject.ChainIDBSC:
 			f = bnbFront("https://state.example/v1/56/state")
 		}
@@ -300,12 +260,15 @@ func TestConfigLayoutAndCellCodehashByChain(t *testing.T) {
 	f := ethFront("https://state.example/v1/1/state")
 	require.NoError(t, (&Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{f}}).validate())
 	for name, bad := range map[string]Front{
-		"no layout":      withLayout(f, ""),
-		"another layout": withLayout(f, "storage"),
-		"layout in caps": withLayout(f, "Builder"),
-		"no codehash":    withCell(f, ""),
-		"zero codehash":  withCell(f, "0x"+strings.Repeat("0", 64)),
-		"short codehash": withCell(f, "0x4b9c"),
+		"no layout":                    withLayout(f, ""),
+		"another layout":               withLayout(f, "storage"),
+		"layout in caps":               withLayout(f, "Builder"),
+		"no codehash":                  withCell(f, ""),
+		"zero codehash":                withCell(f, "0x"+strings.Repeat("0", 64)),
+		"short codehash":               withCell(f, "0x4b9c"),
+		"unknown codehash":             withCell(f, "0x9d1e3c1c5f0c7b0f6a2e4d7b8c3a5e1f2b4d6c8a0e9f1a3b5c7d9e0f2a4b6c8d"),
+		"old-gen builder codehash":     withCell(f, "0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de"),
+		"storage codehash on Ethereum": withCell(f, "0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0"),
 	} {
 		cfg := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{bad}}
 		err := cfg.validate()
@@ -317,16 +280,28 @@ func TestConfigLayoutAndCellCodehashByChain(t *testing.T) {
 		assert.ErrorIs(t, terr, ErrInvalidConfig, name)
 		assert.ErrorIs(t, NewPoolFactory(&cfg, nil).cfgErr, ErrInvalidConfig, name)
 	}
-	base := testConfig().Fronts[0]
-	require.NoError(t, (&Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{base}}).validate())
-	for name, bad := range map[string]Front{
-		"layout on Base":   withLayout(base, LayoutBuilder),
-		"codehash on Base": withCell(base, f.CellCodehash),
-	} {
-		cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{bad}}
-		err := cfg.validate()
-		require.ErrorIs(t, err, ErrInvalidConfig, name)
-		assert.Contains(t, err.Error(), "read at the head", name)
+	for _, cid := range []valueobject.ChainID{valueobject.ChainIDBase, valueobject.ChainIDArbitrumOne, valueobject.ChainIDRobinhood} {
+		headFront := testConfig().Fronts[0]
+		if cid != valueobject.ChainIDBase {
+			headFront = withBaseTime(headFront, "")
+		}
+		require.NoError(t, (&Config{ChainID: cid, Fronts: []Front{headFront}}).validate(), "chain %d", cid)
+		for name, bad := range map[string]Front{
+			"layout on storage chain":   withLayout(headFront, LayoutBuilder),
+			"codehash on storage chain": withCell(headFront, f.CellCodehash),
+		} {
+			cfg := Config{ChainID: cid, Fronts: []Front{bad}}
+			err := cfg.validate()
+			require.ErrorIs(t, err, ErrInvalidConfig, "chain %d: %s", cid, name)
+			assert.Contains(t, err.Error(), "read at the head", "chain %d: %s", cid, name)
+		}
+		withTitanFront := withTitan(headFront, &titan.Config{URLs: []string{"https://state.example/state"}})
+		assert.ErrorIs(t, (&Config{ChainID: cid, Fronts: []Front{withTitanFront}}).validate(), ErrInvalidConfig,
+			"chain %d: titan refused on storage chain", cid)
+		withBundle := headFront
+		withBundle.BundleOnly = true
+		assert.ErrorIs(t, (&Config{ChainID: cid, Fronts: []Front{withBundle}}).validate(), ErrInvalidConfig,
+			"chain %d: bundleOnly refused on storage chain", cid)
 	}
 }
 
@@ -371,7 +346,6 @@ func TestConfigOnBNBChain(t *testing.T) {
 	assert.False(t, cfg.clock().beacon)
 	assert.Equal(t, uint64(450), cfg.clock().blockMs)
 	assert.True(t, cfg.clock().msPrecompile)
-	assert.False(t, cfg.clock().classGas, "no class figure was measured on BNB Chain's build")
 	assert.False(t, cfg.tipCapOK(99_999_999))
 	assert.True(t, cfg.tipCapOK(100_000_000))
 	assert.True(t, cfg.tipCapOK(0), "a cap of 0 is no cap on a builder build")
@@ -439,4 +413,100 @@ func TestListingGasConfig(t *testing.T) {
 	} {
 		assert.ErrorIs(t, bad.validate(), ErrInvalidConfig, name)
 	}
+}
+
+// A front upgrade moves the proxy to a new implementation and a rollback puts the old one back, so a config that lists
+// both keeps the front quoted across either, and one that lists the old alone loses it at the upgrade. Exercises the
+// landed Ethereum implementation beside synthetic upgrade allow-list candidates across supported chains.
+func TestConfigImplementationsHoldTheLiveAndTheUpgradedOne(t *testing.T) {
+	const (
+		current          = "0xB375Cd472B8a13Ef11446F5b28D4fE7723C204a3" // landed Ethereum implementation
+		synthEthUpgraded = "0x6000000000000000000000000000000000000101"
+	)
+	third := common.HexToAddress("0x000000000000000000000000000000000000dead")
+	for _, c := range []struct {
+		name     string
+		cfg      func() *Config
+		upgraded string
+	}{
+		{"Ethereum", func() *Config { return ethConfig("http://state") }, synthEthUpgraded},
+		{"BNB Chain", func() *Config { return bnbConfig("http://state") }, ""},
+		{"Base", func() *Config { return testConfig() }, "0x6000000000000000000000000000000000000102"},
+		{"Arbitrum One", func() *Config {
+			cfg := testConfig()
+			cfg.ChainID = valueobject.ChainIDArbitrumOne
+			return cfg
+		}, "0x6000000000000000000000000000000000000103"},
+		{"Robinhood Chain", func() *Config {
+			cfg := testConfig()
+			cfg.ChainID = valueobject.ChainIDRobinhood
+			return cfg
+		}, "0x6000000000000000000000000000000000000104"},
+	} {
+		listed := []string{current}
+		if c.upgraded != "" {
+			listed = []string{current, c.upgraded}
+		}
+		for _, order := range [][]string{listed, {listed[len(listed)-1], listed[0]}} {
+			cfg := c.cfg()
+			cfg.Fronts[0].Implementations = order
+			require.NoError(t, cfg.validate(), c.name)
+			f := cfg.Fronts[0]
+			assert.True(t, f.implements(common.HexToAddress(current)), "%s: the current implementation", c.name)
+			if c.upgraded != "" {
+				assert.True(t, f.implements(common.HexToAddress(c.upgraded)), "%s: the synthetic upgraded one", c.name)
+			}
+			assert.False(t, f.implements(third), "%s: a third", c.name)
+			assert.False(t, f.implements(common.Address{}), "%s: none read", c.name)
+		}
+		// the list of one chain names no other chain's implementation
+		if c.name != "Ethereum" {
+			cfg := c.cfg()
+			cfg.Fronts[0].Implementations = []string{current}
+			require.NoError(t, cfg.validate(), c.name)
+			assert.False(t, cfg.Fronts[0].implements(common.HexToAddress(synthEthUpgraded)),
+				"%s: Ethereum's synthetic upgraded implementation is a third here", c.name)
+		}
+	}
+}
+
+// The landed Ethereum listing 1 (wstETH/WETH, creditMode=2) config uses creditListings with landed front,
+// listing-door factory, implementation, Desk 1, and Stork Fast ID 1 source contract.
+func TestConfigLandedEthereumListing1CreditExample(t *testing.T) {
+	cfg := Config{
+		DexID:              DexType,
+		ChainID:            valueobject.ChainIDEthereum,
+		InclusionAllowance: 1,
+		ApprovedDesks:      []string{"0x7B5E145257eCb84Aa35c748b9941df564750a1d0"},
+		Fronts: []Front{{
+			Address:      "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+			DoorFactory:  "0x96aff8335B2Ad024557885e76338A519DE788e95",
+			Layout:       LayoutBuilder,
+			CellCodehash: "0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07",
+			Implementations: []string{
+				"0xB375Cd472B8a13Ef11446F5b28D4fE7723C204a3",
+				"0x846F1436b049bbA0631B8CE17F9FDb7d47468a26",
+			},
+			ApprovedSources: []string{"0xa9cf6aE895ADf960fc890cA6D1F6A61f339D9E5E"},
+			Titan:           &titan.Config{URLs: []string{"https://state.example/v1/1/state"}},
+			CreditListings: []CreditListing{{
+				Listing:        1,
+				CustodyBaseIn:  168_000,
+				CustodyQuoteIn: 167_000,
+				RouteBaseIn:    0,
+				RouteQuoteIn:   0,
+			}},
+		}},
+	}
+	require.NoError(t, cfg.validate())
+	f := cfg.Fronts[0]
+	assert.True(t, f.implements(common.HexToAddress("0xB375Cd472B8a13Ef11446F5b28D4fE7723C204a3")))
+	assert.True(t, f.implements(common.HexToAddress("0x846F1436b049bbA0631B8CE17F9FDb7d47468a26")))
+	assert.True(t, f.approves(priceContract(common.HexToAddress(f.Address), 1)))
+	cg := f.creditListing(1)
+	require.NotNil(t, cg)
+	assert.Equal(t, int64(168_000), cg.CustodyBaseIn)
+	assert.Equal(t, int64(167_000), cg.CustodyQuoteIn)
+	assert.Zero(t, cg.RouteBaseIn, "unmeasured credit routes stay disabled")
+	assert.Zero(t, cg.RouteQuoteIn, "unmeasured credit routes stay disabled")
 }

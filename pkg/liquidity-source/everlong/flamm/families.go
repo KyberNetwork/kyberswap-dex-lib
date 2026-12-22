@@ -3,12 +3,13 @@ package everlongflamm
 import "slices"
 
 // defaultHookFamilies are the hook builds the protocol lists, routed when the config names no family: the swap
-// hook builds the gas table measured (gasFamilies, generated with it), and the PropAMM front of each chain. Each hash
-// is keccak256 of the build's runtime with its immutables (the ranges) zeroed, so every deployment of the build
-// shares it whatever its constructor arguments; a config `hookFamilies` list replaces these. The swap hook states its
-// output's shape, which settles its ladders. The fronts state none: this build routes no pair a front prices, listed
-// or not, and keeps their entries for the PropAMM listings.
-var defaultHookFamilies = slices.Concat(gasFamilies, frontFamilies)
+// hook builds the gas table measured (gasFamilies, generated with it), the builds known and not yet measured
+// (pendingFamilies, whose pairs are not routed until they are), and the PropAMM front of each chain. Each hash is
+// keccak256 of the build's runtime with its immutables (the ranges) zeroed, so every deployment of the build shares it
+// whatever its constructor arguments; a config `hookFamilies` list replaces these. The swap hook states its output's
+// shape, which settles its ladders. The fronts state none: this build routes no pair a front prices, listed or not,
+// and keeps their entries for the PropAMM listings.
+var defaultHookFamilies = slices.Concat(gasFamilies, pendingFamilies, frontFamilies)
 
 var frontFamilies = []HookFamily{
 	{

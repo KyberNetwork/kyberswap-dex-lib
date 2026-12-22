@@ -31,13 +31,18 @@ type mcResult struct {
 	ReturnData []byte
 }
 
-// override is an eth_call block override: the block's unix second and, where not zero, its number; where baseTimeMs
-// is not zero, a state override of BaseTime's slot 0 (BaseTime at baseTime), the sub-second it adds to the block's
-// second, so BaseTime answers baseTimeMs (frontClock.place); and, where state is set, a /state answer's overrides,
-// the slots its target block's updates write (a front read through /state). The state is otherwise the pinned
-// block's: the chain writes BaseTime's sub-second each block, and a block override does not move it.
+// override is an eth_call block override: the block's unix second and, where not zero, its number; where precompile is
+// set, the block's prevRandao carrying precompileMs's sub-second remainder (0..999) for BNB Chain's BEP-706
+// millisecond precompile (0x70) and whether 0x70 answered at the head (msAnswered); where baseTimeMs is not zero, a
+// state override of BaseTime's slot 0 (BaseTime at baseTime), the sub-second it adds to the block's second, so BaseTime
+// answers baseTimeMs (frontClock.place); and, where state is set, a /state answer's overrides, the slots its target
+// block's updates write (a front read through /state). The state is otherwise the pinned block's: the chain writes
+// BaseTime's sub-second each block, and a block override does not move it.
 type override struct {
 	time, number uint64
+	precompileMs uint64
+	precompile   bool
+	msAnswered   bool
 	baseTimeMs   uint64
 	baseTime     common.Address
 	state        *titan.State
@@ -71,6 +76,9 @@ func overrideArgs(o override) []any {
 	blockOverride := map[string]any{"time": hexutil.Uint64(o.time)}
 	if o.number != 0 {
 		blockOverride["number"] = hexutil.Uint64(o.number)
+	}
+	if o.precompile {
+		blockOverride["prevRandao"] = common.BigToHash(new(big.Int).SetUint64(o.precompileMs % 1000)).Hex()
 	}
 	state := map[string]any{}
 	if o.state != nil {
@@ -117,5 +125,18 @@ func unpackUint(a *abi.ABI, method string, ret []byte) *big.Int {
 		return nil
 	}
 	v, _ := vals[0].(*big.Int)
+	return v
+}
+
+// unpackUint32 is a call's one uint32 answer; 0 where it reverted or answered something else.
+func unpackUint32(a *abi.ABI, method string, ret []byte) uint32 {
+	if ret == nil {
+		return 0
+	}
+	vals, err := a.Methods[method].Outputs.Unpack(ret)
+	if err != nil || len(vals) == 0 {
+		return 0
+	}
+	v, _ := vals[0].(uint32)
 	return v
 }

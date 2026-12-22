@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -299,11 +300,12 @@ func TestCreditListingsConfig(t *testing.T) {
 	noID.Listing = 0
 	wide := testCredit
 	wide.Listing = 1 << 24
+	// the test front's listings each carry gas of their own (testConfig): setCredit drops a credit listing's
 	base := *testConfig()
-	base.Fronts[0].CreditListings = []CreditListing{testCredit}
+	setCredit(&base, testCredit)
 	require.NoError(t, base.validate(), "on Base")
 	baseZero := *testConfig()
-	baseZero.Fronts[0].CreditListings = []CreditListing{zero}
+	setCredit(&baseZero, zero)
 	for name, bad := range map[string]Config{
 		"a figure missing":             eth(zero),
 		"a figure too high":            eth(huge),
@@ -451,22 +453,26 @@ func TestCollectClassedRun(t *testing.T) {
 	assert.Equal(t, []bool{false, true, false, false, false}, routed[0])
 }
 
+func invFromBig(limits map[string]*big.Int) pool.SwapLimitBig {
+	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(limits)))
+}
+
 // sharedLimit is the route's shared limits of sims, merged as route finding merges them.
-func sharedLimit(sims ...*PoolSimulator) *swaplimit.Inventory {
-	limits := map[string]*big.Int{}
+func sharedLimit(sims ...*PoolSimulator) pool.SwapLimitBig {
+	limits := map[string]*uint256.Int{}
 	for _, sim := range sims {
-		pool.MergeSwapLimits(limits, sim)
+		pool.MergeSwapLimits(limits, pool.AsIPoolSim(sim))
 	}
-	return swaplimit.NewInventory(DexType, limits)
+	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, limits))
 }
 
 // fillSim applies a quoted fill of sim to its state and the shared limit, as route finding does.
-func fillSim(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, inv pool.SwapLimit) {
+func fillSim(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, inv pool.SwapLimitBig) {
 	t.Helper()
 	res, err := calc(sim, tokenIn, tokenOut, amountIn, inv)
 	require.NoError(t, err)
 	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
-		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo, SwapLimit: inv})
+		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo, SwapLimitBig: inv})
 }
 
 // A credit route is quoted only on a pool no fill of the route has touched, past the pool's balance, and once taken
@@ -483,7 +489,7 @@ func TestCreditRouteClosesItsPoolInTheRoute(t *testing.T) {
 		return sim
 	}
 	newB := func() *PoolSimulator {
-		p := creditPool(t, 2, func(e *Extra) { e.CreditMode, e.Credit, e.Print = 0, nil, true; e.Ladders = simLadders() })
+		p := creditPool(t, 2, func(e *Extra) { e.CreditMode, e.Credit = 0, nil; e.Ladders = simLadders() })
 		p.Address = "0x6666666666666666666666666666666666666666"
 		p.Reserves = entity.PoolReserves{"100000000000000000000", "7000000000"}
 		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
@@ -527,12 +533,12 @@ func TestCreditRouteClosesItsPoolInTheRoute(t *testing.T) {
 	res, err = calc(a, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
 	a.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: simWETH, Amount: big.NewInt(3e18)},
-		TokenAmountOut: *res.TokenAmountOut, SwapLimit: inv})
+		TokenAmountOut: *res.TokenAmountOut, SwapLimitBig: inv})
 	assert.Zero(t, inv.GetLimit(a.poolKey()).Sign())
 
 	// a limit without the pool's route key quotes no route, and the custody fills as before
 	a = newA()
-	bare := swaplimit.NewInventory(DexType, map[string]*big.Int{a.limitKey(0): bi("100000000000000000000"),
+	bare := invFromBig(map[string]*big.Int{a.limitKey(0): bi("100000000000000000000"),
 		a.limitKey(1): big.NewInt(7_000e6)})
 	_, err = calc(a, simWETH, simUSDC, big.NewInt(3e18), bare)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
@@ -584,6 +590,22 @@ func TestCreditPlanHeldToTheOutCapIsNoPoint(t *testing.T) {
 	top, err := chain.quoteAt(chain.listings[1], 0, bid[len(bid)-1][0].ToBig(), target, 1235)
 	require.NoError(t, err)
 	assert.Positive(t, top.Sign())
+}
+
+// A credit listing's ladder is bounded by its side's doorView "left" just like a plain listing: if a door's output
+// exceeds lefts[dir], that direction's credit ladder is dropped while the other side stands.
+func TestCreditLadderExceedingLeftsIsDropped(t *testing.T) {
+	chain := creditChain()
+	l := chain.listings[1]
+	// Bid pays USDC with explicit boardExp=4 (non-zero so fakeListing keeps it): m=100, x=0 -> total=100 * 10^4 =
+	// 1,000,000 wei (1 USDC), far below creditChain's 14,967 USDC top quote; ask m=511, x=15 stays well within left.
+	l.view.PairWord = qhPairWord(24, 12, 4)
+	l.high = qhHigh(qhSide{m: 100, x: 0, tier: 7, rungs: 1}, qhSide{m: 511, x: 15, tier: 7, rungs: 1})
+	got, _, _ := creditTrack(t, chain, false, testCredit)
+	e := extraOf(t, got)
+	require.NotNil(t, e.Credit)
+	assert.Empty(t, e.Credit.Ladders[0], "credit bid ladder exceeding lefts[0] must be dropped")
+	assert.NotEmpty(t, e.Credit.Ladders[1], "credit ask ladder within lefts[1] stays published")
 }
 
 // Where the carried block refuses every size of a side, the side keeps the target block's ladder and classes, valid
@@ -693,7 +715,7 @@ func TestCreditListingOnAFrontReadAtTheHead(t *testing.T) {
 	assert.Empty(t, extraOf(t, got).Ladders[0])
 
 	cfg := testConfig()
-	cfg.Fronts[0].CreditListings = []CreditListing{testCredit}
+	setCredit(cfg, testCredit)
 	tr, err := NewPoolTracker(cfg, n.client())
 	require.NoError(t, err)
 	before := len(n.calls())

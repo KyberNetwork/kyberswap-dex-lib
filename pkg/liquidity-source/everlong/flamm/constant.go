@@ -137,9 +137,6 @@ var starvedReverts = [][]byte{{0x67, 0x52, 0x1d, 0xd6}, {0x88, 0x2f, 0x2c, 0xb8}
 // caller, so every probe is sent from it.
 var defaultTaker = common.HexToAddress("0x8f10b468b06c6fd214b65f87778827f7d113f996")
 
-// erc1967Slot is the ERC-1967 implementation slot.
-var erc1967Slot = common.HexToHash("0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc")
-
 var (
 	ErrInvalidToken = errors.New("invalid token")
 	ErrInvalidState = errors.New("invalid pool state")

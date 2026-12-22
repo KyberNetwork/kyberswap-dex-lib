@@ -1,10 +1,10 @@
 package stableng_test
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -20,19 +20,20 @@ func TestDCacheAfterMsgpackRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(poolJSON), &p))
 	sim, err := stableng.NewPoolSimulator(p)
 	require.NoError(t, err)
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{p.Address: sim})
 	require.NoError(t, err)
-	sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	sims, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
+	decoded := sims[p.Address]
 
-	for _, amount := range []int64{1e15, 1e17, 1e18, 9e18} {
-		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: big.NewInt(amount)},
+	for _, amount := range []uint64{1e15, 1e17, 1e18, 9e18} {
+		in := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: sim.Info.Tokens[0], Amount: *uint256.NewInt(amount)},
 			TokenOut: sim.Info.Tokens[1]}
-		want, err := sim.CalcAmountOut(in)
+		want, err := sim.CalcAmtOut(in)
 		require.NoError(t, err)
-		got, err := sims[p.Address].CalcAmountOut(in)
+		got, err := decoded.CalcAmtOut(in)
 		require.NoError(t, err)
 		require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-		require.Equal(t, want.Fee.Amount, got.Fee.Amount)
+		require.Equal(t, want.Gas, got.Gas)
 	}
 }

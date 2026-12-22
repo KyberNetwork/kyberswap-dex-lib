@@ -49,11 +49,14 @@ type PoolSimulator struct {
 	batchSwapEnabled bool
 }
 
-var _ shared.IBasePool = (*PoolSimulator)(nil)
+var (
+	_ shared.IBasePool = (*PoolSimulator)(nil)
+	_ pool.IPoolSim    = (*PoolSimulator)(nil)
+)
 
 var _ = pool.RegisterFactoryMeta(DexType, NewPoolSimulator)
 
-func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolSimulator) (*PoolSimulator, error) {
+func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolSim) (*PoolSimulator, error) {
 	var (
 		extra       Extra
 		staticExtra StaticExtra
@@ -117,7 +120,7 @@ func (s *PoolSimulator) GetPoolId() string {
 func (s *PoolSimulator) OnJoin(tokenIn string, amountIn *uint256.Int) (*uint256.Int, error) {
 	indexIn := s.GetTokenIndex(tokenIn)
 
-	scaledBalances, err := _upscaleArray(s.GetReserves(), s.scalingFactors)
+	scaledBalances, err := _upscaleArray(s.Info.Reserves, s.scalingFactors)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +160,7 @@ func (s *PoolSimulator) OnJoin(tokenIn string, amountIn *uint256.Int) (*uint256.
 func (s *PoolSimulator) OnExit(tokenOut string, bptAmountIn *uint256.Int) (*uint256.Int, error) {
 	indexOut := s.GetTokenIndex(tokenOut)
 
-	scaledBalances, err := _upscaleArray(s.GetReserves(), s.scalingFactors)
+	scaledBalances, err := _upscaleArray(s.Info.Reserves, s.scalingFactors)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +287,7 @@ func chargeDueProtocolFee(
 }
 
 // https://etherscan.io/address/0x06df3b2bbb68adc8b0e302443692037ed9f91b42#code#F6#L46
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.paused {
 		return nil, ErrPoolPaused
 	}
@@ -294,10 +297,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &tokenAmountIn.Amount
 
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
 
@@ -320,7 +320,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	return s.swapBetweenBasePools(tokenAmountIn.Token, tokenOut, amountIn)
 }
 
-func (s *PoolSimulator) swapDirect(tokenIn, tokenOut string, amountIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) swapDirect(tokenIn, tokenOut string, amountIn *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	amountOut, err := s.OnSwap(tokenIn, tokenOut, amountIn)
 	if err != nil {
 		return nil, err
@@ -329,7 +329,7 @@ func (s *PoolSimulator) swapDirect(tokenIn, tokenOut string, amountIn *uint256.I
 	return s.buildSwapResult(tokenOut, amountOut, nil), nil
 }
 
-func (s *PoolSimulator) swapFromBase2Main(tokenIn, tokenOut string, amountIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) swapFromBase2Main(tokenIn, tokenOut string, amountIn *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	basePool, err := s.getBasePool(tokenIn, tokenOut)
 	if err != nil {
 		return nil, err
@@ -381,7 +381,7 @@ func (s *PoolSimulator) swapFromBase2Main(tokenIn, tokenOut string, amountIn *ui
 	return s.buildSwapResult(tokenOut, amountOut, hops), nil
 }
 
-func (s *PoolSimulator) swapFromMain2Base(tokenIn, tokenOut string, amountIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) swapFromMain2Base(tokenIn, tokenOut string, amountIn *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	basePool, err := s.getBasePool(tokenOut, tokenIn)
 	if err != nil {
 		return nil, err
@@ -433,7 +433,7 @@ func (s *PoolSimulator) swapFromMain2Base(tokenIn, tokenOut string, amountIn *ui
 	return s.buildSwapResult(tokenOut, amountOut, hops), nil
 }
 
-func (s *PoolSimulator) swapBetweenBasePools(tokenIn, tokenOut string, amountIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) swapBetweenBasePools(tokenIn, tokenOut string, amountIn *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	basePoolIn, err := s.getBasePool(tokenIn, "")
 	if err != nil {
 		return nil, err
@@ -520,7 +520,7 @@ func (s *PoolSimulator) swapBetweenBasePools(tokenIn, tokenOut string, amountIn 
 	return s.buildSwapResult(tokenOut, amountOut, hops), nil
 }
 
-func (s *PoolSimulator) buildSwapResult(tokenOut string, amountOut *uint256.Int, hops []shared.Hop) *pool.CalcAmountOutResult {
+func (s *PoolSimulator) buildSwapResult(tokenOut string, amountOut *uint256.Int, hops []shared.Hop) *pool.CalcAmtOutResult {
 	var (
 		swapInfo     shared.SwapInfo
 		estimatedGas = defaultGas.Swap
@@ -540,9 +540,8 @@ func (s *PoolSimulator) buildSwapResult(tokenOut string, amountOut *uint256.Int,
 		}
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		Gas:            estimatedGas,
 		SwapInfo:       swapInfo,
 	}
@@ -629,22 +628,33 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}, nil
 }
 
-// CloneState copies what UpdateBalance and SetBasePool write: Reserves by index (always with new numbers, so the
-// elements are shared), the basePools map, and the base pools, which a hop updates in place. It returns nil when a
-// base pool can't clone itself (composable-stable has no CloneState), and the caller's generic clone copies
-// everything, as it did for every pool before.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
-	cloned := *s
-	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
-	cloned.basePools = make(map[string]shared.IBasePool, len(s.basePools))
-	for address, basePool := range s.basePools {
-		clonedBasePool, ok := basePool.CloneState().(shared.IBasePool)
-		if !ok {
-			return nil
-		}
-		cloned.basePools[address] = clonedBasePool
+// CalcAmtIn quotes exact-out in uint256 by wrapping CalcAmountIn, the one copy of the exact-out math.
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	res, err := s.CalcAmountIn(pool.CalcAmountInParams{
+		TokenAmountOut: pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: params.TokenAmountOut.Amount.ToBig()},
+		TokenIn:        params.TokenIn,
+		Limit:          pool.AsSwapLimitBig(params.Limit),
+	})
+	if err != nil {
+		return nil, err
 	}
-	return &cloned
+	in, err := tokenAmtFromBigStable(res.TokenAmountIn)
+	if err != nil {
+		return nil, err
+	}
+	return &pool.CalcAmtInResult{TokenAmountIn: in, Gas: res.Gas}, nil
+}
+
+// tokenAmtFromBigStable converts a legacy big.Int amount to uint256. A nil amount stays zero.
+func tokenAmtFromBigStable(t *pool.TokenAmount) (*pool.TokenAmt, error) {
+	if t == nil {
+		return nil, nil
+	}
+	out := &pool.TokenAmt{Token: t.Token, AmountUsd: t.AmountUsd}
+	if t.Amount != nil && (t.Amount.Sign() < 0 || out.Amount.SetFromBig(t.Amount)) {
+		return nil, ErrInvalidAmountIn
+	}
+	return out, nil
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
@@ -661,55 +671,85 @@ func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {
 	return s.vault
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(shared.SwapInfo)
 	if !ok {
 		return
 	}
 	if len(swapInfo.Hops) == 0 {
 		s.updateBalance(params.TokenAmountIn.Token, params.TokenAmountOut.Token,
-			params.TokenAmountIn.Amount, params.TokenAmountOut.Amount)
+			&params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount)
 
 		return
 	}
 
 	for _, hop := range swapInfo.Hops {
-		amountIn := hop.AmountIn.ToBig()
-		amountOut := hop.AmountOut.ToBig()
-
 		if basePool, ok := s.basePools[hop.Pool]; ok {
-			basePool.UpdateBalance(pool.UpdateBalanceParams{
-				TokenAmountIn: pool.TokenAmount{
-					Token:  hop.TokenIn,
-					Amount: amountIn,
-				},
-				TokenAmountOut: pool.TokenAmount{
-					Token:  hop.TokenOut,
-					Amount: amountOut,
-				},
+			basePool.UpdateState(pool.UpdateStateParams{
+				TokenAmountIn:  pool.TokenAmt{Token: hop.TokenIn, Amount: *hop.AmountIn},
+				TokenAmountOut: pool.TokenAmt{Token: hop.TokenOut, Amount: *hop.AmountOut},
 			})
 		} else {
-			s.updateBalance(hop.TokenIn, hop.TokenOut, amountIn, amountOut)
+			s.updateBalance(hop.TokenIn, hop.TokenOut, hop.AmountIn, hop.AmountOut)
 		}
 	}
 }
 
-func (s *PoolSimulator) updateBalance(tokenIn, tokenOut string, amountIn, amountOut *big.Int) {
+func (s *PoolSimulator) updateBalance(tokenIn, tokenOut string, amountIn, amountOut *uint256.Int) {
 	for idx, token := range s.Info.Tokens {
 		if token == tokenIn {
-			s.Info.Reserves[idx] = new(big.Int).Add(
-				s.Info.Reserves[idx],
-				amountIn,
-			)
+			s.Info.Reserves[idx] = new(big.Int).Add(s.Info.Reserves[idx], amountIn.ToBig())
 		}
 
 		if token == tokenOut {
-			s.Info.Reserves[idx] = new(big.Int).Sub(
-				s.Info.Reserves[idx],
-				amountOut,
-			)
+			s.Info.Reserves[idx] = new(big.Int).Sub(s.Info.Reserves[idx], amountOut.ToBig())
 		}
 	}
+}
+
+// CloneState copies the reserves slice that UpdateState writes by index, and clones each base pool.
+// The other fields are read-only after construction, so the clone shares them.
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	cloned.basePools = make(map[string]shared.IBasePool, len(s.basePools))
+	for addr, bp := range s.basePools {
+		c, ok := bp.CloneState().(shared.IBasePool)
+		if !ok {
+			return nil
+		}
+		cloned.basePools[addr] = c
+	}
+	return &cloned
+}
+
+func (s *PoolSimulator) GetReserves() []uint256.Int {
+	out := make([]uint256.Int, len(s.Info.Reserves))
+	for i, r := range s.Info.Reserves {
+		out[i] = *reserveToU256(r)
+	}
+	return out
+}
+
+func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
+	tokens, reserves := s.Info.Tokens, s.GetReserves()
+	inventory := make(map[string]*uint256.Int, len(tokens))
+	for i, token := range tokens {
+		inventory[token] = &reserves[i]
+	}
+	return inventory
+}
+
+// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
+func reserveToU256(b *big.Int) *uint256.Int {
+	if b == nil || b.Sign() < 0 {
+		return new(uint256.Int)
+	}
+	u, overflow := uint256.FromBig(b)
+	if overflow {
+		return new(uint256.Int)
+	}
+	return u
 }
 
 // https://etherscan.io/address/0x06df3b2bbb68adc8b0e302443692037ed9f91b42#code#F13#L490
@@ -771,8 +811,6 @@ func _downscaleUp(amount *uint256.Int, scalingFactor *uint256.Int) (*uint256.Int
 	return math.FixedPoint.DivUp(amount, scalingFactor)
 }
 
-// GetTokens lists the pool's own tokens in reserve order, then its base pools' other tokens, sorted.
-// GetTokens()[i] pairs with GetReserves()[i] for i < len(GetReserves()).
 func (s *PoolSimulator) GetTokens() []string {
 	return shared.PoolTokens(s.Info.Tokens, s.basePools)
 }
@@ -847,8 +885,8 @@ func (s *PoolSimulator) CanSwapTo(address string) []string {
 	return lo.Keys(result)
 }
 
-func (s *PoolSimulator) GetBasePools() []pool.IPoolSimulator {
-	var result = make([]pool.IPoolSimulator, 0, len(s.basePools))
+func (s *PoolSimulator) GetBasePools() []pool.IPoolSim {
+	var result = make([]pool.IPoolSim, 0, len(s.basePools))
 	for _, basePool := range s.basePools {
 		result = append(result, basePool)
 	}
@@ -856,7 +894,7 @@ func (s *PoolSimulator) GetBasePools() []pool.IPoolSimulator {
 	return result
 }
 
-func (s *PoolSimulator) SetBasePool(basePool pool.IPoolSimulator) {
+func (s *PoolSimulator) SetBasePool(basePool pool.IPoolSim) {
 	if basePool, ok := basePool.(shared.IBasePool); ok {
 		s.basePools[basePool.GetAddress()] = basePool
 	}

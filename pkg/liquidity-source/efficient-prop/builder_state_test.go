@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -125,15 +126,21 @@ func targetCalls(n *node, number uint64) []sent {
 }
 
 // A builder build's price contract of a source is the front's CREATE3 child of the source's id, as the front calls it.
+// Verifies the landed Ethereum front's Stork Fast ID 1 source contract plus multi-ID vectors on a synthetic front.
 func TestPriceContractIsTheFrontsCreate3Child(t *testing.T) {
+	const storkFastID1 = "0xa9cf6aE895ADf960fc890cA6D1F6A61f339D9E5E"
+	assert.Equal(t, common.HexToAddress(storkFastID1), priceContract(testFront, 1), "landed Ethereum Stork Fast source 1")
+	assert.Equal(t, common.HexToAddress(storkFastID1), create3Child(testFront, 1), "landed Ethereum Stork Fast source 1")
+
+	synthFront := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	for id, want := range map[uint32]string{
-		1: "0xF166e802fb1994929b522f1ca5410a5f5BD1A366",
-		2: "0xCa143657998DbeFb3AC6bb78342B8Cf3Db04dee8",
-		3: "0xb9e048a763b0A6e57c8dEA7F53559b39B6c58949",
-		4: "0x8f8F0f5c14F11024DBa87D3737Dd1c403F7d8D9b",
+		1:  "0x8F8AC3d5949b67dF67773534AfFEa941B160394c",
+		2:  "0xbA59bfE0D969e841F7e97c727442254842071703",
+		7:  "0x4E648D09Fc633AAFD829DC1A7DF2c2A4aA163433",
+		42: "0x15e5D71119a3E36D898d3b3FD870240BbDfBCb02",
 	} {
-		assert.Equal(t, common.HexToAddress(want), priceContract(testFront, id), "source %d", id)
-		assert.Equal(t, common.HexToAddress(want), create3Child(testFront, id), "source %d", id)
+		assert.Equal(t, common.HexToAddress(want), priceContract(synthFront, id), "synthetic source %d", id)
+		assert.Equal(t, common.HexToAddress(want), create3Child(synthFront, id), "synthetic source %d", id)
 	}
 }
 
@@ -1207,6 +1214,137 @@ func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 			e := extraOf(t, refresh(first))
 			require.NotEmpty(t, e.Ladders[0], "the pinned read asked ahead ran in the target block")
 			assert.Equal(t, targetMs, e.ValidUntilMs, "the sample run elsewhere is none: to the cap")
+		})
+	}
+}
+
+// An omitted balance or nonce stays omitted in the OverrideAccount (never turned into a non-nil 0x0 balance override);
+// merging two entries with omitted balance agrees without panicking; omitted vs explicit 0x0 splits cleanly; and any
+// invalid hex or invalid address marks the answer malformed rather than silently decoding as zero.
+func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
+	slotKey := quoteKey(0).Hex()
+	slotVal := common.BigToHash(deskSlot0(1235, false)).Hex()
+	rawOf := func(m map[string]any) map[string]json.RawMessage {
+		b, err := json.Marshal(m)
+		require.NoError(t, err)
+		var out map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(b, &out))
+		return out
+	}
+
+	t.Run("omitted balance stays nil and absent from wire JSON", func(t *testing.T) {
+		a := parseAnswer(0, rawOf(map[string]any{
+			"blockNumber": "0x4d3",
+			"entry": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+		}))
+		require.False(t, a.malformed)
+		acct, ok := a.accounts[testCellA]
+		require.True(t, ok)
+		assert.Nil(t, acct.Balance, "omitted balance must stay nil")
+		assert.Zero(t, acct.Nonce, "omitted nonce must stay 0")
+		wire, err := json.Marshal(acct)
+		require.NoError(t, err)
+		assert.NotContains(t, string(wire), `"balance"`, "omitted balance must not be sent as a state override")
+		assert.NotContains(t, string(wire), `"nonce"`, "omitted nonce must not be sent as a state override")
+	})
+
+	t.Run("explicit zero balance is preserved as non-nil 0x0", func(t *testing.T) {
+		a := parseAnswer(0, rawOf(map[string]any{
+			"blockNumber": "0x4d3",
+			"entry": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{
+					"balance":   "0x0",
+					"nonce":     "0x0",
+					"stateDiff": map[string]string{slotKey: slotVal},
+				},
+			}},
+		}))
+		require.False(t, a.malformed)
+		acct, ok := a.accounts[testCellA]
+		require.True(t, ok)
+		require.NotNil(t, acct.Balance)
+		assert.Zero(t, acct.Balance.Sign())
+		wire, err := json.Marshal(acct)
+		require.NoError(t, err)
+		assert.Contains(t, string(wire), `"balance":"0x0"`)
+	})
+
+	t.Run("two entries both omitting balance agree without split or panic", func(t *testing.T) {
+		entry := map[string]any{"stateOverride": map[string]any{
+			testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
+		}}
+		a := parseAnswer(0, rawOf(map[string]any{"blockNumber": "0x4d3", "a": entry, "b": entry}))
+		require.False(t, a.malformed)
+		assert.True(t, a.whole(testCellA))
+		assert.Nil(t, a.accounts[testCellA].Balance)
+	})
+
+	t.Run("omitted balance vs explicit 0x0 splits cleanly without panic", func(t *testing.T) {
+		a := parseAnswer(0, rawOf(map[string]any{
+			"blockNumber": "0x4d3",
+			"a": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+			"b": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"balance": "0x0", "stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+		}))
+		require.False(t, a.malformed)
+		require.NotNil(t, a.split[testCellA])
+		assert.True(t, a.split[testCellA].account)
+		assert.Nil(t, a.accounts[testCellA].Balance)
+	})
+
+	t.Run("omitted nonce vs explicit 0x0 splits cleanly", func(t *testing.T) {
+		a := parseAnswer(0, rawOf(map[string]any{
+			"blockNumber": "0x4d3",
+			"a": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+			"b": map[string]any{"stateOverride": map[string]any{
+				testCellA.Hex(): map[string]any{"nonce": "0x0", "stateDiff": map[string]string{slotKey: slotVal}},
+			}},
+		}))
+		require.False(t, a.malformed)
+		require.NotNil(t, a.split[testCellA])
+		assert.True(t, a.split[testCellA].account)
+		assert.Zero(t, a.accounts[testCellA].Nonce)
+	})
+
+	for _, tc := range []struct {
+		name string
+		so   map[string]any
+	}{
+		{"invalid balance hex", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "not-hex", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"empty balance string", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"bare 0x balance", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "0x", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"balance without 0x prefix", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "10", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"balance over 256 bits", map[string]any{testCellA.Hex(): map[string]any{
+			"balance": "0x1" + strings.Repeat("0", 64), "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"invalid nonce hex", map[string]any{testCellA.Hex(): map[string]any{
+			"nonce": "0xzz", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"nonce overflows uint64", map[string]any{testCellA.Hex(): map[string]any{
+			"nonce": "0x10000000000000000", "stateDiff": map[string]string{slotKey: slotVal}}}},
+		{"invalid stateDiff slot key", map[string]any{testCellA.Hex(): map[string]any{
+			"stateDiff": map[string]string{"not-a-slot": slotVal}}}},
+		{"invalid stateDiff value", map[string]any{testCellA.Hex(): map[string]any{
+			"stateDiff": map[string]string{slotKey: "0xgg"}}}},
+		{"invalid account address", map[string]any{"not-an-address": map[string]any{
+			"stateDiff": map[string]string{slotKey: slotVal}}}},
+	} {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			a := parseAnswer(0, rawOf(map[string]any{
+				"blockNumber": "0x4d3",
+				"entry":       map[string]any{"stateOverride": tc.so},
+			}))
+			assert.True(t, a.malformed, "invalid input must mark answer malformed")
+			assert.False(t, a.whole(testCellA), "malformed answer must not report account whole")
 		})
 	}
 }

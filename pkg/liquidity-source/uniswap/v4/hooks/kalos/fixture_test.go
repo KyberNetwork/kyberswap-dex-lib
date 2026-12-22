@@ -1,9 +1,11 @@
 package kalos_test
 
 import (
+	"bytes"
 	"math/big"
 	"testing"
 
+	"github.com/klauspost/compress/snappy"
 	"github.com/stretchr/testify/require"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
@@ -13,6 +15,19 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
+func roundTripSims(t *testing.T, sims map[string]pool.IPoolSim) map[string]pool.IPoolSim {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := snappy.NewBufferedWriter(&buf)
+	en := msgpack.NewEncoder(zw)
+	require.NoError(t, en.Encode(sims))
+	require.NoError(t, zw.Close())
+	out := make(map[string]pool.IPoolSim)
+	de := msgpack.NewDecoder(snappy.NewReader(bytes.NewReader(buf.Bytes())))
+	require.NoError(t, de.Decode(&out))
+	return out
+}
+
 // The simulator quotes every recorded V4Quoter answer to the wei, through the msgpack cache too.
 func TestFixture_MatchesV4Quoter(t *testing.T) {
 	t.Parallel()
@@ -20,12 +35,9 @@ func TestFixture_MatchesV4Quoter(t *testing.T) {
 		sim, err := uniswapv4.NewPoolSimulator(fp.Pool, valueobject.ChainIDElysium)
 		require.NoError(t, err)
 		require.Equal(t, string(kalos.DexType), sim.GetExchange())
-		sims := map[string]pool.IPoolSimulator{fp.Pool.Address: sim}
+		sims := map[string]pool.IPoolSim{fp.Pool.Address: sim}
 		for range 2 {
-			encoded, err := msgpack.EncodePoolSimulatorsMap(sims)
-			require.NoError(t, err)
-			sims, err = msgpack.DecodePoolSimulatorsMap(encoded)
-			require.NoError(t, err)
+			sims = roundTripSims(t, sims)
 		}
 		require.NotEmpty(t, fp.Quotes)
 		for _, q := range fp.Quotes {

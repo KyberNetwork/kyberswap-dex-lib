@@ -18,12 +18,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 )
 
 const (
 	simDoor    = "0x5555555555555555555555555555555555555555"
-	simFront   = "0x0000000000403aeb66691063cc2fd42e71d6acd6"
+	simFront   = "0x0000000000aa12e24c43369a03a4b916d3cd7ced"
 	simCustody = "0x7000000000000000000000000000000000000a11"
 	simWETH    = "0x4200000000000000000000000000000000000006"
 	simUSDC    = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
@@ -41,9 +40,13 @@ func simLadders() [2][]Point {
 	}
 }
 
+// simGas is the test listing's own gas, its base in and its quote in (Front.ListingGas): no class figure is measured.
+var simGas = [2]int64{151_000, 143_000}
+
 func simPool(t *testing.T, ladders [2][]Point, ts int64) entity.Pool {
 	t.Helper()
-	extra, err := json.Marshal(Extra{Ladders: ladders, TipCapWei: 1e8, ValidUntil: uint64(ts) + 20})
+	gas := simGas
+	extra, err := json.Marshal(Extra{Ladders: ladders, TipCapWei: 1e8, ValidUntil: uint64(ts) + 20, Gas: &gas})
 	require.NoError(t, err)
 	staticExtra, err := json.Marshal(StaticExtra{Front: simFront, Listing: 1, Custody: simCustody, Door: simDoor})
 	require.NoError(t, err)
@@ -67,9 +70,9 @@ func mustSim(t *testing.T, ladders [2][]Point) *PoolSimulator {
 	return s
 }
 
-func calc(sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, limit pool.SwapLimit) (
+func calc(sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, limit pool.SwapLimitBig) (
 	*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return sim.(*PoolSimulator).CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 		Limit:         limit,
@@ -90,12 +93,12 @@ func TestSimulatorIsExactAtSampledPoints(t *testing.T) {
 		res, err := calc(sim, simWETH, simUSDC, p[0].ToBig(), nil)
 		require.NoError(t, err)
 		assert.Equal(t, p[1].ToBig(), res.TokenAmountOut.Amount)
-		assert.Equal(t, int64(gasWordBaseIn), res.Gas, "the base in, through the front")
+		assert.Equal(t, simGas[0], res.Gas, "the base in: the listing's own figure")
 	}
 	res, err := calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "999000999000999000", res.TokenAmountOut.Amount.String())
-	assert.Equal(t, int64(gasWordQuoteIn), res.Gas, "the quote in, through the front")
+	assert.Equal(t, simGas[1], res.Gas, "the quote in: the listing's own figure")
 }
 
 // withStatic is p with its static extra changed by edit.
@@ -110,58 +113,40 @@ func withStatic(t *testing.T, p entity.Pool, edit func(*StaticExtra)) entity.Poo
 	return p
 }
 
-// Each direction is charged its own figure, by whether its input is the pair's base or its
-// quote token, by whether the listing is on its pool's hook pair or past it, and by whether its fill reads a price
-// source and whether that source is guarded: a print-reading listing adds the measured print difference of its input
-// to the WORD figure of its class; a guarded one is charged its own measured figure on the hook pair and, past it, the
-// WORD figure plus the guarded difference.
+// Each direction is charged the listing's own figure (Extra.Gas: its base token in, its quote token in), whichever of
+// the pool's tokens the base is; no class figure is measured, so a state with a ladder and no figure of its own is
+// refused.
 func TestSimulatorChargesEachDirectionsGas(t *testing.T) {
-	// the least first fill of each class on the counted clock, less its refund through Kyber's executor (dustRefundGap),
-	// the recipient holding the output
-	assert.Equal(t, 17_100, dustRefundGap)
-	assert.Equal(t, 118_764, gasWordBaseIn)
-	assert.Equal(t, 110_670, gasWordQuoteIn)
-	assert.Equal(t, 146_438, gasWordBaseInPast)
-	assert.Equal(t, 146_107, gasWordQuoteInPast)
-	assert.Equal(t, 12_562, gasPrintBaseIn)
-	assert.Equal(t, 12_806, gasPrintQuoteIn)
-	assert.Equal(t, 137_305, gasGuardedBaseIn)
-	assert.Equal(t, 129_208, gasGuardedQuoteIn)
-	// base in, quote in, by print, guarded and past
-	want := map[[3]bool][2]int{
-		// {print, guarded, past}
-		{false, false, false}: {118_764, 110_670},
-		{true, false, false}:  {131_326, 123_476}, // measured on the PRINT listing too
-		{false, false, true}:  {146_438, 146_107},
-		{true, false, true}:   {159_000, 158_913}, // a sum
-		{true, true, false}:   {137_305, 129_208}, // measured on the guarded PRINT listing
-		{true, true, true}:    {164_726, 164_392}, // a sum
-	}
-	for k, w := range want {
-		for _, base1 := range []bool{false, true} {
-			p := simPool(t, simLadders(), time.Now().Unix())
-			var e Extra
-			require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-			e.BaseToken1, e.Print, e.Guarded, e.Past = base1, k[0], k[1], k[2]
-			b, err := json.Marshal(e)
-			require.NoError(t, err)
-			p.Extra = string(b)
-			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-			require.NoError(t, err)
-			token0, token1 := int64(w[0]), int64(w[1])
-			if base1 {
-				token0, token1 = token1, token0
-			}
-			res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
-			require.NoError(t, err)
-			assert.Equal(t, token0, res.Gas, "token 0 in: print %v, guarded %v, past %v, base token 1 %v", k[0],
-				k[1], k[2], base1)
-			res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
-			require.NoError(t, err)
-			assert.Equal(t, token1, res.Gas, "token 1 in: print %v, guarded %v, past %v, base token 1 %v", k[0],
-				k[1], k[2], base1)
+	for _, base1 := range []bool{false, true} {
+		p := simPool(t, simLadders(), time.Now().Unix())
+		var e Extra
+		require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
+		e.BaseToken1 = base1
+		b, err := json.Marshal(e)
+		require.NoError(t, err)
+		p.Extra = string(b)
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		require.NoError(t, err)
+		token0, token1 := simGas[0], simGas[1]
+		if base1 {
+			token0, token1 = token1, token0
 		}
+		res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
+		require.NoError(t, err)
+		assert.Equal(t, token0, res.Gas, "token 0 in, base token 1 %v", base1)
+		res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
+		require.NoError(t, err)
+		assert.Equal(t, token1, res.Gas, "token 1 in, base token 1 %v", base1)
 	}
+	p := simPool(t, simLadders(), time.Now().Unix())
+	var e Extra
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
+	e.Gas = nil
+	b, err := json.Marshal(e)
+	require.NoError(t, err)
+	p.Extra = string(b)
+	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	assert.ErrorIs(t, err, ErrInvalidState, "no figure of its own and no measured class: not quoted")
 }
 
 // Between two points the chord, floored; under the first point and past the last nothing.
@@ -170,7 +155,7 @@ func TestSimulatorChordAndEdges(t *testing.T) {
 
 	res, err := calc(sim, simWETH, simUSDC, bi("1500000000000000000"), nil)
 	require.NoError(t, err)
-	assert.Equal(t, "4498500000", res.TokenAmountOut.Amount.String(), "(3000e6 + 5997e6) / 2")
+	assert.Equal(t, "4498499999", res.TokenAmountOut.Amount.String(), "shifted chord: 3000e6 + floor((0.5e18 - 16) * 2997e6 / 1e18)")
 
 	res, err = calc(sim, simWETH, simUSDC, bi("1000000000000000001"), nil)
 	require.NoError(t, err)
@@ -194,7 +179,7 @@ func TestSimulatorQuotesThePointBelowAcrossAConvexSpan(t *testing.T) {
 	c := sim.curves[0]
 	assert.Equal(t, []bool{false, false, false, true}, c.chord)
 
-	for amount, want := range map[int64]int64{150: 100, 250: 190, 350: 345} {
+	for amount, want := range map[int64]int64{150: 100, 250: 190, 350: 330} {
 		res, err := calc(sim, simWETH, simUSDC, big.NewInt(amount), nil)
 		require.NoError(t, err)
 		assert.Equal(t, want, res.TokenAmountOut.Amount.Int64(), "amount %d", amount)
@@ -367,13 +352,13 @@ func TestSimulatorCustodyAndSharedLimit(t *testing.T) {
 		simCustody + ":route":      poolOpen,                 // no fill of the pool yet
 	}, limits)
 
-	inv := swaplimit.NewInventory(DexType, limits)
+	inv := invFromBig(limits)
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), inv)
 	require.NoError(t, err)
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimit:      inv,
+		SwapLimitBig:   inv,
 	})
 	assert.Equal(t, big.NewInt(1000e6), inv.GetLimit(simCustody+":"+simUSDC))
 
@@ -547,13 +532,13 @@ func TestSimulatorLimitIsWhatTheLadderProves(t *testing.T) {
 			limits[k] = v
 		}
 	}
-	inv := swaplimit.NewInventory(DexType, limits)
+	inv := invFromBig(limits)
 	res, err := calc(large, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
 	large.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(3e18)},
 		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimit:      inv,
+		SwapLimitBig:   inv,
 	})
 	_, err = calc(small, simWETH, simUSDC, big.NewInt(1e17), inv)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory, "the larger ladder's top is spent")
@@ -562,7 +547,7 @@ func TestSimulatorLimitIsWhatTheLadderProves(t *testing.T) {
 // A limit with no entry for the pool's token is no room: nothing is quoted.
 func TestSimulatorRefusesAMissingLimit(t *testing.T) {
 	sim := mustSim(t, simLadders())
-	inv := swaplimit.NewInventory(DexType, map[string]*big.Int{simCustody + ":" + simWETH: bi("1000000000000000000")})
+	inv := invFromBig(map[string]*big.Int{simCustody + ":" + simWETH: bi("1000000000000000000")})
 	_, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), inv)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
 }
@@ -587,7 +572,7 @@ func TestFirstWriteOfAnInputIsChargedOnceAcrossAPoolsListings(t *testing.T) {
 		return sim
 	}
 	size := big.NewInt(1e17)
-	gasOf := func(sim *PoolSimulator, limit pool.SwapLimit) int64 {
+	gasOf := func(sim *PoolSimulator, limit pool.SwapLimitBig) int64 {
 		res, err := calc(sim, simWETH, simUSDC, size, limit)
 		require.NoError(t, err)
 		return res.Gas

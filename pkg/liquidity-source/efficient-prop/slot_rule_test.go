@@ -41,8 +41,7 @@ func sharedChain() *fakeChain {
 }
 
 // quoteWordAt is a pair's quote word as its entry for block target writes it under desk epoch epoch: the stamp, the
-// epoch at bits 32-62 and, where carry, the carry bit; firm sets bit 205. Bit 63 stays 0, as the desk contract writes
-// it.
+// epoch at bits 32-62 and, where carry, the carry bit (63); firm sets the firm bit (252, quoteFirmBit).
 func quoteWordAt(target, epoch uint64, carry, firm bool) *big.Int {
 	w := deskSlot0(target, carry)
 	w.Or(w, new(big.Int).Lsh(new(big.Int).SetUint64(epoch&0x7fffffff), 32))
@@ -853,7 +852,17 @@ var testFront2 = common.HexToAddress("0x00000000000000000000000000000000000f2f2f
 // out of the parser's learning and decoding: the other front's desk and listing logs map as usual.
 func TestParserSkipsAFrontWhoseHashFailsAndKeepsTheOthers(t *testing.T) {
 	fill := types.Log{Address: cellOf(7), Topics: []common.Hash{cellABI.Events["LaneFill"].ID}}
-	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(testFactory[:]), common.HexToHash("0x02"))
+	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(testFactory[:]), testCellHash)
+	// front2's config names the valid builder hash, while front2 on-chain answers a different CELL_CODEHASH()
+	inner := n.respondState
+	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64, s stateDiffs) (bool, []byte) {
+		if to == testFront2 {
+			if m, err := frontABI.MethodById(data[:4]); err == nil && m.Name == "CELL_CODEHASH" {
+				return true, packOut(frontABI, "CELL_CODEHASH", common.HexToHash("0x02"))
+			}
+		}
+		return inner(to, data, at, number, sub, s)
+	}
 	p := NewPoolFactory(cfg, n.client())
 	require.NoError(t, p.cfgErr)
 	got, err := p.Decode(context.Background(), []types.Log{fill})
@@ -891,16 +900,16 @@ func TestCodeHashReadDoesNotBlockOtherFronts(t *testing.T) {
 		return slow(to, data, at, number, sub, s)
 	}
 	h := newCodeHashes(n.client())
-	_, err := h.cell(context.Background(), cfg.Fronts[0])
+	_, err := h.cell(context.Background(), cfg.Fronts[0], true)
 	require.NoError(t, err)
 	done := make(chan struct{})
 	go func() {
-		_, _ = h.cell(context.Background(), cfg.Fronts[1])
+		_, _ = h.cell(context.Background(), cfg.Fronts[1], true)
 		close(done)
 	}()
 	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
-	_, err = h.cell(context.Background(), cfg.Fronts[0])
+	_, err = h.cell(context.Background(), cfg.Fronts[0], true)
 	took := time.Since(start)
 	require.NoError(t, err)
 	<-done
@@ -927,17 +936,17 @@ func TestCodeHashFailureIsKeptForABackoff(t *testing.T) {
 		return k
 	}
 	for range 3 {
-		_, err := h.cell(context.Background(), cfg.Fronts[0])
+		_, err := h.cell(context.Background(), cfg.Fronts[0], true)
 		assert.ErrorIs(t, err, ErrCellCodehash)
 	}
 	assert.Equal(t, 1, count(), "the mismatch is read once inside the back-off")
 	clock = clock.Add(backoff + time.Second)
 	chain.cellHash = testCellHash
-	v, err := h.cell(context.Background(), cfg.Fronts[0])
+	v, err := h.cell(context.Background(), cfg.Fronts[0], true)
 	require.NoError(t, err)
 	assert.Equal(t, testCellHash, v)
 	assert.Equal(t, 2, count(), "read again after the back-off")
-	_, err = h.cell(context.Background(), cfg.Fronts[0])
+	_, err = h.cell(context.Background(), cfg.Fronts[0], true)
 	require.NoError(t, err)
 	assert.Equal(t, 2, count(), "kept once right")
 }
@@ -983,10 +992,10 @@ func TestCancelledHashReadIsNotKept(t *testing.T) {
 	h := newCodeHashes(n.client())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := h.cell(ctx, cfg.Fronts[0])
+	_, err := h.cell(ctx, cfg.Fronts[0], true)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled, "the cancellation stays visible through the sentinel's wrap")
-	_, err = h.cell(context.Background(), cfg.Fronts[0])
+	_, err = h.cell(context.Background(), cfg.Fronts[0], true)
 	assert.NoError(t, err, "a read after a cancelled one goes to the node")
 	_, err = h.door(ctx, cfg.Fronts[0])
 	require.Error(t, err)
@@ -997,9 +1006,9 @@ func TestCancelledHashReadIsNotKept(t *testing.T) {
 	defer stop()
 	front2 := cfg.Fronts[0]
 	front2.Address = hexutil.Encode(common.HexToAddress("0x00000000000000000000000000000000000f2f2f").Bytes())
-	_, err = h.cell(late, front2)
+	_, err = h.cell(late, front2, true)
 	require.Error(t, err)
-	_, err = h.cell(context.Background(), front2)
+	_, err = h.cell(context.Background(), front2, true)
 	assert.False(t, errors.Is(err, context.DeadlineExceeded), "a passed deadline is not kept: the live read ran")
 }
 
@@ -1013,7 +1022,7 @@ func TestKeptHashFailureCarriesItsSentinel(t *testing.T) {
 	cfg := ethConfig("http://127.0.0.1:1")
 	h := newCodeHashes(n.client())
 	for range 2 {
-		_, err := h.cell(context.Background(), cfg.Fronts[0])
+		_, err := h.cell(context.Background(), cfg.Fronts[0], true)
 		assert.ErrorIs(t, err, ErrCellCodehash)
 		_, err = h.door(context.Background(), cfg.Fronts[0])
 		assert.ErrorIs(t, err, ErrDoorCodehash)

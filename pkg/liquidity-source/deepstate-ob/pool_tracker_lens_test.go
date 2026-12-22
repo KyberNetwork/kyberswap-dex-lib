@@ -58,6 +58,9 @@ func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 // prove -- not assert -- the lens path is exactly one round trip per poll.
 func TestGetNewPoolState_ViaLens_IsOneRoundTrip(t *testing.T) {
 	test.SkipCI(t)
+	if testing.Short() {
+		t.Skip("live-network test, skipped under -short")
+	}
 
 	transport := &countingTransport{inner: http.DefaultTransport}
 	httpClient := &http.Client{Transport: transport}

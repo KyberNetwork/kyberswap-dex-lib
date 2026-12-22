@@ -83,34 +83,27 @@ func TestFrontClockDecodes(t *testing.T) {
 }
 
 func TestValidUntil(t *testing.T) {
-	// a word stored on a Base fork: maker time 1,795,104,596,900 ms, life 30 s; both sides' depth to 1,797,696,582 s
+	// a word stored on a Base fork: maker time 1,795,104,596,900 ms, life 30 s; controls whose consent stands
 	word, ok := new(big.Int).SetString("412047767697072188490019452805923422519062484853908627031687169", 10)
 	require.True(t, ok)
-	depth := new(big.Int).Lsh(big.NewInt(1_797_696_582), 60)
-	v := DoorView{PairWord: big.NewInt(1 << 8), Word: word, Depth: [4]*big.Int{depth, new(big.Int), depth, new(big.Int)}}
-	both := [2]bool{true, true}
+	v := DoorView{PairWord: big.NewInt(1 << 8), Word: word}
+	controls := func(nonce uint64) *big.Int {
+		return new(big.Int).Or(big.NewInt(2), new(big.Int).Lsh(new(big.Int).SetUint64(nonce), 16))
+	}
+	live := controls(1_795_104_596_900)
 
 	// the word ends at 1,795,104,626,900 ms: a block of second 1,795,104,625 reads at most ...625,999 ms
-	assert.Equal(t, uint64(1_795_104_625), validUntil(v, 30_000, 0, both))
+	assert.Equal(t, uint64(1_795_104_625), validUntil(v, 30_000, 0, live))
 	// the front's cap on a word's life binds below the word's own
-	assert.Equal(t, uint64(1_795_104_605), validUntil(v, 10_000, 0, both))
+	assert.Equal(t, uint64(1_795_104_605), validUntil(v, 10_000, 0, live))
 	// an age slack past a second reads a seal-time block later still
-	assert.Equal(t, uint64(1_795_104_624), validUntil(v, 30_000, 1_901, both))
+	assert.Equal(t, uint64(1_795_104_624), validUntil(v, 30_000, 1_901, live))
+	// the maker's consent lapsing first binds: 14 days after a nonce of 1,793,895,000,000 ms is 1,795,104,600,000 ms
+	assert.Equal(t, uint64(1_795_104_599), validUntil(v, 30_000, 0, controls(1_793_895_000_000)))
 
-	// a side's depth expiring first binds, and only where its direction is quoted
-	bid := new(big.Int).Lsh(big.NewInt(1_795_104_610), 60)
-	v.Depth[0] = bid
-	assert.Equal(t, uint64(1_795_104_609), validUntil(v, 30_000, 0, both))
-	assert.Equal(t, uint64(1_795_104_609), validUntil(v, 30_000, 0, [2]bool{true, false}), "WETH in is the bid")
-	assert.Equal(t, uint64(1_795_104_625), validUntil(v, 30_000, 0, [2]bool{false, true}))
-	// a pair whose base is token 1 sells token 1 into the bid
-	v.PairWord = big.NewInt(0)
-	assert.Equal(t, uint64(1_795_104_609), validUntil(v, 30_000, 0, [2]bool{false, true}))
-
-	// no word, or a quoted side with no depth expiry: no second is certain
-	assert.Equal(t, uint64(0), validUntil(DoorView{Word: new(big.Int)}, 30_000, 0, both))
-	v.Depth[2] = new(big.Int)
-	assert.Equal(t, uint64(0), validUntil(v, 30_000, 0, both))
+	// no word, or no controls read: no second is certain
+	assert.Equal(t, uint64(0), validUntil(DoorView{Word: new(big.Int)}, 30_000, 0, live))
+	assert.Equal(t, uint64(0), validUntil(v, 30_000, 0, nil))
 }
 
 // The controls word of listing 1 on the Base front, at the slot read on a fork of it.

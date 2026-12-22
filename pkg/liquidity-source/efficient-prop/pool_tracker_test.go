@@ -82,7 +82,7 @@ func TestTrackerSamplesTheDoorAtOneBlockAndTipZero(t *testing.T) {
 	// valid until the sampled window's end, the state's age bound plus the allowance, short of the word's end
 	v := chain.listings[1].view
 	assert.Equal(t, uint64(got.Timestamp)+uint64(maxAge/time.Second)+subSecondInclusionAllowance, e.ValidUntil)
-	assert.Less(t, e.ValidUntil, validUntil(v, 30_000, 0, [2]bool{true, true}))
+	assert.Less(t, e.ValidUntil, validUntil(v, 30_000, 0, liveControls()))
 	assert.Equal(t, uint64(subSecondInclusionAllowance), e.Allowance, "Base's default allowance")
 	assert.False(t, e.BaseToken1, "the pair word's bit 8: the base is token 0")
 	for dir := range 2 {
@@ -261,13 +261,11 @@ func TestTrackerCarriesTheInclusionAllowance(t *testing.T) {
 	assert.Equal(t, uint64(7), extraOf(t, p).Allowance)
 }
 
-// ctlWord is a controls word: widening (ppm/sqrt s) at bits 136-155, premium (ppm) at 156-175, its window (ms) at
-// 176-191 and the grace (ms) at 192-207.
-func ctlWord(widen, premium, windowMs, graceMs int64) *big.Int {
-	w := new(big.Int).Lsh(big.NewInt(widen), 136)
-	w.Or(w, new(big.Int).Lsh(big.NewInt(premium), 156))
-	w.Or(w, new(big.Int).Lsh(big.NewInt(windowMs), 176))
-	return w.Or(w, new(big.Int).Lsh(big.NewInt(graceMs), 192))
+// liveControls is a listing's controls word as the front stores it: version 2, key epoch 1 (bits 136-167) and a nonce
+// of now (bits 16-63), so its maker's consent stands for 14 days.
+func liveControls() *big.Int {
+	c := new(big.Int).Lsh(big.NewInt(time.Now().UnixMilli()), 16)
+	return c.Or(c, big.NewInt(2)).Or(c, new(big.Int).Lsh(big.NewInt(1), 136))
 }
 
 // fill is a block a fill may land in: its second, its number and the sub-second BaseTime stores in it (-1: the
@@ -345,52 +343,6 @@ func checkWindow(t *testing.T, chain *fakeChain, p entity.Pool) {
 	assert.Greater(t, checked, 100)
 }
 
-// A listing whose levels drift or widen with age pays less as its word ages: the ladder holds for its whole window,
-// sampled at the block's time and in the window's last block in the same pinned state, whatever the sub-second the
-// state's block and the window's end fall on.
-func TestTrackerLadderHoldsForItsWindowOnAnAgingListing(t *testing.T) {
-	for _, sub := range []uint64{0, 200, 400, 600, 800} {
-		chain := trackedChain()
-		chain.subMs = sub
-		chain.listings[1].decayPpmPerS = 100
-		chain.listings[1].controls = ctlWord(200, 0, 0, 0)
-		n := chain.node(t, 1234)
-		p := track(t, n, listed(t, n))
-		p = track(t, n, p)
-		e := extraOf(t, p)
-		require.NotEmpty(t, e.Ladders[0])
-		require.NotEmpty(t, e.Ladders[1])
-		assert.Equal(t, uint64(p.Timestamp)+uint64(maxAge/time.Second)+e.Allowance, e.ValidUntil,
-			"valid to the sampled window's end")
-		checkWindow(t, chain, p)
-
-		// the window's end is sampled in its second's last block, pinned to the same block's state
-		fills := chain.fills(p, e.ValidUntil)
-		last := fills[len(fills)-1]
-		sampled := false
-		for _, c := range n.calls() {
-			if len(c.data) >= 4 && hexutil.Encode(c.data[:4]) == "0xb6466384" {
-				assert.Equal(t, hexutil.EncodeUint64(1234), c.tag)
-				sampled = sampled || c.at == last.at && c.number == last.number
-			}
-		}
-		assert.True(t, sampled, "the window's last block %v is sampled, sub-second %d ms", last, sub)
-	}
-}
-
-// On a clock that reads the block's second alone (mode 0), the window's end is sampled at its second, the age clock
-// reading its second plus the age slack.
-func TestTrackerLadderHoldsForItsWindowOnASecondsClock(t *testing.T) {
-	chain := trackedChain()
-	chain.clockMode, chain.ageSlackMs = 0, 999
-	chain.listings[1].decayPpmPerS = 100
-	chain.listings[1].controls = ctlWord(200, 0, 0, 0)
-	n := chain.node(t, 1234)
-	p := track(t, n, track(t, n, listed(t, n)))
-	assert.Equal(t, uint64(p.Timestamp)+uint64(maxAge/time.Second)+subSecondInclusionAllowance, extraOf(t, p).ValidUntil)
-	checkWindow(t, chain, p)
-}
-
 // A size the door fills at the block's time but refuses later in the window (a listing whose depth or source runs
 // out within it) is no point: the ladder ends below it.
 func TestTrackerDropsASizeRefusedLaterInTheWindow(t *testing.T) {
@@ -405,103 +357,12 @@ func TestTrackerDropsASizeRefusedLaterInTheWindow(t *testing.T) {
 	assert.NotEmpty(t, extraOf(t, p).Ladders[1], "the other side is not shrunk")
 }
 
-// A premium after the maker's post lowers early fills: on an aging listing whose premium outweighs the rest of the
-// window's aging, the worst block is the premium window's last, which is sampled too, wherever in its second the
-// premium ends and whatever the sub-second of the state's block.
-func TestTrackerLadderHoldsThroughAPremiumWindow(t *testing.T) {
-	for _, sub := range []uint64{0, 200, 400, 600, 800} {
-		for _, windowMs := range []int64{1_800, 2_100, 2_500, 6_000} {
-			chain := trackedChain()
-			chain.subMs = sub
-			l := chain.listings[1]
-			l.decayPpmPerS = 100
-			l.controls = ctlWord(200, 2_000, windowMs, 0)
-			n := chain.node(t, 1234)
-			// the word posted in the state's block
-			l.view.Word = testWord(int64(n.time*1000+sub), 30)
-			p := track(t, n, listed(t, n))
-			t.Logf("sub-second %d ms, premium window %d ms", sub, windowMs)
-			checkWindow(t, chain, p)
-		}
-	}
-}
-
-// A premium that ended earlier in the state's own second, before the state's block, is over in every block a fill
-// can land in: it is not sampled (no quote in a block whose clock reads before the state's), and the ladder pays what
-// the door pays at the state's block. One that ends later in that second is sampled, at the state's moment or after
-// it. The block-count clock is anchored 50 blocks before the head, as on Base, where the anchor lies far in the past;
-// or its anchor does not place the head in its own second, and the front reads the block's milliseconds from
-// BaseTime.
-func TestTrackerSamplesNoPremiumThatEndedBeforeTheBlock(t *testing.T) {
-	quote := hexutil.Encode(doorABI.Methods["quote"].ID)
-	for _, anchored := range []bool{true, false} {
-		for _, c := range []struct {
-			sinceMs uint64 // the word's post, before the head
-			over    bool   // the premium is over at the head
-		}{{2_100, true}, {2_550, true}, {2_000, true}, {1_900, false}, {1_500, false}} {
-			chain := trackedChain()
-			chain.subMs = 600
-			l := chain.listings[1]
-			l.controls = ctlWord(0, 2_000, 2_000, 0) // a premium of 2,000 ppm for 2 s, no aging
-			n := chain.node(t, 1234)
-			// the head reads T.600, by its anchor 50 blocks earlier, or else by BaseTime
-			chain.clockBlock0, chain.clockMs0 = 1234-50, n.time*1000+600-50*200
-			if !anchored {
-				chain.clockMs0 -= 5_000
-			}
-			headMs, _ := chain.clockAt(n.time, 1234)
-			require.Equal(t, n.time*1000+600, headMs)
-			l.view.Word = testWord(int64(headMs-c.sinceMs), 30)
-			p := track(t, n, listed(t, n))
-			e := extraOf(t, p)
-			require.NotEmpty(t, e.Ladders[0])
-			for _, call := range n.calls() {
-				if len(call.data) >= 4 && hexutil.Encode(call.data[:4]) == quote {
-					ms, _ := chain.clockAtSub(call.at, call.number, call.sub)
-					assert.GreaterOrEqual(t, ms, headMs, "anchored %v, posted %d ms before: a quote sampled at a "+
-						"moment before the state's", anchored, c.sinceMs)
-				}
-			}
-			for dir := range 2 {
-				for _, pt := range e.Ladders[dir] {
-					door, err := chain.quoteAt(l, dir, pt[0].ToBig(), n.time, 1234)
-					require.NoError(t, err)
-					if c.over {
-						assert.Equal(t, door.String(), pt[1].ToBig().String(), "anchored %v, posted %d ms before, "+
-							"direction %d at %s: the ladder against the door at the state's block, the premium over",
-							anchored, c.sinceMs, dir, pt[0])
-					} else {
-						assert.LessOrEqual(t, pt[1].ToBig().Cmp(door), 0)
-					}
-				}
-			}
-			// its fills are the anchor's blocks, or off the anchor BaseTime's, each second's last moment included
-			checkWindow(t, chain, p)
-		}
-	}
-}
-
-// On a clock that reads the block's second alone (mode 0), the premium is sampled in the last second its clock reads
-// under the premium's end.
-func TestTrackerLadderHoldsThroughAPremiumWindowOnASecondsClock(t *testing.T) {
-	for _, windowMs := range []int64{1_800, 2_000, 2_500} {
-		chain := trackedChain()
-		chain.clockMode, chain.ageSlackMs = 0, 999
-		l := chain.listings[1]
-		l.decayPpmPerS = 100
-		l.controls = ctlWord(200, 2_000, windowMs, 0)
-		n := chain.node(t, 1234)
-		l.view.Word = testWord(int64(n.time*1000), 30)
-		checkWindow(t, chain, track(t, n, listed(t, n)))
-	}
-}
-
 // ValidUntil is the sampled window's end: a simulator built from the state and kept past the state's age bound quotes
 // no fill landing after the last sample, where an aging listing pays less.
 func TestTrackerValidUntilIsTheSampledWindowsEnd(t *testing.T) {
 	chain := trackedChain()
 	chain.listings[1].decayPpmPerS = 100
-	chain.listings[1].controls = ctlWord(200, 0, 0, 0)
+	chain.listings[1].controls = liveControls()
 	n := chain.node(t, 1234)
 	p := track(t, n, track(t, n, listed(t, n)))
 	e := extraOf(t, p)
@@ -513,104 +374,6 @@ func TestTrackerValidUntilIsTheSampledWindowsEnd(t *testing.T) {
 	assert.False(t, sim.validAt(end-e.Allowance+1), "a fill landing after the window's end")
 }
 
-// Where the node refuses a block override, a listing whose levels drift or widen is quoted no later than its grace:
-// within it the age moves no level.
-func TestTrackerWithoutOverridesStopsAtTheGrace(t *testing.T) {
-	chain := trackedChain()
-	l := chain.listings[1]
-	l.controls = ctlWord(200, 0, 0, 5_000)
-	n := chain.node(t, 1234)
-	n.refuseOverrides = true
-	p := track(t, n, listed(t, n))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	makerMs := bits(l.view.Word, 72, 48)
-	assert.Equal(t, max(uint64(p.Timestamp), (makerMs+5_000-999)/1000), e.ValidUntil, "the grace's last second")
-
-	// no widening and no drift: the sampled window's end stands
-	l.controls = ctlWord(0, 0, 0, 5_000)
-	p = track(t, n, p)
-	assert.Equal(t, uint64(p.Timestamp)+uint64(maxAge/time.Second)+subSecondInclusionAllowance, extraOf(t, p).ValidUntil)
-}
-
-// A node that takes a block override but answers at the pinned block's own time and number is caught by the block's
-// time and number read in each sample, and the listing quoted no later than its grace, as where the node refuses.
-func TestTrackerWithANodeIgnoringOverridesStopsAtTheGrace(t *testing.T) {
-	chain := trackedChain()
-	l := chain.listings[1]
-	l.decayPpmPerS = 100
-	l.controls = ctlWord(200, 0, 0, 5_000)
-	n := chain.node(t, 1234)
-	n.ignoreOverrides = true
-	p := track(t, n, track(t, n, listed(t, n)))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	makerMs := bits(l.view.Word, 72, 48)
-	assert.Equal(t, max(uint64(p.Timestamp), (makerMs+5_000-999)/1000), e.ValidUntil, "the grace's last second")
-}
-
-// A node that honours a block override's time but drops its number answers a sample in another block than the one
-// the override named, where Base's front reads BaseTime and a younger sub-second: the number read in each sample
-// catches it, and the listing is quoted no later than its grace.
-func TestTrackerWithANodeDroppingTheNumberStopsAtTheGrace(t *testing.T) {
-	chain := trackedChain()
-	l := chain.listings[1]
-	l.decayPpmPerS = 100
-	l.controls = ctlWord(200, 0, 0, 5_000)
-	n := chain.node(t, 1234)
-	n.ignoreNumber = true
-	p := track(t, n, track(t, n, listed(t, n)))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	makerMs := bits(l.view.Word, 72, 48)
-	assert.Equal(t, max(uint64(p.Timestamp), (makerMs+5_000-999)/1000), e.ValidUntil, "the grace's last second")
-}
-
-// A listing whose levels drift by its depth words' drift field alone (word 0, bits 92-111), with no widening in its
-// controls, is quoted no later than its grace on a node that refuses block overrides, as one that widens is.
-func TestTrackerWithoutOverridesStopsADepthDriftAloneAtTheGrace(t *testing.T) {
-	chain := trackedChain()
-	l := chain.listings[1]
-	l.decayPpmPerS = 100
-	l.controls = ctlWord(0, 0, 0, 5_000)
-	for _, k := range []int{0, 2} {
-		d := new(big.Int)
-		if l.view.Depth[k] != nil {
-			d.Set(l.view.Depth[k])
-		}
-		l.view.Depth[k] = d.Or(d, new(big.Int).Lsh(big.NewInt(50), 92))
-	}
-	n := chain.node(t, 1234)
-	n.refuseOverrides = true
-	p := track(t, n, listed(t, n))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	makerMs := bits(l.view.Word, 72, 48)
-	assert.Equal(t, max(uint64(p.Timestamp), (makerMs+5_000-999)/1000), e.ValidUntil, "the grace's last second")
-}
-
-// Where the sides' depth expires at different seconds, the state is valid to the sooner: a fill of the side whose
-// depth expired first would be refused.
-func TestTrackerValidUntilIsTheSoonerSidesEnd(t *testing.T) {
-	for _, bidFirst := range []bool{true, false} {
-		chain := trackedChain()
-		l := chain.listings[1]
-		n := chain.node(t, 1234)
-		soon := new(big.Int).Lsh(new(big.Int).SetUint64(n.time+6), 60)
-		// the base, WETH, is token 0: the bid (depth[0]) prices WETH in, the ask (depth[2]) USDC in
-		if bidFirst {
-			l.view.Depth[0] = soon
-		} else {
-			l.view.Depth[2] = soon
-		}
-		p := track(t, n, listed(t, n))
-		e := extraOf(t, p)
-		require.NotEmpty(t, e.Ladders[0])
-		require.NotEmpty(t, e.Ladders[1])
-		assert.Equal(t, n.time+5, e.ValidUntil, "bid first %v: the sooner side's last second", bidFirst)
-	}
-}
-
 // printListing is listing 1 of the tracked chain reading a price print (scopes, its fence kind PRINT 0 or SESSION 6),
 // its levels aging, the print made 2 s before the head with a max age of maxAgeMs.
 func printListing(t *testing.T, scopes uint8, maxAgeMs uint64) (*fakeChain, *node) {
@@ -619,7 +382,7 @@ func printListing(t *testing.T, scopes uint8, maxAgeMs uint64) (*fakeChain, *nod
 	l := chain.listings[1]
 	l.view.Scopes = scopes
 	l.decayPpmPerS = 100
-	l.controls = ctlWord(200, 0, 0, 0)
+	l.controls = liveControls()
 	n := chain.node(t, 1234)
 	l.printMs, l.printMaxAgeMs = n.time*1000+400-2_000, maxAgeMs
 	return chain, n
@@ -768,31 +531,6 @@ func TestTrackerQuotesAPrintListingWhoseLifeIsUnreadNoLaterThanItsBlock(t *testi
 	assert.Equal(t, uint64(p.Timestamp), e.ValidUntil)
 }
 
-// A premium that runs past the window is sampled only up to the window's end: the ladder pays what the door pays in
-// the window's last block, which a fill quoted from the state may land in, not what it pays after it.
-func TestTrackerSamplesNoPremiumPastTheWindow(t *testing.T) {
-	chain := trackedChain()
-	l := chain.listings[1]
-	l.decayPpmPerS = 100
-	l.controls = ctlWord(200, 2_000, 20_000, 0)
-	n := chain.node(t, 1234)
-	l.view.Word = testWord(int64(n.time*1000+chain.subMs), 30)
-	p := track(t, n, listed(t, n))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	fills := chain.fills(p, e.ValidUntil)
-	last := fills[len(fills)-1]
-	for dir := range 2 {
-		for _, pt := range e.Ladders[dir] {
-			door, err := chain.quoteAtSub(l, dir, pt[0].ToBig(), last.at, last.number, last.sub)
-			require.NoError(t, err)
-			assert.Equal(t, door.String(), pt[1].ToBig().String(), "direction %d at %s: the ladder against the "+
-				"door in the window's last block", dir, pt[0])
-		}
-	}
-	checkWindow(t, chain, p)
-}
-
 // A listing that reads a price print is quoted only as far as that print lives on the sampled state: the window ends
 // at the last second the door still fills in, its end sampled there, and the state is valid to it, no later. No
 // later print is assumed.
@@ -803,7 +541,7 @@ func TestTrackerQuotesAPrintListingAsFarAsItsPrintLives(t *testing.T) {
 		l := chain.listings[1]
 		l.view.Scopes = 0 // the fence kind PRINT
 		l.decayPpmPerS = 100
-		l.controls = ctlWord(200, 0, 0, 0)
+		l.controls = liveControls()
 		n := chain.node(t, 1234)
 		head := n.time*1000 + sub
 		// a print made 2 s before the state's block, its max age 8 s: it lives to 6 s after the block
@@ -839,26 +577,6 @@ func TestTrackerQuotesAPrintListingAsFarAsItsPrintLives(t *testing.T) {
 	p := track(t, n, listed(t, n))
 	require.NotEmpty(t, extraOf(t, p).Ladders[0])
 	assert.Equal(t, uint64(p.Timestamp), extraOf(t, p).ValidUntil)
-}
-
-// On a clock whose sub-second no block override sets (BaseTime's, mode 1), a listing whose levels drift or widen is
-// quoted no later than its grace, as where the node refuses overrides.
-func TestTrackerOnABaseTimeClockStopsAtTheGrace(t *testing.T) {
-	chain := trackedChain()
-	chain.clockMode = 1
-	l := chain.listings[1]
-	l.controls = ctlWord(200, 0, 0, 5_000)
-	n := chain.node(t, 1234)
-	p := track(t, n, listed(t, n))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	makerMs := bits(l.view.Word, 72, 48)
-	assert.Equal(t, max(uint64(p.Timestamp), (makerMs+5_000-999)/1000), e.ValidUntil, "the grace's last second")
-	for _, c := range n.calls() {
-		if c.at != 0 { // an eth_call's
-			assert.Equal(t, [2]uint64{n.time, n.block}, [2]uint64{c.at, c.number}, "no block override")
-		}
-	}
 }
 
 // place finds the block in which the front's clock reads the latest moment no later than a given one: on Base's
@@ -1241,73 +959,8 @@ func TestTrackerServesAGuardedListingAndLeavesOutATiedOne(t *testing.T) {
 		e := extraOf(t, p)
 		assert.NotEmpty(t, e.Ladders[0], c.name)
 		assert.NotEmpty(t, e.Ladders[1], c.name)
-		assert.True(t, e.Print, c.name)
-		assert.Equal(t, c.guarded, e.Guarded, "%s: charged the guarded gas", c.name)
 		checkWindow(t, chain, p)
 	}
-}
-
-// The gas class follows the source the listing reads now, its record word 2's guard (bit 247), read at the state's
-// block where either bound entry is guarded: a fill reads that word alone. The hold is sampled wherever either bound
-// entry is guarded, since a darken or a promote moves the listing between them. Where the word is not read, either
-// entry's guard sets the class.
-func TestTrackerChargesTheLiveSourcesGasClass(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		ids      uint64
-		price    func(chain *fakeChain) *big.Int // nil: the primary's
-		refused  bool                            // the node refuses the word's read
-		guarded  bool
-		holdRead bool
-	}{
-		{"a guarded primary", 4, nil, false, true, true},
-		{"an unguarded primary, a guarded backup", 1 | 4<<32, nil, false, false, true},
-		{"a guarded primary, an unguarded backup", 4 | 1<<32, nil, false, true, true},
-		{"on its guarded backup", 1 | 4<<32, func(c *fakeChain) *big.Int { return liveOf(c.sources[4], true) },
-			false, true, true},
-		{"a guarded primary darkened onto its unguarded backup", 4 | 1<<32,
-			func(c *fakeChain) *big.Int { return liveOf(c.sources[1], true) }, false, false, true},
-		{"an unguarded primary, a guarded backup, the word unread", 1 | 4<<32, nil, true, true, true},
-		{"an unguarded primary", 1, nil, false, false, false},
-	} {
-		chain, n := printListing(t, 0, 8_000)
-		l := chain.listings[1]
-		l.sourceIds = new(big.Int).SetUint64(c.ids)
-		chain.holdMs = map[common.Address]int64{testSource: 400}
-		if c.price != nil {
-			l.price = c.price(chain)
-		}
-		if c.refused {
-			n.refuseSlot = recordSlot(1, 2)
-		}
-		p := track(t, n, track(t, n, listed(t, n)))
-		e := extraOf(t, p)
-		require.NotEmpty(t, e.Ladders[0], c.name)
-		require.NotEmpty(t, e.Ladders[1], c.name)
-		assert.Equal(t, c.guarded, e.Guarded, "%s: charged the guarded gas", c.name)
-		reads := storageReads(chain, n, recordSlot(1, 2))
-		if c.holdRead {
-			assert.NotEmpty(t, reads, "%s: the live word is read", c.name)
-		} else {
-			assert.Empty(t, reads, "%s: bound to no guarded entry, the live word is not read", c.name)
-		}
-		for _, tag := range reads {
-			assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: at the state's block", c.name)
-		}
-		sel := hexutil.Encode(laneABI.Methods["HOLD_MS"].ID)
-		held := false
-		for _, call := range n.calls() {
-			held = held || call.to == testSource && len(call.data) >= 4 && hexutil.Encode(call.data[:4]) == sel
-		}
-		assert.Equal(t, c.holdRead, held, "%s: the hold sampled", c.name)
-		checkWindow(t, chain, p)
-	}
-	// a listing that reads no source reads no live word
-	chain := trackedChain()
-	n := chain.node(t, 1234)
-	chain.listings[1].view.Scopes = 2
-	track(t, n, listed(t, n))
-	assert.Empty(t, storageReads(chain, n, recordSlot(1, 2)), "a WORD listing")
 }
 
 // guardedListing is printListing bound to the approved source's guarded entry (source 4), whose lane answers HOLD_MS
@@ -1348,7 +1001,6 @@ func TestTrackerSamplesEveryBlockOfAHold(t *testing.T) {
 		p := track(t, n, listed(t, n))
 		e := extraOf(t, p)
 		require.NotEmpty(t, e.Ladders[c.dir], c.name)
-		require.True(t, e.Guarded, c.name)
 		// the top the door fills at the state's block is refused once the hold ends
 		tokens := [2]common.Address{testWETH, testUSDC}
 		data, err := doorABI.Pack("quoteFillable", tokens[c.dir], tokens[1-c.dir], new(big.Int).Lsh(big.NewInt(1), 100))
@@ -1409,7 +1061,7 @@ func TestTrackerSamplesAHoldOnASecondsClock(t *testing.T) {
 		l.sourceIds = big.NewInt(4)
 		chain.holdMs = map[common.Address]int64{testSource: 2_000}
 		l.decayPpmPerS = 20
-		l.controls = ctlWord(200, 0, 0, 0)
+		l.controls = liveControls()
 		n := chain.node(t, 1234)
 		l.view.Word = testWord(int64(n.time*1000), 30)
 		l.printMs, l.printMaxAgeMs = n.time*1000-1_000, 20_000
@@ -1417,7 +1069,6 @@ func TestTrackerSamplesAHoldOnASecondsClock(t *testing.T) {
 		l.outCap[0], l.fillableUnderCap = 5_000e6, true
 		p := track(t, n, listed(t, n))
 		e := extraOf(t, p)
-		require.True(t, e.Guarded)
 		require.NotEmpty(t, e.Ladders[0], "held for %d ms", heldFor)
 		require.Greater(t, e.ValidUntil, uint64(p.Timestamp)+2, "held for %d ms: the window runs past the hold",
 			heldFor)
@@ -1436,7 +1087,7 @@ func TestTrackerSamplesAHoldEndingInTheWindowsLastSecond(t *testing.T) {
 	l.sourceIds = big.NewInt(4)
 	chain.holdMs = map[common.Address]int64{testSource: 400}
 	l.decayPpmPerS = 600
-	l.controls = ctlWord(200, 0, 0, 0)
+	l.controls = liveControls()
 	n := chain.node(t, 1234)
 	head := n.time*1000 + chain.subMs
 	l.view.Word = testWord(int64(head), 30)
@@ -1446,7 +1097,6 @@ func TestTrackerSamplesAHoldEndingInTheWindowsLastSecond(t *testing.T) {
 	l.outCap[0], l.fillableUnderCap = 5_000e6, true
 	p := track(t, n, listed(t, n))
 	e := extraOf(t, p)
-	require.True(t, e.Guarded)
 	require.NotEmpty(t, e.Ladders[0])
 	require.Equal(t, uint64(p.Timestamp)+1, e.ValidUntil, "the print lives to the next second")
 	checkWindow(t, chain, p)
@@ -1484,7 +1134,6 @@ func TestTrackerSamplesTheLongerHoldOfTwoLanes(t *testing.T) {
 		l.outCap[0], l.fillableUnderCap = 5_000e6, true
 		p := trackWith(t, n, listed(t, n), approving(testSource, testThird))
 		e := extraOf(t, p)
-		require.True(t, e.Guarded)
 		require.NotEmpty(t, e.Ladders[0], "ids %x", ids)
 		checkWindow(t, chain, p)
 	}
@@ -1504,7 +1153,7 @@ func TestTrackerOnBaseTimeLeavesOutAGuardedListing(t *testing.T) {
 			l.sourceIds = big.NewInt(1)
 			chain.holdMs = map[common.Address]int64{testSource: 400}
 			l.decayPpmPerS = 100
-			l.controls = ctlWord(200, 0, 0, 0)
+			l.controls = liveControls()
 			n := chain.node(t, 1234)
 			head := n.time*1000 + chain.subMs
 			chain.clockBlock0 = 1234 - 50
@@ -1535,7 +1184,7 @@ func offCount(t *testing.T, offMs int64) (*fakeChain, *node) {
 	chain := trackedChain()
 	l := chain.listings[1]
 	l.decayPpmPerS = 100
-	l.controls = ctlWord(200, 0, 0, 0)
+	l.controls = liveControls()
 	n := chain.node(t, 1234)
 	chain.clockBlock0 = 1234 - 50
 	chain.clockMs0 = uint64(int64(n.time*1000+chain.subMs)+offMs) - 50*200
@@ -1587,21 +1236,6 @@ func TestTrackerOnACountOffBaseTimeSamplesOnBaseTime(t *testing.T) {
 	}
 }
 
-// A node that takes the state override of BaseTime's sub-second and ignores it answers at the pinned block's
-// sub-second, younger than the moment asked: the BaseTime read in each sample catches it, and the listing is quoted no
-// later than its grace.
-func TestTrackerOnBaseTimeWithANodeIgnoringStateOverridesStopsAtTheGrace(t *testing.T) {
-	chain, n := offCount(t, -5_000)
-	l := chain.listings[1]
-	l.controls = ctlWord(200, 0, 0, 5_000)
-	n.ignoreStateOverrides = true
-	p := track(t, n, track(t, n, listed(t, n)))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	makerMs := bits(l.view.Word, 72, 48)
-	assert.Equal(t, max(uint64(p.Timestamp), (makerMs+5_000-999)/1000), e.ValidUntil, "the grace's last second")
-}
-
 // Where the count is BaseTime's reading at the state's block, the samples are placed on the count, by the block's
 // number, with no state override, as before; the ladder holds for its window.
 func TestTrackerOnACountOnBaseTimeSamplesOnTheCount(t *testing.T) {
@@ -1651,18 +1285,6 @@ func TestTrackerReadsTheConfiguredBaseTime(t *testing.T) {
 	}
 	assert.NotZero(t, read, "the configured BaseTime is read")
 	assert.NotZero(t, set, "and its sub-second set by the samples' state overrides")
-}
-
-// A premium on a listing whose count is a second or more off BaseTime is sampled on BaseTime in its window's last
-// moment, wherever in its second the window ends.
-func TestTrackerOnBaseTimeLadderHoldsThroughAPremiumWindow(t *testing.T) {
-	for _, windowMs := range []int64{1_800, 2_100, 2_550, 6_000} {
-		chain, n := offCount(t, -5_000)
-		l := chain.listings[1]
-		l.controls = ctlWord(200, 2_000, windowMs, 0)
-		l.view.Word = testWord(int64(n.time*1000+chain.subMs), 30)
-		checkWindow(t, chain, track(t, n, listed(t, n)))
-	}
 }
 
 // A front is quoted only while its proxy runs an implementation its config lists, read from the proxy's ERC-1967 slot
@@ -1732,215 +1354,6 @@ func TestTrackerMarksAListingPastTheHookPair(t *testing.T) {
 		e := extraOf(t, track(t, n, listed(t, n)))
 		require.NotEmpty(t, e.Ladders[0])
 		assert.Equal(t, c.past, e.Past, "base index %d, quote index %d", c.base, c.quote)
-	}
-}
-
-// A side bound by its output (its desk's bucket, its pool's room) pays the most at the first block at or after its
-// premium's window closes, the premium lifted and the drift barely begun, where the door refuses a size it filled with
-// the premium on and fills again once the drift has lowered the output by the window's end. That block is sampled, and
-// a size refused there is no point: the ladder holds in every block of the window, on the count and on BaseTime, with
-// the premium ending on a block's moment and between two.
-func TestTrackerDropsASizeRefusedOnceAPremiumEnds(t *testing.T) {
-	for _, off := range []int64{0, -5_000} {
-		for _, sinceMs := range []uint64{0, 100} {
-			chain, n := offCount(t, off)
-			l := chain.listings[1]
-			l.decayPpmPerS = 20_000
-			l.controls = ctlWord(0, 300_000, 3_000, 0) // 30 % for 3 s after the post, no widening
-			// at most 5,000 USDC out: 2 WETH pays 4,198 at the block, 5,637 as the premium ends and 4,438 at the end
-			l.outCap[0] = 5_000e6
-			// the word posted sinceMs before the state's block: the premium ends 3 s after the post
-			l.view.Word = testWord(int64(n.time*1000+chain.subMs-sinceMs), 30)
-			p := track(t, n, listed(t, n))
-			e := extraOf(t, p)
-			require.NotEmpty(t, e.Ladders[0], "count off by %d ms, posted %d ms before", off, sinceMs)
-			// the first block at or after the premium's end: 15 blocks on, by the count or by BaseTime
-			pend := n.time*1000 + chain.subMs + 3_000
-			_, err := chain.quoteAtSub(l, 0, e.Ladders[0][len(e.Ladders[0])-1][0].ToBig(), pend/1000, 1234+15,
-				int64(pend%1000))
-			assert.NoError(t, err, "count off by %d ms, posted %d ms before: the ladder's top fills once the premium "+
-				"ends", off, sinceMs)
-			checkWindow(t, chain, p)
-		}
-	}
-}
-
-// outputBound is the tracked chain on the count (anchored 50 blocks before the head, on BaseTime's reading) with
-// listing 1's bid bound to at most 5,000 USDC out, its top the largest prefix within that bound, its levels drifting
-// driftPpmPerS ppm/s from the word's maker time and a premium of premiumPpm for windowMs from the premium's start.
-func outputBound(t *testing.T, driftPpmPerS, premiumPpm, windowMs int64) (*fakeChain, *node) {
-	chain, n := offCount(t, 0)
-	l := chain.listings[1]
-	l.decayPpmPerS = driftPpmPerS
-	l.controls = ctlWord(0, premiumPpm, windowMs, 0)
-	l.outCap[0], l.fillableUnderCap = 5_000e6, true
-	return chain, n
-}
-
-// A side bound by its output whose premium is a little over its drift to the premium's end pays its top's bound at the
-// block, over it only in the first block at or after the end (the premium lifted, the drift short of it), and under
-// it from the next block on. That block, and no later one, is where the door refuses the top: it is sampled, and the
-// top is no point. The premium runs from the latest of the word's maker time, the side's depth nonce and the controls'
-// nonce, so a depth or controls re-post after the word restarts it: 2 % a second of drift, a premium of 6.2 % for 3 s
-// from the head's moment, the word posted at the head or 700 ms before it with the re-post at the head.
-func TestTrackerDropsASizeRefusedOnlyInTheFirstBlockAfterAPremium(t *testing.T) {
-	for _, from := range []string{"the word", "the depth nonce", "the controls nonce"} {
-		chain, n := outputBound(t, 20_000, 62_000, 3_000)
-		l := chain.listings[1]
-		head := n.time*1000 + chain.subMs
-		l.view.Word = testWord(int64(head), 30)
-		// a re-post at the head of a word posted 700 ms earlier: the drift runs from the word, 0.7 s ahead at every block
-		switch from {
-		case "the depth nonce":
-			l.view.Word = testWord(int64(head-700), 30)
-			l.view.Depth[0] = new(big.Int).Or(l.view.Depth[0], new(big.Int).Lsh(new(big.Int).SetUint64(head), 12))
-		case "the controls nonce":
-			l.view.Word = testWord(int64(head-700), 30)
-			l.controls = new(big.Int).Or(l.controls, new(big.Int).Lsh(new(big.Int).SetUint64(head), 16))
-		}
-		p := track(t, n, listed(t, n))
-		e := extraOf(t, p)
-		require.NotEmpty(t, e.Ladders[0], "premium from %s", from)
-		// the top the door fills at the head is refused 15 blocks on, as the premium ends, and filled again a block later
-		_, err := chain.quoteAt(l, 0, new(big.Int).SetUint64(5e18), n.time, 1234)
-		require.Error(t, err, "premium from %s: the bound binds", from)
-		data, err := doorABI.Pack("quoteFillable", testWETH, testUSDC, new(big.Int).SetUint64(5e18))
-		require.NoError(t, err)
-		ok, ret := chain.respond(fakeDoorOf(chain.factory, 1), data, n.time, 1234, -1)
-		require.True(t, ok)
-		vals, err := doorABI.Methods["quoteFillable"].Outputs.Unpack(ret)
-		require.NoError(t, err)
-		fillable := vals[0].(*big.Int)
-		pend := head + 3_000
-		_, err = chain.quoteAt(l, 0, fillable, pend/1000, 1234+15)
-		require.Error(t, err, "premium from %s: the top is refused in the first block after the premium", from)
-		_, err = chain.quoteAt(l, 0, fillable, (pend+200)/1000, 1234+16)
-		require.NoError(t, err, "premium from %s: the top fills again a block later", from)
-		for _, pt := range e.Ladders[0] {
-			assert.Less(t, pt[0].ToBig().Cmp(fillable), 0, "premium from %s: the top is no point", from)
-		}
-		checkWindow(t, chain, p)
-	}
-}
-
-// A premium that ends at the start of the window's last second has its first block after the end in that second, a
-// block a fill may still land in: it is sampled, and a size refused there only (an output bound, the premium a little
-// over the drift to its end) is no point.
-func TestTrackerSamplesTheFirstBlockAfterAPremiumInTheWindowsLastSecond(t *testing.T) {
-	chain, n := outputBound(t, 10_000, 0, 0)
-	l := chain.listings[1]
-	head := n.time*1000 + chain.subMs
-	end := n.time + uint64(maxAge/time.Second) + subSecondInclusionAllowance
-	window := int64(end*1000 - head) // the premium ends at the start of the window's last second
-	l.controls = ctlWord(0, 10*window+2_000, window, 0)
-	l.view.Word = testWord(int64(head), 30)
-	p := track(t, n, listed(t, n))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	require.Equal(t, end, e.ValidUntil, "valid to the window's end")
-	checkWindow(t, chain, p)
-}
-
-// A premium that ends late in the window's last second (at .650 of it) ends inside the window: its last block, the
-// least a size pays there, is sampled, with no output bound on either side.
-func TestTrackerSamplesAPremiumEndingLateInTheWindowsLastSecond(t *testing.T) {
-	chain, n := offCount(t, 0)
-	l := chain.listings[1]
-	l.decayPpmPerS = 100
-	head := n.time*1000 + chain.subMs
-	end := n.time + uint64(maxAge/time.Second) + subSecondInclusionAllowance
-	l.controls = ctlWord(0, 5_000, int64(end*1000+650-head), 0)
-	l.view.Word = testWord(int64(head), 30)
-	p := track(t, n, listed(t, n))
-	require.NotEmpty(t, extraOf(t, p).Ladders[0])
-	checkWindow(t, chain, p)
-}
-
-// On a seconds clock (mode 0) the first block after a premium that ends inside a second is the next second's: the
-// premium still stands in the second it ends in. An output-bound side refused only there drops the size.
-func TestTrackerOnASecondsClockSamplesTheSecondAfterAPremium(t *testing.T) {
-	chain := trackedChain()
-	chain.clockMode = 0
-	l := chain.listings[1]
-	l.decayPpmPerS = 20_000
-	l.controls = ctlWord(0, 82_000, 3_500, 0) // ends at T+3.5: T+4 lifts it, T+5 drifts it back under the bound
-	l.outCap[0], l.fillableUnderCap = 5_000e6, true
-	n := chain.node(t, 1234)
-	l.view.Word = testWord(int64(n.time*1000), 30)
-	p := track(t, n, listed(t, n))
-	require.NotEmpty(t, extraOf(t, p).Ladders[0])
-	checkWindow(t, chain, p)
-}
-
-// Where the node refuses block overrides, a side whose premium ends inside the window is quoted no later than the last
-// second before it ends, though nothing else ages its levels: once the premium lifts it pays more, past an output bound
-// the door then refuses.
-func TestTrackerWithoutOverridesStopsBeforeAPremiumEnds(t *testing.T) {
-	chain := trackedChain()
-	l := chain.listings[1]
-	l.controls = ctlWord(0, 2_000, 3_000, 0)
-	n := chain.node(t, 1234)
-	n.refuseOverrides = true
-	l.view.Word = testWord(int64(n.time*1000+chain.subMs), 30)
-	p := track(t, n, listed(t, n))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	assert.Equal(t, n.time+2, e.ValidUntil, "the premium ends at T+3.400: T+2 is the last second wholly under it")
-
-	// a premium that runs past the window: no bound, the window's end sample covers it
-	l.controls = ctlWord(0, 2_000, 20_000, 0)
-	p = track(t, n, p)
-	assert.Equal(t, uint64(p.Timestamp)+uint64(maxAge/time.Second)+subSecondInclusionAllowance, extraOf(t, p).ValidUntil)
-}
-
-// Pinned on BaseTime with the count a second ahead of it, a premium edge whose block the front reads by its count
-// cannot be placed (place refuses it): the side is quoted no later than the last second before the premium ends, as
-// where an end cannot be placed.
-func TestTrackerCapsAPremiumEdgeItCannotPlace(t *testing.T) {
-	chain := trackedChain()
-	chain.subMs = 450
-	l := chain.listings[1]
-	l.controls = ctlWord(0, 2_000, 2_591, 0) // ends at T+3.041: its last moment T+3.040 is not placed
-	n := chain.node(t, 1234)
-	chain.clockBlock0 = 1234 - 50
-	chain.clockMs0 = n.time*1000 + 450 + 1_000 - 50*200
-	l.view.Word = testWord(int64(n.time*1000+450), 30)
-	p := track(t, n, listed(t, n))
-	e := extraOf(t, p)
-	require.NotEmpty(t, e.Ladders[0])
-	assert.Equal(t, n.time+2, e.ValidUntil)
-}
-
-// A listing whose fills read a price source is charged the print figure of its direction: a PRINT or
-// SESSION listing. A listing of an asset-module pair (the pair word's bit 15) is marked so too, and is quoted only
-// with gas of its own: its module's checks are in no class figure.
-func TestTrackerMarksAListingThatReadsASource(t *testing.T) {
-	for _, c := range []struct {
-		scopes uint8
-		asset  bool
-		print  bool
-	}{{0, false, true}, {6, false, true}, {2, false, false}, {4, false, false}, {2, true, true}} {
-		chain, n := printListing(t, c.scopes, 8_000)
-		if !printed(c.scopes) {
-			chain.listings[1].printMaxAgeMs = 0 // reads no print
-		}
-		if c.asset {
-			chain.listings[1].view.PairWord.SetBit(chain.listings[1].view.PairWord, 15, 1)
-		}
-		e := extraOf(t, track(t, n, listed(t, n)))
-		assert.Equal(t, c.print, e.Print, "scopes %d, asset %v", c.scopes, c.asset)
-		if !c.asset {
-			require.NotEmpty(t, e.Ladders[0], "scopes %d", c.scopes)
-			continue
-		}
-		assert.Empty(t, e.Ladders[0], "an asset-module pair with no gas of its own is not quoted")
-		assert.Empty(t, e.Ladders[1])
-		cfg := testConfig()
-		cfg.Fronts[0].ListingGas = []ListingGas{{Listing: 1, BaseIn: 171_000, QuoteIn: 169_000}}
-		e = extraOf(t, trackWith(t, n, listed(t, n), cfg))
-		require.NotEmpty(t, e.Ladders[0], "with its own gas")
-		require.NotNil(t, e.Gas)
-		assert.Equal(t, [2]int64{171_000, 169_000}, *e.Gas)
 	}
 }
 

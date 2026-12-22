@@ -153,3 +153,75 @@ func partial(left *pool.TokenAmount, amount *big.Int) bool {
 func positive(amount *big.Int) bool {
 	return amount != nil && amount.Sign() > 0 && amount.BitLen() <= 256
 }
+
+// CalcAmtOut applies the same taxes as CalcAmountOut to native uint256 quotes.
+func CalcAmtOut(h Handler, param pool.CalcAmtOutParams,
+	quote func(pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error)) (*pool.CalcAmtOutResult, Taxed, error) {
+	sell, buy := h.HasSellTax(param.TokenAmountIn.Token), h.HasBuyTax(param.TokenOut)
+	if !sell && !buy {
+		res, err := quote(param)
+		return res, Taxed{}, err
+	}
+	offered := param.TokenAmountIn.Amount
+	if offered.IsZero() {
+		return nil, Taxed{}, ErrInvalidAmount
+	}
+	if sell {
+		deductTax(&param.TokenAmountIn.Amount, &offered, h.SellTaxBps)
+	}
+	result, err := quote(param)
+	if err != nil {
+		return nil, Taxed{}, err
+	}
+	used := param.TokenAmountIn.Amount
+	if left := result.RemainingTokenAmountIn; left != nil && !left.Amount.IsZero() && left.Amount.Lt(&used) {
+		used.Sub(&used, &left.Amount)
+		gross := used
+		if sell && !grossUpTax(&gross, &used, h.SellTaxBps) {
+			return nil, Taxed{}, ErrInvalidAmount
+		}
+		left.Amount.Sub(&offered, &gross)
+	}
+	out := &result.TokenAmountOut.Amount
+	if out.IsZero() {
+		return nil, Taxed{}, ErrInvalidAmount
+	}
+	taxed := Taxed{EffectiveAmountIn: used.ToBig(), GrossAmountOut: out.ToBig()}
+	if buy {
+		deductTax(out, out, h.BuyTaxBps)
+	}
+	return result, taxed, nil
+}
+
+// CalcAmtIn reverses the taxes applied by CalcAmtOut.
+func CalcAmtIn(h Handler, param pool.CalcAmtInParams,
+	quote func(pool.CalcAmtInParams) (*pool.CalcAmtInResult, error)) (*pool.CalcAmtInResult, Taxed, error) {
+	sell, buy := h.HasSellTax(param.TokenIn), h.HasBuyTax(param.TokenAmountOut.Token)
+	if !sell && !buy {
+		res, err := quote(param)
+		return res, Taxed{}, err
+	}
+	wanted := param.TokenAmountOut.Amount
+	if wanted.IsZero() || buy && !grossUpTax(&param.TokenAmountOut.Amount, &wanted, h.BuyTaxBps) {
+		return nil, Taxed{}, ErrInvalidAmount
+	}
+	result, err := quote(param)
+	if err != nil {
+		return nil, Taxed{}, err
+	}
+	filled := param.TokenAmountOut.Amount
+	if left := result.RemainingTokenAmountOut; left != nil && !left.Amount.IsZero() && left.Amount.Lt(&filled) {
+		filled.Sub(&filled, &left.Amount)
+		net := filled
+		if buy {
+			deductTax(&net, &filled, h.BuyTaxBps)
+		}
+		left.Amount.Sub(&wanted, &net)
+	}
+	in := &result.TokenAmountIn.Amount
+	taxed := Taxed{EffectiveAmountIn: in.ToBig(), GrossAmountOut: filled.ToBig()}
+	if sell && !grossUpTax(in, in, h.SellTaxBps) {
+		return nil, Taxed{}, ErrInvalidAmount
+	}
+	return result, taxed, nil
+}

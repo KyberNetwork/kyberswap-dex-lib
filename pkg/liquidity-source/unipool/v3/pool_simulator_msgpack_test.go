@@ -12,6 +12,7 @@ import (
 	unipoolv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // A simulator and the one a swap left come back whole from pkg/msgpack, which the router receives them through.
@@ -33,7 +34,7 @@ func TestPoolSimulator_Msgpack(t *testing.T) {
 
 	swapped := sim.CloneState()
 	in := pool.TokenAmount{Token: c.Pool.Tokens[0].Address, Amount: new(big.Int).Rsh(sim.GetReserves()[0], 12)}
-	res, err := swapped.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: c.Pool.Tokens[1].Address})
+	res, err := testutil.QuoteOut(swapped, pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: c.Pool.Tokens[1].Address})
 	require.NoError(t, err)
 	swapped.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 

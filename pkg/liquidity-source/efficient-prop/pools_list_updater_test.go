@@ -17,14 +17,12 @@ import (
 )
 
 var (
-	testFront   = common.HexToAddress("0x0000000000403aeb66691063cc2fd42e71d6acd6")
-	testFactory = common.HexToAddress("0x39ed9993449c96503f6a629ccd2bb5f132d7cc93")
-	// testFeeFactory is the Factory of the test pools: it holds their fee rates (feeFactoryABI)
-	testFeeFactory = common.HexToAddress("0x5e11e5000000000000000000000000000000fee1")
-	testWETH       = common.HexToAddress("0x4200000000000000000000000000000000000006")
-	testUSDC       = common.HexToAddress("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913")
-	testPoolA      = common.HexToAddress("0x7000000000000000000000000000000000000a11")
-	testPoolB      = common.HexToAddress("0x1111111111111111111111111111111111111111")
+	testFront   = common.HexToAddress("0x0000000000aA12e24c43369A03A4b916D3Cd7CED")
+	testFactory = common.HexToAddress("0x96aff8335B2Ad024557885e76338A519DE788e95")
+	testWETH    = common.HexToAddress("0x4200000000000000000000000000000000000006")
+	testUSDC    = common.HexToAddress("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913")
+	testPoolA   = common.HexToAddress("0x7000000000000000000000000000000000000a11")
+	testPoolB   = common.HexToAddress("0x1111111111111111111111111111111111111111")
 	// testSource is a price source the test config approves, registered as source 1, as source 65,538 and, guarded,
 	// as source 4; testOther one it does not, registered guarded as source 2; testThird one it does not, registered as
 	// source 3 and as source 65,537, whose low 16 bits name source 1
@@ -52,7 +50,7 @@ func testEntry(src common.Address, guarded bool) *big.Int {
 }
 
 // testView is a live WORD listing of WETH/USDC (base WETH, token 0) on its pool's hook pair (base 0, quote 1), whose
-// desk posted its word now, for 30 s, and whose depth stands for a day.
+// desk posted its word now, for 30 s. Its depth words are the front's, from its boards (fakeListing.answered).
 func testView(pool common.Address) DoorView {
 	v := zeroView()
 	v.Scopes = 2 // the fence kind WORD (scopes bits 1-2)
@@ -63,8 +61,6 @@ func testView(pool common.Address) DoorView {
 	v.Desk = testDesk
 	v.TipCap = 0x8001 // 0.1 gwei
 	v.Word = testWord(time.Now().UnixMilli(), 30)
-	expires := new(big.Int).Lsh(big.NewInt(time.Now().Add(24*time.Hour).Unix()), 60)
-	v.Depth = [4]*big.Int{new(big.Int).Set(expires), new(big.Int), new(big.Int).Set(expires), new(big.Int)}
 	return v
 }
 
@@ -93,14 +89,15 @@ func testChain() *fakeChain {
 		sources: map[uint32]*big.Int{1: testEntry(testSource, false), 2: testEntry(testOther, true),
 			3: testEntry(testThird, false), 4: testEntry(testSource, true), 65_537: testEntry(testThird, false),
 			65_538: testEntry(testSource, false)},
-		// Base's clock, mode 2, its head 400 ms into its second
+		// Base's clock, mode 2, its head 400 ms into its second; storage build's packed desk hash
 		clockMode: 2,
 		subMs:     400,
+		cellHash:  testStorageCellHash,
 	}
 }
 
-// testDesk is the desk the test listings are bound to, unless a test binds another, and testDesks the desk contracts
-// the test configs approve: the test front's desks 1, 7, 8 and 9.
+// testDesk is the desk the test listings are bound to, unless a test binds another, and testDesks / storageTestDesks
+// are the desk contracts the test configs approve: the test front's desks 1, 7, 8 and 9.
 const testDesk = 1
 
 func testDesks() []string {
@@ -112,14 +109,29 @@ func testDesks() []string {
 	return out
 }
 
+func storageTestDesks() []string {
+	var out []string
+	for _, d := range []uint32{testDesk, 7, 8, 9} {
+		c := storageCellOf(d)
+		out = append(out, hexutil.Encode(c[:]))
+	}
+	return out
+}
+
+// testConfig is the test front on Base, its test listings 1 to 9 with gas of their own: no class figure is measured.
 func testConfig() *Config {
-	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: testDesks(), Fronts: []Front{{
+	var gas []ListingGas
+	for id := uint32(1); id <= 9; id++ {
+		gas = append(gas, ListingGas{Listing: id, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn})
+	}
+	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: storageTestDesks(), Fronts: []Front{{
 		Address:     hexutil.Encode(testFront[:]),
 		DoorFactory: hexutil.Encode(testFactory[:]),
 		// the source the print-reading tests bind
 		ApprovedSources: []string{hexutil.Encode(testSource[:])},
 		Implementations: []string{hexutil.Encode(testImpl[:])},
 		BaseTime:        hexutil.Encode(testBaseTime[:]),
+		ListingGas:      gas,
 	}}}
 }
 
@@ -312,7 +324,8 @@ func TestNewPoolsListUpdaterValidates(t *testing.T) {
 
 // On a builder chain a front that answers another CELL_CODEHASH() than the config names lists nothing, so nothing is
 // listed that the tracker could not quote. On a chain read at the head the config names none: the front's own answer
-// names its desk contracts, so the desks approved are the CREATE2 children under that hash and no other.
+// names its desk contracts, so the desks approved are the CREATE2 children under that hash and no other, and a hash of
+// no generation this source reads refuses the front by name (ErrGeneration).
 func TestListerRefusesAFrontWhoseCellCodehashIsNotTheConfigs(t *testing.T) {
 	chain := ethChain()
 	chain.cellHash = common.HexToHash("0xeb1c76ea")
@@ -323,10 +336,31 @@ func TestListerRefusesAFrontWhoseCellCodehashIsNotTheConfigs(t *testing.T) {
 	assert.ErrorIs(t, err, ErrCellCodehash)
 	assert.Empty(t, pools)
 
+	other := testChain()
+	other.cellHash = common.HexToHash("0xeb1c76ea")
+	no := other.node(t, 900)
+	u, err = NewPoolsListUpdater(testConfig(), no.client())
+	require.NoError(t, err)
+	pools, _, err = u.GetNewPools(context.Background(), nil)
+	assert.ErrorIs(t, err, ErrGeneration, "a desk code hash of no generation this source reads")
+	assert.Empty(t, pools)
+
+	// a builder desk's hash answered on Base (storage chain) is refused as the wrong build kind
+	wrongKind := testChain()
+	wrongKind.cellHash = testCellHash
+	nwk := wrongKind.node(t, 900)
+	u, err = NewPoolsListUpdater(testConfig(), nwk.client())
+	require.NoError(t, err)
+	pools, _, err = u.GetNewPools(context.Background(), nil)
+	assert.ErrorIs(t, err, ErrGeneration, "builder desk hash on storage chain refused")
+	assert.Empty(t, pools)
+
+	// the packed desk's hash, the storage build's: the approved desks are the children under it, never another hash's
 	base := testChain()
-	base.cellHash = common.HexToHash("0xeb1c76ea")
 	nb := base.node(t, 900)
-	u, err = NewPoolsListUpdater(testConfig(), nb.client())
+	wrongDesks := testConfig()
+	wrongDesks.ApprovedDesks = testDesks() // children under builder hash, not storage hash
+	u, err = NewPoolsListUpdater(wrongDesks, nb.client())
 	require.NoError(t, err)
 	pools, _, err = u.GetNewPools(context.Background(), nil)
 	require.NoError(t, err)

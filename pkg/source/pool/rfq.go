@@ -125,7 +125,7 @@ type IPoolManager interface {
 type ManagerExtraData map[string]any
 
 type FindRouteState struct {
-	Pools     map[string]IPoolSimulator // map PoolAddress-IPoolSimulator implementation
-	SwapLimit map[string]SwapLimit      // map dexType-SwapLimit
-	StateRoot common.Hash               // aevm state root
+	Pools     map[string]IPoolSim  // map PoolAddress-IPoolSim implementation
+	SwapLimit map[string]SwapLimit // map dexType-SwapLimit
+	StateRoot common.Hash          // aevm state root
 }

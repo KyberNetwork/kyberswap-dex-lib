@@ -89,24 +89,20 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	return sim, nil
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	tokenAmountIn := param.TokenAmountIn
-	tokenOut := param.TokenOut
-
-	var tokenIndexFrom = t.Info.GetTokenIndex(tokenAmountIn.Token)
-	var tokenIndexTo = t.Info.GetTokenIndex(tokenOut)
+// CalcAmtOut is CalcAmountOut with uint256 amounts. It runs the same GetDy and tweak_price steps.
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	tokenIndexFrom := t.Info.GetTokenIndex(param.TokenAmountIn.Token)
+	tokenIndexTo := t.Info.GetTokenIndex(param.TokenOut)
 	if tokenIndexFrom < 0 || tokenIndexTo < 0 {
-		return nil, fmt.Errorf("tokenIndexFrom %v or tokenIndexTo %v is not correct",
-			tokenIndexFrom, tokenIndexTo)
+		return nil, fmt.Errorf("tokenIndexFrom %v or tokenIndexTo %v is not correct", tokenIndexFrom, tokenIndexTo)
 	}
 
-	var amountOut, fee, amount uint256.Int
-	amount.SetFromBig(tokenAmountIn.Amount)
+	var amountOut, fee uint256.Int
 	var swapInfo SwapInfo
 	err := t.GetDy(
 		tokenIndexFrom,
 		tokenIndexTo,
-		&amount,
+		&param.TokenAmountIn.Amount,
 		&amountOut, &fee, &swapInfo.K0, swapInfo.Xp[:],
 	)
 	if err != nil {
@@ -121,17 +117,10 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, errors.WithMessage(err, "tweak price")
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: fee.ToBig(),
-		},
-		Gas:      t.gas,
-		SwapInfo: swapInfo,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: amountOut},
+		Gas:            t.gas,
+		SwapInfo:       swapInfo,
 	}, nil
 }
 

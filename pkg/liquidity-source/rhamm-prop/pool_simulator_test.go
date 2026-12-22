@@ -75,11 +75,7 @@ func newSim(t *testing.T, ladders [2][]ladder.Point, ts int64) *PoolSimulator {
 
 func quoteLive(t *testing.T, sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
 	t.Helper()
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)},
-		TokenOut:      tokenOut,
-		Limit:         swaplimit.NewInventory(DexType, sim.CalculateLimit()),
-	})
+	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit())))
 }
 
 // TestLiveSnapshot_BothDirections pins the simulator to the vault's gross quotes at one block:
@@ -117,11 +113,7 @@ func TestLiveSnapshot_PausedHasNoLadder(t *testing.T) {
 // the ladder must not extrapolate past its last probed point.
 func TestLiveSnapshot_BeyondLadderRejected(t *testing.T) {
 	sim := newSim(t, liveLadders(), time.Now().Unix())
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: liveNVDA, Amount: new(big.Int).Mul(big.NewInt(10), big.NewInt(liveSellSize))},
-		TokenOut:      liveUSDG,
-		Limit:         swaplimit.NewInventory(DexType, sim.CalculateLimit()),
-	})
+	_, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: liveNVDA, Amount: new(big.Int).Mul(big.NewInt(10), big.NewInt(liveSellSize))}, liveUSDG, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit())))
 	require.Error(t, err)
 }
 

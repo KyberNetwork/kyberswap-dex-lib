@@ -14,6 +14,8 @@ import (
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/hooktest"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // hooktest's pool: token0 (0x109d...) is the pair's base here, token1 the quote.
@@ -65,7 +67,7 @@ func TestUpdateBalance_WalkPointerMatchesChain(t *testing.T) {
 		setNow(t, h, s.Now)
 		amt := u(s.In)
 		res, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: s.ZeroForOne,
-			AmountSpecified: amt.ToBig()})
+			AmountSpecified: &amt})
 		if s.Out == "0" { // the chain still walks; the simulator refuses zero-output swaps
 			require.ErrorIs(t, err, ErrZeroOutput)
 			r, err := priceExactIn(&h.Book, &h.Cfg, s.ZeroForOne, &amt, s.Now)
@@ -75,7 +77,7 @@ func TestUpdateBalance_WalkPointerMatchesChain(t *testing.T) {
 			continue
 		}
 		require.NoError(t, err, "step %d", i)
-		assert.Equal(t, s.Out, new(big.Int).Neg(res.DeltaUnspecified).String(), "step %d out", i)
+		assert.Equal(t, s.Out, new(big.Int).Neg(big256.ToBig(res.DeltaUnspecified)).String(), "step %d out", i)
 		h.UpdateBalance(res.SwapInfo)
 	}
 }
@@ -87,7 +89,7 @@ func TestCloneState_Independent(t *testing.T) {
 	before := *h
 	clone := h.CloneState().(*Hook)
 	amt := u(f.Steps[0].In)
-	res, err := clone.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: amt.ToBig()})
+	res, err := clone.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: &amt})
 	require.NoError(t, err)
 	clone.UpdateBalance(res.SwapInfo)
 	assert.Equal(t, before.Book, h.Book)
@@ -101,7 +103,7 @@ func TestBeforeSwap_Refusals(t *testing.T) {
 	setNow(t, h, f.Steps[0].Now)
 	swap := func(zfo bool, amt string) error {
 		a := u(amt)
-		_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zfo, AmountSpecified: a.ToBig()})
+		_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zfo, AmountSpecified: &a})
 		return err
 	}
 	assert.ErrorIs(t, swap(true, "0"), ErrInvalidAmount)
@@ -118,7 +120,7 @@ func TestBeforeSwap_Refusals(t *testing.T) {
 	h.Inventory[1] = u("1000000000000000000000000")
 	assert.ErrorIs(t, swap(true, "1000000000000000000"), ErrZeroOutput)
 
-	_, err := (&Hook{}).BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, AmountSpecified: big.NewInt(1e9)})
+	_, err := (&Hook{}).BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, AmountSpecified: uint256.NewInt(1e9)})
 	assert.ErrorIs(t, err, ErrPairNotConfigured, "an untracked pair has no tick width")
 }
 
@@ -128,16 +130,17 @@ func TestCalcAmountIn_RoundTrip(t *testing.T) {
 	sim := hooktest.NewPoolSimulatorAt(t, HookAddresses[0], h, int64(f.Steps[0].Now))
 	for _, out := range []string{"1000000", "123456789", "2000000000"} {
 		want, _ := new(big.Int).SetString(out, 10)
-		in, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenIn: tokenBase,
+		in, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{TokenIn: tokenBase,
 			TokenAmountOut: pool.TokenAmount{Token: tokenQuote, Amount: want}})
 		require.NoError(t, err)
-		got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenQuote,
-			TokenAmountIn: pool.TokenAmount{Token: tokenBase, Amount: in.TokenAmountIn.Amount}})
+		got, err := testutil.CalcAmountOutNative(sim,
+			pool.TokenAmount{Token: tokenBase, Amount: in.TokenAmountIn.Amount}, tokenQuote, nil)
+
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, got.TokenAmountOut.Amount.Cmp(want), 0)
 		less := new(big.Int).Sub(in.TokenAmountIn.Amount, big.NewInt(1))
-		if got, err = sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenQuote,
-			TokenAmountIn: pool.TokenAmount{Token: tokenBase, Amount: less}}); err == nil {
+		if got, err = testutil.CalcAmountOutNative(sim,
+			pool.TokenAmount{Token: tokenBase, Amount: less}, tokenQuote, nil); err == nil {
 			assert.Negative(t, got.TokenAmountOut.Amount.Cmp(want), "input is not minimal")
 		}
 	}
@@ -150,8 +153,9 @@ func TestPoolSimulator_QuotesAndGas(t *testing.T) {
 	sim := hooktest.NewPoolSimulatorAt(t, HookAddresses[0], h, int64(f.Steps[0].Now))
 	s := f.Steps[0]
 	in := u(s.In)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenQuote,
-		TokenAmountIn: pool.TokenAmount{Token: tokenBase, Amount: in.ToBig()}})
+	res, err := testutil.CalcAmountOutNative(sim,
+		pool.TokenAmount{Token: tokenBase, Amount: in.ToBig()}, tokenQuote, nil)
+
 	require.NoError(t, err)
 	assert.Equal(t, s.Out, res.TokenAmountOut.Amount.String())
 	assert.Equal(t, gasDirect, res.Gas)

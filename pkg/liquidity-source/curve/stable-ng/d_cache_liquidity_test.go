@@ -2,7 +2,6 @@ package stableng
 
 import (
 	"errors"
-	"math/big"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -86,12 +85,12 @@ func TestDCacheLiquidityMatchesUncached(t *testing.T) {
 					require.NoError(t, s.ApplyRemoveLiquidityOneCoinU256(i, burn, &dy, &dyFee))
 				}
 			default:
-				amountIn := pool.TokenAmount{Token: s.Info.Tokens[0],
-					Amount: new(big.Int).Div(s.Info.Reserves[0], big.NewInt(int64(20+rng.IntN(1000))))}
-				res, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: amountIn, TokenOut: s.Info.Tokens[1]})
+				amountIn := pool.TokenAmt{Token: s.Info.Tokens[0],
+					Amount: *new(uint256.Int).Div(&s.Reserves[0], uint256.NewInt(uint64(20+rng.IntN(1000))))}
+				res, err := s.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: amountIn, TokenOut: s.Info.Tokens[1]})
 				if err == nil {
-					s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: amountIn, TokenAmountOut: *res.TokenAmountOut,
-						Fee: *res.Fee})
+					s.UpdateState(pool.UpdateStateParams{TokenAmountIn: amountIn, TokenAmountOut: *res.TokenAmountOut,
+						SwapInfo: res.SwapInfo})
 				}
 			}
 		}
@@ -139,7 +138,7 @@ func TestDCacheLiquidityIgnoredAfterDirectReserveWrite(t *testing.T) {
 	t.Parallel()
 	s := newDCacheTestPool(t, dCacheTestPools[2], nil)
 	s.Reserves[1].Add(&s.Reserves[1], s.Reserves[1].Clone())
-	s.Info.Reserves[1] = s.Reserves[1].ToBig()
+
 	requireCacheMiss(t, s)
 	requireSameLiquidityQuotes(t, s, rand.New(rand.NewPCG(9, 9)))
 }

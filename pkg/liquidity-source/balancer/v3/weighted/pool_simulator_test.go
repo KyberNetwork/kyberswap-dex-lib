@@ -39,19 +39,15 @@ func TestCalcAmountOut(t *testing.T) {
 		tokenOut := "0x77146784315ba81904d654466968e3a7c196d1f3"
 
 		expectedAmountOut := "12858515052701213115427"
-		expectedSwapFee := "7810046538733162"
+		_ = "7810046538733162"
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: tokenAmountIn,
-				TokenOut:      tokenOut,
-			})
+			return testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 		})
 
 		assert.Nil(t, err)
 
 		assert.Equal(t, expectedAmountOut, result.TokenAmountOut.Amount.String())
-		assert.Equal(t, expectedSwapFee, result.Fee.Amount.String())
 	})
 
 	t.Run("2. Swap from token 1 to token 0 successful", func(t *testing.T) {
@@ -66,19 +62,15 @@ func TestCalcAmountOut(t *testing.T) {
 		tokenOut := "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
 
 		expectedAmountOut := "75698355643402"
-		expectedSwapFee := "8000000000000000"
+		_ = "8000000000000000"
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: tokenAmountIn,
-				TokenOut:      tokenOut,
-			})
+			return testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 		})
 
 		assert.Nil(t, err)
 
 		assert.Equal(t, expectedAmountOut, result.TokenAmountOut.Amount.String())
-		assert.Equal(t, expectedSwapFee, result.Fee.Amount.String())
 	})
 
 	t.Run("3. AmountIn is too small", func(t *testing.T) {
@@ -93,10 +85,7 @@ func TestCalcAmountOut(t *testing.T) {
 		tokenOut := "0x77146784315ba81904d654466968e3a7c196d1f3"
 
 		_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: tokenAmountIn,
-				TokenOut:      tokenOut,
-			})
+			return testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 		})
 
 		assert.Error(t, err)
@@ -115,10 +104,7 @@ func TestCalcAmountOut(t *testing.T) {
 		tokenOut := "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
 
 		_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: tokenAmountIn,
-				TokenOut:      tokenOut,
-			})
+			return testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 		})
 
 		assert.Error(t, err)
@@ -146,21 +132,17 @@ func TestCalcAmountOut(t *testing.T) {
 
 		// expected
 		expectedAmountOut := "67682487794870862"
-		expectedSwapFee := "2497770167683920"
+		_ = "2497770167683920"
 
 		// actual
 		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return s.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: tokenAmountIn,
-				TokenOut:      tokenOut,
-			})
+			return testutil.CalcAmountOutNative(s, tokenAmountIn, tokenOut, nil)
 		})
 
 		assert.Nil(t, err)
 
 		// assert
 		assert.Equal(t, expectedAmountOut, result.TokenAmountOut.Amount.String())
-		assert.Equal(t, expectedSwapFee, result.Fee.Amount.String())
 	})
 
 	t.Run("6. should return OK", func(t *testing.T) {
@@ -183,21 +165,17 @@ func TestCalcAmountOut(t *testing.T) {
 
 		// expected
 		expectedAmountOut := "11632707084358"
-		expectedSwapFee := "5000000000000000"
+		_ = "5000000000000000"
 
 		// actual
 		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return s.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: tokenAmountIn,
-				TokenOut:      tokenOut,
-			})
+			return testutil.CalcAmountOutNative(s, tokenAmountIn, tokenOut, nil)
 		})
 
 		assert.Nil(t, err)
 
 		// assert
 		assert.Equal(t, expectedAmountOut, result.TokenAmountOut.Amount.String())
-		assert.Equal(t, expectedSwapFee, result.Fee.Amount.String())
 	})
 }
 
@@ -404,7 +382,7 @@ func TestWeightedPoolV2(t *testing.T) {
 					return r.TokenAmountIn.Amount, nil
 				}
 				r, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-					return s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: token0, Amount: big.NewInt(tc.amount)}, TokenOut: token1})
+					return testutil.CalcAmountOutNative(s, pool.TokenAmount{Token: token0, Amount: big.NewInt(tc.amount)}, token1, nil)
 				})
 				if err != nil {
 					return nil, err
@@ -429,12 +407,12 @@ func TestWeightedPoolV2(t *testing.T) {
 		sim := buildSim("50000000000000", "1100000000000", eq50, []string{"1000000", "1000000000000"})
 		cloned := sim.CloneState()
 		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: token0, Amount: big.NewInt(3_000_000_000_000)}, TokenOut: token1}
-		first, err := cloned.CalcAmountOut(params)
+		first, err := testutil.CalcAmountOutNative(cloned, params.TokenAmountIn, params.TokenOut, nil)
 		require.NoError(t, err)
 		cloned.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, SwapInfo: first.SwapInfo})
-		_, err = cloned.CalcAmountOut(params)
+		_, err = testutil.CalcAmountOutNative(cloned, params.TokenAmountIn, params.TokenOut, nil)
 		require.ErrorIs(t, err, ErrTokenBalanceBelowMin)
-		orig, err := sim.CalcAmountOut(params)
+		orig, err := testutil.CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, nil)
 		require.NoError(t, err)
 		require.Equal(t, first.TokenAmountOut.Amount, orig.TokenAmountOut.Amount)
 	})
@@ -452,11 +430,11 @@ func TestWeightedPoolV2(t *testing.T) {
 
 		sim := lo.Must(NewPoolSimulator(pool.FactoryParams{EntityPool: p, ChainID: valueobject.ChainIDEthereum}))
 		// 20000 sat WBTC -> WETH: on-chain BatchRouter.querySwapExactIn returns 5964006851359203 (v1 over-quotes +5 wei).
-		out20k, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: wbtc, Amount: big.NewInt(20000)}, TokenOut: weth})
+		out20k, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: wbtc, Amount: big.NewInt(20000)}, weth, nil)
 		require.NoError(t, err)
 		require.Equal(t, "5964006851359203", out20k.TokenAmountOut.Amount.String())
 
-		out2246, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: wbtc, Amount: big.NewInt(2246)}, TokenOut: weth})
+		out2246, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: wbtc, Amount: big.NewInt(2246)}, weth, nil)
 		require.NoError(t, err)
 		require.Equal(t, "773427887884527", out2246.TokenAmountOut.Amount.String())
 

@@ -2,10 +2,15 @@ package efficientprop
 
 import (
 	"bytes"
+	"fmt"
+	"math"
 	"math/big"
+	mbits "math/bits"
 
+	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -23,9 +28,9 @@ var (
 	laneABI = mustABI([]byte(`[{"type":"function","name":"HOLD_MS","stateMutability":"view","inputs":[],` +
 		`"outputs":[{"name":"","type":"uint256"}]},{"type":"event","name":"Posted","anonymous":false,` +
 		`"inputs":[{"name":"stored","type":"uint256","indexed":false}]}]`))
-	// arbSysABI is ArbSys's arbBlockNumber(), an Arbitrum chain's own block number (headChain.arbNumber)
-	arbSysABI = mustABI([]byte(`[{"type":"function","name":"arbBlockNumber","stateMutability":"view","inputs":[],` +
-		`"outputs":[{"name":"","type":"uint256"}]}]`))
+	// poolABI reads a listing's pool code version on chain (FLAMM.poolCodeVersion()), which keys class gas figures.
+	poolABI = mustABI([]byte(`[{"type":"function","name":"poolCodeVersion","stateMutability":"pure","inputs":[],` +
+		`"outputs":[{"name":"","type":"uint32"}]}]`))
 )
 
 func mustABI(j []byte) abi.ABI {
@@ -34,6 +39,51 @@ func mustABI(j []byte) abi.ABI {
 		panic(err)
 	}
 	return parsed
+}
+
+// viewWords is the front's doorView answer, 25 words (IPropAMMDoorFront.DoorView): go-ethereum reads an answer
+// longer than its layout with no error and drops the rest, so every read here holds the answer to exactly 25.
+const viewWords = 25
+
+// viewLongABI is doorView read as 26 words, which an answer of 25 never fills: an ethrpc read tries it first
+// (viewCall), so it takes only an answer longer than the front's, into a holder nobody reads.
+var viewLongABI = mustABI([]byte(`[{"type":"function","name":"doorView","stateMutability":"view",` +
+	`"inputs":[{"name":"listing","type":"uint24"}],"outputs":[{"name":"","type":"uint256[26]"}]}]`))
+
+// stepUnread is a step base no front answers (10, 5, 2 or 1 ppm, 0 for a listing never reserved).
+const stepUnread = 0xff
+
+// viewCall is the ethrpc call of front's doorView(listing) and its outputs: out is read only from an answer of
+// exactly 25 words. Its step base is set to stepUnread first, which such an answer always replaces and any other
+// leaves: a longer one goes to viewLongABI's holder, a shorter one to no layout. viewOf judges the result.
+func viewCall(front string, listing uint32, out *doorViewOut) (*ethrpc.Call, []any) {
+	out.View.StepPpm = stepUnread
+	return &ethrpc.Call{ABI: frontABI, UnpackABI: []abi.ABI{viewLongABI, frontABI}, Target: front,
+		Method: "doorView", Params: []any{big.NewInt(int64(listing))}}, []any{new([viewWords + 1]*big.Int), out}
+}
+
+// viewOf is the verdict on a doorView call that answered: nil for 25 words naming a reserved listing's step base (10,
+// 5, 2 or 1 ppm), or all zero (a listing never reserved); ErrGeneration for anything else, which no reader takes for
+// an empty view.
+func viewOf(v DoorView) error {
+	if v.Pool == (common.Address{}) && v.StepPpm == 0 || v.Pool != (common.Address{}) && validStepPpm(v.StepPpm) {
+		return nil
+	}
+	return fmt.Errorf("%w: listing pool %s answers step base %d", ErrGeneration, hexutil.Encode(v.Pool[:]), v.StepPpm)
+}
+
+// unpackView reads a doorView answer, a call's return data, into out: exactly 25 words (viewWords) that viewOf takes,
+// else ErrGeneration and out untouched.
+func unpackView(ret []byte, out *doorViewOut) error {
+	var v doorViewOut
+	if len(ret) != viewWords*32 || frontABI.UnpackIntoInterface(&v, "doorView", ret) != nil {
+		return fmt.Errorf("%w: a doorView answer of %d bytes", ErrGeneration, len(ret))
+	}
+	if err := viewOf(v.View); err != nil {
+		return err
+	}
+	*out = v
+	return nil
 }
 
 // DoorView is the front's cold read of one listing, field for field its `doorView(uint24)` answer: all zero for a
@@ -60,6 +110,7 @@ type DoorView struct {
 	Ticket      *big.Int       `json:"ticket"`
 	Word        *big.Int       `json:"word"`
 	Depth       [4]*big.Int    `json:"depth"`
+	StepPpm     uint8          `json:"stepPpm"`
 }
 
 // doorViewOut is the shape ethrpc unpacks doorView's one tuple output into.
@@ -127,7 +178,8 @@ const (
 
 // The front's clock modes (clock().clockMode) an override can place: mode 0 reads the block's second, mode 2 the
 // block number's milliseconds from its anchor, blockMs a block, where they agree with the block's second. Mode 3
-// reads BNB Chain's millisecond precompile, and the block's second while that answers nothing (builderClock).
+// reads BNB Chain's BEP-706 millisecond precompile (placed via block override prevRandao on builder reads), falling
+// back to the block's second while that answers nothing (builderClock).
 const (
 	clockSeconds    = 0
 	clockBlocks     = 2
@@ -240,12 +292,23 @@ func (c *frontClock) pin(sec, number uint64, baseTimeMs *big.Int) (stepsBack boo
 
 // valid is whether every word of the clock was read and fits 64 bits.
 func (c frontClock) valid() bool {
-	for _, v := range []*big.Int{c.MaxTtlMs, c.AgeSlackMs, c.ClockMode, c.ClockBlock, c.ClockMs} {
+	for _, v := range []*big.Int{c.MaxLeadMs, c.MaxTtlMs, c.AgeSlackMs, c.ClockMode, c.ClockBlock, c.ClockMs} {
 		if v == nil || !v.IsUint64() {
 			return false
 		}
 	}
 	return true
+}
+
+// sightMs is the front's exponent-cut sight grace, ms (PropAMMLandingCore._left): MAX_LEAD_MS + AGE_SLACK_MS +
+// SIGHT_SLACK_MS. Requires a valid clock.
+func (c frontClock) sightMs() uint64 {
+	s, carry1 := mbits.Add64(c.MaxLeadMs.Uint64(), c.AgeSlackMs.Uint64(), 0)
+	s, carry2 := mbits.Add64(s, sightSlackMs, 0)
+	if carry1 != 0 || carry2 != 0 {
+		return math.MaxUint64
+	}
+	return s
 }
 
 // bits is the n-bit field of w from bit lo up.
@@ -257,41 +320,24 @@ func bits(w *big.Int, lo, n uint) uint64 {
 	return f.And(f, new(big.Int).SetUint64(1<<n-1)).Uint64()
 }
 
-// validUntil is the last unix second in which a fill of the listing certainly finds its desk's word standing and the
-// depth of each direction in quoted (0: token0 in, 1: token1 in) unexpired; 0 where it has no word. The front fills
-// from a word while its age clock reads at most the word's maker time (bits 72-119, ms) plus its life (bits
-// 120-135, s), capped at maxTtlMs. Every clock mode reads a block's own second: the block's milliseconds where it
-// knows them, else the start of the second plus ageSlackMs, so in a block of unix second T the age clock reads at
-// most T*1000 + max(999, ageSlackMs). A side's depth word (bid: depth[0], ask: depth[2]) fills while the block's
-// unix second is under its expiry (bits 60-91, s).
-func validUntil(v DoorView, maxTtlMs, ageSlackMs uint64, quoted [2]bool) uint64 {
-	if v.Word == nil || v.Word.Sign() == 0 {
+// validUntil is the last unix second in which a fill of the listing certainly finds its desk's word standing and its
+// maker's consent unlapsed; 0 where it has no word or its controls were not read. No depth word expires. The front
+// fills from a word while its age clock reads at most the word's maker time (bits 72-119, ms) plus its life (bits
+// 120-135, s), capped at maxTtlMs; every clock mode reads a block's own second, its milliseconds where it knows them,
+// else the start of the second plus ageSlackMs, so in a block of unix second T the age clock reads at most T*1000 +
+// max(999, ageSlackMs). The consent lapses where the clock passes the controls' nonce (bits 16-63, ms) plus consentMs
+// (PropAMMFront._evaluate, DepthExpired), so a fill finds it standing through the second (end - 999) / 1000.
+func validUntil(v DoorView, maxTtlMs, ageSlackMs uint64, controls *big.Int) uint64 {
+	if v.Word == nil || v.Word.Sign() == 0 || controls == nil {
 		return 0
 	}
-	life := min(bits(v.Word, 120, 16)*1000, maxTtlMs)
-	end := bits(v.Word, 72, 48) + life
+	end := bits(v.Word, 72, 48) + min(bits(v.Word, 120, 16)*1000, maxTtlMs)
 	lead := max(999, ageSlackMs)
-	if end < lead {
+	consent := bits(controls, 16, 48) + consentMs
+	if end < lead || consent < 999 {
 		return 0
 	}
-	until := (end - lead) / 1000
-	// the pair word's bit 8: the pair's base is token 0, and a fill selling the base is the bid's
-	baseIsToken0 := v.PairWord != nil && v.PairWord.Bit(8) == 1
-	for dir, q := range quoted {
-		if !q {
-			continue
-		}
-		d := v.Depth[2]
-		if (dir == 0) == baseIsToken0 {
-			d = v.Depth[0]
-		}
-		expires := bits(d, 60, 32)
-		if expires == 0 {
-			return 0
-		}
-		until = min(until, expires-1)
-	}
-	return until
+	return min((end-lead)/1000, (consent-999)/1000)
 }
 
 // frontStore is the front's storage namespace (its Layout's slot 0), frontSourcesIndex the Layout's slot of its price

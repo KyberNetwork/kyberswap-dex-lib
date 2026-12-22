@@ -3,7 +3,6 @@ package efficientprop
 import (
 	"fmt"
 	neturl "net/url"
-	"slices"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -26,22 +25,13 @@ type Config struct {
 	// ApprovedDesks are the desk contracts whose listings are listed and quoted, the maker gate. A listing's maker is
 	// its desk, and anyone may open a desk and a listing on a front, so a listing is quoted only where its desk's
 	// contract (the front's deskCellOf of its doorView's desk) is named here. EMPTY BY DEFAULT, AND EMPTY MEANS NOTHING
-	// IS LISTED OR QUOTED (unless ApprovedDesksURL's list names a desk). With ApprovedDesksURL set it is only a ceiling
-	// on a stale list: it approves no desk by itself, and a start approves nobody until the first verified list.
+	// IS LISTED OR QUOTED (unless ApprovedDesksURL's list names a desk).
 	ApprovedDesks []string `json:"approvedDesks,omitempty"`
-	// ApprovedDesksURL, where set, is an https url answering the owner's signed list of this chain's approved desks.
-	// A list is taken only where one of ApprovedDesksSigners signed it, and only where it is a later version stamped
-	// later than the list held, or the same list again. Its list is fetched every 15 s at most and rules while its
+	// ApprovedDesksURL, where set, is an https url answering the approved desks of this chain as
+	// {"chainId":1,"updatedAt":<unix s>,"desks":["0x…"]}. Its list is fetched every 15 s at most and rules while its
 	// last fetch taken is at most ApprovedDesksMaxAge old, so a desk it drops is quoted no more within one fetch. Once
 	// it is older, ApprovedDesks rules, less the desks that list had left out: a failing url never brings a desk in.
-	// Once the clock reaches the list's validUntil, no desk is approved, whatever the fetches since. Before the first
-	// list is taken no desk is approved either, ApprovedDesks not either: after a restart no listing is listed or
-	// quoted until the first list is taken (one fetch, started when the source is built), and if the url is down
-	// at the start, none until it answers.
 	ApprovedDesksURL string `json:"approvedDesksURL,omitempty"`
-	// ApprovedDesksSigners are the owner's addresses that sign ApprovedDesksURL's list. Required with
-	// ApprovedDesksURL, and refused without it.
-	ApprovedDesksSigners []string `json:"approvedDesksSigners,omitempty"`
 	// ApprovedDesksMaxAge is how long a fetched list rules, seconds; zero: 600.
 	ApprovedDesksMaxAge uint64 `json:"approvedDesksMaxAge,omitempty"`
 
@@ -57,8 +47,8 @@ type Config struct {
 
 	// InclusionAllowance is the time a routed fill takes to land, seconds: route finding quotes a listing only where a
 	// fill landing that much later still finds its word standing. Zero: 1 s on a chain whose blocks are under a second
-	// apart (Base, Arbitrum One, Robinhood), 3 s on any other (README, Config); on a front read through /state
-	// (Front.Titan), the chain's allowance before its target block's time (InclusionAllowanceMs).
+	// apart (Base, BNB Chain, Arbitrum One, Robinhood Chain), 3 s on any other (README, Config); on a front read
+	// through /state (Front.Titan), the chain's allowance before its target block's time (InclusionAllowanceMs).
 	InclusionAllowance uint64 `json:"inclusionAllowance,omitempty"`
 	// InclusionAllowanceMs is the same on a builder chain in milliseconds, which it takes in place of
 	// InclusionAllowance: how long before a state's target block a route quoted from it must reach the block's
@@ -113,7 +103,7 @@ type Front struct {
 	// (parseAnswers), so a url that answers the other shape is still read. Read on a builder chain only.
 	StateMethod string `json:"stateMethod,omitempty"`
 	// BundleOnly states that every route through this front's listings goes to the chain's builder as a bundle. On BNB
-	// Chain the builder (48 Club) places a desk's update ahead of the bundles sent to it alone, so a fill sent to the
+	// Chain the block builder places a desk's update ahead of the bundles sent to it alone, so a fill sent to the
 	// public mempool lands with no update and reverts (NoWord) at the taker's gas: a front there is listed but quoted
 	// only where this is set. Off by default; refused on a chain whose fills need no bundle.
 	BundleOnly bool `json:"bundleOnly,omitempty"`
@@ -122,26 +112,22 @@ type Front struct {
 	// swap past it (its credit route, which may borrow), so its fill's output and gas depend on the size. Its ladder
 	// marks each size the front routes (README, Credit-mode listings). The gas of a route belongs to its pool (its
 	// venue, its tokens, its caps), so no figure of this source's own can stand for it: only a listing named here, with
-	// figures measured on its pool, is quoted. On every chain: on a front read at the head (Base) each size's class is
-	// asked of the front's plan at every moment the window samples, as on a builder chain in its blocks. None by
-	// default.
+	// figures measured on its pool, is quoted. On every chain: on a front read at the head (Base, Arbitrum One,
+	// Robinhood Chain) each size's class is asked of the front's plan at every moment the window samples, as on a
+	// builder chain in its blocks. None by default.
 	CreditListings []CreditListing `json:"creditListings,omitempty"`
 	// ListingGas are listings charged their own measured gas in place of their class's figure (README, Execution and
-	// gas). A class's figure is the least of the listings it was measured on, and two listings of one class may differ
-	// by a few thousand gas (their tokens' own transfer costs), so the dearer one is under-charged by the class: name
-	// it here with its own figures. On a builder chain, where only some classes have a measured
-	// figure, a listing of a class with none is quoted only where it is named here. A listing with a credit mode takes
-	// its figures from CreditListings, never from here. None by default.
+	// gas). No class gas figure is published yet, so a listing with no credit mode is quoted only where it is named
+	// here. A listing with a credit mode takes its figures from CreditListings, never from here. None by default.
 	ListingGas []ListingGas `json:"listingGas,omitempty"`
-	// OneFillListings are listings that take one fill a route in each direction whatever their pool's fee: an override
-	// of the fee read (a pool that takes a fee in the token it pays out takes one base-in fill a route by that read
-	// alone). Each is a listing id in 1 to 2^24 - 1, named once. None by default.
-	OneFillListings []uint32 `json:"oneFillListings,omitempty"`
-}
-
-// oneFill is whether listing takes one fill a route in each direction (OneFillListings).
-func (f Front) oneFill(listing uint32) bool {
-	return slices.Contains(f.OneFillListings, listing)
+	// FeeDoorFactory, where set, is the PropAMMFeeDoors factory serving this front: empty until the factory is
+	// deployed, when every listing routes directly to the front. When set, each listing's fee door is derived locally
+	// from CREATE2, checked for deployed code and matching immutables by the tracker, and carried in Extra.
+	FeeDoorFactory string `json:"feeDoorFactory,omitempty"`
+	// FeeDoorGas is an optional per-front override for the extra gas of a fee-door route over the front route (the fee
+	// door plus the adapter's forwarding transfer), added to Gas and to any non-zero GasLimit. When zero, the measured
+	// class constant gasFeeDoor applies (required positive when FeeDoorFactory is set and gasFeeDoor is unmeasured).
+	FeeDoorGas int64 `json:"feeDoorGas,omitempty"`
 }
 
 // ListingGas is one listing's own gas, with its base token in and with its quote token in: each the least first fill
@@ -249,10 +235,6 @@ func (c *Config) validate() error {
 	if c.ChainID == 0 {
 		return fmt.Errorf("%w: chainID is not set", ErrInvalidConfig)
 	}
-	if _, head := headChains[c.ChainID]; !head && !builderChains[c.ChainID] {
-		return fmt.Errorf("%w: chain %d is in no chain table of this source (headChains, builderChains): its "+
-			"clock, block numbers and gas were checked on none", ErrInvalidConfig, c.ChainID)
-	}
 	if clk, ok := builderClocks[c.ChainID]; ok {
 		if c.InclusionAllowance != 0 && c.InclusionAllowanceMs != 0 {
 			return fmt.Errorf("%w: inclusionAllowance and inclusionAllowanceMs are both set", ErrInvalidConfig)
@@ -284,24 +266,6 @@ func (c *Config) validate() error {
 		if u, err := neturl.Parse(c.ApprovedDesksURL); err != nil || u.Scheme != "https" || u.Host == "" {
 			return fmt.Errorf("%w: approvedDesksURL is not an https url", ErrInvalidConfig)
 		}
-		if len(c.ApprovedDesksSigners) == 0 {
-			return fmt.Errorf("%w: approvedDesksURL is set without approvedDesksSigners: a list is taken only where "+
-				"one of the owner's addresses signed it", ErrInvalidConfig)
-		}
-	} else if len(c.ApprovedDesksSigners) != 0 {
-		return fmt.Errorf("%w: approvedDesksSigners is set without approvedDesksURL", ErrInvalidConfig)
-	}
-	signers := make(map[string]struct{}, len(c.ApprovedDesksSigners))
-	for k, s := range c.ApprovedDesksSigners {
-		if !common.IsHexAddress(s) || common.HexToAddress(s) == (common.Address{}) {
-			return fmt.Errorf("%w: approvedDesksSigners[%d]=%q", ErrInvalidConfig, k, s)
-		}
-		s = strings.ToLower(s)
-		if _, again := signers[s]; again {
-			return fmt.Errorf("%w: approvedDesksSigners[%d] names %s again", ErrInvalidConfig, k, s)
-		}
-		signers[s] = struct{}{}
-		c.ApprovedDesksSigners[k] = s
 	}
 	seen := make(map[string]struct{}, len(c.Fronts))
 	for i := range c.Fronts {
@@ -319,7 +283,7 @@ func (c *Config) validate() error {
 					ErrInvalidConfig, i, f.Layout, LayoutBuilder)
 			}
 			if h, err := hexutil.Decode(f.CellCodehash); err != nil || len(h) != common.HashLength ||
-				common.BytesToHash(h) == (common.Hash{}) {
+				!builderCellHashes[common.BytesToHash(h)] {
 				return fmt.Errorf("%w: fronts[%d].cellCodehash=%q", ErrInvalidConfig, i, f.CellCodehash)
 			}
 			f.CellCodehash = strings.ToLower(f.CellCodehash)
@@ -349,6 +313,9 @@ func (c *Config) validate() error {
 			}
 			f.BaseTime = strings.ToLower(f.BaseTime)
 		}
+		if err := validateFeeDoorConfig(i, f); err != nil {
+			return err
+		}
 		if err := c.validateBuilder(i); err != nil {
 			return err
 		}
@@ -367,14 +334,6 @@ func (c *Config) validate() error {
 // custody figures measured.
 func (c *Config) validateBuilder(i int) error {
 	f := &c.Fronts[i]
-	one := make(map[uint32]bool, len(f.OneFillListings))
-	for k, id := range f.OneFillListings {
-		if id == 0 || id >= 1<<24 || one[id] {
-			return fmt.Errorf("%w: fronts[%d].oneFillListings[%d]=%d: not a listing id, or named twice", ErrInvalidConfig,
-				i, k, id)
-		}
-		one[id] = true
-	}
 	named := make(map[uint32]bool, len(f.ListingGas))
 	for k, g := range f.ListingGas {
 		if g.Listing == 0 || g.Listing >= 1<<24 || named[g.Listing] || f.creditListing(g.Listing) != nil {
@@ -483,7 +442,7 @@ func (c *Config) inclusionAllowance() uint64 {
 	switch {
 	case c.InclusionAllowance != 0:
 		return c.InclusionAllowance
-	case headChains[c.ChainID].subSecond:
+	case subSecondChains[c.ChainID]:
 		return subSecondInclusionAllowance
 	}
 	return defaultInclusionAllowance
@@ -503,10 +462,6 @@ func (c *Config) builderAllowanceMs() uint64 {
 
 // clock is the chain's block clock where it is a builder chain (builderClocks); the zero clock elsewhere.
 func (c *Config) clock() builderClock { return builderClocks[c.ChainID] }
-
-// arbNumber is whether the chain's own block number is ArbSys's, its block.number its parent chain's
-// (headChain.arbNumber).
-func (c *Config) arbNumber() bool { return headChains[c.ChainID].arbNumber }
 
 func (c *Config) dexID() string {
 	if c.DexID == "" {

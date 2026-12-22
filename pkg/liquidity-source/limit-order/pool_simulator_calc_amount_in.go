@@ -13,7 +13,7 @@ import (
 const basisPoint = 10000
 
 func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	return p.calcAmountIn(param.TokenAmountOut, param.TokenIn, param.Limit)
+	return p.calcAmountIn(param.TokenAmountOut, param.TokenIn, swapLimitFromBig(param.Limit))
 }
 
 func (p *PoolSimulator) calcAmountIn(

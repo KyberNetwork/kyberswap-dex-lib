@@ -46,10 +46,7 @@ func (t *PoolSimulator) cacheD() {
 	if err != nil {
 		return
 	}
-	vPrice, overflow := uint256.FromBig(bVPrice)
-	if overflow {
-		return
-	}
+	vPrice := bVPrice
 	xp, _ := t._xp_mem(t.Reserves, vPrice)
 	d, err := t._get_D(xp, t.FutureA)
 	c.err = err

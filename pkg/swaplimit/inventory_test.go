@@ -3,27 +3,26 @@ package swaplimit
 import (
 	"fmt"
 	"maps"
-	"math/big"
 	"math/rand/v2"
 	"sync"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // eagerInventory is the Inventory that copies the whole balance map on Clone. It is the reference for Inventory.
 type eagerInventory struct {
-	balance map[string]*big.Int
+	balance map[string]*uint256.Int
 }
 
 func (i *eagerInventory) Clone() *eagerInventory {
 	return &eagerInventory{balance: maps.Clone(i.balance)}
 }
 
-func (i *eagerInventory) GetLimit(tokenAddress string) *big.Int {
+func (i *eagerInventory) GetLimit(tokenAddress string) *uint256.Int {
 	balance, ok := i.balance[tokenAddress]
 	if !ok {
 		return nil
@@ -31,7 +30,7 @@ func (i *eagerInventory) GetLimit(tokenAddress string) *big.Int {
 	return balance
 }
 
-func (i *eagerInventory) CheckLimit(tokenAddress string, amount *big.Int) error {
+func (i *eagerInventory) CheckLimit(tokenAddress string, amount *uint256.Int) error {
 	balance, ok := i.balance[tokenAddress]
 	if !ok {
 		return pool.ErrTokenNotAvailable
@@ -43,22 +42,22 @@ func (i *eagerInventory) CheckLimit(tokenAddress string, amount *big.Int) error 
 }
 
 func (i *eagerInventory) UpdateLimit(decreaseTokenAddress, increaseTokenAddress string,
-	decreaseDelta, increaseDelta *big.Int) (*big.Int, *big.Int, error) {
+	decreaseDelta, increaseDelta *uint256.Int) (*uint256.Int, *uint256.Int, error) {
 	decreasedTokenBalance, ok := i.balance[decreaseTokenAddress]
 	if !ok {
-		return bignumber.ZeroBI, bignumber.ZeroBI, pool.ErrTokenNotAvailable
+		return new(uint256.Int), new(uint256.Int), pool.ErrTokenNotAvailable
 	} else if decreasedTokenBalance.Cmp(decreaseDelta) < 0 {
-		return bignumber.ZeroBI, bignumber.ZeroBI, pool.ErrNotEnoughInventory
+		return new(uint256.Int), new(uint256.Int), pool.ErrNotEnoughInventory
 	}
 
-	decreasedTokenBalance = new(big.Int).Sub(decreasedTokenBalance, decreaseDelta)
+	decreasedTokenBalance = new(uint256.Int).Sub(decreasedTokenBalance, decreaseDelta)
 	i.balance[decreaseTokenAddress] = decreasedTokenBalance
 
 	increasedTokenBalance, ok := i.balance[increaseTokenAddress]
 	if !ok {
-		increasedTokenBalance = new(big.Int).Set(increaseDelta)
+		increasedTokenBalance = new(uint256.Int).Set(increaseDelta)
 	} else {
-		increasedTokenBalance = new(big.Int).Add(increasedTokenBalance, increaseDelta)
+		increasedTokenBalance = new(uint256.Int).Add(increasedTokenBalance, increaseDelta)
 	}
 	i.balance[increaseTokenAddress] = increasedTokenBalance
 
@@ -67,20 +66,20 @@ func (i *eagerInventory) UpdateLimit(decreaseTokenAddress, increaseTokenAddress 
 
 type checkLimiter interface {
 	pool.SwapLimit
-	CheckLimit(tokenAddress string, amount *big.Int) error
+	CheckLimit(tokenAddress string, amount *uint256.Int) error
 }
 
-var inventoryKinds = map[string]func(balance map[string]*big.Int) checkLimiter{
-	"Inventory": func(balance map[string]*big.Int) checkLimiter { return NewInventory("dex", balance) },
-	"InventoryWithAllowedSenders": func(balance map[string]*big.Int) checkLimiter {
+var inventoryKinds = map[string]func(balance map[string]*uint256.Int) checkLimiter{
+	"Inventory": func(balance map[string]*uint256.Int) checkLimiter { return NewInventory("dex", balance) },
+	"InventoryWithAllowedSenders": func(balance map[string]*uint256.Int) checkLimiter {
 		return NewInventoryWithAllowedSenders("dex", balance, "sender")
 	},
 }
 
-func newBalance(size int) map[string]*big.Int {
-	balance := make(map[string]*big.Int, size)
+func newBalance(size int) map[string]*uint256.Int {
+	balance := make(map[string]*uint256.Int, size)
 	for i := range size {
-		balance[fmt.Sprintf("token%d", i)] = big.NewInt(1000)
+		balance[fmt.Sprintf("token%d", i)] = uint256.NewInt(1000)
 	}
 	return balance
 }
@@ -116,7 +115,7 @@ func TestInventory_MatchesEagerClone(t *testing.T) {
 						}
 					} else {
 						dec, inc := token(), token() // can be the same token
-						decDelta, incDelta := big.NewInt(rng.Int64N(700)), big.NewInt(rng.Int64N(500))
+						decDelta, incDelta := uint256.NewInt(rng.Uint64N(700)), uint256.NewInt(rng.Uint64N(500))
 						gotDec, gotInc, gotErr := got[n].UpdateLimit(dec, inc, decDelta, incDelta)
 						wantDec, wantInc, wantErr := want[n].UpdateLimit(dec, inc, decDelta, incDelta)
 						require.Equal(t, wantErr, gotErr, msg)
@@ -124,7 +123,7 @@ func TestInventory_MatchesEagerClone(t *testing.T) {
 						require.Zero(t, wantInc.Cmp(gotInc), msg)
 					}
 
-					amount := big.NewInt(rng.Int64N(2000))
+					amount := uint256.NewInt(rng.Uint64N(2000))
 					for n := range got {
 						for i := range known {
 							key := fmt.Sprintf("token%d", i)
@@ -153,15 +152,15 @@ func TestInventory_CallerMap(t *testing.T) {
 			t.Parallel()
 			balance := newBalance(2)
 			inventory := newInventory(balance)
-			_, _, err := inventory.UpdateLimit("token0", "token1", big.NewInt(1), big.NewInt(2))
+			_, _, err := inventory.UpdateLimit("token0", "token1", uint256.NewInt(1), uint256.NewInt(2))
 			require.NoError(t, err)
-			require.EqualValues(t, 999, balance["token0"].Int64())
-			require.EqualValues(t, 1002, balance["token1"].Int64())
+			require.EqualValues(t, 999, balance["token0"].Uint64())
+			require.EqualValues(t, 1002, balance["token1"].Uint64())
 
 			before := maps.Clone(balance)
 			cloned := inventory.Clone()
 			for _, limit := range []pool.SwapLimit{inventory, cloned} {
-				_, _, err = limit.UpdateLimit("token0", "token2", big.NewInt(1), big.NewInt(2))
+				_, _, err = limit.UpdateLimit("token0", "token2", uint256.NewInt(1), uint256.NewInt(2))
 				require.NoError(t, err)
 			}
 			require.Equal(t, before, balance)
@@ -170,7 +169,7 @@ func TestInventory_CallerMap(t *testing.T) {
 }
 
 func TestInventory_CloneAndUpdateDoNotCopyBalances(t *testing.T) {
-	balance, one := newBalance(5000), big.NewInt(1)
+	balance, one := newBalance(5000), uint256.NewInt(1)
 	inventory := NewInventory("dex", balance)
 	res := testing.Benchmark(func(b *testing.B) {
 		for b.Loop() {
@@ -180,7 +179,7 @@ func TestInventory_CloneAndUpdateDoNotCopyBalances(t *testing.T) {
 	require.Less(t, res.AllocedBytesPerOp(), int64(2000)) // a copy of 5000 balances takes over 200 kB
 
 	cloned := inventory.Clone().(*Inventory)
-	_, _, err := cloned.UpdateLimit("token0", "token1", big.NewInt(1001), one)
+	_, _, err := cloned.UpdateLimit("token0", "token1", uint256.NewInt(1001), one)
 	require.ErrorIs(t, err, pool.ErrNotEnoughInventory)
 	require.Nil(t, cloned.updated, "a failed update must not allocate")
 }
@@ -194,13 +193,13 @@ func TestInventory_Concurrent(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/updateRoot=%t", kind, updateRoot), func(t *testing.T) {
 				t.Parallel()
 				const updates = 200
-				one, root := big.NewInt(1), newInventory(newBalance(5))
+				one, root := uint256.NewInt(1), newInventory(newBalance(5))
 				var wg sync.WaitGroup
 				for range 8 {
 					wg.Go(func() {
 						for range 20 {
 							cloned := root.Clone().(checkLimiter)
-							start := new(big.Int).Set(cloned.GetLimit("token0"))
+							start := new(uint256.Int).Set(cloned.GetLimit("token0"))
 							for range updates {
 								_ = root.GetLimit("token0")
 								_ = root.CheckLimit("token1", one)
@@ -210,7 +209,7 @@ func TestInventory_Concurrent(t *testing.T) {
 								grandchild := cloned.Clone()
 								_, _, _ = grandchild.UpdateLimit("token0", "token1", one, one)
 							}
-							if start.Sub(start, cloned.GetLimit("token0")).Int64() != updates {
+							if start.Sub(start, cloned.GetLimit("token0")).Uint64() != updates {
 								t.Errorf("the clone lost updates or saw those of others: %s", start)
 							}
 						}
@@ -225,18 +224,18 @@ func TestInventory_Concurrent(t *testing.T) {
 				}
 				wg.Wait()
 
-				want := int64(1000)
+				want := uint64(1000)
 				if updateRoot {
 					want -= updates
 				}
-				require.Equal(t, want, root.GetLimit("token0").Int64())
+				require.Equal(t, want, root.GetLimit("token0").Uint64())
 			})
 		}
 	}
 }
 
 func BenchmarkInventory(b *testing.B) {
-	one := big.NewInt(1)
+	one := uint256.NewInt(1)
 	for _, size := range []int{3, 30, 5000} {
 		balance := newBalance(size - 1)
 		balance["other"] = one

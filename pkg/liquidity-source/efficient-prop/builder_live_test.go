@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The fixtures are trimmed live answers of the two methods (two venues, two entries). The venues answer types its
-// blockNumber as a JSON number, the old answer as a hex string; both slots are numbers.
-func TestParseAnswersLiveFixtures(t *testing.T) {
+// The fixtures are synthetic answers of the two /state response shapes (two venues, two entries). The venues shape
+// types its blockNumber as a JSON number, the state-overrides shape as a hex string; both slots are numbers.
+func TestParseAnswersFixtures(t *testing.T) {
 	load := func(name string) map[string]json.RawMessage {
 		b, err := os.ReadFile("testdata/" + name)
 		require.NoError(t, err)
@@ -47,7 +47,7 @@ func TestParseAnswersLiveFixtures(t *testing.T) {
 		}
 		t.Fatalf("%s: no account with a stateDiff", name)
 	}
-	check("titan_venues_live.json", 2, func(m map[string]json.RawMessage) (string, diffs) {
+	check("venues_answer.json", 2, func(m map[string]json.RawMessage) (string, diffs) {
 		var v []struct {
 			Quote string `json:"quoteAddress"`
 			SO    diffs  `json:"stateOverride"`
@@ -55,7 +55,7 @@ func TestParseAnswersLiveFixtures(t *testing.T) {
 		require.NoError(t, json.Unmarshal(m["venues"], &v))
 		return v[0].Quote, v[0].SO
 	})
-	check("titan_state_overrides_live.json", 1, func(m map[string]json.RawMessage) (string, diffs) {
+	check("state_overrides_answer.json", 1, func(m map[string]json.RawMessage) (string, diffs) {
 		for k, raw := range m {
 			var e struct {
 				SO diffs `json:"stateOverride"`

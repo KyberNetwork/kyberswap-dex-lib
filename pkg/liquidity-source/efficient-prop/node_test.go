@@ -55,7 +55,8 @@ type innerResult struct {
 
 // sent is one call the node answered (a multicall's calls each), with its block tag, whether the eth_call carrying
 // it stated a gas price, the block time and number it ran at (the head's, or a block override's), the sub-second
-// BaseTime stores in it, where a state override set it (-1: none), and the call's state override (nil: none).
+// BaseTime stores in it, where a state override set it (-1: none), the sub-second a block override's prevRandao set
+// (-1: none), and the call's state override (nil: none).
 type sent struct {
 	to       common.Address
 	data     []byte
@@ -64,6 +65,7 @@ type sent struct {
 	at       uint64
 	number   uint64
 	sub      int64
+	randao   int64
 	state    stateDiffs
 }
 
@@ -103,6 +105,9 @@ type node struct {
 	baseTime common.Address
 	// respondState, where set, answers every call in place of respond, with the call's state override (nil: none)
 	respondState func(to common.Address, data []byte, at, number uint64, sub int64, state stateDiffs) (bool, []byte)
+	// respondCall, where set, answers every call in place of respondState and respond, with the call's prevRandao
+	// sub-second (-1: none) and state override (nil: none)
+	respondCall func(to common.Address, data []byte, at, number uint64, sub, randao int64, state stateDiffs) (bool, []byte)
 
 	mu   sync.Mutex
 	sent []sent
@@ -117,9 +122,6 @@ type node struct {
 	ms uint64
 	// requests is how many JSON-RPC requests of each method the node answered, a batch's each counted
 	requests map[string]int
-	// parent, where set, is the block number the multicall answers beside its calls (tryBlockAndAggregate's), its
-	// block.number: an Arbitrum chain's parent chain's block, not the node's own
-	parent uint64
 }
 
 // requestCounts is a copy of how many requests of each method the node has answered.
@@ -237,7 +239,7 @@ func (n *node) answer(m rpcMessage) map[string]any {
 		if err := json.Unmarshal(m.Params[0], &a); err != nil {
 			return fail(err)
 		}
-		n.keep(sent{to: a, tag: tag, sub: -1})
+		n.keep(sent{to: a, tag: tag, sub: -1, randao: -1})
 		reply["result"] = hexutil.Encode(n.code(a))
 	case "eth_getStorageAt":
 		var a common.Address
@@ -254,7 +256,7 @@ func (n *node) answer(m rpcMessage) map[string]any {
 		if err := json.Unmarshal(m.Params[2], &tag); err != nil {
 			return fail(err)
 		}
-		n.keep(sent{to: a, data: slot[:], tag: tag, sub: -1})
+		n.keep(sent{to: a, data: slot[:], tag: tag, sub: -1, randao: -1})
 		if n.refuseSlot != (common.Hash{}) && slot == n.refuseSlot {
 			reply["error"] = map[string]any{"code": -32000, "message": "missing trie node"}
 			return reply
@@ -278,7 +280,7 @@ func (n *node) answer(m rpcMessage) map[string]any {
 		}
 		priced := c.GasPrice != nil && c.GasPrice.ToInt().Sign() != 0 ||
 			c.MaxFee != nil && c.MaxFee.ToInt().Sign() != 0 || c.MaxTip != nil && c.MaxTip.ToInt().Sign() != 0
-		at, number, sub := n.time, n.block, int64(-1)
+		at, number, sub, randao := n.time, n.block, int64(-1), int64(-1)
 		var state stateDiffs
 		if len(m.Params) > 2 && !n.ignoreStateOverrides {
 			// a state override of BaseTime's slot 0, the sub-second it adds to the block's second
@@ -302,11 +304,17 @@ func (n *node) answer(m rpcMessage) map[string]any {
 				return reply
 			}
 			var o struct {
-				Time   *hexutil.Uint64 `json:"time"`
-				Number *hexutil.Big    `json:"number"`
+				Time       *hexutil.Uint64 `json:"time"`
+				Number     *hexutil.Big    `json:"number"`
+				PrevRandao *common.Hash    `json:"prevRandao"`
 			}
 			if err := json.Unmarshal(m.Params[3], &o); err != nil {
 				return fail(err)
+			}
+			if o.PrevRandao != nil && (!o.PrevRandao.Big().IsUint64() || o.PrevRandao.Big().Uint64() >= 1000) {
+				reply["error"] = map[string]any{"code": -32602,
+					"message": "prevRandao on BSC carries the millisecond remainder and must be less than 1000"}
+				return reply
 			}
 			if o.Time != nil && n.refuseOverridesAfter != 0 && uint64(*o.Time) > n.refuseOverridesAfter {
 				reply["error"] = map[string]any{"code": -32000, "message": "header not found"}
@@ -323,11 +331,14 @@ func (n *node) answer(m rpcMessage) map[string]any {
 			if o.Number != nil && !ignore && !n.ignoreNumber {
 				number = o.Number.ToInt().Uint64()
 			}
+			if o.PrevRandao != nil && !ignore {
+				randao = int64(o.PrevRandao.Big().Uint64())
+			}
 		}
 		if c.To != multicall3 {
 			n.keep(sent{to: c.To, data: *data, tag: tag, gasPrice: priced, at: at, number: number, sub: sub,
-				state: state})
-			ok, ret := n.call(c.To, *data, at, number, sub, state)
+				randao: randao, state: state})
+			ok, ret := n.call(c.To, *data, at, number, sub, randao, state)
 			if !ok {
 				reply["error"] = map[string]any{"code": 3, "message": "execution reverted", "data": hexutil.Encode(ret)}
 				return reply
@@ -335,7 +346,7 @@ func (n *node) answer(m rpcMessage) map[string]any {
 			reply["result"] = hexutil.Encode(ret)
 			return reply
 		}
-		ret, err := n.multicall(*data, tag, priced, at, number, sub, state)
+		ret, err := n.multicall(*data, tag, priced, at, number, sub, randao, state)
 		if err != nil {
 			return fail(err)
 		}
@@ -346,15 +357,19 @@ func (n *node) answer(m rpcMessage) map[string]any {
 	return reply
 }
 
-// call answers one call, by respondState where set, else by respond.
-func (n *node) call(to common.Address, data []byte, at, number uint64, sub int64, state stateDiffs) (bool, []byte) {
+// call answers one call, by respondCall where set, else by respondState where set, else by respond.
+func (n *node) call(to common.Address, data []byte, at, number uint64, sub, randao int64,
+	state stateDiffs) (bool, []byte) {
+	if n.respondCall != nil {
+		return n.respondCall(to, data, at, number, sub, randao, state)
+	}
 	if n.respondState != nil {
 		return n.respondState(to, data, at, number, sub, state)
 	}
 	return n.respond(to, data, at, number, sub)
 }
 
-func (n *node) multicall(data []byte, tag string, priced bool, at, number uint64, sub int64,
+func (n *node) multicall(data []byte, tag string, priced bool, at, number uint64, sub, randao int64,
 	state stateDiffs) ([]byte, error) {
 	method, err := multicallABI.MethodById(data[:4])
 	if err != nil {
@@ -371,14 +386,11 @@ func (n *node) multicall(data []byte, tag string, priced bool, at, number uint64
 	n.mu.Unlock()
 	for k, c := range calls {
 		n.keep(sent{to: c.Target, data: c.CallData, tag: tag, gasPrice: priced, at: at, number: number, sub: sub,
-			state: state})
-		ok, ret := n.call(c.Target, c.CallData, at, number, sub, state)
+			randao: randao, state: state})
+		ok, ret := n.call(c.Target, c.CallData, at, number, sub, randao, state)
 		results[k] = innerResult{Success: ok, ReturnData: ret}
 	}
 	block := new(big.Int).SetUint64(n.block)
-	if n.parent != 0 {
-		block.SetUint64(n.parent)
-	}
 	switch method.Name {
 	case "aggregate":
 		rets := make([][]byte, len(results))
@@ -517,6 +529,8 @@ type fakeListing struct {
 	// minIn, where a direction's is set, is the least input the door fills of it: the minimum fill of the side with
 	// the quote in, which the front counts on the input
 	minIn [2]int64
+	// high, where nonzero, is the quote's high half answered in doorView.Depth[0] in place of fakeHigh.
+	high uint64
 }
 
 // fakeRoute is a credit-mode listing's side past its pool's custody: a size above the custody's cut fills through the
@@ -556,19 +570,24 @@ var routedTagTest = new(big.Int).Lsh(big.NewInt(1), 255)
 // number on the head's state: a routed size's walk with custody lifted (no pool fee) tagged ROUTED, a custody size the
 // door's answer untagged, 0 for a refusal of the block's state.
 func (c *fakeChain) planAt(l *fakeListing, dir int, amountIn *big.Int, at, number uint64, sub int64) (bool, []byte) {
+	return c.planAtCall(l, dir, amountIn, at, number, sub, -1)
+}
+
+func (c *fakeChain) planAtCall(l *fakeListing, dir int, amountIn *big.Int, at, number uint64,
+	sub, randao int64) (bool, []byte) {
 	r := l.route[dir]
 	if r != nil && r.planReverts {
 		return false, crypto.Keccak256([]byte("PlanReverts()"))[:4]
 	}
 	if r.routes(amountIn, number) {
-		nowMs, ageNow := c.clockAtSub(at, number, sub)
+		nowMs, ageNow := c.clockAt(at, number, sub, randao)
 		out, err := l.sides[dir].quoteKeeping(amountIn, 1_000_000-l.cutAt(dir, nowMs, ageNow))
 		if l.stale(ageNow) || err != nil || r.planCapOut != nil && out.Cmp(r.planCapOut) > 0 {
 			return true, packOut(frontABI, "quoteFrom", new(big.Int))
 		}
 		return true, packOut(frontABI, "quoteFrom", new(big.Int).Or(out, routedTagTest))
 	}
-	out, err := c.quoteAtSub(l, dir, amountIn, at, number, sub)
+	out, err := c.quoteAtCall(l, dir, amountIn, at, number, sub, randao)
 	switch {
 	case errors.Is(err, errBelowMinimum):
 		return false, crypto.Keccak256([]byte("BelowMinimum()"))[:4]
@@ -641,44 +660,52 @@ type fakeChain struct {
 	impl common.Address
 	// noSloads: the front does not answer extSloads
 	noSloads bool
-	// the pool's fee as the chain reads it (takesFee): feeRates is the Factory's spreadFeeRatesOf(pool) word and feeShare
-	// the pool's operator share, bp, both zero where unset (a pool that takes no fee); feeBreak, where set, breaks one
-	// read: "rates-revert", "rates-short", "share-revert", "share-short" or "factory-revert"
-	feeRates *big.Int
-	feeShare uint16
-	feeBreak string
 	// baseTime is where the chain's millisecond-time contract (BaseTime) answers; testBaseTime where unset
 	baseTime common.Address
 	// holdMs is each price lane's HOLD_MS(), by its address; a lane not in it reverts the call
 	holdMs map[common.Address]int64
-	// parentNumber, where set, makes the chain an Arbitrum one: its block.number, which Multicall3 answers (the block
-	// of its tryBlockAndAggregate and its getBlockNumber, an override's number or none), is that number, the parent
-	// chain's, and ArbSys (arbSys) answers arbBlockNumber() with the block's own. Where unset ArbSys holds no code
-	parentNumber uint64
 	// the front's clock (clock()): clockMode 2, Base's, reads clockMs0 at block clockBlock0 and 200 ms a block on,
 	// where that agrees with the block's second, else BaseTime, the block's second plus the sub-second it stores,
 	// subMs on the head's state; mode 0 the block's second, plus ageSlackMs on the age clock. node anchors mode 2 at
-	// its head, so the head reads its second plus subMs, a nonzero sub-second unless a test sets it.
-	clockMode, clockBlock0, clockMs0, subMs, ageSlackMs uint64
+	// its head, so the head reads its second plus subMs, a nonzero sub-second unless a test sets it. maxLeadMs defaults
+	// to 1000 when zero.
+	clockMode, clockBlock0, clockMs0, subMs, ageSlackMs, maxLeadMs uint64
+	// poolCodeVersion is what pools answer to poolCodeVersion(); poolCodeVersionCurrent when zero.
+	// noPoolCodeVersion makes pools revert poolCodeVersion().
+	poolCodeVersion   uint32
+	noPoolCodeVersion bool
+	// precompile, where set, answers BNB Chain's millisecond precompile (0x70) at block time at, number and prevRandao
+	// sub-second randao (-1: none).
+	precompile func(at, number uint64, randao int64) (bool, []byte)
 }
 
-// clockAt is the front's clock and age clock in a block of second at and number on the head's state
-// (PropAMMClock.read).
-func (c *fakeChain) clockAt(at, number uint64) (nowMs, ageNow uint64) {
-	return c.clockAtSub(at, number, -1)
-}
-
-// clockAtSub is clockAt where BaseTime stores the sub-second sub (-1: the head's, subMs).
+// clockAtSub is the front's clock and age clock in a block of second at and number on the head's state, where
+// BaseTime stores the sub-second sub (-1: the head's, subMs) (PropAMMClock.read).
 func (c *fakeChain) clockAtSub(at, number uint64, sub int64) (nowMs, ageNow uint64) {
+	return c.clockAt(at, number, sub, -1)
+}
+
+// clockAt is clockAtSub with the block override's prevRandao sub-second randao (-1: none) for mode-3 clocks.
+func (c *fakeChain) clockAt(at, number uint64, sub, randao int64) (nowMs, ageNow uint64) {
 	switch c.clockMode {
-	case 0:
+	case clockSeconds:
 		return at * 1000, at*1000 + c.ageSlackMs
-	case 2:
+	case clockBlocks:
 		if number >= c.clockBlock0 {
 			if ms := c.clockMs0 + (number-c.clockBlock0)*200; ms/1000 == at {
 				return ms, ms
 			}
 		}
+	case clockPrecompile:
+		if c.precompile != nil {
+			if ok, ret := c.precompile(at, number, randao); ok && len(ret) >= common.HashLength {
+				if ms := unpackUint(&baseTimeABI, "timestampMs", ret[:common.HashLength]); ms != nil && ms.IsUint64() &&
+					ms.Uint64()/1000 == at {
+					return ms.Uint64(), ms.Uint64()
+				}
+			}
+		}
+		return at * 1000, at*1000 + c.ageSlackMs
 	}
 	return at*1000 + c.baseSub(sub), at*1000 + c.baseSub(sub)
 }
@@ -702,18 +729,30 @@ func (c *fakeChain) baseSub(sub int64) uint64 {
 // testDoorCodehash is the doors' creation code hash the test config names.
 var testDoorCodehash = common.HexToHash("0x4b9c446404a722489fdd14d3dbb84f6bca1f4f94cd6521fba7208aeb9f1fa0b8")
 
-// testCellHash is the desk contracts' creation code hash the test config names (the front's CELL_CODEHASH()).
-var testCellHash = common.HexToHash("0x9d1e3c1c5f0c7b0f6a2e4d7b8c3a5e1f2b4d6c8a0e9f1a3b5c7d9e0f2a4b6c8d")
+// testCellHash is the builder desk contracts' creation code hash (Ethereum, BNB Chain).
+var testCellHash = common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
 
-// cellOf is desk's contract: the CREATE2 child of the test front at salt (1 << 252) | desk under testCellHash.
+// testStorageCellHash is the storage packed desk contracts' creation code hash (Base, Arbitrum One, Robinhood Chain).
+var testStorageCellHash = common.HexToHash("0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0")
+
+// cellOf is desk's builder contract: the CREATE2 child of the test front at salt (1 << 252) | desk under testCellHash.
 func cellOf(desk uint32) common.Address { return deskContractOf(testFront, testCellHash, desk) }
+
+// storageCellOf is desk's storage contract: the CREATE2 child of the test front under testStorageCellHash.
+func storageCellOf(desk uint32) common.Address {
+	return deskContractOf(testFront, testStorageCellHash, desk)
+}
 
 // cellFor is desk's contract as the fake front answers deskCellOf.
 func (c *fakeChain) cellFor(desk uint32) common.Address {
 	if a, ok := c.cells[desk]; ok {
 		return a
 	}
-	return cellOf(desk)
+	h := testCellHash
+	if c.cellHash != (common.Hash{}) {
+		h = c.cellHash
+	}
+	return deskContractOf(c.front, h, desk)
 }
 
 // deskWord is the desk word of desk at the head.
@@ -788,24 +827,21 @@ func packOut(a abi.ABI, method string, v ...any) []byte {
 }
 
 func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, sub int64) (bool, []byte) {
+	return c.respondAt(to, data, at, number, sub, -1)
+}
+
+func (c *fakeChain) respondAt(to common.Address, data []byte, at, number uint64, sub, randao int64) (bool, []byte) {
+	if to == msPrecompile && c.precompile != nil {
+		return c.precompile(at, number, randao)
+	}
 	switch to {
 	case multicall3:
 		m, err := abiutil.Multicall3ABI.MethodById(data[:4])
 		switch {
 		case err == nil && m.Name == "getCurrentBlockTimestamp":
 			return true, packOut(abiutil.Multicall3ABI, m.Name, new(big.Int).SetUint64(at))
-		case err == nil && m.Name == "getBlockNumber" && c.parentNumber != 0:
-			return true, packOut(abiutil.Multicall3ABI, m.Name, new(big.Int).SetUint64(c.parentNumber))
 		case err == nil && m.Name == "getBlockNumber":
 			return true, packOut(abiutil.Multicall3ABI, m.Name, new(big.Int).SetUint64(number))
-		}
-		return false, nil
-	case arbSys:
-		if c.parentNumber == 0 {
-			return true, nil // no code: the call succeeds with no data
-		}
-		if m, err := arbSysABI.MethodById(data[:4]); err == nil && m.Name == "arbBlockNumber" {
-			return true, packOut(arbSysABI, m.Name, new(big.Int).SetUint64(number))
 		}
 		return false, nil
 	case c.baseTimeAt():
@@ -828,9 +864,13 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		m, err := frontABI.MethodById(data[:4])
 
 		if err == nil && m.Name == "clock" && !c.noClock {
-			// Base's: a 1 s lead, a 30 s cap on a word's life, the clock's age slack, mode and anchor
+			// Base's: a 1 s lead (or maxLeadMs where set), a 30 s cap on a word's life, the clock's age slack, mode and anchor
 			u := func(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
-			return true, packOut(frontABI, "clock", big.NewInt(1000), big.NewInt(30_000), new(big.Int),
+			lead := c.maxLeadMs
+			if lead == 0 {
+				lead = 1000
+			}
+			return true, packOut(frontABI, "clock", u(lead), big.NewInt(30_000), new(big.Int),
 				u(c.ageSlackMs), u(c.clockMode), u(c.clockBlock0), u(c.clockMs0))
 		}
 		if err == nil && m.Name == "deskCellOf" {
@@ -856,7 +896,7 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 			if dir < 0 || args[4].(*big.Int).Bit(253) == 0 {
 				return false, nil // the fake answers the plan of a listing's own pair alone
 			}
-			return c.planAt(l, dir, args[2].(*big.Int), at, number, sub)
+			return c.planAtCall(l, dir, args[2].(*big.Int), at, number, sub, randao)
 		}
 		if err != nil || m.Name != "doorView" {
 			return false, nil
@@ -865,7 +905,11 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		id := uint32(args[0].(*big.Int).Uint64())
 		v := zeroView()
 		if l, ok := c.listings[id]; ok {
-			v = l.view
+			lead := c.maxLeadMs
+			if lead == 0 {
+				lead = 1000
+			}
+			v = l.answeredAt(lead + c.ageSlackMs + 4_096)
 		}
 		return true, packOut(frontABI, "doorView", v)
 	case c.factory:
@@ -891,9 +935,6 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		}
 		return false, nil
 	}
-	if ok, ret := c.fee(to, data); ok != nil {
-		return *ok, ret
-	}
 	if hold, ok := c.holdMs[to]; ok {
 		if m, err := laneABI.MethodById(data[:4]); err == nil && m.Name == "HOLD_MS" {
 			return true, packOut(laneABI, "HOLD_MS", big.NewInt(hold))
@@ -907,6 +948,16 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 			bal = new(big.Int)
 		}
 		return true, packOut(abiutil.Erc20ABI, "balanceOf", bal)
+	}
+	if m, err := poolABI.MethodById(data[:4]); err == nil && m.Name == "poolCodeVersion" {
+		if c.noPoolCodeVersion {
+			return false, nil
+		}
+		ver := c.poolCodeVersion
+		if ver == 0 {
+			ver = poolCodeVersionCurrent
+		}
+		return true, packOut(poolABI, "poolCodeVersion", ver)
 	}
 	id, l := c.doorListing(to)
 	if l == nil {
@@ -944,7 +995,7 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		if dir < 0 {
 			return false, crypto.Keccak256([]byte("UnsupportedPair()"))[:4]
 		}
-		out, err := c.quoteAtSub(l, dir, amountIn, at, number, sub)
+		out, err := c.quoteAtCall(l, dir, amountIn, at, number, sub, randao)
 		if err != nil {
 			return false, crypto.Keccak256([]byte(err.Error() + "()"))[:4]
 		}
@@ -964,7 +1015,7 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 		if top := big.NewInt(side.rungs[len(side.rungs)-1].upTo); fill.Cmp(top) > 0 {
 			fill = top
 		}
-		nowMs, ageNow := c.clockAtSub(at, number, sub)
+		nowMs, ageNow := c.clockAt(at, number, sub, randao)
 		if l.stale(ageNow) {
 			return false, crypto.Keccak256([]byte("NoFill()"))[:4]
 		}
@@ -995,66 +1046,32 @@ func (c *fakeChain) respond(to common.Address, data []byte, at, number uint64, s
 	return false, nil
 }
 
-// fee answers the three views that read a pool's fee: factory() and operatorShare() on any pool, and
-// spreadFeeRatesOf(pool) on testFeeFactory; nil where the call is none of them.
-func (c *fakeChain) fee(to common.Address, data []byte) (*bool, []byte) {
-	yes, no := true, false
-	if len(data) < 4 {
-		return nil, nil
-	}
-	if to == testFeeFactory {
-		if m, err := feeFactoryABI.MethodById(data[:4]); err == nil && m.Name == "spreadFeeRatesOf" {
-			switch c.feeBreak {
-			case "rates-revert":
-				return &no, nil
-			case "rates-short":
-				return &yes, []byte{1, 2, 3}
-			}
-			rates := c.feeRates
-			if rates == nil {
-				rates = new(big.Int)
-			}
-			return &yes, packOut(feeFactoryABI, "spreadFeeRatesOf", rates)
-		}
-		return nil, nil
-	}
-	m, err := poolFeeABI.MethodById(data[:4])
-	if err != nil {
-		return nil, nil
-	}
-	switch m.Name {
-	case "factory":
-		if c.feeBreak == "factory-revert" {
-			return &no, nil
-		}
-		return &yes, packOut(poolFeeABI, "factory", testFeeFactory)
-	case "operatorShare":
-		switch c.feeBreak {
-		case "share-revert":
-			return &no, nil
-		case "share-short":
-			return &yes, []byte{1, 2, 3}
-		}
-		return &yes, packOut(poolFeeABI, "operatorShare", c.feeShare, uint16(0), big.NewInt(0))
-	}
-	return nil, nil
-}
-
 // quoteAt is the door's quote of listing l in direction dir in a block of second at and number, on the head's state.
 func (c *fakeChain) quoteAt(l *fakeListing, dir int, amountIn *big.Int, at, number uint64) (*big.Int, error) {
-	return c.quoteAtSub(l, dir, amountIn, at, number, -1)
+	return c.quoteAtCall(l, dir, amountIn, at, number, -1, -1)
+}
+
+// quoteAtMs is the door's quote of listing l in direction dir in block number at exact unix millisecond ms placed via
+// prevRandao (BEP-706).
+func (c *fakeChain) quoteAtMs(l *fakeListing, dir int, amountIn *big.Int, ms, number uint64) (*big.Int, error) {
+	return c.quoteAtCall(l, dir, amountIn, ms/1000, number, -1, int64(ms%1000))
 }
 
 // quoteAtSub is quoteAt where BaseTime stores the sub-second sub (-1: the head's).
 func (c *fakeChain) quoteAtSub(l *fakeListing, dir int, amountIn *big.Int, at, number uint64,
 	sub int64) (*big.Int, error) {
+	return c.quoteAtCall(l, dir, amountIn, at, number, sub, -1)
+}
+
+func (c *fakeChain) quoteAtCall(l *fakeListing, dir int, amountIn *big.Int, at, number uint64,
+	sub, randao int64) (*big.Int, error) {
 	if l.shrinkAt != 0 && at >= l.shrinkAt && amountIn.Cmp(big.NewInt(l.shrinkTo)) > 0 {
 		return nil, errNoFill
 	}
 	if l.minIn[dir] != 0 && amountIn.Cmp(big.NewInt(l.minIn[dir])) < 0 {
 		return nil, errBelowMinimum
 	}
-	nowMs, ageNow := c.clockAtSub(at, number, sub)
+	nowMs, ageNow := c.clockAt(at, number, sub, randao)
 	if l.stale(ageNow) {
 		return nil, errNoFill
 	}
@@ -1079,10 +1096,69 @@ func zeroView() DoorView {
 		Depth: [4]*big.Int{z(), z(), z(), z()}}
 }
 
+// fakeHigh is the quote's high half a fake listing's desk answers for its boards: each side the largest total, 511 x
+// 4^15 board units, in one tier, its reference the edge at or ahead of the side's running amount (rounded up), so the
+// side offers its whole total (PropAMMWords.hPlace).
+func fakeHigh(bid, ask uint64) uint64 {
+	const u = 8 << 30 // the reference unit at exponent 15
+	side := func(filled uint64) (total13, ladder12, ref uint64) {
+		return 511 + 15*512, 7, (filled + u - 1) / u % 128
+	}
+	tb, lb, rb := side(bid)
+	ta, la, ra := side(ask)
+	return tb + ta<<13 + lb<<26 + la<<38 + rb<<50 + ra<<57
+}
+
+// answered is the listing's doorView as the front answers it: its step base (10 ppm where the fixture names none), the
+// pair word's board exponents (16 where the fixture names none, so a side's "left" covers any fixture's output), and
+// its depth words, the quote's high half (l.high or fakeHigh) and each side's "left" over the boards the front stores
+// (PropAMMLandingCore._left, including PropAMMWords.hCut), so the tracker's reading of them is the chain's.
+func (l *fakeListing) answered() DoorView { return l.answeredAt(1000 + 4_096) }
+
+func (l *fakeListing) answeredAt(sightMs uint64) DoorView {
+	v := l.view
+	if v.Pool == (common.Address{}) {
+		return v
+	}
+	if v.StepPpm == 0 {
+		v.StepPpm = 10
+	}
+	pw := new(big.Int)
+	if v.PairWord != nil {
+		pw.Set(v.PairWord)
+	}
+	for _, at := range []uint{112, 120} {
+		if bits(pw, at, 8) == 0 {
+			pw.Or(pw, new(big.Int).Lsh(big.NewInt(16), at))
+		}
+	}
+	v.PairWord = pw
+	filled := [2]uint64{bits(l.boards[0], 52, 40), bits(l.boards[1], 52, 40)}
+	h := l.high
+	if h == 0 {
+		h = fakeHigh(filled[0], filled[1])
+	}
+	ts := bits(v.Word, 72, 48)
+	left := func(bid bool, side int) *big.Int {
+		b := l.boards[side]
+		sideExp := (h >> 22) & 15
+		if bid {
+			sideExp = (h >> 9) & 15
+		}
+		if ts < bits(b, 4, 48)+sightMs && bits(b, 247, 4) > sideExp {
+			return new(big.Int)
+		}
+		exp, _ := boardExp(pw, !bid)
+		return new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, bid, filled[side])), tenTo(uint64(exp)))
+	}
+	v.Depth = [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), left(true, 0), left(false, 1)}
+	return v
+}
+
 // node is the chain behind a node at block, its clock anchored there where no test anchored it.
 func (c *fakeChain) node(t testing.TB, block uint64) *node {
 	n := newNode(t, block, c.respond, c.code, c.storage)
-	n.baseTime, n.parent = c.baseTimeAt(), c.parentNumber
+	n.baseTime = c.baseTimeAt()
 	if c.clockBlock0 == 0 {
 		c.clockBlock0, c.clockMs0 = block, n.time*1000+c.subMs
 	}
@@ -1112,7 +1188,11 @@ func (c *fakeChain) storage(a common.Address, slot common.Hash) common.Hash {
 		return common.BytesToHash(testImpl[:])
 	}
 	for id, l := range c.listings {
-		if l.controls != nil && controlsSlot(id) == slot {
+		if controlsSlot(id) == slot {
+			// a listing whose fixture names no controls has live ones: version 2, its maker's consent standing
+			if l.controls == nil {
+				return common.BigToHash(liveControls())
+			}
 			return common.BigToHash(l.controls)
 		}
 		if l.session != nil && recordSlot(id, 13) == slot {

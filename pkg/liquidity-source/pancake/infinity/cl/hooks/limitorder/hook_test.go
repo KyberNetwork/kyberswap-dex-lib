@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -77,17 +78,17 @@ func TestSimulatorPassesTicks(t *testing.T) {
 	}
 
 	out := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: wbnb, Amount: amount}, TokenOut: usdt}
-	want, err := plain.CalcAmountOut(out)
+	want, err := testutil.QuoteOut(plain, out)
 	require.NoError(t, err)
-	got, err := withHook.CloneState().CalcAmountOut(out)
+	got, err := testutil.QuoteOut(withHook.CloneState(), out)
 	require.NoError(t, err)
 	require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 	require.Equal(t, want.Gas+hookGas(got.SwapInfo), got.Gas)
 
 	in := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: usdt, Amount: want.TokenAmountOut.Amount}, TokenIn: wbnb}
-	wantIn, err := plain.CalcAmountIn(in)
+	wantIn, err := testutil.CalcAmountInNative(plain, in)
 	require.NoError(t, err)
-	gotIn, err := withHook.CalcAmountIn(in)
+	gotIn, err := testutil.CalcAmountInNative(withHook, in)
 	require.NoError(t, err)
 	require.Equal(t, wantIn.Gas+hookGas(gotIn.SwapInfo), gotIn.Gas)
 }
