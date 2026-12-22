@@ -97,7 +97,8 @@ listed and quoted only where:
   answers at each refresh (Pools with hooks);
 - on Ethereum and BNB Chain, its maker's update for the next block is in a `/state` answer (Ethereum, BNB Chain).
 
-Not quoted at all: a SESSION listing in a closed phase, and a tied listing.
+Not quoted at all: a SESSION listing that has a closed phase (a nonzero `closedAfter`), in either phase, and a tied
+listing.
 
 **Pools with hooks.** A pool of version 5 (`poolCodeVersion()`) may name a compliance hook and up to four safety
 hooks. The door's `quote` asks the pool its room alone, under each safety hook's cap. A fill also asks the compliance
@@ -243,9 +244,11 @@ Two execution routes are supported, selected per listing at refresh time:
   verified): the tracker reads `FRONT()` and `DOOR_CODEHASH()` once from `feeDoorFactory`, derives each listing's
   `PropAMMFeeDoor` address locally via CREATE2 (no `doorOf` call), verifies deployed contract bytecode (rejecting
   empty code and 23-byte EIP-7702 delegations) and matching immutables (`FRONT`, `LISTING`, `TOKEN0`, `TOKEN1`,
-  `CLAIMANT`, `MAX_EXTRA_FEE_PPM == 50_000`), and carries the verified address in `Extra.FeeDoor` and
+  `MAX_EXTRA_FEE_PPM == 50_000`), and carries the verified address in `Extra.FeeDoor` and
   `PoolMeta.feeDoor` (`Extra` is the sole source of truth, so emptying `feeDoorFactory` switches every pool back to
-  the front on its next refresh). Any factory or door lookup failure logs once, backs off (`backoff`), and routes that
+  the front on its next refresh). Of `CLAIMANT`, the account the door's fees go to, it checks only that it is set and is
+  not the front: check it is yours before setting `feeDoorFactory`. Any factory or door lookup failure logs once, backs
+  off (`backoff`), and routes that
   listing to the front without failing the refresh. On a door route, `PoolMeta.approvalAddress` is the fee door, and
   executor data is four words: `abi.encode(front, listing, feeDoor, extraFeePpm)` (or five words with `minAmountOut`).
   **Word 3 (0-indexed; 4th word, bytes 96..127: `extraFeePpm`) is written by the router's encoder per swap and is
@@ -292,7 +295,9 @@ move between them.
 - **Gas limits.** Every figure is what a fill adds to a receipt, never a limit: each call forwards at most 63/64 of the
   gas left. Set a route's limit at 1.3 times its expected gas or more. The figure a quote carries holds its pool's
   hooks' gas already. The one limit this source states is a credit route's: its pool's lenders', or the listing's own
-  (`routeLimitBaseIn`, `routeLimitQuoteIn`), given for its pool, which must cover that pool's hooks too.
+  (`routeLimitBaseIn`, `routeLimitQuoteIn`), given for its pool, which must cover that pool's hooks too. Every size of the
+  listing carries it, one quoted inside the custody too: the front classes a fill as it lands, and sends it through the
+  route where another fill has taken the custody since. A listing whose route is not known or not measured carries none.
 
 ## Ethereum
 
@@ -312,13 +317,14 @@ door refuses every size. So on chain 1 the source reads the state the next block
   error page repeats it outside a url.
 - **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
   url order, of those for the head's next block, that holds the listing's own update whole. What another maker's entry
-  names or writes has no part in it; an answer that writes the listing's own desk contract for a later block (the node
-  is behind the api) leaves the listing unquoted for that refresh, and is logged against its url, once a minute at most.
-  This assumes a builder never names two coming blocks of one desk in one reading. A slot two entries of one answer
-  disagree on is left out. An account that cannot be read whole leaves out the listings that read it (its desk's, or its
-  price contract's) and no others, and an entry whose `stateOverride` cannot be read is the account's it stands under:
-  its key, or its `quoteAddress` in a venues answer. An answer that names either contract for the next block at two
-  slots covers none of those listings.
+  names or writes has no part in it, nor has another url's answer. A url that writes the listing's own desk contract for a
+  later block (the node is behind it) is not read for the listing in that refresh; where no other url covers the listing
+  it is unquoted, and the url is logged, once a minute at most. This assumes a builder never names two coming blocks of
+  one desk in one reading. A slot two entries of one answer disagree on is left out. An account that cannot be read
+  whole, and a price contract with more than 64 slots written (`maxAccountSlots`), leave out the listings that read them
+  (the desk's, or the price contract's) and no others, and an entry whose `stateOverride` cannot be read is the account's
+  it stands under: its key, or its `quoteAddress` in a venues answer. An answer that names either contract for the next
+  block at two slots covers none of those listings.
 - **The slot rule** (`slot_rule.go`). A maker has one desk contract, the CREATE2 child of the front under its
   `CELL_CODEHASH()`, which must be the `cellCodehash` the config names. An answer covers a listing only where it
   writes the listing's quote word with the target block's stamp, of the desk epoch the head holds, with the desk not
@@ -349,8 +355,9 @@ new pool on a lender already measured needs no entry:
 | BNB Chain | Venus (kind 2) | 131,418 | 1,405,115 | 3,500,000 |
 
 - **The lenders** are the pool's own answer in each refresh's head read: `venueCount()`, then `venueInfo` of up to 8. Those
-  whose collateral and debt are the pair's two tokens count, since a route draws on no other. The kind is the pool's
-  number for the lender: 1 is Aave V3, 3 Moolah, 16 to 23 Aave V4, one a hub.
+  whose collateral and debt are the pair's two tokens count, where they are live, not fenced and not in bad debt (bits 0,
+  1 and 6 of their flags), since a route draws on no other. The kind is the pool's number for the lender: 1 is Aave V3, 3
+  Moolah, 16 to 23 Aave V4, one a hub.
 - **A row** holds a kind's least custody fill, its least route fill in a block where no one has touched the lender yet
   (either token in, a borrow or a repayment: the least is a repayment, of the whole debt on Ethereum and of a part of it
   on BNB Chain), and a gas limit: the dearest route fill before refunds and half of it. `creditGas` adds rows, for
@@ -365,7 +372,7 @@ new pool on a lender already measured needs no entry:
 - **What the rows leave out.** They were measured on one pool each, of wstETH/WETH on Ethereum and of USDT/USDC on BNB
   Chain: another pool's tokens, and the price contracts its lender reads, may cost more or less. A route costs less than
   its row where the pool pays it from its own tokens, which the front routes only where the pool's cheap fill is shut
-  or capped for it (its outflow cap used up).
+  or capped for it.
 
 How a size is classed and quoted:
 
@@ -548,6 +555,9 @@ desk it drops is quoted no more within one fetch. Once the list is older (the ur
 refused), `approvedDesks` rules, less the desks that list had left out: a failing url never brings a desk in. A list
 is refused whole where it names another chain, is above 64 KiB or 1,024 desks, names a bad address or no `updatedAt`,
 is stamped more than a minute ahead of the clock, or is older than the one held.
+
+Approving a desk means trusting the pools it binds to. A pool's creator chooses its price feed, and a feed that fails
+can make a fill revert after a good quote: the taker loses gas, never funds.
 
 | Field | Meaning |
 |---|---|
