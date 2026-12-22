@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -191,6 +192,61 @@ func TestAVenueIsReadAtItsOwnSlot(t *testing.T) {
 		mine := venue(testCellA, at)
 		read("ours with "+name, false, []map[string]any{mine})
 		read("ours with "+name+", then whole from the next url", true, []map[string]any{mine}, []map[string]any{ours})
+	}
+}
+
+// An entry that cannot be read, its stateOverride no object or an account of it named by no address, is the account's it
+// stands under: its key in the entries' shape, its quoteAddress in the venues'. Under the listing's desk contract or the
+// price contract it reads, the listing is not quoted, though another entry of the answer writes both whole. Under any
+// other name it costs the listing nothing.
+func TestAnUnreadableEntryIsTheAccountsItStandsUnder(t *testing.T) {
+	stranger, pc := common.HexToAddress("0x9999999999999999999999999999999999999999"), create3Child(testFront, 9)
+	account := func(slots map[common.Hash]common.Hash) map[string]any {
+		diff := map[string]string{}
+		for k, v := range slots {
+			diff[k.Hex()] = v.Hex()
+		}
+		return map[string]any{"stateDiff": diff, "balance": "0x0", "nonce": "0x1"}
+	}
+	whole := map[string]any{testCellA.Hex(): account(cellSlots(1235, false, 0)), pc.Hex(): account(printSlots)}
+	noAddress := map[string]any{"not-an-address": account(printSlots)}
+	for _, c := range []struct {
+		name     string
+		under    string
+		override any
+		quoted   bool
+	}{
+		{"the desk contract's, no object", testCellA.Hex(), "x", false},
+		{"the desk contract's in lower case, a list", strings.ToLower(testCellA.Hex()), []any{1}, false},
+		{"the desk contract's, an address that is none", testCellA.Hex(), noAddress, false},
+		{"the price contract's, no object", pc.Hex(), "x", false},
+		{"another maker's, no object", stranger.Hex(), "x", true},
+		{"another maker's, an address that is none", stranger.Hex(), noAddress, true},
+		{"nobody's, no object", "a", "x", true},
+	} {
+		for _, shape := range []string{"entries", "venues"} {
+			chain := printChain(false, false)
+			n := builderNode(t, chain, 1234)
+			slot := slotAfter(n.time)
+			st := newStateServer(t)
+			if shape == "entries" {
+				st.setEntries(slot, 1235, nil)
+				st.mu.Lock()
+				st.m["ours"], st.m[c.under] = map[string]any{"stateOverride": whole}, map[string]any{"stateOverride": c.override}
+				st.mu.Unlock()
+			} else {
+				ours, bad := venueJSON(testCellA, "0x4d3", slot, w1), venueJSON(testCellA, "0x4d3", slot, w1)
+				ours["stateOverride"], bad["quoteAddress"], bad["stateOverride"] = whole, c.under, c.override
+				st.setVenues(ours, bad)
+			}
+			cfg := printConfig(st.URL)
+			got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+			if c.quoted {
+				assert.NotEmpty(t, extraOf(t, got).Ladders[0], "%s, %s", shape, c.name)
+			} else {
+				unserved(t, got, shape+", "+c.name)
+			}
+		}
 	}
 }
 
