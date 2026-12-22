@@ -564,31 +564,12 @@ func keyless(t *testing.T, url string, err error) {
 	}
 }
 
-// A /state url that does not dial (one that does not parse, or a websocket url that does not connect) is logged by the
-// tracker as it starts, its userinfo and query left out of the url and of the error, and left out of the reads; the
-// urls that dial are read.
-func TestBuilderLogsAURLThatDoesNotDialWithoutItsKey(t *testing.T) {
-	chain := ethChain()
-	n := builderNode(t, chain, 1234)
-	good := newStateServer(t)
-	good.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	unparsed := "http://keyuser:keypass@127.0.0.1:port/v1/1/state?key=SECRETKEY"
-	cfg := ethConfig(good.URL)
-	cfg.Fronts[0].Titan.URLs = []string{unparsed, good.URL}
-	var logged []string
-	tr, err := newPoolTracker(cfg, n.client(), func(url string, err error) {
-		require.Error(t, err)
-		t.Logf("logged url=%s error=%v", url, err)
-		keyless(t, url, err)
-		logged = append(logged, url)
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"<a /state url that does not parse>"}, logged)
-	require.Len(t, tr.titan[cfg.Fronts[0].Address], 1, "the url that dialled")
-	tr.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
-	got, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
-	require.NoError(t, err)
-	assert.NotEmpty(t, extraOf(t, got).Ladders[0], "read from the url that dialled")
+// The tracker does not start on a /state url that does not parse, and its error does not name the url's key.
+func TestBuilderRefusesAURLThatDoesNotParseWithoutItsKey(t *testing.T) {
+	cfg := ethConfig("http://keyuser:keypass@127.0.0.1:port/v1/1/state?key=SECRETKEY")
+	_, err := NewPoolTracker(cfg, nil)
+	require.ErrorIs(t, err, ErrInvalidConfig)
+	keyless(t, "", err)
 }
 
 // Only the target block: a map is read only where its block is the head's next. One further ahead (a node a block or

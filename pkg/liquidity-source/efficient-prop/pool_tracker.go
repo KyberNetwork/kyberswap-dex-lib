@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -106,12 +107,11 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 		t.shared[f.Address] = &sharedAnswers{}
 		t.heads[f.Address] = &sharedHead{}
 		for _, url := range f.Titan.URLs {
-			// one url at a time, so each client keeps its url; a url that does not dial is logged as a failed one
-			// (its key left out) and left out of the reads
+			// one url at a time, so each client keeps its url. An http dial sends nothing and fails only on a url
+			// that does not parse, which validate refuses
 			c, err := rpc.DialOptions(context.Background(), url, rpc.WithHTTPClient(stateHTTP))
 			if err != nil {
-				t.stateFailed(shownURL(url), err)
-				continue
+				return nil, shownError(err)
 			}
 			t.titan[f.Address] = append(t.titan[f.Address], stateClient{url: shownURL(url), client: c, method: f.StateMethod})
 		}
@@ -201,10 +201,16 @@ var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 const maxShownError = 512
 
 // shownError is err as a log gives it: its text with every url in it shown as shownURL shows it. A failed HTTP call's
-// error names its request's url, query and username included (net/http hides only the password), and a url that does
-// not parse is named whole. A longer text than maxShownError is cut there: an error status's error holds the whole page.
+// error quotes its request's url, query and username included (net/http hides only the password). That url may hold
+// quotes and spaces, where urlInText stops, so it is replaced whole first, by the error's own URL field. A longer text
+// than maxShownError is cut there: an error status's error holds the whole page.
 func shownError(err error) error {
-	text := urlInText.ReplaceAllStringFunc(err.Error(), shownURL)
+	text := err.Error()
+	var urlErr *neturl.Error
+	if errors.As(err, &urlErr) {
+		text = strings.ReplaceAll(text, strconv.Quote(urlErr.URL), strconv.Quote(shownURL(urlErr.URL)))
+	}
+	text = urlInText.ReplaceAllStringFunc(text, shownURL)
 	if len(text) > maxShownError {
 		text = strings.ToValidUTF8(text[:maxShownError], "") + "..."
 	}
