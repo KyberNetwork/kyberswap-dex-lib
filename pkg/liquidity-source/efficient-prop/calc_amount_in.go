@@ -14,6 +14,11 @@ import (
 
 var _ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
 
+// partialFillMargin is the part of the largest input a side takes that a partial fill leaves out, one in this many: 100
+// parts per million. The door refuses an input a unit past what the side has left, so a leg planned at that size would
+// revert its route wherever its share of the route is rounded up. It holds no later hop that is paid more than planned.
+const partialFillMargin = 10_000
+
 // CanSwapFrom lists the tokens this listing can pay out when swapping from address.
 // Dark, empty, custody-starved (non-routed), and already-filled directions are omitted.
 func (s *PoolSimulator) CanSwapFrom(address string) []string {
@@ -47,7 +52,8 @@ func (s *PoolSimulator) canSwap(in int) bool {
 
 // CalcAmountIn is the exact-out inverse of CalcAmountOut: it returns the minimal TokenAmountIn for
 // which CalcAmountOut delivers at least TokenAmountOut, or a partial fill with
-// RemainingTokenAmountOut when liquidity or a swap limit caps the output. Every candidate input is
+// RemainingTokenAmountOut when liquidity or a swap limit caps the output, a margin under the most the
+// side takes (partialFillMargin). Every candidate input is
 // evaluated through the public CalcAmountOut entry so exact-in pricing, rounding, custody, limits,
 // staleness, and credit routing apply identically without duplicating curve.quote.
 func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
@@ -313,6 +319,32 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return hi, resBound, yBound, nil
 	}
 
+	// partial is the fill of a wanted output that the run of points from startIdx does not reach, xTop the most input
+	// it takes: the least input paying what the input a margin under xTop pays. Nil where the margin leaves no input
+	// of the run.
+	partial := func(startIdx int, xTop *uint256.Int) (*pool.CalcAmountInResult, error) {
+		var x, margin uint256.Int
+		margin.AddUint64(xTop, partialFillMargin-1) // both below 2^maxPointBits
+		margin.Div(&margin, uint256.NewInt(partialFillMargin))
+		x.Sub(xTop, &margin)
+		if x.Lt(&c.x[startIdx]) {
+			return nil, nil
+		}
+		res, y, err := quote(&x)
+		if err != nil {
+			return nil, err
+		}
+		endIdx := startIdx
+		for endIdx+1 < m && !c.x[endIdx+1].Gt(&x) {
+			endIdx++
+		}
+		xMin, rMin, yMin, err := minInputInRange(startIdx, endIdx, &x, res, &y, &y)
+		if err != nil {
+			return nil, err
+		}
+		return buildResult(&xMin, rMin, &yMin), nil
+	}
+
 	// Regime 1: custody points [0, c.from-1].
 	var (
 		hasCustody bool
@@ -438,24 +470,21 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 				}
 				return buildResult(&xMin, rMin, &yMin), nil
 			}
-			// Partial fill at the routed ladder's top (if it delivers more than custody).
+			// Partial fill under the routed ladder's top (if it delivers more than custody).
 			if !hasCustody || yTop.Gt(&custYMax) {
-				xMin, rMin, yMin, err := minInputInRange(c.from, m-1, &c.x[m-1], rTop, &yTop, &yTop)
-				if err != nil {
-					return nil, err
+				if res, err := partial(c.from, &c.x[m-1]); res != nil || err != nil {
+					return res, err
 				}
-				return buildResult(&xMin, rMin, &yMin), nil
 			}
 		}
 	}
 
-	// Partial fill at the custody ceiling.
+	// Partial fill under the custody ceiling.
 	if hasCustody {
-		xMin, rMin, yMin, err := minInputInRange(0, custHiIdx, &custXMax, custResMax, &custYMax, &custYMax)
-		if err != nil {
-			return nil, err
+		if res, err := partial(0, &custXMax); res != nil || err != nil {
+			return res, err
 		}
-		return buildResult(&xMin, rMin, &yMin), nil
+		return nil, ladder.ErrNoQuote
 	}
 	if custErr != nil {
 		return nil, custErr
