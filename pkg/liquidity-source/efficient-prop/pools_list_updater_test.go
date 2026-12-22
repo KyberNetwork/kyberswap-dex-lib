@@ -144,9 +144,8 @@ func TestListerListsOpenedDoors(t *testing.T) {
 	u, err := NewPoolsListUpdater(testConfig(), n.client())
 	require.NoError(t, err)
 
-	pools, meta, err := u.GetNewPools(context.Background(), nil)
+	pools, _, err := u.GetNewPools(context.Background(), nil)
 	require.NoError(t, err)
-	assert.Nil(t, meta)
 	require.Len(t, pools, 2)
 
 	for k, id := range []uint32{1, 4} {
@@ -187,6 +186,74 @@ func TestListerListsOpenedDoors(t *testing.T) {
 			assert.LessOrEqual(t, new(big.Int).SetBytes(c.data[4:]).Int64(), int64(scanBatch))
 		}
 	}
+}
+
+// A poll returns the doors the polls before it did not, which the metadata it hands on names, so a caller that asks
+// again until a poll returns nothing stops. A listing delisted and relisted is returned again, a door opened later once.
+func TestListerReturnsADoorOnce(t *testing.T) {
+	chain := testChain()
+	n := chain.node(t, 900)
+	u, err := NewPoolsListUpdater(testConfig(), n.client())
+	require.NoError(t, err)
+	var meta []byte
+	poll := func() []string {
+		t.Helper()
+		pools, next, err := u.GetNewPools(context.Background(), meta)
+		require.NoError(t, err)
+		meta = next
+		got := []string{}
+		for _, p := range pools {
+			got = append(got, p.Address)
+		}
+		return got
+	}
+	assert.Equal(t, []string{door(1), door(4)}, poll())
+	first := meta
+	assert.Empty(t, poll(), "both are listed already")
+	assert.Equal(t, first, meta, "nothing new, the same metadata")
+
+	live := chain.listings[4].view
+	chain.listings[4].view = retired(live)
+	assert.Empty(t, poll())
+	chain.listings[4].view = live
+	assert.Equal(t, []string{door(4)}, poll(), "relisted")
+
+	chain.listings[2].open = true
+	assert.Equal(t, []string{door(2)}, poll(), "opened since")
+	assert.Empty(t, poll())
+
+	meta = []byte("not a lister's metadata")
+	assert.Equal(t, []string{door(1), door(2), door(4)}, poll(), "metadata it cannot read names no door")
+}
+
+// A front a poll cannot read keeps the doors listed of it, so they are not returned again once it is read; a poll that
+// reads no front hands on the metadata it was given.
+func TestListerKeepsTheDoorsOfAFrontItCannotRead(t *testing.T) {
+	chain := testChain()
+	n := chain.node(t, 900)
+	cfg := testConfig()
+	other := cfg.Fronts[0]
+	other.Address = "0x5555555555555555555555555555555555555555"
+	cfg.Fronts = append(cfg.Fronts, other)
+	u, err := NewPoolsListUpdater(cfg, n.client())
+	require.NoError(t, err)
+	theirs := "0x6666666666666666666666666666666666666666"
+	given, err := json.Marshal(map[string][]string{other.Address: {theirs}})
+	require.NoError(t, err)
+
+	pools, meta, err := u.GetNewPools(context.Background(), given)
+	require.NoError(t, err)
+	assert.Len(t, pools, 2)
+	var listed map[string][]string
+	require.NoError(t, json.Unmarshal(meta, &listed))
+	assert.Equal(t, map[string][]string{hexutil.Encode(testFront[:]): {door(1), door(4)}, other.Address: {theirs}},
+		listed)
+
+	chain.factoryFront = testPoolB
+	pools, unread, err := u.GetNewPools(context.Background(), meta)
+	assert.Error(t, err)
+	assert.Empty(t, pools)
+	assert.Equal(t, meta, unread)
 }
 
 // A factory that serves another front lists nothing: its doors forward to that front.
