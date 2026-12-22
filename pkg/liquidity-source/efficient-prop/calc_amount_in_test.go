@@ -25,6 +25,33 @@ func calcIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int, li
 	})
 }
 
+// requirePartialLeavesRoom requires res, a partial fill of want selling WETH where top is the most the side takes, to
+// ask 100 parts per million under top and no less: a leg planned at it still fills where its share of the route is
+// rounded up by nearly that much.
+func requirePartialLeavesRoom(t *testing.T, sim *PoolSimulator, res *pool.CalcAmountInResult, want, top *big.Int,
+	limit pool.SwapLimitBig) {
+	t.Helper()
+	in := res.TokenAmountIn.Amount
+	ppm := func(n int64) *big.Int {
+		return new(big.Int).Div(new(big.Int).Mul(top, big.NewInt(n)), big.NewInt(1_000_000))
+	}
+	require.LessOrEqual(t, in.Cmp(ppm(999_900)), 0, "%s leaves no margin under %s", in, top)
+	require.GreaterOrEqual(t, in.Cmp(ppm(999_899)), 0, "%s leaves more than the margin under %s", in, top)
+
+	fwd, err := calc(sim, simWETH, simUSDC, in, limit)
+	require.NoError(t, err)
+	require.NotNil(t, res.RemainingTokenAmountOut)
+	assert.Equal(t, new(big.Int).Sub(want, fwd.TokenAmountOut.Amount), res.RemainingTokenAmountOut.Amount)
+
+	_, err = calc(sim, simWETH, simUSDC, roundedUp(in), limit)
+	require.NoError(t, err, "a leg of %s rounded up", in)
+}
+
+// roundedUp is a leg planned at amount that arrives just under 100 parts per million larger.
+func roundedUp(amount *big.Int) *big.Int {
+	return new(big.Int).Add(amount, new(big.Int).Div(amount, big.NewInt(10_001)))
+}
+
 func TestCanCalcAmountInRegistered(t *testing.T) {
 	_, ok := pool.CanCalcAmountIn[DexType]
 	assert.True(t, ok, "registering PoolSimulator exposes efficient-prop in pool.CanCalcAmountIn")
@@ -160,20 +187,30 @@ func TestCalcAmountInExactPointsChordsPartialsAndPlateaus(t *testing.T) {
 	assert.Equal(t, bi("1500000000000000016"), res.TokenAmountIn.Amount)
 	assert.Nil(t, res.RemainingTokenAmountOut)
 
-	// Past top of ladder (8991e6) -> partial fill at top, RemainingTokenAmountOut = want - 8991e6.
+	// Past top of ladder (8991e6 for 3e18) -> partial fill a margin under the top.
 	res, err = calcIn(sim, simWETH, simUSDC, big.NewInt(10000e6), nil)
 	require.NoError(t, err)
-	assert.Equal(t, big.NewInt(3e18), res.TokenAmountIn.Amount)
-	require.NotNil(t, res.RemainingTokenAmountOut)
-	assert.Equal(t, big.NewInt(1009e6), res.RemainingTokenAmountOut.Amount)
+	requirePartialLeavesRoom(t, sim, res, big.NewInt(10000e6), big.NewInt(3e18), nil)
 
 	// Huge amountOut (> 2^256) -> still partial fill cleanly without overflow.
 	huge := new(big.Int).Lsh(big.NewInt(1), 260)
 	res, err = calcIn(sim, simWETH, simUSDC, huge, nil)
 	require.NoError(t, err)
+	requirePartialLeavesRoom(t, sim, res, huge, big.NewInt(3e18), nil)
+
+	// All of the top's output, and no more, is no partial fill: the top itself.
+	res, err = calcIn(sim, simWETH, simUSDC, big.NewInt(8991e6), nil)
+	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(3e18), res.TokenAmountIn.Amount)
-	require.NotNil(t, res.RemainingTokenAmountOut)
-	assert.Equal(t, new(big.Int).Sub(huge, big.NewInt(8991e6)), res.RemainingTokenAmountOut.Amount)
+	assert.Nil(t, res.RemainingTokenAmountOut)
+
+	// A side sampled at one size has none the margin leaves: it pays that size's output, and no part of a larger one.
+	oneSize := mustSim(t, [2][]Point{{pt(1e18, 3000e6)}, nil})
+	res, err = calcIn(oneSize, simWETH, simUSDC, big.NewInt(3000e6), nil)
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(1e18), res.TokenAmountIn.Amount)
+	_, err = calcIn(oneSize, simWETH, simUSDC, big.NewInt(5000e6), nil)
+	assert.ErrorIs(t, err, ladder.ErrNoQuote)
 
 	// Convex/flat spans (!chord): must jump to x[k] since x[k]-1 only pays y[k-1].
 	convex := mustSim(t, [2][]Point{{pt(100, 100), pt(200, 190), pt(300, 300), pt(400, 390)}, nil})
@@ -211,6 +248,8 @@ func TestCalcAmountInExactPointsChordsPartialsAndPlateaus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filled, fwd.TokenAmountOut.Amount)
 	assert.LessOrEqual(t, filled.Cmp(big.NewInt(4000e6)), 0)
+	_, err = calc(capped, simWETH, simUSDC, roundedUp(res.TokenAmountIn.Amount), nil)
+	require.NoError(t, err, "a leg rounded up stays within the custody")
 	// Asking for filled again leaves no remaining.
 	res2, err := calcIn(capped, simWETH, simUSDC, filled, nil)
 	require.NoError(t, err)
@@ -269,7 +308,25 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, fwd.TokenAmountOut.Amount.Cmp(big.NewInt(8000e6)), 0)
 
-	// Touched poolKey (poolOpen - 1): routed points are forbidden, so 8000e6 partially fills at custody top (3000e6).
+	// Past the routed top (8991e6 for 3e18): a routed partial fill, a margin under it.
+	res, err = calcIn(sim, simWETH, simUSDC, big.NewInt(10000e6), inv)
+	require.NoError(t, err)
+	requirePartialLeavesRoom(t, sim, res, big.NewInt(10000e6), big.NewInt(3e18), inv)
+	assert.Equal(t, SwapInfo{Routed: true, GasLimit: 1_400_000}, res.SwapInfo)
+
+	// A route sampled at one size (3e18) quotes nothing under it: the partial fill is the custody's, whose top is 2e18.
+	pOnce := creditPool(t, 3, nil)
+	pOnce.Reserves = entity.PoolReserves{"100000000000000000000", "7000000000"}
+	onceSim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: pOnce})
+	require.NoError(t, err)
+	onceInv := sharedLimit(onceSim)
+	res, err = calcIn(onceSim, simWETH, simUSDC, big.NewInt(10000e6), onceInv)
+	require.NoError(t, err)
+	requirePartialLeavesRoom(t, onceSim, res, big.NewInt(10000e6), big.NewInt(2e18), onceInv)
+	assert.Equal(t, SwapInfo{}, res.SwapInfo)
+
+	// Touched poolKey (poolOpen - 1): routed points are forbidden, so 8000e6 partially fills a margin under the custody
+	// top (3000e6 for 1e18).
 	touchedInv := invFromBig(map[string]*big.Int{
 		sim.limitKey(0): bi("100000000000000000000"),
 		sim.limitKey(1): big.NewInt(3000e6),
@@ -277,11 +334,9 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	})
 	res, err = calcIn(sim, simWETH, simUSDC, big.NewInt(8000e6), touchedInv)
 	require.NoError(t, err)
-	assert.Equal(t, big.NewInt(1e18), res.TokenAmountIn.Amount)
+	requirePartialLeavesRoom(t, sim, res, big.NewInt(8000e6), big.NewInt(1e18), touchedInv)
 	assert.Equal(t, int64(171_000), res.Gas)
 	assert.Equal(t, SwapInfo{}, res.SwapInfo)
-	require.NotNil(t, res.RemainingTokenAmountOut)
-	assert.Equal(t, big.NewInt(5000e6), res.RemainingTokenAmountOut.Amount)
 
 	// Depleted custody (100e6 < 300e6 first point) with untouched poolKey: falls through to routed x[2]=2e18.
 	pLow := creditPool(t, 2, nil)
