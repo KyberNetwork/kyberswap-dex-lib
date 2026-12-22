@@ -393,7 +393,13 @@ func (t *PoolTracker) GetNewPoolState(
 	// and classes); a listing of an asset-module pair (a tokenized stock's), whose fill also runs its module's checks,
 	// which no class figure holds, requires its own figures alone (a credit listing's are its credit entry's)
 	if v.CreditMode == 0 && extra.Gas == nil {
-		_, _, ok := gasOfClass(t.cfg.ChainID, extra.PoolCodeVersion, builder, extra.Past)
+		// a refresh no /state answer covers asks the pool nothing, its code's version included, and quotes nothing: the
+		// listing is told from one whose class has no figure (idle, below) by the current build's version
+		version := extra.PoolCodeVersion
+		if version == 0 && builder && !mapped {
+			version = poolCodeVersionCurrent
+		}
+		_, _, ok := gasOfClass(t.cfg.ChainID, version, builder, extra.Past)
 		quoted = quoted && ok && (v.PairWord == nil || v.PairWord.Bit(pairAssetBit) == 0)
 	}
 	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its tip
