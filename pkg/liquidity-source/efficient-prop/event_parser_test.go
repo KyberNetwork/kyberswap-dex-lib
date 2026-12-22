@@ -57,6 +57,36 @@ func TestTrackerSchedulesARefreshEverySecond(t *testing.T) {
 	assert.Equal(t, int64(1001), at(1000, 1001))
 }
 
+// A chain that makes a block only when a transaction comes (Arbitrum One, Robinhood Chain), or a node that is behind,
+// leaves the head's second behind the clock. The refresh after one that read such a head is asked for its interval after
+// that read, not at once again and again; a head read within the interval keeps the schedule by its block's second.
+func TestTrackerPacesARefreshOfAnOldHead(t *testing.T) {
+	n := trackedChain().node(t, 1234)
+	p := listed(t, n)
+	unapproved := testConfig()
+	unapproved.ApprovedDesks = nil
+	for _, c := range []struct {
+		name     string
+		cfg      *Config
+		age, due int64
+	}{
+		{"the head's second", testConfig(), 0, 1},
+		{"a second behind", testConfig(), 1, 1},
+		{"two seconds behind", testConfig(), 2, 3},
+		{"half a minute behind", testConfig(), 30, 31},
+		{"idle, four seconds behind", unapproved, 4, 5},
+		{"idle, half a minute behind", unapproved, 30, 35},
+	} {
+		tr, err := NewPoolTracker(c.cfg, n.client())
+		require.NoError(t, err)
+		tr.now = func() time.Time { return time.Unix(int64(n.time)+c.age, 0) }
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		require.Equal(t, c.cfg == unapproved, extraOf(t, got).Idle, c.name)
+		assert.Equal(t, int64(n.time)+c.due, tr.NextUpdateAt(got), c.name)
+	}
+}
+
 // The parser maps each front log naming a listing to that listing's door, computed from the configured factory and
 // the door codehash it answers, as the factory computes it; other logs of the front, and logs of another front, map to
 // nothing.
