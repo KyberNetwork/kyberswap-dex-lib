@@ -435,7 +435,8 @@ failure is logged once a minute at most, and no refresh waits for the fetch), an
 at most `approvedDesksMaxAge` old (seconds, 600 by default), so a desk it drops is quoted no more within one fetch. Once
 the list is older (the url failing, or answering a list that is refused), `approvedDesks` rules, less the desks that
 list had left out: a failing url never brings a desk in. A list is refused whole where it names another chain, is above
-64 KiB or 1,024 desks, names a bad address or no `updatedAt`, or is older than the one held.
+64 KiB or 1,024 desks, names a bad address or no `updatedAt`, is stamped more than a minute ahead of the clock, or is
+older than the one held.
 
 | Field | Meaning |
 |---|---|
