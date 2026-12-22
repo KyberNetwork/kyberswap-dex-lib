@@ -1083,7 +1083,7 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 // contracts. Where the probe named the head (hd) and an earlier head named the listing's binding (hint), all of it is
 // asked in one batch pinned to the probed head, the hinted desk's words and the hinted source ids' entries with it
 // (readFactsAhead), and only what moved is read again. cacheable is whether the head the doorView named is the one
-// probed: its facts are then the cache's at hd's hash.
+// probed and the node answered every word: its facts are then the cache's at hd's hash.
 func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticExtra, front common.Address, hd headID,
 	probed bool, hint *factsHint) (bf *builderFacts, cacheable bool, err error) {
 	bf = &builderFacts{}
@@ -1191,15 +1191,19 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 	if facts[2].Error == nil && len(live) == common.HashLength {
 		bf.live = new(big.Int).SetBytes(live)
 	}
-	return bf, cacheable, nil
+	// a word the node refused is no fact of the head: the next refresh at it asks again
+	return bf, cacheable && !slices.ContainsFunc(facts, refusedRead), nil
 }
+
+// refusedRead is whether the node answered a batch's element with an error.
+func refusedRead(e rpc.BatchElem) bool { return e.Error != nil }
 
 // readFactsAhead is readBuilderFacts in one batch pinned to block, the head the probe named: one multicall of the
 // listing's doorView, the head's second, the front's clock, the slot rule's read of the hinted desk and the front's
 // words of the listing's source ids, its live source and each hinted id's entry (extSloads), beside the desk word and
 // the listing's quote and firm words of the hinted desk and pair slot. done is whether the doorView names the hinted
-// desk and pair slot and the front answered its words: else the caller reads the slots, the desk's words and the
-// front's words again, with bf's doorView, block and multicall set.
+// desk and pair slot and the front and the node answered every word: else the caller reads the slots, the desk's
+// words and the front's words again, with bf's doorView, block and multicall set.
 func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExtra, front common.Address,
 	block *big.Int, multicall common.Address, hint *factsHint, bf *builderFacts) (done bool, err error) {
 	rule, err := t.slotRule(ctx, f)
@@ -1264,7 +1268,8 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 		bf.atOK = true
 	}
 	got, _ := unpackWords(rets[3])
-	if !bf.atOK || bf.at.View.Desk != hint.desk || bf.at.View.WordIndex != hint.wordIndex || len(got) != len(words) {
+	if !bf.atOK || bf.at.View.Desk != hint.desk || bf.at.View.WordIndex != hint.wordIndex || len(got) != len(words) ||
+		slices.ContainsFunc(batch, refusedRead) {
 		return false, nil
 	}
 	bf.headTime = unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", rets[1])

@@ -415,13 +415,15 @@ func (t *PoolTracker) GetNewPoolState(
 	door := common.HexToAddress(p.Address)
 	front := common.HexToAddress(staticExtra.Front)
 	var lanes []common.Address
+	// a word the node refused leaves the listing not quoted, and nothing of this refresh is held for the next
+	unread := false
 	if quoted && printed(v.Scopes) {
 		if ok, held, set := h.ce.getSources(); set {
 			quoted, lanes = ok, held
-		} else if quoted, lanes, err = t.sourcesApproved(ctx, front, staticExtra.Listing, block, h.sourceIds,
+		} else if quoted, lanes, unread, err = t.sourcesApproved(ctx, front, staticExtra.Listing, block, h.sourceIds,
 			h.entries); err != nil {
 			return p, err
-		} else {
+		} else if !unread {
 			h.ce.setSources(quoted, lanes)
 		}
 		// a builder build's sources are price contracts, never guarded: a listing bound to a guarded entry there is
@@ -461,6 +463,7 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 	}
+	unread = unread || s.unread
 	// a node that ran the pinned read outside the target block gave no sample of it
 	if s.unplaced {
 		quoted = false
@@ -579,7 +582,7 @@ func (t *PoolTracker) GetNewPoolState(
 	// the state's age runs from its block, not from the end of the reads
 	p.Timestamp = int64(s.time)
 	// kept under the head's hash and the override's bytes, for a refresh that finds both again
-	if builder && h.ce != nil {
+	if builder && h.ce != nil && !unread {
 		if approved, err := t.deskApproved(ctx, f, v.Desk); err == nil {
 			h.ce.setPriced(h.key, &pricedOut{extra: p.Extra, reserves: slices.Clone(p.Reserves),
 				blockNumber: p.BlockNumber, timestamp: p.Timestamp, desk: v.Desk, approved: approved})
@@ -845,6 +848,8 @@ type pinned struct {
 	// unplaced: the read was to run in a block override's block (a /state answer's target block), and its block's
 	// time or number was another
 	unplaced bool
+	// unread: the node refused the implementation or the session word
+	unread bool
 }
 
 // probe reads the block's time, and on a block-count clock BaseTime's milliseconds, each guarded source's lane's hold
@@ -944,7 +949,8 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	if session && !failed(sesAt) && len(ses) == common.HashLength {
 		s.session = new(big.Int).SetBytes(ses)
 	}
-	if fixed == nil && ce != nil && !failed(implAt) && !failed(sesAt) {
+	s.unread = failed(implAt) || failed(sesAt)
+	if fixed == nil && ce != nil && !s.unread {
 		ce.setFixed(&probeFixed{quoted: quoted, session: session, ctl: ctl, impl: impl, ses: ses})
 	}
 	if rets == nil {
@@ -1027,14 +1033,15 @@ func (t *PoolTracker) ends(v DoorView, s pinned, c frontClock) (ends [2]uint64) 
 // the guarded entries among them, whose holds the window samples (window). Any source answers the front's call as it
 // likes, so the door's quote, sampled by an eth_call, is what a fill pays only on a source trusted to answer every call
 // alike. With no source approved nothing is read. A listing bound to none, one whose ids or entries the node does not
-// answer, or one bound to a source not approved, is not quoted; a transport failure fails the refresh. ids is the
-// listing's source ids word where the refresh has read it at block already (nil: it is read here), and entries the
-// entries of source ids it has read at block already, by id (an id not in it is read here).
+// answer (unread), or one bound to a source not approved, is not quoted; a transport failure fails the refresh. ids
+// is the listing's source ids word where the refresh has read it at block already (nil: it is read here), and entries
+// the entries of source ids it has read at block already, by id (an id not in it is read here).
 func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address, listing uint32,
-	block *big.Int, ids *big.Int, entries map[uint32]*big.Int) (approved bool, lanes []common.Address, err error) {
+	block *big.Int, ids *big.Int, entries map[uint32]*big.Int) (approved bool, lanes []common.Address, unread bool,
+	err error) {
 	f := t.cfg.front(hexutil.Encode(front[:]))
 	if f == nil || len(f.ApprovedSources) == 0 {
-		return false, nil, nil
+		return false, nil, false, nil
 	}
 	read := func(slots []common.Hash) ([]*big.Int, error) {
 		words := make([]hexutil.Bytes, len(slots))
@@ -1058,13 +1065,13 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	if ids == nil {
 		words, err := read([]common.Hash{sourceIdsSlot(listing)})
 		if err != nil || words[0] == nil {
-			return false, nil, err
+			return false, nil, true, err
 		}
 		ids = words[0]
 	}
 	primary, backup := uint32(bits(ids, 0, 32)), uint32(bits(ids, 32, 32))
 	if primary == 0 {
-		return false, nil, nil
+		return false, nil, false, nil
 	}
 	bound := []uint32{primary}
 	if backup != 0 {
@@ -1083,7 +1090,7 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	if len(slots) > 0 {
 		read, err := read(slots)
 		if err != nil {
-			return false, nil, err
+			return false, nil, true, err
 		}
 		for k, e := range read {
 			got[at[k]] = e
@@ -1091,13 +1098,13 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	}
 	for _, e := range got {
 		if e == nil || !f.approves(common.BigToAddress(e)) {
-			return false, nil, nil
+			return false, nil, e == nil, nil
 		}
 		if lane := common.BigToAddress(e); e.Bit(entryGuardBit) == 1 && !slices.Contains(lanes, lane) {
 			lanes = append(lanes, lane)
 		}
 	}
-	return true, lanes, nil
+	return true, lanes, false, nil
 }
 
 // pairAssetBit is the pair word's bit of an asset-module pair, whose every fill runs its module's checks.
