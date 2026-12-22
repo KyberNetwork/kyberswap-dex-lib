@@ -493,8 +493,8 @@ func sharedLimit(sims ...*PoolSimulator) pool.SwapLimitBig {
 }
 
 // A credit route is quoted only on a pool no fill of the route has touched, past the pool's balance, and once taken
-// closes the pool to every listing of it in that route: the route borrows, after which the pool's cheap fills of the
-// borrowed token are refused and its mode-2 bids route. A credit listing's custody fills share the pool's limit with
+// closes the pool to every listing of it in that route: the route moves the custody and the debt every one of them fills
+// from. A credit listing's custody fills share the pool's limit with
 // its other listings, as any listing's do: the custody's last point, never the route's reach.
 // A route pays past the pool's balance, which the token limit never holds it to, while custody fills of the pool's
 // listings share that balance. A second swap on the source after a route is the route finder's to refuse.
@@ -637,7 +637,8 @@ func TestCreditRouteWithNoFigureIsNotQuoted(t *testing.T) {
 
 // A pair that may borrow at more than one lending venue: the front's plan tells a route from a custody fill and nothing
 // of the venue, so a route is charged the cheaper venue's fill (the configured route figure, never above a route's
-// gas) and carries the dearer venue's gas limit beside it, where the config states one. A custody fill carries none.
+// gas) and carries the dearer venue's gas limit beside it, where the config states one. A size quoted inside the custody
+// carries it too: the front classes a fill as it lands, and another fill may have taken the custody first.
 func TestCreditRouteIsChargedTheCheaperVenueAndCarriesTheDearersLimit(t *testing.T) {
 	cl := testCredit
 	cl.RouteLimitBaseIn = 1_400_000
@@ -658,7 +659,8 @@ func TestCreditRouteIsChargedTheCheaperVenueAndCarriesTheDearersLimit(t *testing
 	assert.Equal(t, SwapInfo{Routed: true, GasLimit: 1_400_000}, res.SwapInfo)
 	res, err = calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
 	require.NoError(t, err)
-	assert.Equal(t, SwapInfo{}, res.SwapInfo, "a custody fill")
+	assert.Equal(t, int64(171_000), res.Gas, "the custody's charge")
+	assert.Equal(t, SwapInfo{GasLimit: 1_400_000}, res.SwapInfo, "the route's limit")
 
 	low := [2]int64{610_500, 0}
 	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: creditPool(t, 2, func(e *Extra) { e.Credit.Limit = &low })})

@@ -248,33 +248,52 @@ func TestEventParserMapsADesksCellToAListingRelistedLater(t *testing.T) {
 	assert.Equal(t, []types.Log{push}, got[door(1)])
 }
 
-// A listing reserved after the parser learned makes it learn again: the reservation's log marks what it learned stale,
-// so the next post of a desk it already knows reaches the new listing's door too.
-func TestEventParserLearnsAgainAfterAReservation(t *testing.T) {
+// Anyone may open a desk, reserve a listing, bind it to a desk of their own and change its source: none of those logs
+// makes the parser learn again. The listing bound to an approved desk does, and so does a learned one bound elsewhere.
+func TestEventParserLearnsNothingFromAStrangersLogs(t *testing.T) {
+	const stranger = 66
 	chain := testChain()
 	chain.listings[1].view.Desk = 7
 	n := chain.node(t, 900)
 	p := NewPoolFactory(testConfig(), n.client())
-	push := types.Log{Address: storageCellA, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+	push := types.Log{Address: storageCellA, Topics: []common.Hash{topicDeskPush}}
 	got, err := p.Decode(context.Background(), []types.Log{push})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(1): {push}}, got)
 
-	// listing 5 reserved on desk 7, at a pair slot of its own
+	// listing 5, reserved and bound to a stranger's desk at a pair slot of its own
 	v := testView(testPoolA)
-	v.Desk, v.WordIndex = 7, 4
+	v.Desk, v.WordIndex = stranger, 4
 	chain.listings[5] = &fakeListing{view: v}
-	reserved := types.Log{Address: testFront,
-		Topics: []common.Hash{frontABI.Events["PoolReserved"].ID, id(1), id(5)}}
-	got, err = p.Decode(context.Background(), []types.Log{reserved, push})
+	frontLog := func(event string, topics ...common.Hash) types.Log {
+		return types.Log{Address: testFront, Topics: append([]common.Hash{frontABI.Events[event].ID}, topics...)}
+	}
+	before := len(n.calls())
+	for _, theirs := range []types.Log{frontLog("DeskOpened", id(stranger), common.Hash{}),
+		frontLog("PoolReserved", id(1), id(5)), frontLog("ListingBound", id(5), id(stranger)), sourceSet(5, 1)} {
+		got, err = p.Decode(context.Background(), []types.Log{theirs, push})
+		require.NoError(t, err)
+		assert.Equal(t, []types.Log{push}, got[door(1)])
+	}
+	assert.Equal(t, before, len(n.calls()), "a stranger's logs make the parser learn again")
+
+	chain.listings[5].view.Desk = 7
+	bound := frontLog("ListingBound", id(5), id(7))
+	got, err = p.Decode(context.Background(), []types.Log{bound, push})
 	require.NoError(t, err)
-	assert.Equal(t, []types.Log{reserved, push}, got[door(5)], "the new listing's door")
+	assert.Equal(t, []types.Log{bound, push}, got[door(5)], "the new listing's door")
+	assert.Equal(t, []types.Log{push}, got[door(1)])
+
+	chain.listings[5].view.Desk = stranger
+	left := frontLog("ListingBound", id(5), id(stranger))
+	got, err = p.Decode(context.Background(), []types.Log{left, push})
+	require.NoError(t, err)
+	assert.Equal(t, []types.Log{left}, got[door(5)], "the desk's posts reach it no more")
 	assert.Equal(t, []types.Log{push}, got[door(1)])
 }
 
-// Anyone may open a desk on the front, reserve a listing, bind it and change its source, so a batch may hold any number
-// of those logs, each followed by one that asks what the parser learned. The batch learns the fronts once, and every
-// log of it still reaches its doors.
+// A batch may hold any number of logs that rebind a listing or change its source, each followed by one that asks what the
+// parser learned. The batch learns the fronts once, and every log of it still reaches its doors.
 func TestEventParserLearnsOnceABatch(t *testing.T) {
 	storage := testChain()
 	storage.listings[1].view.Desk, storage.listings[4].view.Desk = 7, 7

@@ -48,12 +48,13 @@ type forkCheck struct {
 // EFFICIENT_PROP_SOURCES the front's approved price
 // sources (a comma list; default none, so a listing that reads a source quotes nothing), EFFICIENT_PROP_IMPLEMENTATIONS
 // the front's listed implementations (a comma list; default the one its proxy runs at the head),
-// EFFICIENT_PROP_CREDIT_LISTINGS the front's credit listings (the config's JSON list; default none, so a listing that
-// borrows on fill quotes nothing), EFFICIENT_PROP_LISTING_GAS the listings' own gas (the config's JSON list; default
-// none, so no listing is quoted: no class figure is measured), and EFFICIENT_PROP_OUT a file the checks are written to. Each pool's meta must name
-// its door's front and listing, and, on a listing with no credit mode, the front must name the listing's pool
-// (payPoolOf), so the adapter takes the paid entry whose gas is declared; a credit listing's adapter takes the pull,
-// whatever payPoolOf answers, the entry its creditListings figures are measured on.
+// EFFICIENT_PROP_CREDIT_LISTINGS the front's credit listings (the config's JSON list; default none: one that borrows on
+// fill is then charged by its pool's lenders, and quotes nothing where they have no row), EFFICIENT_PROP_LISTING_GAS the
+// listings' own gas (the config's JSON list; default none: each is then charged its class's figure, and quotes nothing
+// where that is not measured), and EFFICIENT_PROP_OUT a file the checks are written to. Each pool's meta must name its
+// door's front and listing, and, on a listing with no credit mode, the front must name the listing's pool (payPoolOf), so
+// the adapter takes the paid entry whose gas is declared. An older front build names none for a listing with a credit
+// mode, and the adapter then takes the pull, so there its answer is logged alone.
 //
 // EFFICIENT_PROP_STATE names a file of refreshed pools. Where it holds an earlier run's, their simulators are first
 // priced against the door now (gapToNow): with no refresh trigger logged since, never over it; after a post or a
@@ -244,9 +245,8 @@ func forkImplementation(front string) common.Address {
 }
 
 // checkMeta checks the pool's meta against the chain: the door answers its front and listing, and, on a listing with
-// no credit mode, the front names the listing's pool (payPoolOf), the paid entry the declared gas was measured on. A
-// listing with a credit mode fills by the pull whatever payPoolOf answers (the adapter reads the mode), so its answer
-// is logged alone.
+// no credit mode, the front names the listing's pool (payPoolOf), the paid entry the declared gas was measured on. An
+// older front build names none for a listing with a credit mode, so there its answer is logged alone.
 func (f *forkRun) checkMeta(p entity.Pool, se StaticExtra) {
 	t := f.t
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})

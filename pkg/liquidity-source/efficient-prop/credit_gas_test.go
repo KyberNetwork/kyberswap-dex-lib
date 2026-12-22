@@ -28,8 +28,8 @@ func lentBy(c *fakeChain, lenders ...fakeLender) {
 	c.lenders = map[common.Address][]fakeLender{testPoolA: lenders}
 }
 
-// chargedByLender checks p's state: quoted inside the custody at custody, and where route is not 0 routed too, at route
-// with the gas limit limit.
+// chargedByLender checks p's state: quoted inside the custody at custody, and where route is not 0 routed too, at route,
+// each size with the gas limit limit.
 func chargedByLender(t *testing.T, p entity.Pool, custody, route, limit int64) {
 	t.Helper()
 	e := extraOf(t, p)
@@ -46,7 +46,7 @@ func chargedByLender(t *testing.T, p entity.Pool, custody, route, limit int64) {
 	res, err := calc(sim, simWETH, simUSDC, bid[0][0].ToBig(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, custody, res.Gas)
-	assert.Equal(t, SwapInfo{}, res.SwapInfo)
+	assert.Equal(t, SwapInfo{GasLimit: limit}, res.SwapInfo, "the front may route it as it lands")
 	if route == 0 {
 		assert.Nil(t, e.Credit.Limit)
 		return
@@ -60,7 +60,8 @@ func chargedByLender(t *testing.T, p entity.Pool, custody, route, limit int64) {
 }
 
 // A listing with a credit mode its front's config does not name is charged by its pool's lenders, as the pool answers
-// them in the head read: the ones of its own two tokens, each by its kind's row. The least route is charged and the most
+// them in the head read: the ones of its own two tokens a route can draw on (live, not fenced, not in bad debt), each by
+// its kind's row. The least route is charged and the most
 // limit carried, since the front's plan does not say which lender the pool draws on. Where one of them was never
 // measured, or the pool's answers are not whole, it is quoted inside the custody alone. A route no row holds (credit
 // mode 3, an asset-module pair, a pair past the hook pair, a version with no row) leaves it idle, as before.
@@ -73,6 +74,11 @@ func TestAnUnnamedCreditListingIsChargedByItsPoolsLenders(t *testing.T) {
 	count, whole := packOut(fakePoolABI, "venueCount", big.NewInt(1)), venus.info()
 	wide := slices.Clone(whole)
 	wide[2*32+30] = 1 // the collateral's index, a byte, with a bit above it
+	flagged := func(l fakeLender, flags byte) []byte {
+		ret := l.info()
+		ret[5*32+31] = flags
+		return ret
+	}
 	longer := func(ret []byte) []byte { return append(slices.Clone(ret), make([]byte, 32)...) }
 	view := func(set func(*DoorView)) func(*fakeChain) { return func(c *fakeChain) { set(&c.listings[1].view) } }
 	six := func(c *fakeChain) { c.poolCodeVersion = 6 }
@@ -89,6 +95,14 @@ func TestAnUnnamedCreditListingIsChargedByItsPoolsLenders(t *testing.T) {
 		{"two", rows, []fakeLender{venus, aave}, as, 131_000, 700_000, 1_900_000},
 		{"eight", rows, slices.Repeat([]fakeLender{venus}, 8), as, 131_000, 900_000, 1_600_000},
 		{"another pair's beside it", rows, []fakeLender{{0, 2, 3}, venus, {2, 1, 3}}, as, 131_000, 900_000, 1_600_000},
+		{"a retired one beside it", rows, []fakeLender{venus, moolah}, answer("venueInfo1", flagged(moolah, 0)), 131_000,
+			900_000, 1_600_000},
+		{"a fenced one beside it", rows, []fakeLender{venus, moolah}, answer("venueInfo1", flagged(moolah, 1|2)), 131_000,
+			900_000, 1_600_000},
+		{"one in bad debt beside it", rows, []fakeLender{venus, moolah}, answer("venueInfo1", flagged(moolah, 1|64)),
+			131_000, 900_000, 1_600_000},
+		{"a fenced one with a cheaper route beside it", rows, []fakeLender{venus, aave},
+			answer("venueInfo1", flagged(aave, 1|2)), 131_000, 900_000, 1_600_000},
 		{"credit mode 1", rows, []fakeLender{venus}, view(func(v *DoorView) { v.CreditMode = 1 }), 131_000, 900_000,
 			1_600_000},
 		{"approved hooks", []string{lenderRows, threeHooks}, []fakeLender{venus},
@@ -101,6 +115,7 @@ func TestAnUnnamedCreditListingIsChargedByItsPoolsLenders(t *testing.T) {
 		{"one of two never measured", rows, []fakeLender{venus, moolah}, as, 131_000, 0, 0},
 		{"another pair's alone", rows, []fakeLender{{0, 2, 2}}, as, 131_000, 0, 0},
 		{"none", rows, nil, as, 131_000, 0, 0},
+		{"a fenced one alone", rows, []fakeLender{venus}, answer("venueInfo0", flagged(venus, 1|2)), 131_000, 0, 0},
 		{"nine", rows, slices.Repeat([]fakeLender{venus}, 9), as, 131_000, 0, 0},
 		{"venueCount reverts", rows, []fakeLender{venus}, answer("venueCount", nil), 131_000, 0, 0},
 		{"venueCount answers a word too many", rows, []fakeLender{venus}, answer("venueCount", longer(count)), 131_000, 0, 0},

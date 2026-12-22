@@ -56,11 +56,12 @@ var noWordSelector = hexutil.Encode(crypto.Keccak256([]byte("NoWord()"))[:4])
 //
 // The fills go through the front's own named entry (swapSender, which the adapter calls on a listing the front names
 // no pool for, and which pays what its paid entry pays on any other). A listing with a
-// credit mode is quoted only where EFFICIENT_PROP_CREDIT_LISTINGS names it (the config's JSON list, as every fork
+// credit mode is quoted where EFFICIENT_PROP_CREDIT_LISTINGS names it, or its pool's lenders each have a gas row (the
+// config's JSON list, as every fork
 // test takes it: forkFront): then each side's first size is filled, and its first routed size too
 // where the side steps from custody to the route, each paying the state's output; a side its pool fills no size of
-// (a route its pool's credit path leaves off) has no ladder, and the door refuses there. One not named is checked to
-// have no ladder and left out of the rest. EFFICIENT_PROP_LISTING_GAS names listings' own gas (the config's JSON list).
+// (a route its pool's credit path leaves off) has no ladder, and the door refuses there. One with neither is checked
+// to have no ladder and left out of the rest. EFFICIENT_PROP_LISTING_GAS names listings' own gas (the config's JSON list).
 //
 //	EFFICIENT_PROP_RPC=<fork> EFFICIENT_PROP_FRONT=<front> EFFICIENT_PROP_FACTORY=<door factory> \
 //	  EFFICIENT_PROP_CELL_CODEHASH=<the front's CELL_CODEHASH> EFFICIENT_PROP_SOURCES=<approved sources> \
@@ -106,16 +107,17 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 		size *big.Int
 	}
 	var fills []filled
-	// a listing with a credit mode the config does not name is not quoted, and is left out of the rest
+	// a listing with a credit mode and no gas figure, the config's or its pool's lenders', is idle, and is left out of
+	// the rest
 	b.step("set")
 	quoted := pools[:0:0]
 	for _, p := range pools {
 		q, _ := b.refresh(b.cfg, p)
 		e := b.extra(q)
-		if e.CreditMode != 0 && b.cfg.Fronts[0].creditListing(b.static(p).Listing) == nil {
-			require.Empty(t, e.ladders()[0], "%s: a credit listing the config does not name is quoted", p.Address)
-			require.Empty(t, e.ladders()[1], "%s: a credit listing the config does not name is quoted", p.Address)
-			t.Logf("%s: listing %d has credit mode %d and no configured figures: not quoted", p.Address,
+		if e.CreditMode != 0 && e.Idle {
+			require.Empty(t, e.ladders()[0], "%s: an idle credit listing is quoted", p.Address)
+			require.Empty(t, e.ladders()[1], "%s: an idle credit listing is quoted", p.Address)
+			t.Logf("%s: listing %d has credit mode %d and no gas figures: not quoted", p.Address,
 				b.static(p).Listing, e.CreditMode)
 			continue
 		}

@@ -273,11 +273,11 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
 
-	// Inside custody (1500e6 USDC): custody gas, Routed=false.
+	// Inside custody (1500e6 USDC): custody gas, Routed=false, the route's limit.
 	res, err := calcIn(sim, simWETH, simUSDC, big.NewInt(1500e6), nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(171_000), res.Gas)
-	assert.Equal(t, SwapInfo{}, res.SwapInfo)
+	assert.Equal(t, SwapInfo{GasLimit: 1_400_000}, res.SwapInfo)
 	assert.Nil(t, res.RemainingTokenAmountOut)
 
 	// Across ErrCreditStep (4000e6 USDC, between 3000e6 custody top and 5997e6 first routed):
