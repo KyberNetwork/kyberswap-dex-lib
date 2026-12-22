@@ -107,7 +107,7 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 		for _, url := range f.Titan.URLs {
 			// one url at a time, so each client keeps its url; a url that does not dial is logged as a failed one
 			// (its key left out) and left out of the reads
-			c, err := rpc.DialContext(context.Background(), url)
+			c, err := rpc.DialOptions(context.Background(), url, rpc.WithHTTPClient(stateHTTP))
 			if err != nil {
 				t.stateFailed(shownURL(url), err)
 				continue

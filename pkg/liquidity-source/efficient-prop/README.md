@@ -238,7 +238,8 @@ door refuses every size. So on chain 1 the source reads the state the next block
   answered or failed, or until the merge window expires after the first answer that holds an account, or the fetch
   timeout (`defaultStateTimeout`, 1 s on Ethereum; 400 ms on BNB Chain). An answer names its target block, its beacon
   slot and, per quote contract, the slots that block's update writes; a venues answer names them per venue, and its
-  venues are grouped by block and slot, each read at the slot it names.
+  venues are grouped by block and slot, each read at the slot it names. An answer above 4 MiB (`maxStateBytes`) is a
+  failed read of its url.
 - **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
   url order, of those for the head's next block, that holds the listing's own update whole. What another maker's entry
   names or writes has no part in it; an answer that writes the listing's own desk contract for a later block (the node is

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/big"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -180,6 +182,36 @@ type stateClient struct {
 	method string
 }
 
+// stateHTTP is the http client the /state urls are read with: net/http's default one, its answers bounded (stateBody).
+var stateHTTP = &http.Client{Transport: stateTransport{}}
+
+type stateTransport struct{}
+
+func (stateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil {
+		resp.Body = &stateBody{ReadCloser: resp.Body, left: maxStateBytes}
+	}
+	return resp, err
+}
+
+// stateBody is an answer's body, whose read fails once it passes maxStateBytes: left is what may still be read.
+type stateBody struct {
+	io.ReadCloser
+	left int
+}
+
+func (b *stateBody) Read(p []byte) (int, error) {
+	// one byte past the bound tells a longer body from one that ends there
+	n, err := b.ReadCloser.Read(p[:min(len(p), b.left+1)])
+	if n > b.left {
+		b.left = 0
+		return 0, fmt.Errorf("the answer is above %d bytes", maxStateBytes)
+	}
+	b.left -= n
+	return n, err
+}
+
 // fetchAnswers asks each of a front's /state urls (clients, in the config's order) for its answer, as Kyber's titan
 // client does: in parallel, until each has answered or failed, or until merge (titan.DefaultMergeWindow where 0) after
 // the first that holds an account (an empty answer does not start the window: urls often disagree on which entries they
@@ -187,7 +219,8 @@ type stateClient struct {
 // the client's is titan.DefaultTimeout (10 s), as the fetch holds the front's lock, and the chain's own windows on a
 // chain whose blocks are under a second apart (builderClock). It answers them in the url order, never merged. A url
 // whose call fails is passed to failed, before its answer is counted; one the window or the caller cancelled
-// (context.Canceled) has not failed. titan.FetchState is not called in its place: it merges the urls' answers into one
+// (context.Canceled) has not failed. Each answer is read (parseAnswers) beside the wait and not after it, so the
+// timeout bounds that as well. titan.FetchState is not called in its place: it merges the urls' answers into one
 // override map, and a listing here is read from one answer whole (pick), with the slots an answer's entries disagree on
 // marked (readAnswer).
 func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge time.Duration,
@@ -204,20 +237,23 @@ func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge tim
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	type got struct {
-		rank   int
-		result map[string]json.RawMessage
+		rank    int
+		answers []answer
+		skipped map[string]int
 	}
 	results := make(chan got, len(clients))
 	for k, c := range clients {
 		go func() {
+			g := got{rank: k}
 			var result map[string]json.RawMessage
 			if err := c.client.CallContext(ctx, &result, stateMethodOf(c.method)); err != nil {
 				if failed != nil && !errors.Is(err, context.Canceled) {
 					failed(c.url, err)
 				}
-				result = nil
+			} else if result != nil {
+				g.answers, g.skipped = parseAnswers(k, result)
 			}
-			results <- got{rank: k, result: result}
+			results <- g
 		}()
 	}
 	var answers []answer
@@ -226,19 +262,15 @@ collect:
 	for range clients {
 		select {
 		case g := <-results:
-			if g.result == nil {
-				continue
+			if n := skippedCount(g.skipped); n > 0 && failed != nil {
+				failed(clients[g.rank].url, fmt.Errorf("%d entries not read whole: %s", n, skippedText(g.skipped)))
 			}
-			parsed, skipped := parseAnswers(g.rank, g.result)
-			if n := skippedCount(skipped); n > 0 && failed != nil {
-				failed(clients[g.rank].url, fmt.Errorf("%d entries not read whole: %s", n, skippedText(skipped)))
-			}
-			for _, a := range parsed {
+			for _, a := range g.answers {
 				if window == nil && len(a.accounts) > 0 {
 					window = time.After(merge)
 				}
 			}
-			answers = append(answers, parsed...)
+			answers = append(answers, g.answers...)
 		case <-window:
 			break collect
 		case <-ctx.Done():
@@ -306,7 +338,12 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 		slot    uint64
 		entries []stateEntryRead
 	}
+	type block struct {
+		number common.Hash
+		slot   uint64
+	}
 	var groups []*group
+	byBlock := map[block]*group{}
 	for _, v := range venues {
 		var venue map[string]json.RawMessage
 		if json.Unmarshal(v, &venue) != nil {
@@ -323,15 +360,11 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 			skipped["venue has no state override"]++
 			continue
 		}
-		var g *group
-		slot := slotOf(venue["slot"])
-		for _, c := range groups {
-			if c.number.Cmp(n) == 0 && c.slot == slot {
-				g = c
-			}
-		}
+		at := block{number: common.BigToHash(n), slot: slotOf(venue["slot"])}
+		g := byBlock[at]
 		if g == nil {
-			g = &group{number: n, slot: slot}
+			g = &group{number: n, slot: at.slot}
+			byBlock[at] = g
 			groups = append(groups, g)
 		}
 		var under string
@@ -361,11 +394,15 @@ func slotOf(raw json.RawMessage) (slot uint64) {
 }
 
 // blockNumberOf is a /state answer's blockNumber as a number: the old method types it as a hex string ("0x19486de"),
-// the venues method as a JSON number (26511070); nil where it is neither or is negative.
+// the venues method as a JSON number (26511070); nil where it is neither, is negative or is longer than a word.
 func blockNumberOf(raw json.RawMessage) *big.Int {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		n, ok := new(big.Int).SetString(strings.TrimPrefix(s, "0x"), 16)
+		digits := strings.TrimPrefix(s, "0x")
+		if len(digits) > 2*common.HashLength {
+			return nil
+		}
+		n, ok := new(big.Int).SetString(digits, 16)
 		if !ok || n.Sign() < 0 {
 			return nil
 		}

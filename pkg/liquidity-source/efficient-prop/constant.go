@@ -45,6 +45,8 @@ const (
 	maxStateTimeout     = 10 * time.Second
 	// minStateTimeout is the shortest: under it no url answers, and a figure meant in milliseconds is refused.
 	minStateTimeout = time.Millisecond
+	// maxStateBytes bounds a /state answer: a longer one is a failed read of its url.
+	maxStateBytes = 4 << 20
 
 	// defaultInclusionAllowance is the time a routed fill takes to land, s, where no allowance is configured
 	// (Config.InclusionAllowance), and subSecondInclusionAllowance the same on a chain whose blocks are under a second
