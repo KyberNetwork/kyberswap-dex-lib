@@ -434,18 +434,19 @@ func TestTrackerGatesFailClosed(t *testing.T) {
 		"a front's pool": {edit: func(_ *world, fp *fakePool, _ *Config) {
 			fp.laneConfig = new(big.Int).Lsh(big.NewInt(1), laneVersionShift)
 		}},
-		"a front's pool, whatever AnyHook says": {edit: func(w *world, fp *fakePool, cfg *Config) {
+		"a front's pool, whatever the knobs say": {edit: func(w *world, fp *fakePool, cfg *Config) {
 			fp.laneConfig = new(big.Int).Lsh(big.NewInt(1), laneVersionShift)
-			w.fronts[fp.hook], cfg.AnyHook = true, true
+			w.fronts[fp.hook], cfg.SkipFrontPriced, cfg.AnyHook = true, lo.ToPtr(false), true
 		}},
-		"a lane on behind a front the Factory delisted": {edit: func(_ *world, fp *fakePool, _ *Config) {
+		"a lane on behind a front the Factory delisted": {edit: func(_ *world, fp *fakePool, cfg *Config) {
 			fp.laneConfig = new(big.Int).Lsh(big.NewInt(1), laneVersionShift)
+			cfg.SkipFrontPriced = lo.ToPtr(false)
 		}},
 		"a listed front, the lane not open yet": {edit: func(w *world, fp *fakePool, _ *Config) {
 			w.fronts[fp.hook] = true
 		}},
-		"a listed front, the lane not open yet, whatever AnyHook says": {edit: func(w *world, fp *fakePool, cfg *Config) {
-			w.fronts[fp.hook], cfg.AnyHook = true, true
+		"a listed front, the lane not open yet, whatever the knobs say": {edit: func(w *world, fp *fakePool, cfg *Config) {
+			w.fronts[fp.hook], cfg.SkipFrontPriced, cfg.AnyHook = true, lo.ToPtr(false), true
 		}},
 		"a token the list does not hold": {edit: func(_ *world, fp *fakePool, _ *Config) {
 			fp.tokens[2].Token = common.HexToAddress(stranger)
@@ -509,14 +510,13 @@ func TestTrackerPairHookPricesTheNamedPairs(t *testing.T) {
 	require.Equal(t, map[[2]uint8][]Cell{{0, 1}: testCells(testPairFamily, true, 0),
 		{1, 0}: testCells(testPairFamily, false, 0)}, cells, "the swap hook's USDT/USDC is no hook pair")
 
-	// opening the cheap lane drops the whole pool, including its pair hook's pairs
+	// the pair hook's pairs stay routed on a front's pool: the front prices only the swap hook's
 	fp.laneConfig = new(big.Int).Lsh(big.NewInt(1), laneVersionShift)
 	p, err = track(t, n, cfg, pools[0])
 	require.NoError(t, err)
-	require.Empty(t, extraOf(t, p).Ladders)
+	require.ElementsMatch(t, [][2]uint8{{0, 1}, {1, 0}}, directionsOf(extraOf(t, p)))
 
-	// a pair hook of no family leaves its pairs unrouted on an automated-hook pool
-	fp.laneConfig = new(big.Int)
+	// a pair hook of no family leaves its pairs unrouted
 	w.code[common.HexToAddress(pairHk)] = []byte{0xfe}
 	p, err = NewPoolTracker(cfg, n.client()).GetNewPoolState(context.Background(), pools[0],
 		pool.GetNewPoolStateParams{})
@@ -628,9 +628,9 @@ func TestTrackerLeavesEmptyADirectionWhoseAnswerItCannotRead(t *testing.T) {
 	}
 }
 
-// A pricer the Factory lists is a front, and so is a swap hook on a pool whose cheap lane is on: this source routes
-// neither, whatever AnyHook says and whatever code the front runs or proxies to, and reads no ERC-1967 slot to tell.
-// A legacy "skipFrontPriced" field in config JSON is ignored harmlessly.
+// A pricer the Factory lists is a front, and so is a swap hook on a pool whose cheap lane is on: this build routes
+// neither, whatever SkipFrontPriced and AnyHook say and whatever code the front runs or proxies to, and reads no
+// ERC-1967 slot to tell. A front's family stays in the config, unused.
 func TestTrackerRefusesAListedFrontWhateverTheKnobsSay(t *testing.T) {
 	front, impl := common.HexToAddress("0xe1"), common.HexToAddress("0xe2")
 	frontCode := []byte{0x60, 0x01, 0x60, 0x03}
@@ -646,11 +646,10 @@ func TestTrackerRefusesAListedFrontWhateverTheKnobsSay(t *testing.T) {
 		"a listed hook's build, the lane on, the Factory delisted": {lane: true, code: hookCode(0xcc)},
 	} {
 		for knobs, set := range map[string]func(*Config){
-			"defaults": func(*Config) {},
-			"any hook": func(cfg *Config) { cfg.AnyHook = true },
-			"legacy skipFrontPriced json": func(cfg *Config) {
-				require.NoError(t, json.Unmarshal([]byte(`{"skipFrontPriced":false,"anyHook":true}`), cfg))
-			},
+			"defaults":        func(*Config) {},
+			"front pairs on":  func(cfg *Config) { cfg.SkipFrontPriced = lo.ToPtr(false) },
+			"any hook, too":   func(cfg *Config) { cfg.SkipFrontPriced, cfg.AnyHook = lo.ToPtr(false), true },
+			"front pairs off": func(cfg *Config) { cfg.SkipFrontPriced = lo.ToPtr(true) },
 		} {
 			t.Run(name+", "+knobs, func(t *testing.T) {
 				w, cfg := testWorld(), testConfig()
@@ -689,9 +688,6 @@ func TestTrackerRefusesAListedFrontWhateverTheKnobsSay(t *testing.T) {
 	require.ElementsMatch(t, [][2]uint8{{0, 1}, {1, 0}}, directionsOf(extraOf(t, p)))
 }
 
-// erc1967Slot is the ERC-1967 implementation slot, used by proxy-refusal tests.
-var erc1967Slot = common.HexToHash("0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc")
-
 // fakeProxyCode is a contract's code with the bytes a proxy's reads its implementation with: PUSH32 slot, SLOAD, then
 // a DELEGATECALL. Any contract can carry them, a proxy or not.
 func fakeProxyCode() []byte {
@@ -719,12 +715,15 @@ func TestTrackerJudgesAHookTheFactoryDoesNotListByItsOwnCode(t *testing.T) {
 		"as both": {edit: func(_ *world, fp *fakePool, _ *Config) {
 			fp.hook, fp.pairHook, fp.pairMask = fake, fake, bits(pairBit(0, 1))
 		}},
-		"the same contract once the Factory lists it, with AnyHook": {
+		"front pairs on, the Factory silent": {edit: func(_ *world, fp *fakePool, cfg *Config) {
+			fp.hook, cfg.SkipFrontPriced = fake, lo.ToPtr(false)
+		}},
+		"the same contract once the Factory lists it, whatever the knobs say": {
 			edit: func(w *world, fp *fakePool, cfg *Config) {
-				fp.hook, w.fronts[fake], cfg.AnyHook = fake, true, true
+				fp.hook, w.fronts[fake], cfg.SkipFrontPriced, cfg.AnyHook = fake, true, lo.ToPtr(false), true
 			},
 		},
-		"the same contract once the Factory lists it": {
+		"the same contract once the Factory lists it, front pairs skipped": {
 			edit: func(w *world, fp *fakePool, _ *Config) { fp.hook, w.fronts[fake] = fake, true },
 		},
 	} {
@@ -750,10 +749,10 @@ func TestTrackerRefusesAFakeProxyOfTheProtocolListedBuild(t *testing.T) {
 	fake, real := common.HexToAddress("0xe1"), common.HexToAddress("0xe2")
 	w.code[fake], w.impl[fake] = fakeProxyCode(), real
 	w.hook(real, common.FromHex(lo.Values(fx.Code)[0]))
-	fp := w.pools[common.HexToAddress(poolX)]
-	fp.hook = real // the control: the build itself passes listing and tracking
 	n, pools := listed(t, w, cfg)
+	fp := w.pools[common.HexToAddress(poolX)]
 
+	fp.hook = real // the control: the build itself passes
 	p, err := track(t, n, cfg, pools[0])
 	require.NoError(t, err)
 	require.Len(t, extraOf(t, p).Ladders, 2)
@@ -765,7 +764,7 @@ func TestTrackerRefusesAFakeProxyOfTheProtocolListedBuild(t *testing.T) {
 }
 
 // A stranger's deployment of a front's build is no family's: unlisted it is not routed, and listed it is a front,
-// refused whatever AnyHook says.
+// refused whatever the knobs say.
 func TestTrackerNeverRoutesAFrontsBuildListedOrNot(t *testing.T) {
 	copyOf := common.HexToAddress("0xe1") // a stranger's deployment of a front's build, not a proxy
 	frontCode := []byte{0x60, 0x01, 0x60, 0x03}
@@ -773,6 +772,7 @@ func TestTrackerNeverRoutesAFrontsBuildListedOrNot(t *testing.T) {
 	w.hook(copyOf, frontCode)
 	cfg.HookFamilies = append(cfg.HookFamilies, HookFamily{Name: "front",
 		CodeHash: crypto.Keccak256Hash(frontCode).Hex(), Front: true})
+	cfg.SkipFrontPriced = lo.ToPtr(false)
 	n, pools := listed(t, w, cfg)
 	w.pools[common.HexToAddress(poolX)].hook = copyOf
 	p, err := track(t, n, cfg, pools[0])
@@ -788,7 +788,7 @@ func TestTrackerNeverRoutesAFrontsBuildListedOrNot(t *testing.T) {
 	}
 }
 
-// A listed front is refused wherever it prices, as the pair hook too, whatever AnyHook says.
+// A listed front is refused wherever it prices, as the pair hook too, whatever the knobs say.
 func TestTrackerRefusesAListedFrontAsThePairHook(t *testing.T) {
 	w, cfg := testWorld(), testConfig()
 	n, pools := listed(t, w, cfg)
@@ -800,8 +800,9 @@ func TestTrackerRefusesAListedFrontAsThePairHook(t *testing.T) {
 
 	w.fronts[common.HexToAddress(pairHk)] = true
 	for name, set := range map[string]func(){
-		"defaults":      func() {},
-		"any hook, too": func() { cfg.AnyHook = true },
+		"defaults":       func() {},
+		"front pairs on": func() { cfg.SkipFrontPriced = lo.ToPtr(false) },
+		"any hook, too":  func() { cfg.AnyHook = true },
 	} {
 		set()
 		p, err = track(t, n, cfg, pools[0])
@@ -1060,10 +1061,10 @@ func TestTrackerReadsAHooksRowOnce(t *testing.T) {
 			if tc.hook.zeroRow {
 				h.row = [8]*big.Int{}
 			}
-			n, pools := listed(t, w, cfg)
 			if tc.unlist {
 				cfg.HookFamilies, cfg.AnyHook = cfg.HookFamilies[1:], true
 			}
+			n, pools := listed(t, w, cfg)
 			tracker := NewPoolTracker(cfg, n.client())
 			for k := range 2 {
 				p, err := tracker.GetNewPoolState(context.Background(), pools[0], pool.GetNewPoolStateParams{})
@@ -1141,100 +1142,4 @@ func TestTrackerPinsTheLevStateSelector(t *testing.T) {
 	require.Len(t, poolABI.Methods["pairRequest"].Outputs, 1)
 	require.Equal(t, requestWords, poolABI.Methods["pairRequest"].Outputs[0].Type.Size)
 	require.Equal(t, paramsWords, hookABI.Methods["params"].Outputs[0].Type.Size)
-}
-
-// A pool without the cheap lane can change its swap hook through a delayed paused ceremony: re-reading hooks() on
-// every refresh drops the pool (empty ladders, zero reserves, zero probes — including any pairHook pairs) as soon as
-// the swap hook changes away from a supported automated hook or the cheap lane opens. A failed hooks() read on one
-// pool fails closed (ErrRead) without affecting other pools tracked by the same tracker.
-func TestTrackerDropsPoolWhenSwapHookChangesOrReadFails(t *testing.T) {
-	frontProxy := common.HexToAddress("0x0000000000000000000000000000000000000f10")
-	frontBare := common.HexToAddress("0x0000000000000000000000000000000000000f11")
-	unknownHook := common.HexToAddress("0x0000000000000000000000000000000000000f12")
-	frontCode := []byte{0x60, 0x01, 0x60, 0x03}
-
-	for name, change := range map[string]func(w *world, fp *fakePool){
-		"swap hook changed to front proxy (even with pairHook installed)": func(_ *world, fp *fakePool) {
-			fp.hook = frontProxy
-		},
-		"swap hook changed to front build (even with pairHook installed)": func(_ *world, fp *fakePool) {
-			fp.hook = frontBare
-		},
-		"swap hook listed as front by Factory (even with pairHook installed)": func(w *world, fp *fakePool) {
-			w.fronts[fp.hook] = true
-		},
-		"swap hook changed to unknown contract (even with pairHook installed)": func(_ *world, fp *fakePool) {
-			fp.hook = unknownHook
-		},
-		"swap hook cleared to zero (even with pairHook installed)": func(_ *world, fp *fakePool) {
-			fp.hook = common.Address{}
-		},
-		"cheap lane opened (even with pairHook installed)": func(_ *world, fp *fakePool) {
-			fp.laneConfig = new(big.Int).Lsh(big.NewInt(1), laneVersionShift)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			w, cfg := testWorld(), testConfig()
-			w.code[frontProxy], w.impl[frontProxy] = fakeProxyCode(), common.HexToAddress(hookA)
-			w.hook(frontBare, frontCode)
-			w.code[unknownHook] = []byte{0x60, 0xfe}
-			cfg.HookFamilies = append(cfg.HookFamilies, HookFamily{
-				Name:     "front",
-				CodeHash: crypto.Keccak256Hash(frontCode).Hex(),
-				Front:    true,
-			})
-			n, pools := listed(t, w, cfg)
-			fp := w.pools[common.HexToAddress(poolX)]
-			// Install a valid pairHook on (0,1) too so this proves the pool-level swap-hook gate drops the entire pool.
-			fp.pairHook, fp.pairMask = common.HexToAddress(pairHk), bits(pairBit(0, 1))
-
-			tr := NewPoolTracker(cfg, n.client())
-			p1, err := refresh(tr, pools[0])
-			require.NoError(t, err)
-			require.ElementsMatch(t, [][2]uint8{{0, 1}, {1, 0}}, directionsOf(extraOf(t, p1)), "refresh 1 routes")
-
-			change(w, fp)
-			before := len(n.seen())
-			p2, err := refresh(tr, p1)
-			require.NoError(t, err)
-			e2 := extraOf(t, p2)
-			require.Empty(t, e2.Ladders, "pool must drop out once swap hook changes away or cheap lane opens")
-			require.Zero(t, e2.LiveAt)
-			require.Equal(t, entity.PoolReserves{"0", "0", "0"}, p2.Reserves)
-			for _, c := range n.seen()[before:] {
-				m, _, ok := decode(poolABI, c.data)
-				require.False(t, ok && m.Name == "previewSwap", "no previewSwap on dropped pool")
-				require.False(t, c.sampler, "no sampler call on dropped pool")
-			}
-		})
-	}
-
-	t.Run("failed hooks() read fails closed on one pool without failing another pool", func(t *testing.T) {
-		w, cfg := testWorld(), testConfig()
-		poolY := common.HexToAddress("0x00000000000000000000000000000000000000a2")
-		orig := w.pools[common.HexToAddress(poolX)]
-		clone := *orig
-		w.add(poolY, &clone)
-
-		n, pools := listed(t, w, cfg)
-		require.Len(t, pools, 2)
-		tr := NewPoolTracker(cfg, n.client())
-
-		// Both pools refresh cleanly at first.
-		p0, err := refresh(tr, pools[0])
-		require.NoError(t, err)
-		require.Len(t, extraOf(t, p0).Ladders, 2)
-		p1, err := refresh(tr, pools[1])
-		require.NoError(t, err)
-		require.Len(t, extraOf(t, p1).Ladders, 2)
-
-		// Break hooks() on pools[0] only: pools[0] fails closed with ErrRead, while pools[1] keeps refreshing cleanly.
-		orig.noHooks = true
-		_, err = refresh(tr, p0)
-		require.ErrorIs(t, err, ErrRead, "failed hooks() read must fail closed")
-
-		p1Next, err := refresh(tr, p1)
-		require.NoError(t, err, "other pool must keep refreshing when one pool's hooks() read fails")
-		require.ElementsMatch(t, [][2]uint8{{0, 1}, {1, 0}}, directionsOf(extraOf(t, p1Next)))
-	})
 }

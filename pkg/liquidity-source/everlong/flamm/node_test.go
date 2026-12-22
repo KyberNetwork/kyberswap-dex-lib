@@ -91,7 +91,6 @@ type node struct {
 	code      func(common.Address) []byte
 	storage   func(common.Address, common.Hash) common.Hash
 	callError func(to common.Address, data []byte) map[string]any
-	codeError func(common.Address) map[string]any
 
 	recorded      bool
 	dropOverride  bool
@@ -321,12 +320,6 @@ func (n *node) answer(m rpcMessage) map[string]any {
 			return fail(err)
 		}
 		n.keep(sent{to: a, tag: tag})
-		if n.codeError != nil {
-			if e := n.codeError(a); e != nil {
-				reply["error"] = e
-				return reply
-			}
-		}
 		reply["result"] = hexutil.Encode(n.code(a))
 	case "eth_call":
 		c, ov, err := callOf(m)
@@ -443,8 +436,7 @@ type fakeRun struct {
 
 // sample answers the sampler's call as its bytes would, but for bisection: the seeds round robin across the walks
 // and ascending, each walk stopping as FlammSampler's `_judge` says; then each walk's request read; then its probe
-// above; then, on a walk whose request was not read, the request alone. The answer reports walkBlock and walkTag
-// where set.
+// above. The answer reports walkBlock and walkTag where set.
 func (n *node) sample(c sent) ([]byte, error) {
 	m := samplerABI.Methods["sample"]
 	if len(c.data) < 4 || !bytes.Equal(c.data[:4], m.ID) {
@@ -504,9 +496,6 @@ func (n *node) sample(c sent) ([]byte, error) {
 	}
 	for _, r := range runs {
 		s.above(r)
-	}
-	for _, r := range runs {
-		s.legs(r)
 	}
 	tag := lo.Ternary(n.walkTag != [4]byte{}, n.walkTag, samplerTag)
 	block := lo.Ternary(n.walkBlock != 0, n.walkBlock, n.block)
@@ -639,11 +628,25 @@ func (s *fakeSampler) tryRead(r *fakeRun) {
 	if k < 0 {
 		return
 	}
-	req := s.request(r, r.w.Probes[k].Ask)
-	if req == nil {
+	r.read = true
+	if r.budget != 0 {
+		r.budget--
+	}
+	if !s.open() {
+		s.stop(r)
+		return
+	}
+	data, err := poolABI.Pack("pairRequest", r.ask.TokenIn, r.ask.TokenOut, r.w.Probes[k].Ask)
+	require.NoError(s.n.t, err)
+	ok, req, _ := s.call(s.pool, data)
+	if !ok || len(req) != 32*requestWords || !word(req, 10).IsUint64() {
 		return
 	}
 	w := r.w
+	w.BandWad, w.UsdIn, w.UsdOut = word(req, 10).Uint64(), word(req, 11), word(req, 12)
+	for j := range w.Legs {
+		w.Legs[j] = word(req, 15+j)
+	}
 	var label *big.Int
 	single := true
 	for _, p := range w.Probes {
@@ -675,42 +678,6 @@ func (s *fakeSampler) tryRead(r *fakeRun) {
 			w.BidWad = word(ret, 6)
 		}
 	}
-}
-
-// legs is FlammSampler's `_legs`: on a walk whose request was never read (no hook, no row, or no probe that counts
-// with a tier label), the request at its lowest probe that counts, its band, USD words and legs alone.
-func (s *fakeSampler) legs(r *fakeRun) {
-	if r.read || r.stopped {
-		return
-	}
-	if k := slices.IndexFunc(r.w.Probes, isCounted); k >= 0 {
-		s.request(r, r.w.Probes[k].Ask)
-	}
-}
-
-// request is FlammSampler's `_request`: the request at `ask`, its band, USD words and legs kept in the walk. It takes
-// one probe of the budget. Nil where the gas gate stops it or the answer is not a request, which leaves them zero.
-func (s *fakeSampler) request(r *fakeRun, ask *big.Int) []byte {
-	r.read = true
-	if r.budget != 0 {
-		r.budget--
-	}
-	if !s.open() {
-		s.stop(r)
-		return nil
-	}
-	data, err := poolABI.Pack("pairRequest", r.ask.TokenIn, r.ask.TokenOut, ask)
-	require.NoError(s.n.t, err)
-	ok, req, _ := s.call(s.pool, data)
-	if !ok || len(req) != 32*requestWords || !word(req, 10).IsUint64() {
-		return nil
-	}
-	w := r.w
-	w.BandWad, w.UsdIn, w.UsdOut = word(req, 10).Uint64(), word(req, 11), word(req, 12)
-	for j := range w.Legs {
-		w.Legs[j] = word(req, 15+j)
-	}
-	return req
 }
 
 // above probes used + (used >> aboveShift) + 1 once, where the walk's top good probe carries a tier label.
@@ -1287,8 +1254,7 @@ func TestTrackerCountsNoPoolErrorAsARefusal(t *testing.T) {
 }
 
 // The requests a refresh sends, sequentially: at a pool's first refresh the gate's multicall, the front check, the
-// pricer's code and its params(), the Router's venues and the sampler; after it, the code and row are cached. On the
-// plain path a pair whose walks read no request (the curve alone prices it) has the tracker read it, one request more.
+// pricer's code and its params(), the Router's venues and the sampler; after it, the code and row are cached.
 func TestTrackerCountsItsRequestsPerRefresh(t *testing.T) {
 	curve := func() (*world, *fakePool) { w := testWorld(); return w, w.pools[common.HexToAddress(poolX)] }
 	for name, tc := range map[string]struct {
@@ -1298,13 +1264,12 @@ func TestTrackerCountsItsRequestsPerRefresh(t *testing.T) {
 		why         string
 	}{
 		"the sampler": {world: curve, first: 7, warm: 5,
-			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the sampler, " +
-				"which reads the request of a walk with no tier label itself"},
+			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the sampler"},
 		"the sampler, tier-labelled": {world: tierWorld, first: 7, warm: 5,
 			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the sampler"},
-		"the plain path": {world: curve, disable: true, first: 8, warm: 6,
+		"the plain path": {world: curve, disable: true, first: 7, warm: 5,
 			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the probes " +
-				"in one batch, the request no walk read"},
+				"in one batch"},
 		"the plain path, tier-labelled": {world: tierWorld, disable: true, first: 9, warm: 7,
 			why: "the gate, the front check, the code and params() at first, the venues, their accounts, the probes " +
 				"in one batch, the request reads and the probes above in a second, levState on the buy in a third"},

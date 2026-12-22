@@ -143,14 +143,10 @@ func replayNode(t *testing.T, fx *forkFixture, block uint64) *node {
 		accountABI.Methods["minimumDebt"].ID
 	older := map[string]bool{string(actions): !recordedAt(actions), string(caps): !recordedAt(caps),
 		string(minimum): !recordedAt(minimum)}
-	// the fixtures were recorded while the tracker read the request of no pair a walk had not read it of but where a
-	// venue holding a minimum position lends the output: a read of another pair's request, which none recorded,
-	// answers as refused, leaving its legs unread as they were when recorded
-	request := poolABI.Methods["pairRequest"].ID
 	n := newNode(t, block, func(from, to common.Address, data []byte) (bool, []byte) {
 		key := callKey(from, to, data)
 		r, ok := nearCall(fx.Calls, key)
-		if !ok && len(data) >= 4 && (older[string(data[:4])] || bytes.Equal(data[:4], request)) {
+		if !ok && len(data) >= 4 && older[string(data[:4])] {
 			if bytes.Equal(data[:4], caps) {
 				return true, make([]byte, 32)
 			}
@@ -279,8 +275,8 @@ func replayRefreshes(t *testing.T, fx *forkFixture) []map[string]*PoolSimulator 
 			require.Equal(t, want.Tokens, lo.Map(got.Tokens, func(t *entity.PoolToken, _ int) *entity.PoolToken {
 				return &entity.PoolToken{Address: t.Address, Swappable: t.Swappable}
 			}))
-			require.JSONEq(t, unstamped(t, want, charged), unstamped(t, recordedHeld(t, want, got), charged),
-				"%s, refresh %d", fx.Kinds[p.Address], r)
+			require.JSONEq(t, unstamped(t, want, charged), unstamped(t, got, charged), "%s, refresh %d",
+				fx.Kinds[p.Address], r)
 			require.True(t, lo.EveryBy(extraOf(t, got).Ladders, func(l Ladder) bool { return len(l.Cells) != 0 }),
 				"every ladder carries its cells")
 			require.Equal(t, want.Reserves, got.Reserves)
@@ -299,34 +295,6 @@ func replayRefreshes(t *testing.T, fx *forkFixture) []map[string]*PoolSimulator 
 		}
 	}
 	return sims
-}
-
-// recordedHeld is got as a fixture recorded before a guard's request read served its pair's other direction too
-// (readHeldLegs: one read a pair, its words swapped) holds it: a ladder whose recorded one read no legs while the
-// recorded reverse did takes the recorded reads back, once its own are checked to be the reverse's, swapped (each
-// token's debt the other side's, its freed output read). Every other field is compared as it is, and the simulators
-// are built from got itself.
-func recordedHeld(t *testing.T, want, got entity.Pool) entity.Pool {
-	t.Helper()
-	w, g := extraOf(t, want), extraOf(t, got)
-	rec := lo.SliceToMap(w.Ladders, func(l Ladder) ([2]uint8, Ladder) { return [2]uint8{l.In, l.Out}, l })
-	for k, l := range g.Ladders {
-		mine, ok := rec[[2]uint8{l.In, l.Out}]
-		rev, revOK := rec[[2]uint8{l.Out, l.In}]
-		if !ok || !revOK || mine.Freed != nil || rev.Freed == nil {
-			continue
-		}
-		require.NotNil(t, l.Freed, "the reverse's request read serves this direction")
-		require.Equal(t, rev.OwedIn, l.OwedOut, "its output's debt is the reverse's input's")
-		require.Equal(t, rev.OwedOut, l.OwedIn, "its input's debt is the reverse's output's")
-		l.Freed, l.OwedOut, l.OwedIn = mine.Freed, mine.OwedOut, mine.OwedIn
-		l.FirstOwing, l.PostedIn, l.Repay = mine.FirstOwing, mine.PostedIn, mine.Repay
-		g.Ladders[k] = l
-	}
-	raw, err := json.Marshal(g)
-	require.NoError(t, err)
-	got.Extra = string(raw)
-	return got
 }
 
 // checkSwaps checks every fill: exact at a probed size, under the pool and within the haircut, the floors and the
