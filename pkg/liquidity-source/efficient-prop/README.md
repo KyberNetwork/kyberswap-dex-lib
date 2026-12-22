@@ -144,7 +144,8 @@ block:
   router's scheduler tick and by the front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not
   quoted for a standing reason (its desk not approved, its tip cap, no gas figure, not live, a BNB
   Chain front without `bundleOnly`) is read every 5 s.
-- **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door: the front's
+- **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door, a batch at a time
+  (`Decode`) or one log at a time (`DecodePoolAddressesFromFactoryLog`): the front's
   logs naming a listing, a desk or a pair; a desk contract's `DeskPush` and `LaneFill`; an approved price lane's
   `Posted`; and a fill's `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. A `Swapped` from
   an address the parser does not know maps to nothing. On the storage chains (Base, Arbitrum One, Robinhood Chain) the

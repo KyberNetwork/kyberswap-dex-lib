@@ -81,7 +81,8 @@ type EventParser struct {
 	stale     bool
 	// reboundAt is the highest block of the logs that marked it stale: a learning at an earlier block does not have them
 	reboundAt uint64
-	// retryAt is when the parser may learn again after a learning that failed, or was of a block before reboundAt
+	// retryAt is when the parser may learn again after a learning that failed, or was of a block before reboundAt, or
+	// after any where logs come one at a time
 	retryAt time.Time
 }
 
@@ -171,13 +172,11 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
 	}
+	p.mu.Lock()
 	for _, log := range logs {
-		if p.rebound(log) {
-			p.mu.Lock()
-			p.stale, p.reboundAt = true, max(p.reboundAt, log.BlockNumber)
-			p.mu.Unlock()
-		}
+		p.mark(log)
 	}
+	p.mu.Unlock()
 	addressLogs := make(map[string][]types.Log)
 	for _, log := range logs {
 		doors, err := p.doorsOf(ctx, log)
@@ -189,6 +188,29 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 		}
 	}
 	return addressLogs, nil
+}
+
+// DecodePoolAddressesFromFactoryLog is the doors whose state log moves, for a service that maps its logs one at a time:
+// those Decode gives log alone. There a learning cannot be shared by a batch, so the fronts are learned relearnRetry
+// apart at least: a log that needs a binding made since is mapped by the listings last learned.
+func (p *EventParser) DecodePoolAddressesFromFactoryLog(ctx context.Context, log types.Log) ([]string, error) {
+	if p.cfgErr != nil {
+		return nil, p.cfgErr
+	}
+	p.mu.Lock()
+	p.mark(log)
+	if next := p.learnedAt.Add(relearnRetry); p.retryAt.Before(next) {
+		p.retryAt = next
+	}
+	p.mu.Unlock()
+	return p.doorsOf(ctx, log)
+}
+
+// mark marks what the parser learned stale where log rebinds, under the lock its caller holds.
+func (p *EventParser) mark(log types.Log) {
+	if p.rebound(log) {
+		p.stale, p.reboundAt = true, max(p.reboundAt, log.BlockNumber)
+	}
 }
 
 // rebound is whether log is a front's log after which a desk's, a lane's or the front's listings may be others.
