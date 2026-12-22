@@ -7,7 +7,6 @@ import (
 	"math"
 	"math/big"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -76,9 +75,12 @@ type answer struct {
 	time     uint64
 	accounts map[common.Address]gethclient.OverrideAccount
 	split    map[common.Address]*splitValues
-	// malformed: an entry of the answer could not be read, so what it writes is unknown and the answer covers no
-	// listing: a write it holds, a desk's slot 1 among them, may be one the rules refuse
-	malformed bool
+	// unread is each account that could not be read whole, or that an entry which could not be stands under. What is
+	// written there is unknown, and may be a write the rules refuse (a desk's slot 1), so the answer covers no listing
+	// that reads it; the answer's other accounts stand
+	unread map[common.Address]bool
+	// lost is how many entries could not be read whole
+	lost int
 }
 
 // splitValues is what two entries of one answer gave an account different values of: those slots, and whether its
@@ -88,13 +90,10 @@ type splitValues struct {
 	account bool
 }
 
-// whole is whether a is well-formed and holds account with none of its values split.
+// whole is whether a holds account, read whole, with none of its values split.
 func (a *answer) whole(account common.Address) bool {
-	if a.malformed {
-		return false
-	}
 	_, held := a.accounts[account]
-	return held && a.split[account] == nil
+	return held && !a.unread[account] && a.split[account] == nil
 }
 
 // covers is whether a holds listing l's desk update for its target block: it writes l's stamp slot on l's account,
@@ -104,7 +103,7 @@ func (a *answer) whole(account common.Address) bool {
 // update is carried, and the caller checks the word's own carry once it reads the word in the target block.
 func (a *answer) covers(l listingSlots, carryLife bool) (ok, carried bool) {
 	acct, held := a.accounts[l.account]
-	if a.malformed || !held || a.number == nil || !a.number.IsUint64() {
+	if a.unread[l.account] || !held || a.number == nil || !a.number.IsUint64() {
 		return false, false
 	}
 	w, wrote := acct.StateDiff[l.stampAt]
@@ -154,10 +153,14 @@ func (a *answer) covers(l listingSlots, carryLife bool) (ok, carried bool) {
 	return false, false
 }
 
-type statePayload struct {
-	StateOverride map[string]stateAccount `json:"stateOverride"`
+// stateEntryRead is one entry of a /state answer: the name it stands under (its key in the entries' shape, its
+// quoteAddress in the venues') and its stateOverride's accounts as sent, nil where that is no object.
+type stateEntryRead struct {
+	under    string
+	accounts map[string]json.RawMessage
 }
 
+// stateAccount is an account's override as sent.
 type stateAccount struct {
 	StateDiff map[string]string `json:"stateDiff"`
 	Balance   *string           `json:"balance"`
@@ -181,7 +184,7 @@ type stateClient struct {
 // whose call fails is passed to failed, before its answer is counted; one the window or the caller cancelled
 // (context.Canceled) has not failed. titan.FetchState is not called in its place: it merges the urls' answers into one
 // override map, and a listing here is read from one answer whole (pick), with the slots an answer's entries disagree on
-// marked (parseAnswer).
+// marked (readAnswer).
 func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge time.Duration,
 	failed func(url string, err error)) []answer {
 	if len(clients) == 0 {
@@ -223,7 +226,7 @@ collect:
 			}
 			parsed, skipped := parseAnswers(g.rank, g.result)
 			if n := skippedCount(skipped); n > 0 && failed != nil {
-				failed(clients[g.rank].url, fmt.Errorf("%d venues skipped: %s", n, skippedText(skipped)))
+				failed(clients[g.rank].url, fmt.Errorf("%d entries not read whole: %s", n, skippedText(skipped)))
 			}
 			for _, a := range parsed {
 				if window == nil && len(a.accounts) > 0 {
@@ -241,7 +244,7 @@ collect:
 	return answers
 }
 
-// skippedCount is the venues skipped in all.
+// skippedCount is the entries skipped in all.
 func skippedCount(skipped map[string]int) (n int) {
 	for _, c := range skipped {
 		n += c
@@ -249,7 +252,7 @@ func skippedCount(skipped map[string]int) (n int) {
 	return n
 }
 
-// skippedText is the skipped venues' reasons with their counts, in one stable line.
+// skippedText is the skipped entries' reasons with their counts, in one stable line.
 func skippedText(skipped map[string]int) string {
 	parts := make([]string, 0, len(skipped))
 	for reason, c := range skipped {
@@ -263,19 +266,27 @@ func skippedText(skipped map[string]int) string {
 // an entry}) is one answer (parseAnswer). The venues shape ({venues: [{blockNumber, slot, stateOverride, ...}]}, found
 // by a venues member that is a list, which no entry of the old shape is) is one answer a block and slot, each venue's
 // stateOverride read under its own blockNumber and slot, so that each block's answer keeps its venues whatever the
-// list's order. A venue that names no block, is no object, or has no readable stateOverride is
-// skipped and counted by reason; a venues member that is no list is counted too. Pure: no I/O.
+// list's order. A venue that names no block, is no object or has no stateOverride is skipped and counted by reason, as is
+// an entry or a venue that cannot be read whole (readAnswer); a venues member that is no list is counted too. Pure: no
+// I/O.
 func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer, skipped map[string]int) {
+	entries := func() ([]answer, map[string]int) {
+		a := parseAnswer(rank, result)
+		if a.lost == 0 {
+			return []answer{a}, nil
+		}
+		return []answer{a}, map[string]int{"entry unreadable": a.lost}
+	}
 	raw, named := result["venues"]
 	if !named {
-		return []answer{parseAnswer(rank, result)}, nil
+		return entries()
 	}
 	if len(raw) == 0 || raw[0] != '[' {
 		// a member named venues that is an old-shape entry (an object with a stateOverride) is that, not a venues list
 		var entry map[string]json.RawMessage
 		if json.Unmarshal(raw, &entry) == nil {
 			if _, isEntry := entry["stateOverride"]; isEntry {
-				return []answer{parseAnswer(rank, result)}, nil
+				return entries()
 			}
 		}
 		return nil, map[string]int{"venues is not a list": 1}
@@ -286,12 +297,12 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 	}
 	skipped = map[string]int{}
 	type group struct {
-		number *big.Int
-		slot   uint64
-		result map[string]json.RawMessage
+		number  *big.Int
+		slot    uint64
+		entries []stateEntryRead
 	}
 	var groups []*group
-	for k, v := range venues {
+	for _, v := range venues {
 		var venue map[string]json.RawMessage
 		if json.Unmarshal(v, &venue) != nil {
 			skipped["venue is not an object"]++
@@ -307,11 +318,6 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 			skipped["venue has no state override"]++
 			continue
 		}
-		var probe map[string]json.RawMessage
-		if json.Unmarshal(so, &probe) != nil {
-			skipped["venue state override unreadable"]++
-			continue
-		}
 		var g *group
 		slot := slotOf(venue["slot"])
 		for _, c := range groups {
@@ -320,15 +326,20 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 			}
 		}
 		if g == nil {
-			g = &group{number: n, slot: slot, result: map[string]json.RawMessage{"blockNumber": venue["blockNumber"],
-				"slot": venue["slot"]}}
+			g = &group{number: n, slot: slot}
 			groups = append(groups, g)
 		}
-		g.result["venue-"+strconv.Itoa(k)] = json.RawMessage(`{"stateOverride":` + string(so) + `}`)
+		var under string
+		_ = json.Unmarshal(venue["quoteAddress"], &under)
+		g.entries = append(g.entries, entryRead(under, so))
 	}
 	slices.SortStableFunc(groups, func(a, b *group) int { return b.number.Cmp(a.number) })
 	for _, g := range groups {
-		answers = append(answers, parseAnswer(rank, g.result))
+		a := readAnswer(rank, g.number, g.slot, g.entries)
+		if a.lost > 0 {
+			skipped["venue state override unreadable"] += a.lost
+		}
+		answers = append(answers, a)
 	}
 	if len(skipped) == 0 {
 		skipped = nil
@@ -362,19 +373,88 @@ func blockNumberOf(raw json.RawMessage) *big.Int {
 	return nil
 }
 
-// parseAnswer is a /state result as one answer: its blockNumber, its slot and that slot's beacon second, and every
-// entry's accounts (each entry's stateOverride, an account with no slot skipped as Kyber's titan client skips it),
-// merged slot by slot. A slot two entries give different values is left out of its account's override, and a balance
-// or nonce two entries give different values leaves both out (the head's stand); the account is marked split with
-// them.
+// parseAnswer is a /state result of the entries' shape as one answer (readAnswer): its blockNumber, its slot, and an
+// entry for each other member that names a stateOverride, standing under its key. A member that is not an object (the
+// builder's `timestamp`, a string, an array, null) or names no stateOverride is passed over, as Kyber's titan client
+// passes it.
 func parseAnswer(rank int, result map[string]json.RawMessage) answer {
-	a := answer{rank: rank, accounts: map[common.Address]gethclient.OverrideAccount{},
-		split: map[common.Address]*splitValues{}}
-	if raw, ok := result["blockNumber"]; ok {
-		a.number = blockNumberOf(raw)
+	var entries []stateEntryRead
+	for key, raw := range result {
+		if key == "slot" || key == "blockNumber" {
+			continue
+		}
+		var member map[string]json.RawMessage
+		if json.Unmarshal(raw, &member) != nil {
+			continue
+		}
+		if override, named := member["stateOverride"]; named {
+			entries = append(entries, entryRead(key, override))
+		}
 	}
-	if a.slot = slotOf(result["slot"]); a.slot > 0 && a.slot <= (math.MaxUint64-beaconGenesis)/slotSeconds {
-		a.time = beaconGenesis + slotSeconds*a.slot
+	var number *big.Int
+	if raw, ok := result["blockNumber"]; ok {
+		number = blockNumberOf(raw)
+	}
+	return readAnswer(rank, number, slotOf(result["slot"]), entries)
+}
+
+// entryRead is the entry standing under the name given, its stateOverride's accounts told apart.
+func entryRead(under string, override json.RawMessage) stateEntryRead {
+	e := stateEntryRead{under: under}
+	if json.Unmarshal(override, &e.accounts) != nil {
+		e.accounts = nil
+	}
+	return e
+}
+
+// accountRead is an account's override read whole: its slots with their values, its balance (nil where none is given)
+// and its nonce.
+type accountRead struct {
+	slots    [][2]common.Hash
+	balance  *big.Int
+	nonce    uint64
+	hasNonce bool
+}
+
+// readAccount is an account's override as sent, read whole; ok false where it is no object or a value of it is not what
+// its field takes.
+func readAccount(raw json.RawMessage) (r accountRead, ok bool) {
+	var sent stateAccount
+	if json.Unmarshal(raw, &sent) != nil {
+		return r, false
+	}
+	if sent.Balance != nil {
+		if r.balance, ok = parseHexBig(*sent.Balance); !ok {
+			return r, false
+		}
+	}
+	if r.hasNonce = sent.Nonce != nil; r.hasNonce {
+		if r.nonce, ok = parseHexUint64(*sent.Nonce); !ok {
+			return r, false
+		}
+	}
+	for s, v := range sent.StateDiff {
+		slot, okS := parseHexWord(s)
+		value, okV := parseHexWord(v)
+		if !okS || !okV {
+			return r, false
+		}
+		r.slots = append(r.slots, [2]common.Hash{slot, value})
+	}
+	return r, true
+}
+
+// readAnswer is one block's answer: its block (number, nil where it names none), its slot and that slot's beacon second,
+// and its entries' accounts (one with no slot skipped, as Kyber's titan client skips it), merged slot by slot. A slot two
+// entries give different values is left out of its account's override, and a balance or nonce two entries give different
+// values leaves both out (the head's stand); the account is marked split with them. An account that cannot be read whole
+// is marked unread, and so is the account an entry stands under where the entry's stateOverride is no object or names an
+// account by no address: what is lost there may be that account's. An entry under no address costs nothing.
+func readAnswer(rank int, number *big.Int, slot uint64, entries []stateEntryRead) answer {
+	a := answer{rank: rank, number: number, slot: slot, accounts: map[common.Address]gethclient.OverrideAccount{},
+		split: map[common.Address]*splitValues{}, unread: map[common.Address]bool{}}
+	if slot > 0 && slot <= (math.MaxUint64-beaconGenesis)/slotSeconds {
+		a.time = beaconGenesis + slotSeconds*slot
 	}
 	nonceSet := map[common.Address]bool{}
 	mark := func(account common.Address) *splitValues {
@@ -385,76 +465,43 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 		}
 		return s
 	}
-	for key, raw := range result {
-		if key == "slot" || key == "blockNumber" {
-			continue
-		}
-		// a member that is not an object (the builder's `timestamp`, a string, an array, null) or names no stateOverride
-		// is passed over, as Kyber's titan client passes it; one that names a stateOverride it cannot read whole makes
-		// the answer malformed
-		var member map[string]json.RawMessage
-		if json.Unmarshal(raw, &member) != nil {
-			continue
-		}
-		override, named := member["stateOverride"]
-		if !named {
-			continue
-		}
-		var p statePayload
-		if json.Unmarshal(override, &p.StateOverride) != nil {
-			a.malformed = true
-			continue
-		}
-		for addr, sd := range p.StateOverride {
+	for _, e := range entries {
+		nameless, bad := e.accounts == nil, false
+		for addr, raw := range e.accounts {
 			account, ok := parseHexAddress(addr)
 			if !ok {
-				a.malformed = true
+				nameless = true
 				continue
 			}
-			var balance *big.Int
-			if sd.Balance != nil {
-				balance, ok = parseHexBig(*sd.Balance)
-				if !ok {
-					a.malformed = true
-					continue
-				}
+			r, ok := readAccount(raw)
+			if !ok {
+				a.unread[account], bad = true, true
+				continue
 			}
-			var nonce uint64
-			hasNonce := sd.Nonce != nil
-			if hasNonce {
-				nonce, ok = parseHexUint64(*sd.Nonce)
-				if !ok {
-					a.malformed = true
-					continue
-				}
-			}
-			if len(sd.StateDiff) == 0 {
+			if len(r.slots) == 0 {
 				continue
 			}
 			acct, seen := a.accounts[account]
 			if !seen {
-				acct = gethclient.OverrideAccount{
-					StateDiff: make(map[common.Hash]common.Hash, len(sd.StateDiff)),
-					Balance:   balance,
-					Nonce:     nonce,
-				}
-				nonceSet[account] = hasNonce
-			} else if !sameBig(acct.Balance, balance) || acct.Nonce != nonce || nonceSet[account] != hasNonce {
+				acct = gethclient.OverrideAccount{StateDiff: make(map[common.Hash]common.Hash, len(r.slots)),
+					Balance: r.balance, Nonce: r.nonce}
+				nonceSet[account] = r.hasNonce
+			} else if !sameBig(acct.Balance, r.balance) || acct.Nonce != r.nonce || nonceSet[account] != r.hasNonce {
 				mark(account).account = true
 			}
-			for s, v := range sd.StateDiff {
-				k, okK := parseHexWord(s)
-				val, okV := parseHexWord(v)
-				if !okK || !okV {
-					a.malformed = true
-					continue
+			for _, w := range r.slots {
+				if old, ok := acct.StateDiff[w[0]]; ok && old != w[1] {
+					mark(account).slots[w[0]] = true
 				}
-				if old, ok := acct.StateDiff[k]; ok && old != val {
-					mark(account).slots[k] = true
-				}
-				acct.StateDiff[k] = val
+				acct.StateDiff[w[0]] = w[1]
 			}
 			a.accounts[account] = acct
+		}
+		if under, ok := parseHexAddress(e.under); ok && nameless {
+			a.unread[under] = true
+		}
+		if nameless || bad {
+			a.lost++
 		}
 	}
 	for account, s := range a.split {
@@ -559,7 +606,7 @@ func (a *answer) names(n nextBlock) bool {
 func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need ...common.Address) (a *answer,
 	carried bool) {
 	for _, a := range answers {
-		if _, ours := a.accounts[l.account]; ours && a.number != nil &&
+		if _, held := a.accounts[l.account]; (held || a.unread[l.account]) && a.number != nil &&
 			a.number.Cmp(new(big.Int).SetUint64(next.number)) > 0 {
 			return nil, false
 		}
