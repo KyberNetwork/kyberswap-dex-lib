@@ -439,7 +439,7 @@ a desk's contract is the front's `deskCellOf` of the listing's desk; a listing b
 `desks` are read, any other field is ignored, an address is taken in either case, and an empty `desks` is a list that
 approves nobody. Any other status than 200 is a failed fetch. It is fetched in the background every 15 s at most (a
 failure is logged once a minute at most, and no refresh waits for the fetch), and its list rules while its last fetch is
-at most `approvedDesksMaxAge` old (seconds, 600 by default), so a desk it drops is quoted no more within one fetch. Once
+at most `approvedDesksMaxAge` old (seconds, 30 to 86,400, 600 by default), so a desk it drops is quoted no more within one fetch. Once
 the list is older (the url failing, or answering a list that is refused), `approvedDesks` rules, less the desks that
 list had left out: a failing url never brings a desk in. A list is refused whole where it names another chain, is above
 64 KiB or 1,024 desks, names a bad address or no `updatedAt`, is stamped more than a minute ahead of the clock, or is
@@ -451,12 +451,12 @@ older than the one held.
 | `feeDoorFactory`, `feeDoorGas` | Optional `PropAMMFeeDoors` factory for the fee-door route; unset routes every listing directly to the front. Uses measured `gasFeeDoor` by default, or an explicit positive `feeDoorGas` override (required while `gasFeeDoor` is unmeasured; added to `Gas` and non-zero `GasLimit`); the tracker derives each listing's door locally from CREATE2, verifies code and immutables, and quotes gross (the router writes `extraFeePpm` into data word 3 (0-indexed; 4th word, bytes 96..127) per swap) |
 | `implementations` | Required. List a new one only after checking its storage layout, clock and pricing rules are the ones this source reads. List the one the front runs and the one an upgrade installs together, so the front is quoted across the upgrade and a rollback; drop the old one only when no rollback is possible |
 | `approvedSources` | The price sources a listing may read and be quoted; none by default |
-| `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at most 10 s on Ethereum, 450 ms on BNB Chain) |
+| `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at least 1 ms, at most 10 s on Ethereum and 450 ms on BNB Chain) |
 | `bundleOnly` | BNB Chain alone, off by default: set, it states that every route through the front goes to the chain's builder as a bundle, and the front's listings are quoted; off, they are idle. Refused elsewhere |
 | `creditListings` | Every chain: `listing`, `custodyBaseIn`, `custodyQuoteIn`, `routeBaseIn`, `routeQuoteIn`, optional `routeLimitBaseIn`, `routeLimitQuoteIn`. A route figure of 0 leaves that side's routed sizes unquoted |
 | `listingGas` | A listing with no credit mode and its own `baseIn` and `quoteIn` figures, measured on its pool: no class gas figure is published yet, so a non-credit listing named nowhere is idle |
 | `minTipCapWei` | The least nonzero tip cap listed. Unset, 2 gwei on Ethereum, 0.1 gwei on BNB Chain and none elsewhere; `1` lists every listing |
-| `inclusionAllowance` | Seconds a routed fill takes to land: 1 on Ethereum and on chains with sub-second blocks (Base, BNB Chain, Arbitrum One, Robinhood Chain), 3 elsewhere |
+| `inclusionAllowance` | Seconds a routed fill takes to land, under 30: 1 on Ethereum and on Base, Arbitrum One and Robinhood Chain, 3 elsewhere. Refused on BNB Chain, whose block is under a second: `inclusionAllowanceMs` applies there |
 | `inclusionAllowanceMs` | Builder chains alone, in place of `inclusionAllowance`: the same in milliseconds, under one block and at least 1,000 on Ethereum, 50 on BNB Chain. Unset, 1,000 on Ethereum and 100 on BNB Chain |
 | `baseTime` | Head chains with a block-count clock (`clockMode=2`, Base): the chain's millisecond-time predeploy; omit on `clockMode=0` storage chains (Arbitrum One, Robinhood Chain) |
 

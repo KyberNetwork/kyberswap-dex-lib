@@ -22,6 +22,10 @@ const (
 	// most; deskListTimeout bounds one fetch.
 	deskListEvery   = 15 * time.Second
 	deskListTimeout = 3 * time.Second
+	// minDeskListMaxAge and maxDeskListMaxAge bound a configured age: two fetches, so one late answer lifts no
+	// approval, and a day, past which a url that stopped answering would rule on.
+	minDeskListMaxAge = 2 * deskListEvery
+	maxDeskListMaxAge = 24 * time.Hour
 	// deskListMaxAhead is how far ahead of the clock a list's updatedAt may be.
 	deskListMaxAhead = time.Minute
 	// deskListWarnEvery is how often a failed fetch is logged at most, a gate each.

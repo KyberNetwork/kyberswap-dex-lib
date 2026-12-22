@@ -4,6 +4,7 @@ import (
 	"fmt"
 	neturl "net/url"
 	"strings"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -32,7 +33,7 @@ type Config struct {
 	// last fetch taken is at most ApprovedDesksMaxAge old, so a desk it drops is quoted no more within one fetch. Once
 	// it is older, ApprovedDesks rules, less the desks that list had left out: a failing url never brings a desk in.
 	ApprovedDesksURL string `json:"approvedDesksURL,omitempty"`
-	// ApprovedDesksMaxAge is how long a fetched list rules, seconds; zero: 600.
+	// ApprovedDesksMaxAge is how long a fetched list rules, seconds, 30 to 86,400; zero: 600.
 	ApprovedDesksMaxAge uint64 `json:"approvedDesksMaxAge,omitempty"`
 
 	// MaxListings caps how many listing ids the lister reads from one front in one poll; zero: defaultMaxListings.
@@ -46,9 +47,10 @@ type Config struct {
 	MinTipCapWei uint64 `json:"minTipCapWei,omitempty"`
 
 	// InclusionAllowance is the time a routed fill takes to land, seconds: route finding quotes a listing only where a
-	// fill landing that much later still finds its word standing. Zero: 1 s on a chain whose blocks are under a second
-	// apart (Base, BNB Chain, Arbitrum One, Robinhood Chain), 3 s on any other (README, Config); on a front read
-	// through /state (Front.Titan), the chain's allowance before its target block's time (InclusionAllowanceMs).
+	// fill landing that much later still finds its word standing. Under 30, the longest a word stands. Zero: 1 s on a
+	// chain read at the head whose blocks are under a second apart (Base, Arbitrum One, Robinhood Chain), 3 s on any
+	// other (README, Config); on a front read through /state (Front.Titan), the chain's allowance before its target
+	// block's time (InclusionAllowanceMs). Refused on BNB Chain, whose block is under a second.
 	InclusionAllowance uint64 `json:"inclusionAllowance,omitempty"`
 	// InclusionAllowanceMs is the same on a builder chain in milliseconds, which it takes in place of
 	// InclusionAllowance: how long before a state's target block a route quoted from it must reach the block's
@@ -230,7 +232,19 @@ func (f Front) implements(impl common.Address) bool {
 // (Ethereum and BNB Chain run the same desk code): the only layout this source reads.
 const LayoutBuilder = "builder"
 
-// validate checks that the chain and every address are set and well formed, and lowercases the addresses.
+// setAddress holds a configured address as the chain's own are written, lowercase and with its 0x, and is false, s as
+// it was, where it is none or the zero address.
+func setAddress(s *string) bool {
+	a := common.HexToAddress(*s)
+	if !common.IsHexAddress(*s) || a == (common.Address{}) {
+		return false
+	}
+	*s = hexutil.Encode(a[:])
+	return true
+}
+
+// validate checks that the chain and every address are set and well formed, and holds the addresses in one form
+// (setAddress).
 func (c *Config) validate() error {
 	if c.ChainID == 0 {
 		return fmt.Errorf("%w: chainID is not set", ErrInvalidConfig)
@@ -249,6 +263,9 @@ func (c *Config) validate() error {
 	} else if c.InclusionAllowanceMs != 0 {
 		return fmt.Errorf("%w: inclusionAllowanceMs on chain %d, which is read at the head: inclusionAllowance "+
 			"applies", ErrInvalidConfig, c.ChainID)
+	} else if c.InclusionAllowance >= maxWordLife {
+		return fmt.Errorf("%w: an inclusion allowance of %d s, want under %d: no word stands longer, so none would "+
+			"ever be quoted", ErrInvalidConfig, c.InclusionAllowance, maxWordLife)
 	}
 	if len(c.Fronts) == 0 {
 		return fmt.Errorf("%w: no fronts", ErrInvalidConfig)
@@ -256,11 +273,14 @@ func (c *Config) validate() error {
 	if c.MaxListings < 0 {
 		return fmt.Errorf("%w: maxListings=%d", ErrInvalidConfig, c.MaxListings)
 	}
-	for k, d := range c.ApprovedDesks {
-		if !common.IsHexAddress(d) || common.HexToAddress(d) == (common.Address{}) {
-			return fmt.Errorf("%w: approvedDesks[%d]=%q", ErrInvalidConfig, k, d)
+	for k := range c.ApprovedDesks {
+		if !setAddress(&c.ApprovedDesks[k]) {
+			return fmt.Errorf("%w: approvedDesks[%d]=%q", ErrInvalidConfig, k, c.ApprovedDesks[k])
 		}
-		c.ApprovedDesks[k] = strings.ToLower(d)
+	}
+	if a, least, most := c.ApprovedDesksMaxAge, uint64(minDeskListMaxAge/time.Second),
+		uint64(maxDeskListMaxAge/time.Second); a != 0 && (a < least || a > most) {
+		return fmt.Errorf("%w: approvedDesksMaxAge=%d, want 0 or %d to %d seconds", ErrInvalidConfig, a, least, most)
 	}
 	if c.ApprovedDesksURL != "" {
 		if u, err := neturl.Parse(c.ApprovedDesksURL); err != nil || u.Scheme != "https" || u.Host == "" {
@@ -271,10 +291,9 @@ func (c *Config) validate() error {
 	for i := range c.Fronts {
 		f := &c.Fronts[i]
 		for name, addr := range map[string]*string{"address": &f.Address, "doorFactory": &f.DoorFactory} {
-			if !common.IsHexAddress(*addr) || common.HexToAddress(*addr) == (common.Address{}) {
+			if !setAddress(addr) {
 				return fmt.Errorf("%w: fronts[%d].%s=%q", ErrInvalidConfig, i, name, *addr)
 			}
-			*addr = strings.ToLower(*addr)
 		}
 		if builderChains[c.ChainID] {
 			// the next-block path reads a desk contract by the per-desk rule: its layout and its code hash are named
@@ -292,26 +311,21 @@ func (c *Config) validate() error {
 				"head: no quote contract is read there, so neither applies", ErrInvalidConfig, i, f.Layout,
 				f.CellCodehash, c.ChainID)
 		}
-		for k, src := range f.ApprovedSources {
-			if !common.IsHexAddress(src) || common.HexToAddress(src) == (common.Address{}) {
-				return fmt.Errorf("%w: fronts[%d].approvedSources[%d]=%q", ErrInvalidConfig, i, k, src)
+		for k := range f.ApprovedSources {
+			if !setAddress(&f.ApprovedSources[k]) {
+				return fmt.Errorf("%w: fronts[%d].approvedSources[%d]=%q", ErrInvalidConfig, i, k, f.ApprovedSources[k])
 			}
-			f.ApprovedSources[k] = strings.ToLower(src)
 		}
 		if len(f.Implementations) == 0 {
 			return fmt.Errorf("%w: fronts[%d].implementations is empty", ErrInvalidConfig, i)
 		}
-		for k, impl := range f.Implementations {
-			if !common.IsHexAddress(impl) || common.HexToAddress(impl) == (common.Address{}) {
-				return fmt.Errorf("%w: fronts[%d].implementations[%d]=%q", ErrInvalidConfig, i, k, impl)
+		for k := range f.Implementations {
+			if !setAddress(&f.Implementations[k]) {
+				return fmt.Errorf("%w: fronts[%d].implementations[%d]=%q", ErrInvalidConfig, i, k, f.Implementations[k])
 			}
-			f.Implementations[k] = strings.ToLower(impl)
 		}
-		if f.BaseTime != "" {
-			if !common.IsHexAddress(f.BaseTime) || common.HexToAddress(f.BaseTime) == (common.Address{}) {
-				return fmt.Errorf("%w: fronts[%d].baseTime=%q", ErrInvalidConfig, i, f.BaseTime)
-			}
-			f.BaseTime = strings.ToLower(f.BaseTime)
+		if f.BaseTime != "" && !setAddress(&f.BaseTime) {
+			return fmt.Errorf("%w: fronts[%d].baseTime=%q", ErrInvalidConfig, i, f.BaseTime)
 		}
 		if err := validateFeeDoorConfig(i, f); err != nil {
 			return err
@@ -396,9 +410,9 @@ func (c *Config) validateBuilder(i int) error {
 	if f.Titan == nil || len(f.Titan.URLs) == 0 {
 		return fmt.Errorf("%w: fronts[%d].titan.urls is empty on chain %d", ErrInvalidConfig, i, c.ChainID)
 	}
-	if f.Titan.Timeout < 0 || f.Titan.Timeout > clk.maxTimeout {
-		return fmt.Errorf("%w: fronts[%d].titan.timeout=%s, want 0 (%s) or at most %s on chain %d", ErrInvalidConfig,
-			i, f.Titan.Timeout, clk.timeout, clk.maxTimeout, c.ChainID)
+	if d := f.Titan.Timeout; d != 0 && (d < minStateTimeout || d > clk.maxTimeout) {
+		return fmt.Errorf("%w: fronts[%d].titan.timeout=%s, want 0 (%s) or %s to %s on chain %d, in nanoseconds",
+			ErrInvalidConfig, i, d, clk.timeout, minStateTimeout, clk.maxTimeout, c.ChainID)
 	}
 	for k, u := range f.Titan.URLs {
 		if strings.TrimSpace(u) == "" {
