@@ -224,11 +224,10 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 		return nil, uniswapv4.ErrInvalidAmountOut
 	}
 
-	unspecified := deltaUnspecified
 	return &uniswapv4.BeforeSwapResult{
 		SwapFee:          h.SwapFee,
 		DeltaSpecified:   deltaSpecified,
-		DeltaUnspecified: unspecified.Neg(unspecified), // negate to add to output
+		DeltaUnspecified: new(uint256.Int).Neg(deltaUnspecified), // negate to add to output; never in place, it may be U0
 		Gas:              gasJitBeforeSwap,
 		SwapInfo:         nextSqrtPriceX96,
 	}, nil
