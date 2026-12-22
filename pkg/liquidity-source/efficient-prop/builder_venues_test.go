@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 // venueJSON is one entry of a titan_getPammVenues answer, as the takers docs show it: its own block, slot and
@@ -149,6 +152,54 @@ func TestAnotherMakersLaterBlockHidesNoAnswer(t *testing.T) {
 			assert.NotEmpty(t, extraOf(t, got).Ladders[1], c.name)
 		} else {
 			unserved(t, got, c.name)
+		}
+	}
+}
+
+// A listing left unquoted because a url writes its desk contract for a later block is said in the log, against that url,
+// with the desk contract and the block, once a minute at most, whatever else the url is logged for. Another maker's later
+// block is not.
+func TestALaterBlocksWriteOfOurDeskIsLogged(t *testing.T) {
+	stranger := common.HexToAddress("0x9999999999999999999999999999999999999999")
+	n := builderNode(t, ethChain(), 1234)
+	slot := slotAfter(n.time)
+	word := func(target uint64) string { return common.BigToHash(deskSlot0(target, false)).Hex() }
+	unread := venueJSON(stranger, "0x4d3", slot, w1)
+	unread["stateOverride"] = "x"
+	for _, c := range []struct {
+		later  common.Address
+		logged int
+	}{{testCellA, 1}, {stranger, 0}} {
+		good, ahead := newStateServer(t), newStateServer(t)
+		good.setVenues(venueJSON(testCellA, "0x4d3", slot, word(1235)))
+		ahead.setVenues(unread, venueJSON(c.later, "0x4d4", slot+1, word(1236)))
+		cfg := ethConfig(good.URL)
+		cfg.Fronts[0].Titan.URLs = []string{good.URL, ahead.URL}
+		p := ethListed(t, n, cfg)
+		var mu sync.Mutex
+		lines := map[string]int{}
+		tr, err := newPoolTracker(cfg, n.client(), func(url string, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if s := err.Error(); strings.Contains(s, testCellA.Hex()) && strings.Contains(s, "block 1236") {
+				lines[url]++
+			} else {
+				lines["other"]++
+			}
+		})
+		require.NoError(t, err)
+		now := time.Now()
+		for k, after := range []time.Duration{0, time.Second, 59 * time.Second, time.Minute} {
+			tr.now = func() time.Time { return now.Add(after) }
+			_, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+			require.NoError(t, err)
+			want := map[string]int{"other": 1 + k/3}
+			if c.logged > 0 {
+				want[shownURL(ahead.URL)] = 1 + k/3
+			}
+			mu.Lock()
+			assert.Equal(t, want, lines, "%s, after %s", c.later, after)
+			mu.Unlock()
 		}
 	}
 }
