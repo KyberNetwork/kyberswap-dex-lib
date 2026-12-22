@@ -835,7 +835,8 @@ func TestBuilderRefreshNodeLoad(t *testing.T) {
 
 // A top-level member of a /state answer that is not an object (the builder's `timestamp` number, a string, an array,
 // null), or an object naming no stateOverride, is passed over and costs the answer nothing: the listing is still
-// covered. An object whose stateOverride cannot be read whole still makes the answer malformed.
+// covered. So is an object whose stateOverride is no object, which names no account. One that writes the listing's desk
+// contract and cannot be read leaves it uncovered.
 func TestBuilderPassesOverTopLevelMembersThatAreNoEntry(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -847,7 +848,7 @@ func TestBuilderPassesOverTopLevelMembersThatAreNoEntry(t *testing.T) {
 		{"an array", []any{1, 2}, true},
 		{"null", nil, true},
 		{"an object with no stateOverride", map[string]any{"other": 1}, true},
-		{"a stateOverride that is broken", map[string]any{"stateOverride": "x"}, false},
+		{"a stateOverride that is broken", map[string]any{"stateOverride": "x"}, true},
 		{"a stateOverride account that is broken", map[string]any{"stateOverride": map[string]any{
 			testCellA.Hex(): map[string]any{"stateDiff": map[string]string{}, "nonce": 1}}}, false},
 	} {
@@ -1340,9 +1341,40 @@ func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 	}
 }
 
+// A listing that reads a print needs its price contract whole: where that account cannot be read, the listing is not
+// quoted on the desk's update alone; where the unread account is another's, it is.
+func TestBuilderNeedsAPrintsAccountRead(t *testing.T) {
+	pc := create3Child(testFront, 9)
+	for _, c := range []struct {
+		name   string
+		bad    common.Address
+		quoted bool
+	}{
+		{"the price contract", pc, false},
+		{"another account", common.HexToAddress("0x9999999999999999999999999999999999999999"), true},
+	} {
+		chain := printChain(false, false)
+		n := builderNode(t, chain, 1234)
+		st := newStateServer(t)
+		st.setEntries(slotAfter(n.time), 1235,
+			map[string]stateEntry{"a": {testCellA: cellSlots(1235, false, 0), pc: printSlots}})
+		st.mu.Lock()
+		st.m["b"] = rawEntry(c.bad, printSlots, 1)
+		st.mu.Unlock()
+		cfg := printConfig(st.URL)
+		got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+		if c.quoted {
+			assert.NotEmpty(t, extraOf(t, got).Ladders[0], c.name)
+		} else {
+			unserved(t, got, c.name)
+		}
+	}
+}
+
 // An omitted balance or nonce stays omitted in the OverrideAccount (never turned into a non-nil 0x0 balance override);
 // merging two entries with omitted balance agrees without panicking; omitted vs explicit 0x0 splits cleanly; and any
-// invalid hex or invalid address marks the answer malformed rather than silently decoding as zero.
+// invalid hex or invalid address leaves the account unread rather than silently decoding as zero, and the answer's other
+// accounts whole.
 func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 	slotKey := quoteKey(0).Hex()
 	slotVal := common.BigToHash(deskSlot0(1235, false)).Hex()
@@ -1361,7 +1393,7 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 				testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
 			}},
 		}))
-		require.False(t, a.malformed)
+		require.True(t, a.whole(testCellA))
 		acct, ok := a.accounts[testCellA]
 		require.True(t, ok)
 		assert.Nil(t, acct.Balance, "omitted balance must stay nil")
@@ -1383,7 +1415,7 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 				},
 			}},
 		}))
-		require.False(t, a.malformed)
+		require.True(t, a.whole(testCellA))
 		acct, ok := a.accounts[testCellA]
 		require.True(t, ok)
 		require.NotNil(t, acct.Balance)
@@ -1398,7 +1430,6 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 			testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
 		}}
 		a := parseAnswer(0, rawOf(map[string]any{"blockNumber": "0x4d3", "a": entry, "b": entry}))
-		require.False(t, a.malformed)
 		assert.True(t, a.whole(testCellA))
 		assert.Nil(t, a.accounts[testCellA].Balance)
 	})
@@ -1413,7 +1444,6 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 				testCellA.Hex(): map[string]any{"balance": "0x0", "stateDiff": map[string]string{slotKey: slotVal}},
 			}},
 		}))
-		require.False(t, a.malformed)
 		require.NotNil(t, a.split[testCellA])
 		assert.True(t, a.split[testCellA].account)
 		assert.Nil(t, a.accounts[testCellA].Balance)
@@ -1429,7 +1459,6 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 				testCellA.Hex(): map[string]any{"nonce": "0x0", "stateDiff": map[string]string{slotKey: slotVal}},
 			}},
 		}))
-		require.False(t, a.malformed)
 		require.NotNil(t, a.split[testCellA])
 		assert.True(t, a.split[testCellA].account)
 		assert.Zero(t, a.accounts[testCellA].Nonce)
@@ -1464,9 +1493,11 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 			a := parseAnswer(0, rawOf(map[string]any{
 				"blockNumber": "0x4d3",
 				"entry":       map[string]any{"stateOverride": tc.so},
+				"other": map[string]any{"stateOverride": map[string]any{
+					testCellB.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}}}},
 			}))
-			assert.True(t, a.malformed, "invalid input must mark answer malformed")
-			assert.False(t, a.whole(testCellA), "malformed answer must not report account whole")
+			assert.False(t, a.whole(testCellA), "an unread account is not whole")
+			assert.True(t, a.whole(testCellB), "the answer's other accounts are")
 		})
 	}
 }
