@@ -208,7 +208,7 @@ func (u *PoolsListUpdater) scan(ctx context.Context, f Front, doorHash common.Ha
 			req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "doorOf", Params: []any{id}},
 				[]any{&doors[k]})
 		}
-		resp, err := req.TryAggregate()
+		resp, err := tryAll(req)
 		if err != nil {
 			return nil, err
 		}
@@ -270,7 +270,7 @@ func (u *PoolsListUpdater) matchingDoors(ctx context.Context, front common.Addre
 			req.AddCall(&ethrpc.Call{ABI: doorABI, Target: door, Method: "TOKEN0"}, []any{&got[k].token0})
 			req.AddCall(&ethrpc.Call{ABI: doorABI, Target: door, Method: "TOKEN1"}, []any{&got[k].token1})
 		}
-		resp, err := req.TryAggregate()
+		resp, err := tryAll(req)
 		if err != nil {
 			return nil, err
 		}

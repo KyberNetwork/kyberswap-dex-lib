@@ -451,7 +451,7 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 			req.AddCall(&ethrpc.Call{ABI: *c.abi, Target: hexutil.Encode(c.target[:]), Method: c.method,
 				Params: c.params}, []any{holders[k]})
 		}
-		resp, err := req.TryAggregate()
+		resp, err := tryAll(req)
 		if err != nil {
 			return l, err
 		}

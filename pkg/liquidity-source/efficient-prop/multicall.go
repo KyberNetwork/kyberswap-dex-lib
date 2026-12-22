@@ -1,6 +1,7 @@
 package efficientprop
 
 import (
+	"fmt"
 	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -67,6 +68,16 @@ func multicallElem(multicall common.Address, calls []call, block *big.Int, o ove
 	}
 	args := []any{map[string]any{"to": multicall, "data": hexutil.Bytes(data)}, hexutil.EncodeBig(block)}
 	return rpc.BatchElem{Method: "eth_call", Args: append(args, overrideArgs(o)...), Result: out}, nil
+}
+
+// tryAll sends req's calls in one multicall, and refuses an answer that holds another number of results than calls,
+// which ethrpc returns with no error and no results.
+func tryAll(req *ethrpc.Request) (*ethrpc.Response, error) {
+	resp, err := req.TryAggregate()
+	if err == nil && len(resp.Result) != len(req.Calls) {
+		return nil, fmt.Errorf("%w: a multicall of %d calls answered another number", ErrInvalidState, len(req.Calls))
+	}
+	return resp, err
 }
 
 // tryHead sends req's calls at the head in one multicall. The answer's BlockNumber is the chain's own block they were
