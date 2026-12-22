@@ -271,14 +271,15 @@ type forkRun struct {
 	client *ethrpc.Client
 }
 
-// view is the listing's doorView at the head, read as the tracker reads it: a view of another generation fails.
+// view is the listing's doorView at the head, read as the tracker reads it, in a multicall (a plain call unpacks into
+// the first of viewCall's two outputs alone): a view of another generation fails.
 func (f *forkRun) view(p entity.Pool) DoorView {
 	var se StaticExtra
 	require.NoError(f.t, json.Unmarshal([]byte(p.StaticExtra), &se))
 	var out doorViewOut
-	call, outs := viewCall(se.Front, se.Listing, &out)
-	_, err := f.client.NewRequest().SetContext(f.ctx).AddCall(call, outs).Call()
+	resp, err := tryAll(f.client.NewRequest().SetContext(f.ctx).AddCall(viewCall(se.Front, se.Listing, &out)))
 	require.NoError(f.t, err)
+	require.Equal(f.t, []bool{true}, resp.Result, "the front's doorView of listing %d", se.Listing)
 	require.NoError(f.t, viewOf(out.View))
 	return out.View
 }
