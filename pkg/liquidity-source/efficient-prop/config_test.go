@@ -298,30 +298,25 @@ func TestConfigLayoutAndCellCodehashByChain(t *testing.T) {
 		withTitanFront := withTitan(headFront, &titan.Config{URLs: []string{"https://state.example/state"}})
 		assert.ErrorIs(t, (&Config{ChainID: cid, Fronts: []Front{withTitanFront}}).validate(), ErrInvalidConfig,
 			"chain %d: titan refused on storage chain", cid)
-		withBundle := headFront
-		withBundle.BundleOnly = true
-		assert.ErrorIs(t, (&Config{ChainID: cid, Fronts: []Front{withBundle}}).validate(), ErrInvalidConfig,
-			"chain %d: bundleOnly refused on storage chain", cid)
 	}
 }
 
-// bnbFront is ethFront on BNB Chain: its /state read's timeout its chain's default, and bundleOnly set.
+// bnbFront is ethFront on BNB Chain: its /state read's timeout its chain's default.
 func bnbFront(urls ...string) Front {
 	f := ethFront(urls...)
-	f.Titan.Timeout, f.BundleOnly = 0, true
+	f.Titan.Timeout = 0
 	return f
 }
 
 // BNB Chain's front is a builder build, read through /state as Ethereum's is: a front there names its layout, its desk
 // code hash and its /state urls, and one read at the head (none of them) is refused. Its chain's tip floor is 0.1
 // gwei, and its /state read runs on its 450 ms blocks: one fetch shared for 100 ms, a 100 ms merge window and a
-// 400 ms timeout where the config sets none, and no configured timeout past one block. bundleOnly is BNB Chain's
-// alone: off, the config loads and its listings are idle (TestBNBQuotesOnlyAFrontWhoseRoutesAreBundles); set on any
-// other chain, it is refused.
+// 400 ms timeout where the config sets none, and no configured timeout past one block. 48club's subscription is BNB
+// Chain's alone, over a websocket url.
 func TestConfigOnBNBChain(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBSC, Fronts: []Front{bnbFront("https://state.example/v1/56/state")}}
 	require.NoError(t, cfg.validate())
-	assert.True(t, cfg.clock().bundleOnly)
+	assert.True(t, cfg.clock().stream)
 	for timeout, ok := range map[time.Duration]bool{450 * time.Millisecond: true, 451 * time.Millisecond: false,
 		2 * time.Second: false} {
 		c := Config{ChainID: valueobject.ChainIDBSC, Fronts: []Front{bnbFront("https://state.example/v1/56/state")}}
@@ -332,15 +327,13 @@ func TestConfigOnBNBChain(t *testing.T) {
 			assert.ErrorIs(t, c.validate(), ErrInvalidConfig, "%s", timeout)
 		}
 	}
-	off := Config{ChainID: valueobject.ChainIDBSC, Fronts: []Front{bnbFront("https://state.example/v1/56/state")}}
-	off.Fronts[0].BundleOnly = false
-	assert.NoError(t, off.validate(), "bundleOnly off loads")
-	ethBundle := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("https://s.example/v1/1/state")}}
-	ethBundle.Fronts[0].BundleOnly = true
-	assert.ErrorIs(t, ethBundle.validate(), ErrInvalidConfig, "bundleOnly on Ethereum")
-	baseBundle := testConfig()
-	baseBundle.Fronts[0].BundleOnly = true
-	assert.ErrorIs(t, baseBundle.validate(), ErrInvalidConfig, "bundleOnly on Base")
+	for name, c := range map[string]Config{
+		"over https":  {ChainID: valueobject.ChainIDBSC, Fronts: []Front{bnbFront("https://s.example")}},
+		"on Ethereum": {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("wss://s.example")}},
+	} {
+		c.Fronts[0].StateMethod = methodStream
+		assert.ErrorIs(t, c.validate(), ErrInvalidConfig, "%s %s", methodStream, name)
+	}
 	assert.True(t, cfg.builder())
 	assert.True(t, cfg.Fronts[0].builder())
 	assert.False(t, cfg.clock().beacon)

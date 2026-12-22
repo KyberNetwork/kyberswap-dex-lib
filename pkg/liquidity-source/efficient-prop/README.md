@@ -144,8 +144,7 @@ block:
   from now, or at `validUntil` where that is sooner; on BNB Chain, whose second is two blocks and more, at once,
   including a state still waiting for its block's update. What that asks of the urls and the node is bounded by the
   router's scheduler tick and by the front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not
-  quoted for a standing reason (its desk not approved, its tip cap, no gas figure, not live, a BNB
-  Chain front without `bundleOnly`) is read every 5 s.
+  quoted for a standing reason (its desk not approved, its tip cap, no gas figure, not live) is read every 5 s.
 - **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door: the front's
   logs naming a listing, a desk or a pair; a desk contract's `DeskPush` and `LaneFill`; an approved price lane's
   `Posted`; and a fill's `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. A `Swapped` from
@@ -279,11 +278,14 @@ adapter fills both; the gas differs several times over. So such a listing is quo
 
 ## BNB Chain
 
-**A fill on BNB Chain lands only as a bundle sent to its block builder.** The builder places a desk's update
-ahead of the bundles that touch the desk, and only bundles. A fill sent to the public mempool finds no update in its
-block, unless a carried word stands, and reverts (`NoWord`) at the taker's gas. So a BNB Chain front is quoted only
-where its config sets `bundleOnly`, stating that every route through it goes to that builder as a bundle. It is off
-by default, and while it is off the front's listings are listed and idle.
+**A fill on BNB Chain lands in its block builder's blocks.** The builder places a desk's update ahead of the
+transactions that read it. A fill in another builder's block finds no update, unless a carried word stands, and reverts
+(`NoWord`). The source is in `valueobject`'s fallback set, so the router embeds a candidate edge and a fallback route:
+the swap then runs on another source instead.
+
+The builder is 48club, which only pushes its quotes: a front sets `stateMethod` to `pamm_subscribe` and names its
+websocket in `titan.urls` (`wss://pamm.48.club`, no key). A frame's `blockNumber` is the block its quotes are for, as
+an answer's is. A url that answers `titan_getPammStateOverrides` for chain 56 is read as on Ethereum.
 
 BNB Chain's front is the builder build with Ethereum's desk code, so it is read as on Ethereum, through `/state`
 (`layout`, `cellCodehash` and `titan` are required), on BNB Chain's own clock:
@@ -295,7 +297,7 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
   where the listing and its word carry, the block after, 450 ms on; each size keeps its least output.
 - **Validity.** `validUntilMs` is the target block's time in milliseconds, and the allowance (`inclusionAllowanceMs`)
   is 100 ms by default: route finding stops 100 ms before the block. An allowance of a block or more is refused, as is
-  one under 50 ms. The 100 ms is not measured: how long before a block the builder must hold a bundle to place the
+  one under 50 ms. The 100 ms is not measured: how long before a block the builder must hold a fill to place the
   desk's update ahead of it is unknown (the builder's stated 100 ms is its cut-off for a desk's update). Where the
   `/state` answer for a block comes later than the allowance before it, nothing is quoted from it, and the tracker
   logs that once a minute at most a front. `validUntil`, in whole seconds, is the last second wholly before the end
@@ -316,14 +318,13 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
   450 ms, one block. A state that is not idle is asked for again at once (Refresh).
 - **Logs.** A fill's `Swapped` is the desk contract's, as on Ethereum. The builder's own door, which
   settles the bundles it places, logs none.
-- **Urls.** Nothing on chain 56 is quoted until the front's `titan.urls` name a url that answers for chain 56.
 
 ## Storage chains (Base, Arbitrum One, Robinhood Chain)
 
 Base (`8453`), Arbitrum One (`42161`), and Robinhood Chain (`4663`) target the storage build with the packed desk
 (`laneKind=1`, provisional `CELL_CODEHASH() == 0xade6bed4…aef0`, storage fronts not yet deployed and desk code hash to
 be confirmed on-chain at deployment): a maker's word stands in the desk's storage until it ends, so every listing is
-read at the head and its window sampled by block overrides (Pricing). `layout`, `cellCodehash`, `titan`, `bundleOnly`,
+read at the head and its window sampled by block overrides (Pricing). `layout`, `cellCodehash`, `titan`,
 and `inclusionAllowanceMs` are refused. All three have sub-second blocks (200 ms on Base; sub-second blocks — varies
 with activity, whole-second timestamp — on Arbitrum One and Robinhood Chain), so `inclusionAllowance` defaults to `1` s
 (`subSecondChains`).
@@ -418,8 +419,8 @@ yet deployed; provisional packed-desk code hash `0xade6bed4…aef0`, determinist
 `0x0000000000aA12e24c43369A03A4b916D3Cd7CED`), with `chainID` set to `42161` or `4663` and `baseTime` omitted (both
 run `clockMode=0`, whole-second timestamp).
 
-A front on BNB Chain is read as on Ethereum, through `/state`, with Ethereum's desk code hash, and sets `bundleOnly`,
-which only an integrator that sends every route on chain 56 to the builder as a bundle may set.
+A front on BNB Chain is read as on Ethereum, with Ethereum's desk code hash, from 48club's stream
+(`"stateMethod": "pamm_subscribe"`, `"titan": {"urls": ["wss://pamm.48.club"]}`).
 
 **`approvedDesks` is empty by default, and empty means nothing is listed or quoted.** A listing's maker is its desk, and
 a desk's contract is the front's `deskCellOf` of the listing's desk; a listing bound to no desk is never quoted.
@@ -440,7 +441,6 @@ list had left out: a failing url never brings a desk in. A list is refused whole
 | `implementations` | Required. List a new one only after checking its storage layout, clock and pricing rules are the ones this source reads. List the one the front runs and the one an upgrade installs together, so the front is quoted across the upgrade and a rollback; drop the old one only when no rollback is possible |
 | `approvedSources` | The price sources a listing may read and be quoted; none by default |
 | `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at most 10 s on Ethereum, 450 ms on BNB Chain) |
-| `bundleOnly` | BNB Chain alone, off by default: set, it states that every route through the front goes to the chain's builder as a bundle, and the front's listings are quoted; off, they are idle. Refused elsewhere |
 | `creditListings` | Every chain: `listing`, `custodyBaseIn`, `custodyQuoteIn`, `routeBaseIn`, `routeQuoteIn`, optional `routeLimitBaseIn`, `routeLimitQuoteIn`. A route figure of 0 leaves that side's routed sizes unquoted |
 | `listingGas` | A listing with no credit mode and its own `baseIn` and `quoteIn` figures, measured on its pool: no class gas figure is published yet, so a non-credit listing named nowhere is idle |
 | `minTipCapWei` | The least nonzero tip cap listed. Unset, 2 gwei on Ethereum, 0.1 gwei on BNB Chain and none elsewhere; `1` lists every listing |
@@ -462,7 +462,7 @@ total and place, the tiers and step bases, the walk to the unit, a refused front
 a fake chain whose doors walk concave levels and whose views are the front's 25 words, the simulator against the door
 at random sizes, and the Ethereum and BNB Chain paths against fake `/state` servers and a fake node (`TestBNB*`: the
 head's milliseconds, the late and carried blocks, the precompile's mode, a listing's own gas, the tip floor and a cap of
-0, `bundleOnly`, the fetch's merge window and timeout, the whole-second end, the refresh schedule and the log of an
+0, the 48club stream, the fetch's merge window and timeout, the whole-second end, the refresh schedule and the log of an
 empty window). The `TestFork*` tests, skipped unless their variables name a fork of a chain holding the front (each
 test's comment lists them), price the simulator against the door at every sampled size, between them and past them,
 and on a builder chain fill each side's first size, paying the state's output to the wei. No class gas figure is

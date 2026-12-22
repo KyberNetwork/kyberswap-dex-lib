@@ -204,10 +204,8 @@ type builderClock struct {
 	// answers nothing (falling back to the block's second), and refused if the node ignores prevRandao or disagrees
 	// with milliTimestamp at the head
 	msPrecompile bool
-	// bundleOnly: the chain's builder places a desk's update ahead of the bundles sent to it alone, so a fill sent any
-	// other way lands with no update and reverts (NoWord) at the taker's gas. A front there is quoted only where its
-	// config states that every route through it goes to the builder as a bundle (Front.BundleOnly)
-	bundleOnly bool
+	// stream: the chain's builder pushes its state over a websocket (48club), read by stateMethod pamm_subscribe
+	stream bool
 }
 
 // msPrecompile is BNB Chain's millisecond timestamp precompile (BEP-706), which a mode-3 front clock reads.
@@ -216,10 +214,10 @@ var msPrecompile = common.HexToAddress("0x00000000000000000000000000000000000000
 // builderClocks are the builder chains' clocks. Ethereum: 12 s slots, each block at its beacon slot's second, a 1 s
 // allowance and no shorter one (a whole second, as before the allowance took milliseconds). BNB Chain: 450 ms blocks
 // (450.4 ms on average over the 30,000 blocks to 135,693,393, 25 Nov 2026), each header's milliseconds in its
-// milliTimestamp, fills only through its block builder's bundles, an allowance of 100 ms and none under 50, and a
+// milliTimestamp, an allowance of 100 ms and none under 50, and a
 // /state timeout of at most one block. The 100 ms is not measured: how long before a block the builder must hold a
-// route's bundle to place the desk's update ahead of it is unknown; the builder's stated 100 ms is its cut-off for a
-// desk's update, not for a bundle. Where the /state answer comes later than that, the window is empty and nothing is
+// fill to place the desk's update ahead of it is unknown; the builder's stated 100 ms is its cut-off for a desk's
+// update. Where the /state answer comes later than that, the window is empty and nothing is
 // quoted (the tracker logs it, warnEmptyWindow).
 var builderClocks = map[valueobject.ChainID]builderClock{
 	valueobject.ChainIDEthereum: {blockMs: 12_000, beacon: true, allowanceMs: 1_000, minAllowanceMs: 1_000,
@@ -227,7 +225,7 @@ var builderClocks = map[valueobject.ChainID]builderClock{
 		maxTimeout: maxStateTimeout},
 	valueobject.ChainIDBSC: {blockMs: 450, allowanceMs: 100, minAllowanceMs: 50, shareWindow: 100 * time.Millisecond,
 		mergeWindow: 100 * time.Millisecond, timeout: 400 * time.Millisecond, maxTimeout: 450 * time.Millisecond,
-		msPrecompile: true, bundleOnly: true},
+		msPrecompile: true, stream: true},
 }
 
 var (

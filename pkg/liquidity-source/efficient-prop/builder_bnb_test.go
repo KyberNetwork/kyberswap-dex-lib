@@ -3,8 +3,12 @@ package efficientprop
 import (
 	"context"
 	"math/big"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
@@ -154,11 +158,11 @@ func bnbNodeMode(t *testing.T, chain *fakeChain, block, headMs uint64, ms bool, 
 }
 
 // bnbConfig is the test front on BNB Chain, read through the /state server at url, its test listings 1 and 4 with gas
-// of their own, its routes stated to go to the builder as bundles (bundleOnly) and its /state timeout the chain's.
+// of their own, its /state timeout the chain's.
 func bnbConfig(url string) *Config {
 	cfg := ethConfig(url)
 	cfg.ChainID = valueobject.ChainIDBSC
-	cfg.Fronts[0].BundleOnly, cfg.Fronts[0].Titan.Timeout = true, 0
+	cfg.Fronts[0].Titan.Timeout = 0
 	return cfg
 }
 
@@ -680,21 +684,40 @@ func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
 		"an idle state")
 }
 
-// A BNB Chain front's routes go to its builder as bundles or not at all: its listings are quoted only where the
-// front's config says so (bundleOnly), and are idle where it does not.
-func TestBNBQuotesOnlyAFrontWhoseRoutesAreBundles(t *testing.T) {
+// pammAPI is 48club's subscription serving one frame: the desk's quote word for block 1235.
+type pammAPI struct{}
+
+func (pammAPI) SubscribeNewQuotesV1(ctx context.Context, _ map[string]any) (*rpc.Subscription, error) {
+	notifier, _ := rpc.NotifierFromContext(ctx)
+	sub := notifier.CreateSubscription()
+	go func() {
+		_ = notifier.Notify(sub.ID, map[string]any{"blockNumber": 1235, "venues": []map[string]any{{"router": "0x01",
+			"overrides": map[string]any{testCellA.Hex(): map[common.Hash]common.Hash{
+				quoteKey(0): common.BigToHash(deskSlot0(1235, false))}}}}})
+	}()
+	return sub, nil
+}
+
+// BNB Chain's builder pushes its quotes and serves no one-shot read, so a front is quoted from the stream's frame for
+// the head's next block, with nothing declared about how routes are submitted.
+func TestBNBQuotesFromThe48clubStream(t *testing.T) {
 	chain := bnbChain()
 	now := uint64(time.Now().Unix())
 	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
-	st := newStateServer(t)
-	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := bnbConfig(st.URL)
+	srv := rpc.NewServer()
+	require.NoError(t, srv.RegisterName("pamm", pammAPI{}))
+	ts := httptest.NewServer(srv.WebsocketHandler([]string{"*"}))
+	t.Cleanup(ts.Close)
+	cfg := bnbConfig("ws" + strings.TrimPrefix(ts.URL, "http"))
+	cfg.Fronts[0].StateMethod = methodStream
+	require.NoError(t, cfg.validate())
 	p := ethListed(t, n, cfg)
-	require.NotEmpty(t, extraOf(t, ethTrack(t, n, cfg, p)).Ladders[0], "bundleOnly set")
-	cfg.Fronts[0].BundleOnly = false
-	got := ethTrack(t, n, cfg, p)
-	unserved(t, got, "bundleOnly off")
-	assert.True(t, extraOf(t, got).Idle)
+	tr := ethTracker(t, n, cfg, time.Now())
+	require.Eventually(t, func() bool {
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		return len(extraOf(t, got).Ladders[0]) > 0
+	}, 5*time.Second, 50*time.Millisecond)
 }
 
 // A tip cap of 0 is no cap on a builder build, so a BNB Chain listing with none is quoted, and while it waits for its
@@ -830,7 +853,7 @@ func TestBNBLogsAStateWhoseWindowIsOver(t *testing.T) {
 // A refresh's head read asks the door ahead, at the sizes the listing's last quoted refresh named, and on BNB Chain
 // the late sample beside it, before the refresh knows whether a gate refuses the listing. Every gate is decided on the
 // head read as on a refresh that asked nothing ahead: where one refuses the listing under its answer (BNB Chain's
-// bundleOnly unset, a class with no figure of the chain's, the millisecond precompile answering, a desk no longer
+// a class with no figure of the chain's, the millisecond precompile answering, a desk no longer
 // approved), the state is the one a tracker that holds nothing reads, with no ladder, though the answers asked ahead
 // are there; and the next refresh asks nothing ahead, as a refresh of a refused listing asks the door nothing. Where
 // none refuses it, the state taken from the answers asked ahead is that tracker's too, its end on BNB Chain the last
@@ -850,10 +873,6 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 	}{
 		{name: "BNB Chain, BEP-706 active, no gate", bnb: true, allow: 100, until: now - 1},
 		{name: "BNB Chain, BEP-706 active, a 50 ms allowance", bnb: true, set: 50, allow: 50, until: now},
-		{name: "BNB Chain, bundleOnly unset", bnb: true, idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {
-				cfg.Fronts[0].BundleOnly = false
-			}},
 		{name: "BNB Chain, no gas of its own", bnb: true, idle: true,
 			gate: func(cfg *Config, _ *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {
 				cfg.Fronts[0].ListingGas = nil

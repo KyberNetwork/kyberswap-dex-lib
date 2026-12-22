@@ -19,6 +19,7 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/club48"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/titan"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
@@ -38,6 +39,20 @@ const stateMethod = "titan_getPammStateOverrides"
 // methodVenues is the method Titan's takers docs list: it answers {venues: [...]}, each venue with its own block,
 // slot and stateOverride (parseAnswers reads both shapes, whichever method asked).
 const methodVenues = "titan_getPammVenues"
+
+// methodStream is 48club's subscription on BNB Chain: the builder pushes every live quote, and serves no one-shot read.
+const methodStream = "pamm_subscribe"
+
+// streamAnswers are the latest frames of a front's 48club streams as /state answers, in the url order. A frame names
+// the block its quotes are for, the head's next, as an answer's blockNumber does.
+func streamAnswers(streams []*club48.Stream) (answers []answer) {
+	for rank, s := range streams {
+		if st := s.State(club48.DefaultMaxAge); st.BlockNumber != nil {
+			answers = append(answers, answer{rank: rank, number: st.BlockNumber, accounts: st.Overrides})
+		}
+	}
+	return answers
+}
 
 // stateMethodOf is the method a front's /state urls are asked: its config's, else the old one.
 func stateMethodOf(configured string) string {

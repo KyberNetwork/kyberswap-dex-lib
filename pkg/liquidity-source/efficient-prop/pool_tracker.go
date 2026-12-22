@@ -12,14 +12,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
 
+	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/logger"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/club48"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
@@ -33,6 +35,8 @@ type PoolTracker struct {
 	// titan is each front's /state urls and their clients, by its address, on a front read through /state
 	// (Front.Titan)
 	titan map[string][]stateClient
+	// streams are the 48club streams of a front read by methodStream
+	streams map[string][]*club48.Stream
 	// now is the wall clock the schedule of a front read through /state runs on, and its failed urls' log
 	now func() time.Time
 	// warn logs a /state url's failure (stateFailed), warned when each url's was last logged; windowWarn logs a
@@ -81,7 +85,8 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 		return nil, err
 	}
 	t := &PoolTracker{cfg: cfg, ethrpcClient: ethrpcClient, titan: map[string][]stateClient{}, now: time.Now,
-		warned: map[string]time.Time{}, warn: warn,
+		streams: map[string][]*club48.Stream{},
+		warned:  map[string]time.Time{}, warn: warn,
 		hashes: newCodeHashes(ethrpcClient), feeDoors: newFeeDoorCache(ethrpcClient), desks: newApprovedDesks(cfg),
 		shared: map[string]*sharedAnswers{}, stateEvery: stateShareWindow, cache: newListingCache(),
 		heads: map[string]*sharedHead{}}
@@ -105,6 +110,10 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 		t.shared[f.Address] = &sharedAnswers{}
 		t.heads[f.Address] = &sharedHead{}
 		for _, url := range f.Titan.URLs {
+			if f.StateMethod == methodStream {
+				t.streams[f.Address] = append(t.streams[f.Address], club48.Shared(club48.Config{URL: url}))
+				continue
+			}
 			// one url at a time, so each client keeps its url; a url that does not dial is logged as a failed one
 			// (its key left out) and left out of the reads
 			c, err := rpc.DialContext(context.Background(), url)
@@ -122,6 +131,9 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 // under stateEvery old, so the listings of one front refreshed together share one fetch a url. A fetch its caller cut
 // short is not kept.
 func (t *PoolTracker) stateAnswers(ctx context.Context, f *Front) []answer {
+	if f.StateMethod == methodStream {
+		return streamAnswers(t.streams[f.Address])
+	}
 	s := t.shared[f.Address]
 	if s == nil || t.stateEvery <= 0 {
 		return fetchAnswers(ctx, t.titan[f.Address], t.stateTimeout(f), t.cfg.clock().mergeWindow, t.stateFailed)
@@ -397,11 +409,6 @@ func (t *PoolTracker) GetNewPoolState(
 			h.msOK)
 		if !mapped {
 			o0 = override{}
-		}
-		// a chain whose builder places a desk's update ahead of its bundles alone: quoted only where the front's
-		// config states every route goes to it as a bundle
-		if clk.bundleOnly && (f == nil || !f.BundleOnly) {
-			quoted, extra.Idle = false, true
 		}
 	}
 	// nothing fills under the listing's dark flags (the controls' verdict among them), and its view is read only where

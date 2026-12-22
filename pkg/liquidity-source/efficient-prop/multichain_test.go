@@ -23,7 +23,7 @@ import (
 //     and Robinhood Chain (4663, clockMode=0 without BaseTime).
 //   - Builder chains (builder desk codehash 0x531dbe74...9e07):
 //     Ethereum (1, laneKind=0, clockMode=0, poolCodeVersion() == 5 fail-closed without ListingGas)
-//     and BNB Chain (56, laneKind=2, clockMode=3, bundleOnly, fail-closed without ListingGas).
+//     and BNB Chain (56, laneKind=2, clockMode=3, fail-closed without ListingGas).
 func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 	const (
 		builderHashHex = "0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07"

@@ -492,6 +492,7 @@ var needFallbackSourceSet = map[Exchange]struct{}{
 	ExchangeBrownfiV2:     {},
 	ExchangeBrownfiV3:     {},
 	ExchangeMento:         {},
+	ExchangeEfficientProp: {}, // fills only in its block builder's blocks, reverts in another's
 }
 
 func NeedsFallbackSource[T ~string](exchange T) bool {

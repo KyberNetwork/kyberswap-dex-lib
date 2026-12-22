@@ -100,13 +100,9 @@ type Front struct {
 	Titan *titan.Config `json:"titan,omitempty"`
 	// StateMethod is the JSON-RPC method Titan's urls are asked: "" or titan_getPammStateOverrides (the default), or
 	// titan_getPammVenues, the method Titan's takers docs list. The answer's shape is read whichever method asked
-	// (parseAnswers), so a url that answers the other shape is still read. Read on a builder chain only.
+	// (parseAnswers), so a url that answers the other shape is still read. pamm_subscribe (BNB Chain): the urls are
+	// 48club's websocket, which only pushes (package club48). Read on a builder chain only.
 	StateMethod string `json:"stateMethod,omitempty"`
-	// BundleOnly states that every route through this front's listings goes to the chain's builder as a bundle. On BNB
-	// Chain the block builder places a desk's update ahead of the bundles sent to it alone, so a fill sent to the
-	// public mempool lands with no update and reverts (NoWord) at the taker's gas: a front there is listed but quoted
-	// only where this is set. Off by default; refused on a chain whose fills need no bundle.
-	BundleOnly bool `json:"bundleOnly,omitempty"`
 	// CreditListings are the listings with a credit mode this front's listings quote, each with its fills' gas. A
 	// listing with a credit mode fills inside its pool's custody where that fills it whole, and through its pool's own
 	// swap past it (its credit route, which may borrow), so its fill's output and gas depend on the size. Its ladder
@@ -378,10 +374,6 @@ func (c *Config) validateBuilder(i int) error {
 		}
 	}
 	clk := c.clock()
-	if f.BundleOnly && !clk.bundleOnly {
-		return fmt.Errorf("%w: fronts[%d].bundleOnly on chain %d, whose fills need no bundle", ErrInvalidConfig, i,
-			c.ChainID)
-	}
 	if !builderChains[c.ChainID] {
 		if f.Titan != nil {
 			return fmt.Errorf("%w: fronts[%d].titan on chain %d, which no builder orders", ErrInvalidConfig, i,
@@ -389,9 +381,10 @@ func (c *Config) validateBuilder(i int) error {
 		}
 		return nil
 	}
-	if f.StateMethod != "" && f.StateMethod != stateMethod && f.StateMethod != methodVenues {
-		return fmt.Errorf("%w: fronts[%d].stateMethod=%q, want %q or %q", ErrInvalidConfig, i, f.StateMethod,
-			stateMethod, methodVenues)
+	if f.StateMethod != "" && f.StateMethod != stateMethod && f.StateMethod != methodVenues &&
+		(f.StateMethod != methodStream || !clk.stream) {
+		return fmt.Errorf("%w: fronts[%d].stateMethod=%q on chain %d, want %q, %q or, on BNB Chain, %q",
+			ErrInvalidConfig, i, f.StateMethod, c.ChainID, stateMethod, methodVenues, methodStream)
 	}
 	if f.Titan == nil || len(f.Titan.URLs) == 0 {
 		return fmt.Errorf("%w: fronts[%d].titan.urls is empty on chain %d", ErrInvalidConfig, i, c.ChainID)
@@ -403,6 +396,10 @@ func (c *Config) validateBuilder(i int) error {
 	for k, u := range f.Titan.URLs {
 		if strings.TrimSpace(u) == "" {
 			return fmt.Errorf("%w: fronts[%d].titan.urls[%d] is empty", ErrInvalidConfig, i, k)
+		}
+		if f.StateMethod == methodStream && !strings.HasPrefix(u, "ws") {
+			return fmt.Errorf("%w: fronts[%d].titan.urls[%d]: %s wants a websocket url", ErrInvalidConfig, i, k,
+				methodStream)
 		}
 	}
 	return nil
