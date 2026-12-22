@@ -175,6 +175,27 @@ func TestEventParserMapsNoDoorOfADeskNotApproved(t *testing.T) {
 	assert.Equal(t, before, len(n.calls()), "a desk not approved makes the parser learn again")
 }
 
+// A desk approved after the parser learned is mapped: its listings' lane and the front-wide logs at once, its own logs
+// once the parser has learned its listings again.
+func TestEventParserMapsADeskApprovedLater(t *testing.T) {
+	const late = 66
+	chain := testChain()
+	l := chain.listings[4]
+	l.view.Desk, l.view.Scopes, l.sourceIds = late, 0, big.NewInt(1)
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	post, fill := posted(testSource, 3), types.Log{Address: storageCellOf(late), Topics: []common.Hash{topicLaneFill}}
+	got, err := p.Decode(context.Background(), []types.Log{post, fill})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	p.desks.static[storageCellOf(late)] = struct{}{}
+	p.learnedAt = time.Now().Add(-relearnAfter)
+	got, err = p.Decode(context.Background(), []types.Log{post, fill})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(4): {post, fill}}, got)
+}
+
 // A listing not live when the parser learns (delisted, or reserved and not yet live) is learned too: once it is
 // relisted, its desk's posts reach its door.
 func TestEventParserMapsADesksCellToAListingRelistedLater(t *testing.T) {
