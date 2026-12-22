@@ -136,11 +136,19 @@ func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Poin
 // known.
 const maxLenders = 8
 
+// lenderShut are the bits of a lender's flags that say whether a route may draw on it at all: live (bit 0), fenced (bit
+// 1), in bad debt (bit 6). It may where they are lenderOpen, live alone.
+const (
+	lenderShut uint8 = 1<<0 | 1<<1 | 1<<6
+	lenderOpen uint8 = 1 << 0
+)
+
 // lenderKinds are the kinds of a pool's lenders for one pair, from the pool's own answers in the head read (views):
 // venueCount(), then venueInfo() of each of the first maxLenders, each a call's return data, nil where it reverted. A
 // lender takes one of the pool's tokens and lends another, and a route draws only on those of its pair's two, base and
-// quote, either way round. A pool's owner can add one at any time, so every refresh asks. None where an answer is
-// missing or not its layout to the byte, where the pool has more than maxLenders, and where it has none for the pair.
+// quote, either way round, and on no retired, fenced or bad-debt one (lenderOpen). A pool's owner can add one at any
+// time, so every refresh asks. None where an answer is missing or not its layout to the byte, where the pool has more
+// than maxLenders, and where it has none for the pair.
 func lenderKinds(views [][]byte, base, quote uint8) (kinds []uint8) {
 	if len(views) == 0 {
 		return nil
@@ -154,8 +162,8 @@ func lenderKinds(views [][]byte, base, quote uint8) (kinds []uint8) {
 		if !ok {
 			return nil
 		}
-		coll, debt := lender[2].(uint8), lender[3].(uint8)
-		if coll == base && debt == quote || coll == quote && debt == base {
+		coll, debt, flags := lender[2].(uint8), lender[3].(uint8), lender[5].(uint8)
+		if (coll == base && debt == quote || coll == quote && debt == base) && flags&lenderShut == lenderOpen {
 			kinds = append(kinds, lender[4].(uint8))
 		}
 	}

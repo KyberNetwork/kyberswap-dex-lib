@@ -47,6 +47,9 @@ const (
 	minStateTimeout = time.Millisecond
 	// maxStateBytes bounds a /state answer: a longer one is a failed read of its url.
 	maxStateBytes = 4 << 20
+	// maxAccountSlots bounds the slots an answer may write of a price contract a listing reads: a print's update writes
+	// two. An answer that writes more covers none of those listings, so no url fills the calls sent to the node.
+	maxAccountSlots = 64
 
 	// defaultInclusionAllowance is the time a routed fill takes to land, s, where no allowance is configured
 	// (Config.InclusionAllowance), and subSecondInclusionAllowance the same on a chain whose blocks are under a second

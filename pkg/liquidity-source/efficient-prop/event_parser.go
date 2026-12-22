@@ -39,8 +39,8 @@ import (
 //     updates that contract holds, however many share it. The contract is no configured address: the parser learns
 //     each listing's from the front by its front's slot rule (doorView's desk, then deskCellOf), and
 //     learns again when a contract or desk it does not know logs, once a desk is approved that it did not read, or
-//     after a binding, a source change, a desk's opening or a listing's reservation. The logs name no listing, so a
-//     log refreshes every listing of the contract.
+//     after a binding to an approved desk, or a binding or a source change of a listing it learned (rebound). The logs
+//     name no listing, so a log refreshes every listing of the contract.
 //   - a stored price lane's Posted (a post of its prints), where the lane is a source its front's config approves: the
 //     doors of every listing that reads a print (PRINT or SESSION, not tied) bound to a source on that lane, its
 //     primary or its backup. A lane is a configured address; the parser learns each listing's binding from the front's
@@ -83,8 +83,7 @@ type EventParser struct {
 	ids *deskIDs
 
 	mu sync.Mutex
-	// known is what the parser last learned of the fronts (learnedAt); stale after a binding, a source change, a desk's
-	// opening or a listing's reservation
+	// known is what the parser last learned of the fronts (learnedAt); stale after a log that may change it (rebound)
 	known     learned
 	learnedAt time.Time
 	stale     bool
@@ -176,7 +175,8 @@ var (
 	topicSwapped  = cellABI.Events["Swapped"].ID // the door's on a storage build: one event, IPropAMM's
 	topicPosted   = laneABI.Events["Posted"].ID
 
-	topicSettingsSet = frontABI.Events["SettingsSet"].ID
+	topicSettingsSet  = frontABI.Events["SettingsSet"].ID
+	topicListingBound = frontABI.Events["ListingBound"].ID
 
 	// listingTopic is the topic index of the listing id in each front event that names one
 	listingTopic = func() map[common.Hash]int {
@@ -202,9 +202,6 @@ var (
 	// removed for good, or the protocol's (AssetModuleSet)
 	everyAtZero = map[common.Hash]bool{frontABI.Events["LeaseSet"].ID: true,
 		frontABI.Events["AssetModuleSet"].ID: true}
-	// rebinds are the front events after which a desk's listings, or the front's, may be others
-	rebinds = map[common.Hash]bool{frontABI.Events["ListingBound"].ID: true, frontABI.Events["DeskOpened"].ID: true,
-		frontABI.Events["PoolReserved"].ID: true}
 )
 
 func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
@@ -219,17 +216,16 @@ func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
 	return p
 }
 
-// Decode maps each log to the doors whose state it moves. Anyone may open a desk, reserve a listing, bind it and change
-// its source, so what the parser learned is marked stale for the whole batch before any of its logs is mapped: the
-// batch learns the fronts once, however many of its logs rebind. A log that rebinds a listing names it, so a door
-// that leaves a desk or a lane in this batch is mapped by that log.
+// Decode maps each log to the doors whose state it moves. What the parser learned is marked stale for the whole batch
+// before any of its logs is mapped: the batch learns the fronts once, however many of its logs rebind. A log that
+// rebinds a listing names it, so a door that leaves a desk or a lane in this batch is mapped by that log.
 func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string][]types.Log, error) {
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
 	}
 	p.mu.Lock()
 	for _, log := range logs {
-		p.mark(log)
+		p.mark(ctx, log)
 	}
 	p.mu.Unlock()
 	addressLogs := make(map[string][]types.Log)
@@ -253,7 +249,7 @@ func (p *EventParser) DecodePoolAddressesFromFactoryLog(ctx context.Context, log
 		return nil, p.cfgErr
 	}
 	p.mu.Lock()
-	p.mark(log)
+	p.mark(ctx, log)
 	if next := p.learnedAt.Add(relearnRetry); p.retryAt.Before(next) {
 		p.retryAt = next
 	}
@@ -262,16 +258,34 @@ func (p *EventParser) DecodePoolAddressesFromFactoryLog(ctx context.Context, log
 }
 
 // mark marks what the parser learned stale where log rebinds, under the lock its caller holds.
-func (p *EventParser) mark(log types.Log) {
-	if p.rebound(log) {
+func (p *EventParser) mark(ctx context.Context, log types.Log) {
+	if p.rebound(ctx, log) {
 		p.stale, p.reboundAt = true, max(p.reboundAt, log.BlockNumber)
 	}
 }
 
-// rebound is whether log is a front's log after which a desk's, a lane's or the front's listings may be others.
-func (p *EventParser) rebound(log types.Log) bool {
-	_, front := p.fronts[log.Address]
-	return front && len(log.Topics) != 0 && (rebinds[log.Topics[0]] || sourceChange(log))
+// rebound is whether log is a front's log after which what the parser learned may be others: a listing (topic 1) bound to
+// an approved desk (topic 2), or one it learned bound elsewhere or reading another source. Anyone may open a desk,
+// reserve a listing, bind it and change its source: a stranger's logs change nothing a learning reads.
+func (p *EventParser) rebound(ctx context.Context, log types.Log) bool {
+	f, front := p.fronts[log.Address]
+	if !front || len(log.Topics) < 2 {
+		return false
+	}
+	bound := log.Topics[0] == topicListingBound && len(log.Topics) > 2
+	if !bound && !sourceChange(log) {
+		return false
+	}
+	hash, err := p.hashes.door(ctx, f)
+	if err != nil {
+		return true // which listing it is cannot be told
+	}
+	if _, learned := p.known.makers[doorOf(f, hash, uint32(log.Topics[1].Big().Uint64()))]; learned || !bound {
+		return learned
+	}
+	cell, err := p.hashes.cell(ctx, f)
+	return err != nil || slices.Contains(p.desks.list(),
+		deskContractOf(log.Address, cell, uint32(log.Topics[2].Big().Uint64())))
 }
 
 func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, error) {

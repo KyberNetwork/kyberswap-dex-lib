@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -410,7 +409,7 @@ func overrideKey(o override) string {
 	for a := range o.state.Overrides {
 		accounts = append(accounts, a)
 	}
-	slices.SortFunc(accounts, func(x, y common.Address) int { return strings.Compare(x.Hex(), y.Hex()) })
+	slices.SortFunc(accounts, common.Address.Cmp)
 	for _, a := range accounts {
 		acct := o.state.Overrides[a]
 		writeAccount(&b, a, acct)
@@ -424,7 +423,7 @@ func writeAccount(b *strings.Builder, a common.Address, acct gethclient.Override
 	for s := range acct.StateDiff {
 		slots = append(slots, s)
 	}
-	sort.Slice(slots, func(i, j int) bool { return slots[i].Hex() < slots[j].Hex() })
+	slices.SortFunc(slots, common.Hash.Cmp)
 	for _, s := range slots {
 		fmt.Fprintf(b, ",%s=%s", s.Hex(), acct.StateDiff[s].Hex())
 	}

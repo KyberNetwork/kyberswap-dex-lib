@@ -40,7 +40,8 @@ type PoolSimulator struct {
 	// listings are out of the route with it: the source takes one swap a route (valueobject.SingleSwapSourceSet)
 	credit   bool
 	routeGas [2]int64
-	// routeLimit is, per direction, the gas limit its config states for a route fill, 0 where it states none
+	// routeLimit is, per direction, the gas limit known for a route fill, which every size of the listing carries, 0
+	// where none is
 	routeLimit [2]int64
 	// noneHeld is, per token, whether the pool held none of it at the state's block (Extra.NoneHeld): a fill with it
 	// in is charged gasFirstOfInput more
@@ -67,9 +68,10 @@ var (
 	_ = pool.RegisterUseSwapLimit(DexType)
 )
 
-// SwapInfo is a fill's class: whether it is a credit route, and where its listing's config states one, the gas limit
-// a route fill needs. The limit is not the charge: Gas is the least route fill's, which a route through the pool's
-// dearer lending venue spends more than, and GasLimit covers that one.
+// SwapInfo is a fill's class when it was quoted: whether it is a credit route, and on a listing with a credit mode the
+// gas limit a route fill needs, where one is known. The front classes the fill again as it lands, so a size quoted inside
+// the custody carries that limit too. The limit is not the charge: Gas is the least fill's of the class quoted, which a
+// route through the pool's dearer lending venue spends more than, and GasLimit covers that one.
 type SwapInfo struct {
 	Routed   bool  `json:"routed,omitempty"`
 	GasLimit int64 `json:"gasLimit,omitempty"`
@@ -238,9 +240,12 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	// On a fee-door route the partner quotes GROSS output (identical to the front route); the router applies its own
 	// per-swap extraFeePpm to the gross output and writes word 3 (0-indexed; 4th word, bytes 96..127) of the executor calldata.
-	gas, info := s.gas[in], SwapInfo{Routed: routed}
+	//
+	// The front picks the custody or the route when the fill lands: where another fill took the custody first, a size
+	// quoted inside it is routed. So each size of the listing carries the route's limit, and its own gas.
+	gas, info := s.gas[in], SwapInfo{Routed: routed, GasLimit: s.routeLimit[in]}
 	if routed {
-		gas, info.GasLimit = s.routeGas[in], s.routeLimit[in]
+		gas = s.routeGas[in]
 	}
 	if s.feeDoor != "" {
 		gas += s.feeDoorGas

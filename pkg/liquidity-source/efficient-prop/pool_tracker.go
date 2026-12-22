@@ -177,12 +177,12 @@ func (t *PoolTracker) stateFailed(url string, err error) {
 }
 
 // stateLater logs, once every stateWarnEvery at most per url and apart from its failures, that url writes desk contract
-// desk for block number, past the next of the node's head: the node is behind the url, or the url is wrong, and the
-// desk's listings are not quoted while it does (laterWrite).
+// desk for block number, past the next of the node's head, and no url covers a listing of the desk for that next block:
+// the node is behind the url, or the url is wrong (headPlan.later).
 func (t *PoolTracker) stateLater(url string, desk common.Address, number *big.Int, next uint64) {
 	if t.warnDue("later "+url) && t.warn != nil {
-		t.warn(url, fmt.Errorf("it writes desk contract %s for block %s, past the node's next, %d: the desk's listings "+
-			"are not quoted", desk, number, next))
+		t.warn(url, fmt.Errorf("it writes desk contract %s for block %s, past the node's next, %d, which no url covers: "+
+			"a listing of the desk is not quoted", desk, number, next))
 	}
 }
 

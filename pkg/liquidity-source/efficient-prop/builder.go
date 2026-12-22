@@ -108,10 +108,10 @@ type splitValues struct {
 	account bool
 }
 
-// whole is whether a holds account, read whole, with none of its values split.
+// whole is whether a holds account, read whole, with none of its values split and no more slots than maxAccountSlots.
 func (a *answer) whole(account common.Address) bool {
-	_, held := a.accounts[account]
-	return held && !a.unread[account] && a.split[account] == nil
+	acct, held := a.accounts[account]
+	return held && !a.unread[account] && a.split[account] == nil && len(acct.StateDiff) <= maxAccountSlots
 }
 
 // covers is whether a holds listing l's desk update for its target block: it writes l's stamp slot on l's account,
@@ -214,8 +214,9 @@ func (stateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxStateBytes+1))
+	answer := resp.Body
+	defer func() { _ = answer.Close() }()
+	body, err := io.ReadAll(io.LimitReader(answer, maxStateBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -679,28 +680,27 @@ func atAnotherSlot(answers []answer, a *answer, desk common.Address, need []comm
 	})
 }
 
-// laterWrite is the first answer that writes desk contract desk for a block past next, nil where none does. The node is
-// then behind the api, and its next block is built already, so none of the desk's listings is quoted. (This assumes no
-// builder names two coming blocks of one desk in one reading: its listings would go unquoted.)
-func laterWrite(answers []answer, desk common.Address, next uint64) *answer {
-	for k := range answers {
-		if a := &answers[k]; a.writes(desk) && a.number != nil && a.number.Cmp(new(big.Int).SetUint64(next)) > 0 {
-			return a
-		}
-	}
-	return nil
+// writesPast is whether a writes desk contract desk for a block past next. The node is then behind a's url, whose block
+// next is built already.
+func (a *answer) writesPast(desk common.Address, next uint64) bool {
+	return a.writes(desk) && a.number != nil && a.number.Cmp(new(big.Int).SetUint64(next)) > 0
 }
 
 // pick is the answer a listing is read from: of the answers for the head's next block, at its slot, the first in the url
 // order that covers the listing's desk update (l, its slots; carryLife, whether the listing carries a word: covers),
-// holds every account of need whole and names none of them for that block at another slot (atAnotherSlot); nil where none
-// does. What an answer writes of any other account, whatever block it names, has no part in it. carried is whether the
-// update it covers is stamped with the block before the target's. A listing's accounts are never taken from two answers.
+// holds every account of need whole and names none of them for that block at another slot (atAnotherSlot), and whose url
+// writes the listing's desk contract for no later block (writesPast: this assumes no builder names two coming blocks of
+// one desk in one reading); nil where none does. What an answer writes of any other account, whatever block it names, has
+// no part in it, nor has what another url writes. carried is whether the update it covers is stamped with the block
+// before the target's. A listing's accounts are never taken from two answers.
 func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need ...common.Address) (a *answer,
 	carried bool) {
 	for k := range answers {
 		a := &answers[k]
-		if !a.names(next) || atAnotherSlot(answers, a, l.account, need) {
+		if !a.names(next) || atAnotherSlot(answers, a, l.account, need) ||
+			slices.ContainsFunc(answers, func(b answer) bool {
+				return b.rank == a.rank && b.writesPast(l.account, next.number)
+			}) {
 			continue
 		}
 		ok, carried := a.covers(l, carryLife)
@@ -1055,8 +1055,8 @@ type headPlan struct {
 	msOK     bool
 	b        binding
 	slots    listingSlots
-	// later is the answer that leaves the listing unquoted, writing its desk contract for a block past the head's next
-	// (laterWrite); nil where none does
+	// later is, where no answer covers the listing, the first that writes its desk contract for a block past the head's
+	// next (writesPast); nil where none does
 	later *answer
 }
 
@@ -1105,11 +1105,13 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 		return hp
 	}
 	next := nextBlock{number: bf.block.Uint64() + 1, time: headTime.Uint64() + slotSeconds, beacon: clk.beacon}
-	if hp.later = laterWrite(answers, slots.account, next.number); hp.later != nil {
-		return hp
-	}
 	a, carried := pick(answers, slots, carryLife(at.View.Scopes), next, need...)
 	if a == nil {
+		if k := slices.IndexFunc(answers, func(b answer) bool {
+			return b.writesPast(slots.account, next.number)
+		}); k >= 0 {
+			hp.later = &answers[k]
+		}
 		return hp
 	}
 	hp.carried = carried
