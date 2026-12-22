@@ -169,7 +169,10 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 	t.Helper()
 	edges, rates := s.activeEdges()
 	require.NotEmpty(t, edges)
-	topIn := edges[len(edges)-1]
+	// the door's quoteFillable: what the side has left at its first level's price, under the last level's end
+	_, paid := s.eval(edges[len(edges)-1])
+	fillable := paid.Mul(paid, s.scale().ToBig())
+	fillable.Quo(fillable, rates[0].ToBig())
 
 	// PairWord: base is token 0 (bit 8) when bid is dir 0; for ask tests make ask dir 1 (base still token 0).
 	pw := new(big.Int).SetBit(new(big.Int), 8, 1)
@@ -234,7 +237,7 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 		credit:   s.credit,
 		layout:   true,
 	}
-	ask.tops[dir] = fillableOut{FillableAmountIn: topIn}
+	ask.tops[dir] = fillableOut{FillableAmountIn: fillable}
 	ask.topsOK[dir] = true
 	ask.lefts[dir] = left
 
@@ -252,6 +255,8 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 		}
 	}
 	require.NotEmpty(t, pts)
+	require.LessOrEqual(t, pts[len(pts)-1][0].ToBig().Cmp(new(big.Int).Sub(fillable, new(big.Int).Rsh(fillable, 10))), 0,
+		"no size in the depth's last 1/1024")
 	from := len(pts)
 	if s.credit && s.creditCut > 0 && s.creditCut < len(pts) {
 		from = s.creditCut

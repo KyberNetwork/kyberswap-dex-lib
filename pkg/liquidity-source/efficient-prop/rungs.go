@@ -93,14 +93,17 @@ func boardExp(pairWord *big.Int, bid bool) (uint8, bool) {
 }
 
 // withEdges is sizes (ascending, distinct) with each level's end (ladderEdges) in its place, and the middle of each
-// level: between two neighbouring sizes the walk is then on one level, at one price.
+// level: between two neighbouring sizes the walk is then on one level, at one price. The last level's end is left out:
+// a fill of the whole side is past the depth's margin (underDepth), whose size is on that level.
 func withEdges(sizes, edges []*big.Int) []*big.Int {
 	prev := new(big.Int)
-	for _, e := range edges {
+	for i, e := range edges {
 		if e.Sign() <= 0 || e.Cmp(maxPointInput) >= 0 {
 			continue
 		}
-		sizes = withSize(sizes, e)
+		if i < len(edges)-1 {
+			sizes = withSize(sizes, e)
+		}
 		if mid := new(big.Int).Add(prev, e); mid.Rsh(mid, 1).Cmp(prev) > 0 {
 			sizes = withSize(sizes, mid)
 		}

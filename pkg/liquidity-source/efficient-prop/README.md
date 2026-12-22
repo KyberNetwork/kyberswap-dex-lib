@@ -156,10 +156,11 @@ pinned to that block:
   - each side's "left" must be the chain's own `depth[2]` (the bid) and `depth[3]` (the ask), else the listing is not
     quoted, and a ladder whose top passes it is dropped;
   - a side with nothing left (sold, or off by its quote) is asked nothing;
-  - the grid holds every level's end, and the middle of each level: between two sizes the walk is on one level, at one
-    price. On a listing that reads no price the ends are exact; on one that reads a print the fence can hold the first
-    levels to its price, and a size then lies near its level's end. A listing with a credit mode gets no level sizes,
-    but a few about the end of its pool's own tokens (below), and once it has a ladder none past its side's last level.
+  - the grid holds every level's end but the last's, and the middle of each level: between two sizes the walk is on one
+    level, at one price. On a listing that reads no price the ends are exact; on one that reads a print the fence can
+    hold the first levels to its price, and a size then lies near its level's end. A listing with a credit mode gets no
+    level sizes, but a few about the end of its pool's own tokens (below), and once it has a ladder none past its
+    side's last level.
 - The grid holds a size at the listing's minimum fill (credit mode or none), read from its settings word in the head read. With the quote in
   it is an input, the size the minimum itself; with the base in it is an output, and the sizes are the two inputs that
   bracket it on the last ladder's first point and one a little above them.
