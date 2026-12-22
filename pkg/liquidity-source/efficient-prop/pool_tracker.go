@@ -301,11 +301,14 @@ func (t *PoolTracker) GetNewPoolState(
 	if err != nil {
 		return p, err
 	}
-	// a node behind the one that answered last: the newer state stands, for as long as route finding takes its age. Past
-	// that the pool is read at the head the node has, so a block the chain left (a reorg) holds no pool for good
-	if h.block != nil && p.BlockNumber > h.block.Uint64() &&
-		t.now().Unix() <= p.Timestamp+int64(maxAge/time.Second) {
-		return p, nil
+	// a node behind the one that answered last: the newer state stands, for as long as route finding takes its age, and
+	// where its time is no further ahead than a target block's may be. Past that the pool is read at the head the node has,
+	// so a block the chain left (a reorg), or one a node gone wrong named, holds no pool for good
+	if h.block != nil && p.BlockNumber > h.block.Uint64() {
+		const most = int64(maxAge / time.Second)
+		if age := t.now().Unix() - p.Timestamp; -slotSeconds-most <= age && age <= most {
+			return p, nil
+		}
 	}
 	// the same head under the same override as a refresh that priced it: its result stands, while its desk's approval
 	// is what it was
