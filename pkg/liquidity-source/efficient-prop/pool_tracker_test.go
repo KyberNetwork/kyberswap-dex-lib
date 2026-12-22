@@ -943,7 +943,7 @@ func TestTrackerDropsANewerStateOfATimeFarAhead(t *testing.T) {
 // A node behind the one that answered last reads an older block, and the newer state stands, quoted or dark: a price the
 // maker left does not come back, nor a listing the maker stopped. It stands for maxAge after its block and no longer,
 // the age past which route finding refuses it: a pool whose block the chain left (a reorg), or that a node gone wrong
-// named, is then read at the head the node has.
+// named, is then read at the head the node has. While it stands, the time of its last read alone moves on.
 func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 	chain := trackedChain()
 	n := chain.node(t, 1234)
@@ -974,7 +974,11 @@ func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 	chain.listings[1].view.Flags = 0
 	assert.Equal(t, quoted, refresh(quoted), "a quote over an older block")
 	now = time.Unix(dark.Timestamp, 0).Add(maxAge)
-	assert.Equal(t, dark, refresh(dark), "for maxAge")
+	stood, want := refresh(dark), extraOf(t, dark)
+	want.ReadAt = now.Unix()
+	assert.Equal(t, want, extraOf(t, stood), "read again now")
+	stood.Extra = dark.Extra
+	assert.Equal(t, dark, stood, "for maxAge")
 
 	now = now.Add(time.Second)
 	assert.Equal(t, uint64(1225), refresh(dark).BlockNumber, "and no longer")
