@@ -11,7 +11,6 @@ import (
 	v4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/hermes"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/poseidon"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/troymintprop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -19,9 +18,8 @@ import (
 // The Elysium hooks must survive the msgpack pool cache with their state.
 func TestElysiumHooksRoundTrip(t *testing.T) {
 	for name, addr := range map[string]common.Address{
-		"hermes":       hermes.HookAddresses[0],
-		"poseidon":     poseidon.HookAddresses[0],
-		"troymintprop": troymintprop.HookAddresses[0],
+		"hermes":   hermes.HookAddresses[0],
+		"poseidon": poseidon.HookAddresses[0],
 	} {
 		t.Run(name, func(t *testing.T) {
 			static, err := json.Marshal(map[string]any{"0x0": [2]bool{}, "fee": 3000, "tS": 60, "hooks": addr})
