@@ -98,50 +98,32 @@ func (h *codeHashes) door(ctx context.Context, f Front) (common.Hash, error) {
 	})
 }
 
-// cell is the creation-code hash of f's desk contracts, as the front's CELL_CODEHASH() answers it: on a builder chain
-// the hash the config names (ErrCellCodehash), and on every chain one of the hashes for its build kind
-// (builderCellHashes or storageCellHashes, ErrGeneration). A front of another desk build is refused.
-func (h *codeHashes) cell(ctx context.Context, f Front, builder bool) (common.Hash, error) {
+// cell is the creation-code hash of f's desk contracts, as the front's CELL_CODEHASH() answers it: the hash the config
+// names, else ErrCellCodehash. A front of another desk build is refused.
+func (h *codeHashes) cell(ctx context.Context, f Front) (common.Hash, error) {
 	return h.get(hashKey{cell: true, target: common.HexToAddress(f.Address)}, func() (common.Hash, error) {
 		v, err := h.readHash(ctx, frontABI, f.Address, "CELL_CODEHASH")
 		if err != nil {
 			return common.Hash{}, fmt.Errorf("%w: %w", ErrCellCodehash, err)
 		}
-		if f.CellCodehash != "" && v != common.HexToHash(f.CellCodehash) {
+		if v != common.HexToHash(f.CellCodehash) {
 			return common.Hash{}, fmt.Errorf("%w: front %s answers %s, the config names %s", ErrCellCodehash, f.Address,
 				hexutil.Encode(v[:]), f.CellCodehash)
 		}
-		return v, generationOf(f.Address, v, builder)
+		return v, nil
 	})
 }
 
-// builderCellHashes and storageCellHashes are the desk code hashes (CELL_CODEHASH) of the fronts this source reads,
-// split by build kind: builder-chain desks (Ethereum, BNB Chain) and storage-chain packed desks (Base, Arbitrum One,
-// Robinhood Chain). Every upgrade of a front keeps its answer (the front refuses one to a build of another desk code
-// hash), so the hash a front answers once names its layout for good. The storage packed-desk code hash below
-// (0xade6bed4...aef0) is provisional and to be confirmed on-chain once the Base, Arbitrum One, and Robinhood Chain
-// storage fronts deploy.
-var (
-	builderCellHashes = map[common.Hash]bool{
-		common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07"): true,
-	}
-	storageCellHashes = map[common.Hash]bool{
-		common.HexToHash("0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0"): true,
-	}
-)
-
-// generationOf is nil where desk code hash cell, front's answer, belongs to the expected build kind
-// (builderCellHashes when builder is true, storageCellHashes when false); else ErrGeneration.
-func generationOf(front string, cell common.Hash, builder bool) error {
-	if builder && builderCellHashes[cell] || !builder && storageCellHashes[cell] {
-		return nil
-	}
-	return fmt.Errorf("%w: front %s answers desk code hash %s", ErrGeneration, front, hexutil.Encode(cell[:]))
+// builderCellHashes are the desk code hashes (CELL_CODEHASH) of the builder-chain fronts this source reads (Ethereum,
+// BNB Chain), whose desks' slots it reads by the per-desk rule. Every upgrade of a front keeps its answer (the front
+// refuses one to a build of another desk code hash), so the hash a front answers once names its layout for good.
+var builderCellHashes = map[common.Hash]bool{
+	common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07"): true,
 }
 
 // slotRuleOf is the slot rule of front f's listings: the per-desk rule, under the front's CELL_CODEHASH.
 func slotRuleOf(ctx context.Context, hashes *codeHashes, f *Front) (deskRule, error) {
-	cell, err := hashes.cell(ctx, *f, true)
+	cell, err := hashes.cell(ctx, *f)
 	if err != nil {
 		return deskRule{}, err
 	}

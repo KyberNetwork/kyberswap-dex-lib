@@ -31,9 +31,22 @@ var (
 	laneABI = mustABI([]byte(`[{"type":"function","name":"HOLD_MS","stateMutability":"view","inputs":[],` +
 		`"outputs":[{"name":"","type":"uint256"}]},{"type":"event","name":"Posted","anonymous":false,` +
 		`"inputs":[{"name":"stored","type":"uint256","indexed":false}]}]`))
-	// poolABI reads a listing's pool code version on chain (FLAMM.poolCodeVersion()), which keys class gas figures.
+	// poolABI reads a listing's pool on chain: its code version (FLAMM.poolCodeVersion()), which keys class gas figures,
+	// and on a pool of version 5 its own hooks (complianceConfig(), safetyHooks()), which can refuse a fill its front
+	// quotes (poolHooks), and its lenders (venueCount(), venueInfo()), which set its credit route's gas (lenderKinds)
 	poolABI = mustABI([]byte(`[{"type":"function","name":"poolCodeVersion","stateMutability":"pure","inputs":[],` +
-		`"outputs":[{"name":"","type":"uint32"}]}]`))
+		`"outputs":[{"name":"","type":"uint32"}]},{"type":"function","name":"complianceConfig",` +
+		`"stateMutability":"view","inputs":[],"outputs":[{"name":"hook","type":"address"},` +
+		`{"name":"mask","type":"uint8"},{"name":"hookType","type":"uint8"}]},` +
+		`{"type":"function","name":"safetyHooks","stateMutability":"view","inputs":[],` +
+		`"outputs":[{"name":"","type":"address[]"}]},{"type":"function","name":"venueCount",` +
+		`"stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},` +
+		`{"type":"function","name":"venueInfo","stateMutability":"view","inputs":[{"name":"id","type":"uint8"}],` +
+		`"outputs":[{"name":"account","type":"address"},{"name":"pairId","type":"uint8"},` +
+		`{"name":"collIdx","type":"uint8"},{"name":"debtIdx","type":"uint8"},{"name":"kind","type":"uint8"},` +
+		`{"name":"flags","type":"uint8"},{"name":"capabilities","type":"uint32"},` +
+		`{"name":"badDebtMarker","type":"uint8"},{"name":"debtCap","type":"uint128"},` +
+		`{"name":"pinLtvWad","type":"uint64"}]}]`))
 )
 
 func mustABI(j []byte) abi.ABI {

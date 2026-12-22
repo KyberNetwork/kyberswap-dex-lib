@@ -36,12 +36,20 @@ func TestABISelectors(t *testing.T) {
 		{factoryABI, "FRONT", "FRONT()"},
 		{factoryABI, "doorOf", "doorOf(uint24)"},
 		{factoryABI, "DOOR_CODEHASH", "DOOR_CODEHASH()"},
+		{poolABI, "poolCodeVersion", "poolCodeVersion()"},
+		{poolABI, "complianceConfig", "complianceConfig()"},
+		{poolABI, "safetyHooks", "safetyHooks()"},
+		{poolABI, "venueCount", "venueCount()"},
+		{poolABI, "venueInfo", "venueInfo(uint8)"},
 	} {
 		m, ok := tc.abi.Methods[tc.method]
 		require.True(t, ok, tc.sig)
 		assert.Equal(t, selector(tc.sig), hex.EncodeToString(m.ID), tc.sig)
 	}
 	assert.Equal(t, "b6466384", selector("quote(address,address,uint256)"))
+	assert.Equal(t, "d39e425e", selector("poolCodeVersion()"))
+	assert.Equal(t, "1a2f010a", selector("complianceConfig()"))
+	assert.Equal(t, "99a54eea", selector("safetyHooks()"))
 }
 
 // doorView's answer is one tuple; ethrpc copies it into the first field of the output struct, field by name.

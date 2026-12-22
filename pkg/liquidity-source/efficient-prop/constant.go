@@ -64,10 +64,8 @@ const (
 	// block's quoting time, and a shorter one quotes routes that may reach the builder after it has built the block,
 	// which then revert (README, Ethereum and BNB Chain).
 
-	// scanBatch is how many listing ids the lister reads in one multicall, and defaultMaxListings how many it reads
-	// from one front in one poll at most.
-	scanBatch          = 64
-	defaultMaxListings = 4096
+	// scanBatch is how many listings the lister reads in one multicall.
+	scanBatch = 64
 
 	// maxLadderPoints bounds one direction's ladder, so a malformed state cannot make a quote walk far.
 	maxLadderPoints = 64
@@ -98,15 +96,17 @@ type classGasKey struct {
 
 // chainClassGas holds one (chain, poolCodeVersion())'s measured class gas figures: the gas a first fill adds to its
 // transaction's receipt by the listing's place (on its pool's hook pair, or past it), with the base or the quote in.
-// Zero is unmeasured: a class whose figure is zero is quoted only where Front.ListingGas (or Front.CreditListings)
-// names the listing with figures of its own (gasOfClass). Measure each (README, Execution and gas) as the least first
-// fill of the class through the adapter (executeEfficientProp) and the front's own entries on a fork holding the
-// deployed front, the recipient holding the output token: the adapter call frame's gas less the refund the fill earns
-// through Kyber's executor, which keeps one base unit of each token it has routed, plus dustRefundGap where the
-// measuring caller held none of the input; the dearer of a PRINT and a WORD listing, since a figure under a fill's gas
-// leaves its route's gas limit short. A gas limit is set from the gas before refunds, never from these (README, Gas
-// limits). Each is filled from receipts of the deployed build, its release bytes on a fork holding the deployed front,
-// never from a test or development build, whose code and gas differ.
+// Zero is unmeasured: a class whose figure is zero is quoted only where Front.ClassGas has one (Front.classGas), or
+// Front.ListingGas names the listing with figures of its own. A listing with a credit mode is charged by its pool's
+// lenders instead (creditGasByChain).
+// Measure each (README, Execution and gas) as the least first fill of the class through the adapter
+// (executeEfficientProp) and the front's own entries on a fork holding the deployed front, the recipient holding the
+// output token: the adapter call frame's gas less the refund the fill earns through Kyber's executor, which keeps one
+// base unit of each token it has routed, plus dustRefundGap where the measuring caller held none of the input; the
+// dearer of a PRINT and a WORD listing, since a figure under a fill's gas leaves its route's gas limit short. A gas
+// limit is set from the gas before refunds, never from these (README, Gas limits). Each is filled from receipts of the
+// deployed build, its release bytes on a fork holding the deployed front, never from a test or development build, whose
+// code and gas differ.
 type chainClassGas struct {
 	hookBaseIn  int64
 	hookQuoteIn int64
@@ -116,14 +116,16 @@ type chainClassGas struct {
 
 // classGasByChainVersion keys class gas figures on each chain and listing pool's on-chain poolCodeVersion() (5 on the
 // current pool build) across all five production chains (Ethereum, Base, BNB Chain, Arbitrum One, Robinhood Chain).
-// No class figure is published yet until standalone whole-transaction executor measurements exist on each deployed
-// front; every chain and class remains 0 and fails closed (gasOfClass returns ok=false), so listings quote only where
-// Front.ListingGas (for non-credit listings) or Front.CreditListings (for credit-mode listings) names them explicitly.
+// Ethereum's hook pair alone is measured: on a fork of block 26685860 holding the front at implementation
+// 0x846F1436b049bbA0631B8CE17F9FDb7d47468a26, a PRINT listing (a WORD one costs less) of wstETH/WETH on a pool with no
+// safety hook, 0.2 wstETH or 0.25 WETH in, paid from the pool's custody. Every other chain and class is 0 until a
+// standalone transaction measures it on its deployed front, and fails closed (gasOfClass returns ok=false): its listings
+// quote only where Front.ListingGas or Front.ClassGas names their figures explicitly.
 // Any chain or poolCodeVersion() absent from this map, or any build-kind mismatch, also fails closed.
 var classGasByChainVersion = map[classGasKey]chainClassGas{
 	{chainID: valueobject.ChainIDEthereum, poolCodeVersion: poolCodeVersionCurrent}: {
-		hookBaseIn:  0, // MEASURE: builder build (Ethereum), the pool's hook pair, the base in
-		hookQuoteIn: 0, // MEASURE: builder build (Ethereum), the pool's hook pair, the quote in
+		hookBaseIn:  130_175,
+		hookQuoteIn: 127_976,
 		pastBaseIn:  0, // MEASURE: builder build (Ethereum), past the hook pair, the base in
 		pastQuoteIn: 0, // MEASURE: builder build (Ethereum), past the hook pair, the quote in
 	},
@@ -151,6 +153,27 @@ var classGasByChainVersion = map[classGasKey]chainClassGas{
 		pastBaseIn:  0, // MEASURE: storage build (Robinhood Chain), past the hook pair, the base in
 		pastQuoteIn: 0, // MEASURE: storage build (Robinhood Chain), past the hook pair, the quote in
 	},
+}
+
+// The kinds of lender creditGasByChain has rows of, by the pool's own numbers (venueInfo's kind).
+var (
+	lenderMorphoBlue uint8 = 0
+	lenderVenus      uint8 = 2
+)
+
+// creditGasByChain are each chain's measured credit figures by lender (CreditGas), each on a pool with no safety hook
+// and its lender's own oracle: on Ethereum a PRINT listing of wstETH/WETH on Morpho Blue, on a fork of block 26685400
+// with the front upgraded to the implementation of the class figures above; on BNB Chain a WORD listing of USDT/USDC on
+// Venus, on a fork of block 140838285 with the front at implementation 0xb7F96016603788C16ed05E580B7c32B98a9e0ae5. A
+// route is the least fill in a block where no one has touched the lender yet (after someone has, it costs some 45,000
+// less on Ethereum and 88,000 on BNB Chain): a repayment of the whole debt on Ethereum, of a part of it on BNB Chain. A
+// limit is the dearest route fill measured, before refunds, and half of it, rounded up to 50,000: 675,820 on Ethereum,
+// and 2,315,263 on BNB Chain, a first borrow that also makes the reserve payouts due in both Venus markets.
+var creditGasByChain = map[valueobject.ChainID][]CreditGas{
+	valueobject.ChainIDEthereum: {{PoolCodeVersion: poolCodeVersionCurrent, Lender: &lenderMorphoBlue,
+		Custody: 140_958, Route: 498_340, RouteLimit: 1_050_000}},
+	valueobject.ChainIDBSC: {{PoolCodeVersion: poolCodeVersionCurrent, Lender: &lenderVenus,
+		Custody: 131_418, Route: 1_405_115, RouteLimit: 3_500_000}},
 }
 
 // gasFeeDoor is the single default for the extra gas of a fee-door route (PropAMMFeeDoor + adapter forwarding
@@ -253,8 +276,10 @@ var (
 	ErrCellCodehash  = errors.New("efficient-prop: front does not answer the desk code hash the config names")
 	ErrNoBlockNumber = errors.New("efficient-prop: multicall returned no block number")
 	ErrSecondFill    = errors.New("efficient-prop: direction already filled in this route, no further fill is proven")
-	// ErrGeneration: the front is not of the generation or build kind this source reads. Its desk code hash is not one
-	// of builderCellHashes/storageCellHashes for its chain, or its doorView answered other than 25 words naming a
-	// listing's step base.
+	// ErrGeneration: the front is not of the generation this source reads. Its doorView answered other than 25 words
+	// naming a listing's step base.
 	ErrGeneration = errors.New("efficient-prop: front is not of the generation this source reads")
+	// ErrSlotMap: the front did not answer its ids word or a desk's slot map as this source reads them, so its desks'
+	// listings are not known.
+	ErrSlotMap = errors.New("efficient-prop: front does not answer its desks' listings")
 )

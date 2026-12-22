@@ -597,6 +597,9 @@ func (r *fakeRoute) routes(amountIn *big.Int, number uint64) bool {
 // routedTagTest is the plan answer's tag of a routed size (ROUTED).
 var routedTagTest = new(big.Int).Lsh(big.NewInt(1), 255)
 
+// planAtCall is the front's tip-taking quoteFrom of listing l with PLAN_ONLY, direction dir, in a block of second at and
+// number on the head's state: a routed size's walk with custody lifted (no pool fee) tagged ROUTED, a custody size the
+// door's answer untagged, 0 for a refusal of the block's state.
 func (c *fakeChain) planAtCall(l *fakeListing, dir int, amountIn *big.Int, at, number uint64,
 	sub, randao int64) (bool, []byte) {
 	r := l.route[dir]
@@ -698,9 +701,26 @@ type fakeChain struct {
 	// noPoolCodeVersion makes pools revert poolCodeVersion().
 	poolCodeVersion   uint32
 	noPoolCodeVersion bool
+	// poolAnswers, where it names a pool's view (fakePoolABI), is what that pool answers it with, byte for byte, in
+	// place of the chain's own answer; nil: the call reverts (poolAnswer)
+	poolAnswers map[common.Address]map[string][]byte
+	// lenders are each pool's own, in its order (venueCount, venueInfo)
+	lenders map[common.Address][]fakeLender
 	// precompile, where set, answers BNB Chain's millisecond precompile (0x70) at block time at, number and prevRandao
 	// sub-second randao (-1: none).
 	precompile func(at, number uint64, randao int64) (bool, []byte)
+	// reserved: every listing id up to it that the fixture names no listing for is a stranger's, reserved and bound to
+	// no desk (strangerView)
+	reserved uint32
+	// desks, where above every desk a listing is bound to, is the last desk id the front has given (lastDesk)
+	desks uint32
+	// held is the listing a desk's pair slot (desk, slot) still names though the listing has left it, for another desk
+	// or for none: a front writes a slot at each binding and never clears one (slotHolders)
+	held map[[2]uint32]uint32
+	// refuseSloads, where set, makes the front revert an extSloads of the slots it answers true for
+	refuseSloads func(slots [][32]byte) bool
+	// t is the test of the chain's last node, which a fixture no front can hold fails (slotHolders)
+	t testing.TB
 }
 
 // clockAtSub is the front's clock and age clock in a block of second at and number on the head's state, where
@@ -756,8 +776,9 @@ var testDoorCodehash = common.HexToHash("0x4b9c446404a722489fdd14d3dbb84f6bca1f4
 // testCellHash is the builder desk contracts' creation code hash (Ethereum, BNB Chain).
 var testCellHash = common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
 
-// testStorageCellHash is the storage packed desk contracts' creation code hash (Base, Arbitrum One, Robinhood Chain).
-var testStorageCellHash = common.HexToHash("0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0")
+// testStorageCellHash is a creation code hash of the storage packed desk contracts (Base, Arbitrum One, Robinhood
+// Chain), a made-up one: no front of theirs is deployed, so none is fixed.
+var testStorageCellHash = common.HexToHash("0x2222222222222222222222222222222222222222222222222222222222222222")
 
 // cellOf is desk's builder contract: the CREATE2 child of the test front at salt (1 << 252) | desk under testCellHash.
 func cellOf(desk uint32) common.Address { return deskContractOf(testFront, testCellHash, desk) }
@@ -842,6 +863,46 @@ func (c *fakeChain) code(a common.Address) []byte {
 	return nil
 }
 
+// fakePoolABI is a pool's views as the pool contracts declare them: its code version, and on a pool of version 5 its
+// compliance hook (the hook, the mask of what it is asked about, its type) and its safety hooks, none to four. A pool
+// with no hook answers the zero address, 0 and 0, and an empty list. Then its lenders: how many, and each by its place.
+var fakePoolABI = mustABI([]byte(`[
+{"type":"function","name":"poolCodeVersion","stateMutability":"pure","inputs":[],
+ "outputs":[{"name":"","type":"uint32"}]},
+{"type":"function","name":"complianceConfig","stateMutability":"view","inputs":[],
+ "outputs":[{"name":"hook","type":"address"},{"name":"mask","type":"uint8"},{"name":"hookType","type":"uint8"}]},
+{"type":"function","name":"safetyHooks","stateMutability":"view","inputs":[],
+ "outputs":[{"name":"","type":"address[]"}]},
+{"type":"function","name":"venueCount","stateMutability":"view","inputs":[],
+ "outputs":[{"name":"","type":"uint256"}]},
+{"type":"function","name":"venueInfo","stateMutability":"view","inputs":[{"name":"id","type":"uint8"}],
+ "outputs":[{"name":"account","type":"address"},{"name":"pairId","type":"uint8"},{"name":"collIdx","type":"uint8"},
+ {"name":"debtIdx","type":"uint8"},{"name":"kind","type":"uint8"},{"name":"flags","type":"uint8"},
+ {"name":"capabilities","type":"uint32"},{"name":"badDebtMarker","type":"uint8"},{"name":"debtCap","type":"uint128"},
+ {"name":"pinLtvWad","type":"uint64"}]}]`))
+
+// fakeLender is a lender of a pool: the indexes in the pool of the token it takes and of the one it lends, and its
+// kind.
+type fakeLender struct{ coll, debt, kind uint8 }
+
+// info is the lender as its pool answers it (venueInfo).
+func (l fakeLender) info() []byte {
+	return packOut(fakePoolABI, "venueInfo", common.HexToAddress("0xacc0"), uint8(0), l.coll, l.debt, l.kind, uint8(1),
+		uint32(7), uint8(0), big.NewInt(1e18), uint64(9e17))
+}
+
+// poolAnswer makes pool answer view with ret, byte for byte, in place of the chain's own answer; nil: the call reverts.
+// A lender's view is named with its place (venueInfo0).
+func (c *fakeChain) poolAnswer(pool common.Address, view string, ret []byte) {
+	if c.poolAnswers == nil {
+		c.poolAnswers = map[common.Address]map[string][]byte{}
+	}
+	if c.poolAnswers[pool] == nil {
+		c.poolAnswers[pool] = map[string][]byte{}
+	}
+	c.poolAnswers[pool][view] = ret
+}
+
 func packOut(a abi.ABI, method string, v ...any) []byte {
 	b, err := a.Methods[method].Outputs.Pack(v...)
 	if err != nil {
@@ -873,12 +934,16 @@ func (c *fakeChain) respondAt(to common.Address, data []byte, at, number uint64,
 		return true, packOut(baseTimeABI, "timestampMs", new(big.Int).SetUint64(at*1000+c.baseSub(sub)))
 	case c.front:
 		if sl, err := slotsABI.MethodById(data[:4]); err == nil && sl.Name == "extSloads" {
-			if c.noSloads {
-				return false, nil
-			}
-			// the front's own storage, word by word
 			args, _ := sl.Inputs.Unpack(data[4:])
 			slots := args[0].([][32]byte)
+			if c.noSloads || c.refuseSloads != nil && c.refuseSloads(slots) {
+				return false, nil
+			}
+			// a desk's whole slot map, as the lister reads it
+			if words, ok := c.slotMapOf(slots); ok {
+				return true, packOut(slotsABI, "extSloads", words)
+			}
+			// the front's own storage, word by word
 			words := make([][32]byte, len(slots))
 			for k, slot := range slots {
 				words[k] = c.storage(c.front, slot)
@@ -934,6 +999,8 @@ func (c *fakeChain) respondAt(to common.Address, data []byte, at, number uint64,
 				lead = 1000
 			}
 			v = l.answeredAt(lead + c.ageSlackMs + 4_096)
+		} else if id != 0 && id <= c.reserved {
+			v = strangerView()
 		}
 		return true, packOut(frontABI, "doorView", v)
 	case c.factory:
@@ -973,15 +1040,36 @@ func (c *fakeChain) respondAt(to common.Address, data []byte, at, number uint64,
 		}
 		return true, packOut(abiutil.Erc20ABI, "balanceOf", bal)
 	}
-	if m, err := poolABI.MethodById(data[:4]); err == nil && m.Name == "poolCodeVersion" {
-		if c.noPoolCodeVersion {
-			return false, nil
+	if m, err := fakePoolABI.MethodById(data[:4]); err == nil {
+		view, lender := m.Name, 0
+		if view == "venueInfo" {
+			args, _ := m.Inputs.Unpack(data[4:])
+			lender = int(args[0].(uint8))
+			view += strconv.Itoa(lender)
+		}
+		if ret, set := c.poolAnswers[to][view]; set {
+			return ret != nil, ret
 		}
 		ver := c.poolCodeVersion
 		if ver == 0 {
 			ver = poolCodeVersionCurrent
 		}
-		return true, packOut(poolABI, "poolCodeVersion", ver)
+		switch {
+		case m.Name == "poolCodeVersion" && !c.noPoolCodeVersion:
+			return true, packOut(fakePoolABI, m.Name, ver)
+		case m.Name == "poolCodeVersion" || ver < 5:
+			return false, nil // a pool before version 5 has none of the other views
+		case m.Name == "venueCount":
+			return true, packOut(fakePoolABI, m.Name, big.NewInt(int64(len(c.lenders[to]))))
+		case m.Name == "venueInfo":
+			if lender >= len(c.lenders[to]) {
+				return false, nil
+			}
+			return true, c.lenders[to][lender].info()
+		case m.Name == "complianceConfig":
+			return true, packOut(fakePoolABI, m.Name, common.Address{}, uint8(0), uint8(0))
+		}
+		return true, packOut(fakePoolABI, m.Name, []common.Address{})
 	}
 	id, l := c.doorListing(to)
 	if l == nil {
@@ -1182,7 +1270,7 @@ func (l *fakeListing) answeredAt(sightMs uint64) DoorView {
 // node is the chain behind a node at block, its clock anchored there where no test anchored it.
 func (c *fakeChain) node(t testing.TB, block uint64) *node {
 	n := newNode(t, block, c.respond, c.code, c.storage)
-	n.baseTime = c.baseTimeAt()
+	n.baseTime, c.t = c.baseTimeAt(), t
 	if c.clockBlock0 == 0 {
 		c.clockBlock0, c.clockMs0 = block, n.time*1000+c.subMs
 	}
@@ -1190,7 +1278,8 @@ func (c *fakeChain) node(t testing.TB, block uint64) *node {
 }
 
 // storage answers a storage read: each listing's controls word, source ids, live source word, session word and board
-// words at their slots in the front, and each source's entry at its slot, every other slot zero.
+// words at their slots in the front, each source's entry at its slot and the front's ids word at its own, every other
+// slot zero. A desk's slot map is answered whole (slotMapOf), never a word of it here.
 func (c *fakeChain) storage(a common.Address, slot common.Hash) common.Hash {
 	if v, ok := c.headSlots[a][slot]; ok {
 		return v
@@ -1210,6 +1299,9 @@ func (c *fakeChain) storage(a common.Address, slot common.Hash) common.Hash {
 			return common.BytesToHash(c.impl[:])
 		}
 		return common.BytesToHash(testImpl[:])
+	}
+	if slot == testIdsSlot {
+		return c.idsWord()
 	}
 	for id, l := range c.listings {
 		if controlsSlot(id) == slot {

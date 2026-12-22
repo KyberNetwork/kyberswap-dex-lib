@@ -1,6 +1,7 @@
 package efficientprop
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -189,7 +190,8 @@ func object(raw json.RawMessage, into any) bool {
 	return len(raw) > 0 && raw[0] == '{' && json.Unmarshal(raw, into) == nil
 }
 
-// stateClient is one of a front's /state urls, as a log names it (shownURL), and its client.
+// stateClient is one of a front's /state urls, as a log names it (its shownURL and its place in the config, which
+// tells two urls of one host apart), and its client.
 type stateClient struct {
 	url    string
 	client *rpc.Client
@@ -197,36 +199,31 @@ type stateClient struct {
 	method string
 }
 
-// stateHTTP is the http client the /state urls are read with: net/http's default one, its answers bounded (stateBody)
-// and no redirect followed (one is a failed read), so no url sends the requests to a host the config does not name.
+// stateHTTP is the http client the /state urls are read with: net/http's default one, its answers bounded
+// (maxStateBytes) and no redirect followed (one is a failed read), so no url sends the requests to a host the config does
+// not name.
 var stateHTTP = &http.Client{Transport: stateTransport{},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type stateTransport struct{}
 
+// RoundTrip reads the answer whole, so its bound counts whatever stands behind its JSON as well, and a host that stalls
+// past the bound is not waited for.
 func (stateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := http.DefaultTransport.RoundTrip(r)
-	if err == nil {
-		resp.Body = &stateBody{ReadCloser: resp.Body, left: maxStateBytes}
+	if err != nil {
+		return nil, err
 	}
-	return resp, err
-}
-
-// stateBody is an answer's body, whose read fails once it passes maxStateBytes: left is what may still be read.
-type stateBody struct {
-	io.ReadCloser
-	left int
-}
-
-func (b *stateBody) Read(p []byte) (int, error) {
-	// one byte past the bound tells a longer body from one that ends there
-	n, err := b.ReadCloser.Read(p[:min(len(p), b.left+1)])
-	if n > b.left {
-		b.left = 0
-		return 0, fmt.Errorf("the answer is above %d bytes", maxStateBytes)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxStateBytes+1))
+	if err != nil {
+		return nil, err
 	}
-	b.left -= n
-	return n, err
+	if len(body) > maxStateBytes {
+		return nil, fmt.Errorf("the answer is above %d bytes", maxStateBytes)
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
 }
 
 // fetchAnswers asks each of a front's /state urls (clients, in the config's order) for its answer, as Kyber's titan
@@ -236,10 +233,10 @@ func (b *stateBody) Read(p []byte) (int, error) {
 // the client's is titan.DefaultTimeout (10 s), as the fetch holds the front's lock, and the chain's own windows on a
 // chain whose blocks are under a second apart (builderClock). It answers them in the url order, never merged. A url
 // whose call fails is passed to failed, before its answer is counted; one the window or the caller cancelled
-// (context.Canceled) has not failed. Each answer is read (parseAnswers) beside the wait and not after it, so the
-// timeout bounds that as well. titan.FetchState is not called in its place: it merges the urls' answers into one
-// override map, and a listing here is read from one answer whole (pick), with the slots an answer's entries disagree on
-// marked (readAnswer).
+// (context.Canceled) has not failed. Each answer is read (parseAnswers) beside the wait and not after it, and until
+// the wait ends, so the timeout bounds that as well. titan.FetchState is not called in its place: it merges the urls'
+// answers into one override map, and a listing here is read from one answer whole (pick), with the slots an answer's
+// entries disagree on marked (readAnswer).
 func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge time.Duration,
 	failed func(url string, err error)) []answer {
 	if len(clients) == 0 {
@@ -263,12 +260,12 @@ func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge tim
 		go func() {
 			g := got{rank: k}
 			var result map[string]json.RawMessage
-			if err := c.client.CallContext(ctx, &result, stateMethodOf(c.method)); err != nil {
-				if failed != nil && !errors.Is(err, context.Canceled) {
-					failed(c.url, err)
-				}
-			} else if result != nil {
-				g.answers, g.skipped = parseAnswers(k, result)
+			err := c.client.CallContext(ctx, &result, stateMethodOf(c.method))
+			if err == nil && result != nil {
+				g.answers, g.skipped, err = parseAnswers(ctx, k, result)
+			}
+			if err != nil && failed != nil && !errors.Is(err, context.Canceled) {
+				failed(c.url, err)
 			}
 			results <- g
 		}()
@@ -322,14 +319,16 @@ func skippedText(skipped map[string]int) string {
 // stateOverride read under its own blockNumber and slot, so that each block's answer keeps its venues whatever the
 // list's order. A venue that names no block, is no object or has no stateOverride is skipped and counted by reason: the
 // first stands for no block it could be read against, the last writes nothing. An entry or a venue that cannot be read
-// whole is counted as well (readAnswer), and so is a venues member that is no list. Pure: no I/O.
-func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer, skipped map[string]int) {
-	entries := func() ([]answer, map[string]int) {
+// whole is counted as well (readAnswer), and so is a venues member that is no list. No I/O; a list of venues is read
+// until ctx ends, and err is then ctx's: the worst one maxStateBytes holds takes longer than a refresh may.
+func parseAnswers(ctx context.Context, rank int, result map[string]json.RawMessage) (answers []answer,
+	skipped map[string]int, err error) {
+	entries := func() ([]answer, map[string]int, error) {
 		a := parseAnswer(rank, result)
 		if a.lost == 0 {
-			return []answer{a}, nil
+			return []answer{a}, nil, nil
 		}
-		return []answer{a}, map[string]int{"entry unreadable": a.lost}
+		return []answer{a}, map[string]int{"entry unreadable": a.lost}, nil
 	}
 	raw, named := result["venues"]
 	if !named {
@@ -343,11 +342,11 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 				return entries()
 			}
 		}
-		return nil, map[string]int{"venues is not a list": 1}
+		return nil, map[string]int{"venues is not a list": 1}, nil
 	}
 	var venues []json.RawMessage
 	if json.Unmarshal(raw, &venues) != nil {
-		return nil, map[string]int{"venues is not a list": 1}
+		return nil, map[string]int{"venues is not a list": 1}, nil
 	}
 	skipped = map[string]int{}
 	type group struct {
@@ -362,6 +361,9 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 	var groups []*group
 	byBlock := map[block]*group{}
 	for _, v := range venues {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		var venue map[string]json.RawMessage
 		if json.Unmarshal(v, &venue) != nil {
 			skipped["venue is not an object"]++
@@ -390,6 +392,9 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 	}
 	slices.SortStableFunc(groups, func(a, b *group) int { return b.number.Cmp(a.number) })
 	for _, g := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		a := readAnswer(rank, g.number, g.slot, g.entries)
 		if a.lost > 0 {
 			skipped["venue state override unreadable"] += a.lost
@@ -399,7 +404,7 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 	if len(skipped) == 0 {
 		skipped = nil
 	}
-	return answers, skipped
+	return answers, skipped, nil
 }
 
 // slotOf is a /state answer's slot, or a venue's: 0 where it names none or one that is no number.
@@ -711,10 +716,10 @@ func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need
 
 // headRead is a listing's head read: its doorView, its pool's balances of both tokens, the front's clock, each side's
 // top (the door's quoteFillable of the most the front takes), the words its level ends are read from (rungs), and the
-// pool's code version, result saying which of the eight answered, the block they were read at and the multicall that
-// read them (nil where the node's answer did not name it). On a front read through /state, carried is whether the
-// listing's update in the answer is stamped with the block before the target's, which a fill reads in the target block
-// alone (readBuilderHead).
+// pool's code version and what it answers of its own hooks and lenders, result saying which of them answered, the block
+// they were read at and the multicall that read them (nil where the node's answer did not name it). On a front read through
+// /state, carried is whether the listing's update in the answer is stamped with the block before the target's, which a
+// fill reads in the target block alone (readBuilderHead).
 type headRead struct {
 	view            doorViewOut
 	balances        [2]*big.Int
@@ -726,6 +731,10 @@ type headRead struct {
 	block           *big.Int
 	multicall       *common.Address
 	carried         bool
+	// poolViews are what the listing's pool answered of its version and its own hooks (Front.poolHooks), and
+	// lenderViews of its lenders (lenderKinds), each nil where it reverted
+	poolViews   [3][]byte
+	lenderViews [][]byte
 	// ce is the listing's cache entry at the head the refresh read (nil: none), key the bytes of its override, and held
 	// what was priced under both before: the refresh then reads nothing more
 	ce   *headEntry
@@ -856,10 +865,15 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 	return at
 }
 
-// headReads is how many calls a head read makes (headCalls).
-const headReads = 8
+// headReads is how many calls a head read makes (headCalls), lendersAt the place of the first of them that asks the
+// pool its lenders: how many it has, then each of the first maxLenders.
+const (
+	lendersAt = 10
+	headReads = lendersAt + 1 + maxLenders
+)
 
-// headCalls are a listing's eight head reads, in headRead's order.
+// headCalls are a listing's head reads, in headRead's order: its pool's hooks and lenders are asked with everything else
+// the refresh reads of the listing, in the same block.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
 	maxIn *big.Int) []call {
 	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(listing))}}}
@@ -872,7 +886,13 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 			params: []any{tokens[dir], tokens[1-dir], maxIn}})
 	}
 	calls = append(calls, rungCall(front, listing))
-	return append(calls, call{abi: &poolABI, target: custody, method: "poolCodeVersion"})
+	for _, view := range []string{"poolCodeVersion", "complianceConfig", "safetyHooks", "venueCount"} {
+		calls = append(calls, call{abi: &poolABI, target: custody, method: view})
+	}
+	for id := range uint8(maxLenders) {
+		calls = append(calls, call{abi: &poolABI, target: custody, method: "venueInfo", params: []any{id}})
+	}
+	return calls
 }
 
 // readBuilderHead is the head read of a listing of a front read through /state (f, a builder chain's), in three steps:
@@ -986,7 +1006,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 		h.targetMs = hp.targetMs
 	}
 	if hp.later != nil {
-		t.stateLater(t.titan[f.Address][hp.later.rank].url, hp.slots.account, hp.later.number, bf.block.Uint64()+1)
+		t.stateLater(namedURL(f, hp.later.rank), hp.slots.account, hp.later.number, bf.block.Uint64()+1)
 	}
 
 	// the same head under the same override: what the refresh priced then stands
@@ -1218,6 +1238,7 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 	if h.result[7] {
 		h.poolCodeVersion = unpackUint32(&poolABI, "poolCodeVersion", rets[7])
 	}
+	h.poolViews, h.lenderViews = [3][]byte(rets[7:lendersAt]), rets[lendersAt:headReads]
 	blockRets := rets[head:ha.slotsAt]
 	h.msOK = hp.msOK && o.precompile && len(blockRets) > 2 &&
 		readsPrecompile(blockRets[2], o.msAnswered, o.precompileMs)

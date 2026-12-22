@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -13,17 +14,20 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
+// storageHash is the desk code hash the test configs of Base, Arbitrum One and Robinhood Chain name.
+var storageHash = hexutil.Encode(testStorageCellHash[:])
+
 func TestConfigValidate(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{{
 		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
 		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
+		CellCodehash:    storageHash,
 		BaseTime:        "0x4200000000000000000000000000000000000030",
 	}}}
 	require.NoError(t, cfg.validate())
 	assert.Equal(t, "0x0000000000aa12e24c43369a03a4b916d3cd7ced", cfg.Fronts[0].Address)
 	assert.Equal(t, "0x96aff8335b2ad024557885e76338a519de788e95", cfg.Fronts[0].DoorFactory)
-	assert.Equal(t, defaultMaxListings, cfg.maxListings())
 	assert.Equal(t, DexType, cfg.dexID())
 
 	for name, bad := range map[string]Config{
@@ -35,7 +39,6 @@ func TestConfigValidate(t *testing.T) {
 		"malformed": {ChainID: valueobject.ChainIDBase, Fronts: []Front{{Address: "front",
 			DoorFactory: cfg.Fronts[0].DoorFactory}}},
 		"front twice":      {ChainID: valueobject.ChainIDBase, Fronts: []Front{cfg.Fronts[0], cfg.Fronts[0]}},
-		"negative scans":   {ChainID: valueobject.ChainIDBase, Fronts: cfg.Fronts, MaxListings: -1},
 		"malformed source": {ChainID: valueobject.ChainIDBase, Fronts: []Front{withSources(cfg.Fronts[0], "lane")}},
 		"zero source": {ChainID: valueobject.ChainIDBase, Fronts: []Front{withSources(cfg.Fronts[0],
 			"0x0000000000000000000000000000000000000000")}},
@@ -58,7 +61,7 @@ func TestConfigAddressesAreHeldInOneForm(t *testing.T) {
 		"6000000000000000000000000000000000000001"
 	named := func(prefix string) Front {
 		return Front{Address: prefix + front, DoorFactory: prefix + factory, Implementations: []string{prefix + impl},
-			ApprovedSources: []string{prefix + impl}, BaseTime: prefix + impl}
+			ApprovedSources: []string{prefix + impl}, BaseTime: prefix + impl, CellCodehash: storageHash}
 	}
 	for _, prefix := range []string{"0x", "0X", ""} {
 		cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{named(prefix)},
@@ -131,6 +134,7 @@ func TestConfigApprovedSources(t *testing.T) {
 		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
 		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000001"},
+		CellCodehash:    storageHash,
 	}}}
 	require.NoError(t, cfg.validate())
 	assert.Empty(t, cfg.Fronts[0].ApprovedSources, "none by default")
@@ -157,6 +161,7 @@ func TestConfigImplementations(t *testing.T) {
 		Address:         "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
 		DoorFactory:     "0x96aff8335B2Ad024557885e76338A519DE788e95",
 		Implementations: []string{"0x6000000000000000000000000000000000000aBc", "0x6000000000000000000000000000000000000DEF"},
+		CellCodehash:    storageHash,
 	}}}
 	require.NoError(t, cfg.validate())
 	assert.Equal(t, []string{"0x6000000000000000000000000000000000000abc", "0x6000000000000000000000000000000000000def"},
@@ -326,9 +331,10 @@ func withLayout(f Front, l string) Front {
 }
 
 // On a builder chain (Ethereum, BNB Chain) the per-desk coverage rule runs, so each front names its quote contract's
-// layout (only "builder") and its desk contracts' code hash: any other layout, none, or a missing, zero or short hash
-// is refused at load. On a chain read at the head (Base) no quote contract is read, so neither applies: both must be
-// unset, and are refused if set, with a message that says why.
+// layout (only "builder") and its desk contracts' code hash, the one this source reads: any other layout, none, or any
+// other hash is refused at load. On a chain read at the head (Base, Arbitrum One, Robinhood Chain) no quote contract is
+// read, so a layout is refused, with a message that says why. The hash is required there too, and is the deployment's
+// own: any hash of 32 bytes but zero and the builder desks'.
 func TestConfigLayoutAndCellCodehashByChain(t *testing.T) {
 	f := ethFront("https://state.example/v1/1/state")
 	require.NoError(t, (&Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{f}}).validate())
@@ -341,7 +347,7 @@ func TestConfigLayoutAndCellCodehashByChain(t *testing.T) {
 		"short codehash":               withCell(f, "0x4b9c"),
 		"unknown codehash":             withCell(f, "0x9d1e3c1c5f0c7b0f6a2e4d7b8c3a5e1f2b4d6c8a0e9f1a3b5c7d9e0f2a4b6c8d"),
 		"old-gen builder codehash":     withCell(f, "0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de"),
-		"storage codehash on Ethereum": withCell(f, "0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0"),
+		"storage codehash on Ethereum": withCell(f, "0x2222222222222222222222222222222222222222222222222222222222222222"),
 	} {
 		cfg := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{bad}}
 		err := cfg.validate()
@@ -359,14 +365,21 @@ func TestConfigLayoutAndCellCodehashByChain(t *testing.T) {
 			headFront = withBaseTime(headFront, "")
 		}
 		require.NoError(t, (&Config{ChainID: cid, Fronts: []Front{headFront}}).validate(), "chain %d", cid)
-		for name, bad := range map[string]Front{
-			"layout on storage chain":   withLayout(headFront, LayoutBuilder),
-			"codehash on storage chain": withCell(headFront, f.CellCodehash),
+		layout := Config{ChainID: cid, Fronts: []Front{withLayout(headFront, LayoutBuilder)}}
+		err := layout.validate()
+		require.ErrorIs(t, err, ErrInvalidConfig, "chain %d: a layout", cid)
+		assert.Contains(t, err.Error(), "read at the head", "chain %d: a layout", cid)
+		other := Config{ChainID: cid, Fronts: []Front{withCell(headFront, strings.ToUpper("9d1e3c1c5f0c7b0f6a2e4d7b8c3a5e1f2b4d6c8a0e9f1a3b5c7d9e0f2a4b6c8d"))}}
+		other.Fronts[0].CellCodehash = "0x" + other.Fronts[0].CellCodehash
+		require.NoError(t, other.validate(), "chain %d: another desk build", cid)
+		assert.Equal(t, "0x9d1e3c1c5f0c7b0f6a2e4d7b8c3a5e1f2b4d6c8a0e9f1a3b5c7d9e0f2a4b6c8d", other.Fronts[0].CellCodehash)
+		for name, hash := range map[string]string{
+			"no codehash": "", "zero codehash": "0x" + strings.Repeat("0", 64), "short codehash": "0x4b9c",
+			"no hex": "0x" + strings.Repeat("z", 64), "the builder desks' codehash": f.CellCodehash,
 		} {
-			cfg := Config{ChainID: cid, Fronts: []Front{bad}}
-			err := cfg.validate()
+			err := (&Config{ChainID: cid, Fronts: []Front{withCell(headFront, hash)}}).validate()
 			require.ErrorIs(t, err, ErrInvalidConfig, "chain %d: %s", cid, name)
-			assert.Contains(t, err.Error(), "read at the head", "chain %d: %s", cid, name)
+			assert.Contains(t, err.Error(), "cellCodehash", "chain %d: %s", cid, name)
 		}
 		withTitanFront := withTitan(headFront, &titan.Config{URLs: []string{"https://state.example/state"}})
 		assert.ErrorIs(t, (&Config{ChainID: cid, Fronts: []Front{withTitanFront}}).validate(), ErrInvalidConfig,
@@ -479,6 +492,84 @@ func TestListingGasConfig(t *testing.T) {
 	} {
 		assert.ErrorIs(t, bad.validate(), ErrInvalidConfig, name)
 	}
+}
+
+// refusesFront checks that a front is taken with each of good's settings, and refused at load with each of bad's.
+func refusesFront(t *testing.T, good []string, bad map[string]string) {
+	t.Helper()
+	for _, settings := range good {
+		assert.NoError(t, setFront(t, testConfig(), settings).validate(), settings)
+	}
+	for name, settings := range bad {
+		assert.ErrorIs(t, setFront(t, testConfig(), settings).validate(), ErrInvalidConfig, name)
+	}
+}
+
+// A pool version a front names is one this source does not read already, named once.
+func TestConfigPoolCodeVersions(t *testing.T) {
+	refusesFront(t, []string{`{}`, `{"poolCodeVersions":[]}`, `{"poolCodeVersions":[6]}`, `{"poolCodeVersions":[4,7,6]}`},
+		map[string]string{
+			"version 0": `{"poolCodeVersions":[0]}`,
+			"version 1": `{"poolCodeVersions":[1]}`,
+			"version 3": `{"poolCodeVersions":[6,3]}`,
+			"version 5": `{"poolCodeVersions":[5]}`,
+			"twice":     `{"poolCodeVersions":[6,7,6]}`,
+		})
+}
+
+// A class's gas is named once, for a version the front reads, each figure measured or 0, and not all 0.
+func TestConfigClassGas(t *testing.T) {
+	refusesFront(t, []string{`{"classGas":[]}`, classFive, `{"classGas":[{"poolCodeVersion":5,"pastQuoteIn":3000000}]}`,
+		`{"poolCodeVersions":[6],"classGas":[{"poolCodeVersion":6,"hookBaseIn":1},{"poolCodeVersion":5,"hookBaseIn":1}]}`},
+		map[string]string{
+			"no version":         `{"classGas":[{"hookBaseIn":1}]}`,
+			"version 3":          `{"classGas":[{"poolCodeVersion":3,"hookBaseIn":1}]}`,
+			"version 6 not read": `{"classGas":[{"poolCodeVersion":6,"hookBaseIn":1}]}`,
+			"twice":              `{"classGas":[{"poolCodeVersion":5,"hookBaseIn":1},{"poolCodeVersion":5,"pastBaseIn":1}]}`,
+			"no figure":          `{"classGas":[{"poolCodeVersion":5}]}`,
+			"all unmeasured":     `{"classGas":[{"poolCodeVersion":5,"hookBaseIn":0,"hookQuoteIn":0}]}`,
+			"negative":           `{"classGas":[{"poolCodeVersion":5,"hookBaseIn":1,"pastBaseIn":-1}]}`,
+			"past the most":      `{"classGas":[{"poolCodeVersion":5,"hookBaseIn":1,"hookQuoteIn":3000001}]}`,
+		})
+}
+
+// A lender's gas is named once a version and kind, for a version the front reads: all three figures measured, and the
+// limit no less than the route it covers.
+func TestConfigCreditGas(t *testing.T) {
+	row := func(fields string) string { return `{"creditGas":[{` + fields + `}]}` }
+	one := `{"poolCodeVersion":5,"lender":2,"custody":1,"route":2,"routeLimit":2}`
+	refusesFront(t, []string{`{"creditGas":[]}`, lenderRows, row(`"poolCodeVersion":5,"lender":0,"custody":3000000,` +
+		`"route":3000000,"routeLimit":6000000`), `{"poolCodeVersions":[6],"creditGas":[` + one +
+		`,{"poolCodeVersion":6,"lender":2,"custody":1,"route":2,"routeLimit":2}]}`},
+		map[string]string{
+			"no version":              row(`"lender":2,"custody":1,"route":2,"routeLimit":3`),
+			"version 3":               row(`"poolCodeVersion":3,"lender":2,"custody":1,"route":2,"routeLimit":3`),
+			"version 6 not read":      row(`"poolCodeVersion":6,"lender":2,"custody":1,"route":2,"routeLimit":3`),
+			"no lender":               row(`"poolCodeVersion":5,"custody":1,"route":2,"routeLimit":3`),
+			"twice":                   `{"creditGas":[` + one + `,` + one + `]}`,
+			"no custody figure":       row(`"poolCodeVersion":5,"lender":2,"route":2,"routeLimit":3`),
+			"no route figure":         row(`"poolCodeVersion":5,"lender":2,"custody":1,"routeLimit":3`),
+			"no limit":                row(`"poolCodeVersion":5,"lender":2,"custody":1,"route":2`),
+			"negative":                row(`"poolCodeVersion":5,"lender":2,"custody":-1,"route":2,"routeLimit":3`),
+			"a limit under its route": row(`"poolCodeVersion":5,"lender":2,"custody":1,"route":3,"routeLimit":2`),
+			"a figure past the most":  row(`"poolCodeVersion":5,"lender":2,"custody":1,"route":3000001,"routeLimit":3000001`),
+			"a limit past the most":   row(`"poolCodeVersion":5,"lender":2,"custody":1,"route":2,"routeLimit":6000001`),
+		})
+}
+
+// A safety hook is approved once, by its address in any case, with the most gas it adds to a fill.
+func TestConfigApprovedHooks(t *testing.T) {
+	refusesFront(t, []string{`{"approvedHooks":{}}`, threeHooks,
+		`{"approvedHooks":{"b00c00000000000000000000000000000000AbCd":3000000}}`},
+		map[string]string{
+			"no address":   `{"approvedHooks":{"hook":11000}}`,
+			"zero address": `{"approvedHooks":{"0x0000000000000000000000000000000000000000":11000}}`,
+			"twice": `{"approvedHooks":{"0xb00c00000000000000000000000000000000AbCd":11000,` +
+				`"0xb00c00000000000000000000000000000000abcd":11000}}`,
+			"no figure":     `{"approvedHooks":{"0xb00c000000000000000000000000000000000001":0}}`,
+			"negative":      `{"approvedHooks":{"0xb00c000000000000000000000000000000000001":-1}}`,
+			"past the most": `{"approvedHooks":{"0xb00c000000000000000000000000000000000001":3000001}}`,
+		})
 }
 
 // A front upgrade moves the proxy to a new implementation and a rollback puts the old one back, so a config that lists

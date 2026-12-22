@@ -1,6 +1,7 @@
 package efficientprop
 
 import (
+	"bytes"
 	"context"
 	"math/big"
 	"testing"
@@ -73,18 +74,18 @@ func testWord(makerMs int64, lifeS uint64) *big.Int {
 }
 
 func testChain() *fakeChain {
-	return &fakeChain{
+	chain := &fakeChain{
 		front:   testFront,
 		factory: testFactory,
-		listings: map[uint32]*fakeListing{
+		listings: atOwnSlots(map[uint32]*fakeListing{
 			// bound to source 1, which a WORD listing never reads
 			1: {view: testView(testPoolA), open: true, sourceIds: big.NewInt(1)},
 			2: {view: testView(testPoolA)}, // reserved, its door never opened
 			3: {view: testView(testPoolB), open: true, wrongFront: testPoolB},
 			4: {view: testView(testPoolB), open: true},
-			// 5 was never reserved: the scan ends there, and 6 is never read
+			// 5 was never reserved, and 6 is a stranger's desk's: live, its door opened, and never read
 			6: {view: testView(testPoolB), open: true},
-		},
+		}),
 		balances: map[[2]common.Address]*big.Int{},
 		sources: map[uint32]*big.Int{1: testEntry(testSource, false), 2: testEntry(testOther, true),
 			3: testEntry(testThird, false), 4: testEntry(testSource, true), 65_537: testEntry(testThird, false),
@@ -94,11 +95,26 @@ func testChain() *fakeChain {
 		subMs:     400,
 		cellHash:  testStorageCellHash,
 	}
+	chain.listings[6].view.Desk = strangerDesk
+	return chain
+}
+
+// atOwnSlots gives each listing a pair slot of its own in its desk, its id less one, as a front binds them: one
+// listing a desk and pair slot. A test that needs another slot sets it.
+func atOwnSlots(listings map[uint32]*fakeListing) map[uint32]*fakeListing {
+	for id, l := range listings {
+		l.view.WordIndex = uint8(id - 1)
+	}
+	return listings
 }
 
 // testDesk is the desk the test listings are bound to, unless a test binds another, and testDesks / storageTestDesks
-// are the desk contracts the test configs approve: the test front's desks 1, 7, 8 and 9.
-const testDesk = 1
+// are the desk contracts the test configs approve: the test front's desks 1, 7, 8 and 9. strangerDesk is a desk no
+// test config approves.
+const (
+	testDesk     = 1
+	strangerDesk = 5
+)
 
 func testDesks() []string {
 	var out []string
@@ -125,8 +141,9 @@ func testConfig() *Config {
 		gas = append(gas, ListingGas{Listing: id, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn})
 	}
 	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: storageTestDesks(), Fronts: []Front{{
-		Address:     hexutil.Encode(testFront[:]),
-		DoorFactory: hexutil.Encode(testFactory[:]),
+		Address:      hexutil.Encode(testFront[:]),
+		DoorFactory:  hexutil.Encode(testFactory[:]),
+		CellCodehash: storageHash,
 		// the source the print-reading tests bind
 		ApprovedSources: []string{hexutil.Encode(testSource[:])},
 		Implementations: []string{hexutil.Encode(testImpl[:])},
@@ -137,7 +154,7 @@ func testConfig() *Config {
 
 // One pool per opened door: the door is the pool, its tokens the listing's pair, and its static data the front,
 // the listing id and the pool holding its custody. A door never opened, or one whose immutables name another front,
-// is not listed, and the scan stops at the first listing the front never reserved.
+// is not listed, and no listing is read but those the approved desks' slot maps name.
 func TestListerListsOpenedDoors(t *testing.T) {
 	chain := testChain()
 	n := chain.node(t, 900)
@@ -169,23 +186,26 @@ func TestListerListsOpenedDoors(t *testing.T) {
 		assert.Equal(t, hexutil.Encode(want[:]), se.Custody)
 	}
 
-	// every read after the first (the factory's front and door codehash, the front's desk codehash) is pinned to the
-	// block the first answered at
+	// every read after the first (the factory's front and door codehash, the front's desk codehash and ids word) is
+	// pinned to the block the first answered at
 	pinned := hexutil.EncodeUint64(900)
 	calls := n.calls()
-	require.Greater(t, len(calls), 3)
-	for _, c := range calls[:3] {
+	require.Greater(t, len(calls), 4)
+	for _, c := range calls[:4] {
 		assert.Equal(t, "latest", c.tag)
 	}
-	for _, c := range calls[3:] {
+	for _, c := range calls[4:] {
 		assert.Equal(t, pinned, c.tag, "a read at another block: %x", c.data)
 	}
-	// listing 6 lies past the first listing never reserved
+	// the listings read are the approved desk's four, each once: never listing 6, a stranger's desk's, nor an id that
+	// no slot names
+	var read []int64
 	for _, c := range calls {
-		if c.to == testFront && len(c.data) == 36 {
-			assert.LessOrEqual(t, new(big.Int).SetBytes(c.data[4:]).Int64(), int64(scanBatch))
+		if c.to == testFront && bytes.HasPrefix(c.data, frontABI.Methods["doorView"].ID) {
+			read = append(read, new(big.Int).SetBytes(c.data[4:]).Int64())
 		}
 	}
+	assert.Equal(t, []int64{1, 2, 3, 4}, read)
 }
 
 // A poll returns the doors the polls before it did not, which the metadata it hands on names, so a caller that asks
@@ -297,38 +317,20 @@ func TestListerRefusesAnUndeployedFactory(t *testing.T) {
 	assert.ErrorIs(t, err, ErrFrontMismatch)
 }
 
-// The scan reads in batches and stops at the configured cap.
-func TestListerScansInBatchesUpToTheCap(t *testing.T) {
-	chain := testChain()
-	chain.listings = map[uint32]*fakeListing{}
-	for id := uint32(1); id <= 100; id++ {
-		chain.listings[id] = &fakeListing{view: testView(testPoolA), open: id%10 == 0}
-	}
-	n := chain.node(t, 900)
-	cfg := testConfig()
-	cfg.MaxListings = 70
-	u, err := NewPoolsListUpdater(cfg, n.client())
-	require.NoError(t, err)
-
-	pools, _, err := u.GetNewPools(context.Background(), nil)
-	require.NoError(t, err)
-	assert.Len(t, pools, 7, "doors 10, 20, ..., 70")
-}
-
 func retired(v DoorView) DoorView {
 	v.Flags &^= flagLive
 	return v
 }
 
-// A retired or delisted listing keeps its pool in doorView, so the scan goes past it to the listings after it, and
-// lists none of them that is not live.
+// A retired or delisted listing keeps its pool in doorView and its desk's pair slot until another is bound there: it
+// is read and not listed, and the desk's other listings are.
 func TestListerSkipsARetiredListingAndScansOn(t *testing.T) {
 	chain := testChain()
-	chain.listings = map[uint32]*fakeListing{
+	chain.listings = atOwnSlots(map[uint32]*fakeListing{
 		1: {view: testView(testPoolA), open: true},
 		2: {view: retired(testView(testPoolA)), open: true},
 		3: {view: testView(testPoolB), open: true},
-	}
+	})
 	n := chain.node(t, 900)
 	u, err := NewPoolsListUpdater(testConfig(), n.client())
 	require.NoError(t, err)
@@ -389,10 +391,8 @@ func TestNewPoolsListUpdaterValidates(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidConfig)
 }
 
-// On a builder chain a front that answers another CELL_CODEHASH() than the config names lists nothing, so nothing is
-// listed that the tracker could not quote. On a chain read at the head the config names none: the front's own answer
-// names its desk contracts, so the desks approved are the CREATE2 children under that hash and no other, and a hash of
-// no generation this source reads refuses the front by name (ErrGeneration).
+// On every chain a front that answers another CELL_CODEHASH() than the config names lists nothing, so nothing is listed
+// that the tracker could not quote. The desks approved are the CREATE2 children under that hash and no other.
 func TestListerRefusesAFrontWhoseCellCodehashIsNotTheConfigs(t *testing.T) {
 	chain := ethChain()
 	chain.cellHash = common.HexToHash("0xeb1c76ea")
@@ -409,17 +409,17 @@ func TestListerRefusesAFrontWhoseCellCodehashIsNotTheConfigs(t *testing.T) {
 	u, err = NewPoolsListUpdater(testConfig(), no.client())
 	require.NoError(t, err)
 	pools, _, err = u.GetNewPools(context.Background(), nil)
-	assert.ErrorIs(t, err, ErrGeneration, "a desk code hash of no generation this source reads")
+	assert.ErrorIs(t, err, ErrCellCodehash, "another desk code hash than the config names, on Base")
 	assert.Empty(t, pools)
 
-	// a builder desk's hash answered on Base (storage chain) is refused as the wrong build kind
+	// a builder desk's hash answered on Base is another than the config names, as no config of Base may name it
 	wrongKind := testChain()
 	wrongKind.cellHash = testCellHash
 	nwk := wrongKind.node(t, 900)
 	u, err = NewPoolsListUpdater(testConfig(), nwk.client())
 	require.NoError(t, err)
 	pools, _, err = u.GetNewPools(context.Background(), nil)
-	assert.ErrorIs(t, err, ErrGeneration, "builder desk hash on storage chain refused")
+	assert.ErrorIs(t, err, ErrCellCodehash, "builder desk hash on storage chain refused")
 	assert.Empty(t, pools)
 
 	// the packed desk's hash, the storage build's: the approved desks are the children under it, never another hash's

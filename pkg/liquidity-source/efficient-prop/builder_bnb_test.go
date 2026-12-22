@@ -686,15 +686,15 @@ func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
 }
 
 // pammAPI is 48club's subscription serving one frame: the desk's quote word for block 1235.
-type pammAPI struct{}
+type pammAPI struct{ block uint64 }
 
-func (pammAPI) SubscribeNewQuotesV1(ctx context.Context, _ map[string]any) (*rpc.Subscription, error) {
+func (a pammAPI) SubscribeNewQuotesV1(ctx context.Context, _ map[string]any) (*rpc.Subscription, error) {
 	notifier, _ := rpc.NotifierFromContext(ctx)
 	sub := notifier.CreateSubscription()
 	go func() {
-		_ = notifier.Notify(sub.ID, map[string]any{"blockNumber": 1235, "venues": []map[string]any{{"router": "0x01",
+		_ = notifier.Notify(sub.ID, map[string]any{"blockNumber": a.block, "venues": []map[string]any{{"router": "0x01",
 			"overrides": map[string]any{testCellA.Hex(): map[common.Hash]common.Hash{
-				quoteKey(0): common.BigToHash(deskSlot0(1235, false))}}}}})
+				quoteKey(0): common.BigToHash(deskSlot0(a.block, false))}}}}})
 	}()
 	return sub, nil
 }
@@ -706,7 +706,7 @@ func TestBNBQuotesFromThe48clubStream(t *testing.T) {
 	now := uint64(time.Now().Unix())
 	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
 	srv := rpc.NewServer()
-	require.NoError(t, srv.RegisterName("pamm", pammAPI{}))
+	require.NoError(t, srv.RegisterName("pamm", pammAPI{1235}))
 	ws, keys := srv.WebsocketHandler([]string{"*"}), make(chan string, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		keys <- r.Header.Get("x-48-api-key")
@@ -725,6 +725,32 @@ func TestBNBQuotesFromThe48clubStream(t *testing.T) {
 		return len(extraOf(t, got).Ladders[0]) > 0
 	}, 5*time.Second, 50*time.Millisecond)
 	assert.Equal(t, "k", <-keys)
+}
+
+// A frame that writes the listing's desk contract for a block past the head's next leaves the listing unquoted, and is
+// logged against the stream's url as a /state answer is.
+func TestBNBAStreamsLaterBlockIsNotQuotedAndIsLogged(t *testing.T) {
+	now := uint64(time.Now().Unix())
+	n := bnbNode(t, bnbChain(), 1234, now*1000+100, true, nil)
+	srv := rpc.NewServer()
+	require.NoError(t, srv.RegisterName("pamm", pammAPI{1236}))
+	ts := httptest.NewServer(srv.WebsocketHandler([]string{"*"}))
+	t.Cleanup(ts.Close)
+	url := "ws" + strings.TrimPrefix(ts.URL, "http")
+	cfg := bnbConfig(url)
+	cfg.Fronts[0].StateMethod = methodStream
+	require.NoError(t, cfg.validate())
+	p := ethListed(t, n, cfg)
+	logged := make(chan string, 8)
+	tr, err := newPoolTracker(cfg, n.client(), func(url string, _ error) { logged <- url })
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		require.Empty(t, extraOf(t, got).Ladders[0])
+		return len(logged) > 0
+	}, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, url+" (titan.urls[0])", <-logged)
 }
 
 // A tip cap of 0 is no cap on a builder build, so a BNB Chain listing with none is quoted, and while it waits for its
@@ -896,6 +922,7 @@ func TestBNBLogsAStateWhoseWindowIsOver(t *testing.T) {
 // none refuses it, the state taken from the answers asked ahead is that tracker's too, its end on BNB Chain the last
 // whole second before the target block's time less the allowance configured (lastSecond).
 func TestPrefetchedReadPassesNoGate(t *testing.T) {
+	builtIn(t, chainClassGas{})
 	now := uint64(time.Now().Unix())
 	headMs := now*1000 + 610
 	targetMs := headMs + 450 // now+1.060: less 100 ms in second now, less 50 in second now+1

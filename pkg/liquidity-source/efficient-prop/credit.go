@@ -132,6 +132,36 @@ func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Poin
 	return run, from
 }
 
+// maxLenders is how many of its pool's lenders a head read asks: a pool of more is read as one whose lenders are not
+// known.
+const maxLenders = 8
+
+// lenderKinds are the kinds of a pool's lenders for one pair, from the pool's own answers in the head read (views):
+// venueCount(), then venueInfo() of each of the first maxLenders, each a call's return data, nil where it reverted. A
+// lender takes one of the pool's tokens and lends another, and a route draws only on those of its pair's two, base and
+// quote, either way round. A pool's owner can add one at any time, so every refresh asks. None where an answer is
+// missing or not its layout to the byte, where the pool has more than maxLenders, and where it has none for the pair.
+func lenderKinds(views [][]byte, base, quote uint8) (kinds []uint8) {
+	if len(views) == 0 {
+		return nil
+	}
+	count, ok := exactly(&poolABI, "venueCount", views[0])
+	if !ok || count[0].(*big.Int).Cmp(big.NewInt(int64(len(views)-1))) > 0 {
+		return nil
+	}
+	for _, view := range views[1 : 1+count[0].(*big.Int).Int64()] {
+		lender, ok := exactly(&poolABI, "venueInfo", view)
+		if !ok {
+			return nil
+		}
+		coll, debt := lender[2].(uint8), lender[3].(uint8)
+		if coll == base && debt == quote || coll == quote && debt == base {
+			kinds = append(kinds, lender[4].(uint8))
+		}
+	}
+	return kinds
+}
+
 // creditOf is a quoted credit listing's Credit: its ladders, each one's first routed point (from) and each direction's
 // gas by its input, the pair's base or its quote (baseToken1: the base is token 1).
 func creditOf(cl *CreditListing, baseToken1 bool, from [2]int, ladders [2][]Point) *Credit {

@@ -531,6 +531,41 @@ func TestSimulatorLimitIsWhatTheLadderProves(t *testing.T) {
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory, "the larger ladder's top is spent")
 }
 
+// fillSim applies a quoted fill of sim to its state and the shared limit, as route finding does.
+func fillSim(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, inv pool.SwapLimitBig) {
+	t.Helper()
+	res, err := calc(sim, tokenIn, tokenOut, amountIn, inv)
+	require.NoError(t, err)
+	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
+		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo, SwapLimitBig: inv})
+}
+
+// A pool's room for a token may be its outflow bucket, which time alone refills. So a fill that pays the pool the token
+// gives none of it back: what a route takes of it across the pool's listings stays within what one ladder proves.
+func TestSimulatorAnInflowAddsNothingToTheSharedLimit(t *testing.T) {
+	const third = "0x1111111111111111111111111111111111111111"
+	listing := func(address string, ladders [2][]Point, base string) *PoolSimulator {
+		p := simPool(t, ladders, time.Now().Unix())
+		p.Address, p.Tokens[0].Address = address, base
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		require.NoError(t, err)
+		return sim
+	}
+	first := listing("0x7777777777777777777777777777777777777777", simLadders(), simWETH)
+	second := listing("0x8888888888888888888888888888888888888888", simLadders(), simWETH)
+	back := listing("0x9999999999999999999999999999999999999999", [2][]Point{nil, simLadders()[1]}, third)
+	inv := sharedLimit(first, second, back)
+	room := big.NewInt(8991e6)
+	require.Equal(t, room, inv.GetLimit(first.limitKey(1)))
+
+	fillSim(t, first, simWETH, simUSDC, big.NewInt(3e18), inv)
+	require.Zero(t, inv.GetLimit(first.limitKey(1)).Sign(), "the first listing took it all")
+	fillSim(t, back, simUSDC, third, big.NewInt(3000e6), inv)
+	assert.Zero(t, inv.GetLimit(first.limitKey(1)).Sign(), "the pool is paid USDC, and its room for it is as it was")
+	_, err := calc(second, simWETH, simUSDC, big.NewInt(1e17), inv)
+	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
+}
+
 // A limit with no entry for the pool's token is no room: nothing is quoted.
 func TestSimulatorRefusesAMissingLimit(t *testing.T) {
 	sim := mustSim(t, simLadders())

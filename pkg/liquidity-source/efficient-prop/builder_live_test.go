@@ -25,7 +25,7 @@ func TestParseAnswersFixtures(t *testing.T) {
 	}
 	check := func(name string, want int, first func(m map[string]json.RawMessage) (string, diffs)) {
 		m := load(name)
-		got, skipped := parseAnswers(0, m)
+		got, skipped := answersOf(t, 0, m)
 		require.Len(t, got, 1, name)
 		assert.Empty(t, skipped, name)
 		a := got[0]

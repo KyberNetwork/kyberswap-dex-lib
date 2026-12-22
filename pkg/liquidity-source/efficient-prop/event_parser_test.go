@@ -206,8 +206,8 @@ func TestEventParserMapsNoDoorOfADeskNotApproved(t *testing.T) {
 	assert.Equal(t, before, len(n.calls()), "a desk not approved makes the parser learn again")
 }
 
-// A desk approved after the parser learned is mapped: its listings' lane and the front-wide logs at once, its own logs
-// once the parser has learned its listings again.
+// A desk approved after the parser learned is mapped once the parser has learned its listings again, which the next
+// log that asks what it learned prompts: its listings' lane and the front-wide logs, and its own logs.
 func TestEventParserMapsADeskApprovedLater(t *testing.T) {
 	const late = 66
 	chain := testChain()
@@ -260,9 +260,9 @@ func TestEventParserLearnsAgainAfterAReservation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(1): {push}}, got)
 
-	// listing 5 reserved on desk 1
+	// listing 5 reserved on desk 7, at a pair slot of its own
 	v := testView(testPoolA)
-	v.Desk = 7
+	v.Desk, v.WordIndex = 7, 4
 	chain.listings[5] = &fakeListing{view: v}
 	reserved := types.Log{Address: testFront,
 		Topics: []common.Hash{frontABI.Events["PoolReserved"].ID, id(1), id(5)}}
@@ -459,7 +459,7 @@ func TestEventParserMapsALanesPostToItsListings(t *testing.T) {
 	ls[2].view.Scopes, ls[2].sourceIds = 6, new(big.Int).SetUint64(3|4<<32)      // SESSION, its backup guarded on it
 	ls[3].view.Scopes, ls[3].sourceIds = 0, big.NewInt(3)                        // PRINT on a lane not approved
 	ls[4].view.Scopes, ls[4].sourceIds = 2, big.NewInt(1)                        // WORD: reads no print
-	ls[6].view.Scopes, ls[6].sourceIds = 0, big.NewInt(1)                        // never reached by the scan
+	ls[6].view.Scopes, ls[6].sourceIds = 0, big.NewInt(1)                        // a stranger's desk's: never read
 	n := chain.node(t, 900)
 	p := NewPoolFactory(testConfig(), n.client())
 
@@ -590,8 +590,8 @@ func limitedNode(t *testing.T, n *node, refuse func([]rpcMessage) bool) (*ethrpc
 	return ethrpc.New(proxy.URL).SetMulticallContract(multicall3), largest
 }
 
-// manyPrintListings is a chain of count PRINT listings of desk 1 (cell testCellA), each bound to source 1 on the
-// approved lane.
+// manyPrintListings is a chain of count PRINT listings of desk 7 (cell testCellA), 256 at most, a pair slot each, each
+// bound to source 1 on the approved lane.
 func manyPrintListings(count uint32) *fakeChain {
 	chain := testChain()
 	chain.listings = map[uint32]*fakeListing{}
@@ -600,6 +600,7 @@ func manyPrintListings(count uint32) *fakeChain {
 		v.Scopes, v.Desk = 0, 7
 		chain.listings[id] = &fakeListing{view: v, open: true, sourceIds: big.NewInt(1)}
 	}
+	atOwnSlots(chain.listings)
 	return chain
 }
 
@@ -729,7 +730,7 @@ func TestEventParserMapsDeskAndFrontWideLogs(t *testing.T) {
 	} {
 		got, err := p.Decode(context.Background(), []types.Log{l})
 		require.NoError(t, err)
-		// every listing the front reserved, live or not, its door opened or not: 1 to 4
+		// every listing of an approved desk, live or not, its door opened or not: 1 to 4, and not the stranger's 6
 		assert.Len(t, got, 4, name)
 		for i := uint32(1); i <= 4; i++ {
 			assert.Equal(t, []types.Log{l}, got[door(i)], "%s, listing %d", name, i)
@@ -769,8 +770,8 @@ func TestEventTopics(t *testing.T) {
 	assert.Equal(t, crypto.Keccak256Hash([]byte("Posted(uint256)")), topicPosted, "a stored price lane's post")
 }
 
-// On a storage chain (Base), EventParser.learn must verify the front's CELL_CODEHASH() against storageCellHashes
-// (rejecting unknown hashes and builder hashes alike) and require deskCellOf(desk) to match the CREATE2 child under
+// On a storage chain (Base), EventParser.learn must hold the front's CELL_CODEHASH() to the hash the config names
+// (refusing any other, the builder desks' among them) and require deskCellOf(desk) to match the CREATE2 child under
 // that hash rather than mapping arbitrary addresses.
 func TestEventParserValidatesCellCodehashAndCreate2OnStorageChain(t *testing.T) {
 	t.Run("builder hash refused on storage chain", func(t *testing.T) {
@@ -805,9 +806,10 @@ func TestEventParserValidatesCellCodehashAndCreate2OnStorageChain(t *testing.T) 
 func TestAShortMulticallAnswerIsAnError(t *testing.T) {
 	stopped := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskStopped"].ID, id(testDesk)}}
 	for name, sel := range map[string][]byte{
-		"the listings": factoryABI.Methods["doorOf"].ID,
-		"the doors":    doorABI.Methods["LISTING"].ID,
-		"the desks":    frontABI.Methods["deskCellOf"].ID,
+		"the front's words": slotsABI.Methods["extSloads"].ID,
+		"the listings":      factoryABI.Methods["doorOf"].ID,
+		"the doors":         doorABI.Methods["LISTING"].ID,
+		"the desks":         frontABI.Methods["deskCellOf"].ID,
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := trackedChain().node(t, 1234)

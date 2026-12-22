@@ -161,9 +161,11 @@ func countQuotesAtHead(n *node) int {
 	return k
 }
 
-// Without its front's config naming it, a listing with a credit mode is not quoted, nor its plan asked.
+// Without its front's config naming it, a listing with a credit mode is not quoted, nor its plan asked, where no figure
+// by lender serves its pool: one of version 3.
 func TestCreditListingNotNamedIsNotQuoted(t *testing.T) {
 	chain := creditChain()
+	chain.poolCodeVersion = 3
 	got, n, _ := creditTrack(t, chain, false)
 	e := extraOf(t, got)
 	assert.Empty(t, e.Ladders[0])
@@ -452,6 +454,29 @@ func TestCollectClassedRun(t *testing.T) {
 		[2][]*big.Int{{big.NewInt(10), tag(25), big.NewInt(31), tag(0), big.NewInt(50)}})
 	assert.Equal(t, []*big.Int{big.NewInt(10), big.NewInt(20), nil, nil, nil}, classed[0])
 	assert.Equal(t, []bool{false, true, false, false, false}, routed[0])
+}
+
+// A pool that held none of the input keeps what a custody fill pays it, so that fill is charged the balance's write from
+// zero. A routed fill as a rule hands its input on to the lender: the balance is cleared again, most of the write is
+// refunded, and nothing is added to its route's figure.
+func TestARoutedFillIsNotChargedItsPoolsFirstWrite(t *testing.T) {
+	charged := func(noneHeld uint8, amountIn int64) (int64, SwapInfo) {
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: creditPool(t, 2, func(e *Extra) { e.NoneHeld = noneHeld })})
+		require.NoError(t, err)
+		res, err := calc(sim, simWETH, simUSDC, big.NewInt(amountIn), nil)
+		require.NoError(t, err)
+		return res.Gas, res.SwapInfo.(SwapInfo)
+	}
+	for _, c := range []struct {
+		amountIn int64
+		routed   bool
+		first    int64
+	}{{1e18, false, gasFirstOfInput}, {3e18, true, 0}} {
+		held, info := charged(0, c.amountIn)
+		none, _ := charged(1, c.amountIn)
+		assert.Equal(t, c.routed, info.Routed)
+		assert.Equal(t, held+c.first, none, "%d in, routed %t", c.amountIn, c.routed)
+	}
 }
 
 func invFromBig(limits map[string]*big.Int) pool.SwapLimitBig {

@@ -43,6 +43,13 @@ const w1, w2, w3 = "0x0000000000000000000000000000000000000000000000000000000000
 	"0x0000000000000000000000000000000000000000000000000000000000000002",
 	"0x0000000000000000000000000000000000000000000000000000000000000003"
 
+// answersOf is parseAnswers with the time it needs.
+func answersOf(t *testing.T, rank int, result map[string]json.RawMessage) ([]answer, map[string]int) {
+	answers, skipped, err := parseAnswers(t.Context(), rank, result)
+	require.NoError(t, err)
+	return answers, skipped
+}
+
 // parseAnswers reads both shapes of a /state result into answers, the venues shape one answer a block, and counts
 // each venue it skips by reason.
 func TestParseAnswers(t *testing.T) {
@@ -80,7 +87,7 @@ func TestParseAnswers(t *testing.T) {
 		{"venues that is not a list is skipped", rawMap(t, map[string]any{"venues": map[string]any{}}), nil, nil,
 			map[string]int{"venues is not a list": 1}},
 	} {
-		got, skipped := parseAnswers(3, c.result)
+		got, skipped := answersOf(t, 3, c.result)
 		require.Len(t, got, len(c.blocks), c.name)
 		assert.Equal(t, c.skipped, skipped, c.name)
 		for k, an := range got {
@@ -97,7 +104,7 @@ func TestParseAnswers(t *testing.T) {
 		}
 	}
 	// the highest block's answer keeps its venues whatever the list's order
-	got, _ := parseAnswers(0, rawMap(t, map[string]any{"venues": []any{
+	got, _ := answersOf(t, 0, rawMap(t, map[string]any{"venues": []any{
 		venueJSON(a, "0x4d3", 7, w1), venueJSON(b, "0x4d2", 6, w2), venueJSON(b, "0x4d3", 7, w3)}}))
 	require.Len(t, got, 2)
 	assert.Len(t, got[0].accounts, 2)
@@ -198,7 +205,7 @@ func TestALaterBlocksWriteOfOurDeskIsLogged(t *testing.T) {
 			require.NoError(t, err)
 			want := map[string]int{"other": 1 + k/3}
 			if c.logged > 0 {
-				want[shownURL(ahead.URL)] = 1 + k/3
+				want[ahead.URL+" (titan.urls[1])"] = 1 + k/3
 			}
 			mu.Lock()
 			assert.Equal(t, want, lines, "%s, after %s", c.later, after)
@@ -449,7 +456,7 @@ func TestAnAnswerNamingOurContractAtTwoSlotsCoversNothing(t *testing.T) {
 		"one": {true, []map[string]any{word(1235, desk)}},
 		"two": {false, []map[string]any{word(1235, desk), word(nil, map[string]any{testCellA.Hex(): account(stop)})}},
 	} {
-		answers, _ := parseAnswers(0, rawMap(t, map[string]any{"venues": c.venues}))
+		answers, _ := answersOf(t, 0, rawMap(t, map[string]any{"venues": c.venues}))
 		a, _ := pick(answers, l, false, nextBlock{number: 1235}, testCellA)
 		assert.Equal(t, c.covered, a != nil, name)
 	}
@@ -464,7 +471,7 @@ func TestAHeadPastSixtyFourBitsHasNoNextBlock(t *testing.T) {
 	require.True(t, ok)
 	l.deskKnown = true
 	const headTime = beaconGenesis + 1000*slotSeconds
-	answers, _ := parseAnswers(0, rawMap(t, map[string]any{"venues": []map[string]any{
+	answers, _ := answersOf(t, 0, rawMap(t, map[string]any{"venues": []map[string]any{
 		venueJSON(testCellA, "0x4d3", 1001, common.BigToHash(deskSlot0(1235, false)).Hex())}}))
 	low := big.NewInt(1234)
 	for _, c := range []struct {

@@ -902,16 +902,16 @@ func TestCodeHashReadDoesNotBlockOtherFronts(t *testing.T) {
 		return slow(to, data, at, number, sub, s)
 	}
 	h := newCodeHashes(n.client())
-	_, err := h.cell(context.Background(), cfg.Fronts[0], true)
+	_, err := h.cell(context.Background(), cfg.Fronts[0])
 	require.NoError(t, err)
 	done := make(chan struct{})
 	go func() {
-		_, _ = h.cell(context.Background(), cfg.Fronts[1], true)
+		_, _ = h.cell(context.Background(), cfg.Fronts[1])
 		close(done)
 	}()
 	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
-	_, err = h.cell(context.Background(), cfg.Fronts[0], true)
+	_, err = h.cell(context.Background(), cfg.Fronts[0])
 	took := time.Since(start)
 	require.NoError(t, err)
 	<-done
@@ -938,17 +938,17 @@ func TestCodeHashFailureIsKeptForABackoff(t *testing.T) {
 		return k
 	}
 	for range 3 {
-		_, err := h.cell(context.Background(), cfg.Fronts[0], true)
+		_, err := h.cell(context.Background(), cfg.Fronts[0])
 		assert.ErrorIs(t, err, ErrCellCodehash)
 	}
 	assert.Equal(t, 1, count(), "the mismatch is read once inside the back-off")
 	clock = clock.Add(backoff + time.Second)
 	chain.cellHash = testCellHash
-	v, err := h.cell(context.Background(), cfg.Fronts[0], true)
+	v, err := h.cell(context.Background(), cfg.Fronts[0])
 	require.NoError(t, err)
 	assert.Equal(t, testCellHash, v)
 	assert.Equal(t, 2, count(), "read again after the back-off")
-	_, err = h.cell(context.Background(), cfg.Fronts[0], true)
+	_, err = h.cell(context.Background(), cfg.Fronts[0])
 	require.NoError(t, err)
 	assert.Equal(t, 2, count(), "kept once right")
 }
@@ -994,10 +994,10 @@ func TestCancelledHashReadIsNotKept(t *testing.T) {
 	h := newCodeHashes(n.client())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := h.cell(ctx, cfg.Fronts[0], true)
+	_, err := h.cell(ctx, cfg.Fronts[0])
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled, "the cancellation stays visible through the sentinel's wrap")
-	_, err = h.cell(context.Background(), cfg.Fronts[0], true)
+	_, err = h.cell(context.Background(), cfg.Fronts[0])
 	assert.NoError(t, err, "a read after a cancelled one goes to the node")
 	_, err = h.door(ctx, cfg.Fronts[0])
 	require.Error(t, err)
@@ -1008,9 +1008,9 @@ func TestCancelledHashReadIsNotKept(t *testing.T) {
 	defer stop()
 	front2 := cfg.Fronts[0]
 	front2.Address = hexutil.Encode(common.HexToAddress("0x00000000000000000000000000000000000f2f2f").Bytes())
-	_, err = h.cell(late, front2, true)
+	_, err = h.cell(late, front2)
 	require.Error(t, err)
-	_, err = h.cell(context.Background(), front2, true)
+	_, err = h.cell(context.Background(), front2)
 	assert.False(t, errors.Is(err, context.DeadlineExceeded), "a passed deadline is not kept: the live read ran")
 }
 
@@ -1024,7 +1024,7 @@ func TestKeptHashFailureCarriesItsSentinel(t *testing.T) {
 	cfg := ethConfig("http://127.0.0.1:1")
 	h := newCodeHashes(n.client())
 	for range 2 {
-		_, err := h.cell(context.Background(), cfg.Fronts[0], true)
+		_, err := h.cell(context.Background(), cfg.Fronts[0])
 		assert.ErrorIs(t, err, ErrCellCodehash)
 		_, err = h.door(context.Background(), cfg.Fronts[0])
 		assert.ErrorIs(t, err, ErrDoorCodehash)
@@ -1036,10 +1036,15 @@ func TestKeptHashFailureCarriesItsSentinel(t *testing.T) {
 func TestParserSkipsAFrontWhoseScanFailsAndKeepsTheOthers(t *testing.T) {
 	factory2 := common.HexToAddress("0x000000000000000000000000000000000000fac2")
 	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(factory2[:]), testCellHash)
+	// the second front's desk 7 is approved as the first's is, so the learning reads its listings and meets its doorOf
+	desk2 := deskContractOf(testFront2, testCellHash, 7)
+	cfg.ApprovedDesks = append(cfg.ApprovedDesks, hexutil.Encode(desk2[:]))
+	var refused atomic.Int64
 	inner := n.respondState
 	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64, s stateDiffs) (bool, []byte) {
 		if to == factory2 {
 			if m, err := factoryABI.MethodById(data[:4]); err == nil && m.Name == "doorOf" {
+				refused.Add(1)
 				return false, nil
 			}
 			to = testFactory
@@ -1052,6 +1057,7 @@ func TestParserSkipsAFrontWhoseScanFailsAndKeepsTheOthers(t *testing.T) {
 	got, err := p.Decode(context.Background(), []types.Log{fill})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(1): {fill}, door(4): {fill}}, got)
+	assert.Positive(t, refused.Load(), "the second front's listings were read, and its doorOf failed")
 }
 
 // A front whose listings cannot be scanned at a later learning (its factory's doorOf fails) keeps the doors last learned

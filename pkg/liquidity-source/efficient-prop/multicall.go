@@ -140,11 +140,17 @@ func overrideArgs(o override) []any {
 
 // unpackTry is a tryAggregate answer of n calls: each call's return data, nil where it reverted.
 func unpackTry(raw []byte, n int) ([][]byte, error) {
-	vals, err := abiutil.Multicall3ABI.Unpack("tryAggregate", raw)
-	if err != nil || len(vals) != 1 {
+	return unpackResults("tryAggregate", raw, n)
+}
+
+// unpackResults is the answer of n calls sent by Multicall3's method, tryAggregate or tryBlockAndAggregate, whose last
+// output is the calls' results: each call's return data, nil where it reverted.
+func unpackResults(method string, raw []byte, n int) ([][]byte, error) {
+	vals, err := abiutil.Multicall3ABI.Unpack(method, raw)
+	if err != nil || len(vals) == 0 {
 		return nil, ErrInvalidState
 	}
-	res := *abi.ConvertType(vals[0], new([]mcResult)).(*[]mcResult)
+	res := *abi.ConvertType(vals[len(vals)-1], new([]mcResult)).(*[]mcResult)
 	if len(res) != n {
 		return nil, ErrInvalidState
 	}

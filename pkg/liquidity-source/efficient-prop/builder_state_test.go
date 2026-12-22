@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"math/big"
 	"net/http"
@@ -359,8 +360,8 @@ func TestBuilderStateAnswerIsBounded(t *testing.T) {
 		// the server ends its body with a new line
 		s.m["pad"] = strings.Repeat("0", c.size-len(body)-1)
 		cfg := ethConfig(s.URL)
-		cfg.Fronts[0].Titan.Timeout = 10 * time.Second // a 4 MiB read under -race on a loaded runner
 		tr := ethTracker(t, n, cfg, time.Now())
+		unhurried(cfg)
 		var mu sync.Mutex
 		var logged []string
 		tr.warn = func(_ string, err error) {
@@ -374,9 +375,93 @@ func TestBuilderStateAnswerIsBounded(t *testing.T) {
 		if c.held == 1 {
 			assert.Empty(t, logged, c.name)
 		} else {
-			assert.Equal(t, []string{"the answer is above 4194304 bytes"}, logged, c.name)
+			assert.Len(t, logged, 1, c.name)
+			assert.Contains(t, strings.Join(logged, ""), "the answer is above 4194304 bytes", c.name)
 		}
 		mu.Unlock()
+	}
+}
+
+// The bound is of the whole answer, not of the JSON it starts with: whatever stands behind that JSON counts, and a host
+// that stalls once it is past the bound is not waited for.
+func TestBuilderStateAnswerIsBoundedPastItsJSON(t *testing.T) {
+	const most = 4 << 20
+	n := builderNode(t, ethChain(), 1234)
+	for _, c := range []struct {
+		name         string
+		size, behind int
+		stalls       bool
+	}{
+		{"the longest JSON, then a new line", most, 1, false},
+		{"a short JSON, then 5 MiB", 0, 5 << 20, false},
+		{"a JSON a byte longer, then a stall", most + 1, 0, true},
+	} {
+		m := newStateServer(t)
+		m.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		m.m["pad"] = ""
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": m.m})
+		require.NoError(t, err)
+		m.m["pad"] = strings.Repeat("0", max(c.size-len(body), 0))
+		body, err = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": m.m})
+		require.NoError(t, err)
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+			_ = http.NewResponseController(w).Flush()
+			time.Sleep(50 * time.Millisecond) // the JSON is read before what stands behind it arrives
+			_, _ = w.Write(bytes.Repeat([]byte("\n"), c.behind))
+			if c.stalls {
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			}
+		}))
+		t.Cleanup(s.Close)
+		cfg := ethConfig(s.URL)
+		tr := ethTracker(t, n, cfg, time.Now())
+		unhurried(cfg)
+		logged := make(chan string, 1)
+		tr.warn = func(_ string, err error) { logged <- err.Error() }
+		start := time.Now()
+		assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]), c.name)
+		assert.Less(t, time.Since(start), 3*time.Second, c.name)
+		select {
+		case text := <-logged:
+			assert.Contains(t, text, "the answer is above 4194304 bytes", c.name)
+		default:
+			assert.Fail(t, "the failed read is not logged", c.name)
+		}
+	}
+}
+
+// An answer whose entries take longer to read than the timeout holds the front for the timeout alone; its read ends
+// there, and is logged as its url's failure.
+func TestBuilderAReadPastTheTimeoutEndsThere(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	s := newStateServer(t)
+	s.m = map[string]any{"venues": make([]struct{}, 400_000)}
+	logged := make(chan string, 1)
+	fetch := func(timeout time.Duration) time.Duration {
+		cfg := ethConfig(s.URL)
+		tr := ethTracker(t, n, cfg, time.Now())
+		cfg.Fronts[0].Titan.Timeout = timeout
+		tr.warn = func(_ string, err error) { logged <- err.Error() }
+		start := time.Now()
+		assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+		return time.Since(start)
+	}
+	// a quarter of the shortest of three: a first read is cold, and a machine that falls idle reads the next faster
+	whole := time.Hour
+	for range 3 {
+		whole = min(whole, fetch(time.Minute))
+		assert.Contains(t, <-logged, "venue has no block number x400000", "read whole")
+	}
+	assert.Less(t, fetch(whole/4), whole, "the front's lock")
+	select {
+	case text := <-logged:
+		assert.Contains(t, text, context.DeadlineExceeded.Error())
+	case <-time.After(2 * whole):
+		assert.Fail(t, "the read that did not end in time is not logged")
 	}
 }
 
@@ -431,7 +516,7 @@ func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
 	took := func(apart bool, blocks int) time.Duration {
 		result := rawMap(t, manySlots(n, apart))
 		start := time.Now()
-		answers, skipped := parseAnswers(0, result)
+		answers, skipped := answersOf(t, 0, result)
 		elapsed := time.Since(start)
 		assert.Len(t, answers, blocks)
 		assert.Empty(t, skipped)
@@ -453,7 +538,7 @@ func TestBuilderLogsAFailedURLOnceAMinute(t *testing.T) {
 	slow.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	dead := newStateServer(t)
 	dead.Close()
-	deadURL := strings.Replace(dead.URL, "http://", "http://keyuser:keypass@", 1) + "/v1/1/state?key=SECRETKEY"
+	deadURL := strings.Replace(dead.URL, "http://", "http://keyuser:keypass@", 1) + "/v1/SECRETKEY/state?key=SECRETKEY"
 	cfg := ethConfig(good.URL)
 	cfg.Fronts[0].Titan.URLs = []string{deadURL, good.URL, slow.URL}
 	p := ethListed(t, n, cfg)
@@ -480,7 +565,7 @@ func TestBuilderLogsAFailedURLOnceAMinute(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, extraOf(t, got).Ladders[0], "read from the url that answered")
 		want := map[int]int{0: 1, 1: 1, 2: 1, 3: 2, 4: 2, 5: 3}[k]
-		assert.Equal(t, map[string]int{"http://" + shown + "/v1/1/state": want}, count(), "after %d s", at)
+		assert.Equal(t, map[string]int{"http://" + shown + " (titan.urls[0])": want}, count(), "after %d s", at)
 	}
 	time.Sleep(slow.delay)
 	assert.Len(t, count(), 1, "the url the window cancelled is not logged")
@@ -502,17 +587,40 @@ func TestBuilderLimitsTheFailedURLLogPerURL(t *testing.T) {
 	assert.Equal(t, map[string]int{"http://a/v1/1/state": 1, "http://b/v1/1/state": 2}, logged, "a minute on")
 }
 
+// Two urls of one host are told apart by their place in the config, which the log names, so neither's failure hides the
+// other's.
+func TestBuilderLogsTwoURLsOfOneHostApart(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	dead := newStateServer(t)
+	dead.Close()
+	cfg := ethConfig(dead.URL + "/v1/SECRETKEY/state")
+	cfg.Fronts[0].Titan.URLs = append(cfg.Fronts[0].Titan.URLs, dead.URL+"/v2/SECRETKEY/state")
+	tr := ethTracker(t, n, cfg, time.Now())
+	logged := make(chan string, 2)
+	tr.warn = func(url string, err error) {
+		keyless(t, url, err)
+		logged <- url
+	}
+	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	close(logged)
+	var urls []string
+	for url := range logged {
+		urls = append(urls, url)
+	}
+	assert.ElementsMatch(t, []string{dead.URL + " (titan.urls[0])", dead.URL + " (titan.urls[1])"}, urls)
+}
+
 // A failed call's error carries the page its url answered: the log shows the start of it, its urls keyless.
 func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 	n := builderNode(t, ethChain(), 1234)
-	page := "http://keyuser:keypass@host.example/state?key=SECRETKEY " + strings.Repeat("\u20ac", 1<<20)
+	page := "http://keyuser:keypass@host.example/v1/SECRETKEY/state?key=SECRETKEY " + strings.Repeat("\u20ac", 1<<20)
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, page, http.StatusBadGateway)
 	}))
 	t.Cleanup(failing.Close)
 	cfg := ethConfig(failing.URL)
-	cfg.Fronts[0].Titan.Timeout = 10 * time.Second // the long page must arrive before the deadline
 	tr := ethTracker(t, n, cfg, time.Now())
+	unhurried(cfg)
 	logged := make(chan error, 1)
 	tr.warn = func(url string, err error) {
 		keyless(t, url, err)
@@ -521,10 +629,15 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
 	require.Len(t, logged, 1)
 	text := (<-logged).Error()
-	assert.True(t, strings.HasPrefix(text, "502 Bad Gateway: http://host.example/state \u20ac"), "%.80s", text)
-	assert.LessOrEqual(t, len(text), 515)
+	assert.True(t, strings.HasPrefix(text, "502 Bad Gateway: http://host.example \u20ac"), "%.80s", text)
+	assert.LessOrEqual(t, len(text), 512)
 	assert.True(t, utf8.ValidString(text))
 	assert.Equal(t, "short", shownError(errors.New("short")).Error())
+	assert.Equal(t, "https://host.example:8443", shownURL("https://keyuser:keypass@host.example:8443/v1/SECRETKEY?key=SECRETKEY#x"))
+	// a url that stands across the cut has lost its key before the text is cut
+	for before := 440; before < 512; before++ {
+		keyless(t, "", shownError(errors.New(strings.Repeat("a", before)+" http://keyuser:keypass@host.example/state?key=SECRETKEY")))
+	}
 }
 
 // A failed call's error quotes its url, and net/http writes the user name there decoded where a password is set:

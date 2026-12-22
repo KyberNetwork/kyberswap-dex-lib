@@ -189,11 +189,15 @@ func ethConfig(url string) *Config {
 		CellCodehash:    hexutil.Encode(testCellHash[:]),
 		Layout:          LayoutBuilder,
 		Implementations: []string{hexutil.Encode(testImpl[:])},
-		Titan:           &titan.Config{URLs: []string{url}, Timeout: 2 * time.Second},
+		Titan:           &titan.Config{URLs: []string{url}, Timeout: maxStateTimeout},
 		ListingGas: []ListingGas{{Listing: 1, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn},
 			{Listing: 4, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn}},
 	}}}
 }
+
+// unhurried gives front 0's /state read more time than a config may (maxStateTimeout): under the race detector on a
+// busy machine, an answer of megabytes takes seconds to read. Call it once the tracker is made.
+func unhurried(cfg *Config) { cfg.Fronts[0].Titan.Timeout = time.Minute }
 
 // testGasBaseIn and testGasQuoteIn are the test listings' own gas under ethConfig.
 const (
@@ -624,10 +628,10 @@ func TestEventParserOnABuilderChain(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {storagePush, post}}, got)
 }
 
-// A listing of a class with no measured figure (including poolCodeVersion() == 5 until standalone whole-transaction
-// executor measurements exist) is quoted only where its front's config names its own gas: then its state carries the
-// figures, and its pool's meta names the front as the one contract the adapter approves.
+// A listing of a class with no measured figure is quoted only where its front's config names its own gas: then its
+// state carries the figures, and its pool's meta names the front as the one contract the adapter approves.
 func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
+	builtIn(t, chainClassGas{})
 	track := func(ver uint32, g ...ListingGas) entity.Pool {
 		chain := ethChain()
 		chain.poolCodeVersion = ver
@@ -640,7 +644,7 @@ func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
 	}
 	own := ListingGas{Listing: 1, BaseIn: 141_000, QuoteIn: 133_000}
 
-	// Current poolCodeVersion() == 5 has no published class figure yet, so without explicit ListingGas it stays unquoted.
+	// With no class figure and no ListingGas it stays unquoted.
 	dark := track(poolCodeVersionCurrent)
 	e := extraOf(t, dark)
 	assert.Empty(t, e.Ladders[0], "no figure, none of its own: not quoted")
@@ -902,13 +906,13 @@ func TestEventParserMapsTheSwappedOfADeskApprovedLater(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(4): {fill}}, got)
 }
 
-// Listings of two desks, two makers' on one front: the lister finds both from the front's own listing ids and the
+// Listings of two desks, two makers' on one front: the lister finds both from the front's own slot maps and the
 // factory's doors, and each is quoted from its own desk contract's entry in the map, with nothing in the config naming
-// a desk, a maker or a door. A desk whose update is not in the map is not quoted, and the other desk's still is.
+// a listing or a door. A desk whose update is not in the map is not quoted, and the other desk's still is.
 func TestBuilderListsAndQuotesEveryDesksListings(t *testing.T) {
 	chain := ethChain()
 	second := chain.listings[4]
-	second.view.Desk = 9
+	second.view.Desk, second.view.WordIndex = 9, 0 // its desk's pair slot 0, as the state below writes it
 	second.sides = chain.listings[1].sides
 	chain.balances[[2]common.Address{testWETH, testPoolB}] = big.NewInt(9e18)
 	chain.balances[[2]common.Address{testUSDC, testPoolB}] = big.NewInt(40_000e6)

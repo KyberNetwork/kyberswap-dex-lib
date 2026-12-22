@@ -1402,10 +1402,12 @@ func TestTrackerQuotesOnlyAListedImplementation(t *testing.T) {
 			chain, n = printListing(t, 6, 8_000)
 		}
 		chain.impl = c.impl
+		// listed while the front still answers its storage: the lister reads its desks' listings from it
+		l := listed(t, n)
 		if c.refuse {
 			n.refuseSlot, chain.noSloads = testImplSlot, true
 		}
-		p := track(t, n, track(t, n, listed(t, n)))
+		p := track(t, n, track(t, n, l))
 		if c.served {
 			assert.NotEmpty(t, extraOf(t, p).Ladders[0], c.name)
 			assert.NotEmpty(t, extraOf(t, p).Ladders[1], c.name)

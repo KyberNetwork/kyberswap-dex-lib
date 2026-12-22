@@ -41,6 +41,7 @@ type forkCheck struct {
 // size the door refuses.
 //
 //	EFFICIENT_PROP_RPC=<rpc> EFFICIENT_PROP_FRONT=<front> EFFICIENT_PROP_FACTORY=<door factory> \
+//	  EFFICIENT_PROP_CELL_CODEHASH=<the front's CELL_CODEHASH> \
 //	  go test ./pkg/liquidity-source/efficient-prop -run TestFork -v
 //
 // EFFICIENT_PROP_CHAIN sets the chain id (default Base), EFFICIENT_PROP_MULTICALL the Multicall3 address,
@@ -201,7 +202,7 @@ func forkMulticall() common.Address {
 func forkFront(front, factory string) Front {
 	bt := forkBaseTime()
 	f := Front{Address: front, DoorFactory: factory,
-		BaseTime: hexutil.Encode(bt[:])}
+		CellCodehash: os.Getenv("EFFICIENT_PROP_CELL_CODEHASH"), BaseTime: hexutil.Encode(bt[:])}
 	if s := os.Getenv("EFFICIENT_PROP_SOURCES"); s != "" {
 		f.ApprovedSources = strings.Split(s, ",")
 	}

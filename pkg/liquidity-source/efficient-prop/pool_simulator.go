@@ -31,7 +31,7 @@ type PoolSimulator struct {
 
 	staticExtra StaticExtra
 	tipCapWei   uint64
-	// gas is each direction's (0: token0 in, 1: token1 in): the listing's own figures (Extra.Gas), else its class's
+	// gas is each direction's (0: token0 in, 1: token1 in): the tracker's figures (Extra.Gas), else its class's
 	// (gasOfClass); on a listing with a credit mode, its fills' inside the custody (Credit)
 	gas [2]int64
 	// credit is whether the listing has a credit mode (Extra.Credit): a fill at or past its ladder's first routed point
@@ -91,8 +91,8 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(ep.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
-	// a listing's gas: its own figures where its front's config names them (Extra.Gas), its credit figures where it
-	// has a credit mode (below), else its class's (keyed on chain and the pool's on-chain poolCodeVersion())
+	// a listing's gas: the figures its tracker decided (Extra.Gas), its credit figures where it has a credit mode
+	// (below), else its class's (keyed on chain and the pool's on-chain poolCodeVersion())
 	baseIn, quoteIn, ok := gasOfClass(extra.ChainID, extra.PoolCodeVersion, extra.Builder, extra.Past)
 	if g := extra.Gas; g != nil {
 		if g[0] <= 0 || g[1] <= 0 {
@@ -248,7 +248,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			info.GasLimit += s.feeDoorGas
 		}
 	}
-	if s.noneHeld[in] {
+	// the pool's first write of the input, but on a routed fill: that one as a rule hands the input on to the lender, so
+	// the balance is cleared again and most of the write refunded
+	if s.noneHeld[in] && !routed {
 		gas += gasFirstOfInput
 	}
 	return &pool.CalcAmountOutResult{
@@ -284,8 +286,8 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.Info.Reserves = []*big.Int{s.custody[0].ToBig(), s.custody[1].ToBig()}
 
 	if limit := params.SwapLimitBig; limit != nil {
-		_, _, _ = limit.UpdateLimit(s.limitKey(out), s.limitKey(in),
-			params.TokenAmountOut.Amount, params.TokenAmountIn.Amount)
+		// the input adds nothing to the pool's room for it: time alone refills an outflow bucket
+		_, _, _ = limit.UpdateLimit(s.limitKey(out), s.limitKey(in), params.TokenAmountOut.Amount, new(big.Int))
 	}
 }
 
@@ -357,8 +359,8 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 // build (builder: read through /state), and whether its pair is past its pool's hook pair: ok only where builder
 // matches the chain's build kind (builderChains), the (chain, poolCodeVersion) pair is known, and both figures were
 // measured (constant.go). Fails closed: an unknown or unread (0) poolCodeVersion, a build-kind mismatch, or any
-// unmeasured chain or class (currently all five chains until standalone whole-transaction executor measurements exist)
-// returns ok=false, so a listing is quoted only with figures of its own (Front.ListingGas, Front.CreditListings).
+// unmeasured chain or class (all but version 5's hook pair on Ethereum) returns ok=false, so such a listing is quoted
+// only with figures its front's config names (Front.ListingGas, Front.ClassGas).
 func gasOfClass(chainID valueobject.ChainID, poolCodeVersion uint32, builder, past bool) (baseIn, quoteIn int64, ok bool) {
 	if builder != builderChains[chainID] {
 		return 0, 0, false

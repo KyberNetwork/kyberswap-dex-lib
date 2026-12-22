@@ -8,7 +8,7 @@ import (
 )
 
 // The front's ladder, ported to the unit (PropAMMWords.hTotal to hLeft, PropAMMFront's _levelQ and _ladder). A desk
-// (builderCellHashes/storageCellHashes) answers a 128-bit quote whose high half says, of each side, a hard total in board units of
+// answers a 128-bit quote whose high half says, of each side, a hard total in board units of
 // the token the side pays, the share its first tier takes at the side's quoted price, the rungs the rest is split into
 // and the step between them, and its reference: the side's running paid amount as its maker had seen it, rounded up.
 // The front fills a side from its place on that ladder, net of all it has paid past the reference's edge, a whole

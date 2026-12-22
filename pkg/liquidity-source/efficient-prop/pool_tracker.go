@@ -111,7 +111,7 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 		}
 		t.shared[f.Address] = &sharedAnswers{}
 		t.heads[f.Address] = &sharedHead{}
-		for _, url := range f.Titan.URLs {
+		for k, url := range f.Titan.URLs {
 			if f.StateMethod == methodStream {
 				t.streams[f.Address] = append(t.streams[f.Address], club48.Shared(club48.Config{URL: url, APIKey: cfg.Club48.APIKey}))
 				continue
@@ -122,10 +122,16 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 			if err != nil {
 				return nil, shownError(err)
 			}
-			t.titan[f.Address] = append(t.titan[f.Address], stateClient{url: shownURL(url), client: c, method: f.StateMethod})
+			t.titan[f.Address] = append(t.titan[f.Address], stateClient{client: c, method: f.StateMethod,
+				url: namedURL(&f, k)})
 		}
 	}
 	return t, nil
+}
+
+// namedURL is front f's titan.urls[k] as a log names it: without its key, with its place in the list.
+func namedURL(f *Front, k int) string {
+	return fmt.Sprintf("%s (titan.urls[%d])", shownURL(f.Titan.URLs[k]), k)
 }
 
 // stateAnswers is front f's /state answers: fetched from its urls (fetchAnswers), or the last fetch's where that is
@@ -209,7 +215,7 @@ func (t *PoolTracker) warnEmptyWindow(front string, overMs uint64) {
 // urlInText is a url as an error's text names it: a scheme, then everything up to a space or a quote.
 var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
-// maxShownError is the most bytes of an error's text a log gives.
+// maxShownError is the most bytes of an error's text a log gives, the dots that end a longer one included.
 const maxShownError = 512
 
 // shownError is err as a log gives it: its text with every url in it shown as shownURL shows it. A failed HTTP call's
@@ -224,19 +230,18 @@ func shownError(err error) error {
 	}
 	text = urlInText.ReplaceAllStringFunc(text, shownURL)
 	if len(text) > maxShownError {
-		text = strings.ToValidUTF8(text[:maxShownError], "") + "..."
+		text = strings.ToValidUTF8(text[:maxShownError-len("...")], "") + "..."
 	}
 	return errors.New(text)
 }
 
-// shownURL is url as a log names it: its userinfo and query, where a key may ride, left out.
+// shownURL is url as a log names it, its scheme and host alone: a key may ride in its userinfo, its path or its query.
 func shownURL(url string) string {
 	u, err := neturl.Parse(url)
 	if err != nil {
 		return "<a /state url that does not parse>"
 	}
-	u.User, u.RawQuery, u.Fragment = nil, "", ""
-	return u.String()
+	return u.Scheme + "://" + u.Host
 }
 
 // maxPointInput is the largest size sampled: the front takes no input above 2^128.
@@ -256,17 +261,18 @@ var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
 // minimum, past its depth or custody, the listing dark) is no point. A direction's ladder is the run of passing sizes
 // from the smallest, up to the first refusal after it.
 //
-// A listing with a credit mode is quoted only on a front read through /state whose config names it with its gas
-// (Front.CreditListings): past its custody its fill goes to its pool's own swap (its credit route), at the pool's own
-// preview and at a route's gas. There every size's class is asked of the front's plan beside its quote, in every block
-// sampled (classify): the tip-taking quoteFrom with PLAN_ONLY answers a size it routes tagged ROUTED, and one it fills
-// inside custody untagged, equal to the door's quote. A size of no class, or whose class differs between the blocks
-// sampled, is no point; a side's ladder is custody points, then routed points (collectClassedRun), kept in Extra.Credit
-// alone. Anywhere else a listing with a credit mode is not quoted. Nor is one whose taker tip cap is under the
+// A listing with a credit mode is charged its own gas (Front.CreditListings), or its pool's lenders' (Front.lenderGas):
+// past its custody its fill goes to its pool's own swap (its credit route), at the pool's own preview and at a route's
+// gas. Every size's class is asked of the front's plan beside its quote, in every block sampled (classify): the
+// tip-taking quoteFrom with PLAN_ONLY answers a size it routes tagged ROUTED, and one it fills inside custody untagged,
+// equal to the door's quote. A size of no class, or whose class differs between the blocks sampled, is no point; a
+// side's ladder is custody points, then routed points (collectClassedRun), kept in Extra.Credit alone. With neither
+// figure a listing with a credit mode is not quoted. Nor is one whose taker tip cap is under the
 // configured floor (Config.MinTipCapWei), nor a SESSION listing with a closed phase (closedSession), nor one bound to a
 // price source not approved, nor a tied listing (sourcesApproved), nor any listing of a front whose block-count clock
-// may read earlier at a later block (frontClock.pin). A listing bound to a guarded source is quoted with its hold's
-// blocks sampled too, and not where the front's clock reads BaseTime (window).
+// may read earlier at a later block (frontClock.pin), nor one whose pool can refuse a fill the door quotes, by a hook
+// its front's config does not approve, asked of the pool in the head read (poolHooks). A listing bound to a guarded
+// source is quoted with its hold's blocks sampled too, and not where the front's clock reads BaseTime (window).
 //
 // Each side's top, the door's quoteFillable of the most the front takes, is sampled too, so the depth above the grid's
 // last size is quoted. Every size is sampled again at the later block times of the state's window (window,
@@ -394,43 +400,65 @@ func (t *PoolTracker) GetNewPoolState(
 			}
 		}
 	}
-	// a listing with a credit mode only on a front that names it, with its gas
+	// a credit listing's own gas, where its front's config names it
 	var credit *CreditListing
-	if f != nil {
+	if f != nil && v.CreditMode != 0 {
 		credit = f.creditListing(staticExtra.Listing)
 	}
-	creditOK := v.CreditMode == 0 || credit != nil && v.CreditMode <= creditModeAlways
-	quoted := v.Pool == custody && v.Token0 == tokens[0] && v.Token1 == tokens[1] && creditOK &&
-		t.cfg.tipCapOK(extra.TipCapWei) && (v.Scopes>>1)&15 != tiedScopes
+	quoted := v.Pool == custody && v.Token0 == tokens[0] && v.Token1 == tokens[1] &&
+		v.CreditMode <= creditModeAlways && t.cfg.tipCapOK(extra.TipCapWei) && (v.Scopes>>1)&15 != tiedScopes
 	// the maker gate: only a listing whose desk's contract is approved
 	if quoted {
 		if quoted, err = t.deskApproved(ctx, f, v.Desk); err != nil {
 			return p, err
 		}
 	}
+	// a pool that can refuse a fill its front quotes, by a hook of its own, or whose version this source does not read
+	// (poolHooks). A listing quoted up to here is of a front the config names (deskApproved)
+	hookGas, hooksKnown := int64(0), false
+	if quoted {
+		var hooked bool
+		hookGas, hooked, hooksKnown = f.poolHooks(h.poolViews)
+		quoted = !hooked
+	}
 	// a listing's own gas, where its front's config names it; never a credit listing's, whose figures are its credit
-	// entry's
+	// entry's or its pool's lenders'
 	if f != nil && v.CreditMode == 0 {
 		if g := f.listingGas(staticExtra.Listing); g != nil {
 			extra.Gas = &[2]int64{g.BaseIn, g.QuoteIn}
 		}
 	}
-	// a listing is charged its own figures or its measured class's (gasOfClass, fail-closed for unmeasured chains
-	// and classes); a listing of an asset-module pair (a tokenized stock's), whose fill also runs its module's checks,
-	// which no class figure holds, requires its own figures alone (a credit listing's are its credit entry's)
-	if v.CreditMode == 0 && extra.Gas == nil {
-		// a refresh no /state answer covers asks the pool nothing, its code's version included, and quotes nothing: the
-		// listing is told from one whose class has no figure (idle, below) by the current build's version
-		version := extra.PoolCodeVersion
-		if version == 0 && builder && !mapped {
-			version = poolCodeVersionCurrent
+	// a listing named with no gas of its own is charged its class's, by its pool's version, and its pool's approved
+	// hooks' together: its pair's place's with no credit mode (Front.classGas), its pool's lenders' with one
+	// (Front.lenderGas). A class with no figure is not quoted. Nor is what no class holds, which requires its own figures:
+	// an asset-module pair (a tokenized stock's), whose fill also runs its module's checks; and by lender, a pair past
+	// the hook pair, or credit mode 3, which also routes what the custody holds, at a fraction of a route's gas
+	if quoted && extra.Gas == nil && credit == nil {
+		versions := []uint32{extra.PoolCodeVersion}
+		if extra.PoolCodeVersion == 0 && builder && !mapped {
+			// a refresh no /state answer covers asks the pool nothing, its code's version included, and quotes nothing:
+			// the listing is told from one whose class has no figure (idle, below) by the versions its front reads
+			versions = f.versions()
 		}
-		_, _, ok := gasOfClass(t.cfg.ChainID, version, builder, extra.Past)
-		quoted = quoted && ok && (v.PairWord == nil || v.PairWord.Bit(pairAssetBit) == 0)
+		quoted = slices.ContainsFunc(versions, func(version uint32) bool {
+			if v.CreditMode != 0 {
+				kinds := lenderKinds(h.lenderViews, v.BaseIndex, v.QuoteIndex)
+				credit = f.lenderGas(t.cfg.ChainID, version, kinds, hookGas)
+				return credit != nil && !extra.Past && v.CreditMode < creditModeAlways
+			}
+			gas, ok := f.classGas(t.cfg.ChainID, version, extra.Past)
+			if ok {
+				extra.Gas = &[2]int64{gas[0] + hookGas, gas[1] + hookGas}
+			}
+			return ok
+		}) && (v.PairWord == nil || v.PairWord.Bit(pairAssetBit) == 0)
 	}
 	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its tip
-	// cap, a credit mode its front does not name, a class with no gas figure), or not live
+	// cap, a class with no gas figure, a hook of its pool's), or not live
 	extra.Idle = !quoted || v.Flags&flagLive == 0
+	// nor is it quoted where this refresh cannot tell: its pool's answers missing or not whole. Not idle: the next
+	// refresh asks again
+	quoted = quoted && hooksKnown
 	if builder {
 		// its allowance is taken off validUntil (builderWindow); its front's clock is the block's second (mode 0) or
 		// the 0x70 precompile's millisecond (mode 3), which a time override places
@@ -718,7 +746,7 @@ func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (
 	if f == nil || desk == 0 {
 		return false, nil
 	}
-	cell, err := t.hashes.cell(ctx, *f, t.cfg.builder())
+	cell, err := t.hashes.cell(ctx, *f)
 	if err != nil {
 		return false, err
 	}
@@ -726,7 +754,8 @@ func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (
 }
 
 // readHead is a listing's head read at the head, in one multicall: its block, the front's clock, the listing as it
-// stands there and the words its level ends and each side's "left" are read from.
+// stands there, the words its level ends and each side's "left" are read from, and its pool's code version, hooks and
+// lenders.
 func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtra, tokens [2]common.Address,
 	custody common.Address, maxIn *big.Int) (h headRead, err error) {
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(viewCall(se.Front, se.Listing, &h.view))
@@ -744,6 +773,20 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 		Params: []any{rungSlots(se.Listing)}}, []any{&words})
 	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "poolCodeVersion"},
 		[]any{&h.poolCodeVersion})
+	// the pool's own hooks and lenders, in the same multicall: they are judged on the answers' bytes (below), and what
+	// ethrpc reads of them here is read by nobody
+	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "complianceConfig"},
+		[]any{new(struct {
+			Hook           common.Address
+			Mask, HookType uint8
+		})})
+	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "safetyHooks"},
+		[]any{new([]common.Address)})
+	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "venueCount"}, []any{new(*big.Int)})
+	for id := range uint8(maxLenders) {
+		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "venueInfo", Params: []any{id}},
+			[]any{new([10]any)})
+	}
 	resp, err := t.cfg.tryHead(req)
 	if err != nil {
 		return h, err
@@ -752,6 +795,10 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 		return h, ErrNoBlockNumber
 	}
 	h.result, h.block = resp.Result, resp.BlockNumber
+	// req.Calls is every call sent, an Arbitrum chain's block number after the head reads (tryHead)
+	if rets, bad := unpackResults("tryBlockAndAggregate", resp.RawResponse, len(req.Calls)); bad == nil {
+		h.poolViews, h.lenderViews = [3][]byte(rets[7:lendersAt]), rets[lendersAt:headReads]
+	}
 	// a view of another layout refuses the front: it is never read as a listing never reserved
 	if len(h.result) > 0 && h.result[0] {
 		if err := viewOf(h.view.View); err != nil {

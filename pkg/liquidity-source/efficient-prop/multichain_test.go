@@ -4,15 +4,19 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -71,16 +75,16 @@ func TestArbitrumChainsAreReadAtTheirOwnBlock(t *testing.T) {
 
 // TestAllFiveChainsStorageAndBuilderEndToEnd exercises discovery, tracking, simulation, and log mapping across all
 // five production chains:
-//   - Storage chains (laneKind=1, provisional packed desk codehash 0xade6bed4...aef0, sub-second default allowance 1 s):
+//   - Storage chains (laneKind=1, the desk codehash the config names, sub-second default allowance 1 s):
 //     Base (8453, clockMode=2 with BaseTime), Arbitrum One (42161, clockMode=0 without BaseTime),
 //     and Robinhood Chain (4663, clockMode=0 without BaseTime).
 //   - Builder chains (builder desk codehash 0x531dbe74...9e07):
-//     Ethereum (1, laneKind=0, clockMode=0, poolCodeVersion() == 5 fail-closed without ListingGas)
+//     Ethereum (1, laneKind=0, clockMode=0, poolCodeVersion() == 5 at its class's figures without ListingGas)
 //     and BNB Chain (56, laneKind=2, clockMode=3, fail-closed without ListingGas).
 func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 	const (
 		builderHashHex = "0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07"
-		storageHashHex = "0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0"
+		storageHashHex = "0x2222222222222222222222222222222222222222222222222222222222222222"
 		unknownHashHex = "0x1111111111111111111111111111111111111111111111111111111111111111"
 	)
 
@@ -111,7 +115,7 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 				assert.Equal(t, uint64(subSecondInclusionAllowance), cfg.inclusionAllowance(),
 					"%s defaults to 1 s inclusion allowance", tc.name)
 
-				// Discovery succeeds under the storage packed desk hash 0xade6bed4...aef0.
+				// Discovery succeeds under the desk hash the config names.
 				u, err := NewPoolsListUpdater(cfg, n.client())
 				require.NoError(t, err)
 				pools, _, err := u.GetNewPools(context.Background(), nil)
@@ -120,7 +124,7 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 				p := pools[0]
 				p.Tokens[0].Decimals, p.Tokens[1].Decimals = 18, 6
 
-				// Unknown desk hash (0x1111...1111) and builder hash (0x531dbe74...) fail with ErrGeneration.
+				// A front that answers any other desk hash than the config's is refused.
 				for _, badHash := range []string{unknownHashHex, builderHashHex} {
 					badChain := trackedChain()
 					badChain.clockMode = tc.clockMode
@@ -129,8 +133,32 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 					bu, err := NewPoolsListUpdater(cfg, badNode.client())
 					require.NoError(t, err)
 					_, _, err = bu.GetNewPools(context.Background(), nil)
-					assert.ErrorIs(t, err, ErrGeneration, "%s must reject desk hash %s", tc.name, badHash)
+					assert.ErrorIs(t, err, ErrCellCodehash, "%s must reject desk hash %s", tc.name, badHash)
 				}
+
+				// A front of another desk build is read once the config names its hash, with no change of this source.
+				nextChain := trackedChain()
+				nextChain.clockMode = tc.clockMode
+				nextChain.cellHash = common.HexToHash(unknownHashHex)
+				nextChain.poolCodeVersion = poolCodeVersionCurrent
+				nextNode := nextChain.node(t, 1234)
+				nextCfg := testConfig()
+				nextCfg.ChainID = tc.chainID
+				nextCfg.Fronts[0].BaseTime = tc.baseTime
+				nextCfg.Fronts[0].CellCodehash = unknownHashHex
+				desk := deskContractOf(testFront, nextChain.cellHash, testDesk)
+				nextCfg.ApprovedDesks = []string{hexutil.Encode(desk[:])}
+				nu, err := NewPoolsListUpdater(nextCfg, nextNode.client())
+				require.NoError(t, err)
+				nextPools, _, err := nu.GetNewPools(context.Background(), nil)
+				require.NoError(t, err)
+				require.NotEmpty(t, nextPools)
+				nextPools[0].Tokens[0].Decimals, nextPools[0].Tokens[1].Decimals = 18, 6
+				nt, err := NewPoolTracker(nextCfg, nextNode.client())
+				require.NoError(t, err)
+				quoted, err := nt.GetNewPoolState(context.Background(), nextPools[0], pool.GetNewPoolStateParams{})
+				require.NoError(t, err)
+				assert.False(t, extraOf(t, quoted).Idle, "%s quotes a front of another desk build", tc.name)
 
 				// Tracking with explicit ListingGas quotes cleanly and records ChainID, PoolCodeVersion == 5, and Allowance == 1.
 				tr, err := NewPoolTracker(cfg, n.client())
@@ -168,7 +196,7 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 				_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: dark})
 				require.NoError(t, err, "%s idle empty state constructs simulator cleanly", tc.name)
 
-				// EventParser validates 0xade6bed4...aef0 and maps DeskPush and door Swapped logs.
+				// EventParser validates the storage desks' hash and maps DeskPush and door Swapped logs.
 				ep := NewPoolFactory(cfg, n.client())
 				deskAddr := deskContractOf(testFront, common.HexToHash(storageHashHex), testDesk)
 				doorAddr := common.HexToAddress(p.Address)
@@ -183,8 +211,8 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 	})
 
 	t.Run("builder chains: Ethereum and BNB Chain", func(t *testing.T) {
-		// Ethereum (1): laneKind=0, clockMode=0, builder desk 0x531dbe74...9e07, poolCodeVersion() == 5 fail-closed
-		// without ListingGas and quoted cleanly with explicit ListingGas.
+		// Ethereum (1): laneKind=0, clockMode=0, builder desk 0x531dbe74...9e07, poolCodeVersion() == 5 quoted at its
+		// class's measured figures without ListingGas, and at the listing's own with it.
 		t.Run("Ethereum", func(t *testing.T) {
 			assert.True(t, builderChains[valueobject.ChainIDEthereum])
 			assert.False(t, subSecondChains[valueobject.ChainIDEthereum])
@@ -196,15 +224,15 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 			st := newStateServer(t)
 			st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 
-			// Without ListingGas, Ethereum poolCodeVersion() == 5 fails closed until standalone measurements exist.
+			// Without ListingGas, Ethereum poolCodeVersion() == 5 quotes at the measured figures of its hook pair.
 			noGasCfg := ethConfig(st.URL)
 			noGasCfg.Fronts[0].ListingGas = nil
 			assert.Equal(t, uint64(1_000), noGasCfg.builderAllowanceMs())
 			p := ethListed(t, n, noGasCfg)
-			dark := ethTrack(t, n, noGasCfg, p)
-			de := extraOf(t, dark)
-			assert.True(t, de.Idle, "Ethereum without ListingGas fails closed until class gas is measured")
-			assert.Empty(t, de.Ladders[0])
+			byClass := ethTrack(t, n, noGasCfg, p)
+			de := extraOf(t, byClass)
+			assert.False(t, de.Idle, "Ethereum's hook pair is measured")
+			assert.Equal(t, [2]int64{130_175, 127_976}, chargedOf(t, byClass))
 			assert.Equal(t, valueobject.ChainIDEthereum, de.ChainID)
 			assert.Equal(t, poolCodeVersionCurrent, de.PoolCodeVersion)
 
@@ -275,8 +303,8 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 }
 
 // TestFiveChainClassGasTableEntriesPresent verifies that all five production chains have explicit entries in
-// classGasByChainVersion for poolCodeVersionCurrent == 5 and that gasOfClass never panics or returns ok=true with
-// non-positive gas.
+// classGasByChainVersion for poolCodeVersionCurrent == 5, that Ethereum's hook pair has the figures measured on its
+// front (README, Execution and gas), and that every other class, chain, version and build fails closed.
 func TestFiveChainClassGasTableEntriesPresent(t *testing.T) {
 	allChains := []valueobject.ChainID{
 		valueobject.ChainIDEthereum,
@@ -293,13 +321,83 @@ func TestFiveChainClassGasTableEntriesPresent(t *testing.T) {
 		for _, ver := range []uint32{0, 4, poolCodeVersionCurrent, poolCodeVersionCurrent + 1} {
 			for _, builder := range []bool{false, true} {
 				for _, past := range []bool{false, true} {
+					var want [2]int64
+					if cid == valueobject.ChainIDEthereum && ver == poolCodeVersionCurrent && builder && !past {
+						want = [2]int64{130_175, 127_976}
+					}
 					bIn, qIn, ok := gasOfClass(cid, ver, builder, past)
-					assert.False(t, ok, "chain %d ver=%d builder=%v past=%v must fail closed until measured",
+					assert.Equal(t, want, [2]int64{bIn, qIn}, "chain %d ver=%d builder=%v past=%v", cid, ver, builder, past)
+					assert.Equal(t, want != [2]int64{}, ok, "chain %d ver=%d builder=%v past=%v must fail closed until measured",
 						cid, ver, builder, past)
-					assert.Zero(t, bIn)
-					assert.Zero(t, qIn)
 				}
 			}
+		}
+	}
+}
+
+// A new storage front takes settings alone, no release: one on Arbitrum One whose proxy, door factory, implementation,
+// door code and desk code are hashes made here, so in no file of this source, on a pool of version 5. Its config names
+// it, an approved desk and its class's gas, and no listing. The lister then finds its listing, the tracker samples it
+// at the chain's own block, and the simulator pays the door's own answer at the class's gas.
+func TestAStorageFrontIsAddedBySettingsAlone(t *testing.T) {
+	const own = 612_000_000
+	hash := func(of string) common.Hash { return crypto.Keccak256Hash([]byte("a storage front's " + of)) }
+	address := func(of string) common.Address { return common.BytesToAddress(hash(of).Bytes()) }
+
+	chain := trackedChain()
+	chain.front, chain.factory, chain.impl = address("proxy"), address("door factory"), address("implementation")
+	chain.factoryCodehash, chain.cellHash = hash("door code"), hash("desk code")
+	chain.clockMode, chain.subMs = clockSeconds, 0
+	chain.poolCodeVersion = 5
+	n := chain.node(t, own)
+	n.parentBlock = 24_000_000
+
+	var cfg Config
+	require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(`{
+		"dexID": "efficient-prop",
+		"chainID": 42161,
+		"approvedDesks": ["%s"],
+		"fronts": [{
+			"address": "%s",
+			"doorFactory": "%s",
+			"cellCodehash": "%s",
+			"implementations": ["%s"],
+			"classGas": [{"poolCodeVersion": 5, "hookBaseIn": 151000, "hookQuoteIn": 142000}]
+		}]
+	}`, deskContractOf(chain.front, chain.cellHash, testDesk), chain.front, chain.factory, chain.cellHash, chain.impl)),
+		&cfg))
+
+	u, err := NewPoolsListUpdater(&cfg, n.client())
+	require.NoError(t, err)
+	pools, _, err := u.GetNewPools(context.Background(), nil)
+	require.NoError(t, err)
+	at := slices.IndexFunc(pools, func(p entity.Pool) bool {
+		return common.HexToAddress(p.Address) == chain.doorAddr(1)
+	})
+	require.GreaterOrEqual(t, at, 0, "listing 1 is listed at its door")
+	p := pools[at]
+	p.Tokens[0].Decimals, p.Tokens[1].Decimals = 18, 6
+
+	tr, err := NewPoolTracker(&cfg, n.client())
+	require.NoError(t, err)
+	got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(own), got.BlockNumber)
+	e := extraOf(t, got)
+	assert.False(t, e.Idle)
+
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
+	require.NoError(t, err)
+	for dir, gas := range [2]int64{151_000, 142_000} {
+		require.NotEmpty(t, e.Ladders[dir], "direction %d", dir)
+		for _, point := range e.Ladders[dir] {
+			size := point[0].ToBig()
+			res, err := calc(sim, got.Tokens[dir].Address, got.Tokens[1-dir].Address, size, nil)
+			require.NoError(t, err)
+			paid, err := chain.listings[1].sides[dir].quote(size)
+			require.NoError(t, err)
+			assert.Equal(t, paid, res.TokenAmountOut.Amount, "direction %d, %s in", dir, size)
+			assert.Equal(t, gas, res.Gas)
 		}
 	}
 }

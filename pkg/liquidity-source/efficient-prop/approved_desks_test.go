@@ -22,10 +22,11 @@ import (
 )
 
 // deskListServer is an https server answering a desk list: body where set, else the list of chain, updatedAt and
-// desks, with status (200 where 0).
+// desks, with status (200 where 0), each answer after delay.
 type deskListServer struct {
 	*httptest.Server
 	mu        sync.Mutex
+	delay     time.Duration
 	chain     uint64
 	updatedAt uint64
 	desks     []common.Address
@@ -40,6 +41,7 @@ func newDeskListServer(t *testing.T, chain uint64, desks ...common.Address) *des
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.hits++
+		time.Sleep(s.delay)
 		if s.status != 0 {
 			if s.status == http.StatusServiceUnavailable {
 				w.Header().Set("Retry-After", "30")
@@ -386,6 +388,50 @@ func TestTrackerDropsARevokedDeskWithinOneRefresh(t *testing.T) {
 	srv.set(func(s *deskListServer) { s.desks, s.updatedAt = nil, 2 })
 	now = now.Add(deskListEvery)
 	assert.Zero(t, ladders(), "revoked: the next refresh quotes nothing")
+}
+
+// A desk only the url names is listed at the first poll, and at each poll however far apart they are: the lister waits
+// for a list that rules. The wait lifts no gate: where the url fails, the config's own set rules.
+func TestListerListsADeskOnlyTheURLNames(t *testing.T) {
+	n := trackedChain().node(t, 1234)
+	srv := newDeskListServer(t, uint64(valueobject.ChainIDBase), storageCellOf(testDesk))
+	srv.set(func(s *deskListServer) { s.delay = 50 * time.Millisecond })
+	cfg := testConfig()
+	cfg.ApprovedDesks, cfg.ApprovedDesksURL = nil, srv.URL
+	u, err := NewPoolsListUpdater(cfg, n.client())
+	require.NoError(t, err)
+	now := time.Now()
+	u.desks.client, u.desks.now = srv.Client(), func() time.Time { return now }
+	poll := func() []entity.Pool {
+		pools, _, err := u.GetNewPools(context.Background(), nil)
+		require.NoError(t, err)
+		return pools
+	}
+	assert.NotEmpty(t, poll(), "the first poll")
+	now = now.Add(2 * defaultDeskListMaxAge)
+	assert.NotEmpty(t, poll(), "a poll after the list held grew too old")
+	srv.set(func(s *deskListServer) { s.status = http.StatusServiceUnavailable })
+	now = now.Add(2 * defaultDeskListMaxAge)
+	assert.Empty(t, poll(), "the url fails, and the config names no desk")
+}
+
+// A url that hangs holds a poll of the lister for one fetch at most, and the config's own set rules it.
+func TestListerWaitsForAHangingURLOnceAPoll(t *testing.T) {
+	n := trackedChain().node(t, 1234)
+	release := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	cfg := testConfig()
+	cfg.ApprovedDesksURL = srv.URL
+	u, err := NewPoolsListUpdater(cfg, n.client())
+	require.NoError(t, err)
+	u.desks.client, u.desks.warn = srv.Client(), func(error) {}
+	start := time.Now()
+	pools, _, err := u.GetNewPools(context.Background(), nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, pools)
+	assert.Less(t, time.Since(start), 2*deskListTimeout)
 }
 
 // A config that names a list url the api does not serve yet (a 404, or a host that hangs) is ruled by its own

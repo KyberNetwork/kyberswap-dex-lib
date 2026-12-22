@@ -23,6 +23,8 @@ type PoolsListUpdater struct {
 	ethrpcClient *ethrpc.Client
 	// desks is the maker gate: the desk contracts whose listings are listed
 	desks *approvedDesks
+	// ids are those desks' ids on each front, by which their slot maps are read
+	ids *deskIDs
 }
 
 var _ = poollist.RegisterFactoryCE1(DexType, NewPoolsListUpdater)
@@ -31,7 +33,8 @@ func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolsListUp
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	return &PoolsListUpdater{cfg: cfg, ethrpcClient: ethrpcClient, desks: newApprovedDesks(cfg)}, nil
+	return &PoolsListUpdater{cfg: cfg, ethrpcClient: ethrpcClient, desks: newApprovedDesks(cfg),
+		ids: newDeskIDs()}, nil
 }
 
 // listing is one listing id the front answers for, with its door's address.
@@ -41,17 +44,17 @@ type listing struct {
 	door common.Address
 }
 
-// GetNewPools lists one pool per listing door of every configured front. A front has no listing count: listing ids
-// run from 1 in order, and every id taken keeps its pool in doorView for good (a retired or delisted listing only
-// loses its live flag), so the lister reads front.doorView(id) for id = 1, 2, ... until a listing the front never
-// reserved (a zero pool), and factory.doorOf(id) beside it. It keeps the live listings (doorView's flags bit 0): a
-// retired one never fills again, and a reserved one is listed once it goes live. A door exists only once someone
-// opened it, so it keeps the doors whose immutables name that front, that listing and its pair (a door never opened
-// has no code and answers none). Every read of one front is pinned to one block. Doors open at any time, so the full
-// list is read on every poll, at most Config.MaxListings ids a front (logged when reached), and the doors the last poll
-// did not list are returned. The scan, not the factory's ListingDoorOpened log, decides: a door is listed only while
-// its listing is live, which the front's state says and no creation log does. A front whose factory cannot be read is
-// skipped and logged; the poll fails only when every front does.
+// GetNewPools lists one pool per listing door of every configured front, of the approved desks' listings. Anyone may
+// reserve a listing id and none is ever freed, so the lister walks no ids: it reads the slot map of each approved desk
+// (deskListings), which names the listings bound to it whatever ids others hold, and for those alone front.doorView(id)
+// and factory.doorOf(id). It keeps the live listings (doorView's flags bit 0) of an approved desk: a retired one never
+// fills again, and one whose doorView names another desk has left the slot that still names it. A door exists only
+// once someone opened it, so it keeps the doors whose immutables name that front, that listing and its pair (a door
+// never opened has no code and answers none). Every read of one front is pinned to one block. Doors open at any time,
+// so the desks' listings are read on every poll, and the doors the last poll did not list are returned. The front's
+// state, not the factory's ListingDoorOpened log, decides: a door is listed only while its listing is live, which the
+// state says and no creation log does. A front that cannot be read, its factory, its ids word or a desk's slot map,
+// is skipped and logged; the poll fails only when every front does.
 //
 // The metadata is the doors listed at the last poll, by front: a listing delisted leaves it, so one relisted is
 // returned again. A front skipped keeps its doors there. Metadata the lister cannot read names no door, and the full
@@ -71,12 +74,16 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			known[door] = true
 		}
 	}
+	// polls may be further apart than a desk list lasts, so this one waits for the list where it holds none that rules
+	u.desks.settle(ctx)
+	// the desks that rule now, after the wait: theirs are the slot maps this poll reads
+	approved := u.desks.list()
 	listed := make(map[string][]string, len(u.cfg.Fronts))
 	var pools []entity.Pool
 	var errs []error
 	for _, f := range u.cfg.Fronts {
 		front := strings.ToLower(f.Address)
-		ps, err := u.listFront(ctx, f, time.Now().Unix())
+		ps, err := u.listFront(ctx, f, approved, time.Now().Unix())
 		if err != nil {
 			logger.WithFields(logger.Fields{"dexId": u.cfg.dexID(), "front": f.Address}).
 				Warnf("efficient-prop: listing the front's doors failed: %v", err)
@@ -92,6 +99,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			}
 		}
 	}
+	u.warnUnfound(approved)
 	if len(errs) == len(u.cfg.Fronts) {
 		return nil, metadataBytes, errors.Join(errs...)
 	}
@@ -102,17 +110,33 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	return pools, next, nil
 }
 
-func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([]entity.Pool, error) {
+// warnUnfound logs each of approved that is no desk of any configured front, once, by its address: no listing is
+// found by it. The other desks are read as usual.
+func (u *PoolsListUpdater) warnUnfound(approved []common.Address) {
+	fronts := make([]common.Address, len(u.cfg.Fronts))
+	for k, f := range u.cfg.Fronts {
+		fronts[k] = common.HexToAddress(f.Address)
+	}
+	for _, a := range u.ids.unfoundOf(approved, fronts) {
+		logger.WithFields(logger.Fields{"dexId": u.cfg.dexID(), "desk": hexutil.Encode(a[:])}).
+			Warn("efficient-prop: an approved desk contract is no desk of a configured front: it lists nothing")
+	}
+}
+
+func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, approved []common.Address,
+	now int64) ([]entity.Pool, error) {
 	front := common.HexToAddress(f.Address)
 
 	// the factory must serve this front, a door forwarding to its factory's front whatever the config says, and
 	// answer its door code hash (the config names none; the doors listed are the ones the factory's own doorOf names)
 	var factoryFront common.Address
 	var codehash, cell common.Hash
+	var ids [][32]byte
 	req := u.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "FRONT"}, []any{&factoryFront}).
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "DOOR_CODEHASH"}, []any{&codehash}).
-		AddCall(&ethrpc.Call{ABI: frontABI, Target: f.Address, Method: "CELL_CODEHASH"}, []any{&cell})
+		AddCall(&ethrpc.Call{ABI: frontABI, Target: f.Address, Method: "CELL_CODEHASH"}, []any{&cell}).
+		AddCall(idsCall(f.Address, &ids))
 	resp, err := u.cfg.tryHead(req)
 	if err != nil {
 		return nil, err
@@ -127,20 +151,20 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([
 	if len(resp.Result) < 2 || !resp.Result[1] || codehash == (common.Hash{}) {
 		return nil, fmt.Errorf("%w: factory %s answers no door codehash", ErrDoorCodehash, f.DoorFactory)
 	}
-	// the front must answer its desk code hash, which names each listing's desk contract (the maker gate), and on a
-	// builder chain the one the config names, or the tracker could quote none of its listings
-	if len(resp.Result) != 3 || !resp.Result[2] || cell == (common.Hash{}) ||
-		u.cfg.builder() && cell != common.HexToHash(f.CellCodehash) {
+	// the front must answer the desk code hash the config names, which names each listing's desk contract (the maker
+	// gate), or the tracker could quote none of its listings
+	if len(resp.Result) != 4 || !resp.Result[2] || cell != common.HexToHash(f.CellCodehash) {
 		return nil, fmt.Errorf("%w: front %s answers %s, the config names %s", ErrCellCodehash, f.Address,
 			hexutil.Encode(cell[:]), f.CellCodehash)
 	}
-	// and the one of the generation and build kind this source reads: no listing of any other is read
-	if err := generationOf(f.Address, cell, u.cfg.builder()); err != nil {
+	// the last desk id the front has given, up to which the approved desks' ids are searched
+	last, err := lastDesk(resp.Result[3], ids)
+	if err != nil {
 		return nil, err
 	}
 	block := resp.BlockNumber
 
-	listings, err := u.scanListings(ctx, f, codehash, cell, block)
+	listings, err := u.scanListings(ctx, f, codehash, cell, approved, last, block)
 	if err != nil {
 		return nil, err
 	}
@@ -177,72 +201,73 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([
 	return pools, nil
 }
 
-// scanListings reads doorView and doorOf for ids from 1 in batches, until the first listing never reserved, and keeps
-// the live ones of an approved desk (the maker gate, approvedDesks) whose tip cap is at the configured floor or above
-// it.
+// scanListings reads the listings the slot maps of f's desks among approved name (deskListings), and keeps the live
+// ones of an approved desk (the maker gate, approvedDesks) whose tip cap is at the configured floor or above it.
 func (u *PoolsListUpdater) scanListings(ctx context.Context, f Front, doorHash, cellHash common.Hash,
-	block *big.Int) ([]listing, error) {
+	approved []common.Address, last uint32, block *big.Int) ([]listing, error) {
 	front := common.HexToAddress(f.Address)
-	// retired, delisted or not yet live, a tip cap under the configured floor, or a desk not approved (none, on a
-	// listing bound to no desk): the scan goes on past it
-	return u.scan(ctx, f, doorHash, block, func(v DoorView) bool {
+	ids, _, err := u.deskListings(ctx, f, cellHash, approved, last, block)
+	if err != nil {
+		return nil, err
+	}
+	// retired or delisted, a tip cap under the configured floor, or a desk not approved (the listing left the slot
+	// that names it for another desk, or for none): it is left out, and the others are read
+	return u.scan(ctx, f, doorHash, block, ids, func(v DoorView) bool {
 		return v.Flags&flagLive != 0 && u.cfg.tipCapOK(tipCapWei(v.TipCap)) && v.Desk != 0 &&
 			u.desks.approved(ctx, deskContractOf(front, cellHash, v.Desk))
 	})
 }
 
-// scan reads doorView and doorOf for ids from 1 in batches, until the first listing never reserved, and keeps the
-// listings keep answers true for.
-func (u *PoolsListUpdater) scan(ctx context.Context, f Front, doorHash common.Hash, block *big.Int,
+// scan reads doorView and doorOf of the listings ids at block, scanBatch a multicall, and keeps those keep answers
+// true for, in the order of ids. A read that fails is the front's failed read: no listing is dropped for it.
+func (u *PoolsListUpdater) scan(ctx context.Context, f Front, doorHash common.Hash, block *big.Int, ids []uint32,
 	keep func(DoorView) bool) ([]listing, error) {
 	var out []listing
-	limit := u.cfg.maxListings()
-	for start := 1; start <= limit; start += scanBatch {
-		n := min(scanBatch, limit-start+1)
-		views := make([]doorViewOut, n)
-		doors := make([]common.Address, n)
+	for lo := 0; lo < len(ids); lo += scanBatch {
+		batch := ids[lo:min(lo+scanBatch, len(ids))]
+		views := make([]doorViewOut, len(batch))
+		doors := make([]common.Address, len(batch))
 		req := u.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
-		for k := range n {
-			id := big.NewInt(int64(start + k))
-			req.AddCall(viewCall(f.Address, uint32(start+k), &views[k]))
-			req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "doorOf", Params: []any{id}},
-				[]any{&doors[k]})
+		for k, id := range batch {
+			req.AddCall(viewCall(f.Address, id, &views[k]))
+			req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "doorOf",
+				Params: []any{big.NewInt(int64(id))}}, []any{&doors[k]})
 		}
 		resp, err := tryAll(req)
 		if err != nil {
 			return nil, err
 		}
-		for k := range n {
+		for k, id := range batch {
 			v := views[k].View
-			// an answer of another layout refuses the front: it is never read as a listing never reserved
-			if resp.Result[2*k] {
-				if err := viewOf(v); err != nil {
-					return nil, err
-				}
+			// doorView never reverts: one that does not answer is no listing that is gone
+			if !resp.Result[2*k] {
+				return nil, fmt.Errorf("efficient-prop: doorView(%d) failed", id)
 			}
-			// doorView never reverts and answers zeros for a listing never reserved: the end of the ids
-			if !resp.Result[2*k] || v.Pool == (common.Address{}) {
-				return out, nil
+			// an answer of another layout refuses the front: it is never read as a listing never reserved
+			if err := viewOf(v); err != nil {
+				return nil, err
+			}
+			// zeros are a listing the front never reserved, which no slot of this block's names
+			if v.Pool == (common.Address{}) {
+				continue
 			}
 			if !resp.Result[2*k+1] || doors[k] == (common.Address{}) {
-				return nil, fmt.Errorf("efficient-prop: doorOf(%d) failed", start+k)
+				return nil, fmt.Errorf("efficient-prop: doorOf(%d) failed", id)
 			}
 			if !keep(v) {
 				continue
 			}
 			// the factory's door is the CREATE2 child of the listing id under its door code hash, which is what the
 			// parser names a door by: a listing whose doorOf says another is left out
-			if want := doorOf(f, doorHash, uint32(start+k)); hexutil.Encode(doors[k][:]) != want {
-				logger.WithFields(logger.Fields{"dexId": u.cfg.dexID(), "front": f.Address, "listing": start + k}).
+			if want := doorOf(f, doorHash, id); hexutil.Encode(doors[k][:]) != want {
+				logger.WithFields(logger.Fields{"dexId": u.cfg.dexID(), "front": f.Address, "listing": id}).
 					Warnf("efficient-prop: the factory's doorOf is not the CREATE2 door of the listing: %s, not %s",
 						hexutil.Encode(doors[k][:]), want)
 				continue
 			}
-			out = append(out, listing{id: uint32(start + k), view: v, door: doors[k]})
+			out = append(out, listing{id: id, view: v, door: doors[k]})
 		}
 	}
-	logger.WithFields(logger.Fields{"dexId": u.cfg.dexID(), "front": f.Address, "maxListings": limit}).
-		Warnf("efficient-prop: the scan reached maxListings before the front's last listing; later ids are not read")
 	return out, nil
 }
 

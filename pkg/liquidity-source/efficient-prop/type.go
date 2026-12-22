@@ -26,8 +26,8 @@ type Extra struct {
 	// TipCapWei is the listing's taker tip cap, wei per gas above the base fee: a fill sent at a higher tip
 	// reverts. Zero on a storage build: the listing fills nothing; on any other: no cap.
 	TipCapWei uint64 `json:"tipCapWei,omitempty"`
-	// CreditMode is the listing's credit mode. A listing with one is quoted only where its front's config names it
-	// (Front.CreditListings), on a front read through /state (see the tracker); Credit is then set.
+	// CreditMode is the listing's credit mode. A listing with one is quoted only where it has gas figures, its own
+	// (Front.CreditListings) or its pool's lenders' (Front.lenderGas); Credit is then set.
 	CreditMode uint8 `json:"creditMode,omitempty"`
 	// Credit, on a listing with a credit mode that is quoted, is its ladders, where each steps from the pool's custody
 	// to its credit route, and each class's gas. Nil on any other listing.
@@ -50,8 +50,8 @@ type Extra struct {
 	ValidUntilMs uint64 `json:"validUntilMs,omitempty"`
 	AllowanceMs  uint64 `json:"allowanceMs,omitempty"`
 	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved,
-	// its tip cap, its class or credit mode with no gas figure, not live): its refresh is asked for less often
-	// (NextUpdateAt).
+	// its tip cap, its class or credit mode with no gas figure, a hook of its pool's, not live): its refresh is asked
+	// for less often (NextUpdateAt).
 	Idle bool `json:"idle,omitempty"`
 	// BaseToken1 is whether the pair's base is token 1 (the pair word's bit 8 clear), which sets each direction's gas.
 	BaseToken1 bool `json:"base1,omitempty"`
@@ -59,7 +59,7 @@ type Extra struct {
 	// 1), which with PoolCodeVersion and Builder picks each direction's class figure (gasOfClass).
 	Past bool `json:"past,omitempty"`
 	// PoolCodeVersion is the listing pool's on-chain poolCodeVersion() read at the refresh block: keys class gas
-	// figures (gasOfClass). Zero (unread) or any unknown version fails closed unless explicit listing gas is set.
+	// figures (Front.classGas). Zero (unread) or any unknown version fails closed unless explicit listing gas is set.
 	PoolCodeVersion uint32 `json:"poolCodeVersion,omitempty"`
 	// ChainID is the chain the pool state was read on: keys chain-specific class gas figures (gasOfClass).
 	ChainID valueobject.ChainID `json:"chainId,omitempty"`
@@ -72,8 +72,10 @@ type Extra struct {
 	// another: on a front read through /state (Builder) a target block's, ahead of the read by up to a slot; on any
 	// other the head's, behind it where the chain has made no block since or the node is behind.
 	ReadAt int64 `json:"readAt,omitempty"`
-	// Gas, where set, is the listing's own gas with its base token in ([0]) and with its quote token in ([1]), from
-	// its front's config (Front.ListingGas): it stands in place of its class's figure.
+	// Gas, where set, is the listing's gas with its base token in ([0]) and with its quote token in ([1]), as its
+	// tracker decided it: its own (Front.ListingGas), else its class's (Front.classGas) and its pool's approved safety
+	// hooks' (Front.hookGas) together. A simulator reads its class's built-in figure (gasOfClass) only where Gas is not
+	// set.
 	Gas *[2]int64 `json:"gas,omitempty"`
 	// NoneHeld's bit i is set where the listing's pool held none of token i at the state's block (its balance read,
 	// and zero): a fill with that token in writes the pool's balance of it from zero, and is charged gasFirstOfInput
