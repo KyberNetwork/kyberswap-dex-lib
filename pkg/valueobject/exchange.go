@@ -383,6 +383,7 @@ const (
 	ExchangeUniswapV4Flaunch            = "uniswap-v4-flaunch"
 	ExchangeUniswapV4GlueHook           = "uniswap-v4-gluehook"
 	ExchangeUniswapV4HyFiProp           = "uniswap-v4-hyfiprop"
+	ExchangeUniswapV4Hermes             = "uniswap-v4-hermes"
 	ExchangeUniswapV4Inverse            = "uniswap-v4-inverse"
 	ExchangeUniswapV4Kalos              = "uniswap-v4-kalos"
 	ExchangeUniswapV4Kem                = "uniswap-v4-kem"
@@ -397,6 +398,7 @@ const (
 	ExchangeUniswapV4OneToken           = "uniswap-v4-onetoken"
 	ExchangeUniswapV4OzLimitOrder       = "uniswap-v4-lo"
 	ExchangeUniswapV4PonsV2             = "uniswap-v4-pons-v2"
+	ExchangeUniswapV4Poseidon           = "uniswap-v4-poseidon"
 	ExchangeUniswapV4Prm                = "uniswap-v4-prm"
 	ExchangeUniswapV4Reafund            = "uniswap-v4-reafund"
 	ExchangeUniswapV4Renzo              = "uniswap-v4-renzo"
@@ -570,6 +572,7 @@ var SingleSwapSourceSet = map[Exchange]struct{}{
 	ExchangeEulerSwapV2:      {},
 	ExchangeUniswapV4Euler:   {},
 	ExchangeUniswapV4EulerV2: {},
+	ExchangeUniswapV4Hermes:  {},
 	ExchangeWooFiV3:          {},
 }
 
