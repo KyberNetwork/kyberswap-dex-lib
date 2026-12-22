@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -260,6 +261,50 @@ func TestEventParserDoesNotRetryAFailedLearningAtEveryLog(t *testing.T) {
 		got, err := p.Decode(context.Background(), []types.Log{push})
 		return err == nil && len(got[door(4)]) == 1
 	}, 5*time.Second, 50*time.Millisecond, "the binding is learned once the node answers")
+}
+
+// A service that maps logs one at a time, as every other source that decodes logs lets it, gets the doors a batch of
+// that log alone gives. There the parser learns the fronts once a second at most, however many of the logs rebind, and
+// a binding made within that second is learned after it.
+func TestEventParserMapsALogAlone(t *testing.T) {
+	chain := testChain()
+	chain.listings[1].view.Desk = 7
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	alone, ok := any(p).(interface {
+		DecodePoolAddressesFromFactoryLog(context.Context, types.Log) ([]string, error)
+	})
+	require.True(t, ok, "no method for one log")
+	doors := func(log types.Log) []string {
+		t.Helper()
+		got, err := alone.DecodePoolAddressesFromFactoryLog(context.Background(), log)
+		require.NoError(t, err)
+		return got
+	}
+	fill := types.Log{Address: storageCellA, Topics: []common.Hash{topicLaneFill}}
+	bound := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}
+	for _, log := range []types.Log{
+		fill, bound,
+		{Address: testFront, Topics: []common.Hash{frontABI.Events["AllPaused"].ID}},
+		{Address: common.HexToAddress(door(1)), Topics: []common.Hash{topicSwapped, {}, {}}},
+		{Address: testPoolB, Topics: []common.Hash{topicLaneFill}},
+		{Address: testFront},
+	} {
+		batch, err := NewPoolFactory(testConfig(), n.client()).Decode(context.Background(), []types.Log{log})
+		require.NoError(t, err)
+		assert.ElementsMatch(t, slices.Collect(maps.Keys(batch)), doors(log))
+	}
+
+	before := n.requestCounts()["eth_blockNumber"]
+	for range 20 {
+		assert.Equal(t, []string{door(4)}, doors(bound))
+		assert.Equal(t, []string{door(1)}, doors(fill))
+	}
+	assert.Equal(t, before, n.requestCounts()["eth_blockNumber"], "learnings within a second of the last")
+
+	chain.listings[4].view.Desk = 7
+	p.learnedAt, p.retryAt = time.Now().Add(-relearnRetry), time.Time{}
+	assert.ElementsMatch(t, []string{door(1), door(4)}, doors(fill), "a second on, the binding is learned")
 }
 
 // A node may be behind the block its logs come from, and answers the listings as they stood before a binding. That
