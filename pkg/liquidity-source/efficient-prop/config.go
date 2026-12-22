@@ -175,9 +175,9 @@ type CreditListing struct {
 	RouteLimitQuoteIn int64  `json:"routeLimitQuoteIn,omitempty"`
 }
 
-// maxCreditGas bounds a configured gas figure, a credit listing's or a listing's own: a route fill measured on
-// Ethereum costs about 950,000 to 990,000 on a pool that borrows from one lending venue, and a figure far past that
-// is a typo.
+// maxCreditGas bounds a configured gas figure, a credit listing's, a listing's own or the fee door's: a route fill
+// measured on Ethereum costs about 950,000 to 990,000 on a pool that borrows from one lending venue, and a figure far
+// past that is a typo.
 const maxCreditGas = 3_000_000
 
 // maxCreditGasLimit bounds a configured route gas limit: a limit runs above the gas it covers.
