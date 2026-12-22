@@ -687,8 +687,9 @@ func TestBuilderRefusesAURLThatDoesNotParseWithoutItsKey(t *testing.T) {
 }
 
 // Only the target block: a map is read only where its block is the head's next. One further ahead (a node a block or
-// more behind the api) quotes nothing, even beside an answer for the head's next block or at the head's next slot, and
-// so does an answer with no slot, whose time cannot be derived; the next refresh reads the next answer as usual.
+// more behind the api) quotes nothing, even at the head's next slot, and hides no other url's answer for the head's
+// next block. Nor does an answer with no slot, whose time cannot be derived; the next refresh reads the next answer as
+// usual.
 func TestBuilderQuotesOnlyTheHeadsNextBlock(t *testing.T) {
 	chain := printChain(false, false)
 	n := builderNode(t, chain, 1234)
@@ -706,8 +707,10 @@ func TestBuilderQuotesOnlyTheHeadsNextBlock(t *testing.T) {
 
 	lagging := newStateServer(t)
 	lagging.setEntries(slotAfter(n.time), 1235, entry(1235))
-	cfg = printConfig(lagging.URL, st.URL)
-	unserved(t, ethTrack(t, n, cfg, p), "the highest block is two ahead")
+	for _, urls := range [][]string{{lagging.URL, st.URL}, {st.URL, lagging.URL}} {
+		served(t, chain, 1, ethTrack(t, n, printConfig(urls...), p), slotTime(slotAfter(n.time)),
+			"a map two blocks ahead beside the next block's")
+	}
 
 	// the head's next slot, but a block two ahead: the block is checked on its own, not only through the slot
 	misnumbered := newStateServer(t)
