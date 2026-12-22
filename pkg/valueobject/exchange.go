@@ -132,6 +132,7 @@ const (
 	ExchangeEulerSwap                   = "euler-swap"
 	ExchangeEulerSwapV2                 = "euler-swap-v2"
 	ExchangeEverlongFlamm               = "everlong-flamm"
+	ExchangeEfficientProp               = "efficient-prop"
 	ExchangeFakePool                    = "fake-pool"
 	ExchangeFeltir                      = "feltir"
 	ExchangeFermi                       = "fermi"
@@ -491,6 +492,7 @@ var needFallbackSourceSet = map[Exchange]struct{}{
 	ExchangeBrownfiV2:     {},
 	ExchangeBrownfiV3:     {},
 	ExchangeMento:         {},
+	ExchangeEfficientProp: {}, // fills only in its block builder's blocks, reverts in another's
 }
 
 func NeedsFallbackSource[T ~string](exchange T) bool {
@@ -544,6 +546,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeNightlyProp:        {},
 	ExchangeSyntropiaProp:      {},
 	ExchangeBoltProp:           {},
+	ExchangeEfficientProp:      {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {
@@ -555,6 +558,7 @@ func IsPropAMMSource[T ~string](exchange T) bool {
 // only allow a single swap in a route.
 var SingleSwapSourceSet = map[Exchange]struct{}{
 	ExchangeBebop:            {},
+	ExchangeEfficientProp:    {},
 	ExchangeClipper:          {},
 	ExchangeOvernightUsdp:    {},
 	ExchangeEulerSwap:        {},

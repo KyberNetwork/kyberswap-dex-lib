@@ -1,0 +1,27 @@
+{
+  "address": "0x49d460e8c3cb5a6544cf4d84610018a085cb2800",
+  "exchange": "efficient-prop",
+  "type": "efficient-prop",
+  "timestamp": 1792000060,
+  "reserves": [
+    "100000000000000000000",
+    "1000000000000"
+  ],
+  "tokens": [
+    {
+      "address": "0x2e234dae75c793f67a35089c9d99245e1c58470b",
+      "symbol": "wstETH",
+      "decimals": 18,
+      "swappable": true
+    },
+    {
+      "address": "0x5615deb798bb3e4dfa0139dfa1b3d433cc23b72f",
+      "symbol": "WETH",
+      "decimals": 18,
+      "swappable": true
+    }
+  ],
+  "extra": "{\"l\":[null,null],\"creditMode\":2,\"credit\":{\"l\":[[[\"0x9184e72a000\",\"0xb5e178a8395\"],[\"0x38d7ea4c68000\",\"0x470c1321b6666\"],[\"0x2386f26fc10000\",\"0x2c678bf5120000\"],[\"0x16345785d8a0000\",\"0x1bc0b7792b40000\"],[\"0x3782dace9d90000\",\"0x4561caaeec20000\"],[\"0x746d4dada2f5dfb\",\"0x9184e72a0000000\"],[\"0x9188c740d1d5a78\",\"0xb5e620f48000000\"],[\"0xaea466fc2ae0f72\",\"0xda475abf0000000\"],[\"0xcbc02ce01222900\",\"0xfea894898000000\"],[\"0xe8dc18eceba6bcf\",\"0x12309ce540000000\"]],[[\"0x9184e72a000\",\"0x746698fcf88\"],[\"0x38d7ea4c68000\",\"0x2d7813c2d1147\"],[\"0x2386f26fc10000\",\"0x1c6b0c59c2accf\"],[\"0x16345785d8a0000\",\"0x11c2e7b819ac017\"],[\"0x3782dace9d90000\",\"0x2c67434c402e03b\"],[\"0x48c4c79ef6c0375\",\"0x3a3529440000000\"],[\"0x9189abdc058fc62\",\"0x746a52880000000\"],[\"0xda4eacb742f0f00\",\"0xae9f7bcc0000000\"],[\"0x12313ca30c566133\",\"0xe8d4a5100000000\"]]],\"from\":[0,9],\"gas\":[[171000,610501],[166000,187000]]},\"validUntil\":1792000059,\"validUntilMs\":1792000060000,\"allowanceMs\":1000,\"builder\":true}",
+  "staticExtra": "{\"front\":\"0x18d7c80b858e1466bdd08fe6c9cdc6005f3d89f7\",\"listing\":1,\"custody\":\"0x3a499b562ac7d5f7de5ee6fcf313ef1917ace2b0\",\"door\":\"0x49d460e8c3cb5a6544cf4d84610018a085cb2800\"}",
+  "blockNumber": 26000001
+}
