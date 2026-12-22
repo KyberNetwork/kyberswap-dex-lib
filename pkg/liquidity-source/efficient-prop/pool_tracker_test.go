@@ -357,6 +357,22 @@ func TestTrackerDropsASizeRefusedLaterInTheWindow(t *testing.T) {
 	assert.NotEmpty(t, extraOf(t, p).Ladders[1], "the other side is not shrunk")
 }
 
+// Where the window's end is not sampled, on a node that refuses a block override or ignores it, nothing says the door
+// still fills the ladder there: a listing that reads no price is quoted no later than its block's own second, as one
+// whose print's life is not read is.
+func TestTrackerQuotesAnUnsampledWindowNoLaterThanItsBlock(t *testing.T) {
+	for _, how := range []string{"refuses", "ignores"} {
+		chain := trackedChain()
+		l := chain.listings[1]
+		n := chain.node(t, 1234)
+		l.shrinkAt, l.shrinkTo = n.time+5, 2e18
+		n.refuseOverrides, n.ignoreOverrides = how == "refuses", how == "ignores"
+		p := track(t, n, listed(t, n))
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], how)
+		assert.Equal(t, uint64(p.Timestamp), extraOf(t, p).ValidUntil, "a node that %s overrides", how)
+	}
+}
+
 // ValidUntil is the sampled window's end: a simulator built from the state and kept past the state's age bound quotes
 // no fill landing after the last sample, where an aging listing pays less.
 func TestTrackerValidUntilIsTheSampledWindowsEnd(t *testing.T) {
