@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/KyberNetwork/logger"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -43,14 +42,10 @@ const canRepay uint8 = 2
 
 // chainKinds are the Router's venue kinds each chain routes: those with cells in the table whose guards this
 // source builds. A pair with a live venue of any other kind is not routed. Lista Moolah (3) holds a minimum
-// position, which its ladders' guard keeps out of the window it opens (guard.go). Aave V4 takes one kind number a
-// pair of Hubs, from 16 up, by chain: on Ethereum 16 is the Core Hub and 17 the Prime Hub, the two a fill was
-// measured borrowing on. An Aave V4 venue holds no minimum position, so its ladders need no guard. The table has
-// the two kinds' cells for the build measured on them alone: a pool of another build with a live Aave V4 venue
-// has none and is not routed.
+// position, which its ladders' guard keeps out of the window it opens (guard.go).
 var chainKinds = map[valueobject.ChainID][]uint8{
 	valueobject.ChainIDBase:     {0, 1},
-	valueobject.ChainIDEthereum: {0, 1, 16, 17},
+	valueobject.ChainIDEthereum: {0, 1},
 	valueobject.ChainIDBSC:      {1, 2, 3},
 }
 
@@ -72,16 +67,12 @@ type gasCell struct {
 	gas    int64
 }
 
-// cellsOf are the table's cells of a hook build, a chain, a venue kind and a side, and a pending build's measured ones
-// (pendingCells): a figure not above zero is none.
+// cellsOf are the table's cells of a hook build, a chain, a venue kind and a side.
 func cellsOf(family string, chain valueobject.ChainID, kind uint8, sale bool) []Cell {
 	var cs []Cell
-	for _, table := range [][]gasCell{gasCells, pendingCells} {
-		for _, c := range table {
-			if c.gas > 0 && strings.EqualFold(c.family, family) && c.chain == chain && c.kind == kind &&
-				c.sale == sale {
-				cs = append(cs, Cell{Path: c.path, Gas: c.gas})
-			}
+	for _, c := range gasCells {
+		if strings.EqualFold(c.family, family) && c.chain == chain && c.kind == kind && c.sale == sale {
+			cs = append(cs, Cell{Path: c.path, Gas: c.gas})
 		}
 	}
 	return cs
@@ -98,15 +89,11 @@ type gasSecondFill struct {
 	gas    int64
 }
 
-// secondOf is the table's second-fill charge of a hook build, a chain, a venue kind and a side, or a pending build's
-// measured one (pendingSecondFills); false: none measured, any non-positive figure included.
+// secondOf is the table's second-fill charge of a hook build, a chain, a venue kind and a side; false: none measured.
 func secondOf(family string, chain valueobject.ChainID, kind uint8, sale bool) (int64, bool) {
-	for _, table := range [][]gasSecondFill{gasSecondFills, pendingSecondFills} {
-		for _, s := range table {
-			if s.gas > 0 && strings.EqualFold(s.family, family) && s.chain == chain && s.kind == kind &&
-				s.sale == sale {
-				return s.gas, true
-			}
+	for _, s := range gasSecondFills {
+		if strings.EqualFold(s.family, family) && s.chain == chain && s.kind == kind && s.sale == sale {
+			return s.gas, true
 		}
 	}
 	return 0, false
@@ -177,12 +164,6 @@ func (t *PoolTracker) charges(st *poolState, family string, i, j int) (chargeRea
 		cs := cellsOf(family, t.cfg.ChainID, uint8(k), i == 0)
 		second, ok := secondOf(family, t.cfg.ChainID, uint8(k), i == 0)
 		if len(cs) == 0 || !ok || second <= 0 {
-			// a known build with no fill measured on this chain, kind and side (a pending one among them): said once,
-			// so its pools do not go dark unseen
-			t.warnOnce(unmeasuredKind{family: strings.ToLower(family), kind: uint8(k), sale: i == 0},
-				logger.Fields{"dexId": t.cfg.DexID, "chainId": t.cfg.ChainID, "build": family, "venueKind": k,
-					"sale": i == 0},
-				"a hook build with no measured fill for this chain, venue kind and side: its pairs are not routed")
 			return r, false
 		}
 		if r.second == 0 || second < r.second {
@@ -218,11 +199,11 @@ func leastByPath(to, cs []Cell) []Cell {
 }
 
 // readLegs sets the charge's reads from the pool's request for this direction (legs: heldIn, suppliedIn, postedIn,
-// owedIn, then the same of the output), where they read (legsRead, including on a band-off pool where band == 0).
-// Freed is what the pool frees of the output before a draw, its held, supplied and posted output. PostedIn is whether
-// the input has collateral posted. A repay is certain where the input owes and the venues lending it take repays now
-// (repayOk), and, where one of them holds a minimum position (heldIn), where it is the only one and the debt is past
-// its minimum by the margin (heldRepayOk), as it takes nothing of a partial repay that would leave less.
+// owedIn, then the same of the output), where they read: the band word is not zero. Freed is what the pool frees
+// of the output before a draw, its held, supplied and posted output. PostedIn is whether the input has collateral
+// posted. A repay is certain where the input owes and the venues lending it take repays now (repayOk), and, where
+// one of them holds a minimum position (heldIn), where it is the only one and the debt is past its minimum by the
+// margin (heldRepayOk), as it takes nothing of a partial repay that would leave less.
 func (l *Ladder) readLegs(w pairWords, repayOk bool, heldIn *heldRepay) {
 	if !legsRead(w) {
 		return
@@ -246,9 +227,9 @@ func (l *Ladder) readLegs(w pairWords, repayOk bool, heldIn *heldRepay) {
 	}
 }
 
-// legsRead reports whether the request's words were read (including on a band-off pool where band == 0).
+// legsRead: the request's words read, its band word not zero.
 func legsRead(w pairWords) bool {
-	if !w.read || w.band == nil {
+	if w.band == nil || w.band.Sign() == 0 {
 		return false
 	}
 	return !slices.Contains(w.legs[:], nil)

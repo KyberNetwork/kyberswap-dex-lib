@@ -33,7 +33,7 @@ Deterministic protocol addresses and per-chain deployment status across the five
 | `PropAMMFront` (deterministic cross-chain proxy) | `0x0000000000aA12e24c43369A03A4b916D3Cd7CED` | Live on Ethereum (`1`) & BNB Chain (`56`); deterministic address not yet deployed on Base (`8453`), Arbitrum One (`42161`), Robinhood Chain (`4663`) |
 | `ListingDoors` (door factory) | `0x96aff8335B2Ad024557885e76338A519DE788e95` | Live on Ethereum (`1`) & BNB Chain (`56`); deterministic address not yet deployed on Base (`8453`), Arbitrum One (`42161`), Robinhood Chain (`4663`) |
 | `PropAMMSwapDoor` | `0x2602b4eCe95f2c2Eb39b11012Bd9E90320280cb1` | Live on Ethereum (`1`) & BNB Chain (`56`); deterministic address not yet deployed on Base (`8453`), Arbitrum One (`42161`), Robinhood Chain (`4663`) |
-| `PropAMMFeeDoors` (fee-door factory) | `0xe58e2a94d84ad2366964e4aACa917fc375fd4C1f` | Live on Ethereum (`1`) (keep `feeDoorFactory` unset until per-listing fee doors are opened) |
+| `PropAMMFeeDoors` (fee-door factory) | `0x85eCC0d5747c76d928AB50AC7697D3B8d99120A4` | Live on Ethereum (`1`) (keep `feeDoorFactory` unset until per-listing fee doors are opened) |
 | `FLAMMFactory` | `0x3a3c16fc371CE630Dd4E672b7fDEC632DAD7Ea69` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
 | `PropAMMLauncher` | `0x2E95bEe8dC99C8d3B39960b18692F618de3becc9` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
 | `MMRouter` | `0x45B01A518de2742F21f7083ef6A8cd90622f249b` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
@@ -56,7 +56,8 @@ Everything below holds on every chain unless a chain's section says otherwise.
 One pool per door: the pool address is the door, the tokens are `TOKEN0` and `TOKEN1`, and `StaticExtra` holds the
 front, the listing id and the listing's pool (`custody`). Listing ids run from 1 in order, so the
 lister reads `front.doorView(id)` and `factory.doorOf(id)` in batches of 64 pinned to one block, at most `maxListings`
-(4,096) a poll. Only the front's state says a listing is live, so the whole list is read on every poll.
+(4,096) a poll. Only the front's state says a listing is live, so the whole list is read on every poll, and a poll
+returns the doors the last one did not list: the metadata names them, so a listing relisted is returned again.
 
 Anyone may open a desk, a listing and a price source on the front, so nothing is quoted for being there. A listing is
 listed and quoted only where:
@@ -118,7 +119,7 @@ block:
 - The ladder holds for its whole window: every size is sampled again at the window's last block, and on a guarded
   source at each block of its hold, by an `eth_call` with a block override, and the least output of each size is kept.
   No level moves with age. Each sample reads its block's time and number beside its quotes, so a node that ignores the
-  override is caught.
+  override is caught: a side whose window is not sampled is quoted no later than its block's own second.
 - The simulator never pays more than the door at the refresh block. The front's output is a floored concave function
   of the input: at a sampled size the simulator pays the door's answer, between two sizes the floored chord, and under
   the smallest or past the largest nothing. A fill is all or nothing: the front refuses an order its walk does not take
@@ -140,15 +141,20 @@ block:
 
 ## Refresh
 
-- **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time; on Ethereum a second
-  from now, or at `validUntil` where that is sooner; on BNB Chain, whose second is two blocks and more, at once,
-  including a state still waiting for its block's update. What that asks of the urls and the node is bounded by the
+- **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time, or after its read
+  (`readAt`) where that is later; on Ethereum a second
+  after its read, or at `validUntil` where that is sooner, and at once where that has passed, until a newer
+  answer comes; on BNB Chain, whose second is two blocks and more,
+  at once, including a state still waiting for its block's update. It depends on the state alone, so it falls due
+  whether it is asked once or many times. What that asks of the urls and the node is bounded by the
   router's scheduler tick and by the front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not
   quoted for a standing reason (its desk not approved, its tip cap, no gas figure, not live) is read every 5 s.
-- **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door: the front's
+- **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door, a batch at a time
+  (`Decode`) or one log at a time (`DecodePoolAddressesFromFactoryLog`): the front's
   logs naming a listing, a desk or a pair; a desk contract's `DeskPush` and `LaneFill`; an approved price lane's
   `Posted`; and a fill's `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. A `Swapped` from
-  an address the parser does not know maps to nothing. On the storage chains (Base, Arbitrum One, Robinhood Chain) the
+  an address that is no approved desk's maps to nothing, and a desk's, a lane's or a front-wide log maps to the listings
+  of approved desks alone. On the storage chains (Base, Arbitrum One, Robinhood Chain) the
   packed desk logs `DeskPush` only where its record asks and no `LaneFill`, so a post it does not log is quoted at the
   listing's next scheduled refresh.
 - **Node load.** The tracker keeps, a listing, what the chain's head fixes, under the head's hash (never its number, so
@@ -235,10 +241,17 @@ door refuses every size. So on chain 1 the source reads the state the next block
   answered or failed, or until the merge window expires after the first answer that holds an account, or the fetch
   timeout (`defaultStateTimeout`, 1 s on Ethereum; 400 ms on BNB Chain). An answer names its target block, its beacon
   slot and, per quote contract, the slots that block's update writes; a venues answer names them per venue, and its
-  venues are grouped by block.
+  venues are grouped by block and slot, each read at the slot it names. An answer above 4 MiB (`maxStateBytes`) is a
+  failed read of its url.
 - **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
-  url order, of those for the highest block, that holds the listing's own update whole. A slot two entries of one
-  answer disagree on is left out.
+  url order, of those for the head's next block, that holds the listing's own update whole. What another maker's entry
+  names or writes has no part in it; an answer that writes the listing's own desk contract for a later block (the node is
+  behind the api) leaves the listing unquoted for that refresh, and is logged against its url, once a minute at most.
+  This assumes a builder never names two coming blocks of one desk in one reading. A slot two entries of one answer
+  disagree on is left out. An account that cannot be read whole leaves out the listings that read it (its desk's, or its
+  price contract's) and no others, and an entry whose `stateOverride` cannot be read is the account's it stands under:
+  its key, or its `quoteAddress` in a venues answer. An answer that names either contract for the next block at two
+  slots covers none of those listings.
 - **The slot rule** (`slot_rule.go`). A maker has one desk contract, the CREATE2 child of the front under its
   `CELL_CODEHASH()`, which must be the `cellCodehash` the config names. An answer covers a listing only where it
   writes the listing's quote word with the target block's stamp, of the desk epoch the head holds, with the desk not
@@ -336,6 +349,9 @@ with activity, whole-second timestamp — on Arbitrum One and Robinhood Chain), 
     sample sets by an override.
   - On **Arbitrum One (`42161`)** and **Robinhood Chain (`4663`)**, the front's clock uses the block's whole-second
     timestamp (`clockMode=0`); `baseTime` is left unset.
+- **The block.** A read is pinned to the chain's own block number. On Arbitrum One and Robinhood Chain a contract's
+  `block.number` is the parent chain's, which `Multicall3` answers, so the number is `ArbSys`'s (`arbBlockNumber`),
+  asked in the same multicall: either multicall serves, `Multicall3` or one that answers the chain's own number.
 - **Refresh.** The packed desk logs `DeskPush` only where its record asks and never `LaneFill`, so a post it does not
   log is quoted at the listing's next scheduled refresh, a second after its state's block. A fill through the front's
   entries logs the front's `PoolFill` alone, which maps to the door.
@@ -390,7 +406,7 @@ the live Ethereum implementation and `0x846F1436b049bbA0631B8CE17F9FDb7d47468a26
 quoted across upgrade execution and any rollback. The sample leaves `approvedDesksURL` out: it is added when the api
 serves the path, and until then `approvedDesks` rules. A desk's contract is the CREATE2 child of the front under its
 desk code hash (`deskCellOf`), at salt `(1 << 252) | desk` under the front's `CELL_CODEHASH()`. Optional
-`feeDoorFactory` (landed Ethereum factory `0xe58e2a94d84ad2366964e4aACa917fc375fd4C1f`; keep unset until a listing's fee
+`feeDoorFactory` (landed Ethereum factory `0x85eCC0d5747c76d928AB50AC7697D3B8d99120A4`; keep unset until a listing's fee
 door is opened on chain) and `feeDoorGas` fields route fills through a fee door where configured.
 
 A front on Base (`8453`), read at the head (storage front not yet deployed), names no `layout`, `cellCodehash` or
@@ -430,22 +446,24 @@ a desk's contract is the front's `deskCellOf` of the listing's desk; a listing b
 `desks` are read, any other field is ignored, an address is taken in either case, and an empty `desks` is a list that
 approves nobody. Any other status than 200 is a failed fetch. It is fetched in the background every 15 s at most (a
 failure is logged once a minute at most, and no refresh waits for the fetch), and its list rules while its last fetch is
-at most `approvedDesksMaxAge` old (seconds, 600 by default), so a desk it drops is quoted no more within one fetch. Once
+at most `approvedDesksMaxAge` old (seconds, 30 to 86,400, 600 by default), so a desk it drops is quoted no more within one fetch. Once
 the list is older (the url failing, or answering a list that is refused), `approvedDesks` rules, less the desks that
 list had left out: a failing url never brings a desk in. A list is refused whole where it names another chain, is above
-64 KiB or 1,024 desks, names a bad address or no `updatedAt`, or is older than the one held.
+64 KiB or 1,024 desks, names a bad address or no `updatedAt`, is stamped more than a minute ahead of the clock, or is
+older than the one held.
 
 | Field | Meaning |
 |---|---|
 | `fronts[].address`, `doorFactory` | Required. No door code hash is configured: the source reads `DOOR_CODEHASH()` from the factory |
-| `feeDoorFactory`, `feeDoorGas` | Optional `PropAMMFeeDoors` factory for the fee-door route; unset routes every listing directly to the front. Uses measured `gasFeeDoor` by default, or an explicit positive `feeDoorGas` override (required while `gasFeeDoor` is unmeasured; added to `Gas` and non-zero `GasLimit`); the tracker derives each listing's door locally from CREATE2, verifies code and immutables, and quotes gross (the router writes `extraFeePpm` into data word 3 (0-indexed; 4th word, bytes 96..127) per swap) |
+| `feeDoorFactory`, `feeDoorGas` | Optional `PropAMMFeeDoors` factory for the fee-door route; unset routes every listing directly to the front. Uses measured `gasFeeDoor` by default, or an explicit positive `feeDoorGas` override, at most 3,000,000 (required while `gasFeeDoor` is unmeasured; added to `Gas` and non-zero `GasLimit`); the tracker derives each listing's door locally from CREATE2, verifies code and immutables, and quotes gross (the router writes `extraFeePpm` into data word 3 (0-indexed; 4th word, bytes 96..127) per swap) |
 | `implementations` | Required. List a new one only after checking its storage layout, clock and pricing rules are the ones this source reads. List the one the front runs and the one an upgrade installs together, so the front is quoted across the upgrade and a rollback; drop the old one only when no rollback is possible |
 | `approvedSources` | The price sources a listing may read and be quoted; none by default |
-| `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at most 10 s on Ethereum, 450 ms on BNB Chain) |
+| `layout`, `cellCodehash`, `titan` | Required on Ethereum and BNB Chain, refused elsewhere. `layout` is `builder`; each of `titan.urls` is an http or https url with a host and no white space around it; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at least 1 ms, at most 10 s on Ethereum and 450 ms on BNB Chain) |
+| `bundleOnly` | BNB Chain alone, off by default: set, it states that every route through the front goes to the chain's builder as a bundle, and the front's listings are quoted; off, they are idle. Refused elsewhere |
 | `creditListings` | Every chain: `listing`, `custodyBaseIn`, `custodyQuoteIn`, `routeBaseIn`, `routeQuoteIn`, optional `routeLimitBaseIn`, `routeLimitQuoteIn`. A route figure of 0 leaves that side's routed sizes unquoted |
 | `listingGas` | A listing with no credit mode and its own `baseIn` and `quoteIn` figures, measured on its pool: no class gas figure is published yet, so a non-credit listing named nowhere is idle |
 | `minTipCapWei` | The least nonzero tip cap listed. Unset, 2 gwei on Ethereum, 0.1 gwei on BNB Chain and none elsewhere; `1` lists every listing |
-| `inclusionAllowance` | Seconds a routed fill takes to land: 1 on Ethereum and on chains with sub-second blocks (Base, BNB Chain, Arbitrum One, Robinhood Chain), 3 elsewhere |
+| `inclusionAllowance` | Seconds a routed fill takes to land, under 30: 1 on Ethereum and on Base, Arbitrum One and Robinhood Chain, 3 elsewhere. Refused on BNB Chain, whose block is under a second: `inclusionAllowanceMs` applies there |
 | `inclusionAllowanceMs` | Builder chains alone, in place of `inclusionAllowance`: the same in milliseconds, under one block and at least 1,000 on Ethereum, 50 on BNB Chain. Unset, 1,000 on Ethereum and 100 on BNB Chain |
 | `baseTime` | Head chains with a block-count clock (`clockMode=2`, Base): the chain's millisecond-time predeploy; omit on `clockMode=0` storage chains (Arbitrum One, Robinhood Chain) |
 

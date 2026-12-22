@@ -187,6 +187,29 @@ func TestApprovedDesksRefusesABadList(t *testing.T) {
 	}
 }
 
+// A list stamped more than a minute ahead of the clock (in milliseconds, or by a server whose clock is ahead) is refused:
+// held, it would refuse every right list after it as an older one, and no desk could be revoked or added again.
+func TestApprovedDesksRefusesAListStampedAhead(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_800_000_000, 0)
+	srv := newDeskListServer(t, 1, deskA, deskB)
+	srv.set(func(s *deskListServer) { s.updatedAt = uint64(now.UnixMilli()) })
+	d := gateOf(srv, &now, deskA)
+	var warned int
+	d.warn = func(error) { warned++ }
+	assert.False(t, d.approved(ctx, deskB), "the desk only the refused list names")
+	assert.True(t, d.approved(ctx, deskA), "the static set rules")
+	assert.Equal(t, 1, warned)
+
+	// the server mends its stamp, a minute ahead at most, and drops deskA for deskC
+	srv.set(func(s *deskListServer) {
+		s.desks, s.updatedAt = []common.Address{deskC}, uint64(now.Add(deskListEvery+time.Minute).Unix())
+	})
+	now = now.Add(deskListEvery)
+	assert.False(t, d.approved(ctx, deskA), "revoked")
+	assert.True(t, d.approved(ctx, deskC), "added")
+}
+
 // The list's answer may carry fields this source does not read (the api's version and bundleSha256): they are ignored,
 // and the list is taken.
 func TestApprovedDesksIgnoresUnknownFields(t *testing.T) {

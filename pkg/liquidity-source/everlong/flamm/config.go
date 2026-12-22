@@ -20,22 +20,25 @@ type Config struct {
 	// refresh.
 	Factories []string `json:"factories"`
 
-	// HookFamilies are the pricing-hook code families quoted: a pool is listed and routed only where its own swap hook
-	// (`hooks().hook`) runs code of a listed automated family (not a front, cheap lane off, not listed as a front by
-	// the Factory), and each routed pair's pricer (pair hook where its mask names the pair, else the swap hook) has
-	// gas cells for its build. Empty: the protocol-listed builds (defaultHookFamilies); a list replaces them, so a new
-	// family is an entry here beside them, never code, and is routed once the table measures it.
+	// HookFamilies are the pricing-hook code families quoted: a pair is routed only where the hook pricing it (the
+	// pool's pair hook for the pairs its mask names, else the swap hook) runs code of a listed family, and the gas
+	// table has cells for that build. Empty: the protocol-listed builds (defaultHookFamilies); a list replaces them,
+	// so a new family is an entry here beside them, never code, and is routed once the table measures it.
 	HookFamilies []HookFamily `json:"hookFamilies,omitempty"`
 
-	// VenueKinds narrows the Router's venue kinds routed (0 Morpho Blue, 1 Aave V3, 2 Venus Core, 3 Lista Moolah,
-	// and on Ethereum 16 and 17, Aave V4's Core and Prime Hubs) to these, among the kinds the chain routes
-	// (chainKinds); empty: all of them. It never adds a kind: a pair with a live venue of a kind not routed is not
-	// routed.
+	// VenueKinds narrows the Router's venue kinds routed (0 Morpho Blue, 1 Aave V3, 2 Venus Core, 3 Lista Moolah)
+	// to these, among the kinds the chain routes (chainKinds); empty: all of them. It never adds a kind: a pair with
+	// a live venue of a kind not routed is not routed.
 	VenueKinds []uint8 `json:"venueKinds,omitempty"`
 
 	// AnyHook adds the builds the gas table measured (gasFamilies) to HookFamilies, so a list that names others
 	// still routes them, and lifts no other gate: a hook of no measured build has no gas cells and is never routed.
 	AnyHook bool `json:"anyHook,omitempty"`
+
+	// SkipFrontPriced does nothing in this build: the pairs a PropAMM front prices (the swap hook of a pool whose
+	// cheap lane is on, or any pricer the Factory lists as a front) are never routed, whatever it says. It stays for
+	// the PropAMM listings' own entries.
+	SkipFrontPriced *bool `json:"skipFrontPriced,omitempty"`
 
 	// Taker is the address the pool sees every probe come from, as the hook prices the swap for its caller: the
 	// sampler runs there by a state override, and the plain path sends its calls from it. Empty: the KyberSwap

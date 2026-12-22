@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -114,12 +116,11 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 				t.streams[f.Address] = append(t.streams[f.Address], club48.Shared(club48.Config{URL: url, APIKey: cfg.Club48.APIKey}))
 				continue
 			}
-			// one url at a time, so each client keeps its url; a url that does not dial is logged as a failed one
-			// (its key left out) and left out of the reads
-			c, err := rpc.DialContext(context.Background(), url)
+			// one url at a time, so each client keeps its url. An http dial sends nothing and fails only on a url
+			// that does not parse, which validate refuses
+			c, err := rpc.DialOptions(context.Background(), url, rpc.WithHTTPClient(stateHTTP))
 			if err != nil {
-				t.stateFailed(shownURL(url), err)
-				continue
+				return nil, shownError(err)
 			}
 			t.titan[f.Address] = append(t.titan[f.Address], stateClient{url: shownURL(url), client: c, method: f.StateMethod})
 		}
@@ -164,20 +165,34 @@ const stateWarnEvery = time.Minute
 // stateFailed logs url's failure (err, its text as shownError gives it), once every stateWarnEvery at most per url, by
 // the tracker's wall clock.
 func (t *PoolTracker) stateFailed(url string, err error) {
-	now := t.now()
-	t.warnMu.Lock()
-	last, seen := t.warned[url]
-	due := !seen || now.Sub(last) >= stateWarnEvery
-	if due {
-		if t.warned == nil {
-			t.warned = map[string]time.Time{}
-		}
-		t.warned[url] = now
-	}
-	t.warnMu.Unlock()
-	if due && t.warn != nil {
+	if t.warnDue(url) && t.warn != nil {
 		t.warn(url, shownError(err))
 	}
+}
+
+// stateLater logs, once every stateWarnEvery at most per url and apart from its failures, that url writes desk contract
+// desk for block number, past the next of the node's head: the node is behind the url, or the url is wrong, and the
+// desk's listings are not quoted while it does (laterWrite).
+func (t *PoolTracker) stateLater(url string, desk common.Address, number *big.Int, next uint64) {
+	if t.warnDue("later "+url) && t.warn != nil {
+		t.warn(url, fmt.Errorf("it writes desk contract %s for block %s, past the node's next, %d: the desk's listings "+
+			"are not quoted", desk, number, next))
+	}
+}
+
+// warnDue is whether key was last logged stateWarnEvery ago or more, and counts it logged now where so.
+func (t *PoolTracker) warnDue(key string) bool {
+	now := t.now()
+	t.warnMu.Lock()
+	defer t.warnMu.Unlock()
+	if last, seen := t.warned[key]; seen && now.Sub(last) < stateWarnEvery {
+		return false
+	}
+	if t.warned == nil {
+		t.warned = map[string]time.Time{}
+	}
+	t.warned[key] = now
+	return true
 }
 
 // warnEmptyWindow logs, once every stateWarnEvery at most per front, a state of front read through /state whose
@@ -186,19 +201,7 @@ func (t *PoolTracker) stateFailed(url string, err error) {
 // a window that is always over means the /state answers come too late for the allowance, and the chain is never
 // quoted.
 func (t *PoolTracker) warnEmptyWindow(front string, overMs uint64) {
-	now := t.now()
-	key := "window " + front
-	t.warnMu.Lock()
-	last, seen := t.warned[key]
-	due := !seen || now.Sub(last) >= stateWarnEvery
-	if due {
-		if t.warned == nil {
-			t.warned = map[string]time.Time{}
-		}
-		t.warned[key] = now
-	}
-	t.warnMu.Unlock()
-	if due && t.windowWarn != nil {
+	if t.warnDue("window "+front) && t.windowWarn != nil {
 		t.windowWarn(front, overMs)
 	}
 }
@@ -206,11 +209,24 @@ func (t *PoolTracker) warnEmptyWindow(front string, overMs uint64) {
 // urlInText is a url as an error's text names it: a scheme, then everything up to a space or a quote.
 var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
+// maxShownError is the most bytes of an error's text a log gives.
+const maxShownError = 512
+
 // shownError is err as a log gives it: its text with every url in it shown as shownURL shows it. A failed HTTP call's
-// error names its request's url, query and username included (net/http hides only the password), and a url that does
-// not parse is named whole.
+// error quotes its request's url, query and username included (net/http hides only the password). That url may hold
+// quotes and spaces, where urlInText stops, so it is replaced whole first, by the error's own URL field. A longer text
+// than maxShownError is cut there: an error status's error holds the whole page.
 func shownError(err error) error {
-	return errors.New(urlInText.ReplaceAllStringFunc(err.Error(), shownURL))
+	text := err.Error()
+	var urlErr *neturl.Error
+	if errors.As(err, &urlErr) {
+		text = strings.ReplaceAll(text, strconv.Quote(urlErr.URL), strconv.Quote(shownURL(urlErr.URL)))
+	}
+	text = urlInText.ReplaceAllStringFunc(text, shownURL)
+	if len(text) > maxShownError {
+		text = strings.ToValidUTF8(text[:maxShownError], "") + "..."
+	}
+	return errors.New(text)
 }
 
 // shownURL is url as a log names it: its userinfo and query, where a key may ride, left out.
@@ -313,13 +329,24 @@ func (t *PoolTracker) GetNewPoolState(
 	if err != nil {
 		return p, err
 	}
+	// a node behind the one that answered last: the newer state stands, for as long as route finding takes its age, and
+	// where its time is no further ahead than a target block's may be. Past that the pool is read at the head the node has,
+	// so a block the chain left (a reorg), or one a node gone wrong named, holds no pool for good
+	if h.block != nil && p.BlockNumber > h.block.Uint64() {
+		const most = int64(maxAge / time.Second)
+		if age := t.now().Unix() - p.Timestamp; -slotSeconds-most <= age && age <= most {
+			p.Extra, err = t.readNow(p.Extra)
+			return p, err
+		}
+	}
 	// the same head under the same override as a refresh that priced it: its result stands, while its desk's approval
 	// is what it was
 	if h.held != nil {
 		if ok, err := t.deskApproved(ctx, f, h.held.desk); err == nil && ok == h.held.approved {
-			p.Extra, p.Reserves, p.BlockNumber, p.Timestamp = h.held.extra, slices.Clone(h.held.reserves),
-				h.held.blockNumber, h.held.timestamp
-			return p, nil
+			p.Reserves, p.BlockNumber, p.Timestamp = slices.Clone(h.held.reserves), h.held.blockNumber,
+				h.held.timestamp
+			p.Extra, err = t.readNow(h.held.extra)
+			return p, err
 		}
 		// its approval changed: read again, the held result left aside
 		if h, o0, mapped, err = t.readBuilderHead(ctx, f, p, staticExtra, tokens, maxIn, true); err != nil {
@@ -392,7 +419,13 @@ func (t *PoolTracker) GetNewPoolState(
 	// and classes); a listing of an asset-module pair (a tokenized stock's), whose fill also runs its module's checks,
 	// which no class figure holds, requires its own figures alone (a credit listing's are its credit entry's)
 	if v.CreditMode == 0 && extra.Gas == nil {
-		_, _, ok := gasOfClass(t.cfg.ChainID, extra.PoolCodeVersion, builder, extra.Past)
+		// a refresh no /state answer covers asks the pool nothing, its code's version included, and quotes nothing: the
+		// listing is told from one whose class has no figure (idle, below) by the current build's version
+		version := extra.PoolCodeVersion
+		if version == 0 && builder && !mapped {
+			version = poolCodeVersionCurrent
+		}
+		_, _, ok := gasOfClass(t.cfg.ChainID, version, builder, extra.Past)
 		quoted = quoted && ok && (v.PairWord == nil || v.PairWord.Bit(pairAssetBit) == 0)
 	}
 	// idle: not quoted for a reason no new block or /state answer lifts (its desk not approved, its tip
@@ -422,13 +455,15 @@ func (t *PoolTracker) GetNewPoolState(
 	door := common.HexToAddress(p.Address)
 	front := common.HexToAddress(staticExtra.Front)
 	var lanes []common.Address
+	// a word the node refused leaves the listing not quoted, and nothing of this refresh is held for the next
+	unread := false
 	if quoted && printed(v.Scopes) {
 		if ok, held, set := h.ce.getSources(); set {
 			quoted, lanes = ok, held
-		} else if quoted, lanes, err = t.sourcesApproved(ctx, front, staticExtra.Listing, block, h.sourceIds,
+		} else if quoted, lanes, unread, err = t.sourcesApproved(ctx, front, staticExtra.Listing, block, h.sourceIds,
 			h.entries); err != nil {
 			return p, err
-		} else {
+		} else if !unread {
 			h.ce.setSources(quoted, lanes)
 		}
 		// a builder build's sources are price contracts, never guarded: a listing bound to a guarded entry there is
@@ -468,6 +503,7 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 	}
+	unread = unread || s.unread
 	// a node that ran the pinned read outside the target block gave no sample of it
 	if s.unplaced {
 		quoted = false
@@ -570,6 +606,7 @@ func (t *PoolTracker) GetNewPoolState(
 		extra.Idle = true
 	}
 
+	extra.ReadAt = t.now().Unix()
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
 		return p, err
@@ -586,7 +623,7 @@ func (t *PoolTracker) GetNewPoolState(
 	// the state's age runs from its block, not from the end of the reads
 	p.Timestamp = int64(s.time)
 	// kept under the head's hash and the override's bytes, for a refresh that finds both again
-	if builder && h.ce != nil {
+	if builder && h.ce != nil && !unread {
 		if approved, err := t.deskApproved(ctx, f, v.Desk); err == nil {
 			h.ce.setPriced(h.key, &pricedOut{extra: p.Extra, reserves: slices.Clone(p.Reserves),
 				blockNumber: p.BlockNumber, timestamp: p.Timestamp, desk: v.Desk, approved: approved})
@@ -613,19 +650,39 @@ func (t *PoolTracker) GetNewPoolState(
 	return p, nil
 }
 
-// NextUpdateAt asks for the next refresh refreshEvery after the state's block time: a desk re-posts its word every few
-// seconds, and the side's board moves with every fill, which the logs the parser maps (EventParser) bring
+// readNow is extra, a state a refresh found standing, as read now: its next refresh is counted from this one.
+func (t *PoolTracker) readNow(extra string) (string, error) {
+	var e Extra
+	if err := json.Unmarshal([]byte(extra), &e); err != nil {
+		return extra, err
+	}
+	e.ReadAt = t.now().Unix()
+	b, err := json.Marshal(e)
+	if err != nil {
+		return extra, err
+	}
+	return string(b), nil
+}
+
+// NextUpdateAt asks for the next refresh refreshEvery after the state's block time, or after its read (Extra.ReadAt)
+// where that is later: a desk re-posts its word every few seconds, and the side's board moves with every fill, which the logs the parser maps (EventParser) bring
 // sooner where the service follows them. So no state is asked to stand past its ValidUntil but one whose word ends in
 // its own block's second, which route finding never quotes (it stops the inclusion allowance before ValidUntil); asking
 // for that state's refresh at once would repeat the same block's read.
 //
 // A state read through /state (Extra.Builder) holds a target block whose second is ahead of the wall clock, and a new
-// answer, a higher block, comes with each block: its refresh is asked for refreshEvery from now, or at its
-// ValidUntil where that is sooner (now where that has passed), so a new answer is quoted within a second of its
-// publication and no state stands past its block. On a chain whose blocks are under a second apart (BNB Chain), where
+// answer, a higher block, comes with each block: its refresh is asked for refreshEvery from its read (Extra.ReadAt),
+// or at its ValidUntil where that is sooner (at once where that had passed), so a new answer is quoted within a second
+// of its publication and no state stands past its block. The answer is the state's own, whenever it is asked for: the
+// refresh falls due whether the service asks once, after a refresh, or again and again of the state it holds. On a
+// chain whose blocks are under a second apart (BNB Chain), where
 // a second is two blocks and more, a state that is not idle is asked for at once: its block is gone within the second,
 // and the front's shared /state fetch and head probe (builderClock.shareWindow) bound what that asks of the urls and
 // the node.
+//
+// The read counts where the head's second is behind it: in the last second of a two-second block, on a chain that makes a
+// block only when a transaction comes, or at a node that is behind. Counted from the block's second alone, the refresh
+// would be due again at once, on every tick of the service.
 //
 // An idle state (Extra.Idle), one not quoted for a reason no new block lifts, is asked for idleRefreshEvery on
 // instead, on either kind of front. A listing with no ladder for its block alone (no answer for the head's next block
@@ -638,17 +695,20 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 		every = idleRefreshEvery
 	}
 	if err == nil && e.Builder {
-		now := t.now().Unix()
 		if !e.Idle && t.cfg.clock().blockMs < 1000 {
-			return now
+			return e.ReadAt
 		}
-		next := now + int64(every/time.Second)
+		next := e.ReadAt + int64(every/time.Second)
 		if e.ValidUntil != 0 && int64(e.ValidUntil) < next {
-			next = max(now, int64(e.ValidUntil))
+			next = max(e.ReadAt, int64(e.ValidUntil))
 		}
 		return next
 	}
-	return p.Timestamp + int64(every/time.Second)
+	from := p.Timestamp
+	if err == nil {
+		from = max(from, e.ReadAt)
+	}
+	return from + int64(every/time.Second)
 }
 
 // deskApproved is whether desk, a listing's desk on front f, is an approved one (approvedDesks): its contract is the
@@ -684,7 +744,7 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 		Params: []any{rungSlots(se.Listing)}}, []any{&words})
 	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "poolCodeVersion"},
 		[]any{&h.poolCodeVersion})
-	resp, err := req.TryBlockAndAggregate()
+	resp, err := t.cfg.tryHead(req)
 	if err != nil {
 		return h, err
 	}
@@ -860,6 +920,8 @@ type pinned struct {
 	// unplaced: the read was to run in a block override's block (a /state answer's target block), and its block's
 	// time or number was another
 	unplaced bool
+	// unread: the node refused the implementation or the session word
+	unread bool
 }
 
 // probe reads the block's time, and on a block-count clock BaseTime's milliseconds, each guarded source's lane's hold
@@ -959,7 +1021,8 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	if session && !failed(sesAt) && len(ses) == common.HashLength {
 		s.session = new(big.Int).SetBytes(ses)
 	}
-	if fixed == nil && ce != nil && !failed(implAt) && !failed(sesAt) {
+	s.unread = failed(implAt) || failed(sesAt)
+	if fixed == nil && ce != nil && !s.unread {
 		ce.setFixed(&probeFixed{quoted: quoted, session: session, ctl: ctl, impl: impl, ses: ses})
 	}
 	if rets == nil {
@@ -1042,14 +1105,15 @@ func (t *PoolTracker) ends(v DoorView, s pinned, c frontClock) (ends [2]uint64) 
 // the guarded entries among them, whose holds the window samples (window). Any source answers the front's call as it
 // likes, so the door's quote, sampled by an eth_call, is what a fill pays only on a source trusted to answer every call
 // alike. With no source approved nothing is read. A listing bound to none, one whose ids or entries the node does not
-// answer, or one bound to a source not approved, is not quoted; a transport failure fails the refresh. ids is the
-// listing's source ids word where the refresh has read it at block already (nil: it is read here), and entries the
-// entries of source ids it has read at block already, by id (an id not in it is read here).
+// answer (unread), or one bound to a source not approved, is not quoted; a transport failure fails the refresh. ids
+// is the listing's source ids word where the refresh has read it at block already (nil: it is read here), and entries
+// the entries of source ids it has read at block already, by id (an id not in it is read here).
 func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address, listing uint32,
-	block *big.Int, ids *big.Int, entries map[uint32]*big.Int) (approved bool, lanes []common.Address, err error) {
+	block *big.Int, ids *big.Int, entries map[uint32]*big.Int) (approved bool, lanes []common.Address, unread bool,
+	err error) {
 	f := t.cfg.front(hexutil.Encode(front[:]))
 	if f == nil || len(f.ApprovedSources) == 0 {
-		return false, nil, nil
+		return false, nil, false, nil
 	}
 	read := func(slots []common.Hash) ([]*big.Int, error) {
 		words := make([]hexutil.Bytes, len(slots))
@@ -1073,13 +1137,13 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	if ids == nil {
 		words, err := read([]common.Hash{sourceIdsSlot(listing)})
 		if err != nil || words[0] == nil {
-			return false, nil, err
+			return false, nil, true, err
 		}
 		ids = words[0]
 	}
 	primary, backup := uint32(bits(ids, 0, 32)), uint32(bits(ids, 32, 32))
 	if primary == 0 {
-		return false, nil, nil
+		return false, nil, false, nil
 	}
 	bound := []uint32{primary}
 	if backup != 0 {
@@ -1098,7 +1162,7 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	if len(slots) > 0 {
 		read, err := read(slots)
 		if err != nil {
-			return false, nil, err
+			return false, nil, true, err
 		}
 		for k, e := range read {
 			got[at[k]] = e
@@ -1106,13 +1170,13 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	}
 	for _, e := range got {
 		if e == nil || !f.approves(common.BigToAddress(e)) {
-			return false, nil, nil
+			return false, nil, e == nil, nil
 		}
 		if lane := common.BigToAddress(e); e.Bit(entryGuardBit) == 1 && !slices.Contains(lanes, lane) {
 			lanes = append(lanes, lane)
 		}
 	}
-	return true, lanes, nil
+	return true, lanes, false, nil
 }
 
 // pairAssetBit is the pair word's bit of an asset-module pair, whose every fill runs its module's checks.
@@ -1193,7 +1257,7 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 	raws := make([]hexutil.Bytes, len(probes))
 	batch := make([]rpc.BatchElem, len(probes))
 	for k, pr := range probes {
-		calls := append(blockCalls(multicall, pr.o), quoteCalls(door, tokens, pr.sized)...)
+		calls := append(t.cfg.blockCalls(multicall, pr.o), quoteCalls(door, tokens, pr.sized)...)
 		if batch[k], err = multicallElem(multicall, calls, block, pr.o, &raws[k]); err != nil {
 			return life, err
 		}
@@ -1251,8 +1315,8 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 // print ages in other ways (tied; a SESSION listing with a closed phase) is not quoted.
 //
 // Where the node refuses a block override or ignores one (its block, or BaseTime's state), or the front's clock is one
-// no override places, the direction is blind. A direction whose print life could not be read is quoted no later than
-// the block's time. On a guarded listing a direction any of whose samples is not placed or read is not quoted
+// no override places, the direction is blind: quoted no later than the block's time, as one whose print life could not
+// be read is. On a guarded listing a direction any of whose samples is not placed or read is not quoted
 // (sampleWindow), nor is any direction where the front's clock reads BaseTime: a block there may store any sub-second,
 // so the hold's blocks are not a few steps from the state's.
 func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printLife) window {
@@ -1262,9 +1326,9 @@ func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printL
 		if life.read {
 			end = min(end, life.until[dir])
 		}
-		w.end[dir] = end
+		w.end[dir], w.cap[dir] = end, s.time
 		if life.blind[dir] {
-			w.cap[dir], w.blind[dir] = s.time, true
+			w.blind[dir] = true
 			continue
 		}
 		if end <= s.time {
@@ -1360,7 +1424,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			served[k] = rets
 			continue
 		}
-		calls := append(blockCalls(multicall, o), quoteCalls(door, tokens, sized)...)
+		calls := append(t.cfg.blockCalls(multicall, o), quoteCalls(door, tokens, sized)...)
 		calls = append(calls, plan.calls(door, tokens, sized)...)
 		elem, err := multicallElem(multicall, calls, block, o, &raws[k])
 		if err != nil {

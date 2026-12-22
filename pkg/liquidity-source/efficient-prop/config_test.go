@@ -51,6 +51,59 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
+// An address is held as the chain's own are written, lowercase and with its 0x, however it is configured: a front named
+// with no 0x is found by its address, and one named in two spellings is named twice.
+func TestConfigAddressesAreHeldInOneForm(t *testing.T) {
+	const front, factory, impl = "0000000000aA12e24c43369A03A4b916D3Cd7CED", "96aff8335B2Ad024557885e76338A519DE788e95",
+		"6000000000000000000000000000000000000001"
+	named := func(prefix string) Front {
+		return Front{Address: prefix + front, DoorFactory: prefix + factory, Implementations: []string{prefix + impl},
+			ApprovedSources: []string{prefix + impl}, BaseTime: prefix + impl}
+	}
+	for _, prefix := range []string{"0x", "0X", ""} {
+		cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{named(prefix)},
+			ApprovedDesks: []string{prefix + impl}}
+		require.NoError(t, cfg.validate(), "%q", prefix)
+		f := cfg.Fronts[0]
+		assert.Equal(t, "0x"+strings.ToLower(front), f.Address, "%q", prefix)
+		assert.Equal(t, "0x"+strings.ToLower(factory), f.DoorFactory, "%q", prefix)
+		for _, got := range []string{f.Implementations[0], f.ApprovedSources[0], f.BaseTime, cfg.ApprovedDesks[0]} {
+			assert.Equal(t, "0x"+impl, got, "%q", prefix)
+		}
+		twice := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{named("0x"), named(prefix)}}
+		assert.ErrorIs(t, twice.validate(), ErrInvalidConfig, "0x and %q", prefix)
+	}
+}
+
+// How long a fetched list of approved desks rules is at least two fetches, so one late answer lifts no desk's approval,
+// and at most a day: past that a url that stopped answering would rule on, and a figure in milliseconds is refused.
+func TestConfigApprovedDesksMaxAge(t *testing.T) {
+	for age, ok := range map[uint64]bool{0: true, 30: true, 600: true, 86_400: true, 1: false, 29: false, 86_401: false,
+		600_000: false, 1 << 63: false} {
+		cfg := testConfig()
+		cfg.ApprovedDesksURL, cfg.ApprovedDesksMaxAge = "https://desks.example/list", age
+		if ok {
+			assert.NoError(t, cfg.validate(), "%d", age)
+		} else {
+			assert.ErrorIs(t, cfg.validate(), ErrInvalidConfig, "%d", age)
+		}
+	}
+}
+
+// On a chain read at the head an allowance is under the longest a word stands, 30 s: one of that or more would quote
+// nothing.
+func TestConfigHeadInclusionAllowanceIsUnderAWordsLife(t *testing.T) {
+	for allowance, ok := range map[uint64]bool{0: true, 1: true, 29: true, 30: false, 1000: false} {
+		cfg := testConfig()
+		cfg.InclusionAllowance = allowance
+		if ok {
+			assert.NoError(t, cfg.validate(), "%d", allowance)
+		} else {
+			assert.ErrorIs(t, cfg.validate(), ErrInvalidConfig, "%d", allowance)
+		}
+	}
+}
+
 // withBaseTime is f with its chain's millisecond-time address set to bt.
 func withBaseTime(f Front, bt string) Front {
 	f.BaseTime = bt
@@ -159,18 +212,37 @@ func TestConfigOnABuilderChain(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("https://state.example/v1/1/state")}}
 	require.NoError(t, cfg.validate())
 	assert.True(t, cfg.Fronts[0].builder())
+	plain := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("http://127.0.0.1:8545")}}
+	assert.NoError(t, plain.validate(), "a plain http url")
 
 	noTitan := ethFront()
 	noTitan.Titan = nil
 	baseTitan := testConfig().Fronts[0]
 	baseTitan.Titan = &titan.Config{URLs: []string{"https://state.example/v1/8453/state"}}
+	at := func(url string) Config {
+		return Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront(url)}}
+	}
 	for name, bad := range map[string]Config{
 		"no titan block on Ethereum": {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{noTitan}},
 		"no url":                     {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront()}},
 		"an empty url":               {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("")}},
+		"a websocket url":            {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("ws://state.example")}},
+		"a file path":                {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("/tmp/state.ipc")}},
+		"a url with no scheme":       {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("state.example/v1")}},
 		"a titan block on Base":      {ChainID: valueobject.ChainIDBase, Fronts: []Front{baseTitan}},
+		"a url that does not parse":  at("http://127.0.0.1:port/v1/1/state?key=SECRETKEY"),
+		"no host":                    at("http://"),
+		"a query and no host":        at("http://?key=SECRETKEY"),
+		"a path and no host":         at("https:///v1/1/state?key=SECRETKEY"),
+		"an opaque url":              at("http:opaque?key=SECRETKEY"),
+		"a space before":             at(" https://state.example/v1/1/state?key=SECRETKEY"),
+		"a space after":              at("https://state.example/v1/1/state?key=SECRETKEY "),
+		"a newline after":            at("https://state.example/v1/1/state?key=SECRETKEY\n"),
 	} {
-		assert.ErrorIs(t, bad.validate(), ErrInvalidConfig, name)
+		err := bad.validate()
+		if assert.ErrorIs(t, err, ErrInvalidConfig, name) {
+			assert.NotContains(t, err.Error(), "SECRETKEY", name)
+		}
 	}
 	assert.False(t, testConfig().Fronts[0].builder(), "Base reads no /state")
 }
@@ -179,7 +251,8 @@ func TestConfigOnABuilderChain(t *testing.T) {
 // on a host that hangs.
 func TestConfigStateTimeout(t *testing.T) {
 	for d, ok := range map[time.Duration]bool{0: true, time.Second: true, maxStateTimeout: true,
-		-time.Second: false, maxStateTimeout + time.Nanosecond: false} {
+		-time.Second: false, maxStateTimeout + time.Nanosecond: false, time.Millisecond: true,
+		1000: false /* 1,000 ms, written for a field in nanoseconds */} {
 		f := ethFront("https://state.example/v1/1/state")
 		f.Titan.Timeout = d
 		cfg := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{f}}

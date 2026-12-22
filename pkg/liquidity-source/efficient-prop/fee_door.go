@@ -69,6 +69,10 @@ func validateFeeDoorConfig(i int, f *Front) error {
 			return fmt.Errorf("%w: fronts[%d].feeDoorGas=%d must be positive while gasFeeDoor is unmeasured",
 				ErrInvalidConfig, i, f.FeeDoorGas)
 		}
+		if f.FeeDoorGas > maxCreditGas {
+			return fmt.Errorf("%w: fronts[%d].feeDoorGas=%d, want at most %d", ErrInvalidConfig, i, f.FeeDoorGas,
+				maxCreditGas)
+		}
 		addr := common.HexToAddress(f.FeeDoorFactory)
 		f.FeeDoorFactory = hexutil.Encode(addr[:])
 	} else if f.FeeDoorGas != 0 {

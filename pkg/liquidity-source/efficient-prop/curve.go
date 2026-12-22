@@ -1,21 +1,25 @@
 package efficientprop
 
 import (
-	"errors"
 	"sort"
 
 	"github.com/holiman/uint256"
+	"github.com/pkg/errors"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 // ErrBelowFirstPoint: the amount is under the smallest size the listing filled at the refresh, and the listing may
-// refuse any less (its minimum fill).
-var ErrBelowFirstPoint = errors.New("efficient-prop: amount below the smallest sampled size")
+// refuse any less (its minimum fill). A larger amount may fill, which pool.ErrSwapAmountBelowMin tells callers.
+var ErrBelowFirstPoint = errors.WithMessage(pool.ErrSwapAmountBelowMin,
+	"efficient-prop: amount below the smallest sampled size")
 
 // ErrCreditStep: the amount is between a credit listing's last size filled inside its pool's custody and its first
-// routed size, where neither point bounds the fill (Credit).
-var ErrCreditStep = errors.New("efficient-prop: amount between the custody and the credit route")
+// routed size, where neither point bounds the fill (Credit). A larger amount fills through the route, so it wraps
+// pool.ErrSwapAmountBelowMin too.
+var ErrCreditStep = errors.WithMessage(pool.ErrSwapAmountBelowMin,
+	"efficient-prop: amount between the custody and the credit route")
 
 // maxLadderRungs is the maximum number of interior rung boundaries in PropAMMFront._ladder (1 first tier + up to 16
 // rungs => at most 17 levels, so any input strictly below the top completes at most 16 levels). Completing each level

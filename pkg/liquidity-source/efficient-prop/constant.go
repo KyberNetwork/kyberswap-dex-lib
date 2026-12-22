@@ -43,6 +43,10 @@ const (
 	// front for as long as the timeout lets it.
 	defaultStateTimeout = time.Second
 	maxStateTimeout     = 10 * time.Second
+	// minStateTimeout is the shortest: under it no url answers, and a figure meant in milliseconds is refused.
+	minStateTimeout = time.Millisecond
+	// maxStateBytes bounds a /state answer: a longer one is a failed read of its url.
+	maxStateBytes = 4 << 20
 
 	// defaultInclusionAllowance is the time a routed fill takes to land, s, where no allowance is configured
 	// (Config.InclusionAllowance), and subSecondInclusionAllowance the same on a chain whose blocks are under a second
@@ -52,6 +56,9 @@ const (
 	// output, not by the state's window.
 	defaultInclusionAllowance   = 3
 	subSecondInclusionAllowance = 1
+	// maxWordLife is the longest a front's word may stand, s (its maxTtlMs is at most 30,000): on a chain read at the
+	// head an allowance of that or more quotes nothing, and is refused.
+	maxWordLife = 30
 	// On a front read through /state (Front.Titan) a quote is good for its target block alone, and route finding stops
 	// the chain's allowance before the block's time (builderClock.allowanceMs). A longer allowance drops more of each
 	// block's quoting time, and a shorter one quotes routes that may reach the builder after it has built the block,
@@ -161,6 +168,16 @@ var subSecondChains = map[valueobject.ChainID]bool{
 	valueobject.ChainIDArbitrumOne: true,
 	valueobject.ChainIDRobinhood:   true,
 }
+
+// arbitrumChains are the chains on Arbitrum's stack, where a contract reads the parent chain's block as block.number:
+// Multicall3 answers that one, and the chain's own, by which a node names blocks, is ArbSys's to answer.
+var arbitrumChains = map[valueobject.ChainID]bool{
+	valueobject.ChainIDArbitrumOne: true,
+	valueobject.ChainIDRobinhood:   true,
+}
+
+// arbSys is Arbitrum's system precompile.
+var arbSys = common.HexToAddress("0x0000000000000000000000000000000000000064")
 
 // defaultMinTipCapWei is each chain's tip cap floor where the config names none (Config.MinTipCapWei): a listing
 // whose cap is under it reverts fills an ordinary transaction would send, at the taker's gas, so it is not quoted.

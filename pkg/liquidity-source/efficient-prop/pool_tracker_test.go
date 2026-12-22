@@ -357,6 +357,22 @@ func TestTrackerDropsASizeRefusedLaterInTheWindow(t *testing.T) {
 	assert.NotEmpty(t, extraOf(t, p).Ladders[1], "the other side is not shrunk")
 }
 
+// Where the window's end is not sampled, on a node that refuses a block override or ignores it, nothing says the door
+// still fills the ladder there: a listing that reads no price is quoted no later than its block's own second, as one
+// whose print's life is not read is.
+func TestTrackerQuotesAnUnsampledWindowNoLaterThanItsBlock(t *testing.T) {
+	for _, how := range []string{"refuses", "ignores"} {
+		chain := trackedChain()
+		l := chain.listings[1]
+		n := chain.node(t, 1234)
+		l.shrinkAt, l.shrinkTo = n.time+5, 2e18
+		n.refuseOverrides, n.ignoreOverrides = how == "refuses", how == "ignores"
+		p := track(t, n, listed(t, n))
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], how)
+		assert.Equal(t, uint64(p.Timestamp), extraOf(t, p).ValidUntil, "a node that %s overrides", how)
+	}
+}
+
 // ValidUntil is the sampled window's end: a simulator built from the state and kept past the state's age bound quotes
 // no fill landing after the last sample, where an aging listing pays less.
 func TestTrackerValidUntilIsTheSampledWindowsEnd(t *testing.T) {
@@ -901,6 +917,74 @@ func TestTrackerReadsTheBindingOnEveryRefresh(t *testing.T) {
 	l.sourceIds = big.NewInt(1)
 	p = track(t, n, p)
 	assert.NotEmpty(t, extraOf(t, p).Ladders[0], "rebound to the approved source")
+}
+
+// A node gone wrong may name a block far ahead at a time far ahead, whose state would stand until maxAge past that time.
+// A state stands over an older block only where its time is no further ahead than a slot and maxAge: a builder chain's
+// target block is up to a slot ahead.
+func TestTrackerDropsANewerStateOfATimeFarAhead(t *testing.T) {
+	n := trackedChain().node(t, 1234)
+	head := int64(n.time)
+	tr, err := NewPoolTracker(testConfig(), n.client())
+	require.NoError(t, err)
+	tr.now = func() time.Time { return time.Unix(head, 0) }
+	most := slotSeconds + int64(maxAge/time.Second)
+	for _, c := range []struct {
+		ahead int64
+		block uint64
+	}{{most, 9999}, {most + 1, 1234}, {86_400, 1234}} {
+		p := listed(t, n)
+		p.BlockNumber, p.Timestamp = 9999, head+c.ahead
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		assert.Equal(t, c.block, got.BlockNumber, "%d s ahead", c.ahead)
+	}
+}
+
+// A node behind the one that answered last reads an older block, and the newer state stands, quoted or dark: a price the
+// maker left does not come back, nor a listing the maker stopped. It stands for maxAge after its block and no longer,
+// the age past which route finding refuses it: a pool whose block the chain left (a reorg), or that a node gone wrong
+// named, is then read at the head the node has. While it stands, the time of its last read alone moves on.
+func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
+	chain := trackedChain()
+	n := chain.node(t, 1234)
+	head := n.time
+	tr, err := NewPoolTracker(testConfig(), n.client())
+	require.NoError(t, err)
+	now := time.Unix(int64(head), 0)
+	tr.now = func() time.Time { return now }
+	refresh := func(p entity.Pool) entity.Pool {
+		t.Helper()
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		return got
+	}
+	quoted := refresh(listed(t, n))
+	require.NotEmpty(t, extraOf(t, quoted).Ladders[0])
+	live := chain.listings[1].view.Flags
+	chain.listings[1].view.Flags = 0
+	n.block, n.time = 1235, head+1
+	dark := refresh(quoted)
+	unserved(t, dark, "stopped")
+	require.Equal(t, uint64(1235), dark.BlockNumber)
+
+	// ten blocks behind, where the listing is quoted still, then before the stop, where it is dark
+	chain.listings[1].view.Flags = live
+	n.block, n.time = 1225, head-9
+	assert.Equal(t, dark, refresh(dark), "a stopped listing over an older quote")
+	chain.listings[1].view.Flags = 0
+	assert.Equal(t, quoted, refresh(quoted), "a quote over an older block")
+	now = time.Unix(dark.Timestamp, 0).Add(maxAge)
+	stood, want := refresh(dark), extraOf(t, dark)
+	want.ReadAt = now.Unix()
+	assert.Equal(t, want, extraOf(t, stood), "read again now")
+	stood.Extra = dark.Extra
+	assert.Equal(t, dark, stood, "for maxAge")
+
+	now = now.Add(time.Second)
+	assert.Equal(t, uint64(1225), refresh(dark).BlockNumber, "and no longer")
+	n.block, n.time = 1235, head+1
+	assert.Equal(t, uint64(1235), refresh(dark).BlockNumber, "the same height is read again")
 }
 
 // A binding the node does not answer is not known to be approved: the listing is not quoted.

@@ -56,11 +56,11 @@ var noWordSelector = hexutil.Encode(crypto.Keccak256([]byte("NoWord()"))[:4])
 //
 // The fills go through the front's own named entry (swapSender, which the adapter calls on a listing the front names
 // no pool for, and which pays what its paid entry pays on any other). A listing with a
-// credit mode is quoted only where EFFICIENT_PROP_CREDIT_LISTINGS names it (listing:custodyBaseIn:custodyQuoteIn:
-// routeBaseIn:routeQuoteIn, comma separated): then each side's first size is filled, and its first routed size too
+// credit mode is quoted only where EFFICIENT_PROP_CREDIT_LISTINGS names it (the config's JSON list, as every fork
+// test takes it: forkFront): then each side's first size is filled, and its first routed size too
 // where the side steps from custody to the route, each paying the state's output; a side its pool fills no size of
 // (a route its pool's credit path leaves off) has no ladder, and the door refuses there. One not named is checked to
-// have no ladder and left out of the rest. EFFICIENT_PROP_LISTING_GAS names listings' own gas (listing:baseIn:quoteIn).
+// have no ladder and left out of the rest. EFFICIENT_PROP_LISTING_GAS names listings' own gas (the config's JSON list).
 //
 //	EFFICIENT_PROP_RPC=<fork> EFFICIENT_PROP_FRONT=<front> EFFICIENT_PROP_FACTORY=<door factory> \
 //	  EFFICIENT_PROP_CELL_CODEHASH=<the front's CELL_CODEHASH> EFFICIENT_PROP_SOURCES=<approved sources> \
@@ -236,11 +236,12 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 	t.Logf("%d listings read a print", prints)
 	require.Equal(t, wantPrints, prints, "listings read as reading a print")
 
-	// a map the chain has passed: replayed after its block is mined, it is not ahead of the head
+	// a map the chain has passed: replayed after its block is mined, it is not ahead of the head. It is read once a side
+	// has a ladder: ready lands blocks while it waits for one, and a map read before them is passed already
 	b.step("set")
+	b.ready(b.cfg, pools[0], -1)
 	replay := b.replay()
 	stale := b.config(front, factory, codehash, []string{replay.URL})
-	b.ready(b.cfg, pools[0], -1)
 	p, _ := b.refresh(stale, pools[0])
 	e := b.extra(p)
 	require.NotZero(t, len(e.ladders()[0])+len(e.ladders()[1]),
@@ -283,15 +284,6 @@ type builderFork struct {
 func (b *builderFork) config(front, factory, codehash string, urls []string) *Config {
 	f := forkFront(front, factory)
 	f.BaseTime, f.Layout, f.CellCodehash = "", LayoutBuilder, codehash
-	for _, s := range strings.FieldsFunc(os.Getenv("EFFICIENT_PROP_CREDIT_LISTINGS"), isComma) {
-		v := b.ints(s, 5)
-		f.CreditListings = append(f.CreditListings, CreditListing{Listing: uint32(v[0]), CustodyBaseIn: v[1],
-			CustodyQuoteIn: v[2], RouteBaseIn: v[3], RouteQuoteIn: v[4]})
-	}
-	for _, s := range strings.FieldsFunc(os.Getenv("EFFICIENT_PROP_LISTING_GAS"), isComma) {
-		v := b.ints(s, 3)
-		f.ListingGas = append(f.ListingGas, ListingGas{Listing: uint32(v[0]), BaseIn: v[1], QuoteIn: v[2]})
-	}
 	f.Titan = &titan.Config{URLs: urls, Timeout: 10 * time.Second}
 	chain := valueobject.ChainIDEthereum
 	if s := os.Getenv("EFFICIENT_PROP_CHAIN"); s != "" {
@@ -328,21 +320,6 @@ func (b *builderFork) step(args ...string) {
 	cmd := exec.CommandContext(b.ctx, b.stepper[0], append(b.stepper[1:], args...)...)
 	out, err := cmd.CombinedOutput()
 	require.NoError(b.t, err, "stepper %v: %s", args, out)
-}
-
-func isComma(r rune) bool { return r == ',' }
-
-// ints is s, n integers separated by colons.
-func (b *builderFork) ints(s string, n int) []int64 {
-	parts := strings.Split(s, ":")
-	require.Len(b.t, parts, n, "%q: want %d integers separated by colons", s, n)
-	out := make([]int64, n)
-	for i, x := range parts {
-		v, err := strconv.ParseInt(x, 10, 64)
-		require.NoError(b.t, err, s)
-		out[i] = v
-	}
-	return out
 }
 
 // static is p's static extra.
@@ -801,7 +778,10 @@ func TestForkBuilderMapsAFillsSwappedToItsDoor(t *testing.T) {
 	p := NewPoolFactory(cfg, b.client)
 	mapped, err := p.Decode(ctx, logs)
 	require.NoError(t, err)
-	doors := p.knownDoors(ctx, func(l learned) []string { return l.all[common.HexToAddress(front)] })
+	doors := p.learnedDoors(ctx, func(l learned) ([]string, bool) {
+		doors, ok := l.all[common.HexToAddress(front)]
+		return doors, ok
+	})
 	require.NotEmpty(t, doors, "the front has reserved no listing")
 	var fills int
 	for _, l := range logs {
@@ -824,4 +804,33 @@ func TestForkBuilderMapsAFillsSwappedToItsDoor(t *testing.T) {
 		t.Logf("block %d: Swapped logged by %s, sender (the door) %s, mapped to that door alone", at, emitter, sender)
 	}
 	require.NotZero(t, fills, "block %d holds no fill through a door of the front", at)
+}
+
+// TestForkReadersReadTheListingsView checks, with no fork, the two readers the fork tests ask the node through beside the
+// tracker's own (view and cellOf): on the package's fake node they answer the listing's doorView and its desk contract.
+func TestForkReadersReadTheListingsView(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	p := ethListed(t, n, ethConfig("http://127.0.0.1:1"))
+	b := &builderFork{forkRun: forkRun{t: t, ctx: context.Background(), client: n.client()}}
+	v := b.view(p)
+	require.Equal(t, p.Tokens[0].Address, hexutil.Encode(v.Token0[:]))
+	require.Equal(t, p.Tokens[1].Address, hexutil.Encode(v.Token1[:]))
+	require.NotZero(t, v.Desk)
+	require.Equal(t, testCellA, b.cellOf(p))
+}
+
+// TestBuilderForkConfigReadsItsEnvironment checks, with no node, that the builder fork tests' config takes a credit
+// listing and a listing's own gas from the environment in the form the other fork tests take them (the config's JSON
+// lists): a front whose listings all have a credit mode is quoted by TestForkBuilderFillsTheSampledQuote only so.
+func TestBuilderForkConfigReadsItsEnvironment(t *testing.T) {
+	const front, factory = "0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"
+	t.Setenv("EFFICIENT_PROP_IMPLEMENTATIONS", "0x3333333333333333333333333333333333333333")
+	t.Setenv("EFFICIENT_PROP_CREDIT_LISTINGS",
+		`[{"listing":1,"custodyBaseIn":200000,"custodyQuoteIn":210000,"routeBaseIn":900000,"routeQuoteIn":910000}]`)
+	t.Setenv("EFFICIENT_PROP_LISTING_GAS", `[{"listing":2,"baseIn":130000,"quoteIn":140000}]`)
+	b := &builderFork{forkRun: forkRun{t: t, ctx: context.Background()}}
+	cfg := b.config(front, factory, testCellHash.Hex(), []string{"http://127.0.0.1:1"})
+	require.Equal(t, []CreditListing{{Listing: 1, CustodyBaseIn: 200_000, CustodyQuoteIn: 210_000,
+		RouteBaseIn: 900_000, RouteQuoteIn: 910_000}}, cfg.Fronts[0].CreditListings)
+	require.Equal(t, []ListingGas{{Listing: 2, BaseIn: 130_000, QuoteIn: 140_000}}, cfg.Fronts[0].ListingGas)
 }

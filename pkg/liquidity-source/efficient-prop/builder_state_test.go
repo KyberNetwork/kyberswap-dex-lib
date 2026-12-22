@@ -6,10 +6,13 @@ import (
 	"errors"
 	"maps"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -340,6 +343,104 @@ func TestBuilderStateFetchBoundsAHangingHost(t *testing.T) {
 	}
 }
 
+// An answer of 4 MiB is read, and a longer one is a failed read of its url, logged as one, however it fills the bytes.
+func TestBuilderStateAnswerIsBounded(t *testing.T) {
+	const most = 4 << 20
+	n := builderNode(t, ethChain(), 1234)
+	for _, c := range []struct {
+		name       string
+		size, held int
+	}{{"the longest read", most, 1}, {"longer", most + 2, 0}} {
+		s := newStateServer(t)
+		s.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		s.m["pad"] = ""
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": s.m})
+		require.NoError(t, err)
+		// the server ends its body with a new line
+		s.m["pad"] = strings.Repeat("0", c.size-len(body)-1)
+		cfg := ethConfig(s.URL)
+		cfg.Fronts[0].Titan.Timeout = 5 * time.Second
+		tr := ethTracker(t, n, cfg, time.Now())
+		var mu sync.Mutex
+		var logged []string
+		tr.warn = func(_ string, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			logged = append(logged, err.Error())
+		}
+		answers := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		assert.Len(t, answers, c.held, c.name)
+		mu.Lock()
+		if c.held == 1 {
+			assert.Empty(t, logged, c.name)
+		} else {
+			assert.Equal(t, []string{"the answer is above 4194304 bytes"}, logged, c.name)
+		}
+		mu.Unlock()
+	}
+}
+
+// A url that answers with a redirect is a failed read, and what it names is never asked.
+func TestBuilderStateRedirectIsNotFollowed(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	named := newStateServer(t)
+	named.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+	asked := httptest.NewServer(http.RedirectHandler(named.URL, http.StatusTemporaryRedirect))
+	t.Cleanup(asked.Close)
+	cfg := ethConfig(asked.URL)
+	tr := ethTracker(t, n, cfg, time.Now())
+	logged := make(chan string, 1)
+	tr.warn = func(_ string, err error) { logged <- err.Error() }
+	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	assert.Zero(t, named.hits.Load(), "the host the redirect names")
+	select {
+	case text := <-logged:
+		assert.Contains(t, text, "307")
+	default:
+		assert.Fail(t, "the redirect is not logged")
+	}
+}
+
+// manySlots is a /state result of n venues that write nothing, each in a slot of its own where apart.
+func manySlots(n int, apart bool) map[string]any {
+	venues := make([]any, n)
+	for k := range venues {
+		slot := 1
+		if apart {
+			slot += k
+		}
+		venues[k] = map[string]any{"blockNumber": "0x4d3", "slot": slot, "stateOverride": map[string]any{}}
+	}
+	return map[string]any{"venues": venues}
+}
+
+// An answer of many venues holds the front's lock for the timeout at most, and is read in a time that grows with its
+// length, not with its square: as many venues in a slot each take a few times what they take in one slot.
+func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
+	const n = 60_000
+	nd := builderNode(t, ethChain(), 1234)
+	s := newStateServer(t)
+	s.m = manySlots(n, true)
+	cfg := ethConfig(s.URL)
+	cfg.Fronts[0].Titan.Timeout = 600 * time.Millisecond
+	tr := ethTracker(t, nd, cfg, time.Now())
+	start := time.Now()
+	tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	assert.Less(t, time.Since(start), 600*time.Millisecond+time.Second, "the front's lock")
+
+	took := func(apart bool, blocks int) time.Duration {
+		result := rawMap(t, manySlots(n, apart))
+		start := time.Now()
+		answers, skipped := parseAnswers(0, result)
+		elapsed := time.Since(start)
+		assert.Len(t, answers, blocks)
+		assert.Empty(t, skipped)
+		return elapsed
+	}
+	together, apart := took(false, 1), took(true, n)
+	assert.Less(t, apart, 12*together, "a slot each, against one slot")
+}
+
 // A /state url that fails is logged, at most once a minute per url, its key-bearing parts (userinfo and query) left
 // out of every field, the error's text included; a url whose call the merge window cancels has not failed and is not
 // logged, nor is a url that answers. The listing is still read from the answers that came.
@@ -401,6 +502,58 @@ func TestBuilderLimitsTheFailedURLLogPerURL(t *testing.T) {
 	assert.Equal(t, map[string]int{"http://a/v1/1/state": 1, "http://b/v1/1/state": 2}, logged, "a minute on")
 }
 
+// A failed call's error carries the page its url answered: the log shows the start of it, its urls keyless.
+func TestBuilderLogsTheStartOfALongError(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	page := "http://keyuser:keypass@host.example/state?key=SECRETKEY " + strings.Repeat("\u20ac", 1<<20)
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, page, http.StatusBadGateway)
+	}))
+	t.Cleanup(failing.Close)
+	cfg := ethConfig(failing.URL)
+	tr := ethTracker(t, n, cfg, time.Now())
+	logged := make(chan error, 1)
+	tr.warn = func(url string, err error) {
+		keyless(t, url, err)
+		logged <- err
+	}
+	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	require.Len(t, logged, 1)
+	text := (<-logged).Error()
+	assert.True(t, strings.HasPrefix(text, "502 Bad Gateway: http://host.example/state \u20ac"), "%.80s", text)
+	assert.LessOrEqual(t, len(text), 515)
+	assert.True(t, utf8.ValidString(text))
+	assert.Equal(t, "short", shownError(errors.New("short")).Error())
+}
+
+// A failed call's error quotes its url, and net/http writes the user name there decoded where a password is set:
+// whatever stands before the key, the log leaves the key out.
+func TestBuilderLogsAFailedCallOfAnOddURLWithoutItsKey(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	dead := newStateServer(t)
+	dead.Close()
+	host := strings.TrimPrefix(dead.URL, "http://")
+	for name, url := range map[string]string{
+		"a quote before the key":   "http://" + host + "/v1/1/state?tag='a'&key=SECRETKEY",
+		"a quote in the user name": "http://a'keyuser:keypass@" + host + "/v1/1/state?key=SECRETKEY",
+		"a %27 in the user name":   "http://a%27keyuser:keypass@" + host + "/v1/1/state?key=SECRETKEY",
+		"a space in the user name": "http://a%20keyuser:keypass@" + host + "/v1/1/state?key=SECRETKEY",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := ethConfig(url)
+			tr := ethTracker(t, n, cfg, time.Now())
+			logged := make(chan error, 1)
+			tr.warn = func(url string, err error) {
+				keyless(t, url, err)
+				logged <- err
+			}
+			assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+			require.Len(t, logged, 1)
+			assert.Contains(t, (<-logged).Error(), "Post ", "the failed call's error")
+		})
+	}
+}
+
 // keyless fails t where a logged url or error names a key-bearing part of the tests' urls: their username, password or
 // query.
 func keyless(t *testing.T, url string, err error) {
@@ -411,35 +564,12 @@ func keyless(t *testing.T, url string, err error) {
 	}
 }
 
-// A /state url that does not dial (one that does not parse, or a websocket url that does not connect) is logged by the
-// tracker as it starts, its userinfo and query left out of the url and of the error, and left out of the reads; the
-// urls that dial are read.
-func TestBuilderLogsAURLThatDoesNotDialWithoutItsKey(t *testing.T) {
-	chain := ethChain()
-	n := builderNode(t, chain, 1234)
-	good := newStateServer(t)
-	good.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	dead := newStateServer(t)
-	dead.Close()
-	unparsed := "http://keyuser:keypass@127.0.0.1:port/v1/1/state?key=SECRETKEY"
-	unreached := strings.Replace(dead.URL, "http://", "ws://keyuser:keypass@", 1) + "/v1/1/state?key=SECRETKEY"
-	cfg := ethConfig(good.URL)
-	cfg.Fronts[0].Titan.URLs = []string{unparsed, unreached, good.URL}
-	var logged []string
-	tr, err := newPoolTracker(cfg, n.client(), func(url string, err error) {
-		require.Error(t, err)
-		t.Logf("logged url=%s error=%v", url, err)
-		keyless(t, url, err)
-		logged = append(logged, url)
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"<a /state url that does not parse>",
-		"ws://" + strings.TrimPrefix(dead.URL, "http://") + "/v1/1/state"}, logged)
-	require.Len(t, tr.titan[cfg.Fronts[0].Address], 1, "the url that dialled")
-	tr.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
-	got, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
-	require.NoError(t, err)
-	assert.NotEmpty(t, extraOf(t, got).Ladders[0], "read from the url that dialled")
+// The tracker does not start on a /state url that does not parse, and its error does not name the url's key.
+func TestBuilderRefusesAURLThatDoesNotParseWithoutItsKey(t *testing.T) {
+	cfg := ethConfig("http://keyuser:keypass@127.0.0.1:port/v1/1/state?key=SECRETKEY")
+	_, err := NewPoolTracker(cfg, nil)
+	require.ErrorIs(t, err, ErrInvalidConfig)
+	keyless(t, "", err)
 }
 
 // Only the target block: a map is read only where its block is the head's next. One further ahead (a node a block or
@@ -512,13 +642,11 @@ func TestBuilderQuotesOnlyTheNextSlot(t *testing.T) {
 	p := ethListed(t, n, cfg)
 	for _, later := range []uint64{2, 3, 6} {
 		st.set(head+later, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-		before := len(n.calls())
-		got := ethTrack(t, n, cfg, p)
+		before, now := len(n.calls()), slotTime(head)+3
+		got, next := ethRead(t, n, cfg, p, now)
 		unserved(t, got, "a slot later than the head's next")
 		assert.Empty(t, quotesAfter(n, before), "slot +%d: no door asked", later)
-		now := slotTime(head) + 3
-		assert.Equal(t, int64(now+1), ethTracker(t, n, cfg, time.Unix(int64(now), 0)).NextUpdateAt(got),
-			"slot +%d: the next refresh a second on, no back-off", later)
+		assert.Equal(t, int64(now+1), next, "slot +%d: the next refresh a second on, no back-off", later)
 	}
 
 	// the next poll's answer names the head's next slot: quoted, valid to its second less the allowance
@@ -725,10 +853,123 @@ func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 	got, err := tr.GetNewPoolState(context.Background(), bp, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
 	assert.True(t, extraOf(t, got).Idle)
-	assert.Equal(t, got.Timestamp+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(got))
+	assert.Equal(t, max(got.Timestamp, extraOf(t, got).ReadAt)+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(got))
 	quoted := track(t, bn, bp)
 	assert.False(t, extraOf(t, quoted).Idle)
-	assert.Equal(t, quoted.Timestamp+int64(refreshEvery/time.Second), tr.NextUpdateAt(quoted))
+	assert.Equal(t, max(quoted.Timestamp, extraOf(t, quoted).ReadAt)+int64(refreshEvery/time.Second),
+		tr.NextUpdateAt(quoted))
+}
+
+// A listing charged by its class whose maker's update for the head's next block is not up yet is not idle: its refresh is
+// due as any other's. The version of its pool's code, which its class figure is keyed on, is not read until an answer
+// covers it. One whose class has no figure is idle all the same, covered or not.
+func TestAListingChargedByItsClassWaitsForItsUpdateAsAnyOther(t *testing.T) {
+	key := classGasKey{chainID: ethConfig("").ChainID, poolCodeVersion: poolCodeVersionCurrent}
+	saved := classGasByChainVersion[key]
+	t.Cleanup(func() { classGasByChainVersion[key] = saved })
+	for _, c := range []struct {
+		name    string
+		figures chainClassGas
+		covered bool
+		idle    bool
+	}{
+		{"measured, covered", chainClassGas{hookBaseIn: 1, hookQuoteIn: 1, pastBaseIn: 1, pastQuoteIn: 1}, true, false},
+		{"measured, waiting", chainClassGas{hookBaseIn: 1, hookQuoteIn: 1, pastBaseIn: 1, pastQuoteIn: 1}, false, false},
+		{"not measured, covered", chainClassGas{}, true, true},
+		{"not measured, waiting", chainClassGas{}, false, true},
+	} {
+		classGasByChainVersion[key] = c.figures
+		n := builderNode(t, ethChain(), 1234)
+		st := newStateServer(t)
+		st.set(slotAfter(n.time), 1235, nil)
+		if c.covered {
+			st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		}
+		cfg := ethConfig(st.URL)
+		cfg.Fronts[0].ListingGas = nil
+		now := time.Unix(int64(n.time)+3, 0)
+		tr := ethTracker(t, n, cfg, now)
+		got, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		e, every := extraOf(t, got), refreshEvery
+		if c.idle {
+			every = idleRefreshEvery
+		}
+		assert.Equal(t, c.covered && !c.idle, len(e.Ladders[0]) > 0, "%s: quoted", c.name)
+		assert.Equal(t, c.idle, e.Idle, "%s: idle", c.name)
+		assert.Equal(t, now.Add(every).Unix(), tr.NextUpdateAt(got), "%s: next refresh", c.name)
+	}
+}
+
+// A service may ask NextUpdateAt once, after a refresh, or again and again of the state it holds. A state read through
+// /state names one second to both, counted from its own read, so it falls due whichever the service does.
+func TestBuilderScheduleIsTheStatesOwn(t *testing.T) {
+	now := uint64(time.Now().Unix())
+	eth, bnb := ethChain(), bnbChain()
+	for _, c := range []struct {
+		name        string
+		n           *node
+		cfg         func(url string) *Config
+		slot        uint64
+		quoted, set int64
+	}{
+		{"Ethereum", builderNode(t, eth, 1234), ethConfig, 0, 1, 5},
+		{"BNB Chain", bnbNode(t, bnb, 1234, now*1000+100, true, nil), bnbConfig, 1235, 0, 5},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st, slot, read := newStateServer(t), c.slot, now
+			if slot == 0 {
+				slot, read = slotAfter(c.n.time), c.n.time+1
+			}
+			st.set(slot, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+			cfg := c.cfg(st.URL)
+			p := ethListed(t, c.n, cfg)
+			due := func(cfg *Config, in int64, state string) Extra {
+				t.Helper()
+				got, _ := ethRead(t, c.n, cfg, p, read)
+				for _, later := range []int64{0, 1, 5, 60} {
+					asked := ethTracker(t, c.n, cfg, time.Unix(int64(read)+later, 0)).NextUpdateAt(got)
+					assert.Equal(t, int64(read)+in, asked, "%s, asked %d s after its read", state, later)
+				}
+				return extraOf(t, got)
+			}
+			require.NotEmpty(t, due(cfg, c.quoted, "quoted").Ladders[0])
+			unapproved := c.cfg(st.URL)
+			unapproved.ApprovedDesks = nil
+			require.True(t, due(unapproved, c.set, "idle").Idle)
+			st.set(slot, 1235, nil)
+			waiting := due(cfg, c.quoted, "waiting on its next block's answer")
+			require.True(t, len(waiting.Ladders[0]) == 0 && !waiting.Idle)
+		})
+	}
+}
+
+// A refresh that finds the head and the answer it priced already, or a node a block behind, hands on the state that
+// stands as read now, so its next refresh is a second on again and not at once.
+func TestBuilderStateThatStandsKeepsItsPace(t *testing.T) {
+	r := newHeadRig(t)
+	r.now = time.Unix(int64(r.n.time)+1, 0)
+	r.answer(0, 1)
+	r.refresh()
+	first := r.p
+	require.NotEmpty(t, extraOf(t, first).Ladders[0])
+	require.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p))
+	stands := func(msg string) {
+		t.Helper()
+		assert.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p), msg)
+		assert.Equal(t, extraOf(t, first).Ladders, extraOf(t, r.p).Ladders, msg)
+		assert.Equal(t, first.Timestamp, r.p.Timestamp, msg)
+		assert.Equal(t, first.BlockNumber, r.p.BlockNumber, msg)
+	}
+
+	r.now = r.now.Add(time.Second)
+	assert.Zero(t, r.refresh()["eth_call"], "nothing read again")
+	stands("the same head and answer")
+
+	r.now = r.now.Add(time.Second)
+	r.n.block, r.n.time = 1233, r.n.time-slotSeconds
+	r.refresh()
+	stands("a node a block behind")
 }
 
 // A refresh of one quoted listing that reads a price source, on Ethereum, costs the node a fixed number of requests:
@@ -766,7 +1007,8 @@ func TestBuilderRefreshNodeLoad(t *testing.T) {
 
 // A top-level member of a /state answer that is not an object (the builder's `timestamp` number, a string, an array,
 // null), or an object naming no stateOverride, is passed over and costs the answer nothing: the listing is still
-// covered. An object whose stateOverride cannot be read whole still makes the answer malformed.
+// covered. So is an object whose stateOverride is no object, which names no account. One that writes the listing's desk
+// contract and cannot be read leaves it uncovered.
 func TestBuilderPassesOverTopLevelMembersThatAreNoEntry(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -778,7 +1020,7 @@ func TestBuilderPassesOverTopLevelMembersThatAreNoEntry(t *testing.T) {
 		{"an array", []any{1, 2}, true},
 		{"null", nil, true},
 		{"an object with no stateOverride", map[string]any{"other": 1}, true},
-		{"a stateOverride that is broken", map[string]any{"stateOverride": "x"}, false},
+		{"a stateOverride that is broken", map[string]any{"stateOverride": "x"}, true},
 		{"a stateOverride account that is broken", map[string]any{"stateOverride": map[string]any{
 			testCellA.Hex(): map[string]any{"stateDiff": map[string]string{}, "nonce": 1}}}, false},
 	} {
@@ -795,6 +1037,38 @@ func TestBuilderPassesOverTopLevelMembersThatAreNoEntry(t *testing.T) {
 			assert.NotEmpty(t, extraOf(t, got).Ladders[0], c.name)
 		} else {
 			unserved(t, got, c.name)
+		}
+	}
+}
+
+// A top-level member of the entries' shape that stands under an address and is no object is an entry that cannot be read:
+// what is lost may be that account's. Under the listing's desk contract the answer leaves it unquoted, though another
+// entry writes its update whole. Under another address, or a name that is no address, it costs nothing.
+func TestAMemberUnderAnAddressThatIsNoObjectCannotBeRead(t *testing.T) {
+	stranger := common.HexToAddress("0x9999999999999999999999999999999999999999")
+	for name, member := range map[string]any{"null": nil, "a string": "x", "a number": 7, "a list": []any{1, 2}} {
+		for _, c := range []struct {
+			key     string
+			covered bool
+		}{
+			{testCellA.Hex(), false},
+			{strings.ToLower(testCellA.Hex()), false},
+			{stranger.Hex(), true},
+			{"timestamp", true},
+		} {
+			n := builderNode(t, ethChain(), 1234)
+			st := newStateServer(t)
+			st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+			st.mu.Lock()
+			st.m[c.key] = member
+			st.mu.Unlock()
+			cfg := ethConfig(st.URL)
+			got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+			if c.covered {
+				assert.NotEmpty(t, extraOf(t, got).Ladders[0], "%s under %s", name, c.key)
+			} else {
+				unserved(t, got, name+" under "+c.key)
+			}
 		}
 	}
 }
@@ -1084,6 +1358,59 @@ func TestBuilderListingNoAnswerCoversReadsTheFactsAlone(t *testing.T) {
 	assert.True(t, extraOf(t, r.p).Idle, "its desk not approved: idle")
 }
 
+// A storage read the node refuses is no fact of the head. The refresh that meets it quotes nothing, and the next one at
+// the same head, under the same answer, asks again and quotes the listing: with nothing known of it, and with its
+// binding known from an earlier head, where its words are asked ahead.
+func TestBuilderAsksARefusedReadAgainAtTheSameHead(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		slot  common.Hash
+		known bool
+	}{
+		{"the desk word", common.BigToHash(big.NewInt(deskWordSlot)), false},
+		{"the desk word, asked ahead", common.BigToHash(big.NewInt(deskWordSlot)), true},
+		{"the source ids", sourceIdsSlot(1), false},
+		{"a source's entry", sourceSlot(printIDs[1]), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newHeadRig(t)
+			r.answer(0, 1)
+			if c.known {
+				r.refresh()
+				require.NotEmpty(t, extraOf(t, r.p).Ladders[0])
+				r.newHead()
+			}
+			r.n.refuseSlot = c.slot
+			r.refresh()
+			unserved(t, r.p, "the read refused")
+			r.n.refuseSlot = common.Hash{}
+			r.refresh()
+			assert.NotEmpty(t, extraOf(t, r.p).Ladders[0], "the read answered, at the same head")
+			d := r.refresh()
+			assert.Equal(t, map[string]int{"eth_call": 0, "eth_getStorageAt": 0, "eth_getBlockByNumber": 1}, d,
+				"every read answered: held")
+		})
+	}
+}
+
+// On a builder chain a node a block behind finds no answer for its own next block: the state the newer head gave stands,
+// for maxAge after its target block's second and no longer.
+func TestBuilderKeepsANewerStateOverAnOlderBlock(t *testing.T) {
+	r := newHeadRig(t)
+	r.now = time.Unix(int64(r.n.time)+1, 0)
+	r.answer(0, 1)
+	r.refresh()
+	good, head := r.p, r.n.time
+	require.NotEmpty(t, extraOf(t, good).Ladders[0])
+
+	r.n.block, r.n.time = 1233, head-slotSeconds
+	r.refresh()
+	assert.Equal(t, good, r.p, "a block behind")
+	r.now = time.Unix(good.Timestamp, 0).Add(maxAge + time.Second)
+	r.refresh()
+	assert.Equal(t, uint64(1233), r.p.BlockNumber, "past maxAge: read at the head the node has")
+}
+
 // A listing whose pair slot moved between two heads is read again at the new one: the facts asked ahead under the
 // earlier binding are not taken, and the listing is quoted from its new slot.
 func TestBuilderFactsReadAgainWhereTheBindingMoved(t *testing.T) {
@@ -1218,9 +1545,40 @@ func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 	}
 }
 
+// A listing that reads a print needs its price contract whole: where that account cannot be read, the listing is not
+// quoted on the desk's update alone; where the unread account is another's, it is.
+func TestBuilderNeedsAPrintsAccountRead(t *testing.T) {
+	pc := create3Child(testFront, 9)
+	for _, c := range []struct {
+		name   string
+		bad    common.Address
+		quoted bool
+	}{
+		{"the price contract", pc, false},
+		{"another account", common.HexToAddress("0x9999999999999999999999999999999999999999"), true},
+	} {
+		chain := printChain(false, false)
+		n := builderNode(t, chain, 1234)
+		st := newStateServer(t)
+		st.setEntries(slotAfter(n.time), 1235,
+			map[string]stateEntry{"a": {testCellA: cellSlots(1235, false, 0), pc: printSlots}})
+		st.mu.Lock()
+		st.m["b"] = rawEntry(c.bad, printSlots, 1)
+		st.mu.Unlock()
+		cfg := printConfig(st.URL)
+		got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+		if c.quoted {
+			assert.NotEmpty(t, extraOf(t, got).Ladders[0], c.name)
+		} else {
+			unserved(t, got, c.name)
+		}
+	}
+}
+
 // An omitted balance or nonce stays omitted in the OverrideAccount (never turned into a non-nil 0x0 balance override);
 // merging two entries with omitted balance agrees without panicking; omitted vs explicit 0x0 splits cleanly; and any
-// invalid hex or invalid address marks the answer malformed rather than silently decoding as zero.
+// invalid hex or invalid address leaves the account unread rather than silently decoding as zero, and the answer's other
+// accounts whole.
 func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 	slotKey := quoteKey(0).Hex()
 	slotVal := common.BigToHash(deskSlot0(1235, false)).Hex()
@@ -1239,7 +1597,7 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 				testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
 			}},
 		}))
-		require.False(t, a.malformed)
+		require.True(t, a.whole(testCellA))
 		acct, ok := a.accounts[testCellA]
 		require.True(t, ok)
 		assert.Nil(t, acct.Balance, "omitted balance must stay nil")
@@ -1261,7 +1619,7 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 				},
 			}},
 		}))
-		require.False(t, a.malformed)
+		require.True(t, a.whole(testCellA))
 		acct, ok := a.accounts[testCellA]
 		require.True(t, ok)
 		require.NotNil(t, acct.Balance)
@@ -1276,7 +1634,6 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 			testCellA.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}},
 		}}
 		a := parseAnswer(0, rawOf(map[string]any{"blockNumber": "0x4d3", "a": entry, "b": entry}))
-		require.False(t, a.malformed)
 		assert.True(t, a.whole(testCellA))
 		assert.Nil(t, a.accounts[testCellA].Balance)
 	})
@@ -1291,7 +1648,6 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 				testCellA.Hex(): map[string]any{"balance": "0x0", "stateDiff": map[string]string{slotKey: slotVal}},
 			}},
 		}))
-		require.False(t, a.malformed)
 		require.NotNil(t, a.split[testCellA])
 		assert.True(t, a.split[testCellA].account)
 		assert.Nil(t, a.accounts[testCellA].Balance)
@@ -1307,7 +1663,6 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 				testCellA.Hex(): map[string]any{"nonce": "0x0", "stateDiff": map[string]string{slotKey: slotVal}},
 			}},
 		}))
-		require.False(t, a.malformed)
 		require.NotNil(t, a.split[testCellA])
 		assert.True(t, a.split[testCellA].account)
 		assert.Zero(t, a.accounts[testCellA].Nonce)
@@ -1342,9 +1697,11 @@ func TestParseAnswerOmittedFieldsAndInvalidHex(t *testing.T) {
 			a := parseAnswer(0, rawOf(map[string]any{
 				"blockNumber": "0x4d3",
 				"entry":       map[string]any{"stateOverride": tc.so},
+				"other": map[string]any{"stateOverride": map[string]any{
+					testCellB.Hex(): map[string]any{"stateDiff": map[string]string{slotKey: slotVal}}}},
 			}))
-			assert.True(t, a.malformed, "invalid input must mark answer malformed")
-			assert.False(t, a.whole(testCellA), "malformed answer must not report account whole")
+			assert.False(t, a.whole(testCellA), "an unread account is not whole")
+			assert.True(t, a.whole(testCellB), "the answer's other accounts are")
 		})
 	}
 }

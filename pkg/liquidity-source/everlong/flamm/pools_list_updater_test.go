@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
@@ -19,8 +17,7 @@ func TestListerListsEveryConfiguredFactorysPoolsOnce(t *testing.T) {
 	w := testWorld()
 	two := func(f string) *fakePool {
 		return &fakePool{factory: common.HexToAddress(f), listed: true,
-			tokens: []tokenConfig{tokenCfg(usdc, 6), tokenCfg(usdt, 6)},
-			hook:   common.HexToAddress(hookA), laneConfig: new(big.Int)}
+			tokens: []tokenConfig{tokenCfg(usdc, 6), tokenCfg(usdt, 6)}}
 	}
 	pY, pZ := common.HexToAddress("0xa2"), common.HexToAddress("0xa3")
 	w.add(pY, two(factoryB))
@@ -91,100 +88,4 @@ func TestListerListsTheOtherFactoriesWhenOneDoesNotRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, pools)
 	require.JSONEq(t, string(md), string(md2), "the cursor is kept")
-}
-
-// The lister selects pools by their own swap hook (hooks().hook) and cheap-lane state (lane()): only pools whose swap
-// hook is a supported automated hook family (not a front, not listed as a front by the Factory, cheap lane off) are
-// listed. Front pools (even pricing no pairs, with lane off), unknown/zero hooks, cheap-lane pools, and pools whose
-// hook/lane/code read fails are not listed (fail closed), without stopping healthy automated-hook pools from listing.
-func TestListerSelectsPoolsByAutomatedSwapHook(t *testing.T) {
-	w := newWorld()
-	autoHook := common.HexToAddress(hookA)
-	frontProxy := common.HexToAddress("0x0000000000000000000000000000000000000f01")
-	frontBare := common.HexToAddress("0x0000000000000000000000000000000000000f02")
-	frontListedAutoCode := common.HexToAddress("0x0000000000000000000000000000000000000f03")
-	unknownHook := common.HexToAddress("0x0000000000000000000000000000000000000f04")
-	codeErrHook := common.HexToAddress("0x0000000000000000000000000000000000000f05")
-	frontCode := []byte{0x60, 0x01, 0x60, 0x03}
-
-	w.hook(autoHook, hookCode(0))
-	w.code[frontProxy], w.impl[frontProxy] = fakeProxyCode(), autoHook
-	w.hook(frontBare, frontCode)
-	w.hook(frontListedAutoCode, hookCode(0x11))
-	w.fronts[frontListedAutoCode] = true
-	w.code[unknownHook] = []byte{0x60, 0x99}
-	w.hook(codeErrHook, hookCode(0x22))
-
-	mkPool := func(hook common.Address) *fakePool {
-		return &fakePool{
-			factory:    common.HexToAddress(factoryA),
-			listed:     true,
-			tokens:     []tokenConfig{tokenCfg(cbBTC, 8), tokenCfg(usdc, 6)},
-			tradable:   new(big.Int), // front prices none of its pairs
-			hook:       hook,
-			pairMask:   new(big.Int),
-			laneConfig: new(big.Int),
-		}
-	}
-
-	pAuto := common.HexToAddress("0x0000000000000000000000000000000000000101")
-	pFrontProxy := common.HexToAddress("0x0000000000000000000000000000000000000102")
-	pFrontBare := common.HexToAddress("0x0000000000000000000000000000000000000103")
-	pFrontListed := common.HexToAddress("0x0000000000000000000000000000000000000104")
-	pLaneOn := common.HexToAddress("0x0000000000000000000000000000000000000105")
-	pUnknown := common.HexToAddress("0x0000000000000000000000000000000000000106")
-	pZeroHook := common.HexToAddress("0x0000000000000000000000000000000000000107")
-	pNoHooks := common.HexToAddress("0x0000000000000000000000000000000000000108")
-	pNoLane := common.HexToAddress("0x0000000000000000000000000000000000000109")
-	pCodeErr := common.HexToAddress("0x000000000000000000000000000000000000010a")
-
-	w.add(pAuto, mkPool(autoHook))
-	w.add(pFrontProxy, mkPool(frontProxy))
-	w.add(pFrontBare, mkPool(frontBare))
-	w.add(pFrontListed, mkPool(frontListedAutoCode))
-	lanePool := mkPool(autoHook)
-	lanePool.laneConfig = new(big.Int).Lsh(big.NewInt(1), laneVersionShift)
-	w.add(pLaneOn, lanePool)
-	w.add(pUnknown, mkPool(unknownHook))
-	w.add(pZeroHook, mkPool(common.Address{}))
-	noHooksPool := mkPool(autoHook)
-	noHooksPool.noHooks = true
-	w.add(pNoHooks, noHooksPool)
-	noLanePool := mkPool(autoHook)
-	noLanePool.laneConfig = nil
-	w.add(pNoLane, noLanePool)
-	w.add(pCodeErr, mkPool(codeErrHook))
-
-	cfg := testConfig()
-	cfg.HookFamilies = append(cfg.HookFamilies, HookFamily{
-		Name:     "front",
-		CodeHash: crypto.Keccak256Hash(frontCode).Hex(),
-		Front:    true,
-	})
-	n := newNode(t, testBlk, w.respond, w.codeAt)
-	n.codeError = func(a common.Address) map[string]any {
-		if a == codeErrHook {
-			return map[string]any{"code": -32000, "message": "failed to read hook code"}
-		}
-		return nil
-	}
-
-	u := NewPoolsListUpdater(cfg, n.client())
-	pools, md, err := u.GetNewPools(context.Background(), nil)
-	require.NoError(t, err)
-	require.Equal(t, []string{hexutil.Encode(pAuto[:])},
-		lo.Map(pools, func(p entity.Pool, _ int) string { return p.Address }),
-		"only the automated-hook pool is listed; front, cheap-lane, unknown, and failed-read pools are excluded")
-
-	var cur Metadata
-	require.NoError(t, json.Unmarshal(md, &cur))
-	require.Equal(t, map[string]int{hexutil.Encode(pAuto[:]): 2}, cur.Pools,
-		"skipped and failed pools must not be marked listed in the cursor")
-
-	// Once pNoHooks's hooks() read recovers, the next poll lists it without re-listing pAuto.
-	noHooksPool.noHooks = false
-	again, _, err := u.GetNewPools(context.Background(), md)
-	require.NoError(t, err)
-	require.Equal(t, []string{hexutil.Encode(pNoHooks[:])},
-		lo.Map(again, func(p entity.Pool, _ int) string { return p.Address }))
 }

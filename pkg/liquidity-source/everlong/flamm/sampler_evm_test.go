@@ -38,8 +38,8 @@ import (
 // FlammSampler's and MaxOfTwoPool's code, pinned over the decoded runtime and over the source: a rebuild that moves a
 // byte, or a source edit left unbuilt, fails here. testdata/build_sampler.py builds both; --check verifies them.
 const (
-	samplerRuntimeKeccak  = "0xbbdf94edbd91824346d073adae889ff0e173649ad0a6235549b77c788b70c918"
-	samplerSourceKeccak   = "0x28a7ecd1865a0aaf95cdd0e37e8c5d6a89ee3dba7c8012f4c1b0aeb3741b1162"
+	samplerRuntimeKeccak  = "0xdef8a5c6daa5ac664aff33e93625b8ef24d0b23fd041eb57193d3da960212ac5"
+	samplerSourceKeccak   = "0xcf941e0e26687c978ca84ff807257393e5008bb1ce0e08bf9f0a5b6543e6e5fd"
 	maxOfTwoRuntimeKeccak = "0xe9b47028abbbbde6b37871b0bc7383dcd45447c40f072dbd271019abbb678941"
 	maxOfTwoSourceKeccak  = "0xed86138a409c1fa6cd6ddadc3f6e526b3709b563ffb8fdcffcd99c1657175d3c"
 )
@@ -902,7 +902,7 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 		require.Zero(t, word(words, 3).Cmp(big.NewInt(int64(k))), "word 3 is 1 on a buy")
 		require.Equal(t, base.at(m2Band).Uint64(), w.BandWad)
 		require.Equal(t, requestOf(words),
-			pairWords{band: word(words, 10), usdIn: w.UsdIn, usdOut: w.UsdOut, legs: w.Legs, read: true})
+			pairWords{band: word(words, 10), usdIn: w.UsdIn, usdOut: w.UsdOut, legs: w.Legs})
 		require.Zero(t, w.CurveFeeWad.Sign(), "two labels: no curve fee")
 		require.Empty(t, callsOf(frames, quotePairSelector, sale))
 		lev := callsOf(frames, levStateSelector, sale)
@@ -976,15 +976,10 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 	require.Zero(t, aboveOf(topOf(t, buy, last.Ask)).Cmp(last.Ask), "at used + (used >> 10) + 1 of the top")
 	t.Logf("the probe above on the buy: %s", last.Ask)
 
-	// a buy whose leverage wins only on dust carries no tier label past it: its request is read alone, at its lowest
-	// probe that counts, for its band, USD words and legs, with no curve fee and no levState
+	// a buy whose leverage wins only on dust reads nothing
 	a, frames = run(base.with(m2Buy+rtLevR, 7_000, m2Buy+rtLevX, 5_000_000))
-	require.Equal(t, base.at(m2Band).Uint64(), a.Walks[1].BandWad)
-	require.Len(t, callsOf(frames, pairRequestSelector, false), 1)
-	require.Empty(t, callsOf(frames, quotePairSelector, false))
-	require.Empty(t, callsOf(frames, levStateSelector, false))
-	require.Zero(t, a.Walks[1].CurveFeeWad.Sign())
-	require.Zero(t, a.Walks[1].BidWad.Sign())
+	require.Zero(t, a.Walks[1].BandWad)
+	require.Empty(t, callsOf(frames, pairRequestSelector, false))
 	require.NotZero(t, a.Walks[0].BandWad)
 }
 

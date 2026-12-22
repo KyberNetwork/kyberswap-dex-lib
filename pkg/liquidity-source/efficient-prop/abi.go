@@ -23,6 +23,9 @@ var (
 	cellABI     = mustABI(cellJSON)
 	baseTimeABI = mustABI([]byte(`[{"type":"function","name":"timestampMs","stateMutability":"view","inputs":[],` +
 		`"outputs":[{"name":"","type":"uint256"}]}]`))
+	// arbSysABI reads the chain's own block number on an Arbitrum chain (arbitrumChains)
+	arbSysABI = mustABI([]byte(`[{"type":"function","name":"arbBlockNumber","stateMutability":"view","inputs":[],` +
+		`"outputs":[{"name":"","type":"uint256"}]}]`))
 	// laneABI is a stored price lane's hold, how long it holds a replaced print on the fronts' clock, ms, and its
 	// post's log: the number of feeds a post stored, none where it was a no-op
 	laneABI = mustABI([]byte(`[{"type":"function","name":"HOLD_MS","stateMutability":"view","inputs":[],` +

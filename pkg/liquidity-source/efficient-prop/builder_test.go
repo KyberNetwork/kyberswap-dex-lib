@@ -231,6 +231,15 @@ func ethTrack(t *testing.T, n *node, cfg *Config, p entity.Pool) entity.Pool {
 	return got
 }
 
+// ethRead is p refreshed at the wall clock's second now, and the second its next refresh is asked for.
+func ethRead(t *testing.T, n *node, cfg *Config, p entity.Pool, now uint64) (entity.Pool, int64) {
+	t.Helper()
+	tr := ethTracker(t, n, cfg, time.Unix(int64(now), 0))
+	got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	return got, tr.NextUpdateAt(got)
+}
+
 // quotesAfter is the door quotes the node answered after its first k calls.
 func quotesAfter(n *node, k int) []sent {
 	var out []sent
@@ -539,15 +548,15 @@ func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
 	e := extraOf(t, got)
 	require.Equal(t, target-1, e.ValidUntil)
 
-	at := func(now uint64, q entity.Pool) int64 {
-		return ethTracker(t, n, cfg, time.Unix(int64(now), 0)).NextUpdateAt(q)
+	at := func(now uint64) int64 {
+		_, next := ethRead(t, n, cfg, p, now)
+		return next
 	}
-	assert.Equal(t, int64(target-4), at(target-5, got), "a second from now")
-	assert.Equal(t, int64(target-1), at(target-1, got), "no later than validUntil")
-	assert.Equal(t, int64(target+3), at(target+3, got), "a state past its validUntil: now")
-	unquoted := got
-	unquoted.Extra = `{"builder":true}`
-	assert.Equal(t, int64(target+8), at(target+7, unquoted), "no ladder: a second from now")
+	assert.Equal(t, int64(target-4), at(target-5), "a second from its read")
+	assert.Equal(t, int64(target-1), at(target-1), "no later than validUntil")
+	assert.Equal(t, int64(target+3), at(target+3), "read past its validUntil: at once")
+	st.set(slot, 1235, nil)
+	assert.Equal(t, int64(target+8), at(target+7), "no ladder: a second from its read")
 
 	// the head moves on, and the map with it
 	n.block, n.time = 1235, target
@@ -830,7 +839,7 @@ func swappedLog(t *testing.T, emitter, sender common.Address) types.Log {
 // On a builder build the filling listing's quote contract logs the fill's one Swapped and no door does. The parser
 // maps it to the door it names its sender where that door's listing is one the contract holds; a fill through the
 // front's own entries, whose sender is no door, maps to every listing of the contract, as LaneFill does. A door's
-// address logs none there, and a Swapped of an address the parser does not know (the topic is every IPropAMM
+// address logs none there, and a Swapped of an address that is no approved desk's (the topic is every IPropAMM
 // venue's) maps to nothing and reads nothing more from the node.
 func TestEventParserMapsADesksSwappedOnABuilderChain(t *testing.T) {
 	chain := ethChain()
@@ -858,13 +867,39 @@ func TestEventParserMapsADesksSwappedOnABuilderChain(t *testing.T) {
 	got, err = p.Decode(context.Background(), []types.Log{fromDoor, other, otherDesk})
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	assert.Len(t, n.calls(), before, "no learning for a Swapped of an unknown address")
+	assert.Len(t, n.calls(), before, "no learning for a Swapped of no approved desk")
 
 	// the same log on a storage build is the door's own, and maps to its emitter
 	base, err := NewPoolFactory(testConfig(), nil).Decode(context.Background(),
 		[]types.Log{swappedLog(t, fakeDoorOf(testFactory, 1), swapTaker)})
 	require.NoError(t, err)
 	assert.Len(t, base[door(1)], 1)
+}
+
+// A desk approved after the parser learned the fronts is learned at a Swapped of its contract, as at a LaneFill: no sooner
+// than relearnAfter from the last learning, and with nothing read before that.
+func TestEventParserMapsTheSwappedOfADeskApprovedLater(t *testing.T) {
+	const late = 66
+	chain := ethChain()
+	chain.listings[1].view.Desk = 7
+	chain.listings[4].view.Desk = late
+	n := builderNode(t, chain, 900)
+	p := NewPoolFactory(ethConfig("http://127.0.0.1:1"), n.client())
+	_, err := p.Decode(context.Background(), []types.Log{swappedLog(t, testCellA, swapTaker)})
+	require.NoError(t, err)
+
+	p.desks.static[cellOf(late)] = struct{}{}
+	fill := swappedLog(t, cellOf(late), swapTaker)
+	before := len(n.calls())
+	got, err := p.Decode(context.Background(), []types.Log{fill})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Len(t, n.calls(), before, "learned again within relearnAfter")
+
+	p.learnedAt = time.Now().Add(-relearnAfter)
+	got, err = p.Decode(context.Background(), []types.Log{fill})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(4): {fill}}, got)
 }
 
 // Listings of two desks, two makers' on one front: the lister finds both from the front's own listing ids and the

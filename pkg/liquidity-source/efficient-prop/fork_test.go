@@ -70,19 +70,9 @@ func TestForkSimulatorAgainstTheDoor(t *testing.T) {
 			"not all set")
 	}
 	skipOnABuilderChain(t, rpcURL)
-	chain := valueobject.ChainIDBase
-	if s := os.Getenv("EFFICIENT_PROP_CHAIN"); s != "" {
-		id, err := strconv.ParseUint(s, 10, 64)
-		require.NoError(t, err)
-		chain = valueobject.ChainID(id)
-	}
-	mc := multicall3
-	if s := os.Getenv("EFFICIENT_PROP_MULTICALL"); s != "" {
-		mc = common.HexToAddress(s)
-	}
 	ctx := context.Background()
-	f := &forkRun{t: t, ctx: ctx, client: ethrpc.New(rpcURL).SetMulticallContract(mc)}
-	cfg := &Config{ChainID: chain, ApprovedDesks: forkDesks(), Fronts: []Front{forkFront(front, factory)}}
+	f := &forkRun{t: t, ctx: ctx, client: ethrpc.New(rpcURL).SetMulticallContract(forkMulticall())}
+	cfg := forkConfig(t, forkFront(front, factory))
 
 	if path := os.Getenv("EFFICIENT_PROP_STATE"); path != "" {
 		if b, err := os.ReadFile(path); err == nil {
@@ -181,6 +171,26 @@ func forkDesks() []string {
 	return out
 }
 
+// forkConfig is the config of fronts on the fork's chain: EFFICIENT_PROP_CHAIN's, Base where that is unset.
+func forkConfig(t *testing.T, fronts ...Front) *Config {
+	t.Helper()
+	chain := valueobject.ChainIDBase
+	if s := os.Getenv("EFFICIENT_PROP_CHAIN"); s != "" {
+		id, err := strconv.ParseUint(s, 10, 64)
+		require.NoError(t, err)
+		chain = valueobject.ChainID(id)
+	}
+	return &Config{ChainID: chain, ApprovedDesks: forkDesks(), Fronts: fronts}
+}
+
+// forkMulticall is the fork's Multicall3: EFFICIENT_PROP_MULTICALL's, the usual address where that is unset.
+func forkMulticall() common.Address {
+	if s := os.Getenv("EFFICIENT_PROP_MULTICALL"); s != "" {
+		return common.HexToAddress(s)
+	}
+	return multicall3
+}
+
 // forkFront is the fork's front config: its approved
 // sources, EFFICIENT_PROP_SOURCES (a comma list, default none), its implementations, EFFICIENT_PROP_IMPLEMENTATIONS
 // (a comma list, default the one the front's proxy runs at the head of EFFICIENT_PROP_RPC), its credit listings,
@@ -271,14 +281,15 @@ type forkRun struct {
 	client *ethrpc.Client
 }
 
-// view is the listing's doorView at the head, read as the tracker reads it: a view of another generation fails.
+// view is the listing's doorView at the head, read as the tracker reads it, in a multicall (a plain call unpacks into
+// the first of viewCall's two outputs alone): a view of another generation fails.
 func (f *forkRun) view(p entity.Pool) DoorView {
 	var se StaticExtra
 	require.NoError(f.t, json.Unmarshal([]byte(p.StaticExtra), &se))
 	var out doorViewOut
-	call, outs := viewCall(se.Front, se.Listing, &out)
-	_, err := f.client.NewRequest().SetContext(f.ctx).AddCall(call, outs).Call()
+	resp, err := tryAll(f.client.NewRequest().SetContext(f.ctx).AddCall(viewCall(se.Front, se.Listing, &out)))
 	require.NoError(f.t, err)
+	require.Equal(f.t, []bool{true}, resp.Result, "the front's doorView of listing %d", se.Listing)
 	require.NoError(f.t, viewOf(out.View))
 	return out.View
 }
@@ -505,23 +516,21 @@ func TestForkQuotesNothingOffTheImplementationList(t *testing.T) {
 	}
 	skipOnABuilderChain(t, rpcURL)
 	ctx := context.Background()
-	f := &forkRun{t: t, ctx: ctx, client: ethrpc.New(rpcURL).SetMulticallContract(multicall3)}
+	f := &forkRun{t: t, ctx: ctx, client: ethrpc.New(rpcURL).SetMulticallContract(forkMulticall())}
 	live := forkImplementation(front)
 	require.NotEqual(t, common.Address{}, live, "the front's proxy names no implementation")
 	listed := forkFront(front, factory)
 	listed.Implementations = []string{hexutil.Encode(live[:])}
 	other := listed
 	other.Implementations = []string{"0x000000000000000000000000000000000000dead"}
-	u, err := NewPoolsListUpdater(&Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: forkDesks(),
-		Fronts: []Front{listed}}, f.client)
+	u, err := NewPoolsListUpdater(forkConfig(t, listed), f.client)
 	require.NoError(t, err)
 	pools, _, err := u.GetNewPools(ctx, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, pools)
 	var quoted int
 	for _, fr := range []Front{listed, other} {
-		tr, err := NewPoolTracker(&Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: forkDesks(),
-			Fronts: []Front{fr}}, f.client)
+		tr, err := NewPoolTracker(forkConfig(t, fr), f.client)
 		require.NoError(t, err)
 		for _, p := range pools {
 			for _, tok := range p.Tokens {
@@ -546,5 +555,22 @@ func TestForkQuotesNothingOffTheImplementationList(t *testing.T) {
 			}
 		}
 	}
+	if quoted == 0 {
+		t.Skip("every listing reads a source, so none had to be quoted on the listed implementation: nothing is shown")
+	}
 	t.Logf("implementation %s: %d listings that read no source quoted on it, none on another", live, quoted)
+}
+
+// Both plain-chain fork tests run on the chain and the multicall the environment names, Base's where it names none.
+func TestForkConfigReadsItsEnvironment(t *testing.T) {
+	t.Setenv("EFFICIENT_PROP_CHAIN", "")
+	t.Setenv("EFFICIENT_PROP_MULTICALL", "")
+	require.Equal(t, valueobject.ChainIDBase, forkConfig(t).ChainID)
+	require.Equal(t, multicall3, forkMulticall())
+	t.Setenv("EFFICIENT_PROP_CHAIN", "42161")
+	t.Setenv("EFFICIENT_PROP_MULTICALL", testFront.Hex())
+	cfg := forkConfig(t, Front{Address: "a"}, Front{Address: "b"})
+	require.Equal(t, valueobject.ChainIDArbitrumOne, cfg.ChainID)
+	require.Len(t, cfg.Fronts, 2)
+	require.Equal(t, testFront, forkMulticall())
 }

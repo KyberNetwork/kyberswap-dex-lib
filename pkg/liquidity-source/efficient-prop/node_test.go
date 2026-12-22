@@ -8,6 +8,8 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -120,6 +122,13 @@ type node struct {
 	// ms, where set, is the head's milliseconds, which the node's block answer gives beside its second
 	// (milliTimestamp, as a BNB Chain node gives it)
 	ms uint64
+	// parentBlock, where set, is the parent chain's block, which a contract reads as block.number on an Arbitrum
+	// chain, so Multicall3 answers it; the node names blocks by the chain's own number, holds no state at the
+	// parent's, and answers the chain's own at ArbSys
+	parentBlock uint64
+	// shortIf, where set, makes the node answer a multicall that calls the method of the selector it holds with one
+	// result fewer than its calls
+	shortIf []byte
 	// requests is how many JSON-RPC requests of each method the node answered, a batch's each counted
 	requests map[string]int
 }
@@ -214,6 +223,12 @@ func (n *node) answer(m rpcMessage) map[string]any {
 		if err := json.Unmarshal(m.Params[1], &tag); err != nil {
 			return fail(err)
 		}
+	}
+	if n.parentBlock != 0 && slices.ContainsFunc(m.Params, func(p json.RawMessage) bool {
+		return string(p) == strconv.Quote(hexutil.EncodeUint64(n.parentBlock))
+	}) {
+		reply["error"] = map[string]any{"code": -32000, "message": "missing trie node"}
+		return reply
 	}
 	switch m.Method {
 	case "eth_blockNumber":
@@ -360,6 +375,14 @@ func (n *node) answer(m rpcMessage) map[string]any {
 // call answers one call, by respondCall where set, else by respondState where set, else by respond.
 func (n *node) call(to common.Address, data []byte, at, number uint64, sub, randao int64,
 	state stateDiffs) (bool, []byte) {
+	// ArbSys, Arbitrum's system precompile
+	if to == common.HexToAddress("0x64") {
+		return bytes.Equal(data, crypto.Keccak256([]byte("arbBlockNumber()"))[:4]),
+			common.BigToHash(new(big.Int).SetUint64(number)).Bytes()
+	}
+	if n.parentBlock != 0 && to == multicall3 && bytes.Equal(data, abiutil.Multicall3ABI.Methods["getBlockNumber"].ID) {
+		return true, common.BigToHash(new(big.Int).SetUint64(n.parentBlock)).Bytes()
+	}
 	if n.respondCall != nil {
 		return n.respondCall(to, data, at, number, sub, randao, state)
 	}
@@ -390,7 +413,15 @@ func (n *node) multicall(data []byte, tag string, priced bool, at, number uint64
 		ok, ret := n.call(c.Target, c.CallData, at, number, sub, randao, state)
 		results[k] = innerResult{Success: ok, ReturnData: ret}
 	}
+	if n.shortIf != nil && slices.ContainsFunc(calls, func(c innerCall) bool {
+		return bytes.HasPrefix(c.CallData, n.shortIf)
+	}) {
+		results = results[:len(results)-1]
+	}
 	block := new(big.Int).SetUint64(n.block)
+	if n.parentBlock != 0 {
+		block.SetUint64(n.parentBlock)
+	}
 	switch method.Name {
 	case "aggregate":
 		rets := make([][]byte, len(results))

@@ -7,6 +7,8 @@ import (
 	"math/big"
 	"os"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1052,6 +1054,56 @@ func TestParserSkipsAFrontWhoseScanFailsAndKeepsTheOthers(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {fill}, door(4): {fill}}, got)
 }
 
+// A front whose listings cannot be scanned at a later learning (its factory's doorOf fails) keeps the doors last learned
+// of it, and any log makes the parser learn again once that learning is relearnAfter old.
+func TestParserKeepsAFrontsDoorsWhereALaterScanFails(t *testing.T) {
+	chain := sharedChain()
+	n := builderNode(t, chain, 900)
+	var failing atomic.Bool
+	inner := n.respondState
+	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64, s stateDiffs) (bool, []byte) {
+		if failing.Load() && to == testFactory {
+			if m, err := factoryABI.MethodById(data[:4]); err == nil && m.Name == "doorOf" {
+				return false, nil
+			}
+		}
+		return inner(to, data, at, number, sub, s)
+	}
+	p := NewPoolFactory(ethConfig("http://127.0.0.1:1"), n.client())
+	require.NoError(t, p.cfgErr)
+	age := func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.learnedAt = time.Now().Add(-relearnAfter)
+	}
+	decode := func(log types.Log) map[string][]types.Log {
+		got, err := p.Decode(context.Background(), []types.Log{log})
+		require.NoError(t, err)
+		return got
+	}
+	fill := types.Log{Address: cellOf(7), Topics: []common.Hash{topicLaneFill}}
+	paused := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["AllPaused"].ID}}
+	both := map[string][]types.Log{door(1): {fill}, door(4): {fill}}
+	require.Equal(t, both, decode(fill))
+	every := len(decode(paused))
+	require.NotZero(t, every)
+
+	// a desk with no listing logs: the parser learns again, and the front's scan fails
+	failing.Store(true)
+	age()
+	before := len(n.calls())
+	assert.Empty(t, decode(types.Log{Address: cellOf(9), Topics: []common.Hash{topicLaneFill}}))
+	require.Greater(t, len(n.calls()), before, "learned again")
+	assert.Equal(t, both, decode(fill), "the desk's doors, as last learned")
+	assert.Len(t, decode(paused), every, "the front's doors, as last learned")
+
+	// the scan answers again: a log of the desk the parser knows makes it learn what changed since
+	failing.Store(false)
+	chain.listings[4].view.Desk = 9
+	age()
+	assert.Equal(t, map[string][]types.Log{door(1): {fill}}, decode(fill))
+}
+
 // rawEntry is a /state entry's JSON for cell with the given slots and the nonce as given (a number is a malformed
 // entry: the reader takes the nonce as a string).
 func rawEntry(cell common.Address, slots map[common.Hash]common.Hash, nonce any) map[string]any {
@@ -1063,22 +1115,41 @@ func rawEntry(cell common.Address, slots map[common.Hash]common.Hash, nonce any)
 		"stateDiff": sd, "balance": "0x0", "nonce": nonce}}}
 }
 
-// An answer with any entry that cannot be read covers no listing for its block: what that entry writes is unknown, and
-// it may be a write the rules refuse (a desk's slot 1). Here entry a-1 writes pair A's fresh word and a-2 writes the
-// desk word under a numeric nonce. The same answer with a well-formed a-2 is refused by the foreign-slot rule, and an
-// answer whose only bad entry is another desk's covers nothing too, the rule being the answer's. A later clean answer
-// for the block still covers.
-func TestAnswerWithAMalformedEntryCoversNoListing(t *testing.T) {
+// An account of an answer that cannot be read whole costs that account's listings and no others: what is written there is
+// unknown, and may be a write the rules refuse (a desk's slot 1), but it is another account's state that a maker of
+// ours has no hand in. Here entry a-1 writes pair A's fresh word. Where a-2 writes the same desk contract and cannot be
+// read, in whichever spelling of its address, the listing is not covered; where a-2 is another account's, or names no
+// account at all, the listing is quoted as if a-2 were not there. A later clean answer for the block still covers.
+func TestAMalformedAccountCostsItsOwnListingsAlone(t *testing.T) {
 	word := wordsOf(slotA, 1235, 0, false, false)
 	deskWrite := map[common.Hash]common.Hash{common.BigToHash(big.NewInt(1)): common.HexToHash("0xbad")}
+	account := func(address string, balance, nonce any, stateDiff any) map[string]any {
+		return map[string]any{"stateOverride": map[string]any{address: map[string]any{
+			"stateDiff": stateDiff, "balance": balance, "nonce": nonce}}}
+	}
+	diff := map[string]string{common.BigToHash(big.NewInt(3)).Hex(): w1}
+	desk, other := cellOf(7).Hex(), cellOf(9).Hex()
+	both := account(other, "0x0", 1, diff)
+	both["stateOverride"].(map[string]any)[desk] = map[string]any{"stateDiff": map[string]string{}}
 	for _, c := range []struct {
-		name  string
-		extra map[string]any // the second entry
-		other bool           // the second entry's account is another desk's
+		name   string
+		extra  map[string]any // the second entry
+		served bool
 	}{
 		{"a-2 writes the desk word under a numeric nonce", rawEntry(cellOf(7), deskWrite, 1), false},
 		{"a-2 is well formed: the foreign-slot rule refuses", rawEntry(cellOf(7), deskWrite, "0x1"), false},
-		{"the only bad entry is another desk's", rawEntry(cellOf(9), word, 1), true},
+		{"the desk's address in capitals, its nonce a number",
+			account("0x"+strings.ToUpper(desk[2:]), "0x0", 1, diff), false},
+		{"the desk's own balance unreadable", account(desk, "x", "0x1", diff), false},
+		{"the desk's own slot key unreadable", account(desk, "0x0", "0x1", map[string]string{"x": w1}), false},
+		{"the desk's own slots not an object", account(desk, "0x0", "0x1", "x"), false},
+		{"another desk's nonce is a number", rawEntry(cellOf(9), word, 1), true},
+		{"another account's nonce is past 64 bits", account(other, "0x0", "0x10000000000000000", diff), true},
+		{"another account's balance is empty", account(other, "", "0x1", diff), true},
+		{"another account's slot value unreadable", account(other, "0x0", "0x1", map[string]string{w1: "0xgg"}), true},
+		{"another account is not an object", map[string]any{"stateOverride": map[string]any{other: 5}}, true},
+		{"another account beside the desk's in one entry", both, true},
+		{"an address that is none", account("not-an-address", "0x0", "0x1", diff), true},
 		{"a stateOverride that is not an object", map[string]any{"stateOverride": "x"}, true},
 	} {
 		chain := sharedChain()
@@ -1090,6 +1161,10 @@ func TestAnswerWithAMalformedEntryCoversNoListing(t *testing.T) {
 		st.m["a-2"] = c.extra
 		st.mu.Unlock()
 		got, calls := ruledTrack(t, n, ethConfig(st.URL), 1)
+		if c.served {
+			served(t, chain, 1, got, slotTime(slot), c.name)
+			continue
+		}
 		unserved(t, got, c.name)
 		assert.Empty(t, quotes(calls), "%s: the door is not asked", c.name)
 	}

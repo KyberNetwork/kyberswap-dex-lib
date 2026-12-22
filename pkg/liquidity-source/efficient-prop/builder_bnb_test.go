@@ -2,6 +2,8 @@ package efficientprop
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -662,27 +664,25 @@ func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
 	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	cfg := bnbConfig(st.URL)
 	p := ethListed(t, n, cfg)
-	at := time.Unix(int64(now), 0)
 
-	quoted := ethTrack(t, n, cfg, p)
+	quoted, next := ethRead(t, n, cfg, p, now)
 	require.NotEmpty(t, extraOf(t, quoted).Ladders[0])
-	assert.Equal(t, int64(now), ethTracker(t, n, cfg, at).NextUpdateAt(quoted), "a quoted state")
+	assert.Equal(t, int64(now), next, "a quoted state")
 
 	st.set(1235, 1235, nil)
-	waiting := ethTrack(t, n, cfg, p)
+	waiting, next := ethRead(t, n, cfg, p, now)
 	e := extraOf(t, waiting)
 	require.Empty(t, e.Ladders[0], "no update for the head's next block")
 	require.False(t, e.Idle)
-	assert.Equal(t, int64(now), ethTracker(t, n, cfg, at).NextUpdateAt(waiting), "a state waiting on its update")
+	assert.Equal(t, int64(now), next, "a state waiting on its update")
 
-	eth := ethConfig(st.URL)
-	assert.Equal(t, int64(now+1), ethTracker(t, n, eth, at).NextUpdateAt(waiting), "Ethereum: a second on")
+	eth := ethTracker(t, n, ethConfig(st.URL), time.Unix(int64(now), 0))
+	assert.Equal(t, int64(now+1), eth.NextUpdateAt(waiting), "Ethereum: a second on")
 
 	cfg.Fronts[0].ListingGas = nil
-	idle := ethTrack(t, n, cfg, p)
+	idle, next := ethRead(t, n, cfg, p, now)
 	require.True(t, extraOf(t, idle).Idle)
-	assert.Equal(t, int64(now)+int64(idleRefreshEvery/time.Second), ethTracker(t, n, cfg, at).NextUpdateAt(idle),
-		"an idle state")
+	assert.Equal(t, int64(now)+int64(idleRefreshEvery/time.Second), next, "an idle state")
 }
 
 // pammAPI is 48club's subscription serving one frame: the desk's quote word for block 1235.
@@ -744,11 +744,11 @@ func TestBNBCapZeroIsNoCap(t *testing.T) {
 	assert.Zero(t, e.TipCapWei)
 
 	st.set(1235, 1235, nil)
-	waiting := ethTrack(t, n, cfg, p)
+	waiting, next := ethRead(t, n, cfg, p, now)
 	e = extraOf(t, waiting)
 	require.Empty(t, e.Ladders[0], "no update for the head's next block")
 	assert.False(t, e.Idle, "waiting for its update, not idle")
-	assert.Equal(t, int64(now), ethTracker(t, n, cfg, time.Unix(int64(now), 0)).NextUpdateAt(waiting))
+	assert.Equal(t, int64(now), next)
 }
 
 // BNB Chain's /state fetch waits 100 ms for the other urls once one answer holds an account, where Ethereum's waits
@@ -812,6 +812,36 @@ func TestBNBLateSecondRefusingEverySizeQuotesNothing(t *testing.T) {
 
 	l.gapFromMs, l.gapToMs = (now+1)*1000, (now+3)*1000
 	unserved(t, ethTrack(t, n, cfg, p), "the late second refuses every size")
+}
+
+// A word that lives three seconds is quoted whatever the target block's millisecond where its desk stamped it 350 ms
+// before the block, or at it. Stamped 1.1 s before, it is quoted from the block's 99th millisecond on: earlier, its life
+// ends before the late second's sample does.
+func TestBNBQuotesAThreeSecondWord(t *testing.T) {
+	const life = 3_000
+	second := (uint64(time.Now().Unix()) + 5) * 1000
+	for _, precompile := range []bool{false, true} {
+		for _, lead := range []uint64{0, 350, 1_100} {
+			for _, m := range []uint64{0, 98, 99, 549, 999} {
+				name := fmt.Sprintf("precompile %t, stamped %d ms before, at millisecond %d", precompile, lead, m)
+				chain, target := bnbChain(), second+m
+				chain.listings[1].gapFromMs, chain.listings[1].gapToMs = target-lead+life+1, math.MaxUint64
+				n := bnbNode(t, chain, 1234, target-450, true, &precompile)
+				st := newStateServer(t)
+				st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+				cfg := bnbConfig(st.URL)
+				got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+				if lead == 1_100 && m < 99 {
+					unserved(t, got, name)
+					continue
+				}
+				e := extraOf(t, got)
+				assert.NotEmpty(t, e.Ladders[0], name)
+				assert.NotEmpty(t, e.Ladders[1], name)
+				assert.Equal(t, target, e.ValidUntilMs, name)
+			}
+		}
+	}
 }
 
 // The head's milliseconds are read only where they fall in the head's own second: a node that answers others has its

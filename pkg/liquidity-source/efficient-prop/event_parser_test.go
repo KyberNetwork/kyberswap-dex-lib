@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -41,7 +42,7 @@ func door(id uint32) string {
 
 func id(n uint32) common.Hash { return common.BigToHash(big.NewInt(int64(n))) }
 
-// The tracker asks to be refreshed every second after the state's block time.
+// The tracker asks to be refreshed a second after the state's block time, where no read of it is named.
 func TestTrackerSchedulesARefreshEverySecond(t *testing.T) {
 	var _ pool.IPoolTrackerWithSchedule = (*PoolTracker)(nil)
 	tr, err := NewPoolTracker(testConfig(), nil)
@@ -54,6 +55,37 @@ func TestTrackerSchedulesARefreshEverySecond(t *testing.T) {
 	assert.Equal(t, int64(1001), at(1000, 1030))
 	assert.Equal(t, int64(1001), at(1000, 0), "no word: still every second")
 	assert.Equal(t, int64(1001), at(1000, 1001))
+}
+
+// A chain that makes a block only when a transaction comes (Arbitrum One, Robinhood Chain), or a node that is behind,
+// leaves the head's second behind the clock, and so does every block of a chain whose blocks are two seconds apart (Base)
+// in its last second. The refresh after a read is asked for its interval after the later of the head's second and that
+// read: were it due at the read's own second, every tick of the service would refresh again until the next.
+func TestTrackerPacesARefreshOfAnOldHead(t *testing.T) {
+	n := trackedChain().node(t, 1234)
+	p := listed(t, n)
+	unapproved := testConfig()
+	unapproved.ApprovedDesks = nil
+	for _, c := range []struct {
+		name     string
+		cfg      *Config
+		age, due int64
+	}{
+		{"the head's second", testConfig(), 0, 1},
+		{"a second behind", testConfig(), 1, 2},
+		{"two seconds behind", testConfig(), 2, 3},
+		{"half a minute behind", testConfig(), 30, 31},
+		{"idle, four seconds behind", unapproved, 4, 9},
+		{"idle, half a minute behind", unapproved, 30, 35},
+	} {
+		tr, err := NewPoolTracker(c.cfg, n.client())
+		require.NoError(t, err)
+		tr.now = func() time.Time { return time.Unix(int64(n.time)+c.age, 0) }
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		require.Equal(t, c.cfg == unapproved, extraOf(t, got).Idle, c.name)
+		assert.Equal(t, int64(n.time)+c.due, tr.NextUpdateAt(got), c.name)
+	}
 }
 
 // The parser maps each front log naming a listing to that listing's door, computed from the configured factory and
@@ -128,9 +160,9 @@ func TestEventParserMapsADesksCellToItsListings(t *testing.T) {
 	assert.Equal(t, []types.Log{push}, got[door(1)])
 	assert.Equal(t, []types.Log{bound, pushB}, got[door(4)])
 
-	// a cell no desk of the front has maps to nothing, and is not learned for again at once
+	// an approved desk's cell no listing is bound to maps to nothing, and is not learned for again at once
 	before := len(n.calls())
-	other := types.Log{Address: common.HexToAddress("0xdddddddddddddddddddddddddddddddddddddddd"),
+	other := types.Log{Address: storageCellOf(8),
 		Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
 	got, err = p.Decode(context.Background(), []types.Log{other})
 	require.NoError(t, err)
@@ -140,6 +172,59 @@ func TestEventParserMapsADesksCellToItsListings(t *testing.T) {
 	_, err = p.Decode(context.Background(), []types.Log{other})
 	require.NoError(t, err)
 	assert.Greater(t, len(n.calls()), before)
+}
+
+// Anyone may open a desk, bind listings to it and have them read an approved lane. The lister lists none of them, so no
+// log of such a desk is mapped or makes the parser learn, and a front-wide log or a lane's post reaches the doors of
+// approved desks alone.
+func TestEventParserMapsNoDoorOfADeskNotApproved(t *testing.T) {
+	const stranger = 66
+	chain := testChain()
+	chain.listings[1].view.Scopes = 0 // PRINT, its source on the lane
+	for _, k := range []uint32{2, 3, 4} {
+		l := chain.listings[k]
+		l.view.Desk, l.view.Scopes, l.sourceIds = stranger, 0, big.NewInt(1)
+	}
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	post := posted(testSource, 3)
+	paused := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["AllPaused"].ID}}
+	got, err := p.Decode(context.Background(), []types.Log{post, paused})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(1): {post, paused}}, got)
+
+	before := len(n.calls())
+	p.learnedAt = time.Now().Add(-relearnAfter)
+	got, err = p.Decode(context.Background(), []types.Log{
+		{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskStopped"].ID, id(stranger)}},
+		{Address: storageCellOf(stranger), Topics: []common.Hash{topicLaneFill}},
+		{Address: common.HexToAddress("0xdddddddddddddddddddddddddddddddddddddddd"),
+			Topics: []common.Hash{topicDeskPush}},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Equal(t, before, len(n.calls()), "a desk not approved makes the parser learn again")
+}
+
+// A desk approved after the parser learned is mapped: its listings' lane and the front-wide logs at once, its own logs
+// once the parser has learned its listings again.
+func TestEventParserMapsADeskApprovedLater(t *testing.T) {
+	const late = 66
+	chain := testChain()
+	l := chain.listings[4]
+	l.view.Desk, l.view.Scopes, l.sourceIds = late, 0, big.NewInt(1)
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	post, fill := posted(testSource, 3), types.Log{Address: storageCellOf(late), Topics: []common.Hash{topicLaneFill}}
+	got, err := p.Decode(context.Background(), []types.Log{post, fill})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	p.desks.static[storageCellOf(late)] = struct{}{}
+	p.learnedAt = time.Now().Add(-relearnAfter)
+	got, err = p.Decode(context.Background(), []types.Log{post, fill})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(4): {post, fill}}, got)
 }
 
 // A listing not live when the parser learns (delisted, or reserved and not yet live) is learned too: once it is
@@ -185,6 +270,173 @@ func TestEventParserLearnsAgainAfterAReservation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []types.Log{reserved, push}, got[door(5)], "the new listing's door")
 	assert.Equal(t, []types.Log{push}, got[door(1)])
+}
+
+// Anyone may open a desk on the front, reserve a listing, bind it and change its source, so a batch may hold any number
+// of those logs, each followed by one that asks what the parser learned. The batch learns the fronts once, and every
+// log of it still reaches its doors.
+func TestEventParserLearnsOnceABatch(t *testing.T) {
+	storage := testChain()
+	storage.listings[1].view.Desk, storage.listings[4].view.Desk = 7, 7
+	for _, c := range []struct {
+		name string
+		cfg  *Config
+		node *node
+		cell common.Address
+	}{
+		{"storage chain", testConfig(), storage.node(t, 900), storageCellA},
+		{"builder chain", ethConfig("http://127.0.0.1:1"), builderNode(t, sharedChain(), 900), testCellA},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := NewPoolFactory(c.cfg, c.node.client())
+			fill := types.Log{Address: c.cell, Topics: []common.Hash{topicLaneFill}}
+			var logs []types.Log
+			for range 5 {
+				for _, moved := range []types.Log{
+					{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskOpened"].ID, id(99), {}}},
+					{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}},
+					{Address: testFront, Topics: []common.Hash{frontABI.Events["PoolReserved"].ID, id(1), id(4)}},
+					sourceSet(4, 1),
+				} {
+					logs = append(logs, moved, fill)
+				}
+			}
+			got, err := p.Decode(context.Background(), logs)
+			require.NoError(t, err)
+			assert.Equal(t, 1, c.node.requestCounts()["eth_blockNumber"], "learnings, one block read each")
+			assert.Len(t, got, 2)
+			assert.Len(t, got[door(1)], 20, "every fill")
+			assert.Len(t, got[door(4)], 35, "every fill, and the logs that name the listing")
+		})
+	}
+}
+
+// A learning that fails is not tried again at each log that follows: the doors last learned are kept, and the binding
+// that asked for it is learned once the node answers again.
+func TestEventParserDoesNotRetryAFailedLearningAtEveryLog(t *testing.T) {
+	chain := testChain()
+	chain.listings[1].view.Desk = 7
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	push := types.Log{Address: storageCellA, Topics: []common.Hash{topicDeskPush}}
+	got, err := p.Decode(context.Background(), []types.Log{push})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]types.Log{door(1): {push}}, got)
+
+	tries := new(atomic.Int64)
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tries.Add(1)
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(down.Close)
+	p.ethrpcClient = ethrpc.New(down.URL).SetMulticallContract(multicall3)
+	chain.listings[4].view.Desk = 7
+	logs := []types.Log{{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}}
+	for range 40 {
+		logs = append(logs, push)
+	}
+	got, err = p.Decode(context.Background(), logs)
+	require.NoError(t, err)
+	assert.Len(t, got[door(1)], 40, "the doors last learned are kept")
+	assert.EqualValues(t, 1, tries.Load(), "requests to the failing node")
+
+	p.ethrpcClient = n.client()
+	require.Eventually(t, func() bool {
+		got, err := p.Decode(context.Background(), []types.Log{push})
+		return err == nil && len(got[door(4)]) == 1
+	}, 5*time.Second, 50*time.Millisecond, "the binding is learned once the node answers")
+}
+
+// A service that maps logs one at a time, as every other source that decodes logs lets it, gets the doors a batch of
+// that log alone gives. There the parser learns the fronts once a second at most, however many of the logs rebind, and
+// a binding made within that second is learned after it.
+func TestEventParserMapsALogAlone(t *testing.T) {
+	chain := testChain()
+	chain.listings[1].view.Desk = 7
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	alone, ok := any(p).(interface {
+		DecodePoolAddressesFromFactoryLog(context.Context, types.Log) ([]string, error)
+	})
+	require.True(t, ok, "no method for one log")
+	doors := func(log types.Log) []string {
+		t.Helper()
+		got, err := alone.DecodePoolAddressesFromFactoryLog(context.Background(), log)
+		require.NoError(t, err)
+		return got
+	}
+	fill := types.Log{Address: storageCellA, Topics: []common.Hash{topicLaneFill}}
+	bound := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}
+	for _, log := range []types.Log{
+		fill, bound,
+		{Address: testFront, Topics: []common.Hash{frontABI.Events["AllPaused"].ID}},
+		{Address: common.HexToAddress(door(1)), Topics: []common.Hash{topicSwapped, {}, {}}},
+		{Address: testPoolB, Topics: []common.Hash{topicLaneFill}},
+		{Address: testFront},
+	} {
+		batch, err := NewPoolFactory(testConfig(), n.client()).Decode(context.Background(), []types.Log{log})
+		require.NoError(t, err)
+		assert.ElementsMatch(t, slices.Collect(maps.Keys(batch)), doors(log))
+	}
+
+	before := n.requestCounts()["eth_blockNumber"]
+	for range 20 {
+		assert.Equal(t, []string{door(4)}, doors(bound))
+		assert.Equal(t, []string{door(1)}, doors(fill))
+	}
+	assert.Equal(t, before, n.requestCounts()["eth_blockNumber"], "learnings within a second of the last")
+
+	chain.listings[4].view.Desk = 7
+	p.learnedAt, p.retryAt = time.Now().Add(-relearnRetry), time.Time{}
+	assert.ElementsMatch(t, []string{door(1), door(4)}, doors(fill), "a second on, the binding is learned")
+}
+
+// A node may be behind the block its logs come from, and answers the listings as they stood before a binding. That
+// learning leaves the binding owed: it is asked for again a second later, until a node that has the block answers.
+func TestEventParserLearnsABindingFromANodeThatHasItsBlock(t *testing.T) {
+	storage := testChain()
+	storage.listings[1].view.Desk = 7
+	builder := sharedChain()
+	builder.listings[1].view.Desk, builder.listings[4].view.Desk = 7, 0
+	for _, c := range []struct {
+		name  string
+		cfg   *Config
+		chain *fakeChain
+		node  *node
+		cell  common.Address
+	}{
+		{"storage chain", testConfig(), storage, storage.node(t, 900), storageCellA},
+		{"builder chain", ethConfig("http://127.0.0.1:1"), builder, builderNode(t, builder, 900), testCellA},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := NewPoolFactory(c.cfg, c.node.client())
+			fill := types.Log{Address: c.cell, Topics: []common.Hash{topicLaneFill}}
+			bound := types.Log{Address: testFront, BlockNumber: 901,
+				Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}
+			learnings := func() int { return c.node.requestCounts()["eth_blockNumber"] }
+
+			got, err := p.Decode(context.Background(), []types.Log{bound, fill, fill})
+			require.NoError(t, err)
+			assert.Len(t, got[door(1)], 2)
+			assert.Len(t, got[door(4)], 1, "the log that names it")
+			assert.Equal(t, 1, learnings(), "a node that is behind is asked once a second, not at each log")
+
+			// the node reaches the block of the binding
+			c.chain.listings[4].view.Desk = 7
+			c.node.block = 901
+			p.retryAt = time.Time{}
+			got, err = p.Decode(context.Background(), []types.Log{fill})
+			require.NoError(t, err)
+			assert.Len(t, got[door(1)], 1)
+			assert.Len(t, got[door(4)], 1, "the listing the binding added to the desk")
+			assert.Equal(t, 2, learnings())
+
+			p.retryAt = time.Time{}
+			_, err = p.Decode(context.Background(), []types.Log{fill})
+			require.NoError(t, err)
+			assert.Equal(t, 2, learnings(), "learned at its block, the binding is owed no more")
+		})
+	}
 }
 
 // posted is a stored price lane's Posted log, which names no listing: the lane is its address, the feeds it stored
@@ -408,6 +660,31 @@ func TestEventParserKeepsTheCellsWhereTheLanesAreRefused(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {post}, door(2): {post}, door(3): {post}}, got)
 }
 
+// A later learning whose lane reads are refused keeps the lane's doors as last learned: its posts still reach them.
+func TestEventParserKeepsTheLanesDoorsWhereTheyAreRefusedLater(t *testing.T) {
+	n := manyPrintListings(3).node(t, 900)
+	var refusing atomic.Bool
+	client, _ := limitedNode(t, n, func(msgs []rpcMessage) bool {
+		return refusing.Load() && slices.ContainsFunc(msgs, func(m rpcMessage) bool { return m.Method == "eth_getStorageAt" })
+	})
+	p := NewPoolFactory(testConfig(), client)
+	post := posted(testSource, 1)
+	want := map[string][]types.Log{door(1): {post}, door(2): {post}, door(3): {post}}
+	got, err := p.Decode(context.Background(), []types.Log{post})
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	refusing.Store(true)
+	p.mu.Lock()
+	p.stale = true
+	p.mu.Unlock()
+	before := len(n.calls())
+	got, err = p.Decode(context.Background(), []types.Log{post})
+	require.NoError(t, err)
+	require.Greater(t, len(n.calls()), before, "learned again")
+	assert.Equal(t, want, got)
+}
+
 // A desk's stop, revive and key change map to the doors of every listing bound to that desk, a listing's maker key and
 // asset module to its door, and the front's pause and unpause, a pair's retirement, a pair's or the protocol's asset
 // module and a lease set for every listing to every door of the front.
@@ -521,4 +798,33 @@ func TestEventParserValidatesCellCodehashAndCreate2OnStorageChain(t *testing.T) 
 		require.NoError(t, err)
 		assert.Empty(t, got, "non-CREATE2 deskCellOf must not be mapped on storage chain")
 	})
+}
+
+// A multicall that answers another number of results than it was asked calls, which the client returns with no error and
+// no results, fails the poll or the learning it is of, and the service lives.
+func TestAShortMulticallAnswerIsAnError(t *testing.T) {
+	stopped := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskStopped"].ID, id(testDesk)}}
+	for name, sel := range map[string][]byte{
+		"the listings": factoryABI.Methods["doorOf"].ID,
+		"the doors":    doorABI.Methods["LISTING"].ID,
+		"the desks":    frontABI.Methods["deskCellOf"].ID,
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := trackedChain().node(t, 1234)
+			n.shortIf = sel
+			u, err := NewPoolsListUpdater(testConfig(), n.client())
+			require.NoError(t, err)
+			require.NotPanics(t, func() {
+				pools, _, err := u.GetNewPools(context.Background(), nil)
+				if name != "the desks" {
+					assert.Error(t, err)
+					assert.Empty(t, pools)
+				}
+			})
+			require.NotPanics(t, func() {
+				_, err := NewPoolFactory(testConfig(), n.client()).Decode(context.Background(), []types.Log{stopped})
+				assert.NoError(t, err)
+			})
+		})
+	}
 }
