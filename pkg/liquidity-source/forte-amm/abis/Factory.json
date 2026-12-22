@@ -1,0 +1,15 @@
+[
+ {
+  "name": "PoolCreated",
+  "type": "event",
+  "inputs": [
+   {
+    "name": "_pool",
+    "type": "address",
+    "indexed": false,
+    "internalType": "address"
+   }
+  ],
+  "anonymous": false
+ }
+]

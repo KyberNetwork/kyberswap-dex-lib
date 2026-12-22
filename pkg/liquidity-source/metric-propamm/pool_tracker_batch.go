@@ -53,7 +53,7 @@ type quoteEntry struct {
 func (t *PoolTracker) GetNewPoolStates(ctx context.Context, pools []entity.Pool) ([]entity.Pool, []error) {
 	out := make([]entity.Pool, len(pools))
 	errs := make([]error, len(pools))
-	unswappable := t.unswappablePools(ctx, pools)
+	unswappable, blockNumber := t.unswappablePools(ctx, pools)
 
 	addrs := make([]string, 0, len(pools))
 	for i, p := range pools {
@@ -89,20 +89,22 @@ func (t *PoolTracker) GetNewPoolStates(ctx context.Context, pools []entity.Pool)
 				continue
 			}
 		}
-		out[i], errs[i] = t.buildPool(p, extensions, unswappable[i], ba, fetchErr)
+		out[i], errs[i] = t.buildPool(p, extensions, unswappable[i], ba, fetchErr, blockNumber)
 	}
 	return out, errs
 }
 
 // unswappablePools mirrors the single-pool checks: whitelisted pools and pools paused on-chain
 // (one multicall for all pools). A failed read leaves the pool swappable.
-func (t *PoolTracker) unswappablePools(ctx context.Context, pools []entity.Pool) []bool {
+// It also returns the block of that read, the chain head just before the HTTP fetch (0 when no read happened or it
+// failed), which buildPool stamps on the pools so their BlockNumber follows the fetch.
+func (t *PoolTracker) unswappablePools(ctx context.Context, pools []entity.Pool) ([]bool, uint64) {
 	res := make([]bool, len(pools))
 	if t.ethrpcClient == nil {
 		for i, p := range pools {
 			res[i] = whitelisted(p)
 		}
-		return res
+		return res, 0
 	}
 	slots := make([][32]byte, len(pools))
 	var idx []int
@@ -120,19 +122,23 @@ func (t *PoolTracker) unswappablePools(ctx context.Context, pools []entity.Pool)
 		}, []any{&slots[i]})
 	}
 	if len(idx) == 0 {
-		return res
+		return res, 0
 	}
-	resp, err := req.TryAggregate()
+	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
 		logger.WithFields(logger.Fields{"dexType": DexType}).Warnf("failed to read on-chain pause state: %v", err)
-		return res
+		return res, 0
 	}
 	for k, i := range idx {
 		if resp.Result[k] && slots[i][31] != 0 {
 			res[i] = true
 		}
 	}
-	return res
+	var blockNumber uint64
+	if resp.BlockNumber != nil {
+		blockNumber = resp.BlockNumber.Uint64()
+	}
+	return res, blockNumber
 }
 
 func whitelisted(p entity.Pool) bool {
