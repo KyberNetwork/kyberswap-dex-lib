@@ -1026,8 +1026,8 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 			keep = append(keep, reads)
 		}
 	}
-	if !slotted || desk == 0 || slices.Contains(need, common.Address{}) || bf.block == nil || headTime == nil ||
-		!headTime.IsUint64() {
+	if !slotted || desk == 0 || slices.Contains(need, common.Address{}) || bf.block == nil || !bf.block.IsUint64() ||
+		headTime == nil || !headTime.IsUint64() {
 		return hp
 	}
 	next := nextBlock{number: bf.block.Uint64() + 1, time: headTime.Uint64() + slotSeconds, beacon: clk.beacon}
