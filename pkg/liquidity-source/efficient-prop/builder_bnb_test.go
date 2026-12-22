@@ -2,6 +2,8 @@ package efficientprop
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"math/big"
 	"testing"
 	"time"
@@ -780,6 +782,36 @@ func TestBNBLateSecondRefusingEverySizeQuotesNothing(t *testing.T) {
 
 	l.gapFromMs, l.gapToMs = (now+1)*1000, (now+3)*1000
 	unserved(t, ethTrack(t, n, cfg, p), "the late second refuses every size")
+}
+
+// A word that lives three seconds is quoted whatever the target block's millisecond where its desk stamped it 350 ms
+// before the block, or at it. Stamped 1.1 s before, it is quoted from the block's 99th millisecond on: earlier, its life
+// ends before the late second's sample does.
+func TestBNBQuotesAThreeSecondWord(t *testing.T) {
+	const life = 3_000
+	second := (uint64(time.Now().Unix()) + 5) * 1000
+	for _, precompile := range []bool{false, true} {
+		for _, lead := range []uint64{0, 350, 1_100} {
+			for _, m := range []uint64{0, 98, 99, 549, 999} {
+				name := fmt.Sprintf("precompile %t, stamped %d ms before, at millisecond %d", precompile, lead, m)
+				chain, target := bnbChain(), second+m
+				chain.listings[1].gapFromMs, chain.listings[1].gapToMs = target-lead+life+1, math.MaxUint64
+				n := bnbNode(t, chain, 1234, target-450, true, &precompile)
+				st := newStateServer(t)
+				st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+				cfg := bnbConfig(st.URL)
+				got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+				if lead == 1_100 && m < 99 {
+					unserved(t, got, name)
+					continue
+				}
+				e := extraOf(t, got)
+				assert.NotEmpty(t, e.Ladders[0], name)
+				assert.NotEmpty(t, e.Ladders[1], name)
+				assert.Equal(t, target, e.ValidUntilMs, name)
+			}
+		}
+	}
 }
 
 // The head's milliseconds are read only where they fall in the head's own second: a node that answers others has its
