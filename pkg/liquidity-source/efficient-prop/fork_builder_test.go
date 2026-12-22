@@ -56,11 +56,11 @@ var noWordSelector = hexutil.Encode(crypto.Keccak256([]byte("NoWord()"))[:4])
 //
 // The fills go through the front's own named entry (swapSender, which the adapter calls on a listing the front names
 // no pool for, and which pays what its paid entry pays on any other). A listing with a
-// credit mode is quoted only where EFFICIENT_PROP_CREDIT_LISTINGS names it (listing:custodyBaseIn:custodyQuoteIn:
-// routeBaseIn:routeQuoteIn, comma separated): then each side's first size is filled, and its first routed size too
+// credit mode is quoted only where EFFICIENT_PROP_CREDIT_LISTINGS names it (the config's JSON list, as every fork
+// test takes it: forkFront): then each side's first size is filled, and its first routed size too
 // where the side steps from custody to the route, each paying the state's output; a side its pool fills no size of
 // (a route its pool's credit path leaves off) has no ladder, and the door refuses there. One not named is checked to
-// have no ladder and left out of the rest. EFFICIENT_PROP_LISTING_GAS names listings' own gas (listing:baseIn:quoteIn).
+// have no ladder and left out of the rest. EFFICIENT_PROP_LISTING_GAS names listings' own gas (the config's JSON list).
 //
 //	EFFICIENT_PROP_RPC=<fork> EFFICIENT_PROP_FRONT=<front> EFFICIENT_PROP_FACTORY=<door factory> \
 //	  EFFICIENT_PROP_CELL_CODEHASH=<the front's CELL_CODEHASH> EFFICIENT_PROP_SOURCES=<approved sources> \
@@ -283,15 +283,6 @@ type builderFork struct {
 func (b *builderFork) config(front, factory, codehash string, urls []string) *Config {
 	f := forkFront(front, factory)
 	f.BaseTime, f.Layout, f.CellCodehash = "", LayoutBuilder, codehash
-	for _, s := range strings.FieldsFunc(os.Getenv("EFFICIENT_PROP_CREDIT_LISTINGS"), isComma) {
-		v := b.ints(s, 5)
-		f.CreditListings = append(f.CreditListings, CreditListing{Listing: uint32(v[0]), CustodyBaseIn: v[1],
-			CustodyQuoteIn: v[2], RouteBaseIn: v[3], RouteQuoteIn: v[4]})
-	}
-	for _, s := range strings.FieldsFunc(os.Getenv("EFFICIENT_PROP_LISTING_GAS"), isComma) {
-		v := b.ints(s, 3)
-		f.ListingGas = append(f.ListingGas, ListingGas{Listing: uint32(v[0]), BaseIn: v[1], QuoteIn: v[2]})
-	}
 	f.Titan = &titan.Config{URLs: urls, Timeout: 10 * time.Second}
 	chain := valueobject.ChainIDEthereum
 	if s := os.Getenv("EFFICIENT_PROP_CHAIN"); s != "" {
@@ -328,21 +319,6 @@ func (b *builderFork) step(args ...string) {
 	cmd := exec.CommandContext(b.ctx, b.stepper[0], append(b.stepper[1:], args...)...)
 	out, err := cmd.CombinedOutput()
 	require.NoError(b.t, err, "stepper %v: %s", args, out)
-}
-
-func isComma(r rune) bool { return r == ',' }
-
-// ints is s, n integers separated by colons.
-func (b *builderFork) ints(s string, n int) []int64 {
-	parts := strings.Split(s, ":")
-	require.Len(b.t, parts, n, "%q: want %d integers separated by colons", s, n)
-	out := make([]int64, n)
-	for i, x := range parts {
-		v, err := strconv.ParseInt(x, 10, 64)
-		require.NoError(b.t, err, s)
-		out[i] = v
-	}
-	return out
 }
 
 // static is p's static extra.
