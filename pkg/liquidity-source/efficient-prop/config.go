@@ -94,7 +94,7 @@ type Front struct {
 	// Titan is the /state read of a front on a builder chain (Ethereum, BNB Chain), where a maker's update lands only in
 	// a block a builder built with it ahead of a fill, so the chain's head never holds a quotable word: the urls answering
 	// titan_getPammStateOverrides (the api's /v1/<chain>/state and the builders' data hosts), in the order a listing's
-	// answer is chosen by (of the highest block's, the first holding its entries), and the read's timeout. Every
+	// answer is chosen by (of the head's next block's, the first holding its entries), and the read's timeout. Every
 	// refresh samples the door under the overrides and the target block of that answer. Required on a builder chain,
 	// refused on any other.
 	Titan *titan.Config `json:"titan,omitempty"`

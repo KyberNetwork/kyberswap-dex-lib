@@ -262,8 +262,8 @@ func skippedText(skipped map[string]int) string {
 // parseAnswers is a /state result as its answers, whichever method asked. The old shape ({slot, blockNumber, one member
 // an entry}) is one answer (parseAnswer). The venues shape ({venues: [{blockNumber, slot, stateOverride, ...}]}, found
 // by a venues member that is a list, which no entry of the old shape is) is one answer a block, each venue's
-// stateOverride read under its own blockNumber and slot, so that the answer for the highest block keeps its venues
-// whatever the list's order (pick). A venue that names no block, is no object, or has no readable stateOverride is
+// stateOverride read under its own blockNumber and slot, so that each block's answer keeps its venues whatever the
+// list's order. A venue that names no block, is no object, or has no readable stateOverride is
 // skipped and counted by reason; a venues member that is no list is counted too. Pure: no I/O.
 func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer, skipped map[string]int) {
 	raw, named := result["venues"]
@@ -528,20 +528,43 @@ func parseHexUint64(s string) (uint64, bool) {
 	return n.Uint64(), true
 }
 
-// pick is the answer a listing is read from: of the answers for the highest block any names, the first in the url
+// nextBlock is the block after the head as an answer must name it: its number and, where the chain's slots are the beacon
+// chain's (beacon), its second, the head's plus one slot.
+type nextBlock struct {
+	number, time uint64
+	beacon       bool
+}
+
+// names is whether a names block n, at its slot: a beacon slot's second is n's; on any other chain the slot, where a
+// names one, is n's number.
+func (a *answer) names(n nextBlock) bool {
+	if a.number == nil || !a.number.IsUint64() || a.number.Uint64() != n.number {
+		return false
+	}
+	if n.beacon {
+		return a.time == n.time
+	}
+	return a.slot == 0 || a.slot == n.number
+}
+
+// pick is the answer a listing is read from: of the answers for the head's next block, at its slot, the first in the url
 // order that covers the listing's desk update (l, its slots; carryLife, whether the listing carries a word: covers)
-// and holds every account of need whole; nil where none does. carried is whether the update it covers is stamped
-// with the block before the target's. A listing's accounts are never taken from two answers.
-func pick(answers []answer, l listingSlots, carryLife bool, need ...common.Address) (a *answer, carried bool) {
-	var top *big.Int
+// and holds every account of need whole; nil where none does, or where any answer writes the listing's own desk
+// contract for a later block: the node is then behind the api, and its next block is built already. (This assumes no
+// builder names two coming blocks of one desk in one reading: its listings would go unquoted.) What an answer writes of
+// any other account, whatever block it names, has no part in it. carried is whether the update it covers is stamped with
+// the block before the target's. A listing's accounts are never taken from two answers.
+func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need ...common.Address) (a *answer,
+	carried bool) {
 	for _, a := range answers {
-		if a.number != nil && (top == nil || a.number.Cmp(top) > 0) {
-			top = a.number
+		if _, ours := a.accounts[l.account]; ours && a.number != nil &&
+			a.number.Cmp(new(big.Int).SetUint64(next.number)) > 0 {
+			return nil, false
 		}
 	}
 	for k := range answers {
 		a := &answers[k]
-		if a.number == nil || a.number.Cmp(top) != 0 {
+		if !a.names(next) {
 			continue
 		}
 		ok, carried := a.covers(l, carryLife)
@@ -731,8 +754,8 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 //   - the listing's head read pinned to the head's block, run in the answer's target block, at its second and on its
 //     overrides (o), beside the slot rule's read again.
 //
-// The answer is the one pick takes: of the highest block's, the first in the url order that covers the listing's
-// update (it writes the listing's stamp slot with the target block's stamp, or the block before's where the listing
+// The answer is the one pick takes: of those for the head's next block, at its slot, the first in the url order that
+// covers the listing's update (it writes the listing's stamp slot with the target block's stamp, or the block before's where the listing
 // carries, and none of the listing's own slots split in it) and, on a listing that reads a print (PRINT or SESSION),
 // holds the price contract it reads now. A quote contract's other slots in the answer do not make it cover the
 // listing: another listing's update on the same contract is not this one's. Of that answer o carries only the quote
@@ -920,28 +943,25 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 			keep = append(keep, reads)
 		}
 	}
-	var a *answer
-	if slotted && desk != 0 {
-		a, hp.carried = pick(answers, slots, carryLife(at.View.Scopes), need...)
+	if !slotted || desk == 0 || slices.Contains(need, common.Address{}) || bf.block == nil || headTime == nil ||
+		!headTime.IsUint64() {
+		return hp
 	}
-	ahead := a != nil && !slices.Contains(need, common.Address{}) && bf.block != nil &&
-		headTime != nil && headTime.IsUint64() && a.number.IsUint64() && a.number.Uint64() == bf.block.Uint64()+1
-	var targetMs uint64
-	switch {
-	case !ahead:
-	case clk.beacon:
-		ahead, targetMs = a.time == headTime.Uint64()+slotSeconds, a.time*1000
-	default:
+	a, carried := pick(answers, slots, carryLife(at.View.Scopes), nextBlock{number: bf.block.Uint64() + 1,
+		time: headTime.Uint64() + slotSeconds, beacon: clk.beacon}, need...)
+	if a == nil {
+		return hp
+	}
+	hp.carried = carried
+	targetMs := a.time * 1000
+	if !clk.beacon {
 		// the head's milliseconds where the probe read them at this head, else the start of its second (earlier, so
 		// the state ends sooner, and the late sample covers the second after)
 		headMs := headTime.Uint64() * 1000
 		if bf.headMs/1000 == headTime.Uint64() {
 			headMs = bf.headMs
 		}
-		ahead, targetMs = a.slot == 0 || a.slot == a.number.Uint64(), headMs+clk.blockMs
-	}
-	if !ahead {
-		return hp
+		targetMs = headMs + clk.blockMs
 	}
 	hp.ahead, hp.targetMs = true, targetMs
 	accounts := make(map[common.Address]gethclient.OverrideAccount, len(keep))

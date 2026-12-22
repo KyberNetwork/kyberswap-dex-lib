@@ -240,7 +240,10 @@ door refuses every size. So on chain 1 the source reads the state the next block
   slot and, per quote contract, the slots that block's update writes; a venues answer names them per venue, and its
   venues are grouped by block.
 - **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
-  url order, of those for the highest block, that holds the listing's own update whole. A slot two entries of one
+  url order, of those for the head's next block, that holds the listing's own update whole. What another maker's entry
+  names or writes has no part in it; an answer that writes the listing's own desk contract for a later block (the node is
+  behind the api) leaves the listing unquoted for that refresh. This assumes a builder never names two coming
+  blocks of one desk in one reading. A slot two entries of one
   answer disagree on is left out.
 - **The slot rule** (`slot_rule.go`). A maker has one desk contract, the CREATE2 child of the front under its
   `CELL_CODEHASH()`, which must be the `cellCodehash` the config names. An answer covers a listing only where it
