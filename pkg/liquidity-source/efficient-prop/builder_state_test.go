@@ -544,12 +544,9 @@ func TestBuilderLogsAURLThatDoesNotDialWithoutItsKey(t *testing.T) {
 	n := builderNode(t, chain, 1234)
 	good := newStateServer(t)
 	good.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	dead := newStateServer(t)
-	dead.Close()
 	unparsed := "http://keyuser:keypass@127.0.0.1:port/v1/1/state?key=SECRETKEY"
-	unreached := strings.Replace(dead.URL, "http://", "ws://keyuser:keypass@", 1) + "/v1/1/state?key=SECRETKEY"
 	cfg := ethConfig(good.URL)
-	cfg.Fronts[0].Titan.URLs = []string{unparsed, unreached, good.URL}
+	cfg.Fronts[0].Titan.URLs = []string{unparsed, good.URL}
 	var logged []string
 	tr, err := newPoolTracker(cfg, n.client(), func(url string, err error) {
 		require.Error(t, err)
@@ -558,8 +555,7 @@ func TestBuilderLogsAURLThatDoesNotDialWithoutItsKey(t *testing.T) {
 		logged = append(logged, url)
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"<a /state url that does not parse>",
-		"ws://" + strings.TrimPrefix(dead.URL, "http://") + "/v1/1/state"}, logged)
+	assert.Equal(t, []string{"<a /state url that does not parse>"}, logged)
 	require.Len(t, tr.titan[cfg.Fronts[0].Address], 1, "the url that dialled")
 	tr.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
 	got, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})

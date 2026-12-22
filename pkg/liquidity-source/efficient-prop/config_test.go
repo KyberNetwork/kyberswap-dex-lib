@@ -212,6 +212,8 @@ func TestConfigOnABuilderChain(t *testing.T) {
 	cfg := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("https://state.example/v1/1/state")}}
 	require.NoError(t, cfg.validate())
 	assert.True(t, cfg.Fronts[0].builder())
+	plain := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("http://127.0.0.1:8545")}}
+	assert.NoError(t, plain.validate(), "a plain http url")
 
 	noTitan := ethFront()
 	noTitan.Titan = nil
@@ -221,6 +223,9 @@ func TestConfigOnABuilderChain(t *testing.T) {
 		"no titan block on Ethereum": {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{noTitan}},
 		"no url":                     {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront()}},
 		"an empty url":               {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("")}},
+		"a websocket url":            {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("ws://state.example")}},
+		"a file path":                {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("/tmp/state.ipc")}},
+		"a url with no scheme":       {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("state.example/v1")}},
 		"a titan block on Base":      {ChainID: valueobject.ChainIDBase, Fronts: []Front{baseTitan}},
 	} {
 		assert.ErrorIs(t, bad.validate(), ErrInvalidConfig, name)
