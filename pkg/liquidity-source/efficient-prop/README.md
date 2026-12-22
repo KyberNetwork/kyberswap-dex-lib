@@ -138,7 +138,8 @@ block:
 ## Refresh
 
 - **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time; on Ethereum a second
-  after its read (`readAt`), or at `validUntil` where that is sooner; on BNB Chain, whose second is two blocks and more,
+  after its read (`readAt`), or at `validUntil` where that is sooner, and at once where that has passed, until a newer
+  answer comes; on BNB Chain, whose second is two blocks and more,
   at once, including a state still waiting for its block's update. It depends on the state alone, so it falls due
   whether it is asked once or many times. What that asks of the urls and the node is bounded by the
   router's scheduler tick and by the front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not
@@ -148,7 +149,7 @@ block:
   (`Decode`) or one log at a time (`DecodePoolAddressesFromFactoryLog`): the front's
   logs naming a listing, a desk or a pair; a desk contract's `DeskPush` and `LaneFill`; an approved price lane's
   `Posted`; and a fill's `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. A `Swapped` from
-  an address the parser does not know maps to nothing, and a desk's, a lane's or a front-wide log maps to the listings
+  an address that is no approved desk's maps to nothing, and a desk's, a lane's or a front-wide log maps to the listings
   of approved desks alone. On the storage chains (Base, Arbitrum One, Robinhood Chain) the
   packed desk logs `DeskPush` only where its record asks and no `LaneFill`, so a post it does not log is quoted at the
   listing's next scheduled refresh.

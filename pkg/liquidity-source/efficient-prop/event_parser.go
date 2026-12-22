@@ -49,8 +49,8 @@ import (
 //     build the door called logs it: that door. On a builder build (Ethereum, BNB Chain) the filling listing's quote
 //     contract logs it and no door does, naming the front's caller its sender: where the sender is a door of a listing
 //     that contract holds, that door, and else (a fill through the front's own entries) every door of the contract, as
-//     for LaneFill. The topic is not ours alone (any IPropAMM venue logs it), so a Swapped of an address the parser
-//     does not know maps to nothing and prompts no learning: a new desk's contract is learned at its binding.
+//     for LaneFill. The topic is not ours alone (any IPropAMM venue logs it), so a Swapped of an address that is no
+//     approved desk's maps to nothing and prompts no learning.
 //
 // The parser learns every listing the front reserved, live or not, so a listing relisted later is mapped as it is.
 //
@@ -100,9 +100,48 @@ type learned struct {
 	lanes    map[common.Address][]string
 	all      map[common.Address][]string
 	makers   map[string]common.Address
-	// lanesUnread: a front's listings' binding could not be read, so its lanes are not mapped, and any log makes the
-	// parser learn again once the learning is relearnAfter old
-	lanesUnread bool
+	// unread: a front learned before, or a front's listings' binding, could not be read, so what the learning before had
+	// of it is kept, and any log makes the parser learn again once the learning is relearnAfter old
+	unread bool
+}
+
+// keep takes what old, the learning before, had of front, which this one could not read: its doors, their makers, its
+// desks, and the contracts and lanes its doors hang on. A front old does not have is left out, as a first learning
+// leaves it.
+func (l *learned) keep(old learned, front common.Address) {
+	doors, ok := old.all[front]
+	if !ok {
+		return
+	}
+	l.unread = true
+	l.all[front] = doors
+	for _, door := range doors {
+		if maker, ok := old.makers[door]; ok {
+			l.makers[door] = maker
+		}
+	}
+	for k, bound := range old.desks {
+		if k.front == front {
+			l.desks[k] = bound
+		}
+	}
+	addDoors(l.accounts, old.accounts, doors)
+	addDoors(l.lanes, old.lanes, doors)
+}
+
+// addDoors adds to each contract in to its doors in from, those of doors alone.
+func addDoors(to, from map[common.Address][]string, doors []string) {
+	of := make(map[string]bool, len(doors))
+	for _, door := range doors {
+		of[door] = true
+	}
+	for contract, held := range from {
+		for _, door := range held {
+			if of[door] {
+				to[contract] = append(to[contract], door)
+			}
+		}
+	}
 }
 
 // deskKey is one front's desk.
@@ -287,7 +326,10 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 		if !p.desks.approved(ctx, log.Address) {
 			return nil, nil
 		}
-		doors := p.knownDoors(ctx, func(l learned) []string { return l.accounts[log.Address] })
+		doors := p.learnedDoors(ctx, func(l learned) ([]string, bool) {
+			doors, ok := l.accounts[log.Address]
+			return doors, ok
+		})
 		if len(log.Topics) > 1 {
 			if sender := hexutil.Encode(log.Topics[1][common.HashLength-common.AddressLength:]); slices.Contains(doors,
 				sender) {
@@ -352,23 +394,11 @@ func (p *EventParser) learnedDoors(ctx context.Context, find func(learned) ([]st
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	doors, known := find(p.known)
-	if p.stale || p.known.all == nil || (!known || p.known.lanesUnread) && time.Since(p.learnedAt) >= relearnAfter {
+	if p.stale || p.known.all == nil || (!known || p.known.unread) && time.Since(p.learnedAt) >= relearnAfter {
 		p.relearn(ctx)
 		doors, _ = find(p.known)
 	}
 	return doors
-}
-
-// knownDoors is the doors find picks from what the parser learned of the fronts, learning first only where that is
-// stale or never learned: a log whose topic other venues share (Swapped) from an address the parser does not know
-// prompts no learning of its own. A failed learning is logged and the doors last learned are kept.
-func (p *EventParser) knownDoors(ctx context.Context, find func(learned) []string) []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.stale || p.known.all == nil {
-		p.relearn(ctx)
-	}
-	return find(p.known)
 }
 
 // relearn learns the fronts again, under the lock its caller holds, unless a learning failed, or was behind, less than
@@ -393,7 +423,8 @@ func (p *EventParser) relearn(ctx context.Context) {
 
 // learn reads every listing each front reserved, live or not (the lister's scan, at one block), the quote contract
 // of each listing bound to an approved desk (its front's slot rule, each distinct call once) and, where the front
-// approves a source, each print-reading listing's binding.
+// approves a source, each print-reading listing's binding. Of a front it cannot read it keeps what the parser last
+// learned (keep).
 func (p *EventParser) learn(ctx context.Context) (learned, error) {
 	u := &PoolsListUpdater{cfg: p.cfg, ethrpcClient: p.ethrpcClient}
 	l := learned{accounts: map[common.Address][]string{}, desks: map[deskKey][]string{},
@@ -407,20 +438,23 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 	for _, f := range p.cfg.Fronts {
 		front := common.HexToAddress(f.Address)
 		// a front whose door hash cannot be read, or whose desk hash is not of its build kind (or, on a builder chain,
-		// not the config's), is left out of this learning; the others carry on
+		// not the config's), is not read by this learning; the others carry on
 		doorHash, err := p.hashes.door(ctx, f)
 		if err != nil {
 			p.skipFront(f, err)
+			l.keep(p.known, front)
 			continue
 		}
 		cellHash, err := p.hashes.cell(ctx, f, p.builder)
 		if err != nil {
 			p.skipFront(f, err)
+			l.keep(p.known, front)
 			continue
 		}
 		listings, err := u.scan(ctx, f, doorHash, block, func(DoorView) bool { return true })
 		if err != nil {
 			p.skipFront(f, err)
+			l.keep(p.known, front)
 			continue
 		}
 		rule := deskRule{cellHash: cellHash}
@@ -467,11 +501,12 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 		l.all[front] = all
 		lanes, err := p.learnLanes(ctx, f, doorHash, block, listings)
 		if err != nil {
-			// the front's lanes stay unmapped until a later learning, which any log asks for once this one is
+			// the front's lanes stay as last learned until a later learning, which any log asks for once this one is
 			// relearnAfter old; the desks and cells this learning reads are kept
 			logger.WithFields(logger.Fields{"dexId": p.cfg.dexID(), "front": f.Address}).
 				Warnf("efficient-prop: reading the listings' price sources failed: %v", err)
-			l.lanesUnread = true
+			l.unread = true
+			addDoors(l.lanes, p.known.lanes, all)
 		}
 		for lane, doors := range lanes {
 			l.lanes[lane] = append(l.lanes[lane], doors...)
