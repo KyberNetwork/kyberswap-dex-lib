@@ -2,6 +2,7 @@ package efficientprop
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -15,6 +16,58 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
+
+// On an Arbitrum chain a contract reads the parent chain's block as block.number, so Multicall3 answers that one,
+// where a node names blocks by the chain's own number. The lister, the head read, the print's life and the window's
+// samples are read at the chain's own block, whichever multicall the service uses: Multicall3, or one that answers the
+// chain's own number (parent block 0).
+func TestArbitrumChainsAreReadAtTheirOwnBlock(t *testing.T) {
+	const own = 535_538_021
+	for _, id := range []valueobject.ChainID{valueobject.ChainIDArbitrumOne, valueobject.ChainIDRobinhood} {
+		for _, parent := range []uint64{24_000_000, 0} {
+			t.Run(fmt.Sprintf("chain %d, parent block %d", id, parent), func(t *testing.T) {
+				cfg := testConfig()
+				cfg.ChainID, cfg.Fronts[0].BaseTime = id, ""
+				chain := trackedChain()
+				chain.clockMode = clockSeconds
+				l := chain.listings[1]
+				n := chain.node(t, own)
+				l.shrinkAt, l.shrinkTo = n.time+5, 2e18
+				n.parentBlock = parent
+
+				u, err := NewPoolsListUpdater(cfg, n.client())
+				require.NoError(t, err)
+				pools, _, err := u.GetNewPools(context.Background(), nil)
+				require.NoError(t, err)
+				require.NotEmpty(t, pools)
+				p := pools[0]
+				p.Tokens[0].Decimals, p.Tokens[1].Decimals = 18, 6
+
+				tr, err := NewPoolTracker(cfg, n.client())
+				require.NoError(t, err)
+				got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+				require.NoError(t, err)
+				assert.Equal(t, uint64(own), got.BlockNumber)
+				ladder := extraOf(t, got).Ladders[0]
+				require.NotEmpty(t, ladder)
+				assert.LessOrEqual(t, ladder[len(ladder)-1][0].Uint64(), uint64(2e18), "the window's end is sampled")
+
+				l.shrinkAt, l.view.Scopes = 0, 0 // the fence kind PRINT
+				l.printMs, l.printMaxAgeMs = n.time*1000, 8_000
+				got, err = tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+				require.NoError(t, err)
+				require.NotEmpty(t, extraOf(t, got).Ladders[0])
+				assert.Greater(t, extraOf(t, got).ValidUntil, uint64(got.Timestamp), "the print's life is read")
+
+				for _, c := range n.calls() {
+					if c.tag != "latest" {
+						require.Equal(t, hexutil.EncodeUint64(own), c.tag, "a read of %s", c.to)
+					}
+				}
+			})
+		}
+	}
+}
 
 // TestAllFiveChainsStorageAndBuilderEndToEnd exercises discovery, tracking, simulation, and log mapping across all
 // five production chains:
