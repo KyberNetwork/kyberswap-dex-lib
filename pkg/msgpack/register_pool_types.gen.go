@@ -247,6 +247,7 @@ import (
 	pkg_liquiditysource_uniswap_v4_hooks_idle "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/idle"
 	pkg_liquiditysource_uniswap_v4_hooks_inverse "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/inverse"
 	pkg_liquiditysource_uniswap_v4_hooks_kalos "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/kalos"
+	pkg_liquiditysource_uniswap_v4_hooks_liquidityshield "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/liquidity-shield"
 	pkg_liquiditysource_uniswap_v4_hooks_livo "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/livo"
 	pkg_liquiditysource_uniswap_v4_hooks_lotflow "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/lotflow"
 	pkg_liquiditysource_uniswap_v4_hooks_mofo "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/mofo"
@@ -573,6 +574,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_uniswap_v4_hooks_idle.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_inverse.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_kalos.Hook{},
+	&pkg_liquiditysource_uniswap_v4_hooks_liquidityshield.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_livo.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_lotflow.Hook{},
 	&pkg_liquiditysource_uniswap_v4_hooks_mofo.Hook{},
