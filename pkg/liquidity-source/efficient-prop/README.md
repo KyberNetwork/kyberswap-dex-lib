@@ -33,7 +33,7 @@ Deterministic protocol addresses and per-chain deployment status across the five
 | `PropAMMFront` (deterministic cross-chain proxy) | `0x0000000000aA12e24c43369A03A4b916D3Cd7CED` | Live on Ethereum (`1`) & BNB Chain (`56`); deterministic address not yet deployed on Base (`8453`), Arbitrum One (`42161`), Robinhood Chain (`4663`) |
 | `ListingDoors` (door factory) | `0x96aff8335B2Ad024557885e76338A519DE788e95` | Live on Ethereum (`1`) & BNB Chain (`56`); deterministic address not yet deployed on Base (`8453`), Arbitrum One (`42161`), Robinhood Chain (`4663`) |
 | `PropAMMSwapDoor` | `0x2602b4eCe95f2c2Eb39b11012Bd9E90320280cb1` | Live on Ethereum (`1`) & BNB Chain (`56`); deterministic address not yet deployed on Base (`8453`), Arbitrum One (`42161`), Robinhood Chain (`4663`) |
-| `PropAMMFeeDoors` (fee-door factory) | `0xe58e2a94d84ad2366964e4aACa917fc375fd4C1f` | Live on Ethereum (`1`) (keep `feeDoorFactory` unset until per-listing fee doors are opened) |
+| `PropAMMFeeDoors` (fee-door factory) | `0x85eCC0d5747c76d928AB50AC7697D3B8d99120A4` | Live on Ethereum (`1`) (keep `feeDoorFactory` unset until per-listing fee doors are opened) |
 | `FLAMMFactory` | `0x3a3c16fc371CE630Dd4E672b7fDEC632DAD7Ea69` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
 | `PropAMMLauncher` | `0x2E95bEe8dC99C8d3B39960b18692F618de3becc9` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
 | `MMRouter` | `0x45B01A518de2742F21f7083ef6A8cd90622f249b` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
@@ -400,7 +400,7 @@ the live Ethereum implementation and `0x846F1436b049bbA0631B8CE17F9FDb7d47468a26
 quoted across upgrade execution and any rollback. The sample leaves `approvedDesksURL` out: it is added when the api
 serves the path, and until then `approvedDesks` rules. A desk's contract is the CREATE2 child of the front under its
 desk code hash (`deskCellOf`), at salt `(1 << 252) | desk` under the front's `CELL_CODEHASH()`. Optional
-`feeDoorFactory` (landed Ethereum factory `0xe58e2a94d84ad2366964e4aACa917fc375fd4C1f`; keep unset until a listing's fee
+`feeDoorFactory` (landed Ethereum factory `0x85eCC0d5747c76d928AB50AC7697D3B8d99120A4`; keep unset until a listing's fee
 door is opened on chain) and `feeDoorGas` fields route fills through a fee door where configured.
 
 A front on Base (`8453`), read at the head (storage front not yet deployed), names no `layout`, `cellCodehash` or
