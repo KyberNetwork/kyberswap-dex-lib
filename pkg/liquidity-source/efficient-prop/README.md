@@ -138,7 +138,7 @@ block:
 ## Refresh
 
 - **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time, or after its read
-  (`readAt`) where the head was already older than that; on Ethereum a second
+  (`readAt`) where that is later; on Ethereum a second
   after its read, or at `validUntil` where that is sooner, and at once where that has passed, until a newer
   answer comes; on BNB Chain, whose second is two blocks and more,
   at once, including a state still waiting for its block's update. It depends on the state alone, so it falls due

@@ -637,8 +637,8 @@ func (t *PoolTracker) readNow(extra string) (string, error) {
 	return string(b), nil
 }
 
-// NextUpdateAt asks for the next refresh refreshEvery after the state's block time: a desk re-posts its word every few
-// seconds, and the side's board moves with every fill, which the logs the parser maps (EventParser) bring
+// NextUpdateAt asks for the next refresh refreshEvery after the state's block time, or after its read (Extra.ReadAt)
+// where that is later: a desk re-posts its word every few seconds, and the side's board moves with every fill, which the logs the parser maps (EventParser) bring
 // sooner where the service follows them. So no state is asked to stand past its ValidUntil but one whose word ends in
 // its own block's second, which route finding never quotes (it stops the inclusion allowance before ValidUntil); asking
 // for that state's refresh at once would repeat the same block's read.
@@ -653,8 +653,9 @@ func (t *PoolTracker) readNow(extra string) (string, error) {
 // and the front's shared /state fetch and head probe (builderClock.shareWindow) bound what that asks of the urls and
 // the node.
 //
-// A state read at a head already older than the interval (a chain that makes a block only when a transaction comes, a
-// node that is behind) is asked for the interval after its read, or it would be due again at once until the next block.
+// The read counts where the head's second is behind it: in the last second of a two-second block, on a chain that makes a
+// block only when a transaction comes, or at a node that is behind. Counted from the block's second alone, the refresh
+// would be due again at once, on every tick of the service.
 //
 // An idle state (Extra.Idle), one not quoted for a reason no new block lifts, is asked for idleRefreshEvery on
 // instead, on either kind of front. A listing with no ladder for its block alone (no answer for the head's next block
@@ -676,11 +677,11 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 		}
 		return next
 	}
-	next := p.Timestamp + int64(every/time.Second)
-	if err == nil && next < e.ReadAt {
-		next = e.ReadAt + int64(every/time.Second)
+	from := p.Timestamp
+	if err == nil {
+		from = max(from, e.ReadAt)
 	}
-	return next
+	return from + int64(every/time.Second)
 }
 
 // deskApproved is whether desk, a listing's desk on front f, is an approved one (approvedDesks): its contract is the
