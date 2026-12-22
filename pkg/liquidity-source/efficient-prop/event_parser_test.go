@@ -690,3 +690,32 @@ func TestEventParserValidatesCellCodehashAndCreate2OnStorageChain(t *testing.T) 
 		assert.Empty(t, got, "non-CREATE2 deskCellOf must not be mapped on storage chain")
 	})
 }
+
+// A multicall that answers another number of results than it was asked calls, which the client returns with no error and
+// no results, fails the poll or the learning it is of, and the service lives.
+func TestAShortMulticallAnswerIsAnError(t *testing.T) {
+	stopped := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskStopped"].ID, id(testDesk)}}
+	for name, sel := range map[string][]byte{
+		"the listings": factoryABI.Methods["doorOf"].ID,
+		"the doors":    doorABI.Methods["LISTING"].ID,
+		"the desks":    frontABI.Methods["deskCellOf"].ID,
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := trackedChain().node(t, 1234)
+			n.shortIf = sel
+			u, err := NewPoolsListUpdater(testConfig(), n.client())
+			require.NoError(t, err)
+			require.NotPanics(t, func() {
+				pools, _, err := u.GetNewPools(context.Background(), nil)
+				if name != "the desks" {
+					assert.Error(t, err)
+					assert.Empty(t, pools)
+				}
+			})
+			require.NotPanics(t, func() {
+				_, err := NewPoolFactory(testConfig(), n.client()).Decode(context.Background(), []types.Log{stopped})
+				assert.NoError(t, err)
+			})
+		})
+	}
+}

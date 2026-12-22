@@ -126,6 +126,9 @@ type node struct {
 	// chain, so Multicall3 answers it; the node names blocks by the chain's own number, holds no state at the
 	// parent's, and answers the chain's own at ArbSys
 	parentBlock uint64
+	// shortIf, where set, makes the node answer a multicall that calls the method of the selector it holds with one
+	// result fewer than its calls
+	shortIf []byte
 	// requests is how many JSON-RPC requests of each method the node answered, a batch's each counted
 	requests map[string]int
 }
@@ -409,6 +412,11 @@ func (n *node) multicall(data []byte, tag string, priced bool, at, number uint64
 			randao: randao, state: state})
 		ok, ret := n.call(c.Target, c.CallData, at, number, sub, randao, state)
 		results[k] = innerResult{Success: ok, ReturnData: ret}
+	}
+	if n.shortIf != nil && slices.ContainsFunc(calls, func(c innerCall) bool {
+		return bytes.HasPrefix(c.CallData, n.shortIf)
+	}) {
+		results = results[:len(results)-1]
 	}
 	block := new(big.Int).SetUint64(n.block)
 	if n.parentBlock != 0 {
