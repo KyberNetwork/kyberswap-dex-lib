@@ -1275,8 +1275,8 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 // print ages in other ways (tied; a SESSION listing with a closed phase) is not quoted.
 //
 // Where the node refuses a block override or ignores one (its block, or BaseTime's state), or the front's clock is one
-// no override places, the direction is blind. A direction whose print life could not be read is quoted no later than
-// the block's time. On a guarded listing a direction any of whose samples is not placed or read is not quoted
+// no override places, the direction is blind: quoted no later than the block's time, as one whose print life could not
+// be read is. On a guarded listing a direction any of whose samples is not placed or read is not quoted
 // (sampleWindow), nor is any direction where the front's clock reads BaseTime: a block there may store any sub-second,
 // so the hold's blocks are not a few steps from the state's.
 func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printLife) window {
@@ -1286,9 +1286,9 @@ func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printL
 		if life.read {
 			end = min(end, life.until[dir])
 		}
-		w.end[dir] = end
+		w.end[dir], w.cap[dir] = end, s.time
 		if life.blind[dir] {
-			w.cap[dir], w.blind[dir] = s.time, true
+			w.blind[dir] = true
 			continue
 		}
 		if end <= s.time {

@@ -117,7 +117,7 @@ block:
 - The ladder holds for its whole window: every size is sampled again at the window's last block, and on a guarded
   source at each block of its hold, by an `eth_call` with a block override, and the least output of each size is kept.
   No level moves with age. Each sample reads its block's time and number beside its quotes, so a node that ignores the
-  override is caught.
+  override is caught: a side whose window is not sampled is quoted no later than its block's own second.
 - The simulator never pays more than the door at the refresh block. The front's output is a floored concave function
   of the input: at a sampled size the simulator pays the door's answer, between two sizes the floored chord, and under
   the smallest or past the largest nothing. A fill is all or nothing: the front refuses an order its walk does not take
