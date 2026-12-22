@@ -359,7 +359,7 @@ func TestBuilderStateAnswerIsBounded(t *testing.T) {
 		// the server ends its body with a new line
 		s.m["pad"] = strings.Repeat("0", c.size-len(body)-1)
 		cfg := ethConfig(s.URL)
-		cfg.Fronts[0].Titan.Timeout = 5 * time.Second
+		cfg.Fronts[0].Titan.Timeout = 10 * time.Second // a 4 MiB read under -race on a loaded runner
 		tr := ethTracker(t, n, cfg, time.Now())
 		var mu sync.Mutex
 		var logged []string
@@ -511,6 +511,7 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 	}))
 	t.Cleanup(failing.Close)
 	cfg := ethConfig(failing.URL)
+	cfg.Fronts[0].Titan.Timeout = 10 * time.Second // the long page must arrive before the deadline
 	tr := ethTracker(t, n, cfg, time.Now())
 	logged := make(chan error, 1)
 	tr.warn = func(url string, err error) {

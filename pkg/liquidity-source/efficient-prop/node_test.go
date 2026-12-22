@@ -597,13 +597,6 @@ func (r *fakeRoute) routes(amountIn *big.Int, number uint64) bool {
 // routedTagTest is the plan answer's tag of a routed size (ROUTED).
 var routedTagTest = new(big.Int).Lsh(big.NewInt(1), 255)
 
-// planAt is the front's tip-taking quoteFrom of listing l with PLAN_ONLY, direction dir, in a block of second at and
-// number on the head's state: a routed size's walk with custody lifted (no pool fee) tagged ROUTED, a custody size the
-// door's answer untagged, 0 for a refusal of the block's state.
-func (c *fakeChain) planAt(l *fakeListing, dir int, amountIn *big.Int, at, number uint64, sub int64) (bool, []byte) {
-	return c.planAtCall(l, dir, amountIn, at, number, sub, -1)
-}
-
 func (c *fakeChain) planAtCall(l *fakeListing, dir int, amountIn *big.Int, at, number uint64,
 	sub, randao int64) (bool, []byte) {
 	r := l.route[dir]
