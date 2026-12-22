@@ -236,11 +236,12 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 	t.Logf("%d listings read a print", prints)
 	require.Equal(t, wantPrints, prints, "listings read as reading a print")
 
-	// a map the chain has passed: replayed after its block is mined, it is not ahead of the head
+	// a map the chain has passed: replayed after its block is mined, it is not ahead of the head. It is read once a side
+	// has a ladder: ready lands blocks while it waits for one, and a map read before them is passed already
 	b.step("set")
+	b.ready(b.cfg, pools[0], -1)
 	replay := b.replay()
 	stale := b.config(front, factory, codehash, []string{replay.URL})
-	b.ready(b.cfg, pools[0], -1)
 	p, _ := b.refresh(stale, pools[0])
 	e := b.extra(p)
 	require.NotZero(t, len(e.ladders()[0])+len(e.ladders()[1]),
