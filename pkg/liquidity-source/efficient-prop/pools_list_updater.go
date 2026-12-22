@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -47,27 +48,58 @@ type listing struct {
 // retired one never fills again, and a reserved one is listed once it goes live. A door exists only once someone
 // opened it, so it keeps the doors whose immutables name that front, that listing and its pair (a door never opened
 // has no code and answers none). Every read of one front is pinned to one block. Doors open at any time, so the full
-// list is read on every poll, at most Config.MaxListings ids a front (logged when reached): the caller skips pools it
-// already has. The scan, not the factory's ListingDoorOpened log, decides: a door is listed only while its listing is
-// live, which the front's state says and no creation log does. A front whose factory cannot be read is skipped and
-// logged; the poll fails only when every front does.
+// list is read on every poll, at most Config.MaxListings ids a front (logged when reached), and the doors the last poll
+// did not list are returned. The scan, not the factory's ListingDoorOpened log, decides: a door is listed only while
+// its listing is live, which the front's state says and no creation log does. A front whose factory cannot be read is
+// skipped and logged; the poll fails only when every front does.
+//
+// The metadata is the doors listed at the last poll, by front: a listing delisted leaves it, so one relisted is
+// returned again. A front skipped keeps its doors there. Metadata the lister cannot read names no door, and the full
+// list is returned: the caller skips pools it already has.
 func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
+	var before map[string][]string
+	if len(metadataBytes) != 0 {
+		if err := json.Unmarshal(metadataBytes, &before); err != nil {
+			logger.WithFields(logger.Fields{"dexId": u.cfg.dexID()}).
+				Warnf("efficient-prop: the lister's metadata is not read, every door is returned: %v", err)
+			before = nil
+		}
+	}
+	known := map[string]bool{}
+	for _, doors := range before {
+		for _, door := range doors {
+			known[door] = true
+		}
+	}
+	listed := make(map[string][]string, len(u.cfg.Fronts))
 	var pools []entity.Pool
 	var errs []error
 	for _, f := range u.cfg.Fronts {
+		front := strings.ToLower(f.Address)
 		ps, err := u.listFront(ctx, f, time.Now().Unix())
 		if err != nil {
 			logger.WithFields(logger.Fields{"dexId": u.cfg.dexID(), "front": f.Address}).
 				Warnf("efficient-prop: listing the front's doors failed: %v", err)
 			errs = append(errs, err)
+			listed[front] = before[front]
 			continue
 		}
-		pools = append(pools, ps...)
+		listed[front] = make([]string, 0, len(ps))
+		for _, p := range ps {
+			listed[front] = append(listed[front], p.Address)
+			if !known[p.Address] {
+				pools = append(pools, p)
+			}
+		}
 	}
 	if len(errs) == len(u.cfg.Fronts) {
 		return nil, metadataBytes, errors.Join(errs...)
 	}
-	return pools, metadataBytes, nil
+	next, err := json.Marshal(listed)
+	if err != nil {
+		return nil, metadataBytes, err
+	}
+	return pools, next, nil
 }
 
 func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, now int64) ([]entity.Pool, error) {
