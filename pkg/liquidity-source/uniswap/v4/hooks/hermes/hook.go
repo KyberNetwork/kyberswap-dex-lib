@@ -16,7 +16,6 @@ import (
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // Hook quotes a Hermes sister pool. The hook returns no delta and no fee, but beforeSwap first
@@ -30,7 +29,6 @@ type Hook struct {
 	Main        poolState `json:"m"`
 	Sister      poolState `json:"s"`
 	ProtocolFee uint32    `json:"pf"` // sister slot0.protocolFee
-	MarginBps   uint64    `json:"-"`  // taken off every quote, see poolMarginBps
 
 	// Bounds are the initialized ticks around the sister's price; Sister.Liq holds between them.
 	Lower, Upper uint256.Int `json:"-"`
@@ -42,11 +40,7 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 	hook := &Hook{BaseHook: uniswapv4.BaseHook{Exchange: exchange}}
 	hook.Tracked = param.HookExtra.Unmarshal(hook) == nil && !hook.Sister.SqrtP.IsZero()
 	hook.Stale = param.StaleCheck && time.Now().Unix()-param.TrackedAt > maxAgeSecs
-	hook.MarginBps = defaultMarginBps
 	if param.Pool != nil {
-		if margin, ok := poolMarginBps[param.Pool.Address]; ok {
-			hook.MarginBps = margin
-		}
 		hook.Lower, hook.Upper = tickBounds(param.Pool.Extra)
 	}
 	return hook
@@ -173,8 +167,7 @@ func poolManager(param *uniswapv4.HookParam) (common.Address, error) {
 }
 
 // BeforeSwap prices the capture that takes price from this swap: the pool swaps the capture's input
-// with the user's, and the capture's output is not the user's. An exact-out quote grosses the output up
-// by the margin AfterSwap takes off an exact-in one.
+// with the user's, and the capture's output is not the user's.
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	if !h.Tracked {
 		return nil, ErrNotTracked
@@ -185,10 +178,6 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 		DeltaSpecified:   new(uint256.Int),
 		DeltaUnspecified: new(uint256.Int),
 		Gas:              hookGas,
-	}
-	if !params.CalcOut {
-		big256.MulDivUp(res.DeltaSpecified, params.AmountSpecified, uint256.NewInt(h.MarginBps),
-			uint256.NewInt(10_000-h.MarginBps))
 	}
 	c, ok := planCapture(h.QuoteIs0, &h.Sister, &h.Main, params.SqrtPriceX96, h.ProtocolFee)
 	if !ok || c.zeroForOne != params.ZeroForOne {
@@ -207,22 +196,10 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 		res.DeltaSpecified.Neg(&c.in)
 		res.DeltaUnspecified.Set(&c.out)
 	} else {
-		res.DeltaSpecified.Add(res.DeltaSpecified, &c.out)
+		res.DeltaSpecified.Set(&c.out)
 		res.DeltaUnspecified.Neg(&c.in)
 	}
 	return res, nil
-}
-
-// AfterSwap takes the margin off an exact-in quote's output, after the capture's share.
-func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
-	fee := new(uint256.Int)
-	if params.CalcOut {
-		var net uint256.Int
-		if _, under := net.SubOverflow(params.AmountOut, params.BeforeSwapResult.DeltaUnspecified); !under {
-			big256.MulDivUp(fee, &net, uint256.NewInt(h.MarginBps), big256.UBasisPoint)
-		}
-	}
-	return &uniswapv4.AfterSwapResult{HookFee: fee}, nil
 }
 
 func (h *Hook) NextTrackAt(param *uniswapv4.HookParam) int64 {
