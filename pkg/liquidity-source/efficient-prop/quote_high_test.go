@@ -581,7 +581,7 @@ func TestFirmBitIs252(t *testing.T) {
 
 // No level moves with age: the controls hold the listing's 32-bit key epoch at bits 136-167 (postControls refuses bits
 // 168-207), and the window reads no age field there. Where the window's blocks cannot be placed (a clock no override
-// places), each direction is blind with no hold of its own: the state stands to its end.
+// places), each direction is blind: it is quoted no later than the block's own second.
 func TestWindowReadsNoAge(t *testing.T) {
 	s := pinned{time: 2_000_000_000, ms: 2_000_000_000_000,
 		controls: new(big.Int).Or(big.NewInt(2), new(big.Int).Lsh(big.NewInt(1), 136))}
@@ -589,7 +589,7 @@ func TestWindowReadsNoAge(t *testing.T) {
 	w := (&PoolTracker{}).window(s, c, [2]uint64{s.time + 5, s.time + 5}, printLife{})
 	for dir := range 2 {
 		require.True(t, w.blind[dir])
-		assert.Zero(t, w.cap[dir], "no age, no hold: the state stands to its end")
+		assert.Equal(t, s.time, w.cap[dir], "not sampled past its block: quoted no later than the block's own second")
 		assert.Equal(t, s.time+5, w.end[dir])
 	}
 }
