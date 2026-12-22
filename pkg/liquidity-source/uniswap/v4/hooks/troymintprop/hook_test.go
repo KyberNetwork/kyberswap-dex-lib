@@ -48,7 +48,7 @@ func fixtureHook(t *testing.T, staleCheck bool) *Hook {
 	var extra uniswapv4.ExtraU256
 	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
 	h, ok := uniswapv4.GetHook(HookAddresses[0], &uniswapv4.HookParam{HookExtra: uniswapv4.HookExtra(extra.HookExtra),
-		StaleCheck: staleCheck})
+		StaleCheck: staleCheck, QuoteAt: p.Timestamp})
 	require.True(t, ok)
 	return h.(*Hook)
 }
