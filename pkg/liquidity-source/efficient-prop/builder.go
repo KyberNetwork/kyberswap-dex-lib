@@ -715,7 +715,7 @@ func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need
 }
 
 // headRead is a listing's head read: its doorView, its pool's balances of both tokens, the front's clock, each side's
-// top (the door's quoteFillable of the most the front takes), the words its level ends are read from (rungs), and the
+// top (the door's quoteFillable of the most the front takes), the words its level ends are read from (rungs), and
 // what the pool answers of its version, its compliance hook and its lenders, result saying which of them answered, the
 // block they were read at and the multicall that read them (nil where the node's answer did not name it). On a front
 // read through /state, carried is whether the listing's update in the answer is stamped with the block before the
@@ -871,7 +871,7 @@ const (
 	headReads = lendersAt + 1 + maxLenders
 )
 
-// headCalls are a listing's head reads, in headRead's order: its pool's hooks and lenders are asked with everything else
+// headCalls are a listing's head reads, in headRead's order: its pool's compliance hook and lenders are asked with everything else
 // the refresh reads of the listing, in the same block.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
 	maxIn *big.Int) []call {

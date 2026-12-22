@@ -18,9 +18,9 @@ const (
 	poolCodeVersionCurrent uint32 = 5
 
 	// A fill is charged one of two fixed figures, the same on every pool and chain (README, Execution and gas): each
-	// the least first fill in a fresh block measured of its class on any chain, what the fill adds to its transaction's
-	// receipt, so no quote is charged above what its fill costs. gasCustody is a fill the pool pays from its own
-	// tokens, gasRoute one through its lender. gasLimitRoute is a gas limit for a listing that may route: the dearest
+	// the least first fill in a fresh block measured of its class, on Ethereum and BNB Chain: what the fill adds to its
+	// transaction's receipt, so no quote is charged above what such a fill costs. gasCustody is a fill the pool pays
+	// from its own tokens, gasRoute one through its lender. gasLimitRoute is a gas limit for a listing that may route: the dearest
 	// route measured (2,315,263 before refunds) and half of it, rounded up to 50,000.
 	gasCustody    int64 = 117_323
 	gasRoute      int64 = 498_340
@@ -32,7 +32,7 @@ const (
 
 	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
 	refreshEvery = time.Second
-	// idleRefreshEvery is the same for a listing whose state holds no ladder (dark, retired, its desk silent or not
+	// idleRefreshEvery is the same for a listing whose state holds no ladder (dark, retired, its desk not
 	// approved): nothing of it is quoted, so it is read less often until it is. It is no multiple of Ethereum's 12 s
 	// slot, so an idle listing is not sampled at one moment of every slot, where a desk that publishes later in the
 	// slot would never be seen. On BNB Chain both are several blocks: a refresh is asked for in whole seconds, and a
@@ -86,8 +86,8 @@ const (
 	// PropAMMWords.F_DARK).
 	flagsDark = 0x0e
 
-	// defaultHoldMs is the hold a guarded source's lane is taken to have where its HOLD_MS cannot be read: the most a
-	// stored price lane holds a replaced print.
+	// defaultHoldMs is the hold a guarded source's lane is taken to have where its HOLD_MS cannot be read, and the
+	// longest a listing is quoted with: the most a stored price lane of ours holds a replaced print.
 	defaultHoldMs = 2_000
 )
 

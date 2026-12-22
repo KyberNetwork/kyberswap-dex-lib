@@ -175,7 +175,7 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 				assert.Equal(t, gasCustody, res.Gas)
 				assert.Equal(t, e.Ladders[0][0][1].ToBig(), res.TokenAmountOut.Amount)
 
-				// EventParser validates the storage desks' hash and maps DeskPush and door Swapped logs.
+				// EventParser maps DeskPush and door Swapped logs.
 				ep := NewPoolFactory(cfg, n.client())
 				deskAddr := deskContractOf(testFront, common.HexToHash(storageHashHex), testDesk)
 				doorAddr := common.HexToAddress(p.Address)

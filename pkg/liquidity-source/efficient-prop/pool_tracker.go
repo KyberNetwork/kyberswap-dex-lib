@@ -1318,8 +1318,9 @@ func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printL
 		// a guarded source prices the side at the worst print its lane holds, and once the hold ends at the kept print
 		// alone, a better price: every block from the state's to the first at or after the hold's end. Where the front
 		// reads BaseTime a block may store any sub-second, so a moment just before the hold ends is no step from the
-		// state's: the direction is not quoted (blind, on a guarded listing)
-		if s.guarded && c.ClockMode.Uint64() == clockBlocks && c.reads == readsBaseTime {
+		// state's: the direction is not quoted (blind, on a guarded listing). Nor is it on a lane that answers a longer
+		// hold than defaultHoldMs: anyone may register one, and each block of it would cost the node every size again
+		if s.guarded && (s.holdMs > defaultHoldMs || c.ClockMode.Uint64() == clockBlocks && c.reads == readsBaseTime) {
 			w.blind[dir] = true
 		} else if s.guarded {
 			step := uint64(1000)

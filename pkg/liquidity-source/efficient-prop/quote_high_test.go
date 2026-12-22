@@ -395,7 +395,7 @@ func TestQuoteHighEachStepBasePricesItsRungs(t *testing.T) {
 // The refusal by name (ErrGeneration): a front's doorView answer must be exactly 25 words (IPropAMMDoorFront.DoorView,
 // the listing's step base last) naming a step base the front answers: an answer of 24 words, of 26, or one naming
 // step base 3 is refused, never read as a listing never reserved. A 25-word answer reads whole. Its desk code hash is
-// held to the config's (TestConfigLayoutAndCellCodehashByChain, TestListerRefusesAFrontWhoseCellCodehashIsNotTheConfigs).
+// read from the front.
 func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
 	want := DoorView{
 		PairWord: big.NewInt(0x100), Token0: common.HexToAddress("0x01"), Token1: common.HexToAddress("0x02"),

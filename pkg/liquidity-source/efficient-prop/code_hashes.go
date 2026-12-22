@@ -13,7 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// backoff is how long a failed read of a hash, or a hash that is not the config's, is kept before the next read.
+// backoff is how long a failed read of a hash is kept before the next read.
 const backoff = 5 * time.Second
 
 // codeHashes holds the creation-code hashes a front and its door factory answer, each read once from the deployed

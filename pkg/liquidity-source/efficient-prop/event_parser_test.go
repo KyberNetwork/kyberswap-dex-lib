@@ -491,6 +491,11 @@ func TestEventParserMapsALanesPostToItsListings(t *testing.T) {
 		assert.Equal(t, []string{learnedAt}, storageReads(chain, n, slot), "the binding read at the learned block")
 	}
 
+	// a lane posts as often as it likes: a batch maps its first post that stored something, and none after it
+	got, err = p.Decode(context.Background(), []types.Log{posted(testSource, 0), post, posted(testSource, 1), post})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(1): {post}, door(2): {post}}, got)
+
 	// a lane not approved, and a post that stored nothing: nothing, and no learning again
 	before := len(n.calls())
 	got, err = p.Decode(context.Background(), []types.Log{posted(testThird, 2), posted(testSource, 0)})

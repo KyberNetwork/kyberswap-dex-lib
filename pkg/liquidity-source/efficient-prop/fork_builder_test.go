@@ -109,9 +109,9 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 	for _, p := range pools {
 		q, _ := b.refresh(b.cfg, p)
 		e := b.extra(q)
-		if e.CreditMode != 0 && e.Idle {
-			require.Empty(t, e.ladders()[0], "%s: an idle credit listing is quoted", p.Address)
-			require.Empty(t, e.ladders()[1], "%s: an idle credit listing is quoted", p.Address)
+		if e.CreditMode == creditModeAlways {
+			require.Empty(t, e.ladders()[0], "%s: a listing of credit mode 3 is quoted", p.Address)
+			require.Empty(t, e.ladders()[1], "%s: a listing of credit mode 3 is quoted", p.Address)
 			t.Logf("%s: listing %d has credit mode %d: not quoted", p.Address,
 				b.static(p).Listing, e.CreditMode)
 			continue

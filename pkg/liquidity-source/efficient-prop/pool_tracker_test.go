@@ -1104,6 +1104,25 @@ func TestTrackerWithoutOverridesLeavesOutAGuardedListing(t *testing.T) {
 	}
 }
 
+// A lane may answer any HOLD_MS. A hold longer than a stored lane of ours keeps is not sampled block after block: its
+// listing is not quoted, and its refresh costs the node no more than one of the longest hold that is.
+func TestTrackerLeavesOutALongHold(t *testing.T) {
+	calls := func(holdMs int64) (*node, entity.Pool, int) {
+		_, n := guardedListing(t, holdMs)
+		l := listed(t, n)
+		before := len(n.calls())
+		p := track(t, n, l)
+		return n, p, len(n.calls()) - before
+	}
+	_, p, longest := calls(defaultHoldMs)
+	require.NotEmpty(t, extraOf(t, p).Ladders[0], "the longest hold of ours")
+	for _, holdMs := range []int64{defaultHoldMs + 1, 1 << 62} {
+		_, p, asked := calls(holdMs)
+		unserved(t, p, fmt.Sprintf("a hold of %d ms", holdMs))
+		assert.LessOrEqual(t, asked, longest, "a hold of %d ms", holdMs)
+	}
+}
+
 // On a seconds clock every second from the state's to the first at or after the hold's end is sampled: a guarded
 // listing whose lane holds for 2,000 ms, the hold ending one or two seconds after the state's, keeps its ladder, the
 // top it fills inside the hold dropped where the hold's end refuses it, and the ladder holds in every second of its
