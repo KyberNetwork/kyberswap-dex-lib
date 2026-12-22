@@ -825,3 +825,19 @@ func TestForkBuilderMapsAFillsSwappedToItsDoor(t *testing.T) {
 	}
 	require.NotZero(t, fills, "block %d holds no fill through a door of the front", at)
 }
+
+// TestBuilderForkConfigReadsItsEnvironment checks, with no node, that the builder fork tests' config takes a credit
+// listing and a listing's own gas from the environment in the form the other fork tests take them (the config's JSON
+// lists): a front whose listings all have a credit mode is quoted by TestForkBuilderFillsTheSampledQuote only so.
+func TestBuilderForkConfigReadsItsEnvironment(t *testing.T) {
+	const front, factory = "0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"
+	t.Setenv("EFFICIENT_PROP_IMPLEMENTATIONS", "0x3333333333333333333333333333333333333333")
+	t.Setenv("EFFICIENT_PROP_CREDIT_LISTINGS",
+		`[{"listing":1,"custodyBaseIn":200000,"custodyQuoteIn":210000,"routeBaseIn":900000,"routeQuoteIn":910000}]`)
+	t.Setenv("EFFICIENT_PROP_LISTING_GAS", `[{"listing":2,"baseIn":130000,"quoteIn":140000}]`)
+	b := &builderFork{forkRun: forkRun{t: t, ctx: context.Background()}}
+	cfg := b.config(front, factory, testCellHash.Hex(), []string{"http://127.0.0.1:1"})
+	require.Equal(t, []CreditListing{{Listing: 1, CustodyBaseIn: 200_000, CustodyQuoteIn: 210_000,
+		RouteBaseIn: 900_000, RouteQuoteIn: 910_000}}, cfg.Fronts[0].CreditListings)
+	require.Equal(t, []ListingGas{{Listing: 2, BaseIn: 130_000, QuoteIn: 140_000}}, cfg.Fronts[0].ListingGas)
+}
