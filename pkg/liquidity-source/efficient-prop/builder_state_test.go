@@ -340,6 +340,83 @@ func TestBuilderStateFetchBoundsAHangingHost(t *testing.T) {
 	}
 }
 
+// An answer of 4 MiB is read, and a longer one is a failed read of its url, logged as one, however it fills the bytes.
+func TestBuilderStateAnswerIsBounded(t *testing.T) {
+	const most = 4 << 20
+	n := builderNode(t, ethChain(), 1234)
+	for _, c := range []struct {
+		name       string
+		size, held int
+	}{{"the longest read", most, 1}, {"longer", most + 2, 0}} {
+		s := newStateServer(t)
+		s.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		s.m["pad"] = ""
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": s.m})
+		require.NoError(t, err)
+		// the server ends its body with a new line
+		s.m["pad"] = strings.Repeat("0", c.size-len(body)-1)
+		cfg := ethConfig(s.URL)
+		cfg.Fronts[0].Titan.Timeout = 5 * time.Second
+		tr := ethTracker(t, n, cfg, time.Now())
+		var mu sync.Mutex
+		var logged []string
+		tr.warn = func(_ string, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			logged = append(logged, err.Error())
+		}
+		answers := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		assert.Len(t, answers, c.held, c.name)
+		mu.Lock()
+		if c.held == 1 {
+			assert.Empty(t, logged, c.name)
+		} else {
+			assert.Equal(t, []string{"the answer is above 4194304 bytes"}, logged, c.name)
+		}
+		mu.Unlock()
+	}
+}
+
+// manySlots is a /state result of n venues that write nothing, each in a slot of its own where apart.
+func manySlots(n int, apart bool) map[string]any {
+	venues := make([]any, n)
+	for k := range venues {
+		slot := 1
+		if apart {
+			slot += k
+		}
+		venues[k] = map[string]any{"blockNumber": "0x4d3", "slot": slot, "stateOverride": map[string]any{}}
+	}
+	return map[string]any{"venues": venues}
+}
+
+// An answer of many venues holds the front's lock for the timeout at most, and is read in a time that grows with its
+// length, not with its square: as many venues in a slot each take a few times what they take in one slot.
+func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
+	const n = 60_000
+	nd := builderNode(t, ethChain(), 1234)
+	s := newStateServer(t)
+	s.m = manySlots(n, true)
+	cfg := ethConfig(s.URL)
+	cfg.Fronts[0].Titan.Timeout = 600 * time.Millisecond
+	tr := ethTracker(t, nd, cfg, time.Now())
+	start := time.Now()
+	tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	assert.Less(t, time.Since(start), 600*time.Millisecond+time.Second, "the front's lock")
+
+	took := func(apart bool, blocks int) time.Duration {
+		result := rawMap(t, manySlots(n, apart))
+		start := time.Now()
+		answers, skipped := parseAnswers(0, result)
+		elapsed := time.Since(start)
+		assert.Len(t, answers, blocks)
+		assert.Empty(t, skipped)
+		return elapsed
+	}
+	together, apart := took(false, 1), took(true, n)
+	assert.Less(t, apart, 12*together, "a slot each, against one slot")
+}
+
 // A /state url that fails is logged, at most once a minute per url, its key-bearing parts (userinfo and query) left
 // out of every field, the error's text included; a url whose call the merge window cancels has not failed and is not
 // logged, nor is a url that answers. The listing is still read from the answers that came.

@@ -74,6 +74,9 @@ func TestParseAnswers(t *testing.T) {
 			[]uint64{0x4d3}, [][]common.Address{{a}},
 			map[string]int{"venue is not an object": 2, "venue has no block number": 2,
 				"venue has no state override": 1, "venue state override unreadable": 1}},
+		{"a block number longer than a word is none", rawMap(t, map[string]any{"venues": []any{
+			venueJSON(a, "0x4d3", 7, w1), venueJSON(b, "0x"+strings.Repeat("f", 65), 7, w2)}}),
+			[]uint64{0x4d3}, [][]common.Address{{a}}, map[string]int{"venue has no block number": 1}},
 		{"venues that is not a list is skipped", rawMap(t, map[string]any{"venues": map[string]any{}}), nil, nil,
 			map[string]int{"venues is not a list": 1}},
 	} {
