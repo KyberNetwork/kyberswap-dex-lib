@@ -12,6 +12,7 @@ const (
 	ExchangeAeroV2Volatile              = "aero-v2-volatile"
 	ExchangeAlienBaseStableSwap         = "alien-base-stableswap"
 	ExchangeAltFun                      = "alt-fun"
+	ExchangeCalamari                    = "calamari"
 	ExchangeFlywheelFun                 = "flywheel-fun"
 	ExchangeAmbient                     = "ambient"
 	ExchangeAmmalgamDLEX                = "ammalgam-dlex"
@@ -25,6 +26,8 @@ const (
 	ExchangeArenaBC                     = "arena-bc"
 	ExchangeAstroSwap                   = "astroswap"
 	ExchangeAxial                       = "axial"
+	ExchangeInkySwap                    = "inkyswap"
+	ExchangeInkySwapV3                  = "inkyswap-v3"
 	ExchangeMetricPropAMM               = "metric-propamm"
 	ExchangeBabyDogeSwap                = "babydogeswap"
 	ExchangeBakerySwap                  = "bakeryswap"
@@ -132,6 +135,7 @@ const (
 	ExchangeEulerSwap                   = "euler-swap"
 	ExchangeEulerSwapV2                 = "euler-swap-v2"
 	ExchangeEverlongFlamm               = "everlong-flamm"
+	ExchangeEfficientProp               = "efficient-prop"
 	ExchangeFakePool                    = "fake-pool"
 	ExchangeFeltir                      = "feltir"
 	ExchangeFermi                       = "fermi"
@@ -191,6 +195,8 @@ const (
 	ExchangeKyberSwapLimitOrder         = "kyberswap-limit-order"
 	ExchangeKyberSwapLimitOrderDS       = "kyberswap-limit-order-v2"
 	ExchangeLiquidCore                  = "liquidcore"
+	ExchangeTsunamiV3                   = "tsunami-v3"
+	ExchangeTydro                       = "tydro"
 	ExchangeUSCoreProp                  = "uscore-prop"
 	ExchangeSpireHyperCoreProp          = "spire-hypercore-prop"
 	ExchangeLiquidityParty              = "liquidity-party"
@@ -493,6 +499,7 @@ var needFallbackSourceSet = map[Exchange]struct{}{
 	ExchangeBrownfiV2:     {},
 	ExchangeBrownfiV3:     {},
 	ExchangeMento:         {},
+	ExchangeEfficientProp: {}, // fills only in its block builder's blocks, reverts in another's
 }
 
 func NeedsFallbackSource[T ~string](exchange T) bool {
@@ -546,6 +553,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeNightlyProp:        {},
 	ExchangeSyntropiaProp:      {},
 	ExchangeBoltProp:           {},
+	ExchangeEfficientProp:      {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {
@@ -557,6 +565,7 @@ func IsPropAMMSource[T ~string](exchange T) bool {
 // only allow a single swap in a route.
 var SingleSwapSourceSet = map[Exchange]struct{}{
 	ExchangeBebop:            {},
+	ExchangeEfficientProp:    {},
 	ExchangeClipper:          {},
 	ExchangeOvernightUsdp:    {},
 	ExchangeEulerSwap:        {},
