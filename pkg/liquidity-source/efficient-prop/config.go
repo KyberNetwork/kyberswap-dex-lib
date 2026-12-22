@@ -418,6 +418,10 @@ func (c *Config) validateBuilder(i int) error {
 		if strings.TrimSpace(u) == "" {
 			return fmt.Errorf("%w: fronts[%d].titan.urls[%d] is empty", ErrInvalidConfig, i, k)
 		}
+		// the read's bounds are its http client's (stateHTTP); a url that does not parse is logged and left out
+		if p, err := neturl.Parse(u); err == nil && p.Scheme != "http" && p.Scheme != "https" {
+			return fmt.Errorf("%w: fronts[%d].titan.urls[%d] is not an http or https url", ErrInvalidConfig, i, k)
+		}
 	}
 	return nil
 }
