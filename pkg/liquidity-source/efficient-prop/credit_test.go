@@ -787,7 +787,6 @@ func TestCreditListingPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	got, calls := refresh(tr, first)
 	assert.Equal(t, 1, calls, "the pinned read and its plans asked ahead in the head read")
 	fresh := ethTracker(t, n, cfg, clock)
-	fresh.now = func() time.Time { return clock }
 	want, _ := refresh(fresh, first)
 	require.NotNil(t, extraOf(t, want).Credit)
 	assert.Equal(t, want.Extra, got.Extra, "the state a tracker that asked nothing ahead reads")

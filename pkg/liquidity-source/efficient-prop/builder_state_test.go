@@ -512,13 +512,11 @@ func TestBuilderQuotesOnlyTheNextSlot(t *testing.T) {
 	p := ethListed(t, n, cfg)
 	for _, later := range []uint64{2, 3, 6} {
 		st.set(head+later, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-		before := len(n.calls())
-		got := ethTrack(t, n, cfg, p)
+		before, now := len(n.calls()), slotTime(head)+3
+		got, next := ethRead(t, n, cfg, p, now)
 		unserved(t, got, "a slot later than the head's next")
 		assert.Empty(t, quotesAfter(n, before), "slot +%d: no door asked", later)
-		now := slotTime(head) + 3
-		assert.Equal(t, int64(now+1), ethTracker(t, n, cfg, time.Unix(int64(now), 0)).NextUpdateAt(got),
-			"slot +%d: the next refresh a second on, no back-off", later)
+		assert.Equal(t, int64(now+1), next, "slot +%d: the next refresh a second on, no back-off", later)
 	}
 
 	// the next poll's answer names the head's next slot: quoted, valid to its second less the allowance
@@ -729,6 +727,77 @@ func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 	quoted := track(t, bn, bp)
 	assert.False(t, extraOf(t, quoted).Idle)
 	assert.Equal(t, quoted.Timestamp+int64(refreshEvery/time.Second), tr.NextUpdateAt(quoted))
+}
+
+// A service may ask NextUpdateAt once, after a refresh, or again and again of the state it holds. A state read through
+// /state names one second to both, counted from its own read, so it falls due whichever the service does.
+func TestBuilderScheduleIsTheStatesOwn(t *testing.T) {
+	now := uint64(time.Now().Unix())
+	eth, bnb := ethChain(), bnbChain()
+	for _, c := range []struct {
+		name        string
+		n           *node
+		cfg         func(url string) *Config
+		slot        uint64
+		quoted, set int64
+	}{
+		{"Ethereum", builderNode(t, eth, 1234), ethConfig, 0, 1, 5},
+		{"BNB Chain", bnbNode(t, bnb, 1234, now*1000+100, true, nil), bnbConfig, 1235, 0, 5},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st, slot, read := newStateServer(t), c.slot, now
+			if slot == 0 {
+				slot, read = slotAfter(c.n.time), c.n.time+1
+			}
+			st.set(slot, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+			cfg := c.cfg(st.URL)
+			p := ethListed(t, c.n, cfg)
+			due := func(cfg *Config, in int64, state string) Extra {
+				t.Helper()
+				got, _ := ethRead(t, c.n, cfg, p, read)
+				for _, later := range []int64{0, 1, 5, 60} {
+					asked := ethTracker(t, c.n, cfg, time.Unix(int64(read)+later, 0)).NextUpdateAt(got)
+					assert.Equal(t, int64(read)+in, asked, "%s, asked %d s after its read", state, later)
+				}
+				return extraOf(t, got)
+			}
+			require.NotEmpty(t, due(cfg, c.quoted, "quoted").Ladders[0])
+			unapproved := c.cfg(st.URL)
+			unapproved.ApprovedDesks = nil
+			require.True(t, due(unapproved, c.set, "idle").Idle)
+			st.set(slot, 1235, nil)
+			waiting := due(cfg, c.quoted, "waiting on its next block's answer")
+			require.True(t, len(waiting.Ladders[0]) == 0 && !waiting.Idle)
+		})
+	}
+}
+
+// A refresh that finds the head and the answer it priced already, or a node a block behind, hands on the state that
+// stands as read now, so its next refresh is a second on again and not at once.
+func TestBuilderStateThatStandsKeepsItsPace(t *testing.T) {
+	r := newHeadRig(t)
+	r.now = time.Unix(int64(r.n.time)+1, 0)
+	r.answer(0, 1)
+	r.refresh()
+	first := r.p
+	require.NotEmpty(t, extraOf(t, first).Ladders[0])
+	require.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p))
+	stands := func(msg string) {
+		t.Helper()
+		assert.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p), msg)
+		assert.Equal(t, extraOf(t, first).Ladders, extraOf(t, r.p).Ladders, msg)
+		assert.Equal(t, first.Timestamp, r.p.Timestamp, msg)
+		assert.Equal(t, first.BlockNumber, r.p.BlockNumber, msg)
+	}
+
+	r.now = r.now.Add(time.Second)
+	assert.Zero(t, r.refresh()["eth_call"], "nothing read again")
+	stands("the same head and answer")
+
+	r.now = r.now.Add(time.Second)
+	r.n.block, r.n.time = 1233, r.n.time-slotSeconds
+	r.refresh()
+	stands("a node a block behind")
 }
 
 // A refresh of one quoted listing that reads a price source, on Ethereum, costs the node a fixed number of requests:

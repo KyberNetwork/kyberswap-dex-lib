@@ -657,27 +657,25 @@ func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
 	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	cfg := bnbConfig(st.URL)
 	p := ethListed(t, n, cfg)
-	at := time.Unix(int64(now), 0)
 
-	quoted := ethTrack(t, n, cfg, p)
+	quoted, next := ethRead(t, n, cfg, p, now)
 	require.NotEmpty(t, extraOf(t, quoted).Ladders[0])
-	assert.Equal(t, int64(now), ethTracker(t, n, cfg, at).NextUpdateAt(quoted), "a quoted state")
+	assert.Equal(t, int64(now), next, "a quoted state")
 
 	st.set(1235, 1235, nil)
-	waiting := ethTrack(t, n, cfg, p)
+	waiting, next := ethRead(t, n, cfg, p, now)
 	e := extraOf(t, waiting)
 	require.Empty(t, e.Ladders[0], "no update for the head's next block")
 	require.False(t, e.Idle)
-	assert.Equal(t, int64(now), ethTracker(t, n, cfg, at).NextUpdateAt(waiting), "a state waiting on its update")
+	assert.Equal(t, int64(now), next, "a state waiting on its update")
 
-	eth := ethConfig(st.URL)
-	assert.Equal(t, int64(now+1), ethTracker(t, n, eth, at).NextUpdateAt(waiting), "Ethereum: a second on")
+	eth := ethTracker(t, n, ethConfig(st.URL), time.Unix(int64(now), 0))
+	assert.Equal(t, int64(now+1), eth.NextUpdateAt(waiting), "Ethereum: a second on")
 
 	cfg.Fronts[0].ListingGas = nil
-	idle := ethTrack(t, n, cfg, p)
+	idle, next := ethRead(t, n, cfg, p, now)
 	require.True(t, extraOf(t, idle).Idle)
-	assert.Equal(t, int64(now)+int64(idleRefreshEvery/time.Second), ethTracker(t, n, cfg, at).NextUpdateAt(idle),
-		"an idle state")
+	assert.Equal(t, int64(now)+int64(idleRefreshEvery/time.Second), next, "an idle state")
 }
 
 // A BNB Chain front's routes go to its builder as bundles or not at all: its listings are quoted only where the
@@ -714,11 +712,11 @@ func TestBNBCapZeroIsNoCap(t *testing.T) {
 	assert.Zero(t, e.TipCapWei)
 
 	st.set(1235, 1235, nil)
-	waiting := ethTrack(t, n, cfg, p)
+	waiting, next := ethRead(t, n, cfg, p, now)
 	e = extraOf(t, waiting)
 	require.Empty(t, e.Ladders[0], "no update for the head's next block")
 	assert.False(t, e.Idle, "waiting for its update, not idle")
-	assert.Equal(t, int64(now), ethTracker(t, n, cfg, time.Unix(int64(now), 0)).NextUpdateAt(waiting))
+	assert.Equal(t, int64(now), next)
 }
 
 // BNB Chain's /state fetch waits 100 ms for the other urls once one answer holds an account, where Ethereum's waits

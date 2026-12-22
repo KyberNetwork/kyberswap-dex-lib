@@ -231,6 +231,15 @@ func ethTrack(t *testing.T, n *node, cfg *Config, p entity.Pool) entity.Pool {
 	return got
 }
 
+// ethRead is p refreshed at the wall clock's second now, and the second its next refresh is asked for.
+func ethRead(t *testing.T, n *node, cfg *Config, p entity.Pool, now uint64) (entity.Pool, int64) {
+	t.Helper()
+	tr := ethTracker(t, n, cfg, time.Unix(int64(now), 0))
+	got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	return got, tr.NextUpdateAt(got)
+}
+
 // quotesAfter is the door quotes the node answered after its first k calls.
 func quotesAfter(n *node, k int) []sent {
 	var out []sent
@@ -539,15 +548,15 @@ func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
 	e := extraOf(t, got)
 	require.Equal(t, target-1, e.ValidUntil)
 
-	at := func(now uint64, q entity.Pool) int64 {
-		return ethTracker(t, n, cfg, time.Unix(int64(now), 0)).NextUpdateAt(q)
+	at := func(now uint64) int64 {
+		_, next := ethRead(t, n, cfg, p, now)
+		return next
 	}
-	assert.Equal(t, int64(target-4), at(target-5, got), "a second from now")
-	assert.Equal(t, int64(target-1), at(target-1, got), "no later than validUntil")
-	assert.Equal(t, int64(target+3), at(target+3, got), "a state past its validUntil: now")
-	unquoted := got
-	unquoted.Extra = `{"builder":true}`
-	assert.Equal(t, int64(target+8), at(target+7, unquoted), "no ladder: a second from now")
+	assert.Equal(t, int64(target-4), at(target-5), "a second from its read")
+	assert.Equal(t, int64(target-1), at(target-1), "no later than validUntil")
+	assert.Equal(t, int64(target+3), at(target+3), "read past its validUntil: at once")
+	st.set(slot, 1235, nil)
+	assert.Equal(t, int64(target+8), at(target+7), "no ladder: a second from its read")
 
 	// the head moves on, and the map with it
 	n.block, n.time = 1235, target
