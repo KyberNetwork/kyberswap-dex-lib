@@ -79,6 +79,8 @@ type EventParser struct {
 	known     learned
 	learnedAt time.Time
 	stale     bool
+	// retryAt is when the parser may learn again after a learning that failed
+	retryAt time.Time
 }
 
 // learned is what the parser learned of the fronts at one block: the doors of the listings whose updates each desk
@@ -105,6 +107,10 @@ var _ = poolfactory.RegisterFactoryCE(DexType, NewPoolFactory)
 // relearnAfter is the least time between two learnings of the fronts prompted by a cell or desk the parser does not
 // know.
 const relearnAfter = 10 * time.Second
+
+// relearnRetry is the least time between a learning that failed and the next: a node that fails is not asked again at
+// each log that follows.
+const relearnRetry = time.Second
 
 var (
 	topicDeskPush = cellABI.Events["DeskPush"].ID
@@ -154,10 +160,18 @@ func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
 	return p
 }
 
-// Decode maps each log to the doors whose state it moves.
+// Decode maps each log to the doors whose state it moves. Anyone may open a desk, reserve a listing, bind it and change
+// its source, so what the parser learned is marked stale for the whole batch before any of its logs is mapped: the
+// batch learns the fronts once, however many of its logs rebind. A log that rebinds a listing names it, so a door
+// that leaves a desk or a lane in this batch is mapped by that log.
 func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string][]types.Log, error) {
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
+	}
+	if slices.ContainsFunc(logs, p.rebound) {
+		p.mu.Lock()
+		p.stale = true
+		p.mu.Unlock()
 	}
 	addressLogs := make(map[string][]types.Log)
 	for _, log := range logs {
@@ -172,17 +186,18 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 	return addressLogs, nil
 }
 
+// rebound is whether log is a front's log after which a desk's, a lane's or the front's listings may be others.
+func (p *EventParser) rebound(log types.Log) bool {
+	_, front := p.fronts[log.Address]
+	return front && len(log.Topics) != 0 && (rebinds[log.Topics[0]] || sourceChange(log))
+}
+
 func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, error) {
 	if len(log.Topics) == 0 {
 		return nil, nil
 	}
 	topic := log.Topics[0]
 	if f, ok := p.fronts[log.Address]; ok {
-		if rebinds[topic] || sourceChange(log) {
-			p.mu.Lock()
-			p.stale = true
-			p.mu.Unlock()
-		}
 		every := func() []string {
 			return p.learnedDoors(ctx, func(l learned) ([]string, bool) {
 				doors, ok := l.all[log.Address]
@@ -283,13 +298,7 @@ func (p *EventParser) learnedDoors(ctx context.Context, find func(learned) ([]st
 	defer p.mu.Unlock()
 	doors, known := find(p.known)
 	if p.stale || p.known.all == nil || (!known || p.known.lanesUnread) && time.Since(p.learnedAt) >= relearnAfter {
-		l, err := p.learn(ctx)
-		if err != nil {
-			logger.WithFields(logger.Fields{"dexId": p.cfg.dexID()}).
-				Warnf("efficient-prop: learning the fronts' listings failed: %v", err)
-			return doors
-		}
-		p.known, p.learnedAt, p.stale = l, time.Now(), false
+		p.relearn(ctx)
 		doors, _ = find(p.known)
 	}
 	return doors
@@ -302,15 +311,25 @@ func (p *EventParser) knownDoors(ctx context.Context, find func(learned) []strin
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.stale || p.known.all == nil {
-		l, err := p.learn(ctx)
-		if err != nil {
-			logger.WithFields(logger.Fields{"dexId": p.cfg.dexID()}).
-				Warnf("efficient-prop: learning the fronts' listings failed: %v", err)
-			return find(p.known)
-		}
-		p.known, p.learnedAt, p.stale = l, time.Now(), false
+		p.relearn(ctx)
 	}
 	return find(p.known)
+}
+
+// relearn learns the fronts again, under the lock its caller holds, unless a learning failed less than relearnRetry
+// ago. One that fails is logged, and what the parser last learned is kept.
+func (p *EventParser) relearn(ctx context.Context) {
+	if time.Now().Before(p.retryAt) {
+		return
+	}
+	l, err := p.learn(ctx)
+	if err != nil {
+		p.retryAt = time.Now().Add(relearnRetry)
+		logger.WithFields(logger.Fields{"dexId": p.cfg.dexID()}).
+			Warnf("efficient-prop: learning the fronts' listings failed: %v", err)
+		return
+	}
+	p.known, p.learnedAt, p.stale = l, time.Now(), false
 }
 
 // learn reads every listing each front reserved, live or not (the lister's scan, at one block), the quote contract
