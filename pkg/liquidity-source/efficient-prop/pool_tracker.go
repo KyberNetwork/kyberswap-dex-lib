@@ -307,9 +307,7 @@ func (t *PoolTracker) GetNewPoolState(
 	if h.block != nil && p.BlockNumber > h.block.Uint64() {
 		const most = int64(maxAge / time.Second)
 		if age := t.now().Unix() - p.Timestamp; -slotSeconds-most <= age && age <= most {
-			if builder {
-				p.Extra, err = t.readNow(p.Extra)
-			}
+			p.Extra, err = t.readNow(p.Extra)
 			return p, err
 		}
 	}
@@ -579,9 +577,7 @@ func (t *PoolTracker) GetNewPoolState(
 		extra.Idle = true
 	}
 
-	if builder {
-		extra.ReadAt = t.now().Unix()
-	}
+	extra.ReadAt = t.now().Unix()
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
 		return p, err
@@ -625,8 +621,7 @@ func (t *PoolTracker) GetNewPoolState(
 	return p, nil
 }
 
-// readNow is extra, a state read through /state that a refresh found standing, as read now: its next refresh is counted
-// from this one.
+// readNow is extra, a state a refresh found standing, as read now: its next refresh is counted from this one.
 func (t *PoolTracker) readNow(extra string) (string, error) {
 	var e Extra
 	if err := json.Unmarshal([]byte(extra), &e); err != nil {
@@ -656,6 +651,9 @@ func (t *PoolTracker) readNow(extra string) (string, error) {
 // and the front's shared /state fetch and head probe (builderClock.shareWindow) bound what that asks of the urls and
 // the node.
 //
+// A state read at a head already older than the interval (a chain that makes a block only when a transaction comes, a
+// node that is behind) is asked for the interval after its read, or it would be due again at once until the next block.
+//
 // An idle state (Extra.Idle), one not quoted for a reason no new block lifts, is asked for idleRefreshEvery on
 // instead, on either kind of front. A listing with no ladder for its block alone (no answer for the head's next block
 // yet, a word that ended) is not idle, and keeps the schedule above: its next answer is a block away.
@@ -676,7 +674,11 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 		}
 		return next
 	}
-	return p.Timestamp + int64(every/time.Second)
+	next := p.Timestamp + int64(every/time.Second)
+	if err == nil && next < e.ReadAt {
+		next = e.ReadAt + int64(every/time.Second)
+	}
+	return next
 }
 
 // deskApproved is whether desk, a listing's desk on front f, is an approved one (approvedDesks): its contract is the

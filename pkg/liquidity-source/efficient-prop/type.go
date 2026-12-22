@@ -68,8 +68,9 @@ type Extra struct {
 	// less the inclusion allowance, so its Allowance is 0 (the allowance is AllowanceMs); and its refresh is counted
 	// from ReadAt (NextUpdateAt).
 	Builder bool `json:"builder,omitempty"`
-	// ReadAt is, on a front read through /state (Builder), the wall clock's unix second the state was last read, or
-	// found standing, at: its block's time is a target block's, ahead of the read by up to a slot.
+	// ReadAt is the wall clock's unix second the state was last read, or found standing, at. Its block's time is
+	// another: on a front read through /state (Builder) a target block's, ahead of the read by up to a slot; on any
+	// other the head's, behind it where the chain has made no block since or the node is behind.
 	ReadAt int64 `json:"readAt,omitempty"`
 	// Gas, where set, is the listing's own gas with its base token in ([0]) and with its quote token in ([1]), from
 	// its front's config (Front.ListingGas): it stands in place of its class's figure.
