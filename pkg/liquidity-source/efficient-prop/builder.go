@@ -261,7 +261,7 @@ func skippedText(skipped map[string]int) string {
 
 // parseAnswers is a /state result as its answers, whichever method asked. The old shape ({slot, blockNumber, one member
 // an entry}) is one answer (parseAnswer). The venues shape ({venues: [{blockNumber, slot, stateOverride, ...}]}, found
-// by a venues member that is a list, which no entry of the old shape is) is one answer a block, each venue's
+// by a venues member that is a list, which no entry of the old shape is) is one answer a block and slot, each venue's
 // stateOverride read under its own blockNumber and slot, so that each block's answer keeps its venues whatever the
 // list's order. A venue that names no block, is no object, or has no readable stateOverride is
 // skipped and counted by reason; a venues member that is no list is counted too. Pure: no I/O.
@@ -287,6 +287,7 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 	skipped = map[string]int{}
 	type group struct {
 		number *big.Int
+		slot   uint64
 		result map[string]json.RawMessage
 	}
 	var groups []*group
@@ -312,19 +313,16 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 			continue
 		}
 		var g *group
+		slot := slotOf(venue["slot"])
 		for _, c := range groups {
-			if c.number.Cmp(n) == 0 {
+			if c.number.Cmp(n) == 0 && c.slot == slot {
 				g = c
 			}
 		}
 		if g == nil {
-			g = &group{number: n, result: map[string]json.RawMessage{"blockNumber": venue["blockNumber"]}}
+			g = &group{number: n, slot: slot, result: map[string]json.RawMessage{"blockNumber": venue["blockNumber"],
+				"slot": venue["slot"]}}
 			groups = append(groups, g)
-		}
-		if _, has := g.result["slot"]; !has {
-			if s, ok := venue["slot"]; ok {
-				g.result["slot"] = s
-			}
 		}
 		g.result["venue-"+strconv.Itoa(k)] = json.RawMessage(`{"stateOverride":` + string(so) + `}`)
 	}
@@ -336,6 +334,14 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 		skipped = nil
 	}
 	return answers, skipped
+}
+
+// slotOf is a /state answer's slot, or a venue's: 0 where it names none or one that is no number.
+func slotOf(raw json.RawMessage) (slot uint64) {
+	if json.Unmarshal(raw, &slot) != nil {
+		return 0
+	}
+	return slot
 }
 
 // blockNumberOf is a /state answer's blockNumber as a number: the old method types it as a hex string ("0x19486de"),
@@ -367,12 +373,8 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 	if raw, ok := result["blockNumber"]; ok {
 		a.number = blockNumberOf(raw)
 	}
-	var slot uint64
-	if raw, ok := result["slot"]; ok && json.Unmarshal(raw, &slot) == nil && slot > 0 {
-		a.slot = slot
-		if slot <= (math.MaxUint64-beaconGenesis)/slotSeconds {
-			a.time = beaconGenesis + slotSeconds*slot
-		}
+	if a.slot = slotOf(result["slot"]); a.slot > 0 && a.slot <= (math.MaxUint64-beaconGenesis)/slotSeconds {
+		a.time = beaconGenesis + slotSeconds*a.slot
 	}
 	nonceSet := map[common.Address]bool{}
 	mark := func(account common.Address) *splitValues {
