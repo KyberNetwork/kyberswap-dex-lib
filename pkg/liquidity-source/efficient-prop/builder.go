@@ -182,8 +182,10 @@ type stateClient struct {
 	method string
 }
 
-// stateHTTP is the http client the /state urls are read with: net/http's default one, its answers bounded (stateBody).
-var stateHTTP = &http.Client{Transport: stateTransport{}}
+// stateHTTP is the http client the /state urls are read with: net/http's default one, its answers bounded (stateBody)
+// and no redirect followed (one is a failed read), so no url sends the requests to a host the config does not name.
+var stateHTTP = &http.Client{Transport: stateTransport{},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type stateTransport struct{}
 
