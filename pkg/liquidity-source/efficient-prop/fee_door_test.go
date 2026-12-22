@@ -210,11 +210,15 @@ func TestFeeDoorConfigValidation(t *testing.T) {
 	cfg.Fronts[0].FeeDoorGas = testFeeDoorGas
 	require.NoError(t, cfg.validate())
 	assert.Equal(t, "0x44444444444444444444444444444444444444aa", cfg.Fronts[0].FeeDoorFactory)
+	cfg.Fronts[0].FeeDoorGas = maxCreditGas
+	require.NoError(t, cfg.validate(), "the most")
 
-	// R1: configured factory with feeDoorGas unset or non-positive must be refused.
+	// R1: configured factory with feeDoorGas unset or non-positive must be refused, as is one past every configured gas
+	// figure's bound: a typo that would price each door route out.
 	for name, gas := range map[string]int64{
-		"unset (0)": 0,
-		"negative":  -1,
+		"unset (0)":     0,
+		"negative":      -1,
+		"past the most": maxCreditGas + 1,
 	} {
 		bad := testConfig()
 		bad.Fronts[0].FeeDoorFactory = hexutil.Encode(testFeeFactory[:])
