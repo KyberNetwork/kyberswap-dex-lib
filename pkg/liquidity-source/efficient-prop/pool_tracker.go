@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -196,11 +197,18 @@ func (t *PoolTracker) warnEmptyWindow(front string, overMs uint64) {
 // urlInText is a url as an error's text names it: a scheme, then everything up to a space or a quote.
 var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
+// maxShownError is the most bytes of an error's text a log gives.
+const maxShownError = 512
+
 // shownError is err as a log gives it: its text with every url in it shown as shownURL shows it. A failed HTTP call's
 // error names its request's url, query and username included (net/http hides only the password), and a url that does
-// not parse is named whole.
+// not parse is named whole. A longer text than maxShownError is cut there: an error status's error holds the whole page.
 func shownError(err error) error {
-	return errors.New(urlInText.ReplaceAllStringFunc(err.Error(), shownURL))
+	text := urlInText.ReplaceAllStringFunc(err.Error(), shownURL)
+	if len(text) > maxShownError {
+		text = strings.ToValidUTF8(text[:maxShownError], "") + "..."
+	}
+	return errors.New(text)
 }
 
 // shownURL is url as a log names it: its userinfo and query, where a key may ride, left out.
