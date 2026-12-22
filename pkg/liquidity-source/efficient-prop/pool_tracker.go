@@ -152,20 +152,34 @@ const stateWarnEvery = time.Minute
 // stateFailed logs url's failure (err, its text as shownError gives it), once every stateWarnEvery at most per url, by
 // the tracker's wall clock.
 func (t *PoolTracker) stateFailed(url string, err error) {
-	now := t.now()
-	t.warnMu.Lock()
-	last, seen := t.warned[url]
-	due := !seen || now.Sub(last) >= stateWarnEvery
-	if due {
-		if t.warned == nil {
-			t.warned = map[string]time.Time{}
-		}
-		t.warned[url] = now
-	}
-	t.warnMu.Unlock()
-	if due && t.warn != nil {
+	if t.warnDue(url) && t.warn != nil {
 		t.warn(url, shownError(err))
 	}
+}
+
+// stateLater logs, once every stateWarnEvery at most per url and apart from its failures, that url writes desk contract
+// desk for block number, past the next of the node's head: the node is behind the url, or the url is wrong, and the
+// desk's listings are not quoted while it does (laterWrite).
+func (t *PoolTracker) stateLater(url string, desk common.Address, number *big.Int, next uint64) {
+	if t.warnDue("later "+url) && t.warn != nil {
+		t.warn(url, fmt.Errorf("it writes desk contract %s for block %s, past the node's next, %d: the desk's listings "+
+			"are not quoted", desk, number, next))
+	}
+}
+
+// warnDue is whether key was last logged stateWarnEvery ago or more, and counts it logged now where so.
+func (t *PoolTracker) warnDue(key string) bool {
+	now := t.now()
+	t.warnMu.Lock()
+	defer t.warnMu.Unlock()
+	if last, seen := t.warned[key]; seen && now.Sub(last) < stateWarnEvery {
+		return false
+	}
+	if t.warned == nil {
+		t.warned = map[string]time.Time{}
+	}
+	t.warned[key] = now
+	return true
 }
 
 // warnEmptyWindow logs, once every stateWarnEvery at most per front, a state of front read through /state whose
@@ -174,19 +188,7 @@ func (t *PoolTracker) stateFailed(url string, err error) {
 // a window that is always over means the /state answers come too late for the allowance, and the chain is never
 // quoted.
 func (t *PoolTracker) warnEmptyWindow(front string, overMs uint64) {
-	now := t.now()
-	key := "window " + front
-	t.warnMu.Lock()
-	last, seen := t.warned[key]
-	due := !seen || now.Sub(last) >= stateWarnEvery
-	if due {
-		if t.warned == nil {
-			t.warned = map[string]time.Time{}
-		}
-		t.warned[key] = now
-	}
-	t.warnMu.Unlock()
-	if due && t.windowWarn != nil {
+	if t.warnDue("window "+front) && t.windowWarn != nil {
 		t.windowWarn(front, overMs)
 	}
 }

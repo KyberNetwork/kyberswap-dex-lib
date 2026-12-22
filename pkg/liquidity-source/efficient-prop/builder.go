@@ -617,21 +617,25 @@ func atAnotherSlot(answers []answer, a *answer, desk common.Address, need []comm
 	})
 }
 
+// laterWrite is the first answer that writes desk contract desk for a block past next, nil where none does. The node is
+// then behind the api, and its next block is built already, so none of the desk's listings is quoted. (This assumes no
+// builder names two coming blocks of one desk in one reading: its listings would go unquoted.)
+func laterWrite(answers []answer, desk common.Address, next uint64) *answer {
+	for k := range answers {
+		if a := &answers[k]; a.writes(desk) && a.number != nil && a.number.Cmp(new(big.Int).SetUint64(next)) > 0 {
+			return a
+		}
+	}
+	return nil
+}
+
 // pick is the answer a listing is read from: of the answers for the head's next block, at its slot, the first in the url
 // order that covers the listing's desk update (l, its slots; carryLife, whether the listing carries a word: covers),
 // holds every account of need whole and names none of them for that block at another slot (atAnotherSlot); nil where none
-// does, or where any answer writes the listing's own desk contract for a later block: the node is then behind the api,
-// and its next block is built already. (This assumes no builder names two coming blocks of one desk in one reading: its
-// listings would go unquoted.) What an answer writes of any other account, whatever block it names, has no part in it.
-// carried is whether the update it covers is stamped with the block before the target's. A listing's accounts are never
-// taken from two answers.
+// does. What an answer writes of any other account, whatever block it names, has no part in it. carried is whether the
+// update it covers is stamped with the block before the target's. A listing's accounts are never taken from two answers.
 func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need ...common.Address) (a *answer,
 	carried bool) {
-	for _, a := range answers {
-		if a.writes(l.account) && a.number != nil && a.number.Cmp(new(big.Int).SetUint64(next.number)) > 0 {
-			return nil, false
-		}
-	}
 	for k := range answers {
 		a := &answers[k]
 		if !a.names(next) || atAnotherSlot(answers, a, l.account, need) {
@@ -924,6 +928,9 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	if hp.ahead {
 		h.targetMs = hp.targetMs
 	}
+	if hp.later != nil {
+		t.stateLater(t.titan[f.Address][hp.later.rank].url, hp.slots.account, hp.later.number, bf.block.Uint64()+1)
+	}
 
 	// the same head under the same override: what the refresh priced then stands
 	h.key = overrideKey(o)
@@ -971,6 +978,9 @@ type headPlan struct {
 	msOK     bool
 	b        binding
 	slots    listingSlots
+	// later is the answer that leaves the listing unquoted, writing its desk contract for a block past the head's next
+	// (laterWrite); nil where none does
+	later *answer
 }
 
 // same is whether p and q are one plan: the same binding, slots, carry and target, and overrides of the same bytes.
@@ -1017,8 +1027,11 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 		!headTime.IsUint64() {
 		return hp
 	}
-	a, carried := pick(answers, slots, carryLife(at.View.Scopes), nextBlock{number: bf.block.Uint64() + 1,
-		time: headTime.Uint64() + slotSeconds, beacon: clk.beacon}, need...)
+	next := nextBlock{number: bf.block.Uint64() + 1, time: headTime.Uint64() + slotSeconds, beacon: clk.beacon}
+	if hp.later = laterWrite(answers, slots.account, next.number); hp.later != nil {
+		return hp
+	}
+	a, carried := pick(answers, slots, carryLife(at.View.Scopes), next, need...)
 	if a == nil {
 		return hp
 	}

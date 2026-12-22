@@ -242,11 +242,12 @@ door refuses every size. So on chain 1 the source reads the state the next block
 - **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
   url order, of those for the head's next block, that holds the listing's own update whole. What another maker's entry
   names or writes has no part in it; an answer that writes the listing's own desk contract for a later block (the node is
-  behind the api) leaves the listing unquoted for that refresh. This assumes a builder never names two coming blocks of
-  one desk in one reading. A slot two entries of one answer disagree on is left out. An account that cannot be read whole
-  leaves out the listings that read it (its desk's, or its price contract's) and no others, and an entry whose
-  `stateOverride` cannot be read is the account's it stands under: its key, or its `quoteAddress` in a venues answer. An
-  answer that names either contract for the next block at two slots covers none of those listings.
+  behind the api) leaves the listing unquoted for that refresh, and is logged against its url, once a minute at most.
+  This assumes a builder never names two coming blocks of one desk in one reading. A slot two entries of one answer
+  disagree on is left out. An account that cannot be read whole leaves out the listings that read it (its desk's, or its
+  price contract's) and no others, and an entry whose `stateOverride` cannot be read is the account's it stands under:
+  its key, or its `quoteAddress` in a venues answer. An answer that names either contract for the next block at two
+  slots covers none of those listings.
 - **The slot rule** (`slot_rule.go`). A maker has one desk contract, the CREATE2 child of the front under its
   `CELL_CODEHASH()`, which must be the `cellCodehash` the config names. An answer covers a listing only where it
   writes the listing's quote word with the target block's stamp, of the desk epoch the head holds, with the desk not
