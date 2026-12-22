@@ -381,7 +381,7 @@ func blockNumberOf(raw json.RawMessage) *big.Int {
 // parseAnswer is a /state result of the entries' shape as one answer (readAnswer): its blockNumber, its slot, and an
 // entry for each other member that names a stateOverride, standing under its key. A member that is not an object (the
 // builder's `timestamp`, a string, an array, null) or names no stateOverride is passed over, as Kyber's titan client
-// passes it.
+// passes it; but one that is not an object under an address is that account's entry, and cannot be read.
 func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 	var entries []stateEntryRead
 	for key, raw := range result {
@@ -389,7 +389,10 @@ func parseAnswer(rank int, result map[string]json.RawMessage) answer {
 			continue
 		}
 		var member map[string]json.RawMessage
-		if json.Unmarshal(raw, &member) != nil {
+		if !object(raw, &member) {
+			if _, ok := parseHexAddress(key); ok {
+				entries = append(entries, stateEntryRead{under: key})
+			}
 			continue
 		}
 		if override, named := member["stateOverride"]; named {
