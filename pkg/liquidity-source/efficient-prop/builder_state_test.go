@@ -1119,6 +1119,24 @@ func TestBuilderAsksARefusedReadAgainAtTheSameHead(t *testing.T) {
 	}
 }
 
+// On a builder chain a node a block behind finds no answer for its own next block: the state the newer head gave stands,
+// for maxAge after its target block's second and no longer.
+func TestBuilderKeepsANewerStateOverAnOlderBlock(t *testing.T) {
+	r := newHeadRig(t)
+	r.now = time.Unix(int64(r.n.time)+1, 0)
+	r.answer(0, 1)
+	r.refresh()
+	good, head := r.p, r.n.time
+	require.NotEmpty(t, extraOf(t, good).Ladders[0])
+
+	r.n.block, r.n.time = 1233, head-slotSeconds
+	r.refresh()
+	assert.Equal(t, good, r.p, "a block behind")
+	r.now = time.Unix(good.Timestamp, 0).Add(maxAge + time.Second)
+	r.refresh()
+	assert.Equal(t, uint64(1233), r.p.BlockNumber, "past maxAge: read at the head the node has")
+}
+
 // A listing whose pair slot moved between two heads is read again at the new one: the facts asked ahead under the
 // earlier binding are not taken, and the listing is quoted from its new slot.
 func TestBuilderFactsReadAgainWhereTheBindingMoved(t *testing.T) {

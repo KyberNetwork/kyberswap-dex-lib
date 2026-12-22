@@ -902,6 +902,48 @@ func TestTrackerReadsTheBindingOnEveryRefresh(t *testing.T) {
 	assert.NotEmpty(t, extraOf(t, p).Ladders[0], "rebound to the approved source")
 }
 
+// A node behind the one that answered last reads an older block, and the newer state stands, quoted or dark: a price the
+// maker left does not come back, nor a listing the maker stopped. It stands for maxAge after its block and no longer,
+// the age past which route finding refuses it: a pool whose block the chain left (a reorg), or that a node gone wrong
+// named, is then read at the head the node has.
+func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
+	chain := trackedChain()
+	n := chain.node(t, 1234)
+	head := n.time
+	tr, err := NewPoolTracker(testConfig(), n.client())
+	require.NoError(t, err)
+	now := time.Unix(int64(head), 0)
+	tr.now = func() time.Time { return now }
+	refresh := func(p entity.Pool) entity.Pool {
+		t.Helper()
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		return got
+	}
+	quoted := refresh(listed(t, n))
+	require.NotEmpty(t, extraOf(t, quoted).Ladders[0])
+	live := chain.listings[1].view.Flags
+	chain.listings[1].view.Flags = 0
+	n.block, n.time = 1235, head+1
+	dark := refresh(quoted)
+	unserved(t, dark, "stopped")
+	require.Equal(t, uint64(1235), dark.BlockNumber)
+
+	// ten blocks behind, where the listing is quoted still, then before the stop, where it is dark
+	chain.listings[1].view.Flags = live
+	n.block, n.time = 1225, head-9
+	assert.Equal(t, dark, refresh(dark), "a stopped listing over an older quote")
+	chain.listings[1].view.Flags = 0
+	assert.Equal(t, quoted, refresh(quoted), "a quote over an older block")
+	now = time.Unix(dark.Timestamp, 0).Add(maxAge)
+	assert.Equal(t, dark, refresh(dark), "for maxAge")
+
+	now = now.Add(time.Second)
+	assert.Equal(t, uint64(1225), refresh(dark).BlockNumber, "and no longer")
+	n.block, n.time = 1235, head+1
+	assert.Equal(t, uint64(1235), refresh(dark).BlockNumber, "the same height is read again")
+}
+
 // A binding the node does not answer is not known to be approved: the listing is not quoted.
 func TestTrackerLeavesOutAPrintListingWhoseBindingIsUnread(t *testing.T) {
 	for _, slot := range []common.Hash{recordSlot(1, 10), sourceEntrySlot(1)} {
