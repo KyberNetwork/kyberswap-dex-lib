@@ -902,6 +902,28 @@ func TestTrackerReadsTheBindingOnEveryRefresh(t *testing.T) {
 	assert.NotEmpty(t, extraOf(t, p).Ladders[0], "rebound to the approved source")
 }
 
+// A node gone wrong may name a block far ahead at a time far ahead, whose state would stand until maxAge past that time.
+// A state stands over an older block only where its time is no further ahead than a slot and maxAge: a builder chain's
+// target block is up to a slot ahead.
+func TestTrackerDropsANewerStateOfATimeFarAhead(t *testing.T) {
+	n := trackedChain().node(t, 1234)
+	head := int64(n.time)
+	tr, err := NewPoolTracker(testConfig(), n.client())
+	require.NoError(t, err)
+	tr.now = func() time.Time { return time.Unix(head, 0) }
+	most := slotSeconds + int64(maxAge/time.Second)
+	for _, c := range []struct {
+		ahead int64
+		block uint64
+	}{{most, 9999}, {most + 1, 1234}, {86_400, 1234}} {
+		p := listed(t, n)
+		p.BlockNumber, p.Timestamp = 9999, head+c.ahead
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		assert.Equal(t, c.block, got.BlockNumber, "%d s ahead", c.ahead)
+	}
+}
+
 // A node behind the one that answered last reads an older block, and the newer state stands, quoted or dark: a price the
 // maker left does not come back, nor a listing the maker stopped. It stands for maxAge after its block and no longer,
 // the age past which route finding refuses it: a pool whose block the chain left (a reorg), or that a node gone wrong
