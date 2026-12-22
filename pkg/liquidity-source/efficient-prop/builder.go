@@ -162,9 +162,14 @@ type stateEntryRead struct {
 
 // stateAccount is an account's override as sent.
 type stateAccount struct {
-	StateDiff map[string]string `json:"stateDiff"`
-	Balance   *string           `json:"balance"`
-	Nonce     *string           `json:"nonce"`
+	StateDiff json.RawMessage `json:"stateDiff"`
+	Balance   *string         `json:"balance"`
+	Nonce     *string         `json:"nonce"`
+}
+
+// object decodes raw into into, a map or a struct; false where raw is not a JSON object of its kind, a null included.
+func object(raw json.RawMessage, into any) bool {
+	return len(raw) > 0 && raw[0] == '{' && json.Unmarshal(raw, into) == nil
 }
 
 // stateClient is one of a front's /state urls, as a log names it (shownURL), and its client.
@@ -420,7 +425,8 @@ type accountRead struct {
 // its field takes.
 func readAccount(raw json.RawMessage) (r accountRead, ok bool) {
 	var sent stateAccount
-	if json.Unmarshal(raw, &sent) != nil {
+	var diff map[string]string
+	if !object(raw, &sent) || (sent.StateDiff != nil && !object(sent.StateDiff, &diff)) {
 		return r, false
 	}
 	if sent.Balance != nil {
@@ -433,7 +439,7 @@ func readAccount(raw json.RawMessage) (r accountRead, ok bool) {
 			return r, false
 		}
 	}
-	for s, v := range sent.StateDiff {
+	for s, v := range diff {
 		slot, okS := parseHexWord(s)
 		value, okV := parseHexWord(v)
 		if !okS || !okV {
