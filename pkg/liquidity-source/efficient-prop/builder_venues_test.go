@@ -336,6 +336,45 @@ func TestAnAnswerNamingOurContractAtTwoSlotsCoversNothing(t *testing.T) {
 	}
 }
 
+// A null where an override is due is an override that cannot be read, not one that writes nothing: a stateOverride, an
+// account or a stateDiff that is null under the listing's desk contract leaves it unquoted, in either shape, and under
+// another maker's costs it nothing.
+func TestANullOverrideCannotBeRead(t *testing.T) {
+	stranger := common.HexToAddress("0x9999999999999999999999999999999999999999")
+	word := common.BigToHash(deskSlot0(1235, false)).Hex()
+	for _, under := range []common.Address{testCellA, stranger} {
+		for name, override := range map[string]any{
+			"stateOverride": nil,
+			"account":       map[string]any{under.Hex(): nil},
+			"stateDiff":     map[string]any{under.Hex(): map[string]any{"stateDiff": nil, "nonce": "0x1"}},
+			"value":         map[string]any{under.Hex(): map[string]any{"stateDiff": map[string]any{quoteKey(0).Hex(): nil}}},
+		} {
+			for _, shape := range []string{"entries", "venues"} {
+				n := builderNode(t, ethChain(), 1234)
+				slot := slotAfter(n.time)
+				st := newStateServer(t)
+				ours, bad := venueJSON(testCellA, "0x4d3", slot, word), venueJSON(under, "0x4d3", slot, word)
+				bad["stateOverride"] = override
+				if shape == "entries" {
+					st.setEntries(slot, 1235, nil)
+					st.mu.Lock()
+					st.m["ours"], st.m[under.Hex()] = ours, bad
+					st.mu.Unlock()
+				} else {
+					st.setVenues(ours, bad)
+				}
+				cfg := ethConfig(st.URL)
+				got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+				if under == testCellA {
+					unserved(t, got, shape+", a null "+name)
+				} else {
+					assert.NotEmpty(t, extraOf(t, got).Ladders[0], "%s, another maker's null %s", shape, name)
+				}
+			}
+		}
+	}
+}
+
 func dialClients(t *testing.T, urls ...string) []stateClient {
 	var cs []stateClient
 	for _, u := range urls {
