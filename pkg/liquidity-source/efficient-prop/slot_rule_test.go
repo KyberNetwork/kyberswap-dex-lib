@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"os"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1050,6 +1051,56 @@ func TestParserSkipsAFrontWhoseScanFailsAndKeepsTheOthers(t *testing.T) {
 	got, err := p.Decode(context.Background(), []types.Log{fill})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(1): {fill}, door(4): {fill}}, got)
+}
+
+// A front whose listings cannot be scanned at a later learning (its factory's doorOf fails) keeps the doors last learned
+// of it, and any log makes the parser learn again once that learning is relearnAfter old.
+func TestParserKeepsAFrontsDoorsWhereALaterScanFails(t *testing.T) {
+	chain := sharedChain()
+	n := builderNode(t, chain, 900)
+	var failing atomic.Bool
+	inner := n.respondState
+	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64, s stateDiffs) (bool, []byte) {
+		if failing.Load() && to == testFactory {
+			if m, err := factoryABI.MethodById(data[:4]); err == nil && m.Name == "doorOf" {
+				return false, nil
+			}
+		}
+		return inner(to, data, at, number, sub, s)
+	}
+	p := NewPoolFactory(ethConfig("http://127.0.0.1:1"), n.client())
+	require.NoError(t, p.cfgErr)
+	age := func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.learnedAt = time.Now().Add(-relearnAfter)
+	}
+	decode := func(log types.Log) map[string][]types.Log {
+		got, err := p.Decode(context.Background(), []types.Log{log})
+		require.NoError(t, err)
+		return got
+	}
+	fill := types.Log{Address: cellOf(7), Topics: []common.Hash{topicLaneFill}}
+	paused := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["AllPaused"].ID}}
+	both := map[string][]types.Log{door(1): {fill}, door(4): {fill}}
+	require.Equal(t, both, decode(fill))
+	every := len(decode(paused))
+	require.NotZero(t, every)
+
+	// a desk with no listing logs: the parser learns again, and the front's scan fails
+	failing.Store(true)
+	age()
+	before := len(n.calls())
+	assert.Empty(t, decode(types.Log{Address: cellOf(9), Topics: []common.Hash{topicLaneFill}}))
+	require.Greater(t, len(n.calls()), before, "learned again")
+	assert.Equal(t, both, decode(fill), "the desk's doors, as last learned")
+	assert.Len(t, decode(paused), every, "the front's doors, as last learned")
+
+	// the scan answers again: a log of the desk the parser knows makes it learn what changed since
+	failing.Store(false)
+	chain.listings[4].view.Desk = 9
+	age()
+	assert.Equal(t, map[string][]types.Log{door(1): {fill}}, decode(fill))
 }
 
 // rawEntry is a /state entry's JSON for cell with the given slots and the nonce as given (a number is a malformed

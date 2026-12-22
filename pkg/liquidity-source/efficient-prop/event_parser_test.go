@@ -629,6 +629,31 @@ func TestEventParserKeepsTheCellsWhereTheLanesAreRefused(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {post}, door(2): {post}, door(3): {post}}, got)
 }
 
+// A later learning whose lane reads are refused keeps the lane's doors as last learned: its posts still reach them.
+func TestEventParserKeepsTheLanesDoorsWhereTheyAreRefusedLater(t *testing.T) {
+	n := manyPrintListings(3).node(t, 900)
+	var refusing atomic.Bool
+	client, _ := limitedNode(t, n, func(msgs []rpcMessage) bool {
+		return refusing.Load() && slices.ContainsFunc(msgs, func(m rpcMessage) bool { return m.Method == "eth_getStorageAt" })
+	})
+	p := NewPoolFactory(testConfig(), client)
+	post := posted(testSource, 1)
+	want := map[string][]types.Log{door(1): {post}, door(2): {post}, door(3): {post}}
+	got, err := p.Decode(context.Background(), []types.Log{post})
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	refusing.Store(true)
+	p.mu.Lock()
+	p.stale = true
+	p.mu.Unlock()
+	before := len(n.calls())
+	got, err = p.Decode(context.Background(), []types.Log{post})
+	require.NoError(t, err)
+	require.Greater(t, len(n.calls()), before, "learned again")
+	assert.Equal(t, want, got)
+}
+
 // A desk's stop, revive and key change map to the doors of every listing bound to that desk, a listing's maker key and
 // asset module to its door, and the front's pause and unpause, a pair's retirement, a pair's or the protocol's asset
 // module and a lease set for every listing to every door of the front.

@@ -839,7 +839,7 @@ func swappedLog(t *testing.T, emitter, sender common.Address) types.Log {
 // On a builder build the filling listing's quote contract logs the fill's one Swapped and no door does. The parser
 // maps it to the door it names its sender where that door's listing is one the contract holds; a fill through the
 // front's own entries, whose sender is no door, maps to every listing of the contract, as LaneFill does. A door's
-// address logs none there, and a Swapped of an address the parser does not know (the topic is every IPropAMM
+// address logs none there, and a Swapped of an address that is no approved desk's (the topic is every IPropAMM
 // venue's) maps to nothing and reads nothing more from the node.
 func TestEventParserMapsADesksSwappedOnABuilderChain(t *testing.T) {
 	chain := ethChain()
@@ -867,13 +867,39 @@ func TestEventParserMapsADesksSwappedOnABuilderChain(t *testing.T) {
 	got, err = p.Decode(context.Background(), []types.Log{fromDoor, other, otherDesk})
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	assert.Len(t, n.calls(), before, "no learning for a Swapped of an unknown address")
+	assert.Len(t, n.calls(), before, "no learning for a Swapped of no approved desk")
 
 	// the same log on a storage build is the door's own, and maps to its emitter
 	base, err := NewPoolFactory(testConfig(), nil).Decode(context.Background(),
 		[]types.Log{swappedLog(t, fakeDoorOf(testFactory, 1), swapTaker)})
 	require.NoError(t, err)
 	assert.Len(t, base[door(1)], 1)
+}
+
+// A desk approved after the parser learned the fronts is learned at a Swapped of its contract, as at a LaneFill: no sooner
+// than relearnAfter from the last learning, and with nothing read before that.
+func TestEventParserMapsTheSwappedOfADeskApprovedLater(t *testing.T) {
+	const late = 66
+	chain := ethChain()
+	chain.listings[1].view.Desk = 7
+	chain.listings[4].view.Desk = late
+	n := builderNode(t, chain, 900)
+	p := NewPoolFactory(ethConfig("http://127.0.0.1:1"), n.client())
+	_, err := p.Decode(context.Background(), []types.Log{swappedLog(t, testCellA, swapTaker)})
+	require.NoError(t, err)
+
+	p.desks.static[cellOf(late)] = struct{}{}
+	fill := swappedLog(t, cellOf(late), swapTaker)
+	before := len(n.calls())
+	got, err := p.Decode(context.Background(), []types.Log{fill})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Len(t, n.calls(), before, "learned again within relearnAfter")
+
+	p.learnedAt = time.Now().Add(-relearnAfter)
+	got, err = p.Decode(context.Background(), []types.Log{fill})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(4): {fill}}, got)
 }
 
 // Listings of two desks, two makers' on one front: the lister finds both from the front's own listing ids and the

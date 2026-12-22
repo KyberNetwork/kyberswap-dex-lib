@@ -778,7 +778,10 @@ func TestForkBuilderMapsAFillsSwappedToItsDoor(t *testing.T) {
 	p := NewPoolFactory(cfg, b.client)
 	mapped, err := p.Decode(ctx, logs)
 	require.NoError(t, err)
-	doors := p.knownDoors(ctx, func(l learned) []string { return l.all[common.HexToAddress(front)] })
+	doors := p.learnedDoors(ctx, func(l learned) ([]string, bool) {
+		doors, ok := l.all[common.HexToAddress(front)]
+		return doors, ok
+	})
 	require.NotEmpty(t, doors, "the front has reserved no listing")
 	var fills int
 	for _, l := range logs {
