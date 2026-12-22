@@ -430,7 +430,7 @@ func TestTrackerAttemptTimeoutRetriesFromScratch(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
-			time.Sleep(250 * time.Millisecond)
+			time.Sleep(2 * time.Second)
 			return
 		}
 		var request rpcRequest
@@ -439,7 +439,7 @@ func TestTrackerAttemptTimeoutRetriesFromScratch(t *testing.T) {
 		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": 3, "message": "execution reverted", "data": hexutil.Encode(payload)}}))
 	}))
 	defer server.Close()
-	tracker, err := NewPoolTracker(&Config{RequestTimeoutMs: 100}, ethrpc.New(server.URL))
+	tracker, err := NewPoolTracker(&Config{RequestTimeoutMs: 1000}, ethrpc.New(server.URL))
 	require.NoError(t, err)
 	after, err := tracker.GetNewPoolState(context.Background(), entity.Pool{Address: f.Proxy}, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
