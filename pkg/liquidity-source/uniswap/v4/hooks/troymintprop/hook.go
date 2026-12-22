@@ -26,7 +26,7 @@ import (
 // Swaps revert on a paused market, a stale mark (markPx 0), a zero side, a swap above maxSwapQuote, a
 // block above maxBlockQuote, a mint above maxSupply and a sell the float cannot pay.
 type Hook struct {
-	uniswapv4.Hook `json:"-"`
+	uniswapv4.BaseHook `json:"-"`
 
 	Market Market `json:"mk"`
 	State  State  `json:"st"`
@@ -81,7 +81,7 @@ type tickRPC struct {
 
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
 	hook := &Hook{
-		Hook: &uniswapv4.BaseHook{Exchange: valueobject.ExchangeUniswapV4TroyMintProp},
+		BaseHook: uniswapv4.BaseHook{Exchange: valueobject.ExchangeUniswapV4TroyMintProp},
 	}
 	_ = param.HookExtra.Unmarshal(hook)
 	hook.quoteAt = param.QuoteAt
@@ -92,14 +92,16 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 // TracksActivity: hX holds only chain state, so a changed hX (a new mark) bumps Timestamp/BlockNumber.
 func (h *Hook) TracksActivity() {}
 
-// NextTrackAt asks for a refresh refreshSecs after the pool last changed: the mark moves with each
-// feed push, which emits nothing on the pool.
+// NextTrackAt asks for a refresh refreshSecs after the last one: the mark moves with each feed push,
+// which emits nothing on the pool.
 func (h *Hook) NextTrackAt(param *uniswapv4.HookParam) int64 {
-	if param == nil || param.Pool == nil || param.Pool.Timestamp == 0 {
+	if param == nil || param.TrackedAt == 0 {
 		return 0
 	}
-	return param.Pool.Timestamp + refreshSecs
+	return param.TrackedAt + refreshSecs
 }
+
+func (h *Hook) LivenessInterval() time.Duration { return livenessInterval }
 
 // AllowEmptyTicks: the pool has no v4 liquidity; the whole input is consumed in BeforeSwap.
 func (h *Hook) AllowEmptyTicks() bool { return true }
@@ -224,6 +226,11 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	}
 	if resp.Result[9] && resp.Result[10] && tick.At != nil && tick.At.IsUint64() && tick.At.Sign() > 0 {
 		h.State.MarkExpiry = tick.At.Uint64() + uint64(maxAge)
+		// markPx reads 0 once the tick expires: keep the last mark for indexing, which never rejects on
+		// age; route finding rejects it by MarkExpiry
+		if h.State.Mark == 0 {
+			h.State.Mark = tick.Mark
+		}
 	}
 	return json.Marshal(h)
 }
@@ -269,88 +276,80 @@ func (h *Hook) now() uint64 {
 	return uint64(time.Now().Unix())
 }
 
-// quote prices an exact-in swap; route finding (StaleCheck) also refuses a mark the feed will have
-// dropped by the time the swap lands.
+// quote prices an exact-in swap. Route finding (StaleCheck) refuses a mark the feed will have dropped by
+// the time the swap lands, and takes the wider session spread if the session may turn before then.
 func (h *Hook) quote(zeroForOne bool, amountIn *uint256.Int, now uint64) (*trade, error) {
-	if h.staleCheck && (h.State.MarkExpiry == 0 || now+staleMarginSecs > h.State.MarkExpiry) {
-		return nil, ErrStalePrice
+	if h.staleCheck {
+		if h.State.MarkExpiry == 0 || now+staleMarginSecs > h.State.MarkExpiry {
+			return nil, ErrStalePrice
+		}
+		now = h.worstTime(now)
 	}
 	return swapExactIn(&h.Market, &h.State, zeroForOne, amountIn, now)
+}
+
+// worstTime is the time with the widest spread among those the swap may see as block.timestamp.
+func (h *Hook) worstTime(now uint64) uint64 {
+	worst := now
+	for _, t := range [2]uint64{now - clockLagSecs, now + landingSecs} {
+		if spreadAt(&h.Market, &h.State, t) > spreadAt(&h.Market, &h.State, worst) {
+			worst = t
+		}
+	}
+	return worst
 }
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	if params.AmountSpecified == nil || params.AmountSpecified.Sign() <= 0 {
 		return nil, ErrZeroAmount
 	}
-	var amt uint256.Int
-	if amt.SetFromBig(params.AmountSpecified) {
-		return nil, ErrOverflow
-	}
 	now := h.now()
-	result := func(t *trade, in, out *uint256.Int) *uniswapv4.BeforeSwapResult {
-		gas := gasSell
-		if t.buy {
-			gas = gasBuy
-		}
-		r := &uniswapv4.BeforeSwapResult{
-			Gas:      gas,
-			SwapInfo: &SwapInfo{Buy: t.buy, Tokens: t.tokens, QuoteAmt: t.quoteAmt, Mid: t.mid, Cut: t.cut},
-		}
-		if params.CalcOut {
-			r.DeltaSpecified, r.DeltaUnspecified = in.ToBig(), new(big.Int).Neg(out.ToBig())
-		} else {
-			r.DeltaSpecified, r.DeltaUnspecified = new(big.Int).Neg(params.AmountSpecified), in.ToBig()
-		}
-		return r
-	}
-	outOf := func(t *trade) *uint256.Int {
-		if t.buy {
-			return &t.tokens
-		}
-		return &t.quoteAmt
-	}
-
-	if params.CalcOut {
-		t, err := h.quote(params.ZeroForOne, &amt, now)
-		if err != nil {
+	amountIn := params.AmountSpecified
+	if !params.CalcOut { // exact-out only reverses exact-in: the min input buying AmountSpecified
+		var err error
+		if amountIn, err = h.amountIn(params.ZeroForOne, params.AmountSpecified, now); err != nil {
 			return nil, err
 		}
-		return result(t, &amt, outOf(t)), nil
 	}
+	t, err := h.quote(params.ZeroForOne, amountIn, now)
+	if err != nil {
+		return nil, err
+	}
+	out, gas := &t.quoteAmt, gasSell
+	if t.buy {
+		out, gas = &t.tokens, gasBuy
+	}
+	r := &uniswapv4.BeforeSwapResult{
+		DeltaSpecified:   new(uint256.Int),
+		DeltaUnspecified: new(uint256.Int),
+		Gas:              gas,
+		SwapInfo:         &SwapInfo{Buy: t.buy, Tokens: t.tokens, QuoteAmt: t.quoteAmt, Mid: t.mid, Cut: t.cut},
+	}
+	// the hook takes the whole swap, so the pool itself swaps nothing
+	if params.CalcOut {
+		r.DeltaSpecified.Set(amountIn)
+		r.DeltaUnspecified.Neg(out)
+	} else {
+		r.DeltaSpecified.Neg(params.AmountSpecified)
+		r.DeltaUnspecified.Set(amountIn)
+	}
+	return r, nil
+}
 
-	// CalcIn reverses exact-in (see uniswapv4.BeforeSwapParams): search the min amountIn, from the
-	// exact-out price as a guess.
-	var guess uint256.Int
-	buy := params.ZeroForOne != h.Market.TokenIs0
-	if spread := spreadAt(&h.Market, &h.State, now); h.State.Mark != 0 {
-		if buy {
-			_ = toQuote(&h.Market, &guess, &amt, h.State.Mark, bps+spread, true)
-		} else {
-			_ = toToken(&h.Market, &guess, &amt, h.State.Mark, bps-spread, true)
-		}
+// amountIn is the min input whose floored output reaches amountOut: the exact-in price inverted, rounded up.
+func (h *Hook) amountIn(zeroForOne bool, amountOut *uint256.Int, now uint64) (*uint256.Int, error) {
+	if h.State.Mark == 0 {
+		return nil, ErrStalePrice
 	}
-	amountIn, err := uniswapv4.MinAmountIn(params.AmountSpecified, guess.ToBig(),
-		func(amountIn *big.Int) (*big.Int, error) {
-			var in uint256.Int
-			if in.SetFromBig(amountIn) {
-				return nil, ErrOverflow
-			}
-			t, err := h.quote(params.ZeroForOne, &in, now)
-			if err != nil {
-				return nil, err
-			}
-			return outOf(t).ToBig(), nil
-		})
-	if err != nil {
-		return nil, err
+	if h.staleCheck {
+		now = h.worstTime(now)
 	}
-	var in uint256.Int
-	in.SetFromBig(amountIn)
-	t, err := h.quote(params.ZeroForOne, &in, now)
-	if err != nil {
-		return nil, err
+	spread := spreadAt(&h.Market, &h.State, now)
+	in := new(uint256.Int)
+	if zeroForOne != h.Market.TokenIs0 { // buy: quote in
+		return in, toQuote(&h.Market, in, amountOut, h.State.Mark, bps+spread, true)
 	}
-	return result(t, &in, outOf(t)), nil
+	return in, toToken(&h.Market, in, amountOut, h.State.Mark, bps-spread, true)
 }
 
 func (h *Hook) CloneState() uniswapv4.Hook {

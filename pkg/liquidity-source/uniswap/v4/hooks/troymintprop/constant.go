@@ -2,6 +2,7 @@ package troymintprop
 
 import (
 	"errors"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -14,9 +15,12 @@ const (
 	// staleMarginSecs covers the gap between the quote and the swap landing: the feed's markPx reads 0
 	// once its tick is older than maxAge, and the swap then reverts StalePrice.
 	staleMarginSecs = 5
-	// refreshSecs is how soon after its last change the pool asks to be tracked again: the mark moves
-	// with every feed push, which the pool itself logs nothing for.
-	refreshSecs = 5
+	// refreshSecs is how soon after a refresh the pool asks to be tracked again: the mark moves with
+	// every feed push, which the pool itself logs nothing for.
+	refreshSecs      = 5
+	livenessInterval = 20 * time.Second
+	landingSecs      = 30 // how long after the quote the swap may land
+	clockLagSecs     = 5  // block.timestamp may trail the quoting clock
 )
 
 // Gas of beforeSwap, which does the whole swap (the pool holds no liquidity and its curve never runs),

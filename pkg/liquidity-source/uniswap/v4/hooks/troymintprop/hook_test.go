@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -32,9 +33,11 @@ func fixtureEntity(t *testing.T) entity.Pool {
 	return p
 }
 
-func newFixtureSim(t *testing.T) *uniswapv4.PoolSimulator {
+func newFixtureSim(t *testing.T) pool.IPoolSim {
 	t.Helper()
-	sim, err := uniswapv4.NewPoolSimulator(fixtureEntity(t), valueobject.ChainIDElysium) // prices at p.Timestamp
+	// StaleCheck off: prices at p.Timestamp
+	sim, err := pool.FactoryPoolSim(uniswapv4.DexType)(pool.FactoryParams{EntityPool: fixtureEntity(t),
+		ChainID: valueobject.ChainIDElysium})
 	require.NoError(t, err)
 	return sim
 }
@@ -55,40 +58,68 @@ func fixtureHook(t *testing.T, staleCheck bool) *Hook {
 // The last sell needs 29.9 USDC from a 20.0 USDC float and reverts on-chain too.
 func TestCalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, newFixtureSim(t), map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, newFixtureSim(t), map[int]map[int]map[string]string{
 		0: {1: { // buy eNVDA with USDC
 			"1000000":   "6578670371773820",
 			"3000000":   "19736011115321460",
 			"50000000":  "328933518588691002",
 			"99000000":  "651288366805608184",
-			"400000000": "[BeforeSwap] troymint: swap too large",
-			"0":         "[BeforeSwap] troymint: zero amount",
+			"400000000": "",
+			"0":         "",
 		}},
 		1: {0: { // sell eNVDA for USDC
 			"1000000000000000":   "149593",
 			"20000000000000000":  "2991872",
 			"100000000000000000": "14959360",
-			"200000000000000000": "[BeforeSwap] troymint: vault float too small",
-			"1000000000":         "[BeforeSwap] troymint: zero amount",
+			"200000000000000000": "",
+			"1000000000":         "",
 		}},
 	})
 }
 
+// TestCalcAmountIn: CalcAmtIn's input is the smallest one buying the requested output, both ways.
 func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, newFixtureSim(t))
+	sim := newFixtureSim(t)
+	tokens := sim.GetTokens()
+	for i, ins := range [2][]uint64{{1e6, 3e6, 99e6, 12345678}, {1e15, 2e16, 1e17, 123456789012345}} {
+		quote := func(amount *uint256.Int) *uint256.Int {
+			res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: tokens[i], Amount: *amount}, TokenOut: tokens[1-i]})
+			if err != nil {
+				return new(uint256.Int)
+			}
+			return &res.TokenAmountOut.Amount
+		}
+		for _, in := range ins {
+			want := quote(uint256.NewInt(in))
+			res, err := sim.(pool.ICalcAmtIn).CalcAmtIn(pool.CalcAmtInParams{
+				TokenAmountOut: pool.TokenAmt{Token: tokens[1-i], Amount: *want}, TokenIn: tokens[i]})
+			require.NoError(t, err)
+			got := &res.TokenAmountIn.Amount
+			assert.False(t, quote(got).Lt(want), "token%d in %d", i, in)
+			assert.True(t, quote(new(uint256.Int).SubUint64(got, 1)).Lt(want), "token%d in %d not minimal", i, in)
+		}
+	}
 }
 
 // TestBlockCap: three 99 USDC buys in one block pass the 100 USDC swap cap but not the 250 USDC block cap.
 func TestBlockCap(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOutWithUpdateBalance(t, newFixtureSim(t), map[int]map[int][][][2]string{
-		0: {1: {{
-			{"99000000", "651288366805608184"},
-			{"99000000", "651288366805608184"},
-			{"99000000", "[BeforeSwap] troymint: block cap hit"},
-		}}},
-	})
+	sim := newFixtureSim(t)
+	tokens := sim.GetTokens()
+	in := pool.TokenAmt{Token: tokens[0], Amount: *uint256.NewInt(99_000_000)}
+	for i := range 3 {
+		res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: tokens[1]})
+		if i == 2 {
+			assert.ErrorIs(t, err, ErrBlockCapHit)
+			return
+		}
+		require.NoError(t, err)
+		assert.Equal(t, "651288366805608184", res.TokenAmountOut.Amount.Dec())
+		sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
+			SwapInfo: res.SwapInfo})
+	}
 }
 
 func TestSupplyCap(t *testing.T) {
@@ -211,11 +242,11 @@ func TestUpdateBalance(t *testing.T) {
 	clone := h.CloneState().(*Hook)
 
 	res, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true,
-		AmountSpecified: big.NewInt(10_000_000)})
+		AmountSpecified: uint256.NewInt(10_000_000)})
 	require.NoError(t, err)
-	assert.Equal(t, "10000000", res.DeltaSpecified.String())
+	assert.Equal(t, "10000000", res.DeltaSpecified.Dec())
 	info := res.SwapInfo.(*SwapInfo)
-	assert.Equal(t, "-"+info.Tokens.Dec(), res.DeltaUnspecified.String())
+	assert.Equal(t, info.Tokens.Dec(), new(uint256.Int).Neg(res.DeltaUnspecified).Dec())
 	assert.Equal(t, gasBuy, res.Gas)
 	h.UpdateBalance(info)
 	float := uint256.NewInt(20009934)
@@ -226,7 +257,7 @@ func TestUpdateBalance(t *testing.T) {
 	assert.Equal(t, "20009934", clone.State.Float.Dec(), "the clone keeps its own state")
 
 	res, err = h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: false,
-		AmountSpecified: info.Tokens.ToBig()})
+		AmountSpecified: &info.Tokens})
 	require.NoError(t, err)
 	sell := res.SwapInfo.(*SwapInfo)
 	assert.Equal(t, gasSell, res.Gas)
@@ -238,11 +269,11 @@ func TestUpdateBalance(t *testing.T) {
 	assert.Equal(t, blockUsed.Dec(), h.State.BlockUsed.Dec())
 
 	// CalcIn gives the minimal input for the output, through the same exact-in pricing
-	out := big.NewInt(6578670371773820)
+	out := uint256.NewInt(6578670371773820)
 	res, err = h.BeforeSwap(&uniswapv4.BeforeSwapParams{ZeroForOne: true, AmountSpecified: out})
 	require.NoError(t, err)
-	assert.Equal(t, "1000000", res.DeltaUnspecified.String())
-	assert.Equal(t, "-6578670371773820", res.DeltaSpecified.String())
+	assert.Equal(t, "1000000", res.DeltaUnspecified.Dec())
+	assert.Equal(t, out.Dec(), new(uint256.Int).Neg(res.DeltaSpecified).Dec())
 }
 
 func TestGetReserves(t *testing.T) {
@@ -256,4 +287,21 @@ func TestGetReserves(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "20009934", r[0])
 	assert.Equal(t, "132691870026525198", r[1]) // what the float buys at mark
+}
+
+// TestSessionTurn: route finding quotes the wider spread while the swap could still see it, on either
+// side of the open and the close.
+func TestSessionTurn(t *testing.T) {
+	t.Parallel()
+	h := fixtureHook(t, true)
+	h.State.MarkExpiry = mondayOpen + 7*3600
+	open, shut := uint64(mondayOpen-30*60), uint64(mondayOpen+6*3600) // 14:30 and 21:00
+	for now, spread := range map[uint64]uint64{
+		open + clockLagSecs - 1: 80, // block.timestamp may still be before the open
+		open + clockLagSecs:     20,
+		shut - landingSecs - 1:  20,
+		shut - landingSecs:      80, // may land after the close
+	} {
+		assert.Equal(t, spread, spreadAt(&h.Market, &h.State, h.worstTime(now)), "now %d", now)
+	}
 }
