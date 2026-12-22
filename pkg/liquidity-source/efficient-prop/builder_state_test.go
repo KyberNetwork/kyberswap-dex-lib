@@ -526,6 +526,34 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 	assert.Equal(t, "short", shownError(errors.New("short")).Error())
 }
 
+// A failed call's error quotes its url, and net/http writes the user name there decoded where a password is set:
+// whatever stands before the key, the log leaves the key out.
+func TestBuilderLogsAFailedCallOfAnOddURLWithoutItsKey(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	dead := newStateServer(t)
+	dead.Close()
+	host := strings.TrimPrefix(dead.URL, "http://")
+	for name, url := range map[string]string{
+		"a quote before the key":   "http://" + host + "/v1/1/state?tag='a'&key=SECRETKEY",
+		"a quote in the user name": "http://a'keyuser:keypass@" + host + "/v1/1/state?key=SECRETKEY",
+		"a %27 in the user name":   "http://a%27keyuser:keypass@" + host + "/v1/1/state?key=SECRETKEY",
+		"a space in the user name": "http://a%20keyuser:keypass@" + host + "/v1/1/state?key=SECRETKEY",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := ethConfig(url)
+			tr := ethTracker(t, n, cfg, time.Now())
+			logged := make(chan error, 1)
+			tr.warn = func(url string, err error) {
+				keyless(t, url, err)
+				logged <- err
+			}
+			assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+			require.Len(t, logged, 1)
+			assert.Contains(t, (<-logged).Error(), "Post ", "the failed call's error")
+		})
+	}
+}
+
 // keyless fails t where a logged url or error names a key-bearing part of the tests' urls: their username, password or
 // query.
 func keyless(t *testing.T, url string, err error) {

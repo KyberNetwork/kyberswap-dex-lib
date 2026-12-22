@@ -219,6 +219,9 @@ func TestConfigOnABuilderChain(t *testing.T) {
 	noTitan.Titan = nil
 	baseTitan := testConfig().Fronts[0]
 	baseTitan.Titan = &titan.Config{URLs: []string{"https://state.example/v1/8453/state"}}
+	at := func(url string) Config {
+		return Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront(url)}}
+	}
 	for name, bad := range map[string]Config{
 		"no titan block on Ethereum": {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{noTitan}},
 		"no url":                     {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront()}},
@@ -227,8 +230,19 @@ func TestConfigOnABuilderChain(t *testing.T) {
 		"a file path":                {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("/tmp/state.ipc")}},
 		"a url with no scheme":       {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("state.example/v1")}},
 		"a titan block on Base":      {ChainID: valueobject.ChainIDBase, Fronts: []Front{baseTitan}},
+		"a url that does not parse":  at("http://127.0.0.1:port/v1/1/state?key=SECRETKEY"),
+		"no host":                    at("http://"),
+		"a query and no host":        at("http://?key=SECRETKEY"),
+		"a path and no host":         at("https:///v1/1/state?key=SECRETKEY"),
+		"an opaque url":              at("http:opaque?key=SECRETKEY"),
+		"a space before":             at(" https://state.example/v1/1/state?key=SECRETKEY"),
+		"a space after":              at("https://state.example/v1/1/state?key=SECRETKEY "),
+		"a newline after":            at("https://state.example/v1/1/state?key=SECRETKEY\n"),
 	} {
-		assert.ErrorIs(t, bad.validate(), ErrInvalidConfig, name)
+		err := bad.validate()
+		if assert.ErrorIs(t, err, ErrInvalidConfig, name) {
+			assert.NotContains(t, err.Error(), "SECRETKEY", name)
+		}
 	}
 	assert.False(t, testConfig().Fronts[0].builder(), "Base reads no /state")
 }
