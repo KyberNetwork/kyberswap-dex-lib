@@ -262,6 +262,54 @@ func TestEventParserDoesNotRetryAFailedLearningAtEveryLog(t *testing.T) {
 	}, 5*time.Second, 50*time.Millisecond, "the binding is learned once the node answers")
 }
 
+// A node may be behind the block its logs come from, and answers the listings as they stood before a binding. That
+// learning leaves the binding owed: it is asked for again a second later, until a node that has the block answers.
+func TestEventParserLearnsABindingFromANodeThatHasItsBlock(t *testing.T) {
+	storage := testChain()
+	storage.listings[1].view.Desk = 7
+	builder := sharedChain()
+	builder.listings[1].view.Desk, builder.listings[4].view.Desk = 7, 0
+	for _, c := range []struct {
+		name  string
+		cfg   *Config
+		chain *fakeChain
+		node  *node
+		cell  common.Address
+	}{
+		{"storage chain", testConfig(), storage, storage.node(t, 900), storageCellA},
+		{"builder chain", ethConfig("http://127.0.0.1:1"), builder, builderNode(t, builder, 900), testCellA},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := NewPoolFactory(c.cfg, c.node.client())
+			fill := types.Log{Address: c.cell, Topics: []common.Hash{topicLaneFill}}
+			bound := types.Log{Address: testFront, BlockNumber: 901,
+				Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}
+			learnings := func() int { return c.node.requestCounts()["eth_blockNumber"] }
+
+			got, err := p.Decode(context.Background(), []types.Log{bound, fill, fill})
+			require.NoError(t, err)
+			assert.Len(t, got[door(1)], 2)
+			assert.Len(t, got[door(4)], 1, "the log that names it")
+			assert.Equal(t, 1, learnings(), "a node that is behind is asked once a second, not at each log")
+
+			// the node reaches the block of the binding
+			c.chain.listings[4].view.Desk = 7
+			c.node.block = 901
+			p.retryAt = time.Time{}
+			got, err = p.Decode(context.Background(), []types.Log{fill})
+			require.NoError(t, err)
+			assert.Len(t, got[door(1)], 1)
+			assert.Len(t, got[door(4)], 1, "the listing the binding added to the desk")
+			assert.Equal(t, 2, learnings())
+
+			p.retryAt = time.Time{}
+			_, err = p.Decode(context.Background(), []types.Log{fill})
+			require.NoError(t, err)
+			assert.Equal(t, 2, learnings(), "learned at its block, the binding is owed no more")
+		})
+	}
+}
+
 // posted is a stored price lane's Posted log, which names no listing: the lane is its address, the feeds it stored
 // its data.
 func posted(lane common.Address, stored int64) types.Log {
