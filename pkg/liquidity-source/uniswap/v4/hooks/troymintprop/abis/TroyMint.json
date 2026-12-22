@@ -1,0 +1,139 @@
+[
+  {
+    "inputs": [{ "internalType": "PoolId", "name": "", "type": "bytes32" }],
+    "name": "markets",
+    "outputs": [
+      { "internalType": "contract IMintVault", "name": "vault", "type": "address" },
+      { "internalType": "contract IMintToken", "name": "token", "type": "address" },
+      { "internalType": "uint32", "name": "asset", "type": "uint32" },
+      { "internalType": "bool", "name": "tokenIs0", "type": "bool" },
+      { "internalType": "uint8", "name": "tokenDec", "type": "uint8" },
+      { "internalType": "uint8", "name": "quoteDec", "type": "uint8" },
+      { "internalType": "uint16", "name": "openBps", "type": "uint16" },
+      { "internalType": "uint16", "name": "closedBps", "type": "uint16" },
+      { "internalType": "bool", "name": "paused", "type": "bool" },
+      { "internalType": "bool", "name": "set", "type": "bool" },
+      { "internalType": "uint128", "name": "maxSwapQuote", "type": "uint128" },
+      { "internalType": "uint128", "name": "maxBlockQuote", "type": "uint128" },
+      { "internalType": "uint128", "name": "maxSupply", "type": "uint128" }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [{ "internalType": "PoolId", "name": "", "type": "bytes32" }],
+    "name": "blockUse",
+    "outputs": [
+      { "internalType": "uint64", "name": "blk", "type": "uint64" },
+      { "internalType": "uint128", "name": "used", "type": "uint128" }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "feed",
+    "outputs": [{ "internalType": "contract IMintFeed", "name": "", "type": "address" }],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "troyCutBps",
+    "outputs": [{ "internalType": "uint16", "name": "", "type": "uint16" }],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "openMin",
+    "outputs": [{ "internalType": "uint16", "name": "", "type": "uint16" }],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "closeMin",
+    "outputs": [{ "internalType": "uint16", "name": "", "type": "uint16" }],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [{ "internalType": "contract IMintToken", "name": "token", "type": "address" }],
+    "name": "outstanding",
+    "outputs": [{ "internalType": "uint256", "name": "", "type": "uint256" }],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [{ "internalType": "uint256", "name": "ts", "type": "uint256" }],
+    "name": "isOpen",
+    "outputs": [{ "internalType": "bool", "name": "", "type": "bool" }],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "components": [
+          { "internalType": "Currency", "name": "currency0", "type": "address" },
+          { "internalType": "Currency", "name": "currency1", "type": "address" },
+          { "internalType": "uint24", "name": "fee", "type": "uint24" },
+          { "internalType": "int24", "name": "tickSpacing", "type": "int24" },
+          { "internalType": "contract IHooks", "name": "hooks", "type": "address" }
+        ],
+        "internalType": "struct PoolKey",
+        "name": "key",
+        "type": "tuple"
+      },
+      { "internalType": "bool", "name": "buy", "type": "bool" },
+      { "internalType": "bool", "name": "exactIn", "type": "bool" },
+      { "internalType": "uint256", "name": "amount", "type": "uint256" }
+    ],
+    "name": "quote",
+    "outputs": [
+      { "internalType": "uint256", "name": "out", "type": "uint256" },
+      { "internalType": "uint16", "name": "spreadBps", "type": "uint16" },
+      { "internalType": "uint64", "name": "mark", "type": "uint64" }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [{ "internalType": "uint32", "name": "asset", "type": "uint32" }],
+    "name": "markPx",
+    "outputs": [{ "internalType": "uint64", "name": "", "type": "uint64" }],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [{ "internalType": "uint32", "name": "", "type": "uint32" }],
+    "name": "ticks",
+    "outputs": [
+      { "internalType": "uint64", "name": "mark", "type": "uint64" },
+      { "internalType": "uint64", "name": "oracle", "type": "uint64" },
+      { "internalType": "uint64", "name": "bidSz", "type": "uint64" },
+      { "internalType": "uint64", "name": "askSz", "type": "uint64" },
+      { "internalType": "uint40", "name": "at", "type": "uint40" }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "maxAge",
+    "outputs": [{ "internalType": "uint32", "name": "", "type": "uint32" }],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      { "internalType": "address", "name": "owner", "type": "address" },
+      { "internalType": "uint256", "name": "id", "type": "uint256" }
+    ],
+    "name": "balanceOf",
+    "outputs": [{ "internalType": "uint256", "name": "", "type": "uint256" }],
+    "stateMutability": "view",
+    "type": "function"
+  }
+]
