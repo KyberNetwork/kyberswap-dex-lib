@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -499,6 +500,30 @@ func TestBuilderLimitsTheFailedURLLogPerURL(t *testing.T) {
 	tr.now = func() time.Time { return time.Unix(1_800_000_060, 0) }
 	tr.stateFailed("http://b/v1/1/state", errors.New("down"))
 	assert.Equal(t, map[string]int{"http://a/v1/1/state": 1, "http://b/v1/1/state": 2}, logged, "a minute on")
+}
+
+// A failed call's error carries the page its url answered: the log shows the start of it, its urls keyless.
+func TestBuilderLogsTheStartOfALongError(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	page := "http://keyuser:keypass@host.example/state?key=SECRETKEY " + strings.Repeat("\u20ac", 1<<20)
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, page, http.StatusBadGateway)
+	}))
+	t.Cleanup(failing.Close)
+	cfg := ethConfig(failing.URL)
+	tr := ethTracker(t, n, cfg, time.Now())
+	logged := make(chan error, 1)
+	tr.warn = func(url string, err error) {
+		keyless(t, url, err)
+		logged <- err
+	}
+	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	require.Len(t, logged, 1)
+	text := (<-logged).Error()
+	assert.True(t, strings.HasPrefix(text, "502 Bad Gateway: http://host.example/state \u20ac"), "%.80s", text)
+	assert.LessOrEqual(t, len(text), 515)
+	assert.True(t, utf8.ValidString(text))
+	assert.Equal(t, "short", shownError(errors.New("short")).Error())
 }
 
 // keyless fails t where a logged url or error names a key-bearing part of the tests' urls: their username, password or
