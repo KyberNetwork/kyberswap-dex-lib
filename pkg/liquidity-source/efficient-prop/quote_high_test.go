@@ -510,8 +510,8 @@ func TestEdgesLandOnEachLevelsEnd(t *testing.T) {
 
 // The state's validity (validUntil, PropAMMFront._evaluate): no depth word expires; a state lasts while its word
 // stands (maker time plus life, less the age clock's lead, the clock read at most 999 ms into a second). Worked: maker
-// time 1.8e12 ms, an 8 s life: the word's last whole second is (1.8e12 + 8,000 - 999) / 1,000. The front stops filling
-// 14 days after the maker's last controls post, which its view's flags say at every refresh.
+// time 1.8e12 ms, an 8 s life: the word's last whole second is (1.8e12 + 8,000 - 999) / 1,000. Whether the maker's
+// controls still stand is in the view's flags at every refresh.
 func TestValidityIsTheWords(t *testing.T) {
 	makerMs := uint64(1_800_000_000_000)
 	word := new(big.Int).Lsh(new(big.Int).SetUint64(makerMs), 72)

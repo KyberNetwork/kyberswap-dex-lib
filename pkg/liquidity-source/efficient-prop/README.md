@@ -87,8 +87,8 @@ listed and quoted only where:
   a higher priority fee than its listing's cap reverts (`TipCapped`), and nothing in a route says what the taker will
   tip, so the cap is also in the pool meta (`tipCapWei`);
 - each side's "left", as the source reads it from the quote's high half and the side's board, is the chain's own
-  answer in `doorView`, and the listing is not under its dark flags (its controls refuse every fill, as they do 14 days
-  after its maker's last controls post, frozen, or its maker's pause);
+  answer in `doorView`, and the listing is not under its dark flags (its controls refuse every fill, it is frozen, or
+  its maker paused it);
 - its pool is of version 5, or a later one `poolCodeVersions` names, and has no compliance hook a swap can meet, as the
   pool itself answers at each refresh (Pools with hooks);
 - on Ethereum and BNB Chain, its maker's update for the next block is in a `/state` answer (Ethereum, BNB Chain).
@@ -258,7 +258,9 @@ Blue and 1,747,923 through Venus.
   adapter call frame's gas less the refund the fill earns through Kyber's executor, which keeps one base unit of each
   token it has routed; the first fill of its pool and of its lender in the block, on forks of Ethereum (blocks 26685400
   and 26685860, wstETH/WETH on Morpho Blue) and of BNB Chain (block 140838285, USDT/USDC on Venus). A route after
-  another that touched its lender in the same block can cost less (461,167 on Morpho Blue).
+  another that touched its lender in the same block can cost less (461,167 on Morpho Blue). No fill was measured on
+  Base, Arbitrum One or Robinhood Chain: in the contracts' own tests the same kind of fill costs 7,000 to 8,000 more gas
+  on the build those chains run.
 - **What a figure leaves out.** Safety hooks: with one to three of them a fill from the pool's own tokens cost 295,458
   to 530,131, and with three a route through Morpho Blue 608,418 to 823,030. A fee door: 50,124 to 50,396 more, on
   either kind of fill.
