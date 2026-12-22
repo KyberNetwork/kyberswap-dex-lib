@@ -83,7 +83,9 @@ func TestParseAnswers(t *testing.T) {
 			for _, cell := range c.cells[k] {
 				assert.Contains(t, an.accounts, cell, c.name)
 			}
-			assert.False(t, an.malformed, c.name)
+			for _, cell := range c.cells[k] {
+				assert.True(t, an.whole(cell), c.name)
+			}
 		}
 	}
 	// the highest block's answer keeps its venues whatever the list's order
@@ -93,6 +95,60 @@ func TestParseAnswers(t *testing.T) {
 	assert.Len(t, got[0].accounts, 2)
 	assert.Equal(t, uint64(7), got[0].slot)
 	assert.Equal(t, beaconGenesis+slotSeconds*7, int(got[0].time))
+}
+
+// setVenues makes the server answer the venues shape with vs, in that order.
+func (s *stateServer) setVenues(vs ...map[string]any) {
+	s.mu.Lock()
+	s.m = map[string]any{"venues": vs}
+	s.mu.Unlock()
+}
+
+// Every maker on a builder's list names its own block, so a block another maker names says nothing of ours: a venue two
+// blocks ahead, in the same answer or in another url's, leaves our update for the head's next block quoted. Only an
+// answer that writes the listing's own desk contract for a later block (the node is behind the api) quotes nothing.
+func TestAnotherMakersLaterBlockHidesNoAnswer(t *testing.T) {
+	stranger := common.HexToAddress("0x9999999999999999999999999999999999999999")
+	chain := ethChain()
+	n := builderNode(t, chain, 1234)
+	slot := slotAfter(n.time)
+	word := func(target uint64) string { return common.BigToHash(deskSlot0(target, false)).Hex() }
+	ours := venueJSON(testCellA, "0x4d3", slot, word(1235))
+	for _, c := range []struct {
+		name   string
+		urls   [][]map[string]any // each url's venues
+		quoted bool
+	}{
+		{"ours alone", [][]map[string]any{{ours}}, true},
+		{"another maker's for the block before", [][]map[string]any{
+			{ours, venueJSON(stranger, "0x4d2", slot-1, w1)}}, true},
+		{"another maker's two ahead, in our answer", [][]map[string]any{
+			{ours, venueJSON(stranger, "0x4d4", slot+1, w1)}}, true},
+		{"another maker's far ahead, in our answer", [][]map[string]any{
+			{venueJSON(stranger, "0xffffffffffffffff", slot+1, w1), ours}}, true},
+		{"another maker's two ahead, in another url's answer", [][]map[string]any{
+			{ours}, {venueJSON(stranger, "0x4d4", slot+1, w1)}}, true},
+		{"our desk contract's two ahead, in our answer", [][]map[string]any{
+			{ours, venueJSON(testCellA, "0x4d4", slot+1, word(1236))}}, false},
+		{"our desk contract's two ahead, in another url's answer", [][]map[string]any{
+			{ours}, {venueJSON(testCellA, "0x4d4", slot+1, word(1236))}}, false},
+	} {
+		var urls []string
+		for _, vs := range c.urls {
+			st := newStateServer(t)
+			st.setVenues(vs...)
+			urls = append(urls, st.URL)
+		}
+		cfg := ethConfig(urls[0])
+		cfg.Fronts[0].Titan.URLs = urls
+		got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+		if c.quoted {
+			assert.NotEmpty(t, extraOf(t, got).Ladders[0], c.name)
+			assert.NotEmpty(t, extraOf(t, got).Ladders[1], c.name)
+		} else {
+			unserved(t, got, c.name)
+		}
+	}
 }
 
 func dialClients(t *testing.T, urls ...string) []stateClient {
