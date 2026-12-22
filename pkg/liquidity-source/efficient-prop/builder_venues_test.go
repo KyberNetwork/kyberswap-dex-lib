@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"context"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -247,6 +248,91 @@ func TestAnUnreadableEntryIsTheAccountsItStandsUnder(t *testing.T) {
 				unserved(t, got, shape+", "+c.name)
 			}
 		}
+	}
+}
+
+// One answer names a listing's desk contract, and the price contract it reads, at one slot of the head's next block.
+// Where a second venue of the same answer writes either for that block at another slot, or at none, or cannot be read
+// under its name, which of the two the builder places is unknown (the second may be the maker's stop), so the answer
+// does not cover the listing, whichever comes first in the list. The next url's answer still does. A second venue for a
+// block already made says nothing.
+func TestAnAnswerNamingOurContractAtTwoSlotsCoversNothing(t *testing.T) {
+	pc := create3Child(testFront, 9)
+	account := func(slots map[common.Hash]common.Hash) map[string]any {
+		diff := map[string]string{}
+		for k, v := range slots {
+			diff[k.Hex()] = v.Hex()
+		}
+		return map[string]any{"stateDiff": diff, "balance": "0x0", "nonce": "0x1"}
+	}
+	whole := map[string]any{testCellA.Hex(): account(cellSlots(1235, false, 0)), pc.Hex(): account(printSlots)}
+	stop := map[common.Hash]common.Hash{common.BigToHash(big.NewInt(1)): common.HexToHash("0x01")}
+	chain := printChain(false, false)
+	n := builderNode(t, chain, 1234)
+	slot := slotAfter(n.time)
+	venue := func(under common.Address, block string, at, override any) map[string]any {
+		v := venueJSON(under, block, slot, w1)
+		v["stateOverride"] = override
+		if v["slot"] = at; at == nil {
+			delete(v, "slot")
+		}
+		return v
+	}
+	ours := venue(testCellA, "0x4d3", slot, whole)
+	read := func(name string, quoted bool, urls ...[]map[string]any) {
+		var names []string
+		for _, vs := range urls {
+			st := newStateServer(t)
+			st.setVenues(vs...)
+			names = append(names, st.URL)
+		}
+		cfg := printConfig(names[0])
+		cfg.Fronts[0].Titan.URLs = names
+		got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+		if quoted {
+			assert.NotEmpty(t, extraOf(t, got).Ladders[0], name)
+		} else {
+			unserved(t, got, name)
+		}
+	}
+	for _, at := range []struct {
+		name string
+		slot any
+	}{{"no slot", nil}, {"slot 0", 0}, {"the slot after", slot + 1}, {"the slot before", slot - 1}} {
+		for _, c := range []struct {
+			name     string
+			under    common.Address
+			override any
+		}{
+			{"the desk's stop", testCellA, map[string]any{testCellA.Hex(): account(stop)}},
+			{"the desk's other word", testCellA, map[string]any{testCellA.Hex(): account(cellSlots(1235, false, 100))}},
+			{"the desk's, unreadable", testCellA, "x"},
+			{"the price contract's", pc, map[string]any{pc.Hex(): account(printSlots)}},
+		} {
+			name, other := c.name+" at "+at.name, venue(c.under, "0x4d3", at.slot, c.override)
+			read(name+", after", false, []map[string]any{ours, other})
+			read(name+", before", false, []map[string]any{other, ours})
+			read(name+", then the next url's", true, []map[string]any{ours, other}, []map[string]any{ours})
+			read(name+", for a block made", true, []map[string]any{ours, venue(c.under, "0x4d2", at.slot, c.override)})
+		}
+	}
+	// on a chain whose slots are not the beacon chain's, where no slot and the block's own both name the block
+	holder := testCellA
+	l, ok := deskRule{cellHash: testCellHash}.slots(testFront, binding{listing: 1, desk: 7}, &holder)
+	require.True(t, ok)
+	l.deskKnown = true
+	word := func(at any, override map[string]any) map[string]any { return venue(testCellA, "0x4d3", at, override) }
+	desk := map[string]any{testCellA.Hex(): account(cellSlots(1235, false, 0))}
+	for name, c := range map[string]struct {
+		covered bool
+		venues  []map[string]any
+	}{
+		"one": {true, []map[string]any{word(1235, desk)}},
+		"two": {false, []map[string]any{word(1235, desk), word(nil, map[string]any{testCellA.Hex(): account(stop)})}},
+	} {
+		answers, _ := parseAnswers(0, rawMap(t, map[string]any{"venues": c.venues}))
+		a, _ := pick(answers, l, false, nextBlock{number: 1235}, testCellA)
+		assert.Equal(t, c.covered, a != nil, name)
 	}
 }
 
