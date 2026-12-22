@@ -82,9 +82,8 @@ func TestTrackerSamplesTheDoorAtOneBlockAndTipZero(t *testing.T) {
 	// valid until the sampled window's end, the state's age bound plus the allowance, short of the word's end
 	v := chain.listings[1].view
 	assert.Equal(t, uint64(got.Timestamp)+uint64(maxAge/time.Second)+subSecondInclusionAllowance, e.ValidUntil)
-	assert.Less(t, e.ValidUntil, validUntil(v, 30_000, 0, liveControls()))
+	assert.Less(t, e.ValidUntil, validUntil(v, 30_000, 0))
 	assert.Equal(t, uint64(subSecondInclusionAllowance), e.Allowance, "Base's default allowance")
-	assert.False(t, e.BaseToken1, "the pair word's bit 8: the base is token 0")
 	for dir := range 2 {
 		require.NotEmpty(t, e.Ladders[dir], "direction %d", dir)
 		for _, pt := range e.Ladders[dir] {
@@ -181,14 +180,6 @@ func TestTrackerProbesPastTheLastTop(t *testing.T) {
 	}
 }
 
-// The state names the pair's base by the pair word's bit 8, for the gas of each direction.
-func TestTrackerNamesThePairsBase(t *testing.T) {
-	chain := trackedChain()
-	chain.listings[1].view.PairWord = new(big.Int)
-	n := chain.node(t, 1234)
-	assert.True(t, extraOf(t, track(t, n, listed(t, n))).BaseToken1)
-}
-
 // A dark side has no ladder, and the token it would pay out is no liquidity.
 func TestTrackerDarkSide(t *testing.T) {
 	chain := trackedChain()
@@ -201,9 +192,8 @@ func TestTrackerDarkSide(t *testing.T) {
 	assert.Equal(t, entity.PoolReserves{"0", "40000000000"}, p.Reserves)
 }
 
-// A listing with a credit mode is not quoted on a front read at the head (Base), and not sampled: a WORD listing, and
-// a PRINT listing on an approved source.
-func TestTrackerSkipsACreditListing(t *testing.T) {
+// A listing of credit mode 3 is not quoted, and not sampled: a WORD listing, and a PRINT listing.
+func TestTrackerSkipsAListingThatAlwaysRoutes(t *testing.T) {
 	for _, kind := range []string{"WORD", "PRINT"} {
 		chain := trackedChain()
 		n := chain.node(t, 1234)
@@ -212,13 +202,13 @@ func TestTrackerSkipsACreditListing(t *testing.T) {
 		}
 		p := listed(t, n)
 		require.NotEmpty(t, extraOf(t, track(t, n, p)).Ladders[0], "%s: served with no credit mode", kind)
-		chain.listings[1].view.CreditMode = 1
+		chain.listings[1].view.CreditMode = creditModeAlways
 		before := len(n.calls())
 		p = track(t, n, p)
 		e := extraOf(t, p)
 		assert.Empty(t, e.Ladders[0], kind)
 		assert.Empty(t, e.Ladders[1], kind)
-		assert.Equal(t, uint8(1), e.CreditMode, kind)
+		assert.Equal(t, uint8(creditModeAlways), e.CreditMode, kind)
 		assert.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves, kind)
 		for _, c := range n.calls()[before:] {
 			assert.NotEqual(t, "0xb6466384", hexutil.Encode(c.data[:min(4, len(c.data))]), kind)
@@ -259,13 +249,6 @@ func TestTrackerCarriesTheInclusionAllowance(t *testing.T) {
 	p, err := tr.GetNewPoolState(context.Background(), listed(t, n), pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
 	assert.Equal(t, uint64(7), extraOf(t, p).Allowance)
-}
-
-// liveControls is a listing's controls word as the front stores it: version 2, key epoch 1 (bits 136-167) and a nonce
-// of now (bits 16-63), so its maker's consent stands for 14 days.
-func liveControls() *big.Int {
-	c := new(big.Int).Lsh(big.NewInt(time.Now().UnixMilli()), 16)
-	return c.Or(c, big.NewInt(2)).Or(c, new(big.Int).Lsh(big.NewInt(1), 136))
 }
 
 // fill is a block a fill may land in: its second, its number and the sub-second BaseTime stores in it (-1: the
@@ -378,7 +361,6 @@ func TestTrackerQuotesAnUnsampledWindowNoLaterThanItsBlock(t *testing.T) {
 func TestTrackerValidUntilIsTheSampledWindowsEnd(t *testing.T) {
 	chain := trackedChain()
 	chain.listings[1].decayPpmPerS = 100
-	chain.listings[1].controls = liveControls()
 	n := chain.node(t, 1234)
 	p := track(t, n, track(t, n, listed(t, n)))
 	e := extraOf(t, p)
@@ -398,7 +380,6 @@ func printListing(t *testing.T, scopes uint8, maxAgeMs uint64) (*fakeChain, *nod
 	l := chain.listings[1]
 	l.view.Scopes = scopes
 	l.decayPpmPerS = 100
-	l.controls = liveControls()
 	n := chain.node(t, 1234)
 	l.printMs, l.printMaxAgeMs = n.time*1000+400-2_000, maxAgeMs
 	return chain, n
@@ -557,7 +538,6 @@ func TestTrackerQuotesAPrintListingAsFarAsItsPrintLives(t *testing.T) {
 		l := chain.listings[1]
 		l.view.Scopes = 0 // the fence kind PRINT
 		l.decayPpmPerS = 100
-		l.controls = liveControls()
 		n := chain.node(t, 1234)
 		head := n.time*1000 + sub
 		// a print made 2 s before the state's block, its max age 8 s: it lives to 6 s after the block
@@ -837,12 +817,11 @@ func unserved(t *testing.T, p entity.Pool, msg string) {
 	assert.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves, msg)
 }
 
-// A listing that reads a price print (PRINT or SESSION; a tied listing is never served) is served only where every
-// source it is bound to, its primary and its backup where it has one (record word 10), is a source the front's config
-// approves, each read at the state's block: a source anyone may register answers the front's call with whatever it
-// likes, so a quote need not be what a fill pays. The approved list is empty by default, and then no such listing is
-// quoted nor its binding read. Source ids are 32 bits.
-func TestTrackerServesAPrintListingOnlyOnApprovedSources(t *testing.T) {
+// Where a front's config names price sources, a listing that reads a price print (PRINT or SESSION; a tied listing is
+// never served) is served only where every source it is bound to, its primary and its backup where it has one (record
+// word 10), is one of them, each read at the state's block. Where it names none, any source a listing is bound to is
+// taken. Source ids are 32 bits.
+func TestTrackerServesAPrintListingOnlyOnTheSourcesNamed(t *testing.T) {
 	both := new(big.Int).SetUint64(1 | 3<<32)
 	reversed := new(big.Int).SetUint64(3 | 1<<32)
 	for _, c := range []struct {
@@ -854,9 +833,11 @@ func TestTrackerServesAPrintListingOnlyOnApprovedSources(t *testing.T) {
 	}{
 		{"PRINT, its source approved", 0, big.NewInt(1), []common.Address{testSource}, true},
 		{"SESSION, its source approved", 6, big.NewInt(1), []common.Address{testSource}, true},
-		{"PRINT, none approved", 0, big.NewInt(1), nil, false},
-		{"SESSION, none approved", 6, big.NewInt(1), nil, false},
-		{"tied, none approved", 16, big.NewInt(1), nil, false},
+		{"PRINT, none named", 0, big.NewInt(1), nil, true},
+		{"SESSION, none named", 6, big.NewInt(1), nil, true},
+		{"PRINT, none named, a backup beside it", 0, both, nil, true},
+		{"none named and none bound", 0, nil, nil, false},
+		{"none named, a source never registered", 0, big.NewInt(7), nil, false},
 		{"its source another", 0, big.NewInt(2), []common.Address{testSource}, false},
 		{"its backup not approved", 0, both, []common.Address{testSource}, false},
 		{"its primary not approved", 0, reversed, []common.Address{testSource}, false},
@@ -873,9 +854,7 @@ func TestTrackerServesAPrintListingOnlyOnApprovedSources(t *testing.T) {
 		l := chain.listings[1]
 		l.sourceIds = c.ids
 		cfg := approving(c.approved...)
-		p := listed(t, n)
-		before := len(n.calls())
-		p = trackWith(t, n, trackWith(t, n, p, cfg), cfg)
+		p := trackWith(t, n, trackWith(t, n, listed(t, n), cfg), cfg)
 		if c.served {
 			e := extraOf(t, p)
 			assert.NotEmpty(t, e.Ladders[0], c.name)
@@ -884,14 +863,6 @@ func TestTrackerServesAPrintListingOnlyOnApprovedSources(t *testing.T) {
 			unserved(t, p, c.name)
 		}
 		reads := storageReads(chain, n, recordSlot(1, 10))
-		if len(c.approved) == 0 {
-			assert.Empty(t, reads, "%s: no binding read with no source approved", c.name)
-			for _, call := range n.calls()[before:] {
-				assert.NotEqual(t, "0xb6466384", hexutil.Encode(call.data[:min(4, len(call.data))]),
-					"%s: no quote", c.name)
-			}
-			continue
-		}
 		assert.NotEmpty(t, reads, "%s: the binding is read", c.name)
 		for _, tag := range reads {
 			assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: at the state's block", c.name)
@@ -1146,7 +1117,6 @@ func TestTrackerSamplesAHoldOnASecondsClock(t *testing.T) {
 		l.sourceIds = big.NewInt(4)
 		chain.holdMs = map[common.Address]int64{testSource: 2_000}
 		l.decayPpmPerS = 20
-		l.controls = liveControls()
 		n := chain.node(t, 1234)
 		l.view.Word = testWord(int64(n.time*1000), 30)
 		l.printMs, l.printMaxAgeMs = n.time*1000-1_000, 20_000
@@ -1172,7 +1142,6 @@ func TestTrackerSamplesAHoldEndingInTheWindowsLastSecond(t *testing.T) {
 	l.sourceIds = big.NewInt(4)
 	chain.holdMs = map[common.Address]int64{testSource: 400}
 	l.decayPpmPerS = 600
-	l.controls = liveControls()
 	n := chain.node(t, 1234)
 	head := n.time*1000 + chain.subMs
 	l.view.Word = testWord(int64(head), 30)
@@ -1238,7 +1207,6 @@ func TestTrackerOnBaseTimeLeavesOutAGuardedListing(t *testing.T) {
 			l.sourceIds = big.NewInt(1)
 			chain.holdMs = map[common.Address]int64{testSource: 400}
 			l.decayPpmPerS = 100
-			l.controls = liveControls()
 			n := chain.node(t, 1234)
 			head := n.time*1000 + chain.subMs
 			chain.clockBlock0 = 1234 - 50
@@ -1269,7 +1237,6 @@ func offCount(t *testing.T, offMs int64) (*fakeChain, *node) {
 	chain := trackedChain()
 	l := chain.listings[1]
 	l.decayPpmPerS = 100
-	l.controls = liveControls()
 	n := chain.node(t, 1234)
 	chain.clockBlock0 = 1234 - 50
 	chain.clockMs0 = uint64(int64(n.time*1000+chain.subMs)+offMs) - 50*200
@@ -1372,25 +1339,27 @@ func TestTrackerReadsTheConfiguredBaseTime(t *testing.T) {
 	assert.NotZero(t, set, "and its sub-second set by the samples' state overrides")
 }
 
-// A front is quoted only while its proxy runs an implementation its config lists, read from the proxy's ERC-1967 slot
-// at the state's block (in the head read's extSloads, else by a storage read): the source reads the front's storage by
-// its layout and mirrors its clock and pricing rules, and an upgrade may change any of them. An implementation not
-// listed, or a slot the node and the front do not answer, quotes nothing: a WORD listing, a PRINT listing and a
-// SESSION listing with no closed phase, each on an approved source.
-func TestTrackerQuotesOnlyAListedImplementation(t *testing.T) {
+// Where a front's config names implementations, it is quoted only while its proxy runs one of them, read from the
+// proxy's ERC-1967 slot at the state's block (in the head read's extSloads, else by a storage read). Where it names
+// none, any is taken, so an upgrade asks for no setting. A slot the node and the front do not answer quotes nothing: a
+// WORD listing, a PRINT listing and a SESSION listing with no closed phase.
+func TestTrackerQuotesOnlyAnImplementationNamed(t *testing.T) {
 	type kase struct {
 		name   string
 		impl   common.Address
+		any    bool // the config names none
 		refuse bool
 		served bool
 	}
+	other := common.HexToAddress("0x6000000000000000000000000000000000000002")
 	var cases []kase
 	for _, kind := range []string{"WORD", "PRINT", "SESSION"} {
 		cases = append(cases,
-			kase{kind + ", the listed implementation", testImpl, false, true},
-			kase{kind + ", another implementation", common.HexToAddress("0x6000000000000000000000000000000000000002"),
-				false, false},
-			kase{kind + ", the slot unread", testImpl, true, false})
+			kase{kind + ", the implementation named", testImpl, false, false, true},
+			kase{kind + ", another implementation", other, false, false, false},
+			kase{kind + ", another implementation, none named", other, true, false, true},
+			kase{kind + ", the slot unread", testImpl, false, true, false},
+			kase{kind + ", the slot unread, none named", testImpl, true, true, false})
 	}
 	for _, c := range cases {
 		chain := trackedChain()
@@ -1407,7 +1376,11 @@ func TestTrackerQuotesOnlyAListedImplementation(t *testing.T) {
 		if c.refuse {
 			n.refuseSlot, chain.noSloads = testImplSlot, true
 		}
-		p := track(t, n, track(t, n, l))
+		cfg := testConfig()
+		if c.any {
+			cfg.Fronts[0].Implementations = nil
+		}
+		p := trackWith(t, n, trackWith(t, n, l, cfg), cfg)
 		if c.served {
 			assert.NotEmpty(t, extraOf(t, p).Ladders[0], c.name)
 			assert.NotEmpty(t, extraOf(t, p).Ladders[1], c.name)
@@ -1425,22 +1398,6 @@ func TestTrackerQuotesOnlyAListedImplementation(t *testing.T) {
 			assert.Contains(t, []string{"latest", hexutil.EncodeUint64(p.BlockNumber)}, tag, "%s: at the state's block",
 				c.name)
 		}
-	}
-}
-
-// A listing's gas class follows its place in its pool: on the hook pair (base index 0, quote 1) or past it (any other
-// indices, a reversed pair's included), whatever its fence kind.
-func TestTrackerMarksAListingPastTheHookPair(t *testing.T) {
-	for _, c := range []struct {
-		base, quote uint8
-		past        bool
-	}{{0, 1, false}, {2, 1, true}, {1, 2, true}, {1, 0, true}, {0, 2, true}} {
-		chain := trackedChain()
-		chain.listings[1].view.BaseIndex, chain.listings[1].view.QuoteIndex = c.base, c.quote
-		n := chain.node(t, 1234)
-		e := extraOf(t, track(t, n, listed(t, n)))
-		require.NotEmpty(t, e.Ladders[0])
-		assert.Equal(t, c.past, e.Past, "base index %d, quote index %d", c.base, c.quote)
 	}
 }
 

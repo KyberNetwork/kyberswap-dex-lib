@@ -789,20 +789,19 @@ func TestEventTopics(t *testing.T) {
 	assert.Equal(t, crypto.Keccak256Hash([]byte("Posted(uint256)")), topicPosted, "a stored price lane's post")
 }
 
-// On a storage chain (Base), EventParser.learn must hold the front's CELL_CODEHASH() to the hash the config names
-// (refusing any other, the builder desks' among them) and require deskCellOf(desk) to match the CREATE2 child under
-// that hash rather than mapping arbitrary addresses.
-func TestEventParserValidatesCellCodehashAndCreate2OnStorageChain(t *testing.T) {
-	t.Run("builder hash refused on storage chain", func(t *testing.T) {
+// On a storage chain (Base), EventParser.learn learns nothing of a front of another lane kind, and requires
+// deskCellOf(desk) to match the CREATE2 child under the front's desk code hash rather than mapping arbitrary addresses.
+func TestEventParserValidatesLaneKindAndCreate2OnStorageChain(t *testing.T) {
+	t.Run("a builder front refused on storage chain", func(t *testing.T) {
 		chain := testChain()
-		chain.cellHash = testCellHash // builder hash on Base (storage chain)
+		chain.cellHash, chain.laneKind = testCellHash, 0 // Ethereum's build
 		chain.listings[1].view.Desk = 7
 		n := chain.node(t, 900)
 		p := NewPoolFactory(testConfig(), n.client())
 		push := types.Log{Address: cellOf(7), Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
 		got, err := p.Decode(context.Background(), []types.Log{push})
 		require.NoError(t, err)
-		assert.Empty(t, got, "storage-chain front answering builder CELL_CODEHASH must not be learned")
+		assert.Empty(t, got, "a front of Ethereum's lane kind must not be learned on a storage chain")
 	})
 
 	t.Run("non-CREATE2 deskCellOf ignored on storage chain", func(t *testing.T) {

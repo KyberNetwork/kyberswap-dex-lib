@@ -94,6 +94,21 @@ func stateHookRig(t *testing.T, settings ...string) hookRig {
 	})}
 }
 
+// chargedOf is what the simulator of state p charges a fill of each direction's first size.
+func chargedOf(t *testing.T, p entity.Pool) (gas [2]int64) {
+	t.Helper()
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.NoError(t, err)
+	e := extraOf(t, p)
+	for dir, l := range e.ladders() {
+		require.NotEmpty(t, l, "direction %d", dir)
+		res, err := calc(sim, p.Tokens[dir].Address, p.Tokens[1-dir].Address, l[0][0].ToBig(), nil)
+		require.NoError(t, err)
+		gas[dir] = res.Gas
+	}
+	return gas
+}
+
 // pointsOf is how many sizes p's state quotes, both directions.
 func pointsOf(t *testing.T, p entity.Pool) int {
 	t.Helper()
@@ -102,19 +117,19 @@ func pointsOf(t *testing.T, p entity.Pool) int {
 	return len(l[0]) + len(l[1])
 }
 
-// A pool of version 5 can refuse a fill its front quotes. The quote asks the pool its room alone; the fill also asks
-// the pool's compliance hook about the caller and the recipient, and each safety hook about the fill made. So a
-// listing is quoted only where its pool answers, at the refresh's own block, that it has no such hook:
+// A pool can refuse a fill its front quotes for who makes it: the quote asks the pool its room alone, while the fill
+// also asks the pool's compliance hook about the caller and the recipient. So a listing is quoted only where its pool
+// answers, at the refresh's own block, that it has no such hook:
 //
-//   - a pool of version 1, 2 or 3 has none, and is quoted as it was;
-//   - a pool of version 5 is quoted where complianceConfig() and safetyHooks() both answer whole and name no safety
-//     hook and no compliance hook asked about a swap's caller or recipient;
+//   - a pool of version 5 is quoted where complianceConfig() answers whole and names no compliance hook asked about a
+//     swap's caller or recipient;
 //   - a pool of any other version is not quoted, and waits as a listing does that no new block brings back (idle);
 //   - a view that reverts, or answers anything but its own layout to the byte, leaves the listing unquoted for that
 //     refresh.
 //
-// Listing 4, on another pool, is quoted through all of it.
-func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsFill(t *testing.T) {
+// A safety hook asks nothing of a config: a pool that names one is quoted. Listing 4, on another pool, is quoted
+// through all of it.
+func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsTaker(t *testing.T) {
 	pack := func(view string, v ...any) []byte { return packOut(fakePoolABI, view, v...) }
 	answer := func(view string, ret []byte) func(*fakeChain) {
 		return func(c *fakeChain) { c.poolAnswer(testPoolA, view, ret) }
@@ -123,16 +138,10 @@ func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsFill(t *testing.T) {
 	compliance := func(hook common.Address, mask, hookType uint8) func(*fakeChain) {
 		return answer("complianceConfig", pack("complianceConfig", hook, mask, hookType))
 	}
-	safety := func(hooks ...common.Address) func(*fakeChain) {
-		return answer("safetyHooks", pack("safetyHooks", append([]common.Address{}, hooks...)))
-	}
-	// every pool of the chain is of version v, which before 5 has neither view
-	all := func(v uint32) func(*fakeChain) { return func(c *fakeChain) { c.poolCodeVersion = v } }
 	word := make([]byte, 32)
 	longer := func(ret []byte) []byte { return append(append([]byte{}, ret...), word...) }
 	// what a pool with no hook answers
 	noHook := pack("complianceConfig", common.Address{}, uint8(0), uint8(0))
-	noHooks := pack("safetyHooks", []common.Address{})
 	dirty := append([]byte{}, noHook...)
 	dirty[0] = 1
 	const (
@@ -145,22 +154,21 @@ func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsFill(t *testing.T) {
 		quoted, idle bool
 	}{
 		{"version 5, no hook", func(*fakeChain) {}, true, false},
-		{"version 1", all(1), true, false},
-		{"version 2", all(2), true, false},
-		{"version 3", all(3), true, false},
+		{"version 5, a safety hook", answer("safetyHooks", pack("safetyHooks", []common.Address{testHook})), true, false},
 		{"a compliance hook asked about deposits alone", compliance(testHook, deposit, full), true, false},
 		{"a compliance hook asked about all but a swap", compliance(testHook, 0x3f&^(caller|recipient), full), true, false},
 		{"a deposit list, which no swap asks", compliance(testHook, 0x3f, list), true, false},
 		{"the swap bits and no hook", compliance(common.Address{}, caller|recipient, full), true, false},
 
-		{"a safety hook", safety(testHook), false, true},
-		{"four safety hooks", safety(testHook, testHook, testHook, testHook), false, true},
 		{"a compliance hook that screens the caller", compliance(testHook, caller, full), false, true},
 		{"a compliance hook that screens the recipient", compliance(testHook, recipient, full), false, true},
 		{"a compliance hook that screens both, and deposits", compliance(testHook, 0x3f, full), false, true},
 		{"version 0", version(0), false, true},
+		{"version 1", version(1), false, true},
+		{"version 2", version(2), false, true},
+		{"version 3", version(3), false, true},
 		{"version 4", version(4), false, true},
-		{"version 6, both views clean", version(6), false, true},
+		{"version 6", version(6), false, true},
 
 		{"poolCodeVersion reverts", answer("poolCodeVersion", nil), false, false},
 		{"poolCodeVersion answers a word too many", answer("poolCodeVersion", longer(pack("poolCodeVersion", uint32(5)))),
@@ -172,10 +180,6 @@ func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsFill(t *testing.T) {
 		{"a hook address with bits above its 160", answer("complianceConfig", dirty), false, false},
 		{"a mask no pool has", compliance(testHook, 0x40, full), false, false},
 		{"a hook type no pool has", compliance(testHook, deposit, 2), false, false},
-		{"safetyHooks reverts", answer("safetyHooks", nil), false, false},
-		{"safetyHooks answers a word short", answer("safetyHooks", noHooks[:32]), false, false},
-		{"safetyHooks answers a word too many", answer("safetyHooks", longer(noHooks)), false, false},
-		{"safetyHooks answers nothing", answer("safetyHooks", []byte{}), false, false},
 	} {
 		for kind, rig := range hookRigs {
 			t.Run(c.name+"/"+kind, func(t *testing.T) {
@@ -194,60 +198,55 @@ func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsFill(t *testing.T) {
 	}
 }
 
-// A pool's owner can set a hook at any time, so every refresh asks the pool again: a hook set between two refreshes
-// takes the listing off at the second, one lifted brings it back, and the other pool's listing is quoted throughout.
+// A pool's owner can set a compliance hook at any time, so every refresh asks the pool again: one set between two
+// refreshes takes the listing off at the second, one lifted brings it back, and the other pool's listing is quoted
+// throughout.
 func TestAHookSetBetweenTwoRefreshesTakesTheListingOff(t *testing.T) {
 	for kind, rig := range hookRigs {
 		t.Run(kind, func(t *testing.T) {
 			r := rig(t)
 			require.Positive(t, pointsOf(t, r.refresh(1)))
 
-			r.chain.poolAnswer(testPoolA, "safetyHooks", packOut(fakePoolABI, "safetyHooks", []common.Address{testHook}))
-			unserved(t, r.refresh(1), "a safety hook set since the last refresh")
-			assert.Positive(t, pointsOf(t, r.refresh(4)), "the listing of another pool")
+			for _, asked := range []uint8{1 << 1, 1 << 2} {
+				r.chain.poolAnswer(testPoolA, "complianceConfig",
+					packOut(fakePoolABI, "complianceConfig", testHook, asked, uint8(1)))
+				unserved(t, r.refresh(1), "a compliance hook that screens a swap, set since the last refresh")
+				assert.Positive(t, pointsOf(t, r.refresh(4)), "the listing of another pool")
 
-			delete(r.chain.poolAnswers[testPoolA], "safetyHooks")
-			require.Positive(t, pointsOf(t, r.refresh(1)), "the hook lifted")
-
-			r.chain.poolAnswer(testPoolA, "complianceConfig",
-				packOut(fakePoolABI, "complianceConfig", testHook, uint8(1<<2), uint8(1)))
-			unserved(t, r.refresh(1), "a compliance hook that screens the recipient, set since")
-			assert.Positive(t, pointsOf(t, r.refresh(4)), "the listing of another pool")
+				delete(r.chain.poolAnswers[testPoolA], "complianceConfig")
+				require.Positive(t, pointsOf(t, r.refresh(1)), "the hook lifted")
+			}
 		})
 	}
 }
 
-// A listing with a credit mode is held to the same rule: on a pool of version 3 it is quoted as it was, in its credit
-// entry's figures, and on a pool of version 5 with a safety hook not at all.
+// A listing with a credit mode is held to the same rule: on a pool of version 3, or one whose compliance hook screens a
+// swap, it is not quoted.
 func TestACreditListingIsHeldToItsPoolsHooks(t *testing.T) {
-	chain := creditChain()
-	chain.poolCodeVersion = 3
-	got, _, _ := creditTrack(t, chain, false, testCredit)
-	e := extraOf(t, got)
-	require.NotNil(t, e.Credit)
-	assert.NotEmpty(t, e.Credit.Ladders[0])
-	assert.NotEmpty(t, e.Credit.Ladders[1])
-	assert.False(t, e.Idle)
-
-	chain = creditChain()
-	chain.poolAnswer(testPoolA, "safetyHooks", packOut(fakePoolABI, "safetyHooks", []common.Address{testHook}))
-	got, _, _ = creditTrack(t, chain, false, testCredit)
-	unserved(t, got, "a safety hook")
-	e = extraOf(t, got)
-	assert.Nil(t, e.Credit)
-	assert.True(t, e.Idle)
+	for name, set := range map[string]func(*fakeChain){
+		"version 3": func(c *fakeChain) { c.poolCodeVersion = 3 },
+		"a compliance hook that screens the caller": func(c *fakeChain) {
+			c.poolAnswer(testPoolA, "complianceConfig", packOut(fakePoolABI, "complianceConfig", testHook, uint8(1<<1), uint8(1)))
+		},
+	} {
+		chain := creditChain()
+		set(chain)
+		got, _, _ := creditTrack(t, chain, false)
+		unserved(t, got, name)
+		assert.Nil(t, extraOf(t, got).Credit, name)
+		assert.True(t, extraOf(t, got).Idle, name)
+	}
 }
 
 // A pool of a version past 5 is not quoted until its front's config names the version (poolCodeVersions). It is then
-// read as one of version 5 is: its hooks count, and an answer that is not its layout to the byte leaves it unquoted
-// for that refresh. Naming one changes nothing for the versions beside it.
+// read as one of version 5 is: its compliance hook counts, and an answer that is not its layout to the byte leaves it
+// unquoted for that refresh. Naming one changes nothing for the versions beside it.
 func TestALaterPoolVersionIsReadOnceItsFrontNamesIt(t *testing.T) {
 	const none, six = `{}`, `{"poolCodeVersions":[6]}`
 	views := func(view string, ret []byte) func(*fakeChain) {
 		return func(c *fakeChain) { c.poolAnswer(testPoolA, view, ret) }
 	}
 	as := func(*fakeChain) {}
-	noHooks := packOut(fakePoolABI, "safetyHooks", []common.Address{})
 	for _, c := range []struct {
 		name, settings string
 		version        uint32
@@ -259,14 +258,10 @@ func TestALaterPoolVersionIsReadOnceItsFrontNamesIt(t *testing.T) {
 		{"version 7 beside it", six, 7, as, false, true},
 		{"version 5 beside it", six, 5, as, true, false},
 		{"version 4 beside it", six, 4, as, false, true},
-		{"version 3 beside it", six, 3, as, true, false},
-		{"version 6, a safety hook", six, 6,
-			views("safetyHooks", packOut(fakePoolABI, "safetyHooks", []common.Address{testHook})), false, true},
+		{"version 3 beside it", six, 3, as, false, true},
 		{"version 6, a compliance hook that screens the caller", six, 6,
 			views("complianceConfig", packOut(fakePoolABI, "complianceConfig", testHook, uint8(1<<1), uint8(1))), false, true},
 		{"version 6, complianceConfig reverts", six, 6, views("complianceConfig", nil), false, false},
-		{"version 6, safetyHooks answers a word too many", six, 6,
-			views("safetyHooks", append(append([]byte{}, noHooks...), make([]byte, 32)...)), false, false},
 	} {
 		for kind, rig := range hookRigs {
 			t.Run(c.name+"/"+kind, func(t *testing.T) {
@@ -285,150 +280,13 @@ func TestALaterPoolVersionIsReadOnceItsFrontNamesIt(t *testing.T) {
 	}
 }
 
-// The three safety hooks of a test pool, and threeHooks a front's approval of them (approvedHooks), each with the most
-// gas it adds to a fill, 71,000 together. The second is written in mixed case.
-var (
-	hookOne   = common.HexToAddress("0xb00c000000000000000000000000000000000001")
-	hookTwo   = common.HexToAddress("0xb00c00000000000000000000000000000000abcd")
-	hookThree = common.HexToAddress("0xb00c000000000000000000000000000000000003")
-)
-
-const threeHooks = `{"approvedHooks":{"0xb00c000000000000000000000000000000000001":11000,` +
-	`"0xb00c00000000000000000000000000000000AbCd":23000,"0xb00c000000000000000000000000000000000003":37000}}`
-
-// naming makes pool A of c name hooks as its safety hooks.
-func naming(c *fakeChain, hooks ...common.Address) {
-	c.poolAnswer(testPoolA, "safetyHooks", packOut(fakePoolABI, "safetyHooks", append([]common.Address{}, hooks...)))
-}
-
-// A pool of version 5 with three safety hooks that screens no swap: left out by a config that names none of its
-// settings, and quoted once its front's names the three hooks and its class a figure, at the class's gas and the three
-// hooks' together.
-func TestAPoolOfThreeHooksIsQuotedOnceTheyAndItsClassAreNamed(t *testing.T) {
-	builtIn(t, chainClassGas{})
+// A pool that names safety hooks is charged as any other: no setting names a hook or its gas.
+func TestAPoolWithSafetyHooksIsChargedAsAnyOther(t *testing.T) {
 	for kind, rig := range hookRigs {
-		t.Run(kind, func(t *testing.T) {
-			dark := rig(t, noOwnGas)
-			naming(dark.chain, hookOne, hookTwo, hookThree)
-			p := dark.refresh(1)
-			unserved(t, p, "empty settings")
-			assert.True(t, extraOf(t, p).Idle)
-
-			lit := rig(t, noOwnGas, classFive, threeHooks)
-			naming(lit.chain, hookOne, hookTwo, hookThree)
-			p = lit.refresh(1)
-			require.Positive(t, pointsOf(t, p))
-			assert.Equal(t, [2]int64{151_000 + 71_000, 142_000 + 71_000}, chargedOf(t, p))
-			assert.Equal(t, [2]int64{151_000, 142_000}, chargedOf(t, lit.refresh(4)), "a pool with no hook")
-		})
+		r := rig(t)
+		r.chain.poolAnswer(testPoolA, "safetyHooks",
+			packOut(fakePoolABI, "safetyHooks", []common.Address{testHook, testOther, testThird}))
+		assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(1)), kind)
+		assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(4)), kind)
 	}
-}
-
-// A pool that names safety hooks is quoted only where its front approves every one, and is charged its class's figure,
-// the built-in one first, plus those of the hooks it names. Figures of the listing's own stand as given. A class with
-// no figure is not quoted, whatever its hooks' are. A compliance hook a swap asks refuses the pool, approved or not,
-// and an answer short of its layout leaves it unquoted for that refresh.
-func TestAnApprovedHookAddsItsGasToTheClass(t *testing.T) {
-	all := func(c *fakeChain) { naming(c, hookOne, hookTwo, hookThree) }
-	screened := func(mask uint8) func(*fakeChain) {
-		return func(c *fakeChain) {
-			all(c)
-			c.poolAnswer(testPoolA, "complianceConfig", packOut(fakePoolABI, "complianceConfig", hookOne, mask, uint8(1)))
-		}
-	}
-	six := func(c *fakeChain) {
-		all(c)
-		c.poolCodeVersion = 6
-	}
-	class := []string{noOwnGas, classFive, threeHooks}
-	later := []string{noOwnGas, threeHooks,
-		`{"poolCodeVersions":[6],"classGas":[{"poolCodeVersion":6,"hookBaseIn":171000,"hookQuoteIn":172000}]}`}
-	for _, c := range []struct {
-		name     string
-		settings []string
-		table    chainClassGas
-		set      func(*fakeChain)
-		want     [2]int64 // zero: not quoted
-		idle     bool
-	}{
-		{"none approved", []string{classFive}, chainClassGas{}, all, [2]int64{}, true},
-		{"one of three not approved", class, chainClassGas{},
-			func(c *fakeChain) { naming(c, hookOne, testHook, hookThree) }, [2]int64{}, true},
-		{"the zero address among them", class, chainClassGas{},
-			func(c *fakeChain) { naming(c, hookOne, common.Address{}) }, [2]int64{}, true},
-		{"two of the three", class, chainClassGas{}, func(c *fakeChain) { naming(c, hookThree, hookTwo) },
-			[2]int64{211_000, 202_000}, false},
-		{"the listing's own figures", []string{classFive, threeHooks}, chainClassGas{}, all,
-			[2]int64{testGasBaseIn, testGasQuoteIn}, false},
-		{"no class figure", []string{noOwnGas, threeHooks}, chainClassGas{}, all, [2]int64{}, true},
-		{"the built-in class figure", class, chainClassGas{hookBaseIn: 111_000, hookQuoteIn: 112_000}, all,
-			[2]int64{182_000, 183_000}, false},
-		{"a compliance hook that screens the caller", class, chainClassGas{}, screened(1 << 1), [2]int64{}, true},
-		{"a compliance hook that screens the recipient", class, chainClassGas{}, screened(1 << 2), [2]int64{}, true},
-		{"a compliance hook asked about deposits alone", class, chainClassGas{}, screened(1), [2]int64{222_000, 213_000},
-			false},
-		{"safetyHooks answers a word short", class, chainClassGas{}, func(c *fakeChain) {
-			ret := packOut(fakePoolABI, "safetyHooks", []common.Address{hookOne, hookTwo})
-			c.poolAnswer(testPoolA, "safetyHooks", ret[:len(ret)-32])
-		}, [2]int64{}, false},
-		{"safetyHooks reverts", class, chainClassGas{},
-			func(c *fakeChain) { c.poolAnswer(testPoolA, "safetyHooks", nil) }, [2]int64{}, false},
-		{"a later pool version", later, chainClassGas{}, six, [2]int64{242_000, 243_000}, false},
-	} {
-		for kind, rig := range hookRigs {
-			t.Run(c.name+"/"+kind, func(t *testing.T) {
-				builtIn(t, c.table)
-				r := rig(t, c.settings...)
-				c.set(r.chain)
-				p := r.refresh(1)
-				assert.Equal(t, c.idle, extraOf(t, p).Idle, "idle only where no new block brings the listing back")
-				if c.want == [2]int64{} {
-					unserved(t, p, c.name)
-					return
-				}
-				require.Positive(t, pointsOf(t, p))
-				assert.Equal(t, c.want, chargedOf(t, p))
-			})
-		}
-	}
-}
-
-// Every refresh asks a pool of approved hooks again: one its front does not approve, set since the last refresh, takes
-// the listing off, and once it is lifted the listing is back at the gas of the hooks that stay.
-func TestAHookSetOnAnApprovedPoolIsSeenAtTheNextRefresh(t *testing.T) {
-	builtIn(t, chainClassGas{})
-	for kind, rig := range hookRigs {
-		t.Run(kind, func(t *testing.T) {
-			r := rig(t, noOwnGas, classFive, threeHooks)
-			naming(r.chain, hookOne, hookTwo)
-			require.Equal(t, [2]int64{185_000, 176_000}, chargedOf(t, r.refresh(1)))
-
-			naming(r.chain, hookOne, hookTwo, testHook)
-			p := r.refresh(1)
-			unserved(t, p, "a hook not approved, set since the last refresh")
-			assert.True(t, extraOf(t, p).Idle)
-			assert.Positive(t, pointsOf(t, r.refresh(4)), "the listing of another pool")
-
-			naming(r.chain, hookOne)
-			assert.Equal(t, [2]int64{162_000, 153_000}, chargedOf(t, r.refresh(1)))
-		})
-	}
-}
-
-// A listing with a credit mode on a pool of approved hooks is quoted at its credit entry's figures, nothing added.
-func TestACreditListingOnApprovedHooksIsChargedItsOwnFigures(t *testing.T) {
-	chain := creditChain()
-	naming(chain, hookOne, hookTwo, hookThree)
-	n := builderNode(t, chain, 1234)
-	st := newStateServer(t)
-	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := setFront(t, ethConfig(st.URL), classFive, threeHooks)
-	limited := testCredit
-	limited.RouteLimitBaseIn = 900_000
-	setCredit(cfg, limited)
-	e := extraOf(t, ethTrack(t, n, cfg, ethListed(t, n, cfg)))
-	require.NotNil(t, e.Credit)
-	assert.NotEmpty(t, e.Credit.Ladders[0])
-	assert.Equal(t, [2][2]int64{{171_000, 610_501}, {166_000, 187_000}}, e.Credit.Gas)
-	assert.Equal(t, &[2]int64{900_000, 0}, e.Credit.Limit)
 }

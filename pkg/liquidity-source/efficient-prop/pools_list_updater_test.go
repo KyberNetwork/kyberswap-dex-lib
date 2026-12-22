@@ -90,10 +90,11 @@ func testChain() *fakeChain {
 		sources: map[uint32]*big.Int{1: testEntry(testSource, false), 2: testEntry(testOther, true),
 			3: testEntry(testThird, false), 4: testEntry(testSource, true), 65_537: testEntry(testThird, false),
 			65_538: testEntry(testSource, false)},
-		// Base's clock, mode 2, its head 400 ms into its second; storage build's packed desk hash
+		// Base's clock, mode 2, its head 400 ms into its second; the storage build's lane kind and packed desk hash
 		clockMode: 2,
 		subMs:     400,
 		cellHash:  testStorageCellHash,
+		laneKind:  1,
 	}
 	chain.listings[6].view.Desk = strangerDesk
 	return chain
@@ -134,21 +135,15 @@ func storageTestDesks() []string {
 	return out
 }
 
-// testConfig is the test front on Base, its test listings 1 to 9 with gas of their own: no class figure is measured.
+// testConfig is the test front on Base.
 func testConfig() *Config {
-	var gas []ListingGas
-	for id := uint32(1); id <= 9; id++ {
-		gas = append(gas, ListingGas{Listing: id, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn})
-	}
 	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: storageTestDesks(), Fronts: []Front{{
-		Address:      hexutil.Encode(testFront[:]),
-		DoorFactory:  hexutil.Encode(testFactory[:]),
-		CellCodehash: storageHash,
+		Address:     hexutil.Encode(testFront[:]),
+		DoorFactory: hexutil.Encode(testFactory[:]),
 		// the source the print-reading tests bind
 		ApprovedSources: []string{hexutil.Encode(testSource[:])},
 		Implementations: []string{hexutil.Encode(testImpl[:])},
 		BaseTime:        hexutil.Encode(testBaseTime[:]),
-		ListingGas:      gas,
 	}}}
 }
 
@@ -186,15 +181,15 @@ func TestListerListsOpenedDoors(t *testing.T) {
 		assert.Equal(t, hexutil.Encode(want[:]), se.Custody)
 	}
 
-	// every read after the first (the factory's front and door codehash, the front's desk codehash and ids word) is
-	// pinned to the block the first answered at
+	// every read after the first (the factory's front and door codehash, the front's desk codehash, lane kind and ids
+	// word) is pinned to the block the first answered at
 	pinned := hexutil.EncodeUint64(900)
 	calls := n.calls()
-	require.Greater(t, len(calls), 4)
-	for _, c := range calls[:4] {
+	require.Greater(t, len(calls), 5)
+	for _, c := range calls[:5] {
 		assert.Equal(t, "latest", c.tag)
 	}
-	for _, c := range calls[4:] {
+	for _, c := range calls[5:] {
 		assert.Equal(t, pinned, c.tag, "a read at another block: %x", c.data)
 	}
 	// the listings read are the approved desk's four, each once: never listing 6, a stranger's desk's, nor an id that
@@ -391,55 +386,44 @@ func TestNewPoolsListUpdaterValidates(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidConfig)
 }
 
-// On every chain a front that answers another CELL_CODEHASH() than the config names lists nothing, so nothing is listed
-// that the tracker could not quote. The desks approved are the CREATE2 children under that hash and no other.
-func TestListerRefusesAFrontWhoseCellCodehashIsNotTheConfigs(t *testing.T) {
-	chain := ethChain()
-	chain.cellHash = common.HexToHash("0xeb1c76ea")
-	n := builderNode(t, chain, 900)
-	u, err := NewPoolsListUpdater(ethConfig("http://127.0.0.1:1"), n.client())
-	require.NoError(t, err)
-	pools, _, err := u.GetNewPools(context.Background(), nil)
-	assert.ErrorIs(t, err, ErrCellCodehash)
-	assert.Empty(t, pools)
+// A front of another lane kind than its chain's lists nothing, so nothing is listed that the tracker could not quote:
+// how its desks land their quotes, and the clock its prices are read by, are another's.
+func TestListerRefusesAFrontOfAnotherLaneKind(t *testing.T) {
+	eth, storage := ethConfig("http://127.0.0.1:1"), testConfig()
+	for _, c := range []struct {
+		cfg   *Config
+		chain *fakeChain
+		kind  int64
+	}{{eth, ethChain(), 1}, {eth, ethChain(), 2}, {storage, testChain(), 0}, {storage, testChain(), 2}} {
+		c.chain.laneKind = c.kind
+		u, err := NewPoolsListUpdater(c.cfg, builderNode(t, c.chain, 900).client())
+		require.NoError(t, err)
+		pools, _, err := u.GetNewPools(context.Background(), nil)
+		assert.ErrorIs(t, err, ErrLaneKind, "chain %d, a front of lane kind %d", c.cfg.ChainID, c.kind)
+		assert.Empty(t, pools)
+	}
+}
 
-	other := testChain()
-	other.cellHash = common.HexToHash("0xeb1c76ea")
-	no := other.node(t, 900)
-	u, err = NewPoolsListUpdater(testConfig(), no.client())
-	require.NoError(t, err)
-	pools, _, err = u.GetNewPools(context.Background(), nil)
-	assert.ErrorIs(t, err, ErrCellCodehash, "another desk code hash than the config names, on Base")
-	assert.Empty(t, pools)
-
-	// a builder desk's hash answered on Base is another than the config names, as no config of Base may name it
-	wrongKind := testChain()
-	wrongKind.cellHash = testCellHash
-	nwk := wrongKind.node(t, 900)
-	u, err = NewPoolsListUpdater(testConfig(), nwk.client())
-	require.NoError(t, err)
-	pools, _, err = u.GetNewPools(context.Background(), nil)
-	assert.ErrorIs(t, err, ErrCellCodehash, "builder desk hash on storage chain refused")
-	assert.Empty(t, pools)
-
-	// the packed desk's hash, the storage build's: the approved desks are the children under it, never another hash's
-	base := testChain()
-	nb := base.node(t, 900)
-	wrongDesks := testConfig()
-	wrongDesks.ApprovedDesks = testDesks() // children under builder hash, not storage hash
-	u, err = NewPoolsListUpdater(wrongDesks, nb.client())
-	require.NoError(t, err)
-	pools, _, err = u.GetNewPools(context.Background(), nil)
-	require.NoError(t, err)
-	assert.Empty(t, pools, "the approved desks are the children under another hash")
-	cfg := testConfig()
-	child := deskContractOf(testFront, base.cellHash, testDesk)
-	cfg.ApprovedDesks = []string{hexutil.Encode(child[:])}
-	u, err = NewPoolsListUpdater(cfg, nb.client())
-	require.NoError(t, err)
-	pools, _, err = u.GetNewPools(context.Background(), nil)
-	require.NoError(t, err)
-	assert.NotEmpty(t, pools)
+// A front's desk code hash is the front's own word, no setting: the approved desks are the CREATE2 children under the
+// hash it answers and under no other, so a front of a later desk build is listed as soon as its desk is approved.
+func TestListerTakesTheDeskCodeHashFromTheFront(t *testing.T) {
+	for _, hash := range []common.Hash{testStorageCellHash, common.HexToHash("0xeb1c76ea")} {
+		chain := testChain()
+		chain.cellHash = hash
+		list := func(desks ...string) []entity.Pool {
+			t.Helper()
+			cfg := testConfig()
+			cfg.ApprovedDesks = desks
+			u, err := NewPoolsListUpdater(cfg, chain.node(t, 900).client())
+			require.NoError(t, err)
+			pools, _, err := u.GetNewPools(context.Background(), nil)
+			require.NoError(t, err)
+			return pools
+		}
+		child := deskContractOf(testFront, hash, testDesk)
+		assert.NotEmpty(t, list(hexutil.Encode(child[:])), "the child under the front's hash %s", hash)
+		assert.Empty(t, list(testDesks()...), "children under another hash")
+	}
 }
 
 // The factory's doorOf and the CREATE2 door of the listing id under DOOR_CODEHASH, which the parser names a door by,

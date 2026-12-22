@@ -681,6 +681,8 @@ type fakeChain struct {
 	noDoorHash bool
 	// cellHash, where set, is what the front answers as CELL_CODEHASH(); testCellHash where unset
 	cellHash common.Hash
+	// laneKind is what the front answers as LANE_KIND(): 0 Ethereum's, 1 a storage build's, 2 BNB Chain's
+	laneKind int64
 	// sources is each registered price source's entry as the front stores it, by id: its address at bits 0-159
 	sources map[uint32]*big.Int
 	// impl is the front proxy's implementation (its ERC-1967 slot); testImpl where unset
@@ -972,6 +974,9 @@ func (c *fakeChain) respondAt(to common.Address, data []byte, at, number uint64,
 				h = c.cellHash
 			}
 			return true, packOut(frontABI, "CELL_CODEHASH", h)
+		}
+		if err == nil && m.Name == "LANE_KIND" {
+			return true, packOut(frontABI, "LANE_KIND", big.NewInt(c.laneKind))
 		}
 		if err == nil && m.Name == "quoteFrom" {
 			args, _ := m.Inputs.Unpack(data[4:])
@@ -1304,13 +1309,6 @@ func (c *fakeChain) storage(a common.Address, slot common.Hash) common.Hash {
 		return c.idsWord()
 	}
 	for id, l := range c.listings {
-		if controlsSlot(id) == slot {
-			// a listing whose fixture names no controls has live ones: version 2, its maker's consent standing
-			if l.controls == nil {
-				return common.BigToHash(liveControls())
-			}
-			return common.BigToHash(l.controls)
-		}
 		if l.session != nil && recordSlot(id, 13) == slot {
 			return common.BigToHash(l.session)
 		}
@@ -1373,7 +1371,7 @@ func sourceEntrySlot(id uint32) common.Hash {
 	return crypto.Keccak256Hash(common.BigToHash(big.NewInt(int64(id))).Bytes(), common.BigToHash(base).Bytes())
 }
 
-// recordSlot is the front's storage slot of word w of a listing's record, counted from its controls word (word 7).
+// recordSlot is the front's storage slot of word w of a listing's record.
 func recordSlot(listing uint32, w int64) common.Hash {
-	return common.BigToHash(new(big.Int).Add(controlsSlot(listing).Big(), big.NewInt(w-7)))
+	return listingSlot(listing, w)
 }

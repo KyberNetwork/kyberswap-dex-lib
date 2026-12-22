@@ -175,8 +175,8 @@ func TestListerPollCostsTheSameHoweverManyIdsAreReserved(t *testing.T) {
 	}
 	assert.Equal(t, costs[0], costs[1], "a poll's node calls at 10 and at 4,096 reserved ids")
 	assert.Equal(t, costs[0], costs[2], "a poll's node calls at 10 and at 100,000 reserved ids")
-	// the head read's four calls, one desk's slot map, one listing's view and door, and its door's four immutables
-	assert.Equal(t, cost{calls: 11, requests: 4}, costs[0])
+	// the head read's five calls, one desk's slot map, one listing's view and door, and its door's four immutables
+	assert.Equal(t, cost{calls: 12, requests: 4}, costs[0])
 }
 
 // The parser learns an approved desk's listing whatever ids were reserved before it, so the desk's post reaches its
@@ -395,11 +395,11 @@ func TestListerReadsEachPollAtItsOwnBlock(t *testing.T) {
 		doors, _ := polled(t, u, nil)
 		assert.Equal(t, []string{door(4_097)}, doors)
 		calls := n.calls()[before:]
-		require.Len(t, calls, 11)
-		for _, c := range calls[:4] {
+		require.Len(t, calls, 12)
+		for _, c := range calls[:5] {
 			assert.Equal(t, "latest", c.tag)
 		}
-		for _, c := range calls[4:] {
+		for _, c := range calls[5:] {
 			assert.Equal(t, hexutil.EncodeUint64(block), c.tag, "a read at another block: %x", c.data)
 		}
 	}

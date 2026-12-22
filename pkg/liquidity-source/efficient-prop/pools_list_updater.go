@@ -131,11 +131,13 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, approved []co
 	// answer its door code hash (the config names none; the doors listed are the ones the factory's own doorOf names)
 	var factoryFront common.Address
 	var codehash, cell common.Hash
+	var kind *big.Int
 	var ids [][32]byte
 	req := u.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "FRONT"}, []any{&factoryFront}).
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "DOOR_CODEHASH"}, []any{&codehash}).
-		AddCall(&ethrpc.Call{ABI: frontABI, Target: f.Address, Method: "CELL_CODEHASH"}, []any{&cell}).
+		AddCall(cellCall(f.Address, &cell)).
+		AddCall(kindCall(f.Address, &kind)).
 		AddCall(idsCall(f.Address, &ids))
 	resp, err := u.cfg.tryHead(req)
 	if err != nil {
@@ -148,17 +150,15 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, approved []co
 		return nil, fmt.Errorf("%w: factory %s answers front %s", ErrFrontMismatch, f.DoorFactory,
 			hexutil.Encode(factoryFront[:]))
 	}
-	if len(resp.Result) < 2 || !resp.Result[1] || codehash == (common.Hash{}) {
+	if len(resp.Result) != 5 || !resp.Result[1] || codehash == (common.Hash{}) {
 		return nil, fmt.Errorf("%w: factory %s answers no door codehash", ErrDoorCodehash, f.DoorFactory)
 	}
-	// the front must answer the desk code hash the config names, which names each listing's desk contract (the maker
-	// gate), or the tracker could quote none of its listings
-	if len(resp.Result) != 4 || !resp.Result[2] || cell != common.HexToHash(f.CellCodehash) {
-		return nil, fmt.Errorf("%w: front %s answers %s, the config names %s", ErrCellCodehash, f.Address,
-			hexutil.Encode(cell[:]), f.CellCodehash)
+	// the desk code hash names each listing's desk contract, the maker gate
+	if cell, err = deskHash(f.Address, u.cfg.laneKind(), resp.Result[2:4], cell, kind); err != nil {
+		return nil, err
 	}
 	// the last desk id the front has given, up to which the approved desks' ids are searched
-	last, err := lastDesk(resp.Result[3], ids)
+	last, err := lastDesk(resp.Result[4], ids)
 	if err != nil {
 		return nil, err
 	}

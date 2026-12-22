@@ -977,44 +977,24 @@ func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 		tr.NextUpdateAt(quoted))
 }
 
-// A listing charged by its class whose maker's update for the head's next block is not up yet is not idle: its refresh is
-// due as any other's. The version of its pool's code, which its class figure is keyed on, is not read until an answer
-// covers it. One whose class has no figure is idle all the same, covered or not.
-func TestAListingChargedByItsClassWaitsForItsUpdateAsAnyOther(t *testing.T) {
-	key := classGasKey{chainID: ethConfig("").ChainID, poolCodeVersion: poolCodeVersionCurrent}
-	saved := classGasByChainVersion[key]
-	t.Cleanup(func() { classGasByChainVersion[key] = saved })
-	for _, c := range []struct {
-		name    string
-		figures chainClassGas
-		covered bool
-		idle    bool
-	}{
-		{"measured, covered", chainClassGas{hookBaseIn: 1, hookQuoteIn: 1, pastBaseIn: 1, pastQuoteIn: 1}, true, false},
-		{"measured, waiting", chainClassGas{hookBaseIn: 1, hookQuoteIn: 1, pastBaseIn: 1, pastQuoteIn: 1}, false, false},
-		{"not measured, covered", chainClassGas{}, true, true},
-		{"not measured, waiting", chainClassGas{}, false, true},
+// A listing whose maker's update for the head's next block is not up yet is not idle: its refresh is due as a quoted
+// one's.
+func TestAListingWaitingForItsUpdateIsNotIdle(t *testing.T) {
+	for name, words := range map[string]map[common.Address]*big.Int{
+		"covered": {testCellA: deskSlot0(1235, false)},
+		"waiting": nil,
 	} {
-		classGasByChainVersion[key] = c.figures
 		n := builderNode(t, ethChain(), 1234)
 		st := newStateServer(t)
-		st.set(slotAfter(n.time), 1235, nil)
-		if c.covered {
-			st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-		}
+		st.set(slotAfter(n.time), 1235, words)
 		cfg := ethConfig(st.URL)
-		cfg.Fronts[0].ListingGas = nil
 		now := time.Unix(int64(n.time)+3, 0)
 		tr := ethTracker(t, n, cfg, now)
 		got, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
-		e, every := extraOf(t, got), refreshEvery
-		if c.idle {
-			every = idleRefreshEvery
-		}
-		assert.Equal(t, c.covered && !c.idle, len(e.Ladders[0]) > 0, "%s: quoted", c.name)
-		assert.Equal(t, c.idle, e.Idle, "%s: idle", c.name)
-		assert.Equal(t, now.Add(every).Unix(), tr.NextUpdateAt(got), "%s: next refresh", c.name)
+		assert.Equal(t, words != nil, pointsOf(t, got) > 0, name)
+		assert.False(t, extraOf(t, got).Idle, name)
+		assert.Equal(t, now.Add(refreshEvery).Unix(), tr.NextUpdateAt(got), name)
 	}
 }
 

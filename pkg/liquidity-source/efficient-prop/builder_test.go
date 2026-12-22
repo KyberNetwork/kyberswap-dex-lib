@@ -96,7 +96,7 @@ func slotTime(slot uint64) uint64 { return beaconGenesis + 12*slot }
 func ethChain() *fakeChain {
 	chain := trackedChain()
 	chain.clockMode, chain.subMs, chain.ageSlackMs = clockSeconds, 0, 2_000
-	chain.cellHash = testCellHash
+	chain.cellHash, chain.laneKind = testCellHash, 0
 	chain.listings[1].view.Desk = 7
 	// a tip cap at Ethereum's default floor, 2 gwei
 	for _, l := range chain.listings {
@@ -180,30 +180,19 @@ func builderNode(t *testing.T, chain *fakeChain, block uint64) *node {
 	return n
 }
 
-// ethConfig is the test front on Ethereum, read through the /state server at url. Its test listings read no price
-// source (WORD), a class with no figure on Ethereum, so the config names listings 1 and 4 with gas of their own.
+// ethConfig is the test front on Ethereum, read through the /state server at url.
 func ethConfig(url string) *Config {
 	return &Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesks: testDesks(), Fronts: []Front{{
 		Address:         hexutil.Encode(testFront[:]),
 		DoorFactory:     hexutil.Encode(testFactory[:]),
-		CellCodehash:    hexutil.Encode(testCellHash[:]),
-		Layout:          LayoutBuilder,
 		Implementations: []string{hexutil.Encode(testImpl[:])},
 		Titan:           &titan.Config{URLs: []string{url}, Timeout: maxStateTimeout},
-		ListingGas: []ListingGas{{Listing: 1, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn},
-			{Listing: 4, BaseIn: testGasBaseIn, QuoteIn: testGasQuoteIn}},
 	}}}
 }
 
 // unhurried gives front 0's /state read more time than a config may (maxStateTimeout): under the race detector on a
 // busy machine, an answer of megabytes takes seconds to read. Call it once the tracker is made.
 func unhurried(cfg *Config) { cfg.Fronts[0].Titan.Timeout = time.Minute }
-
-// testGasBaseIn and testGasQuoteIn are the test listings' own gas under ethConfig.
-const (
-	testGasBaseIn  = 107_621
-	testGasQuoteIn = 106_052
-)
 
 // ethListed is the chain's listing 1 as the lister records it under cfg.
 func ethListed(t *testing.T, n *node, cfg *Config) entity.Pool {
@@ -628,140 +617,32 @@ func TestEventParserOnABuilderChain(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {storagePush, post}}, got)
 }
 
-// A listing of a class with no measured figure is quoted only where its front's config names its own gas: then its
-// state carries the figures, and its pool's meta names the front as the one contract the adapter approves.
-func TestBuilderQuotesAListingWithItsOwnGas(t *testing.T) {
-	builtIn(t, chainClassGas{})
-	track := func(ver uint32, g ...ListingGas) entity.Pool {
-		chain := ethChain()
-		chain.poolCodeVersion = ver
-		n := builderNode(t, chain, 1234)
-		st := newStateServer(t)
-		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-		cfg := ethConfig(st.URL)
-		cfg.Fronts[0].ListingGas = g
-		return ethTrack(t, n, cfg, ethListed(t, n, cfg))
-	}
-	own := ListingGas{Listing: 1, BaseIn: 141_000, QuoteIn: 133_000}
-
-	// With no class figure and no ListingGas it stays unquoted.
-	dark := track(poolCodeVersionCurrent)
-	e := extraOf(t, dark)
-	assert.Empty(t, e.Ladders[0], "no figure, none of its own: not quoted")
-	assert.Empty(t, e.Ladders[1])
-	assert.True(t, e.Idle)
-	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: dark})
-	require.NoError(t, err, "an empty pool")
-
-	// With explicit Front.ListingGas, the listing quotes using its own figures.
-	lit := track(poolCodeVersionCurrent, own)
-	e = extraOf(t, lit)
-	require.NotEmpty(t, e.Ladders[0])
-	require.NotNil(t, e.Gas)
-	assert.Equal(t, [2]int64{141_000, 133_000}, *e.Gas)
+// A quoted listing's state carries the fixed charge, and its pool's meta names the front as the one contract the
+// adapter approves.
+func TestBuilderQuotesAListingAtTheFixedCharge(t *testing.T) {
+	n := builderNode(t, ethChain(), 1234)
+	st := newStateServer(t)
+	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+	cfg := ethConfig(st.URL)
+	lit := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+	assert.Equal(t, &[2]int64{gasCustody, gasCustody}, extraOf(t, lit).Gas)
+	assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, lit))
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: lit})
 	require.NoError(t, err)
-	res, err := calc(sim, lit.Tokens[0].Address, lit.Tokens[1].Address, e.Ladders[0][0][0].ToBig(), nil)
-	require.NoError(t, err)
-	base0 := int64(141_000)
-	if e.BaseToken1 {
-		base0 = 133_000
-	}
-	assert.Equal(t, base0, res.Gas)
 	meta := sim.GetMetaInfo("", "").(PoolMeta)
 	assert.Equal(t, uint32(1), meta.Listing)
 	assert.Equal(t, hexutil.Encode(testFront[:]), meta.ApprovalAddress, "the front is the one contract approved")
 }
 
-// A pool that holds none of a token: the state says so (Extra.NoneHeld, from the pool's balance read, never from the
-// reserves, which a side with no ladder zeroes), and a fill with that token in is charged the write of the pool's
-// balance from zero, on that input alone and until a fill of the route pays the pool some.
-func TestAPoolHoldingNoneOfTheInputIsChargedItsFirstWrite(t *testing.T) {
-	track := func(empty int) entity.Pool {
-		chain := ethChain()
-		n := builderNode(t, chain, 1234)
-		st := newStateServer(t)
-		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-		cfg := ethConfig(st.URL)
-		listed := ethListed(t, n, cfg)
-		if empty >= 0 {
-			token := common.HexToAddress(listed.Tokens[empty].Address)
-			zeroed := 0
-			for k := range chain.balances {
-				if k[0] == token {
-					chain.balances[k] = new(big.Int)
-					zeroed++
-				}
-			}
-			require.Positive(t, zeroed, "the chain holds a balance of token %d", empty)
+// A pair past its pool's first two tokens (doorView's base index not 0 or quote index not 1) is quoted at the same
+// charge, on a builder chain and on Base alike.
+func TestAPairPastThePoolsFirstTwoTokensIsChargedAlike(t *testing.T) {
+	for _, c := range [][2]uint8{{0, 1}, {0, 2}, {2, 0}, {1, 0}, {2, 1}, {1, 2}} {
+		for kind, rig := range hookRigs {
+			r := rig(t)
+			r.chain.listings[1].view.BaseIndex, r.chain.listings[1].view.QuoteIndex = c[0], c[1]
+			assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(1)), "%s, pair %v", kind, c)
 		}
-		return ethTrack(t, n, cfg, listed)
-	}
-	full := track(-1)
-	e := extraOf(t, full)
-	require.Zero(t, e.NoneHeld)
-	require.NotEmpty(t, e.Ladders[0])
-	require.NotEmpty(t, e.Ladders[1])
-	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: full})
-	require.NoError(t, err)
-	var plain [2]int64
-	for in := range 2 {
-		res, err := calc(sim, full.Tokens[in].Address, full.Tokens[1-in].Address, e.Ladders[in][0][0].ToBig(), nil)
-		require.NoError(t, err)
-		plain[in] = res.Gas
-	}
-
-	for empty := range 2 {
-		p := track(empty)
-		e := extraOf(t, p)
-		require.Equal(t, uint8(1)<<empty, e.NoneHeld, "token %d", empty)
-		require.NotEmpty(t, e.Ladders[empty], "the side that pays the token in is still quoted")
-		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-		require.NoError(t, err)
-		in, out := p.Tokens[empty].Address, p.Tokens[1-empty].Address
-		size := e.Ladders[empty][0][0].ToBig()
-		res, err := calc(sim, in, out, size, nil)
-		require.NoError(t, err)
-		assert.Equal(t, plain[empty]+17_044, res.Gas, "token %d in, the pool holding none of it", empty)
-		// a state that says nothing of it (an older tracker's) charges the class alone
-		var old Extra
-		require.NoError(t, json.Unmarshal([]byte(p.Extra), &old))
-		old.NoneHeld = 0
-		b, err := json.Marshal(old)
-		require.NoError(t, err)
-		assert.NotContains(t, string(b), "noneHeld")
-		// once a fill of the route paid the pool the token, the write is no longer from zero
-		clone := sim.CloneState().(*PoolSimulator)
-		clone.UpdateBalance(pool.UpdateBalanceParams{
-			TokenAmountIn:  pool.TokenAmount{Token: in, Amount: size},
-			TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
-		assert.False(t, clone.noneHeld[empty])
-		assert.True(t, sim.noneHeld[empty], "the clone's fill leaves the state it was cloned from")
-	}
-}
-
-// A listing's class says whether its pair is past its pool's hook pair (doorView's base index not 0 or quote index
-// not 1), on a builder chain and on Base alike (gasOfClass).
-func TestTrackerMarksAPairPastTheHookPair(t *testing.T) {
-	for _, c := range []struct {
-		base, quote uint8
-		past        bool
-	}{{0, 1, false}, {0, 2, true}, {2, 0, true}, {1, 0, true}, {2, 1, true}, {1, 2, true}} {
-		chain := ethChain()
-		chain.listings[1].view.BaseIndex, chain.listings[1].view.QuoteIndex = c.base, c.quote
-		n := builderNode(t, chain, 1234)
-		st := newStateServer(t)
-		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-		cfg := ethConfig(st.URL)
-		e := extraOf(t, ethTrack(t, n, cfg, ethListed(t, n, cfg)))
-		require.NotEmpty(t, e.Ladders[0])
-		assert.Equal(t, c.past, e.Past, "base index %d, quote index %d", c.base, c.quote)
-
-		base := trackedChain()
-		base.listings[1].view.BaseIndex, base.listings[1].view.QuoteIndex = c.base, c.quote
-		bn := base.node(t, 1234)
-		e = extraOf(t, track(t, bn, listed(t, bn)))
-		assert.Equal(t, c.past, e.Past, "Base's state, base index %d, quote index %d", c.base, c.quote)
 	}
 }
 

@@ -17,7 +17,7 @@ import (
 )
 
 // On a front read through /state a listing's refresh reads, at the chain's head, things that do not change while the
-// head stands (the door's view, the facts batch, the source binding, the controls and implementation words), and then
+// head stands (the door's view, the facts batch, the source binding, the implementation word), and then
 // samples the door under the state override of the answer for the head's next block. The cache holds, a listing, the
 // head-fixed reads under the head's hash and the priced result under the hash and the bytes of the listing's own
 // override, so a refresh at the same head asks the node for the override's calls alone, and one at the same head
@@ -173,11 +173,11 @@ func (f *builderFacts) hint() *factsHint {
 	return &factsHint{desk: f.at.View.Desk, wordIndex: f.at.View.WordIndex, ids: f.ids}
 }
 
-// probeFixed are the words probe reads beside its multicall that the head fixes: the listing's controls, the front's
-// implementation, and where asked the session word. quoted and session say which were asked.
+// probeFixed are the words probe reads beside its multicall that the head fixes: the front's implementation, and where
+// asked the session word. quoted and session say which were asked.
 type probeFixed struct {
 	quoted, session bool
-	ctl, impl, ses  hexutil.Bytes
+	impl, ses       hexutil.Bytes
 }
 
 // pricedOut is a refresh's result under one override: the pool's fields the refresh writes, and what the gate that

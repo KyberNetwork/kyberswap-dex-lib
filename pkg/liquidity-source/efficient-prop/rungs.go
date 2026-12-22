@@ -9,8 +9,8 @@ import (
 
 // The words the tracker reads from the front's storage beside doorView, in the head read's multicall: each side's
 // board (record word 8 for the bid, the base in; 9 for the ask, the quote in), whose running paid amount (bits 52-91)
-// places the side on its quote (quote_high.go), the listing's controls and settings, and the front proxy's
-// implementation. They are sizes and gates, never prices.
+// places the side on its quote (quote_high.go), the listing's settings, and the front proxy's implementation. They are
+// sizes and gates, never prices.
 const (
 	// settingsWord is the record word of the listing's settings (P1): its minimum fill in bits 160-183
 	settingsWord = 1
@@ -26,12 +26,11 @@ var slotsABI = mustABI([]byte(`[{"type":"function","name":"extSloads","stateMuta
 	`"inputs":[{"name":"slots","type":"bytes32[]"}],"outputs":[{"name":"","type":"bytes32[]"}]}]`))
 
 // rungRead is what the level ends, each side's "left" and the minimum fill need beside doorView, read from the front's
-// storage in the head read: the two sides' board words (0: the bid, the base in; 1: the ask, the quote in), the
-// listing's controls word, the front proxy's implementation and the listing's settings word, all at the head read's
-// block. ok is whether the front answered all five.
+// storage in the head read: the two sides' board words (0: the bid, the base in; 1: the ask, the quote in), the front
+// proxy's implementation and the listing's settings word, all at the head read's block. ok is whether the front
+// answered all four.
 type rungRead struct {
 	board          [2]*big.Int
-	controls       *big.Int
 	implementation common.Address
 	settings       *big.Int
 	ok             bool
@@ -39,8 +38,8 @@ type rungRead struct {
 
 // rungSlots are the slots of a listing's rungRead, in its order.
 func rungSlots(listing uint32) [][32]byte {
-	return [][32]byte{listingSlot(listing, boardBidWord), listingSlot(listing, boardAskWord),
-		controlsSlot(listing), implementationSlot, listingSlot(listing, settingsWord)}
+	return [][32]byte{listingSlot(listing, boardBidWord), listingSlot(listing, boardAskWord), implementationSlot,
+		listingSlot(listing, settingsWord)}
 }
 
 // rungCall is the head read's call for a listing's rungRead: one more call of the head multicall, no request of its
@@ -51,15 +50,14 @@ func rungCall(front common.Address, listing uint32) call {
 
 // rungReadOf is a rungRead from extSloads' answer for rungSlots; not ok for any other answer.
 func rungReadOf(words [][32]byte) (r rungRead) {
-	if len(words) != 5 {
+	if len(words) != 4 {
 		return r
 	}
 	for i := range r.board {
 		r.board[i] = new(big.Int).SetBytes(words[i][:])
 	}
-	r.controls = new(big.Int).SetBytes(words[2][:])
-	r.implementation = common.BytesToAddress(words[3][:])
-	r.settings = new(big.Int).SetBytes(words[4][:])
+	r.implementation = common.BytesToAddress(words[2][:])
+	r.settings = new(big.Int).SetBytes(words[3][:])
 	r.ok = true
 	return r
 }

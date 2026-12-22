@@ -716,24 +716,23 @@ func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need
 
 // headRead is a listing's head read: its doorView, its pool's balances of both tokens, the front's clock, each side's
 // top (the door's quoteFillable of the most the front takes), the words its level ends are read from (rungs), and the
-// pool's code version and what it answers of its own hooks and lenders, result saying which of them answered, the block
-// they were read at and the multicall that read them (nil where the node's answer did not name it). On a front read through
-// /state, carried is whether the listing's update in the answer is stamped with the block before the target's, which a
-// fill reads in the target block alone (readBuilderHead).
+// what the pool answers of its version, its compliance hook and its lenders, result saying which of them answered, the
+// block they were read at and the multicall that read them (nil where the node's answer did not name it). On a front
+// read through /state, carried is whether the listing's update in the answer is stamped with the block before the
+// target's, which a fill reads in the target block alone (readBuilderHead).
 type headRead struct {
-	view            doorViewOut
-	balances        [2]*big.Int
-	clock           frontClock
-	tops            [2]fillableOut
-	rungs           rungRead
-	poolCodeVersion uint32
-	result          []bool
-	block           *big.Int
-	multicall       *common.Address
-	carried         bool
-	// poolViews are what the listing's pool answered of its version and its own hooks (Front.poolHooks), and
-	// lenderViews of its lenders (lenderKinds), each nil where it reverted
-	poolViews   [3][]byte
+	view      doorViewOut
+	balances  [2]*big.Int
+	clock     frontClock
+	tops      [2]fillableOut
+	rungs     rungRead
+	result    []bool
+	block     *big.Int
+	multicall *common.Address
+	carried   bool
+	// poolViews are what the listing's pool answered of its version and its compliance hook (Front.poolRefuses), and
+	// lenderViews of its lenders (routable), each nil where it reverted
+	poolViews   [2][]byte
 	lenderViews [][]byte
 	// ce is the listing's cache entry at the head the refresh read (nil: none), key the bytes of its override, and held
 	// what was priced under both before: the refresh then reads nothing more
@@ -868,7 +867,7 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 // headReads is how many calls a head read makes (headCalls), lendersAt the place of the first of them that asks the
 // pool its lenders: how many it has, then each of the first maxLenders.
 const (
-	lendersAt = 10
+	lendersAt = 9
 	headReads = lendersAt + 1 + maxLenders
 )
 
@@ -886,7 +885,7 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 			params: []any{tokens[dir], tokens[1-dir], maxIn}})
 	}
 	calls = append(calls, rungCall(front, listing))
-	for _, view := range []string{"poolCodeVersion", "complianceConfig", "safetyHooks", "venueCount"} {
+	for _, view := range []string{"poolCodeVersion", "complianceConfig", "venueCount"} {
 		calls = append(calls, call{abi: &poolABI, target: custody, method: view})
 	}
 	for id := range uint8(maxLenders) {
@@ -1237,10 +1236,7 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		}
 	}
 	h.rungs = unpackRungRead(rets[6])
-	if h.result[7] {
-		h.poolCodeVersion = unpackUint32(&poolABI, "poolCodeVersion", rets[7])
-	}
-	h.poolViews, h.lenderViews = [3][]byte(rets[7:lendersAt]), rets[lendersAt:headReads]
+	h.poolViews, h.lenderViews = [2][]byte(rets[7:lendersAt]), rets[lendersAt:headReads]
 	blockRets := rets[head:ha.slotsAt]
 	h.msOK = hp.msOK && o.precompile && len(blockRets) > 2 &&
 		readsPrecompile(blockRets[2], o.msAnswered, o.precompileMs)
@@ -1537,8 +1533,7 @@ func (t *PoolTracker) setMulticall(a common.Address) {
 	t.mcMu.Unlock()
 }
 
-// slotRule is front f's slot rule: the per-desk rule under the front's CELL_CODEHASH, read from the front once and held
-// to the config's.
+// slotRule is front f's slot rule: the per-desk rule under the front's CELL_CODEHASH, read from the front once.
 func (t *PoolTracker) slotRule(ctx context.Context, f *Front) (deskRule, error) {
 	return slotRuleOf(ctx, t.hashes, f)
 }

@@ -647,9 +647,9 @@ func TestBuilderDeskAccountIsTheDerivedOneUnderTheFrontsCellCodehash(t *testing.
 	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{cellOf(7): deskSlot0(1235, false)})
 	cfg = ethConfig(st.URL)
 	p = ethListed(t, n, cfg)
-	chain.cellHash = common.HexToHash("0xeb1c76ea") // the front answers another after the listing
+	chain.laneKind = 1 // the front answers another kind after the listing
 	_, err := ethTracker(t, n, cfg, time.Now()).GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
-	assert.ErrorIs(t, err, ErrCellCodehash)
+	assert.ErrorIs(t, err, ErrLaneKind)
 }
 
 // The head's desk word is read from the desk contract's slot 1 at the head's block, in the same batch as the other head
@@ -831,8 +831,7 @@ func TestBuilderCarriedUpdateMustStandAtTheHead(t *testing.T) {
 }
 
 // twoFronts is ethConfig with a second front after the first, whose calls the node answers as the first front's.
-func twoFronts(t *testing.T, chain *fakeChain, front2 common.Address, factory2 string, cell2 common.Hash) (*node,
-	*Config) {
+func twoFronts(t *testing.T, chain *fakeChain, front2 common.Address, factory2 string) (*node, *Config) {
 	n := builderNode(t, chain, 900)
 	base := n.respondState
 	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64, s stateDiffs) (bool, []byte) {
@@ -843,24 +842,24 @@ func twoFronts(t *testing.T, chain *fakeChain, front2 common.Address, factory2 s
 	}
 	cfg := ethConfig("http://127.0.0.1:1")
 	f2 := cfg.Fronts[0]
-	f2.Address, f2.DoorFactory, f2.CellCodehash = hexutil.Encode(front2[:]), factory2, hexutil.Encode(cell2[:])
+	f2.Address, f2.DoorFactory = hexutil.Encode(front2[:]), factory2
 	cfg.Fronts = append(cfg.Fronts, f2)
 	return n, cfg
 }
 
 var testFront2 = common.HexToAddress("0x00000000000000000000000000000000000f2f2f")
 
-// One front whose CELL_CODEHASH() is not the config's, or whose door code hash is not answered, leaves only that front
-// out of the parser's learning and decoding: the other front's desk and listing logs map as usual.
+// One front of another lane kind, or whose door code hash is not answered, is left alone out of the parser's learning
+// and decoding: the other front's desk and listing logs map as usual.
 func TestParserSkipsAFrontWhoseHashFailsAndKeepsTheOthers(t *testing.T) {
 	fill := types.Log{Address: cellOf(7), Topics: []common.Hash{cellABI.Events["LaneFill"].ID}}
-	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(testFactory[:]), testCellHash)
-	// front2's config names the valid builder hash, while front2 on-chain answers a different CELL_CODEHASH()
+	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(testFactory[:]))
+	// front2 is a storage build's
 	inner := n.respondState
 	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64, s stateDiffs) (bool, []byte) {
 		if to == testFront2 {
-			if m, err := frontABI.MethodById(data[:4]); err == nil && m.Name == "CELL_CODEHASH" {
-				return true, packOut(frontABI, "CELL_CODEHASH", common.HexToHash("0x02"))
+			if m, err := frontABI.MethodById(data[:4]); err == nil && m.Name == "LANE_KIND" {
+				return true, packOut(frontABI, "LANE_KIND", big.NewInt(1))
 			}
 		}
 		return inner(to, data, at, number, sub, s)
@@ -872,7 +871,7 @@ func TestParserSkipsAFrontWhoseHashFailsAndKeepsTheOthers(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {fill}, door(4): {fill}}, got,
 		"the first front's desk log maps to its listings whatever the second front answers")
 
-	n, cfg = twoFronts(t, sharedChain(), testFront2, "0x000000000000000000000000000000000000fac2", testCellHash)
+	n, cfg = twoFronts(t, sharedChain(), testFront2, "0x000000000000000000000000000000000000fac2")
 	p = NewPoolFactory(cfg, n.client())
 	l1 := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["PoolStatus"].ID, id(1)}}
 	l2 := types.Log{Address: testFront2, Topics: []common.Hash{frontABI.Events["PoolStatus"].ID, id(1)}}
@@ -893,7 +892,7 @@ func TestParserSkipsAFrontWhoseHashFailsAndKeepsTheOthers(t *testing.T) {
 // A hash kept for one front is answered at once while another front's read is slow: the lock covers the maps, never a
 // read.
 func TestCodeHashReadDoesNotBlockOtherFronts(t *testing.T) {
-	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(testFactory[:]), testCellHash)
+	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(testFactory[:]))
 	slow := n.respondState
 	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64, s stateDiffs) (bool, []byte) {
 		if to == testFront2 {
@@ -901,7 +900,7 @@ func TestCodeHashReadDoesNotBlockOtherFronts(t *testing.T) {
 		}
 		return slow(to, data, at, number, sub, s)
 	}
-	h := newCodeHashes(n.client())
+	h := newCodeHashes(cfg, n.client())
 	_, err := h.cell(context.Background(), cfg.Fronts[0])
 	require.NoError(t, err)
 	done := make(chan struct{})
@@ -918,14 +917,14 @@ func TestCodeHashReadDoesNotBlockOtherFronts(t *testing.T) {
 	assert.Less(t, took, 100*time.Millisecond, "a front's kept hash is answered at once")
 }
 
-// A failed read, or a hash that is not the config's, is kept for a short back-off and not read again before it ends; a
+// A failed read, or a front of another lane kind, is kept for a short back-off and not read again before it ends; a
 // read after it goes to the node again, and a front that has been set right is then kept.
 func TestCodeHashFailureIsKeptForABackoff(t *testing.T) {
 	chain := sharedChain()
-	chain.cellHash = common.HexToHash("0xeb1c76ea")
+	chain.laneKind = 1
 	n := builderNode(t, chain, 900)
 	cfg := ethConfig("http://127.0.0.1:1")
-	h := newCodeHashes(n.client())
+	h := newCodeHashes(cfg, n.client())
 	clock := time.Now()
 	h.now = func() time.Time { return clock }
 	count := func() (k int) {
@@ -939,11 +938,11 @@ func TestCodeHashFailureIsKeptForABackoff(t *testing.T) {
 	}
 	for range 3 {
 		_, err := h.cell(context.Background(), cfg.Fronts[0])
-		assert.ErrorIs(t, err, ErrCellCodehash)
+		assert.ErrorIs(t, err, ErrLaneKind)
 	}
 	assert.Equal(t, 1, count(), "the mismatch is read once inside the back-off")
 	clock = clock.Add(backoff + time.Second)
-	chain.cellHash = testCellHash
+	chain.laneKind = 0
 	v, err := h.cell(context.Background(), cfg.Fronts[0])
 	require.NoError(t, err)
 	assert.Equal(t, testCellHash, v)
@@ -991,7 +990,7 @@ func TestCancelledHashReadIsNotKept(t *testing.T) {
 	chain := sharedChain()
 	n := builderNode(t, chain, 900)
 	cfg := ethConfig("http://127.0.0.1:1")
-	h := newCodeHashes(n.client())
+	h := newCodeHashes(cfg, n.client())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := h.cell(ctx, cfg.Fronts[0])
@@ -1014,18 +1013,18 @@ func TestCancelledHashReadIsNotKept(t *testing.T) {
 	assert.False(t, errors.Is(err, context.DeadlineExceeded), "a passed deadline is not kept: the live read ran")
 }
 
-// A kept failure carries its sentinel: a hash that is not the config's is ErrCellCodehash, and a factory that answers
-// nothing is ErrDoorCodehash, both when read and when answered from the back-off.
+// A kept failure carries its sentinel: a front of another lane kind is ErrLaneKind, and a factory that answers nothing
+// is ErrDoorCodehash, both when read and when answered from the back-off.
 func TestKeptHashFailureCarriesItsSentinel(t *testing.T) {
 	chain := sharedChain()
-	chain.cellHash = common.HexToHash("0xeb1c76ea")
+	chain.laneKind = 1
 	chain.noDoorHash = true
 	n := builderNode(t, chain, 900)
 	cfg := ethConfig("http://127.0.0.1:1")
-	h := newCodeHashes(n.client())
+	h := newCodeHashes(cfg, n.client())
 	for range 2 {
 		_, err := h.cell(context.Background(), cfg.Fronts[0])
-		assert.ErrorIs(t, err, ErrCellCodehash)
+		assert.ErrorIs(t, err, ErrLaneKind)
 		_, err = h.door(context.Background(), cfg.Fronts[0])
 		assert.ErrorIs(t, err, ErrDoorCodehash)
 	}
@@ -1035,7 +1034,7 @@ func TestKeptHashFailureCarriesItsSentinel(t *testing.T) {
 // front whose hash fails: the other front's desk log maps as usual.
 func TestParserSkipsAFrontWhoseScanFailsAndKeepsTheOthers(t *testing.T) {
 	factory2 := common.HexToAddress("0x000000000000000000000000000000000000fac2")
-	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(factory2[:]), testCellHash)
+	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(factory2[:]))
 	// the second front's desk 7 is approved as the first's is, so the learning reads its listings and meets its doorOf
 	desk2 := deskContractOf(testFront2, testCellHash, 7)
 	cfg.ApprovedDesks = append(cfg.ApprovedDesks, hexutil.Encode(desk2[:]))

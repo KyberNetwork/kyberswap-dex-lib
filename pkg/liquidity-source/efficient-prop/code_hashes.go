@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"sync"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
 // backoff is how long a failed read of a hash, or a hash that is not the config's, is kept before the next read.
@@ -19,12 +19,14 @@ const backoff = 5 * time.Second
 // codeHashes holds the creation-code hashes a front and its door factory answer, each read once from the deployed
 // contract, the first time it is wanted, and kept. No hash is taken from config: a listing door's address moves with
 // its creation code, and so does a desk contract's, so a reader that predicted one from a configured hash would name
-// an address nothing lives at as soon as the code changed. A read that fails, or a front's hash that is not the one
-// the config names, is kept as that error for backoff and not read again before: a front that answers wrongly costs
-// its readers no call a refresh. The lock covers the maps alone, never a read, so one front's slow or failing read
-// holds no other front back.
+// an address nothing lives at as soon as the code changed. A read that fails, or a front of another lane kind than its
+// chain's, is kept as that error for backoff and not read again before: a front that answers wrongly costs its readers
+// no call a refresh. The lock covers the maps alone, never a read, so one front's slow or failing read holds no other
+// front back.
 type codeHashes struct {
 	client *ethrpc.Client
+	// kind is the lane kind of the chain's fronts (Config.laneKind)
+	kind   int64
 	now    func() time.Time
 	mu     sync.Mutex
 	kept   map[hashKey]common.Hash
@@ -41,8 +43,8 @@ type hashFailure struct {
 	until time.Time
 }
 
-func newCodeHashes(client *ethrpc.Client) *codeHashes {
-	return &codeHashes{client: client, now: time.Now, kept: map[hashKey]common.Hash{},
+func newCodeHashes(cfg *Config, client *ethrpc.Client) *codeHashes {
+	return &codeHashes{client: client, kind: cfg.laneKind(), now: time.Now, kept: map[hashKey]common.Hash{},
 		failed: map[hashKey]hashFailure{}}
 }
 
@@ -98,27 +100,41 @@ func (h *codeHashes) door(ctx context.Context, f Front) (common.Hash, error) {
 	})
 }
 
-// cell is the creation-code hash of f's desk contracts, as the front's CELL_CODEHASH() answers it: the hash the config
-// names, else ErrCellCodehash. A front of another desk build is refused.
+// cell is the creation-code hash of f's desk contracts, as the front's CELL_CODEHASH() answers it. A front that answers
+// another lane kind than its chain's is refused (deskHash).
 func (h *codeHashes) cell(ctx context.Context, f Front) (common.Hash, error) {
 	return h.get(hashKey{cell: true, target: common.HexToAddress(f.Address)}, func() (common.Hash, error) {
-		v, err := h.readHash(ctx, frontABI, f.Address, "CELL_CODEHASH")
+		var cell common.Hash
+		var kind *big.Int
+		resp, err := tryAll(h.client.NewRequest().SetContext(ctx).AddCall(cellCall(f.Address, &cell)).
+			AddCall(kindCall(f.Address, &kind)))
 		if err != nil {
 			return common.Hash{}, fmt.Errorf("%w: %w", ErrCellCodehash, err)
 		}
-		if v != common.HexToHash(f.CellCodehash) {
-			return common.Hash{}, fmt.Errorf("%w: front %s answers %s, the config names %s", ErrCellCodehash, f.Address,
-				hexutil.Encode(v[:]), f.CellCodehash)
-		}
-		return v, nil
+		return deskHash(f.Address, h.kind, resp.Result, cell, kind)
 	})
 }
 
-// builderCellHashes are the desk code hashes (CELL_CODEHASH) of the builder-chain fronts this source reads (Ethereum,
-// BNB Chain), whose desks' slots it reads by the per-desk rule. Every upgrade of a front keeps its answer (the front
-// refuses one to a build of another desk code hash), so the hash a front answers once names its layout for good.
-var builderCellHashes = map[common.Hash]bool{
-	common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07"): true,
+// cellCall and kindCall read what a front says of its build: its desk contracts' creation-code hash (CELL_CODEHASH())
+// and its lane kind (LANE_KIND()).
+func cellCall(front string, out *common.Hash) (*ethrpc.Call, []any) {
+	return &ethrpc.Call{ABI: frontABI, Target: front, Method: "CELL_CODEHASH"}, []any{out}
+}
+
+func kindCall(front string, out **big.Int) (*ethrpc.Call, []any) {
+	return &ethrpc.Call{ABI: frontABI, Target: front, Method: "LANE_KIND"}, []any{out}
+}
+
+// deskHash is cell, front's answer to cellCall, where it answered both calls (ok) and its lane is of kind want: how a
+// front's desks land their quotes, and the clock its prices are read by, hang on the kind.
+func deskHash(front string, want int64, ok []bool, cell common.Hash, kind *big.Int) (common.Hash, error) {
+	if !ok[0] || cell == (common.Hash{}) {
+		return common.Hash{}, fmt.Errorf("%w: front %s", ErrCellCodehash, front)
+	}
+	if !ok[1] || kind == nil || kind.Cmp(big.NewInt(want)) != 0 {
+		return common.Hash{}, fmt.Errorf("%w: front %s answers %v, want %d", ErrLaneKind, front, kind, want)
+	}
+	return cell, nil
 }
 
 // slotRuleOf is the slot rule of front f's listings: the per-desk rule, under the front's CELL_CODEHASH.

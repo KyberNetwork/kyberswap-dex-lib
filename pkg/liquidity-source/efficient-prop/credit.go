@@ -143,48 +143,39 @@ const (
 	lenderOpen uint8 = 1 << 0
 )
 
-// lenderKinds are the kinds of a pool's lenders for one pair, from the pool's own answers in the head read (views):
+// lenderMoolah is the pool's number (venueInfo's kind) for a Moolah lender (Lista), which gives no loan under a least
+// size: a route that would borrow less reverts after a good quote.
+const lenderMoolah = 3
+
+// routable is whether a credit listing's routed sizes are quoted, from its pool's own answers in the head read (views):
 // venueCount(), then venueInfo() of each of the first maxLenders, each a call's return data, nil where it reverted. A
 // lender takes one of the pool's tokens and lends another, and a route draws only on those of its pair's two, base and
 // quote, either way round, and on no retired, fenced or bad-debt one (lenderOpen). A pool's owner can add one at any
-// time, so every refresh asks. None where an answer is missing or not its layout to the byte, where the pool has more
-// than maxLenders, and where it has none for the pair.
-func lenderKinds(views [][]byte, base, quote uint8) (kinds []uint8) {
+// time, so every refresh asks. False where the pair has no such lender or one is Moolah's, and where that is not known:
+// an answer missing or not its layout to the byte, or more lenders than maxLenders.
+func routable(views [][]byte, base, quote uint8) (open bool) {
 	if len(views) == 0 {
-		return nil
+		return false
 	}
 	count, ok := exactly(&poolABI, "venueCount", views[0])
 	if !ok || count[0].(*big.Int).Cmp(big.NewInt(int64(len(views)-1))) > 0 {
-		return nil
+		return false
 	}
 	for _, view := range views[1 : 1+count[0].(*big.Int).Int64()] {
 		lender, ok := exactly(&poolABI, "venueInfo", view)
 		if !ok {
-			return nil
+			return false
 		}
-		coll, debt, flags := lender[2].(uint8), lender[3].(uint8), lender[5].(uint8)
-		if (coll == base && debt == quote || coll == quote && debt == base) && flags&lenderShut == lenderOpen {
-			kinds = append(kinds, lender[4].(uint8))
+		coll, debt, kind, flags := lender[2].(uint8), lender[3].(uint8), lender[4].(uint8), lender[5].(uint8)
+		if (coll != base || debt != quote) && (coll != quote || debt != base) || flags&lenderShut != lenderOpen {
+			continue
 		}
-	}
-	return kinds
-}
-
-// creditOf is a quoted credit listing's Credit: its ladders, each one's first routed point (from) and each direction's
-// gas by its input, the pair's base or its quote (baseToken1: the base is token 1).
-func creditOf(cl *CreditListing, baseToken1 bool, from [2]int, ladders [2][]Point) *Credit {
-	byDir := func(baseIn, quoteIn int64) [2]int64 {
-		if baseToken1 {
-			return [2]int64{quoteIn, baseIn}
+		if kind == lenderMoolah {
+			return false
 		}
-		return [2]int64{baseIn, quoteIn}
+		open = true
 	}
-	custody, route := byDir(cl.CustodyBaseIn, cl.CustodyQuoteIn), byDir(cl.RouteBaseIn, cl.RouteQuoteIn)
-	c := &Credit{Ladders: ladders, From: from, Gas: [2][2]int64{{custody[0], route[0]}, {custody[1], route[1]}}}
-	if limit := byDir(cl.RouteLimitBaseIn, cl.RouteLimitQuoteIn); limit != [2]int64{} {
-		c.Limit = &limit
-	}
-	return c
+	return open
 }
 
 // gridReserve is the reserve of token out a direction's sampling grid is scaled by (probeSizes): its pool's balance,

@@ -44,43 +44,6 @@ var feeDoorABI = mustABI([]byte(`[
 	{"type":"event","name":"ExtraFeeTaken","anonymous":false,"inputs":[{"name":"caller","type":"address","indexed":true},{"name":"feeToken","type":"address","indexed":true},{"name":"feeBase","type":"uint256","indexed":false},{"name":"fee","type":"uint256","indexed":false},{"name":"extraFeePpm","type":"uint256","indexed":false}]}
 ]`))
 
-// resolveFeeDoorGas is the single source of truth for fee-door extra gas: an explicit positive override
-// (Front.FeeDoorGas / Extra.FeeDoorGas) takes precedence, otherwise the measured class constant gasFeeDoor
-// (constant.go, 0 until measured on the deployed build). Negative values or two zeros fail closed (ok=false).
-func resolveFeeDoorGas(configured int64) (int64, bool) {
-	if configured < 0 {
-		return 0, false
-	}
-	if configured > 0 {
-		return configured, true
-	}
-	return gasFeeDoor, gasFeeDoor > 0
-}
-
-// validateFeeDoorConfig validates Front.FeeDoorFactory and Front.FeeDoorGas.
-// A configured FeeDoorFactory requires a resolved positive gas figure (either gasFeeDoor or Front.FeeDoorGas) so door
-// routes never under-report gas.
-func validateFeeDoorConfig(i int, f *Front) error {
-	if f.FeeDoorFactory != "" {
-		if !common.IsHexAddress(f.FeeDoorFactory) || common.HexToAddress(f.FeeDoorFactory) == (common.Address{}) {
-			return fmt.Errorf("%w: fronts[%d].feeDoorFactory=%q", ErrInvalidConfig, i, f.FeeDoorFactory)
-		}
-		if _, ok := resolveFeeDoorGas(f.FeeDoorGas); !ok {
-			return fmt.Errorf("%w: fronts[%d].feeDoorGas=%d must be positive while gasFeeDoor is unmeasured",
-				ErrInvalidConfig, i, f.FeeDoorGas)
-		}
-		if f.FeeDoorGas > maxCreditGas {
-			return fmt.Errorf("%w: fronts[%d].feeDoorGas=%d, want at most %d", ErrInvalidConfig, i, f.FeeDoorGas,
-				maxCreditGas)
-		}
-		addr := common.HexToAddress(f.FeeDoorFactory)
-		f.FeeDoorFactory = hexutil.Encode(addr[:])
-	} else if f.FeeDoorGas != 0 {
-		return fmt.Errorf("%w: fronts[%d].feeDoorGas=%d requires feeDoorFactory", ErrInvalidConfig, i, f.FeeDoorGas)
-	}
-	return nil
-}
-
 // feeDoorCreate2 computes PropAMMFeeDoors.doorOf(listing) locally: CREATE2(factory, bytes32(listing), codehash).
 func feeDoorCreate2(factory common.Address, codehash common.Hash, listing uint32) common.Address {
 	return crypto.CreateAddress2(factory, common.BigToHash(big.NewInt(int64(listing))), codehash.Bytes())
