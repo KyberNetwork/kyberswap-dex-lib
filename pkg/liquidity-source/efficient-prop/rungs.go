@@ -1,0 +1,165 @@
+package efficientprop
+
+import (
+	"math/big"
+	"slices"
+
+	"github.com/ethereum/go-ethereum/common"
+)
+
+// The words the tracker reads from the front's storage beside doorView, in the head read's multicall: each side's
+// board (record word 8 for the bid, the base in; 9 for the ask, the quote in), whose running paid amount (bits 52-91)
+// places the side on its quote (quote_high.go), the listing's controls and settings, and the front proxy's
+// implementation. They are sizes and gates, never prices.
+const (
+	// settingsWord is the record word of the listing's settings (P1): its minimum fill in bits 160-183
+	settingsWord = 1
+	boardBidWord = 8
+	boardAskWord = 9
+
+	// maxBoardExp is the most the front writes as a pair's board exponent
+	maxBoardExp = 16
+)
+
+// slotsABI is the front's raw storage read, extSloads: the words at the slots asked, in order.
+var slotsABI = mustABI([]byte(`[{"type":"function","name":"extSloads","stateMutability":"view",` +
+	`"inputs":[{"name":"slots","type":"bytes32[]"}],"outputs":[{"name":"","type":"bytes32[]"}]}]`))
+
+// rungRead is what the level ends, each side's "left" and the minimum fill need beside doorView, read from the front's
+// storage in the head read: the two sides' board words (0: the bid, the base in; 1: the ask, the quote in), the
+// listing's controls word, the front proxy's implementation and the listing's settings word, all at the head read's
+// block. ok is whether the front answered all five.
+type rungRead struct {
+	board          [2]*big.Int
+	controls       *big.Int
+	implementation common.Address
+	settings       *big.Int
+	ok             bool
+}
+
+// rungSlots are the slots of a listing's rungRead, in its order.
+func rungSlots(listing uint32) [][32]byte {
+	return [][32]byte{listingSlot(listing, boardBidWord), listingSlot(listing, boardAskWord),
+		controlsSlot(listing), implementationSlot, listingSlot(listing, settingsWord)}
+}
+
+// rungCall is the head read's call for a listing's rungRead: one more call of the head multicall, no request of its
+// own.
+func rungCall(front common.Address, listing uint32) call {
+	return call{abi: &slotsABI, target: front, method: "extSloads", params: []any{rungSlots(listing)}}
+}
+
+// rungReadOf is a rungRead from extSloads' answer for rungSlots; not ok for any other answer.
+func rungReadOf(words [][32]byte) (r rungRead) {
+	if len(words) != 5 {
+		return r
+	}
+	for i := range r.board {
+		r.board[i] = new(big.Int).SetBytes(words[i][:])
+	}
+	r.controls = new(big.Int).SetBytes(words[2][:])
+	r.implementation = common.BytesToAddress(words[3][:])
+	r.settings = new(big.Int).SetBytes(words[4][:])
+	r.ok = true
+	return r
+}
+
+// unpackRungRead is rungCall's return data as a rungRead; not ok where the call reverted or answered something else.
+func unpackRungRead(ret []byte) rungRead {
+	if ret == nil {
+		return rungRead{}
+	}
+	vals, err := slotsABI.Methods["extSloads"].Outputs.Unpack(ret)
+	if err != nil || len(vals) != 1 {
+		return rungRead{}
+	}
+	words, _ := vals[0].([][32]byte)
+	return rungReadOf(words)
+}
+
+// sideIsBid is whether direction dir (0: token0 in) sells the pair's base, the side the front calls the bid: the pair
+// word's bit 8 says the base is token 0.
+func sideIsBid(pairWord *big.Int, dir int) bool {
+	return (dir == 0) == (pairWord != nil && pairWord.Bit(8) == 1)
+}
+
+// boardExp is the board exponent of the token a side takes in (the base on the bid, the quote on the ask), from the
+// pair word; not ok above the most the front writes. The side's board counts the other side's (what it pays).
+func boardExp(pairWord *big.Int, bid bool) (uint8, bool) {
+	lo := uint(120)
+	if bid {
+		lo = 112
+	}
+	e := bits(pairWord, lo, 8)
+	return uint8(e), pairWord != nil && e <= maxBoardExp
+}
+
+// withEdges is sizes (ascending, distinct) with each level's end (ladderEdges) in its place, and the middle of each
+// level: between two neighbouring sizes the walk is then on one level, at one price.
+func withEdges(sizes, edges []*big.Int) []*big.Int {
+	prev := new(big.Int)
+	for _, e := range edges {
+		if e.Sign() <= 0 || e.Cmp(maxPointInput) >= 0 {
+			continue
+		}
+		sizes = withSize(sizes, e)
+		if mid := new(big.Int).Add(prev, e); mid.Rsh(mid, 1).Cmp(prev) > 0 {
+			sizes = withSize(sizes, mid)
+		}
+		prev = e
+	}
+	return sizes
+}
+
+// underDepth ends sizes 1/1024 (0.1%) under depth, the door's remaining depth (nil: not known). A fill is all or
+// nothing, so one near the depth reverts once a price moves for the taker before it lands.
+func underDepth(sizes []*big.Int, depth *big.Int) []*big.Int {
+	if depth == nil {
+		return sizes
+	}
+	top := new(big.Int).Rsh(depth, 10)
+	top.Sub(depth, top)
+	sizes = slices.DeleteFunc(sizes, func(s *big.Int) bool { return s.Cmp(top) > 0 && s.Cmp(depth) <= 0 })
+	return withSize(sizes, top)
+}
+
+// minFill is the listing's minimum fill, from its settings word: a 24-bit amount at bits 160-183, an 18-bit mantissa
+// times ten to a 6-bit exponent (PropAMMLaneLib.amount24), in base units of the pair's quote token. The front counts
+// it on a fill's quote leg: the output of a fill with the base in, the input of one with the quote in.
+func minFill(settings *big.Int) *big.Int {
+	m := new(big.Int).SetUint64(bits(settings, 160, 18))
+	return m.Mul(m, new(big.Int).Exp(big.NewInt(10), new(big.Int).SetUint64(bits(settings, 178, 6)), nil))
+}
+
+// minSizes are sizes at direction dir's minimum fill, so its ladder starts where the listing does and nothing it
+// fills is under the first point. With the quote in, the minimum is an input: that size. With the base in it is an
+// output, and the least input that pays it is not read from any word: the sizes are the two that bracket it on the
+// line from nothing to the last ladder's first point (first), which a concave output is never under, so the larger
+// pays the minimum while the state stands, and each refresh moves the first point down to it. None on a first
+// refresh of the base in, nor where the listing has no minimum. They are sizes to ask the door at, as the
+// level ends are.
+func minSizes(v DoorView, dir int, r rungRead, first Point) []*big.Int {
+	if !r.ok || v.PairWord == nil {
+		return nil
+	}
+	m := minFill(r.settings)
+	if m.Sign() == 0 {
+		return nil
+	}
+	if !sideIsBid(v.PairWord, dir) {
+		return []*big.Int{m}
+	}
+	if first[0] == nil || first[1] == nil || first[0].IsZero() || first[1].IsZero() {
+		return nil
+	}
+	x, y := first[0].ToBig(), first[1].ToBig()
+	// the least input that pays m is over m * x / (y + 1) and at most m * x / y, rounded up
+	mx := new(big.Int).Mul(m, x)
+	lo := new(big.Int).Quo(mx, new(big.Int).Add(y, big.NewInt(1)))
+	lo.Add(lo, big.NewInt(1))
+	hi := new(big.Int).Add(mx, y)
+	hi.Sub(hi, big.NewInt(1)).Quo(hi, y)
+	// and one 1/256 above, for a price that has fallen since first: without it, both refused, the ladder starts at
+	// its next grid size, which may be its top
+	return []*big.Int{lo, hi, new(big.Int).Add(hi, new(big.Int).Rsh(hi, 8))}
+}
