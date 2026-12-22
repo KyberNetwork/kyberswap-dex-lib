@@ -266,9 +266,9 @@ func skippedText(skipped map[string]int) string {
 // an entry}) is one answer (parseAnswer). The venues shape ({venues: [{blockNumber, slot, stateOverride, ...}]}, found
 // by a venues member that is a list, which no entry of the old shape is) is one answer a block and slot, each venue's
 // stateOverride read under its own blockNumber and slot, so that each block's answer keeps its venues whatever the
-// list's order. A venue that names no block, is no object or has no stateOverride is skipped and counted by reason, as is
-// an entry or a venue that cannot be read whole (readAnswer); a venues member that is no list is counted too. Pure: no
-// I/O.
+// list's order. A venue that names no block, is no object or has no stateOverride is skipped and counted by reason: the
+// first stands for no block it could be read against, the last writes nothing. An entry or a venue that cannot be read
+// whole is counted as well (readAnswer), and so is a venues member that is no list. Pure: no I/O.
 func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer, skipped map[string]int) {
 	entries := func() ([]answer, map[string]int) {
 		a := parseAnswer(rank, result)
@@ -596,24 +596,39 @@ func (a *answer) names(n nextBlock) bool {
 	return a.slot == 0 || a.slot == n.number
 }
 
+// writes is whether an entry of a writes account's storage, or cannot be read and may.
+func (a *answer) writes(account common.Address) bool {
+	_, held := a.accounts[account]
+	return held || a.unread[account]
+}
+
+// atAnotherSlot is whether a's url also names a's block at another slot, or at none, in an entry of desk or of an account
+// of need: which of the two the builder places is unknown.
+func atAnotherSlot(answers []answer, a *answer, desk common.Address, need []common.Address) bool {
+	return slices.ContainsFunc(answers, func(b answer) bool {
+		return b.rank == a.rank && b.slot != a.slot && b.number != nil && b.number.Cmp(a.number) == 0 &&
+			(b.writes(desk) || slices.ContainsFunc(need, b.writes))
+	})
+}
+
 // pick is the answer a listing is read from: of the answers for the head's next block, at its slot, the first in the url
-// order that covers the listing's desk update (l, its slots; carryLife, whether the listing carries a word: covers)
-// and holds every account of need whole; nil where none does, or where any answer writes the listing's own desk
-// contract for a later block: the node is then behind the api, and its next block is built already. (This assumes no
-// builder names two coming blocks of one desk in one reading: its listings would go unquoted.) What an answer writes of
-// any other account, whatever block it names, has no part in it. carried is whether the update it covers is stamped with
-// the block before the target's. A listing's accounts are never taken from two answers.
+// order that covers the listing's desk update (l, its slots; carryLife, whether the listing carries a word: covers),
+// holds every account of need whole and names none of them for that block at another slot (atAnotherSlot); nil where none
+// does, or where any answer writes the listing's own desk contract for a later block: the node is then behind the api,
+// and its next block is built already. (This assumes no builder names two coming blocks of one desk in one reading: its
+// listings would go unquoted.) What an answer writes of any other account, whatever block it names, has no part in it.
+// carried is whether the update it covers is stamped with the block before the target's. A listing's accounts are never
+// taken from two answers.
 func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need ...common.Address) (a *answer,
 	carried bool) {
 	for _, a := range answers {
-		if _, held := a.accounts[l.account]; (held || a.unread[l.account]) && a.number != nil &&
-			a.number.Cmp(new(big.Int).SetUint64(next.number)) > 0 {
+		if a.writes(l.account) && a.number != nil && a.number.Cmp(new(big.Int).SetUint64(next.number)) > 0 {
 			return nil, false
 		}
 	}
 	for k := range answers {
 		a := &answers[k]
-		if !a.names(next) {
+		if !a.names(next) || atAnotherSlot(answers, a, l.account, need) {
 			continue
 		}
 		ok, carried := a.covers(l, carryLife)

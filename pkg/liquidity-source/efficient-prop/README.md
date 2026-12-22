@@ -245,7 +245,8 @@ door refuses every size. So on chain 1 the source reads the state the next block
   behind the api) leaves the listing unquoted for that refresh. This assumes a builder never names two coming blocks of
   one desk in one reading. A slot two entries of one answer disagree on is left out. An account that cannot be read whole
   leaves out the listings that read it (its desk's, or its price contract's) and no others, and an entry whose
-  `stateOverride` cannot be read is the account's it stands under: its key, or its `quoteAddress` in a venues answer.
+  `stateOverride` cannot be read is the account's it stands under: its key, or its `quoteAddress` in a venues answer. An
+  answer that names either contract for the next block at two slots covers none of those listings.
 - **The slot rule** (`slot_rule.go`). A maker has one desk contract, the CREATE2 child of the front under its
   `CELL_CODEHASH()`, which must be the `cellCodehash` the config names. An answer covers a listing only where it
   writes the listing's quote word with the target block's stamp, of the desk epoch the head holds, with the desk not
