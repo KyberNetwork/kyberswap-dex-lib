@@ -307,16 +307,20 @@ func (t *PoolTracker) GetNewPoolState(
 	if h.block != nil && p.BlockNumber > h.block.Uint64() {
 		const most = int64(maxAge / time.Second)
 		if age := t.now().Unix() - p.Timestamp; -slotSeconds-most <= age && age <= most {
-			return p, nil
+			if builder {
+				p.Extra, err = t.readNow(p.Extra)
+			}
+			return p, err
 		}
 	}
 	// the same head under the same override as a refresh that priced it: its result stands, while its desk's approval
 	// is what it was
 	if h.held != nil {
 		if ok, err := t.deskApproved(ctx, f, h.held.desk); err == nil && ok == h.held.approved {
-			p.Extra, p.Reserves, p.BlockNumber, p.Timestamp = h.held.extra, slices.Clone(h.held.reserves),
-				h.held.blockNumber, h.held.timestamp
-			return p, nil
+			p.Reserves, p.BlockNumber, p.Timestamp = slices.Clone(h.held.reserves), h.held.blockNumber,
+				h.held.timestamp
+			p.Extra, err = t.readNow(h.held.extra)
+			return p, err
 		}
 		// its approval changed: read again, the held result left aside
 		if h, o0, mapped, err = t.readBuilderHead(ctx, f, p, staticExtra, tokens, maxIn, true); err != nil {
@@ -575,6 +579,9 @@ func (t *PoolTracker) GetNewPoolState(
 		extra.Idle = true
 	}
 
+	if builder {
+		extra.ReadAt = t.now().Unix()
+	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
 		return p, err
@@ -618,6 +625,21 @@ func (t *PoolTracker) GetNewPoolState(
 	return p, nil
 }
 
+// readNow is extra, a state read through /state that a refresh found standing, as read now: its next refresh is counted
+// from this one.
+func (t *PoolTracker) readNow(extra string) (string, error) {
+	var e Extra
+	if err := json.Unmarshal([]byte(extra), &e); err != nil {
+		return extra, err
+	}
+	e.ReadAt = t.now().Unix()
+	b, err := json.Marshal(e)
+	if err != nil {
+		return extra, err
+	}
+	return string(b), nil
+}
+
 // NextUpdateAt asks for the next refresh refreshEvery after the state's block time: a desk re-posts its word every few
 // seconds, and the side's board moves with every fill, which the logs the parser maps (EventParser) bring
 // sooner where the service follows them. So no state is asked to stand past its ValidUntil but one whose word ends in
@@ -625,9 +647,11 @@ func (t *PoolTracker) GetNewPoolState(
 // for that state's refresh at once would repeat the same block's read.
 //
 // A state read through /state (Extra.Builder) holds a target block whose second is ahead of the wall clock, and a new
-// answer, a higher block, comes with each block: its refresh is asked for refreshEvery from now, or at its
-// ValidUntil where that is sooner (now where that has passed), so a new answer is quoted within a second of its
-// publication and no state stands past its block. On a chain whose blocks are under a second apart (BNB Chain), where
+// answer, a higher block, comes with each block: its refresh is asked for refreshEvery from its read (Extra.ReadAt),
+// or at its ValidUntil where that is sooner (at once where that had passed), so a new answer is quoted within a second
+// of its publication and no state stands past its block. The answer is the state's own, whenever it is asked for: the
+// refresh falls due whether the service asks once, after a refresh, or again and again of the state it holds. On a
+// chain whose blocks are under a second apart (BNB Chain), where
 // a second is two blocks and more, a state that is not idle is asked for at once: its block is gone within the second,
 // and the front's shared /state fetch and head probe (builderClock.shareWindow) bound what that asks of the urls and
 // the node.
@@ -643,13 +667,12 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 		every = idleRefreshEvery
 	}
 	if err == nil && e.Builder {
-		now := t.now().Unix()
 		if !e.Idle && t.cfg.clock().blockMs < 1000 {
-			return now
+			return e.ReadAt
 		}
-		next := now + int64(every/time.Second)
+		next := e.ReadAt + int64(every/time.Second)
 		if e.ValidUntil != 0 && int64(e.ValidUntil) < next {
-			next = max(now, int64(e.ValidUntil))
+			next = max(e.ReadAt, int64(e.ValidUntil))
 		}
 		return next
 	}

@@ -56,7 +56,8 @@ Everything below holds on every chain unless a chain's section says otherwise.
 One pool per door: the pool address is the door, the tokens are `TOKEN0` and `TOKEN1`, and `StaticExtra` holds the
 front, the listing id and the listing's pool (`custody`). Listing ids run from 1 in order, so the
 lister reads `front.doorView(id)` and `factory.doorOf(id)` in batches of 64 pinned to one block, at most `maxListings`
-(4,096) a poll. Only the front's state says a listing is live, so the whole list is read on every poll.
+(4,096) a poll. Only the front's state says a listing is live, so the whole list is read on every poll, and a poll
+returns the doors the last one did not list: the metadata names them, so a listing relisted is returned again.
 
 Anyone may open a desk, a listing and a price source on the front, so nothing is quoted for being there. A listing is
 listed and quoted only where:
@@ -137,8 +138,9 @@ block:
 ## Refresh
 
 - **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time; on Ethereum a second
-  from now, or at `validUntil` where that is sooner; on BNB Chain, whose second is two blocks and more, at once,
-  including a state still waiting for its block's update. What that asks of the urls and the node is bounded by the
+  after its read (`readAt`), or at `validUntil` where that is sooner; on BNB Chain, whose second is two blocks and more,
+  at once, including a state still waiting for its block's update. It depends on the state alone, so it falls due
+  whether it is asked once or many times. What that asks of the urls and the node is bounded by the
   router's scheduler tick and by the front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not
   quoted for a standing reason (its desk not approved, its tip cap, no gas figure, not live, a BNB
   Chain front without `bundleOnly`) is read every 5 s.

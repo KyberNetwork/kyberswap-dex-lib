@@ -65,9 +65,12 @@ type Extra struct {
 	ChainID valueobject.ChainID `json:"chainId,omitempty"`
 	// Builder is whether the listing's front is read through /state (Config's Front.Titan, a builder chain's): its
 	// ladders hold for the answer's target block, and the next where it carries; its ValidUntil is that block's time
-	// less the inclusion allowance, so its Allowance is 0 (the allowance is AllowanceMs); and it is refreshed on the wall
-	// clock (NextUpdateAt).
+	// less the inclusion allowance, so its Allowance is 0 (the allowance is AllowanceMs); and its refresh is counted
+	// from ReadAt (NextUpdateAt).
 	Builder bool `json:"builder,omitempty"`
+	// ReadAt is, on a front read through /state (Builder), the wall clock's unix second the state was last read, or
+	// found standing, at: its block's time is a target block's, ahead of the read by up to a slot.
+	ReadAt int64 `json:"readAt,omitempty"`
 	// Gas, where set, is the listing's own gas with its base token in ([0]) and with its quote token in ([1]), from
 	// its front's config (Front.ListingGas): it stands in place of its class's figure.
 	Gas *[2]int64 `json:"gas,omitempty"`
