@@ -79,7 +79,9 @@ type EventParser struct {
 	known     learned
 	learnedAt time.Time
 	stale     bool
-	// retryAt is when the parser may learn again after a learning that failed
+	// reboundAt is the highest block of the logs that marked it stale: a learning at an earlier block does not have them
+	reboundAt uint64
+	// retryAt is when the parser may learn again after a learning that failed, or was of a block before reboundAt
 	retryAt time.Time
 }
 
@@ -87,6 +89,7 @@ type EventParser struct {
 // quote contract holds (accounts: by the slot rule, one or several a contract), of each desk's, of each approved
 // lane's (every lane a front approves, bound to a listing or not), and of every listing of each front.
 type learned struct {
+	block    uint64
 	accounts map[common.Address][]string
 	desks    map[deskKey][]string
 	lanes    map[common.Address][]string
@@ -108,8 +111,8 @@ var _ = poolfactory.RegisterFactoryCE(DexType, NewPoolFactory)
 // know.
 const relearnAfter = 10 * time.Second
 
-// relearnRetry is the least time between a learning that failed and the next: a node that fails is not asked again at
-// each log that follows.
+// relearnRetry is the least time between a learning that failed, or was behind, and the next: a node that fails is not
+// asked again at each log that follows.
 const relearnRetry = time.Second
 
 var (
@@ -168,10 +171,12 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
 	}
-	if slices.ContainsFunc(logs, p.rebound) {
-		p.mu.Lock()
-		p.stale = true
-		p.mu.Unlock()
+	for _, log := range logs {
+		if p.rebound(log) {
+			p.mu.Lock()
+			p.stale, p.reboundAt = true, max(p.reboundAt, log.BlockNumber)
+			p.mu.Unlock()
+		}
 	}
 	addressLogs := make(map[string][]types.Log)
 	for _, log := range logs {
@@ -316,8 +321,9 @@ func (p *EventParser) knownDoors(ctx context.Context, find func(learned) []strin
 	return find(p.known)
 }
 
-// relearn learns the fronts again, under the lock its caller holds, unless a learning failed less than relearnRetry
-// ago. One that fails is logged, and what the parser last learned is kept.
+// relearn learns the fronts again, under the lock its caller holds, unless a learning failed, or was behind, less than
+// relearnRetry ago. One that fails is logged, and what the parser last learned is kept. One of a block before the logs
+// that asked for it, from a node that is behind, is taken and leaves them owed: the next learning is asked for them again.
 func (p *EventParser) relearn(ctx context.Context) {
 	if time.Now().Before(p.retryAt) {
 		return
@@ -329,7 +335,10 @@ func (p *EventParser) relearn(ctx context.Context) {
 			Warnf("efficient-prop: learning the fronts' listings failed: %v", err)
 		return
 	}
-	p.known, p.learnedAt, p.stale = l, time.Now(), false
+	p.known, p.learnedAt, p.stale = l, time.Now(), l.block < p.reboundAt
+	if p.stale {
+		p.retryAt = time.Now().Add(relearnRetry)
+	}
 }
 
 // learn reads every listing each front reserved, live or not (the lister's scan, at one block), the quote contract
@@ -343,6 +352,7 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 	if err != nil {
 		return l, err
 	}
+	l.block = head
 	block := new(big.Int).SetUint64(head)
 	for _, f := range p.cfg.Fronts {
 		front := common.HexToAddress(f.Address)
