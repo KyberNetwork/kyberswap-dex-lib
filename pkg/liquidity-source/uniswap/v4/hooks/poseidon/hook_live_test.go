@@ -128,20 +128,22 @@ func TestLiveFeeMatchesChain(t *testing.T) {
 		plain, err := uniswapv4.NewPoolSimulator(bare, valueobject.ChainIDElysium)
 		require.NoError(t, err)
 		for _, mul := range []int64{1, 10, 100, 1000} {
-			amt := new(big.Int).Mul(uint256.MustFromDecimal(unit).ToBig(), big.NewInt(mul))
-			res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-				TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: amt}, TokenOut: tokenOut})
+			var amt uint256.Int
+			amt.Mul(uint256.MustFromDecimal(unit), uint256.NewInt(uint64(mul)))
+			res, err := sim.CalcAmtOut(poolpkg.CalcAmtOutParams{
+				TokenAmountIn: poolpkg.TokenAmt{Token: tokenIn, Amount: amt}, TokenOut: tokenOut})
 			if err != nil {
-				t.Logf("  in %s: %v", amt, err)
+				t.Logf("  in %s: %v", &amt, err)
 				continue
 			}
-			want, err := plain.CalcAmountOut(poolpkg.CalcAmountOutParams{
-				TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: new(big.Int).Set(amt)}, TokenOut: tokenOut})
+			want, err := plain.CalcAmtOut(poolpkg.CalcAmtOutParams{
+				TokenAmountIn: poolpkg.TokenAmt{Token: tokenIn, Amount: amt}, TokenOut: tokenOut})
 			require.NoError(t, err)
-			gross := want.TokenAmountOut.Amount
-			take := new(big.Int).Div(new(big.Int).Mul(gross, big.NewInt(int64(cut))), big.NewInt(pips))
-			require.Equal(t, new(big.Int).Sub(gross, take).String(), res.TokenAmountOut.Amount.String())
-			t.Logf("  in %s out %s (cut %s)", amt, res.TokenAmountOut.Amount, take)
+			gross := &want.TokenAmountOut.Amount
+			var take uint256.Int
+			take.Div(take.Mul(gross, uint256.NewInt(uint64(cut))), uint256.NewInt(pips))
+			require.Equal(t, new(uint256.Int).Sub(gross, &take).Dec(), res.TokenAmountOut.Amount.Dec())
+			t.Logf("  in %s out %s (cut %s)", &amt, &res.TokenAmountOut.Amount, &take)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package poseidon
 import (
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -28,11 +30,13 @@ var liveCfg = Config{Asset: 110002, BaseIs0: true, Dec0: 18, Dec1: 6, BaseFee: 3
 // liveSqrtP is the pool's sqrt price in every live vector below.
 var liveSqrtP = uint256.MustFromDecimal("982456371858493749813334")
 
-func newFixtureSim(t *testing.T) *uniswapv4.PoolSimulator {
+func newFixtureSim(t *testing.T) pool.IPoolSim {
 	t.Helper()
 	var p entity.Pool
 	require.NoError(t, json.Unmarshal([]byte(fixturePool), &p))
-	sim, err := uniswapv4.NewPoolSimulator(p, valueobject.ChainIDElysium) // prices at p.Timestamp
+	// StaleCheck off: prices at p.Timestamp
+	sim, err := pool.FactoryPoolSim(uniswapv4.DexType)(pool.FactoryParams{EntityPool: p,
+		ChainID: valueobject.ChainIDElysium})
 	require.NoError(t, err)
 	return sim
 }
@@ -54,7 +58,7 @@ func fixtureHook(t *testing.T) *Hook {
 // 1630 is Troy's cut taken from the USDC output; buying pays the 3000 base fee.
 func TestCalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, newFixtureSim(t), map[int]map[int]map[string]string{
+	testutil.TestCalcAmtOutIPoolSim(t, newFixtureSim(t), map[int]map[int]map[string]string{
 		0: {1: {
 			"1000000000000000":    "147849",
 			"7000000000000000":    "887585",
@@ -70,9 +74,25 @@ func TestCalcAmountOut(t *testing.T) {
 	})
 }
 
+// TestCalcAmountIn: the input CalcAmtIn asks for must buy at least the requested output.
 func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, newFixtureSim(t))
+	sim := newFixtureSim(t)
+	tokens := sim.GetTokens()
+	for i, in := range []uint64{1e15, 1e5} { // wNVDAx, USDC
+		quote := func(amount uint256.Int) *pool.CalcAmtOutResult {
+			res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: tokens[i], Amount: amount}, TokenOut: tokens[1-i]})
+			require.NoError(t, err)
+			return res
+		}
+		want := quote(*uint256.NewInt(in)).TokenAmountOut.Amount
+		res, err := sim.(pool.ICalcAmtIn).CalcAmtIn(pool.CalcAmtInParams{
+			TokenAmountOut: pool.TokenAmt{Token: tokens[1-i], Amount: want}, TokenIn: tokens[i]})
+		require.NoError(t, err)
+		got := quote(res.TokenAmountIn.Amount).TokenAmountOut.Amount
+		assert.False(t, got.Lt(&want), "token%d: got %s want %s", i, &got, &want)
+	}
 }
 
 // TestFixtureFee is the fixture's fee in both directions, as the hook's quoteFee reports it.
@@ -251,7 +271,7 @@ func TestPoolPx(t *testing.T) {
 func TestBeforeAfterSwap(t *testing.T) {
 	t.Parallel()
 	h := fixtureHook(t)
-	sell := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: big.NewInt(1e15),
+	sell := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: uint256.NewInt(1e15),
 		SqrtPriceX96: liveSqrtP}
 	res, err := h.BeforeSwap(sell)
 	require.NoError(t, err)
@@ -259,34 +279,35 @@ func TestBeforeAfterSwap(t *testing.T) {
 	assert.Zero(t, res.DeltaSpecified.Sign())
 	assert.Zero(t, res.DeltaUnspecified.Sign())
 	after, err := h.AfterSwap(&uniswapv4.AfterSwapParams{BeforeSwapParams: sell, AmountIn: sell.AmountSpecified,
-		AmountOut: big.NewInt(150_000), BeforeSwapResult: res})
+		AmountOut: uint256.NewInt(150_000), BeforeSwapResult: res})
 	require.NoError(t, err)
 	assert.Equal(t, "244", after.HookFee.String()) // floor(150000 * 1630 / 1e6)
 	assert.Equal(t, gasAfterSwap, after.Gas)
 
 	// a cut that rounds to nothing mints nothing
 	after, err = h.AfterSwap(&uniswapv4.AfterSwapParams{BeforeSwapParams: sell, AmountIn: sell.AmountSpecified,
-		AmountOut: big.NewInt(613), BeforeSwapResult: res})
+		AmountOut: uint256.NewInt(613), BeforeSwapResult: res})
 	require.NoError(t, err)
 	assert.Zero(t, after.HookFee.Sign())
 
 	// CalcIn grosses the output up by the cut, and AfterSwap adds nothing
-	sellIn := &uniswapv4.BeforeSwapParams{ZeroForOne: true, AmountSpecified: big.NewInt(147849), SqrtPriceX96: liveSqrtP}
+	sellIn := &uniswapv4.BeforeSwapParams{ZeroForOne: true, AmountSpecified: uint256.NewInt(147849), SqrtPriceX96: liveSqrtP}
 	res, err = h.BeforeSwap(sellIn)
 	require.NoError(t, err)
-	gross := new(big.Int).Add(sellIn.AmountSpecified, res.DeltaSpecified)
-	take := new(big.Int).Div(new(big.Int).Mul(gross, big.NewInt(1630)), big.NewInt(pips))
-	assert.Equal(t, sellIn.AmountSpecified.String(), new(big.Int).Sub(gross, take).String())
-	less := new(big.Int).Sub(gross, big.NewInt(1))
-	takeLess := new(big.Int).Div(new(big.Int).Mul(less, big.NewInt(1630)), big.NewInt(pips))
-	assert.Negative(t, new(big.Int).Sub(less, takeLess).Cmp(sellIn.AmountSpecified)) // minimal
-	after, err = h.AfterSwap(&uniswapv4.AfterSwapParams{BeforeSwapParams: sellIn, AmountIn: big.NewInt(1e15),
+	gross := new(big.Int).Add(sellIn.AmountSpecified.ToBig(), res.DeltaSpecified.ToBig())
+	net := func(gross *big.Int) *big.Int {
+		take := new(big.Int).Div(new(big.Int).Mul(gross, big.NewInt(1630)), big.NewInt(pips))
+		return take.Sub(gross, take)
+	}
+	assert.Equal(t, sellIn.AmountSpecified.Dec(), net(gross).String())
+	assert.Negative(t, net(new(big.Int).Sub(gross, big.NewInt(1))).Cmp(sellIn.AmountSpecified.ToBig())) // minimal
+	after, err = h.AfterSwap(&uniswapv4.AfterSwapParams{BeforeSwapParams: sellIn, AmountIn: uint256.NewInt(1e15),
 		AmountOut: sellIn.AmountSpecified, BeforeSwapResult: res})
 	require.NoError(t, err)
 	assert.Zero(t, after.HookFee.Sign())
 
 	// the buy pays the base fee with no cut
-	buy := &uniswapv4.BeforeSwapParams{CalcOut: true, AmountSpecified: big.NewInt(1e6), SqrtPriceX96: liveSqrtP}
+	buy := &uniswapv4.BeforeSwapParams{CalcOut: true, AmountSpecified: uint256.NewInt(1e6), SqrtPriceX96: liveSqrtP}
 	res, err = h.BeforeSwap(buy)
 	require.NoError(t, err)
 	assert.Equal(t, uniswapv4.FeeAmount(3000)|uniswapv4.OverrideFeeFlag, res.SwapFee)
@@ -295,7 +316,7 @@ func TestBeforeAfterSwap(t *testing.T) {
 
 func TestNoMarkNoTreasury(t *testing.T) {
 	t.Parallel()
-	sell := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: big.NewInt(1e15),
+	sell := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: uint256.NewInt(1e15),
 		SqrtPriceX96: liveSqrtP}
 
 	// a failed mark read: base fee, no cut, and the sample does not roll
@@ -328,7 +349,7 @@ func TestRoll(t *testing.T) {
 	t.Parallel()
 	h := fixtureHook(t)
 	clone := h.CloneState().(*Hook)
-	sell := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: big.NewInt(1e15),
+	sell := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: uint256.NewInt(1e15),
 		SqrtPriceX96: liveSqrtP}
 	res, err := h.BeforeSwap(sell)
 	require.NoError(t, err)
@@ -351,4 +372,55 @@ func TestCutWithoutTreasuryOrSurcharge(t *testing.T) {
 	assert.Zero(t, cut)
 	fee, cut := quoteFee(&liveCfg, &sig, &Sample{}, 5000, true, liveSqrtP, 0, true)
 	assert.Equal(t, (fee-liveCfg.BaseFee)/2, cut)
+}
+
+// Route finding must refuse a snapshot it can no longer price: every feed push can raise the fee.
+func TestStaleSnapshotRejected(t *testing.T) {
+	h, ok := uniswapv4.GetHook(HookAddresses[0], &uniswapv4.HookParam{StaleCheck: true,
+		TrackedAt: time.Now().Unix() - maxAgeSecs - 1})
+	require.True(t, ok)
+	_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{})
+	assert.ErrorIs(t, err, ErrStale)
+}
+
+// A feed that just expired charges the base fee, but one push restores the arbitrage fee, so route
+// finding keeps charging from the last tick for a while. Indexing prices the chain state as is.
+func TestExpiredFeedKeepsLastTick(t *testing.T) {
+	h := fixtureHook(t)
+	sqrtP := uint256.MustFromDecimal("982456371858493749813334")
+	const now = 1796346672
+	withMark, _, _, _ := h.fee(sqrtP, true, now)
+	require.Greater(t, withMark, h.Cfg.BaseFee)
+
+	h.Last, h.Signals = h.Signals, Signals{}
+	for _, c := range []struct {
+		staleCheck bool
+		lastAt     uint64
+		want       uint32
+	}{{true, now - 60, withMark}, {true, now - lastTickSecs - 1, h.Cfg.BaseFee}, {false, now - 60, h.Cfg.BaseFee}} {
+		h.staleCheck, h.LastAt = c.staleCheck, c.lastAt
+		fee, _, _, _ := h.fee(sqrtP, true, now)
+		assert.Equal(t, c.want, fee, "%+v", c)
+	}
+}
+
+// The speed sample in use changes while a swap waits to land: route finding charges the worse of the two.
+func TestWorstFeeOverLandingWindow(t *testing.T) {
+	h := fixtureHook(t)
+	sqrtP := uint256.MustFromDecimal("982456371858493749813334")
+	const now = 1796346672
+	// the next roll drops the flat old sample for one 3% away, so the storm fee rises inside the window
+	h.Sample = Sample{PrevMark: h.Signals.Mark, PrevAt: now - 100, CurMark: h.Signals.Mark * 97 / 100,
+		CurAt: now - uint64(h.Cfg.SampleSecs) + 10}
+	var rose bool
+	for _, sellsBase := range []bool{true, false} {
+		early, _, _, _ := h.fee(sqrtP, sellsBase, now)
+		late, _, _, _ := h.fee(sqrtP, sellsBase, now+landingSecs)
+		h.staleCheck = true
+		worst, _, _, _ := h.fee(sqrtP, sellsBase, now)
+		h.staleCheck = false
+		assert.Equal(t, max(early, late), worst)
+		rose = rose || late > early
+	}
+	assert.True(t, rose, "the case must be one where quoting at now alone would undercharge")
 }

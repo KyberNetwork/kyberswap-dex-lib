@@ -2,6 +2,7 @@ package poseidon
 
 import (
 	"errors"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -12,9 +13,13 @@ const (
 	bps     = 10_000
 	pxScale = 100_000_000 // HyperCore prices are 1e8
 
-	// refreshSecs is how soon after its last change the pool asks to be tracked again: the mark moves
-	// with every feed push, which the pool itself logs nothing for.
-	refreshSecs = 5
+	// refreshSecs is how soon after a refresh the pool asks to be tracked again: the mark moves with
+	// every feed push, which the pool itself logs nothing for.
+	refreshSecs      = 5
+	livenessInterval = 20 * time.Second
+	maxAgeSecs       = 60 // route finding refuses older tracked state
+	landingSecs      = 30 // how long after the quote the swap may land
+	lastTickSecs     = 300
 )
 
 // Gas of the two callbacks on top of the PoolManager swap the v4 simulator already counts, measured on
@@ -32,6 +37,7 @@ var (
 	ErrNotConfigured = errors.New("poseidon: pool not configured")
 	ErrInvalidFee    = errors.New("poseidon: invalid fee config")
 	ErrInvalidAmount = errors.New("poseidon: invalid swap amount")
+	ErrStale         = errors.New("poseidon: tracked state too old")
 )
 
 // HookAddresses are the Poseidon hooks: Elysium (99901).
@@ -41,6 +47,7 @@ var HookAddresses = []common.Address{
 
 var (
 	uPxScale = uint256.NewInt(pxScale)
+	u1e6     = uint256.NewInt(pips)
 	u2Pow64  = new(uint256.Int).Lsh(uint256.NewInt(1), 64)
 	u2Pow128 = new(uint256.Int).Lsh(uint256.NewInt(1), 128)
 	uMaxU64  = new(uint256.Int).SetUint64(^uint64(0))
