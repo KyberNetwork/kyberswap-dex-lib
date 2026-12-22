@@ -187,6 +187,81 @@ func TestEventParserLearnsAgainAfterAReservation(t *testing.T) {
 	assert.Equal(t, []types.Log{push}, got[door(1)])
 }
 
+// Anyone may open a desk on the front, reserve a listing, bind it and change its source, so a batch may hold any number
+// of those logs, each followed by one that asks what the parser learned. The batch learns the fronts once, and every
+// log of it still reaches its doors.
+func TestEventParserLearnsOnceABatch(t *testing.T) {
+	storage := testChain()
+	storage.listings[1].view.Desk, storage.listings[4].view.Desk = 7, 7
+	for _, c := range []struct {
+		name string
+		cfg  *Config
+		node *node
+		cell common.Address
+	}{
+		{"storage chain", testConfig(), storage.node(t, 900), storageCellA},
+		{"builder chain", ethConfig("http://127.0.0.1:1"), builderNode(t, sharedChain(), 900), testCellA},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := NewPoolFactory(c.cfg, c.node.client())
+			fill := types.Log{Address: c.cell, Topics: []common.Hash{topicLaneFill}}
+			var logs []types.Log
+			for range 5 {
+				for _, moved := range []types.Log{
+					{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskOpened"].ID, id(99), {}}},
+					{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}},
+					{Address: testFront, Topics: []common.Hash{frontABI.Events["PoolReserved"].ID, id(1), id(4)}},
+					sourceSet(4, 1),
+				} {
+					logs = append(logs, moved, fill)
+				}
+			}
+			got, err := p.Decode(context.Background(), logs)
+			require.NoError(t, err)
+			assert.Equal(t, 1, c.node.requestCounts()["eth_blockNumber"], "learnings, one block read each")
+			assert.Len(t, got, 2)
+			assert.Len(t, got[door(1)], 20, "every fill")
+			assert.Len(t, got[door(4)], 35, "every fill, and the logs that name the listing")
+		})
+	}
+}
+
+// A learning that fails is not tried again at each log that follows: the doors last learned are kept, and the binding
+// that asked for it is learned once the node answers again.
+func TestEventParserDoesNotRetryAFailedLearningAtEveryLog(t *testing.T) {
+	chain := testChain()
+	chain.listings[1].view.Desk = 7
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	push := types.Log{Address: storageCellA, Topics: []common.Hash{topicDeskPush}}
+	got, err := p.Decode(context.Background(), []types.Log{push})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]types.Log{door(1): {push}}, got)
+
+	tries := new(atomic.Int64)
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tries.Add(1)
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(down.Close)
+	p.ethrpcClient = ethrpc.New(down.URL).SetMulticallContract(multicall3)
+	chain.listings[4].view.Desk = 7
+	logs := []types.Log{{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}}
+	for range 40 {
+		logs = append(logs, push)
+	}
+	got, err = p.Decode(context.Background(), logs)
+	require.NoError(t, err)
+	assert.Len(t, got[door(1)], 40, "the doors last learned are kept")
+	assert.EqualValues(t, 1, tries.Load(), "requests to the failing node")
+
+	p.ethrpcClient = n.client()
+	require.Eventually(t, func() bool {
+		got, err := p.Decode(context.Background(), []types.Log{push})
+		return err == nil && len(got[door(4)]) == 1
+	}, 5*time.Second, 50*time.Millisecond, "the binding is learned once the node answers")
+}
+
 // posted is a stored price lane's Posted log, which names no listing: the lane is its address, the feeds it stored
 // its data.
 func posted(lane common.Address, stored int64) types.Log {
