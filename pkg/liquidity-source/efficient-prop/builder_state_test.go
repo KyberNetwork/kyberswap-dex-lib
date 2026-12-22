@@ -1084,6 +1084,41 @@ func TestBuilderListingNoAnswerCoversReadsTheFactsAlone(t *testing.T) {
 	assert.True(t, extraOf(t, r.p).Idle, "its desk not approved: idle")
 }
 
+// A storage read the node refuses is no fact of the head. The refresh that meets it quotes nothing, and the next one at
+// the same head, under the same answer, asks again and quotes the listing: with nothing known of it, and with its
+// binding known from an earlier head, where its words are asked ahead.
+func TestBuilderAsksARefusedReadAgainAtTheSameHead(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		slot  common.Hash
+		known bool
+	}{
+		{"the desk word", common.BigToHash(big.NewInt(deskWordSlot)), false},
+		{"the desk word, asked ahead", common.BigToHash(big.NewInt(deskWordSlot)), true},
+		{"the source ids", sourceIdsSlot(1), false},
+		{"a source's entry", sourceSlot(printIDs[1]), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newHeadRig(t)
+			r.answer(0, 1)
+			if c.known {
+				r.refresh()
+				require.NotEmpty(t, extraOf(t, r.p).Ladders[0])
+				r.newHead()
+			}
+			r.n.refuseSlot = c.slot
+			r.refresh()
+			unserved(t, r.p, "the read refused")
+			r.n.refuseSlot = common.Hash{}
+			r.refresh()
+			assert.NotEmpty(t, extraOf(t, r.p).Ladders[0], "the read answered, at the same head")
+			d := r.refresh()
+			assert.Equal(t, map[string]int{"eth_call": 0, "eth_getStorageAt": 0, "eth_getBlockByNumber": 1}, d,
+				"every read answered: held")
+		})
+	}
+}
+
 // A listing whose pair slot moved between two heads is read again at the new one: the facts asked ahead under the
 // earlier binding are not taken, and the listing is quoted from its new slot.
 func TestBuilderFactsReadAgainWhereTheBindingMoved(t *testing.T) {
