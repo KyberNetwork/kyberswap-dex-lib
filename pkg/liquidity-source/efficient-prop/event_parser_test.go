@@ -129,9 +129,9 @@ func TestEventParserMapsADesksCellToItsListings(t *testing.T) {
 	assert.Equal(t, []types.Log{push}, got[door(1)])
 	assert.Equal(t, []types.Log{bound, pushB}, got[door(4)])
 
-	// a cell no desk of the front has maps to nothing, and is not learned for again at once
+	// an approved desk's cell no listing is bound to maps to nothing, and is not learned for again at once
 	before := len(n.calls())
-	other := types.Log{Address: common.HexToAddress("0xdddddddddddddddddddddddddddddddddddddddd"),
+	other := types.Log{Address: storageCellOf(8),
 		Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
 	got, err = p.Decode(context.Background(), []types.Log{other})
 	require.NoError(t, err)
@@ -141,6 +141,38 @@ func TestEventParserMapsADesksCellToItsListings(t *testing.T) {
 	_, err = p.Decode(context.Background(), []types.Log{other})
 	require.NoError(t, err)
 	assert.Greater(t, len(n.calls()), before)
+}
+
+// Anyone may open a desk, bind listings to it and have them read an approved lane. The lister lists none of them, so no
+// log of such a desk is mapped or makes the parser learn, and a front-wide log or a lane's post reaches the doors of
+// approved desks alone.
+func TestEventParserMapsNoDoorOfADeskNotApproved(t *testing.T) {
+	const stranger = 66
+	chain := testChain()
+	chain.listings[1].view.Scopes = 0 // PRINT, its source on the lane
+	for _, k := range []uint32{2, 3, 4} {
+		l := chain.listings[k]
+		l.view.Desk, l.view.Scopes, l.sourceIds = stranger, 0, big.NewInt(1)
+	}
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	post := posted(testSource, 3)
+	paused := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["AllPaused"].ID}}
+	got, err := p.Decode(context.Background(), []types.Log{post, paused})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(1): {post, paused}}, got)
+
+	before := len(n.calls())
+	p.learnedAt = time.Now().Add(-relearnAfter)
+	got, err = p.Decode(context.Background(), []types.Log{
+		{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskStopped"].ID, id(stranger)}},
+		{Address: storageCellOf(stranger), Topics: []common.Hash{topicLaneFill}},
+		{Address: common.HexToAddress("0xdddddddddddddddddddddddddddddddddddddddd"),
+			Topics: []common.Hash{topicDeskPush}},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Equal(t, before, len(n.calls()), "a desk not approved makes the parser learn again")
 }
 
 // A listing not live when the parser learns (delisted, or reserved and not yet live) is learned too: once it is
