@@ -452,6 +452,29 @@ func TestAnAnswerNamingOurContractAtTwoSlotsCoversNothing(t *testing.T) {
 	}
 }
 
+// A head whose block number takes more than 64 bits has no next block to read an answer for: its low 64 bits name
+// another block, whose answer would be read as its own.
+func TestAHeadPastSixtyFourBitsHasNoNextBlock(t *testing.T) {
+	holder := testCellA
+	rule := deskRule{cellHash: testCellHash}
+	l, ok := rule.slots(testFront, binding{listing: 1, desk: 7}, &holder)
+	require.True(t, ok)
+	l.deskKnown = true
+	const headTime = beaconGenesis + 1000*slotSeconds
+	answers, _ := parseAnswers(0, rawMap(t, map[string]any{"venues": []map[string]any{
+		venueJSON(testCellA, "0x4d3", 1001, common.BigToHash(deskSlot0(1235, false)).Hex())}}))
+	low := big.NewInt(1234)
+	for _, c := range []struct {
+		head    *big.Int
+		covered bool
+	}{{low, true}, {new(big.Int).Add(low, new(big.Int).Lsh(big.NewInt(1), 64)), false}} {
+		facts := &builderFacts{atOK: true, block: c.head, headTime: big.NewInt(headTime), slots: l, slotted: true}
+		facts.at.View.Desk, facts.at.View.Scopes = 7, 2 // WORD
+		hp := planHead(testFront, StaticExtra{Listing: 1}, facts, answers, rule, builderClock{beacon: true})
+		assert.Equal(t, c.covered, hp.ahead, "head %s", c.head)
+	}
+}
+
 // A null where an override is due is an override that cannot be read, not one that writes nothing: a stateOverride, an
 // account or a stateDiff that is null under the listing's desk contract leaves it unquoted, in either shape, and under
 // another maker's costs it nothing.
