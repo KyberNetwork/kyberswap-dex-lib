@@ -72,6 +72,9 @@ type EventParser struct {
 	builder bool
 	// hashes are the code hashes the fronts and their door factories answer, read once
 	hashes *codeHashes
+	// desks is the lister's maker gate: anyone may open a desk, bind listings to it and have them read an approved
+	// lane, so a log that moves many listings is mapped to those of approved desks alone
+	desks *approvedDesks
 
 	mu sync.Mutex
 	// known is what the parser last learned of the fronts (learnedAt); stale after a binding, a source change, a desk's
@@ -86,15 +89,17 @@ type EventParser struct {
 	retryAt time.Time
 }
 
-// learned is what the parser learned of the fronts at one block: the doors of the listings whose updates each desk
-// quote contract holds (accounts: by the slot rule, one or several a contract), of each desk's, of each approved
-// lane's (every lane a front approves, bound to a listing or not), and of every listing of each front.
+// learned is what the parser learned of the fronts at one block: the doors of the listings whose updates each approved
+// desk's quote contract holds (accounts: by the slot rule, one or several a contract), of each approved desk's, of each
+// approved lane's (every lane a front approves, bound to a listing or not), and of every listing of each front; and
+// each door's maker, its listing's desk contract, where it is bound to one.
 type learned struct {
 	block    uint64
 	accounts map[common.Address][]string
 	desks    map[deskKey][]string
 	lanes    map[common.Address][]string
 	all      map[common.Address][]string
+	makers   map[string]common.Address
 	// lanesUnread: a front's listings' binding could not be read, so its lanes are not mapped, and any log makes the
 	// parser learn again once the learning is relearnAfter old
 	lanesUnread bool
@@ -155,7 +160,7 @@ var (
 
 func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
 	p := &EventParser{cfg: cfg, ethrpcClient: ethrpcClient, fronts: map[common.Address]Front{},
-		builder: builderChains[cfg.ChainID], hashes: newCodeHashes(ethrpcClient)}
+		builder: builderChains[cfg.ChainID], hashes: newCodeHashes(ethrpcClient), desks: newApprovedDesks(cfg)}
 	if p.cfgErr = cfg.validate(); p.cfgErr == nil {
 		for _, f := range cfg.Fronts {
 			p.fronts[common.HexToAddress(f.Address)] = f
@@ -228,7 +233,7 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 		every := func() []string {
 			return p.learnedDoors(ctx, func(l learned) ([]string, bool) {
 				doors, ok := l.all[log.Address]
-				return doors, ok
+				return p.approvedDoors(ctx, l, doors), ok
 			})
 		}
 		if frontTopics[topic] {
@@ -239,6 +244,14 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 				return nil, nil
 			}
 			k := deskKey{front: log.Address, desk: uint32(log.Topics[1].Big().Uint64())}
+			cell, err := p.hashes.cell(ctx, f, p.builder)
+			if err != nil {
+				p.skipFront(f, err)
+				return nil, nil
+			}
+			if !p.desks.approved(ctx, deskContractOf(log.Address, cell, k.desk)) {
+				return nil, nil
+			}
 			return p.learnedDoors(ctx, func(l learned) ([]string, bool) {
 				doors, ok := l.desks[k]
 				return doors, ok
@@ -271,6 +284,9 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 		}
 		// a builder build: the filling listing's quote contract logs the fill, and names the front's caller its
 		// sender (topic 1), behind a door that door
+		if !p.desks.approved(ctx, log.Address) {
+			return nil, nil
+		}
 		doors := p.knownDoors(ctx, func(l learned) []string { return l.accounts[log.Address] })
 		if len(log.Topics) > 1 {
 			if sender := hexutil.Encode(log.Topics[1][common.HashLength-common.AddressLength:]); slices.Contains(doors,
@@ -280,7 +296,8 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 		}
 		return doors, nil
 	case topicDeskPush, topicLaneFill:
-		if p.builder && topic == topicDeskPush {
+		// anyone's contract may log what a desk's does
+		if p.builder && topic == topicDeskPush || !p.desks.approved(ctx, log.Address) {
 			return nil, nil
 		}
 		return p.learnedDoors(ctx, func(l learned) ([]string, bool) {
@@ -294,7 +311,7 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 		}
 		return p.learnedDoors(ctx, func(l learned) ([]string, bool) {
 			doors, ok := l.lanes[log.Address]
-			return doors, ok
+			return p.approvedDoors(ctx, l, doors), ok
 		}), nil
 	}
 	return nil, nil
@@ -315,6 +332,17 @@ func (p *EventParser) approvedLane(lane common.Address) bool {
 		}
 	}
 	return false
+}
+
+// approvedDoors is those of doors whose maker is approved now.
+func (p *EventParser) approvedDoors(ctx context.Context, l learned, doors []string) []string {
+	var out []string
+	for _, door := range doors {
+		if p.desks.approved(ctx, l.makers[door]) {
+			out = append(out, door)
+		}
+	}
+	return out
 }
 
 // learnedDoors is the doors find picks from what the parser learned of the fronts, learning again first where that is
@@ -364,12 +392,12 @@ func (p *EventParser) relearn(ctx context.Context) {
 }
 
 // learn reads every listing each front reserved, live or not (the lister's scan, at one block), the quote contract
-// of each listing bound to a desk (its front's slot rule, each distinct call once) and, where the front approves a
-// source, each print-reading listing's binding.
+// of each listing bound to an approved desk (its front's slot rule, each distinct call once) and, where the front
+// approves a source, each print-reading listing's binding.
 func (p *EventParser) learn(ctx context.Context) (learned, error) {
 	u := &PoolsListUpdater{cfg: p.cfg, ethrpcClient: p.ethrpcClient}
 	l := learned{accounts: map[common.Address][]string{}, desks: map[deskKey][]string{},
-		lanes: map[common.Address][]string{}, all: map[common.Address][]string{}}
+		lanes: map[common.Address][]string{}, all: map[common.Address][]string{}, makers: map[string]common.Address{}}
 	head, err := p.ethrpcClient.GetBlockNumber(ctx)
 	if err != nil {
 		return l, err
@@ -412,6 +440,11 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 			door := doorOf(f, doorHash, li.id)
 			all = append(all, door)
 			if li.view.Desk == 0 {
+				continue
+			}
+			maker := deskContractOf(front, cellHash, li.view.Desk)
+			l.makers[door] = maker
+			if !p.desks.approved(ctx, maker) {
 				continue
 			}
 			k := deskKey{front: front, desk: li.view.Desk}
