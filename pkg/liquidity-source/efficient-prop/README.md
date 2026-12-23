@@ -336,8 +336,9 @@ next block will hold:
   writes the listing's quote word with the target block's stamp, of the desk epoch the head holds, with the desk not
   stopped. An answer that writes any other kind of slot of the desk contract covers none of that desk's listings.
 - **What is quoted.** A listing is quoted only where the answer's block is the head's next and its `slot` the head's
-  slot plus one. Every sample runs pinned to the head with the target block's number and time as block overrides and,
-  as state overrides, the listing's quote contract and bound price contracts alone.
+  slot plus one: after a missed slot nothing is quoted until the next block. Every sample runs pinned to the head with
+  the target block's number and time as block overrides and, as state overrides, the listing's quote contract and bound
+  price contracts alone.
 - **Validity.** A state is good for its target block alone, and the simulator holds it to the millisecond: its end
   (`validUntilMs`) is that block's time and its allowance (`allowanceMs`) is `inclusionAllowance` (1 s by default here),
   so route finding quotes a fill only while now plus the allowance is not past the end. `validUntil` stays beside them
@@ -503,18 +504,19 @@ A front on Arbitrum One (`42161`) or Robinhood Chain (`4663`) takes the same con
 A front on BNB Chain is read as on Ethereum, from 48club's stream (`"stateMethod": "pamm_subscribe"`,
 `"titan": {"urls": ["wss://pamm.48.club"]}`).
 
-**`approvedDesks` is empty by default, and empty means nothing is listed or quoted.** A listing's maker is its desk,
-and a desk's contract is the front's `deskCellOf` of the listing's desk; a listing bound to no desk is never quoted.
+**`approvedDesks` is empty by default, and empty means nothing is listed or quoted.** A listing's maker is its desk, and
+a desk's contract is the front's `deskCellOf` of the listing's desk; a listing bound to no desk is never quoted.
 `approvedDesksURL` (optional, https only) answers the chain's approved desks as `{"chainId":1,"updatedAt":<unix
-s>,"version":<n>,"bundleSha256":"0x…","desks":["0x…"]}`: `chainId`, `updatedAt` and `desks` are read, any other field
-is ignored, an address is taken in either case, and an empty `desks` is a list that approves nobody. Any other status
-than 200 is a failed fetch. It is fetched in the background every 15 s at most (a failure is logged once a minute at
-most, and no refresh waits for the fetch; a poll for new pools does, 3 s at most, where no list it holds rules), and
-its list rules while its last fetch is at most `approvedDesksMaxAge` old (seconds, 30 to 86,400, 600 by default), so a
-desk it drops is quoted no more within one fetch. Once the list is older (the url failing, or answering a list that is
-refused), `approvedDesks` rules, less the desks that list had left out: a failing url never brings a desk in. A list
-is refused whole where it names another chain, is above 64 KiB or 1,024 desks, names a bad address or no `updatedAt`,
-is stamped more than a minute ahead of the clock, or is older than the one held.
+s>,"version":<n>,"bundleSha256":"0x…","desks":["0x…"]}`: `chainId`, `updatedAt` and `desks` are read, any other field is
+ignored, an address is taken in either case, and an empty `desks` is a list that approves nobody. Any other status than
+200 is a failed fetch. It is fetched in the background every 15 s at most (a failure is logged once a minute at most,
+and no refresh waits for the fetch; a poll for new pools does, 3 s at most, where no list it holds rules), and its list
+rules while its last fetch is at most `approvedDesksMaxAge` old (seconds, 30 to 86,400, 600 by default), so a desk it
+drops is quoted no more within one fetch. Once the list is older (the url failing, or answering a list that is refused),
+`approvedDesks` rules, less the desks that list had left out: a failing url never brings a desk in. A process that has
+read no list since it started goes by `approvedDesks` alone. A list is refused whole where it names another chain, is
+above 64 KiB or 1,024 desks, names a bad address or no `updatedAt`, is stamped more than a minute ahead of the clock, or
+is older than the one held.
 
 Approve a desk per chain: the same address can be another party's desk on another chain. Approving a desk means
 trusting the pools it binds to. A pool's operator can change its hook or price source after a delay. A fill may then
