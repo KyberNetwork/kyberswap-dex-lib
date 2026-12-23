@@ -108,21 +108,20 @@ type learned struct {
 	// gate are the desk contracts approved when the learning began, whose slot maps it read: a desk approved since is
 	// in none of the above
 	gate map[common.Address]bool
-	// unread: a front learned before, or a front's listings' binding, could not be read, so what the learning before had
-	// of it is kept, or a front's desk ids are not all searched yet, and any log makes the parser learn again once the
-	// learning is relearnAfter old
+	// unread: a front, or a front's listings' binding, could not be read, so what the learning before had of it is kept,
+	// or a front's desk ids are not all searched yet, and any log makes the parser learn again once the learning is
+	// relearnAfter old
 	unread bool
 }
 
 // keep takes what old, the learning before, had of front, which this one could not read: its doors, their makers, its
-// desks, and the contracts and lanes its doors hang on. A front old does not have is left out, as a first learning
-// leaves it.
+// desks, and the contracts and lanes its doors hang on. A front old does not have is left out.
 func (l *learned) keep(old learned, front common.Address) {
+	l.unread = true
 	doors, ok := old.all[front]
 	if !ok {
 		return
 	}
-	l.unread = true
 	l.all[front] = doors
 	for _, door := range doors {
 		if maker, ok := old.makers[door]; ok {

@@ -685,6 +685,24 @@ func TestEventParserKeepsTheCellsWhereTheLanesAreRefused(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {post}, door(2): {post}, door(3): {post}}, got)
 }
 
+// A front that cannot be read at the first learning is read at a later one: a lane's posts, which prompt none of their
+// own, make the parser learn again once that learning is relearnAfter old.
+func TestEventParserLearnsAFrontRefusedAtItsFirstLearning(t *testing.T) {
+	chain := manyPrintListings(1)
+	chain.refuseSloads = func([][32]byte) bool { return true }
+	p := NewPoolFactory(testConfig(), chain.node(t, 900).client())
+	post := posted(testSource, 1)
+	got, err := p.Decode(context.Background(), []types.Log{post})
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	chain.refuseSloads = nil
+	p.learnedAt = time.Now().Add(-relearnAfter)
+	got, err = p.Decode(context.Background(), []types.Log{post})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(1): {post}}, got)
+}
+
 // A later learning whose lane reads are refused keeps the lane's doors as last learned: its posts still reach them.
 func TestEventParserKeepsTheLanesDoorsWhereTheyAreRefusedLater(t *testing.T) {
 	n := manyPrintListings(3).node(t, 900)
