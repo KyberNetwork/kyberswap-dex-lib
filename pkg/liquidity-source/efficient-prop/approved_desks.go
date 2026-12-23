@@ -271,6 +271,9 @@ func (d *approvedDesks) fetch(ctx context.Context) (a deskListAnswer, err error)
 	if a.UpdatedAt == 0 {
 		return a, errors.New("the list names no updatedAt")
 	}
+	if a.Desks == nil {
+		return a, errors.New("the list names no desks") // an empty one approves nobody, and rules
+	}
 	if now := d.now(); a.UpdatedAt > uint64(now.Add(deskListMaxAhead).Unix()) {
 		return a, fmt.Errorf("its updatedAt %d is ahead of the clock's %d", a.UpdatedAt, now.Unix())
 	}

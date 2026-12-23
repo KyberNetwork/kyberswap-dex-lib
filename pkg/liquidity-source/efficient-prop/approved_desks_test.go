@@ -158,8 +158,8 @@ func TestApprovedDesksRevokedDeskDropsWithinOneFetch(t *testing.T) {
 	assert.False(t, d.approved(ctx, deskA))
 }
 
-// A list is refused whole, and the one held stands, where it names another chain, is too long, names a bad address or
-// no updatedAt, or is older than the one held.
+// A list is refused whole, and the one held stands, where it names another chain, is too long, names a bad address, no
+// desks or no updatedAt, or is older than the one held.
 func TestApprovedDesksRefusesABadList(t *testing.T) {
 	ctx := context.Background()
 	for name, bad := range map[string]func(s *deskListServer){
@@ -171,6 +171,8 @@ func TestApprovedDesksRefusesABadList(t *testing.T) {
 			s.body = `{"chainId":1,"updatedAt":5,"desks":["0x00000000000000000000000000000000000000b2","0x12"]}`
 		},
 		"no updatedAt":  func(s *deskListServer) { s.body = `{"chainId":1,"desks":["` + hexutil.Encode(deskB[:]) + `"]}` },
+		"no desks":      func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5}` },
+		"null desks":    func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5,"desks":null}` },
 		"an older list": func(s *deskListServer) { s.desks, s.updatedAt = []common.Address{deskB}, 1 },
 		"not json":      func(s *deskListServer) { s.body = "<html>" },
 	} {
