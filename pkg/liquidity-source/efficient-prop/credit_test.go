@@ -688,9 +688,10 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 }
 
 // Where its pool holds none of the token a side pays, a credit listing's side is routed whole. Its ladder climbs to
-// within a step of what its lender funds and stays there: no refresh loses the size the one before it found.
+// within a sixteenth of what its lender funds and stays there: no refresh loses the size the one before it found. Where
+// a fill then takes a tenth of that, the next refresh still quotes most of what is left.
 func TestCreditSideOfAnEmptyPoolKeepsItsTop(t *testing.T) {
-	for _, reach := range []int64{959e15, 12e17, 31e17} {
+	for _, reach := range []int64{959e15, 12e17, 17e17, 31e17} {
 		chain := trackedChain()
 		lentBy(chain, fakeLender{0, 1, 1})
 		l := chain.listings[1]
@@ -711,7 +712,17 @@ func TestCreditSideOfAnEmptyPoolKeepsItsTop(t *testing.T) {
 			assert.Equal(t, top[1].Dec(), p.Reserves[1], "the side's liquidity is what its lender pays: the pool holds none")
 		}
 		assert.IsNonDecreasing(t, tops, "a reach of %d", reach)
-		assert.Greater(t, tops[len(tops)-1], uint64(reach/5*4), "a reach of %d", reach)
+		assert.Greater(t, tops[len(tops)-1], uint64(reach/17*16), "a reach of %d", reach)
+
+		left := reach / 10 * 9
+		l.route[0].routeTo = left
+		p = track(t, n, p)
+		credit := extraOf(t, p).Credit
+		require.NotNil(t, credit)
+		require.NotEmpty(t, credit.Ladders[0])
+		top := credit.Ladders[0][len(credit.Ladders[0])-1][0].Uint64()
+		assert.LessOrEqual(t, top, uint64(left), "a reach of %d", left)
+		assert.Greater(t, top, uint64(left/10*9), "a reach of %d, a tenth less than the refresh before found", left)
 	}
 }
 
