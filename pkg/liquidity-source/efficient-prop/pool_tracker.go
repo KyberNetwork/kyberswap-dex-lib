@@ -283,8 +283,8 @@ var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
 // inside custody untagged, equal to the door's quote. A size of no class, or whose class differs between the blocks
 // sampled, is no point; a side's ladder is custody points, then routed points (collectClassedRun), kept in Extra.Credit
 // alone, and the routed ones only where the pool's lenders are known and give a loan of any size (routable). No listing
-// is quoted whose taker tip cap is under the configured floor (Config.MinTipCapWei), nor a SESSION listing with a
-// closed phase (closedSession), nor a tied one, nor any of a front whose block-count clock may read earlier at a later
+// is quoted whose taker tip cap is under the configured floor (Config.MinTipCapWei), nor a SESSION listing whose two
+// phases may meet (phasesMeet), nor a tied one, nor any of a front whose block-count clock may read earlier at a later
 // block (frontClock.pin), nor one whose pool is of a version not read or screens who swaps (poolRefuses). A listing
 // bound to a guarded source is quoted with its hold's blocks sampled too, and not where the front's clock reads
 // BaseTime (window).
@@ -406,11 +406,11 @@ func (t *PoolTracker) GetNewPoolState(
 			extra.FeeDoor = hexutil.Encode(fd[:])
 		}
 	}
-	// not quoted: credit mode 3, which routes what the custody holds too, at a fraction of a route's gas; a tied
-	// listing; and an asset-module pair (a tokenized stock's), whose every fill runs its module's checks
+	// not quoted: credit mode 3, which routes what the custody holds too, at a fraction of a route's gas; and a tied
+	// listing. A tokenized stock's pair is quoted as any other: the door's quote runs its asset module's checks, as the
+	// fill does
 	quoted := v.Pool == custody && v.Token0 == tokens[0] && v.Token1 == tokens[1] &&
-		v.CreditMode < creditModeAlways && t.cfg.tipCapOK(extra.TipCapWei) && (v.Scopes>>1)&15 != tiedScopes &&
-		(v.PairWord == nil || v.PairWord.Bit(pairAssetBit) == 0)
+		v.CreditMode < creditModeAlways && t.cfg.tipCapOK(extra.TipCapWei) && (v.Scopes>>1)&15 != tiedScopes
 	// the maker gate: only a listing whose desk's contract is approved
 	if quoted {
 		if quoted, err = t.deskApproved(ctx, f, v.Desk); err != nil {
@@ -501,7 +501,7 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 	}
-	if session && closedSession(s.session) {
+	if session && phasesMeet(s.session, h.rungs.settings) {
 		quoted = false
 	}
 	// a front that names its implementations is not quoted on another, nor one whose implementation was not read
@@ -1020,7 +1020,7 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	if quoted && len(impl) == common.HashLength {
 		s.implementation = common.BytesToAddress(impl)
 	}
-	// a session word not read is nil: the listing is not quoted (closedSession)
+	// a session word not read is nil: the listing is not quoted (phasesMeet)
 	if session && len(ses) == common.HashLength {
 		s.session = new(big.Int).SetBytes(ses)
 	}
@@ -1156,19 +1156,23 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	return true, lanes, nil
 }
 
-// pairAssetBit is the pair word's bit of an asset-module pair, whose every fill runs its module's checks.
-const pairAssetBit = 15
-
 // fenceSession is the fence kind SESSION (scopes bits 1-2).
 const fenceSession = 3
 
-// closedSession is whether a SESSION listing is left out, its session word (record word 13, read at the state's
-// block) session: it has a closed phase (closedAfter, bits 0-15, nonzero), or its word was not read (nil). In
-// the closed phase the front clamps each level to a band around the stale print that eases as the print ages, while
-// the word's own levels tighten, so a quote can fall below its window's every sample; and the refused gap between
-// the phases may be shorter than a second. A SESSION listing with no closed phase is quoted as a PRINT listing is.
-func closedSession(session *big.Int) bool {
-	return session == nil || bits(session, 0, 16) != 0
+// phasesMeet is whether a SESSION listing is left out, by its session word (record word 13, read at the state's block)
+// and its settings word: its session word was not read (nil), or it has a closed phase that may begin under two seconds
+// after its open phase ends. The open phase ends by the listing's max age (settings bits 48-63, ms), and the closed one
+// begins where the print is closedAfter old (session bits 0-15, s; 0 for no closed phase). In between the door refuses,
+// and inside either phase no output falls as time passes: the closed phase holds each level to a band around the stale
+// print that only widens. printLife asks once in every second, its asks under two seconds apart, so over a shorter gap
+// two could pass, one in each phase, with fills between them that are refused or, as the closed phase begins, paid
+// less. A SESSION listing with no closed phase is quoted as a PRINT listing is.
+func phasesMeet(session, settings *big.Int) bool {
+	if session == nil {
+		return true
+	}
+	closedAfterMs := bits(session, 0, 16) * 1000
+	return closedAfterMs != 0 && closedAfterMs < bits(settings, 48, 16)+2000
 }
 
 // printed is whether a listing of binding scopes reads a price print: its fence kind (bits 1-2) PRINT (0) or SESSION
@@ -1192,8 +1196,8 @@ type printLife struct {
 // one batch: on that state no later print lands, so the print ages, and past its source's window or the listing's
 // max age the front refuses every size. A direction's bound is the last second of the run from the block's that
 // fills, before its first refusal. Each sample reads its block's time and number beside its quotes, as the window's do
-// (sampleWindow), and one the node refuses fails the refresh. A SESSION listing with a closed phase, which fills again once its print is stale for its
-// closed-phase delay, is not quoted (closedSession), so no run here reaches a closed phase.
+// (sampleWindow), and one the node refuses fails the refresh. A SESSION listing with a closed phase fills again once its
+// print is old enough for it: a run that begins in the open phase ends in the refusals between the two (phasesMeet).
 func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
 	points [2][]*big.Int, block *big.Int, s pinned, c frontClock, ends [2]uint64) (life printLife, err error) {
 	life.read = true
@@ -1285,8 +1289,8 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 // A guarded source prices a side at the worst print its lane still holds, and once the lane's hold (HOLD_MS, read from
 // the lane at the state's block; defaultHoldMs where it cannot be read) has passed since the post that replaced a
 // print, at the kept print alone, a better price: so every block from the state's to the first at or after the hold's
-// end is sampled, the side's top refused there where its output bound binds. A listing whose price may fall as its
-// print ages in other ways (tied; a SESSION listing with a closed phase) is not quoted.
+// end is sampled, the side's top refused there where its output bound binds. A tied listing, whose price may fall as
+// its print ages in other ways, is not quoted.
 //
 // Where the node ignores a block override (its block, or BaseTime's state), or the front's clock is one no override
 // places, the direction is blind: quoted no later than the block's time, as one whose print life could not be placed

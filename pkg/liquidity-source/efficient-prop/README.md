@@ -95,9 +95,8 @@ listed and quoted only where:
   pool itself answers at each refresh (Pools with hooks);
 - on Ethereum and BNB Chain, its maker's update for the next block is in a `/state` answer (Ethereum, BNB Chain).
 
-Not quoted at all: a SESSION listing that has a closed phase (a nonzero `closedAfter`), in either phase; a tied listing;
-a tokenized stock's pair, whose every fill runs its asset module's checks; and a listing of credit mode 3 (Credit-mode
-listings).
+Not quoted at all: a tied listing; a listing of credit mode 3 (Credit-mode listings); and a SESSION listing whose closed
+phase may begin under two seconds after its open phase ends (its `closedAfter` less than two seconds past its max age).
 
 **Pools with hooks.** A pool of version 5 (`poolCodeVersion()`) may name a compliance hook and up to four safety hooks.
 Its operator can change them after a delay, or at once while only its curator's money is in the pool, and its guardian
@@ -134,8 +133,15 @@ answers included. Name one only after checking that its pool build keeps the vie
 hostile one can fill a real transaction for less than the `eth_call` quoted, down to the route's minimum output. Which
 sources a listing reads is its pool operator's choice, so approving a desk covers them (Config). `approvedSources`
 narrows that to sources checked one by one: code that cannot change, and an answer that comes from its own stored prices
-and the clock alone. A listing's two tokens are not screened here: route through one only where its tokens' code
-cannot change and moves exactly the amounts asked.
+and the clock alone. A listing's two tokens are not screened here: route through one only where its tokens move exactly
+the amounts asked and you trust whoever can change their code (a tokenized stock's issuer usually can).
+
+**Tokenized stocks.** A stock's pair is quoted as any other. Each of its fills also runs the front's asset module: the
+token's own pause and multiplier, the market's session, a halt, a pending split. The door's `quote` runs the same
+checks, so where one refuses, nothing is quoted. A SESSION listing can fill while the market is closed too, at its
+maker's price held to a band around the last print that only widens as that print ages; the door refuses between the
+two phases. The token's issuer can pause it or block an account after a refresh's read: the fill then reverts, at the
+cost of its gas.
 
 ## Pricing
 
@@ -205,7 +211,7 @@ pinned to that block:
   including a state still waiting for its block's update. It depends on the state alone, so it falls due whether it is
   asked once or many times. What that asks of the urls and the node is bounded by the router's scheduler tick and by the
   front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not quoted for a standing reason (its
-  desk not approved, its tip cap, its pair's kind or credit mode, its pool's version or compliance hook, not live) is
+  desk not approved, its tip cap, its credit mode, tied, its pool's version or compliance hook, not live) is
   read every 5 s. A retired listing never fills again, and its `timestamp` stays its last live block's.
 - **Logs.** The event parser (a `poolfactory` decoder) maps the logs that move a listing to its door, a batch at a time
   (`Decode`, which maps the last of a contract's logs of one event that name the same listing, desk or caller) or one
@@ -299,7 +305,7 @@ charged.
   pool's cheap fill is switched off.
 - **What a figure leaves out.** Safety hooks: with one to three of them a fill from the pool's own tokens cost 295,458
   to 530,131, and with three a route through Morpho Blue 608,418 to 823,030. A fee door: 50,124 to 50,396 more, on
-  either kind of fill.
+  either kind of fill. A tokenized stock: its asset module's checks and its token's own transfer, which were not measured.
 - **Gas limits.** Set no limit from these figures: each call forwards at most 63/64 of the gas left, and a refund comes
   after the fill. The dearest fills took, before refunds, 190,498 from a pool's own tokens (532,931 with three safety
   hooks) and 2,315,263 on a credit route. Every size of a listing with a credit mode carries a limit,
