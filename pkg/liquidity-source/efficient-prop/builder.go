@@ -788,8 +788,8 @@ type prefetch struct {
 }
 
 // near is the sizes pf asked where points, those the refresh draws, are the same but for a move of each by at most
-// 1/2048, else points: a small move of the price moves only the sizes at a side's end, and a side is asked 1/1024
-// under its end (underDepth).
+// 1/2048, else points: a move of the price moves the sizes at the levels' ends and at a side's own by as much, and a
+// side is asked 1/1024 under its end (underDepth).
 func (pf *prefetch) near(points [2][]*big.Int) [2][]*big.Int {
 	if pf == nil {
 		return points
@@ -947,11 +947,11 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 // one (its second the head's plus slotSeconds), on a chain with no beacon slot its slot, where it names one, is that
 // block's number (the block's time is then the head's milliseconds plus one block), the node ran the read in that
 // block, the desk and its slots are the ones the head named, and a carried update's word carries (carries). An answer
-// for a later slot quotes nothing. Where that slot is ahead of the wall clock, the answer for the head's next slot is
-// still to come. After a missed slot nothing is quoted until the block the answer names: a late block of the slot
-// missed, which neither the node nor the /state url has seen, would make a fill sent on that answer revert. Where no
-// answer is such, the read runs at the head with no override, for the reserves alone, and o is zero. A node that
-// refuses a read fails the refresh, and so does a fetch no /state url answers.
+// for a later slot quotes nothing: the one for the head's next slot is still to come, or that slot was missed. After a
+// missed slot nothing is quoted until the block the answer names: a late block of the slot missed, which neither the
+// node nor the /state url has seen, would make a fill sent on that answer revert. Where no answer is such, the read
+// runs at the head with no override, for the reserves alone, and o is zero. A node that refuses a read fails the
+// refresh, and so does a fetch no /state url answers.
 func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Pool, se StaticExtra,
 	tokens [2]common.Address, maxIn *big.Int, due uint64, skipHeld bool) (h headRead, o override, mapped bool,
 	err error) {

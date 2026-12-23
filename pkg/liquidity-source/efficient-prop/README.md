@@ -146,8 +146,9 @@ pinned to that block:
   `quoteFillable` of the most the front takes). A size the door refuses is no point. A direction's ladder is the run of
   passing sizes up to the first refusal or falling output, at most 64 points. No size is asked in the top 0.1% of the
   depth (`depth - depth/1024` is asked in its place): a fill is all or nothing, so one near the depth reverts once a
-  price moves for the taker before it lands. On Ethereum and BNB Chain a state no
-  answer covered holds no ladder, so the tracker keeps the listing's last ladder and draws the next quoted refresh's
+  price moves for the taker before it lands. Where a refresh takes the quotes asked ahead (**Node load** below), each
+  size is up to 1/2048 off the one it draws, so the last can lie nearer to the depth. On Ethereum and BNB Chain a state
+  no answer covered holds no ladder, so the tracker keeps the listing's last ladder and draws the next quoted refresh's
   grid from it (sizes only, never a price).
 - A side's quote states its size in its high half (`doorView`'s `depth[0]`): a hard total in board units of the token
   the side pays, net of everything the side has paid past the edge its maker's reference names (rounded up); a first
@@ -158,10 +159,10 @@ pinned to that block:
     quoted, and a ladder whose top passes it is dropped;
   - a side with nothing left (sold, or off by its quote) is asked nothing;
   - the grid holds every level's end but the last's, and the middle of each level: between two sizes the walk is on one
-    level, at one price. On a listing that reads no price the ends are exact; on one that reads a print the fence can
-    hold the first levels to its price, and a size then lies near its level's end. A listing with a credit mode gets no
-    level sizes, but a few about the end of its pool's own tokens (below), and once it has a ladder none past its
-    side's last level.
+    level, at one price. On a listing that reads no price the ends are exact, but for that 1/2048; on one that reads a
+    print the fence can hold the first levels to its price, and a size then lies near its level's end. A listing with a
+    credit mode gets no level sizes, but a few about the end of its pool's own tokens (below), and once it has a ladder
+    none past its side's last level.
 - The grid starts a little over the listing's minimum fill (credit mode or none), read from its settings word in the
   head read, so a route planned at a ladder's first point still fills where a little less arrives. With the quote in the
   minimum is an input, and the size is 1/1024 over it; with the base in it is an output, and the size is 1/256 over the
@@ -202,14 +203,15 @@ pinned to that block:
   front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not quoted for a standing reason (its
   desk not approved, its tip cap, its pair's kind or credit mode, its pool's version or compliance hook, not live) is
   read every 5 s. A retired listing never fills again, and its `timestamp` stays its last live block's.
-- **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door, a batch at a time
-  (`Decode`) or one log at a time (`DecodePoolAddressesFromFactoryLog`): the front's logs naming a listing, a desk or a
-  pair; a desk contract's `DeskPush` and `LaneFill`; the `Posted` of a price lane its listings read; and a fill's
-  `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. On Ethereum and BNB Chain a `Swapped`
-  from an address that is no approved desk's maps to nothing. A desk's, a lane's or a front-wide log maps to the
-  listings of approved desks alone. On the storage chains (Base, Arbitrum One, Robinhood Chain) the packed desk logs `DeskPush` only where its
-  record asks and no `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh. A refresh
-  its logs ask for fails where the node is behind their block.
+- **Logs.** The event parser (a `poolfactory` decoder) maps the logs that move a listing to its door, a batch at a time
+  (`Decode`, which maps the last of a contract's logs of one event that name the same listing, desk or caller) or one log
+  at a time (`DecodePoolAddressesFromFactoryLog`): the front's logs naming a listing, a desk or a pair; a desk contract's
+  `DeskPush` and `LaneFill`; the `Posted` of a price lane its listings read; and a fill's `Swapped`, which on Ethereum
+  and BNB Chain the listing's quote contract logs. On those two chains a `Swapped` from an address that is no approved
+  desk's maps to nothing. A desk's, a lane's or a front-wide log maps to the listings of approved desks alone. On the
+  storage chains (Base, Arbitrum One, Robinhood Chain) the packed desk logs `DeskPush` only where its record asks and no
+  `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh. A refresh its logs ask for
+  fails where the node is behind their block.
 - **Node load.** The tracker keeps, a listing, what the chain's head fixes, under the head's hash (never its number, so
   a head replaced at the same height reads again), and the result priced under the bytes of the listing's own override.
   The head's hash is asked of the node once a front per 250 ms, 100 ms on BNB Chain (`eth_getBlockByNumber`), whatever
