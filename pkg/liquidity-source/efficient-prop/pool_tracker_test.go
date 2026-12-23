@@ -340,19 +340,47 @@ func TestTrackerDropsASizeRefusedLaterInTheWindow(t *testing.T) {
 	assert.NotEmpty(t, extraOf(t, p).Ladders[1], "the other side is not shrunk")
 }
 
-// Where the window's end is not sampled, on a node that refuses a block override or ignores it, nothing says the door
+// Where the window's end is not sampled, on a node that takes a block override and ignores it, nothing says the door
 // still fills the ladder there: a listing that reads no price is quoted no later than its block's own second, as one
 // whose print's life is not read is.
 func TestTrackerQuotesAnUnsampledWindowNoLaterThanItsBlock(t *testing.T) {
-	for _, how := range []string{"refuses", "ignores"} {
-		chain := trackedChain()
-		l := chain.listings[1]
-		n := chain.node(t, 1234)
-		l.shrinkAt, l.shrinkTo = n.time+5, 2e18
-		n.refuseOverrides, n.ignoreOverrides = how == "refuses", how == "ignores"
+	chain := trackedChain()
+	l := chain.listings[1]
+	n := chain.node(t, 1234)
+	l.shrinkAt, l.shrinkTo = n.time+5, 2e18
+	n.ignoreOverrides = true
+	p := track(t, n, listed(t, n))
+	require.NotEmpty(t, extraOf(t, p).Ladders[0])
+	assert.Equal(t, uint64(p.Timestamp), extraOf(t, p).ValidUntil)
+}
+
+// A refresh one of whose reads the node refuses fails, whichever read it is, so the state held stands: behind one url a
+// node may lack the block another has just answered. No refusal is taken for the listing's answer.
+func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
+	plain := func(t *testing.T) *node { return trackedChain().node(t, 1234) }
+	printing := func(t *testing.T) *node { _, n := printListing(t, 0, 30_000); return n }
+	guarded := func(t *testing.T) *node { _, n := guardedListing(t, 400); return n }
+	for _, c := range []struct {
+		name   string
+		node   func(*testing.T) *node
+		refuse func(*node)
+	}{
+		{"the window's sample", plain, func(n *node) { n.refuseOverridesAfter = n.time }},
+		{"the print's life", printing, func(n *node) { n.refuseOverridesAfter = n.time + 3 }},
+		{"the source ids", printing, func(n *node) { n.refuseSlot = recordSlot(1, 10) }},
+		{"a source's entry", printing, func(n *node) { n.refuseSlot = sourceEntrySlot(1) }},
+		// 200 ms after the state's block, in its second: no print-life probe asks it
+		{"a hold's first block", guarded, func(n *node) { n.refuseNumber = n.block + 1 }},
+		{"every override", printing, func(n *node) { n.refuseOverrides = true }},
+	} {
+		n := c.node(t)
 		p := track(t, n, listed(t, n))
-		require.NotEmpty(t, extraOf(t, p).Ladders[0], how)
-		assert.Equal(t, uint64(p.Timestamp), extraOf(t, p).ValidUntil, "a node that %s overrides", how)
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], c.name)
+		c.refuse(n)
+		tr, err := NewPoolTracker(testConfig(), n.client())
+		require.NoError(t, err)
+		_, err = tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		assert.Error(t, err, c.name)
 	}
 }
 
@@ -517,11 +545,11 @@ func TestTrackerEndsAPrintRunAtItsFirstRefusal(t *testing.T) {
 	assert.Equal(t, n.time+2, e.ValidUntil, "the last second before the gap")
 }
 
-// Where some of a print listing's probes cannot be read (the node refuses the later overrides), its print's life is
-// not known, and it is quoted no later than the block's own second, though its earlier probes filled.
+// Where a print listing's probes ran outside their blocks (the node ignores their overrides), its print's life is not
+// known, and it is quoted no later than the block's own second.
 func TestTrackerQuotesAPrintListingWhoseLifeIsUnreadNoLaterThanItsBlock(t *testing.T) {
 	_, n := printListing(t, 0, 8_000)
-	n.refuseOverridesAfter = n.time + 3
+	n.ignoreOverrides = true
 	p := track(t, n, track(t, n, listed(t, n)))
 	e := extraOf(t, p)
 	require.NotEmpty(t, e.Ladders[0])
@@ -563,13 +591,13 @@ func TestTrackerQuotesAPrintListingAsFarAsItsPrintLives(t *testing.T) {
 		assert.ErrorIs(t, err, ladder.ErrStale, "sub-second %d", sub)
 	}
 
-	// where the print's life cannot be read (the node refuses overrides), no later than the block's own second
+	// where the print's life cannot be read (the node ignores overrides), no later than the block's own second
 	chain := trackedChain()
 	l := chain.listings[1]
 	l.view.Scopes = 0
 	n := chain.node(t, 1234)
 	l.printMs, l.printMaxAgeMs = n.time*1000, 8_000
-	n.refuseOverrides = true
+	n.ignoreOverrides = true
 	p := track(t, n, listed(t, n))
 	require.NotEmpty(t, extraOf(t, p).Ladders[0])
 	assert.Equal(t, uint64(p.Timestamp), extraOf(t, p).ValidUntil)
@@ -958,16 +986,6 @@ func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 	assert.Equal(t, uint64(1235), refresh(dark).BlockNumber, "the same height is read again")
 }
 
-// A binding the node does not answer is not known to be approved: the listing is not quoted.
-func TestTrackerLeavesOutAPrintListingWhoseBindingIsUnread(t *testing.T) {
-	for _, slot := range []common.Hash{recordSlot(1, 10), sourceEntrySlot(1)} {
-		chain, n := printListing(t, 0, 8_000)
-		_ = chain
-		n.refuseSlot = slot
-		unserved(t, track(t, n, listed(t, n)), "unread "+slot.Hex())
-	}
-}
-
 // A listing that reads no print (WORD or NONE) is served whatever the approved list, its binding not read.
 func TestTrackerServesAWordListingWithNoSourceApproved(t *testing.T) {
 	for _, scopes := range []uint8{2, 4} {
@@ -1088,20 +1106,14 @@ func TestTrackerSamplesEveryBlockOfAHold(t *testing.T) {
 	}
 }
 
-// Where the node refuses block overrides, or takes them and ignores them, no block of a hold is sampled and a guarded
-// listing is not quoted, nor where it refuses the hold's first block alone. The same listing on an entry not guarded
-// keeps its ladder, quoted no later than its bounds.
+// Where the node takes block overrides and ignores them, no block of a hold is sampled and a guarded listing is not
+// quoted. The same listing on an entry not guarded keeps its ladder, quoted no later than its bounds.
 func TestTrackerWithoutOverridesLeavesOutAGuardedListing(t *testing.T) {
-	for _, how := range []string{"refuses", "ignores", "refuses the hold's first block"} {
-		chain, n := guardedListing(t, 400)
-		n.refuseOverrides, n.ignoreOverrides = how == "refuses", how == "ignores"
-		if how == "refuses the hold's first block" {
-			n.refuseNumber = 1235 // 200 ms after the state's block, in its second: no print-life probe asks it
-		}
-		unserved(t, track(t, n, track(t, n, listed(t, n))), "a node that "+how+" overrides")
-		chain.listings[1].sourceIds = big.NewInt(1)
-		assert.NotEmpty(t, extraOf(t, track(t, n, listed(t, n))).Ladders[0], "unguarded, a node that %s overrides", how)
-	}
+	chain, n := guardedListing(t, 400)
+	n.ignoreOverrides = true
+	unserved(t, track(t, n, track(t, n, listed(t, n))), "a node that ignores overrides")
+	chain.listings[1].sourceIds = big.NewInt(1)
+	assert.NotEmpty(t, extraOf(t, track(t, n, listed(t, n))).Ladders[0], "unguarded")
 }
 
 // A lane may answer any HOLD_MS. A hold longer than a stored lane of ours keeps is not sampled block after block: its

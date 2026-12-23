@@ -432,15 +432,13 @@ func (t *PoolTracker) GetNewPoolState(
 	door := common.HexToAddress(p.Address)
 	front := common.HexToAddress(staticExtra.Front)
 	var lanes []common.Address
-	// a word the node refused leaves the listing not quoted, and nothing of this refresh is held for the next
-	unread := false
 	if quoted && printed(v.Scopes) {
 		if ok, held, set := h.ce.getSources(); set {
 			quoted, lanes = ok, held
-		} else if quoted, lanes, unread, err = t.sourcesApproved(ctx, front, staticExtra.Listing, block, h.sourceIds,
+		} else if quoted, lanes, err = t.sourcesApproved(ctx, front, staticExtra.Listing, block, h.sourceIds,
 			h.entries); err != nil {
 			return p, err
-		} else if !unread {
+		} else {
 			h.ce.setSources(quoted, lanes)
 		}
 		// a builder build's sources are price contracts, never guarded: a listing bound to a guarded entry there is
@@ -481,7 +479,6 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 	}
-	unread = unread || s.unread
 	// a node that ran the pinned read outside the target block gave no sample of it
 	if s.unplaced {
 		quoted = false
@@ -600,8 +597,9 @@ func (t *PoolTracker) GetNewPoolState(
 	p.BlockNumber = block.Uint64()
 	// the state's age runs from its block, not from the end of the reads
 	p.Timestamp = int64(s.time)
-	// kept under the head's hash and the override's bytes, for a refresh that finds both again
-	if builder && h.ce != nil && !unread {
+	// kept under the head's hash and the override's bytes, for a refresh that finds both again, unless the node refused a
+	// word of it
+	if builder && h.ce != nil && !s.unread {
 		if approved, err := t.deskApproved(ctx, f, v.Desk); err == nil {
 			h.ce.setPriced(h.key, &pricedOut{extra: p.Extra, reserves: slices.Clone(p.Reserves),
 				blockNumber: p.BlockNumber, timestamp: p.Timestamp, desk: v.Desk, approved: approved})
@@ -1092,79 +1090,60 @@ func (t *PoolTracker) ends(v DoorView, s pinned, c frontClock) (ends [2]uint64) 
 // once, never edited): the contract it names (bits 0-159) and its guard (bit 247). lanes are the contracts of the
 // guarded entries among them, whose holds the window samples (window). Any source answers the front's call as it likes,
 // so the door's quote, sampled by an eth_call, is what a fill pays only on a source that answers every call alike
-// (README, Price sources). A listing bound to none, one whose ids or entries the node does not answer (unread), or one
-// bound to a source not approved, is not quoted; a transport failure fails the refresh. ids is the listing's source ids
-// word where the refresh has read it at block already (nil: it is read here), and entries the entries of source ids it
-// has read at block already, by id (an id not in it is read here).
+// (README, Price sources). A listing bound to none, or to a source not approved, is not quoted; a word the node does
+// not answer fails the refresh. ids is the listing's source ids word where the refresh has read it at block already
+// (nil: it is read here), and entries the entries of source ids it has read at block already, by id (an id not in it is
+// read here).
 func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address, listing uint32,
-	block *big.Int, ids *big.Int, entries map[uint32]*big.Int) (approved bool, lanes []common.Address, unread bool,
-	err error) {
+	block *big.Int, ids *big.Int, entries map[uint32]*big.Int) (approved bool, lanes []common.Address, err error) {
 	f := t.cfg.front(hexutil.Encode(front[:]))
 	if f == nil {
-		return false, nil, false, nil
+		return false, nil, nil
 	}
-	read := func(slots []common.Hash) ([]*big.Int, error) {
-		words := make([]hexutil.Bytes, len(slots))
-		batch := make([]rpc.BatchElem, len(slots))
-		for k, slot := range slots {
-			batch[k] = rpc.BatchElem{Method: "eth_getStorageAt", Args: []any{front, slot, hexutil.EncodeBig(block)},
-				Result: &words[k]}
-		}
-		if err := eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), batch,
-			eth.DefaultBatchRetry); err != nil {
-			return nil, err
-		}
-		out := make([]*big.Int, len(slots))
-		for k, b := range batch {
-			if b.Error == nil && len(words[k]) == common.HashLength {
-				out[k] = new(big.Int).SetBytes(words[k])
-			}
-		}
-		return out, nil
+	read := func(reads []eth.StorageRead) error {
+		return eth.BatchGetStorageAtAtBlock(ctx, t.ethrpcClient.GetETHClient().Client(), front, reads, block,
+			eth.DefaultBatchRetry)
 	}
 	if ids == nil {
-		words, err := read([]common.Hash{sourceIdsSlot(listing)})
-		if err != nil || words[0] == nil {
-			return false, nil, true, err
+		word := []eth.StorageRead{{Slot: sourceIdsSlot(listing)}}
+		if err := read(word); err != nil {
+			return false, nil, err
 		}
-		ids = words[0]
+		ids = word[0].Result.Big()
 	}
 	primary, backup := uint32(bits(ids, 0, 32)), uint32(bits(ids, 32, 32))
 	if primary == 0 {
-		return false, nil, false, nil
+		return false, nil, nil
 	}
 	bound := []uint32{primary}
 	if backup != 0 {
 		bound = append(bound, backup)
 	}
 	got := make([]*big.Int, len(bound))
-	var slots []common.Hash
+	var reads []eth.StorageRead
 	var at []int
 	for k, id := range bound {
 		if e, ok := entries[id]; ok {
 			got[k] = e
 			continue
 		}
-		slots, at = append(slots, sourceSlot(id)), append(at, k)
+		reads, at = append(reads, eth.StorageRead{Slot: sourceSlot(id)}), append(at, k)
 	}
-	if len(slots) > 0 {
-		read, err := read(slots)
-		if err != nil {
-			return false, nil, true, err
-		}
-		for k, e := range read {
-			got[at[k]] = e
-		}
+	if err := read(reads); err != nil {
+		return false, nil, err
+	}
+	for k, r := range reads {
+		got[at[k]] = r.Result.Big()
 	}
 	for _, e := range got {
-		if e == nil || !f.approves(common.BigToAddress(e)) {
-			return false, nil, e == nil, nil
+		if !f.approves(common.BigToAddress(e)) {
+			return false, nil, nil
 		}
 		if lane := common.BigToAddress(e); e.Bit(entryGuardBit) == 1 && !slices.Contains(lanes, lane) {
 			lanes = append(lanes, lane)
 		}
 	}
-	return true, lanes, false, nil
+	return true, lanes, nil
 }
 
 // pairAssetBit is the pair word's bit of an asset-module pair, whose every fill runs its module's checks.
@@ -1194,7 +1173,7 @@ type printLife struct {
 	read bool
 	// until is each direction's last second the door still fills in, on the pinned state
 	until [2]uint64
-	// blind marks a direction whose bound could not be read: it is quoted no later than the block's own second
+	// blind marks a direction whose bound could not be placed: it is quoted no later than the block's own second
 	blind [2]bool
 }
 
@@ -1203,7 +1182,7 @@ type printLife struct {
 // one batch: on that state no later print lands, so the print ages, and past its source's window or the listing's
 // max age the front refuses every size. A direction's bound is the last second of the run from the block's that
 // fills, before its first refusal. Each sample reads its block's time and number beside its quotes, as the window's do
-// (sampleWindow). A SESSION listing with a closed phase, which fills again once its print is stale for its
+// (sampleWindow), and one the node refuses fails the refresh. A SESSION listing with a closed phase, which fills again once its print is stale for its
 // closed-phase delay, is not quoted (closedSession), so no run here reaches a closed phase.
 func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
 	points [2][]*big.Int, block *big.Int, s pinned, c frontClock, ends [2]uint64) (life printLife, err error) {
@@ -1256,22 +1235,19 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 	}
 	var done [2]bool
 	for k, pr := range probes {
-		var rets [][]byte
-		if batch[k].Error == nil {
-			head := len(blockCalls(multicall, pr.o))
-			if rets, err = unpackTry(raws[k], head+len(pr.sized[0])+len(pr.sized[1])); err != nil {
-				return life, err
-			}
+		if batch[k].Error != nil {
+			return life, batch[k].Error
+		}
+		head := len(blockCalls(multicall, pr.o))
+		rets, err := unpackTry(raws[k], head+len(pr.sized[0])+len(pr.sized[1]))
+		if err != nil {
+			return life, err
 		}
 		number := pr.o.number
 		if number == 0 {
 			number = block.Uint64()
 		}
-		read := batch[k].Error == nil && readsBlock(rets, pr.o, number)
-		var outs [2][]*big.Int
-		if read {
-			outs = readQuotes(rets[len(blockCalls(multicall, pr.o)):], pr.sized)
-		}
+		read, outs := readsBlock(rets, pr.o, number), readQuotes(rets[head:], pr.sized)
 		for dir := range 2 {
 			if done[dir] || len(pr.sized[dir]) == 0 {
 				continue
@@ -1302,9 +1278,9 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 // end is sampled, the side's top refused there where its output bound binds. A listing whose price may fall as its
 // print ages in other ways (tied; a SESSION listing with a closed phase) is not quoted.
 //
-// Where the node refuses a block override or ignores one (its block, or BaseTime's state), or the front's clock is one
-// no override places, the direction is blind: quoted no later than the block's time, as one whose print life could not
-// be read is. On a guarded listing a direction any of whose samples is not placed or read is not quoted
+// Where the node ignores a block override (its block, or BaseTime's state), or the front's clock is one no override
+// places, the direction is blind: quoted no later than the block's time, as one whose print life could not be placed
+// is. On a guarded listing a direction any of whose samples is not placed or read is not quoted
 // (sampleWindow), nor is any direction where the front's clock reads BaseTime: a block there may store any sub-second,
 // so the hold's blocks are not a few steps from the state's.
 func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printLife) window {
@@ -1361,7 +1337,8 @@ func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printL
 // sampleWindow asks the door's quote at every size again in each of the window's blocks, on the pinned block's
 // state, in one batch, and keeps per size the least output of every sample (nil where any refused). Each sample reads
 // the block's time and number first, beside its quotes: a sample in which they are not the override's, from a node
-// that took the override and ignored it, is no sample. caps[dir] is the direction's quoting bound where a sample it
+// that took the override and ignored it, is no sample, and one the node refuses fails the refresh, save in a sample on
+// a /state answer's overrides (o.state), which is none too. caps[dir] is the direction's quoting bound where a sample it
 // needed was not read, or where a direction the window keeps (w.keep) was refused every size there (0: none); on a
 // guarded listing such an unread direction has no ladder. Where plan is set (a listing with a credit mode), each sample
 // asks the front's plan of every size beside its quote, and a size whose class there is none, or not the pinned
@@ -1429,7 +1406,9 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 	}
 	failed := make([]bool, len(blocks))
 	for j, k := range asked {
-		failed[k] = batch[j].Error != nil
+		if failed[k] = batch[j].Error != nil; failed[k] && blocks[k].state == nil {
+			return outputs, caps, batch[j].Error
+		}
 	}
 	perSize := 1
 	if plan != nil {

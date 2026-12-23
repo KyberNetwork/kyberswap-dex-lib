@@ -1457,19 +1457,20 @@ func TestBuilderListingNoAnswerCoversReadsTheFactsAlone(t *testing.T) {
 	assert.True(t, extraOf(t, r.p).Idle, "its desk not approved: idle")
 }
 
-// A storage read the node refuses is no fact of the head. The refresh that meets it quotes nothing, and the next one at
-// the same head, under the same answer, asks again and quotes the listing: with nothing known of it, and with its
-// binding known from an earlier head, where its words are asked ahead.
+// A storage read the node refuses is no fact of the head. The refresh that meets it fails, or quotes nothing where the
+// word is the desk's, and the next one at the same head, under the same answer, asks again and quotes the listing: with
+// nothing known of it, and with its binding known from an earlier head, where its words are asked ahead.
 func TestBuilderAsksARefusedReadAgainAtTheSameHead(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		slot  common.Hash
 		known bool
+		fails bool
 	}{
-		{"the desk word", common.BigToHash(big.NewInt(deskWordSlot)), false},
-		{"the desk word, asked ahead", common.BigToHash(big.NewInt(deskWordSlot)), true},
-		{"the source ids", sourceIdsSlot(1), false},
-		{"a source's entry", sourceSlot(printIDs[1]), false},
+		{"the desk word", common.BigToHash(big.NewInt(deskWordSlot)), false, false},
+		{"the desk word, asked ahead", common.BigToHash(big.NewInt(deskWordSlot)), true, false},
+		{"the source ids", sourceIdsSlot(1), false, true},
+		{"a source's entry", sourceSlot(printIDs[1]), false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newHeadRig(t)
@@ -1480,8 +1481,13 @@ func TestBuilderAsksARefusedReadAgainAtTheSameHead(t *testing.T) {
 				r.newHead()
 			}
 			r.n.refuseSlot = c.slot
-			r.refresh()
-			unserved(t, r.p, "the read refused")
+			if c.fails {
+				_, err := r.tr.GetNewPoolState(context.Background(), r.p, pool.GetNewPoolStateParams{})
+				require.Error(t, err, "the read refused")
+			} else {
+				r.refresh()
+				unserved(t, r.p, "the read refused")
+			}
 			r.n.refuseSlot = common.Hash{}
 			r.refresh()
 			assert.NotEmpty(t, extraOf(t, r.p).Ladders[0], "the read answered, at the same head")
