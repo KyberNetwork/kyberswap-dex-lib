@@ -78,8 +78,9 @@ Anyone may open a desk, a listing and a price source on the front, so nothing is
 listed and quoted only where:
 
 - **its maker is approved**: its desk's contract is one `approvedDesks` names (Config). The set is empty by default;
-- its door is genuine: the CREATE2 child of the configured factory under the factory's own `DOOR_CODEHASH()`, with
-  immutables naming the configured front, the listing and its pair;
+- its door is open and genuine: the CREATE2 child of the configured factory under the factory's own `DOOR_CODEHASH()`,
+  with immutables naming the configured front, the listing and its pair. Anyone may open a listing's door
+  (`open(listing)` on the factory). A listing without one is left out, and nothing is logged;
 - where `approvedSources` names any, every price source it reads is one of them, read from the front's storage at each
   refresh, so a listing rebound to another source is dropped at the next refresh;
 - where `implementations` names any, the front's (its proxy's ERC-1967 slot, read at every refresh) is one of them;
@@ -191,7 +192,10 @@ pinned to that block:
 - **One swap a route on the source** (`valueobject.SingleSwapSourceSet`), so a route never fills two listings of one
   pool.
 - `StaleCheck`: route finding refuses a ladder older than 10 s and stops `inclusionAllowance` seconds before the
-  ladder's `validUntil`, never past the word's end. With `StaleCheck` off, no age gate applies.
+  ladder's `validUntil`, never past the word's end. It goes by its own host's clock: one that runs behind the chain by
+  more than the allowance quotes for blocks already built, and one that runs ahead quotes for less time. On BNB Chain,
+  where the allowance is 100 ms, keep the hosts' clocks within a few tens of milliseconds. With `StaleCheck` off, no
+  age gate applies.
 
 ## Refresh
 
@@ -318,8 +322,8 @@ next block will hold:
   slot and, per quote contract, the slots that block's update writes; a venues answer names them per venue, and its
   venues are grouped by block and slot, each read at the slot it names. An answer above 4 MiB (`maxStateBytes`),
   counted unpacked and whole, whatever stands behind its JSON, is a failed read of its url, and so is a redirect. A
-  log names a url by its scheme, its host and its place in `titan.urls`: a key is shown only where the host's own
-  error page repeats it outside a url.
+  log names a url by its scheme, its host and its place in `titan.urls`. So a key in the host's name is shown, and one
+  in the user name, the path or the query only where the host's own error page repeats it outside a url.
 - **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
   url order, of those for the head's next block, that holds the listing's own update whole. Another url's answer has no
   part in it. Another entry of the same answer has one only where it writes one of the listing's own two contracts: its
@@ -396,8 +400,9 @@ the swap then runs on another source instead.
 
 The builder is 48club, which only pushes its quotes: a front sets `stateMethod` to `pamm_subscribe` and names its
 websocket in `titan.urls` (`wss://pamm.48.club`). `club48.apiKey` is sent with the subscription: without a key 48club
-pushes only some of the venues. A frame's `blockNumber` is the block its quotes are for, as
-an answer's is. A url that answers `titan_getPammStateOverrides` for chain 56 is read as on Ethereum.
+pushes only some of the venues. A frame's `blockNumber` is the block its quotes are for, as an answer's is. Where no
+frame came in the last 2 s, a refresh does not fail as it does where no url answers: it writes a state that quotes
+nothing. A url that answers `titan_getPammStateOverrides` for chain 56 is read as on Ethereum.
 
 BNB Chain's front is the builder build with Ethereum's desk code, so it is read as on Ethereum, through `/state`
 (`titan` is required), on BNB Chain's own clock:
@@ -406,14 +411,16 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
   block's number, or absent, and gives no time. Its block must be the head's next. The target block is taken at the
   head's milliseconds (`0x70`'s reading where it answers, else `milliTimestamp` in the node's block, else the start of
   its second) plus 450 ms. The window samples that block's second and the second after, where a block comes late, and
-  where the listing and its word carry, the block after, 450 ms on; each size keeps its least output.
-- **Validity.** `validUntilMs` is the target block's time in milliseconds, and the allowance (`inclusionAllowanceMs`)
-  is 100 ms by default: route finding stops 100 ms before the block. An allowance of a block or more is refused, as is
-  one under 50 ms. The 100 ms is not measured: how long before a block the builder must hold a fill to place the
-  desk's update ahead of it is unknown (the builder's stated 100 ms is its cut-off for a desk's update). Where the
-  `/state` answer for a block comes later than the allowance before it, nothing is quoted from it, and the tracker
-  logs that once a minute at most a front. `validUntil`, in whole seconds, is the last second wholly before the end
-  less the allowance, so a reader that counts any moment of a second as in it never quotes past the end.
+  where the listing and its word carry, the block after, 450 ms on; each size keeps its least output. So a word is
+  quoted in every block only where it lives 2 s past that block: of the lives a desk can sign, 4 s or more.
+- **Validity.** `validUntilMs` is the target block's time in milliseconds, and the allowance (`inclusionAllowanceMs`) is
+  100 ms by default: route finding stops 100 ms before the block. An allowance of a block or more is refused, as is one
+  under 50 ms. The 100 ms is not measured: how long before a block the builder must hold a fill to place the desk's
+  update ahead of it is unknown (the builder's stated 100 ms is its cut-off for a desk's update). Where the `/state`
+  answer for a block comes later than the allowance before it, nothing is quoted from it. The tracker logs that by its
+  own clock, once a minute at most a front; one whose clock runs ahead logs it too. `validUntil`, in whole seconds, is
+  the last second wholly before the end less the allowance, so a reader that counts any moment of a second as in it
+  never quotes past the end.
 - **The clock.** The front's clock is mode 3: it reads BNB Chain's millisecond precompile (BEP-706, address `0x70`) and,
   while that answers nothing, falls back to the block's second plus `ageSlackMs`. On live BSC geth, `0x70` answers the
   block's exact `milliTimestamp` at the head, and `eth_call` block overrides place the sub-second remainder (`0..999`)
@@ -503,28 +510,48 @@ A front on Base (`8453`) is read at the head. It names no `titan`, but the chain
 A front on Arbitrum One (`42161`) or Robinhood Chain (`4663`) takes the same config with `chainID` set to `42161` or
 `4663` and `baseTime` omitted (both run `clockMode=0`, whole-second timestamp).
 
-A front on BNB Chain is read as on Ethereum, from 48club's stream (`"stateMethod": "pamm_subscribe"`,
-`"titan": {"urls": ["wss://pamm.48.club"]}`).
+A front on BNB Chain is read as on Ethereum, from 48club's stream:
 
-**`approvedDesks` is empty by default, and empty means nothing is listed or quoted.** A listing's maker is its desk, and
-a desk's contract is the front's `deskCellOf` of the listing's desk; a listing bound to no desk is never quoted.
-`approvedDesksURL` (optional, https only) answers the chain's approved desks as `{"chainId":1,"updatedAt":<unix
-s>,"version":<n>,"bundleSha256":"0x…","desks":["0x…"]}`: `chainId`, `updatedAt` and `desks` are read, any other field is
-ignored, an address is taken in either case, and an empty `desks` is a list that approves nobody. Any other status than
-200 is a failed fetch. It is fetched in the background every 15 s at most (a failure is logged once a minute at most,
-and no refresh waits for the fetch; a poll for new pools does, 3 s at most, where no list it holds rules), and its list
-rules while its last fetch is at most `approvedDesksMaxAge` old (seconds, 30 to 86,400, 600 by default), so a desk it
-drops is quoted no more within one fetch. Once the list is older (the url failing, or answering a list that is refused),
-`approvedDesks` rules, less the desks that list had left out: a failing url never brings a desk in. A process that has
-read no list since it started goes by `approvedDesks` alone. A list is refused whole where it names another chain, is
-above 64 KiB or 1,024 desks, names a bad address or no `updatedAt`, is stamped more than a minute ahead of the clock, or
-is older than the one held.
+```json
+{
+  "dexID": "efficient-prop",
+  "chainID": 56,
+  "approvedDesks": ["<desk 1's contract>"],
+  "club48": {"apiKey": "<your 48club key>"},
+  "fronts": [
+    {
+      "address": "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
+      "doorFactory": "0x96aff8335B2Ad024557885e76338A519DE788e95",
+      "stateMethod": "pamm_subscribe",
+      "titan": {"urls": ["wss://pamm.48.club"]}
+    }
+  ]
+}
+```
+
+**`approvedDesks` is empty by default. Empty, with no `approvedDesksURL`, means nothing is listed or quoted.** A
+listing's maker is its desk, and a desk's contract is the front's `deskCellOf` of the listing's desk; a listing bound to
+no desk is never quoted. `approvedDesksURL` (optional, https only) answers the chain's approved desks as
+`{"chainId":1,"updatedAt":<unix s>,"version":<n>,"bundleSha256":"0x…","desks":["0x…"]}`: `chainId`, `updatedAt` and
+`desks` are read, any other field is ignored, an address is taken in either case, and an empty `desks` (`[]`) is a list
+that approves nobody. Any other status than 200 is a failed fetch. It is fetched in the background every 15 s at most (a
+failure is logged once a minute at most, and no refresh waits for the fetch; a poll for new pools does, 3 s at most,
+where no list it holds rules), and its list rules while its last fetch is at most `approvedDesksMaxAge` old (seconds, 30
+to 86,400, 600 by default), so a desk it drops is quoted no more within one fetch. Once the list is older (the url
+failing, or answering a list that is refused), `approvedDesks` rules, less the desks that list had left out: a failing
+url never brings a desk in. A process that has read no list since it started goes by `approvedDesks` alone. A list is
+refused whole where it names another chain, is above 64 KiB or 1,024 desks, names a bad address, no `desks` (absent or
+`null`) or no `updatedAt`, is stamped more than a minute ahead of the clock, or is older than the one held.
 
 Approve a desk per chain: the same address can be another party's desk on another chain. Approving a desk means
 trusting the pools it binds to. A pool's operator can change its hook or price source after a delay. A fill may then
 revert, at the cost of its gas, or pay less than quoted, never less than the taker's minimum. Your node carries those
 pools too, up to 256 a desk: a refresh calls the pool, its hooks, its tokens and a guarded price source's contract, in
 calls that name no gas limit.
+
+`address`, `doorFactory`, `feeDoorFactory`, `implementations`, `approvedSources`, `poolCodeVersions`, `titan`,
+`stateMethod` and `baseTime` belong to a front and stand in its entry of `fronts`. Every other field stands at the top.
+One that is misspelled or stands elsewhere is ignored, and nothing says so unless the field is required.
 
 | Field | Meaning |
 |---|---|
