@@ -51,8 +51,10 @@ const (
 	maxStateTimeout     = 10 * time.Second
 	// minStateTimeout is the shortest: under it no url answers, and a figure meant in milliseconds is refused.
 	minStateTimeout = time.Millisecond
-	// maxStateBytes bounds a /state answer: a longer one is a failed read of its url.
+	// maxStateBytes bounds a /state answer: a longer one is a failed read of its url. maxErrorBytes is what is read of
+	// an error's text (shownError): a host's own message, or the page under an error status, may be as long.
 	maxStateBytes = 4 << 20
+	maxErrorBytes = 4 << 10
 	// maxAccountSlots bounds the slots an answer may write of a price contract a listing reads: a print's update writes
 	// two. An answer that writes more covers none of those listings, so no url fills the calls sent to the node.
 	maxAccountSlots = 64

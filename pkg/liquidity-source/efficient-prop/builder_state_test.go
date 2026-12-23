@@ -660,6 +660,14 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 	for before := 440; before < 512; before++ {
 		keyless(t, "", shownError(errors.New(strings.Repeat("a", before)+" http://keyuser:keypass@host.example/state?key=SECRETKEY")))
 	}
+	// and a text is looked through to its first maxErrorBytes alone, so megabytes of one take no refresh's time
+	assert.Equal(t, "http://host.example", shownError(errors.New("http://host.example/"+strings.Repeat("k", maxErrorBytes)+" end")).Error())
+	// a url that stands across that end shows nothing of its key either, wherever in it the end falls
+	first, url := "http://host.example/", " http://keyuser:keypass@host.example/state?key=SECRETKEY"
+	for in := range len(url) {
+		text := first + strings.Repeat("k", maxErrorBytes-len(first)-in) + url
+		keyless(t, "", shownError(errors.New(text)))
+	}
 }
 
 // A failed call's error quotes its url, and net/http writes the user name there decoded where a password is set:

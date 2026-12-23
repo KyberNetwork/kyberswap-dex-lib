@@ -233,19 +233,23 @@ const maxShownError = 512
 
 // shownError is err as a log gives it: its text with every url in it shown as shownURL shows it. A failed HTTP call's
 // error quotes its request's url, query and username included (net/http hides only the password). That url may hold
-// quotes and spaces, where urlInText stops, so it is replaced whole first, by the error's own URL field. A longer text
-// than maxShownError is cut there: an error status's error holds the whole page.
+// quotes and spaces, where urlInText stops, so it is replaced whole first, by the error's own URL field. Past its first
+// maxErrorBytes a text is not looked through, and one still longer than maxShownError then is cut there: it may hold a
+// whole page of its host's.
 func shownError(err error) error {
 	text := err.Error()
 	var urlErr *neturl.Error
 	if errors.As(err, &urlErr) {
 		text = strings.ReplaceAll(text, strconv.Quote(urlErr.URL), strconv.Quote(shownURL(urlErr.URL)))
 	}
+	if len(text) > maxErrorBytes {
+		text = text[:maxErrorBytes] + "@" // a userinfo the cut left open would read as a host without it
+	}
 	text = urlInText.ReplaceAllStringFunc(text, shownURL)
 	if len(text) > maxShownError {
-		text = strings.ToValidUTF8(text[:maxShownError-len("...")], "") + "..."
+		text = text[:maxShownError-len("...")] + "..."
 	}
-	return errors.New(text)
+	return errors.New(strings.ToValidUTF8(text, ""))
 }
 
 // shownURL is url as a log names it, its scheme and host alone: a key may ride in its userinfo, its path or its query.
