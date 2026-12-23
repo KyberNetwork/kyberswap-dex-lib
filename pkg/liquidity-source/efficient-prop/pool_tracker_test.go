@@ -637,6 +637,47 @@ func TestTrackerEndsAPrintRunAtItsFirstRefusal(t *testing.T) {
 	assert.Equal(t, n.time+2, e.ValidUntil, "the last second before the gap")
 }
 
+// A tokenized stock's pair (its pair word's bit 15) is quoted at the door's answers alone, its checks in them. One that
+// begins to refuse inside the window (a session's longest length reached, a multiplier's switch near) ends a print's
+// run the second before. A listing priced by the maker's word alone is then not quoted, nor is one on Ethereum whose
+// check refuses in the target block.
+func TestTrackerQuotesNoStockPairPastItsChecks(t *testing.T) {
+	stock := big.NewInt(1<<8 | 1<<15)
+	for _, c := range []struct {
+		name   string
+		scopes uint8
+	}{{"a print", 0}, {"the maker's word alone", 2}} {
+		chain, n := printListing(t, c.scopes, 30_000)
+		l := chain.listings[1]
+		l.view.PairWord = stock
+		p := track(t, n, track(t, n, listed(t, n)))
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], c.name)
+		require.NotEmpty(t, extraOf(t, p).Ladders[1], c.name)
+		checkWindow(t, chain, p)
+
+		l.gapFromMs, l.gapToMs = (n.time+5)*1000, math.MaxUint64
+		p = track(t, n, p)
+		if c.scopes != 0 {
+			unquoted(t, p, c.name)
+			continue
+		}
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], c.name)
+		assert.Equal(t, n.time+4, extraOf(t, p).ValidUntil, "%s: the last second before the check turns", c.name)
+		checkWindow(t, chain, p)
+	}
+
+	r := newHeadRig(t)
+	l := r.chain.listings[1]
+	l.view.PairWord = stock
+	r.answer(0, 1)
+	r.refresh()
+	require.NotEmpty(t, extraOf(t, r.p).Ladders[0], "Ethereum")
+	l.gapFromMs, l.gapToMs = slotTime(slotAfter(r.n.time))*1000, math.MaxUint64
+	r.answer(0, 2)
+	r.refresh()
+	unserved(t, r.p, "Ethereum")
+}
+
 // A refresh its logs ask for does not read a block before them: a node behind them has not seen what they moved, so the
 // refresh fails and the state held stands. A log the chain took back names no block it must have.
 func TestTrackerFailsARefreshBehindItsLogs(t *testing.T) {
