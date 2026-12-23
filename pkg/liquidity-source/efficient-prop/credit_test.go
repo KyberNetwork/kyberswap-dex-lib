@@ -687,6 +687,33 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 	}
 }
 
+// Where its pool holds none of the token a side pays, a credit listing's side is routed whole and the plain sweep alone
+// samples it. Its ladder climbs to within a step of what its lender funds and stays there: no refresh loses the size
+// the one before it found.
+func TestCreditSideOfAnEmptyPoolKeepsItsTop(t *testing.T) {
+	for _, reach := range []int64{959e15, 12e17, 31e17} {
+		chain := trackedChain()
+		lentBy(chain, fakeLender{0, 1, 1})
+		l := chain.listings[1]
+		l.route[0] = &fakeRoute{routeTo: reach}
+		l.outCap[0], l.fillableUnderCap = 1, true // the door names no top: it answers the pool's own part, which is none
+		chain.balances[[2]common.Address{testUSDC, testPoolA}] = new(big.Int)
+		n := chain.node(t, 900)
+		p := listed(t, n)
+		var tops []uint64
+		for range 12 {
+			p = track(t, n, p)
+			credit := extraOf(t, p).Credit
+			require.NotNil(t, credit)
+			require.NotEmpty(t, credit.Ladders[0])
+			assert.Zero(t, credit.From[0], "every size is routed")
+			tops = append(tops, credit.Ladders[0][len(credit.Ladders[0])-1][0].Uint64())
+		}
+		assert.IsNonDecreasing(t, tops, "a reach of %d", reach)
+		assert.Greater(t, tops[len(tops)-1], uint64(reach/5*4), "a reach of %d", reach)
+	}
+}
+
 // Where the end of its pool's own tokens moves inside the sampled window, a size between the two ends is inside the
 // custody in one sample and routed in another, and is no point: the routed sizes past it stay quoted.
 func TestCreditListingKeepsItsRoutedSizesWhereItsOwnEndMoves(t *testing.T) {

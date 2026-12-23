@@ -208,7 +208,8 @@ func routable(views [][]byte, base, quote uint8) (gas int64) {
 // it at the first routed point's, which has the route's fee in it. Where the front routes a size under the input the
 // balance would pay, the end is between the two points: the sizes are about their middle, which halves the span at each
 // refresh, and one is 1/256 over the routed point. One is 1/256 under the last own point, for a price that has moved.
-// And two are short steps past the ladder's top, for a side that ends where its lender does.
+// And for a side that ends where its lender does, one is the ladder's top, which the grid does not ask where the pool
+// holds none of the token, and two are short steps past it.
 func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
 	if len(run) == 0 || from < 0 || from > len(run) || slices.ContainsFunc(run, func(p Point) bool {
 		return p[0] == nil || p[1] == nil || p[0].IsZero() || p[1].IsZero()
@@ -222,7 +223,8 @@ func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
 		return x.Quo(x, p[1].ToBig())
 	}
 	top := run[len(run)-1][0].ToBig()
-	sizes := []*big.Int{new(big.Int).Add(top, new(big.Int).Rsh(top, 2)), new(big.Int).Add(top, new(big.Int).Rsh(top, 1))}
+	sizes := []*big.Int{top, new(big.Int).Add(top, new(big.Int).Rsh(top, 2)),
+		new(big.Int).Add(top, new(big.Int).Rsh(top, 1))}
 	if from == 0 {
 		return sizes
 	}

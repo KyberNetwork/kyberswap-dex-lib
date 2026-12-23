@@ -369,7 +369,7 @@ How a size is classed and quoted:
 - No read says where the custody's part ends, so from its second refresh on a side is asked 1/256 under the input that
   pays the pool's balance and 1/256 over it. Where the front routes a size the balance would pay (a bucket, a cap or a
   fee owed ends the part sooner), the sizes are about the middle of the two points, and the gap halves at each refresh,
-  down to about 0.8 %. A side that ends where its lender does is also asked 5/4 and 3/2 of its last top.
+  down to about 0.8 %. A side that ends where its lender does is also asked its last top, and 5/4 and 3/2 of it.
 - A route borrows or repays, which moves what every listing of the pool fills: a route is quoted only on a pool no
   fill of the route has touched, and once taken no listing of that pool is quoted again in that route.
 - The route reads state the sample cannot pin (the lending venue's rate, a feed update). A fill that meets a change
