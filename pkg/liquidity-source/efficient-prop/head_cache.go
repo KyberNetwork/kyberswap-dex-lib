@@ -272,8 +272,8 @@ type nextAsk struct {
 }
 
 // sizeGuide is the last state of the listing that held a ladder, its Extra and reserves: the sizes of a refresh whose
-// last state holds none (a refresh no answer covered writes none) are drawn from it (sizingPool). Sizes only, never a
-// price.
+// last state holds none (a refresh no answer covers writes none once the last state has ended) are drawn from it
+// (sizingPool). Sizes only, never a price.
 type sizeGuide struct {
 	extra    string
 	reserves entity.PoolReserves

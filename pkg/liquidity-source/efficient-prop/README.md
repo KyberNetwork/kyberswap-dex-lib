@@ -82,8 +82,9 @@ listed and quoted only where:
   with immutables naming the configured front, the listing and its pair. Anyone may open a listing's door
   (`open(listing)` on the factory). A listing without one is left out, and nothing is logged;
 - where `approvedSources` names any, every price source it reads is one of them, read from the front's storage at each
-  refresh, so a listing rebound to another source is dropped at the next refresh;
-- where `implementations` names any, the front's (its proxy's ERC-1967 slot, read at every refresh) is one of them;
+  refresh, so a listing rebound to another source is dropped at the next refresh (on Ethereum and BNB Chain, the next
+  one a `/state` answer covers);
+- where `implementations` names any, the front's (its proxy's ERC-1967 slot, read at the same refreshes) is one of them;
 - its tip cap is at least `minTipCapWei`, or 0, which on a builder build (Ethereum, BNB Chain) means no cap and on
   a storage build (Base, Arbitrum One, Robinhood Chain) fills nothing, so such a listing is idle there. A fill sent at
   a higher priority fee than its listing's cap reverts (`TipCapped`), and nothing in a route says what the taker will
@@ -138,12 +139,19 @@ narrows that to sources checked one by one: code that cannot change, and an answ
 and the clock alone. A listing's two tokens are not screened here: route through one only where its tokens move exactly
 the amounts asked and you trust whoever can change their code (a tokenized stock's issuer usually can).
 
-**Tokenized stocks.** A stock's pair is quoted as any other. Each of its fills also runs the front's asset module: the
-token's own pause and multiplier, the market's session, a halt, a pending split. The door's `quote` runs the same
-checks, so where one refuses at a sample, nothing is quoted. A SESSION listing can fill while the market is closed too,
-at its maker's price held to a band around the last print that only widens as that print ages; the door refuses between
-the two phases. The token's issuer can pause it or block an account after a refresh's read: the fill then reverts, at
-the cost of its gas.
+**Tokenized stocks.** A stock's pair is quoted as any other. Each of its fills also runs the front's asset module. It
+refuses while the listing is halted or latched, around a change of the token's multiplier (a split), and while a pause
+it reads for that kind of token is on. A listing that reads a fresh print is also refused outside the market sessions it
+allows, for a short time after one of them opens, and after a price jump its operator has not acknowledged. The door's
+`quote` runs the same checks, so where one refuses at a sample, nothing is quoted. Where one begins to refuse after a
+refresh's read, the fill reverts, at the cost of its gas. An issuer can also stop a token's transfers, or block an
+account, where the module does not see it: the listing then stays quoted while its fills revert.
+
+**Closed markets.** A SESSION listing can fill while its market is closed too, at its maker's price held to a band
+around the last print that only widens as that print ages; the door refuses between the two phases. The first new print
+ends the closed phase. A route priced before it then fills on that print, so it can revert, or be paid less than quoted,
+down to its minimum output. On Ethereum and BNB Chain a listing that reads a print is quoted only from an answer that
+also writes its price contract, so there it is not quoted in its closed phase while no answer writes that contract.
 
 ## Pricing
 
@@ -156,9 +164,9 @@ pinned to that block:
   passing sizes up to the first refusal or falling output, at most 64 points. No size is asked in the top 0.1% of the
   depth (`depth - depth/1024` is asked in its place): a fill is all or nothing, so one near the depth reverts once a
   price moves for the taker before it lands. Where a refresh takes the quotes asked ahead (**Node load** below), each
-  size is up to 1/2048 off the one it draws, so the last can lie nearer to the depth. On Ethereum and BNB Chain a state
-  no answer covered holds no ladder, so the tracker keeps the listing's last ladder and draws the next quoted refresh's
-  grid from it (sizes only, never a price).
+  size is up to 1/2048 off the one it draws, so the last can lie nearer to the depth. On Ethereum and BNB Chain a refresh
+  no answer covers writes no ladder once the last state has ended, so the tracker keeps the listing's last ladder and
+  draws the next quoted refresh's grid from it (sizes only, never a price).
 - A side's quote states its size in its high half (`doorView`'s `depth[0]`): a hard total in board units of the token
   the side pays, net of everything the side has paid past the edge its maker's reference names (rounded up); a first
   tier at the side's quoted price; and up to 16 rungs, each a step further from the anchor, the step `(m + 1) x base x
@@ -320,8 +328,8 @@ charged.
 
 A maker's update on Ethereum (its quote contract's quote for one block and, where the listing reads one, its price
 print) lands only in a block a builder built with it ahead of a fill, and stands for that block alone or, for a carried
-quote, for the block after it too. At the head a door refuses every size. So on chain 1 the source reads the state the
-next block will hold:
+quote, for the block after it too. At the head a door refuses every size, or answers at the price of a block that is
+over. So on chain 1 the source reads the state the next block will hold:
 
 - **The read path.** Each front names a `titan` block: the urls answering `titan_getPammStateOverrides` (or
   `titan_getPammVenues`, set by the front's `stateMethod`; the old method stays the default, and either answer shape is
@@ -367,9 +375,9 @@ next block will hold:
   and the taker pays the reverted transaction's gas. The route's minimum output does not prevent it. A maker that stops
   posting without a word on chain, or whose pool is paused while none of its updates comes, is quoted until its last
   state ends: up to 10 s past that state's block, which on Ethereum is up to 12 s after its read.
-- **Simulating a route.** At the head no maker's update stands, so a plain `eth_call` or `eth_estimateGas` of a route
-  through a listing reverts. Run it as the tracker runs its samples: in the next block, with that block's state
-  overrides from the `/state` answer.
+- **Simulating a route.** A plain `eth_call` or `eth_estimateGas` runs in the head block, where a maker's update stands
+  only if that block holds one: a route through a listing reverts, or fills at the price of a block that is over. Run it
+  as the tracker runs its samples: in the next block, with that block's state overrides from the `/state` answer.
 
 ### Credit-mode listings
 
@@ -595,7 +603,7 @@ total and place, the tiers and step bases, the walk to the unit, a refused front
 fake chain whose doors walk concave levels and whose views are the front's 25 words, the simulator against the door at
 random sizes, and the Ethereum and BNB Chain paths against fake `/state` servers and a fake node (`TestBNB*`: the head's
 milliseconds, the late and carried blocks, the precompile's mode, the tip floor and a cap of 0, the 48club stream, the
-fetch's merge window and timeout, the whole-second end, the refresh schedule and the log of an empty window). The
+fetch's merge window and timeout, the whole-second end, the refresh schedule and a quote seconds past its block). The
 `TestFork*` tests that need a fork, skipped unless their variables name one of a chain holding the front (each test's
 comment lists them), price the simulator against the door at every sampled size, between them and past them, and on a builder chain
 fill each side's first size, paying the state's output to the wei.

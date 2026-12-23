@@ -871,9 +871,9 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 	return points
 }
 
-// sizingPool is p, or where p's state holds no ladder (a refresh no answer covered writes none), p with the Extra and
-// reserves of the last state that held one (g), so the sizes of the refresh that next quotes it are drawn on the
-// ladder it last had, not the first refresh's sweep. Sizes only: no output is taken from g.
+// sizingPool is p, or where p's state holds no ladder (a refresh no answer covers writes none once the last state has
+// ended), p with the Extra and reserves of the last state that held one (g), so the sizes of the refresh that next
+// quotes it are drawn on the ladder it last had, not the first refresh's sweep. Sizes only: no output is taken from g.
 func sizingPool(p entity.Pool, g *sizeGuide) entity.Pool {
 	if g == nil {
 		return p
