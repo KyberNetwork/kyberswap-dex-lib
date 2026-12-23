@@ -526,9 +526,12 @@ type fakeListing struct {
 	// again after it
 	gapFromMs, gapToMs uint64
 	// session is the listing's session word as the front stores it (record word 13): where the listing is bound
-	// SESSION and its closedAfter (bits 0-15, s) is nonzero, the door fills again once the print is at least that
-	// old, the listing's closed phase
+	// SESSION and its closedAfter (bits 0-15, s) is nonzero, the door fills again once the print, past its max age,
+	// is at least that old, the listing's closed phase (closedAt)
 	session *big.Int
+	// bandCutPpm and bandEasePpmPerS, where set, are the closed phase's band around the stale print: it lowers every
+	// output by bandCutPpm once the print is closedAfter old, and by bandEasePpmPerS less for each whole second after
+	bandCutPpm, bandEasePpmPerS int64
 	// sourceIds is the listing's bound source ids as the front stores them (record word 10): the primary at bits 0-31,
 	// the backup at 32-63
 	sourceIds *big.Int
@@ -626,12 +629,21 @@ func (c *fakeChain) planAtCall(l *fakeListing, dir int, amountIn *big.Int, at, n
 	return true, packOut(frontABI, "quoteFrom", out)
 }
 
-// stale is whether the door refuses every size at the age clock ageNow: the listing's print is past its max age, or
-// the clock is in its gap.
+// aged is whether the listing's print is past its max age at the age clock ageNow.
+func (l *fakeListing) aged(ageNow uint64) bool {
+	return l.printMaxAgeMs != 0 && ageNow > l.printMs+l.printMaxAgeMs
+}
+
+// closedAt is whether the listing is in its closed phase at the age clock ageNow.
+func (l *fakeListing) closedAt(ageNow uint64) bool {
+	after := bits(l.session, 0, 16)
+	return (l.view.Scopes>>1)&3 == 3 && after != 0 && l.aged(ageNow) && ageNow >= l.printMs+after*1000
+}
+
+// stale is whether the door refuses every size at the age clock ageNow: the listing's print is past its max age and
+// the listing not in its closed phase, or the clock is in its gap.
 func (l *fakeListing) stale(ageNow uint64) bool {
-	closed := (l.view.Scopes>>1)&3 == 3 && bits(l.session, 0, 16) != 0 && ageNow >= l.printMs+bits(l.session, 0, 16)*1000
-	return l.printMaxAgeMs != 0 && ageNow > l.printMs+l.printMaxAgeMs && !closed ||
-		ageNow >= l.gapFromMs && ageNow < l.gapToMs
+	return l.aged(ageNow) && !l.closedAt(ageNow) || ageNow >= l.gapFromMs && ageNow < l.gapToMs
 }
 
 // cutAt is direction dir's discount, ppm, at the clock nowMs and the age clock ageNow: its age's decay and its
@@ -654,6 +666,10 @@ func (l *fakeListing) cutAt(dir int, nowMs, ageNow uint64) int64 {
 	}
 	if nowMs < l.heldUntilMs {
 		cut += l.heldCutPpm[dir]
+	}
+	if l.closedAt(ageNow) {
+		past := int64((ageNow-l.printMs)/1000 - bits(l.session, 0, 16))
+		cut += max(0, l.bandCutPpm-l.bandEasePpmPerS*past)
 	}
 	return cut
 }

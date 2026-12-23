@@ -47,8 +47,8 @@ func lent(t *testing.T, p entity.Pool, route int64) {
 // bad debt) that takes one of the listing's two tokens and lends the other. They are charged by the lender's kind, one
 // of no figure of its own by the default, and by the least where the front picks between several. A Moolah lender (kind
 // 3) gives no loan under a least size, so where a route may draw on one, or where the pool's answers are not whole, the
-// listing is quoted inside the custody alone. Credit mode 3 and an asset-module pair are not quoted, for a reason no
-// new block lifts.
+// listing is quoted inside the custody alone. A tokenized stock's pair (its pair word's bit 15) is quoted as any other.
+// Credit mode 3 is not, for a reason no new block lifts.
 func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 	morpho, venus, moolah := fakeLender{0, 1, 0}, fakeLender{0, 1, 2}, fakeLender{0, 1, lenderMoolah}
 	as := func(*fakeChain) {}
@@ -96,6 +96,8 @@ func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 		{"credit mode 1", []fakeLender{venus}, view(func(v *DoorView) { v.CreditMode = 1 }), byVenus},
 		{"a pair past the pool's first two tokens", []fakeLender{{0, 2, 2}}, view(func(v *DoorView) { v.QuoteIndex = 2 }),
 			byVenus},
+		{"an asset-module pair", []fakeLender{venus},
+			view(func(v *DoorView) { v.PairWord = big.NewInt(1<<8 | 1<<15) }), byVenus},
 
 		{"Moolah alone", []fakeLender{moolah}, as, custody},
 		{"Moolah beside another", []fakeLender{venus, moolah}, as, custody},
@@ -111,8 +113,6 @@ func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 		{"venueInfo answers an index past a byte", []fakeLender{venus}, answer("venueInfo0", wide), custody},
 
 		{"credit mode 3", []fakeLender{venus}, view(func(v *DoorView) { v.CreditMode = 3 }), unquoted},
-		{"an asset-module pair", []fakeLender{venus},
-			view(func(v *DoorView) { v.PairWord = big.NewInt(1<<8 | 1<<pairAssetBit) }), unquoted},
 	} {
 		for kind, rig := range hookRigs {
 			t.Run(c.name+"/"+kind, func(t *testing.T) {
