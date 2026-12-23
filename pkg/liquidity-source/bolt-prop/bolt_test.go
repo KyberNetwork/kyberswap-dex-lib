@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 const (
@@ -34,7 +36,7 @@ func testEntity(t *testing.T, ts int64) entity.Pool {
 		{491005977119521600, 990000000},
 	}, nil}})
 	require.NoError(t, err)
-	static, err := json.Marshal(StaticExtra{Pool: testPool})
+	static, err := json.Marshal(StaticExtra{Pools: [2]string{testPool}})
 	require.NoError(t, err)
 	return entity.Pool{
 		Address:  "bolt-prop_" + testPool + "_" + testWETH,
@@ -82,11 +84,71 @@ func TestBuildPools(t *testing.T) {
 	got, err := buildPools(DexType, pools, cfgs, quotes, 1)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	assert.NotEqual(t, got[0].Address, got[1].Address)
-	assert.Equal(t, "bolt-prop_"+testPool+"_"+testWETH, got[0].Address)
-	assert.Equal(t, testWETH, got[0].Tokens[0].Address, "quote token first, base second")
+	assert.Equal(t, "bolt-prop_0x036cbd53842c5426634e7929541ec2318f3dcf7e_"+testBUSD, got[1].Address)
+	assert.Equal(t, "bolt-prop_"+testWETH+"_"+testBUSD, got[0].Address)
+	assert.Equal(t, testWETH, got[0].Tokens[0].Address, "tokens sorted by address")
 	assert.Equal(t, testBUSD, got[0].Tokens[1].Address)
-	assert.JSONEq(t, `{"pool":"`+testPool+`"}`, got[0].StaticExtra)
+	assert.JSONEq(t, `{"pools":["`+testPool+`",""]}`, got[0].StaticExtra)
+}
+
+// Opposite routes of a pair share one entity, each direction keeping its own pool.
+func TestBuildPoolsMergesOppositeRoutes(t *testing.T) {
+	const other = "0x1111111111111111111111111111111111111111"
+	pools := []common.Address{common.HexToAddress(testPool), common.HexToAddress(other)}
+	cfgs := []poolConfig{{BaseToken: common.HexToAddress(testBUSD)}, {BaseToken: common.HexToAddress(testWETH)}}
+	quotes := [][]common.Address{{common.HexToAddress(testWETH)}, {common.HexToAddress(testBUSD)}}
+
+	got, err := buildPools(DexType, pools, cfgs, quotes, 1)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.JSONEq(t, `{"pools":["`+testPool+`","`+other+`"]}`, got[0].StaticExtra)
+}
+
+// Each direction quotes its own ladder, names its own pool, and a swap leaves the other side as it was.
+func TestTwoDirectionsAreIndependent(t *testing.T) {
+	const other = "0x1111111111111111111111111111111111111111"
+	ep := testEntity(t, time.Now().Unix())
+	var extra ladder.Extra
+	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &extra))
+	extra.Ladders[1] = []ladder.Point{{25000000, 12000000000000000}, {990000000, 470000000000000000}}
+	b, err := json.Marshal(extra)
+	require.NoError(t, err)
+	ep.Extra, ep.StaticExtra = string(b), `{"pools":["`+testPool+`","`+other+`"]}`
+	ep.Reserves = entity.PoolReserves{"1000000000000000000", "24999999972"}
+
+	sim := newSim(t, ep, true)
+	assert.Equal(t, testPool, sim.GetMetaInfo(testWETH, testBUSD).(PoolMeta).Pool)
+	assert.Equal(t, other, sim.GetMetaInfo(testBUSD, testWETH).(PoolMeta).Pool)
+
+	in := big.NewInt(25000000)
+	before, err := calc(sim, testBUSD, testWETH, in)
+	require.NoError(t, err)
+	wethIn := big.NewInt(123991408363515550)
+	res, err := calc(sim, testWETH, testBUSD, wethIn)
+	require.NoError(t, err)
+	sim.UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: testWETH, Amount: *uint256.MustFromBig(wethIn)},
+		TokenAmountOut: pool.TokenAmt{Token: testBUSD, Amount: *uint256.MustFromBig(res.TokenAmountOut.Amount)},
+	})
+
+	assert.Equal(t, "1000000000000000000", sim.GetReserves()[0].String(), "other pool's base reserve")
+	assert.Equal(t, "24749999972", sim.GetReserves()[1].String())
+	after, err := calc(sim, testBUSD, testWETH, in)
+	require.NoError(t, err)
+	assert.Equal(t, before.TokenAmountOut.Amount, after.TokenAmountOut.Amount)
+}
+
+// The former one-pool-per-route entities still sit in redis: they must not add liquidity twice.
+func TestLegacyEntityIsDropped(t *testing.T) {
+	ep := testEntity(t, time.Now().Unix())
+	ep.StaticExtra = `{"pool":"` + testPool + `"}`
+	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
+	assert.ErrorIs(t, err, ErrNoPool)
+
+	got, err := NewPoolTracker(nil, nil).GetNewPoolState(t.Context(), ep, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	assert.Equal(t, entity.PoolReserves{"0", "0"}, got.Reserves)
+	assert.Equal(t, "{}", got.Extra)
 }
 
 func TestEmptySwapFeesListsNothing(t *testing.T) {
@@ -148,6 +210,7 @@ func TestUpdateBalanceAndClone(t *testing.T) {
 
 	assert.Equal(t, "24749999972", sim.GetReserves()[1].String())
 	assert.Equal(t, "24999999972", clone.GetReserves()[1].String(), "clone must not see the swap")
+	assert.Equal(t, "0", sim.GetReserves()[0].String(), "input reserve belongs to the other direction")
 	assert.Equal(t, PoolMeta{BlockNumber: 58131231, Pool: testPool}, sim.GetMetaInfo(testWETH, testBUSD))
 }
 
@@ -159,4 +222,9 @@ func TestMaxQuoteIn(t *testing.T) {
 	assert.Equal(t, "2000", maxQuoteIn(big.NewInt(1000), anchors, outs).String()) // 1000*100/50
 	assert.Nil(t, maxQuoteIn(big.NewInt(1000), anchors, []swapResult{{}, {}, {}}))
 	assert.Nil(t, maxQuoteIn(big.NewInt(0), anchors, outs))
+}
+
+// Pairs over one Bolt pool share its reserve and price, which the simulators do not share.
+func TestOneSwapPerRoute(t *testing.T) {
+	assert.True(t, valueobject.IsSingleSwapSource(DexType))
 }
