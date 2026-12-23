@@ -862,14 +862,12 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 			points[dir] = underDepth(points[dir], depth)
 			continue
 		}
-		// one at the listing's minimum fill, credit mode or none: where the minimum is near the depth, the grid alone
-		// finds one passing size and the ladder quotes only it
 		var first Point
 		l := last.ladders()[dir]
 		if len(l) > 0 {
 			first = l[0]
 		}
-		sizes := minSizes(a.view, dir, a.rungs, first)
+		var sizes []*big.Int
 		// a point on every level's end, read from the quote's high half (ladderEdges): between two neighbouring sizes
 		// the walk is then on one level. Not on a listing with a credit mode, where each size costs a plan beside its
 		// quote in the one pinned call: once it has a ladder it is asked about the end of what its pool fills from its
@@ -878,7 +876,7 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 		if !a.credit {
 			points[dir] = withEdges(points[dir], edges)
 		} else if last.Credit != nil {
-			sizes = append(sizes, endSizes(l, last.Credit.From[dir], a.reserves[1-dir])...)
+			sizes = endSizes(l, last.Credit.From[dir], a.reserves[1-dir])
 		}
 		for _, size := range sizes {
 			if size.Sign() > 0 && size.Cmp(maxPointInput) < 0 {
@@ -890,7 +888,9 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 				return s.Cmp(edges[len(edges)-1]) > 0 && (depth == nil || s.Cmp(depth) > 0)
 			})
 		}
-		points[dir] = underDepth(points[dir], depth)
+		// and one a little over the listing's minimum fill, credit mode or none, as the least: where the minimum is near
+		// the depth, the grid alone finds one passing size and the ladder quotes only it
+		points[dir] = underDepth(overMinimum(points[dir], minSize(a.view, dir, a.rungs, first)), depth)
 	}
 	return points
 }

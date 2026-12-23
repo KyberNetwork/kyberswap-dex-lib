@@ -161,9 +161,10 @@ pinned to that block:
     hold the first levels to its price, and a size then lies near its level's end. A listing with a credit mode gets no
     level sizes, but a few about the end of its pool's own tokens (below), and once it has a ladder none past its
     side's last level.
-- The grid holds a size at the listing's minimum fill (credit mode or none), read from its settings word in the head read. With the quote in
-  it is an input, the size the minimum itself; with the base in it is an output, and the sizes are the two inputs that
-  bracket it on the last ladder's first point and one a little above them.
+- The grid starts a little over the listing's minimum fill (credit mode or none), read from its settings word in the
+  head read, so a route planned at a ladder's first point still fills where a little less arrives. With the quote in the
+  minimum is an input, and the size is 1/1024 over it; with the base in it is an output, and the size is 1/256 over the
+  input that pays it at the last ladder's first point.
 - The ladder holds for its whole window: every size is sampled again at the window's last block, and on a guarded
   source at each block of its hold, by an `eth_call` with a block override, and the least output of each size is kept.
   No level moves with age. Each sample reads its block's time and number beside its quotes, so a node that ignores the

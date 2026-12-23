@@ -132,35 +132,35 @@ func minFill(settings *big.Int) *big.Int {
 	return m.Mul(m, new(big.Int).Exp(big.NewInt(10), new(big.Int).SetUint64(bits(settings, 178, 6)), nil))
 }
 
-// minSizes are sizes at direction dir's minimum fill, so its ladder starts where the listing does and nothing it
-// fills is under the first point. With the quote in, the minimum is an input: that size. With the base in it is an
-// output, and the least input that pays it is not read from any word: the sizes are the two that bracket it on the
-// line from nothing to the last ladder's first point (first), which a concave output is never under, so the larger
-// pays the minimum while the state stands, and each refresh moves the first point down to it. None on a first
-// refresh of the base in, nor where the listing has no minimum. They are sizes to ask the door at, as the
-// level ends are.
-func minSizes(v DoorView, dir int, r rungRead, first Point) []*big.Int {
+// overMinimum starts sizes at least (minSize; nil: not known), as underDepth ends them under the depth.
+func overMinimum(sizes []*big.Int, least *big.Int) []*big.Int {
+	if least == nil || least.Cmp(maxPointInput) >= 0 {
+		return sizes
+	}
+	return withSize(slices.DeleteFunc(sizes, func(s *big.Int) bool { return s.Cmp(least) < 0 }), least)
+}
+
+// minSize is the size direction dir's ladder starts at, a little over the listing's minimum fill: a route planned at
+// the first point then still fills where a little less arrives. With the quote in, the minimum is an input, and the
+// size is 1/1024 over it. With the base in it is an output, and the least input that pays it is not read from any
+// word: the size is 1/256 over the one that pays it on the line from nothing to the last ladder's first point (first),
+// which a concave output is never under, so it pays the minimum until the price falls by that much, and each refresh
+// moves the first point down to it. None (nil) on a first refresh of the base in, nor where the listing has no minimum.
+func minSize(v DoorView, dir int, r rungRead, first Point) *big.Int {
 	if !r.ok || v.PairWord == nil {
 		return nil
 	}
-	m := minFill(r.settings)
-	if m.Sign() == 0 {
+	least, room := minFill(r.settings), uint(10)
+	if least.Sign() == 0 {
 		return nil
 	}
-	if !sideIsBid(v.PairWord, dir) {
-		return []*big.Int{m}
+	if sideIsBid(v.PairWord, dir) {
+		if first[0] == nil || first[1] == nil || first[0].IsZero() || first[1].IsZero() {
+			return nil
+		}
+		least.Mul(least, first[0].ToBig()).Quo(least, first[1].ToBig())
+		room = 8
 	}
-	if first[0] == nil || first[1] == nil || first[0].IsZero() || first[1].IsZero() {
-		return nil
-	}
-	x, y := first[0].ToBig(), first[1].ToBig()
-	// the least input that pays m is over m * x / (y + 1) and at most m * x / y, rounded up
-	mx := new(big.Int).Mul(m, x)
-	lo := new(big.Int).Quo(mx, new(big.Int).Add(y, big.NewInt(1)))
-	lo.Add(lo, big.NewInt(1))
-	hi := new(big.Int).Add(mx, y)
-	hi.Sub(hi, big.NewInt(1)).Quo(hi, y)
-	// and one 1/256 above, for a price that has fallen since first: without it, both refused, the ladder starts at
-	// its next grid size, which may be its top
-	return []*big.Int{lo, hi, new(big.Int).Add(hi, new(big.Int).Rsh(hi, 8))}
+	least.Add(least, new(big.Int).Rsh(least, room))
+	return least.Add(least, big.NewInt(1))
 }
