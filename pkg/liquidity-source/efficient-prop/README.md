@@ -317,17 +317,18 @@ next block will hold:
   log names a url by its scheme, its host and its place in `titan.urls`: a key is shown only where the host's own
   error page repeats it outside a url.
 - **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
-  url order, of those for the head's next block, that holds the listing's own update whole. What another maker's entry
-  names or writes has no part in it, nor has another url's answer. The one exception is the price contract of a listing
-  that reads a print: where two entries of an answer write it differently, the listing is not quoted in that refresh. It
-  is not quoted either where its source keeps the print at another address than its own. A url that writes the listing's own desk contract for a
-  later block (the node is behind it) is not read for the listing in that refresh; where no other url covers the listing
-  it is unquoted, and the url is logged, once a minute at most. This assumes a builder never names two coming blocks of
-  one desk in one reading. A slot two entries of one answer disagree on is left out. An account that cannot be read
-  whole, and a price contract with more than 64 slots written (`maxAccountSlots`), leave out the listings that read them
-  (the desk's, or the price contract's) and no others, and an entry whose `stateOverride` cannot be read is the account's
-  it stands under: its key, or its `quoteAddress` in a venues answer. An answer that names either contract for the next
-  block at two slots covers none of those listings.
+  url order, of those for the head's next block, that holds the listing's own update whole. Another url's answer has no
+  part in it. Another entry of the same answer has one only where it writes one of the listing's own two contracts: its
+  desk contract or, for a listing that reads a print, its price contract. Where two entries write the listing's words
+  there differently, or any entry writes a slot of the desk contract that is no quote or firm word, the listing is not
+  read from that answer. It is not quoted where its source keeps the print at another address than its own. A
+  url that writes the listing's own desk contract for a later block (the node is behind it) is not read for the listing
+  in that refresh; where no other url covers the listing it is unquoted, and the url is logged, once a minute at most.
+  This assumes a builder never names two coming blocks of one desk in one reading. A slot two entries of one answer
+  disagree on is left out. An account that cannot be read whole, and a price contract with more than 64 slots written
+  (`maxAccountSlots`), leave out the listings that read them (the desk's, or the price contract's) and no others, and an
+  entry whose `stateOverride` cannot be read is the account's it stands under: its key, or its `quoteAddress` in a
+  venues answer. An answer that names either contract for the next block at two slots covers none of those listings.
 - **The slot rule** (`slot_rule.go`). A maker has one desk contract, the CREATE2 child of the front under its
   `CELL_CODEHASH()`. An answer covers a listing only where it
   writes the listing's quote word with the target block's stamp, of the desk epoch the head holds, with the desk not
