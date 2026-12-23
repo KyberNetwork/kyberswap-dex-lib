@@ -153,11 +153,15 @@ func setAddress(s *string) bool {
 	return true
 }
 
-// validate checks that the chain and every address are set and well formed, and holds the addresses in one form
-// (setAddress).
+// validate checks that the chain and every address are set and well formed and the dex id is the source's own, and
+// holds the addresses in one form (setAddress).
 func (c *Config) validate() error {
 	if c.ChainID == 0 {
 		return fmt.Errorf("%w: chainID is not set", ErrInvalidConfig)
+	}
+	if c.dexID() != DexType {
+		return fmt.Errorf("%w: dexID=%q, want %q or empty: route finding keys its one-swap, fallback and PropAMM "+
+			"sets by it", ErrInvalidConfig, c.DexID, DexType)
 	}
 	if clk, ok := builderClocks[c.ChainID]; ok {
 		if c.InclusionAllowance != 0 && c.InclusionAllowanceMs != 0 {

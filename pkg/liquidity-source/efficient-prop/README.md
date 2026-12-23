@@ -445,9 +445,10 @@ whole-second timestamp, on Arbitrum One and Robinhood Chain), so `inclusionAllow
 ## Config
 
 A front takes where it is, its door factory and, on a builder chain, the `/state` urls; `approvedDesks` names the makers
-whose listings are quoted. Every address is a config field with no default. What asks for a change of these settings
-later: a new maker (its desk), a chain's new front, and a pool version past 5. With `implementations` and
-`approvedSources` unset, a new pool, pair, lender, price source or safety hook, and an upgrade of a front, ask for none.
+whose listings are quoted. Every address is a config field with no default. A `dexID` other than `efficient-prop` (or
+none) is refused: route finding knows the source by that id. What asks for a change of these settings later: a new maker
+(its desk), a chain's new front, and a pool version past 5. With `implementations` and `approvedSources` unset, a new
+pool, pair, lender, price source or safety hook, and an upgrade of a front, ask for none.
 
 Ethereum's front, read through `/state`:
 
