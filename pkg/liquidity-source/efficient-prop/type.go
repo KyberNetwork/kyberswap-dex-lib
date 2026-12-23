@@ -69,15 +69,18 @@ type Extra struct {
 // Credit is a credit-mode listing's ladders, their classes and gas. A ladder's points from From[dir] on are sizes the
 // front fills through the pool's own swap (its credit route), those before it sizes it fills inside the pool's
 // custody: the front's plan said so at every sample (the tip-taking quoteFrom's ROUTED tag), and no custody point
-// follows a routed one. An amount strictly between the last custody point and the first routed one is not quoted. The
-// ladders are kept here, not in Extra.Ladders, so a simulator that predates credit listings, which would draw a chord
-// across the step and charge a custody fill's gas for a route, finds no ladder and quotes nothing.
+// follows a routed one. Where the front routes the whole side, as where the pool's cheap fill is off, those before it
+// are the sizes the pool's balance covers, which that swap pays from it. An amount strictly between the point before
+// From and the one at it is not quoted. The ladders are kept here, not in Extra.Ladders, so a simulator that predates
+// credit listings, which would draw a chord across the step and charge a custody fill's gas for a route, finds no
+// ladder and quotes nothing.
 type Credit struct {
 	Ladders [2][]Point `json:"l"`
-	// From is, per direction, the index of its ladder's first routed point; the ladder's length where none routes.
+	// From is, per direction, the index of its ladder's first point charged a lender's figure: the first the front routes
+	// or, on a side it routes whole, the first the pool's balance does not cover; the ladder's length where none is.
 	From [2]int `json:"from"`
-	// Gas is, per direction, a fill's gas inside the custody ([0]) and on the credit route ([1]). A route figure may be
-	// 0 only on a direction with no routed point.
+	// Gas is, per direction, a fill's gas inside the custody ([0]), gasOwnRoute where the pool's own swap pays it, and on
+	// the credit route through a lender ([1]). That may be 0 only on a direction with no point from From on.
 	Gas [2][2]int64 `json:"gas"`
 	// Limit is, per direction, a gas limit a route fill fits, 0 or nil where none is stated.
 	Limit *[2]int64 `json:"limit,omitempty"`

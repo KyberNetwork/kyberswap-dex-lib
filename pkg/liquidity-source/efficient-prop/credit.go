@@ -201,8 +201,8 @@ func routable(views [][]byte, base, quote uint8) (gas int64) {
 	return gas
 }
 
-// endSizes are the sizes a credit listing's side is asked beside its grid, from its last ladder (run, its first routed
-// point at from) and its pool's balance of the token it pays. No read says where the part its pool fills from its own
+// endSizes are the sizes a credit listing's side is asked beside its grid, from its last ladder (run, split at from,
+// Credit.From) and its pool's balance of the token it pays. No read says where the part its pool fills from its own
 // tokens ends: at the input that pays the balance, or before it where a bucket, a cap or a fee owed bounds it. The
 // sizes are 1/256 under the input that pays the balance at the last own point's price, and 1/256 over the one that pays
 // it at the first routed point's, which has the route's fee in it. Where the front routes a size under the input the

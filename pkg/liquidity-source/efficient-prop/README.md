@@ -287,42 +287,62 @@ Two execution routes are supported, selected per listing at refresh time:
 
 Quotes come from the door's `quote`, which answers the gross output the front's fill pays.
 
-**Gas.** A quote carries one of three fixed figures, by what pays the fill. Each figure is set under the least first
+**Gas.** A quote carries one of four fixed figures, by what pays the fill. Each figure is set under the least first
 fill in a fresh block measured of its class, so a slightly cheaper build of the front or the pool needs no change here.
 A fill can cost more:
 
 | What pays the fill | Charged | Least measured | Up to |
 |---|---|---|---|
-| the pool's own tokens | 112,000 | 112,523 | 75,698 more |
+| the pool's own tokens, straight | 112,000 | 112,523 | 75,698 more |
+| the pool's own tokens, by way of the pool's own swap: a size its balance covers, on a side the front routes whole, as where its cheap fill is off | 230,000 | 232,581 | 142,441 more, or 990,404 near their end at a pool that borrows on Venus |
 | its lender (a credit route), Venus (`venueInfo` kind 2, a cToken market) | 1,100,000 | 1,355,579 | 1,146,263 more |
 | its lender, of any other kind | 440,000 | 443,192 (Morpho Blue) | 213,120 more (Morpho Blue) |
 
 A new pool, pair, price source, chain or lender asks for no figure of its own: a lender without one is charged 440,000.
 Where a route may draw on several lenders of the pair the front picks one at the fill, and the least of their figures is
-charged.
+charged. The front answers alike, as routed, for a size the pool's own swap pays from its own tokens and for one it pays
+through a lender. While the pool is neither paused nor stopped by a safety hook (tripped or used up), that swap neither
+borrows nor repays for a size its own tokens cover, though near their end, within the pool's price band (1 % on the
+pools measured), it reads its lender. So on a side the front routes whole, a size the pool's balance covers is charged
+the second figure and any larger one its lender's. On a side the pool pays straight in part, every routed size is
+charged its lender's: where that part ends short of the balance, the same bucket or cap holds the pool's own swap, or
+the rest is tokens it does not spend, and it borrows.
 
 - **What was measured** (`gas_test.go` holds the extremes): what a fill adds to its transaction's receipt, that is the
   adapter call frame's gas less the refund the fill earns through Kyber's executor, which keeps one base unit of each
   token it has routed; the first fill of its pool and of its lender in the block, to a receiver that holds some of the
   token already, on forks of Ethereum (blocks 26685400 and 26685860, wstETH/WETH on Morpho Blue) and of BNB Chain (block
   140838285, USDT/USDC on Venus). No fill was measured on Base, Arbitrum One or Robinhood Chain: in the contracts' own
-  tests the same kind of fill costs 7,000 to 8,000 more gas on the build those chains run.
+  tests a fill on a price print costs 7,000 to 8,000 more gas on the build those chains run, and one on a maker's word
+  alone was not compared.
 - **The least fills.** From the pool's own tokens, 112,523: a listing with no credit mode, on a stored price, a fill
   that takes all the pool holds of the output. Through Morpho Blue, 443,192: a pool that owes nothing, a fill that takes
   all its collateral back, which the lender pays to the taker itself. Through Venus, 1,355,579: a pool that owes nothing
   and can borrow in one direction only, a fill that takes all its collateral back.
+- **By way of the pool's own swap**, measured in simulated blocks on the pools of the two chains, their cheap fill
+  switched off: on Ethereum's wstETH/WETH pool (block 26694768) 276,649 with wstETH in and 277,550 with WETH in; on BNB
+  Chain's USDT/USDC pool (block 141069933) 239,280 with USDC in and 245,830 with USDT in, and 232,581 as the least, once
+  its cap a swap and the proxy in front of USDC are taken away. That swap reads the pool's price feed, which takes
+  88,818 gas where wstETH is priced by way of stETH and 47,608 for two plain feeds: the two pools differ by less than
+  that. The dearest took all the pool held of the output: 372,441 on the fork of Ethereum at block 26685400, to a
+  receiver that held none of it, and 1,220,404 on BNB Chain, where the swap read Venus.
 - **What can cost less than its figure.** A route after another that touched its lender in the same block, 413,324 on
-  Morpho Blue; and a routed size the pool pays from its own tokens, 276,367, which the front routes only where the
-  pool's cheap fill is switched off.
+  Morpho Blue. At the second figure, a pool that reads a lighter price feed than two plain ones, or none, having no
+  price band: no such pool was measured.
 - **What a figure leaves out.** Safety hooks: with one to three of them a fill from the pool's own tokens cost 295,458
   to 530,131, and with three a route through Morpho Blue 608,418 to 823,030. A fee door: 50,124 to 50,396 more, on
-  either kind of fill. A tokenized stock: its asset module's checks and its token's own transfer, which were not measured.
+  a fill straight from the pool's own tokens and on one through a lender. A tokenized stock: its asset module's checks
+  and its token's own transfer, which were not measured. At the second figure, a size the lender pays all the same, at
+  its lender's cost: any that a pool with a debt still fills while it is paused or stopped by a safety hook, and one
+  that reaches into tokens the pool holds and does not spend (fees it owes, an idle floor, tokens sent to it outside a
+  swap).
 - **Gas limits.** Set no limit from these figures: each call forwards at most 63/64 of the gas left, and a refund comes
-  after the fill. The dearest fills took, before refunds, 190,498 from a pool's own tokens (532,931 with three safety
-  hooks) and 2,315,263 on a credit route. Every size of a listing with a credit mode carries a limit,
-  `SwapInfo.GasLimit`, of 3,500,000, that route and half of it: a size quoted inside the custody too, since the front
-  classes a fill as it lands, and sends it through the route where another fill has taken the custody since. The limit
-  was measured on Morpho Blue and Venus, on pools with one lender a direction.
+  after the fill. The dearest fills took, before refunds, 190,498 straight from a pool's own tokens (532,931 with three
+  safety hooks), 380,041 from them by way of the pool's own swap (1,228,021 where it read Venus) and 2,315,263 through a
+  lender. Every size of a listing with a credit mode carries a limit, `SwapInfo.GasLimit`, of 3,500,000, that route and
+  half of it: a size quoted inside the custody too, since the front classes a fill as it lands, and sends it through the
+  route where another fill has taken the custody since. The limit was measured on Morpho Blue and Venus, on pools with
+  one lender a direction.
 
 ## Ethereum
 
@@ -403,7 +423,8 @@ How a size is classed and quoted:
   samples on the storage chains (Base, Arbitrum One, Robinhood Chain), whose fronts have the same credit route and
   entries. A side's ladder is its custody points, then its routed points, and the simulator quotes nothing strictly
   between the two (`ErrCreditStep`). A routed size that pays less than the last custody point, its pool's fee taken, is
-  no point, nor is a size of one class in one sample and of the other in another.
+  no point, nor is a size of one class in one sample and of the other in another. Where the front routes a whole side,
+  as where the pool's cheap fill is off, the custody points are those the pool's balance covers.
 - No read says where the custody's part ends, so from its second refresh on a side is asked 1/256 under the input that
   pays the pool's balance and 1/256 over it. Where the front routes a size the balance would pay (a bucket, a cap or a
   fee owed ends the part sooner), the sizes are about the middle of the two points, and the gap halves at each refresh,

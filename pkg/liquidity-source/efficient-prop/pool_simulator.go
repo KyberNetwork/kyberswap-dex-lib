@@ -30,10 +30,10 @@ type PoolSimulator struct {
 	staticExtra StaticExtra
 	tipCapWei   uint64
 	// gas is each direction's (0: token0 in, 1: token1 in), as the tracker decided it (Extra.Gas); on a listing with a
-	// credit mode, its fills' inside the custody (Credit)
+	// credit mode, that of the fills its pool's own tokens pay (Credit)
 	gas [2]int64
-	// credit is whether the listing has a credit mode (Extra.Credit): a fill at or past its ladder's first routed point
-	// is a route, charged routeGas and paid past the custody, and a fill in either direction ends both, since a fill
+	// credit is whether the listing has a credit mode (Extra.Credit): a fill at or past its ladder's point From is a
+	// route through a lender, charged routeGas and paid past the custody, and one in either direction ends both, since it
 	// moves the custody and a route the pool's debt, which every later quote of either side reads. Its pool's other
 	// listings are out of the route with it: the source takes one swap a route (valueobject.SingleSwapSourceSet)
 	credit   bool
@@ -60,10 +60,11 @@ var (
 	_ = pool.RegisterUseSwapLimit(DexType)
 )
 
-// SwapInfo is a fill's class when it was quoted: whether it is a credit route, and on a listing with a credit mode the
-// gas limit a route fill fits. The front classes the fill again as it lands, so a size quoted inside the custody
-// carries that limit too. The limit is not the charge: Gas is the least fill's of the class quoted, which a route may
-// spend several times, and GasLimit covers the dearest.
+// SwapInfo is a fill's class when it was quoted: whether it is a route charged its lender's figure (one the pool's own
+// swap pays from its balance is not, though the front routes it), and on a listing with a credit mode the gas limit a
+// route fill fits. The front classes the fill again as it lands, so a size quoted inside the custody carries that limit
+// too. The limit is not the charge: Gas is the least fill's of the class quoted, which a route may spend several times,
+// and GasLimit covers the dearest.
 type SwapInfo struct {
 	Routed   bool  `json:"routed,omitempty"`
 	GasLimit int64 `json:"gasLimit,omitempty"`

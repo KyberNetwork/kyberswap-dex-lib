@@ -543,13 +543,21 @@ func (t *PoolTracker) GetNewPoolState(
 		}
 		if plan != nil {
 			route := routable(h.lenderViews, v.BaseIndex, v.QuoteIndex)
-			if route == 0 {
-				for dir, l := range extra.Ladders {
+			gas := [2][2]int64{{gasCustody, route}, {gasCustody, route}}
+			for dir, l := range extra.Ladders {
+				if route == 0 {
 					extra.Ladders[dir] = l[:from[dir]]
+				} else if from[dir] == 0 {
+					// routed whole, as where the pool's cheap fill is off: its own swap still pays what its balance covers
+					// from it, and borrows for none of that
+					gas[dir][0] = gasOwnRoute
+					for from[dir] < len(l) && l[from[dir]][1].ToBig().Cmp(reserves[1-dir]) <= 0 {
+						from[dir]++
+					}
 				}
 			}
 			extra.Credit = &Credit{Ladders: extra.Ladders, From: from, Limit: &[2]int64{gasLimitRoute, gasLimitRoute},
-				Gas: [2][2]int64{{gasCustody, route}, {gasCustody, route}}}
+				Gas: gas}
 			// a credit listing's ladders ride in Credit alone: a simulator that predates it quotes none
 			extra.Ladders = [2][]Point{}
 		}
