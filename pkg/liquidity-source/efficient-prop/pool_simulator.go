@@ -46,8 +46,7 @@ type PoolSimulator struct {
 	// seconds after its quote.
 	validUntil uint64
 	allowance  uint64
-	// validUntilMs and allowanceMs are the same in milliseconds (Extra.ValidUntilMs, AllowanceMs) where the state has
-	// them, else zero: validAt then reads the second figures.
+	// validUntilMs and allowanceMs are Extra's ValidUntilMs and AllowanceMs, zero on a front read at the head
 	validUntilMs uint64
 	allowanceMs  uint64
 	staleCheck   bool
@@ -203,7 +202,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 	grossBig := grossOut.ToBig()
 	if limit := params.Limit; limit != nil && !routed {
-		if l := limit.GetLimit(s.limitKey(out)); l == nil || grossBig.Cmp(l) > 0 {
+		// nil: the limit names no room for the token, as a one-swap limiter does until its swap is done
+		if l := limit.GetLimit(s.limitKey(out)); l != nil && grossBig.Cmp(l) > 0 {
 			return nil, pool.ErrNotEnoughInventory
 		}
 	}
@@ -255,8 +255,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-// validAt reports whether a fill quoted in unix second now, landing within the allowance, lands within the sampled
-// window, where the sampled word certainly stands.
+// validAt reports whether route finding quotes the state in unix second now (Extra.validAt).
 func (s *PoolSimulator) validAt(now uint64) bool {
 	return s.validAtMs(now * 1000)
 }
