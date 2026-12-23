@@ -339,7 +339,10 @@ adapter fills both; the gas differs several times over, so each size is charged 
   1 and 6 of their flags), since a route draws on no other. A new pool, or a lender of any kind, needs no entry.
 - **Quoted inside the custody alone**, its routed sizes left out: a listing whose pool has no such lender, or one that
   is Moolah's (kind 3, Lista), which gives no loan under a least size, so a route that borrows less reverts after a good
-  quote; and one whose lenders are not known, being more than 8, or an answer not its layout to the byte.
+  quote; one with two such lenders on one of the pool's pair ids that both give new loans (bit 2 of their flags), as the
+  front refuses a stretch of sizes where it changes from one to the other; and one whose lenders are not known, being
+  more than 8, or an answer not its layout to the byte. An operator who keeps the second lender's lend switch off until
+  it is needed keeps the credit route quoted.
 - **Credit mode 3** also routes what the custody holds, at a fraction of a route's gas, and is not quoted.
 
 How a size is classed and quoted:

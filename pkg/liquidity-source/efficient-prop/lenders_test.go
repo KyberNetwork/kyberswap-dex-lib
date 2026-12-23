@@ -146,6 +146,33 @@ func TestLendersOfLaunchedPools(t *testing.T) {
 	assert.False(t, routable(bnb, 0, 2), "no lender of a pair the pool does not borrow for")
 }
 
+// Where two lenders on one of the pool's pair ids may both give new loans, the front changes lender between two sizes it
+// fills and refuses a stretch of them, which no sample shows: no routed size is quoted. One that may only be repaid
+// beside it, or one for each direction, each on a pair id of its own, leaves the route quoted.
+func TestTwoLendersThatMayLendOnOnePairIDAreNotRouted(t *testing.T) {
+	const live, lends, fenced = 1 << 0, 1 << 2, 1 << 1
+	lender := func(pairID, coll, debt, kind, flags uint8) []byte {
+		return packOut(fakePoolABI, "venueInfo", common.HexToAddress("0xacc0"), pairID, coll, debt, kind, flags,
+			uint32(7), uint8(0), big.NewInt(1e18), uint64(9e17))
+	}
+	morpho := lender(0, 0, 1, 0, live|lends)
+	for _, c := range []struct {
+		name   string
+		second []byte
+		want   bool
+	}{
+		{"both may lend", lender(0, 0, 1, 2, live|lends), false},
+		{"the second may not", lender(0, 0, 1, 2, live), true},
+		{"one for each direction", lender(1, 1, 0, 2, live|lends), true},
+		{"the second fenced", lender(0, 0, 1, 2, live|lends|fenced), true},
+		{"the second retired", lender(0, 0, 1, 2, lends), true},
+	} {
+		count := packOut(fakePoolABI, "venueCount", big.NewInt(2))
+		assert.Equal(t, c.want, routable([][]byte{count, morpho, c.second}, 0, 1), c.name)
+		assert.Equal(t, c.want, routable([][]byte{count, c.second, morpho}, 0, 1), "%s, the other way round", c.name)
+	}
+}
+
 // A pool's owner can add a lender at any time, so every refresh asks the pool again.
 func TestALenderAddedIsSeenAtTheNextRefresh(t *testing.T) {
 	for kind, rig := range hookRigs {
