@@ -53,14 +53,13 @@ type Config struct {
 	// InclusionAllowance is the time a routed fill takes to land, seconds: route finding quotes a listing only where a
 	// fill landing that much later still finds its word standing. Under 30, the longest a word stands. Zero: 1 s on a
 	// chain read at the head whose blocks are under a second apart (Base, Arbitrum One, Robinhood Chain), 3 s on any
-	// other (README, Config); on a front read through /state (Front.Titan), the chain's allowance before its target
-	// block's time (InclusionAllowanceMs). Refused on BNB Chain, whose block is under a second.
+	// other (README, Config); on a front read through /state (Front.Titan), the chain's allowance
+	// (InclusionAllowanceMs). Refused on BNB Chain, whose block is under a second.
 	InclusionAllowance uint64 `json:"inclusionAllowance,omitempty"`
 	// InclusionAllowanceMs is the same on a builder chain in milliseconds, which it takes in place of
-	// InclusionAllowance: how long before a state's target block a route quoted from it must reach the block's
-	// builder. Zero: InclusionAllowance where that is set, else the chain's (1,000 on Ethereum, 100 on BNB Chain). It
-	// must be under the chain's block time, or no state is ever quoted, and at least the chain's least (1,000 on
-	// Ethereum, 50 on BNB Chain); set on any other chain, it is refused.
+	// InclusionAllowance: it is taken off the 10 s past its block that a state is quoted for. Zero: InclusionAllowance
+	// where that is set, else the chain's (1,000 on Ethereum, 100 on BNB Chain). It must be under the chain's block
+	// time and at least the chain's least (1,000 on Ethereum, 50 on BNB Chain); set on any other chain, it is refused.
 	InclusionAllowanceMs uint64 `json:"inclusionAllowanceMs,omitempty"`
 }
 
@@ -168,8 +167,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("%w: inclusionAllowance and inclusionAllowanceMs are both set", ErrInvalidConfig)
 		}
 		if a := c.builderAllowanceMs(); a >= clk.blockMs {
-			return fmt.Errorf("%w: an inclusion allowance of %d ms is not under chain %d's %d ms block: no state "+
-				"would ever be quoted", ErrInvalidConfig, a, c.ChainID, clk.blockMs)
+			return fmt.Errorf("%w: an inclusion allowance of %d ms is not under chain %d's %d ms block",
+				ErrInvalidConfig, a, c.ChainID, clk.blockMs)
 		} else if a < clk.minAllowanceMs {
 			return fmt.Errorf("%w: an inclusion allowance of %d ms is under chain %d's least, %d ms",
 				ErrInvalidConfig, a, c.ChainID, clk.minAllowanceMs)

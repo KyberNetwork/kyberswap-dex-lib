@@ -42,12 +42,10 @@ type PoolTracker struct {
 	streams map[string][]*club48.Stream
 	// now is the wall clock the schedule of a front read through /state runs on, and its failed urls' log
 	now func() time.Time
-	// warn logs a /state url's failure (stateFailed), warned when each url's was last logged; windowWarn logs a
-	// front's state whose window was already over when read (warnEmptyWindow), under the same lock
-	warn       func(url string, err error)
-	windowWarn func(front string, overMs uint64)
-	warnMu     sync.Mutex
-	warned     map[string]time.Time
+	// warn logs a /state url's failure (stateFailed), warned when each url's was last logged
+	warn   func(url string, err error)
+	warnMu sync.Mutex
+	warned map[string]time.Time
 	// hashes are the code hashes the fronts and their door factories answer, read once
 	hashes *codeHashes
 	// feeDoors caches validated fee-door factory codehashes and opened per-listing fee doors
@@ -106,10 +104,6 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 			logger.WithFields(logger.Fields{"dexId": cfg.dexID(), "url": url, "error": err.Error()}).
 				Warn("efficient-prop: /state url failed")
 		}
-	}
-	t.windowWarn = func(front string, overMs uint64) {
-		logger.WithFields(logger.Fields{"dexId": cfg.dexID(), "front": front, "overMs": overMs}).
-			Warn("efficient-prop: a /state answer came after its quotable window, or this host's clock is ahead: nothing quoted from it")
 	}
 	for _, f := range cfg.Fronts {
 		if !f.builder() {
@@ -195,7 +189,7 @@ func (t *PoolTracker) stateFailed(url string, err error) {
 func (t *PoolTracker) stateLater(url string, desk common.Address, number *big.Int, next uint64) {
 	if t.warnDue("later "+url) && t.warn != nil {
 		t.warn(url, fmt.Errorf("it writes desk contract %s for block %s, past the node's next, %d, which no url covers: "+
-			"a listing of the desk is not quoted", desk, number, next))
+			"a listing of the desk is not read", desk, number, next))
 	}
 }
 
@@ -212,17 +206,6 @@ func (t *PoolTracker) warnDue(key string) bool {
 	}
 	t.warned[key] = now
 	return true
-}
-
-// warnEmptyWindow logs, once every stateWarnEvery at most per front, a state of front read through /state whose
-// window was over when it was read, by overMs: its target block was too close for a route to reach the builder the
-// allowance ahead of it, so route finding quotes nothing from it. On a chain whose blocks are under a second apart,
-// a window that is always over means the /state answers come too late for the allowance, and the chain is never
-// quoted.
-func (t *PoolTracker) warnEmptyWindow(front string, overMs uint64) {
-	if t.warnDue("window "+front) && t.windowWarn != nil {
-		t.windowWarn(front, overMs)
-	}
 }
 
 // urlInText is a url as an error's text names it: a scheme, then everything up to a space or a quote.
@@ -309,14 +292,15 @@ var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
 // print, holds the price contract it reads now. Every call the state is made of, the head read included, is pinned to
 // the head's block and runs in the answer's target block (its number and second, as block overrides) on that answer's
 // overrides of the quote contract and the listing's bound price contracts alone; the front's storage reads stay plain
-// reads at the head, since a desk's update writes only those contracts. A listing is quoted only where the answer's
+// reads at the head, since a desk's update writes only those contracts. A listing is sampled only where the answer's
 // block is the head's next (on Ethereum its slot the head's slot plus one, its second the head's plus 12 s; on BNB
 // Chain its slot, where it names one, that block's number, its time the head's milliseconds plus 450 ms), and the
 // front's clock is either the block's second (SEAL) or BNB Chain's BEP-706 millisecond precompile (mode 3, placed via
 // eth_call block override prevRandao and verified at the head and in each overridden block); a listing bound to a
-// guarded entry is not quoted there. The window
-// is that block, a second later too on BNB Chain where the block comes late, and the next block where the listing and
-// the word both carry and the update is the target block's own (builderWindow). Every other rule above holds there.
+// guarded entry is not quoted there. The window is that block, a second later too on BNB Chain where the block comes
+// late, and the next block where the listing and the word both carry and the update is the target block's own
+// (builderWindow). Where no answer is such, the state held stands to its end (Extra.validAt) unless the head stops the
+// listing. Every other rule above holds there.
 func (t *PoolTracker) GetNewPoolState(
 	ctx context.Context,
 	p entity.Pool,
@@ -441,6 +425,15 @@ func (t *PoolTracker) GetNewPoolState(
 			h.msOK)
 		if !mapped {
 			o0 = override{}
+		}
+	}
+	// no answer holds the listing's update for the next block yet, and nothing at the head stops it: the state held
+	// stands for as long as route finding quotes it, so the listing isn't dark from each new head to its maker's next word
+	if builder && !mapped && !extra.Idle && h.deskLive && v.Flags&flagsDark == 0 {
+		var held Extra
+		if json.Unmarshal([]byte(p.Extra), &held) == nil && held.standsAt(uint64(t.now().UnixMilli())) {
+			p.Extra, err = t.readNow(p.Extra)
+			return p, err
 		}
 	}
 	// nothing fills under the listing's dark flags (the controls' verdict among them), and its view is read only where
@@ -573,8 +566,7 @@ func (t *PoolTracker) GetNewPoolState(
 			if extra.ValidUntil == 0 || until < extra.ValidUntil {
 				extra.ValidUntil = until
 			}
-			// on a front read through /state, the same end in milliseconds, the allowance not taken off (the time of
-			// the block a fill lands in)
+			// on a front read through /state, its block's time in milliseconds, the allowance not taken off
 			if builder {
 				untilMs := w.endMs[dir]
 				if caps[dir] != 0 {
@@ -584,13 +576,6 @@ func (t *PoolTracker) GetNewPoolState(
 					extra.ValidUntilMs = untilMs
 				}
 			}
-		}
-	}
-
-	// on a chain whose blocks are under a second apart, a state whose window is over as it is read is logged
-	if builder && extra.ValidUntilMs != 0 && t.cfg.clock().blockMs < 1000 {
-		if nowMs := uint64(t.now().UnixMilli()); nowMs+extra.AllowanceMs > extra.ValidUntilMs {
-			t.warnEmptyWindow(staticExtra.Front, nowMs+extra.AllowanceMs-extra.ValidUntilMs)
 		}
 	}
 
@@ -665,20 +650,17 @@ func (t *PoolTracker) readNow(extra string) (string, error) {
 }
 
 // NextUpdateAt asks for the next refresh refreshEvery after the state's block time, or after its read (Extra.ReadAt)
-// where that is later: a desk re-posts its word every few seconds, and the side's board moves with every fill, which the logs the parser maps (EventParser) bring
-// sooner where the service follows them. So no state is asked to stand past its ValidUntil but one whose word ends in
-// its own block's second, which route finding never quotes (it stops the inclusion allowance before ValidUntil); asking
-// for that state's refresh at once would repeat the same block's read.
+// where that is later: a desk re-posts its word every few seconds, and the side's board moves with every fill, which
+// the logs the parser maps (EventParser) bring sooner where the service follows them. So no state is asked to stand
+// past its ValidUntil but one whose word ends in its own block's second, which route finding never quotes (it stops the
+// inclusion allowance before ValidUntil); asking for that state's refresh at once would repeat the same block's read.
 //
 // A state read through /state (Extra.Builder) holds a target block whose second is ahead of the wall clock, and a new
-// answer, a higher block, comes with each block: its refresh is asked for refreshEvery from its read (Extra.ReadAt),
-// or at its ValidUntil where that is sooner (at once where that had passed), so a new answer is quoted within a second
-// of its publication and no state stands past its block. The answer is the state's own, whenever it is asked for: the
-// refresh falls due whether the service asks once, after a refresh, or again and again of the state it holds. On a
-// chain whose blocks are under a second apart (BNB Chain), where
-// a second is two blocks and more, a state that is not idle is asked for at once: its block is gone within the second,
-// and the front's shared /state fetch and head probe (builderClock.shareWindow) bound what that asks of the urls and
-// the node.
+// answer, a higher block, comes with each block: its refresh is asked for refreshEvery from its read (Extra.ReadAt), so
+// a new answer is quoted within a second of its publication. On a chain whose blocks are under a second apart (BNB
+// Chain), where a second is two blocks and more, a state that is not idle is asked for at once: its block is gone
+// within the second, and the front's shared /state fetch and head probe (builderClock.shareWindow) bound what that asks
+// of the urls and the node.
 //
 // The read counts where the head's second is behind it: in the last second of a two-second block, on a chain that makes a
 // block only when a transaction comes, or at a node that is behind. Counted from the block's second alone, the refresh
@@ -698,11 +680,7 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 		if !e.Idle && t.cfg.clock().blockMs < 1000 {
 			return e.ReadAt
 		}
-		next := e.ReadAt + int64(every/time.Second)
-		if e.ValidUntil != 0 && int64(e.ValidUntil) < next {
-			next = max(e.ReadAt, int64(e.ValidUntil))
-		}
-		return next
+		return e.ReadAt + int64(every/time.Second)
 	}
 	from := p.Timestamp
 	if err == nil {

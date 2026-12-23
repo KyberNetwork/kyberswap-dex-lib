@@ -762,6 +762,8 @@ type headRead struct {
 	// msOK: on a chain with BEP-706's millisecond precompile (builderClock.msPrecompile), 0x70 answered consistently at
 	// the head and in the target block's override (either empty pre-BEP-706 or the exact targetMs placed via prevRandao)
 	msOK bool
+	// deskLive is whether the listing's desk is live at the head (listingSlots.live)
+	deskLive bool
 	// headSec is the head's second as the facts read it (0: not read), and entries the entries of the listing's
 	// source ids read with them (builderFacts.entries)
 	headSec uint64
@@ -947,11 +949,11 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 // one (its second the head's plus slotSeconds), on a chain with no beacon slot its slot, where it names one, is that
 // block's number (the block's time is then the head's milliseconds plus one block), the node ran the read in that
 // block, the desk and its slots are the ones the head named, and a carried update's word carries (carries). An answer
-// for a later slot quotes nothing: the one for the head's next slot is still to come, or that slot was missed. After a
-// missed slot nothing is quoted until the block the answer names: a late block of the slot missed, which neither the
-// node nor the /state url has seen, would make a fill sent on that answer revert. Where no answer is such, the read
-// runs at the head with no override, for the reserves alone, and o is zero. A node that refuses a read fails the
-// refresh, and so does a fetch no /state url answers.
+// for a later slot is not read: the one for the head's next slot is still to come, or that slot was missed. After a
+// missed slot nothing new is read until the block the answer names: a late block of the slot missed, which neither the
+// node nor the /state url has seen, would make a fill sent on that answer revert. Where no answer is such, h is the
+// head's facts and o is zero: GetNewPoolState keeps the state it finds, or empties it where the facts stop the listing.
+// A node that refuses a read fails the refresh, and so does a fetch no /state url answers.
 func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Pool, se StaticExtra,
 	tokens [2]common.Address, maxIn *big.Int, due uint64, skipHeld bool) (h headRead, o override, mapped bool,
 	err error) {
@@ -1032,6 +1034,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	h.multicall = &multicall
 	h.ce = ce
 	h.entries = bf.entries
+	h.deskLive = bf.slots.live()
 	if bf.headTime != nil && bf.headTime.IsUint64() {
 		h.headSec = bf.headTime.Uint64()
 	}
@@ -1053,8 +1056,8 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 		h.held = held
 		return h, o, false, nil
 	}
-	// no answer covers the listing's update for the head's next block: nothing of it is quoted this refresh, and its
-	// state is what the head's facts say (its doorView and the front's clock at the head), with no read of its own
+	// no answer covers the listing's update for the head's next block: nothing of it is sampled this refresh, and h is
+	// what the head's facts say (its doorView and the front's clock at the head), with no read of its own
 	if !hp.ahead && h.headSec != 0 && bf.clockOK {
 		h.view, h.clock, h.msOK = bf.at, bf.clock, bf.msOK
 		h.result = make([]bool, headReads)
@@ -1394,27 +1397,28 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		eth.DefaultBatchRetry); err != nil {
 		return nil, false, err
 	}
-	if facts[0].Error == nil {
-		if r, err := unpackTry(factsRaw, len(factCalls)); err == nil {
-			bf.headTime = unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", r[0])
-			bf.slots, bf.slotted = slotsOf(rule, front, b, named, holder, r[1])
-			bf.clock, bf.clockOK = clockOf(r[2])
-			if len(r) > 3 {
-				bf.setPrecompile(r[3], hdMs)
-			}
+	// a read the node refused is no fact of the head: the refresh fails, and the next one asks again
+	if k := slices.IndexFunc(facts, refusedRead); k >= 0 {
+		return nil, false, facts[k].Error
+	}
+	if r, err := unpackTry(factsRaw, len(factCalls)); err == nil {
+		bf.headTime = unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", r[0])
+		bf.slots, bf.slotted = slotsOf(rule, front, b, named, holder, r[1])
+		bf.clock, bf.clockOK = clockOf(r[2])
+		if len(r) > 3 {
+			bf.setPrecompile(r[3], hdMs)
 		}
 	}
 	if bf.slotted && guarded {
-		bf.slots.setDeskWords(facts[3:], deskWord, headQuote, headFirm)
+		bf.slots.setDeskWords(deskWord, headQuote, headFirm)
 	}
-	if facts[1].Error == nil && len(ids) == common.HashLength {
+	if len(ids) == common.HashLength {
 		bf.ids = new(big.Int).SetBytes(ids)
 	}
-	if facts[2].Error == nil && len(live) == common.HashLength {
+	if len(live) == common.HashLength {
 		bf.live = new(big.Int).SetBytes(live)
 	}
-	// a word the node refused is no fact of the head: the next refresh at it asks again
-	return bf, cacheable && !slices.ContainsFunc(facts, refusedRead), nil
+	return bf, cacheable, nil
 }
 
 // refusedRead is whether the node answered a batch's element with an error.
@@ -1503,7 +1507,7 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 		bf.setPrecompile(rets[msAt], bf.headMs)
 	}
 	if bf.slotted && guarded {
-		bf.slots.setDeskWords(batch[1:], deskWord, headQuote, headFirm)
+		bf.slots.setDeskWords(deskWord, headQuote, headFirm)
 	}
 	bf.ids, bf.live = new(big.Int).SetBytes(got[0][:]), new(big.Int).SetBytes(got[1][:])
 	bf.entries = map[uint32]*big.Int{}
@@ -1513,16 +1517,15 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 	return true, nil
 }
 
-// setDeskWords sets the slots' desk word, the head's quote word and its firm word, each where its read (reads, in
-// that order) answered a word.
-func (l *listingSlots) setDeskWords(reads []rpc.BatchElem, deskWord, headQuote, headFirm hexutil.Bytes) {
-	if reads[0].Error == nil && len(deskWord) == common.HashLength {
+// setDeskWords sets the slots' desk word, the head's quote word and its firm word, each where its read answered a word.
+func (l *listingSlots) setDeskWords(deskWord, headQuote, headFirm hexutil.Bytes) {
+	if len(deskWord) == common.HashLength {
 		l.deskWord, l.deskKnown = common.BytesToHash(deskWord), true
 	}
-	if reads[1].Error == nil && len(headQuote) == common.HashLength {
+	if len(headQuote) == common.HashLength {
 		l.headQuote, l.headKnown = common.BytesToHash(headQuote), true
 	}
-	if reads[2].Error == nil && len(headFirm) == common.HashLength {
+	if len(headFirm) == common.HashLength {
 		l.headFirm, l.headFirmKnown = common.BytesToHash(headFirm), true
 	}
 }
@@ -1595,7 +1598,7 @@ func carryLife(scopes uint8) bool {
 	return (scopes>>3)&1 == 1 && (scopes>>1)&3 != fenceNone
 }
 
-// lastSecond is the whole second a state valid to unix millisecond ms is valid to (Extra.ValidUntil), as a reader of
+// lastSecond is the whole second a state good to unix millisecond ms is good to (Extra.ValidUntil), as a reader of
 // the state that predates ValidUntilMs takes it: valid while the second it reads the time in is at most it. On
 // Ethereum ms falls on a whole second (a block's beacon second less a whole-second allowance), and it is that second,
 // as before ValidUntilMs. On a chain whose blocks fall within seconds (BNB Chain) it is the last second wholly at or
@@ -1611,20 +1614,21 @@ func (clk builderClock) lastSecond(ms uint64) uint64 {
 	return (ms+1)/1000 - 1
 }
 
-// builderWindow is the window of a listing read through /state, whose state is good for the answer's target block
-// alone (the pinned sample s, which ran there, at targetMs): each direction is valid to that block's time, ms, and in
-// whole seconds to that time less the inclusion allowance (allowanceMs), the last second a route finding quotes it may
-// be built and still reach the block's builder (lastSecond). On a chain with no beacon slot (BNB Chain) the target block's time is
-// the head's plus one block, and a block may come late: the same block is sampled a second later too (o's second plus
-// one), each size keeping its lower output, so a word whose life ends there is not quoted. Where the listing and the
-// word both carry (carries), a fill may still read the word in the next block under the same slots: that block is
-// sampled too, one block later (clk.blockMs), each size keeping its lower output, and the state is valid to that
-// block's time. Where that sample is not read, or refuses every size of a direction (a word whose life ends before
-// that block), the direction keeps the target block's outputs, valid to that block's (cap, keep). An update already
-// carried into the target block (carried: stamped with the block before it) is read in no later block, so its window
-// is the target block alone. No other moment needs a sample: a fill lands only in those blocks, and the front's clock
-// (the block's second, SEAL, or BNB Chain's BEP-706 millisecond precompile placed via prevRandao — at targetMs, at
-// (o.time+1)*1000+999 covering the whole late second, and at nextMs) reads that sample's moment.
+// builderWindow is the window of a listing read through /state, whose word fills in the answer's target block alone
+// (the pinned sample s, which ran there, at targetMs): each direction ends at that block's time, ms, and in whole
+// seconds at that time less the inclusion allowance (allowanceMs, lastSecond). Route finding quotes it for maxAge past
+// that end (Extra.validAt): a fill in a later block reads the word the maker wrote for that one. On a chain with no
+// beacon slot (BNB Chain) the target block's time is the head's plus one block, and a block may come late: the same
+// block is sampled a second later too (o's second plus one), each size keeping its lower output, so a word whose life
+// ends there is not quoted. Where the listing and the word both carry (carries), a fill may still read the word in the
+// next block under the same slots: that block is sampled too, one block later (clk.blockMs), each size keeping its
+// lower output, and the direction ends at that block's time. Where that sample is not read, or refuses every size of a
+// direction (a word whose life ends before that block), the direction keeps the target block's outputs and its end
+// (cap, keep). An update already carried into the target block (carried: stamped with the block before it) is read in
+// no later block, so its window is the target block alone. No other moment needs a sample: the word fills only in
+// those blocks, and the front's clock (the block's second, SEAL, or BNB Chain's BEP-706 millisecond precompile placed
+// via prevRandao, at targetMs, at (o.time+1)*1000+999 covering the whole late second, and at nextMs) reads that
+// sample's moment.
 func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowanceMs, targetMs uint64,
 	carried bool) (w window) {
 	end := uint64(0)

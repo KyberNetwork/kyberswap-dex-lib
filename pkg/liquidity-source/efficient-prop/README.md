@@ -196,23 +196,24 @@ pinned to that block:
   reached, where the route's own amounts would not. A listing with a credit mode takes one fill a route in all, since
   a fill moves the custody and the debt its route reads.
 - **One swap a route on the source** (`valueobject.SingleSwapSourceSet`), so a route never fills two listings of one
-  pool.
-- `StaleCheck`: route finding refuses a ladder older than 10 s and stops `inclusionAllowance` seconds before the
-  ladder's `validUntil`, never past the word's end. It goes by its own host's clock: one that runs behind the chain by
-  more than the allowance quotes for blocks already built, and one that runs ahead quotes for less time. On BNB Chain,
-  where the allowance is 100 ms, keep the hosts' clocks within a few tens of milliseconds. With `StaleCheck` off, no
-  age gate applies.
+  pool. The rule counts this source alone: a maker's other doors (its maker door, the pair door, the block door) fill
+  the same listings, so a source that quotes one of them belongs in no route with this one.
+- **Other takers.** A fill that lands behind another taker's on the same side starts further down the side's levels. It
+  pays less than quoted, which the route's minimum output bounds, or reverts (`NotEnoughDepth`) at the taker's gas.
+- `StaleCheck`: route finding refuses a ladder older than 10 s. On a front read at the head it also stops
+  `inclusionAllowance` seconds before the ladder's `validUntil`, never past the word's end; on one read through `/state`
+  it stops the allowance before the 10 s are over (Ethereum, Validity). It goes by its own host's clock: one that runs
+  behind the chain by more than the allowance quotes past a word's end, and one that runs ahead quotes for less time.
+  With `StaleCheck` off, no age gate applies.
 
 ## Refresh
 
 - **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time, or after its read
-  (`readAt`) where that is later; on Ethereum a second after its read, or at `validUntil` where that is sooner, and at
-  once where that has passed, until a newer answer comes; on BNB Chain, whose second is two blocks and more, at once,
-  including a state still waiting for its block's update. It depends on the state alone, so it falls due whether it is
-  asked once or many times. What that asks of the urls and the node is bounded by the router's scheduler tick and by the
-  front's shared `/state` fetch and head probe (100 ms on BNB Chain). A listing not quoted for a standing reason (its
-  desk not approved, its tip cap, its credit mode, tied, its pool's version or compliance hook, not live) is
-  read every 5 s. A retired listing never fills again, and its `timestamp` stays its last live block's.
+  (`readAt`) where that is later; on Ethereum a second after its read; on BNB Chain, whose second is two blocks and
+  more, at once. It depends on the state alone, so it falls due whether it is asked once or many times. What that asks
+  of the urls and the node is bounded by the router's scheduler tick and by the front's shared `/state` fetch and head
+  probe (100 ms on BNB Chain). A listing not quoted for a standing reason (its desk not approved, its tip cap, its
+  credit mode, tied, its pool's version or compliance hook, not live) is read every 5 s. A retired listing never fills again, and its `timestamp` stays its last live block's.
 - **Logs.** The event parser (a `poolfactory` decoder) maps the logs that move a listing to its door, a batch at a time
   (`Decode`, which maps the last of a contract's logs of one event that name the same listing, desk or caller) or one
   log at a time (`DecodePoolAddressesFromFactoryLog`, which maps the first of them in each block where a log carries its
@@ -338,7 +339,7 @@ next block will hold:
   there differently, or any entry writes a slot of the desk contract that is no quote or firm word, the listing is not
   read from that answer. It is not quoted where its source keeps the print at another address than its own. A
   url that writes the listing's own desk contract for a later block (the node is behind it) is not read for the listing
-  in that refresh; where no other url covers the listing it is unquoted, and the url is logged, once a minute at most.
+  in that refresh; where no other url covers the listing, the url is logged, once a minute at most.
   This assumes a builder never names two coming blocks of one desk in one reading. A slot two entries of one answer
   disagree on is left out. An account that cannot be read whole, and a price contract with more than 64 slots written
   (`maxAccountSlots`), leave out the listings that read them (the desk's, or the price contract's) and no others, and an
@@ -348,18 +349,25 @@ next block will hold:
   `CELL_CODEHASH()`. An answer covers a listing only where it
   writes the listing's quote word with the target block's stamp, of the desk epoch the head holds, with the desk not
   stopped. An answer that writes any other kind of slot of the desk contract covers none of that desk's listings.
-- **What is quoted.** A listing is quoted only where the answer's block is the head's next and its `slot` the head's
-  slot plus one: after a missed slot nothing is quoted until the next block. Every sample runs pinned to the head with
+- **What is read.** A listing is read only from an answer whose block is the head's next and whose `slot` is the head's
+  slot plus one: after a missed slot nothing new is read until the next block. Every sample runs pinned to the head with
   the target block's number and time as block overrides and, as state overrides, the listing's quote contract and bound
-  price contracts alone.
-- **Validity.** A state is good for its target block alone, and the simulator holds it to the millisecond: its end
-  (`validUntilMs`) is that block's time and its allowance (`allowanceMs`) is `inclusionAllowance` (1 s by default here),
-  so route finding quotes a fill only while now plus the allowance is not past the end. `validUntil` stays beside them
-  in whole seconds, the end less the allowance, rounded down. Where both the listing and the quote carry, the next block
-  is sampled too and the lower output of each size kept.
-- **The `NoWord` exposure.** A route that lands in a block without the maker's update reverts at the front (`NoWord`),
-  and the taker pays the reverted transaction's gas. The route's minimum output does not prevent it; the allowance
-  bounds how often it happens.
+  price contracts alone. Where both the listing and the quote carry, the next block is sampled too and the lower output
+  of each size kept.
+- **Validity.** The maker writes a new word for each block. A route is found on a state some seconds old and lands
+  blocks later, where its fill reads that block's word. So a state is quoted until a newer one replaces it, for at most
+  10 s past its own block (`validUntilMs`) less the allowance (`allowanceMs`: `inclusionAllowance`, 1 s by default
+  here). A refresh that no answer covers, which each new head begins with, leaves the state it finds, unless the head
+  itself stops the listing: its desk stopped or no longer approved, the listing retired, frozen, paused by its maker or
+  refused for its controls, or one of the standing reasons (Refresh). `validUntil`, that block's time less the allowance
+  in whole seconds, is for a reader that predates `validUntilMs`.
+- **The `NoWord` exposure.** A fill that lands in a block without the maker's update reverts at the front (`NoWord`),
+  and the taker pays the reverted transaction's gas. The route's minimum output does not prevent it. A maker that stops
+  posting without a word on chain, or whose pool is paused while none of its updates comes, is quoted until its last
+  state ends, so for up to 10 s.
+- **Simulating a route.** At the head no maker's update stands, so a plain `eth_call` or `eth_estimateGas` of a route
+  through a listing reverts. Run it as the tracker runs its samples: in the next block, with that block's state
+  overrides from the `/state` answer.
 
 ### Credit-mode listings
 
@@ -408,8 +416,8 @@ the swap then runs on another source instead.
 The builder is 48club, which only pushes its quotes: a front sets `stateMethod` to `pamm_subscribe` and names its
 websocket in `titan.urls` (`wss://pamm.48.club`). `club48.apiKey` is sent with the subscription: without a key 48club
 pushes only some of the venues. A frame's `blockNumber` is the block its quotes are for, as an answer's is. Where no
-frame came in the last 2 s, a refresh does not fail as it does where no url answers: it writes a state that quotes
-nothing. A url that answers `titan_getPammStateOverrides` for chain 56 is read as on Ethereum.
+frame came in the last 2 s, a refresh does not fail as it does where no url answers: it is one that no answer covers
+(Ethereum, Validity). A url that answers `titan_getPammStateOverrides` for chain 56 is read as on Ethereum.
 
 BNB Chain's front is the builder build with Ethereum's desk code, so it is read as on Ethereum, through `/state`
 (`titan` is required), on BNB Chain's own clock:
@@ -420,14 +428,10 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
   its second) plus 450 ms. The window samples that block's second and the second after, where a block comes late, and
   where the listing and its word carry, the block after, 450 ms on; each size keeps its least output. So a word is
   quoted in every block only where it lives 2 s past that block: of the lives a desk can sign, 4 s or more.
-- **Validity.** `validUntilMs` is the target block's time in milliseconds, and the allowance (`inclusionAllowanceMs`) is
-  100 ms by default: route finding stops 100 ms before the block. An allowance of a block or more is refused, as is one
-  under 50 ms. The 100 ms is not measured: how long before a block the builder must hold a fill to place the desk's
-  update ahead of it is unknown (the builder's stated 100 ms is its cut-off for a desk's update). Where the `/state`
-  answer for a block comes later than the allowance before it, nothing is quoted from it. The tracker logs that by its
-  own clock, once a minute at most a front; one whose clock runs ahead logs it too. `validUntil`, in whole seconds, is
-  the last second wholly before the end less the allowance, so a reader that counts any moment of a second as in it
-  never quotes past the end.
+- **Validity.** As on Ethereum: a state is quoted until a newer one replaces it, for at most 10 s past its block, by
+  when the chain is some 22 blocks on. The allowance (`inclusionAllowanceMs`) is 100 ms by default; one of a block or
+  more is refused, as is one under 50 ms. `validUntil`, in whole seconds, is the last second wholly before the block's
+  time less the allowance.
 - **The clock.** The front's clock is mode 3: it reads BNB Chain's millisecond precompile (BEP-706, address `0x70`) and,
   while that answers nothing, falls back to the block's second plus `ageSlackMs`. On live BSC geth, `0x70` answers the
   block's exact `milliTimestamp` at the head, and `eth_call` block overrides place the sub-second remainder (`0..999`)

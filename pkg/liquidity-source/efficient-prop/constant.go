@@ -30,7 +30,8 @@ const (
 	gasLimitRoute int64 = 3_500_000
 
 	// maxAge bounds quoting a sampled ladder, beside its word's end (Extra.ValidUntil). A listing's operator re-posts
-	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved.
+	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved. On a front read through
+	// /state (Front.Titan), whose maker writes a word for each block, it is the only bound (Extra.validAt).
 	maxAge = 10 * time.Second
 
 	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
@@ -70,10 +71,6 @@ const (
 	// maxWordLife is the longest a front's word may stand, s (its maxTtlMs is at most 30,000): on a chain read at the
 	// head an allowance of that or more quotes nothing, and is refused.
 	maxWordLife = 30
-	// On a front read through /state (Front.Titan) a quote is good for its target block alone, and route finding stops
-	// the chain's allowance before the block's time (builderClock.allowanceMs). A longer allowance drops more of each
-	// block's quoting time, and a shorter one quotes routes that may reach the builder after it has built the block,
-	// which then revert (README, Ethereum and BNB Chain).
 
 	// scanBatch is how many listings the lister reads in one multicall.
 	scanBatch = 64
@@ -144,8 +141,8 @@ type builderClock struct {
 	// milliTimestamp, else the start of the head's second) plus one block, and the block may be late, so the second
 	// after it is sampled too
 	beacon bool
-	// allowanceMs is the default inclusion allowance (Config.InclusionAllowanceMs): how long before its target block
-	// a route quoted from a state must reach the block's builder; minAllowanceMs the least one configured
+	// allowanceMs is the default inclusion allowance (Config.InclusionAllowanceMs), taken off the time a state is
+	// quoted for; minAllowanceMs the least one configured
 	allowanceMs, minAllowanceMs uint64
 	// shareWindow is how long one /state fetch and one head probe serve the refreshes of a front's listings
 	// (stateShareWindow on Ethereum), mergeWindow how long a fetch waits for the other urls after the first answer that
@@ -169,11 +166,7 @@ var msPrecompile = common.HexToAddress("0x00000000000000000000000000000000000000
 // builderClocks are the builder chains' clocks. Ethereum: 12 s slots, each block at its beacon slot's second, a 1 s
 // allowance and no shorter one (a whole second, as before the allowance took milliseconds). BNB Chain: 450 ms blocks
 // (450.4 ms on average over the 30,000 blocks to 135,693,393, 25 Nov 2026), each header's milliseconds in its
-// milliTimestamp, an allowance of 100 ms and none under 50, and a
-// /state timeout of at most one block. The 100 ms is not measured: how long before a block the builder must hold a
-// fill to place the desk's update ahead of it is unknown; the builder's stated 100 ms is its cut-off for a desk's
-// update. Where the /state answer comes later than that, the window is empty and nothing is
-// quoted (the tracker logs it, warnEmptyWindow).
+// milliTimestamp, an allowance of 100 ms and none under 50, and a /state timeout of at most one block.
 var builderClocks = map[valueobject.ChainID]builderClock{
 	valueobject.ChainIDEthereum: {blockMs: 12_000, beacon: true, allowanceMs: 1_000, minAllowanceMs: 1_000,
 		shareWindow: stateShareWindow, mergeWindow: titan.DefaultMergeWindow, timeout: defaultStateTimeout,
