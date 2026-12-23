@@ -614,9 +614,8 @@ func (t *PoolTracker) GetNewPoolState(
 	if v.Flags&flagLive != 0 {
 		p.Timestamp = int64(s.time)
 	}
-	// kept under the head's hash and the override's bytes, for a refresh that finds both again, unless the node refused a
-	// word of it
-	if builder && h.ce != nil && !s.unread {
+	// kept under the head's hash and the override's bytes, for a refresh that finds both again
+	if builder && h.ce != nil {
 		if approved, err := t.deskApproved(ctx, f, v.Desk); err == nil {
 			h.ce.setPriced(h.key, &pricedOut{extra: p.Extra, reserves: slices.Clone(p.Reserves),
 				blockNumber: p.BlockNumber, timestamp: p.Timestamp, desk: v.Desk, approved: approved})
@@ -914,9 +913,9 @@ func sizingPool(p entity.Pool, g *sizeGuide) entity.Pool {
 
 // pinned is the refresh's pinned read: the block's time and number, the moment the front's clock reads in it (ms,
 // moment) and BaseTime's reading there, the door's quote at every size of both directions at it (nil where the door
-// refused), the front proxy's implementation (where quoted; the zero address where it could not be read), the listing's
-// session word (where asked; nil where it could not be read) and, where it is bound to a guarded source, the longest
-// hold of its lanes, and whether the source it reads now is guarded.
+// refused), the front proxy's implementation (where quoted; the zero address where its answer is no word), the
+// listing's session word (where asked; nil where its answer is no word) and, where it is bound to a guarded source, the
+// longest hold of its lanes, and whether the source it reads now is guarded.
 type pinned struct {
 	time       uint64
 	number     uint64
@@ -936,8 +935,6 @@ type pinned struct {
 	// unplaced: the read was to run in a block override's block (a /state answer's target block), and its block's
 	// time or number was another
 	unplaced bool
-	// unread: the node refused the implementation or the session word
-	unread bool
 }
 
 // probe reads the block's time, and on a block-count clock BaseTime's milliseconds, each guarded source's lane's hold
@@ -987,7 +984,6 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	}
 	// the words the head fixes, read once a head where the refresh keeps them (ce)
 	fixed := ce.getFixed(quoted, session)
-	reads, sesAt, implAt := len(batch), -1, -1
 	if fixed != nil {
 		impl, ses = fixed.impl, fixed.ses
 	} else {
@@ -996,12 +992,10 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		if quoted && r.ok {
 			impl = common.BytesToHash(r.implementation[:]).Bytes()
 		} else if quoted {
-			implAt = len(batch)
 			batch = append(batch, rpc.BatchElem{Method: "eth_getStorageAt",
 				Args: []any{front, implementationSlot, hexutil.EncodeBig(block)}, Result: &impl})
 		}
 		if session {
-			sesAt = len(batch)
 			batch = append(batch, rpc.BatchElem{Method: "eth_getStorageAt",
 				Args: []any{front, sessionSlot(listing), hexutil.EncodeBig(block)}, Result: &ses})
 		}
@@ -1012,26 +1006,20 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 			return s, err
 		}
 	}
-	for _, b := range batch[:reads] {
+	for _, b := range batch {
 		if b.Error != nil {
 			return s, b.Error
 		}
 	}
-	if fixed != nil {
-		// held words were read whole: an implementation or session word that did not answer was not held
-		implAt, sesAt = -2, -2
-	}
-	failed := func(at int) bool { return at >= 0 && batch[at].Error != nil }
 	// an implementation not read is the zero address, which no front lists
-	if quoted && !failed(implAt) && len(impl) == common.HashLength {
+	if quoted && len(impl) == common.HashLength {
 		s.implementation = common.BytesToAddress(impl)
 	}
 	// a session word not read is nil: the listing is not quoted (closedSession)
-	if session && !failed(sesAt) && len(ses) == common.HashLength {
+	if session && len(ses) == common.HashLength {
 		s.session = new(big.Int).SetBytes(ses)
 	}
-	s.unread = failed(implAt) || failed(sesAt)
-	if fixed == nil && ce != nil && !s.unread {
+	if fixed == nil && ce != nil {
 		ce.setFixed(&probeFixed{quoted: quoted, session: session, impl: impl, ses: ses})
 	}
 	if rets == nil {
@@ -1354,11 +1342,11 @@ func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printL
 // sampleWindow asks the door's quote at every size again in each of the window's blocks, on the pinned block's
 // state, in one batch, and keeps per size the least output of every sample (nil where any refused). Each sample reads
 // the block's time and number first, beside its quotes: a sample in which they are not the override's, from a node
-// that took the override and ignored it, is no sample, and one the node refuses fails the refresh, save in a sample on
-// a /state answer's overrides (o.state), which is none too. caps[dir] is the direction's quoting bound where a sample it
-// needed was not read, or where a direction the window keeps (w.keep) was refused every size there (0: none); on a
-// guarded listing such an unread direction has no ladder. Where plan is set (a listing with a credit mode), each sample
-// asks the front's plan of every size beside its quote, and a size whose class there is none, or not the pinned
+// that took the override and ignored it, is no sample, and one the node refuses fails the refresh, save the carried
+// block's (w.keep, one list for both directions), which is none too. caps[dir] is the direction's quoting bound where a
+// sample it needed was not read, or where a direction the window keeps (w.keep) was refused every size there (0: none);
+// on a guarded listing such an unread direction has no ladder. Where plan is set (a listing with a credit mode), each
+// sample asks the front's plan of every size beside its quote, and a size whose class there is none, or not the pinned
 // block's (s.routed), is no point.
 func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
 	points [2][]*big.Int, block *big.Int, s pinned, w window, plan *planRead, pf *prefetch) (outputs [2][]*big.Int,
@@ -1423,7 +1411,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 	}
 	failed := make([]bool, len(blocks))
 	for j, k := range asked {
-		if failed[k] = batch[j].Error != nil; failed[k] && blocks[k].state == nil {
+		if failed[k] = batch[j].Error != nil; failed[k] && !slices.Contains(w.keep[0], blocks[k]) {
 			return outputs, caps, batch[j].Error
 		}
 	}

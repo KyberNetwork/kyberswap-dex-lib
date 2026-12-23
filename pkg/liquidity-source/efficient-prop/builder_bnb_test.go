@@ -824,6 +824,39 @@ func TestBNBLateSecondRefusingEverySizeQuotesNothing(t *testing.T) {
 	unserved(t, ethTrack(t, n, cfg, p), "the late second refuses every size")
 }
 
+// A refresh whose late second the node refuses fails, asked ahead beside the head read or not, and the state held
+// stands: the target block's outputs are not quoted as if the second after had agreed.
+func TestBNBFailsARefreshWhoseLateSecondIsRefused(t *testing.T) {
+	now := uint64(time.Now().Unix())
+	n := bnbNode(t, bnbChain(), 1234, now*1000+700, true, nil) // the target block at now+1.150
+	st := newStateServer(t)
+	// the maker's k-th post of the listing's word for block 1235
+	post := func(k int) {
+		w := deskSlot0(1235, false)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: w.SetBit(w, 100+k, 1)})
+	}
+	cfg := bnbConfig(st.URL)
+	clock := time.Now()
+	tr := ethTracker(t, n, cfg, clock)
+	tr.now = func() time.Time { return clock }
+	p := ethListed(t, n, cfg)
+	for k, name := range []string{"nothing asked ahead", "asked ahead"} {
+		post(2 * k)
+		n.refuseOverridesAfter = now + 1
+		clock = clock.Add(time.Second)
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		assert.ErrorContains(t, err, "header not found", name)
+		assert.Equal(t, p, got, name)
+
+		n.refuseOverridesAfter = 0
+		post(2*k + 1)
+		clock = clock.Add(time.Second)
+		p, err = tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err, name)
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], name)
+	}
+}
+
 // A word that lives three seconds is quoted whatever the target block's millisecond where its desk stamped it 350 ms
 // before the block, or at it. Stamped 1.1 s before, it is quoted from the block's 99th millisecond on: earlier, its life
 // ends before the late second's sample does.

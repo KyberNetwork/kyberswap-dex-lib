@@ -361,6 +361,7 @@ func TestTrackerQuotesAnUnsampledWindowNoLaterThanItsBlock(t *testing.T) {
 func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
 	plain := func(t *testing.T) *node { return trackedChain().node(t, 1234) }
 	printing := func(t *testing.T) *node { _, n := printListing(t, 0, 30_000); return n }
+	session := func(t *testing.T) *node { _, n := printListing(t, 6, 30_000); return n }
 	guarded := func(t *testing.T) *node { _, n := guardedListing(t, 400); return n }
 	for _, c := range []struct {
 		name   string
@@ -371,6 +372,7 @@ func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
 		{"the print's life", printing, func(n *node) { n.refuseOverridesAfter = n.time + 3 }},
 		{"the source ids", printing, func(n *node) { n.refuseSlot = recordSlot(1, 10) }},
 		{"a source's entry", printing, func(n *node) { n.refuseSlot = sourceEntrySlot(1) }},
+		{"the session word", session, func(n *node) { n.refuseSlot = recordSlot(1, 13) }},
 		// 200 ms after the state's block, in its second: no print-life probe asks it
 		{"a hold's first block", guarded, func(n *node) { n.refuseNumber = n.block + 1 }},
 		{"every override", printing, func(n *node) { n.refuseOverrides = true }},
@@ -458,32 +460,27 @@ func sessionReads(chain *fakeChain, n *node) (tags []string) {
 // eases as the print ages while the word's levels tighten, so a quote can dip below every sample of the window, and
 // the refused gap between the phases may be shorter than a second. It is left out with the print fresh (the open
 // phase), stale under closedAfter (the gap) and past it (the closed phase), the session word read from the front's
-// storage at the state's block; and so is one whose session word cannot be read. closedAfter is 16 bits, 60 to 21,600
-// s: the delays 256 and 16,384, whose low 8 and 14 bits are zero, are left out too, so a read of fewer than 15 bits
-// would serve them (no delay in that range tells 15 bits from 16).
+// storage at the state's block. closedAfter is 16 bits, 60 to 21,600 s: the delays 256 and 16,384, whose low 8 and 14
+// bits are zero, are left out too, so a read of fewer than 15 bits would serve them (no delay in that range tells 15
+// bits from 16).
 func TestTrackerLeavesOutASessionListingWithAClosedPhase(t *testing.T) {
 	type phase struct {
 		name        string
 		closedAfter uint64 // s
 		ageMs       uint64 // the print's age at the state's block
-		refuse      bool
 	}
-	cases := []phase{{"session word unread", 60, 2_000, true}}
+	var cases []phase
 	for _, closedAfter := range []uint64{60, 256, 16_384} {
 		cases = append(cases,
-			phase{fmt.Sprintf("closedAfter %d, open phase", closedAfter), closedAfter, 2_000, false},
-			phase{fmt.Sprintf("closedAfter %d, gap", closedAfter), closedAfter, closedAfter * 500, false},
-			phase{fmt.Sprintf("closedAfter %d, closed phase", closedAfter), closedAfter, closedAfter*1000 + 10_000,
-				false})
+			phase{fmt.Sprintf("closedAfter %d, open phase", closedAfter), closedAfter, 2_000},
+			phase{fmt.Sprintf("closedAfter %d, gap", closedAfter), closedAfter, closedAfter * 500},
+			phase{fmt.Sprintf("closedAfter %d, closed phase", closedAfter), closedAfter, closedAfter*1000 + 10_000})
 	}
 	for _, c := range cases {
 		chain, n := printListing(t, 6, 8_000)
 		l := chain.listings[1]
 		l.printMs = n.time*1000 + chain.subMs - c.ageMs
 		l.session = sessionWord(c.closedAfter, 2_000)
-		if c.refuse {
-			n.refuseSlot = recordSlot(1, 13)
-		}
 		p := track(t, n, track(t, n, listed(t, n)))
 		e := extraOf(t, p)
 		assert.Empty(t, e.Ladders[0], c.name)
