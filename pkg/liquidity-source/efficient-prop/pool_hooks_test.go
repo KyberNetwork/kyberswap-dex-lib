@@ -220,6 +220,33 @@ func TestAHookSetBetweenTwoRefreshesTakesTheListingOff(t *testing.T) {
 	}
 }
 
+// A refresh no /state answer covers does not ask the pool: a listing its pool rules out stays idle there, as the last
+// refresh that asked found it, and one its pool takes is not idle.
+func TestAListingItsPoolRulesOutStaysIdleWithNoAnswer(t *testing.T) {
+	r := newHeadRig(t)
+	uncovered := func() Extra {
+		r.newHead()
+		r.st.setEntries(0, 1234, nil)
+		r.refresh()
+		unserved(t, r.p, "no answer")
+		return extraOf(t, r.p)
+	}
+	r.chain.poolAnswer(testPoolA, "complianceConfig",
+		packOut(fakePoolABI, "complianceConfig", testHook, uint8(1<<1), uint8(1)))
+	r.answer(0, 1)
+	r.refresh()
+	require.True(t, extraOf(t, r.p).Idle, "a compliance hook that screens a swap")
+	assert.True(t, uncovered().Idle)
+	assert.True(t, uncovered().Idle, "a head later")
+
+	delete(r.chain.poolAnswers[testPoolA], "complianceConfig")
+	r.newHead()
+	r.answer(0, 2)
+	r.refresh()
+	require.NotEmpty(t, extraOf(t, r.p).Ladders[0], "the hook lifted")
+	assert.False(t, uncovered().Idle)
+}
+
 // A listing with a credit mode is held to the same rule: on a pool of version 3, or one whose compliance hook screens a
 // swap, it is not quoted.
 func TestACreditListingIsHeldToItsPoolsHooks(t *testing.T) {

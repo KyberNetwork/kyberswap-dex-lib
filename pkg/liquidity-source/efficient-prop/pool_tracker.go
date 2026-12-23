@@ -405,7 +405,7 @@ func (t *PoolTracker) GetNewPoolState(
 	if quoted {
 		var refuses bool
 		refuses, poolKnown = f.poolRefuses(h.poolViews)
-		quoted = !refuses
+		quoted = !h.ce.poolRefused(refuses, poolKnown)
 	}
 	// idle: not quoted for a reason no new block or /state answer lifts, or not live
 	extra.Idle = !quoted || v.Flags&flagLive == 0

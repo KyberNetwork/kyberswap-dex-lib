@@ -195,14 +195,16 @@ type pricedOut struct {
 }
 
 // headEntry is one listing's cache at one head. hint is the listing's binding as an earlier head's facts named it,
-// prev those facts, and next and guide what its last quoted refresh named for the next (nextAsk, sizeGuide), each
-// carried to the entry of the next head (listingCache.at).
+// prev those facts, next and guide what its last quoted refresh named for the next (nextAsk, sizeGuide), and refused
+// whether its pool refused it where a refresh last asked the pool (poolRefused), each carried to the entry of the next
+// head (listingCache.at).
 type headEntry struct {
-	id    headID
-	hint  *factsHint
-	prev  *builderFacts
-	next  *nextAsk
-	guide *sizeGuide
+	id      headID
+	hint    *factsHint
+	prev    *builderFacts
+	next    *nextAsk
+	guide   *sizeGuide
+	refused bool
 
 	mu       sync.Mutex
 	facts    *builderFacts
@@ -235,7 +237,7 @@ func (c *listingCache) at(door common.Address, id headID) *headEntry {
 	if old != nil {
 		e.hint = old.getHint()
 		old.mu.Lock()
-		e.prev, e.next, e.guide = old.facts, old.next, old.guide
+		e.prev, e.next, e.guide, e.refused = old.facts, old.next, old.guide, old.refused
 		if e.prev == nil {
 			e.prev = old.prev
 		}
@@ -394,6 +396,20 @@ func (e *headEntry) setPriced(key string, out *pricedOut) {
 	e.mu.Lock()
 	e.key, e.priced = key, out
 	e.mu.Unlock()
+}
+
+// poolRefused is refuses, whether the listing's pool refuses it, where this refresh asked the pool (known), kept for one
+// that does not, as one no answer covers: there it is what was kept.
+func (e *headEntry) poolRefused(refuses, known bool) bool {
+	if e == nil {
+		return refuses
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if known {
+		e.refused = refuses
+	}
+	return e.refused
 }
 
 // overrideKey is the bytes of the listing's own override in a form that names it whole: its target block's number and
