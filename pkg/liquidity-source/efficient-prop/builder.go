@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -237,11 +238,11 @@ func (stateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // (context.Canceled) has not failed. Each answer is read (parseAnswers) beside the wait and not after it, and until
 // the wait ends, so the timeout bounds that as well. titan.FetchState is not called in its place: it merges the urls'
 // answers into one override map, and a listing here is read from one answer whole (pick), with the slots an answer's
-// entries disagree on marked (readAnswer).
+// entries disagree on marked (readAnswer). Where no url answered, err is why: a url's failure, or the wait's end.
 func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge time.Duration,
-	failed func(url string, err error)) []answer {
+	failed func(url string, err error)) (answers []answer, err error) {
 	if len(clients) == 0 {
-		return nil
+		return nil, nil
 	}
 	if timeout == 0 {
 		timeout = defaultStateTimeout
@@ -255,6 +256,7 @@ func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge tim
 		rank    int
 		answers []answer
 		skipped map[string]int
+		err     error
 	}
 	results := make(chan got, len(clients))
 	for k, c := range clients {
@@ -268,15 +270,21 @@ func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge tim
 			if err != nil && failed != nil && !errors.Is(err, context.Canceled) {
 				failed(c.url, err)
 			}
+			g.err = err
 			results <- g
 		}()
 	}
-	var answers []answer
+	answered := false
 	var window <-chan time.Time
 collect:
 	for range clients {
 		select {
 		case g := <-results:
+			if g.err != nil {
+				err = fmt.Errorf("%s: %w", clients[g.rank].url, shownError(g.err))
+				continue
+			}
+			answered = true
 			if n := skippedCount(g.skipped); n > 0 && failed != nil {
 				failed(clients[g.rank].url, fmt.Errorf("%d entries not read whole: %s", n, skippedText(g.skipped)))
 			}
@@ -289,11 +297,17 @@ collect:
 		case <-window:
 			break collect
 		case <-ctx.Done():
+			if err == nil {
+				err = ctx.Err()
+			}
 			break collect
 		}
 	}
+	if answered {
+		err = nil
+	}
 	slices.SortStableFunc(answers, func(a, b answer) int { return a.rank - b.rank })
-	return answers
+	return answers, err
 }
 
 // skippedCount is the entries skipped in all.
@@ -918,11 +932,18 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 // head named, and a carried update's word carries (carries). A later slot (a missed slot, or an answer ahead of the
 // wall clock) would sample the door at a second its fill does not run at, so it quotes nothing for that refresh, and
 // the next refresh reads the next answer as usual. Where no answer is such, the read runs at the head with no
-// override, for the reserves alone, and o is zero. A node that refuses a read fails the refresh.
+// override, for the reserves alone, and o is zero. A node that refuses a read fails the refresh, and so does a fetch no
+// /state url answers.
 func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Pool, se StaticExtra,
 	tokens [2]common.Address, maxIn *big.Int, skipHeld bool) (h headRead, o override, mapped bool, err error) {
-	fetched := make(chan []answer, 1)
-	go func() { fetched <- t.stateAnswers(ctx, f) }()
+	fetched := sync.OnceValues(func() ([]answer, error) { return t.stateAnswers(ctx, f) })
+	go func() { _, _ = fetched() }()
+	// where no url answered the last fetch, the node is asked for nothing before one answers this
+	if t.shared[f.Address].failed.Load() {
+		if _, err := fetched(); err != nil {
+			return h, o, false, err
+		}
+	}
 	front, door := common.HexToAddress(se.Front), common.HexToAddress(p.Address)
 	clk := t.cfg.clock()
 	rule, err := t.slotRule(ctx, f)
@@ -935,8 +956,6 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	if probed {
 		ce = t.cache.at(door, hd)
 	}
-	var answers []answer
-	answered := false
 	// a head read asked with the facts, on the plan the facts of the head before drew (guess)
 	var ask *headAsk
 	var guess headPlan
@@ -957,7 +976,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 		// is asked while the facts are read, and stands where they name the same plan (headPlan.same)
 		if prev := ce.getPrev(); prev != nil && hint != nil && probed && hd.time != 0 {
 			if mc, known := t.multicallOf(); known && mc == prev.multicall {
-				answers, answered = <-fetched, true
+				answers, _ := fetched()
 				guess = planHead(front, se, prev.guessAt(hd), answers, rule, clk)
 				if guess.ahead {
 					var askErr error
@@ -985,8 +1004,9 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 			ce = nil
 		}
 	}
-	if !answered {
-		answers = <-fetched
+	answers, err := fetched()
+	if err != nil {
+		return h, o, false, err
 	}
 	h.block = bf.block
 	multicall := bf.multicall

@@ -26,13 +26,14 @@ import (
 )
 
 // stateServer is a fake /state endpoint: it answers titan_getPammStateOverrides with its map, delay after the request,
-// and counts the reads.
+// and counts the reads. status, where set, is the HTTP status it answers in the map's place.
 type stateServer struct {
 	*httptest.Server
-	mu    sync.Mutex
-	m     map[string]any
-	hits  atomic.Int64
-	delay time.Duration
+	mu     sync.Mutex
+	m      map[string]any
+	hits   atomic.Int64
+	delay  time.Duration
+	status atomic.Int64
 }
 
 func newStateServer(t *testing.T) *stateServer {
@@ -51,6 +52,10 @@ func newStateServer(t *testing.T) *stateServer {
 		delay := s.delay
 		s.mu.Unlock()
 		time.Sleep(delay)
+		if status := s.status.Load(); status != 0 {
+			http.Error(w, "busy", int(status))
+			return
+		}
 		s.mu.Lock()
 		reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": s.m}
 		_ = json.NewEncoder(w).Encode(reply)

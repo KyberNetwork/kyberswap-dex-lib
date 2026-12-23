@@ -307,7 +307,8 @@ next block will hold:
   `titan_getPammVenues`, set by the front's `stateMethod`; the old method stays the default, and either answer shape is
   read whichever method asked), dialled and awaited in parallel as Kyber's `titan` package does, until every url has
   answered or failed, or until the merge window expires after the first answer that holds an account, or the fetch
-  timeout (`defaultStateTimeout`, 1 s on Ethereum; 400 ms on BNB Chain). An answer names its target block, its beacon
+  timeout (`defaultStateTimeout`, 1 s on Ethereum; 400 ms on BNB Chain). Where no url answers, the refresh fails and the
+  state held stands to its own end. An answer names its target block, its beacon
   slot and, per quote contract, the slots that block's update writes; a venues answer names them per venue, and its
   venues are grouped by block and slot, each read at the slot it names. An answer above 4 MiB (`maxStateBytes`),
   counted unpacked and whole, whatever stands behind its JSON, is a failed read of its url, and so is a redirect. A

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -67,12 +68,15 @@ type PoolTracker struct {
 }
 
 // sharedAnswers is one front's /state answers as last fetched. Its lock is held through a fetch, so the refreshes of
-// the front's listings that come together wait for one fetch and read its answers, which nothing writes after.
+// the front's listings that come together wait for one fetch and read its answers, which nothing writes after. err is why
+// no url answered it, and failed whether that is set, read without the lock.
 type sharedAnswers struct {
 	mu      sync.Mutex
 	at      time.Time
 	answers []answer
+	err     error
 	held    bool
+	failed  atomic.Bool
 }
 
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
@@ -136,25 +140,30 @@ func namedURL(f *Front, k int) string {
 
 // stateAnswers is front f's /state answers: fetched from its urls (fetchAnswers), or the last fetch's where that is
 // under stateEvery old, so the listings of one front refreshed together share one fetch a url. A fetch its caller cut
-// short is not kept.
-func (t *PoolTracker) stateAnswers(ctx context.Context, f *Front) []answer {
+// short is not kept. One no url answered is an error, kept for refreshEvery where blocks are a second apart or more: the
+// refresh it fails leaves the state it had, which is due at once (NextUpdateAt), and asks the urls no more often for it.
+func (t *PoolTracker) stateAnswers(ctx context.Context, f *Front) ([]answer, error) {
 	if f.StateMethod == methodStream {
-		return streamAnswers(t.streams[f.Address])
+		return streamAnswers(t.streams[f.Address]), nil
 	}
-	s := t.shared[f.Address]
-	if s == nil || t.stateEvery <= 0 {
-		return fetchAnswers(ctx, t.titan[f.Address], t.stateTimeout(f), t.cfg.clock().mergeWindow, t.stateFailed)
-	}
+	s, every := t.shared[f.Address], t.stateEvery
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if age := t.now().Sub(s.at); s.held && age >= 0 && age < t.stateEvery {
-		return s.answers
+	if s.err != nil && t.cfg.clock().blockMs >= 1000 {
+		every = refreshEvery
 	}
-	answers := fetchAnswers(ctx, t.titan[f.Address], t.stateTimeout(f), t.cfg.clock().mergeWindow, t.stateFailed)
+	if age := t.now().Sub(s.at); s.held && age >= 0 && age < every {
+		return s.answers, s.err
+	}
+	answers, err := fetchAnswers(ctx, t.titan[f.Address], t.stateTimeout(f), t.cfg.clock().mergeWindow, t.stateFailed)
+	if err != nil {
+		err = fmt.Errorf("efficient-prop: no /state url of front %s answered: %w", f.Address, err)
+	}
 	if ctx.Err() == nil {
-		s.answers, s.at, s.held = answers, t.now(), true
+		s.answers, s.err, s.at, s.held = answers, err, t.now(), true
+		s.failed.Store(err != nil)
 	}
-	return answers
+	return answers, err
 }
 
 // stateTimeout is front f's /state read timeout: its config's, else its chain's (builderClock.timeout).

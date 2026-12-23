@@ -777,7 +777,7 @@ func TestBNBStateFetchMergeWindow(t *testing.T) {
 		held int
 	}{{"BNB Chain: 100 ms", bnbConfig(fast.URL), 1}, {"Ethereum: 300 ms", ethConfig(fast.URL), 2}} {
 		c.cfg.Fronts[0].Titan.URLs = []string{slow.URL, fast.URL}
-		answers := ethTracker(t, n, c.cfg, time.Now()).stateAnswers(context.Background(), &c.cfg.Fronts[0])
+		answers, _ := ethTracker(t, n, c.cfg, time.Now()).stateAnswers(context.Background(), &c.cfg.Fronts[0])
 		assert.Len(t, answers, c.held, c.name)
 	}
 }
@@ -797,7 +797,7 @@ func TestBNBStateFetchTimeout(t *testing.T) {
 		cfg  *Config
 		held int
 	}{{"BNB Chain: 400 ms", bnbConfig(slow.URL), 0}, {"Ethereum: 1 s", eth, 1}} {
-		answers := ethTracker(t, n, c.cfg, time.Now()).stateAnswers(context.Background(), &c.cfg.Fronts[0])
+		answers, _ := ethTracker(t, n, c.cfg, time.Now()).stateAnswers(context.Background(), &c.cfg.Fronts[0])
 		assert.Len(t, answers, c.held, c.name)
 	}
 }

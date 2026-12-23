@@ -601,12 +601,13 @@ func TestFetchAnswersAsksTheConfiguredMethod(t *testing.T) {
 	t.Cleanup(s.Close)
 	cs := dialClients(t, s.URL)
 	cs[0].method = methodVenues
-	got := fetchAnswers(context.Background(), cs, time.Second, 0, nil)
+	got, err := fetchAnswers(context.Background(), cs, time.Second, 0, nil)
+	require.NoError(t, err)
 	assert.Equal(t, methodVenues, seen)
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0].accounts, cell)
 	cs[0].method = ""
-	fetchAnswers(context.Background(), cs, time.Second, 0, nil)
+	_, _ = fetchAnswers(context.Background(), cs, time.Second, 0, nil)
 	assert.Equal(t, stateMethod, seen, "the old method stays the default")
 }
 

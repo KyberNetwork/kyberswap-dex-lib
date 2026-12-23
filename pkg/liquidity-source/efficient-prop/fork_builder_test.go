@@ -336,7 +336,8 @@ func (b *builderFork) state(cfg *Config) override {
 		b.t.Cleanup(c.Close)
 		clients = append(clients, stateClient{url: url, client: c})
 	}
-	answers := fetchAnswers(b.ctx, clients, cfg.Fronts[0].Titan.Timeout, 0, nil)
+	answers, err := fetchAnswers(b.ctx, clients, cfg.Fronts[0].Titan.Timeout, 0, nil)
+	require.NoError(b.t, err)
 	var a *answer
 	for k := range answers {
 		if answers[k].number != nil && (a == nil || answers[k].number.Cmp(a.number) > 0) {

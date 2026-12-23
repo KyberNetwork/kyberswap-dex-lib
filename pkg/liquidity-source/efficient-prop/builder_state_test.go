@@ -338,7 +338,8 @@ func TestBuilderStateFetchBoundsAHangingHost(t *testing.T) {
 		cfg.Fronts[0].Titan.Timeout = 600 * time.Millisecond
 		tr := ethTracker(t, n, cfg, time.Now())
 		start := time.Now()
-		answers := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		answers, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		require.NoError(t, err, "%s: one url answered", c.name)
 		elapsed := time.Since(start)
 		assert.Less(t, elapsed, c.limit, c.name)
 		require.Len(t, answers, c.held, c.name)
@@ -375,8 +376,9 @@ func TestBuilderStateAnswerIsBounded(t *testing.T) {
 			defer mu.Unlock()
 			logged = append(logged, err.Error())
 		}
-		answers := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		answers, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
 		assert.Len(t, answers, c.held, c.name)
+		assert.Equal(t, c.held == 1, err == nil, c.name)
 		mu.Lock()
 		if c.held == 1 {
 			assert.Empty(t, logged, c.name)
@@ -429,7 +431,8 @@ func TestBuilderStateAnswerIsBoundedPastItsJSON(t *testing.T) {
 		logged := make(chan string, 1)
 		tr.warn = func(_ string, err error) { logged <- err.Error() }
 		start := time.Now()
-		assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]), c.name)
+		_, err = tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		assert.ErrorContains(t, err, "the answer is above 4194304 bytes", c.name)
 		assert.Less(t, time.Since(start), 3*time.Second, c.name)
 		select {
 		case text := <-logged:
@@ -454,7 +457,8 @@ func TestBuilderAReadPastTheTimeoutEndsThere(t *testing.T) {
 		cfg.Fronts[0].Titan.Timeout = timeout
 		tr.warn = func(_ string, err error) { logged <- err.Error() }
 		start := time.Now()
-		assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+		answers, _ := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		assert.Empty(t, answers)
 		return time.Since(start)
 	}
 	// a quarter of the shortest of three: a first read is cold, and a machine that falls idle reads the next faster
@@ -483,7 +487,8 @@ func TestBuilderStateRedirectIsNotFollowed(t *testing.T) {
 	tr := ethTracker(t, n, cfg, time.Now())
 	logged := make(chan string, 1)
 	tr.warn = func(_ string, err error) { logged <- err.Error() }
-	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	assert.ErrorContains(t, err, "307")
 	assert.Zero(t, named.hits.Load(), "the host the redirect names")
 	select {
 	case text := <-logged:
@@ -517,7 +522,7 @@ func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
 	cfg.Fronts[0].Titan.Timeout = 600 * time.Millisecond
 	tr := ethTracker(t, nd, cfg, time.Now())
 	start := time.Now()
-	tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	_, _ = tr.stateAnswers(context.Background(), &cfg.Fronts[0])
 	assert.Less(t, time.Since(start), 600*time.Millisecond+time.Second, "the front's lock")
 
 	took := func(apart bool, blocks int) time.Duration {
@@ -614,7 +619,9 @@ func TestBuilderLogsTwoURLsOfOneHostApart(t *testing.T) {
 		keyless(t, url, err)
 		logged <- url
 	}
-	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	require.Error(t, err)
+	keyless(t, "", err)
 	close(logged)
 	var urls []string
 	for url := range logged {
@@ -639,7 +646,9 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 		keyless(t, url, err)
 		logged <- err
 	}
-	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	require.Error(t, err)
+	keyless(t, "", err)
 	require.Len(t, logged, 1)
 	text := (<-logged).Error()
 	assert.True(t, strings.HasPrefix(text, "502 Bad Gateway: http://host.example \u20ac"), "%.80s", text)
@@ -673,7 +682,9 @@ func TestBuilderLogsAFailedCallOfAnOddURLWithoutItsKey(t *testing.T) {
 				keyless(t, url, err)
 				logged <- err
 			}
-			assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+			_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+			require.Error(t, err)
+			keyless(t, "", err)
 			require.Len(t, logged, 1)
 			assert.Contains(t, (<-logged).Error(), "Post ", "the failed call's error")
 		})
@@ -1566,6 +1577,79 @@ func TestBuilderKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 	r.now = time.Unix(good.Timestamp, 0).Add(maxAge + time.Second)
 	r.refresh()
 	assert.Equal(t, uint64(1233), r.p.BlockNumber, "past maxAge: read at the head the node has")
+}
+
+// A refresh no /state url answers fails, and its error says why: the state held stands to its own end, and the refresh
+// after it, at the same head under the same answer, asks the node for nothing. A url that answers, with no quote of ours
+// or beside another that fails, says what the next block holds: the listing is dark.
+func TestBuilderKeepsItsStateWhereNoURLAnswers(t *testing.T) {
+	r := newHeadRig(t)
+	other := newStateServer(t)
+	r.cfg = printConfig(r.st.URL, other.URL)
+	r.tr = ethTracker(t, r.n, r.cfg, r.now)
+	r.tr.now = func() time.Time { return r.now }
+	r.answer(0, 1)
+	r.refresh()
+	held := r.p
+	require.NotEmpty(t, extraOf(t, held).Ladders[0])
+
+	r.st.status.Store(http.StatusBadGateway)
+	other.status.Store(http.StatusTooManyRequests)
+	r.now = r.now.Add(stateShareWindow)
+	got, err := r.tr.GetNewPoolState(context.Background(), held, pool.GetNewPoolStateParams{})
+	require.ErrorContains(t, err, "no /state url of front "+r.cfg.Fronts[0].Address+" answered: http://127.0.0.1")
+	assert.Regexp(t, "502 Bad Gateway|429 Too Many Requests", err)
+	assert.Equal(t, held, got)
+
+	r.now = r.now.Add(refreshEvery)
+	r.st.status.Store(0)
+	r.answer(0, 1)
+	assert.Zero(t, r.refresh()["eth_call"], "the state priced before stands")
+	assert.Equal(t, extraOf(t, held).Ladders, extraOf(t, r.p).Ladders)
+
+	r.st.status.Store(http.StatusBadGateway)
+	other.status.Store(0)
+	r.refresh()
+	unserved(t, r.p, "a url answers with no quote of ours, the other fails")
+}
+
+// A /state url down for minutes: the state held is quoted to its own end and no later, every refresh fails, and a service
+// that asks for the state it holds whenever that is due asks the url once a second at most, and the node nothing.
+func TestBuilderURLDownForMinutes(t *testing.T) {
+	r := newHeadRig(t)
+	r.now = time.Unix(int64(r.n.time)+1, 0)
+	r.answer(0, 1)
+	r.refresh()
+	end := slotTime(slotAfter(r.n.time)) * 1000
+	require.Equal(t, end, extraOf(t, r.p).ValidUntilMs)
+	r.st.status.Store(http.StatusBadGateway)
+	reads, asked := r.st.hits.Load(), len(r.n.calls())
+	probes := r.n.requestCounts()["eth_getBlockByNumber"]
+	const down = 120
+	for range down * 10 {
+		r.now = r.now.Add(100 * time.Millisecond)
+		if r.tr.NextUpdateAt(r.p) > r.now.Unix() {
+			continue
+		}
+		got, err := r.tr.GetNewPoolState(context.Background(), r.p, pool.GetNewPoolStateParams{})
+		require.ErrorContains(t, err, "502 Bad Gateway")
+		r.p = got
+	}
+	assert.LessOrEqual(t, r.st.hits.Load()-reads, int64(down), "the url")
+	assert.Len(t, r.n.calls(), asked, "the node's calls")
+	assert.LessOrEqual(t, r.n.requestCounts()["eth_getBlockByNumber"]-probes, 1, "the node's head")
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: r.p})
+	require.NoError(t, err)
+	assert.True(t, sim.validAtMs(end-1000))
+	assert.False(t, sim.validAtMs(end-999), "dark from its own end on")
+
+	r.st.status.Store(0)
+	r.n.block, r.n.time = 1235, r.n.time+slotSeconds
+	r.st.setEntries(slotAfter(r.n.time), 1236, map[string]stateEntry{"a": {cellOf(7): cellSlots(1236, false, 0),
+		create3Child(testFront, printIDs[0]): printSlots}})
+	r.now = r.now.Add(refreshEvery)
+	r.refresh()
+	assert.NotEmpty(t, extraOf(t, r.p).Ladders[0], "quoted again once the url answers")
 }
 
 // A listing whose pair slot moved between two heads is read again at the new one: the facts asked ahead under the
