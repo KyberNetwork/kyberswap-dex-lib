@@ -946,12 +946,12 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 // listing is quoted on that state: the answer's block is the head's next, on Ethereum its slot is the head's slot plus
 // one (its second the head's plus slotSeconds), on a chain with no beacon slot its slot, where it names one, is that
 // block's number (the block's time is then the head's milliseconds plus one block), the node ran the read in that
-// block, the desk and its slots are the ones the
-// head named, and a carried update's word carries (carries). A later slot (a missed slot, or an answer ahead of the
-// wall clock) would sample the door at a second its fill does not run at, so it quotes nothing for that refresh, and
-// the next refresh reads the next answer as usual. Where no answer is such, the read runs at the head with no
-// override, for the reserves alone, and o is zero. A node that refuses a read fails the refresh, and so does a fetch no
-// /state url answers.
+// block, the desk and its slots are the ones the head named, and a carried update's word carries (carries). An answer
+// for a later slot quotes nothing. Where that slot is ahead of the wall clock, the answer for the head's next slot is
+// still to come. After a missed slot nothing is quoted until the block the answer names: a late block of the slot
+// missed, which neither the node nor the /state url has seen, would make a fill sent on that answer revert. Where no
+// answer is such, the read runs at the head with no override, for the reserves alone, and o is zero. A node that
+// refuses a read fails the refresh, and so does a fetch no /state url answers.
 func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Pool, se StaticExtra,
 	tokens [2]common.Address, maxIn *big.Int, due uint64, skipHeld bool) (h headRead, o override, mapped bool,
 	err error) {

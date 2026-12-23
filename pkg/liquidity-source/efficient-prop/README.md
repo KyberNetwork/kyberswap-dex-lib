@@ -520,7 +520,9 @@ is older than the one held.
 
 Approve a desk per chain: the same address can be another party's desk on another chain. Approving a desk means
 trusting the pools it binds to. A pool's operator can change its hook or price source after a delay. A fill may then
-revert, at the cost of its gas, or pay less than quoted, never less than the taker's minimum.
+revert, at the cost of its gas, or pay less than quoted, never less than the taker's minimum. Your node carries those
+pools too, up to 256 a desk: a refresh calls the pool, its hooks, its tokens and a guarded price source's contract, in
+calls that name no gas limit.
 
 | Field | Meaning |
 |---|---|
