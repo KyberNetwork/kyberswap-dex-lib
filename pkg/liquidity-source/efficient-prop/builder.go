@@ -935,7 +935,8 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 // override, for the reserves alone, and o is zero. A node that refuses a read fails the refresh, and so does a fetch no
 // /state url answers.
 func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Pool, se StaticExtra,
-	tokens [2]common.Address, maxIn *big.Int, skipHeld bool) (h headRead, o override, mapped bool, err error) {
+	tokens [2]common.Address, maxIn *big.Int, due uint64, skipHeld bool) (h headRead, o override, mapped bool,
+	err error) {
 	fetched := sync.OnceValues(func() ([]answer, error) { return t.stateAnswers(ctx, f) })
 	go func() { _, _ = fetched() }()
 	// where no url answered the last fetch, the node is asked for nothing before one answers this
@@ -951,7 +952,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 		return h, o, false, err
 	}
 	// the chain's head, by hash, and what is held of this listing at it
-	hd, probed := t.headProbe(ctx, f)
+	hd, probed := t.headProbe(ctx, f, due)
 	var ce *headEntry
 	if probed {
 		ce = t.cache.at(door, hd)

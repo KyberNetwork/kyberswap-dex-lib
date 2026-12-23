@@ -333,9 +333,10 @@ func (t *PoolTracker) GetNewPoolState(
 	mapped := true
 	f := t.cfg.front(staticExtra.Front)
 	builder := f != nil && f.builder()
+	due := eth.GetLatestBlockNumberFromLogs(params.Logs)
 	var err error
 	if builder {
-		h, o0, mapped, err = t.readBuilderHead(ctx, f, p, staticExtra, tokens, maxIn, false)
+		h, o0, mapped, err = t.readBuilderHead(ctx, f, p, staticExtra, tokens, maxIn, due, false)
 	} else {
 		h, err = t.readHead(ctx, p, staticExtra, tokens, custody, maxIn)
 	}
@@ -343,7 +344,7 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 	// a node behind the logs that asked for this refresh has not seen what they moved
-	if due := eth.GetLatestBlockNumberFromLogs(params.Logs); h.block != nil && h.block.Uint64() < due {
+	if h.block != nil && h.block.Uint64() < due {
 		return p, fmt.Errorf("efficient-prop: node at block %s, behind block %d of the listing's logs", h.block, due)
 	}
 	// a node behind the one that answered last: the newer state stands, for as long as route finding takes its age, and
@@ -366,7 +367,7 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 		// its approval changed: read again, the held result left aside
-		if h, o0, mapped, err = t.readBuilderHead(ctx, f, p, staticExtra, tokens, maxIn, true); err != nil {
+		if h, o0, mapped, err = t.readBuilderHead(ctx, f, p, staticExtra, tokens, maxIn, due, true); err != nil {
 			return p, err
 		}
 	}

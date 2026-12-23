@@ -923,6 +923,28 @@ func TestBuilderListingsRefreshedTogetherShareOneStateFetch(t *testing.T) {
 	assert.Equal(t, 2, probes(), "and probed again, once for both listings")
 }
 
+// A refresh a log asks for reads the head past a held probe of an earlier block, and shares one at the log's block.
+func TestBuilderRefreshReadsTheHeadOfItsLogs(t *testing.T) {
+	r := newHeadRig(t)
+	r.answer(0, 1)
+	r.refresh()
+	require.NotEmpty(t, extraOf(t, r.p).Ladders[0])
+	probes := func() int { return r.n.requestCounts()["eth_getBlockByNumber"] }
+	held := probes()
+	r.n.block, r.n.time = 1235, r.n.time+slotSeconds // inside the share window: the probe of block 1234 is held
+	for _, c := range []struct {
+		block  uint64 // the log's
+		at     uint64 // the state's
+		probes int
+	}{{1234, 1234, 0}, {1235, 1235, 1}, {1235, 1235, 1}} {
+		got, err := r.tr.GetNewPoolState(context.Background(), r.p,
+			pool.GetNewPoolStateParams{Logs: []types.Log{{BlockNumber: c.block}}})
+		require.NoError(t, err)
+		assert.Equal(t, c.at, got.BlockNumber)
+		assert.Equal(t, held+c.probes, probes())
+	}
+}
+
 // A head probe that fails is not shared: the next caller probes again, and with the node answering it is cached.
 func TestBuilderFailedHeadProbeIsNotShared(t *testing.T) {
 	chain := ethChain()
@@ -933,17 +955,17 @@ func TestBuilderFailedHeadProbeIsNotShared(t *testing.T) {
 	n.mu.Lock()
 	n.noBlocks = true
 	n.mu.Unlock()
-	_, ok := tr.headProbe(context.Background(), f)
+	_, ok := tr.headProbe(context.Background(), f, 0)
 	assert.False(t, ok)
-	_, ok = tr.headProbe(context.Background(), f)
+	_, ok = tr.headProbe(context.Background(), f, 0)
 	assert.False(t, ok)
 	n.mu.Lock()
 	n.noBlocks = false
 	n.mu.Unlock()
-	id, ok := tr.headProbe(context.Background(), f)
+	id, ok := tr.headProbe(context.Background(), f, 0)
 	require.True(t, ok, "probed again after the failures")
 	assert.Equal(t, uint64(1234), id.number.Uint64())
-	_, _ = tr.headProbe(context.Background(), f)
+	_, _ = tr.headProbe(context.Background(), f, 0)
 	assert.Equal(t, 3, n.requestCounts()["eth_getBlockByNumber"], "two failures and one probe, the last shared")
 }
 
@@ -971,7 +993,7 @@ func TestNodeReadsUnderALockHaveATimeLimit(t *testing.T) {
 	tr := ethTracker(t, n, cfg, time.Now())
 	tr.ethrpcClient = client
 	f := &cfg.Fronts[0]
-	_, ok := tr.headProbe(context.Background(), f)
+	_, ok := tr.headProbe(context.Background(), f, 0)
 	require.True(t, ok)
 	require.Len(t, limits, 1)
 	assert.LessOrEqual(t, limits[0], tr.stateTimeout(f))

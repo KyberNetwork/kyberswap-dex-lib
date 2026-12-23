@@ -211,7 +211,7 @@ pinned to that block:
 - **Node load.** The tracker keeps, a listing, what the chain's head fixes, under the head's hash (never its number, so
   a head replaced at the same height reads again), and the result priced under the bytes of the listing's own override.
   The head's hash is asked of the node once a front per 250 ms, 100 ms on BNB Chain (`eth_getBlockByNumber`), whatever
-  the number of its listings. The head read under an override asks, in its own multicall, the door's quotes at the sizes
+  the number of its listings, and once more where a log names a block past it. The head read under an override asks, in its own multicall, the door's quotes at the sizes
   the listing's last quoted refresh drew for the next, and beside it, in the same batch, the window's samples at them; a
   refresh that needs a size not asked there reads the pinned read after it. Every gate is decided on the head read as
   before, and a listing a gate refused under its answer asks nothing ahead until it is quoted again. At a new head the
