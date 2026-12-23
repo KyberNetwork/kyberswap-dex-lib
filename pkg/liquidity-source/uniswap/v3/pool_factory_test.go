@@ -1,6 +1,7 @@
 package uniswapv3
 
 import (
+	"context"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -72,6 +73,16 @@ func TestDecodePoolCreated_SlipstreamShape(t *testing.T) {
 	assert.Equal(t, "0x20efb6b14640fa4e20cd04456ccf8bba9937307b", p.Address)
 	assert.Equal(t, DexTypeUniswapV3, p.Type)
 	assert.Equal(t, "slipstream-x", p.Exchange)
+
+	// The log must be filed under the new pool, not the factory, or its state is never read.
+	addrs, err := factory.DecodePoolAddressesFromFactoryLog(context.Background(), event)
+	require.NoError(t, err)
+	assert.Equal(t, []string{p.Address}, addrs)
+
+	other, err := factory.DecodePoolAddressesFromFactoryLog(context.Background(),
+		types.Log{Address: event.Address, Topics: []common.Hash{mintEventID}})
+	require.NoError(t, err)
+	assert.Empty(t, other)
 	assert.Equal(t, float64(0), p.SwapFee)
 }
 
