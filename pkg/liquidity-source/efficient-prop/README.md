@@ -115,14 +115,15 @@ list above would quote is:
 
 Each listing is held to its own pool's answers, so one pool's costs no other listing its quote.
 
-**Safety hooks** ask for no setting. The pool asks each for its limit inside the view the quote rests on, so a tripped
-hook makes the door quote nothing by itself. A fill can still revert after a good quote: where a hook tripped, or its
-limit was used up, since the refresh's read; and where a hook refuses in `afterFill` a size its own limit allows, for
-example a custody floor above the pool's idle floor, a drawdown stop in strict mode, a losing fill above its hard limit.
-The second can last as long as the pool's state does, and the door goes on quoting it. A hook of either kind set after a
-refresh's block is seen by the next refresh, so a
-route built in between can meet it. Each costs the taker a reverted transaction, as a `NoWord` does (Ethereum), never
-funds: no token moves.
+**Safety hooks** ask for no setting. The pool asks each for its limit inside the view the quote rests on, so a pool that
+is paused, or whose hook tripped or is used up, is quoted only the sizes that repay its lender; on a listing that reads
+a price contract such a size can revert while that price and the pool's own feed differ. A fill can still revert after a
+good quote: where a hook tripped, or its limit was used up, since the refresh's read; and where a hook refuses in
+`afterFill` a size its own limit allows, for example a custody floor above the pool's idle floor, a drawdown stop in
+strict mode, a losing fill above its hard limit. The second can last as long as the pool's state does, and the door goes
+on quoting it. A hook of either kind set after a refresh's block is seen by the next refresh, so a route built in
+between can meet it. Each costs the taker a reverted transaction, as a `NoWord` does (Ethereum), never funds: no token
+moves.
 
 **A later pool version.** `poolCodeVersions` names pool versions to read as version 5 is, by the table above, exact
 answers included. Name one only after checking that its pool build keeps the views this source reads
@@ -238,8 +239,7 @@ Two execution routes are supported, selected per listing at refresh time:
   the consumer builds two-word executor data, `abi.encode(front, listing)`. `PoolMeta.approvalAddress` is the front.
   The adapter asks the front which pool to pay, `payPoolOf(listing)`. Where the front names one, the adapter sends the
   input to it and calls the front's paid entry, `swapExactInPaid`. Where it names none, the adapter approves the front
-  for exactly the input and calls `swapSender`, which pulls it whole. The front's build decides: the one live on
-  Ethereum names the pool of every listing, and the one before it names none for a listing with a credit mode.
+  for exactly the input and calls `swapSender`, which pulls it whole. The front's build decides.
 - **Fee door route** (when `feeDoorFactory` is set on the front in config and the listing's fee door is open and
   verified): the tracker reads `FRONT()` and `DOOR_CODEHASH()` once from `feeDoorFactory`, derives each listing's
   `PropAMMFeeDoor` address locally via CREATE2 (no `doorOf` call), verifies deployed contract bytecode (rejecting
@@ -277,9 +277,8 @@ charged.
   adapter call frame's gas less the refund the fill earns through Kyber's executor, which keeps one base unit of each
   token it has routed; the first fill of its pool and of its lender in the block, to a receiver that holds some of the
   token already, on forks of Ethereum (blocks 26685400 and 26685860, wstETH/WETH on Morpho Blue) and of BNB Chain (block
-  140838285, USDT/USDC on Venus). They are to be measured again when the front's or the pool's code changes. No fill was
-  measured on Base, Arbitrum One or Robinhood Chain: in the contracts' own tests the same kind of fill costs 7,000 to
-  8,000 more gas on the build those chains run.
+  140838285, USDT/USDC on Venus). No fill was measured on Base, Arbitrum One or Robinhood Chain: in the contracts' own
+  tests the same kind of fill costs 7,000 to 8,000 more gas on the build those chains run.
 - **The least fills.** From the pool's own tokens, 112,523: a listing with no credit mode, on a stored price, a fill
   that takes all the pool holds of the output. Through Morpho Blue, 443,192: a pool that owes nothing, a fill that takes
   all its collateral back, which the lender pays to the taker itself. Through Venus, 1,355,579: a pool that owes nothing
@@ -295,7 +294,7 @@ charged.
   hooks) and 2,315,263 on a credit route. Every size of a listing with a credit mode carries a limit,
   `SwapInfo.GasLimit`, of 3,500,000, that route and half of it: a size quoted inside the custody too, since the front
   classes a fill as it lands, and sends it through the route where another fill has taken the custody since. The limit
-  was measured on pools with one lender a direction.
+  was measured on Morpho Blue and Venus, on pools with one lender a direction.
 
 ## Ethereum
 
