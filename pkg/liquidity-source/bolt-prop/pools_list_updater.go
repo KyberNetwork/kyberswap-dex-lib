@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
@@ -25,7 +26,7 @@ func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client) *PoolsListUpd
 	return &PoolsListUpdater{cfg: cfg, ethrpcClient: ethrpcClient}
 }
 
-// GetNewPools lists one route per (pool, quote token) from the pools in SwapFees.getAllPoolFeeConfigs(), the pool's
+// GetNewPools lists one entity per token pair from the pools in SwapFees.getAllPoolFeeConfigs(), the pool's
 // getConfig().baseToken and getQuoteTokens(). Routes are not probed: an inactive route
 // (PriceNotFound/ExposureNotFound) or an expired price (PriceStale) just yields an empty
 // ladder in the tracker, and probing here would hide a route that hit a stale quote at
@@ -66,35 +67,57 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	return out, metadataBytes, err
 }
 
+// buildPools makes one entity per token pair, tokens sorted by address. Two routes over a pair in
+// opposite directions share the entity; the id holds only the tokens, so it survives a later second route.
 func buildPools(dexID string, pools []common.Address, configs []poolConfig, quotes [][]common.Address,
 	now int64) ([]entity.Pool, error) {
 	var out []entity.Pool
+	var statics []StaticExtra
+	byID := make(map[string]int)
 	for i, p := range pools {
 		poolAddr := hexutil.Encode(p[:])
-		staticExtra, err := json.Marshal(StaticExtra{Pool: poolAddr})
-		if err != nil {
-			return nil, err
-		}
 		base := hexutil.Encode(configs[i].BaseToken[:])
 		for _, q := range quotes[i] {
 			quote := hexutil.Encode(q[:])
 			if quote == base {
 				continue
 			}
-			out = append(out, entity.Pool{
-				Address:   strings.ToLower(dexID) + "_" + poolAddr + "_" + quote,
-				Exchange:  dexID,
-				Type:      DexType,
-				Timestamp: now,
-				Reserves:  entity.PoolReserves{"0", "0"},
-				Tokens: []*entity.PoolToken{
-					{Address: quote, Swappable: true},
-					{Address: base, Swappable: true},
-				},
-				Extra:       "{}",
-				StaticExtra: string(staticExtra),
-			})
+			tokens, dir := [2]string{quote, base}, 0
+			if base < quote {
+				tokens, dir = [2]string{base, quote}, 1
+			}
+			id := strings.ToLower(dexID) + "_" + tokens[0] + "_" + tokens[1]
+			j, ok := byID[id]
+			if !ok {
+				j = len(out)
+				byID[id] = j
+				statics = append(statics, StaticExtra{})
+				out = append(out, entity.Pool{
+					Address:   id,
+					Exchange:  dexID,
+					Type:      DexType,
+					Timestamp: now,
+					Reserves:  entity.PoolReserves{"0", "0"},
+					Tokens: []*entity.PoolToken{
+						{Address: tokens[0], Swappable: true},
+						{Address: tokens[1], Swappable: true},
+					},
+					Extra: "{}",
+				})
+			}
+			if other := statics[j].Pools[dir]; other != "" {
+				logger.Warnf("%s: pool %s repeats the direction of pool %s, skipped", id, poolAddr, other)
+				continue
+			}
+			statics[j].Pools[dir] = poolAddr
 		}
+	}
+	for j := range out {
+		staticExtra, err := json.Marshal(statics[j])
+		if err != nil {
+			return nil, err
+		}
+		out[j].StaticExtra = string(staticExtra)
 	}
 	return out, nil
 }

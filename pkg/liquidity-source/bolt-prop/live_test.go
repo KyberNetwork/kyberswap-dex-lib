@@ -8,6 +8,7 @@ import (
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -40,46 +41,62 @@ func TestLiveBoltArbitrum(t *testing.T) {
 	pools, _, err := NewPoolsListUpdater(&Config{DexID: DexType, SwapFees: arbSwapFees}, client).
 		GetNewPools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, pools, 12, "5 pools, 12 (pool, quote) routes")
+	require.Len(t, pools, 6, "12 (pool, quote) routes forming 6 opposite pairs")
 
+	tracker := NewPoolTracker(&Config{DexID: DexType, SwapFees: arbSwapFees}, client)
 	for _, p := range pools {
 		for _, tk := range p.Tokens {
 			tk.Decimals = arbDecimals[tk.Address]
 		}
-		p, err = NewPoolTracker(nil, client).GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
+		p, err = tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
 		t.Logf("%s block=%d reserves=%v extra=%s", p.Address, p.BlockNumber, p.Reserves, p.Extra)
 		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 		require.NoError(t, err)
-		quote, base := p.Tokens[0].Address, p.Tokens[1].Address
-		nodes := sim.Extra.Ladders[0]
-		require.NotEmpty(t, nodes)
 
-		var maxRel float64
-		prev := 0.
-		for _, node := range nodes {
-			for _, in := range []float64{(prev + node.AmountIn()) / 2, node.AmountIn()} {
-				amtIn, _ := big.NewFloat(in).Int(nil)
-				var want swapResult
-				_, err := client.NewRequest().SetContext(t.Context()).SetBlockNumber(new(big.Int).SetUint64(p.BlockNumber)).
-					AddCall(&ethrpc.Call{ABI: boltABI, Target: sim.staticExtra.Pool, Method: "simulateSwap",
-						Params: []any{common.HexToAddress(quote), amtIn, anyRecipient}}, []any{&want}).Aggregate()
-				require.NoError(t, err)
-				res, err := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amtIn}, TokenOut: base})
-				require.NoError(t, err)
-				wantF, _ := want.BaseOut.Float64()
-				gotF, _ := res.TokenAmountOut.Amount.Float64()
-				rel := gotF/wantF - 1
-				maxRel = math.Max(maxRel, math.Abs(rel))
-				t.Logf("  in=%s sim=%s chain=%s rel=%.2e", amtIn, res.TokenAmountOut.Amount, want.BaseOut, rel)
-				// 1 unit of slack: WBTC (8 decimals) outputs can be a few thousand units.
-				if math.Abs(gotF-wantF) > 1 {
-					require.InDelta(t, 0, rel, 1e-4)
+		for dir := range 2 {
+			quote, base := p.Tokens[dir].Address, p.Tokens[1-dir].Address
+			nodes := sim.Extra.Ladders[dir]
+			require.NotEmpty(t, nodes)
+
+			var maxRel float64
+			prev := 0.
+			for _, node := range nodes {
+				for _, in := range []float64{(prev + node.AmountIn()) / 2, node.AmountIn()} {
+					amtIn, _ := big.NewFloat(in).Int(nil)
+					var want swapResult
+					_, err := client.NewRequest().SetContext(t.Context()).SetBlockNumber(new(big.Int).SetUint64(p.BlockNumber)).
+						AddCall(&ethrpc.Call{ABI: boltABI, Target: sim.staticExtra.Pools[dir], Method: "simulateSwap",
+							Params: []any{common.HexToAddress(quote), amtIn, anyRecipient}}, []any{&want}).Aggregate()
+					require.NoError(t, err)
+					res, err := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
+						TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amtIn}, TokenOut: base})
+					require.NoError(t, err)
+					wantF, _ := want.BaseOut.Float64()
+					gotF, _ := res.TokenAmountOut.Amount.Float64()
+					rel := gotF/wantF - 1
+					maxRel = math.Max(maxRel, math.Abs(rel))
+					// 1 unit of slack: WBTC (8 decimals) outputs can be a few thousand units.
+					if math.Abs(gotF-wantF) > 1 {
+						require.InDelta(t, 0, rel, 1e-4)
+					}
 				}
+				prev = node.AmountIn()
 			}
-			prev = node.AmountIn()
+			t.Logf("  dir %d max |rel| = %.2e", dir, maxRel)
 		}
-		t.Logf("  max |rel| = %.2e", maxRel)
 	}
+
+	// A one-direction entity picks up its missing pool on the next refresh.
+	p := pools[0]
+	full := p.StaticExtra
+	var static StaticExtra
+	require.NoError(t, json.Unmarshal([]byte(full), &static))
+	static.Pools[1] = ""
+	half, err := json.Marshal(static)
+	require.NoError(t, err)
+	p.StaticExtra = string(half)
+	p, err = tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	require.JSONEq(t, full, p.StaticExtra)
 }
