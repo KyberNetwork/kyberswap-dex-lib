@@ -404,10 +404,15 @@ func TestBuilderQuotesNothingWhereTheNodeIgnoresTheOverride(t *testing.T) {
 		edit(n)
 		tr := ethTracker(t, n, cfg, time.Now())
 		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
-		if err != nil {
-			continue // a node refusing the call fails the refresh, and the last state ages out
+		switch name {
+		case "state override":
+			require.NoError(t, err, name)
+			unserved(t, got, name)
+		case "no overrides":
+			assert.Error(t, err, name) // the refresh fails, and the last state ages out
+		default:
+			assert.ErrorIs(t, err, ErrMisplaced, name)
 		}
-		unserved(t, got, name)
 	}
 }
 
@@ -681,8 +686,9 @@ func TestBuilderTipCapZeroIsNoCap(t *testing.T) {
 	assert.Zero(t, sim.GetMetaInfo("", "").(PoolMeta).TipCapWei)
 }
 
-// Each read that runs in the target block checks that it did: a node that ignores the block override on the head read
-// alone, or on the sampling read alone, gives no state to quote.
+// Each read that runs in the target block checks that it did. A node that ignores the block override on the head read
+// alone, or on the sampling read alone, fails the refresh, as one that refuses the read does: the state before stands,
+// and the next refresh at the same head, under the same answer, asks again.
 func TestBuilderChecksEachReadRanInTheTargetBlock(t *testing.T) {
 	quote, fillable := common.FromHex("0xb6466384"), doorABI.Methods["quoteFillable"].ID
 	for name, ignore := range map[string]func([]byte) bool{
@@ -704,9 +710,14 @@ func TestBuilderChecksEachReadRanInTheTargetBlock(t *testing.T) {
 		}
 		cfg := ethConfig(st.URL)
 		p := ethListed(t, n, cfg)
-		require.NotEmpty(t, extraOf(t, ethTrack(t, n, cfg, p)).Ladders[0], "%s: quoted where the node runs it", name)
+		tr := ethTracker(t, n, cfg, time.Now())
 		n.ignoreOverridesIf = ignore
-		unserved(t, ethTrack(t, n, cfg, p), name)
+		_, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		assert.ErrorIs(t, err, ErrMisplaced, name)
+		n.ignoreOverridesIf = nil
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err, name)
+		assert.NotEmpty(t, extraOf(t, got).Ladders[0], "%s: quoted once the node runs it, at the same head", name)
 	}
 }
 

@@ -1225,7 +1225,8 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 }
 
 // read takes the head read's answers into h, the batch asked: mapped is whether the listing is quoted on the plan's
-// state (readBuilderHead).
+// state (readBuilderHead). A node that ran it outside the plan's block fails it (ErrMisplaced), as one that refuses it
+// does.
 func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Address) (mapped bool, err error) {
 	if ha.batch[0].Error != nil {
 		return false, ha.batch[0].Error
@@ -1268,8 +1269,11 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		}
 		h.prefetch = pf
 	}
-	if !hp.ahead || !readsBlockPlacement(blockRets, o, o.number) {
+	if !hp.ahead {
 		return false, nil
+	}
+	if !readsBlockPlacement(blockRets, o, o.number) {
+		return false, ErrMisplaced
 	}
 	pinned, ok := slotsOf(rule, front, hp.b, ha.again, ha.againHolder, rets[ha.slotsAt])
 	// an update stamped with the block before the target's stands there only where its word carries

@@ -170,8 +170,9 @@ pinned to that block:
   source at each block of its hold, by an `eth_call` with a block override, and the least output of each size is kept.
   No level moves with age. Each sample reads its block's time and number beside its quotes, so a node that ignores the
   override is caught: a side whose window is not sampled is quoted no later than its block's own second. A node that
-  refuses the read, as one behind the block does, fails the refresh, and the state held stands. One that refuses block
-  overrides altogether fails every refresh on Base, Arbitrum One and Robinhood Chain.
+  refuses the read, as one behind the block does, or runs the first read of a `/state` answer outside the answer's
+  block, fails the refresh, and the state held stands. One that refuses block overrides altogether fails every refresh
+  on Base, Arbitrum One and Robinhood Chain.
 - The simulator never pays more than the door at the refresh block. The front's output is a floored concave function
   of the input: at a sampled size the simulator pays the door's answer, between two sizes the floored chord, and under
   the smallest or past the largest nothing. A fill is all or nothing: the front refuses an order its walk does not take

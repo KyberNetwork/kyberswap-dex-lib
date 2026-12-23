@@ -190,6 +190,7 @@ var (
 	ErrLaneKind      = errors.New("efficient-prop: front's lane is not of its chain's kind")
 	ErrNoBlockNumber = errors.New("efficient-prop: multicall returned no block number")
 	ErrSecondFill    = errors.New("efficient-prop: direction already filled in this route, no further fill is proven")
+	ErrMisplaced     = errors.New("efficient-prop: the node ran a read outside the block it was asked in")
 	// ErrGeneration: the front is not of the generation this source reads. Its doorView answered other than 25 words
 	// naming a listing's step base.
 	ErrGeneration = errors.New("efficient-prop: front is not of the generation this source reads")

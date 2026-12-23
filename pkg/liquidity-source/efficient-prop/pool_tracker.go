@@ -497,10 +497,6 @@ func (t *PoolTracker) GetNewPoolState(
 			return p, err
 		}
 	}
-	// a node that ran the pinned read outside the target block gave no sample of it
-	if s.unplaced {
-		quoted = false
-	}
 	if session && closedSession(s.session) {
 		quoted = false
 	}
@@ -940,9 +936,6 @@ type pinned struct {
 	// lanes, defaultHoldMs for one that does not answer
 	guarded bool
 	holdMs  uint64
-	// unplaced: the read was to run in a block override's block (a /state answer's target block), and its block's
-	// time or number was another
-	unplaced bool
 }
 
 // probe reads the block's time, and on a block-count clock BaseTime's milliseconds, each guarded source's lane's hold
@@ -1043,11 +1036,11 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	if timed > 1 {
 		s.baseTimeMs = unpackUint(&baseTimeABI, "timestampMs", rets[1])
 	}
+	// a node that ran it outside a block override's block (a /state answer's target block, which reads no BaseTime) gave
+	// no sample of it
 	if o.time != 0 {
-		n := unpackUint(&abi.Multicall3ABI, "getBlockNumber", rets[timed])
-		s.unplaced = s.time != o.time || n == nil || !n.IsUint64() || n.Uint64() != o.number
-		if timed == 1 {
-			s.unplaced = !readsBlock(rets[:holds], o, o.number)
+		if !readsBlock(rets[:holds], o, o.number) {
+			return s, ErrMisplaced
 		}
 		s.number = o.number
 	}
