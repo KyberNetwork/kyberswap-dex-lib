@@ -703,29 +703,41 @@ func TestEventParserLearnsAFrontRefusedAtItsFirstLearning(t *testing.T) {
 	assert.Equal(t, map[string][]types.Log{door(1): {post}}, got)
 }
 
-// A later learning whose lane reads are refused keeps the lane's doors as last learned: its posts still reach them.
+// A later learning whose lane reads are refused, a whole batch or one word of it, keeps the lane's doors as last
+// learned: its posts still reach them, and any log makes the parser learn again once that learning is relearnAfter old.
 func TestEventParserKeepsTheLanesDoorsWhereTheyAreRefusedLater(t *testing.T) {
-	n := manyPrintListings(3).node(t, 900)
-	var refusing atomic.Bool
-	client, _ := limitedNode(t, n, func(msgs []rpcMessage) bool {
-		return refusing.Load() && slices.ContainsFunc(msgs, func(m rpcMessage) bool { return m.Method == "eth_getStorageAt" })
-	})
-	p := NewPoolFactory(testConfig(), client)
-	post := posted(testSource, 1)
-	want := map[string][]types.Log{door(1): {post}, door(2): {post}, door(3): {post}}
-	got, err := p.Decode(context.Background(), []types.Log{post})
-	require.NoError(t, err)
-	require.Equal(t, want, got)
+	for _, c := range []struct {
+		name string
+		slot common.Hash // zero: every storage batch
+	}{{"every batch", common.Hash{}}, {"a listing's source ids", recordSlot(2, 10)},
+		{"a source's entry", sourceEntrySlot(1)}} {
+		t.Run(c.name, func(t *testing.T) {
+			n := manyPrintListings(3).node(t, 900)
+			var refusing atomic.Bool
+			client, _ := limitedNode(t, n, func(msgs []rpcMessage) bool {
+				return refusing.Load() && c.slot == (common.Hash{}) && slices.ContainsFunc(msgs,
+					func(m rpcMessage) bool { return m.Method == "eth_getStorageAt" })
+			})
+			p := NewPoolFactory(testConfig(), client)
+			post := posted(testSource, 1)
+			want := map[string][]types.Log{door(1): {post}, door(2): {post}, door(3): {post}}
+			got, err := p.Decode(context.Background(), []types.Log{post})
+			require.NoError(t, err)
+			require.Equal(t, want, got)
 
-	refusing.Store(true)
-	p.mu.Lock()
-	p.stale = true
-	p.mu.Unlock()
-	before := len(n.calls())
-	got, err = p.Decode(context.Background(), []types.Log{post})
-	require.NoError(t, err)
-	require.Greater(t, len(n.calls()), before, "learned again")
-	assert.Equal(t, want, got)
+			refusing.Store(true)
+			n.refuseSlot = c.slot
+			p.mu.Lock()
+			p.stale = true
+			p.mu.Unlock()
+			before := len(n.calls())
+			got, err = p.Decode(context.Background(), []types.Log{post})
+			require.NoError(t, err)
+			require.Greater(t, len(n.calls()), before, "learned again")
+			assert.Equal(t, want, got)
+			assert.True(t, p.known.unread, "learned again once it is relearnAfter old")
+		})
+	}
 }
 
 // A desk's stop, revive and key change map to the doors of every listing bound to that desk, a listing's maker key and

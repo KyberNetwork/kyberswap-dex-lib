@@ -14,7 +14,6 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
@@ -587,9 +586,8 @@ const laneReads = scanBatch
 
 // learnLanes is, for each price source, the doors of front f's listings that read a print (PRINT or SESSION, not tied)
 // bound to it, as their primary or their backup (record word 10, each id's entry naming the source's contract, read
-// from the front's storage at block, in batches of laneReads), where the front may read it (Front.approves). A word the
-// node does not answer leaves its listing unmapped; a batch the node or its provider refuses fails the read. On a
-// builder chain, where no lane posts by a log, nothing.
+// from the front's storage at block, in batches of laneReads), where the front may read it (Front.approves). A word or a
+// batch the node or its provider refuses fails the read. On a builder chain, where no lane posts by a log, nothing.
 func (p *EventParser) learnLanes(ctx context.Context, f Front, doorHash common.Hash, block *big.Int,
 	listings []listing) (map[common.Address][]string, error) {
 	if p.builder {
@@ -597,70 +595,50 @@ func (p *EventParser) learnLanes(ctx context.Context, f Front, doorHash common.H
 	}
 	lanes := map[common.Address][]string{}
 	front := common.HexToAddress(f.Address)
-	read := func(slots []common.Hash) ([]*big.Int, error) {
-		out := make([]*big.Int, len(slots))
-		for lo := 0; lo < len(slots); lo += laneReads {
-			hi := min(lo+laneReads, len(slots))
-			words := make([]hexutil.Bytes, hi-lo)
-			batch := make([]rpc.BatchElem, hi-lo)
-			for k := range batch {
-				batch[k] = rpc.BatchElem{Method: "eth_getStorageAt",
-					Args: []any{front, slots[lo+k], hexutil.EncodeBig(block)}, Result: &words[k]}
-			}
-			if err := eth.BatchCallWithRetry(ctx, p.ethrpcClient.GetETHClient().Client(), batch,
+	read := func(reads []eth.StorageRead) error {
+		for chunk := range slices.Chunk(reads, laneReads) {
+			if err := eth.BatchGetStorageAtAtBlock(ctx, p.ethrpcClient.GetETHClient().Client(), front, chunk, block,
 				eth.DefaultBatchRetry); err != nil {
-				return nil, err
-			}
-			for k, b := range batch {
-				if b.Error == nil && len(words[k]) == common.HashLength {
-					out[lo+k] = new(big.Int).SetBytes(words[k])
-				}
+				return err
 			}
 		}
-		return out, nil
+		return nil
 	}
 	var reading []listing
-	var slots []common.Hash
+	var ids, entries []eth.StorageRead
 	for _, li := range listings {
 		if printed(li.view.Scopes) && (li.view.Scopes>>1)&15 != tiedScopes {
 			reading = append(reading, li)
-			slots = append(slots, sourceIdsSlot(li.id))
+			ids = append(ids, eth.StorageRead{Slot: sourceIdsSlot(li.id)})
 		}
 	}
-	if len(reading) == 0 {
-		return lanes, nil
-	}
-	ids, err := read(slots)
-	if err != nil {
+	if err := read(ids); err != nil {
 		return nil, err
+	}
+	sourcesOf := func(ids eth.StorageRead) []uint32 {
+		w := ids.Result.Big()
+		return []uint32{uint32(bits(w, 0, 32)), uint32(bits(w, 32, 32))}
 	}
 	var sources []uint32
 	for _, w := range ids {
-		for _, id := range []uint32{uint32(bits(w, 0, 32)), uint32(bits(w, 32, 32))} {
+		for _, id := range sourcesOf(w) {
 			if id != 0 && !slices.Contains(sources, id) {
 				sources = append(sources, id)
+				entries = append(entries, eth.StorageRead{Slot: sourceSlot(id)})
 			}
 		}
 	}
-	entrySlots := make([]common.Hash, len(sources))
-	for k, id := range sources {
-		entrySlots[k] = sourceSlot(id)
-	}
-	entries, err := read(entrySlots)
-	if err != nil {
+	if err := read(entries); err != nil {
 		return nil, err
 	}
 	for k, li := range reading {
 		door := doorOf(f, doorHash, li.id)
-		for _, id := range []uint32{uint32(bits(ids[k], 0, 32)), uint32(bits(ids[k], 32, 32))} {
+		for _, id := range sourcesOf(ids[k]) {
 			if id == 0 {
 				continue
 			}
-			e := entries[slices.Index(sources, id)]
-			if e == nil {
-				continue
-			}
-			if lane := common.BigToAddress(e); f.approves(lane) && !slices.Contains(lanes[lane], door) {
+			lane := common.BytesToAddress(entries[slices.Index(sources, id)].Result[:])
+			if f.approves(lane) && !slices.Contains(lanes[lane], door) {
 				lanes[lane] = append(lanes[lane], door)
 			}
 		}
