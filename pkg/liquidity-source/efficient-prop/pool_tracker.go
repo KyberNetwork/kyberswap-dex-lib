@@ -109,7 +109,7 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 	}
 	t.windowWarn = func(front string, overMs uint64) {
 		logger.WithFields(logger.Fields{"dexId": cfg.dexID(), "front": front, "overMs": overMs}).
-			Warn("efficient-prop: a /state answer came after its quotable window: nothing quoted from it")
+			Warn("efficient-prop: a /state answer came after its quotable window, or this host's clock is ahead: nothing quoted from it")
 	}
 	for _, f := range cfg.Fronts {
 		if !f.builder() {
