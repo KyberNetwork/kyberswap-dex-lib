@@ -76,19 +76,24 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 		return p, err
 	}
 
-	orders, err := t.readOrders(ctx, staticExtra.Core, config, keys, resp.BlockNumber)
+	orders, filled, err := t.readOrders(ctx, staticExtra.Core, config, keys, resp.BlockNumber)
 	if err != nil {
 		return p, err
 	}
 
-	state := nextExtra(prev.Synced, head, scanned, keys, orders)
+	state := nextExtra(prev.Synced, head, scanned, keys, orders, filled)
+	if scanned >= head {
+		if state.Flips, err = t.readFlips(ctx, staticExtra.Core, config, filled, resp.BlockNumber); err != nil {
+			return p, err
+		}
+	}
 	state.Config = uint256.MustFromBig(config)
 	extra, err := json.Marshal(state)
 	if err != nil {
 		return p, err
 	}
 	p.Extra = string(extra)
-	p.Reserves = reserves(state.Orders)
+	p.Reserves = reserves(withFlips(state.Orders, state.Flips))
 	p.Timestamp = time.Now().Unix()
 	p.BlockNumber = head
 	return p, nil
@@ -167,7 +172,8 @@ func (t *PoolTracker) scanLogs(ctx context.Context, keys map[orderKey]uint64, st
 
 // nextExtra splits the keys read at head into the quoted book and the idle ones, and moves the cursor. The cursor
 // stays reorgDepth behind the head, and moves in steps so an unchanged market keeps an unchanged Extra.
-func nextExtra(synced, head, scanned uint64, keys map[orderKey]uint64, orders [2][]Order) Extra {
+func nextExtra(synced, head, scanned uint64, keys map[orderKey]uint64, orders [2][]Order,
+	filled map[orderKey]common.Address) Extra {
 	caughtUp := scanned >= head
 	if next := min(scanned, head-min(head, reorgDepth)); !caughtUp || next >= synced+reorgDepth {
 		synced = max(synced, next)
@@ -189,6 +195,8 @@ func nextExtra(synced, head, scanned uint64, keys map[orderKey]uint64, orders [2
 			if caughtUp {
 				continue
 			}
+			gone = 0
+		} else if _, ok := filled[key]; ok { // a filled order: its pair's flip may be pending
 			gone = 0
 		} else {
 			gone = cmp.Or(gone, head)
@@ -214,8 +222,10 @@ func sortedKeys(keys map[orderKey]uint64) []orderKey {
 }
 
 func (t *PoolTracker) readOrders(ctx context.Context, core string, config *big.Int, keys map[orderKey]uint64,
-	block *big.Int) ([2][]Order, error) {
+	block *big.Int) ([2][]Order, map[orderKey]common.Address, error) {
 	var orders [2][]Order
+	// the owners of the pool orders with unclaimed fills
+	filled := make(map[orderKey]common.Address)
 	for chunk := range slices.Chunk(sortedKeys(keys), callBatch) {
 		words := make([]*big.Int, len(chunk))
 		batches := make([]struct{ Word, Set *big.Int }, len(chunk))
@@ -230,39 +240,58 @@ func (t *PoolTracker) readOrders(ctx context.Context, core string, config *big.I
 			}
 		}
 		if _, err := req.Aggregate(); err != nil {
-			return orders, err
+			return orders, nil, err
 		}
 		for i, key := range chunk {
 			if key.maker == (common.Address{}) {
-				addPoolOrder(&orders, key.pos, uint256.MustFromBig(words[i]))
+				word := uint256.MustFromBig(words[i])
+				if bits(word, wordFilled)&unitsMask != 0 {
+					filled[key] = ownerOf(word)
+				}
+				addPoolOrder(&orders, key.pos, word)
 			} else {
 				addBatchOrders(&orders, key.maker, key.slot, uint256.MustFromBig(batches[i].Word))
 			}
 		}
 	}
 
-	slices.SortStableFunc(orders[0], func(a, b Order) int { return cmp.Compare(b.Tick, a.Tick) })
-	slices.SortStableFunc(orders[1], func(a, b Order) int { return cmp.Compare(a.Tick, b.Tick) })
-	return orders, nil
+	sortBook(&orders)
+	return orders, filled, nil
 }
 
-// addPoolOrder decodes a pool word: tick 0-25 | q 26-32 | open units 33-62 | filled 63-92 | bid 93.
-func addPoolOrder(orders *[2][]Order, pos uint32, word *uint256.Int) {
+// A pool word: tick 0-25 | q 26-32 | open units 33-62 | filled units 63-92 | bid 93 | owner 96-255.
+const (
+	wordQ      = 26
+	wordOpen   = 33
+	wordFilled = 63
+	wordBid    = 93
+	wordOwner  = 96
+	unitsMask  = 1<<30 - 1
+)
+
+func ownerOf(word *uint256.Int) common.Address {
 	var t uint256.Int
-	units := uint32(t.Rsh(word, 33).Uint64() & 0x3fffffff)
-	if units == 0 {
-		return
-	}
+	return t.Rsh(word, wordOwner).Bytes20()
+}
+
+// poolOrder decodes the order resting in a pool word, and its side; Units is 0 when nothing rests.
+func poolOrder(pos uint32, word *uint256.Int) (Order, int) {
 	side := 1
-	if t.Rsh(word, 93).Uint64()&1 == 1 {
+	if bits(word, wordBid)&1 == 1 {
 		side = 0
 	}
-	orders[side] = append(orders[side], Order{
+	return Order{
 		Pos:   pos,
 		Tick:  uint32(word.Uint64() & 0x3ffffff),
-		Q:     uint8(word.Uint64() >> 26 & 0x7f),
-		Units: units,
-	})
+		Q:     uint8(word.Uint64() >> wordQ & 0x7f),
+		Units: uint32(bits(word, wordOpen) & unitsMask),
+	}, side
+}
+
+func addPoolOrder(orders *[2][]Order, pos uint32, word *uint256.Int) {
+	if o, side := poolOrder(pos, word); o.Units != 0 {
+		orders[side] = append(orders[side], o)
+	}
 }
 
 // addBatchOrders decodes a batch word: four 61-bit sub-orders from bit 2 (tick 0-25 | q 26-30 | open 31-60),
@@ -288,6 +317,12 @@ func addBatchOrders(orders *[2][]Order, maker common.Address, slot uint16, word 
 			Units: units,
 		})
 	}
+}
+
+// sortBook orders each side best first.
+func sortBook(orders *[2][]Order) {
+	slices.SortStableFunc(orders[0], func(a, b Order) int { return cmp.Compare(b.Tick, a.Tick) })
+	slices.SortStableFunc(orders[1], func(a, b Order) int { return cmp.Compare(a.Tick, b.Tick) })
 }
 
 // reserves are what each side can pay out: the asks' base, and the bids' quote.

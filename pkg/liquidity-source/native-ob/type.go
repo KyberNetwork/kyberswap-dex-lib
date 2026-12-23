@@ -15,12 +15,21 @@ type Order struct {
 	Tick  uint32          `json:"t"`
 	Q     uint8           `json:"q,omitempty"`
 	Units uint32          `json:"u"` // open amount is Units * 10^Q base wei
+	Flip  *Flip           `json:"f,omitempty"`
+}
+
+// Flip is the Flip to Make pair to flip before the order holds its amount.
+type Flip struct {
+	Strategy common.Address `json:"s"`
+	Pair     uint32         `json:"i"`
 }
 
 type Extra struct {
 	Config *uint256.Int `json:"c,omitempty"` // the market's current config word C
 	// Orders a taker fills, best first, by token in: [0] bids (sell base), [1] asks (buy base).
 	Orders [2][]Order `json:"o"`
+	// Flips are the orders as a pending flip would leave them: each replaces the resting one at its position, if any.
+	Flips [2][]Order `json:"f"`
 	// Synced is the block up to which the core's logs are decoded into Orders and Idle, for good.
 	Synced uint64 `json:"b,omitempty"`
 	// Idle are the known orders outside Orders: all of them while the logs are behind, so nothing is quoted from a
@@ -48,8 +57,18 @@ type SwapInfo struct {
 	Config *uint256.Int  `json:"c"`
 	Buy    bool          `json:"b"` // take bit 0; a buy is also in quote mode
 	List   hexutil.Bytes `json:"l"`
+	// Flips to run before the take; with any, the swap goes through OloRouter.swapRoute.
+	Flips []FlipStep `json:"f,omitempty"`
 
 	fills []fill
+}
+
+// FlipStep is one flip of a swapRoute hop: the position it rests the order in is written into List at byte Entry.
+type FlipStep struct {
+	Strategy common.Address `json:"s"`
+	Pair     uint32         `json:"i"`
+	Probes   uint8          `json:"p"`
+	Entry    uint16         `json:"e"`
 }
 
 type fill struct {

@@ -43,6 +43,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 
 	extra.Synced, extra.Idle = 0, nil // the tracker's bookkeeping
+	extra.Orders, extra.Flips = withFlips(extra.Orders, extra.Flips), [2][]Order{}
 
 	return &PoolSimulator{
 		Info: pool.PoolInfo{
@@ -85,19 +86,14 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrNoLiquidity
 	}
 
+	info := s.swapInfo(orders, buy, res.fills)
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut:         &pool.TokenAmount{Token: s.Info.Tokens[out], Amount: res.out.ToBig()},
 		RemainingTokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[in], Amount: amount.Sub(&amount, &res.in).ToBig()},
 		// the fee is in the quote token and already in the amounts
-		Fee: &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: bignumber.ZeroBI},
-		Gas: defaultGas.Base + int64(len(res.fills))*defaultGas.Level,
-		SwapInfo: SwapInfo{
-			Router: s.router,
-			Config: s.extra.Config,
-			Buy:    buy,
-			List:   takeList(orders, res.fills),
-			fills:  res.fills,
-		},
+		Fee:      &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: bignumber.ZeroBI},
+		Gas:      gas(res.fills, info.Flips),
+		SwapInfo: info,
 	}, nil
 }
 
@@ -141,19 +137,27 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		}
 	}
 
+	info := s.swapInfo(orders, buy, best.fills)
 	return &pool.CalcAmountInResult{
 		TokenAmountIn:           &pool.TokenAmount{Token: params.TokenIn, Amount: hi.ToBig()},
 		RemainingTokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[out], Amount: remaining.ToBig()},
 		Fee:                     &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: bignumber.ZeroBI},
-		Gas:                     defaultGas.Base + int64(len(best.fills))*defaultGas.Level,
-		SwapInfo: SwapInfo{
-			Router: s.router,
-			Config: s.extra.Config,
-			Buy:    buy,
-			List:   takeList(orders, best.fills),
-			fills:  best.fills,
-		},
+		Gas:                     gas(best.fills, info.Flips),
+		SwapInfo:                info,
 	}, nil
+}
+
+func (s *PoolSimulator) swapInfo(orders []Order, buy bool, fills []fill) SwapInfo {
+	list, flips := takeList(orders, fills)
+	return SwapInfo{Router: s.router, Config: s.extra.Config, Buy: buy, List: list, Flips: flips, fills: fills}
+}
+
+func gas(fills []fill, flips []FlipStep) int64 {
+	total := defaultGas.Base + int64(len(fills))*defaultGas.Level
+	if len(flips) > 0 {
+		total += flipRouteGas + int64(len(flips))*flipGas
+	}
+	return total
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
@@ -164,6 +168,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	orders := s.extra.Orders[lo.Ternary(info.Buy, 1, 0)]
 	for _, f := range info.fills {
 		orders[f.idx].Units -= f.units
+		orders[f.idx].Flip = nil // flipped by this swap
 	}
 }
 

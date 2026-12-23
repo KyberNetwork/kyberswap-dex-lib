@@ -105,24 +105,24 @@ func TestNextExtra(t *testing.T) {
 	orders := [2][]Order{{{Pos: 1, Units: 1}}}
 
 	// behind the head: nothing is quoted, and every key is kept
-	e := nextExtra(0, 10_000, 5_000, map[orderKey]uint64{live: 0, gone: 0}, orders)
+	e := nextExtra(0, 10_000, 5_000, map[orderKey]uint64{live: 0, gone: 0}, orders, nil)
 	assert.Empty(t, e.Orders[0])
 	assert.EqualValues(t, 5_000, e.Synced)
 	assert.Equal(t, []IdleOrder{{Pos: 1}, {Pos: 2, Gone: 10_000}}, e.Idle)
 	assert.Len(t, knownKeys(e), 2)
 
 	// caught up: the book is quoted, and the order found empty stays known while its death can be reorged out
-	e = nextExtra(e.Synced, 10_100, 10_100, knownKeys(e), orders)
+	e = nextExtra(e.Synced, 10_100, 10_100, knownKeys(e), orders, nil)
 	assert.Equal(t, orders, e.Orders)
 	assert.EqualValues(t, 10_100-reorgDepth, e.Synced)
 	assert.Equal(t, []IdleOrder{{Pos: 2, Gone: 10_000}}, e.Idle)
 
 	// the cursor stays put within reorgDepth blocks, so an unchanged market keeps an unchanged Extra
-	next := nextExtra(e.Synced, 10_101, 10_101, knownKeys(e), orders)
+	next := nextExtra(e.Synced, 10_101, 10_101, knownKeys(e), orders, nil)
 	assert.Equal(t, e, next)
 
 	// past it the empty order is forgotten
-	e = nextExtra(e.Synced, 10_500, 10_500, knownKeys(e), orders)
+	e = nextExtra(e.Synced, 10_500, 10_500, knownKeys(e), orders, nil)
 	assert.Empty(t, e.Idle)
 	assert.Len(t, knownKeys(e), 1)
 }
