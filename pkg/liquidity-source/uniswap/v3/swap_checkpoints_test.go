@@ -18,7 +18,7 @@ import (
 // randomLadderPool is a pool of a few positions at random ranges and sizes, some far apart and some
 // thin, so swaps cross initialized ticks, empty words at zero and at nonzero liquidity, and the float
 // walk over long runs of empty words.
-func randomLadderPool(t *testing.T, rng *rand.Rand) *Pool {
+func randomLadderPool(t testing.TB, rng *rand.Rand) *Pool {
 	spacing := []int{1, 10, 50, 60, 100, 200}[rng.Intn(6)]
 	fee := []FeeAmount{FeeLowest, FeeLow, FeeMedium, FeeHigh, 0, 50_000}[rng.Intn(6)]
 	span := (MaxTick / spacing) - 1

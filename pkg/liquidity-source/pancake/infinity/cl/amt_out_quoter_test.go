@@ -49,7 +49,7 @@ var (
 
 // randomAmtOutQuoterPool is the sample pool at a random tick among its own, its liquidity summed from the ticks
 // below, with a random hook (none, a cut, a cut and its own fee), native flags and chain.
-func randomAmtOutQuoterPool(t *testing.T, rng *rand.Rand) *PoolSimulator {
+func randomAmtOutQuoterPool(t testing.TB, rng *rand.Rand) *PoolSimulator {
 	t.Helper()
 	var ent entity.Pool
 	require.NoError(t, json.Unmarshal([]byte(poolData), &ent))

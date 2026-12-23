@@ -32,7 +32,7 @@ func randBits(rng *rand.Rand, bits int) *uint256.Int {
 
 // randomAmtOutQuoterPool is an algebra-v1 pool with positions drawn from rng, some of them thin, sparse
 // or away from the price.
-func randomAmtOutQuoterPool(t *testing.T, rng *rand.Rand) *PoolSimulator {
+func randomAmtOutQuoterPool(t testing.TB, rng *rand.Rand) *PoolSimulator {
 	t.Helper()
 	spacing := []int{1, 10, 60, 200}[rng.Intn(4)]
 	tick := rng.Intn(400_000) - 200_000
