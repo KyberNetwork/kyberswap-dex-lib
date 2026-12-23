@@ -533,6 +533,14 @@ func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
 	assert.Less(t, apart, 12*together, "a slot each, against one slot")
 }
 
+// deadServer is the url of a server that drops every request, until the test ends. A closed server's would not do:
+// another server may take its port.
+func deadServer(t *testing.T) string {
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
 // A /state url that fails is logged, at most once a minute per url, its key-bearing parts (userinfo and query) left
 // out of every field, the error's text included; a url whose call the merge window cancels has not failed and is not
 // logged, nor is a url that answers. The listing is still read from the answers that came.
@@ -543,9 +551,8 @@ func TestBuilderLogsAFailedURLOnceAMinute(t *testing.T) {
 	good.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	slow.delay = titan.DefaultMergeWindow + 500*time.Millisecond
 	slow.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	dead := newStateServer(t)
-	dead.Close()
-	deadURL := strings.Replace(dead.URL, "http://", "http://keyuser:keypass@", 1) + "/v1/SECRETKEY/state?key=SECRETKEY"
+	dead := deadServer(t)
+	deadURL := strings.Replace(dead, "http://", "http://keyuser:keypass@", 1) + "/v1/SECRETKEY/state?key=SECRETKEY"
 	cfg := ethConfig(good.URL)
 	cfg.Fronts[0].Titan.URLs = []string{deadURL, good.URL, slow.URL}
 	p := ethListed(t, n, cfg)
@@ -565,7 +572,7 @@ func TestBuilderLogsAFailedURLOnceAMinute(t *testing.T) {
 		defer mu.Unlock()
 		return maps.Clone(logged)
 	}
-	shown := strings.TrimPrefix(dead.URL, "http://")
+	shown := strings.TrimPrefix(dead, "http://")
 	for k, at := range []int64{0, 30, 59, 60, 90, 125} {
 		tr.now = func() time.Time { return time.Unix(1_800_000_000+at, 0) }
 		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
@@ -598,10 +605,9 @@ func TestBuilderLimitsTheFailedURLLogPerURL(t *testing.T) {
 // other's.
 func TestBuilderLogsTwoURLsOfOneHostApart(t *testing.T) {
 	n := builderNode(t, ethChain(), 1234)
-	dead := newStateServer(t)
-	dead.Close()
-	cfg := ethConfig(dead.URL + "/v1/SECRETKEY/state")
-	cfg.Fronts[0].Titan.URLs = append(cfg.Fronts[0].Titan.URLs, dead.URL+"/v2/SECRETKEY/state")
+	dead := deadServer(t)
+	cfg := ethConfig(dead + "/v1/SECRETKEY/state")
+	cfg.Fronts[0].Titan.URLs = append(cfg.Fronts[0].Titan.URLs, dead+"/v2/SECRETKEY/state")
 	tr := ethTracker(t, n, cfg, time.Now())
 	logged := make(chan string, 2)
 	tr.warn = func(url string, err error) {
@@ -614,7 +620,7 @@ func TestBuilderLogsTwoURLsOfOneHostApart(t *testing.T) {
 	for url := range logged {
 		urls = append(urls, url)
 	}
-	assert.ElementsMatch(t, []string{dead.URL + " (titan.urls[0])", dead.URL + " (titan.urls[1])"}, urls)
+	assert.ElementsMatch(t, []string{dead + " (titan.urls[0])", dead + " (titan.urls[1])"}, urls)
 }
 
 // A failed call's error carries the page its url answered: the log shows the start of it, its urls keyless.
@@ -651,9 +657,8 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 // whatever stands before the key, the log leaves the key out.
 func TestBuilderLogsAFailedCallOfAnOddURLWithoutItsKey(t *testing.T) {
 	n := builderNode(t, ethChain(), 1234)
-	dead := newStateServer(t)
-	dead.Close()
-	host := strings.TrimPrefix(dead.URL, "http://")
+	dead := deadServer(t)
+	host := strings.TrimPrefix(dead, "http://")
 	for name, url := range map[string]string{
 		"a quote before the key":   "http://" + host + "/v1/1/state?tag='a'&key=SECRETKEY",
 		"a quote in the user name": "http://a'keyuser:keypass@" + host + "/v1/1/state?key=SECRETKEY",
