@@ -2,6 +2,7 @@ package efficientprop
 
 import (
 	"math/big"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -95,27 +96,31 @@ func classify(outputs, planned [2][]*big.Int) (classed [2][]*big.Int, routed [2]
 }
 
 // collectClassedRun is collectRun on sizes classed by the front's plan (routed; nil where they are not, all inside the
-// custody): its run also ends at a size inside the custody after a routed one, so a ladder is custody points, then
-// routed points, and from is the index of its first routed point, the run's length where none routes. A falling
-// output ends the run there as anywhere: a route whose pool fees or minimum pay less than the custody's last point
-// is not quoted past it.
+// custody): a ladder is custody points, then routed points, and from is the index of its first routed point, the run's
+// length where none routes. The first size past a custody point that is no point, or that is routed and pays less than
+// that point (its pool's fee), ends the custody's part, and the run goes on at the next routed size that is a point:
+// nothing is quoted between the two parts. Past a routed point, a size that is no point or is inside the custody ends
+// the run, as any other falling output does.
 func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Point, from int) {
 	from = -1
+	ended := false // the custody's part
 	for i, size := range sizes {
 		pass := i < len(ok) && ok[i] && i < len(outputs) && outputs[i] != nil && outputs[i].Sign() > 0 &&
 			outputs[i].BitLen() <= maxPointBits && size.Sign() > 0 && size.BitLen() <= maxPointBits
-		if !pass {
-			if len(run) > 0 {
-				break
-			}
-			continue
-		}
 		r := i < len(routed) && routed[i]
-		if from >= 0 && !r {
+		if from >= 0 && (!pass || !r) {
 			break
+		}
+		if !pass || ended && !r {
+			ended = len(run) > 0
+			continue
 		}
 		x, y := uint256.MustFromBig(size), uint256.MustFromBig(outputs[i])
 		if len(run) > 0 && (!x.Gt(run[len(run)-1][0]) || y.Lt(run[len(run)-1][1])) {
+			if r && from < 0 {
+				ended = true
+				continue
+			}
 			break
 		}
 		if r && from < 0 {
@@ -132,21 +137,106 @@ func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Poin
 	return run, from
 }
 
-// creditOf is a quoted credit listing's Credit: its ladders, each one's first routed point (from) and each direction's
-// gas by its input, the pair's base or its quote (baseToken1: the base is token 1).
-func creditOf(cl *CreditListing, baseToken1 bool, from [2]int, ladders [2][]Point) *Credit {
-	byDir := func(baseIn, quoteIn int64) [2]int64 {
-		if baseToken1 {
-			return [2]int64{quoteIn, baseIn}
+// maxLenders is how many of its pool's lenders a head read asks: a pool of more is read as one whose lenders are not
+// known.
+const maxLenders = 8
+
+// lenderShut are the bits of a lender's flags that say whether a route may draw on it at all: live (bit 0), fenced (bit
+// 1), in bad debt (bit 6). It may where they are lenderOpen, live alone. lenderLends is set where it gives new loans
+// (bit 2); where it is not set a route may still repay it.
+const (
+	lenderShut  uint8 = 1<<0 | 1<<1 | 1<<6
+	lenderOpen  uint8 = 1 << 0
+	lenderLends uint8 = 1 << 2
+)
+
+// lenderVenus and lenderMoolah are the pool's numbers (venueInfo's kind) for a lender of a cToken market (Venus) and
+// for a Moolah one (Lista), which gives no loan under a least size: a route that would borrow less reverts after a good
+// quote.
+const (
+	lenderVenus  = 2
+	lenderMoolah = 3
+)
+
+// routable is what a credit listing's routed sizes are charged (0: they are not quoted), from its pool's own answers in
+// the head read (views): venueCount(), then venueInfo() of each of the first maxLenders, each a call's return data, nil
+// where it reverted. A lender takes one of the pool's tokens and lends another, and a route draws only on those of its
+// pair's two, base and quote, either way round, and on no retired, fenced or bad-debt one (lenderOpen). The front picks
+// between several at the fill, so the charge is the least of their kinds' figures. A pool's owner can add one at any
+// time, so every refresh asks. 0 where the pair has no such lender or one is Moolah's; where two on one of the pool's
+// pair ids give new loans, since the front, which changes lender by the first one's cash, cap and rate and not by its
+// loan-to-value room, then refuses a stretch of sizes between two it fills; and where that is not known: an answer
+// missing or not its layout to the byte, or more lenders than maxLenders.
+func routable(views [][]byte, base, quote uint8) (gas int64) {
+	if len(views) == 0 {
+		return 0
+	}
+	count, ok := exactly(&poolABI, "venueCount", views[0])
+	if !ok || count[0].(*big.Int).Cmp(big.NewInt(int64(len(views)-1))) > 0 {
+		return 0
+	}
+	lends := map[uint8]bool{}
+	for _, view := range views[1 : 1+count[0].(*big.Int).Int64()] {
+		lender, ok := exactly(&poolABI, "venueInfo", view)
+		if !ok {
+			return 0
 		}
-		return [2]int64{baseIn, quoteIn}
+		coll, debt, kind, flags := lender[2].(uint8), lender[3].(uint8), lender[4].(uint8), lender[5].(uint8)
+		if (coll != base || debt != quote) && (coll != quote || debt != base) || flags&lenderShut != lenderOpen {
+			continue
+		}
+		pairID, giving := lender[1].(uint8), flags&lenderLends != 0
+		if kind == lenderMoolah || giving && lends[pairID] {
+			return 0
+		}
+		lends[pairID] = lends[pairID] || giving
+		charge := gasRoute
+		if kind == lenderVenus {
+			charge = gasVenus
+		}
+		if gas == 0 || charge < gas {
+			gas = charge
+		}
 	}
-	custody, route := byDir(cl.CustodyBaseIn, cl.CustodyQuoteIn), byDir(cl.RouteBaseIn, cl.RouteQuoteIn)
-	c := &Credit{Ladders: ladders, From: from, Gas: [2][2]int64{{custody[0], route[0]}, {custody[1], route[1]}}}
-	if limit := byDir(cl.RouteLimitBaseIn, cl.RouteLimitQuoteIn); limit != [2]int64{} {
-		c.Limit = &limit
+	return gas
+}
+
+// endSizes are the sizes a credit listing's side is asked beside its grid, from its last ladder (run, its first routed
+// point at from) and its pool's balance of the token it pays. No read says where the part its pool fills from its own
+// tokens ends: at the input that pays the balance, or before it where a bucket, a cap or a fee owed bounds it. The
+// sizes are 1/256 under the input that pays the balance at the last own point's price, and 1/256 over the one that pays
+// it at the first routed point's, which has the route's fee in it. Where the front routes a size under the input the
+// balance would pay, the end is between the two points: the sizes are about their middle, which halves the span at each
+// refresh, and one is 1/256 over the routed point. One is 1/256 under the last own point, for a price that has moved.
+// And two are short steps past the ladder's top, for a side that ends where its lender does.
+func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
+	if len(run) == 0 || from < 0 || from > len(run) || slices.ContainsFunc(run, func(p Point) bool {
+		return p[0] == nil || p[1] == nil || p[0].IsZero() || p[1].IsZero()
+	}) {
+		return nil
 	}
-	return c
+	under := func(x *big.Int) *big.Int { return new(big.Int).Sub(x, new(big.Int).Rsh(x, 8)) }
+	over := func(x *big.Int) *big.Int { return new(big.Int).Add(x, new(big.Int).Rsh(x, 8)) }
+	pays := func(p Point) *big.Int {
+		x := new(big.Int).Mul(balance, p[0].ToBig())
+		return x.Quo(x, p[1].ToBig())
+	}
+	top := run[len(run)-1][0].ToBig()
+	sizes := []*big.Int{new(big.Int).Add(top, new(big.Int).Rsh(top, 2)), new(big.Int).Add(top, new(big.Int).Rsh(top, 1))}
+	if from == 0 {
+		return sizes
+	}
+	own, end := run[from-1][0].ToBig(), pays(run[from-1])
+	if from < len(run) {
+		routed, past := run[from][0].ToBig(), pays(run[from])
+		if routed.Cmp(end) <= 0 {
+			end.Rsh(end.Add(own, routed), 1)
+			past = end
+			sizes = append(sizes, over(routed))
+		}
+		sizes = append(sizes, over(past))
+	}
+	return append(sizes, under(end), under(own))
 }
 
 // gridReserve is the reserve of token out a direction's sampling grid is scaled by (probeSizes): its pool's balance,

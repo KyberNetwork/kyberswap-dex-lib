@@ -43,6 +43,13 @@ const w1, w2, w3 = "0x0000000000000000000000000000000000000000000000000000000000
 	"0x0000000000000000000000000000000000000000000000000000000000000002",
 	"0x0000000000000000000000000000000000000000000000000000000000000003"
 
+// answersOf is parseAnswers with the time it needs.
+func answersOf(t *testing.T, rank int, result map[string]json.RawMessage) ([]answer, map[string]int) {
+	answers, skipped, err := parseAnswers(t.Context(), rank, result)
+	require.NoError(t, err)
+	return answers, skipped
+}
+
 // parseAnswers reads both shapes of a /state result into answers, the venues shape one answer a block, and counts
 // each venue it skips by reason.
 func TestParseAnswers(t *testing.T) {
@@ -80,7 +87,7 @@ func TestParseAnswers(t *testing.T) {
 		{"venues that is not a list is skipped", rawMap(t, map[string]any{"venues": map[string]any{}}), nil, nil,
 			map[string]int{"venues is not a list": 1}},
 	} {
-		got, skipped := parseAnswers(3, c.result)
+		got, skipped := answersOf(t, 3, c.result)
 		require.Len(t, got, len(c.blocks), c.name)
 		assert.Equal(t, c.skipped, skipped, c.name)
 		for k, an := range got {
@@ -97,7 +104,7 @@ func TestParseAnswers(t *testing.T) {
 		}
 	}
 	// the highest block's answer keeps its venues whatever the list's order
-	got, _ := parseAnswers(0, rawMap(t, map[string]any{"venues": []any{
+	got, _ := answersOf(t, 0, rawMap(t, map[string]any{"venues": []any{
 		venueJSON(a, "0x4d3", 7, w1), venueJSON(b, "0x4d2", 6, w2), venueJSON(b, "0x4d3", 7, w3)}}))
 	require.Len(t, got, 2)
 	assert.Len(t, got[0].accounts, 2)
@@ -113,8 +120,9 @@ func (s *stateServer) setVenues(vs ...map[string]any) {
 }
 
 // Every maker on a builder's list names its own block, so a block another maker names says nothing of ours: a venue two
-// blocks ahead, in the same answer or in another url's, leaves our update for the head's next block quoted. Only an
-// answer that writes the listing's own desk contract for a later block (the node is behind the api) quotes nothing.
+// blocks ahead, in the same answer or in another url's, leaves our update for the head's next block quoted. Only a url
+// that itself writes the listing's own desk contract for a later block (the node is behind it) is passed over, for the
+// next url that covers the listing: no url takes another's answer away.
 func TestAnotherMakersLaterBlockHidesNoAnswer(t *testing.T) {
 	stranger := common.HexToAddress("0x9999999999999999999999999999999999999999")
 	chain := ethChain()
@@ -138,8 +146,12 @@ func TestAnotherMakersLaterBlockHidesNoAnswer(t *testing.T) {
 			{ours}, {venueJSON(stranger, "0x4d4", slot+1, w1)}}, true},
 		{"our desk contract's two ahead, in our answer", [][]map[string]any{
 			{ours, venueJSON(testCellA, "0x4d4", slot+1, word(1236))}}, false},
+		{"our desk contract's two ahead, in our answer, and the next url's covers us", [][]map[string]any{
+			{ours, venueJSON(testCellA, "0x4d4", slot+1, word(1236))}, {ours}}, true},
 		{"our desk contract's two ahead, in another url's answer", [][]map[string]any{
-			{ours}, {venueJSON(testCellA, "0x4d4", slot+1, word(1236))}}, false},
+			{ours}, {venueJSON(testCellA, "0x4d4", slot+1, word(1236))}}, true},
+		{"our desk contract's far ahead, in the first url's answer", [][]map[string]any{
+			{venueJSON(testCellA, "0xffffffffffffffff", slot+1, word(1236))}, {ours}}, true},
 	} {
 		var urls []string
 		for _, vs := range c.urls {
@@ -159,9 +171,9 @@ func TestAnotherMakersLaterBlockHidesNoAnswer(t *testing.T) {
 	}
 }
 
-// A listing left unquoted because a url writes its desk contract for a later block is said in the log, against that url,
-// with the desk contract and the block, once a minute at most, whatever else the url is logged for. Another maker's later
-// block is not.
+// A listing no url covers for the head's next block, whose desk contract a url writes for a later one, is said in the
+// log, against that url, with the desk contract and the block, once a minute at most, whatever else the url is logged
+// for. Another maker's later block is not.
 func TestALaterBlocksWriteOfOurDeskIsLogged(t *testing.T) {
 	stranger := common.HexToAddress("0x9999999999999999999999999999999999999999")
 	n := builderNode(t, ethChain(), 1234)
@@ -173,11 +185,11 @@ func TestALaterBlocksWriteOfOurDeskIsLogged(t *testing.T) {
 		later  common.Address
 		logged int
 	}{{testCellA, 1}, {stranger, 0}} {
-		good, ahead := newStateServer(t), newStateServer(t)
-		good.setVenues(venueJSON(testCellA, "0x4d3", slot, word(1235)))
+		made, ahead := newStateServer(t), newStateServer(t)
+		made.setVenues(venueJSON(testCellA, "0x4d2", slot-1, word(1234)))
 		ahead.setVenues(unread, venueJSON(c.later, "0x4d4", slot+1, word(1236)))
-		cfg := ethConfig(good.URL)
-		cfg.Fronts[0].Titan.URLs = []string{good.URL, ahead.URL}
+		cfg := ethConfig(made.URL)
+		cfg.Fronts[0].Titan.URLs = []string{made.URL, ahead.URL}
 		p := ethListed(t, n, cfg)
 		var mu sync.Mutex
 		lines := map[string]int{}
@@ -198,7 +210,7 @@ func TestALaterBlocksWriteOfOurDeskIsLogged(t *testing.T) {
 			require.NoError(t, err)
 			want := map[string]int{"other": 1 + k/3}
 			if c.logged > 0 {
-				want[shownURL(ahead.URL)] = 1 + k/3
+				want[ahead.URL+" (titan.urls[1])"] = 1 + k/3
 			}
 			mu.Lock()
 			assert.Equal(t, want, lines, "%s, after %s", c.later, after)
@@ -449,9 +461,53 @@ func TestAnAnswerNamingOurContractAtTwoSlotsCoversNothing(t *testing.T) {
 		"one": {true, []map[string]any{word(1235, desk)}},
 		"two": {false, []map[string]any{word(1235, desk), word(nil, map[string]any{testCellA.Hex(): account(stop)})}},
 	} {
-		answers, _ := parseAnswers(0, rawMap(t, map[string]any{"venues": c.venues}))
+		answers, _ := answersOf(t, 0, rawMap(t, map[string]any{"venues": c.venues}))
 		a, _ := pick(answers, l, false, nextBlock{number: 1235}, testCellA)
 		assert.Equal(t, c.covered, a != nil, name)
+	}
+}
+
+// An answer that writes more slots of the price contract a listing reads than maxAccountSlots covers none of its listings,
+// so what a url fills it with is not sent to the node. The next url's answer still does.
+func TestAnAnswerFillingAPriceContractCoversNothing(t *testing.T) {
+	const most = 64 // maxAccountSlots
+	n := builderNode(t, printChain(false, false), 1234)
+	slot := slotAfter(n.time)
+	holding := func(slots int) map[string]any {
+		diff := map[string]string{}
+		for k, v := range printSlots {
+			diff[k.Hex()] = v.Hex()
+		}
+		for k := int64(1 << 20); len(diff) < slots; k++ {
+			diff[common.BigToHash(big.NewInt(k)).Hex()] = common.HexToHash("0x01").Hex()
+		}
+		v := venueJSON(testCellA, "0x4d3", slot, common.BigToHash(deskSlot0(1235, false)).Hex())
+		v["stateOverride"].(map[string]any)[create3Child(testFront, 9).Hex()] = map[string]any{"stateDiff": diff}
+		return v
+	}
+	for _, c := range []struct {
+		name   string
+		slots  []int // of each url's answer
+		quoted bool
+	}{
+		{"a print's own", []int{len(printSlots)}, true},
+		{"the most", []int{most}, true},
+		{"one more", []int{most + 1}, false},
+		{"one more, then the next url's", []int{most + 1, len(printSlots)}, true},
+	} {
+		var urls []string
+		for _, slots := range c.slots {
+			st := newStateServer(t)
+			st.setVenues(holding(slots))
+			urls = append(urls, st.URL)
+		}
+		cfg := printConfig(urls...)
+		got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+		if c.quoted {
+			assert.NotEmpty(t, extraOf(t, got).Ladders[0], c.name)
+		} else {
+			unserved(t, got, c.name)
+		}
 	}
 }
 
@@ -464,7 +520,7 @@ func TestAHeadPastSixtyFourBitsHasNoNextBlock(t *testing.T) {
 	require.True(t, ok)
 	l.deskKnown = true
 	const headTime = beaconGenesis + 1000*slotSeconds
-	answers, _ := parseAnswers(0, rawMap(t, map[string]any{"venues": []map[string]any{
+	answers, _ := answersOf(t, 0, rawMap(t, map[string]any{"venues": []map[string]any{
 		venueJSON(testCellA, "0x4d3", 1001, common.BigToHash(deskSlot0(1235, false)).Hex())}}))
 	low := big.NewInt(1234)
 	for _, c := range []struct {

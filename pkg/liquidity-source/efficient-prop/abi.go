@@ -31,9 +31,21 @@ var (
 	laneABI = mustABI([]byte(`[{"type":"function","name":"HOLD_MS","stateMutability":"view","inputs":[],` +
 		`"outputs":[{"name":"","type":"uint256"}]},{"type":"event","name":"Posted","anonymous":false,` +
 		`"inputs":[{"name":"stored","type":"uint256","indexed":false}]}]`))
-	// poolABI reads a listing's pool code version on chain (FLAMM.poolCodeVersion()), which keys class gas figures.
+	// poolABI reads a listing's pool on chain: its code version (FLAMM.poolCodeVersion()) and its compliance hook
+	// (complianceConfig()), which can refuse a fill its front quotes (poolRefuses), and its lenders (venueCount(),
+	// venueInfo()), on which its credit route draws (routable)
 	poolABI = mustABI([]byte(`[{"type":"function","name":"poolCodeVersion","stateMutability":"pure","inputs":[],` +
-		`"outputs":[{"name":"","type":"uint32"}]}]`))
+		`"outputs":[{"name":"","type":"uint32"}]},{"type":"function","name":"complianceConfig",` +
+		`"stateMutability":"view","inputs":[],"outputs":[{"name":"hook","type":"address"},` +
+		`{"name":"mask","type":"uint8"},{"name":"hookType","type":"uint8"}]},` +
+		`{"type":"function","name":"venueCount",` +
+		`"stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},` +
+		`{"type":"function","name":"venueInfo","stateMutability":"view","inputs":[{"name":"id","type":"uint8"}],` +
+		`"outputs":[{"name":"account","type":"address"},{"name":"pairId","type":"uint8"},` +
+		`{"name":"collIdx","type":"uint8"},{"name":"debtIdx","type":"uint8"},{"name":"kind","type":"uint8"},` +
+		`{"name":"flags","type":"uint8"},{"name":"capabilities","type":"uint32"},` +
+		`{"name":"badDebtMarker","type":"uint8"},{"name":"debtCap","type":"uint128"},` +
+		`{"name":"pinLtvWad","type":"uint64"}]}]`))
 )
 
 func mustABI(j []byte) abi.ABI {
@@ -323,37 +335,33 @@ func bits(w *big.Int, lo, n uint) uint64 {
 	return f.And(f, new(big.Int).SetUint64(1<<n-1)).Uint64()
 }
 
-// validUntil is the last unix second in which a fill of the listing certainly finds its desk's word standing and its
-// maker's consent unlapsed; 0 where it has no word or its controls were not read. No depth word expires. The front
-// fills from a word while its age clock reads at most the word's maker time (bits 72-119, ms) plus its life (bits
-// 120-135, s), capped at maxTtlMs; every clock mode reads a block's own second, its milliseconds where it knows them,
-// else the start of the second plus ageSlackMs, so in a block of unix second T the age clock reads at most T*1000 +
-// max(999, ageSlackMs). The consent lapses where the clock passes the controls' nonce (bits 16-63, ms) plus consentMs
-// (PropAMMFront._evaluate, DepthExpired), so a fill finds it standing through the second (end - 999) / 1000.
-func validUntil(v DoorView, maxTtlMs, ageSlackMs uint64, controls *big.Int) uint64 {
-	if v.Word == nil || v.Word.Sign() == 0 || controls == nil {
+// validUntil is the last unix second in which a fill of the listing certainly finds its desk's word standing; 0 where
+// it has no word. No depth word expires. The front fills from a word while its age clock reads at most the word's maker
+// time (bits 72-119, ms) plus its life (bits 120-135, s), capped at maxTtlMs; every clock mode reads a block's own
+// second, its milliseconds where it knows them, else the start of the second plus ageSlackMs, so in a block of unix
+// second T the age clock reads at most T*1000 + max(999, ageSlackMs).
+func validUntil(v DoorView, maxTtlMs, ageSlackMs uint64) uint64 {
+	if v.Word == nil || v.Word.Sign() == 0 {
 		return 0
 	}
 	end := bits(v.Word, 72, 48) + min(bits(v.Word, 120, 16)*1000, maxTtlMs)
 	lead := max(999, ageSlackMs)
-	consent := bits(controls, 16, 48) + consentMs
-	if end < lead || consent < 999 {
+	if end < lead {
 		return 0
 	}
-	return min((end-lead)/1000, (consent-999)/1000)
+	return (end - lead) / 1000
 }
 
 // frontStore is the front's storage namespace (its Layout's slot 0), frontSourcesIndex the Layout's slot of its price
 // sources' entries (mapping(uint256 => uint256)), and frontPoolsIndex that of its listing records (mapping(uint256 =>
-// Pool)), whose word liveSourceWord is the listing's live source, word controlsWord its controls word, word
-// sourceIdsWordIndex its bound sources and word sessionWordIndex its session word.
+// Pool)), whose word liveSourceWord is the listing's live source, word sourceIdsWordIndex its bound sources and word
+// sessionWordIndex its session word.
 var frontStore = common.HexToHash("0xca023b73b2185d1ba92ba3c09f7870c56c9bdadd91407b68ebb408947da60b00")
 
 const (
 	frontSourcesIndex  = 15
 	frontPoolsIndex    = 18
 	liveSourceWord     = 2
-	controlsWord       = 7
 	sourceIdsWordIndex = 10
 	sessionWordIndex   = 13
 )
@@ -363,12 +371,6 @@ const (
 // (E_GUARD) at bit 247 as the entry holds it; zero while the listing has no source.
 func liveSourceSlot(listing uint32) common.Hash {
 	return listingSlot(listing, liveSourceWord)
-}
-
-// controlsSlot is the front's storage slot of a listing's controls word: its record at
-// keccak256(abi.encode(listing, namespace + 18)), word 7.
-func controlsSlot(listing uint32) common.Hash {
-	return listingSlot(listing, controlsWord)
 }
 
 // sessionSlot is the front's storage slot of a listing's session word, its record's word 13: a SESSION listing's
@@ -395,7 +397,8 @@ func sourceSlot(id uint32) common.Hash {
 	return crypto.Keccak256Hash(common.BigToHash(big.NewInt(int64(id))).Bytes(), common.BigToHash(base).Bytes())
 }
 
-// listingSlot is the front's storage slot of word w of a listing's record.
+// listingSlot is the front's storage slot of word w of a listing's record, which sits at keccak256(abi.encode(listing,
+// namespace + 18)).
 func listingSlot(listing uint32, w int64) common.Hash {
 	base := new(big.Int).Add(frontStore.Big(), big.NewInt(frontPoolsIndex))
 	rec := crypto.Keccak256(common.BigToHash(big.NewInt(int64(listing))).Bytes(), common.BigToHash(base).Bytes())

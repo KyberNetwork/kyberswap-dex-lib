@@ -1,0 +1,5 @@
+[{"type":"function","name":"marketCount","inputs":[],"outputs":[{"type":"uint32"}],"stateMutability":"view"},
+{"type":"function","name":"configOf","inputs":[{"name":"marketId","type":"uint32"}],"outputs":[{"type":"uint256"}],"stateMutability":"view"},
+{"type":"function","name":"tokenAddr","inputs":[{"name":"id","type":"uint256"}],"outputs":[{"type":"address"}],"stateMutability":"view"},
+{"type":"function","name":"orderWord","inputs":[{"name":"c","type":"uint256"},{"name":"pos","type":"uint32"}],"outputs":[{"type":"uint256"}],"stateMutability":"view"},
+{"type":"function","name":"batchOf","inputs":[{"name":"c","type":"uint256"},{"name":"maker","type":"address"},{"name":"slot","type":"uint16"}],"outputs":[{"name":"word","type":"uint256"},{"name":"set","type":"uint256"}],"stateMutability":"view"}]

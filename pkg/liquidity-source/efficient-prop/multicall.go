@@ -140,11 +140,17 @@ func overrideArgs(o override) []any {
 
 // unpackTry is a tryAggregate answer of n calls: each call's return data, nil where it reverted.
 func unpackTry(raw []byte, n int) ([][]byte, error) {
-	vals, err := abiutil.Multicall3ABI.Unpack("tryAggregate", raw)
-	if err != nil || len(vals) != 1 {
+	return unpackResults("tryAggregate", raw, n)
+}
+
+// unpackResults is the answer of n calls sent by Multicall3's method, tryAggregate or tryBlockAndAggregate, whose last
+// output is the calls' results: each call's return data, nil where it reverted.
+func unpackResults(method string, raw []byte, n int) ([][]byte, error) {
+	vals, err := abiutil.Multicall3ABI.Unpack(method, raw)
+	if err != nil || len(vals) == 0 {
 		return nil, ErrInvalidState
 	}
-	res := *abi.ConvertType(vals[0], new([]mcResult)).(*[]mcResult)
+	res := *abi.ConvertType(vals[len(vals)-1], new([]mcResult)).(*[]mcResult)
 	if len(res) != n {
 		return nil, ErrInvalidState
 	}
@@ -170,18 +176,5 @@ func unpackUint(a *abi.ABI, method string, ret []byte) *big.Int {
 		return nil
 	}
 	v, _ := vals[0].(*big.Int)
-	return v
-}
-
-// unpackUint32 is a call's one uint32 answer; 0 where it reverted or answered something else.
-func unpackUint32(a *abi.ABI, method string, ret []byte) uint32 {
-	if ret == nil {
-		return 0
-	}
-	vals, err := a.Methods[method].Outputs.Unpack(ret)
-	if err != nil || len(vals) == 0 {
-		return 0
-	}
-	v, _ := vals[0].(uint32)
 	return v
 }

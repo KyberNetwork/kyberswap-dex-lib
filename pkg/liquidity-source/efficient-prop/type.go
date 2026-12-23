@@ -1,9 +1,6 @@
 package efficientprop
 
-import (
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
-	"github.com/holiman/uint256"
-)
+import "github.com/holiman/uint256"
 
 // StaticExtra is a listing door's immutable routing data. The pool's address is the door itself.
 type StaticExtra struct {
@@ -26,18 +23,17 @@ type Extra struct {
 	// TipCapWei is the listing's taker tip cap, wei per gas above the base fee: a fill sent at a higher tip
 	// reverts. Zero on a storage build: the listing fills nothing; on any other: no cap.
 	TipCapWei uint64 `json:"tipCapWei,omitempty"`
-	// CreditMode is the listing's credit mode. A listing with one is quoted only where its front's config names it
-	// (Front.CreditListings), on a front read through /state (see the tracker); Credit is then set.
+	// CreditMode is the listing's credit mode.
 	CreditMode uint8 `json:"creditMode,omitempty"`
 	// Credit, on a listing with a credit mode that is quoted, is its ladders, where each steps from the pool's custody
 	// to its credit route, and each class's gas. Nil on any other listing.
 	Credit *Credit `json:"credit,omitempty"`
 	// ValidUntil is the last unix second a fill quoted from the state may land: the end of the window its ladders were
-	// sampled over, never after the last second in which a fill certainly finds the sampled word standing and its
-	// maker's consent unlapsed (validUntil); zero where the listing had no ladder. On a front read through /state
-	// (Builder) it is the last second a route quoted from the state may be built: its target block's time, or the next
-	// block's where it carries, less the inclusion allowance, in whole seconds (lastSecond): on Ethereum that time's
-	// second, on BNB Chain the last second wholly before it.
+	// sampled over, never after the last second in which a fill certainly finds the sampled word standing (validUntil);
+	// zero where the listing had no ladder. On a front read through /state (Builder) it is the last second a route
+	// quoted from the state may be built: its target block's time, or the next block's where it carries, less the
+	// inclusion allowance, in whole seconds (lastSecond): on Ethereum that time's second, on BNB Chain the last second
+	// wholly before it.
 	ValidUntil uint64 `json:"validUntil,omitempty"`
 	// Allowance is the time a routed fill takes to land, s (Config.InclusionAllowance): route finding quotes a fill
 	// only where it lands by ValidUntil.
@@ -49,20 +45,9 @@ type Extra struct {
 	// state that predates them; on a front read at the head both are zero.
 	ValidUntilMs uint64 `json:"validUntilMs,omitempty"`
 	AllowanceMs  uint64 `json:"allowanceMs,omitempty"`
-	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved,
-	// its tip cap, its class or credit mode with no gas figure, not live): its refresh is asked for less often
-	// (NextUpdateAt).
+	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved, its tip cap,
+	// its pool or its pair's kind, not live): its refresh is asked for less often (NextUpdateAt).
 	Idle bool `json:"idle,omitempty"`
-	// BaseToken1 is whether the pair's base is token 1 (the pair word's bit 8 clear), which sets each direction's gas.
-	BaseToken1 bool `json:"base1,omitempty"`
-	// Past is whether the listing's pair is past its pool's hook pair (doorView's base index not 0 or quote index not
-	// 1), which with PoolCodeVersion and Builder picks each direction's class figure (gasOfClass).
-	Past bool `json:"past,omitempty"`
-	// PoolCodeVersion is the listing pool's on-chain poolCodeVersion() read at the refresh block: keys class gas
-	// figures (gasOfClass). Zero (unread) or any unknown version fails closed unless explicit listing gas is set.
-	PoolCodeVersion uint32 `json:"poolCodeVersion,omitempty"`
-	// ChainID is the chain the pool state was read on: keys chain-specific class gas figures (gasOfClass).
-	ChainID valueobject.ChainID `json:"chainId,omitempty"`
 	// Builder is whether the listing's front is read through /state (Config's Front.Titan, a builder chain's): its
 	// ladders hold for the answer's target block, and the next where it carries; its ValidUntil is that block's time
 	// less the inclusion allowance, so its Allowance is 0 (the allowance is AllowanceMs); and its refresh is counted
@@ -72,19 +57,12 @@ type Extra struct {
 	// another: on a front read through /state (Builder) a target block's, ahead of the read by up to a slot; on any
 	// other the head's, behind it where the chain has made no block since or the node is behind.
 	ReadAt int64 `json:"readAt,omitempty"`
-	// Gas, where set, is the listing's own gas with its base token in ([0]) and with its quote token in ([1]), from
-	// its front's config (Front.ListingGas): it stands in place of its class's figure.
+	// Gas is each direction's gas, as its tracker decided it; on a listing with a credit mode Credit's stands in its
+	// place. A state with a ladder and no Gas is refused.
 	Gas *[2]int64 `json:"gas,omitempty"`
-	// NoneHeld's bit i is set where the listing's pool held none of token i at the state's block (its balance read,
-	// and zero): a fill with that token in writes the pool's balance of it from zero, and is charged gasFirstOfInput
-	// more. Reserves does not say it: a side with no ladder zeroes its output's reserve.
-	NoneHeld uint8 `json:"noneHeld,omitempty"`
 	// FeeDoor, where set, is the listing's verified PropAMMFeeDoor as observed at the refresh block.
 	// Empty when no fee door exists for this listing or FeeDoorFactory is unset, routing directly to the front.
 	FeeDoor string `json:"feeDoor,omitempty"`
-	// FeeDoorGas is the extra gas of the fee-door route over the front route (required positive when FeeDoor is set),
-	// added to Gas and to any non-zero SwapInfo.GasLimit.
-	FeeDoorGas int64 `json:"feeDoorGas,omitempty"`
 }
 
 // Credit is a credit-mode listing's ladders, their classes and gas. A ladder's points from From[dir] on are sizes the
@@ -97,12 +75,10 @@ type Credit struct {
 	Ladders [2][]Point `json:"l"`
 	// From is, per direction, the index of its ladder's first routed point; the ladder's length where none routes.
 	From [2]int `json:"from"`
-	// Gas is, per direction, a fill's gas inside the custody ([0]) and on the credit route ([1]), from the front's
-	// config (CreditListing) by the direction's input, base or quote. A route figure is 0 only on a direction with no
-	// routed point (a side whose route was never measured is not quoted past its custody).
+	// Gas is, per direction, a fill's gas inside the custody ([0]) and on the credit route ([1]). A route figure may be
+	// 0 only on a direction with no routed point.
 	Gas [2][2]int64 `json:"gas"`
-	// Limit is, per direction, the gas limit its config states for a route fill (CreditListing.RouteLimitBaseIn and
-	// RouteLimitQuoteIn), 0 where it states none; nil where it states none for either.
+	// Limit is, per direction, a gas limit a route fill fits, 0 or nil where none is stated.
 	Limit *[2]int64 `json:"limit,omitempty"`
 }
 

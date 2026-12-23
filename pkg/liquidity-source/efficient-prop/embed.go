@@ -7,9 +7,9 @@ import _ "embed"
 //go:embed abis/ListingDoor.json
 var doorJSON []byte
 
-// The front's ABI, trimmed to doorView(uint24), clock(), deskCellOf(uint32), CELL_CODEHASH(), the tip-taking
-// quoteFrom(address,address,uint256,uint24,uint256,address) and the events naming a listing or a desk, its desks'
-// openings, its pause and unpause of every fill, a pair's retirement and an asset module's binding.
+// The front's ABI, trimmed to doorView(uint24), clock(), deskCellOf(uint32), CELL_CODEHASH(), LANE_KIND(), the
+// tip-taking quoteFrom(address,address,uint256,uint24,uint256,address) and the events naming a listing or a desk, its
+// desks' openings, its pause and unpause of every fill, a pair's retirement and an asset module's binding.
 //
 //go:embed abis/Front.json
 var frontJSON []byte

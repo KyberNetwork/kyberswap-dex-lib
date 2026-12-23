@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -248,20 +247,6 @@ func TestCalcAmountInExactPointsChordsPartialsAndPlateaus(t *testing.T) {
 	assert.Nil(t, res2.RemainingTokenAmountOut)
 	assert.Equal(t, res.TokenAmountIn.Amount, res2.TokenAmountIn.Amount)
 	testutil.TestCalcAmountIn(t, capped, 16)
-
-	// gasFirstOfInput charged when pool holds none of tokenIn, cleared by a fill.
-	pNone := simPool(t, simLadders(), time.Now().Unix())
-	var e Extra
-	require.NoError(t, json.Unmarshal([]byte(pNone.Extra), &e))
-	e.NoneHeld = 1
-	b, err := json.Marshal(e)
-	require.NoError(t, err)
-	pNone.Extra = string(b)
-	noneSim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: pNone})
-	require.NoError(t, err)
-	resNone, err := calcIn(noneSim, simWETH, simUSDC, big.NewInt(300e6), nil)
-	require.NoError(t, err)
-	assert.Equal(t, simGas[0]+gasFirstOfInput, resNone.Gas)
 }
 
 // TestCalcAmountInCreditListingAndSharedLimit tests mixed custody + routed credit listings:
@@ -273,11 +258,11 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
 
-	// Inside custody (1500e6 USDC): custody gas, Routed=false.
+	// Inside custody (1500e6 USDC): custody gas, Routed=false, the route's limit.
 	res, err := calcIn(sim, simWETH, simUSDC, big.NewInt(1500e6), nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(171_000), res.Gas)
-	assert.Equal(t, SwapInfo{}, res.SwapInfo)
+	assert.Equal(t, SwapInfo{GasLimit: 1_400_000}, res.SwapInfo)
 	assert.Nil(t, res.RemainingTokenAmountOut)
 
 	// Across ErrCreditStep (4000e6 USDC, between 3000e6 custody top and 5997e6 first routed):
@@ -466,6 +451,5 @@ func TestCalcAmountInIsPure(t *testing.T) {
 
 	assert.Equal(t, before.filled, sim.filled)
 	assert.Equal(t, before.custody, sim.custody)
-	assert.Equal(t, before.noneHeld, sim.noneHeld)
 	assert.Equal(t, beforeRes, sim.Info.Reserves)
 }

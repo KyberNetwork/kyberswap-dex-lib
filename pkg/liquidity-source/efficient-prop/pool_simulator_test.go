@@ -41,7 +41,7 @@ func simLadders() [2][]Point {
 	}
 }
 
-// simGas is the test listing's own gas, its base in and its quote in (Front.ListingGas): no class figure is measured.
+// simGas is the test state's gas (Extra.Gas), token 0 in and token 1 in.
 var simGas = [2]int64{151_000, 143_000}
 
 func simPool(t *testing.T, ladders [2][]Point, ts int64) entity.Pool {
@@ -94,48 +94,38 @@ func TestSimulatorIsExactAtSampledPoints(t *testing.T) {
 		res, err := calc(sim, simWETH, simUSDC, p[0].ToBig(), nil)
 		require.NoError(t, err)
 		assert.Equal(t, p[1].ToBig(), res.TokenAmountOut.Amount)
-		assert.Equal(t, simGas[0], res.Gas, "the base in: the listing's own figure")
+		assert.Equal(t, simGas[0], res.Gas, "token 0 in")
 	}
 	res, err := calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "999000999000999000", res.TokenAmountOut.Amount.String())
-	assert.Equal(t, simGas[1], res.Gas, "the quote in: the listing's own figure")
+	assert.Equal(t, simGas[1], res.Gas, "token 1 in")
 }
 
-// Each direction is charged the listing's own figure (Extra.Gas: its base token in, its quote token in), whichever of
-// the pool's tokens the base is; no class figure is measured, so a state with a ladder and no figure of its own is
+// Each direction is charged the state's own figure for it (Extra.Gas), and a state with a ladder and no figure is
 // refused.
 func TestSimulatorChargesEachDirectionsGas(t *testing.T) {
-	for _, base1 := range []bool{false, true} {
-		p := simPool(t, simLadders(), time.Now().Unix())
+	p := simPool(t, simLadders(), time.Now().Unix())
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.NoError(t, err)
+	res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
+	require.NoError(t, err)
+	assert.Equal(t, simGas[0], res.Gas, "token 0 in")
+	res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
+	require.NoError(t, err)
+	assert.Equal(t, simGas[1], res.Gas, "token 1 in")
+
+	for name, gas := range map[string]*[2]int64{"none": nil, "one side's": {151_000, 0}, "negative": {-1, 143_000}} {
 		var e Extra
 		require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-		e.BaseToken1 = base1
+		e.Gas = gas
 		b, err := json.Marshal(e)
 		require.NoError(t, err)
-		p.Extra = string(b)
-		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-		require.NoError(t, err)
-		token0, token1 := simGas[0], simGas[1]
-		if base1 {
-			token0, token1 = token1, token0
-		}
-		res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
-		require.NoError(t, err)
-		assert.Equal(t, token0, res.Gas, "token 0 in, base token 1 %v", base1)
-		res, err = calc(sim, simUSDC, simWETH, big.NewInt(3000e6), nil)
-		require.NoError(t, err)
-		assert.Equal(t, token1, res.Gas, "token 1 in, base token 1 %v", base1)
+		bad := p
+		bad.Extra = string(b)
+		_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: bad})
+		assert.ErrorIs(t, err, ErrInvalidState, "gas %s", name)
 	}
-	p := simPool(t, simLadders(), time.Now().Unix())
-	var e Extra
-	require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-	e.Gas = nil
-	b, err := json.Marshal(e)
-	require.NoError(t, err)
-	p.Extra = string(b)
-	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-	assert.ErrorIs(t, err, ErrInvalidState, "no figure of its own and no measured class: not quoted")
 }
 
 // Between two points the chord, floored; under the first point and past the last nothing.
@@ -529,6 +519,41 @@ func TestSimulatorLimitIsWhatTheLadderProves(t *testing.T) {
 	})
 	_, err = calc(small, simWETH, simUSDC, big.NewInt(1e17), inv)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory, "the larger ladder's top is spent")
+}
+
+// fillSim applies a quoted fill of sim to its state and the shared limit, as route finding does.
+func fillSim(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, inv pool.SwapLimitBig) {
+	t.Helper()
+	res, err := calc(sim, tokenIn, tokenOut, amountIn, inv)
+	require.NoError(t, err)
+	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
+		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo, SwapLimitBig: inv})
+}
+
+// A pool's room for a token may be its outflow bucket, which time alone refills. So a fill that pays the pool the token
+// gives none of it back: what a route takes of it across the pool's listings stays within what one ladder proves.
+func TestSimulatorAnInflowAddsNothingToTheSharedLimit(t *testing.T) {
+	const third = "0x1111111111111111111111111111111111111111"
+	listing := func(address string, ladders [2][]Point, base string) *PoolSimulator {
+		p := simPool(t, ladders, time.Now().Unix())
+		p.Address, p.Tokens[0].Address = address, base
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		require.NoError(t, err)
+		return sim
+	}
+	first := listing("0x7777777777777777777777777777777777777777", simLadders(), simWETH)
+	second := listing("0x8888888888888888888888888888888888888888", simLadders(), simWETH)
+	back := listing("0x9999999999999999999999999999999999999999", [2][]Point{nil, simLadders()[1]}, third)
+	inv := sharedLimit(first, second, back)
+	room := big.NewInt(8991e6)
+	require.Equal(t, room, inv.GetLimit(first.limitKey(1)))
+
+	fillSim(t, first, simWETH, simUSDC, big.NewInt(3e18), inv)
+	require.Zero(t, inv.GetLimit(first.limitKey(1)).Sign(), "the first listing took it all")
+	fillSim(t, back, simUSDC, third, big.NewInt(3000e6), inv)
+	assert.Zero(t, inv.GetLimit(first.limitKey(1)).Sign(), "the pool is paid USDC, and its room for it is as it was")
+	_, err := calc(second, simWETH, simUSDC, big.NewInt(1e17), inv)
+	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
 }
 
 // A limit with no entry for the pool's token is no room: nothing is quoted.
