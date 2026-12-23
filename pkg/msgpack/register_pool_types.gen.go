@@ -152,6 +152,7 @@ import (
 	pkg_liquiditysource_nabla "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nabla"
 	pkg_liquiditysource_nadfun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nad-fun"
 	pkg_liquiditysource_nadswap "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nadswap"
+	pkg_liquiditysource_nativeob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/native-ob"
 	pkg_liquiditysource_native_v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/native/v3"
 	pkg_liquiditysource_nemoprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nemo-prop"
 	pkg_liquiditysource_netstaking "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/net-staking"
@@ -481,6 +482,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_nabla.PoolSimulator{},
 	&pkg_liquiditysource_nadfun.PoolSimulator{},
 	&pkg_liquiditysource_nadswap.PoolSimulator{},
+	&pkg_liquiditysource_nativeob.PoolSimulator{},
 	&pkg_liquiditysource_native_v3.PoolSimulator{},
 	&pkg_liquiditysource_nemoprop.PoolSimulator{},
 	&pkg_liquiditysource_netstaking.PoolSimulator{},
