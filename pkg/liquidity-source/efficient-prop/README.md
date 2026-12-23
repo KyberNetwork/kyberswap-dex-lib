@@ -397,7 +397,7 @@ How a size is classed and quoted:
 - No read says where the custody's part ends, so from its second refresh on a side is asked 1/256 under the input that
   pays the pool's balance and 1/256 over it. Where the front routes a size the balance would pay (a bucket, a cap or a
   fee owed ends the part sooner), the sizes are about the middle of the two points, and the gap halves at each refresh,
-  down to about 0.8 %. A side that ends where its lender does is also asked its last top, and 5/4 and 3/2 of it.
+  down to about 0.8 %. A side that ends where its lender does is also asked its last top, and 7/8, 17/16 and 5/4 of it.
 - The state's reserve of a token is what the pool holds of it, or the top of the ladder that pays it where that is more,
   so a pool that holds none of a token it may borrow still shows what it can pay. It is 0 where no ladder pays the
   token.
