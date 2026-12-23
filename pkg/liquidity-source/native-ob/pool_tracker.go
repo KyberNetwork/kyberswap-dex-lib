@@ -3,17 +3,21 @@ package nativeob
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/go-resty/resty/v2"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/logger"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -24,7 +28,6 @@ import (
 type PoolTracker struct {
 	config       *Config
 	ethrpcClient *ethrpc.Client
-	client       *resty.Client
 }
 
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
@@ -33,47 +36,26 @@ func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, 
 	if err := config.validate(); err != nil {
 		return nil, err
 	}
-	if config.HTTPConfig.BaseURL == "" {
-		return nil, fmt.Errorf("native-ob: http base_url is required")
+	if config.StartBlock == 0 {
+		return nil, errors.New("native-ob: startBlock is required")
 	}
-	return &PoolTracker{
-		config:       config,
-		ethrpcClient: ethrpcClient,
-		client: resty.New().SetBaseURL(config.HTTPConfig.BaseURL).
-			SetTimeout(cmp.Or(config.HTTPConfig.Timeout.Duration, 5*time.Second)),
-	}, nil
-}
-
-// orderKey is a pool position, or a batch slot when maker is set.
-type orderKey struct {
-	pos   uint32
-	maker common.Address
-	slot  uint16
-}
-
-type depthOrder struct {
-	Kind  string         `json:"kind"`
-	Pos   uint32         `json:"pos"`
-	Slot  uint16         `json:"slot"`
-	Maker common.Address `json:"maker"`
-}
-
-type depthResponse struct {
-	// each level is [price, tick, baseAmount, orders]
-	Bids [][]json.RawMessage `json:"bids"`
-	Asks [][]json.RawMessage `json:"asks"`
+	return &PoolTracker{config: config, ethrpcClient: ethrpcClient}, nil
 }
 
 // GetNewPoolState reads every known order onchain at one block. The contract cannot enumerate orders, so their
-// positions come from the previous state and the hosted API's book.
+// positions come from its logs, read from the deploy block on. Until they reach the head the book is withheld.
 func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
-	_ poolpkg.GetNewPoolStateParams) (entity.Pool, error) {
+	params poolpkg.GetNewPoolStateParams) (entity.Pool, error) {
 	var staticExtra StaticExtra
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
 		return p, err
 	}
 	var prev Extra
-	_ = json.Unmarshal([]byte(p.Extra), &prev)
+	if p.Extra != "" {
+		if err := json.Unmarshal([]byte(p.Extra), &prev); err != nil {
+			return p, err
+		}
+	}
 
 	var config *big.Int
 	resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
@@ -82,19 +64,15 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	if err != nil {
 		return p, err
 	}
-	c := uint256.MustFromBig(config)
+	head := resp.BlockNumber.Uint64()
 
-	keys := make(map[orderKey]struct{})
-	for _, side := range prev.Orders {
-		for _, o := range side {
-			if o.Maker == nil {
-				keys[orderKey{pos: o.Pos}] = struct{}{}
-			} else {
-				keys[orderKey{maker: *o.Maker, slot: o.Slot}] = struct{}{}
-			}
-		}
+	keys := knownKeys(prev)
+	// the logs that triggered this refresh, which an RPC node behind the head may not serve yet
+	if err = addKeys(keys, staticExtra, params.Logs); err != nil {
+		return p, err
 	}
-	if err = t.addAPIKeys(ctx, keys, staticExtra.MarketID, marketKey(c)&0xffff); err != nil {
+	scanned, err := t.scanLogs(ctx, keys, staticExtra, prev.Synced, head)
+	if err != nil {
 		return p, err
 	}
 
@@ -103,15 +81,136 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 		return p, err
 	}
 
-	extra, err := json.Marshal(Extra{Config: c, Orders: orders})
+	state := nextExtra(prev.Synced, head, scanned, keys, orders)
+	state.Config = uint256.MustFromBig(config)
+	extra, err := json.Marshal(state)
 	if err != nil {
 		return p, err
 	}
 	p.Extra = string(extra)
-	p.Reserves = reserves(orders)
+	p.Reserves = reserves(state.Orders)
 	p.Timestamp = time.Now().Unix()
-	p.BlockNumber = resp.BlockNumber.Uint64()
+	p.BlockNumber = head
 	return p, nil
+}
+
+// knownKeys maps every order the state names to the block it was found gone at, 0 while it is not.
+func knownKeys(e Extra) map[orderKey]uint64 {
+	keys := make(map[orderKey]uint64)
+	for _, side := range e.Orders {
+		for _, o := range side {
+			keys[keyOf(o.Pos, o.Maker, o.Slot)] = 0
+		}
+	}
+	for _, o := range e.Idle {
+		keys[keyOf(o.Pos, o.Maker, o.Slot)] = o.Gone
+	}
+	return keys
+}
+
+func keyOf(pos uint32, maker *common.Address, slot uint16) orderKey {
+	if maker == nil {
+		return orderKey{pos: pos}
+	}
+	return orderKey{maker: *maker, slot: slot}
+}
+
+// addKeys adds the orders the market's logs may have rested. A reverted log counts too: reading its order is harmless.
+func addKeys(keys map[orderKey]uint64, staticExtra StaticExtra, logs []types.Log) error {
+	core := common.HexToAddress(staticExtra.Core)
+	for _, log := range logs {
+		if log.Address != core {
+			continue
+		}
+		events, err := decodeLog(log)
+		if err != nil {
+			return fmt.Errorf("native-ob: log %d of block %d: %w", log.Index, log.BlockNumber, err)
+		}
+		for _, ev := range events {
+			if ev.hasKey && ev.marketID == staticExtra.MarketID {
+				if _, known := keys[ev.key]; !known {
+					keys[ev.key] = 0
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// scanLogs adds the keys of the logs past synced, and returns the block it read up to: head once caught up.
+func (t *PoolTracker) scanLogs(ctx context.Context, keys map[orderKey]uint64, staticExtra StaticExtra,
+	synced, head uint64) (uint64, error) {
+	logRange := cmp.Or(t.config.LogRange, defaultLogRange)
+	from := max(synced+1, t.config.StartBlock)
+	for i := 0; from <= head && i < logWindows; i++ {
+		to := min(from+logRange-1, head)
+		logs, err := t.ethrpcClient.GetETHClient().FilterLogs(ctx, ethereum.FilterQuery{
+			FromBlock: new(big.Int).SetUint64(from),
+			ToBlock:   new(big.Int).SetUint64(to),
+			Addresses: []common.Address{common.HexToAddress(staticExtra.Core)},
+			Topics:    [][]common.Hash{keyTopics},
+		})
+		if err != nil {
+			if i > 0 { // keep the windows already read
+				logger.Warnf("native-ob: getLogs [%d,%d]: %v", from, to, err)
+				break
+			}
+			return 0, fmt.Errorf("native-ob: getLogs [%d,%d]: %w", from, to, err)
+		}
+		if err = addKeys(keys, staticExtra, logs); err != nil {
+			return 0, err
+		}
+		from = to + 1
+	}
+	return from - 1, nil
+}
+
+// nextExtra splits the keys read at head into the quoted book and the idle ones, and moves the cursor. The cursor
+// stays reorgDepth behind the head, and moves in steps so an unchanged market keeps an unchanged Extra.
+func nextExtra(synced, head, scanned uint64, keys map[orderKey]uint64, orders [2][]Order) Extra {
+	caughtUp := scanned >= head
+	if next := min(scanned, head-min(head, reorgDepth)); !caughtUp || next >= synced+reorgDepth {
+		synced = max(synced, next)
+	}
+
+	live := make(map[orderKey]bool)
+	for _, side := range orders {
+		for _, o := range side {
+			live[keyOf(o.Pos, o.Maker, o.Slot)] = true
+		}
+	}
+	e := Extra{Synced: synced}
+	if caughtUp {
+		e.Orders = orders
+	}
+	for _, key := range sortedKeys(keys) {
+		gone := keys[key]
+		if live[key] {
+			if caughtUp {
+				continue
+			}
+			gone = 0
+		} else {
+			gone = cmp.Or(gone, head)
+			if gone <= synced { // no log read again can bring it back
+				continue
+			}
+		}
+		idle := IdleOrder{Pos: key.pos, Slot: key.slot, Gone: gone}
+		if key.maker != (common.Address{}) {
+			maker := key.maker
+			idle.Maker = &maker
+		}
+		e.Idle = append(e.Idle, idle)
+	}
+	return e
+}
+
+// a stable order keeps equal ticks, and so the state, the same between refreshes
+func sortedKeys(keys map[orderKey]uint64) []orderKey {
+	return slices.SortedFunc(maps.Keys(keys), func(a, b orderKey) int {
+		return cmp.Or(a.maker.Cmp(b.maker), cmp.Compare(a.slot, b.slot), cmp.Compare(a.pos, b.pos))
+	})
 }
 
 // marketKey is the config word's top 48 bits: id << 16 | version.
@@ -120,56 +219,10 @@ func marketKey(c *uint256.Int) uint64 {
 	return t.Rsh(c, 208).Uint64()
 }
 
-func (t *PoolTracker) addAPIKeys(ctx context.Context, keys map[orderKey]struct{}, marketID uint32,
-	version uint64) error {
-	var depth depthResponse
-	resp, err := t.client.R().SetContext(ctx).SetResult(&depth).
-		SetQueryParams(map[string]string{
-			"marketId": strconv.FormatUint(uint64(marketID), 10),
-			"version":  strconv.FormatUint(version, 10),
-			"orders":   "true",
-			"crossing": "true",
-			"limit":    "1000",
-		}).Get(fmt.Sprintf("/%d/depth", t.config.ChainID))
-	if err != nil {
-		return err
-	}
-	if !resp.IsSuccess() {
-		return fmt.Errorf("native-ob: depth %s: %s", resp.Status(), resp.String())
-	}
-
-	var orders []depthOrder
-	for _, level := range slices.Concat(depth.Bids, depth.Asks) {
-		if len(level) < 4 {
-			return fmt.Errorf("native-ob: depth level without orders")
-		}
-		if err := json.Unmarshal(level[3], &orders); err != nil {
-			return err
-		}
-		for _, o := range orders {
-			if o.Kind == "batch" {
-				keys[orderKey{maker: o.Maker, slot: o.Slot}] = struct{}{}
-			} else {
-				keys[orderKey{pos: o.Pos}] = struct{}{}
-			}
-		}
-	}
-	return nil
-}
-
-func (t *PoolTracker) readOrders(ctx context.Context, core string, config *big.Int, keys map[orderKey]struct{},
+func (t *PoolTracker) readOrders(ctx context.Context, core string, config *big.Int, keys map[orderKey]uint64,
 	block *big.Int) ([2][]Order, error) {
 	var orders [2][]Order
-	list := make([]orderKey, 0, len(keys))
-	for key := range keys {
-		list = append(list, key)
-	}
-	// a stable order keeps equal ticks, and so the state, the same between refreshes
-	slices.SortFunc(list, func(a, b orderKey) int {
-		return cmp.Or(a.maker.Cmp(b.maker), cmp.Compare(a.slot, b.slot), cmp.Compare(a.pos, b.pos))
-	})
-
-	for chunk := range slices.Chunk(list, callBatch) {
+	for chunk := range slices.Chunk(sortedKeys(keys), callBatch) {
 		words := make([]*big.Int, len(chunk))
 		batches := make([]struct{ Word, Set *big.Int }, len(chunk))
 		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)

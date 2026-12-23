@@ -42,6 +42,8 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, ErrNoLiquidity
 	}
 
+	extra.Synced, extra.Idle = 0, nil // the tracker's bookkeeping
+
 	return &PoolSimulator{
 		Info: pool.PoolInfo{
 			Address:     p.Address,

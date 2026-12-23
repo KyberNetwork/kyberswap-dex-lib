@@ -18,6 +18,10 @@ const (
 	listBatch = 100
 	callBatch = 500
 
+	defaultLogRange = 5_000
+	logWindows      = 20  // getLogs calls one refresh makes at most while catching up
+	reorgDepth      = 128 // logs this close to the head are read again on the next refresh
+
 	feeDenom = 1_000_000
 
 	// price of tick t: (100_000 + t % perDecade) * 10^(t / perDecade - expOffset) quote wei per base wei

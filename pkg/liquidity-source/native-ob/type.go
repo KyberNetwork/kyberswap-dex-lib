@@ -21,6 +21,19 @@ type Extra struct {
 	Config *uint256.Int `json:"c,omitempty"` // the market's current config word C
 	// Orders a taker fills, best first, by token in: [0] bids (sell base), [1] asks (buy base).
 	Orders [2][]Order `json:"o"`
+	// Synced is the block up to which the core's logs are decoded into Orders and Idle, for good.
+	Synced uint64 `json:"b,omitempty"`
+	// Idle are the known orders outside Orders: all of them while the logs are behind, so nothing is quoted from a
+	// partial book, then those found gone, until Synced passes the block they were found gone at.
+	Idle []IdleOrder `json:"k,omitempty"`
+}
+
+// IdleOrder is a pool position, or a batch slot when Maker is set.
+type IdleOrder struct {
+	Pos   uint32          `json:"p,omitempty"`
+	Maker *common.Address `json:"m,omitempty"`
+	Slot  uint16          `json:"s,omitempty"`
+	Gone  uint64          `json:"g,omitempty"` // block it was first read empty at, 0 while it holds an order
 }
 
 type StaticExtra struct {
