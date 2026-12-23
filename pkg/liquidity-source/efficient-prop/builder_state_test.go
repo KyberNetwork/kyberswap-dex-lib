@@ -338,7 +338,7 @@ func TestBuilderStateFetchBoundsAHangingHost(t *testing.T) {
 		cfg.Fronts[0].Titan.Timeout = 600 * time.Millisecond
 		tr := ethTracker(t, n, cfg, time.Now())
 		start := time.Now()
-		answers, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		answers, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 		require.NoError(t, err, "%s: one url answered", c.name)
 		elapsed := time.Since(start)
 		assert.Less(t, elapsed, c.limit, c.name)
@@ -376,7 +376,7 @@ func TestBuilderStateAnswerIsBounded(t *testing.T) {
 			defer mu.Unlock()
 			logged = append(logged, err.Error())
 		}
-		answers, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		answers, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 		assert.Len(t, answers, c.held, c.name)
 		assert.Equal(t, c.held == 1, err == nil, c.name)
 		mu.Lock()
@@ -431,7 +431,7 @@ func TestBuilderStateAnswerIsBoundedPastItsJSON(t *testing.T) {
 		logged := make(chan string, 1)
 		tr.warn = func(_ string, err error) { logged <- err.Error() }
 		start := time.Now()
-		_, err = tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		_, err = tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 		assert.ErrorContains(t, err, "the answer is above 4194304 bytes", c.name)
 		assert.Less(t, time.Since(start), 3*time.Second, c.name)
 		select {
@@ -457,7 +457,7 @@ func TestBuilderAReadPastTheTimeoutEndsThere(t *testing.T) {
 		cfg.Fronts[0].Titan.Timeout = timeout
 		tr.warn = func(_ string, err error) { logged <- err.Error() }
 		start := time.Now()
-		answers, _ := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		answers, _ := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 		assert.Empty(t, answers)
 		return time.Since(start)
 	}
@@ -487,7 +487,7 @@ func TestBuilderStateRedirectIsNotFollowed(t *testing.T) {
 	tr := ethTracker(t, n, cfg, time.Now())
 	logged := make(chan string, 1)
 	tr.warn = func(_ string, err error) { logged <- err.Error() }
-	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 	assert.ErrorContains(t, err, "307")
 	assert.Zero(t, named.hits.Load(), "the host the redirect names")
 	select {
@@ -522,7 +522,7 @@ func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
 	cfg.Fronts[0].Titan.Timeout = 600 * time.Millisecond
 	tr := ethTracker(t, nd, cfg, time.Now())
 	start := time.Now()
-	_, _ = tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	_, _ = tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 	assert.Less(t, time.Since(start), 600*time.Millisecond+time.Second, "the front's lock")
 
 	took := func(apart bool, blocks int) time.Duration {
@@ -619,7 +619,7 @@ func TestBuilderLogsTwoURLsOfOneHostApart(t *testing.T) {
 		keyless(t, url, err)
 		logged <- url
 	}
-	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 	require.Error(t, err)
 	keyless(t, "", err)
 	close(logged)
@@ -646,7 +646,7 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 		keyless(t, url, err)
 		logged <- err
 	}
-	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 	require.Error(t, err)
 	keyless(t, "", err)
 	require.Len(t, logged, 1)
@@ -682,7 +682,7 @@ func TestBuilderLogsAFailedCallOfAnOddURLWithoutItsKey(t *testing.T) {
 				keyless(t, url, err)
 				logged <- err
 			}
-			_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+			_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 			require.Error(t, err)
 			keyless(t, "", err)
 			require.Len(t, logged, 1)
@@ -923,26 +923,34 @@ func TestBuilderListingsRefreshedTogetherShareOneStateFetch(t *testing.T) {
 	assert.Equal(t, 2, probes(), "and probed again, once for both listings")
 }
 
-// A refresh a log asks for reads the head past a held probe of an earlier block, and shares one at the log's block.
-func TestBuilderRefreshReadsTheHeadOfItsLogs(t *testing.T) {
+// A refresh a log asks for reads the head and the /state answers past held ones of an earlier block, so the listing is
+// quoted for the block after its log's at once, and the next refresh its logs ask for shares both.
+func TestBuilderRefreshReadsTheHeadAndTheAnswersOfItsLogs(t *testing.T) {
 	r := newHeadRig(t)
 	r.answer(0, 1)
 	r.refresh()
 	require.NotEmpty(t, extraOf(t, r.p).Ladders[0])
 	probes := func() int { return r.n.requestCounts()["eth_getBlockByNumber"] }
-	held := probes()
-	r.n.block, r.n.time = 1235, r.n.time+slotSeconds // inside the share window: the probe of block 1234 is held
-	for _, c := range []struct {
-		block  uint64 // the log's
-		at     uint64 // the state's
-		probes int
-	}{{1234, 1234, 0}, {1235, 1235, 1}, {1235, 1235, 1}} {
+	probed, fetched := probes(), r.st.hits.Load()
+	// refresh is one a log of block asks for: it quotes the listing for the block after, on so many probes and fetches
+	// since the first
+	refresh := func(block uint64, moreProbes int, moreFetches int64) {
+		t.Helper()
 		got, err := r.tr.GetNewPoolState(context.Background(), r.p,
-			pool.GetNewPoolStateParams{Logs: []types.Log{{BlockNumber: c.block}}})
+			pool.GetNewPoolStateParams{Logs: []types.Log{{BlockNumber: block}}})
 		require.NoError(t, err)
-		assert.Equal(t, c.at, got.BlockNumber)
-		assert.Equal(t, held+c.probes, probes())
+		assert.Equal(t, block, got.BlockNumber)
+		assert.NotEmpty(t, extraOf(t, got).Ladders[0])
+		assert.Equal(t, probed+moreProbes, probes())
+		assert.Equal(t, fetched+moreFetches, r.st.hits.Load())
 	}
+	// inside the share window: the probe of block 1234 is held, and the answers for block 1235
+	r.n.block, r.n.time = 1235, r.n.time+slotSeconds
+	refresh(1234, 0, 1)
+	r.st.setEntries(slotAfter(r.n.time), 1236, map[string]stateEntry{"a": {cellOf(7): cellSlots(1236, false, 0),
+		create3Child(testFront, printIDs[0]): printSlots}})
+	refresh(1235, 1, 2)
+	refresh(1235, 1, 2)
 }
 
 // A head probe that fails is not shared: the next caller probes again, and with the node answering it is cached.

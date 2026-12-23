@@ -937,7 +937,7 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Pool, se StaticExtra,
 	tokens [2]common.Address, maxIn *big.Int, due uint64, skipHeld bool) (h headRead, o override, mapped bool,
 	err error) {
-	fetched := sync.OnceValues(func() ([]answer, error) { return t.stateAnswers(ctx, f) })
+	fetched := sync.OnceValues(func() ([]answer, error) { return t.stateAnswers(ctx, f, due) })
 	go func() { _, _ = fetched() }()
 	// where no url answered the last fetch, the node is asked for nothing before one answers this
 	if t.shared[f.Address].failed.Load() {

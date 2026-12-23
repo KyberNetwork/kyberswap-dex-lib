@@ -68,11 +68,13 @@ type PoolTracker struct {
 }
 
 // sharedAnswers is one front's /state answers as last fetched. Its lock is held through a fetch, so the refreshes of
-// the front's listings that come together wait for one fetch and read its answers, which nothing writes after. err is why
-// no url answered it, and failed whether that is set, read without the lock.
+// the front's listings that come together wait for one fetch and read its answers, which nothing writes after. due is
+// the newest block of any log that has asked for one, err why no url answered it, and failed whether that is set, read
+// without the lock.
 type sharedAnswers struct {
 	mu      sync.Mutex
 	at      time.Time
+	due     uint64
 	answers []answer
 	err     error
 	held    bool
@@ -139,10 +141,12 @@ func namedURL(f *Front, k int) string {
 }
 
 // stateAnswers is front f's /state answers: fetched from its urls (fetchAnswers), or the last fetch's where that is
-// under stateEvery old, so the listings of one front refreshed together share one fetch a url. A fetch its caller cut
-// short is not kept. One no url answered is an error, kept for refreshEvery where blocks are a second apart or more: the
-// refresh it fails leaves the state it had, which is due at once (NextUpdateAt), and asks the urls no more often for it.
-func (t *PoolTracker) stateAnswers(ctx context.Context, f *Front) ([]answer, error) {
+// under stateEvery old and none of the refresh's logs is of a block past due's then (due: the newest block of the logs
+// that asked for it, 0 for none), so the listings of one front refreshed together share one fetch a url. A fetch its
+// caller cut short is not kept. One no url answered is an error, kept for refreshEvery where blocks are a second apart
+// or more: the refresh it fails leaves the state it had, which is due at once (NextUpdateAt), and asks the urls no more
+// often for it.
+func (t *PoolTracker) stateAnswers(ctx context.Context, f *Front, due uint64) ([]answer, error) {
 	if f.StateMethod == methodStream {
 		return streamAnswers(t.streams[f.Address]), nil
 	}
@@ -152,7 +156,7 @@ func (t *PoolTracker) stateAnswers(ctx context.Context, f *Front) ([]answer, err
 	if s.err != nil && t.cfg.clock().blockMs >= 1000 {
 		every = refreshEvery
 	}
-	if age := t.now().Sub(s.at); s.held && age >= 0 && age < every {
+	if age := t.now().Sub(s.at); s.held && age >= 0 && age < every && s.due >= due {
 		return s.answers, s.err
 	}
 	answers, err := fetchAnswers(ctx, t.titan[f.Address], t.stateTimeout(f), t.cfg.clock().mergeWindow, t.stateFailed)
@@ -160,7 +164,7 @@ func (t *PoolTracker) stateAnswers(ctx context.Context, f *Front) ([]answer, err
 		err = fmt.Errorf("efficient-prop: no /state url of front %s answered: %w", f.Address, err)
 	}
 	if ctx.Err() == nil {
-		s.answers, s.err, s.at, s.held = answers, err, t.now(), true
+		s.answers, s.err, s.at, s.due, s.held = answers, err, t.now(), max(s.due, due), true
 		s.failed.Store(err != nil)
 	}
 	return answers, err

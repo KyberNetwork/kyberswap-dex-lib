@@ -15,5 +15,5 @@ func TestRegistration(t *testing.T) {
 	assert.Equal(t, valueobject.ExchangeEfficientProp, DexType)
 	assert.True(t, valueobject.IsPropAMMSource(DexType))
 	assert.True(t, pool.UsesSwapLimit(DexType, DexType))
-	assert.True(t, pool.UsesSwapLimit("efficient-prop-custom", DexType), "a custom dex id keeps the pool type's limit")
+	assert.True(t, pool.UsesSwapLimit("efficient-prop-custom", DexType), "the limit goes by the pool type alone")
 }
