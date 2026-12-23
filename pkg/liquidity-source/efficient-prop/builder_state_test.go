@@ -959,6 +959,12 @@ func TestBuilderRefreshReadsTheHeadAndTheAnswersOfItsLogs(t *testing.T) {
 		create3Child(testFront, printIDs[0]): printSlots}})
 	refresh(1235, 1, 2)
 	refresh(1235, 1, 2)
+	for range 3 { // a node behind a log is asked once for it, whatever the number of the refreshes it asks for
+		_, err := r.tr.GetNewPoolState(context.Background(), r.p,
+			pool.GetNewPoolStateParams{Logs: []types.Log{{BlockNumber: 1236}}})
+		require.ErrorContains(t, err, "behind block 1236")
+		assert.Equal(t, probed+2, probes())
+	}
 }
 
 // A head probe that fails is not shared: the next caller probes again, and with the node answering it is cached.
