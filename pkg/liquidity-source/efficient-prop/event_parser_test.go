@@ -155,6 +155,7 @@ func TestEventParserMapsADesksCellToItsListings(t *testing.T) {
 	bound := types.Log{Address: testFront,
 		Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(2)}}
 	pushB := types.Log{Address: storageCellB, Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}
+	aSecondOn(p)
 	got, err = p.Decode(context.Background(), []types.Log{bound, push, pushB})
 	require.NoError(t, err)
 	assert.Equal(t, []types.Log{push}, got[door(1)])
@@ -278,6 +279,7 @@ func TestEventParserLearnsNothingFromAStrangersLogs(t *testing.T) {
 	assert.Equal(t, before, len(n.calls()), "a stranger's logs make the parser learn again")
 
 	chain.listings[5].view.Desk = 7
+	aSecondOn(p)
 	bound := frontLog("ListingBound", id(5), id(7))
 	got, err = p.Decode(context.Background(), []types.Log{bound, push})
 	require.NoError(t, err)
@@ -285,6 +287,7 @@ func TestEventParserLearnsNothingFromAStrangersLogs(t *testing.T) {
 	assert.Equal(t, []types.Log{push}, got[door(1)])
 
 	chain.listings[5].view.Desk = stranger
+	aSecondOn(p)
 	left := frontLog("ListingBound", id(5), id(stranger))
 	got, err = p.Decode(context.Background(), []types.Log{left, push})
 	require.NoError(t, err)
@@ -349,6 +352,7 @@ func TestEventParserDoesNotRetryAFailedLearningAtEveryLog(t *testing.T) {
 	}))
 	t.Cleanup(down.Close)
 	p.ethrpcClient = ethrpc.New(down.URL).SetMulticallContract(multicall3)
+	aSecondOn(p)
 	chain.listings[4].view.Desk = 7
 	logs := []types.Log{{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}}
 	for range 40 {
@@ -406,7 +410,7 @@ func TestEventParserMapsALogAlone(t *testing.T) {
 	assert.Equal(t, before, n.requestCounts()["eth_blockNumber"], "learnings within a second of the last")
 
 	chain.listings[4].view.Desk = 7
-	p.learnedAt, p.retryAt = time.Now().Add(-relearnRetry), time.Time{}
+	aSecondOn(p)
 	assert.ElementsMatch(t, []string{door(1), door(4)}, doors(fill), "a second on, the binding is learned")
 }
 
@@ -443,14 +447,14 @@ func TestEventParserLearnsABindingFromANodeThatHasItsBlock(t *testing.T) {
 			// the node reaches the block of the binding
 			c.chain.listings[4].view.Desk = 7
 			c.node.block = 901
-			p.retryAt = time.Time{}
+			aSecondOn(p)
 			got, err = p.Decode(context.Background(), []types.Log{fill})
 			require.NoError(t, err)
 			assert.Len(t, got[door(1)], 1)
 			assert.Len(t, got[door(4)], 1, "the listing the binding added to the desk")
 			assert.Equal(t, 2, learnings())
 
-			p.retryAt = time.Time{}
+			aSecondOn(p)
 			_, err = p.Decode(context.Background(), []types.Log{fill})
 			require.NoError(t, err)
 			assert.Equal(t, 2, learnings(), "learned at its block, the binding is owed no more")
@@ -506,6 +510,7 @@ func TestEventParserMapsALanesPostToItsListings(t *testing.T) {
 	// tied on the lane: not quoted, so not mapped
 	ls[1].view.Scopes = 16
 	bound := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(1), id(1)}}
+	aSecondOn(p)
 	got, err = p.Decode(context.Background(), []types.Log{bound, post})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(1): {bound}, door(2): {post}}, got)
@@ -514,6 +519,7 @@ func TestEventParserMapsALanesPostToItsListings(t *testing.T) {
 	// (SettingsSet of kind 34) for each, which makes the parser learn again
 	ls[2].sourceIds, ls[3].sourceIds = big.NewInt(3), big.NewInt(65_538)
 	moved2, moved3 := sourceSet(2, 3), sourceSet(3, 65_538)
+	aSecondOn(p)
 	got, err = p.Decode(context.Background(), []types.Log{moved2, moved3, post})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(2): {moved2}, door(3): {moved3, post}}, got)
@@ -521,6 +527,7 @@ func TestEventParserMapsALanesPostToItsListings(t *testing.T) {
 	// an approved lane no listing is bound to maps to nothing, and does not make the parser learn again
 	ls[3].sourceIds = big.NewInt(3)
 	p.stale = true
+	aSecondOn(p)
 	_, err = p.Decode(context.Background(), []types.Log{post})
 	require.NoError(t, err)
 	before = len(n.calls())
@@ -536,6 +543,11 @@ func TestEventParserMapsALanesPostToItsListings(t *testing.T) {
 	assert.Equal(t, before, len(n.calls()), "a lane not approved makes the parser learn again")
 }
 
+// aSecondOn puts p's last learning relearnRetry back, so that it may learn again.
+func aSecondOn(p *EventParser) {
+	p.learnedAt, p.retryAt = p.learnedAt.Add(-relearnRetry), time.Time{}
+}
+
 // sourceSet is the front's log of a listing's source change (setSource): SettingsSet(listing, kind 34, the source ids
 // as record word 10 holds them).
 func sourceSet(listing uint32, ids uint64) types.Log {
@@ -545,8 +557,9 @@ func sourceSet(listing uint32, ids uint64) types.Log {
 }
 
 // A listing's source change (the front's SettingsSet of kind 34, which logs no ListingBound) makes the parser learn
-// again, so the new lane's posts reach its door at once, and the old lane's no longer do; a SettingsSet of another
-// kind maps to the listing's door and does not.
+// again, so the new lane's posts reach its door, and the old lane's no longer do: at once, or once the last learning is
+// relearnRetry old, however many changes come before. A SettingsSet of another kind maps to the listing's door and does
+// not.
 func TestEventParserLearnsAgainAfterASourceChange(t *testing.T) {
 	chain := testChain()
 	ls := chain.listings
@@ -571,6 +584,18 @@ func TestEventParserLearnsAgainAfterASourceChange(t *testing.T) {
 	// the operator's setSource(listing 1, source 1, no backup) applies: word 10 names source 1, on testSource
 	ls[1].sourceIds = big.NewInt(1)
 	set := sourceSet(1, 1)
+	before, p.learnedAt = len(n.calls()), time.Now()
+	for range 3 {
+		got, err = p.Decode(context.Background(), []types.Log{set, onSource, onThird})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]types.Log{door(1): {set, onThird}}, got)
+	}
+	assert.Equal(t, before, len(n.calls()), "learned again within a second of the last learning")
+	aSecondOn(p)
+	got, err = p.Decode(context.Background(), []types.Log{onSource, onThird})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(1): {onSource}}, got, "the second over")
+	aSecondOn(p)
 	got, err = p.Decode(context.Background(), []types.Log{set, onSource, onThird})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(1): {set, onSource}}, got, "the new lane's post right after the change")
@@ -729,6 +754,7 @@ func TestEventParserKeepsTheLanesDoorsWhereTheyAreRefusedLater(t *testing.T) {
 			n.refuseSlot = c.slot
 			p.mu.Lock()
 			p.stale = true
+			aSecondOn(p)
 			p.mu.Unlock()
 			before := len(n.calls())
 			got, err = p.Decode(context.Background(), []types.Log{post})
