@@ -49,8 +49,8 @@ import (
 //     build the door called logs it: that door. On a builder build (Ethereum, BNB Chain) the filling listing's quote
 //     contract logs it and no door does, naming the front's caller its sender: where the sender is a door of a listing
 //     that contract holds, that door, and else (a fill through the front's own entries) every door of the contract, as
-//     for LaneFill. The topic is not ours alone (any IPropAMM venue logs it), so a Swapped of an address that is no
-//     approved desk's maps to nothing and prompts no learning.
+//     for LaneFill. The topic is not ours alone (any IPropAMM venue logs it), so there a Swapped of an address that is
+//     no approved desk's maps to nothing and prompts no learning.
 //
 // The parser learns the listings the lister reads, those the slot maps of the approved desks name
 // (PoolsListUpdater.deskListings), live or not, so one that is live later is mapped as it is. A desk approved after a

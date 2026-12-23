@@ -22,8 +22,8 @@ running its own build behind the front proxy:
 | Chain | Build / Lane | Clock | Read |
 |---|---|---|---|
 | Ethereum (`1`) | builder build (`laneKind=0`): a maker's update lands only in a block a builder builds with it | `clockMode=0` (12 s blocks) | `/state` (Ethereum) |
-| Base (`8453`) | storage build with the packed desk (`laneKind=1`): a maker's word stands in storage | `clockMode=2` (200 ms blocks via `BaseTime`) | the head (Storage chains) |
-| BNB Chain (`56`) | builder build (`laneKind=2`), Ethereum's desk code | `clockMode=3` (450 ms blocks; reads whole seconds until BEP-706 is active on-chain) | `/state` (BNB Chain) |
+| Base (`8453`) | storage build with the packed desk (`laneKind=1`): a maker's word stands in storage | `clockMode=2` (200 ms blocks) | the head (Storage chains) |
+| BNB Chain (`56`) | builder build (`laneKind=2`), Ethereum's desk code | `clockMode=3` (450 ms blocks) | `/state` (BNB Chain) |
 | Arbitrum One (`42161`) | storage build with the packed desk (`laneKind=1`): a maker's word stands in storage | `clockMode=0`, sub-second blocks (varies with activity, whole-second timestamp) | the head (Storage chains) |
 | Robinhood Chain (`4663`) | storage build with the packed desk (`laneKind=1`): a maker's word stands in storage | `clockMode=0`, sub-second blocks (varies with activity, whole-second timestamp) | the head (Storage chains) |
 
@@ -117,9 +117,9 @@ Each listing is held to its own pool's answers, so one pool's costs no other lis
 
 **Safety hooks** ask for no setting. The pool asks each for its limit inside the view the quote rests on, so a tripped
 hook makes the door quote nothing by itself. A fill can still revert after a good quote: where a hook tripped, or its
-limit was used up, since the refresh's read; and where a hook refuses in `afterFill` a size its own limit allows: a
-custody floor above the pool's idle floor, a drawdown stop in strict mode, a losing fill above its hard limit. The
-second can last as long as the pool's state does, and the door goes on quoting it. A hook of either kind set after a
+limit was used up, since the refresh's read; and where a hook refuses in `afterFill` a size its own limit allows, for
+example a custody floor above the pool's idle floor, a drawdown stop in strict mode, a losing fill above its hard limit.
+The second can last as long as the pool's state does, and the door goes on quoting it. A hook of either kind set after a
 refresh's block is seen by the next refresh, so a
 route built in between can meet it. Each costs the taker a reverted transaction, as a `NoWord` does (Ethereum), never
 funds: no token moves.
@@ -201,9 +201,9 @@ pinned to that block:
 - **Logs.** The event parser (a `poolfactory` decoder) maps each log that moves a listing to its door, a batch at a time
   (`Decode`) or one log at a time (`DecodePoolAddressesFromFactoryLog`): the front's logs naming a listing, a desk or a
   pair; a desk contract's `DeskPush` and `LaneFill`; the `Posted` of a price lane its listings read; and a fill's
-  `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. A `Swapped` from an address that is no
-  approved desk's maps to nothing, and a desk's, a lane's or a front-wide log maps to the listings of approved desks
-  alone. On the storage chains (Base, Arbitrum One, Robinhood Chain) the packed desk logs `DeskPush` only where its
+  `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. On Ethereum and BNB Chain a `Swapped`
+  from an address that is no approved desk's maps to nothing. A desk's, a lane's or a front-wide log maps to the
+  listings of approved desks alone. On the storage chains (Base, Arbitrum One, Robinhood Chain) the packed desk logs `DeskPush` only where its
   record asks and no `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh. A refresh
   its logs ask for fails where the node is behind their block.
 - **Node load.** The tracker keeps, a listing, what the chain's head fixes, under the head's hash (never its number, so
@@ -279,13 +279,15 @@ Blue and 1,747,923 through Venus.
   after the fill. The dearest fills took, before refunds, 190,498 from a pool's own tokens (532,931 with three safety
   hooks) and 2,315,263 on a credit route. Every size of a listing with a credit mode carries a limit,
   `SwapInfo.GasLimit`, of 3,500,000, that route and half of it: a size quoted inside the custody too, since the front
-  classes a fill as it lands, and sends it through the route where another fill has taken the custody since.
+  classes a fill as it lands, and sends it through the route where another fill has taken the custody since. The limit
+  was measured on pools with one lender a direction.
 
 ## Ethereum
 
 A maker's update on Ethereum (its quote contract's quote for one block and, where the listing reads one, its price
-print) lands only in a block a builder built with it ahead of a fill, and stands for that block alone. At the head a
-door refuses every size. So on chain 1 the source reads the state the next block will hold:
+print) lands only in a block a builder built with it ahead of a fill, and stands for that block alone or, for a carried
+quote, for the block after it too. At the head a door refuses every size. So on chain 1 the source reads the state the
+next block will hold:
 
 - **The read path.** Each front names a `titan` block: the urls answering `titan_getPammStateOverrides` (or
   `titan_getPammVenues`, set by the front's `stateMethod`; the old method stays the default, and either answer shape is
