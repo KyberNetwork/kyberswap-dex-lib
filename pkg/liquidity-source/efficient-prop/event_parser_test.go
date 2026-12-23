@@ -25,6 +25,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
 var (
@@ -495,10 +496,17 @@ func TestEventParserMapsALanesPostToItsListings(t *testing.T) {
 		assert.Equal(t, []string{learnedAt}, storageReads(chain, n, slot), "the binding read at the learned block")
 	}
 
-	// a lane posts as often as it likes: a batch maps its first post that stored something, and none after it
-	got, err = p.Decode(context.Background(), []types.Log{posted(testSource, 0), post, posted(testSource, 1), post})
+	// a lane posts as often as it likes: a batch maps its last post that stored something and none before it, in the
+	// batch's order, so a refresh has to reach that post's block. One the chain took back does not stand in for it
+	at := func(block uint64, log types.Log) types.Log { log.BlockNumber = block; return log }
+	fill := at(898, types.Log{Address: common.HexToAddress(door(1)), Topics: []common.Hash{topicSwapped}})
+	last, back := at(899, post), at(900, post)
+	back.Removed = true
+	got, err = p.Decode(context.Background(), []types.Log{at(897, posted(testSource, 0)), at(897, post), fill,
+		at(898, posted(testSource, 1)), last, at(899, posted(testSource, 0)), back})
 	require.NoError(t, err)
-	assert.Equal(t, map[string][]types.Log{door(1): {post}, door(2): {post}}, got)
+	assert.Equal(t, map[string][]types.Log{door(1): {fill, last, back}, door(2): {last, back}}, got)
+	assert.Equal(t, uint64(899), eth.GetLatestBlockNumberFromLogs(got[door(2)]))
 
 	// a lane not approved, and a post that stored nothing: nothing, and no learning again
 	before := len(n.calls())

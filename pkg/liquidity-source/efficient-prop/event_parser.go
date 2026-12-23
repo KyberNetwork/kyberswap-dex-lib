@@ -220,7 +220,8 @@ func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
 // Decode maps each log to the doors whose state it moves. What the parser learned is marked stale for the whole batch
 // before any of its logs is mapped: the batch learns the fronts once, however many of its logs rebind. A log that
 // rebinds a listing names it, so a door that leaves a desk or a lane in this batch is mapped by that log. Any contract may
-// be a lane and post as often as it likes, and its posts all move the same doors: a batch maps the first alone.
+// be a lane and post as often as it likes, and its posts all move the same doors: a batch maps the last one the chain
+// still holds and none before it, so a refresh it asks for has to reach that post's block.
 func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string][]types.Log, error) {
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
@@ -232,7 +233,7 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 	p.mu.Unlock()
 	addressLogs := make(map[string][]types.Log)
 	posted := map[common.Address]bool{}
-	for _, log := range logs {
+	for _, log := range slices.Backward(logs) {
 		post := len(log.Topics) > 0 && log.Topics[0] == topicPosted
 		if post && posted[log.Address] {
 			continue
@@ -241,12 +242,15 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		if post && len(doors) > 0 {
+		if post && len(doors) > 0 && !log.Removed {
 			posted[log.Address] = true
 		}
 		for _, door := range doors {
 			addressLogs[door] = append(addressLogs[door], log)
 		}
+	}
+	for _, moved := range addressLogs {
+		slices.Reverse(moved)
 	}
 	return addressLogs, nil
 }
