@@ -96,34 +96,35 @@ func classify(outputs, planned [2][]*big.Int) (classed [2][]*big.Int, routed [2]
 }
 
 // collectClassedRun is collectRun on sizes classed by the front's plan (routed; nil where they are not, all inside the
-// custody): its run also ends at a size inside the custody after a routed one, so a ladder is custody points, then
-// routed points, and from is the index of its first routed point, the run's length where none routes. A routed size
-// that pays less than the custody's last point (its pool's fee) is no point, and the run goes on past it: nothing is
-// quoted between the two parts. Any other falling output ends the run there.
+// custody): a ladder is custody points, then routed points, and from is the index of its first routed point, the run's
+// length where none routes. The first size past a custody point that is no point, or that is routed and pays less than
+// that point (its pool's fee), ends the custody's part, and the run goes on at the next routed size that is a point:
+// nothing is quoted between the two parts. Past a routed point, a size that is no point or is inside the custody ends
+// the run, as any other falling output does.
 func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Point, from int) {
 	from = -1
+	ended := false // the custody's part
 	for i, size := range sizes {
 		pass := i < len(ok) && ok[i] && i < len(outputs) && outputs[i] != nil && outputs[i].Sign() > 0 &&
 			outputs[i].BitLen() <= maxPointBits && size.Sign() > 0 && size.BitLen() <= maxPointBits
-		if !pass {
-			if len(run) > 0 {
-				break
-			}
+		r := i < len(routed) && routed[i]
+		if from >= 0 && (!pass || !r) {
+			break
+		}
+		if !pass || ended && !r {
+			ended = len(run) > 0
 			continue
 		}
-		r := i < len(routed) && routed[i]
-		if from >= 0 && !r {
+		x, y := uint256.MustFromBig(size), uint256.MustFromBig(outputs[i])
+		if len(run) > 0 && (!x.Gt(run[len(run)-1][0]) || y.Lt(run[len(run)-1][1])) {
+			if r && from < 0 {
+				ended = true
+				continue
+			}
 			break
 		}
 		if r && from < 0 {
 			from = len(run)
-		}
-		x, y := uint256.MustFromBig(size), uint256.MustFromBig(outputs[i])
-		if len(run) > 0 && (!x.Gt(run[len(run)-1][0]) || y.Lt(run[len(run)-1][1])) {
-			if from == len(run) {
-				continue
-			}
-			break
 		}
 		run = append(run, Point{x, y})
 		if len(run) == maxLadderPoints {

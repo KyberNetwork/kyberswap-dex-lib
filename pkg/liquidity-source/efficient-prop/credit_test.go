@@ -230,7 +230,7 @@ func TestCreditPlanThatDisagreesIsNoPoint(t *testing.T) {
 }
 
 // Where the word carries, each size's class must be the same in the target block and the next: a size the front fills
-// inside custody in one and routes in the other is no point, which ends the run there.
+// inside custody in one and routes in the other is no point, and the sizes it routes in both stay quoted past it.
 func TestCreditClassThatFlipsInTheCarriedBlockIsNoPoint(t *testing.T) {
 	chain := creditChain()
 	chain.listings[1].view.Scopes = 2 | 8
@@ -245,11 +245,11 @@ func TestCreditClassThatFlipsInTheCarriedBlockIsNoPoint(t *testing.T) {
 	}
 	require.Positive(t, carried, "the plan is asked in the carried block too")
 	e := extraOf(t, got)
-	require.NotEmpty(t, e.Credit.Ladders[0])
-	for _, pt := range e.Credit.Ladders[0] {
-		assert.LessOrEqual(t, pt[0].ToBig().Cmp(big.NewInt(1e18)), 0, "no size whose class flips, nor past it")
-	}
-	assert.Equal(t, len(e.Credit.Ladders[0]), e.Credit.From[0])
+	run, from := e.Credit.Ladders[0], e.Credit.From[0]
+	require.Positive(t, from)
+	require.Less(t, from, len(run))
+	assert.LessOrEqual(t, run[from-1][0].Uint64(), uint64(1e18), "inside the custody in both blocks")
+	assert.Greater(t, run[from][0].Uint64(), uint64(2e18), "routed in both: no size whose class flips")
 
 	// a route from the custody's cut in both blocks keeps its routed sizes
 	r.laterAt = 0
@@ -362,7 +362,8 @@ func TestSimulatorCreditState(t *testing.T) {
 	assert.ErrorIs(t, err, ErrCreditStep)
 }
 
-// collectClassedRun keeps custody points, then routed points, ending at a custody point after a routed one.
+// collectClassedRun keeps custody points, then routed points: a size that is no point ends the custody's part, and then
+// the routed one.
 func TestCollectClassedRun(t *testing.T) {
 	sizes := []*big.Int{big.NewInt(1), big.NewInt(2), big.NewInt(3), big.NewInt(4), big.NewInt(5)}
 	outs := []*big.Int{big.NewInt(10), big.NewInt(20), big.NewInt(30), big.NewInt(40), big.NewInt(50)}
@@ -386,6 +387,17 @@ func TestCollectClassedRun(t *testing.T) {
 	assert.Equal(t, 2, from)
 	run, _ = collectClassedRun(sizes, falling, ok, []bool{false, true, true, true, true})
 	assert.Len(t, run, 2, "a route's own falling output ends the run")
+	refused := []bool{true, false, true, true, true}
+	run, from = collectClassedRun(sizes, outs, refused, nil)
+	assert.Len(t, run, 1, "a custody size past a refused one is no point")
+	assert.Equal(t, 1, from)
+	run, from = collectClassedRun(sizes, outs, refused, []bool{false, false, false, true, true})
+	require.Len(t, run, 3, "the routed sizes past a refused one, and no custody size between them")
+	assert.Equal(t, uint64(4), run[1][0].Uint64())
+	assert.Equal(t, 1, from)
+	run, from = collectClassedRun(sizes, outs, refused, []bool{true, true, true, true, true})
+	assert.Len(t, run, 1, "a refused size after a routed one ends the run")
+	assert.Zero(t, from)
 
 	// classify: tagged and nonzero routes; untagged and equal is custody; anything else no point
 	tag := func(v int64) *big.Int { return new(big.Int).Or(big.NewInt(v), routedTagTest) }
@@ -672,6 +684,34 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 			whole -= whole / 5
 		}
 		assert.Greater(t, run[len(run)-1][0].Uint64(), uint64(whole), "%s: the top", c.name)
+	}
+}
+
+// Where the end of its pool's own tokens moves inside the sampled window, a size between the two ends is inside the
+// custody in one sample and routed in another, and is no point: the routed sizes past it stay quoted.
+func TestCreditListingKeepsItsRoutedSizesWhereItsOwnEndMoves(t *testing.T) {
+	const own = 35e17
+	chain := trackedChain()
+	lentBy(chain, fakeLender{0, 1, 1})
+	l := chain.listings[1]
+	l.sides[0] = fakeSide{rungs: []fakeRung{{1e18, 3000, 1e12}, {9e18, 2999, 1e12}}, minOut: 1}
+	l.route = [2]*fakeRoute{{custodyTo: own}, nil}
+	chain.balances[[2]common.Address{testUSDC, testPoolA}] = big.NewInt(25_000e6)
+	n := chain.node(t, 900)
+	p := listed(t, n)
+	for range 12 {
+		p = track(t, n, p)
+	}
+	for _, perMille := range []int64{0, 2, 5, 20} {
+		later := int64(own + own/1000*perMille)
+		l.route[0].laterAt, l.route[0].laterTo = n.block+1, later
+		credit := extraOf(t, track(t, n, p)).Credit
+		run, from := credit.Ladders[0], credit.From[0]
+		require.Positive(t, from)
+		require.Less(t, from, len(run), "routed sizes, the end %d per mille later", perMille)
+		assert.LessOrEqual(t, run[from-1][0].Uint64(), uint64(own), "inside the custody in every sample")
+		assert.Greater(t, run[from][0].Uint64(), uint64(later), "routed in every sample")
+		assert.Greater(t, run[len(run)-1][0].Uint64(), uint64(89e17), "the side's top")
 	}
 }
 

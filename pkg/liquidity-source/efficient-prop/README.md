@@ -168,7 +168,8 @@ pinned to that block:
   source at each block of its hold, by an `eth_call` with a block override, and the least output of each size is kept.
   No level moves with age. Each sample reads its block's time and number beside its quotes, so a node that ignores the
   override is caught: a side whose window is not sampled is quoted no later than its block's own second. A node that
-  refuses the read, as one behind the block does, fails the refresh, and the state held stands.
+  refuses the read, as one behind the block does, fails the refresh, and the state held stands. One that refuses block
+  overrides altogether fails every refresh on Base, Arbitrum One and Robinhood Chain.
 - The simulator never pays more than the door at the refresh block. The front's output is a floored concave function
   of the input: at a sampled size the simulator pays the door's answer, between two sizes the floored chord, and under
   the smallest or past the largest nothing. A fill is all or nothing: the front refuses an order its walk does not take
@@ -348,11 +349,11 @@ How a size is classed and quoted:
   samples on the storage chains (Base, Arbitrum One, Robinhood Chain), whose fronts have the same credit route and
   entries. A side's ladder is its custody points, then its routed points, and the simulator quotes nothing strictly
   between the two (`ErrCreditStep`). A routed size that pays less than the last custody point, its pool's fee taken, is
-  no point.
+  no point, nor is a size of one class in one sample and of the other in another.
 - No read says where the custody's part ends, so from its second refresh on a side is asked 1/256 under the input that
   pays the pool's balance and 1/256 over it. Where the front routes a size the balance would pay (a bucket, a cap or a
-  fee owed ends the part sooner), the sizes are about the middle of the two points, and the gap halves at each refresh.
-  A side that ends where its lender does is also asked 5/4 and 3/2 of its last top.
+  fee owed ends the part sooner), the sizes are about the middle of the two points, and the gap halves at each refresh,
+  down to about 0.8 %. A side that ends where its lender does is also asked 5/4 and 3/2 of its last top.
 - A route borrows or repays, which moves what every listing of the pool fills: a route is quoted only on a pool no
   fill of the route has touched, and once taken no listing of that pool is quoted again in that route.
 - The route reads state the sample cannot pin (the lending venue's rate, a feed update). A fill that meets a change
