@@ -566,16 +566,7 @@ func (t *PoolTracker) GetNewPoolState(
 			if extra.ValidUntil == 0 || until < extra.ValidUntil {
 				extra.ValidUntil = until
 			}
-			// on a front read through /state, its block's time in milliseconds, the allowance not taken off
-			if builder {
-				untilMs := w.endMs[dir]
-				if caps[dir] != 0 {
-					untilMs = min(untilMs, w.capMs[dir])
-				}
-				if extra.ValidUntilMs == 0 || untilMs < extra.ValidUntilMs {
-					extra.ValidUntilMs = untilMs
-				}
-			}
+			extra.ValidUntilMs = w.targetMs
 		}
 	}
 
@@ -1059,9 +1050,9 @@ type window struct {
 	// keep are a direction's samples that, where one refuses every size, leave the pinned block's outputs standing,
 	// quoted no later than its cap (a carried block on a front read through /state, builderWindow)
 	keep [2][]override
-	// endMs and capMs are end and cap in milliseconds, on a front read through /state: the time of the block a fill
-	// lands in, the allowance not taken off (Extra.ValidUntilMs)
-	endMs, capMs [2]uint64
+	// targetMs is the time of the pinned block on a front read through /state, ms (Extra.ValidUntilMs), and zero on any
+	// other
+	targetMs uint64
 }
 
 // ends is each direction's last second a fill quoted from the state lands in: the state's age bound plus the

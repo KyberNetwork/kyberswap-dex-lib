@@ -43,8 +43,8 @@ type Extra struct {
 	// only where it lands by ValidUntil.
 	Allowance uint64 `json:"allowance,omitempty"`
 	// ValidUntilMs and AllowanceMs are, on a front read through /state (Builder), the time of the state's target block
-	// (or the next block's where it carries) and the inclusion allowance, in milliseconds: route finding quotes the
-	// state for maxAge past that time, less the allowance (validAt). On a front read at the head both are zero.
+	// and the inclusion allowance, in milliseconds: route finding quotes the state for maxAge past that time, less the
+	// allowance (validAt). On a front read at the head both are zero.
 	ValidUntilMs uint64 `json:"validUntilMs,omitempty"`
 	AllowanceMs  uint64 `json:"allowanceMs,omitempty"`
 	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved, its tip cap,

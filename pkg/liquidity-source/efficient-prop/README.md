@@ -93,7 +93,9 @@ listed and quoted only where:
   its maker paused it);
 - its pool is of version 5, or a later one `poolCodeVersions` names, and has no compliance hook a swap can meet, as the
   pool itself answers at each refresh (Pools with hooks);
-- on Ethereum and BNB Chain, its maker's update for the next block is in a `/state` answer (Ethereum, BNB Chain).
+- on Ethereum and BNB Chain, its maker's update for the next block is in a `/state` answer (Ethereum, BNB Chain). A
+  refresh with no such answer runs only the checks of the desk and the flags, and otherwise leaves the last quote until
+  it ends (Validity).
 
 Not quoted at all: a tied listing; a listing of credit mode 3 (Credit-mode listings); and a SESSION listing whose closed
 phase may begin under two seconds after its open phase ends (its `closedAfter` less than two seconds past its max age).
@@ -138,10 +140,10 @@ the amounts asked and you trust whoever can change their code (a tokenized stock
 
 **Tokenized stocks.** A stock's pair is quoted as any other. Each of its fills also runs the front's asset module: the
 token's own pause and multiplier, the market's session, a halt, a pending split. The door's `quote` runs the same
-checks, so where one refuses, nothing is quoted. A SESSION listing can fill while the market is closed too, at its
-maker's price held to a band around the last print that only widens as that print ages; the door refuses between the
-two phases. The token's issuer can pause it or block an account after a refresh's read: the fill then reverts, at the
-cost of its gas.
+checks, so where one refuses at a sample, nothing is quoted. A SESSION listing can fill while the market is closed too,
+at its maker's price held to a band around the last print that only widens as that print ages; the door refuses between
+the two phases. The token's issuer can pause it or block an account after a refresh's read: the fill then reverts, at
+the cost of its gas.
 
 ## Pricing
 
@@ -359,12 +361,12 @@ next block will hold:
   10 s past its own block (`validUntilMs`) less the allowance (`allowanceMs`: `inclusionAllowance`, 1 s by default
   here). A refresh that no answer covers, which each new head begins with, leaves the state it finds, unless the head
   itself stops the listing: its desk stopped or no longer approved, the listing retired, frozen, paused by its maker or
-  refused for its controls, or one of the standing reasons (Refresh). `validUntil`, that block's time less the allowance
-  in whole seconds, is for a reader that predates `validUntilMs`.
+  refused for its controls, or one of the standing reasons (Refresh) as last read. `validUntil`, in whole seconds, is
+  for a reader that predates `validUntilMs`.
 - **The `NoWord` exposure.** A fill that lands in a block without the maker's update reverts at the front (`NoWord`),
   and the taker pays the reverted transaction's gas. The route's minimum output does not prevent it. A maker that stops
   posting without a word on chain, or whose pool is paused while none of its updates comes, is quoted until its last
-  state ends, so for up to 10 s.
+  state ends: up to 10 s past that state's block, which on Ethereum is up to 12 s after its read.
 - **Simulating a route.** At the head no maker's update stands, so a plain `eth_call` or `eth_estimateGas` of a route
   through a listing reverts. Run it as the tracker runs its samples: in the next block, with that block's state
   overrides from the `/state` answer.
@@ -430,8 +432,8 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
   quoted in every block only where it lives 2 s past that block: of the lives a desk can sign, 4 s or more.
 - **Validity.** As on Ethereum: a state is quoted until a newer one replaces it, for at most 10 s past its block, by
   when the chain is some 22 blocks on. The allowance (`inclusionAllowanceMs`) is 100 ms by default; one of a block or
-  more is refused, as is one under 50 ms. `validUntil`, in whole seconds, is the last second wholly before the block's
-  time less the allowance.
+  more is refused, as is one under 50 ms. `validUntil`, in whole seconds, is the last second wholly before the time of
+  the block (of the one it carries into, where the word carries) less the allowance.
 - **The clock.** The front's clock is mode 3: it reads BNB Chain's millisecond precompile (BEP-706, address `0x70`) and,
   while that answers nothing, falls back to the block's second plus `ageSlackMs`. On live BSC geth, `0x70` answers the
   block's exact `milliTimestamp` at the head, and `eth_call` block overrides place the sub-second remainder (`0..999`)

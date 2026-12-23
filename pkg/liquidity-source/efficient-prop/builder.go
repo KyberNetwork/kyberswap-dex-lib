@@ -1615,20 +1615,20 @@ func (clk builderClock) lastSecond(ms uint64) uint64 {
 }
 
 // builderWindow is the window of a listing read through /state, whose word fills in the answer's target block alone
-// (the pinned sample s, which ran there, at targetMs): each direction ends at that block's time, ms, and in whole
-// seconds at that time less the inclusion allowance (allowanceMs, lastSecond). Route finding quotes it for maxAge past
-// that end (Extra.validAt): a fill in a later block reads the word the maker wrote for that one. On a chain with no
-// beacon slot (BNB Chain) the target block's time is the head's plus one block, and a block may come late: the same
-// block is sampled a second later too (o's second plus one), each size keeping its lower output, so a word whose life
-// ends there is not quoted. Where the listing and the word both carry (carries), a fill may still read the word in the
-// next block under the same slots: that block is sampled too, one block later (clk.blockMs), each size keeping its
-// lower output, and the direction ends at that block's time. Where that sample is not read, or refuses every size of a
-// direction (a word whose life ends before that block), the direction keeps the target block's outputs and its end
-// (cap, keep). An update already carried into the target block (carried: stamped with the block before it) is read in
-// no later block, so its window is the target block alone. No other moment needs a sample: the word fills only in
-// those blocks, and the front's clock (the block's second, SEAL, or BNB Chain's BEP-706 millisecond precompile placed
-// via prevRandao, at targetMs, at (o.time+1)*1000+999 covering the whole late second, and at nextMs) reads that
-// sample's moment.
+// (the pinned sample s, which ran there, at targetMs). Route finding quotes the state for maxAge past that block's time
+// (Extra.validAt): a fill in a later block reads the word the maker wrote for that one. On a chain with no beacon slot
+// (BNB Chain) the target block's time is the head's plus one block, and a block may come late: the same block is
+// sampled a second later too (o's second plus one), each size keeping its lower output, so a word whose life ends
+// there is not quoted. Where the listing and the word both carry (carries), a fill may still read the word in the next
+// block under the same slots: that block is sampled too, one block later (clk.blockMs), each size keeping its lower
+// output. Where that sample is not read, or refuses every size of a direction (a word whose life ends before that
+// block), the direction keeps the target block's outputs (keep). Each direction's end, in whole seconds (lastSecond),
+// is the time of the last block it was sampled in, less the inclusion allowance (allowanceMs): only a reader that
+// predates ValidUntilMs stops there. An update already carried into the target block (carried: stamped with the block
+// before it) is read in no later block, so its window is the target block alone. No other moment needs a sample: the
+// word fills only in those blocks, and the front's clock (the block's second, SEAL, or BNB Chain's BEP-706 millisecond
+// precompile placed via prevRandao, at targetMs, at (o.time+1)*1000+999 covering the whole late second, and at nextMs)
+// reads that sample's moment.
 func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowanceMs, targetMs uint64,
 	carried bool) (w window) {
 	end := uint64(0)
@@ -1654,14 +1654,15 @@ func builderWindow(v DoorView, s pinned, o override, clk builderClock, allowance
 		}
 		at, keep = append(at, next), append(keep, next)
 	}
+	w.targetMs = targetMs
 	for dir := range 2 {
-		w.end[dir], w.endMs[dir] = end, targetMs
+		w.end[dir] = end
 		if len(at) > 0 {
 			w.at[dir], w.keep[dir] = slices.Clone(at), slices.Clone(keep)
-			w.cap[dir], w.capMs[dir] = end, targetMs
+			w.cap[dir] = end
 		}
 		if carry {
-			w.end[dir], w.endMs[dir] = clk.lastSecond(nextMs-allowanceMs), nextMs
+			w.end[dir] = clk.lastSecond(nextMs - allowanceMs)
 		}
 	}
 	w.guarded = s.guarded
