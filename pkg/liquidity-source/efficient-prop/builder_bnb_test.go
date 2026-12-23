@@ -382,7 +382,7 @@ func TestBNBPlacesPrecompileSubSecondThroughPrevRandao(t *testing.T) {
 		before := len(n.calls())
 
 		e := extraOf(t, ethTrack(t, n, cfg, p))
-		assert.Equal(t, nextMs, e.ValidUntilMs)
+		assert.Equal(t, targetMs, e.ValidUntilMs)
 		seenTarget, seenLate, seenNext := 0, 0, 0
 		for _, q := range quotesAfter(n, before) {
 			switch {
@@ -585,7 +585,7 @@ func TestBNBPlacesPrecompileSubSecondThroughPrevRandao(t *testing.T) {
 }
 
 // Where the listing and the word both carry, a fill may still read the word in the block after the target, one block
-// (450 ms) later: that block is sampled too, at its own second, and the state is valid to its time.
+// (450 ms) later: that block is sampled too, at its own second. The state's own time stays its target block's.
 func TestBNBSamplesTheCarriedBlockOneBlockLater(t *testing.T) {
 	chain := bnbChain()
 	chain.listings[1].view.Scopes = 2 | 8
@@ -601,7 +601,7 @@ func TestBNBSamplesTheCarriedBlockOneBlockLater(t *testing.T) {
 	before := len(n.calls())
 	e := extraOf(t, ethTrack(t, n, cfg, p))
 	require.NotEmpty(t, e.Ladders[0])
-	assert.Equal(t, nextMs, e.ValidUntilMs, "valid to the carried block's time")
+	assert.Equal(t, targetMs, e.ValidUntilMs, "the target block's time")
 	assert.Equal(t, bnbSecond(nextMs-100), e.ValidUntil)
 	assert.Equal(t, now, e.ValidUntil, "the end, now+1.100, is inside second now+1")
 	var carried int
@@ -820,7 +820,7 @@ func TestBNBLateSecondRefusingEverySizeQuotesNothing(t *testing.T) {
 	p := ethListed(t, n, cfg)
 	e := extraOf(t, ethTrack(t, n, cfg, p))
 	require.NotEmpty(t, e.Ladders[0])
-	assert.Equal(t, headMs+900, e.ValidUntilMs, "valid to the carried block")
+	assert.Equal(t, headMs+450, e.ValidUntilMs, "the target block's time")
 
 	l.gapFromMs, l.gapToMs = (now+1)*1000, (now+3)*1000
 	unserved(t, ethTrack(t, n, cfg, p), "the late second refuses every size")

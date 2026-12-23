@@ -1748,6 +1748,20 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 			unserved(t, r.p, name)
 		})
 	}
+	t.Run("one whose word carries, no longer", func(t *testing.T) {
+		r := newHeadRig(t)
+		r.now = time.Unix(int64(r.n.time)+1, 0)
+		r.chain.listings[1].view.Scopes |= 8
+		slot := slotAfter(r.n.time)
+		r.st.setEntries(slot, 1235, map[string]stateEntry{"a": {cellOf(7): cellSlots(1235, true, 1),
+			create3Child(testFront, printIDs[0]): printSlots}})
+		r.refresh()
+		e := extraOf(t, r.p)
+		require.NotEmpty(t, e.Ladders[0])
+		require.Greater(t, e.ValidUntil, slotTime(slot), "the block it carries into is sampled")
+		assert.True(t, e.validAt(slotTime(slot)*1000+9_000))
+		assert.False(t, e.validAt(slotTime(slot)*1000+9_001), "ten seconds past its own block, less the allowance")
+	})
 	t.Run("an update that quotes nothing", func(t *testing.T) {
 		r := quoted(t)
 		l := r.chain.listings[1]
@@ -1919,14 +1933,15 @@ func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 			first := refresh(ethListed(t, n, cfg))
 			require.NotEmpty(t, extraOf(t, first).Ladders[0])
 			if !bnb {
-				require.Greater(t, extraOf(t, first).ValidUntilMs, targetMs, "the carried word's block sampled")
+				require.Greater(t, extraOf(t, first).ValidUntil, targetMs/1000, "the carried word's block sampled")
 			}
 
 			n.ignoreOverridesIf = samples
 			post(2)
 			e := extraOf(t, refresh(first))
 			require.NotEmpty(t, e.Ladders[0], "the pinned read asked ahead ran in the target block")
-			assert.Equal(t, targetMs, e.ValidUntilMs, "the sample run elsewhere is none: to the cap")
+			assert.Equal(t, cfg.clock().lastSecond(targetMs-cfg.builderAllowanceMs()), e.ValidUntil,
+				"the sample run elsewhere is none: to the cap")
 		})
 	}
 }
