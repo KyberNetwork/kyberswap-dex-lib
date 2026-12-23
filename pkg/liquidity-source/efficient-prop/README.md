@@ -208,12 +208,13 @@ pinned to that block:
   desk not approved, its tip cap, its pair's kind or credit mode, its pool's version or compliance hook, not live) is
   read every 5 s. A retired listing never fills again, and its `timestamp` stays its last live block's.
 - **Logs.** The event parser (a `poolfactory` decoder) maps the logs that move a listing to its door, a batch at a time
-  (`Decode`, which maps the last of a contract's logs of one event that name the same listing, desk or caller) or one log
-  at a time (`DecodePoolAddressesFromFactoryLog`): the front's logs naming a listing, a desk or a pair; a desk contract's
-  `DeskPush` and `LaneFill`; the `Posted` of a price lane its listings read; and a fill's `Swapped`, which on Ethereum
-  and BNB Chain the listing's quote contract logs. On those two chains a `Swapped` from an address that is no approved
-  desk's maps to nothing. A desk's, a lane's or a front-wide log maps to the listings of approved desks alone. On the
-  storage chains (Base, Arbitrum One, Robinhood Chain) the packed desk logs `DeskPush` only where its record asks and no
+  (`Decode`, which maps the last of a contract's logs of one event that name the same listing, desk or caller) or one
+  log at a time (`DecodePoolAddressesFromFactoryLog`, which maps the first of them in each block where a log carries its
+  block's hash and its index in it): the front's logs naming a listing, a desk or a pair; a desk contract's `DeskPush`
+  and `LaneFill`; the `Posted` of a price lane its listings read; and a fill's `Swapped`, which on Ethereum and BNB
+  Chain the listing's quote contract logs. On those two chains a `Swapped` from an address that is no approved desk's
+  maps to nothing. A desk's, a lane's or a front-wide log maps to the listings of approved desks alone. On the storage
+  chains (Base, Arbitrum One, Robinhood Chain) the packed desk logs `DeskPush` only where its record asks and no
   `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh. A refresh its logs ask for
   fails where the node is behind their block.
 - **Node load.** The tracker keeps, a listing, what the chain's head fixes, under the head's hash (never its number, so

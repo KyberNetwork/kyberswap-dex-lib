@@ -90,6 +90,9 @@ type EventParser struct {
 	reboundAt uint64
 	// retryAt is when the parser may learn again after a learning that failed
 	retryAt time.Time
+	// alone is the log, by its index in its block, that gave the doors of each of the logs alike of a block mapped one
+	// at a time, maxAlone of them at most
+	alone map[aloneLogs]uint
 }
 
 // learned is what the parser learned of the fronts at one block: the doors of the listings whose updates each approved
@@ -166,8 +169,12 @@ const relearnAfter = 10 * time.Second
 // a listing bound again and again has the fronts read at each log that follows.
 const relearnRetry = time.Second
 
-// relearnTimeout is the longest a learning's node reads take together: it holds the parser's lock, at which every log
-// that asks what the parser learned waits.
+// maxAlone is how many logs alike the parser remembers of those mapped one at a time, before it forgets them all: some
+// blocks' worth.
+const maxAlone = 4_096
+
+// relearnTimeout is the longest a learning's node reads take together: it holds the parser's lock, at which every batch
+// of logs and every log mapped alone waits.
 const relearnTimeout = 5 * time.Second
 
 var (
@@ -208,7 +215,7 @@ var (
 func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
 	p := &EventParser{cfg: cfg, ethrpcClient: ethrpcClient, fronts: map[common.Address]Front{},
 		builder: builderChains[cfg.ChainID], hashes: newCodeHashes(cfg, ethrpcClient), desks: newApprovedDesks(cfg),
-		ids: newDeskIDs()}
+		ids: newDeskIDs(), alone: map[aloneLogs]uint{}}
 	if p.cfgErr = cfg.validate(); p.cfgErr == nil {
 		for _, f := range cfg.Fronts {
 			p.fronts[common.HexToAddress(f.Address)] = f
@@ -239,6 +246,13 @@ func (p *EventParser) alike(log types.Log) alikeLogs {
 		a.named = log.Topics[k]
 	}
 	return a
+}
+
+// aloneLogs is the logs alike of one block, as the chain holds it or as it took it back.
+type aloneLogs struct {
+	alikeLogs
+	block   common.Hash
+	removed bool
 }
 
 // Decode maps each log to the doors whose state it moves. What the parser learned is marked stale for the whole batch
@@ -280,15 +294,32 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 }
 
 // DecodePoolAddressesFromFactoryLog is the doors whose state log moves, for a service that maps its logs one at a time:
-// those Decode gives log alone.
+// those Decode gives log alone. Where logs carry their block's hash and their index in it, the first of a block's logs
+// alike that maps to a door gives its doors, as often as it is asked, and the others none until the parser forgets them
+// (maxAlone): a refresh at that block or a later one reads what all of them moved. A log that names no block is always
+// mapped.
 func (p *EventParser) DecodePoolAddressesFromFactoryLog(ctx context.Context, log types.Log) ([]string, error) {
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
 	}
+	alike := aloneLogs{alikeLogs: p.alike(log), block: log.BlockHash, removed: log.Removed}
 	p.mu.Lock()
 	p.mark(ctx, log)
+	first, mapped := p.alone[alike]
 	p.mu.Unlock()
-	return p.doorsOf(ctx, log)
+	if mapped && first != log.Index {
+		return nil, nil
+	}
+	doors, err := p.doorsOf(ctx, log)
+	if err == nil && len(doors) > 0 && log.BlockHash != (common.Hash{}) {
+		p.mu.Lock()
+		if len(p.alone) >= maxAlone {
+			clear(p.alone)
+		}
+		p.alone[alike] = log.Index
+		p.mu.Unlock()
+	}
+	return doors, err
 }
 
 // mark marks what the parser learned stale where log rebinds, under the lock its caller holds.
