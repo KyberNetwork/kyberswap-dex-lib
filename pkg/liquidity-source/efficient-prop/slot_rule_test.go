@@ -889,32 +889,43 @@ func TestParserSkipsAFrontWhoseHashFailsAndKeepsTheOthers(t *testing.T) {
 		"the first front's desk log maps whatever the second front's factory answers")
 }
 
-// A hash kept for one front is answered at once while another front's read is slow: the lock covers the maps, never a
+// A hash kept for one front is answered while another front's read is still held: the lock covers the maps, not the
 // read.
 func TestCodeHashReadDoesNotBlockOtherFronts(t *testing.T) {
+	const limit = time.Minute // of a wait that ends at once, unless the read holds the lock
 	n, cfg := twoFronts(t, sharedChain(), testFront2, hexutil.Encode(testFactory[:]))
-	slow := n.respondState
+	begun, held := make(chan struct{}, 8), make(chan struct{})
+	answer := n.respondState
 	n.respondState = func(to common.Address, data []byte, at, number uint64, sub int64, s stateDiffs) (bool, []byte) {
 		if to == testFront2 {
-			time.Sleep(400 * time.Millisecond)
+			begun <- struct{}{}
+			<-held
 		}
-		return slow(to, data, at, number, sub, s)
+		return answer(to, data, at, number, sub, s)
 	}
 	h := newCodeHashes(cfg, n.client())
 	_, err := h.cell(context.Background(), cfg.Fronts[0])
 	require.NoError(t, err)
-	done := make(chan struct{})
-	go func() {
-		_, _ = h.cell(context.Background(), cfg.Fronts[1])
-		close(done)
-	}()
-	time.Sleep(50 * time.Millisecond)
-	start := time.Now()
-	_, err = h.cell(context.Background(), cfg.Fronts[0])
-	took := time.Since(start)
-	require.NoError(t, err)
-	<-done
-	assert.Less(t, took, 100*time.Millisecond, "a front's kept hash is answered at once")
+	slow, kept := make(chan error, 1), make(chan error, 1)
+	read := func(f Front, done chan error) {
+		_, err := h.cell(context.Background(), f)
+		done <- err
+	}
+	go read(cfg.Fronts[1], slow)
+	select {
+	case <-begun:
+		go read(cfg.Fronts[0], kept)
+		select {
+		case err := <-kept:
+			assert.NoError(t, err)
+		case <-time.After(limit):
+			assert.Fail(t, "a front's kept hash waits for another front's read")
+		}
+	case <-time.After(limit):
+		assert.Fail(t, "the other front is not read")
+	}
+	close(held)
+	assert.NoError(t, <-slow)
 }
 
 // A failed read, or a front of another lane kind, is kept for a short back-off and not read again before it ends; a
