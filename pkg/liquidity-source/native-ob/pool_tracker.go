@@ -213,12 +213,6 @@ func sortedKeys(keys map[orderKey]uint64) []orderKey {
 	})
 }
 
-// marketKey is the config word's top 48 bits: id << 16 | version.
-func marketKey(c *uint256.Int) uint64 {
-	var t uint256.Int
-	return t.Rsh(c, 208).Uint64()
-}
-
 func (t *PoolTracker) readOrders(ctx context.Context, core string, config *big.Int, keys map[orderKey]uint64,
 	block *big.Int) ([2][]Order, error) {
 	var orders [2][]Order
