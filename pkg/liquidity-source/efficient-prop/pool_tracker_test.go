@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/big"
 	"math/rand"
 	"slices"
@@ -1009,6 +1010,45 @@ func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 	assert.Equal(t, uint64(1225), refresh(dark).BlockNumber, "and no longer")
 	n.block, n.time = 1235, head+1
 	assert.Equal(t, uint64(1235), refresh(dark).BlockNumber, "the same height is read again")
+}
+
+// A listing the front retired never fills again: its state keeps the time of the last block it was live in, by which the
+// service archives a pool that is done, and its refreshes stay idleRefreshEvery apart. Every other listing not quoted,
+// its pool paused or its desk not approved, takes its block's time as a quoted one does.
+func TestTrackerRenewsTheTimeOfALiveListingAlone(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(*fakeListing, *Config)
+		renews bool
+	}{
+		{"quoted", func(*fakeListing, *Config) {}, true},
+		{"paused", func(l *fakeListing, _ *Config) { l.gapToMs = math.MaxUint64 }, true},
+		{"its desk not approved", func(_ *fakeListing, cfg *Config) { cfg.ApprovedDesks = nil }, true},
+		{"retired", func(l *fakeListing, _ *Config) { l.view.Flags &^= flagLive }, false},
+	} {
+		chain := trackedChain()
+		n := chain.node(t, 1234)
+		p := track(t, n, listed(t, n))
+		live := int64(n.time)
+		require.Equal(t, live, p.Timestamp, c.name)
+		cfg := testConfig()
+		c.change(chain.listings[1], cfg)
+		n.block, n.time = 1235, n.time+1
+		tr, err := NewPoolTracker(cfg, n.client())
+		require.NoError(t, err)
+		now := time.Unix(live+60, 0)
+		tr.now = func() time.Time { return now }
+		p, err = tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		require.Equal(t, uint64(1235), p.BlockNumber, c.name)
+		if c.renews {
+			assert.Equal(t, live+1, p.Timestamp, c.name)
+			continue
+		}
+		unserved(t, p, c.name)
+		assert.Equal(t, live, p.Timestamp, c.name)
+		assert.Equal(t, now.Unix()+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(p), c.name)
+	}
 }
 
 // A listing that reads no print (WORD or NONE) is served whatever the approved list, its binding not read.

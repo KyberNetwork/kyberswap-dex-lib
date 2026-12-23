@@ -599,8 +599,11 @@ func (t *PoolTracker) GetNewPoolState(
 		}
 	}
 	p.BlockNumber = block.Uint64()
-	// the state's age runs from its block, not from the end of the reads
-	p.Timestamp = int64(s.time)
+	// the state's age runs from its block, not from the end of the reads. A retired listing is never live again: it keeps
+	// the time of its last live block, by which the service archives it
+	if v.Flags&flagLive != 0 {
+		p.Timestamp = int64(s.time)
+	}
 	// kept under the head's hash and the override's bytes, for a refresh that finds both again, unless the node refused a
 	// word of it
 	if builder && h.ce != nil && !s.unread {
