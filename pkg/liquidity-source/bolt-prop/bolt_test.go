@@ -16,6 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 const (
@@ -221,4 +222,9 @@ func TestMaxQuoteIn(t *testing.T) {
 	assert.Equal(t, "2000", maxQuoteIn(big.NewInt(1000), anchors, outs).String()) // 1000*100/50
 	assert.Nil(t, maxQuoteIn(big.NewInt(1000), anchors, []swapResult{{}, {}, {}}))
 	assert.Nil(t, maxQuoteIn(big.NewInt(0), anchors, outs))
+}
+
+// Pairs over one Bolt pool share its reserve and price, which the simulators do not share.
+func TestOneSwapPerRoute(t *testing.T) {
+	assert.True(t, valueobject.IsSingleSwapSource(DexType))
 }
