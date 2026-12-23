@@ -535,13 +535,14 @@ func (t *PoolTracker) GetNewPoolState(
 			}
 		}
 		if plan != nil {
-			if !routable(h.lenderViews, v.BaseIndex, v.QuoteIndex) {
+			route := routable(h.lenderViews, v.BaseIndex, v.QuoteIndex)
+			if route == 0 {
 				for dir, l := range extra.Ladders {
 					extra.Ladders[dir] = l[:from[dir]]
 				}
 			}
 			extra.Credit = &Credit{Ladders: extra.Ladders, From: from, Limit: &[2]int64{gasLimitRoute, gasLimitRoute},
-				Gas: [2][2]int64{{gasCustody, gasRoute}, {gasCustody, gasRoute}}}
+				Gas: [2][2]int64{{gasCustody, route}, {gasCustody, route}}}
 			// a credit listing's ladders ride in Credit alone: a simulator that predates it quotes none
 			extra.Ladders = [2][]Point{}
 		}

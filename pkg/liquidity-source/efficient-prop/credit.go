@@ -150,31 +150,36 @@ const (
 	lenderLends uint8 = 1 << 2
 )
 
-// lenderMoolah is the pool's number (venueInfo's kind) for a Moolah lender (Lista), which gives no loan under a least
-// size: a route that would borrow less reverts after a good quote.
-const lenderMoolah = 3
+// lenderVenus and lenderMoolah are the pool's numbers (venueInfo's kind) for a lender of a cToken market (Venus) and
+// for a Moolah one (Lista), which gives no loan under a least size: a route that would borrow less reverts after a good
+// quote.
+const (
+	lenderVenus  = 2
+	lenderMoolah = 3
+)
 
-// routable is whether a credit listing's routed sizes are quoted, from its pool's own answers in the head read (views):
-// venueCount(), then venueInfo() of each of the first maxLenders, each a call's return data, nil where it reverted. A
-// lender takes one of the pool's tokens and lends another, and a route draws only on those of its pair's two, base and
-// quote, either way round, and on no retired, fenced or bad-debt one (lenderOpen). A pool's owner can add one at any
-// time, so every refresh asks. False where the pair has no such lender or one is Moolah's; where two on one of the
-// pool's pair ids give new loans, since the front, which changes lender by the first one's cash, cap and rate and not by
-// its loan-to-value room, then refuses a stretch of sizes between two it fills; and where that is not known: an answer
+// routable is what a credit listing's routed sizes are charged (0: they are not quoted), from its pool's own answers in
+// the head read (views): venueCount(), then venueInfo() of each of the first maxLenders, each a call's return data, nil
+// where it reverted. A lender takes one of the pool's tokens and lends another, and a route draws only on those of its
+// pair's two, base and quote, either way round, and on no retired, fenced or bad-debt one (lenderOpen). The front picks
+// between several at the fill, so the charge is the least of their kinds' figures. A pool's owner can add one at any
+// time, so every refresh asks. 0 where the pair has no such lender or one is Moolah's; where two on one of the pool's
+// pair ids give new loans, since the front, which changes lender by the first one's cash, cap and rate and not by its
+// loan-to-value room, then refuses a stretch of sizes between two it fills; and where that is not known: an answer
 // missing or not its layout to the byte, or more lenders than maxLenders.
-func routable(views [][]byte, base, quote uint8) (open bool) {
+func routable(views [][]byte, base, quote uint8) (gas int64) {
 	if len(views) == 0 {
-		return false
+		return 0
 	}
 	count, ok := exactly(&poolABI, "venueCount", views[0])
 	if !ok || count[0].(*big.Int).Cmp(big.NewInt(int64(len(views)-1))) > 0 {
-		return false
+		return 0
 	}
 	lends := map[uint8]bool{}
 	for _, view := range views[1 : 1+count[0].(*big.Int).Int64()] {
 		lender, ok := exactly(&poolABI, "venueInfo", view)
 		if !ok {
-			return false
+			return 0
 		}
 		coll, debt, kind, flags := lender[2].(uint8), lender[3].(uint8), lender[4].(uint8), lender[5].(uint8)
 		if (coll != base || debt != quote) && (coll != quote || debt != base) || flags&lenderShut != lenderOpen {
@@ -182,12 +187,18 @@ func routable(views [][]byte, base, quote uint8) (open bool) {
 		}
 		pairID, giving := lender[1].(uint8), flags&lenderLends != 0
 		if kind == lenderMoolah || giving && lends[pairID] {
-			return false
+			return 0
 		}
 		lends[pairID] = lends[pairID] || giving
-		open = true
+		charge := gasRoute
+		if kind == lenderVenus {
+			charge = gasVenus
+		}
+		if gas == 0 || charge < gas {
+			gas = charge
+		}
 	}
-	return open
+	return gas
 }
 
 // endSizes are the sizes a credit listing's side is asked beside its grid, from its last ladder (run, its first routed

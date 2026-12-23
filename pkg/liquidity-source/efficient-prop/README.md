@@ -258,11 +258,19 @@ Two execution routes are supported, selected per listing at refresh time:
 
 Quotes come from the door's `quote`, which answers the gross output the front's fill pays.
 
-**Gas.** A quote carries one of two fixed figures, whatever its pool, pair, lender, price source or chain, so a new one
-asks for no figure of its own: 112,000 for a fill the pool pays from its own tokens, 440,000 for one through its lender
-(a credit route). Each figure is set under the least first fill in a fresh block measured of its class, 112,523 and
-443,192, so a slightly cheaper build of the front or the pool needs no change here. A fill can cost more: up to 75,698
-more from the pool's own tokens, 213,120 through Morpho Blue and 1,806,263 through Venus.
+**Gas.** A quote carries one of three fixed figures, by what pays the fill. Each figure is set under the least first
+fill in a fresh block measured of its class, so a slightly cheaper build of the front or the pool needs no change here.
+A fill can cost more:
+
+| What pays the fill | Charged | Least measured | Up to |
+|---|---|---|---|
+| the pool's own tokens | 112,000 | 112,523 | 75,698 more |
+| its lender (a credit route), Venus (`venueInfo` kind 2, a cToken market) | 1,100,000 | 1,355,579 | 1,146,263 more |
+| its lender, of any other kind | 440,000 | 443,192 (Morpho Blue) | 213,120 more (Morpho Blue) |
+
+A new pool, pair, price source, chain or lender asks for no figure of its own: a lender without one is charged 440,000.
+Where a route may draw on several lenders of the pair the front picks one at the fill, and the least of their figures is
+charged.
 
 - **What was measured** (`gas_test.go` holds the extremes): what a fill adds to its transaction's receipt, that is the
   adapter call frame's gas less the refund the fill earns through Kyber's executor, which keeps one base unit of each
