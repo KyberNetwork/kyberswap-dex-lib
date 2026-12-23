@@ -17,6 +17,10 @@ import (
 type SwapCheckpoints struct {
 	p     *PoolSimulator
 	walks [2]*swapWalk // by zeroToOne
+	// limits are getSqrtPriceLimit's results by zeroToOne, worked out on first use (have).
+	limits    [2]v3Utils.Uint160
+	limitErrs [2]error
+	have      [2]bool
 }
 
 // swapWalk is a direction's walk. marks[k] is the state at the top of its k-th loop with used taken
@@ -44,6 +48,24 @@ var _ = pool.RegisterLegacyAmtOutQuoter(func(p *PoolSimulator, _, _ string) pool
 
 func (q *SwapCheckpoints) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	return q.p.calcAmtOut(param, q)
+}
+
+// CalcAmtOutValue is the value of CalcAmtOut(param) (pool.IAmtOutValueQuoter), with no result built.
+func (q *SwapCheckpoints) CalcAmtOutValue(param pool.CalcAmtOutParams) (pool.AmtOutValue, error) {
+	return q.p.calcAmtOutValue(param, q)
+}
+
+// priceLimit is the pool's getSqrtPriceLimit for the direction, which depends on its state only.
+func (q *SwapCheckpoints) priceLimit(zeroToOne bool) (v3Utils.Uint160, error) {
+	side := 0
+	if zeroToOne {
+		side = 1
+	}
+	if !q.have[side] {
+		q.limitErrs[side] = q.p.getSqrtPriceLimit(zeroToOne, &q.limits[side])
+		q.have[side] = true
+	}
+	return q.limits[side], q.limitErrs[side]
 }
 
 func (q *SwapCheckpoints) swap(zeroToOne bool, amountRequired *v3Utils.Int256, limitSqrtPrice *v3Utils.Uint160) (

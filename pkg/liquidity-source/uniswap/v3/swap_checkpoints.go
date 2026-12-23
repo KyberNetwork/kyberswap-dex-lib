@@ -319,3 +319,15 @@ func (q *AmtOutQuoter) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	}
 	return q.p.calcAmtOut(params, uint256.Int{}, q.checkpoints.GetOutputAmountV2)
 }
+
+// CalcAmtOutValue is the value of CalcAmtOut(params) (pool.IAmtOutValueQuoter), with no result built.
+func (q *AmtOutQuoter) CalcAmtOutValue(params pool.CalcAmtOutParams) (pool.AmtOutValue, error) {
+	if (q.p.GetTokenIndex(params.TokenAmountIn.Token) == 0) != q.checkpoints.zeroForOne {
+		res, err := q.p.CalcAmtOut(params) // the other direction
+		if err != nil {
+			return pool.AmtOutValue{}, err
+		}
+		return pool.AmtOutValueOf(res), nil
+	}
+	return q.p.calcAmtOutValue(params, uint256.Int{}, q.checkpoints.GetOutputAmountV2)
+}

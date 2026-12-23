@@ -244,15 +244,51 @@ func (p *PoolSimulator) CalcAmtOutWithPriceLimit(params pool.CalcAmtOutParams,
 // for the zero limit) instead of the pool's own GetOutputAmountV2.
 func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams, sqrtPriceLimitX96 uint256.Int,
 	output func(uint256.Int) (SwapResult, error)) (*pool.CalcAmtOutResult, error) {
+	result, err := p.swapOut(params, sqrtPriceLimitX96, output)
+	if err != nil {
+		return nil, err
+	}
+	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
+	b := &calcAmtOutBacking{remainingIn: result.RemainingAmountIn, sqrtPrice: result.SqrtRatioX96}
+	b.out = pool.TokenAmt{Token: tokenOut, Amount: result.AmountCalculated}
+	b.remaining = pool.TokenAmt{Token: tokenIn, Amount: b.remainingIn}
+	b.res = pool.CalcAmtOutResult{
+		TokenAmountOut:         &b.out,
+		RemainingTokenAmountIn: &b.remaining,
+		Gas:                    p.swapGas(&result),
+		SwapInfo: SwapInfo{
+			RemainingAmountIn:     &b.remainingIn,
+			NextStateSqrtRatioX96: &b.sqrtPrice,
+			NextStateLiquidity:    result.Liquidity,
+			NextStateTickCurrent:  result.CurrentTick,
+		},
+	}
+	return &b.res, nil
+}
+
+// calcAmtOutValue is calcAmtOut's value (pool.AmtOutValueOf of its result), with no result built.
+func (p *PoolSimulator) calcAmtOutValue(params pool.CalcAmtOutParams, sqrtPriceLimitX96 uint256.Int,
+	output func(uint256.Int) (SwapResult, error)) (pool.AmtOutValue, error) {
+	result, err := p.swapOut(params, sqrtPriceLimitX96, output)
+	if err != nil {
+		return pool.AmtOutValue{}, err
+	}
+	return pool.AmtOutValue{AmountOut: result.AmountCalculated, RemainingIn: result.RemainingAmountIn, HasOut: true,
+		HasRemaining: true, Gas: p.swapGas(&result)}, nil
+}
+
+// swapOut is calcAmtOut's checks and swap: the swap's result, or calcAmtOut's error.
+func (p *PoolSimulator) swapOut(params pool.CalcAmtOutParams, sqrtPriceLimitX96 uint256.Int,
+	output func(uint256.Int) (SwapResult, error)) (SwapResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 	tokenIn := tokenAmountIn.Token
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
-		return nil, ErrInvalidToken
+		return SwapResult{}, ErrInvalidToken
 	} else if p.isBuyRestricted(tokenOut) {
-		return nil, ErrBuyRestricted
+		return SwapResult{}, ErrBuyRestricted
 	} else if p.exceedsMaxTxU256(tokenIn, &tokenAmountIn.Amount) {
-		return nil, ErrMaxTxExceeded
+		return SwapResult{}, ErrMaxTxExceeded
 	}
 
 	zeroForOne := tokenInIndex == 0
@@ -264,32 +300,22 @@ func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams, sqrtPriceLimitX
 		result, err = p.V3Pool.GetOutputAmountV2(zeroForOne, tokenAmountIn.Amount, sqrtPriceLimitX96)
 	}
 	if err != nil {
-		return nil, err
+		return SwapResult{}, err
 	} else if !p.allowEmptyTicks && result.AmountCalculated.Sign() <= 0 {
-		return nil, ErrZeroAmount
+		return SwapResult{}, ErrZeroAmount
 	}
 	if cmpU256Big(&result.AmountCalculated, p.Info.Reserves[tokenOutIndex]) > 0 {
-		return nil, ErrInsufficientBalance
+		return SwapResult{}, ErrInsufficientBalance
 	} else if p.exceedsMaxTxU256(tokenOut, &result.AmountCalculated) {
-		return nil, ErrMaxTxExceeded
+		return SwapResult{}, ErrMaxTxExceeded
 	}
+	return result, nil
+}
 
-	b := &calcAmtOutBacking{remainingIn: result.RemainingAmountIn, sqrtPrice: result.SqrtRatioX96}
-	b.out = pool.TokenAmt{Token: tokenOut, Amount: result.AmountCalculated}
-	b.remaining = pool.TokenAmt{Token: tokenIn, Amount: b.remainingIn}
-	b.res = pool.CalcAmtOutResult{
-		TokenAmountOut:         &b.out,
-		RemainingTokenAmountIn: &b.remaining,
-		Gas: p.Gas.BaseGas + p.Gas.CrossInitTickGas*int64(result.CrossInitTickLoops) +
-			p.Gas.CrossEmptyWordGas*int64(result.CrossEmptyWordLoops),
-		SwapInfo: SwapInfo{
-			RemainingAmountIn:     &b.remainingIn,
-			NextStateSqrtRatioX96: &b.sqrtPrice,
-			NextStateLiquidity:    result.Liquidity,
-			NextStateTickCurrent:  result.CurrentTick,
-		},
-	}
-	return &b.res, nil
+// swapGas is the gas of a swap with result's loop counts.
+func (p *PoolSimulator) swapGas(result *SwapResult) int64 {
+	return p.Gas.BaseGas + p.Gas.CrossInitTickGas*int64(result.CrossInitTickLoops) +
+		p.Gas.CrossEmptyWordGas*int64(result.CrossEmptyWordLoops)
 }
 
 // calcAmtOutBacking holds everything a CalcAmtOut result points to, with uint256 amounts held by value.
