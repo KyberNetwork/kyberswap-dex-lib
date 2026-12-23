@@ -217,11 +217,35 @@ func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
 	return p
 }
 
+// alikeLogs is what doorsOf reads of a log to choose its doors: its contract, its event and, where the event names one,
+// the listing, the desk or the fill's caller. Any other topic is the contract's own to choose.
+type alikeLogs struct {
+	address      common.Address
+	event, named common.Hash
+}
+
+func (p *EventParser) alike(log types.Log) alikeLogs {
+	if len(log.Topics) == 0 {
+		return alikeLogs{address: log.Address}
+	}
+	a, k := alikeLogs{address: log.Address, event: log.Topics[0]}, 0
+	if _, front := p.fronts[log.Address]; front {
+		k = listingTopic[a.event]
+	}
+	if deskTopics[a.event] || p.builder && a.event == topicSwapped {
+		k = 1
+	}
+	if k > 0 && k < len(log.Topics) {
+		a.named = log.Topics[k]
+	}
+	return a
+}
+
 // Decode maps each log to the doors whose state it moves. What the parser learned is marked stale for the whole batch
 // before any of its logs is mapped: the batch learns the fronts once, however many of its logs rebind. A log that
-// rebinds a listing names it, so a door that leaves a desk or a lane in this batch is mapped by that log. Any contract may
-// be a lane and post as often as it likes, and its posts all move the same doors: a batch maps the last one the chain
-// still holds and none before it, so a refresh it asks for has to reach that post's block.
+// rebinds a listing names it, so a door that leaves a desk or a lane in this batch is mapped by that log. A lane, or a
+// desk's maker, may log as often as it likes, and logs alike (alikeLogs) move the same doors: a batch maps the last of
+// them the chain still holds and none before it, so a refresh it asks for has to reach that log's block.
 func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string][]types.Log, error) {
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
@@ -232,18 +256,18 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 	}
 	p.mu.Unlock()
 	addressLogs := make(map[string][]types.Log)
-	posted := map[common.Address]bool{}
+	mapped := map[alikeLogs]bool{} // whether the chain still holds the one mapped
 	for _, log := range slices.Backward(logs) {
-		post := len(log.Topics) > 0 && log.Topics[0] == topicPosted
-		if post && posted[log.Address] {
+		alike := p.alike(log)
+		if held, ok := mapped[alike]; held || ok && log.Removed {
 			continue
 		}
 		doors, err := p.doorsOf(ctx, log)
 		if err != nil {
 			return nil, err
 		}
-		if post && len(doors) > 0 && !log.Removed {
-			posted[log.Address] = true
+		if len(doors) > 0 {
+			mapped[alike] = !log.Removed
 		}
 		for _, door := range doors {
 			addressLogs[door] = append(addressLogs[door], log)
