@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -543,6 +544,30 @@ func TestTrackerEndsAPrintRunAtItsFirstRefusal(t *testing.T) {
 	e := extraOf(t, p)
 	require.NotEmpty(t, e.Ladders[0])
 	assert.Equal(t, n.time+2, e.ValidUntil, "the last second before the gap")
+}
+
+// A refresh its logs ask for does not read a block before them: a node behind them has not seen what they moved, so the
+// refresh fails and the state held stands. A log the chain took back names no block it must have.
+func TestTrackerFailsARefreshBehindItsLogs(t *testing.T) {
+	n := trackedChain().node(t, 1234)
+	p := track(t, n, listed(t, n))
+	tr, err := NewPoolTracker(testConfig(), n.client())
+	require.NoError(t, err)
+	for _, c := range []struct {
+		name string
+		logs []types.Log
+		ok   bool
+	}{
+		{"at the node's block", []types.Log{{BlockNumber: 1233}, {BlockNumber: 1234}}, true},
+		{"past it", []types.Log{{BlockNumber: 1234}, {BlockNumber: 1235}}, false},
+		{"past it, and taken back", []types.Log{{BlockNumber: 1234}, {BlockNumber: 1235, Removed: true}}, true},
+	} {
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{Logs: c.logs})
+		assert.Equal(t, c.ok, err == nil, c.name)
+		if c.ok {
+			assert.NotEmpty(t, extraOf(t, got).Ladders[0], c.name)
+		}
+	}
 }
 
 // Where a print listing's probes ran outside their blocks (the node ignores their overrides), its print's life is not

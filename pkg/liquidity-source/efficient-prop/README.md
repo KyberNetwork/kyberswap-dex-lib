@@ -204,7 +204,8 @@ pinned to that block:
   `Swapped`, which on Ethereum and BNB Chain the listing's quote contract logs. A `Swapped` from an address that is no
   approved desk's maps to nothing, and a desk's, a lane's or a front-wide log maps to the listings of approved desks
   alone. On the storage chains (Base, Arbitrum One, Robinhood Chain) the packed desk logs `DeskPush` only where its
-  record asks and no `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh.
+  record asks and no `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh. A refresh
+  its logs ask for fails where the node is behind their block.
 - **Node load.** The tracker keeps, a listing, what the chain's head fixes, under the head's hash (never its number, so
   a head replaced at the same height reads again), and the result priced under the bytes of the listing's own override.
   The head's hash is asked of the node once a front per 250 ms, 100 ms on BNB Chain (`eth_getBlockByNumber`), whatever

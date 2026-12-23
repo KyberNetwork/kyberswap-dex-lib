@@ -303,7 +303,7 @@ var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
 func (t *PoolTracker) GetNewPoolState(
 	ctx context.Context,
 	p entity.Pool,
-	_ pool.GetNewPoolStateParams,
+	params pool.GetNewPoolStateParams,
 ) (entity.Pool, error) {
 	if len(p.Tokens) != 2 {
 		return p, ErrInvalidState
@@ -332,6 +332,10 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	if err != nil {
 		return p, err
+	}
+	// a node behind the logs that asked for this refresh has not seen what they moved
+	if due := eth.GetLatestBlockNumberFromLogs(params.Logs); h.block != nil && h.block.Uint64() < due {
+		return p, fmt.Errorf("efficient-prop: node at block %s, behind block %d of the listing's logs", h.block, due)
 	}
 	// a node behind the one that answered last: the newer state stands, for as long as route finding takes its age, and
 	// where its time is no further ahead than a target block's may be. Past that the pool is read at the head the node has,
