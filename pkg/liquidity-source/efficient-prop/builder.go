@@ -787,6 +787,24 @@ type prefetch struct {
 	ok    []bool
 }
 
+// near is the sizes pf asked where points, those the refresh draws, are the same but for a move of each by at most
+// 1/2048, else points: a small move of the price moves only the sizes at a side's end, and a side is asked 1/1024
+// under its end (underDepth).
+func (pf *prefetch) near(points [2][]*big.Int) [2][]*big.Int {
+	if pf == nil {
+		return points
+	}
+	for dir := range points {
+		if !slices.EqualFunc(points[dir], pf.sizes[dir], func(a, b *big.Int) bool {
+			d := new(big.Int).Sub(a, b)
+			return d.Lsh(d.Abs(d), 11).Cmp(b) <= 0
+		}) {
+			return points
+		}
+	}
+	return pf.sizes
+}
+
 // answers are pf's answers of the pinned read's door calls at points: each size's quote, then where plan each size's
 // plan. ok is false where pf asked not every size, or no plans where they are wanted.
 func (pf *prefetch) answers(points [2][]*big.Int, plan bool) ([][]byte, bool) {

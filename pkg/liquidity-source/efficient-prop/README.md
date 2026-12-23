@@ -215,22 +215,24 @@ pinned to that block:
   The head's hash is asked of the node once a front per 250 ms, 100 ms on BNB Chain (`eth_getBlockByNumber`), whatever
   the number of its listings, and once more where a log names a block past it. The head read under an override asks, in
   its own multicall, the door's quotes at the sizes the listing's last quoted refresh drew for the next, and beside it,
-  in the same batch, the window's samples at them; a refresh that needs a size not asked there reads the pinned read
-  after it. Every gate is decided on the head read as before, and a listing a gate refused under its answer asks nothing
-  ahead until it is quoted again. At a new head the head read is asked beside the head's facts, on the binding and slots
-  of the head before, and is asked again where the facts name others. A refresh of a quoted listing that reads a price
-  source (a primary and a backup), on Ethereum, then makes at a new head 2 `eth_call` and 3 `eth_getStorageAt` (on a
-  tracker's first refresh, which reads the front's code hashes and holds no sizes, 5 and 7; 6 and 7 where the listing
-  and its word carry into the next block); at a new head no answer covers yet, 1 `eth_call` and 3 `eth_getStorageAt`; at
-  the same head under a new override (the maker's update), 1 `eth_call`; at the same head under the same override, no
-  node call (`TestBuilderRefreshNodeLoad`, `TestBuilderHeadCacheSavesTheNodeCalls`,
-  `TestBuilderPrefetchedReadIsTheReadItSaves`, `TestBuilderNewHeadAsksTheHeadReadBesideTheFacts`,
-  `TestBuilderListingNoAnswerCoversReadsTheFactsAlone`, `TestPrefetchedReadPassesNoGate`,
-  `TestBuilderListingsRefreshedTogetherShareOneStateFetch`). The listings of a front refreshed within 250 ms (100 ms on
-  BNB Chain) share one `/state` read of each url, and one more where a log names a newer block. On BNB Chain the window
-  also samples the second after the target block's, and the head read asks the millisecond precompile, one more call in
-  the facts read, the head read and every window sample. At the head a refresh makes 3 to 16 `eth_call` by the listing's
-  kind, and on a guarded source one more for each block of its lane's hold, at most 2 s of them.
+  in the same batch, the window's samples at them. A refresh takes them where each is within 1/2048 of the size it draws
+  itself; after a fill, or a larger move of the price, it reads the pinned read after the head read, 1 `eth_call` more
+  (`TestBuilderAsksAheadAcrossASmallPriceMove`). Every gate is decided on the head read as before, and a listing a gate
+  refused under its answer asks nothing ahead until it is quoted again. At a new head the head read is asked beside the
+  head's facts, on the binding and slots of the head before, and is asked again where the facts name others. A refresh
+  of a quoted listing that reads a price source (a primary and a backup), on Ethereum, then makes at a new head 2
+  `eth_call` and 3 `eth_getStorageAt` (on a tracker's first refresh, which reads the front's code hashes and holds no
+  sizes, 5 and 7; 6 and 7 where the listing and its word carry into the next block); at a new head no answer covers yet,
+  1 `eth_call` and 3 `eth_getStorageAt`; at the same head under a new override (the maker's update), 1 `eth_call`; at
+  the same head under the same override, no node call (`TestBuilderRefreshNodeLoad`,
+  `TestBuilderHeadCacheSavesTheNodeCalls`, `TestBuilderPrefetchedReadIsTheReadItSaves`,
+  `TestBuilderNewHeadAsksTheHeadReadBesideTheFacts`, `TestBuilderListingNoAnswerCoversReadsTheFactsAlone`,
+  `TestPrefetchedReadPassesNoGate`, `TestBuilderListingsRefreshedTogetherShareOneStateFetch`). The listings of a front
+  refreshed within 250 ms (100 ms on BNB Chain) share one `/state` read of each url, and one more where a log names a
+  newer block. On BNB Chain the window also samples the second after the target block's, and the head read asks the
+  millisecond precompile, one more call in the facts read, the head read and every window sample. At the head a refresh
+  makes 3 to 16 `eth_call` by the listing's kind, and on a guarded source one more for each block of its lane's hold, at
+  most 2 s of them.
 
 ## Execution and gas
 

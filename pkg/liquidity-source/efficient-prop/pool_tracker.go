@@ -484,7 +484,7 @@ func (t *PoolTracker) GetNewPoolState(
 		ask = &askInputs{view: v, tops: tops, rungs: h.rungs, reserves: reserves, credit: plan != nil, layout: layout,
 			lefts: lefts}
 		ask.topsOK[0], ask.topsOK[1] = h.result[4], h.result[5]
-		points = ask.sizes(t, sizingPool(p, h.ce.getGuide()))
+		points = h.prefetch.near(ask.sizes(t, sizingPool(p, h.ce.getGuide())))
 	}
 	session := quoted && (v.Scopes>>1)&3 == fenceSession
 	var s pinned

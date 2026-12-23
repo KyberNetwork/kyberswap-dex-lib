@@ -1468,6 +1468,40 @@ func TestBuilderPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	samePriced(t, r.fresh(last), r.p, "not asked ahead, the same state")
 }
 
+// A move of the price moves the size at a side's end, so a refresh draws one size or more its head read did not ask.
+// Where each is within 1/2048 of the one asked, the refresh takes the sizes asked: no read after the head read, each
+// point the door's quote at its size, the top still under what the side fills. Past that it reads the pinned read.
+func TestBuilderAsksAheadAcrossASmallPriceMove(t *testing.T) {
+	r := newHeadRig(t)
+	r.answer(0, 1)
+	r.refresh()
+	require.NotEmpty(t, extraOf(t, r.p).Ladders[0])
+	l := r.chain.listings[1]
+	for i, c := range []struct {
+		name        string
+		part, calls int64
+	}{
+		{"the price up a little", -4096, 1},
+		{"the price down a little", 4096, 1},
+		{"the price up by more", -512, 2},
+	} {
+		// a price up by 1/part: the side fills that much less of its input, each unit at that much more
+		r.n.mu.Lock()
+		for k := range l.sides[0].rungs {
+			g := &l.sides[0].rungs[k]
+			g.upTo, g.den = g.upTo+g.upTo/c.part, g.den+g.den/c.part
+		}
+		r.n.mu.Unlock()
+		r.answer(0, uint(2+i))
+		assert.Equal(t, int(c.calls), r.refresh()["eth_call"], c.name)
+		served(t, r.chain, 1, r.p, slotTime(slotAfter(r.n.time)), c.name)
+		bid := extraOf(t, r.p).Ladders[0]
+		depth, top := l.sides[0].rungs[len(l.sides[0].rungs)-1].upTo, bid[len(bid)-1][0].ToBig().Int64()
+		assert.Less(t, top, depth-depth/2100, c.name)
+		assert.Greater(t, top, depth-depth/600, c.name)
+	}
+}
+
 // A refresh no answer covers writes no ladder, and the refresh that next quotes the listing draws its sizes from the
 // last state that held one: the ladder it last had, not the first refresh's sweep. So the sizes its last quoted refresh
 // named are the ones it needs, and its pinned read is asked ahead at a new head too; its state is the one read from
