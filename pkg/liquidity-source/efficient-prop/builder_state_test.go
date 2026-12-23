@@ -1442,7 +1442,9 @@ func TestBNBPrefetchAsksTheLateSampleWithTheHeadRead(t *testing.T) {
 	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	cfg := bnbConfig(st.URL)
 	clock := time.Now()
-	tr := ethTracker(t, n, cfg, clock)
+	tr, blank := ethTracker(t, n, cfg, clock), ethTracker(t, n, cfg, clock)
+	listed := ethListed(t, n, cfg)
+	unhurried(cfg)
 	tr.now = func() time.Time { return clock }
 	refresh := func(tr *PoolTracker, p entity.Pool) (entity.Pool, int) {
 		t.Helper()
@@ -1452,7 +1454,7 @@ func TestBNBPrefetchAsksTheLateSampleWithTheHeadRead(t *testing.T) {
 		require.NoError(t, err)
 		return got, n.requestCounts()["eth_call"] - before
 	}
-	first, whole := refresh(tr, ethListed(t, n, cfg))
+	first, whole := refresh(tr, listed)
 	require.NotEmpty(t, extraOf(t, first).Ladders[0])
 
 	w := deskSlot0(1235, false)
@@ -1467,7 +1469,9 @@ func TestBNBPrefetchAsksTheLateSampleWithTheHeadRead(t *testing.T) {
 	}
 	assert.Positive(t, seconds[now+1], "the target block's second")
 	assert.Positive(t, seconds[now+2], "the second after")
-	fresh, calls := refresh(ethTracker(t, n, cfg, clock), first)
+	at := clock
+	blank.now = func() time.Time { return at }
+	fresh, calls := refresh(blank, first)
 	assert.Equal(t, whole, calls, "nothing held: the facts, the head read, the pinned read, the late sample")
 	samePriced(t, fresh, second, "asked ahead, the state a read after the head read gives")
 }
