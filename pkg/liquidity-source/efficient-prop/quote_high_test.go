@@ -1,7 +1,6 @@
 package efficientprop
 
 import (
-	"math"
 	"math/big"
 	"testing"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // The front's vectors. Each test names its source: a test of the front's own rule
@@ -394,26 +392,11 @@ func TestQuoteHighEachStepBasePricesItsRungs(t *testing.T) {
 	assert.Len(t, seen, 4, "each base its own second level")
 }
 
-// The refusal by name (ErrGeneration): a front is read only where its desk code hash is one of the generation's, its
-// builder desk's or its packed desk's; any other, the earlier generation's builder desk (b4f7512e) and packed desk
-// (0972dba2) among them, is refused. And its doorView answer must be exactly 25 words (IPropAMMDoorFront.DoorView,
+// The refusal by name (ErrGeneration): a front's doorView answer must be exactly 25 words (IPropAMMDoorFront.DoorView,
 // the listing's step base last) naming a step base the front answers: an answer of 24 words, of 26, or one naming
-// step base 3 is refused, never read as a listing never reserved. A 25-word answer reads whole.
+// step base 3 is refused, never read as a listing never reserved. A 25-word answer reads whole. Its desk code hash is
+// read from the front.
 func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
-	front := "0x00000000000000000000000000000000000f0f0f"
-	builderHash := common.HexToHash("0x531dbe74be7f7326b30d9d2bf030853193a26aadf59185a30b26f4a3c17a9e07")
-	storageHash := common.HexToHash("0xade6bed471ff001d34bbcfe90483318afba0d247129f26795e32f0c9817daef0")
-	assert.NoError(t, generationOf(front, builderHash, true))
-	assert.NoError(t, generationOf(front, storageHash, false))
-	assert.ErrorIs(t, generationOf(front, builderHash, false), ErrGeneration, "builder hash rejected on storage chain")
-	assert.ErrorIs(t, generationOf(front, storageHash, true), ErrGeneration, "storage hash rejected on builder chain")
-	for _, h := range []string{"0xb4f7512e65eee793ac5939d62b8383d8544eb1ca850c276fd706e97a0b7938de",
-		"0x0972dba2b21d750e0679e53404b218ee08e291b24b79194a666701306c1371f1",
-		"0x1111111111111111111111111111111111111111111111111111111111111111", "0x00"} {
-		assert.ErrorIs(t, generationOf(front, common.HexToHash(h), true), ErrGeneration, h)
-		assert.ErrorIs(t, generationOf(front, common.HexToHash(h), false), ErrGeneration, h)
-	}
-
 	want := DoorView{
 		PairWord: big.NewInt(0x100), Token0: common.HexToAddress("0x01"), Token1: common.HexToAddress("0x02"),
 		Pool: common.HexToAddress("0x03"), BaseIndex: 1, QuoteIndex: 2, Flags: 1, KeyEpoch: 7, Desk: 3,
@@ -452,7 +435,7 @@ func qhPairWord(u, bidExp, askExp uint64) *big.Int {
 
 // qhBoards is the extSloads read of a listing's two boards with the running amounts bid and ask (bits 52-91).
 func qhBoards(bid, ask uint64) rungRead {
-	return rungRead{ok: true, controls: new(big.Int), settings: new(big.Int), board: [2]*big.Int{
+	return rungRead{ok: true, settings: new(big.Int), board: [2]*big.Int{
 		new(big.Int).Lsh(new(big.Int).SetUint64(bid), 52), new(big.Int).Lsh(new(big.Int).SetUint64(ask), 52)}}
 }
 
@@ -526,25 +509,16 @@ func TestEdgesLandOnEachLevelsEnd(t *testing.T) {
 }
 
 // The state's validity (validUntil, PropAMMFront._evaluate): no depth word expires; a state lasts while its word
-// stands (maker time plus life, less the age clock's lead) and its maker's consent stands (the controls' nonce plus 14
-// days, the clock read at most 999 ms into a second). Worked: maker time 1.8e12 ms, an 8 s life: the word's last whole
-// second is (1.8e12 + 8,000 - 999) / 1,000; a consent ending 5 s after the maker time ends first.
-func TestValidityIsTheWordAndTheConsent(t *testing.T) {
+// stands (maker time plus life, less the age clock's lead, the clock read at most 999 ms into a second). Worked: maker
+// time 1.8e12 ms, an 8 s life: the word's last whole second is (1.8e12 + 8,000 - 999) / 1,000. Whether the maker's
+// controls still stand is in the view's flags at every refresh.
+func TestValidityIsTheWords(t *testing.T) {
 	makerMs := uint64(1_800_000_000_000)
 	word := new(big.Int).Lsh(new(big.Int).SetUint64(makerMs), 72)
 	word.Or(word, new(big.Int).Lsh(big.NewInt(8), 120)).Or(word, big.NewInt(1)) // an 8 s life
 	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: word, StepPpm: 10}
-	controls := func(nonce uint64) *big.Int {
-		c := new(big.Int).Lsh(new(big.Int).SetUint64(nonce), 16)
-		return c.Or(c, big.NewInt(2)).Or(c, new(big.Int).Lsh(big.NewInt(1), 136))
-	}
-	wordEnd := (makerMs + 8_000 - 999) / 1_000
-	assert.Equal(t, wordEnd, validUntil(v, 30_000, 0, controls(makerMs)), "consent far off: the word's end")
-	consentEnd := makerMs + 5_000
-	assert.Equal(t, (consentEnd-999)/1_000, validUntil(v, 30_000, 0, controls(consentEnd-consentMs)),
-		"consent lapsing first: its last whole second")
-	assert.Zero(t, validUntil(v, 30_000, 0, nil), "controls not read: no state")
-	assert.Zero(t, validUntil(DoorView{Word: new(big.Int)}, 30_000, 0, controls(makerMs)), "no word: no state")
+	assert.Equal(t, (makerMs+8_000-999)/1_000, validUntil(v, 30_000, 0))
+	assert.Zero(t, validUntil(DoorView{Word: new(big.Int)}, 30_000, 0), "no word: no state")
 }
 
 // The desk's firm state (PropAMMDesk.sol, slot 0x100 + i): the quote at bits 64-191, its version at 192-206, the firm
@@ -579,12 +553,10 @@ func TestFirmBitIs252(t *testing.T) {
 	assert.True(t, covers(plainV8192))
 }
 
-// No level moves with age: the controls hold the listing's 32-bit key epoch at bits 136-167 (postControls refuses bits
-// 168-207), and the window reads no age field there. Where the window's blocks cannot be placed (a clock no override
-// places), each direction is blind: it is quoted no later than the block's own second.
+// No level moves with age. Where the window's blocks cannot be placed (a clock no override places), each direction is
+// blind: it is quoted no later than the block's own second.
 func TestWindowReadsNoAge(t *testing.T) {
-	s := pinned{time: 2_000_000_000, ms: 2_000_000_000_000,
-		controls: new(big.Int).Or(big.NewInt(2), new(big.Int).Lsh(big.NewInt(1), 136))}
+	s := pinned{time: 2_000_000_000, ms: 2_000_000_000_000}
 	c := frontClock{ClockMode: big.NewInt(1), AgeSlackMs: big.NewInt(0)}
 	w := (&PoolTracker{}).window(s, c, [2]uint64{s.time + 5, s.time + 5}, printLife{})
 	for dir := range 2 {
@@ -667,97 +639,6 @@ func TestOneFillADirectionARoute(t *testing.T) {
 	assert.ErrorIs(t, err, ErrSecondFill, "no second fill in a route")
 }
 
-// Class gas figures are keyed on chain and poolCodeVersion() (5 on the current pool build): no class figure is
-// published yet until standalone whole-transaction executor measurements exist, so every chain (Ethereum, Base, BNB
-// Chain, Arbitrum One, Robinhood Chain), every class, every build-kind mismatch, and every unknown or earlier
-// poolCodeVersion() fails closed unless explicit ListingGas (or CreditListings for credit-mode listings) is set.
-func TestOnlyMeasuredGasIsCharged(t *testing.T) {
-	allChains := []valueobject.ChainID{
-		0,
-		valueobject.ChainIDEthereum,
-		valueobject.ChainIDBase,
-		valueobject.ChainIDBSC,
-		valueobject.ChainIDArbitrumOne,
-		valueobject.ChainIDRobinhood,
-	}
-
-	// Every chain and class at poolCodeVersion() == 5 — including Ethereum hook-pair — fails closed until measured,
-	// as do unknown, unread (0), and earlier poolCodeVersion values.
-	for _, cid := range allChains {
-		for _, ver := range []uint32{0, 1, 2, 3, 4, poolCodeVersionCurrent, poolCodeVersionCurrent + 1, 99, math.MaxUint32} {
-			for _, builder := range []bool{false, true} {
-				for _, past := range []bool{false, true} {
-					_, _, ok := gasOfClass(cid, ver, builder, past)
-					assert.False(t, ok, "chain %d unmeasured or unknown poolCodeVersion=%d must fail closed: builder=%v past=%v",
-						cid, ver, builder, past)
-				}
-			}
-		}
-	}
-
-	// Simulator enforces the same fail-closed rules for all five chains (including Ethereum poolCodeVersion=5) and
-	// unknown/earlier versions unless explicit ListingGas is provided.
-	for _, tc := range []struct {
-		name    string
-		chainID valueobject.ChainID
-		builder bool
-	}{
-		{"Ethereum", valueobject.ChainIDEthereum, true},
-		{"BNB Chain", valueobject.ChainIDBSC, true},
-		{"Base", valueobject.ChainIDBase, false},
-		{"Arbitrum One", valueobject.ChainIDArbitrumOne, false},
-		{"Robinhood Chain", valueobject.ChainIDRobinhood, false},
-	} {
-		_, err := qhSim(t, Extra{Ladders: simLadders(), Builder: tc.builder, PoolCodeVersion: poolCodeVersionCurrent, ChainID: tc.chainID})
-		assert.ErrorIs(t, err, ErrInvalidState, "%s without ListingGas fails closed", tc.name)
-		simExplicit, err := qhSim(t, Extra{Ladders: simLadders(), Builder: tc.builder, PoolCodeVersion: poolCodeVersionCurrent, ChainID: tc.chainID, Gas: &[2]int64{161_000, 152_000}})
-		require.NoError(t, err, "%s with explicit ListingGas loads", tc.name)
-		res, err := calc(simExplicit, simWETH, simUSDC, big.NewInt(1e18), nil)
-		require.NoError(t, err)
-		assert.Equal(t, int64(161_000), res.Gas, "%s explicit ListingGas, base in", tc.name)
-	}
-	for _, badVer := range []uint32{0, 3, 4, poolCodeVersionCurrent + 1, 99, math.MaxUint32} {
-		_, err := qhSim(t, Extra{Ladders: simLadders(), Builder: true, PoolCodeVersion: badVer, ChainID: valueobject.ChainIDEthereum})
-		assert.ErrorIs(t, err, ErrInvalidState, "poolCodeVersion=%d must fail closed", badVer)
-	}
-
-	// When a chain and poolCodeVersion has measured class figures, only that chain, build kind, and version quotes by
-	// class; other chains, build-kind mismatches, and unknown versions still fail closed, and explicit ListingGas
-	// overrides class gas.
-	ethKey := classGasKey{chainID: valueobject.ChainIDEthereum, poolCodeVersion: poolCodeVersionCurrent}
-	saved := classGasByChainVersion[ethKey]
-	t.Cleanup(func() { classGasByChainVersion[ethKey] = saved })
-	classGasByChainVersion[ethKey] = chainClassGas{
-		hookBaseIn:  111_000,
-		hookQuoteIn: 112_000,
-	}
-	bIn, qIn, ok := gasOfClass(valueobject.ChainIDEthereum, poolCodeVersionCurrent, true, false)
-	assert.True(t, ok)
-	assert.Equal(t, int64(111_000), bIn)
-	assert.Equal(t, int64(112_000), qIn)
-
-	_, _, mismatchOK := gasOfClass(valueobject.ChainIDEthereum, poolCodeVersionCurrent, false, false)
-	assert.False(t, mismatchOK, "build-kind mismatch on Ethereum must fail closed")
-	_, _, bscOK := gasOfClass(valueobject.ChainIDBSC, poolCodeVersionCurrent, true, false)
-	assert.False(t, bscOK, "BNB Chain must not inherit Ethereum class gas")
-	_, _, unknownOK := gasOfClass(valueobject.ChainIDEthereum, poolCodeVersionCurrent+1, true, false)
-	assert.False(t, unknownOK, "unknown poolCodeVersion must fail closed even when current version is measured")
-	_, _, zeroOK := gasOfClass(valueobject.ChainIDEthereum, 0, true, false)
-	assert.False(t, zeroOK, "zero/unread poolCodeVersion must fail closed")
-
-	simClass, err := qhSim(t, Extra{Ladders: simLadders(), Builder: true, PoolCodeVersion: poolCodeVersionCurrent, ChainID: valueobject.ChainIDEthereum})
-	require.NoError(t, err)
-	resClass, err := calc(simClass, simWETH, simUSDC, big.NewInt(1e18), nil)
-	require.NoError(t, err)
-	assert.Equal(t, int64(111_000), resClass.Gas)
-
-	simOverride, err := qhSim(t, Extra{Ladders: simLadders(), Builder: true, PoolCodeVersion: poolCodeVersionCurrent, ChainID: valueobject.ChainIDEthereum, Gas: &[2]int64{161_000, 152_000}})
-	require.NoError(t, err)
-	resOverride, err := calc(simOverride, simWETH, simUSDC, big.NewInt(1e18), nil)
-	require.NoError(t, err)
-	assert.Equal(t, int64(161_000), resOverride.Gas, "explicit ListingGas overrides class gas")
-}
-
 // A side with nothing left is asked nothing (askInputs.sizes): the bid's 300 units sold past
 // a fresh reference, while the ask, fresh, is sized as before.
 func TestSoldOutSideIsAskedNothing(t *testing.T) {
@@ -811,7 +692,6 @@ func TestOneSideExponentCutHoldKeepsHealthySideQuoting(t *testing.T) {
 
 		r := rungRead{
 			ok:       true,
-			controls: new(big.Int),
 			settings: new(big.Int),
 			board:    [2]*big.Int{qhBoardWord(bidFillMs, bidFilled, payerExp), new(big.Int)},
 		}

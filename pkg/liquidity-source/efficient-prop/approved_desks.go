@@ -48,9 +48,10 @@ type deskListAnswer struct {
 // its desk's contract is approved.
 //
 // The static set is Config.ApprovedDesks. Where Config.ApprovedDesksURL is set, its list is fetched in the background
-// (never on the caller's path, which goes on with the list held, or the static set where none was accepted yet) every
-// deskListEvery at most, and the last list accepted rules while its fetch is at most maxAge old; once it is older (the
-// url failing, or answering a list that is refused) the static set rules, less every desk that list left out. So a
+// (never on the caller's path, which goes on with the list held, or the static set where none was accepted yet; the
+// lister, whose polls may be further apart than a list lasts, waits with settle first) every deskListEvery at most,
+// and the last list accepted rules while its fetch is at most maxAge old; once it is older (the url failing, or
+// answering a list that is refused) the static set rules, less every desk that list left out. So a
 // failing url never brings a desk in: not one of the list's that the static set does not name, and not one of the
 // static set's that the list had dropped. A list is refused whole where its status is not 200, its body is above
 // maxDeskListBytes, it names another chain, an address that is not one, more than maxDeskListDesks desks, no
@@ -68,7 +69,7 @@ type approvedDesks struct {
 	spawn func(func())
 
 	mu        sync.Mutex
-	fetching  bool
+	fetching  chan struct{} // closed when the fetch that runs has ended; nil where none runs
 	warnedAt  time.Time
 	warned    bool
 	listed    map[common.Address]struct{} // the last list accepted; nil where none was
@@ -122,6 +123,46 @@ func (d *approvedDesks) approved(_ context.Context, desk common.Address) bool {
 	return static && listed
 }
 
+// list is the desk contracts approved now, in no order: those approved answers true for.
+func (d *approvedDesks) list() []common.Address {
+	d.refresh()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// the set that names them all: the static one while no list was accepted, else the list, of which the static set
+	// must name a desk too once the list is too old
+	from, old := d.static, false
+	if d.listed != nil {
+		from, old = d.listed, d.now().Sub(d.fetchedAt) > d.maxAge
+	}
+	out := make([]common.Address, 0, len(from))
+	for a := range from {
+		if _, static := d.static[a]; a != (common.Address{}) && (static || !old) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// settle waits, where no list held rules (none was accepted yet, or the last is above maxAge old), for the fetch that
+// runs or is due: deskListTimeout at most, and no longer than ctx. A caller that asks less often than a list lasts
+// would go by the list its last call fetched, always too old, and at its first call by none.
+func (d *approvedDesks) settle(ctx context.Context) {
+	if d.url == "" {
+		return
+	}
+	d.refresh()
+	d.mu.Lock()
+	rules, running := d.listed != nil && d.now().Sub(d.fetchedAt) <= d.maxAge, d.fetching
+	d.mu.Unlock()
+	if rules || running == nil {
+		return
+	}
+	select {
+	case <-running:
+	case <-ctx.Done():
+	}
+}
+
 // refresh starts a fetch of the list where one is due and none is running, and returns at once: the fetch runs on its
 // own goroutine under its own timeout, never on the caller's context or time.
 func (d *approvedDesks) refresh() {
@@ -130,18 +171,20 @@ func (d *approvedDesks) refresh() {
 	}
 	d.mu.Lock()
 	now := d.now()
-	if d.fetching || now.Before(d.nextAt) {
+	if d.fetching != nil || now.Before(d.nextAt) {
 		d.mu.Unlock()
 		return
 	}
 	d.nextAt = now.Add(deskListEvery)
-	d.fetching = true
+	running := make(chan struct{})
+	d.fetching = running
 	d.mu.Unlock()
 	run := func() {
 		defer func() {
 			d.mu.Lock()
-			d.fetching = false
+			d.fetching = nil
 			d.mu.Unlock()
+			close(running)
 		}()
 		d.fetchAndHold()
 	}

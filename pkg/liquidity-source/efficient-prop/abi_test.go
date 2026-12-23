@@ -32,16 +32,24 @@ func TestABISelectors(t *testing.T) {
 		{doorABI, "quoteFillable", "quoteFillable(address,address,uint256)"},
 		{frontABI, "doorView", "doorView(uint24)"},
 		{frontABI, "clock", "clock()"},
+		{frontABI, "CELL_CODEHASH", "CELL_CODEHASH()"},
+		{frontABI, "LANE_KIND", "LANE_KIND()"},
 		{frontABI, "quoteFrom", "quoteFrom(address,address,uint256,uint24,uint256,address)"},
 		{factoryABI, "FRONT", "FRONT()"},
 		{factoryABI, "doorOf", "doorOf(uint24)"},
 		{factoryABI, "DOOR_CODEHASH", "DOOR_CODEHASH()"},
+		{poolABI, "poolCodeVersion", "poolCodeVersion()"},
+		{poolABI, "complianceConfig", "complianceConfig()"},
+		{poolABI, "venueCount", "venueCount()"},
+		{poolABI, "venueInfo", "venueInfo(uint8)"},
 	} {
 		m, ok := tc.abi.Methods[tc.method]
 		require.True(t, ok, tc.sig)
 		assert.Equal(t, selector(tc.sig), hex.EncodeToString(m.ID), tc.sig)
 	}
 	assert.Equal(t, "b6466384", selector("quote(address,address,uint256)"))
+	assert.Equal(t, "d39e425e", selector("poolCodeVersion()"))
+	assert.Equal(t, "1a2f010a", selector("complianceConfig()"))
 }
 
 // doorView's answer is one tuple; ethrpc copies it into the first field of the output struct, field by name.
@@ -83,31 +91,23 @@ func TestFrontClockDecodes(t *testing.T) {
 }
 
 func TestValidUntil(t *testing.T) {
-	// a word stored on a Base fork: maker time 1,795,104,596,900 ms, life 30 s; controls whose consent stands
+	// a word stored on a Base fork: maker time 1,795,104,596,900 ms, life 30 s
 	word, ok := new(big.Int).SetString("412047767697072188490019452805923422519062484853908627031687169", 10)
 	require.True(t, ok)
 	v := DoorView{PairWord: big.NewInt(1 << 8), Word: word}
-	controls := func(nonce uint64) *big.Int {
-		return new(big.Int).Or(big.NewInt(2), new(big.Int).Lsh(new(big.Int).SetUint64(nonce), 16))
-	}
-	live := controls(1_795_104_596_900)
 
 	// the word ends at 1,795,104,626,900 ms: a block of second 1,795,104,625 reads at most ...625,999 ms
-	assert.Equal(t, uint64(1_795_104_625), validUntil(v, 30_000, 0, live))
+	assert.Equal(t, uint64(1_795_104_625), validUntil(v, 30_000, 0))
 	// the front's cap on a word's life binds below the word's own
-	assert.Equal(t, uint64(1_795_104_605), validUntil(v, 10_000, 0, live))
+	assert.Equal(t, uint64(1_795_104_605), validUntil(v, 10_000, 0))
 	// an age slack past a second reads a seal-time block later still
-	assert.Equal(t, uint64(1_795_104_624), validUntil(v, 30_000, 1_901, live))
-	// the maker's consent lapsing first binds: 14 days after a nonce of 1,793,895,000,000 ms is 1,795,104,600,000 ms
-	assert.Equal(t, uint64(1_795_104_599), validUntil(v, 30_000, 0, controls(1_793_895_000_000)))
-
-	// no word, or no controls read: no second is certain
-	assert.Equal(t, uint64(0), validUntil(DoorView{Word: new(big.Int)}, 30_000, 0, live))
-	assert.Equal(t, uint64(0), validUntil(v, 30_000, 0, nil))
+	assert.Equal(t, uint64(1_795_104_624), validUntil(v, 30_000, 1_901))
+	// no word: no second is certain
+	assert.Zero(t, validUntil(DoorView{Word: new(big.Int)}, 30_000, 0))
 }
 
-// The controls word of listing 1 on the Base front, at the slot read on a fork of it.
-func TestControlsSlot(t *testing.T) {
+// Word 7 of listing 1's record on the Base front, at the slot read on a fork of it.
+func TestListingSlot(t *testing.T) {
 	assert.Equal(t, common.HexToHash("0xc8e1c483f59f8925a663796ac1a1d7a52011d2a3656a2af9a7b6948cf2d8cd62"),
-		controlsSlot(1))
+		listingSlot(1, 7))
 }

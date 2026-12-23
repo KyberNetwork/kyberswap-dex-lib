@@ -28,7 +28,7 @@ import (
 // less.
 func bnbChain() *fakeChain {
 	chain := ethChain()
-	chain.clockMode, chain.ageSlackMs = clockPrecompile, 999
+	chain.clockMode, chain.ageSlackMs, chain.laneKind = clockPrecompile, 999, 2
 	for _, l := range chain.listings {
 		l.view.TipCap = 0x8001
 	}
@@ -620,22 +620,6 @@ func TestBNBSamplesTheCarriedBlockOneBlockLater(t *testing.T) {
 	assert.Equal(t, bnbSecond(targetMs-100), e.ValidUntil)
 }
 
-// BNB Chain's builder build was not measured for a class figure: a listing is quoted there only with gas of its own
-// (Front.ListingGas, or its credit listing's), and is idle without.
-func TestBNBQuotesOnlyListingsWithGasOfTheirOwn(t *testing.T) {
-	chain := bnbChain()
-	now := uint64(time.Now().Unix())
-	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
-	st := newStateServer(t)
-	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := bnbConfig(st.URL)
-	p := ethListed(t, n, cfg)
-	cfg.Fronts[0].ListingGas = nil
-	got := ethTrack(t, n, cfg, p)
-	unserved(t, got, "no gas of its own")
-	assert.True(t, extraOf(t, got).Idle)
-}
-
 // A listing whose tip cap is under BNB Chain's default floor, 0.1 gwei, is not quoted: its fills would revert at the
 // tips BNB Chain's blocks take.
 func TestBNBDefaultTipCapFloor(t *testing.T) {
@@ -679,22 +663,22 @@ func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
 	eth := ethTracker(t, n, ethConfig(st.URL), time.Unix(int64(now), 0))
 	assert.Equal(t, int64(now+1), eth.NextUpdateAt(waiting), "Ethereum: a second on")
 
-	cfg.Fronts[0].ListingGas = nil
+	cfg.ApprovedDesks = nil
 	idle, next := ethRead(t, n, cfg, p, now)
 	require.True(t, extraOf(t, idle).Idle)
 	assert.Equal(t, int64(now)+int64(idleRefreshEvery/time.Second), next, "an idle state")
 }
 
 // pammAPI is 48club's subscription serving one frame: the desk's quote word for block 1235.
-type pammAPI struct{}
+type pammAPI struct{ block uint64 }
 
-func (pammAPI) SubscribeNewQuotesV1(ctx context.Context, _ map[string]any) (*rpc.Subscription, error) {
+func (a pammAPI) SubscribeNewQuotesV1(ctx context.Context, _ map[string]any) (*rpc.Subscription, error) {
 	notifier, _ := rpc.NotifierFromContext(ctx)
 	sub := notifier.CreateSubscription()
 	go func() {
-		_ = notifier.Notify(sub.ID, map[string]any{"blockNumber": 1235, "venues": []map[string]any{{"router": "0x01",
+		_ = notifier.Notify(sub.ID, map[string]any{"blockNumber": a.block, "venues": []map[string]any{{"router": "0x01",
 			"overrides": map[string]any{testCellA.Hex(): map[common.Hash]common.Hash{
-				quoteKey(0): common.BigToHash(deskSlot0(1235, false))}}}}})
+				quoteKey(0): common.BigToHash(deskSlot0(a.block, false))}}}}})
 	}()
 	return sub, nil
 }
@@ -706,7 +690,7 @@ func TestBNBQuotesFromThe48clubStream(t *testing.T) {
 	now := uint64(time.Now().Unix())
 	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
 	srv := rpc.NewServer()
-	require.NoError(t, srv.RegisterName("pamm", pammAPI{}))
+	require.NoError(t, srv.RegisterName("pamm", pammAPI{1235}))
 	ws, keys := srv.WebsocketHandler([]string{"*"}), make(chan string, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		keys <- r.Header.Get("x-48-api-key")
@@ -725,6 +709,32 @@ func TestBNBQuotesFromThe48clubStream(t *testing.T) {
 		return len(extraOf(t, got).Ladders[0]) > 0
 	}, 5*time.Second, 50*time.Millisecond)
 	assert.Equal(t, "k", <-keys)
+}
+
+// A frame that writes the listing's desk contract for a block past the head's next leaves the listing unquoted, and is
+// logged against the stream's url as a /state answer is.
+func TestBNBAStreamsLaterBlockIsNotQuotedAndIsLogged(t *testing.T) {
+	now := uint64(time.Now().Unix())
+	n := bnbNode(t, bnbChain(), 1234, now*1000+100, true, nil)
+	srv := rpc.NewServer()
+	require.NoError(t, srv.RegisterName("pamm", pammAPI{1236}))
+	ts := httptest.NewServer(srv.WebsocketHandler([]string{"*"}))
+	t.Cleanup(ts.Close)
+	url := "ws" + strings.TrimPrefix(ts.URL, "http")
+	cfg := bnbConfig(url)
+	cfg.Fronts[0].StateMethod = methodStream
+	require.NoError(t, cfg.validate())
+	p := ethListed(t, n, cfg)
+	logged := make(chan string, 8)
+	tr, err := newPoolTracker(cfg, n.client(), func(url string, _ error) { logged <- url })
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		require.Empty(t, extraOf(t, got).Ladders[0])
+		return len(logged) > 0
+	}, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, url+" (titan.urls[0])", <-logged)
 }
 
 // A tip cap of 0 is no cap on a builder build, so a BNB Chain listing with none is quoted, and while it waits for its
@@ -889,9 +899,9 @@ func TestBNBLogsAStateWhoseWindowIsOver(t *testing.T) {
 
 // A refresh's head read asks the door ahead, at the sizes the listing's last quoted refresh named, and on BNB Chain
 // the late sample beside it, before the refresh knows whether a gate refuses the listing. Every gate is decided on the
-// head read as on a refresh that asked nothing ahead: where one refuses the listing under its answer (BNB Chain's
-// a class with no figure of the chain's, the millisecond precompile answering, a desk no longer
-// approved), the state is the one a tracker that holds nothing reads, with no ladder, though the answers asked ahead
+// head read as on a refresh that asked nothing ahead: where one refuses the listing under its answer (its tip cap, BNB
+// Chain's millisecond precompile, a desk no longer approved), the state is the one a tracker that holds nothing reads,
+// with no ladder, though the answers asked ahead
 // are there; and the next refresh asks nothing ahead, as a refresh of a refused listing asks the door nothing. Where
 // none refuses it, the state taken from the answers asked ahead is that tracker's too, its end on BNB Chain the last
 // whole second before the target block's time less the allowance configured (lastSecond).
@@ -910,9 +920,9 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 	}{
 		{name: "BNB Chain, BEP-706 active, no gate", bnb: true, allow: 100, until: now - 1},
 		{name: "BNB Chain, BEP-706 active, a 50 ms allowance", bnb: true, set: 50, allow: 50, until: now},
-		{name: "BNB Chain, no gas of its own", bnb: true, idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {
-				cfg.Fronts[0].ListingGas = nil
+		{name: "BNB Chain, a tip cap under the floor", bnb: true, idle: true,
+			gate: func(_ *Config, _ *PoolTracker, chain *fakeChain, _ *node, _ *bnbPrecompile) {
+				chain.listings[1].view.TipCap = 0x7009 // 0.09 gwei
 			}},
 		{name: "BNB Chain, the precompile ignores prevRandao", bnb: true,
 			gate: func(_ *Config, _ *PoolTracker, _ *fakeChain, _ *node, precompile *bnbPrecompile) {
@@ -923,9 +933,9 @@ func TestPrefetchedReadPassesNoGate(t *testing.T) {
 				*precompile = precompileHeadMismatch
 				n.reorg = 1
 			}},
-		{name: "Ethereum, a class with no figure", idle: true,
-			gate: func(cfg *Config, _ *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {
-				cfg.Fronts[0].ListingGas = nil
+		{name: "Ethereum, a tip cap under the floor", idle: true,
+			gate: func(_ *Config, _ *PoolTracker, chain *fakeChain, _ *node, _ *bnbPrecompile) {
+				chain.listings[1].view.TipCap = 0x8001 // 0.1 gwei
 			}},
 		{name: "Ethereum, the desk not approved", idle: true,
 			gate: func(_ *Config, tr *PoolTracker, _ *fakeChain, _ *node, _ *bnbPrecompile) {

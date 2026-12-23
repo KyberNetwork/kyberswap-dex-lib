@@ -232,8 +232,7 @@ func (b *fakeBook) top() *big.Int {
 func (b *fakeBook) seen() (dir int, v DoorView, r rungRead) {
 	v = zeroView()
 	d0, d1 := b.depth()
-	r = rungRead{board: [2]*big.Int{new(big.Int), new(big.Int)}, controls: new(big.Int), settings: new(big.Int),
-		ok: true}
+	r = rungRead{board: [2]*big.Int{new(big.Int), new(big.Int)}, settings: new(big.Int), ok: true}
 	if b.minFill != nil {
 		field, _ := amount24(b.minFill)
 		r.settings = shl(field, 160)
@@ -580,7 +579,6 @@ func TestCreditListingStartsTheLadderAtTheMinimumFill(t *testing.T) {
 	st := newStateServer(t)
 	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	cfg := ethConfig(st.URL)
-	setCredit(cfg, testCredit)
 	p := ethListed(t, n, cfg)
 	before := len(n.calls())
 	ethTrack(t, n, cfg, p)
@@ -610,9 +608,6 @@ func askedSizes(t *testing.T, credit bool, impl common.Address) [2]map[string]bo
 	st := newStateServer(t)
 	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	cfg := ethConfig(st.URL)
-	if credit {
-		setCredit(cfg, testCredit)
-	}
 	p := ethListed(t, n, cfg)
 	before := len(n.calls())
 	ethTrack(t, n, cfg, p)

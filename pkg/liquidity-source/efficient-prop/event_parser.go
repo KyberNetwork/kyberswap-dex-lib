@@ -14,7 +14,6 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
@@ -33,26 +32,30 @@ import (
 //     doors of every listing bound to that desk.
 //   - the front's pause and unpause of every fill (AllPaused, AllUnpaused), a pair's retirement (PairRetired), a
 //     pair's or the protocol's asset module (AssetModuleSet of listing 0) and a lease set for every listing (LeaseSet
-//     of listing 0): every door of the front. The parser does not learn which pair a listing trades on, so a pair's
-//     event refreshes the front's every door.
+//     of listing 0): every door of the front's approved desks. The parser does not learn which pair a listing trades
+//     on, so a pair's event refreshes every one of them.
 //   - a desk's quote contract's DeskPush (a post of the desk's words) and LaneFill: the doors of every listing whose
 //     updates that contract holds, however many share it. The contract is no configured address: the parser learns
 //     each listing's from the front by its front's slot rule (doorView's desk, then deskCellOf), and
-//     learns again when a contract or desk it does not know logs, or after a binding, a source change, a desk's
-//     opening or a listing's reservation. The logs name no listing, so a log refreshes every listing of the contract.
-//   - a stored price lane's Posted (a post of its prints), where the lane is a source its front's config approves: the
-//     doors of every listing that reads a print (PRINT or SESSION, not tied) bound to a source on that lane, its
-//     primary or its backup. A lane is a configured address; the parser learns each listing's binding from the front's
-//     storage (record word 10 and the entries it names), and learns again after a binding, as for a desk, or a source
-//     change (a SettingsSet of kind 34, which setSource logs). A post that stored nothing maps to nothing.
+//     learns again when a contract or desk it does not know logs, once a desk is approved that it did not read, or
+//     after a binding to an approved desk, or a binding or a source change of a listing it learned (rebound). The logs
+//     name no listing, so a log refreshes every listing of the contract.
+//   - a stored price lane's Posted (a post of its prints): the doors of every listing that reads a print (PRINT or
+//     SESSION, not tied) bound to a source on that lane, its primary or its backup. The parser learns each listing's
+//     binding from the front's storage (record word 10 and the entries it names), and learns again after a binding, as
+//     for a desk, or a source change (a SettingsSet of kind 34, which setSource logs). A post that stored nothing, or of
+//     a contract no such listing reads, maps to nothing and prompts no learning.
 //   - a fill's Swapped (IPropAMM's event, once per settled fill). Its emitter follows the front's build. On a storage
 //     build the door called logs it: that door. On a builder build (Ethereum, BNB Chain) the filling listing's quote
 //     contract logs it and no door does, naming the front's caller its sender: where the sender is a door of a listing
 //     that contract holds, that door, and else (a fill through the front's own entries) every door of the contract, as
-//     for LaneFill. The topic is not ours alone (any IPropAMM venue logs it), so a Swapped of an address that is no
-//     approved desk's maps to nothing and prompts no learning.
+//     for LaneFill. The topic is not ours alone (any IPropAMM venue logs it), so there a Swapped of an address that is
+//     no approved desk's maps to nothing and prompts no learning.
 //
-// The parser learns every listing the front reserved, live or not, so a listing relisted later is mapped as it is.
+// The parser learns the listings the lister reads, those the slot maps of the approved desks name
+// (PoolsListUpdater.deskListings), live or not, so one that is live later is mapped as it is. A desk approved after a
+// learning is in none of it: its listings are mapped from the next learning on, which any log that asks what the
+// parser learned prompts once the last is relearnAfter old.
 //
 // On a builder chain (Ethereum, BNB Chain) a desk's update lands only with the block that fills against it and comes
 // in /state (Front.Titan), not by a log: no desk logs DeskPush there (the storage build's) and no stored price lane
@@ -75,24 +78,24 @@ type EventParser struct {
 	// desks is the lister's maker gate: anyone may open a desk, bind listings to it and have them read an approved
 	// lane, so a log that moves many listings is mapped to those of approved desks alone
 	desks *approvedDesks
+	// ids are those desks' ids on each front, by which a learning reads their slot maps
+	ids *deskIDs
 
 	mu sync.Mutex
-	// known is what the parser last learned of the fronts (learnedAt); stale after a binding, a source change, a desk's
-	// opening or a listing's reservation
+	// known is what the parser last learned of the fronts (learnedAt); stale after a log that may change it (rebound)
 	known     learned
 	learnedAt time.Time
 	stale     bool
 	// reboundAt is the highest block of the logs that marked it stale: a learning at an earlier block does not have them
 	reboundAt uint64
-	// retryAt is when the parser may learn again after a learning that failed, or was of a block before reboundAt, or
-	// after any where logs come one at a time
+	// retryAt is when the parser may learn again after a learning that failed
 	retryAt time.Time
 }
 
 // learned is what the parser learned of the fronts at one block: the doors of the listings whose updates each approved
 // desk's quote contract holds (accounts: by the slot rule, one or several a contract), of each approved desk's, of each
-// approved lane's (every lane a front approves, bound to a listing or not), and of every listing of each front; and
-// each door's maker, its listing's desk contract, where it is bound to one.
+// price lane those listings read, and of every listing of each front that its approved desks' slot maps name; and each
+// door's maker, its listing's desk contract, where it is bound to one.
 type learned struct {
 	block    uint64
 	accounts map[common.Address][]string
@@ -100,20 +103,23 @@ type learned struct {
 	lanes    map[common.Address][]string
 	all      map[common.Address][]string
 	makers   map[string]common.Address
-	// unread: a front learned before, or a front's listings' binding, could not be read, so what the learning before had
-	// of it is kept, and any log makes the parser learn again once the learning is relearnAfter old
+	// gate are the desk contracts approved when the learning began, whose slot maps it read: a desk approved since is
+	// in none of the above
+	gate map[common.Address]bool
+	// unread: a front, or a front's listings' binding, could not be read, so what the learning before had of it is kept,
+	// or a front's desk ids are not all searched yet, and any log makes the parser learn again once the learning is
+	// relearnAfter old
 	unread bool
 }
 
 // keep takes what old, the learning before, had of front, which this one could not read: its doors, their makers, its
-// desks, and the contracts and lanes its doors hang on. A front old does not have is left out, as a first learning
-// leaves it.
+// desks, and the contracts and lanes its doors hang on. A front old does not have is left out.
 func (l *learned) keep(old learned, front common.Address) {
+	l.unread = true
 	doors, ok := old.all[front]
 	if !ok {
 		return
 	}
-	l.unread = true
 	l.all[front] = doors
 	for _, door := range doors {
 		if maker, ok := old.makers[door]; ok {
@@ -156,9 +162,13 @@ var _ = poolfactory.RegisterFactoryCE(DexType, NewPoolFactory)
 // know.
 const relearnAfter = 10 * time.Second
 
-// relearnRetry is the least time between a learning that failed, or was behind, and the next: a node that fails is not
-// asked again at each log that follows.
+// relearnRetry is the least time between any two learnings, one that failed among them: neither a node that fails nor
+// a listing bound again and again has the fronts read at each log that follows.
 const relearnRetry = time.Second
+
+// relearnTimeout is the longest a learning's node reads take together: it holds the parser's lock, at which every log
+// that asks what the parser learned waits.
+const relearnTimeout = 5 * time.Second
 
 var (
 	topicDeskPush = cellABI.Events["DeskPush"].ID
@@ -166,7 +176,8 @@ var (
 	topicSwapped  = cellABI.Events["Swapped"].ID // the door's on a storage build: one event, IPropAMM's
 	topicPosted   = laneABI.Events["Posted"].ID
 
-	topicSettingsSet = frontABI.Events["SettingsSet"].ID
+	topicSettingsSet  = frontABI.Events["SettingsSet"].ID
+	topicListingBound = frontABI.Events["ListingBound"].ID
 
 	// listingTopic is the topic index of the listing id in each front event that names one
 	listingTopic = func() map[common.Hash]int {
@@ -192,14 +203,12 @@ var (
 	// removed for good, or the protocol's (AssetModuleSet)
 	everyAtZero = map[common.Hash]bool{frontABI.Events["LeaseSet"].ID: true,
 		frontABI.Events["AssetModuleSet"].ID: true}
-	// rebinds are the front events after which a desk's listings, or the front's, may be others
-	rebinds = map[common.Hash]bool{frontABI.Events["ListingBound"].ID: true, frontABI.Events["DeskOpened"].ID: true,
-		frontABI.Events["PoolReserved"].ID: true}
 )
 
 func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
 	p := &EventParser{cfg: cfg, ethrpcClient: ethrpcClient, fronts: map[common.Address]Front{},
-		builder: builderChains[cfg.ChainID], hashes: newCodeHashes(ethrpcClient), desks: newApprovedDesks(cfg)}
+		builder: builderChains[cfg.ChainID], hashes: newCodeHashes(cfg, ethrpcClient), desks: newApprovedDesks(cfg),
+		ids: newDeskIDs()}
 	if p.cfgErr = cfg.validate(); p.cfgErr == nil {
 		for _, f := range cfg.Fronts {
 			p.fronts[common.HexToAddress(f.Address)] = f
@@ -208,24 +217,32 @@ func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
 	return p
 }
 
-// Decode maps each log to the doors whose state it moves. Anyone may open a desk, reserve a listing, bind it and change
-// its source, so what the parser learned is marked stale for the whole batch before any of its logs is mapped: the
-// batch learns the fronts once, however many of its logs rebind. A log that rebinds a listing names it, so a door
-// that leaves a desk or a lane in this batch is mapped by that log.
+// Decode maps each log to the doors whose state it moves. What the parser learned is marked stale for the whole batch
+// before any of its logs is mapped: the batch learns the fronts once, however many of its logs rebind. A log that
+// rebinds a listing names it, so a door that leaves a desk or a lane in this batch is mapped by that log. Any contract may
+// be a lane and post as often as it likes, and its posts all move the same doors: a batch maps the first alone.
 func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string][]types.Log, error) {
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
 	}
 	p.mu.Lock()
 	for _, log := range logs {
-		p.mark(log)
+		p.mark(ctx, log)
 	}
 	p.mu.Unlock()
 	addressLogs := make(map[string][]types.Log)
+	posted := map[common.Address]bool{}
 	for _, log := range logs {
+		post := len(log.Topics) > 0 && log.Topics[0] == topicPosted
+		if post && posted[log.Address] {
+			continue
+		}
 		doors, err := p.doorsOf(ctx, log)
 		if err != nil {
 			return nil, err
+		}
+		if post && len(doors) > 0 {
+			posted[log.Address] = true
 		}
 		for _, door := range doors {
 			addressLogs[door] = append(addressLogs[door], log)
@@ -235,32 +252,46 @@ func (p *EventParser) Decode(ctx context.Context, logs []types.Log) (map[string]
 }
 
 // DecodePoolAddressesFromFactoryLog is the doors whose state log moves, for a service that maps its logs one at a time:
-// those Decode gives log alone. There a learning cannot be shared by a batch, so the fronts are learned relearnRetry
-// apart at least: a log that needs a binding made since is mapped by the listings last learned.
+// those Decode gives log alone.
 func (p *EventParser) DecodePoolAddressesFromFactoryLog(ctx context.Context, log types.Log) ([]string, error) {
 	if p.cfgErr != nil {
 		return nil, p.cfgErr
 	}
 	p.mu.Lock()
-	p.mark(log)
-	if next := p.learnedAt.Add(relearnRetry); p.retryAt.Before(next) {
-		p.retryAt = next
-	}
+	p.mark(ctx, log)
 	p.mu.Unlock()
 	return p.doorsOf(ctx, log)
 }
 
 // mark marks what the parser learned stale where log rebinds, under the lock its caller holds.
-func (p *EventParser) mark(log types.Log) {
-	if p.rebound(log) {
+func (p *EventParser) mark(ctx context.Context, log types.Log) {
+	if p.rebound(ctx, log) {
 		p.stale, p.reboundAt = true, max(p.reboundAt, log.BlockNumber)
 	}
 }
 
-// rebound is whether log is a front's log after which a desk's, a lane's or the front's listings may be others.
-func (p *EventParser) rebound(log types.Log) bool {
-	_, front := p.fronts[log.Address]
-	return front && len(log.Topics) != 0 && (rebinds[log.Topics[0]] || sourceChange(log))
+// rebound is whether log is a front's log after which what the parser learned may be others: a listing (topic 1) bound to
+// an approved desk (topic 2), or one it learned bound elsewhere or reading another source. Anyone may open a desk,
+// reserve a listing, bind it and change its source: a stranger's logs change nothing a learning reads.
+func (p *EventParser) rebound(ctx context.Context, log types.Log) bool {
+	f, front := p.fronts[log.Address]
+	if !front || len(log.Topics) < 2 {
+		return false
+	}
+	bound := log.Topics[0] == topicListingBound && len(log.Topics) > 2
+	if !bound && !sourceChange(log) {
+		return false
+	}
+	hash, err := p.hashes.door(ctx, f)
+	if err != nil {
+		return true // which listing it is cannot be told
+	}
+	if _, learned := p.known.makers[doorOf(f, hash, uint32(log.Topics[1].Big().Uint64()))]; learned || !bound {
+		return learned
+	}
+	cell, err := p.hashes.cell(ctx, f)
+	return err != nil || slices.Contains(p.desks.list(),
+		deskContractOf(log.Address, cell, uint32(log.Topics[2].Big().Uint64())))
 }
 
 func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, error) {
@@ -283,7 +314,7 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 				return nil, nil
 			}
 			k := deskKey{front: log.Address, desk: uint32(log.Topics[1].Big().Uint64())}
-			cell, err := p.hashes.cell(ctx, f, p.builder)
+			cell, err := p.hashes.cell(ctx, f)
 			if err != nil {
 				p.skipFront(f, err)
 				return nil, nil
@@ -347,13 +378,13 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 			return doors, ok
 		}), nil
 	case topicPosted:
-		// a post that stored no feed moved no print
-		if p.builder || !p.approvedLane(log.Address) || new(big.Int).SetBytes(log.Data).Sign() == 0 {
+		// a post that stored no feed moved no print; anyone's contract may log it, so a lane not learned is not asked
+		// for
+		if p.builder || new(big.Int).SetBytes(log.Data).Sign() == 0 {
 			return nil, nil
 		}
 		return p.learnedDoors(ctx, func(l learned) ([]string, bool) {
-			doors, ok := l.lanes[log.Address]
-			return p.approvedDoors(ctx, l, doors), ok
+			return p.approvedDoors(ctx, l, l.lanes[log.Address]), true
 		}), nil
 	}
 	return nil, nil
@@ -364,16 +395,6 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 func sourceChange(log types.Log) bool {
 	return log.Topics[0] == topicSettingsSet && len(log.Data) >= common.HashLength &&
 		new(big.Int).SetBytes(log.Data[:common.HashLength]).Cmp(big.NewInt(kindSource)) == 0
-}
-
-// approvedLane is whether lane is a price source some front's config approves.
-func (p *EventParser) approvedLane(lane common.Address) bool {
-	for _, f := range p.fronts {
-		if f.approves(lane) {
-			return true
-		}
-	}
-	return false
 }
 
 // approvedDoors is those of doors whose maker is approved now.
@@ -388,26 +409,36 @@ func (p *EventParser) approvedDoors(ctx context.Context, l learned, doors []stri
 }
 
 // learnedDoors is the doors find picks from what the parser learned of the fronts, learning again first where that is
-// stale, never learned, or where find knows nothing and the last learning is relearnAfter old. A failed learning is
-// logged and the doors last learned are kept.
+// stale, never learned, or where the last learning is relearnAfter old and find knows nothing, the learning left a
+// front unread or a desk was approved since. A failed learning is logged and the doors last learned are kept.
 func (p *EventParser) learnedDoors(ctx context.Context, find func(learned) ([]string, bool)) []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	doors, known := find(p.known)
-	if p.stale || p.known.all == nil || (!known || p.known.unread) && time.Since(p.learnedAt) >= relearnAfter {
+	if p.stale || p.known.all == nil ||
+		time.Since(p.learnedAt) >= relearnAfter && (!known || p.known.unread || p.approvedSince()) {
 		p.relearn(ctx)
 		doors, _ = find(p.known)
 	}
 	return doors
 }
 
-// relearn learns the fronts again, under the lock its caller holds, unless a learning failed, or was behind, less than
-// relearnRetry ago. One that fails is logged, and what the parser last learned is kept. One of a block before the logs
-// that asked for it, from a node that is behind, is taken and leaves them owed: the next learning is asked for them again.
+// approvedSince is whether a desk is approved now that was not when the parser last learned, under the lock its
+// caller holds: its slot map was not read, so its listings are in nothing the parser learned.
+func (p *EventParser) approvedSince() bool {
+	return slices.ContainsFunc(p.desks.list(), func(a common.Address) bool { return !p.known.gate[a] })
+}
+
+// relearn learns the fronts again, under the lock its caller holds, unless the last learning is less than relearnRetry
+// old: until then a log that needs a binding made since is mapped by the listings last learned. One that fails is
+// logged, and what the parser last learned is kept. One of a block before the logs that asked for it, from a node that
+// is behind, is taken and leaves them owed: the next learning is asked for them again.
 func (p *EventParser) relearn(ctx context.Context) {
-	if time.Now().Before(p.retryAt) {
+	if now := time.Now(); now.Before(p.retryAt) || now.Sub(p.learnedAt) < relearnRetry {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, relearnTimeout)
+	defer cancel()
 	l, err := p.learn(ctx)
 	if err != nil {
 		p.retryAt = time.Now().Add(relearnRetry)
@@ -416,19 +447,21 @@ func (p *EventParser) relearn(ctx context.Context) {
 		return
 	}
 	p.known, p.learnedAt, p.stale = l, time.Now(), l.block < p.reboundAt
-	if p.stale {
-		p.retryAt = time.Now().Add(relearnRetry)
-	}
 }
 
-// learn reads every listing each front reserved, live or not (the lister's scan, at one block), the quote contract
-// of each listing bound to an approved desk (its front's slot rule, each distinct call once) and, where the front
-// approves a source, each print-reading listing's binding. Of a front it cannot read it keeps what the parser last
-// learned (keep).
+// learn reads every listing the slot maps of each front's approved desks name, live or not (the lister's read, at one
+// block), the quote contract of each listing bound to an approved desk (its front's slot rule, each distinct call
+// once) and, on a chain whose lanes post by a log, each print-reading listing's binding. Of a front it cannot read, its
+// ids word or a desk's slot map among the rest, it keeps what the parser last learned (keep).
 func (p *EventParser) learn(ctx context.Context) (learned, error) {
-	u := &PoolsListUpdater{cfg: p.cfg, ethrpcClient: p.ethrpcClient}
+	u := &PoolsListUpdater{cfg: p.cfg, ethrpcClient: p.ethrpcClient, desks: p.desks, ids: p.ids}
+	approved := p.desks.list()
 	l := learned{accounts: map[common.Address][]string{}, desks: map[deskKey][]string{},
-		lanes: map[common.Address][]string{}, all: map[common.Address][]string{}, makers: map[string]common.Address{}}
+		lanes: map[common.Address][]string{}, all: map[common.Address][]string{}, makers: map[string]common.Address{},
+		gate: make(map[common.Address]bool, len(approved))}
+	for _, a := range approved {
+		l.gate[a] = true
+	}
 	head, err := p.ethrpcClient.GetBlockNumber(ctx)
 	if err != nil {
 		return l, err
@@ -437,26 +470,28 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 	block := new(big.Int).SetUint64(head)
 	for _, f := range p.cfg.Fronts {
 		front := common.HexToAddress(f.Address)
-		// a front whose door hash cannot be read, or whose desk hash is not of its build kind (or, on a builder chain,
-		// not the config's), is not read by this learning; the others carry on
+		// a front whose door or desk hash cannot be read, or whose lane is of another kind, is not read by this
+		// learning; the others carry on
 		doorHash, err := p.hashes.door(ctx, f)
 		if err != nil {
 			p.skipFront(f, err)
 			l.keep(p.known, front)
 			continue
 		}
-		cellHash, err := p.hashes.cell(ctx, f, p.builder)
+		cellHash, err := p.hashes.cell(ctx, f)
 		if err != nil {
 			p.skipFront(f, err)
 			l.keep(p.known, front)
 			continue
 		}
-		listings, err := u.scan(ctx, f, doorHash, block, func(DoorView) bool { return true })
+		listings, behind, err := u.everyListing(ctx, f, doorHash, cellHash, approved, block)
 		if err != nil {
 			p.skipFront(f, err)
 			l.keep(p.known, front)
 			continue
 		}
+		// desk ids are left to search for the approved contracts: a later learning goes on with them
+		l.unread = l.unread || behind
 		rule := deskRule{cellHash: cellHash}
 		// the slot rule's calls, each sent once (several listings, as a desk's under one quote contract per desk,
 		// may share one), and each bound listing's door and call
@@ -548,87 +583,61 @@ func (p *EventParser) skipFront(f Front, err error) {
 // provider that caps a batch at 100 requests takes.
 const laneReads = scanBatch
 
-// learnLanes is, for each source front f approves, the doors of its listings that read a print (PRINT or SESSION, not
-// tied) bound to that source, its primary or its backup (record word 10, each id's entry naming the source's contract,
-// read from the front's storage at block, in batches of laneReads), and the source with no doors where none is bound
-// to it. A word the node does not answer leaves its listing unmapped; a batch the node or its provider refuses fails
-// the read. On a builder chain, where no lane posts by a log, nothing.
+// learnLanes is, for each price source, the doors of front f's listings that read a print (PRINT or SESSION, not tied)
+// bound to it, as their primary or their backup (record word 10, each id's entry naming the source's contract, read
+// from the front's storage at block, in batches of laneReads), where the front may read it (Front.approves). A word or a
+// batch the node or its provider refuses fails the read. On a builder chain, where no lane posts by a log, nothing.
 func (p *EventParser) learnLanes(ctx context.Context, f Front, doorHash common.Hash, block *big.Int,
 	listings []listing) (map[common.Address][]string, error) {
-	if len(f.ApprovedSources) == 0 || p.builder {
+	if p.builder {
 		return nil, nil
 	}
 	lanes := map[common.Address][]string{}
-	for _, a := range f.ApprovedSources {
-		if lane := common.HexToAddress(a); lanes[lane] == nil {
-			lanes[lane] = []string{}
-		}
-	}
 	front := common.HexToAddress(f.Address)
-	read := func(slots []common.Hash) ([]*big.Int, error) {
-		out := make([]*big.Int, len(slots))
-		for lo := 0; lo < len(slots); lo += laneReads {
-			hi := min(lo+laneReads, len(slots))
-			words := make([]hexutil.Bytes, hi-lo)
-			batch := make([]rpc.BatchElem, hi-lo)
-			for k := range batch {
-				batch[k] = rpc.BatchElem{Method: "eth_getStorageAt",
-					Args: []any{front, slots[lo+k], hexutil.EncodeBig(block)}, Result: &words[k]}
-			}
-			if err := eth.BatchCallWithRetry(ctx, p.ethrpcClient.GetETHClient().Client(), batch,
+	read := func(reads []eth.StorageRead) error {
+		for chunk := range slices.Chunk(reads, laneReads) {
+			if err := eth.BatchGetStorageAtAtBlock(ctx, p.ethrpcClient.GetETHClient().Client(), front, chunk, block,
 				eth.DefaultBatchRetry); err != nil {
-				return nil, err
-			}
-			for k, b := range batch {
-				if b.Error == nil && len(words[k]) == common.HashLength {
-					out[lo+k] = new(big.Int).SetBytes(words[k])
-				}
+				return err
 			}
 		}
-		return out, nil
+		return nil
 	}
 	var reading []listing
-	var slots []common.Hash
+	var ids, entries []eth.StorageRead
 	for _, li := range listings {
 		if printed(li.view.Scopes) && (li.view.Scopes>>1)&15 != tiedScopes {
 			reading = append(reading, li)
-			slots = append(slots, sourceIdsSlot(li.id))
+			ids = append(ids, eth.StorageRead{Slot: sourceIdsSlot(li.id)})
 		}
 	}
-	if len(reading) == 0 {
-		return lanes, nil
-	}
-	ids, err := read(slots)
-	if err != nil {
+	if err := read(ids); err != nil {
 		return nil, err
+	}
+	sourcesOf := func(ids eth.StorageRead) []uint32 {
+		w := ids.Result.Big()
+		return []uint32{uint32(bits(w, 0, 32)), uint32(bits(w, 32, 32))}
 	}
 	var sources []uint32
 	for _, w := range ids {
-		for _, id := range []uint32{uint32(bits(w, 0, 32)), uint32(bits(w, 32, 32))} {
+		for _, id := range sourcesOf(w) {
 			if id != 0 && !slices.Contains(sources, id) {
 				sources = append(sources, id)
+				entries = append(entries, eth.StorageRead{Slot: sourceSlot(id)})
 			}
 		}
 	}
-	entrySlots := make([]common.Hash, len(sources))
-	for k, id := range sources {
-		entrySlots[k] = sourceSlot(id)
-	}
-	entries, err := read(entrySlots)
-	if err != nil {
+	if err := read(entries); err != nil {
 		return nil, err
 	}
 	for k, li := range reading {
 		door := doorOf(f, doorHash, li.id)
-		for _, id := range []uint32{uint32(bits(ids[k], 0, 32)), uint32(bits(ids[k], 32, 32))} {
+		for _, id := range sourcesOf(ids[k]) {
 			if id == 0 {
 				continue
 			}
-			e := entries[slices.Index(sources, id)]
-			if e == nil {
-				continue
-			}
-			if lane := common.BigToAddress(e); f.approves(lane) && !slices.Contains(lanes[lane], door) {
+			lane := common.BytesToAddress(entries[slices.Index(sources, id)].Result[:])
+			if f.approves(lane) && !slices.Contains(lanes[lane], door) {
 				lanes[lane] = append(lanes[lane], door)
 			}
 		}

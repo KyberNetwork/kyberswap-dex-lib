@@ -1,6 +1,7 @@
 package efficientprop
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -107,10 +108,10 @@ type splitValues struct {
 	account bool
 }
 
-// whole is whether a holds account, read whole, with none of its values split.
+// whole is whether a holds account, read whole, with none of its values split and no more slots than maxAccountSlots.
 func (a *answer) whole(account common.Address) bool {
-	_, held := a.accounts[account]
-	return held && !a.unread[account] && a.split[account] == nil
+	acct, held := a.accounts[account]
+	return held && !a.unread[account] && a.split[account] == nil && len(acct.StateDiff) <= maxAccountSlots
 }
 
 // covers is whether a holds listing l's desk update for its target block: it writes l's stamp slot on l's account,
@@ -189,7 +190,8 @@ func object(raw json.RawMessage, into any) bool {
 	return len(raw) > 0 && raw[0] == '{' && json.Unmarshal(raw, into) == nil
 }
 
-// stateClient is one of a front's /state urls, as a log names it (shownURL), and its client.
+// stateClient is one of a front's /state urls, as a log names it (its shownURL and its place in the config, which
+// tells two urls of one host apart), and its client.
 type stateClient struct {
 	url    string
 	client *rpc.Client
@@ -197,36 +199,32 @@ type stateClient struct {
 	method string
 }
 
-// stateHTTP is the http client the /state urls are read with: net/http's default one, its answers bounded (stateBody)
-// and no redirect followed (one is a failed read), so no url sends the requests to a host the config does not name.
+// stateHTTP is the http client the /state urls are read with: net/http's default one, its answers bounded
+// (maxStateBytes) and no redirect followed (one is a failed read), so no url sends the requests to a host the config does
+// not name.
 var stateHTTP = &http.Client{Transport: stateTransport{},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type stateTransport struct{}
 
+// RoundTrip reads the answer whole, so its bound counts whatever stands behind its JSON as well, and a host that stalls
+// past the bound is not waited for.
 func (stateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := http.DefaultTransport.RoundTrip(r)
-	if err == nil {
-		resp.Body = &stateBody{ReadCloser: resp.Body, left: maxStateBytes}
+	if err != nil {
+		return nil, err
 	}
-	return resp, err
-}
-
-// stateBody is an answer's body, whose read fails once it passes maxStateBytes: left is what may still be read.
-type stateBody struct {
-	io.ReadCloser
-	left int
-}
-
-func (b *stateBody) Read(p []byte) (int, error) {
-	// one byte past the bound tells a longer body from one that ends there
-	n, err := b.ReadCloser.Read(p[:min(len(p), b.left+1)])
-	if n > b.left {
-		b.left = 0
-		return 0, fmt.Errorf("the answer is above %d bytes", maxStateBytes)
+	answer := resp.Body
+	defer func() { _ = answer.Close() }()
+	body, err := io.ReadAll(io.LimitReader(answer, maxStateBytes+1))
+	if err != nil {
+		return nil, err
 	}
-	b.left -= n
-	return n, err
+	if len(body) > maxStateBytes {
+		return nil, fmt.Errorf("the answer is above %d bytes", maxStateBytes)
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
 }
 
 // fetchAnswers asks each of a front's /state urls (clients, in the config's order) for its answer, as Kyber's titan
@@ -236,10 +234,10 @@ func (b *stateBody) Read(p []byte) (int, error) {
 // the client's is titan.DefaultTimeout (10 s), as the fetch holds the front's lock, and the chain's own windows on a
 // chain whose blocks are under a second apart (builderClock). It answers them in the url order, never merged. A url
 // whose call fails is passed to failed, before its answer is counted; one the window or the caller cancelled
-// (context.Canceled) has not failed. Each answer is read (parseAnswers) beside the wait and not after it, so the
-// timeout bounds that as well. titan.FetchState is not called in its place: it merges the urls' answers into one
-// override map, and a listing here is read from one answer whole (pick), with the slots an answer's entries disagree on
-// marked (readAnswer).
+// (context.Canceled) has not failed. Each answer is read (parseAnswers) beside the wait and not after it, and until
+// the wait ends, so the timeout bounds that as well. titan.FetchState is not called in its place: it merges the urls'
+// answers into one override map, and a listing here is read from one answer whole (pick), with the slots an answer's
+// entries disagree on marked (readAnswer).
 func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge time.Duration,
 	failed func(url string, err error)) []answer {
 	if len(clients) == 0 {
@@ -263,12 +261,12 @@ func fetchAnswers(ctx context.Context, clients []stateClient, timeout, merge tim
 		go func() {
 			g := got{rank: k}
 			var result map[string]json.RawMessage
-			if err := c.client.CallContext(ctx, &result, stateMethodOf(c.method)); err != nil {
-				if failed != nil && !errors.Is(err, context.Canceled) {
-					failed(c.url, err)
-				}
-			} else if result != nil {
-				g.answers, g.skipped = parseAnswers(k, result)
+			err := c.client.CallContext(ctx, &result, stateMethodOf(c.method))
+			if err == nil && result != nil {
+				g.answers, g.skipped, err = parseAnswers(ctx, k, result)
+			}
+			if err != nil && failed != nil && !errors.Is(err, context.Canceled) {
+				failed(c.url, err)
 			}
 			results <- g
 		}()
@@ -322,14 +320,16 @@ func skippedText(skipped map[string]int) string {
 // stateOverride read under its own blockNumber and slot, so that each block's answer keeps its venues whatever the
 // list's order. A venue that names no block, is no object or has no stateOverride is skipped and counted by reason: the
 // first stands for no block it could be read against, the last writes nothing. An entry or a venue that cannot be read
-// whole is counted as well (readAnswer), and so is a venues member that is no list. Pure: no I/O.
-func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer, skipped map[string]int) {
-	entries := func() ([]answer, map[string]int) {
+// whole is counted as well (readAnswer), and so is a venues member that is no list. No I/O; a list of venues is read
+// until ctx ends, and err is then ctx's: the worst one maxStateBytes holds takes longer than a refresh may.
+func parseAnswers(ctx context.Context, rank int, result map[string]json.RawMessage) (answers []answer,
+	skipped map[string]int, err error) {
+	entries := func() ([]answer, map[string]int, error) {
 		a := parseAnswer(rank, result)
 		if a.lost == 0 {
-			return []answer{a}, nil
+			return []answer{a}, nil, nil
 		}
-		return []answer{a}, map[string]int{"entry unreadable": a.lost}
+		return []answer{a}, map[string]int{"entry unreadable": a.lost}, nil
 	}
 	raw, named := result["venues"]
 	if !named {
@@ -343,11 +343,11 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 				return entries()
 			}
 		}
-		return nil, map[string]int{"venues is not a list": 1}
+		return nil, map[string]int{"venues is not a list": 1}, nil
 	}
 	var venues []json.RawMessage
 	if json.Unmarshal(raw, &venues) != nil {
-		return nil, map[string]int{"venues is not a list": 1}
+		return nil, map[string]int{"venues is not a list": 1}, nil
 	}
 	skipped = map[string]int{}
 	type group struct {
@@ -362,6 +362,9 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 	var groups []*group
 	byBlock := map[block]*group{}
 	for _, v := range venues {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		var venue map[string]json.RawMessage
 		if json.Unmarshal(v, &venue) != nil {
 			skipped["venue is not an object"]++
@@ -390,6 +393,9 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 	}
 	slices.SortStableFunc(groups, func(a, b *group) int { return b.number.Cmp(a.number) })
 	for _, g := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		a := readAnswer(rank, g.number, g.slot, g.entries)
 		if a.lost > 0 {
 			skipped["venue state override unreadable"] += a.lost
@@ -399,7 +405,7 @@ func parseAnswers(rank int, result map[string]json.RawMessage) (answers []answer
 	if len(skipped) == 0 {
 		skipped = nil
 	}
-	return answers, skipped
+	return answers, skipped, nil
 }
 
 // slotOf is a /state answer's slot, or a venue's: 0 where it names none or one that is no number.
@@ -674,28 +680,27 @@ func atAnotherSlot(answers []answer, a *answer, desk common.Address, need []comm
 	})
 }
 
-// laterWrite is the first answer that writes desk contract desk for a block past next, nil where none does. The node is
-// then behind the api, and its next block is built already, so none of the desk's listings is quoted. (This assumes no
-// builder names two coming blocks of one desk in one reading: its listings would go unquoted.)
-func laterWrite(answers []answer, desk common.Address, next uint64) *answer {
-	for k := range answers {
-		if a := &answers[k]; a.writes(desk) && a.number != nil && a.number.Cmp(new(big.Int).SetUint64(next)) > 0 {
-			return a
-		}
-	}
-	return nil
+// writesPast is whether a writes desk contract desk for a block past next. The node is then behind a's url, whose block
+// next is built already.
+func (a *answer) writesPast(desk common.Address, next uint64) bool {
+	return a.writes(desk) && a.number != nil && a.number.Cmp(new(big.Int).SetUint64(next)) > 0
 }
 
 // pick is the answer a listing is read from: of the answers for the head's next block, at its slot, the first in the url
 // order that covers the listing's desk update (l, its slots; carryLife, whether the listing carries a word: covers),
-// holds every account of need whole and names none of them for that block at another slot (atAnotherSlot); nil where none
-// does. What an answer writes of any other account, whatever block it names, has no part in it. carried is whether the
-// update it covers is stamped with the block before the target's. A listing's accounts are never taken from two answers.
+// holds every account of need whole and names none of them for that block at another slot (atAnotherSlot), and whose url
+// writes the listing's desk contract for no later block (writesPast: this assumes no builder names two coming blocks of
+// one desk in one reading); nil where none does. What an answer writes of any other account, whatever block it names, has
+// no part in it, nor has what another url writes. carried is whether the update it covers is stamped with the block
+// before the target's. A listing's accounts are never taken from two answers.
 func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need ...common.Address) (a *answer,
 	carried bool) {
 	for k := range answers {
 		a := &answers[k]
-		if !a.names(next) || atAnotherSlot(answers, a, l.account, need) {
+		if !a.names(next) || atAnotherSlot(answers, a, l.account, need) ||
+			slices.ContainsFunc(answers, func(b answer) bool {
+				return b.rank == a.rank && b.writesPast(l.account, next.number)
+			}) {
 			continue
 		}
 		ok, carried := a.covers(l, carryLife)
@@ -710,22 +715,25 @@ func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need
 }
 
 // headRead is a listing's head read: its doorView, its pool's balances of both tokens, the front's clock, each side's
-// top (the door's quoteFillable of the most the front takes), the words its level ends are read from (rungs), and the
-// pool's code version, result saying which of the eight answered, the block they were read at and the multicall that
-// read them (nil where the node's answer did not name it). On a front read through /state, carried is whether the
-// listing's update in the answer is stamped with the block before the target's, which a fill reads in the target block
-// alone (readBuilderHead).
+// top (the door's quoteFillable of the most the front takes), the words its level ends are read from (rungs), and
+// what the pool answers of its version, its compliance hook and its lenders, result saying which of them answered, the
+// block they were read at and the multicall that read them (nil where the node's answer did not name it). On a front
+// read through /state, carried is whether the listing's update in the answer is stamped with the block before the
+// target's, which a fill reads in the target block alone (readBuilderHead).
 type headRead struct {
-	view            doorViewOut
-	balances        [2]*big.Int
-	clock           frontClock
-	tops            [2]fillableOut
-	rungs           rungRead
-	poolCodeVersion uint32
-	result          []bool
-	block           *big.Int
-	multicall       *common.Address
-	carried         bool
+	view      doorViewOut
+	balances  [2]*big.Int
+	clock     frontClock
+	tops      [2]fillableOut
+	rungs     rungRead
+	result    []bool
+	block     *big.Int
+	multicall *common.Address
+	carried   bool
+	// poolViews are what the listing's pool answered of its version and its compliance hook (Front.poolRefuses), and
+	// lenderViews of its lenders (routable), each nil where it reverted
+	poolViews   [2][]byte
+	lenderViews [][]byte
 	// ce is the listing's cache entry at the head the refresh read (nil: none), key the bytes of its override, and held
 	// what was priced under both before: the refresh then reads nothing more
 	ce   *headEntry
@@ -856,10 +864,15 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 	return at
 }
 
-// headReads is how many calls a head read makes (headCalls).
-const headReads = 8
+// headReads is how many calls a head read makes (headCalls), lendersAt the place of the first of them that asks the
+// pool its lenders: how many it has, then each of the first maxLenders.
+const (
+	lendersAt = 9
+	headReads = lendersAt + 1 + maxLenders
+)
 
-// headCalls are a listing's eight head reads, in headRead's order.
+// headCalls are a listing's head reads, in headRead's order: its pool's compliance hook and lenders are asked with everything else
+// the refresh reads of the listing, in the same block.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
 	maxIn *big.Int) []call {
 	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(listing))}}}
@@ -872,7 +885,13 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 			params: []any{tokens[dir], tokens[1-dir], maxIn}})
 	}
 	calls = append(calls, rungCall(front, listing))
-	return append(calls, call{abi: &poolABI, target: custody, method: "poolCodeVersion"})
+	for _, view := range []string{"poolCodeVersion", "complianceConfig", "venueCount"} {
+		calls = append(calls, call{abi: &poolABI, target: custody, method: view})
+	}
+	for id := range uint8(maxLenders) {
+		calls = append(calls, call{abi: &poolABI, target: custody, method: "venueInfo", params: []any{id}})
+	}
+	return calls
 }
 
 // readBuilderHead is the head read of a listing of a front read through /state (f, a builder chain's), in three steps:
@@ -986,7 +1005,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 		h.targetMs = hp.targetMs
 	}
 	if hp.later != nil {
-		t.stateLater(t.titan[f.Address][hp.later.rank].url, hp.slots.account, hp.later.number, bf.block.Uint64()+1)
+		t.stateLater(namedURL(f, hp.later.rank), hp.slots.account, hp.later.number, bf.block.Uint64()+1)
 	}
 
 	// the same head under the same override: what the refresh priced then stands
@@ -1035,8 +1054,8 @@ type headPlan struct {
 	msOK     bool
 	b        binding
 	slots    listingSlots
-	// later is the answer that leaves the listing unquoted, writing its desk contract for a block past the head's next
-	// (laterWrite); nil where none does
+	// later is, where no answer covers the listing, the first that writes its desk contract for a block past the head's
+	// next (writesPast); nil where none does
 	later *answer
 }
 
@@ -1085,11 +1104,13 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 		return hp
 	}
 	next := nextBlock{number: bf.block.Uint64() + 1, time: headTime.Uint64() + slotSeconds, beacon: clk.beacon}
-	if hp.later = laterWrite(answers, slots.account, next.number); hp.later != nil {
-		return hp
-	}
 	a, carried := pick(answers, slots, carryLife(at.View.Scopes), next, need...)
 	if a == nil {
+		if k := slices.IndexFunc(answers, func(b answer) bool {
+			return b.writesPast(slots.account, next.number)
+		}); k >= 0 {
+			hp.later = &answers[k]
+		}
 		return hp
 	}
 	hp.carried = carried
@@ -1215,9 +1236,7 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		}
 	}
 	h.rungs = unpackRungRead(rets[6])
-	if h.result[7] {
-		h.poolCodeVersion = unpackUint32(&poolABI, "poolCodeVersion", rets[7])
-	}
+	h.poolViews, h.lenderViews = [2][]byte(rets[7:lendersAt]), rets[lendersAt:headReads]
 	blockRets := rets[head:ha.slotsAt]
 	h.msOK = hp.msOK && o.precompile && len(blockRets) > 2 &&
 		readsPrecompile(blockRets[2], o.msAnswered, o.precompileMs)
@@ -1514,8 +1533,7 @@ func (t *PoolTracker) setMulticall(a common.Address) {
 	t.mcMu.Unlock()
 }
 
-// slotRule is front f's slot rule: the per-desk rule under the front's CELL_CODEHASH, read from the front once and held
-// to the config's.
+// slotRule is front f's slot rule: the per-desk rule under the front's CELL_CODEHASH, read from the front once.
 func (t *PoolTracker) slotRule(ctx context.Context, f *Front) (deskRule, error) {
 	return slotRuleOf(ctx, t.hashes, f)
 }

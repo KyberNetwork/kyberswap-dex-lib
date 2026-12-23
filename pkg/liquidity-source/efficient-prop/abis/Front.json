@@ -756,6 +756,19 @@
   },
   {
     "type": "function",
+    "name": "LANE_KIND",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
     "name": "quoteFrom",
     "inputs": [
       {

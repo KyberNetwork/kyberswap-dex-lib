@@ -43,9 +43,6 @@ type Config struct {
 	// ApprovedDesksMaxAge is how long a fetched list rules, seconds, 30 to 86,400; zero: 600.
 	ApprovedDesksMaxAge uint64 `json:"approvedDesksMaxAge,omitempty"`
 
-	// MaxListings caps how many listing ids the lister reads from one front in one poll; zero: defaultMaxListings.
-	MaxListings int `json:"maxListings,omitempty"`
-
 	// MinTipCapWei is the least nonzero taker tip cap, wei per gas above the base fee, of a listing listed and quoted:
 	// a fill sent at a higher tip than its listing's cap reverts, and nothing here sees the taker's tip. A listing whose
 	// cap is 0 passes (on a storage build it fills nothing, and quotes no size; on any other it has no cap). Zero: the
@@ -67,33 +64,24 @@ type Config struct {
 	InclusionAllowanceMs uint64 `json:"inclusionAllowanceMs,omitempty"`
 }
 
-// Front is one PropAMM front (its proxy) and the factory of its listing doors. The config names no door code hash: the
-// source reads DOOR_CODEHASH() from the deployed factory, and derives no door from anything else. On a builder chain
-// (Ethereum, BNB Chain), whose fronts are read by the per-desk coverage rule, it also names the front's Layout and
-// CellCodehash, its CELL_CODEHASH() fixed when the front is created: the front must answer it, else it is refused, and
-// the desk contracts are the CREATE2 children of the front under it. On any other chain, which is read at the head,
-// both are unset and refused if set.
+// Front is one PropAMM front (its proxy) and the factory of its listing doors. The config names no code hash: the
+// source reads DOOR_CODEHASH() from the factory and CELL_CODEHASH() from the front, and derives every door and every
+// desk contract from those. The front itself creates each desk contract from its own frozen code, and no upgrade
+// changes it.
 type Front struct {
-	Address      string `json:"address"`
-	DoorFactory  string `json:"doorFactory"`
-	CellCodehash string `json:"cellCodehash"`
-	// Layout names the layout of the front's quote contract, the one this source reads. Required on a builder chain
-	// (Ethereum, BNB Chain), where the only layout is LayoutBuilder: a front with another value, or none, is refused at
-	// load. Unset on any other chain.
-	Layout string `json:"layout"`
-	// ApprovedSources are the price sources a listing of this front may read and still be quoted: a PRINT or SESSION
-	// listing is quoted only where every source it is bound to is one of them (a tied listing is never quoted). A
-	// source is any contract anyone registers with the front, and its code runs in the quote and in the fill; approve
-	// one only by the README's rule (How to approve a source). None by default: then only the listings that read no
-	// source (WORD and NONE) are quoted, until an operator of this integration names the protocol's own sources (a
-	// storage build's stored price lanes, each the address in its entry).
+	Address     string `json:"address"`
+	DoorFactory string `json:"doorFactory"`
+	// ApprovedSources, where any is named, are the only price sources a listing of this front may read and still be
+	// quoted (README, Price sources). None by default: an approved desk's listing is quoted on any source it reads.
 	ApprovedSources []string `json:"approvedSources,omitempty"`
-	// Implementations are the front implementations its proxy may run while its listings are quoted, each read from
-	// the proxy's ERC-1967 slot at the refresh block. The source reads the front's storage by its layout (a listing's
-	// controls, sources and session words, the source entries) and mirrors its clock rule and the way its prices age,
-	// so a front upgraded to an implementation not listed is quoted no more until an operator of this integration lists
-	// it. Required: at least one, with no default.
-	Implementations []string `json:"implementations"`
+	// PoolCodeVersions are later pool versions (poolCodeVersion()) read as version 5 is, beside it: name one only where
+	// its pool build keeps the views this source reads (poolRefuses, routable) and the swap interface. None by default:
+	// a pool of a version past 5 is then not quoted.
+	PoolCodeVersions []uint32 `json:"poolCodeVersions,omitempty"`
+	// Implementations, where any is named, are the only front implementations the proxy may run while its listings are
+	// quoted, read from the proxy's ERC-1967 slot at the refresh block: a front upgraded to another is then quoted no
+	// more until it is named here. None by default: a front's upgrade, which waits its timelock, changes nothing here.
+	Implementations []string `json:"implementations,omitempty"`
 	// BaseTime is the chain's millisecond-time contract, whose timestampMs() the front's block-count clock (clock mode
 	// 2) reads in a block its anchor does not place in that block's own second (the front's own constant, on Base the
 	// OP Stack predeploy 0x4200000000000000000000000000000000000030). The refresh reads it beside the front's clock and
@@ -112,128 +100,47 @@ type Front struct {
 	// (parseAnswers), so a url that answers the other shape is still read. pamm_subscribe (BNB Chain): the urls are
 	// 48club's websocket, which only pushes (package club48). Read on a builder chain only.
 	StateMethod string `json:"stateMethod,omitempty"`
-	// CreditListings are the listings with a credit mode this front's listings quote, each with its fills' gas. A
-	// listing with a credit mode fills inside its pool's custody where that fills it whole, and through its pool's own
-	// swap past it (its credit route, which may borrow), so its fill's output and gas depend on the size. Its ladder
-	// marks each size the front routes (README, Credit-mode listings). The gas of a route belongs to its pool (its
-	// venue, its tokens, its caps), so no figure of this source's own can stand for it: only a listing named here, with
-	// figures measured on its pool, is quoted. On every chain: on a front read at the head (Base, Arbitrum One,
-	// Robinhood Chain) each size's class is asked of the front's plan at every moment the window samples, as on a
-	// builder chain in its blocks. None by default.
-	CreditListings []CreditListing `json:"creditListings,omitempty"`
-	// ListingGas are listings charged their own measured gas in place of their class's figure (README, Execution and
-	// gas). No class gas figure is published yet, so a listing with no credit mode is quoted only where it is named
-	// here. A listing with a credit mode takes its figures from CreditListings, never from here. None by default.
-	ListingGas []ListingGas `json:"listingGas,omitempty"`
 	// FeeDoorFactory, where set, is the PropAMMFeeDoors factory serving this front: empty until the factory is
 	// deployed, when every listing routes directly to the front. When set, each listing's fee door is derived locally
 	// from CREATE2, checked for deployed code and matching immutables by the tracker, and carried in Extra.
 	FeeDoorFactory string `json:"feeDoorFactory,omitempty"`
-	// FeeDoorGas is an optional per-front override for the extra gas of a fee-door route over the front route (the fee
-	// door plus the adapter's forwarding transfer), added to Gas and to any non-zero GasLimit. When zero, the measured
-	// class constant gasFeeDoor applies (required positive when FeeDoorFactory is set and gasFeeDoor is unmeasured).
-	FeeDoorGas int64 `json:"feeDoorGas,omitempty"`
 }
 
-// ListingGas is one listing's own gas, with its base token in and with its quote token in: each the least first fill
-// of that input seen on the listing through the adapter, the adapter call frame's
-// gas less the refund the fill earns, as every figure of this source is stated (README, Execution and gas).
-type ListingGas struct {
-	Listing uint32 `json:"listing"`
-	BaseIn  int64  `json:"baseIn"`
-	QuoteIn int64  `json:"quoteIn"`
-}
-
-// listingGas is the front's configured gas of listing, nil where it names none.
-func (f Front) listingGas(listing uint32) *ListingGas {
-	for i := range f.ListingGas {
-		if f.ListingGas[i].Listing == listing {
-			return &f.ListingGas[i]
-		}
-	}
-	return nil
-}
-
-// CreditListing is a listing with a credit mode its front quotes, and its fills' gas: each the least first fill of its
-// class and input seen on the listing's own pool through the adapter, the adapter
-// call frame's gas less the refund the fill earns, as every figure of this source (README, Execution and gas). A
-// custody fill is one the front fills inside the pool's custody (through its named entry, since the
-// front names no paying pool for a listing with a credit mode); a route fill one the front sends to the pool's own
-// swap. Base in and quote in are the pair's base and quote token as the input. A route figure of 0 says that side's
-// route was never measured on the pool: its routed sizes are then not quoted, and its sizes inside the custody are (a
-// pool whose credit mode routes one side alone, or whose route no fill has taken yet). The custody figures are
-// required.  A route figure is the gas a route is charged, so it is the least route fill of its side: where the pair
-// may borrow at more than one lending venue, the cheaper venue's. The front's plan tells a route from a custody fill
-// and nothing of the venue the pool will draw at, so this source cannot charge each venue its own. A route's gas limit
-// is another matter, and must cover the dearest: RouteLimitBaseIn and RouteLimitQuoteIn, where set, are the least gas
-// limit that let the dearest route fill of the side through (the dearer venue's, with its margin), which a routed quote
-// carries beside its gas (SwapInfo.GasLimit). Each is 0 (none stated) or at least its side's route figure.
-type CreditListing struct {
-	Listing           uint32 `json:"listing"`
-	CustodyBaseIn     int64  `json:"custodyBaseIn"`
-	CustodyQuoteIn    int64  `json:"custodyQuoteIn"`
-	RouteBaseIn       int64  `json:"routeBaseIn"`
-	RouteQuoteIn      int64  `json:"routeQuoteIn"`
-	RouteLimitBaseIn  int64  `json:"routeLimitBaseIn,omitempty"`
-	RouteLimitQuoteIn int64  `json:"routeLimitQuoteIn,omitempty"`
-}
-
-// maxCreditGas bounds a configured gas figure, a credit listing's, a listing's own or the fee door's: a route fill
-// measured on Ethereum costs about 950,000 to 990,000 on a pool that borrows from one lending venue, and a figure far
-// past that is a typo.
-const maxCreditGas = 3_000_000
-
-// maxCreditGasLimit bounds a configured route gas limit: a limit runs above the gas it covers.
-const maxCreditGasLimit = 2 * maxCreditGas
-
-// creditListing is the front's configured credit listing of id listing, nil where it names none.
-func (f Front) creditListing(listing uint32) *CreditListing {
-	for i := range f.CreditListings {
-		if f.CreditListings[i].Listing == listing {
-			return &f.CreditListings[i]
-		}
-	}
-	return nil
-}
-
-// builder is whether the chain is read through /state: a builder chain's fronts keep their quote contract by the
-// per-desk rule, which needs their layout and desk code hash.
+// builder is whether the chain is read through /state.
 func (c *Config) builder() bool { return builderChains[c.ChainID] }
+
+// laneKind is the LANE_KIND() the chain's fronts answer: 0 on Ethereum, 2 on BNB Chain, and 1, the storage build's, on
+// a chain read at the head.
+func (c *Config) laneKind() int64 {
+	switch c.ChainID {
+	case valueobject.ChainIDEthereum:
+		return 0
+	case valueobject.ChainIDBSC:
+		return 2
+	}
+	return 1
+}
 
 // builder is whether the front is read through /state, as a front on a builder chain is.
 func (f Front) builder() bool {
 	return f.Titan != nil
 }
 
-// approves is whether src is one of the front's approved price sources.
-func (f Front) approves(src common.Address) bool {
-	if src == (common.Address{}) {
-		return false
-	}
-	for _, a := range f.ApprovedSources {
-		if common.HexToAddress(a) == src {
-			return true
-		}
-	}
-	return false
+// approves is whether a listing may read price source src: any, or one of those the front names.
+func (f Front) approves(src common.Address) bool { return allowed(f.ApprovedSources, src) }
+
+// allowed is whether a is in the list, or the list is empty; the zero address never is.
+func allowed(list []string, a common.Address) bool {
+	return a != (common.Address{}) && (len(list) == 0 || slices.Contains(list, hexutil.Encode(a[:])))
 }
 
-// implements is whether impl is one of the front's listed implementations.
-func (f Front) implements(impl common.Address) bool {
-	if impl == (common.Address{}) {
-		return false
-	}
-	for _, a := range f.Implementations {
-		if common.HexToAddress(a) == impl {
-			return true
-		}
-	}
-	return false
+// reads is whether the source reads pools of version: 5, and those the front names beside it.
+func (f Front) reads(version uint32) bool {
+	return version == poolCodeVersionCurrent || slices.Contains(f.PoolCodeVersions, version)
 }
 
-// LayoutBuilder is the quote contract layout of the builder code, a desk contract with a pair slot for each listing
-// (Ethereum and BNB Chain run the same desk code): the only layout this source reads.
-const LayoutBuilder = "builder"
+// implements is whether the front's listings are quoted while its proxy runs impl: any, or one of those it names.
+func (f Front) implements(impl common.Address) bool { return allowed(f.Implementations, impl) }
 
 // setAddress holds a configured address as the chain's own are written, lowercase and with its 0x, and is false, s as
 // it was, where it is none or the zero address.
@@ -273,9 +180,6 @@ func (c *Config) validate() error {
 	if len(c.Fronts) == 0 {
 		return fmt.Errorf("%w: no fronts", ErrInvalidConfig)
 	}
-	if c.MaxListings < 0 {
-		return fmt.Errorf("%w: maxListings=%d", ErrInvalidConfig, c.MaxListings)
-	}
 	for k := range c.ApprovedDesks {
 		if !setAddress(&c.ApprovedDesks[k]) {
 			return fmt.Errorf("%w: approvedDesks[%d]=%q", ErrInvalidConfig, k, c.ApprovedDesks[k])
@@ -298,29 +202,16 @@ func (c *Config) validate() error {
 				return fmt.Errorf("%w: fronts[%d].%s=%q", ErrInvalidConfig, i, name, *addr)
 			}
 		}
-		if builderChains[c.ChainID] {
-			// the next-block path reads a desk contract by the per-desk rule: its layout and its code hash are named
-			if f.Layout != LayoutBuilder {
-				return fmt.Errorf("%w: fronts[%d].layout=%q, want %q: no other quote contract layout is read",
-					ErrInvalidConfig, i, f.Layout, LayoutBuilder)
-			}
-			if h, err := hexutil.Decode(f.CellCodehash); err != nil || len(h) != common.HashLength ||
-				!builderCellHashes[common.BytesToHash(h)] {
-				return fmt.Errorf("%w: fronts[%d].cellCodehash=%q", ErrInvalidConfig, i, f.CellCodehash)
-			}
-			f.CellCodehash = strings.ToLower(f.CellCodehash)
-		} else if f.Layout != "" || f.CellCodehash != "" {
-			return fmt.Errorf("%w: fronts[%d].layout=%q and cellCodehash=%q are set on chain %d, which is read at the "+
-				"head: no quote contract is read there, so neither applies", ErrInvalidConfig, i, f.Layout,
-				f.CellCodehash, c.ChainID)
-		}
 		for k := range f.ApprovedSources {
 			if !setAddress(&f.ApprovedSources[k]) {
 				return fmt.Errorf("%w: fronts[%d].approvedSources[%d]=%q", ErrInvalidConfig, i, k, f.ApprovedSources[k])
 			}
 		}
-		if len(f.Implementations) == 0 {
-			return fmt.Errorf("%w: fronts[%d].implementations is empty", ErrInvalidConfig, i)
+		for k, ver := range f.PoolCodeVersions {
+			if ver <= poolCodeVersionCurrent || slices.Contains(f.PoolCodeVersions[:k], ver) {
+				return fmt.Errorf("%w: fronts[%d].poolCodeVersions[%d]=%d: not past %d, or named twice", ErrInvalidConfig,
+					i, k, ver, poolCodeVersionCurrent)
+			}
 		}
 		for k := range f.Implementations {
 			if !setAddress(&f.Implementations[k]) {
@@ -330,8 +221,8 @@ func (c *Config) validate() error {
 		if f.BaseTime != "" && !setAddress(&f.BaseTime) {
 			return fmt.Errorf("%w: fronts[%d].baseTime=%q", ErrInvalidConfig, i, f.BaseTime)
 		}
-		if err := validateFeeDoorConfig(i, f); err != nil {
-			return err
+		if f.FeeDoorFactory != "" && !setAddress(&f.FeeDoorFactory) {
+			return fmt.Errorf("%w: fronts[%d].feeDoorFactory=%q", ErrInvalidConfig, i, f.FeeDoorFactory)
 		}
 		if err := c.validateBuilder(i); err != nil {
 			return err
@@ -346,54 +237,9 @@ func (c *Config) validate() error {
 
 // validateBuilder checks front i's /state read against its chain: on a builder chain a titan block with at least one
 // url (the fill's Swapped, which a builder matches to place the desk's update, is the quote contract's); on any other
-// chain none, since no builder there places a desk's update. On every chain, the front's listing gas, each a listing
-// id named once and by no credit listing, both figures measured, and its credit listings, each named once with both
-// custody figures measured.
+// chain none, since no builder there places a desk's update.
 func (c *Config) validateBuilder(i int) error {
 	f := &c.Fronts[i]
-	named := make(map[uint32]bool, len(f.ListingGas))
-	for k, g := range f.ListingGas {
-		if g.Listing == 0 || g.Listing >= 1<<24 || named[g.Listing] || f.creditListing(g.Listing) != nil {
-			return fmt.Errorf("%w: fronts[%d].listingGas[%d].listing=%d: not a listing id, named twice, or a credit "+
-				"listing, whose figures are its creditListings entry's", ErrInvalidConfig, i, k, g.Listing)
-		}
-		named[g.Listing] = true
-		for name, v := range map[string]int64{"baseIn": g.BaseIn, "quoteIn": g.QuoteIn} {
-			if v <= 0 || v > maxCreditGas {
-				return fmt.Errorf("%w: fronts[%d].listingGas[%d].%s=%d, want a measured figure in (0, %d]",
-					ErrInvalidConfig, i, k, name, v, maxCreditGas)
-			}
-		}
-	}
-	seen := make(map[uint32]bool, len(f.CreditListings))
-	for k, cl := range f.CreditListings {
-		if cl.Listing == 0 || cl.Listing >= 1<<24 || seen[cl.Listing] {
-			return fmt.Errorf("%w: fronts[%d].creditListings[%d].listing=%d: not a listing id, or named twice",
-				ErrInvalidConfig, i, k, cl.Listing)
-		}
-		seen[cl.Listing] = true
-		for name, g := range map[string]int64{"custodyBaseIn": cl.CustodyBaseIn, "custodyQuoteIn": cl.CustodyQuoteIn} {
-			if g <= 0 || g > maxCreditGas {
-				return fmt.Errorf("%w: fronts[%d].creditListings[%d].%s=%d, want a measured figure in (0, %d]",
-					ErrInvalidConfig, i, k, name, g, maxCreditGas)
-			}
-		}
-		// a route figure of 0 is a side whose route was never measured: its routed sizes are not quoted
-		for name, g := range map[string]int64{"routeBaseIn": cl.RouteBaseIn, "routeQuoteIn": cl.RouteQuoteIn} {
-			if g < 0 || g > maxCreditGas {
-				return fmt.Errorf("%w: fronts[%d].creditListings[%d].%s=%d, want a measured figure in (0, %d], or 0 "+
-					"for a route never measured", ErrInvalidConfig, i, k, name, g, maxCreditGas)
-			}
-		}
-		// a route's gas limit covers its dearest fill: never under the side's charged figure, none without one
-		for name, g := range map[string][2]int64{"routeLimitBaseIn": {cl.RouteLimitBaseIn, cl.RouteBaseIn},
-			"routeLimitQuoteIn": {cl.RouteLimitQuoteIn, cl.RouteQuoteIn}} {
-			if g[0] != 0 && (g[1] == 0 || g[0] < g[1] || g[0] > maxCreditGasLimit) {
-				return fmt.Errorf("%w: fronts[%d].creditListings[%d].%s=%d, want 0 or a limit in [its route figure %d, "+
-					"%d] on a side with a route figure", ErrInvalidConfig, i, k, name, g[0], g[1], maxCreditGasLimit)
-			}
-		}
-	}
 	clk := c.clock()
 	if !builderChains[c.ChainID] {
 		if f.Titan != nil {
@@ -438,13 +284,6 @@ func (c *Config) front(address string) *Front {
 		}
 	}
 	return nil
-}
-
-func (c *Config) maxListings() int {
-	if c.MaxListings == 0 {
-		return defaultMaxListings
-	}
-	return c.MaxListings
 }
 
 // minTipCapWei is the tip cap floor: the configured one, else the chain's default.

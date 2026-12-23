@@ -44,15 +44,11 @@ type forkCheck struct {
 //	  go test ./pkg/liquidity-source/efficient-prop -run TestFork -v
 //
 // EFFICIENT_PROP_CHAIN sets the chain id (default Base), EFFICIENT_PROP_MULTICALL the Multicall3 address,
-// EFFICIENT_PROP_SOURCES the front's approved price
-// sources (a comma list; default none, so a listing that reads a source quotes nothing), EFFICIENT_PROP_IMPLEMENTATIONS
-// the front's listed implementations (a comma list; default the one its proxy runs at the head),
-// EFFICIENT_PROP_CREDIT_LISTINGS the front's credit listings (the config's JSON list; default none, so a listing that
-// borrows on fill quotes nothing), EFFICIENT_PROP_LISTING_GAS the listings' own gas (the config's JSON list; default
-// none, so no listing is quoted: no class figure is measured), and EFFICIENT_PROP_OUT a file the checks are written to. Each pool's meta must name
-// its door's front and listing, and, on a listing with no credit mode, the front must name the listing's pool
-// (payPoolOf), so the adapter takes the paid entry whose gas is declared; a credit listing's adapter takes the pull,
-// whatever payPoolOf answers, the entry its creditListings figures are measured on.
+// EFFICIENT_PROP_SOURCES and EFFICIENT_PROP_IMPLEMENTATIONS the front's approved price sources and implementations
+// (each a comma list; default none named, so any is taken), and EFFICIENT_PROP_OUT a file the checks are written to.
+// Each pool's meta must name its door's front and listing, and, on a listing with no credit mode, the front must name
+// the listing's pool (payPoolOf), so the adapter takes the paid entry whose gas is declared. An older front build names
+// none for a listing with a credit mode, and the adapter then takes the pull, so there its answer is logged alone.
 //
 // EFFICIENT_PROP_STATE names a file of refreshed pools. Where it holds an earlier run's, their simulators are first
 // priced against the door now (gapToNow): with no refresh trigger logged since, never over it; after a post or a
@@ -110,7 +106,7 @@ func TestForkSimulatorAgainstTheDoor(t *testing.T) {
 		pools[k] = p
 		var se StaticExtra
 		require.NoError(t, json.Unmarshal([]byte(p.StaticExtra), &se))
-		doorHash, err := newCodeHashes(f.client).door(ctx, cfg.Fronts[0])
+		doorHash, err := newCodeHashes(cfg, f.client).door(ctx, cfg.Fronts[0])
 		require.NoError(t, err)
 		require.Equal(t, p.Address, doorOf(cfg.Fronts[0], doorHash, se.Listing),
 			"the parser's door is the factory's doorOf")
@@ -191,34 +187,17 @@ func forkMulticall() common.Address {
 	return multicall3
 }
 
-// forkFront is the fork's front config: its approved
-// sources, EFFICIENT_PROP_SOURCES (a comma list, default none), its implementations, EFFICIENT_PROP_IMPLEMENTATIONS
-// (a comma list, default the one the front's proxy runs at the head of EFFICIENT_PROP_RPC), its credit listings,
-// EFFICIENT_PROP_CREDIT_LISTINGS (the config's JSON list, default none), its listings' own gas,
-// EFFICIENT_PROP_LISTING_GAS (the config's JSON list, default none: no class figure is measured, so a listing on a
-// chain read at the head is quoted only with its own), and the chain's millisecond-time contract,
+// forkFront is the fork's front config: its approved sources, EFFICIENT_PROP_SOURCES, and its implementations,
+// EFFICIENT_PROP_IMPLEMENTATIONS (each a comma list, default none named), and the chain's millisecond-time contract,
 // EFFICIENT_PROP_BASE_TIME (forkBaseTime).
 func forkFront(front, factory string) Front {
 	bt := forkBaseTime()
-	f := Front{Address: front, DoorFactory: factory,
-		BaseTime: hexutil.Encode(bt[:])}
+	f := Front{Address: front, DoorFactory: factory, BaseTime: hexutil.Encode(bt[:])}
 	if s := os.Getenv("EFFICIENT_PROP_SOURCES"); s != "" {
 		f.ApprovedSources = strings.Split(s, ",")
 	}
 	if s := os.Getenv("EFFICIENT_PROP_IMPLEMENTATIONS"); s != "" {
 		f.Implementations = strings.Split(s, ",")
-	} else if impl := forkImplementation(front); impl != (common.Address{}) {
-		f.Implementations = []string{hexutil.Encode(impl[:])}
-	}
-	if s := os.Getenv("EFFICIENT_PROP_CREDIT_LISTINGS"); s != "" {
-		if err := json.Unmarshal([]byte(s), &f.CreditListings); err != nil {
-			panic("EFFICIENT_PROP_CREDIT_LISTINGS: " + err.Error())
-		}
-	}
-	if s := os.Getenv("EFFICIENT_PROP_LISTING_GAS"); s != "" {
-		if err := json.Unmarshal([]byte(s), &f.ListingGas); err != nil {
-			panic("EFFICIENT_PROP_LISTING_GAS: " + err.Error())
-		}
 	}
 	return f
 }
@@ -243,9 +222,8 @@ func forkImplementation(front string) common.Address {
 }
 
 // checkMeta checks the pool's meta against the chain: the door answers its front and listing, and, on a listing with
-// no credit mode, the front names the listing's pool (payPoolOf), the paid entry the declared gas was measured on. A
-// listing with a credit mode fills by the pull whatever payPoolOf answers (the adapter reads the mode), so its answer
-// is logged alone.
+// no credit mode, the front names the listing's pool (payPoolOf), the paid entry the declared gas was measured on. An
+// older front build names none for a listing with a credit mode, so there its answer is logged alone.
 func (f *forkRun) checkMeta(p entity.Pool, se StaticExtra) {
 	t := f.t
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})

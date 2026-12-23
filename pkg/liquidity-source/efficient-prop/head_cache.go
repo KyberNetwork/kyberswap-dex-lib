@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +17,7 @@ import (
 )
 
 // On a front read through /state a listing's refresh reads, at the chain's head, things that do not change while the
-// head stands (the door's view, the facts batch, the source binding, the controls and implementation words), and then
+// head stands (the door's view, the facts batch, the source binding, the implementation word), and then
 // samples the door under the state override of the answer for the head's next block. The cache holds, a listing, the
 // head-fixed reads under the head's hash and the priced result under the hash and the bytes of the listing's own
 // override, so a refresh at the same head asks the node for the override's calls alone, and one at the same head
@@ -38,7 +37,8 @@ type headID struct {
 
 // sharedHead is one front's head as last probed. Its lock is held through a probe, so the refreshes of the front's
 // listings that come together wait for one probe and read its answer, which nothing writes after. A probe that failed
-// is not kept: the next caller probes again.
+// is not kept: the next caller probes again. A probe has the /state read's time limit (stateTimeout), as that read is
+// held under a lock like it.
 type sharedHead struct {
 	mu   sync.Mutex
 	at   time.Time
@@ -63,6 +63,8 @@ func (t *PoolTracker) headProbe(ctx context.Context, f *Front) (id headID, ok bo
 	if age := t.now().Sub(s.at); s.held && age >= 0 && age < t.stateEvery {
 		return s.id, true
 	}
+	ctx, cancel := context.WithTimeout(ctx, t.stateTimeout(f))
+	defer cancel()
 	if id, ok = t.readHead0(ctx); ok && ctx.Err() == nil {
 		s.id, s.at, s.held = id, t.now(), true
 	}
@@ -174,11 +176,11 @@ func (f *builderFacts) hint() *factsHint {
 	return &factsHint{desk: f.at.View.Desk, wordIndex: f.at.View.WordIndex, ids: f.ids}
 }
 
-// probeFixed are the words probe reads beside its multicall that the head fixes: the listing's controls, the front's
-// implementation, and where asked the session word. quoted and session say which were asked.
+// probeFixed are the words probe reads beside its multicall that the head fixes: the front's implementation, and where
+// asked the session word. quoted and session say which were asked.
 type probeFixed struct {
 	quoted, session bool
-	ctl, impl, ses  hexutil.Bytes
+	impl, ses       hexutil.Bytes
 }
 
 // pricedOut is a refresh's result under one override: the pool's fields the refresh writes, and what the gate that
@@ -193,14 +195,16 @@ type pricedOut struct {
 }
 
 // headEntry is one listing's cache at one head. hint is the listing's binding as an earlier head's facts named it,
-// prev those facts, and next and guide what its last quoted refresh named for the next (nextAsk, sizeGuide), each
-// carried to the entry of the next head (listingCache.at).
+// prev those facts, next and guide what its last quoted refresh named for the next (nextAsk, sizeGuide), and refused
+// whether its pool refused it where a refresh last asked the pool (poolRefused), each carried to the entry of the next
+// head (listingCache.at).
 type headEntry struct {
-	id    headID
-	hint  *factsHint
-	prev  *builderFacts
-	next  *nextAsk
-	guide *sizeGuide
+	id      headID
+	hint    *factsHint
+	prev    *builderFacts
+	next    *nextAsk
+	guide   *sizeGuide
+	refused bool
 
 	mu       sync.Mutex
 	facts    *builderFacts
@@ -233,7 +237,7 @@ func (c *listingCache) at(door common.Address, id headID) *headEntry {
 	if old != nil {
 		e.hint = old.getHint()
 		old.mu.Lock()
-		e.prev, e.next, e.guide = old.facts, old.next, old.guide
+		e.prev, e.next, e.guide, e.refused = old.facts, old.next, old.guide, old.refused
 		if e.prev == nil {
 			e.prev = old.prev
 		}
@@ -394,6 +398,20 @@ func (e *headEntry) setPriced(key string, out *pricedOut) {
 	e.mu.Unlock()
 }
 
+// poolRefused is refuses, whether the listing's pool refuses it, where this refresh asked the pool (known), kept for one
+// that does not, as one no answer covers: there it is what was kept.
+func (e *headEntry) poolRefused(refuses, known bool) bool {
+	if e == nil {
+		return refuses
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if known {
+		e.refused = refuses
+	}
+	return e.refused
+}
+
 // overrideKey is the bytes of the listing's own override in a form that names it whole: its target block's number and
 // second (and its BEP-706 sub-second and precompile mode where set), and each account with its balance, nonce and slots
 // in order. "none" where the head is read with no override.
@@ -410,7 +428,7 @@ func overrideKey(o override) string {
 	for a := range o.state.Overrides {
 		accounts = append(accounts, a)
 	}
-	slices.SortFunc(accounts, func(x, y common.Address) int { return strings.Compare(x.Hex(), y.Hex()) })
+	slices.SortFunc(accounts, common.Address.Cmp)
 	for _, a := range accounts {
 		acct := o.state.Overrides[a]
 		writeAccount(&b, a, acct)
@@ -424,7 +442,7 @@ func writeAccount(b *strings.Builder, a common.Address, acct gethclient.Override
 	for s := range acct.StateDiff {
 		slots = append(slots, s)
 	}
-	sort.Slice(slots, func(i, j int) bool { return slots[i].Hex() < slots[j].Hex() })
+	slices.SortFunc(slots, common.Hash.Cmp)
 	for _, s := range slots {
 		fmt.Fprintf(b, ",%s=%s", s.Hex(), acct.StateDiff[s].Hex())
 	}
