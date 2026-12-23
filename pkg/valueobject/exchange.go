@@ -140,6 +140,7 @@ const (
 	ExchangeFeltir                      = "feltir"
 	ExchangeFermi                       = "fermi"
 	ExchangeFermiProp                   = "fermi-prop"
+	ExchangeFirstIntentProp             = "firstintent-prop"
 	ExchangeFlap                        = "flap"
 	ExchangeFlowstateC1                 = "flowstate-c1"
 	ExchangeFxSave                      = "fxsave"
@@ -555,6 +556,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeSyntropiaProp:      {},
 	ExchangeBoltProp:           {},
 	ExchangeEfficientProp:      {},
+	ExchangeFirstIntentProp:    {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {

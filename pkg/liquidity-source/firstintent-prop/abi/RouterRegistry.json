@@ -1,0 +1,31 @@
+[
+  {
+    "type": "function",
+    "name": "getFeature",
+    "inputs": [
+      {
+        "name": "featureId",
+        "type": "uint128"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "previous",
+        "type": "address"
+      },
+      {
+        "name": "current",
+        "type": "address"
+      },
+      {
+        "name": "next",
+        "type": "address"
+      },
+      {
+        "name": "paused",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  }
+]

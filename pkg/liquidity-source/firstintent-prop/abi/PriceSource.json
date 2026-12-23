@@ -1,0 +1,149 @@
+[
+  {
+    "type": "function",
+    "name": "pairs",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address[]"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "priceOf",
+    "inputs": [
+      {
+        "name": "pair",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "components": [
+          {
+            "name": "mid",
+            "type": "uint128"
+          },
+          {
+            "name": "version",
+            "type": "uint64"
+          },
+          {
+            "name": "writtenAt",
+            "type": "uint40"
+          },
+          {
+            "name": "ttl",
+            "type": "uint8"
+          },
+          {
+            "name": "widen",
+            "type": "uint16"
+          },
+          {
+            "name": "bids",
+            "type": "tuple[4]",
+            "components": [
+              {
+                "name": "offset",
+                "type": "uint16"
+              },
+              {
+                "name": "lots",
+                "type": "uint48"
+              }
+            ]
+          },
+          {
+            "name": "asks",
+            "type": "tuple[4]",
+            "components": [
+              {
+                "name": "offset",
+                "type": "uint16"
+              },
+              {
+                "name": "lots",
+                "type": "uint48"
+              }
+            ]
+          },
+          {
+            "name": "seenBid",
+            "type": "uint128"
+          },
+          {
+            "name": "seenAsk",
+            "type": "uint128"
+          },
+          {
+            "name": "live",
+            "type": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "event",
+    "name": "PairDelisted",
+    "inputs": [
+      {
+        "name": "pair",
+        "type": "address",
+        "indexed": true
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PairListed",
+    "inputs": [
+      {
+        "name": "pair",
+        "type": "address",
+        "indexed": true
+      },
+      {
+        "name": "token0",
+        "type": "address",
+        "indexed": true
+      },
+      {
+        "name": "token1",
+        "type": "address",
+        "indexed": true
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PriceWritten",
+    "inputs": [
+      {
+        "name": "pair",
+        "type": "address",
+        "indexed": true
+      },
+      {
+        "name": "version",
+        "type": "uint64",
+        "indexed": true
+      },
+      {
+        "name": "writer",
+        "type": "address",
+        "indexed": true
+      }
+    ],
+    "anonymous": false
+  }
+]
