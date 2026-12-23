@@ -17,13 +17,14 @@ const (
 	// ones beside it (Front.PoolCodeVersions).
 	poolCodeVersionCurrent uint32 = 5
 
-	// A fill is charged one of two fixed figures, the same on every pool and chain (README, Execution and gas): each
-	// the least first fill in a fresh block measured of its class, on Ethereum and BNB Chain: what the fill adds to its
-	// transaction's receipt, so no quote is charged above what such a fill costs. gasCustody is a fill the pool pays
-	// from its own tokens, gasRoute one through its lender. gasLimitRoute is a gas limit for a listing that may route: the dearest
-	// route measured (2,315,263 before refunds) and half of it, rounded up to 50,000.
-	gasCustody    int64 = 117_323
-	gasRoute      int64 = 498_340
+	// A fill is charged one of two fixed figures, the same on every pool and chain (README, Execution and gas): each is
+	// set under the least first fill in a fresh block measured of its class, on Ethereum and BNB Chain, so a slightly
+	// cheaper build of the front or the pool needs no change here. What is measured is what the fill adds to its
+	// transaction's receipt. gasCustody is a fill the pool pays from its own tokens, gasRoute one through its lender.
+	// gasLimitRoute is a gas limit for a listing that may route: the dearest route measured (2,315,263 before refunds)
+	// and half of it, rounded up to 50,000.
+	gasCustody    int64 = 112_000
+	gasRoute      int64 = 440_000
 	gasLimitRoute int64 = 3_500_000
 
 	// maxAge bounds quoting a sampled ladder, beside its word's end (Extra.ValidUntil). A listing's operator re-posts

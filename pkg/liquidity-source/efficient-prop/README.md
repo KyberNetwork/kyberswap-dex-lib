@@ -259,20 +259,25 @@ Two execution routes are supported, selected per listing at refresh time:
 Quotes come from the door's `quote`, which answers the gross output the front's fill pays.
 
 **Gas.** A quote carries one of two fixed figures, whatever its pool, pair, lender, price source or chain, so a new one
-asks for no figure of its own: 117,323 for a fill the pool pays from its own tokens, 498,340 for one through its lender
-(a credit route). Each is the least first fill in a fresh block measured of its class, so that no quote is charged above
-what such a fill costs, and a fill can cost more: up to 70,375 more from the pool's own tokens, 154,780 through Morpho
-Blue and 1,747,923 through Venus.
+asks for no figure of its own: 112,000 for a fill the pool pays from its own tokens, 440,000 for one through its lender
+(a credit route). Each figure is set under the least first fill in a fresh block measured of its class, 112,523 and
+443,192, so a slightly cheaper build of the front or the pool needs no change here. A fill can cost more: up to 75,698
+more from the pool's own tokens, 213,120 through Morpho Blue and 1,806,263 through Venus.
 
 - **What was measured** (`gas_test.go` holds the extremes): what a fill adds to its transaction's receipt, that is the
   adapter call frame's gas less the refund the fill earns through Kyber's executor, which keeps one base unit of each
-  token it has routed; the first fill of its pool and of its lender in the block, on forks of Ethereum (blocks 26685400
-  and 26685860, wstETH/WETH on Morpho Blue) and of BNB Chain (block 140838285, USDT/USDC on Venus). A route after
-  another that touched its lender in the same block can cost less (461,167 on Morpho Blue), and so can a routed size the
-  pool pays from its own tokens, which the front routes only where the pool's cheap fill is shut or capped for it. No
-  fill was measured on
-  Base, Arbitrum One or Robinhood Chain: in the contracts' own tests the same kind of fill costs 7,000 to 8,000 more gas
-  on the build those chains run.
+  token it has routed; the first fill of its pool and of its lender in the block, to a receiver that holds some of the
+  token already, on forks of Ethereum (blocks 26685400 and 26685860, wstETH/WETH on Morpho Blue) and of BNB Chain (block
+  140838285, USDT/USDC on Venus). They are to be measured again when the front's or the pool's code changes. No fill was
+  measured on Base, Arbitrum One or Robinhood Chain: in the contracts' own tests the same kind of fill costs 7,000 to
+  8,000 more gas on the build those chains run.
+- **The least fills.** From the pool's own tokens, 112,523: a listing with no credit mode, on a stored price, a fill
+  that takes all the pool holds of the output. Through Morpho Blue, 443,192: a pool that owes nothing, a fill that takes
+  all its collateral back, which the lender pays to the taker itself. Through Venus, 1,355,579: a pool that owes nothing
+  and can borrow in one direction only, a fill that takes all its collateral back.
+- **What can cost less than its figure.** A route after another that touched its lender in the same block, 413,324 on
+  Morpho Blue; and a routed size the pool pays from its own tokens, 276,367, which the front routes only where the
+  pool's cheap fill is switched off.
 - **What a figure leaves out.** Safety hooks: with one to three of them a fill from the pool's own tokens cost 295,458
   to 530,131, and with three a route through Morpho Blue 608,418 to 823,030. A fee door: 50,124 to 50,396 more, on
   either kind of fill.
