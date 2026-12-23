@@ -10,15 +10,20 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -924,6 +929,44 @@ func TestBuilderFailedHeadProbeIsNotShared(t *testing.T) {
 	assert.Equal(t, uint64(1234), id.number.Uint64())
 	_, _ = tr.headProbe(context.Background(), f)
 	assert.Equal(t, 3, n.requestCounts()["eth_getBlockByNumber"], "two failures and one probe, the last shared")
+}
+
+// roundTrips sends a client's requests through itself.
+type roundTrips func(*http.Request) (*http.Response, error)
+
+func (f roundTrips) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The node reads made under a lock others wait at, a front's head probe and the event parser's learning, end by a time
+// limit of their own, whatever their caller's.
+func TestNodeReadsUnderALockHaveATimeLimit(t *testing.T) {
+	chain := ethChain()
+	n := builderNode(t, chain, 1234)
+	var limits []time.Duration
+	c, err := rpc.DialOptions(context.Background(), n.URL, rpc.WithHTTPClient(&http.Client{
+		Transport: roundTrips(func(r *http.Request) (*http.Response, error) {
+			until, ok := r.Context().Deadline()
+			assert.True(t, ok, "a node read with no time limit")
+			limits = append(limits, time.Until(until))
+			return http.DefaultTransport.RoundTrip(r)
+		})}))
+	require.NoError(t, err)
+	client := ethrpc.NewWithClient(ethclient.NewClient(c)).SetMulticallContract(multicall3)
+	cfg := ethConfig("http://127.0.0.1:1")
+	tr := ethTracker(t, n, cfg, time.Now())
+	tr.ethrpcClient = client
+	f := &cfg.Fronts[0]
+	_, ok := tr.headProbe(context.Background(), f)
+	require.True(t, ok)
+	require.Len(t, limits, 1)
+	assert.LessOrEqual(t, limits[0], tr.stateTimeout(f))
+
+	limits = nil
+	fill := types.Log{Address: testCellA, Topics: []common.Hash{topicLaneFill}}
+	got, err := NewPoolFactory(cfg, client).Decode(context.Background(), []types.Log{fill})
+	require.NoError(t, err)
+	assert.NotEmpty(t, got)
+	require.NotEmpty(t, limits)
+	assert.LessOrEqual(t, slices.Max(limits), relearnTimeout)
 }
 
 // A listing not quoted for a standing reason (its desk not approved) is idle: its state says so and its next refresh

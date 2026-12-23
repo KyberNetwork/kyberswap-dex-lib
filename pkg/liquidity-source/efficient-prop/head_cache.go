@@ -37,7 +37,8 @@ type headID struct {
 
 // sharedHead is one front's head as last probed. Its lock is held through a probe, so the refreshes of the front's
 // listings that come together wait for one probe and read its answer, which nothing writes after. A probe that failed
-// is not kept: the next caller probes again.
+// is not kept: the next caller probes again. A probe has the /state read's time limit (stateTimeout), as that read is
+// held under a lock like it.
 type sharedHead struct {
 	mu   sync.Mutex
 	at   time.Time
@@ -62,6 +63,8 @@ func (t *PoolTracker) headProbe(ctx context.Context, f *Front) (id headID, ok bo
 	if age := t.now().Sub(s.at); s.held && age >= 0 && age < t.stateEvery {
 		return s.id, true
 	}
+	ctx, cancel := context.WithTimeout(ctx, t.stateTimeout(f))
+	defer cancel()
 	if id, ok = t.readHead0(ctx); ok && ctx.Err() == nil {
 		s.id, s.at, s.held = id, t.now(), true
 	}

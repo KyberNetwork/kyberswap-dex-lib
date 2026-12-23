@@ -167,6 +167,10 @@ const relearnAfter = 10 * time.Second
 // asked again at each log that follows.
 const relearnRetry = time.Second
 
+// relearnTimeout is the longest a learning's node reads take together: it holds the parser's lock, at which every log
+// that asks what the parser learned waits.
+const relearnTimeout = 5 * time.Second
+
 var (
 	topicDeskPush = cellABI.Events["DeskPush"].ID
 	topicLaneFill = cellABI.Events["LaneFill"].ID
@@ -437,6 +441,8 @@ func (p *EventParser) relearn(ctx context.Context) {
 	if time.Now().Before(p.retryAt) {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, relearnTimeout)
+	defer cancel()
 	l, err := p.learn(ctx)
 	if err != nil {
 		p.retryAt = time.Now().Add(relearnRetry)
