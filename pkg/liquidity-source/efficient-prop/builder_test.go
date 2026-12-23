@@ -275,11 +275,12 @@ func TestBuilderSamplesTheDoorUnderTheTargetBlocksState(t *testing.T) {
 	assert.Zero(t, e.Allowance, "the allowance is taken off validUntil already")
 	assert.Equal(t, target*1000, e.ValidUntilMs, "the end of the state, the target block's time in ms")
 	assert.Equal(t, uint64(1000), e.AllowanceMs, "the config's allowance (1 s on a builder front) in ms")
-	// route finding quotes a fill until the target block's time less the allowance, to the millisecond
+	// route finding quotes it until ten seconds past the target block's time, less the allowance, to the millisecond:
+	// a route built on it lands in a later block, on the maker's word there
 	sim, simErr := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, simErr)
-	assert.True(t, sim.validAtMs(target*1000-1000), "at the target time less the allowance")
-	assert.False(t, sim.validAtMs(target*1000-1000+1), "a millisecond after")
+	assert.True(t, sim.validAtMs(target*1000+9_000), "ten seconds past the target time, less the allowance")
+	assert.False(t, sim.validAtMs(target*1000+9_001), "a millisecond after")
 	assert.Equal(t, entity.PoolReserves{"9000000000000000000", "40000000000"}, got.Reserves)
 	l := chain.listings[1]
 	for dir := range 2 {
@@ -536,8 +537,8 @@ func TestBuilderCarriedBlockRefusalsAndGaps(t *testing.T) {
 	}
 }
 
-// A new map version, a higher target block, is picked up by the next refresh, which the tracker asks for at the
-// earlier of the state's validUntil and a second from now; a state with no ladder a second from now.
+// A new map version, a higher target block, is picked up by the next refresh, which the tracker asks for a second after
+// the state's read, with a ladder or none, before its block or after it.
 func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
@@ -556,8 +557,7 @@ func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
 		return next
 	}
 	assert.Equal(t, int64(target-4), at(target-5), "a second from its read")
-	assert.Equal(t, int64(target-1), at(target-1), "no later than validUntil")
-	assert.Equal(t, int64(target+3), at(target+3), "read past its validUntil: at once")
+	assert.Equal(t, int64(target+4), at(target+3), "the same past its block")
 	st.set(slot, 1235, nil)
 	assert.Equal(t, int64(target+8), at(target+7), "no ladder: a second from its read")
 

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -188,7 +189,8 @@ func msCalls(n *node) int {
 // On BNB Chain a /state answer's slot is its block number, and names no second: the target block, the head's next, is
 // at the head's milliseconds (the node's milliTimestamp) plus one 450 ms block. The refresh samples the door there,
 // at that block's second, and a second later too, a block that comes late, each size keeping its lower output. The
-// state is valid to the target block's time in ms, and route finding stops 100 ms before it (BNB Chain's allowance).
+// state holds the target block's time in ms, and route finding quotes it for ten seconds more, less 100 ms (BNB Chain's
+// allowance): a route search works on a state some seconds old, by when BNB Chain is many blocks on.
 func TestBNBSamplesTheTargetBlockAtTheHeadsMillisecondsPlusOneBlock(t *testing.T) {
 	chain := bnbChain()
 	// the head's second is five after the wall clock's, so the state's end less the allowance, now+1.050, comes 5.051
@@ -216,8 +218,8 @@ func TestBNBSamplesTheTargetBlockAtTheHeadsMillisecondsPlusOneBlock(t *testing.T
 	assert.Equal(t, uint64(100_000_000), e.TipCapWei)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	assert.True(t, sim.validAtMs(targetMs-100), "until 100 ms before the target block")
-	assert.False(t, sim.validAtMs(targetMs-99))
+	assert.True(t, sim.validAtMs(targetMs+9_900), "ten seconds past the target block, less the allowance")
+	assert.False(t, sim.validAtMs(targetMs+9_901))
 
 	seconds := map[uint64]int{}
 	for _, q := range quotesAfter(n, before) {
@@ -903,31 +905,31 @@ func TestBNBHeadMillisecondsOutsideItsSecondAreNotRead(t *testing.T) {
 	assert.Equal(t, now*1000+450, e.ValidUntilMs)
 }
 
-// A state read after its window is over (the /state answer came too late for the allowance) is logged, once a minute
-// at most a front; one read in time is not.
-func TestBNBLogsAStateWhoseWindowIsOver(t *testing.T) {
-	chain := bnbChain()
-	now := uint64(time.Now().Unix())
-	n := bnbNode(t, chain, 1234, now*1000+100, true, nil) // the target block at now.550
-	st := newStateServer(t)
-	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := bnbConfig(st.URL)
-	p := ethListed(t, n, cfg)
+// A route search works on a state some seconds old, by when BNB Chain is many blocks on: the state read at a head is
+// quoted for the ten seconds after it, though its own block came 450 ms after the head, and no longer.
+func TestBNBQuotesAStateSecondsOld(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		atMs   uint64
-		overMs []uint64
-	}{{"in time", now*1000 + 300, nil}, {"over by 150 ms", now*1000 + 600, []uint64{150}}} {
-		tr := ethTracker(t, n, cfg, time.UnixMilli(int64(c.atMs)))
-		var got []uint64
-		tr.windowWarn = func(_ string, overMs uint64) { got = append(got, overMs) }
-		_, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		ageMs  uint64
+		quoted bool
+	}{{500, true}, {2_100, true}, {4_000, true}, {7_300, true}, {11_000, false}} {
+		headMs := uint64(time.Now().UnixMilli()) - c.ageMs
+		n := bnbNode(t, bnbChain(), 1234, headMs, true, nil)
+		st := newStateServer(t)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := bnbConfig(st.URL)
+		got, err := ethTracker(t, n, cfg, time.UnixMilli(int64(headMs+100))).GetNewPoolState(context.Background(),
+			ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
-		assert.Equal(t, c.overMs, got, c.name)
-		tr.warnEmptyWindow(cfg.Fronts[0].Address, 1)
-		if c.overMs != nil {
-			assert.Len(t, got, 1, "%s: once a minute at most", c.name)
+		ladder0 := extraOf(t, got).Ladders[0]
+		require.NotEmpty(t, ladder0)
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
+		if !c.quoted {
+			assert.ErrorIs(t, err, ladder.ErrStale, "%d ms", c.ageMs)
+			continue
 		}
+		require.NoError(t, err, "%d ms", c.ageMs)
+		_, err = calc(sim, got.Tokens[0].Address, got.Tokens[1].Address, ladder0[0][0].ToBig(), nil)
+		assert.NoError(t, err, "%d ms", c.ageMs)
 	}
 }
 
