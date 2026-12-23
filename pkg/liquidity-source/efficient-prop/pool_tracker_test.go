@@ -194,6 +194,18 @@ func TestTrackerDarkSide(t *testing.T) {
 	assert.Equal(t, entity.PoolReserves{"0", "40000000000"}, p.Reserves)
 }
 
+// A listing with no credit mode has no route, so its reserve stays what its pool holds where its ladder's top is more:
+// a size past it is refused, as on a token whose balance fell under what the pool counts.
+func TestTrackerReserveOfAPlainListingIsItsPoolsBalance(t *testing.T) {
+	chain := trackedChain()
+	chain.balances[[2]common.Address{testUSDC, testPoolA}] = big.NewInt(1_000e6)
+	n := chain.node(t, 1234)
+	p := track(t, n, listed(t, n))
+	run := extraOf(t, p).Ladders[0]
+	require.Greater(t, run[len(run)-1][1].Uint64(), uint64(1_000e6))
+	assert.Equal(t, "1000000000", p.Reserves[1])
+}
+
 // A listing of credit mode 3 is not quoted, and not sampled: a WORD listing, and a PRINT listing.
 func TestTrackerSkipsAListingThatAlwaysRoutes(t *testing.T) {
 	for _, kind := range []string{"WORD", "PRINT"} {

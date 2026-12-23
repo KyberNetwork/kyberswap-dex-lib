@@ -606,11 +606,14 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 	p.Extra = string(extraBytes)
-	// a direction with no ladder pays nothing: its output side is no liquidity
+	// a side's liquidity is the pool's balance of the token it pays, or on a credit listing its ladder's top where that
+	// is more, which its route pays. A direction with no ladder pays nothing: its output side is no liquidity
 	p.Reserves = entity.PoolReserves{reserves[0].String(), reserves[1].String()}
 	for dir, l := range extra.ladders() {
 		if len(l) == 0 {
 			p.Reserves[1-dir] = "0"
+		} else if top := l[len(l)-1][1].ToBig(); extra.Credit != nil && top.Cmp(reserves[1-dir]) > 0 {
+			p.Reserves[1-dir] = top.String()
 		}
 	}
 	p.BlockNumber = block.Uint64()

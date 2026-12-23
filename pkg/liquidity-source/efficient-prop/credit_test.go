@@ -61,8 +61,8 @@ func creditTrack(t *testing.T, chain *fakeChain, carry bool) (entity.Pool, *node
 // A listing with a credit mode asks for no setting. Each sampled size is
 // classed by the front's plan, asked beside the door's quote in the target block (PLAN_ONLY, the door the taker): the
 // ladder pays the door's answer at every point, custody points first, then routed ones, and the step between is
-// marked. The ladders ride in the state's credit data alone, so a simulator that predates it quotes nothing, and the
-// pool's reserves are its balances: a route pays past them.
+// marked. The ladders ride in the state's credit data alone, so a simulator that predates it quotes nothing. A side's
+// reserve is the pool's balance, or its ladder's top where a route pays past that.
 func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	chain := creditChain()
 	got, n, target := creditTrack(t, chain, false)
@@ -88,7 +88,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	assert.Equal(t, bothClasses, e.Credit.Gas)
 	top := bid[len(bid)-1][1].ToBig()
 	assert.Greater(t, top.Cmp(big.NewInt(7_000e6)), 0, "the route pays past the pool's balance")
-	assert.Equal(t, entity.PoolReserves{"9000000000000000000", "7000000000"}, got.Reserves, "the pool's balances")
+	assert.Equal(t, entity.PoolReserves{"9000000000000000000", top.String()}, got.Reserves, "the pool's balance, and the route's top")
 
 	// every plan read ran in the target block, at PLAN_ONLY and no tip, the door the taker
 	plans := 0
@@ -687,9 +687,8 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 	}
 }
 
-// Where its pool holds none of the token a side pays, a credit listing's side is routed whole and the plain sweep alone
-// samples it. Its ladder climbs to within a step of what its lender funds and stays there: no refresh loses the size
-// the one before it found.
+// Where its pool holds none of the token a side pays, a credit listing's side is routed whole. Its ladder climbs to
+// within a step of what its lender funds and stays there: no refresh loses the size the one before it found.
 func TestCreditSideOfAnEmptyPoolKeepsItsTop(t *testing.T) {
 	for _, reach := range []int64{959e15, 12e17, 31e17} {
 		chain := trackedChain()
@@ -707,7 +706,9 @@ func TestCreditSideOfAnEmptyPoolKeepsItsTop(t *testing.T) {
 			require.NotNil(t, credit)
 			require.NotEmpty(t, credit.Ladders[0])
 			assert.Zero(t, credit.From[0], "every size is routed")
-			tops = append(tops, credit.Ladders[0][len(credit.Ladders[0])-1][0].Uint64())
+			top := credit.Ladders[0][len(credit.Ladders[0])-1]
+			tops = append(tops, top[0].Uint64())
+			assert.Equal(t, top[1].Dec(), p.Reserves[1], "the side's liquidity is what its lender pays: the pool holds none")
 		}
 		assert.IsNonDecreasing(t, tops, "a reach of %d", reach)
 		assert.Greater(t, tops[len(tops)-1], uint64(reach/5*4), "a reach of %d", reach)

@@ -372,6 +372,9 @@ How a size is classed and quoted:
   pays the pool's balance and 1/256 over it. Where the front routes a size the balance would pay (a bucket, a cap or a
   fee owed ends the part sooner), the sizes are about the middle of the two points, and the gap halves at each refresh,
   down to about 0.8 %. A side that ends where its lender does is also asked its last top, and 5/4 and 3/2 of it.
+- The state's reserve of a token is what the pool holds of it, or the top of the ladder that pays it where that is more,
+  so a pool that holds none of a token it may borrow still shows what it can pay. It is 0 where no ladder pays the
+  token.
 - A route borrows or repays, which moves what every listing of the pool fills: a route is quoted only on a pool no
   fill of the route has touched, and once taken no listing of that pool is quoted again in that route.
 - The route reads state the sample cannot pin (the lending venue's rate, a feed update). A fill that meets a change

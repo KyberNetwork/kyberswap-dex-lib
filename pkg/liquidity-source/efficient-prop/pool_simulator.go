@@ -19,7 +19,8 @@ type PoolSimulator struct {
 	pool.Pool
 
 	curves [2]curve
-	// custody is what the listing's pool holds of each token: it pays every listing of that pool.
+	// custody is the state's reserve of each token: what the listing's pool holds, which pays every listing of that
+	// pool, or on a listing with a credit mode what its ladder pays, where that is more.
 	custody [2]uint256.Int
 	// filled marks a direction that took a fill in this route: it takes no other. The fill moved the side's board by
 	// its output, rounded up to a board unit of the output token, which can carry a later fill past a level's end or
