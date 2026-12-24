@@ -1,8 +1,6 @@
 package btrprop
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -37,13 +35,13 @@ type rpcHookSlotResult struct {
 
 // rpcVenueStatus mirrors the hook's venueStatus return values.
 type rpcVenueStatus struct {
-	Invested        *big.Int `abi:"invested"`
-	Nav             *big.Int `abi:"nav"`
-	Cash            *big.Int `abi:"cash"`
-	Total           *big.Int `abi:"total"`
-	WithdrawableNow *big.Int `abi:"withdrawableNow"`
-	PendingRecall   *big.Int `abi:"pendingRecall"`
-	Distressed      bool     `abi:"distressed"`
+	Invested        *uint256.Int `abi:"invested"`
+	Nav             *uint256.Int `abi:"nav"`
+	Cash            *uint256.Int `abi:"cash"`
+	Total           *uint256.Int `abi:"total"`
+	WithdrawableNow *uint256.Int `abi:"withdrawableNow"`
+	PendingRecall   *uint256.Int `abi:"pendingRecall"`
+	Distressed      bool         `abi:"distressed"`
 }
 
 // hookReads is one leg's hook reads of a refresh.
@@ -51,7 +49,7 @@ type hookReads struct {
 	slot   rpcHookSlotResult
 	slotOK bool
 
-	invested   *big.Int
+	invested   *uint256.Int
 	investedOK bool
 
 	status   rpcVenueStatus
@@ -94,29 +92,25 @@ func (h *hookReads) recall() recall {
 		h.status.Distressed || h.marketOK {
 		return r
 	}
-	var inv, w uint256.Int
-	if inv.SetFromBig(h.invested) || w.SetFromBig(h.status.WithdrawableNow) {
-		return r
+	r.Room, r.Gas = *h.invested, h.recallGas()
+	if h.status.WithdrawableNow.Lt(&r.Room) {
+		r.Room = *h.status.WithdrawableNow
 	}
-	if w.Lt(&inv) {
-		inv.Set(&w)
-	}
-	r.Room, r.Gas = inv, h.recallGas()
 	return r
 }
 
 // roomWithRecall is the most the pool can pay out of a token in one swap: liquid cash plus the
 // hook's recall, less the asset's minLiquidity floor. Without recall it is liquidRoom.
-func roomWithRecall(liquid *big.Int, a *rpcAsset, rec *uint256.Int) *uint256.Int {
-	var liq, floor, sum uint256.Int
-	if liquid == nil || a == nil || a.MinLiquidity == nil || liq.SetFromBig(liquid) || floor.SetFromBig(a.MinLiquidity) {
+func roomWithRecall(liquid *uint256.Int, a *rpcAsset, rec *uint256.Int) *uint256.Int {
+	var sum uint256.Int
+	if liquid == nil || a == nil || a.MinLiquidity == nil {
 		return nil
 	}
-	if _, over := sum.AddOverflow(&liq, rec); over {
+	if _, over := sum.AddOverflow(liquid, rec); over {
 		return nil
 	}
-	if !sum.Gt(&floor) {
+	if !sum.Gt(a.MinLiquidity) {
 		return new(uint256.Int)
 	}
-	return sum.Sub(&sum, &floor)
+	return sum.Sub(&sum, a.MinLiquidity)
 }

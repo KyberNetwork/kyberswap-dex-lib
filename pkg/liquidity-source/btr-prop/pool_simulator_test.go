@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -51,7 +52,7 @@ func newSimGate(t *testing.T, flags uint16, gateOK bool, ladder []Point) *PoolSi
 }
 
 func calc(sim *PoolSimulator, in int64) (*big.Int, error) {
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(in)}, TokenOut: wmon,
 	})
 	if err != nil {
@@ -160,7 +161,7 @@ func TestCalcAmountOutBounds(t *testing.T) {
 	require.Equal(t, ErrBTRNoFill, err)
 
 	// The reverse pair has no ladder.
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wmon, Amount: big.NewInt(1000)}, TokenOut: usdc,
 	})
 	require.Equal(t, ErrBTRNoRoute, err)
@@ -177,7 +178,7 @@ func TestUpdateBalanceContinuesCurve(t *testing.T) {
 	require.NoError(t, err)
 
 	cloned := sim.CloneState().(*PoolSimulator)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: usdc, Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: wmon, Amount: first},
 	})
@@ -246,7 +247,7 @@ func TestUpdateBalanceSharesOutputToken(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	quoteBC := func(s *PoolSimulator) string {
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: wmon, Amount: big.NewInt(100)}, TokenOut: c,
 		})
 		require.NoError(t, err)
@@ -254,7 +255,7 @@ func TestUpdateBalanceSharesOutputToken(t *testing.T) {
 	}
 	require.Equal(t, "200", quoteBC(sim)) // below the first sample: min(1000-ceil(400*900/500)=280, 1000*100/500=200)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: usdc, Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: c, Amount: big.NewInt(990)},
 	})
@@ -334,7 +335,7 @@ func TestGasByRouteLength(t *testing.T) {
 		Reserves: entity.PoolReserves{"1000000", "1000000"},
 	}})
 	require.NoError(t, err)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1500)}, TokenOut: wmon,
 	})
 	require.NoError(t, err)
@@ -357,7 +358,7 @@ func TestCalcAmountOutZeroOutputReserve(t *testing.T) {
 	sim := newSim(t, SwapEnabledBit, pts(1000, 999))
 	_, err := calc(sim, 100)
 	require.NoError(t, err)
-	sim.Info.Reserves[1] = new(big.Int)
+	sim.Info.Reserves[1].Clear()
 	require.NotNil(t, sim.ladders[1], "ladder kept")
 	_, err = calc(sim, 100)
 	require.Equal(t, ErrBTRGated, err)
@@ -435,7 +436,7 @@ func TestUpdateBalanceContinuesCurveUnderHaircut(t *testing.T) {
 		whole, err := calc(sim, 2_000_000)
 		require.NoError(t, err)
 		cloned := sim.CloneState().(*PoolSimulator)
-		cloned.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)},
 			TokenAmountOut: pool.TokenAmount{Token: wmon, Amount: first},
 		})
@@ -466,7 +467,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_500_000)}, TokenOut: wmon}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := sim.CalcAmountOut(params); err != nil {
+		if _, err := (testutil.LegacySim{IPoolSim: sim}).CalcAmountOut(params); err != nil {
 			b.Fatal(err)
 		}
 	}
