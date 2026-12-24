@@ -2,7 +2,7 @@ package gblin
 
 import (
 	"fmt"
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -11,14 +11,13 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator prices GBLIN mints purely from tracked state.
 // Token order: Info.Tokens[0] = WETH, Info.Tokens[1] = GBLIN (the vault). Only WETH -> GBLIN is served: the vault
 // has no exact-output mint, and a redemption pays out the whole basket in kind, which is not a single-token swap.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra Extra
 	lens  string
 	gas   int64
@@ -44,32 +43,21 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
-	tokens := make([]string, 2)
-	reserves := make([]*big.Int, 2)
-	for i, token := range entityPool.Tokens {
-		tokens[i] = strings.ToLower(token.Address)
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
-		if reserves[i] == nil {
-			reserves[i] = new(big.Int)
-		}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:   sim,
 		extra: extra,
 		lens:  static.Lens,
 		gas:   defaultMintGas,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn, indexOut := p.GetTokenIndex(params.TokenAmountIn.Token), p.GetTokenIndex(params.TokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
@@ -77,22 +65,18 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if indexIn != 0 {
 		return nil, ErrUnsupportedSwap
 	}
-	if params.TokenAmountIn.Amount == nil {
-		return nil, ErrInvalidAmountIn
-	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn.IsZero() {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
-	info, fee, err := p.mint(amountIn)
+	info, err := p.mint(amountIn)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: info.SharesOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *info.SharesOut},
 		Gas:            p.gas,
 		SwapInfo:       info,
 	}, nil
@@ -100,19 +84,19 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 // mint replicates GBLIN._mintGBLIN: the management fee is accrued first, then the deposit is priced on the NAV
 // before it, with both fees taken off the input and the protocol fee minted as shares at the same price.
-func (p *PoolSimulator) mint(amountIn *uint256.Int) (SwapInfo, *uint256.Int, error) {
+func (p *PoolSimulator) mint(amountIn *uint256.Int) (SwapInfo, error) {
 	e := &p.extra
 	if e.Supply == nil || e.NavEth == nil || e.MinDeposit == nil {
-		return SwapInfo{}, nil, ErrStateUnavailable
+		return SwapInfo{}, ErrStateUnavailable
 	}
 	if !e.NavReliable {
-		return SwapInfo{}, nil, ErrNavUnreliable
+		return SwapInfo{}, ErrNavUnreliable
 	}
 	if !e.SequencerUp {
-		return SwapInfo{}, nil, ErrSequencerDown
+		return SwapInfo{}, ErrSequencerDown
 	}
 	if amountIn.Lt(e.MinDeposit) {
-		return SwapInfo{}, nil, ErrDepositTooSmall
+		return SwapInfo{}, ErrDepositTooSmall
 	}
 
 	var accrued uint256.Int
@@ -133,7 +117,7 @@ func (p *PoolSimulator) mint(amountIn *uint256.Int) (SwapInfo, *uint256.Int, err
 	big256.MulDivDown(&stabilityFee, amountIn, uint256.NewInt(e.StabilityFeeBps), bps)
 	fee.Add(&protocolFee, &stabilityFee)
 	if fee.Gt(amountIn) {
-		return SwapInfo{}, nil, ErrFeeExceedsAmountIn
+		return SwapInfo{}, ErrFeeExceedsAmountIn
 	}
 	net.Sub(amountIn, &fee)
 
@@ -141,28 +125,25 @@ func (p *PoolSimulator) mint(amountIn *uint256.Int) (SwapInfo, *uint256.Int, err
 	big256.MulDivDown(out, &net, &supply, &assets)
 	big256.MulDivDown(feeShares, &protocolFee, &supply, &assets)
 	if out.IsZero() {
-		return SwapInfo{}, nil, ErrZeroAmountOut
+		return SwapInfo{}, ErrZeroAmountOut
 	}
 
 	return SwapInfo{
 		AccruedShares: new(uint256.Int).Set(&accrued),
 		SharesOut:     out,
 		FeeShares:     feeShares,
-	}, new(uint256.Int).Set(&fee), nil
+	}, nil
 }
 
-// UpdateBalance applies a mint to the tracked state: the accrued management fee, the minted shares and the fee
+// UpdateState applies a mint to the tracked state: the accrued management fee, the minted shares and the fee
 // shares join the supply, and the whole deposit joins the NAV (the stability fee stays in the vault, the protocol
 // fee is paid in shares).
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
-	if !ok || info.SharesOut == nil || params.TokenAmountIn.Amount == nil {
+	if !ok || info.SharesOut == nil {
 		return
 	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return
-	}
+	amountIn := &params.TokenAmountIn.Amount
 
 	e := &p.extra
 	supply := new(uint256.Int).Add(e.Supply, info.AccruedShares)
@@ -172,15 +153,12 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	e.NavEth = new(uint256.Int).Add(e.NavEth, amountIn)
 	e.LastAccrual = e.Timestamp
 
-	p.Info.Reserves = []*big.Int{e.NavEth.ToBig(), e.Supply.ToBig()}
+	p.Info.Reserves = []uint256.Int{*e.NavEth, *e.Supply}
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
-	cloned.Info.Reserves = make([]*big.Int, len(p.Info.Reserves))
-	for i, r := range p.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
-	}
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 

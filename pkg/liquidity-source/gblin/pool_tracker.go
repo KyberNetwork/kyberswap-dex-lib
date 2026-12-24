@@ -2,10 +2,10 @@ package gblin
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -101,23 +102,23 @@ func fetchState(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (Extra, uint64, error) {
 	var (
-		supply, totalEthValue, managementFeeBps, lastAccrual, ethBalance, timestamp *big.Int
+		supply, totalEthValue, managementFeeBps, lastAccrual, ethBalance, timestamp *uint256.Int
 		navReliable                                                                 bool
 		fees                                                                        struct {
-			ProtocolFee    *big.Int
-			StabilityFee   *big.Int
-			MinDeposit     *big.Int
-			OracleAge      *big.Int
-			OracleAgeTrade *big.Int
-			SellCooldown   *big.Int
-			BasketCap      *big.Int
+			ProtocolFee    *uint256.Int
+			StabilityFee   *uint256.Int
+			MinDeposit     *uint256.Int
+			OracleAge      *uint256.Int
+			OracleAgeTrade *uint256.Int
+			SellCooldown   *uint256.Int
+			BasketCap      *uint256.Int
 		}
 		round struct {
-			RoundId         *big.Int
-			Answer          *big.Int
-			StartedAt       *big.Int
-			UpdatedAt       *big.Int
-			AnsweredInRound *big.Int
+			RoundId         *uint256.Int
+			Answer          *int256.Int
+			StartedAt       *uint256.Int
+			UpdatedAt       *uint256.Int
+			AnsweredInRound *uint256.Int
 		}
 	)
 
@@ -128,7 +129,7 @@ func fetchState(
 	}
 	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: vaultMethodTotalSupply}, []any{&supply})
 	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: vaultMethodTotalEthValue,
-		Params: []any{big.NewInt(0)}}, []any{&totalEthValue})
+		Params: []any{big256.U0}}, []any{&totalEthValue})
 	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: vaultMethodIsNavReliable}, []any{&navReliable})
 	req.AddCall(&ethrpc.Call{ABI: lensABI, Target: staticExtra.Lens, Method: lensMethodManagementFeeBps,
 		Params: []any{vaultAddr}}, []any{&managementFeeBps})
@@ -160,19 +161,19 @@ func fetchState(
 	}
 
 	extra := Extra{
-		Supply:           uint256.MustFromBig(supply),
+		Supply:           supply,
 		LastAccrual:      lastAccrual.Uint64(),
 		ManagementFeeBps: managementFeeBps.Uint64(),
 		ProtocolFeeBps:   fees.ProtocolFee.Uint64(),
 		StabilityFeeBps:  fees.StabilityFee.Uint64(),
-		MinDeposit:       uint256.MustFromBig(fees.MinDeposit),
+		MinDeposit:       fees.MinDeposit,
 		Timestamp:        timestamp.Uint64(),
 	}
 
 	if ok(1) && totalEthValue != nil {
-		nav := uint256.MustFromBig(totalEthValue)
+		nav := totalEthValue
 		if ok(6) && ethBalance != nil {
-			nav.Add(nav, uint256.MustFromBig(ethBalance))
+			nav.Add(nav, ethBalance)
 		}
 		extra.NavEth = nav
 		extra.NavReliable = ok(2) && navReliable
@@ -190,11 +191,11 @@ func fetchState(
 
 // sequencerUp mirrors GBLIN._checkSequencer: the feed reports 1 while the sequencer is down, and mints stay
 // refused for an hour after it comes back up.
-func sequencerUp(answer, startedAt, updatedAt *big.Int, now uint64) bool {
+func sequencerUp(answer *int256.Int, startedAt, updatedAt *uint256.Int, now uint64) bool {
 	if answer == nil || startedAt == nil || updatedAt == nil {
 		return false
 	}
-	if answer.Cmp(big.NewInt(1)) == 0 || startedAt.Sign() == 0 || updatedAt.Sign() == 0 {
+	if answer.Eq(int256.NewInt(1)) || startedAt.IsZero() || updatedAt.IsZero() {
 		return false
 	}
 	if !startedAt.IsUint64() {
