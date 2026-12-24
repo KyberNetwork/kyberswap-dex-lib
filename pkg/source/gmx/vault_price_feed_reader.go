@@ -2,9 +2,11 @@ package gmx
 
 import (
 	"context"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -138,14 +140,14 @@ func (r *VaultPriceFeedReader) readTokenData(
 	tokensLen := len(tokens)
 
 	priceFeedsAddresses := make([]common.Address, tokensLen)
-	priceDecimals := make([]*big.Int, tokensLen)
-	spreadBasisPoints := make([]*big.Int, tokensLen)
-	adjustmentBasisPoints := make([]*big.Int, tokensLen)
+	priceDecimals := make([]*uint256.Int, tokensLen)
+	spreadBasisPoints := make([]*uint256.Int, tokensLen)
+	adjustmentBasisPoints := make([]*uint256.Int, tokensLen)
 	strictStableTokens := make([]bool, tokensLen)
 	isAdjustmentAdditive := make([]bool, tokensLen)
-	var prices [][2]*big.Int
+	var prices [][2]*uint256.Int
 	if r.priceFeedType == PriceFeedTypeDirect {
-		prices = make([][2]*big.Int, tokensLen)
+		prices = make([][2]*uint256.Int, tokensLen)
 	}
 
 	callParamsFactory := CallParamsFactory(r.abi, address)
@@ -185,9 +187,9 @@ func (r *VaultPriceFeedReader) readTokenData(
 		vaultPriceFeed.IsAdjustmentAdditive[token] = isAdjustmentAdditive[i]
 		if r.priceFeedType == PriceFeedTypeDirect {
 			vaultPriceFeed.PriceFeeds[token] = &PriceFeed{
-				Answers: map[string]*big.Int{
-					"false": prices[i][0],
-					"true":  prices[i][1],
+				Answers: map[string]*int256.Int{
+					"false": (*int256.Int)(prices[i][0]),
+					"true":  (*int256.Int)(prices[i][1]),
 				},
 			}
 		}

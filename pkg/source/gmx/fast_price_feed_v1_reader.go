@@ -2,7 +2,8 @@ package gmx
 
 import (
 	"context"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -82,7 +83,7 @@ func (r *FastPriceFeedV1Reader) readTokenData(
 ) error {
 	tokensLen := len(tokens)
 
-	prices := make([]*big.Int, tokensLen)
+	prices := make([]*uint256.Int, tokensLen)
 
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)
 

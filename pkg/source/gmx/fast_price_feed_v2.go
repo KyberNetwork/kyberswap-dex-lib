@@ -1,30 +1,31 @@
 package gmx
 
 import (
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 )
 
 type FastPriceFeedV2 struct {
-	DisableFastPriceVoteCount     *big.Int                 `json:"disableFastPriceVoteCount,omitempty"`
+	DisableFastPriceVoteCount     *uint256.Int             `json:"disableFastPriceVoteCount,omitempty"`
 	IsSpreadEnabled               bool                     `json:"isSpreadEnabled,omitempty"`
-	LastUpdatedAt                 *big.Int                 `json:"lastUpdatedAt,omitempty"`
-	MaxDeviationBasisPoints       *big.Int                 `json:"maxDeviationBasisPoints,omitempty"`
-	MinAuthorizations             *big.Int                 `json:"minAuthorizations,omitempty"`
-	PriceDuration                 *big.Int                 `json:"priceDuration,omitempty"`
-	MaxPriceUpdateDelay           *big.Int                 `json:"maxPriceUpdateDelay,omitempty"`
-	SpreadBasisPointsIfChainError *big.Int                 `json:"spreadBasisPointsIfChainError,omitempty"`
-	SpreadBasisPointsIfInactive   *big.Int                 `json:"spreadBasisPointsIfInactive,omitempty"`
-	Prices                        map[string]*big.Int      `json:"prices,omitempty"`
+	LastUpdatedAt                 *uint256.Int             `json:"lastUpdatedAt,omitempty"`
+	MaxDeviationBasisPoints       *uint256.Int             `json:"maxDeviationBasisPoints,omitempty"`
+	MinAuthorizations             *uint256.Int             `json:"minAuthorizations,omitempty"`
+	PriceDuration                 *uint256.Int             `json:"priceDuration,omitempty"`
+	MaxPriceUpdateDelay           *uint256.Int             `json:"maxPriceUpdateDelay,omitempty"`
+	SpreadBasisPointsIfChainError *uint256.Int             `json:"spreadBasisPointsIfChainError,omitempty"`
+	SpreadBasisPointsIfInactive   *uint256.Int             `json:"spreadBasisPointsIfInactive,omitempty"`
+	Prices                        map[string]*uint256.Int  `json:"prices,omitempty"`
 	PriceData                     map[string]PriceDataItem `json:"priceData,omitempty"`
-	MaxCumulativeDeltaDiffs       map[string]*big.Int      `json:"maxCumulativeDeltaDiffs,omitempty"`
+	MaxCumulativeDeltaDiffs       map[string]*uint256.Int  `json:"maxCumulativeDeltaDiffs,omitempty"`
 }
 
 type PriceDataItem struct {
-	RefPrice            *big.Int `json:"refPrice"`
-	RefTime             uint64   `json:"refTime"`
-	CumulativeRefDelta  uint64   `json:"cumulativeRefDelta"`
-	CumulativeFastDelta uint64   `json:"cumulativeFastDelta"`
+	RefPrice            *uint256.Int `json:"refPrice"`
+	RefTime             uint64       `json:"refTime"`
+	CumulativeRefDelta  uint64       `json:"cumulativeRefDelta"`
+	CumulativeFastDelta uint64       `json:"cumulativeFastDelta"`
 }
 
 func (pf *FastPriceFeedV2) GetVersion() int {
@@ -33,9 +34,9 @@ func (pf *FastPriceFeedV2) GetVersion() int {
 
 func NewFastPriceFeedV2() *FastPriceFeedV2 {
 	return &FastPriceFeedV2{
-		Prices:                  make(map[string]*big.Int),
+		Prices:                  make(map[string]*uint256.Int),
 		PriceData:               make(map[string]PriceDataItem),
-		MaxCumulativeDeltaDiffs: make(map[string]*big.Int),
+		MaxCumulativeDeltaDiffs: make(map[string]*uint256.Int),
 	}
 }
 
@@ -54,53 +55,48 @@ const (
 	fastPriceFeedMethodV2GetPriceData                  = "getPriceData"
 )
 
-func (pf *FastPriceFeedV2) GetPrice(token string, refPrice *big.Int, maximise bool) *big.Int {
-	if time.Now().Unix() > pf.LastUpdatedAt.Int64()+pf.MaxPriceUpdateDelay.Int64() {
+func (pf *FastPriceFeedV2) GetPrice(token string, refPrice *uint256.Int, maximise bool) *uint256.Int {
+	if time.Now().Unix() > int64(pf.LastUpdatedAt.Uint64())+int64(pf.MaxPriceUpdateDelay.Uint64()) {
+		price := subBps(pf.SpreadBasisPointsIfChainError)
 		if maximise {
-			price := new(big.Int).Add(BasisPointsDivisor, pf.SpreadBasisPointsIfChainError)
-			return price.Div(price.Mul(refPrice, price), BasisPointsDivisor)
+			price.Add(BasisPointsDivisor, pf.SpreadBasisPointsIfChainError)
 		}
-
-		price := new(big.Int).Sub(BasisPointsDivisor, pf.SpreadBasisPointsIfChainError)
 		return price.Div(price.Mul(refPrice, price), BasisPointsDivisor)
 	}
 
-	if time.Now().Unix() > pf.LastUpdatedAt.Int64()+pf.PriceDuration.Int64() {
+	if time.Now().Unix() > int64(pf.LastUpdatedAt.Uint64())+int64(pf.PriceDuration.Uint64()) {
+		price := subBps(pf.SpreadBasisPointsIfInactive)
 		if maximise {
-			price := new(big.Int).Add(BasisPointsDivisor, pf.SpreadBasisPointsIfInactive)
-			return price.Div(price.Mul(refPrice, price), BasisPointsDivisor)
+			price.Add(BasisPointsDivisor, pf.SpreadBasisPointsIfInactive)
 		}
-
-		price := new(big.Int).Sub(BasisPointsDivisor, pf.SpreadBasisPointsIfInactive)
 		return price.Div(price.Mul(refPrice, price), BasisPointsDivisor)
 	}
 
 	fastPrice := pf.Prices[token]
-	if fastPrice.Sign() == 0 {
+	if fastPrice.IsZero() {
 		return refPrice
 	}
 
-	var diffBasisPoints *big.Int
-	if refPrice.Cmp(fastPrice) > 0 {
-		diffBasisPoints = new(big.Int).Sub(refPrice, fastPrice)
-	} else {
-		diffBasisPoints = new(big.Int).Sub(fastPrice, refPrice)
+	if refPrice.IsZero() { // no primary price: the quote fails on it
+		return refPrice
 	}
 
-	diffBasisPoints = diffBasisPoints.Div(diffBasisPoints.Mul(diffBasisPoints, BasisPointsDivisor), refPrice)
+	var diffBasisPoints uint256.Int
+	absDiff(&diffBasisPoints, refPrice, fastPrice)
+	diffBasisPoints.Div(diffBasisPoints.Mul(&diffBasisPoints, BasisPointsDivisor), refPrice)
 
-	hasSpread := !pf.favorFastPrice(token) || diffBasisPoints.Cmp(pf.MaxDeviationBasisPoints) > 0
+	hasSpread := !pf.favorFastPrice(token) || diffBasisPoints.Gt(pf.MaxDeviationBasisPoints)
 
 	if hasSpread {
 		if maximise {
-			if refPrice.Cmp(fastPrice) > 0 {
+			if refPrice.Gt(fastPrice) {
 				return refPrice
 			}
 
 			return fastPrice
 		}
 
-		if refPrice.Cmp(fastPrice) < 0 {
+		if refPrice.Lt(fastPrice) {
 			return refPrice
 		}
 
@@ -115,25 +111,16 @@ func (pf *FastPriceFeedV2) favorFastPrice(token string) bool {
 		return false
 	}
 
-	if pf.DisableFastPriceVoteCount.Cmp(pf.MinAuthorizations) >= 0 {
+	if !pf.DisableFastPriceVoteCount.Lt(pf.MinAuthorizations) {
 		return false
 	}
 
-	_, _, cumulativeRefDelta, cumulativeFastDelta := pf.getPriceData(token)
+	data := pf.PriceData[token]
 
-	if cumulativeFastDelta.Cmp(cumulativeRefDelta) > 0 &&
-		new(big.Int).Sub(cumulativeFastDelta, cumulativeRefDelta).Cmp(pf.MaxCumulativeDeltaDiffs[token]) > 0 {
+	if data.CumulativeFastDelta > data.CumulativeRefDelta &&
+		pf.MaxCumulativeDeltaDiffs[token].LtUint64(data.CumulativeFastDelta-data.CumulativeRefDelta) {
 		return false
 	}
 
 	return true
-}
-
-func (pf *FastPriceFeedV2) getPriceData(token string) (*big.Int, *big.Int, *big.Int, *big.Int) {
-	priceDataItem := pf.PriceData[token]
-
-	return priceDataItem.RefPrice,
-		new(big.Int).SetUint64(priceDataItem.RefTime),
-		new(big.Int).SetUint64(priceDataItem.CumulativeRefDelta),
-		new(big.Int).SetUint64(priceDataItem.CumulativeFastDelta)
 }
