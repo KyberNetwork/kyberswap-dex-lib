@@ -24,7 +24,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	valantisstex "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/valantis-stex"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
@@ -272,7 +271,11 @@ func (c *hyperammChain) view(call mockCall, phase int) ([]byte, error) {
 		if c.zeroFee != nil && c.zeroFee(tokenIn, amt) {
 			fee = new(big.Int)
 		}
-		return m.Outputs.Pack(valantisstex.SwapFeeModuleData{FeeInBips: fee})
+		// geth's packer takes big.Int, unlike the valantis SwapFeeModuleData
+		return m.Outputs.Pack(struct {
+			FeeInBips       *big.Int
+			InternalContext []byte
+		}{FeeInBips: fee})
 	}
 	return nil, fmt.Errorf("no answer for %s", m.Name)
 }
