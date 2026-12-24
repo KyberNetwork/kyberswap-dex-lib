@@ -11,7 +11,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	state *PoolState
 	gas   Gas
 }
@@ -30,13 +30,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Type,
 			Type:        entityPool.Exchange,
 			Tokens:      tokens,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		state: &PoolState{
 			Paused:      extra.Paused,
 			SwapAllowed: extra.SwapAllowed,
@@ -51,14 +51,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	tokenInIndex := p.GetTokenIndex(tokenAmountIn.Token)
 	tokenOutIndex := p.GetTokenIndex(tokenOut)
 
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct",
+		return nil, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct",
 			tokenInIndex, tokenOutIndex)
 	}
 
@@ -66,31 +66,27 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if err != nil {
 		return nil, err
 	}
-	amountOut, err := GetAmountOut(tokenAmountIn.Token, tokenOut, tokenAmountIn.Amount, newState)
+	amountOut, err := GetAmountOut(tokenAmountIn.Token, tokenOut, &tokenAmountIn.Amount, newState)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: nil,
-		},
-		Gas: p.gas.Swap,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		Gas:            p.gas.Swap,
 		SwapInfo: swapInfo{
 			lps: newState.LPs,
 		},
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// CloneState is unimplemented.
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	newState, ok := params.SwapInfo.(swapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for MantisSwap pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for MantisSwap pool, wrong swapInfo type")
 	}
 	p.state.LPs = newState.lps
 }

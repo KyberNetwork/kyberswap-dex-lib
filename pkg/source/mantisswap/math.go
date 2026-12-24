@@ -1,15 +1,86 @@
 package mantisswap
 
 import (
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
-	"math/big"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
+
+// Signed intermediates (slippages, the swap fee ratio) are two's complement in a uint256, as int256 is.
+
+var (
+	maxPower = uint256.MustFromDecimal("2454971259878909886679")
+	// minPowerAbs is -minPower: exp(x) is 0 below it
+	minPowerAbs = uint256.MustFromDecimal("818323753292969962227")
+	maxSlippage = uint256.NewInt(2e18)
+
+	expCoefs = [...]*uint256.Int{
+		uint256.MustFromHex("0xb17217f7d1cf79ab"),
+		uint256.MustFromHex("0x3d7f7bff058b1d50"),
+		uint256.MustFromHex("0xe35846b82505fc5"),
+		uint256.MustFromHex("0x276556df749cee5"),
+		uint256.MustFromHex("0x5761ff9e299cc4"),
+		uint256.MustFromHex("0xa184897c363c3"),
+		uint256.MustFromHex("0xffe5fe2c4586"),
+		uint256.MustFromHex("0x162c0223a5c8"),
+		uint256.MustFromHex("0x1b5253d395e"),
+		uint256.MustFromHex("0x1e4cf5158b"),
+		uint256.MustFromHex("0x1e8cac735"),
+		uint256.MustFromHex("0x1c3bd650"),
+		uint256.MustFromHex("0x1816193"),
+		uint256.MustFromHex("0x131496"),
+		uint256.MustFromHex("0xe1b7"),
+		uint256.MustFromHex("0x9c7"),
+	}
+)
+
+func mul(x, y *uint256.Int) (*uint256.Int, error) {
+	z, overflow := new(uint256.Int).MulOverflow(x, y)
+	if overflow {
+		return nil, ErrMathOverflow
+	}
+	return z, nil
+}
+
+// sMulDiv is x*y/d rounded down, for a signed x, y >= 0 and d > 0.
+func sMulDiv(x, y, d *uint256.Int) (*uint256.Int, error) {
+	neg := x.Sign() < 0
+	abs := new(uint256.Int).Set(x)
+	if neg {
+		abs.Neg(abs)
+	}
+	p, err := mul(abs, y)
+	if err != nil || p.BitLen() > 255 {
+		return nil, ErrMathOverflow
+	}
+	var r uint256.Int
+	p.DivMod(p, d, &r)
+	if neg {
+		if !r.IsZero() {
+			p.AddUint64(p, 1)
+		}
+		p.Neg(p)
+	}
+	return p, nil
+}
+
+// ratio is x*1e18/y.
+func ratio(x, y *uint256.Int) (*uint256.Int, error) {
+	if y.IsZero() {
+		return nil, ErrDivByZero
+	}
+	z, err := mul(x, One18)
+	if err != nil {
+		return nil, err
+	}
+	return z.Div(z, y), nil
+}
 
 func GetAmountOut(
 	from, to string,
-	amount *big.Int,
+	amount *uint256.Int,
 	state *PoolState,
-) (*big.Int, error) {
+) (*uint256.Int, error) {
 	if state.Paused {
 		return nil, ErrPoolIsPaused
 	}
@@ -22,16 +93,16 @@ func GetAmountOut(
 		return nil, ErrNoLp
 	}
 
-	toAmount, lpAmount, err := getSwapAmount(fromLp, toLp, amount, false, big.NewInt(0), big.NewInt(0), state)
+	toAmount, lpAmount, err := getSwapAmount(fromLp, toLp, amount, false, nil, nil, state)
 	if err != nil {
 		return nil, err
 	}
 
-	if toAmount.Cmp(bignumber.ZeroBI) <= 0 {
+	if toAmount.Sign() <= 0 { // signed: the fees can exceed the amount
 		return nil, ErrZeroAmount
 	}
 
-	if err := updateAssetLiability(amount, true, big.NewInt(0), false, false, fromLp); err != nil {
+	if err := updateAssetLiability(amount, true, new(uint256.Int), false, false, fromLp); err != nil {
 		return nil, err
 	}
 	// treasuryFees equals 0
@@ -44,58 +115,86 @@ func GetAmountOut(
 
 func getSwapAmount(
 	fromLp, toLp *LP,
-	amount *big.Int,
+	amount *uint256.Int,
 	isOneTap bool,
-	fromAsset, fromLiability *big.Int,
+	fromAsset, fromLiability *uint256.Int,
 	state *PoolState,
-) (*big.Int, *big.Int, error) {
+) (*uint256.Int, *uint256.Int, error) {
 	if !state.SwapAllowed {
 		return nil, nil, ErrSwapNotAllowed
 	}
-	adjustedToAmount := new(big.Int).Div(
-		new(big.Int).Mul(amount, bignumber.TenPowInt(toLp.Decimals)),
-		bignumber.TenPowInt(fromLp.Decimals),
-	)
-	if !isOneTap {
-		fromAsset = new(big.Int).Set(fromLp.Asset)
-		fromLiability = new(big.Int).Set(fromLp.Liability)
+	adjustedToAmount, err := mul(amount, big256.TenPow(toLp.Decimals))
+	if err != nil {
+		return nil, nil, err
 	}
-	toAsset := new(big.Int).Set(toLp.Asset)
-	toLiability := new(big.Int).Set(toLp.Liability)
-	if toAsset.Cmp(adjustedToAmount) < 0 {
+	adjustedToAmount.Div(adjustedToAmount, big256.TenPow(fromLp.Decimals))
+	if !isOneTap {
+		fromAsset = fromLp.Asset
+		fromLiability = fromLp.Liability
+	}
+	toAsset := toLp.Asset
+	toLiability := toLp.Liability
+	if toAsset.Lt(adjustedToAmount) {
 		return nil, nil, ErrLowAsset
 	}
 
-	swapSlippageFactor, err := getSwapSlippageFactor(
-		new(big.Int).Div(new(big.Int).Mul(fromAsset, One18), fromLiability),
-		new(big.Int).Div(new(big.Int).Mul(new(big.Int).Add(fromAsset, amount), One18), fromLiability),
-		new(big.Int).Div(new(big.Int).Mul(toAsset, One18), toLiability),
-		new(big.Int).Div(new(big.Int).Mul(new(big.Int).Sub(toAsset, adjustedToAmount), One18), toLiability),
-		state,
-	)
+	oldFromLR, err := ratio(fromAsset, fromLiability)
+	if err != nil {
+		return nil, nil, err
+	}
+	newFromAsset, overflow := new(uint256.Int).AddOverflow(fromAsset, amount)
+	if overflow {
+		return nil, nil, ErrMathOverflow
+	}
+	newFromLR, err := ratio(newFromAsset, fromLiability)
+	if err != nil {
+		return nil, nil, err
+	}
+	oldToLR, err := ratio(toAsset, toLiability)
+	if err != nil {
+		return nil, nil, err
+	}
+	newToLR, err := ratio(new(uint256.Int).Sub(toAsset, adjustedToAmount), toLiability) // toAsset >= adjusted
+	if err != nil {
+		return nil, nil, err
+	}
+	swapSlippageFactor, err := getSwapSlippageFactor(oldFromLR, newFromLR, oldToLR, newToLR, state)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	toAmount := new(big.Int).Div(new(big.Int).Mul(adjustedToAmount, swapSlippageFactor), One18)
-
-	swapFeeRatio := getSwapFeeRatio(One18, state)
-	feeAmount := new(big.Int).Div(new(big.Int).Mul(toAmount, swapFeeRatio), bignumber.TenPowInt(6))
-
-	lpAmount := new(big.Int).Set(bignumber.ZeroBI)
-	if !isOneTap {
-		lpAmount = new(big.Int).Div(new(big.Int).Mul(toAmount, state.LpRatio), bignumber.TenPowInt(6))
+	toAmount, err := mul(adjustedToAmount, swapSlippageFactor)
+	if err != nil {
+		return nil, nil, err
 	}
-	toAmount = new(big.Int).Sub(toAmount, new(big.Int).Add(feeAmount, lpAmount))
+	toAmount.Div(toAmount, One18)
+
+	swapFeeRatio, err := getSwapFeeRatio(One18, state)
+	if err != nil {
+		return nil, nil, err
+	}
+	feeAmount, err := sMulDiv(swapFeeRatio, toAmount, big256.TenPow(6))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	lpAmount := new(uint256.Int)
+	if !isOneTap {
+		if lpAmount, err = mul(toAmount, state.LpRatio); err != nil {
+			return nil, nil, err
+		}
+		lpAmount.Div(lpAmount, big256.TenPow(6))
+	}
+	toAmount.Sub(toAmount, feeAmount.Add(feeAmount, lpAmount)) // signed
 
 	return toAmount, lpAmount, nil
 }
 
-func getSwapSlippageFactor(oldFromLR, newFromLR, oldToLR, newToLR *big.Int, state *PoolState) (*big.Int, error) {
-	negativeFromSlippage := big.NewInt(0)
-	negativeToSlippage := big.NewInt(0)
-	basisPoint := bignumber.TenPowInt(18)
-	if newFromLR.Cmp(oldFromLR) > 0 {
+func getSwapSlippageFactor(oldFromLR, newFromLR, oldToLR, newToLR *uint256.Int, state *PoolState) (*uint256.Int, error) {
+	negativeFromSlippage := new(uint256.Int)
+	negativeToSlippage := new(uint256.Int)
+	basisPoint := One18
+	if newFromLR.Gt(oldFromLR) {
 		oldFromLRSlippage, err := GetSlippage(oldFromLR, state)
 		if err != nil {
 			return nil, err
@@ -104,15 +203,16 @@ func getSwapSlippageFactor(oldFromLR, newFromLR, oldToLR, newToLR *big.Int, stat
 		if err != nil {
 			return nil, err
 		}
-		negativeFromSlippage = new(big.Int).Div(
-			new(big.Int).Mul(
-				new(big.Int).Sub(oldFromLRSlippage, newFromLRSlippage),
-				basisPoint,
-			),
-			new(big.Int).Sub(newFromLR, oldFromLR),
+		negativeFromSlippage, err = sMulDiv(
+			new(uint256.Int).Sub(oldFromLRSlippage, newFromLRSlippage), // signed
+			basisPoint,
+			new(uint256.Int).Sub(newFromLR, oldFromLR), // newFromLR > oldFromLR
 		)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if oldToLR.Cmp(newToLR) > 0 {
+	if oldToLR.Gt(newToLR) {
 		newToLRSlippage, err := GetSlippage(newToLR, state)
 		if err != nil {
 			return nil, err
@@ -121,227 +221,187 @@ func getSwapSlippageFactor(oldFromLR, newFromLR, oldToLR, newToLR *big.Int, stat
 		if err != nil {
 			return nil, err
 		}
-		negativeToSlippage = new(big.Int).Div(
-			new(big.Int).Mul(
-				new(big.Int).Sub(newToLRSlippage, oldToLRSlippage),
-				basisPoint,
-			),
-			new(big.Int).Sub(oldToLR, newToLR),
+		negativeToSlippage, err = sMulDiv(
+			new(uint256.Int).Sub(newToLRSlippage, oldToLRSlippage), // signed
+			basisPoint,
+			new(uint256.Int).Sub(oldToLR, newToLR), // oldToLR > newToLR
 		)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	toFactorSigned := new(big.Int).Sub(new(big.Int).Add(basisPoint, negativeFromSlippage), negativeToSlippage)
-	if toFactorSigned.Cmp(big.NewInt(2e18)) > 0 {
-		toFactorSigned = big.NewInt(2e18)
-	} else if toFactorSigned.Cmp(bignumber.ZeroBI) < 0 {
-		toFactorSigned = big.NewInt(0)
+	toFactorSigned := new(uint256.Int).Add(basisPoint, negativeFromSlippage)
+	toFactorSigned.Sub(toFactorSigned, negativeToSlippage) // signed
+	if toFactorSigned.Sign() < 0 {
+		toFactorSigned.Clear()
+	} else if toFactorSigned.Gt(maxSlippage) {
+		toFactorSigned.Set(maxSlippage)
 	}
 
 	return toFactorSigned, nil
 }
 
-func getSwapFeeRatio(nlr *big.Int, state *PoolState) *big.Int {
-	var swapFee *big.Int
-	if nlr.Cmp(new(big.Int).Mul(big.NewInt(96), bignumber.TenPowInt(16))) < 0 {
-		swapFee = new(big.Int).Mul(bignumber.Four, state.BaseFee)
-	} else if nlr.Cmp(One18) < 0 {
-		swapFee = new(big.Int).Mul(bignumber.Two, state.BaseFee)
-	} else {
-		swapFee = new(big.Int).Set(state.BaseFee)
+// getSwapFeeRatio is signed: it is negative when LpRatio exceeds the fee.
+func getSwapFeeRatio(nlr *uint256.Int, state *PoolState) (*uint256.Int, error) {
+	multiplier := big256.U1
+	if nlr.Lt(uint256.NewInt(96e16)) {
+		multiplier = big256.U4
+	} else if nlr.Lt(One18) {
+		multiplier = big256.U2
 	}
-
-	return new(big.Int).Sub(swapFee, state.LpRatio)
-}
-
-func GetSlippage(lr *big.Int, state *PoolState) (*big.Int, error) {
-	if lr.Cmp(state.SlippageK) <= 0 {
-		tmpExp, err := negativeExponential(new(big.Int).Mul(state.SlippageN, lr))
-		if err != nil {
-			return nil, err
-		}
-		return new(big.Int).Div(new(big.Int).Mul(state.SlippageA, tmpExp), big.NewInt(10)), nil
-	} else if lr.Cmp(new(big.Int).Mul(bignumber.Two, state.SlippageK)) < 0 {
-		tmpExp1, err := negativeExponential(
-			new(big.Int).Mul(
-				state.SlippageN,
-				new(big.Int).Sub(new(big.Int).Mul(bignumber.Two, state.SlippageK), lr),
-			))
-		if err != nil {
-			return nil, err
-		}
-		tmpExp2, err := negativeExponential(new(big.Int).Mul(state.SlippageN, state.SlippageK))
-		if err != nil {
-			return nil, err
-		}
-		tmpExp3, err := negativeExponential(new(big.Int).Mul(state.SlippageN, lr))
-		if err != nil {
-			return nil, err
-		}
-
-		return new(big.Int).Div(
-			new(big.Int).Mul(
-				state.SlippageA,
-				new(big.Int).Sub(
-					tmpExp1,
-					new(big.Int).Mul(
-						bignumber.Two,
-						new(big.Int).Sub(tmpExp2, tmpExp3),
-					),
-				),
-			),
-			big.NewInt(10),
-		), nil
-	} else {
-		tmpExp1, err := positiveExponential(
-			new(big.Int).Mul(
-				state.SlippageN,
-				new(big.Int).Sub(lr, new(big.Int).Mul(bignumber.Two, state.SlippageK)),
-			))
-		if err != nil {
-			return nil, err
-		}
-		tmpExp2, err := negativeExponential(new(big.Int).Mul(state.SlippageN, state.SlippageK))
-		if err != nil {
-			return nil, err
-		}
-		tmpExp3, err := negativeExponential(new(big.Int).Mul(state.SlippageN, lr))
-		if err != nil {
-			return nil, err
-		}
-
-		return new(big.Int).Div(
-			new(big.Int).Mul(
-				state.SlippageA,
-				new(big.Int).Sub(
-					tmpExp1,
-					new(big.Int).Mul(
-						bignumber.Two,
-						new(big.Int).Sub(tmpExp2, tmpExp3),
-					),
-				),
-			),
-			big.NewInt(10),
-		), nil
-	}
-}
-
-func positiveExponential(x *big.Int) (*big.Int, error) {
-	x = new(big.Int).Div(new(big.Int).Mul(x, One), One18)
-	tmpExp, err := exp(x)
+	swapFee, err := mul(multiplier, state.BaseFee)
 	if err != nil {
 		return nil, err
 	}
-	return new(big.Int).Div(new(big.Int).Mul(tmpExp, One18), One), nil
+
+	return swapFee.Sub(swapFee, state.LpRatio), nil // signed
 }
 
-func negativeExponential(x *big.Int) (*big.Int, error) {
-	x = new(big.Int).Neg(new(big.Int).Div(new(big.Int).Mul(x, One), One18))
-	expX, err := exp(x)
+// GetSlippage returns the slippage at coverage ratio lr, signed.
+func GetSlippage(lr *uint256.Int, state *PoolState) (*uint256.Int, error) {
+	twoK, err := mul(big256.U2, state.SlippageK)
 	if err != nil {
 		return nil, err
 	}
-	return new(big.Int).Div(new(big.Int).Mul(expX, One18), One), nil
+	// nExp is exp(sign * N * x)
+	nExp := func(x *uint256.Int, f func(*uint256.Int) (*uint256.Int, error)) (*uint256.Int, error) {
+		nx, err := mul(state.SlippageN, x)
+		if err != nil {
+			return nil, err
+		}
+		return f(nx)
+	}
+
+	var tmpExp1 *uint256.Int
+	if !lr.Gt(state.SlippageK) {
+		tmpExp, err := nExp(lr, negativeExponential)
+		if err != nil {
+			return nil, err
+		}
+		return sMulDiv(tmpExp, state.SlippageA, big256.U10)
+	} else if lr.Lt(twoK) {
+		tmpExp1, err = nExp(new(uint256.Int).Sub(twoK, lr), negativeExponential) // lr < 2K
+	} else {
+		tmpExp1, err = nExp(new(uint256.Int).Sub(lr, twoK), positiveExponential) // lr >= 2K
+	}
+	if err != nil {
+		return nil, err
+	}
+	tmpExp2, err := nExp(state.SlippageK, negativeExponential)
+	if err != nil {
+		return nil, err
+	}
+	tmpExp3, err := nExp(lr, negativeExponential)
+	if err != nil {
+		return nil, err
+	}
+
+	// tmpExp1 - 2*(tmpExp2 - tmpExp3), signed; tmpExp1 < 2^253 (exp caps x at maxPower), the others are <= 1e18
+	diff := new(uint256.Int).Sub(tmpExp2, tmpExp3)
+	diff.Sub(tmpExp1, diff.Lsh(diff, 1))
+
+	return sMulDiv(diff, state.SlippageA, big256.U10)
 }
 
-func exp(x *big.Int) (*big.Int, error) {
-	maxPower := bignumber.NewBig10("2454971259878909886679")
-	minPower := bignumber.NewBig10("-818323753292969962227")
+func positiveExponential(x *uint256.Int) (*uint256.Int, error) {
+	x, err := mul(x, One)
+	if err != nil {
+		return nil, err
+	}
+	tmpExp, err := exp(x.Div(x, One18), false)
+	if err != nil {
+		return nil, err
+	}
+	return big256.MulDivDown(tmpExp, tmpExp, One18, One), nil
+}
 
-	if x.Cmp(maxPower) > 0 {
+func negativeExponential(x *uint256.Int) (*uint256.Int, error) {
+	x, err := mul(x, One)
+	if err != nil {
+		return nil, err
+	}
+	expX, err := exp(x.Div(x, One18), true)
+	if err != nil {
+		return nil, err
+	}
+	return big256.MulDivDown(expX, expX, One18, One), nil
+}
+
+// exp is e^x, or e^-x when neg, in 64.64 fixed point.
+func exp(x *uint256.Int, neg bool) (*uint256.Int, error) {
+	if !neg && x.Gt(maxPower) {
 		return nil, ErrLargerThanMaxPower
 	}
-	if x.Cmp(minPower) < 0 {
-		return big.NewInt(0), nil
+	if neg && x.Gt(minPowerAbs) {
+		return new(uint256.Int), nil
 	}
 
-	if x.Cmp(bignumber.ZeroBI) >= 0 {
-		x = new(big.Int).Div(new(big.Int).Mul(x, One), Ln2)
-	} else {
-		x = new(big.Int).Div(new(big.Int).Mul(new(big.Int).Neg(x), One), Ln2)
-		x = new(big.Int).Neg(x)
+	var q, z uint256.Int
+	q.Mul(x, One) // |x| <= maxPower: 72 + 65 bits
+	q.Div(&q, Ln2)
+	negative := neg && !q.IsZero()
+
+	// the exponent is 2^(shift + z/One), with shift rounded down and z in [0, One]
+	var shiftInt uint256.Int
+	shiftInt.DivMod(&q, One, &z)
+	shift := uint(shiftInt.Uint64())
+	if negative {
+		shift++
+		z.Sub(One, &z) // z < One after the mod
 	}
 
-	var shift, z *big.Int
-	if x.Cmp(bignumber.ZeroBI) >= 0 {
-		shift = new(big.Int).Div(x, One)
-		z = new(big.Int).Mod(x, One)
-	} else {
-		shift = new(big.Int).Add(new(big.Int).Div(new(big.Int).Neg(x), One), bignumber.One)
-		shift = new(big.Int).Neg(shift)
-		z = new(big.Int).Sub(One, new(big.Int).Mod(new(big.Int).Neg(x), One))
-	}
-
-	zpow := new(big.Int).Set(z)
-	result := new(big.Int).Set(One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0xb17217f7d1cf79ab"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x3d7f7bff058b1d50"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0xe35846b82505fc5"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x276556df749cee5"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x5761ff9e299cc4"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0xa184897c363c3"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0xffe5fe2c4586"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x162c0223a5c8"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x1b5253d395e"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x1e4cf5158b"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x1e8cac735"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x1c3bd650"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x1816193"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x131496"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0xe1b7"), zpow), One))
-	zpow = new(big.Int).Div(new(big.Int).Mul(zpow, z), One)
-	result = new(big.Int).Add(result, new(big.Int).Div(new(big.Int).Mul(bignumber.NewBig("0x9c7"), zpow), One))
-
-	if shift.Cmp(bignumber.ZeroBI) >= 0 {
-		if new(big.Int).Rsh(result, uint(new(big.Int).Sub(big.NewInt(256), shift).Int64())).Cmp(bignumber.ZeroBI) > 0 {
-			return new(big.Int).Sub(new(big.Int).Exp(bignumber.Two, big.NewInt(256), nil), bignumber.One), nil
+	zpow := new(uint256.Int).Set(&z)
+	result := new(uint256.Int).Set(One)
+	var term uint256.Int
+	for i, coef := range expCoefs {
+		if i > 0 {
+			zpow.Div(zpow.Mul(zpow, &z), One)
 		}
-		return new(big.Int).Lsh(result, uint(shift.Int64())), nil
+		result.Add(result, term.Div(term.Mul(coef, zpow), One))
 	}
-	return new(big.Int).Rsh(result, uint(new(big.Int).Neg(shift).Int64())), nil
+
+	if negative {
+		return result.Rsh(result, shift), nil
+	}
+	if !term.Rsh(result, 256-shift).IsZero() {
+		return new(uint256.Int).SetAllOne(), nil
+	}
+	return result.Lsh(result, shift), nil
 }
 
 func updateAssetLiability(
-	assetAmount *big.Int,
+	assetAmount *uint256.Int,
 	assetIncrease bool,
-	liabilityAmount *big.Int,
+	liabilityAmount *uint256.Int,
 	liabilityIncrease, checkLimit bool,
 	lp *LP,
 ) error {
-	oldLiability := new(big.Int).Set(lp.Liability)
+	liability, overflow := new(uint256.Int).AddOverflow(lp.Liability, liabilityAmount)
 
-	if !checkLimit && new(big.Int).Add(oldLiability, liabilityAmount).Cmp(lp.LiabilityLimit) > 0 {
+	if !checkLimit && (overflow || liability.Gt(lp.LiabilityLimit)) {
 		return ErrLpLimitReach
 	}
 
-	if assetAmount.Cmp(bignumber.ZeroBI) > 0 {
+	if !assetAmount.IsZero() {
 		if assetIncrease {
-			lp.Asset = new(big.Int).Add(lp.Asset, assetAmount)
+			lp.Asset = new(uint256.Int).Add(lp.Asset, assetAmount)
 		} else {
-			if lp.Asset.Cmp(assetAmount) < 0 {
+			if lp.Asset.Lt(assetAmount) {
 				return ErrBeNegative
 			}
-			lp.Asset = new(big.Int).Sub(lp.Asset, assetAmount)
+			lp.Asset = new(uint256.Int).Sub(lp.Asset, assetAmount)
 		}
 	}
-	if liabilityAmount.Cmp(bignumber.ZeroBI) > 0 {
+	if !liabilityAmount.IsZero() {
 		if liabilityIncrease {
-			lp.Liability = new(big.Int).Add(lp.Liability, liabilityAmount)
+			lp.Liability = liability
 		} else {
-			lp.Liability = new(big.Int).Sub(lp.Liability, liabilityAmount)
+			diff, underflow := new(uint256.Int).SubOverflow(lp.Liability, liabilityAmount)
+			if underflow {
+				return ErrBeNegative
+			}
+			lp.Liability = diff
 		}
 	}
 

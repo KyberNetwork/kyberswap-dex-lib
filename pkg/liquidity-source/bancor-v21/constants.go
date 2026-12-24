@@ -3,6 +3,8 @@ package bancorv21
 import (
 	"errors"
 	"strings"
+
+	"github.com/holiman/uint256"
 )
 
 const (
@@ -26,6 +28,7 @@ const (
 
 var (
 	defaultGas         = Gas{Swap: 60000}
+	ppmResolution      = uint256.NewInt(PPM_RESOLUTION)
 	BancorTokenAddress = strings.ToLower("0x1F573D6Fb3F13d689FF844B4cE37794d79a7FF1C")
 
 	ErrPairAddressNotMatchAnchor = errors.New("pair address not match anchor")
@@ -33,4 +36,5 @@ var (
 	ErrInvalidPath               = errors.New("invalid inner anchor path")
 	ErrInvalidAnchor             = errors.New("invalid anchor")
 	ErrInvalidReserve            = errors.New("invalid reserve")
+	ErrMathOverflow              = errors.New("math overflow")
 )

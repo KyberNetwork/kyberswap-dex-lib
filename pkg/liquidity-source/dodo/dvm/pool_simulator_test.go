@@ -155,7 +155,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			assert.Equalf(t, tc.tokenOut, amountOut.TokenAmountOut.Token, "expected token in %v, got %v", tc.tokenOut, amountOut.TokenAmountOut.Token)
 			assert.Equalf(t, tc.expectedAmountOut, amountOut.TokenAmountOut.Amount, "expected amount in %v, got %v", tc.expectedAmountOut.String(), amountOut.TokenAmountOut.Amount.String())
 			assert.Equalf(t, tc.expectedRemainingAmountIn.String(), amountOut.RemainingTokenAmountIn.Amount.String(), "expected remaining amount in %v, got %v", tc.expectedRemainingAmountIn.String(), amountOut.RemainingTokenAmountIn.Amount.String())
-			assert.Equalf(t, tc.expectedFee, amountOut.Fee.Amount, "expected fee %v, got %v", tc.expectedFee, amountOut.Fee.Amount)
 		})
 	}
 }
@@ -178,7 +177,7 @@ func TestPoolSimulator_CalcAmountOut_Fixture(t *testing.T) {
 	p := newDvmFixtureSimulator(t)
 
 	// tokens[0] = CHEEMSCANDY, tokens[1] = WBNB
-	testutil.TestCalcAmountOut(t, p, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: p}, map[int]map[int]map[string]string{
 		1: { // WBNB -> CHEEMSCANDY
 			0: {
 				"10000000000000000": "9969604242415810328715",
@@ -199,7 +198,7 @@ func TestPoolSimulator_CloneState_Fixture(t *testing.T) {
 	p := newDvmFixtureSimulator(t)
 	tokens := p.GetTokens()
 
-	testutil.TestCloneState(t, p, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokens[1], Amount: bignumber.NewBig10("10000000000000000")},
 		TokenOut:      tokens[0],
 	}, nil)

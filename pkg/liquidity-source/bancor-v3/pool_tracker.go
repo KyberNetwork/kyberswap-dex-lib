@@ -145,21 +145,16 @@ func (t *PoolTracker) updatePool(
 				continue
 			}
 
-			var (
-				poolToken                    = hexutil.Encode(poolDat.PoolToken[:])
-				bntTradingLiquidity, _       = uint256.FromBig(poolDat.PoolLiquidity.BntTradingLiquidity)
-				baseTokenTradingLiquidity, _ = uint256.FromBig(poolDat.PoolLiquidity.BaseTokenTradingLiquidity)
-				stakedBalance, _             = uint256.FromBig(poolDat.PoolLiquidity.StakedBalance)
-			)
+			poolToken := hexutil.Encode(poolDat.PoolToken[:])
 
 			pool := pool{
 				PoolToken:      poolToken,
 				TradingFeePPM:  uint256.NewInt(uint64(poolDat.TradingFeePPM)),
 				TradingEnabled: poolDat.TradingEnabled,
 				Liquidity: &poolLiquidity{
-					BNTTradingLiquidity:       bntTradingLiquidity,
-					BaseTokenTradingLiquidity: baseTokenTradingLiquidity,
-					StakedBalance:             stakedBalance,
+					BNTTradingLiquidity:       poolDat.PoolLiquidity.BntTradingLiquidity,
+					BaseTokenTradingLiquidity: poolDat.PoolLiquidity.BaseTokenTradingLiquidity,
+					StakedBalance:             poolDat.PoolLiquidity.StakedBalance,
 				},
 			}
 			poolData[poolAddr] = &pool

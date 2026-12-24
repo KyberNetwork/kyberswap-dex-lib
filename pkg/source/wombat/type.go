@@ -1,24 +1,24 @@
 package wombat
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type Extra struct {
 	Paused             bool             `json:"paused"`
-	HaircutRate        *big.Int         `json:"haircutRate"`
-	AmpFactor          *big.Int         `json:"ampFactor"`
-	StartCovRatio      *big.Int         `json:"startCovRatio"`
-	EndCovRatio        *big.Int         `json:"endCovRatio"`
+	HaircutRate        *uint256.Int     `json:"haircutRate"`
+	AmpFactor          *uint256.Int     `json:"ampFactor"`
+	StartCovRatio      *uint256.Int     `json:"startCovRatio"`
+	EndCovRatio        *uint256.Int     `json:"endCovRatio"`
 	AssetMap           map[string]Asset `json:"assetMap"`
 	DependenciesStored bool             `json:"ds"`
 }
 
 type Asset struct {
-	IsPause                 bool     `json:"isPause"`
-	Address                 string   `json:"address"`
-	Cash                    *big.Int `json:"cash"`
-	Liability               *big.Int `json:"liability"`
-	UnderlyingTokenDecimals uint8    `json:"underlyingTokenDecimals"`
-	RelativePrice           *big.Int `json:"relativePrice"`
+	IsPause                 bool         `json:"isPause"`
+	Address                 string       `json:"address"`
+	Cash                    *uint256.Int `json:"cash"`
+	Liability               *uint256.Int `json:"liability"`
+	UnderlyingTokenDecimals uint8        `json:"underlyingTokenDecimals"`
+	RelativePrice           *uint256.Int `json:"relativePrice"`
 }
 
 type Gas struct {

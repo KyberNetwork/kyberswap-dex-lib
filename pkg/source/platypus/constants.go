@@ -1,9 +1,9 @@
 package platypus
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -46,11 +46,12 @@ const (
 	stakedAvaxMethodGetPooledAvaxByShares = "getPooledAvaxByShares"
 )
 
-var bOne = new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-
 var (
-	WAD = bignumber.TenPowInt(18)
-	RAY = bignumber.TenPowInt(27)
+	WAD = big256.TenPow(18)
+	RAY = big256.TenPow(27)
+
+	halfWAD = new(uint256.Int).Rsh(WAD, 1)
+	halfRAY = new(uint256.Int).Rsh(RAY, 1)
 
 	DefaultGas = Gas{Swap: 88000}
 )
