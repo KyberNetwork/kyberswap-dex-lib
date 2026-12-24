@@ -163,69 +163,7 @@ func swapQuoteFunc(ax, ay, lx, ly, dx, a *uint256.Int) (*uint256.Int, error) {
 	if lx.IsZero() || ly.IsZero() {
 		return nil, ErrCoreUnderflow
 	}
-	// d = ax + ay - a * (lx^2/ax + ly^2/ay) and b are signed: magnitude and sign
-	sum := wombat.Add(ax, ay)
-	w := wombat.WMul(a, wombat.Add(wombat.Div(wombat.Mul(lx, lx), ax), wombat.Div(wombat.Mul(ly, ly), ay)))
-	var d uint256.Int
-	_, dNeg := d.SubOverflow(sum, w)
-	if dNeg {
-		d.Neg(&d)
-	}
-
-	rx := wombat.WDiv(wombat.Add(ax, dx), lx)
-	// u = lx * (rx - a/rx) / ly, floored
-	var t uint256.Int
-	_, tNeg := t.SubOverflow(rx, wombat.WDiv(a, rx))
-	if tNeg {
-		t.Neg(&t)
-	}
-	u := floorDiv(wombat.Mul(lx, &t), tNeg, ly)
-
-	// v = WDiv(d, ly), floored: (d*WAD + ly/2) / ly
-	n := wombat.Mul(&d, big256.BONE)
-	nNeg, overflow := big256.AddSigned(n, dNeg, new(uint256.Int).Rsh(ly, 1))
-	if overflow {
-		return nil, wombat.ErrMathOverflow
-	}
-	v := floorDiv(n, nNeg, ly)
-
-	// b = u - v; u and v are int256 in the contract
-	b := new(uint256.Int).Sub(u, v) // two's complement
-	bNeg := b.Sign() < 0
-	if bNeg {
-		b.Neg(b)
-	}
-
-	ry := solveQuad(b, bNeg, a)
-	dy := wombat.WMul(ly, ry)
-	if dy.Lt(ay) {
-		return dy.Sub(ay, dy), nil
-	}
-	return dy.Sub(dy, ay), nil
-}
-
-// floorDiv divides a magnitude of the given sign by y > 0, rounding down, into two's complement.
-func floorDiv(x *uint256.Int, neg bool, y *uint256.Int) *uint256.Int {
-	var q, r uint256.Int
-	q.DivMod(x, y, &r)
-	if neg {
-		if !r.IsZero() {
-			q.AddUint64(&q, 1)
-		}
-		q.Neg(&q)
-	}
-	return &q
-}
-
-// solveQuad returns (sqrt(b^2 + 4c*WAD) - b) / 2, given b as a magnitude and sign.
-func solveQuad(b *uint256.Int, bNeg bool, c *uint256.Int) *uint256.Int {
-	z := signedSafeMathSqrt(wombat.Add(wombat.Mul(b, b), wombat.Mul(wombat.Mul(c, big256.U4), big256.BONE)), b)
-	if bNeg {
-		z = wombat.Add(z, b)
-	} else {
-		z = wombat.Sub(z, b) // sqrt >= b, so no underflow
-	}
-	return z.Rsh(z, 1)
+	return wombat.SwapDy(ax, ay, lx, ly, dx, a), nil
 }
 
 func checkSameAddress(from, to string) error {
@@ -243,26 +181,4 @@ func assetOf(token string, assetMap map[string]wombat.Asset) (wombat.Asset, erro
 	}
 
 	return asset, nil
-}
-
-// signedSafeMathSqrt is the Babylonian sqrt of y, starting from |guess| when it is in (0, y].
-func signedSafeMathSqrt(y, guess *uint256.Int) *uint256.Int {
-	z := new(uint256.Int)
-	if y.CmpUint64(3) > 0 {
-		if !guess.IsZero() && !guess.Gt(y) {
-			z.Set(guess)
-		} else {
-			z.Set(y)
-		}
-		var x, q uint256.Int
-		x.Rsh(x.Add(q.Div(y, z), z), 1)
-		for !x.Eq(z) {
-			z.Set(&x)
-			x.Rsh(x.Add(q.Div(y, &x), &x), 1)
-		}
-	} else if !y.IsZero() {
-		z.SetOne()
-	}
-
-	return z
 }
