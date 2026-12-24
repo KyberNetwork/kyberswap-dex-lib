@@ -1,8 +1,6 @@
 package flap
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
@@ -13,7 +11,7 @@ import (
 
 var (
 	_                             = pool.RegisterFactory0(DexType, NewPoolSimulator)
-	_ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
+	_ pool.ICalcAmtIn             = (*PoolSimulator)(nil)
 	_ pool.IPoolSupportNativeSwap = (*PoolSimulator)(nil)
 )
 
@@ -32,7 +30,7 @@ var (
 // (10000 - (taxBps + feeBps)) and applied as one mulDiv - not as two sequential deductions - taken off
 // the input for buys and off the output for sells (buySideDeductionBps/sellSideDeductionBps).
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	status   TokenStatus
 	nftGated bool
@@ -70,13 +68,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, ErrInvalidFeeBps
 	}
 
-	tokens := make([]string, len(entityPool.Tokens))
-	reserves := make([]*big.Int, len(entityPool.Tokens))
-	for i, t := range entityPool.Tokens {
-		tokens[i] = t.Address
-		reserves[i] = bigIntFromReserve(entityPool.Reserves, i)
-	}
-
 	quoteDecimals, baseDecimals := uint8(0), uint8(0)
 	if len(entityPool.Tokens) > 0 {
 		quoteDecimals = entityPool.Tokens[0].Decimals
@@ -85,15 +76,17 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		baseDecimals = entityPool.Tokens[1].Decimals
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	// one reserve per token; a missing one is zero
+	reserves := make([]uint256.Int, len(sim.Info.Tokens))
+	copy(reserves, sim.Info.Reserves)
+	sim.Info.Reserves = reserves
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                      sim,
 		status:                   extra.Status,
 		nftGated:                 extra.NFTGated,
 		curve:                    extra.Curve,
@@ -109,17 +102,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		portalAddress:            staticExtra.PortalAddress,
 		hasNative:                staticExtra.HasNative,
 	}, nil
-}
-
-func bigIntFromReserve(reserves entity.PoolReserves, i int) *big.Int {
-	if i >= len(reserves) {
-		return big.NewInt(0)
-	}
-	r, ok := new(big.Int).SetString(reserves[i], 10)
-	if !ok {
-		return big.NewInt(0)
-	}
-	return r
 }
 
 // buySideDeductionBps/sellSideDeductionBps return the single *combined* protocol-fee + token-tax bps
@@ -141,7 +123,7 @@ func (s *PoolSimulator) sellSideDeductionBps() uint64 {
 	return s.sellFeeBps
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.status != TokenStatusTradable {
 		return nil, ErrPoolNotTradable
 	}
@@ -149,10 +131,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrNFTGated
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrCurveUnderflow
-	}
+	amountIn := &params.TokenAmountIn.Amount
 
 	isBuy := params.TokenAmountIn.Token == s.Info.Tokens[0]
 
@@ -163,7 +142,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 }
 
 // calcBuy: tokenIn is the quote token, tokenOut is the base token.
-func (s *PoolSimulator) calcBuy(amountIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) calcBuy(amountIn *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	deductionBps := s.buySideDeductionBps()
 	amountInAfterFee := applyFeeDown(amountIn, deductionBps)
 
@@ -189,7 +168,7 @@ func (s *PoolSimulator) calcBuy(amountIn *uint256.Int) (*pool.CalcAmountOutResul
 		if cappedReserve.Lt(currentReserve) {
 			return nil, ErrCurveUnderflow
 		}
-		usedAfterFee := new(uint256.Int).Sub(cappedReserve, currentReserve)
+		usedAfterFee := new(uint256.Int).Sub(cappedReserve, currentReserve) // cappedReserve >= currentReserve, checked above
 
 		// Back out the pre-fee amount that was actually consumed, rounding up so the fee/tax-adjusted
 		// portion still clears usedAfterFee after the contract re-applies the same flooring.
@@ -197,36 +176,35 @@ func (s *PoolSimulator) calcBuy(amountIn *uint256.Int) (*pool.CalcAmountOutResul
 		if usedAmountIn.Gt(amountIn) {
 			usedAmountIn = amountIn
 		}
-		remainingAmountIn = new(uint256.Int).Sub(amountIn, usedAmountIn)
+		remainingAmountIn = new(uint256.Int).Sub(amountIn, usedAmountIn) // usedAmountIn is capped at amountIn
 	}
 
 	if newSupply.Lt(s.circulatingSupply) {
 		return nil, ErrCurveUnderflow
 	}
-	tokensOut := new(uint256.Int).Sub(newSupply, s.circulatingSupply)
+	tokensOut := new(uint256.Int).Sub(newSupply, s.circulatingSupply) // newSupply >= circulatingSupply, checked above
 	if tokensOut.IsZero() {
 		return nil, ErrZeroAmountOut
 	}
 
-	result := &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: tokensOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: new(big.Int).Sub(amountIn.ToBig(), amountInAfterFee.ToBig())},
+	result := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[1], Amount: *tokensOut},
 		Gas:            buyGas,
 		SwapInfo:       SwapInfo{NewCirculatingSupply: newSupply, NewStatus: s.newStatusAfterBuy(newSupply)},
 	}
 	if remainingAmountIn != nil && !remainingAmountIn.IsZero() {
-		result.RemainingTokenAmountIn = &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: remainingAmountIn.ToBig()}
+		result.RemainingTokenAmountIn = &pool.TokenAmt{Token: s.Info.Tokens[0], Amount: *remainingAmountIn}
 	}
 
 	return result, nil
 }
 
 // calcSell: tokenIn is the base token, tokenOut is the quote token.
-func (s *PoolSimulator) calcSell(amountIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) calcSell(amountIn *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	if amountIn.Gt(s.circulatingSupply) {
 		return nil, ErrInsufficientSupply
 	}
-	newSupply := new(uint256.Int).Sub(s.circulatingSupply, amountIn)
+	newSupply := new(uint256.Int).Sub(s.circulatingSupply, amountIn) // amountIn <= circulatingSupply
 
 	currentReserve, err := estimateReserveV2(s.curve, s.circulatingSupply, s.quoteDecimals)
 	if err != nil {
@@ -239,7 +217,7 @@ func (s *PoolSimulator) calcSell(amountIn *uint256.Int) (*pool.CalcAmountOutResu
 	if newReserveRequired.Gt(currentReserve) {
 		return nil, ErrCurveUnderflow
 	}
-	grossOut := new(uint256.Int).Sub(currentReserve, newReserveRequired)
+	grossOut := new(uint256.Int).Sub(currentReserve, newReserveRequired) // newReserveRequired <= currentReserve
 
 	// Sell deducts the protocol fee and token tax as two independently-floored amounts (verified
 	// bit-for-bit against Portal.quoteExactInput), unlike buy's single combined-bps deduction.
@@ -248,15 +226,14 @@ func (s *PoolSimulator) calcSell(amountIn *uint256.Int) (*pool.CalcAmountOutResu
 	if s.taxOnBondingCurveEnabled {
 		taxAmount = floorFeeAmount(grossOut, s.sellTaxBps)
 	}
-	amountOut := new(uint256.Int).Sub(grossOut, protocolFeeAmount)
-	amountOut.Sub(amountOut, taxAmount)
+	amountOut := new(uint256.Int).Sub(grossOut, protocolFeeAmount) // protocolFee is a fraction of grossOut
+	amountOut.Sub(amountOut, taxAmount)                            // sellFeeBps+sellTaxBps < 100%, checked at construction
 	if amountOut.IsZero() {
 		return nil, ErrZeroAmountOut
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: new(big.Int).Sub(grossOut.ToBig(), amountOut.ToBig())},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[0], Amount: *amountOut},
 		Gas:            sellGas,
 		SwapInfo:       SwapInfo{NewCirculatingSupply: newSupply, NewStatus: s.status},
 	}, nil
@@ -266,7 +243,7 @@ func (s *PoolSimulator) calcSell(amountIn *uint256.Int) (*pool.CalcAmountOutResu
 // TokenAmountOut after the same flooring CalcAmountOut applies. Backed by a small corrective loop
 // (bounded, integer rounding rarely needs more than one correction) so
 // CalcAmountOut(CalcAmountIn(x).TokenAmountIn) >= x always holds.
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if s.status != TokenStatusTradable {
 		return nil, ErrPoolNotTradable
 	}
@@ -274,8 +251,8 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrNFTGated
 	}
 
-	amountOut, overflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if overflow || amountOut.IsZero() {
+	amountOut := &params.TokenAmountOut.Amount
+	if amountOut.IsZero() {
 		return nil, ErrZeroAmountOut
 	}
 
@@ -299,14 +276,13 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	// direction and nudge amountIn up until it clears the target, bounded to avoid any pathological loop.
 	const maxCorrections = 5
 	for range maxCorrections {
-		out, err := s.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
+		out, err := s.CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
 			TokenOut:      params.TokenAmountOut.Token,
 		})
-		if err == nil && out.TokenAmountOut.Amount.Cmp(amountOut.ToBig()) >= 0 {
-			return &pool.CalcAmountInResult{
-				TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
-				Fee:           out.Fee,
+		if err == nil && !out.TokenAmountOut.Amount.Lt(amountOut) {
+			return &pool.CalcAmtInResult{
+				TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
 				Gas:           out.Gas,
 				SwapInfo:      out.SwapInfo,
 			}, nil
@@ -334,7 +310,7 @@ func (s *PoolSimulator) calcAmountInForBuy(tokensOut *uint256.Int) (*uint256.Int
 	if requiredReserve.Lt(currentReserve) {
 		return nil, ErrCurveUnderflow
 	}
-	netAmountIn := new(uint256.Int).Sub(requiredReserve, currentReserve)
+	netAmountIn := new(uint256.Int).Sub(requiredReserve, currentReserve) // requiredReserve >= currentReserve, checked above
 
 	return growForFeeUp(netAmountIn, s.buySideDeductionBps()), nil
 }
@@ -349,7 +325,7 @@ func (s *PoolSimulator) calcAmountInForSell(quoteAmountOut *uint256.Int) (*uint2
 	if grossOut.Gt(currentReserve) {
 		return nil, ErrCurveUnderflow
 	}
-	requiredReserve := new(uint256.Int).Sub(currentReserve, grossOut)
+	requiredReserve := new(uint256.Int).Sub(currentReserve, grossOut) // grossOut <= currentReserve, checked above
 
 	newSupply, err := estimateSupplyV2(s.curve, requiredReserve, s.quoteDecimals)
 	if err != nil {
@@ -358,7 +334,7 @@ func (s *PoolSimulator) calcAmountInForSell(quoteAmountOut *uint256.Int) (*uint2
 	if newSupply.Gt(s.circulatingSupply) {
 		return nil, ErrCurveUnderflow
 	}
-	return new(uint256.Int).Sub(s.circulatingSupply, newSupply), nil
+	return new(uint256.Int).Sub(s.circulatingSupply, newSupply), nil // newSupply <= circulatingSupply, checked above
 }
 
 // newStatusAfterBuy reports TokenStatusDEX once a buy fills the curve up to dexSupplyThresh. This
@@ -372,7 +348,7 @@ func (s *PoolSimulator) newStatusAfterBuy(newSupply *uint256.Int) TokenStatus {
 	return s.status
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -381,7 +357,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.status = swapInfo.NewStatus
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.circulatingSupply = new(uint256.Int).Set(s.circulatingSupply)
 	return &cloned

@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -16,12 +18,12 @@ import (
 
 func createTestPoolSimulator() *PoolSimulator {
 	extra := Extra{
-		GradThreshold: big.NewInt(0),
-		BuyTax:        big.NewInt(5),  // 5% buy tax
-		SellTax:       big.NewInt(10), // 10% sell tax
-		KLast:         big.NewInt(1500000),
-		ReserveA:      big.NewInt(1500),
-		ReserveB:      big.NewInt(1000),
+		GradThreshold: uint256.NewInt(0),
+		BuyTax:        uint256.NewInt(5),  // 5% buy tax
+		SellTax:       uint256.NewInt(10), // 10% sell tax
+		KLast:         uint256.NewInt(1500000),
+		ReserveA:      uint256.NewInt(1500),
+		ReserveB:      uint256.NewInt(1000),
 	}
 	extraBytes, _ := json.Marshal(extra)
 
@@ -34,7 +36,7 @@ func createTestPoolSimulator() *PoolSimulator {
 		Address:     "0xc321c3a7f730608b51e4747b72aeb18e0a3d32c4",
 		Exchange:    string(valueobject.ExchangeVirtualFun),
 		Type:        DexType,
-		Tokens:      []*entity.PoolToken{{Address: "TokenA"}, {Address: "TokenB"}},
+		Tokens:      []*entity.PoolToken{{Address: "tokena"}, {Address: "tokenb"}},
 		Reserves:    []string{"1000", "1000"},
 		Extra:       string(extraBytes),
 		StaticExtra: string(staticExtraBytes),
@@ -70,16 +72,16 @@ func TestCalcAmountOut_SellToken(t *testing.T) {
 	amountIn, _ := uint256.FromBig(big.NewInt(187))
 	params := poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
-			Token:  "TokenA",
+			Token:  "tokena",
 			Amount: amountIn.ToBig(),
 		},
-		TokenOut: "TokenB",
+		TokenOut: "tokenb",
 	}
 
-	result, err := poolSimulator.CalcAmountOut(params)
+	result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(params)
 	require.NoError(t, err)
 	assert.NotNil(t, result)
-	assert.Equal(t, "TokenB", result.TokenAmountOut.Token)
+	assert.Equal(t, "tokenb", result.TokenAmountOut.Token)
 	assert.Equal(t, big.NewInt(100), result.TokenAmountOut.Amount)
 }
 
@@ -90,16 +92,16 @@ func TestCalcAmountOut_BuyToken(t *testing.T) {
 	amountIn, _ := uint256.FromBig(big.NewInt(100))
 	params := poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
-			Token:  "TokenB",
+			Token:  "tokenb",
 			Amount: amountIn.ToBig(),
 		},
-		TokenOut: "TokenA",
+		TokenOut: "tokena",
 	}
 
-	result, err := poolSimulator.CalcAmountOut(params)
+	result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(params)
 	require.NoError(t, err)
 	assert.NotNil(t, result)
-	assert.Equal(t, "TokenA", result.TokenAmountOut.Token)
+	assert.Equal(t, "tokena", result.TokenAmountOut.Token)
 	assert.Equal(t, big.NewInt(131), result.TokenAmountOut.Amount)
 }
 
@@ -110,31 +112,31 @@ func TestCalcAmountIn_SellExactOut(t *testing.T) {
 	amountOut, _ := uint256.FromBig(big.NewInt(100))
 	params := poolpkg.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{
-			Token:  "TokenB",
+			Token:  "tokenb",
 			Amount: amountOut.ToBig(),
 		},
-		TokenIn: "TokenA",
+		TokenIn: "tokena",
 	}
 
-	result, err := poolSimulator.CalcAmountIn(params)
+	result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountIn(params)
 	require.NoError(t, err)
 	assert.NotNil(t, result)
-	assert.Equal(t, "TokenA", result.TokenAmountIn.Token)
+	assert.Equal(t, "tokena", result.TokenAmountIn.Token)
 	assert.Equal(t, big.NewInt(187), result.TokenAmountIn.Amount)
 
 	// Swap back the calculated input amount and verify the output
 	_params := poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
-			Token:  "TokenA",
+			Token:  "tokena",
 			Amount: result.TokenAmountIn.Amount,
 		},
-		TokenOut: "TokenB",
+		TokenOut: "tokenb",
 	}
 
-	_result, err := poolSimulator.CalcAmountOut(_params)
+	_result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(_params)
 	require.NoError(t, err)
 	assert.NotNil(t, _result)
-	assert.Equal(t, "TokenB", _result.TokenAmountOut.Token)
+	assert.Equal(t, "tokenb", _result.TokenAmountOut.Token)
 	assert.Equal(t, amountOut.ToBig(), _result.TokenAmountOut.Amount)
 }
 
@@ -145,31 +147,31 @@ func TestCalcAmountIn_BuyExactOut(t *testing.T) {
 	amountOut, _ := uint256.FromBig(big.NewInt(100))
 	params := poolpkg.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{
-			Token:  "TokenA",
+			Token:  "tokena",
 			Amount: amountOut.ToBig(),
 		},
-		TokenIn: "TokenB",
+		TokenIn: "tokenb",
 	}
 
-	result, err := poolSimulator.CalcAmountIn(params)
+	result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountIn(params)
 	require.NoError(t, err)
 	assert.NotNil(t, result)
-	assert.Equal(t, "TokenB", result.TokenAmountIn.Token)
+	assert.Equal(t, "tokenb", result.TokenAmountIn.Token)
 	assert.Equal(t, big.NewInt(74), result.TokenAmountIn.Amount)
 
 	// Swap back the calculated input amount and verify the output
 	_params := poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
-			Token:  "TokenB",
+			Token:  "tokenb",
 			Amount: result.TokenAmountIn.Amount,
 		},
-		TokenOut: "TokenA",
+		TokenOut: "tokena",
 	}
 
-	_result, err := poolSimulator.CalcAmountOut(_params)
+	_result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(_params)
 	require.NoError(t, err)
 	assert.NotNil(t, _result)
-	assert.Equal(t, "TokenA", _result.TokenAmountOut.Token)
+	assert.Equal(t, "tokena", _result.TokenAmountOut.Token)
 	assert.Equal(t, amountOut.ToBig(), _result.TokenAmountOut.Amount)
 }
 
@@ -187,14 +189,14 @@ func TestUpdateBalance(t *testing.T) {
 		NewBalanceB: newReserveB,
 	}
 
-	params := poolpkg.UpdateBalanceParams{
+	params := poolpkg.UpdateStateParams{
 		SwapInfo: swapInfo,
 	}
 
-	poolSimulator.UpdateBalance(params)
+	poolSimulator.UpdateState(params)
 
-	assert.Equal(t, newReserveA.ToBig(), poolSimulator.Info.Reserves[0])
-	assert.Equal(t, newReserveB.ToBig(), poolSimulator.Info.Reserves[1])
+	assert.Equal(t, *newReserveA, poolSimulator.Info.Reserves[0])
+	assert.Equal(t, *newReserveB, poolSimulator.Info.Reserves[1])
 	assert.Equal(t, newReserveA, poolSimulator.reserveA)
 	assert.Equal(t, newReserveB, poolSimulator.reserveB)
 }
@@ -206,13 +208,13 @@ func TestErrorCases(t *testing.T) {
 	t.Run("Insufficient Input Amount", func(t *testing.T) {
 		params := poolpkg.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
-				Token:  "TokenA",
+				Token:  "tokena",
 				Amount: big.NewInt(0),
 			},
-			TokenOut: "TokenB",
+			TokenOut: "tokenb",
 		}
 
-		_, err := poolSimulator.CalcAmountOut(params)
+		_, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(params)
 		assert.Error(t, err)
 		assert.Equal(t, ErrInsufficientInputAmount, err)
 	})
@@ -220,13 +222,13 @@ func TestErrorCases(t *testing.T) {
 	t.Run("Insufficient Output Amount", func(t *testing.T) {
 		params := poolpkg.CalcAmountInParams{
 			TokenAmountOut: poolpkg.TokenAmount{
-				Token:  "TokenA",
+				Token:  "tokena",
 				Amount: big.NewInt(10000), // exceeds reserveOut
 			},
-			TokenIn: "TokenB",
+			TokenIn: "tokenb",
 		}
 
-		_, err := poolSimulator.CalcAmountIn(params)
+		_, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountIn(params)
 		assert.Error(t, err)
 		assert.Equal(t, ErrInsufficientOutputAmount, err)
 	})

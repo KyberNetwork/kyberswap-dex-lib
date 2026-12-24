@@ -102,8 +102,8 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
-	reserve := uint256.MustFromBig(curveResult.Data.Reserve)
-	completionThreshold := uint256.MustFromBig(curveResult.Data.CompletionThreshold)
+	reserve := curveResult.Data.Reserve
+	completionThreshold := curveResult.Data.CompletionThreshold
 
 	// completionThreshold == 0 means graduated → zero reserves to disable routing
 	if completionThreshold.IsZero() {
@@ -139,20 +139,20 @@ func (t *PoolTracker) getNewPoolState(
 	virtualReserve, _ := uint256.FromDecimal(staticExtra.VirtualReserve)
 
 	tokenReserve := computeTokenReserve(maxTokenSupply, staticExtra.TotalCurves, virtualReserve, reserve)
-	issuedSupply := new(uint256.Int).Sub(
+	issuedSupply := new(uint256.Int).Sub( // tokenReserve <= maxTokenSupply/totalCurves
 		new(uint256.Int).Div(maxTokenSupply, uint256.NewInt(uint64(staticExtra.TotalCurves))),
 		tokenReserve,
 	)
 	buyableTokens := new(uint256.Int)
 	if completionThreshold.Gt(issuedSupply) {
-		buyableTokens.Sub(completionThreshold, issuedSupply)
+		buyableTokens.Sub(completionThreshold, issuedSupply) // completionThreshold > issuedSupply, checked above
 	}
 
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
 	p.Reserves = entity.PoolReserves{
-		curveResult.Data.Reserve.String(),
-		buyableTokens.ToBig().String(),
+		curveResult.Data.Reserve.Dec(),
+		buyableTokens.Dec(),
 	}
 	p.BlockNumber = resp.BlockNumber.Uint64()
 

@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,14 +66,14 @@ func bigStr(s string) *big.Int {
 }
 
 func buy(sim *PoolSimulator, amountIn string) (*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: slyngQuote, Amount: bigStr(amountIn)},
 		TokenOut:      slyngToken,
 	})
 }
 
 func sell(sim *PoolSimulator, tokensIn string) (*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: slyngToken, Amount: bigStr(tokensIn)},
 		TokenOut:      slyngQuote,
 	})
@@ -94,8 +96,6 @@ func TestBuy_MatchesTheLaunchpad(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, c.tokensOut, res.TokenAmountOut.Amount.String())
 		assert.Equal(t, slyngToken, res.TokenAmountOut.Token)
-		assert.Equal(t, c.fee, res.Fee.Amount.String(), "the fee is on the quote leg")
-		assert.Equal(t, slyngQuote, res.Fee.Token)
 		assert.Nil(t, res.RemainingTokenAmountIn, "a buy spends every wei")
 		assert.EqualValues(t, defaultGas.BuyNative, res.Gas)
 
@@ -107,6 +107,8 @@ func TestBuy_MatchesTheLaunchpad(t *testing.T) {
 		assert.Equal(t, slyngToken, si.Token)
 		assert.False(t, si.NewGraduated)
 		assert.Equal(t, c.newQuote, si.NewQuoteReserve.Dec(), "the curve keeps everything but the fee")
+		kept := new(big.Int).Sub(si.NewQuoteReserve.ToBig(), bigStr("100225464022454202"))
+		assert.Equal(t, c.fee, new(big.Int).Sub(bigStr(c.amountIn), kept).String(), "the fee is on the quote leg")
 		assert.Equal(t, c.newToken, si.NewTokenReserve.Dec())
 	}
 }
@@ -132,8 +134,6 @@ func TestSell_MatchesTheLaunchpad(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, c.quoteOut, res.TokenAmountOut.Amount.String())
 		assert.Equal(t, slyngQuote, res.TokenAmountOut.Token)
-		assert.Equal(t, c.fee, res.Fee.Amount.String())
-		assert.Equal(t, slyngQuote, res.Fee.Token)
 		assert.EqualValues(t, defaultGas.SellNative, res.Gas)
 
 		si, ok := res.SwapInfo.(*SwapInfo)
@@ -141,6 +141,8 @@ func TestSell_MatchesTheLaunchpad(t *testing.T) {
 		assert.False(t, si.IsBuy)
 		assert.Equal(t, c.newQuote, si.NewQuoteReserve.Dec())
 		assert.Equal(t, c.newToken, si.NewTokenReserve.Dec())
+		gross := new(big.Int).Sub(bigStr("100225464022454202"), si.NewQuoteReserve.ToBig())
+		assert.Equal(t, c.fee, gross.Sub(gross, res.TokenAmountOut.Amount).String(), "the fee is on the quote leg")
 	}
 }
 
@@ -151,7 +153,6 @@ func TestBuy_OpeningSurcharge(t *testing.T) {
 	res, err := buy(sim, "10000000000000000")
 	require.NoError(t, err)
 	assert.Equal(t, "2861522582383914745327828", res.TokenAmountOut.Amount.String())
-	assert.Equal(t, "5100000000000000", res.Fee.Amount.String(), "fee plus surcharge")
 	si := res.SwapInfo.(*SwapInfo)
 	assert.Equal(t, "110125464022454202", si.NewQuoteReserve.Dec(),
 		"the surcharge stays in the reserve and raises the price for the next buyer")
@@ -195,7 +196,7 @@ func TestBuy_ThatGraduatesTheCurve(t *testing.T) {
 	assert.EqualValues(t, defaultGas.BuyNative+defaultGas.Graduation, res.Gas)
 
 	// nothing trades on the curve after it
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: si})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: si})
 	_, err = buy(sim, "1000000000000000")
 	assert.ErrorIs(t, err, ErrGraduated)
 	_, err = sell(sim, "1000000000000000000000")
@@ -240,12 +241,12 @@ func TestRejects(t *testing.T) {
 	_, err = sell(empty, "1000000000000000000000")
 	assert.ErrorIs(t, err, ErrZeroAmount)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: slyngQuote, Amount: big.NewInt(1e15)},
 		TokenOut:      slyngQuote,
 	})
 	assert.ErrorIs(t, err, ErrInvalidToken)
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x0000000000000000000000000000000000000001", Amount: big.NewInt(1e15)},
 		TokenOut:      slyngToken,
 	})
@@ -259,7 +260,7 @@ func TestUpdateBalance_AndCloneState(t *testing.T) {
 
 	first, err := buy(sim, "1000000000000000000")
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: first.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: first.SwapInfo})
 	assert.Equal(t, "1090225464022454202", sim.Info.Reserves[0].String())
 	assert.Equal(t, "579100167469821757516857918", sim.Info.Reserves[1].String())
 
@@ -283,13 +284,13 @@ func TestUpdateBalance_AndCloneState(t *testing.T) {
 	// the reserve, and the sell's division rounds up in the seller's favour by at most a wei
 	sold, err := sell(sim, first.TokenAmountOut.Amount.String())
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: sold.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: sold.SwapInfo})
 	assert.Equal(t, "937367910787696446494526649", sim.Info.Reserves[1].String())
-	drift := new(big.Int).Sub(bigStr("100225464022454202"), sim.Info.Reserves[0])
+	drift := new(big.Int).Sub(bigStr("100225464022454202"), sim.Info.Reserves[0].ToBig())
 	assert.True(t, drift.Sign() >= 0 && drift.Cmp(big.NewInt(2)) < 0, "reserve drifted by %s wei", drift)
 
 	// a wrong swap info is ignored rather than applied
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: "nonsense"})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: "nonsense"})
 	assert.Equal(t, "937367910787696446494526649", sim.Info.Reserves[1].String())
 }
 

@@ -1,20 +1,15 @@
 package doppleramm
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	extra       Extra
 	staticExtra StaticExtra
@@ -56,15 +51,13 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		reserves[i] = v
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	s := &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(s string, _ int) *big.Int { return bignum.NewBig(s) }),
-			BlockNumber: ep.BlockNumber,
-		}},
+		Sim:         sim,
 		extra:       extra,
 		staticExtra: staticExtra,
 		reserves:    reserves,
@@ -97,14 +90,14 @@ func (s *PoolSimulator) initLaunch() error {
 	return nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn.IsZero() {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -126,9 +119,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: bignum.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: amountOut},
 		Gas:            defaultGas,
 		// The encoder needs tokenX to tell which side the input is, and the
 		// route summary carries SwapInfo but not the pool's Extra.
@@ -146,7 +138,7 @@ func (s *PoolSimulator) launchOut(amountIn *uint256.Int, zeroForOne bool) (uint2
 		return uint256.Int{}, Extra{}, ErrOverflow
 	}
 	fee.Div(&fee, bpsDenomU256)
-	eff.Sub(amountIn, &fee)
+	eff.Sub(amountIn, &fee) // BaseFeeBps <= 10000 on chain
 	sqrtP.Set(&s.sqrtP)
 	liquidity.Set(&s.liquidity)
 	// Only the net amount stays in the reserve: the base fee and the whole swap fee leave it.
@@ -179,13 +171,13 @@ func getAmountOut(
 		return out, ErrOverflow
 	}
 	fee.Div(&fee, bpsDenomU256)
-	effective.Sub(amountIn, &fee)
+	effective.Sub(amountIn, &fee) // BaseFeeBps <= 10000 on chain
 
 	if _, overflow := fee.MulOverflow(&effective, &lpBps); overflow {
 		return out, ErrOverflow
 	}
 	fee.Div(&fee, bpsDenomU256)
-	effective.Sub(&effective, &fee)
+	effective.Sub(&effective, &fee) // LpFeeBps <= 10000 on chain
 
 	if effective.IsZero() {
 		return out, ErrInsufficientOutput
@@ -213,20 +205,16 @@ func (s *PoolSimulator) spotReserveInDelta(amountIn *uint256.Int) *uint256.Int {
 		t.Mul(&t, uint256.NewInt(uint64(s.extra.FeeShareBps)))
 		t.Div(&t, bpsDenomU256) // protocol share of it
 	}
-	return delta.Sub(delta, &t)
+	return delta.Sub(delta, &t) // LP fee is a fraction of delta
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
 
-	amountIn, overflowIn := uint256.FromBig(params.TokenAmountIn.Amount)
-	amountOut, overflowOut := uint256.FromBig(params.TokenAmountOut.Amount)
-	if overflowIn || overflowOut {
-		return
-	}
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 
 	if info, ok := params.SwapInfo.(Extra); ok && s.launch && info.SqrtPriceX96 != nil && info.Liquidity != nil {
 		s.sqrtP.Set(info.SqrtPriceX96)
@@ -238,13 +226,13 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	s.reserves[indexIn].Add(s.reserves[indexIn], amountIn)
 	if amountOut.Lt(s.reserves[indexOut]) {
-		s.reserves[indexOut].Sub(s.reserves[indexOut], amountOut)
+		s.reserves[indexOut].Sub(s.reserves[indexOut], amountOut) // amountOut < reserve, checked above
 	} else {
 		s.reserves[indexOut].Clear()
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.reserves = [2]*uint256.Int{new(uint256.Int).Set(s.reserves[0]), new(uint256.Int).Set(s.reserves[1])}
 	return &cloned

@@ -1,17 +1,15 @@
 package slyngfun
 
 import (
-	"math/big"
+	"slices"
 	"time"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -27,7 +25,7 @@ var nowUnix = func() uint64 { return uint64(time.Now().Unix()) }
 // creator's position cap and the creator's time gate live in the contracts and bind only the
 // creator's own address.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	launchpad     string
 	isNativeQuote bool
@@ -56,16 +54,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, ErrInvalidToken
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig10(r) }),
-			SwapFee:     new(big.Int).SetUint64(staticExtra.TradeFeeBps),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:           sim,
 		launchpad:     staticExtra.Launchpad,
 		isNativeQuote: staticExtra.IsNativeQuote,
 		graduated:     extra.Graduated,
@@ -83,7 +78,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
@@ -93,8 +88,8 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrGraduated
 	}
 
-	var amountIn uint256.Int
-	if overflow := amountIn.SetFromBig(params.TokenAmountIn.Amount); overflow || amountIn.Sign() <= 0 {
+	amountIn := params.TokenAmountIn.Amount
+	if amountIn.Sign() <= 0 { // zero, or above int256) {
 		return nil, ErrInvalidAmount
 	}
 
@@ -104,7 +99,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		Launchpad:     p.launchpad,
 		Token:         p.Info.Tokens[1],
 	}
-	var amountOut, cost uint256.Int
+	var amountOut uint256.Int
 	gas := p.gas.SellERC20
 	if p.isNativeQuote {
 		gas = p.gas.SellNative
@@ -113,17 +108,16 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if swapInfo.IsBuy {
 		// The curve keeps everything but the fee: what the buyer paid for, and the surcharge
 		// that raises the price for whoever comes next.
-		tokensOut, fee, surcharge, err := p.curve.quoteBuy(&amountIn, nowUnix())
+		tokensOut, fee, _, err := p.curve.quoteBuy(&amountIn, nowUnix())
 		if err != nil {
 			return nil, err
 		}
 		amountOut.Set(&tokensOut)
-		cost.Add(&fee, &surcharge)
 
 		var nextQuote, nextToken uint256.Int
 		nextQuote.Add(&p.curve.quoteReserve, &amountIn)
-		nextQuote.Sub(&nextQuote, &fee)
-		nextToken.Sub(&p.curve.tokenReserve, &tokensOut)
+		nextQuote.Sub(&nextQuote, &fee)                  // fee <= amountIn, just added
+		nextToken.Sub(&p.curve.tokenReserve, &tokensOut) // tokensOut is tokenReserve minus a quotient
 		swapInfo.NewQuoteReserve = &nextQuote
 		swapInfo.NewTokenReserve = &nextToken
 		// The buy that lifts the reserve to the target graduates the curve in the same
@@ -137,15 +131,14 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			gas += p.gas.Graduation
 		}
 	} else {
-		quoteOut, fee, gross, err := p.curve.quoteSell(&amountIn)
+		quoteOut, _, gross, err := p.curve.quoteSell(&amountIn)
 		if err != nil {
 			return nil, err
 		}
 		amountOut.Set(&quoteOut)
-		cost.Set(&fee)
 
 		var nextQuote, nextToken uint256.Int
-		nextQuote.Sub(&p.curve.quoteReserve, &gross)
+		nextQuote.Sub(&p.curve.quoteReserve, &gross) // gross is clamped to quoteReserve
 		if _, overflow := nextToken.AddOverflow(&p.curve.tokenReserve, &amountIn); overflow {
 			return nil, ErrArithmetic
 		}
@@ -153,27 +146,24 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		swapInfo.NewTokenReserve = &nextToken
 	}
 
-	amountOutBI := amountOut.ToBig()
-	if amountOutBI.Cmp(p.Info.Reserves[indexOut]) > 0 {
+	if amountOut.Gt(&p.Info.Reserves[indexOut]) {
 		return nil, ErrInvalidReserve
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOutBI},
-		// Always on the quote leg, whichever way the trade goes, as on chain.
-		Fee:      &pool.TokenAmount{Token: p.Info.Tokens[0], Amount: cost.ToBig()},
-		Gas:      gas,
-		SwapInfo: swapInfo,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+		Gas:            gas,
+		SwapInfo:       swapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
-	cloned.Info.Reserves = lo.Map(p.Info.Reserves, func(r *big.Int, _ int) *big.Int { return new(big.Int).Set(r) })
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(*SwapInfo)
 	if !ok || si == nil || si.NewQuoteReserve == nil || si.NewTokenReserve == nil {
 		logger.Warn("failed to UpdateBalance for slyng-fun pool, wrong swapInfo type")
@@ -185,7 +175,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	if si.NewGraduated {
 		p.graduated = true
 	}
-	p.Info.Reserves = []*big.Int{p.curve.quoteReserve.ToBig(), p.curve.tokenReserve.ToBig()}
+	p.Info.Reserves = []uint256.Int{p.curve.quoteReserve, p.curve.tokenReserve}
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {

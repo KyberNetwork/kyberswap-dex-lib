@@ -8,6 +8,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -33,14 +35,14 @@ func TestAllPairsMsgpackRoundTrip(t *testing.T) {
 		t.Run(f.Pair, func(t *testing.T) {
 			s, err := prmfun.NewPoolSimulator(f.Pool)
 			require.NoError(t, err)
-			var original pool.IPoolSimulator = s
+			var original pool.IPoolSim = s
 			var buf bytes.Buffer
 			enc := msgpack.NewEncoder(&buf)
 			defer msgpack.PutEncoder(enc)
 			require.NoError(t, enc.Encode(&original))
 			dec := msgpack.NewDecoder(&buf)
 			defer msgpack.PutDecoder(dec)
-			var restored pool.IPoolSimulator
+			var restored pool.IPoolSim
 			require.NoError(t, dec.Decode(&restored))
 			for _, q := range f.Quotes {
 				input, output := f.Pool.Tokens[1].Address, f.Pool.Tokens[0].Address
@@ -50,14 +52,14 @@ func TestAllPairsMsgpackRoundTrip(t *testing.T) {
 				amount, ok := new(big.Int).SetString(q.Input, 10)
 				require.True(t, ok)
 				params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input, Amount: amount}, TokenOut: output}
-				before, err := pool.DefaultCalcAmtOut(context.Background(), original, params.TokenAmountIn, params.TokenOut, nil)
+				before, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: original}, params.TokenAmountIn, params.TokenOut, nil)
 				require.NoError(t, err)
-				after, err := pool.DefaultCalcAmtOut(context.Background(), restored, params.TokenAmountIn, params.TokenOut, nil)
+				after, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: restored}, params.TokenAmountIn, params.TokenOut, nil)
 				require.NoError(t, err)
 				require.Equal(t, before, after)
 				require.Equal(t, original.GetMetaInfo(input, output), restored.GetMetaInfo(input, output))
-				restored.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: after.SwapInfo})
-				original.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: before.SwapInfo})
+				restored.UpdateState(pool.UpdateStateParams{SwapInfo: after.SwapInfo})
+				original.UpdateState(pool.UpdateStateParams{SwapInfo: before.SwapInfo})
 				require.Equal(t, original.GetReserves(), restored.GetReserves())
 			}
 		})

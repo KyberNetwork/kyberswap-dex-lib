@@ -1,13 +1,12 @@
 package prmfun
 
 import (
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -23,7 +22,7 @@ const (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	routerAddress  string
 	curveAddress   string
@@ -70,23 +69,18 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		!strings.EqualFold(ep.Address, staticExtra.CurveAddress) || !validState(extra, graduationDesk) {
 		return nil, ErrInvalidState
 	}
-	reserves := make([]*big.Int, 2)
-	for i, value := range ep.Reserves {
-		amount, ok := new(big.Int).SetString(value, 10)
-		if !ok || amount.Sign() < 0 || amount.BitLen() > 256 {
+	for _, value := range ep.Reserves {
+		if _, err := uint256.FromDecimal(value); err != nil {
 			return nil, ErrInvalidState
 		}
-		reserves[i] = amount
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves:    reserves,
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:            sim,
 		routerAddress:  staticExtra.RouterAddress,
 		curveAddress:   staticExtra.CurveAddress,
 		graduationDesk: graduationDesk,
@@ -99,7 +93,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
@@ -111,13 +105,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrPoolNotTrading
 	}
 
-	if tokenAmountIn.Amount == nil || tokenAmountIn.Amount.Sign() <= 0 {
-		return nil, ErrZeroAmount
-	}
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountIn := &tokenAmountIn.Amount
 	if amountIn.IsZero() {
 		return nil, ErrZeroAmount
 	}
@@ -130,7 +118,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	return s.calcSell(tokenOut, amountIn)
 }
 
-func (s *PoolSimulator) calcBuy(tokenOut string, deskIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) calcBuy(tokenOut string, deskIn *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	// Required to avoid an underflow in math.go's room := graduationDesk - deskRaised; a
 	// sold-out pool (memeSold == saleSupply) is caught below via result.MemeOut.IsZero().
 	if s.deskRaised.Cmp(s.graduationDesk) >= 0 {
@@ -140,8 +128,8 @@ func (s *PoolSimulator) calcBuy(tokenOut string, deskIn *uint256.Int) (*pool.Cal
 	// Solidity checks virtualDesk + accepted net input for overflow. This also
 	// bounds the quote denominator before the pure math helpers run.
 	feeOnAll := big256.MulDivUp(new(uint256.Int), deskIn, uFeeBps, uBps)
-	net := new(uint256.Int).Sub(deskIn, feeOnAll)
-	room := new(uint256.Int).Sub(s.graduationDesk, s.deskRaised)
+	net := new(uint256.Int).Sub(deskIn, feeOnAll)                // fee is ceil of a fraction below 1
+	room := new(uint256.Int).Sub(s.graduationDesk, s.deskRaised) // deskRaised < graduationDesk, checked above
 	if net.Gt(room) {
 		net.Set(room)
 	}
@@ -154,29 +142,28 @@ func (s *PoolSimulator) calcBuy(tokenOut string, deskIn *uint256.Int) (*pool.Cal
 		return nil, ErrInvalidAmount
 	}
 
-	var remainingIn *pool.TokenAmount
+	var remainingIn *pool.TokenAmt
 	if deskIn.Gt(result.DeskUsed) {
-		remainingIn = &pool.TokenAmount{
+		remainingIn = &pool.TokenAmt{
 			Token:  s.Info.Tokens[indexDesk],
-			Amount: new(uint256.Int).Sub(deskIn, result.DeskUsed).ToBig(),
+			Amount: *new(uint256.Int).Sub(deskIn, result.DeskUsed), // deskIn > DeskUsed, checked above
 		}
 	}
 
 	next := s.stateCopy()
-	net.Sub(result.DeskUsed, result.Fee)
+	net.Sub(result.DeskUsed, result.Fee) // Fee is the part of DeskUsed above net
 	next.DeskRaised.Add(next.DeskRaised, net)
 	next.VirtualDesk.Set(&nextDesk)
-	next.VirtualMeme.Sub(next.VirtualMeme, result.MemeOut)
+	next.VirtualMeme.Sub(next.VirtualMeme, result.MemeOut) // MemeOut <= remaining supply, below VirtualMeme
 	next.MemeSold.Add(next.MemeSold, result.MemeOut)
 	gas := int64(buyGas)
 	if next.DeskRaised.Eq(s.graduationDesk) {
 		next.Phase = PhaseGraduated
 		gas += graduationGas
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut:         &pool.TokenAmount{Token: tokenOut, Amount: result.MemeOut.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: *result.MemeOut},
 		RemainingTokenAmountIn: remainingIn,
-		Fee:                    &pool.TokenAmount{Token: s.Info.Tokens[indexDesk], Amount: result.Fee.ToBig()},
 		Gas:                    gas,
 		SwapInfo: &SwapInfo{
 			IsBuy: true, CurveAddress: s.curveAddress, IsNativeQuote: s.isNativeQuote, NewState: next,
@@ -184,7 +171,7 @@ func (s *PoolSimulator) calcBuy(tokenOut string, deskIn *uint256.Int) (*pool.Cal
 	}, nil
 }
 
-func (s *PoolSimulator) calcSell(tokenOut string, memeIn *uint256.Int) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) calcSell(tokenOut string, memeIn *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	if memeIn.Gt(s.memeSold) {
 		return nil, ErrInsufficientLiquidity
 	}
@@ -204,13 +191,12 @@ func (s *PoolSimulator) calcSell(tokenOut string, memeIn *uint256.Int) (*pool.Ca
 	}
 
 	next := s.stateCopy()
-	next.MemeSold.Sub(next.MemeSold, memeIn)
+	next.MemeSold.Sub(next.MemeSold, memeIn) // memeIn <= MemeSold, checked in CalcAmtOut
 	next.VirtualMeme.Set(&nextMeme)
-	next.VirtualDesk.Sub(next.VirtualDesk, gross)
-	next.DeskRaised.Sub(next.DeskRaised, gross)
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: result.DeskOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[indexDesk], Amount: result.Fee.ToBig()},
+	next.VirtualDesk.Sub(next.VirtualDesk, gross) // gross <= VirtualDesk - nextDesk
+	next.DeskRaised.Sub(next.DeskRaised, gross)   // gross <= DeskRaised, checked above
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *result.DeskOut},
 		Gas:            sellGas,
 		SwapInfo: &SwapInfo{
 			IsBuy: false, CurveAddress: s.curveAddress, IsNativeQuote: s.isNativeQuote, NewState: next,
@@ -223,7 +209,7 @@ func validState(e Extra, target *uint256.Int) bool {
 		e.VirtualMeme != nil && !e.VirtualMeme.IsZero() && e.VirtualDesk != nil && !e.VirtualDesk.IsZero() &&
 		e.MemeSold != nil && e.MemeSold.Cmp(uSaleSupply) <= 0 && e.DeskRaised != nil && e.DeskRaised.Cmp(target) <= 0 &&
 		e.VirtualDesk.Cmp(e.DeskRaised) >= 0 &&
-		e.VirtualMeme.Cmp(new(uint256.Int).Sub(uSaleSupply, e.MemeSold)) >= 0
+		e.VirtualMeme.Cmp(new(uint256.Int).Sub(uSaleSupply, e.MemeSold)) >= 0 // MemeSold <= saleSupply, checked on the line above
 }
 
 func (s *PoolSimulator) stateCopy() Extra {
@@ -231,7 +217,7 @@ func (s *PoolSimulator) stateCopy() Extra {
 		MemeSold: s.memeSold.Clone(), DeskRaised: s.deskRaised.Clone()}
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(*SwapInfo)
 	if !ok || info == nil || info.CurveAddress != s.curveAddress || !validState(info.NewState, s.graduationDesk) {
 		return
@@ -242,19 +228,16 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.phase = e.Phase
 	s.virtualMeme, s.virtualDesk = e.VirtualMeme.Clone(), e.VirtualDesk.Clone()
 	s.memeSold, s.deskRaised = e.MemeSold.Clone(), e.DeskRaised.Clone()
-	s.Info.Reserves = []*big.Int{s.virtualDesk.ToBig(), s.virtualMeme.ToBig()}
+	s.Info.Reserves = []uint256.Int{*s.virtualDesk, *s.virtualMeme}
 	if s.phase != PhaseTrading {
-		s.Info.Reserves = []*big.Int{new(big.Int), new(big.Int)}
+		s.Info.Reserves = make([]uint256.Int, 2)
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.Info.Tokens = append([]string(nil), s.Info.Tokens...)
-	cloned.Info.Reserves = make([]*big.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
-	}
+	cloned.Info.Tokens = slices.Clone(s.Info.Tokens)
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	cloned.virtualMeme, cloned.virtualDesk = s.virtualMeme.Clone(), s.virtualDesk.Clone()
 	cloned.memeSold, cloned.deskRaised = s.memeSold.Clone(), s.deskRaised.Clone()
 	cloned.graduationDesk = s.graduationDesk.Clone()

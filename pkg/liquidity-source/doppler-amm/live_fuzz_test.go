@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -86,7 +88,7 @@ func TestLiveFuzzAgainstQuoter(t *testing.T) {
 				tokenIn, tokenOut = tokenOut, tokenIn
 			}
 			for i, a := range amounts {
-				res, simErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, simErr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: a}, TokenOut: tokenOut})
 				chainOK := resp.Result[i] && quotes[i].ActualOutputAmount != nil && quotes[i].ActualOutputAmount.Sign() > 0
 				switch {

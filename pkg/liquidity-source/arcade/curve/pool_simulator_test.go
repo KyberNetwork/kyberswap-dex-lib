@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
@@ -69,7 +71,7 @@ func TestParity_Buy(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			sim := newSim(t, curving(c.sold, c.real))
 			amountIn := u(c.amountIn).ToBig()
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: testUsdc, Amount: amountIn},
 				TokenOut:      testToken,
 			})
@@ -89,8 +91,8 @@ func TestParity_Buy(t *testing.T) {
 			assert.Equal(t, c.newReal, info.NewRealUsdcReserve.Dec())
 			assert.Equal(t, c.graduates, info.Graduates)
 
-			sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: info})
-			_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+			sim.UpdateState(pool.UpdateStateParams{SwapInfo: info})
+			_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: testUsdc, Amount: big.NewInt(1_000_000)},
 				TokenOut:      testToken,
 			})
@@ -112,7 +114,7 @@ func TestParity_Sell(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			sim := newSim(t, curving("638283333333333333333333334", "7700000000"))
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: testToken, Amount: u(c.tokensIn).ToBig()},
 				TokenOut:      testUsdc,
 			})
@@ -144,7 +146,7 @@ func TestParity_AntiSniperTax(t *testing.T) {
 	for _, c := range cases {
 		NowFn = func() int64 { return c.now }
 		sim := newSim(t, extra)
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testUsdc, Amount: big.NewInt(250_000_000)},
 			TokenOut:      testToken,
 		})
@@ -160,7 +162,7 @@ func TestParity_AntiSniperTax(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	buy := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: testUsdc, Amount: big.NewInt(1_000_000)}, TokenOut: testToken}
 
-	_, err := newSim(t, Extra{}).CalcAmountOut(buy)
+	_, err := testutil.LegacySim{IPoolSim: newSim(t, Extra{})}.CalcAmountOut(buy)
 	assert.ErrorIs(t, err, ErrNotTracked)
 
 	for _, e := range []Extra{
@@ -168,21 +170,21 @@ func TestRefusals(t *testing.T) {
 		{Tracked: true, Mode: modePump, Status: statusGraduated, TokensSold: u("0"), RealUsdcReserve: u("0")}, // graduated
 		{Tracked: true, Mode: 1, Status: statusGraduated, TokensSold: u("0"), RealUsdcReserve: u("0")},        // CLANKER
 	} {
-		_, err = newSim(t, e).CalcAmountOut(buy)
+		_, err = testutil.LegacySim{IPoolSim: newSim(t, e)}.CalcAmountOut(buy)
 		assert.ErrorIs(t, err, ErrNotCurving)
 	}
 
 	paused := curving("0", "0")
 	paused.Paused = true
-	_, err = newSim(t, paused).CalcAmountOut(buy)
+	_, err = testutil.LegacySim{IPoolSim: newSim(t, paused)}.CalcAmountOut(buy)
 	assert.ErrorIs(t, err, ErrPaused)
 
-	_, err = newSim(t, curving("1000", "0")).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: newSim(t, curving("1000", "0"))}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken, Amount: big.NewInt(1001)}, TokenOut: testUsdc,
 	})
 	assert.ErrorIs(t, err, ErrSellExceedsSold)
 
-	_, err = newSim(t, curving("0", "0")).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: newSim(t, curving("0", "0"))}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testUsdc, Amount: big.NewInt(0)}, TokenOut: testToken,
 	})
 	assert.ErrorIs(t, err, ErrZeroAmount)
@@ -191,11 +193,11 @@ func TestRefusals(t *testing.T) {
 func TestCloneStateIsIndependent(t *testing.T) {
 	sim := newSim(t, curving("0", "0"))
 	clone := sim.CloneState().(*PoolSimulator)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testUsdc, Amount: big.NewInt(5_000_000_000)}, TokenOut: testToken,
 	})
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 	assert.Equal(t, "0", clone.extra.TokensSold.Dec())
 	assert.NotEqual(t, "0", sim.extra.TokensSold.Dec())
 }
@@ -321,7 +323,7 @@ func TestV2Launch_SameCurveOwnHook(t *testing.T) {
 	require.NoError(t, err)
 
 	// Same state and vectors as TestParity_Buy / TestParity_Sell, executed on v2.
-	buy, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testUsdc, Amount: big.NewInt(20_000_000_000)}, TokenOut: testToken,
 	})
 	require.NoError(t, err)
@@ -331,7 +333,7 @@ func TestV2Launch_SameCurveOwnHook(t *testing.T) {
 	assert.True(t, info.Graduates)
 	assert.Equal(t, testHookV2, info.Hook)
 
-	sell, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	sell, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken, Amount: u("12500000000000000000000000").ToBig()}, TokenOut: testUsdc,
 	})
 	require.NoError(t, err)
