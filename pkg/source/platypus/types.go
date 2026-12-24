@@ -1,11 +1,11 @@
 package platypus
 
 import (
-	"math/big"
 	"net/http"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
 )
 
 type Config struct {
@@ -24,29 +24,29 @@ type Metadata struct {
 }
 
 type Asset struct {
-	Address          string   `json:"address"`
-	Decimals         uint8    `json:"decimals"`
-	Cash             *big.Int `json:"cash"`
-	Liability        *big.Int `json:"liability"`
-	UnderlyingToken  string   `json:"underlyingToken"`
-	AggregateAccount string   `json:"aggregateAccount"`
+	Address          string       `json:"address"`
+	Decimals         uint8        `json:"decimals"`
+	Cash             *uint256.Int `json:"cash"`
+	Liability        *uint256.Int `json:"liability"`
+	UnderlyingToken  string       `json:"underlyingToken"`
+	AggregateAccount string       `json:"aggregateAccount"`
 }
 
 type Extra struct {
 	PriceOracle    string           `json:"priceOracle"`
 	OracleType     string           `json:"oracleType"`
-	C1             *big.Int         `json:"c1"`
-	HaircutRate    *big.Int         `json:"haircutRate"`
-	RetentionRatio *big.Int         `json:"retentionRatio"`
-	SlippageParamK *big.Int         `json:"slippageParamK"`
-	SlippageParamN *big.Int         `json:"slippageParamN"`
-	XThreshold     *big.Int         `json:"xThreshold"`
+	C1             *uint256.Int     `json:"c1"`
+	HaircutRate    *uint256.Int     `json:"haircutRate"`
+	RetentionRatio *uint256.Int     `json:"retentionRatio"`
+	SlippageParamK *uint256.Int     `json:"slippageParamK"`
+	SlippageParamN *uint256.Int     `json:"slippageParamN"`
+	XThreshold     *uint256.Int     `json:"xThreshold"`
 	Paused         bool             `json:"paused"`
-	SAvaxRate      *big.Int         `json:"sAvaxRate"`
+	SAvaxRate      *uint256.Int     `json:"sAvaxRate"`
 	AssetByToken   map[string]Asset `json:"assetByToken"`
 }
 
-func newExtra(poolState PoolState, assetStates []AssetState, sAvaxRate *big.Int) Extra {
+func newExtra(poolState PoolState, assetStates []AssetState, sAvaxRate *uint256.Int) Extra {
 	assetByToken := make(map[string]Asset, len(assetStates))
 	for _, assetState := range assetStates {
 		token := hexutil.Encode(assetState.UnderlyingToken[:])
@@ -85,14 +85,14 @@ func newExtra(poolState PoolState, assetStates []AssetState, sAvaxRate *big.Int)
 // PoolState represents data of pool smart contract
 type PoolState struct {
 	Address        string
-	C1             *big.Int
-	HaircutRate    *big.Int
+	C1             *uint256.Int
+	HaircutRate    *uint256.Int
 	PriceOracle    common.Address
-	RetentionRatio *big.Int
-	SlippageParamK *big.Int
-	SlippageParamN *big.Int
+	RetentionRatio *uint256.Int
+	SlippageParamK *uint256.Int
+	SlippageParamN *uint256.Int
 	TokenAddresses []common.Address
-	XThreshold     *big.Int
+	XThreshold     *uint256.Int
 	Paused         bool
 }
 
@@ -100,10 +100,15 @@ type PoolState struct {
 type AssetState struct {
 	Address          string
 	Decimals         uint8
-	Cash             *big.Int
-	Liability        *big.Int
+	Cash             *uint256.Int
+	Liability        *uint256.Int
 	UnderlyingToken  common.Address
 	AggregateAccount common.Address
+}
+
+// SwapInfo carries the haircut of a quote to UpdateState.
+type SwapInfo struct {
+	haircut uint256.Int
 }
 
 type Gas struct {
