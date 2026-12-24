@@ -3,12 +3,13 @@ package lotflow
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // The constituent-leg layer of NavJitHookV17 (MemeFiLP contracts/src/libraries/NavJitLegs.sol):
@@ -115,8 +116,8 @@ type RegistryPoolView struct {
 	PoolID       string
 	Hooks        string
 	TickSpacing  int
-	SqrtPriceX96 *big.Int // PoolManager slot0
-	Liquidity    *big.Int // PoolManager in-range liquidity
+	SqrtPriceX96 *uint256.Int // PoolManager slot0
+	Liquidity    *uint256.Int // PoolManager in-range liquidity
 }
 
 // BookVenueView is one VenueBook.venuesOf(stock) entry with the READ_GAS reads admission makes on it.
@@ -126,9 +127,9 @@ type BookVenueView struct {
 	Family        int
 	Factory       string
 	FactoryOK     bool
-	SqrtPriceX96  *big.Int
+	SqrtPriceX96  *uint256.Int
 	SqrtOK        bool
-	Liquidity     *big.Int
+	Liquidity     *uint256.Int
 	LiqOK         bool
 	TickSpacing   int // tickSpacing() read under READ_GAS; only consulted under Rules.MinTickSpacing
 	TickSpacingOK bool
@@ -143,17 +144,19 @@ type Source struct {
 }
 
 func isZeroAddr(a string) bool {
-	v, ok := new(big.Int).SetString(strings.TrimPrefix(strings.ToLower(a), "0x"), 16)
-	return ok && v.Sign() == 0
+	digits := strings.TrimPrefix(strings.ToLower(a), "0x")
+	return digits != "" && strings.Trim(digits, "0") == ""
 }
 
 func sameAddr(a, b string) bool { return strings.EqualFold(a, b) }
 
 // addrLess compares two addresses numerically (Solidity `stock < usdg`).
 func addrLess(a, b string) bool {
-	x, _ := new(big.Int).SetString(strings.TrimPrefix(strings.ToLower(a), "0x"), 16)
-	y, _ := new(big.Int).SetString(strings.TrimPrefix(strings.ToLower(b), "0x"), 16)
-	return x != nil && y != nil && x.Cmp(y) < 0
+	if !common.IsHexAddress(a) || !common.IsHexAddress(b) {
+		return false
+	}
+	x, y := common.HexToAddress(a), common.HexToAddress(b)
+	return x.Cmp(y) < 0
 }
 
 // v3SourceID is bytes32(uint256(uint160(pool))).
@@ -192,9 +195,9 @@ func Sources(cfg *Config, stock string, reg RegistryEntry, venuesOK bool, venues
 			regAdm[i] = AdmHookedNotPricePool
 		case cfg.MinTickSpacing > 0 && p.TickSpacing < cfg.MinTickSpacing:
 			regAdm[i] = AdmTickSpacing
-		case p.SqrtPriceX96 == nil || p.SqrtPriceX96.Sign() == 0:
+		case p.SqrtPriceX96 == nil || p.SqrtPriceX96.IsZero():
 			regAdm[i] = AdmNoPrice
-		case p.Liquidity == nil || p.Liquidity.Sign() == 0:
+		case p.Liquidity == nil || p.Liquidity.IsZero():
 			regAdm[i] = AdmNoLiquidity
 		default:
 			regAdm[i] = AdmAdmitted
@@ -215,9 +218,9 @@ func Sources(cfg *Config, stock string, reg RegistryEntry, venuesOK bool, venues
 			bookAdm[j] = AdmFactoryNotV3
 		case cfg.MinTickSpacing > 0 && (!v.TickSpacingOK || v.TickSpacing < cfg.MinTickSpacing):
 			bookAdm[j] = AdmTickSpacing // D-B order: after factory(), before slot0()
-		case !v.SqrtOK || v.SqrtPriceX96.Cmp(MinSqrtPrice) < 0 || v.SqrtPriceX96.Cmp(MaxSqrtPrice) >= 0:
+		case !v.SqrtOK || v.SqrtPriceX96.Lt(MinSqrtPrice) || !v.SqrtPriceX96.Lt(MaxSqrtPrice):
 			bookAdm[j] = AdmPriceOutOfRange
-		case !v.LiqOK || v.Liquidity.Sign() == 0:
+		case !v.LiqOK || v.Liquidity.IsZero():
 			bookAdm[j] = AdmNoLiquidity
 		default:
 			bookAdm[j] = AdmAdmitted
@@ -235,9 +238,9 @@ func Sources(cfg *Config, stock string, reg RegistryEntry, venuesOK bool, venues
 // ticks covering the leg's price window (LegLimitBps each side of spot), plus its fee.
 type LegPool struct {
 	Kind         int
-	SqrtPriceX96 *big.Int
+	SqrtPriceX96 *uint256.Int
 	Tick         int
-	Liquidity    *big.Int
+	Liquidity    *uint256.Int
 	TickSpacing  int
 	Ticks        []uniswapv3.TickU256 // ascending, initialized only
 	Fee          uint32               // v3 fee()
@@ -246,9 +249,9 @@ type LegPool struct {
 	DynamicFee   bool                 // v4 key.fee == 0x800000
 	// kind 3 (MQ): the conversion pool's state at this point of the swap, its WETH side, and the
 	// PoolManager's WETH balance (the buy hop takes WETH from it)
-	Conv    *LegPool `json:"-"`
-	WethIs0 bool     `json:"-"`
-	PmWeth  *big.Int `json:"-"`
+	Conv    *LegPool     `json:"-"`
+	WethIs0 bool         `json:"-"`
+	PmWeth  *uint256.Int `json:"-"`
 }
 
 var ErrUnknownDynamicFee = errors.New("lotflow: dynamic-fee pool without a known fee")
@@ -278,22 +281,26 @@ func (p *LegPool) swapFee(cfg *Config, id string, zeroForOne bool) (uint32, erro
 }
 
 // LegLimit is NavJitLegs._limit: spot moved LegLimitBps in the swap direction, rounded toward spot.
-func (cfg *Config) LegLimit(spot *big.Int, zeroForOne bool) *big.Int {
-	if spot.Sign() == 0 {
+func (cfg *Config) LegLimit(spot *uint256.Int, zeroForOne bool) *uint256.Int {
+	if spot.IsZero() {
 		if zeroForOne {
-			return new(big.Int).Set(MaxSqrtPrice)
+			return MaxSqrtPrice.Clone()
 		}
-		return new(big.Int)
+		return new(uint256.Int)
 	}
-	bps := new(big.Int).SetUint64(cfg.LegLimitBps)
+	bps := uint256.NewInt(cfg.LegLimitBps)
+	side := add
 	if zeroForOne {
-		f := new(big.Int).Sqrt(new(big.Int).Mul(new(big.Int).Sub(bigBps, bps), big.NewInt(1e14)))
-		return mulDivUp(spot, f, big.NewInt(1e9))
+		side = sub
 	}
-	f := new(big.Int).Sqrt(new(big.Int).Mul(new(big.Int).Add(bigBps, bps), big.NewInt(1e14)))
-	up := mulDiv(spot, f, big.NewInt(1e9))
-	if up.Cmp(MaxSqrtPrice) >= 0 {
-		return new(big.Int).Sub(MaxSqrtPrice, big.NewInt(1))
+	f := mul(side(bigBps, bps), big256.TenPow(14))
+	f.Sqrt(f)
+	if zeroForOne {
+		return mulDivUp(spot, f, big256.TenPow(9))
+	}
+	up := mulDiv(spot, f, big256.TenPow(9))
+	if !up.Lt(MaxSqrtPrice) {
+		return new(uint256.Int).SubUint64(MaxSqrtPrice, 1)
 	}
 	return up
 }
@@ -303,11 +310,11 @@ func (cfg *Config) LegLimit(spot *big.Int, zeroForOne bool) *big.Int {
 // Got).
 type LegResult struct {
 	Fill         bool // delivered (buy) / consumed (sell) the whole amount inside the leg's limit
-	Paid, Got    *big.Int
-	Result       *big.Int
-	SqrtPriceX96 *big.Int // pool after the leg
+	Paid, Got    *uint256.Int
+	Result       *uint256.Int
+	SqrtPriceX96 *uint256.Int // pool after the leg
 	Tick         int
-	Liquidity    *big.Int
+	Liquidity    *uint256.Int
 	CrossedTicks int    // initialized ticks crossed
 	CrossedWords int    // empty bitmap words walked
 	GasLo, GasHi uint64 // leg gas envelope (probeGas.go)
@@ -321,13 +328,13 @@ type LegResult struct {
 func (r *LegResult) Filled() bool { return r.Err == nil && r.Fill && !r.GasSkip }
 
 // SimulateLeg runs one leg of `amount` on source s with state p.
-func SimulateLeg(cfg *Config, s Source, p *LegPool, buy bool, amount *big.Int) *LegResult {
+func SimulateLeg(cfg *Config, s Source, p *LegPool, buy bool, amount *uint256.Int) *LegResult {
 	if s.Kind == KindV3W {
 		return simulateLegW(cfg, s, p, buy, amount) // single candidate, never probed: no gas verdict
 	}
-	r := &LegResult{Paid: new(big.Int), Got: new(big.Int), Result: new(big.Int)}
+	r := &LegResult{Paid: new(uint256.Int), Got: new(uint256.Int), Result: new(uint256.Int)}
 	zfo := buy != s.StockIs0
-	if p.SqrtPriceX96 == nil || p.SqrtPriceX96.Sign() == 0 {
+	if p.SqrtPriceX96 == nil || p.SqrtPriceX96.IsZero() {
 		r.Err = errors.New("lotflow: source has no price")
 		return r
 	}
@@ -340,7 +347,7 @@ func SimulateLeg(cfg *Config, s Source, p *LegPool, buy bool, amount *big.Int) *
 	if r.Err != nil {
 		return r
 	}
-	if s.Kind == KindV3 && r.Paid.Sign() != 0 && r.Got.Sign() == 0 {
+	if s.Kind == KindV3 && !r.Paid.IsZero() && r.Got.IsZero() {
 		r.Fill = false // V3Leg ExtraLegNoFill
 	}
 	if r.CrossedWords >= floatWalkWords {
@@ -352,49 +359,39 @@ func SimulateLeg(cfg *Config, s Source, p *LegPool, buy bool, amount *big.Int) *
 
 // swapOnPool runs one swap of `amount` on p: exact output when exactOut (a buy leg), else exact
 // input, bounded by limit. Paid/Got are in the swap's own direction (in / out).
-func swapOnPool(fee uint32, p *LegPool, zfo, exactOut bool, amount, limit *big.Int) *LegResult {
-	r := &LegResult{Paid: new(big.Int), Got: new(big.Int), Result: new(big.Int)}
+func swapOnPool(fee uint32, p *LegPool, zfo, exactOut bool, amount, limit *uint256.Int) *LegResult {
+	r := &LegResult{Paid: new(uint256.Int), Got: new(uint256.Int), Result: new(uint256.Int)}
 	buy := exactOut
 	pool, err := newV3Pool(fee, p.SqrtPriceX96, p.Liquidity, p.Tick, p.Ticks, p.TickSpacing)
 	if err != nil {
 		r.Err = err
 		return r
 	}
-	amt, overflow := uint256.FromBig(amount)
-	if overflow {
-		r.Err = errors.New("lotflow: leg amount overflows uint256")
-		return r
-	}
-	specified := *amt // exact input (sell)
+	specified := *amount // exact input (sell)
 	if buy {
-		specified.Neg(amt) // exact output
+		specified.Neg(amount) // exact output
 	}
-	lim, overflow := uint256.FromBig(limit)
-	if overflow {
-		r.Err = errors.New("lotflow: bad leg limit")
-		return r
-	}
-	res, err := pool.Swap(zfo, specified, *lim)
+	res, err := pool.Swap(zfo, specified, *limit)
 	if err != nil {
 		r.Err = err // the pool swap reverts on chain too (e.g. limit out of bounds): no fill
 		return r
 	}
-	rem := signed(&res.RemainingAmountIn)
-	calc := signed(&res.AmountCalculated)
+	// two's complement: buy has -amount <= remaining <= 0, sell has 0 <= remaining <= amount
+	rem, calc := &res.RemainingAmountIn, &res.AmountCalculated
 	if buy {
-		r.Got = new(big.Int).Add(amount, rem) // rem <= 0: output still owed
-		r.Paid = calc
-		r.Fill = r.Got.Cmp(amount) == 0
+		r.Got = new(uint256.Int).Add(amount, rem) // rem <= 0: output still owed
+		r.Paid = calc.Clone()
+		r.Fill = r.Got.Eq(amount)
 		r.Result = r.Paid
 	} else {
-		r.Paid = new(big.Int).Sub(amount, rem)
-		r.Got = new(big.Int).Neg(calc)
-		r.Fill = r.Paid.Cmp(amount) == 0
+		r.Paid = new(uint256.Int).Sub(amount, rem)
+		r.Got = new(uint256.Int).Neg(calc)
+		r.Fill = r.Paid.Eq(amount)
 		r.Result = r.Got
 	}
-	r.SqrtPriceX96 = res.SqrtRatioX96.ToBig()
+	r.SqrtPriceX96 = res.SqrtRatioX96.Clone()
 	r.Tick = res.CurrentTick
-	r.Liquidity = res.Liquidity.ToBig()
+	r.Liquidity = res.Liquidity.Clone()
 	r.CrossedTicks, r.CrossedWords = res.CrossInitTickLoops, res.CrossEmptyWordLoops
 	return r
 }
@@ -413,7 +410,7 @@ type PickResult struct {
 // LegShortError: the only candidate (executed unprobed) cannot deliver/consume the leg's amount.
 type LegShortError struct {
 	Stock       string
-	Wanted, Got *big.Int
+	Wanted, Got *uint256.Int
 	Underlying  error
 }
 
@@ -429,7 +426,7 @@ func (e *LegShortError) ErrorArgs() []string {
 // is that leg's own revert); two or more are each probed at the leg's exact amount and the best fill
 // wins (buy: min cost, sell: max out; strict, so ties go to the lowest index). No fill at all is
 // NoExecutableSource(stock).
-func Pick(cfg *Config, stock string, srcs []Source, pools []*LegPool, buy bool, amount *big.Int) (*PickResult,
+func Pick(cfg *Config, stock string, srcs []Source, pools []*LegPool, buy bool, amount *uint256.Int) (*PickResult,
 	error) {
 	n := len(srcs)
 	if n == 0 {
@@ -453,7 +450,7 @@ func Pick(cfg *Config, stock string, srcs []Source, pools []*LegPool, buy bool, 
 			if !buy {
 				got = r.Paid
 			}
-			return pr, &LegShortError{Stock: stock, Wanted: new(big.Int).Set(amount), Got: got, Underlying: r.Err}
+			return pr, &LegShortError{Stock: stock, Wanted: amount.Clone(), Got: got, Underlying: r.Err}
 		}
 		return pr, nil
 	}
@@ -468,8 +465,8 @@ func Pick(cfg *Config, stock string, srcs []Source, pools []*LegPool, buy bool, 
 		if !r.Filled() {
 			continue
 		}
-		if !found || (buy && r.Result.Cmp(pr.Results[pr.Index].Result) < 0) ||
-			(!buy && r.Result.Cmp(pr.Results[pr.Index].Result) > 0) {
+		if !found || (buy && r.Result.Lt(pr.Results[pr.Index].Result)) ||
+			(!buy && r.Result.Gt(pr.Results[pr.Index].Result)) {
 			pr.Index, found = i, true
 		}
 	}

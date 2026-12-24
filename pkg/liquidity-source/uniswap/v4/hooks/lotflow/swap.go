@@ -3,10 +3,11 @@ package lotflow
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 )
 
 // The whole venue swap (A4): exact-input only, as Kyber's executor sends it (PRD §4.1).
@@ -74,7 +75,7 @@ func Selector(err error) string {
 // MarketConstituent is one basket constituent with everything its legs need.
 type MarketConstituent struct {
 	Stock    string
-	Unit     *big.Int
+	Unit     *uint256.Int
 	Nav      NavConstituent
 	Registry RegistryEntry
 	VenuesOK bool
@@ -94,8 +95,8 @@ type Market struct {
 	Venue        *Venue
 	Constituents []MarketConstituent // Basket.constituents() order
 	NavParams    NavGuardParams
-	Timestamp    uint64   // block.timestamp
-	PmLotBalance *big.Int // PoolManager's LOT ERC-20 balance before the swap (the sell float)
+	Timestamp    uint64       // block.timestamp
+	PmLotBalance *uint256.Int // PoolManager's LOT ERC-20 balance before the swap (the sell float)
 	// Mq: the MQ route and pricing state (nil on a roster venue).
 	Mq *MqMarket
 }
@@ -103,9 +104,9 @@ type Market struct {
 // SwapInput is one exact-input swap on the venue.
 type SwapInput struct {
 	BuyLot   bool
-	AmountIn *big.Int
+	AmountIn *uint256.Int
 	// SqrtPriceLimitX96 of the venue swap; nil = the extreme Kyber sends (MIN+1 / MAX-1).
-	SqrtPriceLimitX96 *big.Int
+	SqrtPriceLimitX96 *uint256.Int
 	// Prefund: the router settles the input before the swap (Kyber's executor). On a sell that LOT
 	// is in the PoolManager float by unwind time; pay-after it is not.
 	Prefund bool
@@ -118,7 +119,7 @@ type ExecutedLeg struct {
 	CandidateIndex   int // index into the admitted list at the time the leg ran
 	Source           Source
 	Buy              bool
-	Paid, Got        *big.Int
+	Paid, Got        *uint256.Int
 	Mode             string // "probed" | "single" | "memo"
 	// Gas features (SwapGasFor): candidates probed (0 = executed unprobed), the probes' summed leg-gas
 	// upper bounds (each capped at PROBE_GAS, the stipend), the probes that may exhaust the stipend
@@ -133,23 +134,23 @@ type ExecutedLeg struct {
 
 // SwapResult is the simulated outcome.
 type SwapResult struct {
-	AmountOut   *big.Int
-	Treasury    *big.Int // hook USDG surplus taken to the treasury
-	Nav         *big.Int
-	Inventory   *big.Int
-	Price18     *big.Int
+	AmountOut   *uint256.Int
+	Treasury    *uint256.Int // hook USDG surplus taken to the treasury
+	Nav         *uint256.Int
+	Inventory   *uint256.Int
+	Price18     *uint256.Int
 	Position    *Position
 	Venue       *VenueSwapResult
 	Legs        []ExecutedLeg
-	LotRedeemed *big.Int
+	LotRedeemed *int256.Int
 	// Standing: what the swap did to the venue's standing position (nil = none).
 	Standing *StandingResult
 	// PostSqrtPriceX96 / PostTick: venue slot0 after the swap (the standing restore's centre when
 	// there is a standing position, else where the user's swap ended).
-	PostSqrtPriceX96 *big.Int
+	PostSqrtPriceX96 *uint256.Int
 	PostTick         int
 	// PmLotAfter: the PoolManager's LOT balance after the swap (settles in, takes out).
-	PmLotAfter *big.Int
+	PmLotAfter *uint256.Int
 	// Inexact: some probe verdict rested on the gas envelope or an unknown input, not exact maths.
 	Inexact  bool
 	post     []map[string]*LegPool // constituent pool states after the swap
@@ -244,7 +245,7 @@ func Quote(cfg *Config, m *Market, in SwapInput) (*SwapResult, error) {
 	v := m.Venue
 	st := newMarketState(m)
 
-	units := make([]*big.Int, len(m.Constituents))
+	units := make([]*uint256.Int, len(m.Constituents))
 	for i, c := range m.Constituents {
 		units[i] = c.Unit
 	}
@@ -259,7 +260,7 @@ func Quote(cfg *Config, m *Market, in SwapInput) (*SwapResult, error) {
 	}
 	a := in.AmountIn
 	memo := map[int]string{} // constituent -> source id the buy leg used (R5)
-	cost := new(big.Int)
+	cost := new(uint256.Int)
 
 	// -------- beforeSwap: _quote (+ mintLot on a buy) and _place
 	if in.BuyLot {
@@ -270,7 +271,7 @@ func Quote(cfg *Config, m *Market, in SwapInput) (*SwapResult, error) {
 		res.Inventory = inv
 		amts := MintAmounts(units, inv)
 		for i := range m.Constituents {
-			if amts[i].Sign() == 0 {
+			if amts[i].IsZero() {
 				continue
 			}
 			leg, r, inexact, err := st.runLeg(cfg, i, true, amts[i], "")
@@ -280,7 +281,7 @@ func Quote(cfg *Config, m *Market, in SwapInput) (*SwapResult, error) {
 			}
 			st.apply(i, leg.Source, r)
 			memo[i] = strings.ToLower(leg.Source.ID)
-			cost.Add(cost, leg.Paid)
+			cost = add(cost, leg.Paid)
 			res.Legs = append(res.Legs, *leg)
 		}
 		res.Price18 = v.BuyPrice18(cost, inv)
@@ -302,9 +303,9 @@ func Quote(cfg *Config, m *Market, in SwapInput) (*SwapResult, error) {
 	limit := in.SqrtPriceLimitX96
 	if limit == nil {
 		if v.ZeroForOne(in.BuyLot) {
-			limit = new(big.Int).Add(MinSqrtPrice, big.NewInt(1))
+			limit = new(uint256.Int).AddUint64(MinSqrtPrice, 1)
 		} else {
-			limit = new(big.Int).Sub(MaxSqrtPrice, big.NewInt(1))
+			limit = new(uint256.Int).SubUint64(MaxSqrtPrice, 1)
 		}
 	}
 	sw, err := v.Swap(pos, in.BuyLot, a, limit)
@@ -319,36 +320,38 @@ func Quote(cfg *Config, m *Market, in SwapInput) (*SwapResult, error) {
 		return after(err)
 	}
 	res.PostSqrtPriceX96, res.PostTick = sw.SqrtPriceX96, sw.Tick
-	pmLot := new(big.Int).Set(m.PmLotBalance)
+	// PoolManager LOT arithmetic is two's complement: an owner take above the balance (which the chain
+	// cannot do) stays negative for RequireFloat's signed compare.
+	pmLot := m.PmLotBalance.Clone()
 	if res.Standing != nil {
 		// _restoreStanding runs before _unwind; its leftovers leave the PoolManager to owner()
 		if err := v.restoreStanding(res.Standing, nav, sw.SqrtPriceX96, sw.Tick); err != nil {
 			return res, err
 		}
 		res.PostSqrtPriceX96, res.PostTick = res.Standing.SqrtPriceX96, res.Standing.Tick
-		_, ownerLot := sw.usdgLot(res.Standing.ToOwner0, res.Standing.ToOwner1)
+		_, ownerLot := sw.usdgLot(unsignedOf(res.Standing.ToOwner0), unsignedOf(res.Standing.ToOwner1))
 		pmLot.Sub(pmLot, ownerLot)
 	}
 	lotLeft := sw.LotLeftOnHook(in.BuyLot, res.Inventory)
 	_, lotRemoved := sw.usdgLot(sw.Removed0, sw.Removed1)
-	if lotRemoved.Sign() > 0 {
-		float := new(big.Int).Set(pmLot) // a copy: pmLot feeds PmLotAfter below
+	if !lotRemoved.IsZero() {
+		float := pmLot.Clone() // a copy: pmLot feeds PmLotAfter below
 		if in.BuyLot {
 			_, lotAdded := sw.usdgLot(pos.Added0, pos.Added1)
 			float.Add(float, lotAdded) // the minted LOT the hook settled into the position
 		} else if in.Prefund {
 			float.Add(float, a)
 		}
-		if err := RequireFloat(float, lotRemoved); err != nil {
+		if err := RequireFloat(signedOf(float), lotRemoved); err != nil {
 			return after(err)
 		}
 	}
 	res.LotRedeemed = lotLeft
-	proceeds := new(big.Int)
+	proceeds := new(uint256.Int)
 	if lotLeft.Sign() > 0 {
-		sells := RedeemAmounts(units, lotLeft)
+		sells := RedeemAmounts(units, unsignedOf(lotLeft))
 		for i := range m.Constituents {
-			if sells[i].Sign() == 0 {
+			if sells[i].IsZero() {
 				continue
 			}
 			leg, r, inexact, err := st.runLeg(cfg, i, false, sells[i], memo[i])
@@ -357,20 +360,20 @@ func Quote(cfg *Config, m *Market, in SwapInput) (*SwapResult, error) {
 				return after(err)
 			}
 			st.apply(i, leg.Source, r)
-			proceeds.Add(proceeds, leg.Got)
+			proceeds = add(proceeds, leg.Got)
 			res.Legs = append(res.Legs, *leg)
 		}
 	}
-	delta := sw.HookUsdgDelta(in.BuyLot)
-	delta.Sub(delta, cost)
+	delta := unsignedOf(sw.HookUsdgDelta(in.BuyLot))
+	delta.Sub(delta, cost) // signed
 	delta.Add(delta, proceeds)
-	if err := RequireProfitable(delta); err != nil {
+	if err := RequireProfitable(signedOf(delta)); err != nil {
 		return after(err)
 	}
 	res.Treasury = delta
 	// PoolManager LOT: buy = + minted LOT settled into the position - user's take - hook's take of the
 	// removed LOT; sell = + user's LOT - hook's take; both - the standing leftover taken to owner().
-	pmAfter := new(big.Int).Set(pmLot) // already net of the owner take
+	pmAfter := pmLot.Clone() // already net of the owner take
 	if in.BuyLot {
 		_, lotAdded := sw.usdgLot(pos.Added0, pos.Added1)
 		pmAfter.Add(pmAfter, lotAdded)
@@ -387,7 +390,7 @@ func Quote(cfg *Config, m *Market, in SwapInput) (*SwapResult, error) {
 
 // checkedNav is shared by the swap and its executor price limit. It uses the current dependency
 // state, including changes applied by UpdateBalance, and the snapshot's timestamp for MQ TWAPs.
-func (s *marketState) checkedNav() (*big.Int, error) {
+func (s *marketState) checkedNav() (*uint256.Int, error) {
 	m := s.m
 	cs := make([]NavConstituent, len(m.Constituents))
 	for i, c := range m.Constituents {
@@ -407,7 +410,7 @@ func (s *marketState) checkedNav() (*big.Int, error) {
 
 // spot is constituent i's spot NAV price from its registry price pool's current state, when that
 // pool is one this swap's state carries.
-func (s *marketState) spot(i int) (*big.Int, bool) {
+func (s *marketState) spot(i int) (*uint256.Int, bool) {
 	c := &s.m.Constituents[i]
 	if c.StableDecimals == 0 || c.Registry.PriceIndex >= len(c.Registry.Pools) {
 		return nil, false
@@ -422,7 +425,7 @@ func (s *marketState) spot(i int) (*big.Int, bool) {
 
 // runLeg is one constituent leg: sources at the current state, then the memo source (leftover sell
 // of a buy, unprobed, if still admitted) or _pick, then the leg itself.
-func (s *marketState) runLeg(cfg *Config, i int, buy bool, amount *big.Int, memoID string) (*ExecutedLeg,
+func (s *marketState) runLeg(cfg *Config, i int, buy bool, amount *uint256.Int, memoID string) (*ExecutedLeg,
 	*LegResult, bool, error) {
 	stock := s.m.Constituents[i].Stock
 	srcs, pools, err := s.sources(cfg, i)
@@ -449,7 +452,7 @@ func (s *marketState) runLeg(cfg *Config, i int, buy bool, amount *big.Int, memo
 		r = SimulateLeg(cfg, srcs[idx], pools[idx], buy, amount)
 		inexact = errors.Is(r.Err, ErrUnknownDynamicFee)
 		if r.Err != nil || !r.Fill {
-			return nil, r, inexact, &LegShortError{Stock: stock, Wanted: new(big.Int).Set(amount), Got: r.Paid,
+			return nil, r, inexact, &LegShortError{Stock: stock, Wanted: amount.Clone(), Got: r.Paid,
 				Underlying: r.Err}
 		}
 		leg.Mode = "memo"
@@ -493,7 +496,7 @@ func QuoteConservative(cfg *Config, m *Market, in SwapInput) (*SwapResult, error
 	if altErr != nil {
 		return alt, altErr
 	}
-	if alt.AmountOut.Cmp(res.AmountOut) < 0 {
+	if alt.AmountOut.Lt(res.AmountOut) {
 		return alt, nil
 	}
 	return res, nil

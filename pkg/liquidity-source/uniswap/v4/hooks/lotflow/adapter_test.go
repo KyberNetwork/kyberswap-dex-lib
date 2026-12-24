@@ -39,7 +39,7 @@ func TestAdapterBeforeSwapFixtures(t *testing.T) {
 		}
 		h := hookOf(t, c, marketOf(t, c))
 		r, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: c.Input.ZeroForOne,
-			AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())})
+			AmountSpecified: c.Input.AmountIn.Copy()})
 		if !c.IsFill() {
 			require.Error(t, err, c.ID)
 			refused++
@@ -51,7 +51,7 @@ func TestAdapterBeforeSwapFixtures(t *testing.T) {
 			limit := h.SqrtPriceLimit(c.Input.ZeroForOne)
 			if limit != nil {
 				in := inputOf(c)
-				in.SqrtPriceLimitX96 = limit.ToBig()
+				in.SqrtPriceLimitX96 = limit
 				bounded, boundErr := QuoteConservative(h.cfg(), h.Market, in)
 				if boundErr != nil || bounded.Venue.AmountIn.Cmp(in.AmountIn) != 0 {
 					limitRefused++
@@ -65,10 +65,10 @@ func TestAdapterBeforeSwapFixtures(t *testing.T) {
 		}
 		eq(t, c.Input.AmountIn.Copy(), big256.ToBig(r.DeltaSpecified), c.ID)
 		out := new(big.Int).Neg(big256.ToBig(r.DeltaUnspecified))
-		if out.Cmp(c.Outcome.AmountOut.Copy()) == 0 {
+		if out.Cmp(&c.Outcome.AmountOut.Int) == 0 {
 			exact++
 		} else {
-			require.Equal(t, -1, out.Cmp(c.Outcome.AmountOut.Copy()), "%s: adapter over-quotes", c.ID)
+			require.Equal(t, -1, out.Cmp(&c.Outcome.AmountOut.Int), "%s: adapter over-quotes", c.ID)
 			inexactLower++
 		}
 		buy := c.Input.ZeroForOne == h.Market.Venue.UsdgIs0
@@ -94,7 +94,7 @@ func TestAdapterUpdateBalance(t *testing.T) {
 			h.Market.Timestamp = sc.Pin.BlockTimestamp.Uint64()
 			hs := h.CloneState().(*Hook)
 			r, err := hs.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: sc.Input.ZeroForOne,
-				AmountSpecified: big256.FromBig(sc.Input.AmountIn.Copy())})
+				AmountSpecified: sc.Input.AmountIn.Copy()})
 			require.NoError(t, err, mc.ID, k)
 			eq(t, sc.Outcome.AmountOut.Copy(), new(big.Int).Neg(big256.ToBig(r.DeltaUnspecified)), mc.ID, k)
 			h.UpdateBalance(r.SwapInfo)

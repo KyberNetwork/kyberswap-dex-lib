@@ -18,7 +18,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -171,41 +170,41 @@ func (h *Hook) priceLimit(zeroForOne bool) (_ *uint256.Int, err error) {
 		return nil, err
 	}
 	offset := v.Params.BandBps - priceLimitBufferBps
-	price := mulDiv(nav, new(big.Int).SetUint64(10_000+offset), bigBps)
+	price := mulDiv(nav, uint256.NewInt(10_000+offset), bigBps)
 	if !zeroForOne {
-		price = mulDivUp(nav, new(big.Int).SetUint64(10_000-offset), bigBps)
+		price = mulDivUp(nav, uint256.NewInt(10_000-offset), bigBps)
 	}
-	if price.Sign() <= 0 {
+	if price.IsZero() {
 		return nil, ErrPriceLimit
 	}
-	numerator := new(big.Int).Mul(pow10(36-v.UsdgDecimals), bigQ192)
-	ratio := new(big.Int).Quo(numerator, price)
-	limit := new(big.Int).Sqrt(ratio)
-	if zeroForOne && new(big.Int).Mul(new(big.Int).Mul(limit, limit), price).Cmp(numerator) < 0 {
-		limit.Add(limit, big.NewInt(1)) // lower bound: round up, toward NAV
+	// limit = floor(sqrt(N/price)) with N = 10^(36-dec)*2^192, which can exceed 256 bits
+	scale := pow10(36 - v.UsdgDecimals)
+	limit := sqrtRatio(scale, price)
+	if zeroForOne && !limit.IsZero() { // lower bound: round up, toward NAV, when limit^2*price < N
+		q, r := mulDiv(scale, bigQ192, limit), new(uint256.Int)
+		q.DivMod(q, price, r)
+		if q.Gt(limit) || q.Eq(limit) && (!r.IsZero() || !new(uint256.Int).MulMod(scale, bigQ192, limit).IsZero()) {
+			limit.AddUint64(limit, 1)
+		}
 	}
-	if limit.Cmp(MinSqrtPrice) <= 0 || limit.Cmp(MaxSqrtPrice) >= 0 {
+	if !limit.Gt(MinSqrtPrice) || !limit.Lt(MaxSqrtPrice) {
 		return nil, ErrPriceLimit
 	}
-	u, overflow := uint256.FromBig(limit)
-	if overflow {
-		return nil, ErrPriceLimit
-	}
-	return u, nil
+	return limit, nil
 }
 
-func (h *Hook) quote(buy bool, amount *big.Int) (_ *SwapResult, err error) {
+func (h *Hook) quote(buy bool, amount *uint256.Int) (_ *SwapResult, err error) {
 	defer recoverNumeric(&err)
 	limit, err := h.priceLimit(h.Market.Venue.ZeroForOne(buy))
 	if err != nil {
 		return nil, err
 	}
-	r, err := QuoteConservative(h.cfg(), h.Market, SwapInput{BuyLot: buy, AmountIn: new(big.Int).Set(amount),
-		Prefund: true, SqrtPriceLimitX96: limit.ToBig()})
+	r, err := QuoteConservative(h.cfg(), h.Market, SwapInput{BuyLot: buy, AmountIn: amount.Clone(),
+		Prefund: true, SqrtPriceLimitX96: limit})
 	if err != nil {
 		return nil, err
 	}
-	if r.Venue.AmountIn.Cmp(amount) != 0 {
+	if !r.Venue.AmountIn.Eq(amount) {
 		return nil, ErrPartialFill
 	}
 	return r, nil
@@ -317,16 +316,16 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 		return nil, ErrBadAmount
 	}
 	buy := params.ZeroForOne == h.Market.Venue.UsdgIs0
-	res, err := h.quote(buy, big256.ToBig(params.AmountSpecified))
+	res, err := h.quote(buy, params.AmountSpecified)
 	if err != nil {
 		return nil, err
 	}
-	if res.AmountOut.Sign() <= 0 {
+	if res.AmountOut.IsZero() {
 		return nil, ErrZeroOutput
 	}
 	return &uniswapv4.BeforeSwapResult{
 		DeltaSpecified:   new(uint256.Int).Set(params.AmountSpecified),
-		DeltaUnspecified: new(uint256.Int).Neg(big256.FromBig(res.AmountOut)),
+		DeltaUnspecified: new(uint256.Int).Neg(res.AmountOut),
 		// The outer v4 simulator adds its base gas even when the hook consumes the whole input.
 		Gas:      max(SwapGasFor(gasFeatures(h.Market, buy, res))-uniswapv4.DefaultGas.BaseGas, 0),
 		SwapInfo: &SwapInfo{res: res},
@@ -384,9 +383,9 @@ func (h *Hook) GetReserves(context.Context, *uniswapv4.HookParam) (_ entity.Pool
 	if h.Market == nil || h.Market.Venue == nil {
 		return entity.PoolReserves{"0", "0"}, nil
 	}
-	out := func(buy bool, unit *big.Int) string {
-		for _, k := range []int64{10_000, 1_000, 100, 1} {
-			r, err := h.quote(buy, new(big.Int).Mul(big.NewInt(k), unit))
+	out := func(buy bool, unit *uint256.Int) string {
+		for _, k := range []uint64{10_000, 1_000, 100, 1} {
+			r, err := h.quote(buy, mul(uint256.NewInt(k), unit))
 			if err == nil {
 				return r.AmountOut.String()
 			}
@@ -475,7 +474,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	if err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(common.BigToHash(id).Hex(), p.Address) {
+	if !strings.EqualFold(common.Hash(id.Bytes32()).Hex(), p.Address) {
 		return nil, ErrNotAVenue
 	}
 	tr := &Tracker{Cfg: cfg, Hook: hook, PoolManager: l.PM, NavGuard: l.NavGuard, Registry: l.Registry,
@@ -515,7 +514,7 @@ func recoverNumeric(err *error) {
 	}
 }
 
-func checkedNavOf(m *Market) (_ *big.Int, err error) {
+func checkedNavOf(m *Market) (_ *uint256.Int, err error) {
 	defer recoverNumeric(&err)
 	return newMarketState(m).checkedNav()
 }

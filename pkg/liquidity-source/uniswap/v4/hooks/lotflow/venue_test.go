@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +24,7 @@ func navInputsOf(c *Case) ([]NavConstituent, NavGuardParams, uint64) {
 		}
 		if f, ok := new(big.Int).SetString(strings.TrimPrefix(k.Nav.Feed, "0x"), 16); ok && f.Sign() != 0 {
 			cs[i].Feed = &FeedState{
-				Answer:    k.Nav.FeedAnswer.Copy(),
+				Answer:    k.Nav.FeedAnswer.Signed(),
 				Decimals:  k.Nav.FeedDecimals,
 				UpdatedAt: k.Nav.FeedUpdatedAt.Uint64(),
 			}
@@ -54,16 +56,16 @@ func venueOf(c *Case) *Venue {
 	}
 }
 
-func unitsOf(c *Case) []*big.Int {
-	u := make([]*big.Int, len(c.Pre.Constituents))
+func unitsOf(c *Case) []*uint256.Int {
+	u := make([]*uint256.Int, len(c.Pre.Constituents))
 	for i, k := range c.Pre.Constituents {
 		u[i] = k.Unit.Copy()
 	}
 	return u
 }
 
-func sumLegs(c *Case, buy bool, field func(*DerivedLeg) *big.Int) *big.Int {
-	s := new(big.Int)
+func sumLegs(c *Case, buy bool, field func(*DerivedLeg) *uint256.Int) *uint256.Int {
+	s := new(uint256.Int)
 	for i := range c.Derived.Legs {
 		if c.Derived.Legs[i].Buy == buy {
 			s.Add(s, field(&c.Derived.Legs[i]))
@@ -72,13 +74,13 @@ func sumLegs(c *Case, buy bool, field func(*DerivedLeg) *big.Int) *big.Int {
 	return s
 }
 
-func paidOf(l *DerivedLeg) *big.Int { return l.Paid.Copy() }
-func gotOf(l *DerivedLeg) *big.Int  { return l.Got.Copy() }
+func paidOf(l *DerivedLeg) *uint256.Int { return l.Paid.Copy() }
+func gotOf(l *DerivedLeg) *uint256.Int  { return l.Got.Copy() }
 
 // legAmounts returns, per constituent index, the stock amount of the case's legs in one direction
 // (buy: got, sell: paid), in leg order.
-func legAmounts(c *Case, buy bool) []*big.Int {
-	var out []*big.Int
+func legAmounts(c *Case, buy bool) []*uint256.Int {
+	var out []*uint256.Int
 	for i := range c.Derived.Legs {
 		l := &c.Derived.Legs[i]
 		if l.Buy != buy {
@@ -93,19 +95,31 @@ func legAmounts(c *Case, buy bool) []*big.Int {
 	return out
 }
 
-func nonZero(xs []*big.Int) []*big.Int {
-	var out []*big.Int
+func nonZero(xs []*uint256.Int) []*uint256.Int {
+	var out []*uint256.Int
 	for _, x := range xs {
-		if x.Sign() != 0 {
+		if !x.IsZero() {
 			out = append(out, x)
 		}
 	}
 	return out
 }
 
-func eq(t *testing.T, want *big.Int, got *big.Int, msg ...any) {
+// eq compares big.Int, uint256 and int256 values as two's-complement words.
+func eq(t *testing.T, want, got any, msg ...any) {
 	t.Helper()
-	require.Equal(t, want.String(), got.String(), msg...)
+	require.Equal(t, word(want).Dec(), word(got).Dec(), msg...)
+}
+
+func word(x any) *uint256.Int {
+	switch v := x.(type) {
+	case *big.Int:
+		return u256b(v)
+	case *int256.Int:
+		return unsignedOf(v)
+	default:
+		return v.(*uint256.Int)
+	}
 }
 
 // ---------------------------------------------------------------- NAV
@@ -138,10 +152,10 @@ func TestNavMatchesFixtures(t *testing.T) {
 func TestNavGuardBranches(t *testing.T) {
 	e18 := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
 	mk := func(spot, feed int64, updated uint64, paused bool) NavConstituent {
-		c := NavConstituent{Unit: new(big.Int).Set(e18), SpotUsd18: new(big.Int).Mul(big.NewInt(spot), e18),
+		c := NavConstituent{Unit: u256b(e18), SpotUsd18: u256b(new(big.Int).Mul(big.NewInt(spot), e18)),
 			StockDecimals: 18, OraclePaused: paused}
 		if feed != 0 {
-			c.Feed = &FeedState{Answer: big.NewInt(feed * 1e8), Decimals: 8, UpdatedAt: updated}
+			c.Feed = &FeedState{Answer: int256.NewInt(feed * 1e8), Decimals: 8, UpdatedAt: updated}
 		}
 		return c
 	}
@@ -168,7 +182,7 @@ func TestNavGuardBranches(t *testing.T) {
 
 	// bad answer
 	bad := mk(1, 1, 1000, false)
-	bad.Feed.Answer = big.NewInt(0)
+	bad.Feed.Answer = int256.NewInt(0)
 	_, err = CheckedNavPerUnit18([]NavConstituent{bad}, p, 1000)
 	require.True(t, errors.Is(err, ErrBadFeedAnswer))
 
@@ -200,7 +214,7 @@ func TestVenueArithmeticFills(t *testing.T) {
 		require.Len(t, c.Derived.VenueSwaps, 2, c.ID)
 		repo, user := c.Derived.VenueSwaps[0], c.Derived.VenueSwaps[1]
 
-		var price18, inventory *big.Int
+		var price18, inventory *uint256.Int
 		var err error
 		if buy {
 			inventory, err = v.BuyInventory(a, nav)
@@ -235,11 +249,11 @@ func TestVenueArithmeticFills(t *testing.T) {
 		// unwind: the LOT the swap left on the hook is redeemed; the redeem pays floor(unit*x/1e18)
 		lotLeft := sw.LotLeftOnHook(buy, inventory)
 		eq(t, c.Derived.BasketRedeemed[0].Copy(), lotLeft, c.ID, "redeemed")
-		require.Equal(t, fmtList(nonZero(RedeemAmounts(units, lotLeft))), fmtList(legAmounts(c, false)), c.ID)
+		require.Equal(t, fmtList(nonZero(RedeemAmounts(units, unsignedOf(lotLeft)))), fmtList(legAmounts(c, false)), c.ID)
 
 		// treasury = the hook's USDG delta: USDG the JIT position returned net of what it was funded
 		// with, minus buy-leg cost, plus sell-leg proceeds
-		treasury := sw.HookUsdgDelta(buy)
+		treasury := unsignedOf(sw.HookUsdgDelta(buy))
 		treasury.Sub(treasury, sumLegs(c, true, paidOf))
 		treasury.Add(treasury, sumLegs(c, false, gotOf))
 		eq(t, c.Outcome.TreasuryUsdgReceived.Copy(), treasury, c.ID, "treasury")
@@ -277,7 +291,7 @@ func TestVenueArithmeticRefusals(t *testing.T) {
 		}
 		var got error
 		func() {
-			var price18, inv *big.Int
+			var price18, inv *uint256.Int
 			var err error
 			if buy {
 				if inv, got = v.BuyInventory(a, nav); got != nil {
@@ -304,14 +318,14 @@ func TestVenueArithmeticRefusals(t *testing.T) {
 				if c.Input.Settlement == "prefund" {
 					float.Add(float, a) // the router settled the seller's LOT before the swap
 				}
-				if got = RequireFloat(float, sw.LotLeftOnHook(false, inv)); got != nil {
+				if got = RequireFloat(signedOf(float), unsignedOf(sw.LotLeftOnHook(false, inv))); got != nil {
 					return
 				}
 			}
-			delta := sw.HookUsdgDelta(buy)
+			delta := unsignedOf(sw.HookUsdgDelta(buy))
 			delta.Sub(delta, sumLegs(c, true, paidOf))
 			delta.Add(delta, sumLegs(c, false, gotOf))
-			got = RequireProfitable(delta)
+			got = RequireProfitable(signedOf(delta))
 		}()
 		require.Error(t, got, c.ID)
 		var named NamedError
@@ -325,7 +339,7 @@ func TestVenueArithmeticRefusals(t *testing.T) {
 	t.Logf("venue refusals exact (name + args): %v = 25/30 (the other 5 are NoExecutableSource, leg layer)", counts)
 }
 
-func fmtList(xs []*big.Int) string {
+func fmtList(xs []*uint256.Int) string {
 	s := make([]string, len(xs))
 	for i, x := range xs {
 		s[i] = x.String()

@@ -3,11 +3,11 @@ package lotflow
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 )
 
 // Dependency tracker, part 1 (A7): the state one LOT venue's quote depends on, a Loader interface that
@@ -20,7 +20,7 @@ import (
 // block being tracked.
 type Loader interface {
 	// Constituents: Basket.constituents() — stocks in leg order and units per 1e18 LOT.
-	Constituents(ctx context.Context, lot string) ([]string, []*big.Int, error)
+	Constituents(ctx context.Context, lot string) ([]string, []*uint256.Int, error)
 	// HookParams: NavJitHookV17.getParams().
 	HookParams(ctx context.Context) (Params, error)
 	// Venue: venueOf(lot), its slot0, usdg side/decimals and standingOf(poolId).
@@ -35,7 +35,7 @@ type Loader interface {
 	// Pool: the leg state of one admitted source (slot0, liquidity, fee, ticks over the leg window).
 	Pool(ctx context.Context, stock string, src Source) (*LegPool, error)
 	// PoolManagerLotBalance: LOT.balanceOf(PoolManager), the pay-after sell float.
-	PoolManagerLotBalance(ctx context.Context, lot string) (*big.Int, error)
+	PoolManagerLotBalance(ctx context.Context, lot string) (*uint256.Int, error)
 	// BlockTimestamp: for NavGuard feed staleness.
 	BlockTimestamp(ctx context.Context) (uint64, error)
 }
@@ -44,7 +44,7 @@ type VenueSnapshot struct {
 	PoolID       string
 	UsdgIs0      bool
 	UsdgDecimals int
-	SqrtPriceX96 *big.Int
+	SqrtPriceX96 *uint256.Int
 	Tick         int
 	Standing     *StandingPosition // nil = no standing position
 }
@@ -88,7 +88,8 @@ type TrackerState struct {
 func lc(s string) string { return strings.ToLower(s) }
 
 // Load fetches everything one venue's quote needs and builds the Market.
-func (t *Tracker) Load(ctx context.Context, l Loader, lot string) (*TrackerState, error) {
+func (t *Tracker) Load(ctx context.Context, l Loader, lot string) (_ *TrackerState, err error) {
+	defer recoverNumeric(&err)
 	stocks, units, err := l.Constituents(ctx, lot)
 	if err != nil {
 		return nil, fmt.Errorf("constituents: %w", err)
@@ -147,7 +148,7 @@ func (t *Tracker) Load(ctx context.Context, l Loader, lot string) (*TrackerState
 			st.bookVenue[lc(tok.Pool)] = s
 			m.Constituents = append(m.Constituents, MarketConstituent{Stock: stock, Unit: units[i], Registry: reg,
 				Pools: map[string]*LegPool{id: pool}, Mq: tok,
-				Nav: NavConstituent{Unit: units[i], SpotUsd18: new(big.Int), StockDecimals: snap.StockDecimals}})
+				Nav: NavConstituent{Unit: units[i], SpotUsd18: new(uint256.Int), StockDecimals: snap.StockDecimals}})
 			continue
 		}
 		if reg.PriceIndex >= len(reg.Pools) {
