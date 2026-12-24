@@ -1,8 +1,9 @@
 package nadfun
 
 import (
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 func getAmountOut(amountIn, reserveIn, reserveOut, k *uint256.Int) (*uint256.Int, error) {
