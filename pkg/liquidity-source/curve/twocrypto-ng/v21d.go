@@ -1,8 +1,6 @@
 package twocryptong
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/holiman/uint256"
@@ -14,8 +12,8 @@ const VersionV21d = "v2.1.0d"
 // V21dRPC receives the views v2.1.0d's rebalance reads. A pool without a view leaves its field nil.
 type V21dRPC struct {
 	Version                                                                string
-	LastTimestamp, DonationShares, DonationDuration, LastDonationReleaseTs *big.Int
-	DonationProtectionExpiryTs, DonationProtectionPeriod                   *big.Int
+	LastTimestamp, DonationShares, DonationDuration, LastDonationReleaseTs *uint256.Int
+	DonationProtectionExpiryTs, DonationProtectionPeriod                   *uint256.Int
 }
 
 // addV21dCalls adds the reads of last_timestamp and the donation views and, with withVersion, of version().
@@ -42,17 +40,17 @@ func addV21dCalls(add func(*ethrpc.Call, []any), poolAddress string, r *V21dRPC,
 func (r *V21dRPC) Apply(extra *Extra) {
 	extra.Version = r.Version
 	if r.LastTimestamp != nil {
-		extra.LastTimestamp = r.LastTimestamp.Int64()
+		extra.LastTimestamp = int64(r.LastTimestamp.Uint64())
 	}
 	if r.DonationShares == nil || r.DonationDuration == nil || r.LastDonationReleaseTs == nil ||
 		r.DonationProtectionExpiryTs == nil || r.DonationProtectionPeriod == nil {
 		return
 	}
-	extra.DonationShares = uint256.MustFromBig(r.DonationShares)
-	extra.DonationDuration = uint256.MustFromBig(r.DonationDuration)
-	extra.LastDonationReleaseTs = r.LastDonationReleaseTs.Int64()
-	extra.DonationProtectionExpiryTs = r.DonationProtectionExpiryTs.Int64()
-	extra.DonationProtectionPeriod = uint256.MustFromBig(r.DonationProtectionPeriod)
+	extra.DonationShares = r.DonationShares
+	extra.DonationDuration = r.DonationDuration
+	extra.LastDonationReleaseTs = int64(r.LastDonationReleaseTs.Uint64())
+	extra.DonationProtectionExpiryTs = int64(r.DonationProtectionExpiryTs.Uint64())
+	extra.DonationProtectionPeriod = r.DonationProtectionPeriod
 }
 
 // v21dMaxStepPools run the earlier v2.1.0d build, which steps by max(adjustment_step, norm / 5) as v2.0.0 does;

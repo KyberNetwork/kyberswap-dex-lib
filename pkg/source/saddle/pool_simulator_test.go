@@ -55,7 +55,7 @@ func TestCalcAmountOut_Saddle(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -99,7 +99,7 @@ func TestCalcAmountOut_Nerve(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -148,7 +148,7 @@ func TestCalcAmountOut_OneSwap(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -198,7 +198,7 @@ func TestCalcAmountOut_IronStable(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -249,26 +249,26 @@ func TestUpdateBalance_Saddle(t *testing.T) {
 			cloned := p.CloneState()
 			amountIn := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
 			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: amountIn,
 					TokenOut:      tc.out,
 				})
 			})
 			require.Nil(t, err)
 
-			p.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{
 				TokenAmountIn:  amountIn,
 				TokenAmountOut: *out.TokenAmountOut,
 				Fee:            *out.Fee,
 				SwapInfo:       out.SwapInfo,
 			})
 
-			for i, balance := range p.Info.Reserves {
+			for i, balance := range (testutil.LegacySim{IPoolSim: p}).GetReserves() {
 				assert.Equal(t, bignumber.NewBig10(tc.expectedBalances[i]), balance)
 			}
 			assert.Equal(t, bignumber.NewBig10(tc.expectedBalances[len(p.Info.Reserves)]), p.LpSupply.ToBig())
 
-			clonedRes, err := pool.DefaultCalcAmtOut(context.Background(), cloned, amountIn, tc.out, nil)
+			clonedRes, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: cloned}, amountIn, tc.out, nil)
 			require.Nil(t, err)
 			assert.Equal(t, clonedRes.TokenAmountOut, out.TokenAmountOut)
 		})

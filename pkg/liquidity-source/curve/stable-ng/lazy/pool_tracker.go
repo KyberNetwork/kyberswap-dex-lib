@@ -5,7 +5,6 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -75,7 +74,7 @@ func (t *PoolTracker) getNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	d := &rpcData{balances: make([]*big.Int, len(p.Tokens))}
+	d := &rpcData{balances: make([]*uint256.Int, len(p.Tokens))}
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
 		SetFrom(shared.AddrDummy) // poolMethodStoredRates behaves differently for tx.origin == 0
 	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, d)
@@ -90,16 +89,16 @@ func (t *PoolTracker) getNewPoolState(
 }
 
 type rpcData struct {
-	initialA            *big.Int
-	futureA             *big.Int
-	initialATime        *big.Int
-	futureATime         *big.Int
-	swapFee             *big.Int
-	adminFee            *big.Int
-	offpegFeeMultiplier *big.Int
-	lpSupply            *big.Int
-	storedRates         [shared.MaxTokenCount]*big.Int
-	balances            []*big.Int
+	initialA            *uint256.Int
+	futureA             *uint256.Int
+	initialATime        *uint256.Int
+	futureATime         *uint256.Int
+	swapFee             *uint256.Int
+	adminFee            *uint256.Int
+	offpegFeeMultiplier *uint256.Int
+	lpSupply            *uint256.Int
+	storedRates         [shared.MaxTokenCount]*uint256.Int
+	balances            []*uint256.Int
 }
 
 func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress string, d *rpcData) {
@@ -118,13 +117,13 @@ func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress string, d *rpcData
 func buildPoolState(lg logger.Logger, p entity.Pool, d *rpcData, blockNumber *big.Int) (entity.Pool, error) {
 	numTokens := len(d.balances)
 	extra := stableng.Extra{
-		InitialA:            number.SetFromBig(d.initialA),
-		FutureA:             number.SetFromBig(d.futureA),
-		InitialATime:        d.initialATime.Int64(),
-		FutureATime:         d.futureATime.Int64(),
-		SwapFee:             number.SetFromBig(d.swapFee),
-		AdminFee:            number.SetFromBig(d.adminFee),
-		OffpegFeeMultiplier: number.SetFromBig(d.offpegFeeMultiplier),
+		InitialA:            d.initialA,
+		FutureA:             d.futureA,
+		InitialATime:        int64(d.initialATime.Uint64()),
+		FutureATime:         int64(d.futureATime.Uint64()),
+		SwapFee:             d.swapFee,
+		AdminFee:            d.adminFee,
+		OffpegFeeMultiplier: d.offpegFeeMultiplier,
 	}
 
 	if err := updateRateMultipliers(lg, &extra, numTokens, d.storedRates[:numTokens]); err != nil {
@@ -145,9 +144,15 @@ func buildPoolState(lg logger.Logger, p entity.Pool, d *rpcData, blockNumber *bi
 
 	reserves := make(entity.PoolReserves, 0, numTokens+1)
 	for _, b := range d.balances {
-		reserves = append(reserves, b.String())
+		if b == nil {
+			return entity.Pool{}, stableng.ErrInvalidReserve
+		}
+		reserves = append(reserves, b.Dec())
 	}
-	reserves = append(reserves, d.lpSupply.String())
+	if d.lpSupply == nil {
+		return entity.Pool{}, stableng.ErrInvalidReserve
+	}
+	reserves = append(reserves, d.lpSupply.Dec())
 
 	if blockNumber != nil {
 		p.BlockNumber = blockNumber.Uint64()
@@ -159,7 +164,7 @@ func buildPoolState(lg logger.Logger, p entity.Pool, d *rpcData, blockNumber *bi
 	return p, nil
 }
 
-func updateRateMultipliers(lg logger.Logger, extra *stableng.Extra, numTokens int, customRates []*big.Int) error {
+func updateRateMultipliers(lg logger.Logger, extra *stableng.Extra, numTokens int, customRates []*uint256.Int) error {
 	extra.RateMultipliers = make([]uint256.Int, numTokens)
 	lg.Debugf("pool use stored rate %v", customRates)
 
@@ -167,10 +172,7 @@ func updateRateMultipliers(lg logger.Logger, extra *stableng.Extra, numTokens in
 		if customRates[i] == nil {
 			return stableng.ErrInvalidStoredRates
 		}
-		if overflow := extra.RateMultipliers[i].SetFromBig(customRates[i]); overflow {
-			lg.WithFields(logger.Fields{"storedRates": customRates}).Error("invalid stored rates")
-			return stableng.ErrInvalidStoredRates
-		}
+		extra.RateMultipliers[i].Set(customRates[i])
 	}
 	return nil
 }

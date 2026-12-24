@@ -5,7 +5,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var (
@@ -32,7 +32,7 @@ func InitDataSourceAddresses(lg logger.Logger, config *Config, ethrpcClient *eth
 		ABI:    addressProviderABI,
 		Target: curveAddressProvider,
 		Method: addressProviderMethodGetAddress,
-		Params: []any{bignumber.ZeroBI},
+		Params: []any{big256.U0},
 	}, []any{&mainRegistryAddress}).Aggregate(); err != nil {
 		lg.WithFields(logger.Fields{
 			"error": err,

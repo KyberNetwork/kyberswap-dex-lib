@@ -2,10 +2,10 @@ package stable
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve"
@@ -71,7 +71,7 @@ func (d *PoolTracker) fetchOraclePrices(
 		return entity.Pool{}, err
 	}
 
-	extra.PriceDiffThreshold = [2]*big.Int{}
+	extra.PriceDiffThreshold = [2]*uint256.Int{}
 
 	req := d.ethrpcClient.NewRequest().SetContext(ctx)
 
