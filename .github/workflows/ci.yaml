@@ -4,7 +4,8 @@ concurrency:
   group: ci-workflow-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
-permissions: write-all
+permissions:
+  contents: read
 
 on:
   workflow_dispatch:
