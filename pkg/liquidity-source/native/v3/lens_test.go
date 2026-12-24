@@ -2,7 +2,6 @@ package v3
 
 import (
 	"context"
-	"math/big"
 	"testing"
 	"time"
 

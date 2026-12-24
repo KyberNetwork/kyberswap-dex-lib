@@ -25,12 +25,12 @@ func stripStateBlock(extra string) string {
 // sbOldExtra is the Extra the tracker of the release before the StateBlock wrote for sbSeedExtra and
 // the chain of the fixture (liquidity 1000), taken from that release's code. This tracker does not
 // write the swap fee.
-const sbOldExtra = `{"unlocked":true,"liquidity":"1000","sqrtPriceX96":"79228162514264337593543950336","tick":0,` +
+const sbOldExtra = `{"unlocked":true,"liquidity":1000,"sqrtPriceX96":79228162514264337593543950336,"tick":0,` +
 	`"ticks":[{"index":-60,"liquidityGross":1000,"liquidityNet":1000},{"index":60,"liquidityGross":1000,"liquidityNet":-1000}],` +
 	`"vaults":[` + sbVault + `,` + sbVault + `]}`
 
 // sbNewExtra is sbOldExtra with its ticks' big numbers as strings, as uint256 writes them.
-const sbNewExtra = `{"unlocked":true,"liquidity":1000,"sqrtPriceX96":79228162514264337593543950336,"tick":0,` +
+const sbNewExtra = `{"unlocked":true,"liquidity":"1000","sqrtPriceX96":"79228162514264337593543950336","tick":0,` +
 	`"ticks":[{"index":-60,"liquidityGross":"1000","liquidityNet":"1000"},{"index":60,"liquidityGross":"1000","liquidityNet":"-1000"}],` +
 	`"vaults":[` + sbVault + `,` + sbVault + `]}`
 
