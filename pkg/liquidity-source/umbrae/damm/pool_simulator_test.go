@@ -2,13 +2,16 @@ package umbraedamm
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -47,26 +50,27 @@ func TestCalcAmountOut_FeeTokenModel(t *testing.T) {
 	amountIn, _ := new(big.Int).SetString("10000000000000000000", 10) // 10
 
 	// Y->X: feeToken (WETH) is the input -> fee on input.
-	resYX, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	resYX, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenY, Amount: amountIn}, TokenOut: tokenX,
 	})
 	require.NoError(t, err)
 	feeIn := feeRef(amountIn, 30)
 	wantYX := cpRef(new(big.Int).Sub(amountIn, feeIn), ry, rx)
 	require.Equal(t, wantYX, resYX.TokenAmountOut.Amount)
-	require.Equal(t, feeIn, resYX.Fee.Amount)
-	require.Equal(t, tokenY, resYX.Fee.Token) // fee always in feeToken
+	_, fee, _, _ := getAmountOut(uint256.MustFromBig(amountIn), sim.reserves[1], sim.reserves[0], sim.feeBps, true)
+	require.Equal(t, feeIn, fee.ToBig())
+	require.Equal(t, strings.ToLower(tokenY), sim.feeToken) // fee always in feeToken
 
 	// X->Y: feeToken (WETH) is the output -> fee on output.
-	resXY, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	resXY, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: amountIn}, TokenOut: tokenY,
 	})
 	require.NoError(t, err)
 	outFull := cpRef(amountIn, rx, ry)
 	feeOut := feeRef(outFull, 30)
 	require.Equal(t, new(big.Int).Sub(outFull, feeOut), resXY.TokenAmountOut.Amount)
-	require.Equal(t, feeOut, resXY.Fee.Amount)
-	require.Equal(t, tokenY, resXY.Fee.Token)
+	_, fee, _, _ = getAmountOut(uint256.MustFromBig(amountIn), sim.reserves[0], sim.reserves[1], sim.feeBps, false)
+	require.Equal(t, feeOut, fee.ToBig())
 }
 
 // TestUpdateBalance_KConstant checks the reserve deltas: reserveOut drops by the full pre-fee
@@ -78,32 +82,31 @@ func TestUpdateBalance_KConstant(t *testing.T) {
 	amountIn, _ := new(big.Int).SetString("10000000000000000000", 10)
 
 	// X->Y (fee on output): reserveX += amountIn; reserveY -= outFull.
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: amountIn}, TokenOut: tokenY,
 	})
 	require.NoError(t, err)
 
 	clone := sim.CloneState()
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenX, Amount: amountIn},
 		TokenAmountOut: pool.TokenAmount{Token: tokenY, Amount: res.TokenAmountOut.Amount},
-		Fee:            *res.Fee,
 		SwapInfo:       res.SwapInfo,
 	})
 
 	outFull := cpRef(amountIn, rx, ry)
 	require.Equal(t, new(big.Int).Add(rx, amountIn), sim.reserves[0].ToBig())
 	require.Equal(t, new(big.Int).Sub(ry, outFull), sim.reserves[1].ToBig())
-	require.Equal(t, rx, clone.GetReserves()[0]) // clone untouched
+	require.Equal(t, rx, testutil.LegacySim{IPoolSim: clone}.GetReserves()[0]) // clone untouched
 }
 
 func TestCalcAmountOut_Errors(t *testing.T) {
 	sim := newSim(t, "1000000000000000000000", "500000000000000000000", 30)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xdead", Amount: big.NewInt(1)}, TokenOut: tokenY,
 	})
 	require.ErrorIs(t, err, ErrInvalidToken)
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(0)}, TokenOut: tokenY,
 	})
 	require.ErrorIs(t, err, ErrInvalidAmountIn)

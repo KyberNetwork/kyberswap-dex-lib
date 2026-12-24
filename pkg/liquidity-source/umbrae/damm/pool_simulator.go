@@ -1,21 +1,18 @@
 package umbraedamm
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	// reserves[0] = reserveX, reserves[1] = reserveY, matching the pair's tokenX/tokenY order.
 	reserves []*uint256.Int
@@ -40,29 +37,27 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		reserves[i] = v
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:      sim,
 		reserves: reserves,
 		feeBps:   uint256.NewInt(extra.FeeBps),
 		feeToken: strings.ToLower(extra.FeeToken),
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn, indexOut := s.GetTokenIndex(param.TokenAmountIn.Token), s.GetTokenIndex(param.TokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := new(uint256.Int).Set(&param.TokenAmountIn.Amount)
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -73,7 +68,7 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	// Fee is always charged in feeToken: on input when the input side is feeToken, else on output.
 	feeOnInput := strings.EqualFold(param.TokenAmountIn.Token, s.feeToken)
-	amountOut, fee, reserveInDelta, reserveOutDelta := getAmountOut(amountIn, reserveIn, reserveOut, s.feeBps, feeOnInput)
+	amountOut, _, reserveInDelta, reserveOutDelta := getAmountOut(amountIn, reserveIn, reserveOut, s.feeBps, feeOnInput)
 
 	if amountOut.Sign() <= 0 {
 		return nil, ErrInsufficientOutput
@@ -82,20 +77,14 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInsufficientLiquidity
 	}
 
-	feeToken := param.TokenAmountIn.Token
-	if !feeOnInput {
-		feeToken = param.TokenOut
-	}
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: feeToken, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: *amountOut},
 		Gas:            defaultGas,
-		SwapInfo:       SwapInfo{ReserveInDelta: reserveInDelta.ToBig(), ReserveOutDelta: reserveOutDelta.ToBig()},
+		SwapInfo:       SwapInfo{ReserveInDelta: reserveInDelta, ReserveOutDelta: reserveOutDelta},
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
@@ -103,8 +92,8 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	// Reserve deltas come from CalcAmountOut; fees exit reserves into accumulators, so reserveOut
 	// drops by the full pre-fee output and reserveIn rises by the post-fee input (K stays constant).
-	inDelta := params.TokenAmountIn.Amount
-	outDelta := params.TokenAmountOut.Amount
+	inDelta := &params.TokenAmountIn.Amount
+	outDelta := &params.TokenAmountOut.Amount
 	if si, ok := params.SwapInfo.(SwapInfo); ok {
 		if si.ReserveInDelta != nil {
 			inDelta = si.ReserveInDelta
@@ -115,11 +104,11 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 
 	// Reassign (copy-on-write) so cloned states never share these pointers.
-	s.reserves[indexIn] = new(uint256.Int).Add(s.reserves[indexIn], uint256.MustFromBig(inDelta))
-	s.reserves[indexOut] = new(uint256.Int).Sub(s.reserves[indexOut], uint256.MustFromBig(outDelta))
+	s.reserves[indexIn] = new(uint256.Int).Add(s.reserves[indexIn], inDelta)
+	s.reserves[indexOut] = new(uint256.Int).Sub(s.reserves[indexOut], outDelta)
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.reserves = slices.Clone(s.reserves)
 	return &cloned

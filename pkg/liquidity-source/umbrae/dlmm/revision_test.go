@@ -71,13 +71,13 @@ func TestCalcAmountOut_DustFillsInsteadOfReverting(t *testing.T) {
 	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(101)}, TokenOut: tokenY}
 
 	rh := newSim(t, StaticExtra{BinStep: 25, DecimalsX: 18, DecimalsY: 18, SwapRevision: SwapRevisionV2Oct2026}, extra)
-	res, err := rh.CalcAmountOut(in)
+	res, err := newFeeSim(rh).CalcAmountOut(in)
 	require.NoError(t, err)
 	require.Equal(t, "100", res.TokenAmountOut.Amount.String())
 	require.Equal(t, uint32(activeBinID), res.SwapInfo.(SwapInfo).newActiveID, "stays in the bin it emptied")
 
 	base := newSim(t, StaticExtra{BinStep: 25, DecimalsX: 18, DecimalsY: 18}, extra)
-	_, err = base.CalcAmountOut(in)
+	_, err = newFeeSim(base).CalcAmountOut(in)
 	require.ErrorIs(t, err, ErrInsufficientLiquidity)
 }
 
@@ -103,7 +103,7 @@ func TestCalcAmountOut_TraversalLimit(t *testing.T) {
 		return total.ToBig()
 	}
 	swap := func(static StaticExtra, amount *big.Int) (*pool.CalcAmountOutResult, error) {
-		return newSim(t, static, extra).CalcAmountOut(pool.CalcAmountOutParams{
+		return newFeeSim(newSim(t, static, extra)).CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: amount}, TokenOut: tokenY,
 		})
 	}
@@ -138,7 +138,7 @@ func TestCalcAmountOut_CarriedVolatilityFee(t *testing.T) {
 	}
 	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(1e18)}, TokenOut: tokenY}
 	feeOf := func(rev uint8) string {
-		res, err := newSim(t, StaticExtra{BinStep: 25, DecimalsX: 18, DecimalsY: 18, SwapRevision: rev}, extra).CalcAmountOut(in)
+		res, err := newFeeSim(newSim(t, StaticExtra{BinStep: 25, DecimalsX: 18, DecimalsY: 18, SwapRevision: rev}, extra)).CalcAmountOut(in)
 		require.NoError(t, err)
 		return res.Fee.Amount.String()
 	}

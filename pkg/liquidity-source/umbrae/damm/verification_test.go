@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Canonical Base mainnet U1/WETH DAMM pair.
@@ -81,7 +82,7 @@ func TestVerifyAgainstChain(t *testing.T) {
 			chainOut := chainOuts[idx]
 			idx++
 			simOut := big.NewInt(0)
-			res, serr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, serr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amt}, TokenOut: tokenOut,
 			})
 			if serr == nil {
