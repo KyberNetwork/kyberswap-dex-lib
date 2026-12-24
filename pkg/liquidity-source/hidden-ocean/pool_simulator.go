@@ -2,7 +2,7 @@ package hiddenocean
 
 import (
 	"math"
-	"math/big"
+	"slices"
 	"time"
 
 	"github.com/KyberNetwork/int256"
@@ -15,7 +15,6 @@ import (
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var _ = pool.RegisterFactory(DexType, NewPoolSimulator)
@@ -27,7 +26,7 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	sqrtPriceX96 *uint256.Int
 	liquidity    *uint256.Int
@@ -50,24 +49,13 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := make([]string, len(entityPool.Tokens))
-	reserves := make([]*big.Int, len(entityPool.Reserves))
-	for i, token := range entityPool.Tokens {
-		tokens[i] = token.Address
-	}
-	for i, reserve := range entityPool.Reserves {
-		reserves[i] = bignumber.NewBig(reserve)
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:          sim,
 		sqrtPriceX96: extra.SqrtPriceX96,
 		liquidity:    extra.Liquidity,
 		fee:          extra.Fee,
@@ -77,12 +65,12 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn := params.TokenAmountIn.Token
 	tokenOut := params.TokenOut
 	amountIn := params.TokenAmountIn.Amount
 
-	if amountIn == nil || amountIn.Sign() <= 0 {
+	if amountIn.IsZero() {
 		return nil, ErrZeroAmountIn
 	}
 	if s.liquidity == nil || s.liquidity.IsZero() {
@@ -127,9 +115,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 
 	// Convert amountIn to Int256 (positive = exact input)
-	amountInU256, _ := uint256.FromBig(amountIn)
-	var amountRemainingI256 int256.Int
-	amountRemainingI256.SetFromBig(amountIn)
+	amountRemainingI256 := int256.Int(amountIn)
 
 	// Call ComputeSwapStep
 	var (
@@ -158,62 +144,48 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	var totalInput uint256.Int
 	totalInput.Add(&stepAmountIn, &stepFeeAmount)
 
-	// Calculate remaining (unconsumed) input
-	var remainingAmount *big.Int
-	if amountInU256.Cmp(&totalInput) > 0 {
-		var rem uint256.Int
-		rem.Sub(amountInU256, &totalInput)
-		remainingAmount = rem.ToBig()
-	}
-
-	amountOutBig := stepAmountOut.ToBig()
-	feeAmountBig := stepFeeAmount.ToBig()
-
-	result := &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	result := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOutBig,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: feeAmountBig,
+			Amount: stepAmountOut,
 		},
 		Gas:      s.gas,
-		SwapInfo: SwapInfo{Fee: feeAmountBig},
+		SwapInfo: SwapInfo{Fee: stepFeeAmount},
 	}
 
-	if remainingAmount != nil && remainingAmount.Sign() > 0 {
-		result.RemainingTokenAmountIn = &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: remainingAmount,
-		}
+	// Calculate remaining (unconsumed) input
+	if amountIn.Gt(&totalInput) {
+		remaining := &pool.TokenAmt{Token: tokenIn}
+		remaining.Amount.Sub(&amountIn, &totalInput)
+		result.RemainingTokenAmountIn = remaining
 	}
 
 	return result, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenIn := params.TokenAmountIn.Token
-	amountIn := params.TokenAmountIn.Amount
-	amountOut := params.TokenAmountOut.Amount
+	amountIn := &params.TokenAmountIn.Amount
+	amountOut := &params.TokenAmountOut.Amount
 
 	tokenInIndex := s.GetTokenIndex(tokenIn)
 	zeroForOne := tokenInIndex == 0
 
 	// Update reserves: fees are transferred to feeReceiver (not kept in pool),
 	// so the pool balance only increases by (amountIn - fee).
-	feeAmount := new(big.Int)
-	if si, ok := params.SwapInfo.(SwapInfo); ok && si.Fee != nil {
-		feeAmount = si.Fee
+	var amountInLessFee uint256.Int
+	amountInLessFee.Set(amountIn)
+	// The subtractions below wrap only for amounts CalcAmtOut did not quote (fee > amountIn, out > reserve).
+	// recomputeRange then reads the same bits as the two's complement of the negative value.
+	if si, ok := params.SwapInfo.(SwapInfo); ok {
+		amountInLessFee.Sub(amountIn, &si.Fee)
 	}
-	amountInLessFee := new(big.Int).Sub(amountIn, feeAmount)
-	s.Info.Reserves[tokenInIndex] = new(big.Int).Add(s.Info.Reserves[tokenInIndex], amountInLessFee)
-	tokenOutIndex := 1 - tokenInIndex
-	s.Info.Reserves[tokenOutIndex] = new(big.Int).Sub(s.Info.Reserves[tokenOutIndex], amountOut)
+	reserveIn := &s.Info.Reserves[tokenInIndex]
+	reserveIn.Add(reserveIn, &amountInLessFee)
+	reserveOut := &s.Info.Reserves[1-tokenInIndex]
+	reserveOut.Sub(reserveOut, amountOut)
 
 	// Recompute sqrtPriceX96 using the consumed input (excluding fee)
-	amountInLessFeeU256, _ := uint256.FromBig(amountInLessFee)
-
 	// Recompute sqrtPriceX96: use GetNextSqrtPriceFromInput
 	var newSqrtPrice uint256.Int
 	// Start from clamped current price
@@ -226,7 +198,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		sqrtPriceCurrentX96.Set(s.sqrtPbX96)
 	}
 
-	err := v3Utils.GetNextSqrtPriceFromInput(&sqrtPriceCurrentX96, s.liquidity, amountInLessFeeU256, zeroForOne,
+	err := v3Utils.GetNextSqrtPriceFromInput(&sqrtPriceCurrentX96, s.liquidity, &amountInLessFee, zeroForOne,
 		&newSqrtPrice)
 	if err != nil {
 		// Fallback: keep price at limit
@@ -252,15 +224,14 @@ func (s *PoolSimulator) recomputeRange() {
 
 	sqrtP := s.sqrtPriceX96
 	L := s.liquidity
-	balance0 := s.Info.Reserves[0]
-	balance1 := s.Info.Reserves[1]
+	balance0 := &s.Info.Reserves[0]
+	balance1 := &s.Info.Reserves[1]
 
 	// Compute sqrtPa: sqrtPa = sqrtP - balance1 * Q96 / L
-	bal1U256, _ := uint256.FromBig(balance1)
 	var yOverL_Q96 uint256.Int
 	// yOverL_Q96 = balance1 * Q96 / L
 	var numerator uint256.Int
-	numerator.Mul(bal1U256, q96)
+	numerator.Mul(balance1, q96)
 	yOverL_Q96.Div(&numerator, L)
 
 	var sqrtPaX96 uint256.Int
@@ -274,10 +245,9 @@ func (s *PoolSimulator) recomputeRange() {
 	}
 
 	// Compute sqrtPb: sqrtPb = (L * sqrtP) / (L - balance0 * sqrtP / Q96)
-	bal0U256, _ := uint256.FromBig(balance0)
 	var xTimesSqrtP uint256.Int
 	var tmp uint256.Int
-	tmp.Mul(bal0U256, sqrtP)
+	tmp.Mul(balance0, sqrtP)
 	xTimesSqrtP.Div(&tmp, q96)
 
 	var sqrtPbX96 uint256.Int
@@ -325,36 +295,12 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
-	cloned := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     s.Info.Address,
-			Exchange:    s.Info.Exchange,
-			Type:        s.Info.Type,
-			Tokens:      s.Info.Tokens, // string slice, shared is fine
-			BlockNumber: s.Info.BlockNumber,
-		},
-		sqrtPriceX96: new(uint256.Int).Set(s.sqrtPriceX96),
-		liquidity:    new(uint256.Int).Set(s.liquidity),
-		fee:          s.fee,
-		sqrtPaX96:    new(uint256.Int).Set(s.sqrtPaX96),
-		sqrtPbX96:    new(uint256.Int).Set(s.sqrtPbX96),
-		gas:          s.gas,
-	}
-
-	cloned.Info.Reserves = make([]*big.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
-	}
-
-	return cloned
-}
-
-// uint256FromBigInt converts *big.Int to *uint256.Int, handling nil.
-func uint256FromBigInt(v *big.Int) *uint256.Int {
-	if v == nil {
-		return uint256.NewInt(0)
-	}
-	u, _ := uint256.FromBig(v)
-	return u
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	cloned.sqrtPriceX96 = new(uint256.Int).Set(s.sqrtPriceX96)
+	cloned.liquidity = new(uint256.Int).Set(s.liquidity)
+	cloned.sqrtPaX96 = new(uint256.Int).Set(s.sqrtPaX96)
+	cloned.sqrtPbX96 = new(uint256.Int).Set(s.sqrtPbX96)
+	return &cloned
 }

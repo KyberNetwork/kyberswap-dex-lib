@@ -19,7 +19,7 @@ var (
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[int]map[int]map[string]string{
 		0: {
 			0: {
 				"1000000000": "invalid token",

@@ -24,7 +24,7 @@ func replayRoute(sim *PoolSimulator, steps []pool.CalcAmountOutParams) []routeSt
 		r, err := sim.quoteAtCapture(params)
 		if got[i].err = err; err == nil {
 			got[i].out = r.TokenAmountOut.Amount
-			sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: r.SwapInfo})
+			sim.UpdateState(pool.UpdateStateParams{SwapInfo: r.SwapInfo})
 		}
 	}
 	return got

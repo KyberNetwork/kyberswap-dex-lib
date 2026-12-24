@@ -2,7 +2,6 @@ package biconomyprop
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -16,7 +15,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -37,11 +35,11 @@ func NewPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, err
 
 // rawBoard is PropAMMVenue.board()'s return tuple, decoded by output name.
 type rawBoard struct {
-	Sizes     []*big.Int
-	Prices    []*big.Int
-	Filled    *big.Int
-	Remaining *big.Int
-	ExpiresAt *big.Int
+	Sizes     []*uint256.Int
+	Prices    []*uint256.Int
+	Filled    *uint256.Int
+	Remaining *uint256.Int
+	ExpiresAt *uint256.Int
 }
 
 // GetNewPoolState reads the board feed, falling back to on-chain reads when the feed fails.
@@ -131,19 +129,16 @@ func toBoard(rb rawBoard) Board {
 	b := Board{
 		Sizes:     make([]*uint256.Int, len(rb.Sizes)),
 		Prices:    make([]*uint256.Int, len(rb.Prices)),
-		Filled:    big256.FromBig(rb.Filled),
-		Remaining: big256.FromBig(rb.Remaining),
+		Filled:    rb.Filled,
+		Remaining: rb.Remaining,
 		ExpiresAt: 0,
 	}
 	if rb.ExpiresAt != nil {
 		b.ExpiresAt = rb.ExpiresAt.Uint64()
 	}
-	for i, s := range rb.Sizes {
-		b.Sizes[i] = big256.FromBig(s)
-	}
-	for i, pr := range rb.Prices {
-		b.Prices[i] = big256.FromBig(pr)
-	}
+	// copied, so an empty side stays [] and not null
+	copy(b.Sizes, rb.Sizes)
+	copy(b.Prices, rb.Prices)
 	return b
 }
 

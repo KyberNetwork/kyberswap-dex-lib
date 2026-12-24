@@ -1,8 +1,6 @@
 package carbon
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -31,8 +29,8 @@ func (o *Order) Clone() Order {
 }
 
 type Strategy struct {
-	Id     *big.Int `json:"id"`
-	Orders [2]Order `json:"orders"`
+	Id     *uint256.Int `json:"id"`
+	Orders [2]Order     `json:"orders"`
 }
 
 func (s *Strategy) Clone() Strategy {
@@ -44,7 +42,7 @@ func (s *Strategy) Clone() Strategy {
 }
 
 type Pair struct {
-	Id     *big.Int          `json:"id"`
+	Id     *uint256.Int      `json:"id"`
 	Tokens [2]common.Address `json:"tokens"`
 }
 
@@ -99,12 +97,12 @@ type TradeResults struct {
 }
 
 type StrategyByPairResp struct {
-	ID     *big.Int
+	ID     *uint256.Int
 	Owner  common.Address
 	Tokens [2]common.Address
 	Orders [2]struct {
-		Y *big.Int
-		Z *big.Int
+		Y *uint256.Int
+		Z *uint256.Int
 		A uint64
 		B uint64
 	}

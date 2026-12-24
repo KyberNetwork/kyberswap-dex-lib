@@ -41,7 +41,7 @@ func newAdjustedCacheSims(tb testing.TB) []*PoolSimulator {
 
 // benchAmountIn is 0.1% of the tokenIn reserve (or 1e15 for an empty reserve): a typical split size.
 func benchAmountIn(sim *PoolSimulator, in int) *big.Int {
-	r := sim.Info.Reserves[in]
+	r := sim.Info.Reserves[in].ToBig()
 	if r.Sign() == 0 {
 		return big.NewInt(1e15)
 	}
@@ -78,7 +78,6 @@ func requireSameQuote(t *testing.T, want, got *pool.CalcAmountOutResult, wantErr
 		return
 	}
 	require.Equal(t, want.TokenAmountOut.Amount.String(), got.TokenAmountOut.Amount.String(), msg)
-	require.Equal(t, want.Fee.Amount.String(), got.Fee.Amount.String(), msg)
 	require.Equal(t, want.Gas, got.Gas, msg)
 }
 
@@ -106,7 +105,7 @@ func TestAdjustedCache_MatchesUncached(t *testing.T) {
 				for in := range 2 {
 					for _, den := range []int64{1000, 10, 2} {
 						params := pool.CalcAmountOutParams{
-							TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in], den)},
+							TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in].ToBig(), den)},
 							TokenOut:      sim.Info.Tokens[1-in],
 						}
 						want, wantErr := quoteUncached(sim, params)
@@ -123,7 +122,7 @@ func TestAdjustedCache_MatchesUncached(t *testing.T) {
 				}
 				applied := false
 				for try, in := range []int{step % 2, 1 - step%2} {
-					amount := fraction(sim.Info.Reserves[in], den)
+					amount := fraction(sim.Info.Reserves[in].ToBig(), den)
 					if step%4 == 3 && try == 0 {
 						if crossIn, crossAmount, ok := crossTargetAmount(sim); ok {
 							in, amount = crossIn, crossAmount
@@ -141,7 +140,6 @@ func TestAdjustedCache_MatchesUncached(t *testing.T) {
 					sim.UpdateBalance(pool.UpdateBalanceParams{
 						TokenAmountIn:  params.TokenAmountIn,
 						TokenAmountOut: *res.TokenAmountOut,
-						Fee:            *res.Fee,
 						SwapInfo:       res.SwapInfo,
 					})
 					seenR[int(sim.R)] = true
@@ -164,13 +162,13 @@ func TestAdjustedCache_CloneState(t *testing.T) {
 	for _, sim := range newAdjustedCacheSims(t) {
 		for in := range 2 {
 			params := pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in], 20)},
+				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in].ToBig(), 20)},
 				TokenOut:      sim.Info.Tokens[1-in],
 			}
 			if _, err := sim.CalcAmountOut(params); err != nil {
 				continue
 			}
-			testutil.TestCloneState(t, sim, params, nil)
+			testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: sim}, params, nil)
 		}
 	}
 }
@@ -191,7 +189,7 @@ func TestAdjustedCache_ConcurrentQuotes(t *testing.T) {
 		)
 		for in := range 2 {
 			params[in] = pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in], 100)},
+				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in].ToBig(), 100)},
 				TokenOut:      sim.Info.Tokens[1-in],
 			}
 		}
@@ -227,7 +225,7 @@ func crossTargetAmount(sim *PoolSimulator) (in int, amount *big.Int, ok bool) {
 	if amount.Sign() <= 0 {
 		return 0, nil, false
 	}
-	return in, amount.Add(amount, fraction(sim.Info.Reserves[in], 10)), true
+	return in, amount.Add(amount, fraction(sim.Info.Reserves[in].ToBig(), 10)), true
 }
 
 // TestAdjustedCache_FailedAdjustment: a state whose adjustment fails (its safe math panics) is not cached, and its
@@ -245,7 +243,7 @@ func TestAdjustedCache_FailedAdjustment(t *testing.T) {
 			require.Nil(t, bad.adjusted)
 			for in := range 2 {
 				params := pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: bad.Info.Tokens[in], Amount: fraction(bad.Info.Reserves[in], 100)},
+					TokenAmountIn: pool.TokenAmount{Token: bad.Info.Tokens[in], Amount: fraction(bad.Info.Reserves[in].ToBig(), 100)},
 					TokenOut:      bad.Info.Tokens[1-in],
 				}
 				got, gotErr := bad.CalcAmountOut(params)
@@ -289,7 +287,7 @@ func TestAdjustedCache_Msgpack(t *testing.T) {
 			require.Equal(t, *sim.adjusted, *decoded.adjusted)
 			for in := range 2 {
 				params := pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in], 50)},
+					TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: fraction(sim.Info.Reserves[in].ToBig(), 50)},
 					TokenOut:      sim.Info.Tokens[1-in],
 				}
 				want, wantErr := sim.CalcAmountOut(params)
@@ -303,7 +301,7 @@ func TestAdjustedCache_Msgpack(t *testing.T) {
 // unsyncedOf is a surplus of base and a deficit of quote of a thousandth of the reserves.
 func unsyncedOf(sim *PoolSimulator) shared.V2Unsynced {
 	var u shared.V2Unsynced
-	u.Surplus[0].SetFromBig(fraction(sim.Info.Reserves[0], 1000))
-	u.Deficit[1].SetFromBig(fraction(sim.Info.Reserves[1], 1000))
+	u.Surplus[0].SetFromBig(fraction(sim.Info.Reserves[0].ToBig(), 1000))
+	u.Deficit[1].SetFromBig(fraction(sim.Info.Reserves[1].ToBig(), 1000))
 	return u
 }

@@ -30,9 +30,9 @@ func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
 	}
 	sim, err := velodromev2.NewPoolSimulator(p)
 	require.NoError(t, err)
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{p.Address: sim})
 	require.NoError(t, err)
-	sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	sims, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
 	decoded := sims[p.Address]
 
@@ -44,12 +44,12 @@ func TestTaxAfterMsgpackRoundTrip(t *testing.T) {
 	for _, in := range []pool.TokenAmount{{Token: degen, Amount: big.NewInt(1e18)}, {Token: weth, Amount: big.NewInt(1e16)}} {
 		out := map[string]string{weth: degen, degen: weth}[in.Token]
 		param := pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out}
-		want, err := sim.CalcAmountOut(param)
+		want, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(param)
 		require.NoError(t, err)
 		got, err := testutil.QuoteOut(decoded, param)
 		require.NoError(t, err)
 		assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount, in.Token)
-		plain, err := plainSim.CalcAmountOut(param)
+		plain, err := testutil.LegacySim{IPoolSim: plainSim}.CalcAmountOut(param)
 		require.NoError(t, err)
 		assert.Equal(t, -1, got.TokenAmountOut.Amount.Cmp(plain.TokenAmountOut.Amount), "%s: still taxed", in.Token)
 	}

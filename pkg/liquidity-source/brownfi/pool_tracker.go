@@ -2,12 +2,12 @@ package brownfi
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -41,7 +41,7 @@ func (d *PoolTracker) GetNewPoolState(
 	logger.WithFields(logger.Fields{"pool_id": p.Address}).Info("Started getting new pool state")
 
 	var reserveData GetReservesResult
-	var fee, kappa, oPrice *big.Int
+	var fee, kappa, oPrice *uint256.Int
 	req := d.ethrpcClient.NewRequest().SetContext(ctx)
 
 	req.AddCall(&ethrpc.Call{
@@ -73,6 +73,17 @@ func (d *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 
+	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil || fee == nil {
+		return p, ErrStateUnread
+	}
+	// A reverting price (or kappa) stores 0, which quotes nothing: keeping the last one would quote it stale.
+	if kappa == nil {
+		kappa = new(uint256.Int)
+	}
+	if oPrice == nil {
+		oPrice = new(uint256.Int)
+	}
+
 	if p.BlockNumber > resp.BlockNumber.Uint64() {
 		logger.
 			WithFields(
@@ -102,8 +113,8 @@ func (d *PoolTracker) GetNewPoolState(
 	extra := Extra{
 		Fee:          fee.Uint64(),
 		FeePrecision: d.config.FeePrecision,
-		Kappa:        kappa.String(),
-		OPrice:       oPrice.String(),
+		Kappa:        kappa.Dec(),
+		OPrice:       oPrice.Dec(),
 	}
 
 	extraBytes, err := json.Marshal(extra)
@@ -112,8 +123,8 @@ func (d *PoolTracker) GetNewPoolState(
 	}
 
 	p.Reserves = entity.PoolReserves{
-		reserveData.Reserve0.String(),
-		reserveData.Reserve1.String(),
+		reserveData.Reserve0.Dec(),
+		reserveData.Reserve1.Dec(),
 	}
 	p.Extra = string(extraBytes)
 	p.BlockNumber = resp.BlockNumber.Uint64()

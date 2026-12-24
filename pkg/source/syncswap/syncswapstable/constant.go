@@ -1,11 +1,12 @@
 package syncswapstable
 
 import (
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/syncswap"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
 	DefaultGas = syncswap.Gas{Swap: 300000}
-	MaxFee     = bignumber.NewBig("100000")
+	MaxFee     = uint256.NewInt(100000)
 )

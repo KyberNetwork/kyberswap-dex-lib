@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func Test_calcEMA(t *testing.T) {
@@ -177,7 +178,7 @@ func Test_calcSingleSideLiquidity(t *testing.T) {
 func TestPoolSimulator(t *testing.T) {
 	t.Parallel()
 	type fields struct {
-		Pool                     pool.Pool
+		Sim                      pool.Sim
 		feePrecision             *uint256.Int
 		dsFee                    *uint256.Int
 		dsFeeThreshold           *uint256.Int
@@ -204,10 +205,10 @@ func TestPoolSimulator(t *testing.T) {
 		{
 			name: "Test 1: mock tx with fee=0",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x755f72d7f22efaed6e00e589a8c7bd95a666fef0"),
 					Tokens:      []string{"0xff970a61a04b1ca14834a43f5de4533ebddb5cc8", "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"},
-					Reserves:    []*big.Int{bignumber.NewBig10("8436045165882568536"), bignumber.NewBig10("22690278552")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("8436045165882568536"), *uint256.MustFromDecimal("22690278552")},
 					BlockNumber: 21074172,
 				}},
 				feePrecision:             Number_1000,
@@ -237,10 +238,10 @@ func TestPoolSimulator(t *testing.T) {
 			// https://dashboard.tenderly.co/tenderly_kyber/nhathm/fork/af8cc9f2-18ad-4ffd-8464-f27834a35af2/simulation/5fc3c7a6-4e9a-429a-817b-201d9d445da1
 			name: "Test 2: ",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x755f72d7f22efaed6e00e589a8c7bd95a666fef0"),
 					Tokens:      []string{"0xff970a61a04b1ca14834a43f5de4533ebddb5cc8", "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"},
-					Reserves:    []*big.Int{bignumber.NewBig10("8472159523484284304"), bignumber.NewBig10("22594888023")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("8472159523484284304"), *uint256.MustFromDecimal("22594888023")},
 					BlockNumber: 21074172,
 				}},
 				feePrecision:             Number_1000,
@@ -270,10 +271,10 @@ func TestPoolSimulator(t *testing.T) {
 			// https://dashboard.tenderly.co/tenderly_kyber/nhathm/fork/f640c723-ce75-417a-8c00-350362f27ab1/simulation/66b31778-4c9e-41d7-ac81-606f8430f447
 			name: "Test 3: state override dsFee=0, dsFeeThreshold=0",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x755f72d7f22efaed6e00e589a8c7bd95a666fef0"),
 					Tokens:      []string{"0xff970a61a04b1ca14834a43f5de4533ebddb5cc8", "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"},
-					Reserves:    []*big.Int{bignumber.NewBig10("8436045165882568536"), bignumber.NewBig10("22690278552")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("8436045165882568536"), *uint256.MustFromDecimal("22690278552")},
 					BlockNumber: 269352742,
 				}},
 				feePrecision:             Number_1000,
@@ -303,10 +304,10 @@ func TestPoolSimulator(t *testing.T) {
 			// https://dashboard.tenderly.co/tenderly_kyber/nhathm/fork/af8cc9f2-18ad-4ffd-8464-f27834a35af2/simulation/ec0ec5f6-804f-436b-bc4d-4bd125fe58e2
 			name: "Test 4: state override dsFee=0",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x755f72d7f22efaed6e00e589a8c7bd95a666fef0"),
 					Tokens:      []string{"0xff970a61a04b1ca14834a43f5de4533ebddb5cc8", "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"},
-					Reserves:    []*big.Int{bignumber.NewBig10("8471785705727807140"), bignumber.NewBig10("22595888023")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("8471785705727807140"), *uint256.MustFromDecimal("22595888023")},
 					BlockNumber: 51077999,
 				}},
 				feePrecision:             Number_1000,
@@ -336,10 +337,10 @@ func TestPoolSimulator(t *testing.T) {
 			// https://dashboard.tenderly.co/tenderly_kyber/nhathm/fork/baa370fd-7a23-4c8e-98f0-46f94eefa1c6/simulation/c038cfd7-f09e-4bc7-bc81-14abd6c7381a
 			name: "Test 5",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x18663c0dc489c349d5d201a60cb006e7e58c00e0"),
 					Tokens:      []string{"0x82af49447d8a07e3bd95bd0d56f35241523fbab1", "0x912ce59144191c1204e64559fe8253a0e49e6548"},
-					Reserves:    []*big.Int{bignumber.NewBig10("974183970825735312"), bignumber.NewBig10("4636847921500029773274")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("974183970825735312"), *uint256.MustFromDecimal("4636847921500029773274")},
 					BlockNumber: 51077999,
 				}},
 				feePrecision:             Number_1000,
@@ -369,10 +370,10 @@ func TestPoolSimulator(t *testing.T) {
 			// https://dashboard.tenderly.co/tenderly_kyber/nhathm/fork/890cb929-a710-4a9c-9bf2-e5c31e063764/simulation/04a00a11-911e-4975-a5f2-02d0eae91f81
 			name: "Test 6",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x18663c0dc489c349d5d201a60cb006e7e58c00e0"),
 					Tokens:      []string{"0xfc5a1a6eb076a2c7ad06ed22c90d7e710e35ad0a", "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8"},
-					Reserves:    []*big.Int{bignumber.NewBig10("5096889559760847010"), bignumber.NewBig10("124843209")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("5096889559760847010"), *uint256.MustFromDecimal("124843209")},
 					BlockNumber: 269399614,
 				}},
 				feePrecision:             Number_1000,
@@ -402,10 +403,10 @@ func TestPoolSimulator(t *testing.T) {
 			// https://dashboard.tenderly.co/tenderly_kyber/nhathm/fork/afe748e3-7941-4b9b-bc07-f6195c2cc5bd/simulation/305aa27e-4dfc-4e39-89ab-8b0dd78cbfa1
 			name: "Test 7",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0xb737586e9ab03c2aa1e1a4f164dcec2fe1dfbeb7"),
 					Tokens:      []string{"0x82af49447d8a07e3bd95bd0d56f35241523fbab1", "0xaf88d065e77c8cc2239327c5edb3a432268e5831"},
-					Reserves:    []*big.Int{bignumber.NewBig10("133015199886255268118"), bignumber.NewBig10("354129255591")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("133015199886255268118"), *uint256.MustFromDecimal("354129255591")},
 					BlockNumber: 269399614,
 				}},
 				feePrecision:             Number_1000,
@@ -434,10 +435,10 @@ func TestPoolSimulator(t *testing.T) {
 		{
 			name: "Test 8",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x508d15186bc00d2a21c76f16c76a202169ecfff9"),
 					Tokens:      []string{"0x95146881b86b3ee99e63705ec87afe29fcc044d9", "0xaf88d065e77c8cc2239327c5edb3a432268e5831"},
-					Reserves:    []*big.Int{bignumber.NewBig10("28801288458145955324"), bignumber.NewBig10("1689894")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("28801288458145955324"), *uint256.MustFromDecimal("1689894")},
 					BlockNumber: 269399614,
 				}},
 				feePrecision:             Number_1000,
@@ -464,7 +465,7 @@ func TestPoolSimulator(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &PoolSimulator{
-				Pool:                     tt.fields.Pool,
+				Sim:                      tt.fields.Sim,
 				feePrecision:             tt.fields.feePrecision,
 				dsFee:                    tt.fields.dsFee,
 				dsFeeThreshold:           tt.fields.dsFeeThreshold,
@@ -479,7 +480,7 @@ func TestPoolSimulator(t *testing.T) {
 			assert.GreaterOrEqual(t, indexIn, 0)
 			assert.GreaterOrEqual(t, indexOut, 0)
 
-			actualCalcAmountOutResult, err := s.CalcAmountOut(tt.calcAmountOutParams)
+			actualCalcAmountOutResult, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(tt.calcAmountOutParams)
 			if tt.expected.err != nil {
 				assert.NotNil(t, err)
 				assert.Equal(t, tt.expected.err.Error(), err.Error())
@@ -490,21 +491,21 @@ func TestPoolSimulator(t *testing.T) {
 
 			tradeLiquidity, actualFee, _ := s.calcPairTradingFee(
 				uint256.MustFromBig(tt.calcAmountOutParams.TokenAmountIn.Amount),
-				uint256.MustFromBig(s.Info.Reserves[indexIn]),
-				uint256.MustFromBig(s.Info.Reserves[indexOut]))
+				&s.Info.Reserves[indexIn],
+				&s.Info.Reserves[indexOut])
 
 			assert.EqualValues(t, tt.expected.tradeLiquidity.String(), tradeLiquidity.String())
 			assert.EqualValues(t, tt.expected.amountOut.String(), actualCalcAmountOutResult.TokenAmountOut.Amount.String())
 			assert.Zero(t, actualFee.Cmp(tt.expected.fee), "actual fee: %s, expected fee: %s", actualFee.String(), tt.expected.fee.String())
 
-			actualCalcAmountInResult, _ := s.CalcAmountIn(pool.CalcAmountInParams{
+			actualCalcAmountInResult, _ := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: *actualCalcAmountOutResult.TokenAmountOut,
 				TokenIn:        tt.calcAmountOutParams.TokenAmountIn.Token,
 			})
 			assert.Nil(t, err)
 			assert.EqualValues(t, tt.expected.getAmountIn.String(), actualCalcAmountInResult.TokenAmountIn.Amount.String())
 
-			s.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 				TokenAmountIn:  tt.calcAmountOutParams.TokenAmountIn,
 				TokenAmountOut: *actualCalcAmountOutResult.TokenAmountOut,
 				SwapInfo:       actualCalcAmountOutResult.SwapInfo,
@@ -516,7 +517,7 @@ func TestPoolSimulator(t *testing.T) {
 func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	type fields struct {
-		Pool                     pool.Pool
+		Sim                      pool.Sim
 		feePrecision             *uint256.Int
 		dsFee                    *uint256.Int
 		dsFeeThreshold           *uint256.Int
@@ -542,10 +543,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			// https://dashboard.tenderly.co/tenderly_kyber/nhathm/fork/6fe08508-524e-4530-9003-c410e00ed0a7/simulation/72dd4455-e499-49d6-8867-4e0f40bcb725
 			name: "Test 1: direct pool",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x755f72d7f22efaed6e00e589a8c7bd95a666fef0"),
 					Tokens:      []string{"0x82af49447d8a07e3bd95bd0d56f35241523fbab1", "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8"},
-					Reserves:    []*big.Int{bignumber.NewBig10("8488356036231783622"), bignumber.NewBig10("22552079594")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("8488356036231783622"), *uint256.MustFromDecimal("22552079594")},
 					BlockNumber: 269450712,
 				}},
 				feePrecision:             Number_1000,
@@ -574,10 +575,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			// https://dashboard.tenderly.co/tenderly_kyber/nhathm/fork/6fe08508-524e-4530-9003-c410e00ed0a7/simulation/6751a5a4-70bd-417a-8659-938d5491b50e
 			name: "Test 2: mock tx with multi-path route",
 			fields: fields{
-				Pool: pool.Pool{Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:     strings.ToLower("0x755f72d7f22efaed6e00e589a8c7bd95a666fef0"),
 					Tokens:      []string{"0x82af49447d8a07e3bd95bd0d56f35241523fbab1", "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8"},
-					Reserves:    []*big.Int{bignumber.NewBig10("8488356036231783622"), bignumber.NewBig10("22552079594")},
+					Reserves:    []uint256.Int{*uint256.MustFromDecimal("8488356036231783622"), *uint256.MustFromDecimal("22552079594")},
 					BlockNumber: 21083169,
 				}},
 				feePrecision:             Number_1000,
@@ -612,7 +613,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &PoolSimulator{
-				Pool:                     tt.fields.Pool,
+				Sim:                      tt.fields.Sim,
 				feePrecision:             tt.fields.feePrecision,
 				dsFee:                    tt.fields.dsFee,
 				dsFeeThreshold:           tt.fields.dsFeeThreshold,
@@ -627,10 +628,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			assert.GreaterOrEqual(t, indexIn, 0)
 			assert.GreaterOrEqual(t, indexOut, 0)
 
-			actualCalcAmountOutResult1, err := s.CalcAmountOut(tt.calcAmountOutParams1)
+			actualCalcAmountOutResult1, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(tt.calcAmountOutParams1)
 			assert.Nil(t, err)
 
-			s.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 				TokenAmountIn:  tt.calcAmountOutParams1.TokenAmountIn,
 				TokenAmountOut: *actualCalcAmountOutResult1.TokenAmountOut,
 				SwapInfo:       actualCalcAmountOutResult1.SwapInfo,
@@ -642,10 +643,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				return
 			}
 
-			actualCalcAmountOutResult2, err := s.CalcAmountOut(tt.calcAmountOutParams2)
+			actualCalcAmountOutResult2, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(tt.calcAmountOutParams2)
 			assert.Nil(t, err)
 
-			s.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 				TokenAmountIn:  tt.calcAmountOutParams2.TokenAmountIn,
 				TokenAmountOut: *actualCalcAmountOutResult2.TokenAmountOut,
 				SwapInfo:       actualCalcAmountOutResult2.SwapInfo,

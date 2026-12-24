@@ -6,13 +6,16 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolSimulator struct {
-	pool.Pool
-	Weights []uint
+	pool.Sim
+	swapFee uint256.Int // 1e18 = 100%
 	gas     Gas
 }
 
@@ -21,108 +24,91 @@ var _ = pool.RegisterFactory0(DexTypeUniswap, NewPoolSimulator)
 func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	swapFeeFl := new(big.Float).Mul(big.NewFloat(entityPool.SwapFee), bOneFloat)
 	swapFee, _ := swapFeeFl.Int(nil)
-	tokens := make([]string, 2)
-	weights := make([]uint, 2)
-	reserves := make([]*big.Int, 2)
-	if len(entityPool.Reserves) == 2 && len(entityPool.Tokens) == 2 {
-		tokens[0] = entityPool.Tokens[0].Address
-		weights[0] = defaultTokenWeight
-		reserves[0] = NewBig10(entityPool.Reserves[0])
-		tokens[1] = entityPool.Tokens[1].Address
-		weights[1] = defaultTokenWeight
-		reserves[1] = NewBig10(entityPool.Reserves[1])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
-	info := pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		SwapFee:     swapFee,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
+	if len(entityPool.Reserves) != 2 || len(entityPool.Tokens) != 2 {
+		sim.Info.Tokens, sim.Info.Reserves = make([]string, 2), make([]uint256.Int, 2)
 	}
 
-	return &PoolSimulator{
-		Info:    info,
-		Weights: weights,
-		gas:     defaultGas,
-	}, nil
+	s := &PoolSimulator{Sim: sim, gas: defaultGas}
+	s.swapFee.SetFromBig(swapFee)
+	return s, nil
 }
 
-func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (t *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *t
 	cloned.Info.Reserves = slices.Clone(t.Info.Reserves)
 	return &cloned
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	var tokenInIndex = t.GetTokenIndex(tokenAmountIn.Token)
 	var tokenOutIndex = t.GetTokenIndex(tokenOut)
 
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("tokenInIndex: %v or tokenOutIndex: %v is not correct", tokenInIndex, tokenOutIndex)
+		return nil, fmt.Errorf("tokenInIndex: %v or tokenOutIndex: %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
-	amountOut, err := getAmountOut(
-		tokenAmountIn.Amount,
-		t.Info.Reserves[tokenInIndex],
-		t.Info.Reserves[tokenOutIndex],
-		t.Weights[tokenInIndex],
-		t.Weights[tokenOutIndex],
-		t.Info.SwapFee,
-	)
-	if err != nil {
+	var amountOut uint256.Int
+	if err := getAmountOut(&amountOut, &tokenAmountIn.Amount, &t.Info.Reserves[tokenInIndex],
+		&t.Info.Reserves[tokenOutIndex], &t.swapFee); err != nil {
 		return nil, err
 	}
 
-	var totalGas = t.gas.SwapBase
-	if t.Weights[tokenInIndex] != t.Weights[tokenOutIndex] {
-		totalGas = t.gas.SwapNonBase
+	if amountOut.IsZero() {
+		return nil, fmt.Errorf("invalid amount out: %v", amountOut.Dec())
 	}
 
-	if amountOut.Cmp(zeroBI) > 0 {
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: amountOut,
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenAmountIn.Token,
-				Amount: nil,
-			},
-			Gas: totalGas,
-		}, nil
-	}
-
-	return &pool.CalcAmountOutResult{}, fmt.Errorf("invalid amount out: %v", amountOut.String())
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+		Gas:            t.gas.SwapBase,
+	}, nil
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// getAmountOut sets res to reserveOut*amountInWithFee / (reserveIn*1e18 + amountInWithFee).
+func getAmountOut(res, amountIn, reserveIn, reserveOut, swapFee *uint256.Int) error {
+	var feeLeft, amountInWithFee, denominator uint256.Int
+	if _, underflow := feeLeft.SubOverflow(bOne, swapFee); underflow {
+		return ErrInvalidSwapFee
+	}
+	if _, overflow := amountInWithFee.MulOverflow(amountIn, &feeLeft); overflow {
+		return ErrAmountInOverflow
+	}
+	_, overflow := denominator.MulOverflow(reserveIn, bOne)
+	if !overflow {
+		_, overflow = denominator.AddOverflow(&denominator, &amountInWithFee)
+	}
+	if overflow || denominator.IsZero() {
+		return ErrAmountInOverflow
+	}
+	big256.MulDivDown(res, reserveOut, &amountInWithFee, &denominator) // res < reserveOut
+	return nil
+}
+
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	input, output := params.TokenAmountIn, params.TokenAmountOut
-	var inputAmount = new(big.Int).Div(new(big.Int).Mul(input.Amount, new(big.Int).Sub(bOne, t.Info.SwapFee)), bOne)
-	var outputAmount = output.Amount
+	var feeLeft, inputAmount uint256.Int
+	// a quoted swap has swapFee <= 1e18
+	big256.MulDivDown(&inputAmount, &input.Amount, feeLeft.Sub(bOne, &t.swapFee), bOne)
 	for i := range t.Info.Tokens {
 		if t.Info.Tokens[i] == input.Token {
-			t.Info.Reserves[i] = new(big.Int).Add(t.Info.Reserves[i], inputAmount)
+			t.Info.Reserves[i].Add(&t.Info.Reserves[i], &inputAmount)
 		}
 		if t.Info.Tokens[i] == output.Token {
-			t.Info.Reserves[i] = new(big.Int).Sub(t.Info.Reserves[i], outputAmount)
+			// output < reserve: getAmountOut's result is below reserveOut.
+			t.Info.Reserves[i].Sub(&t.Info.Reserves[i], &output.Amount)
 		}
 	}
 }
 
 func (t *PoolSimulator) GetMetaInfo(_ string, _ string) any {
-	if t.GetInfo().SwapFee == nil {
-		return Meta{
-			SwapFee:     defaultSwapFee,
-			BlockNumber: t.Info.BlockNumber,
-		}
-	}
-
 	return Meta{
-		SwapFee:     t.GetInfo().SwapFee.String(),
+		SwapFee:     t.swapFee.Dec(),
 		BlockNumber: t.Info.BlockNumber,
 	}
 }

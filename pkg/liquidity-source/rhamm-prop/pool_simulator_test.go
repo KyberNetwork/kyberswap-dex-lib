@@ -96,7 +96,7 @@ func TestLiveSnapshot_BothDirections(t *testing.T) {
 // TestCalcAmountIn_RoundTrip: exact-out must invert exact-in across the live ladders, both directions.
 func TestCalcAmountIn_RoundTrip(t *testing.T) {
 	sim := newSim(t, liveLadders(), time.Now().Unix())
-	testutil.TestCalcAmountIn(t, testutil.LegacySim{sim})
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim})
 }
 
 // TestLiveSnapshot_PausedHasNoLadder checks the tracker's pause handling: a paused asset has

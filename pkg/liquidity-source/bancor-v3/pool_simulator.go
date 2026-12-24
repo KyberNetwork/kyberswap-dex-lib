@@ -1,17 +1,16 @@
 package bancorv3
 
 import (
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -22,7 +21,7 @@ var (
 )
 
 type PoolSimulator struct {
-	poolpkg.Pool
+	poolpkg.Sim
 
 	collectionByPool map[string]string
 	poolCollections  map[string]*poolCollection
@@ -36,9 +35,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	var (
 		extra       Extra
 		staticExtra StaticExtra
-
-		tokens   = make([]string, len(entityPool.Tokens))
-		reserves = make([]*big.Int, len(entityPool.Tokens))
 	)
 
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
@@ -49,22 +45,15 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	for idx := 0; idx < len(entityPool.Tokens); idx++ {
-		tokens[idx] = entityPool.Tokens[idx].Address
-		reserves[idx] = bignumber.NewBig10(entityPool.Reserves[idx])
+	sim, err := poolpkg.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
-
-	poolInfo := poolpkg.PoolInfo{
-		Address:     entityPool.Address,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
-	}
+	// keep the entity's token casing
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
 
 	return &PoolSimulator{
-		Info:             poolInfo,
+		Sim:              sim,
 		collectionByPool: extra.CollectionByPool,
 		poolCollections:  extra.PoolCollections,
 		bnt:              staticExtra.BNT,
@@ -105,7 +94,7 @@ func (s *PoolSimulator) CalcAmtOut(params poolpkg.CalcAmtOutParams) (*poolpkg.Ca
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(params poolpkg.CalcAmountInParams) (*poolpkg.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params poolpkg.CalcAmtInParams) (*poolpkg.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 
 	sourceToken, targetToken, isSourceNative, isTargetNative, err := s.transformTokens(tokenIn, tokenAmountOut.Token)
@@ -117,12 +106,9 @@ func (s *PoolSimulator) CalcAmountIn(params poolpkg.CalcAmountInParams) (*poolpk
 		return nil, err
 	}
 
-	targetAmount, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	targetAmount := tokenAmountOut.Amount.Clone()
 
-	amountIn, feeAmount, tradeInfo, err := s.tradeByTargetAmount(
+	amountIn, _, tradeInfo, err := s.tradeByTargetAmount(
 		sourceToken,
 		targetToken,
 		targetAmount,
@@ -132,16 +118,9 @@ func (s *PoolSimulator) CalcAmountIn(params poolpkg.CalcAmountInParams) (*poolpk
 		return nil, err
 	}
 
-	return &poolpkg.CalcAmountInResult{
-		TokenAmountIn: &poolpkg.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn.ToBig(),
-		},
-		Fee: &poolpkg.TokenAmount{
-			Token:  tokenAmountOut.Token, // fee is applied on the target token https://github.com/bancorprotocol/contracts-v3/blob/4d3070bf3a759106ec8e6c9ab5ad5d71ff15f3ee/contracts/pools/PoolCollection.sol#L1553
-			Amount: feeAmount.ToBig(),
-		},
-		Gas: defaultGas.Swap,
+	return &poolpkg.CalcAmtInResult{
+		TokenAmountIn: &poolpkg.TokenAmt{Token: tokenIn, Amount: *amountIn},
+		Gas:           defaultGas.Swap,
 		SwapInfo: SwapInfo{
 			IsSourceNative: isSourceNative,
 			IsTargetNative: isTargetNative,
@@ -150,7 +129,7 @@ func (s *PoolSimulator) CalcAmountIn(params poolpkg.CalcAmountInParams) (*poolpk
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params poolpkg.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params poolpkg.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -160,6 +139,8 @@ func (s *PoolSimulator) UpdateBalance(params poolpkg.UpdateBalanceParams) {
 		s.poolCollections[polCol].PoolData[info.Pool].Liquidity = info.NewPoolLiquidity
 	}
 }
+
+func (s *PoolSimulator) CloneState() poolpkg.IPoolSim { return nil }
 
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return PoolMetaInfo{BlockNumber: s.Info.BlockNumber}

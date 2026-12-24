@@ -3,7 +3,6 @@ package gsp
 import (
 	"context"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
 
@@ -34,7 +33,7 @@ func NewPoolsListUpdater(
 
 func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
 	metadata := shared.Metadata{
-		LastCreatedAtTimestamp: integer.Zero(),
+		LastCreatedAtTimestamp: 0,
 	}
 	if len(metadataBytes) > 0 {
 		err := json.Unmarshal(metadataBytes, &metadata)
@@ -71,4 +70,3 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 	return newPools, newMetadataBytes, nil
 }
-

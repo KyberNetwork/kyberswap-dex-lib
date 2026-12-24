@@ -3,11 +3,11 @@ package bancorv21
 import (
 	"embed"
 	"fmt"
-	"math/big"
 	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -41,7 +41,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		bnt := strings.ToLower("0x1F573D6Fb3F13d689FF844B4cE37794d79a7FF1C")
 		anchor1 := strings.ToLower("0xb1CD6e4153B2a390Cf00A6556b0fC1458C4A5533")
 		samplePath := []string{eth, anchor1, bnt}
-		result, err := poolSim.rateByPath(samplePath, new(big.Int).SetUint64(1000))
+		result, err := poolSim.rateByPath(samplePath, uint256.NewInt(1000))
 		assert.Nil(t, err)
 		assert.Equal(t, "3899370", result[1].String())
 	})
@@ -53,7 +53,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			strings.ToLower("0x1F573D6Fb3F13d689FF844B4cE37794d79a7FF1C"),
 			strings.ToLower("0xE6b31fB3f29fbde1b92794B0867A315Ff605A324"),
 			strings.ToLower("0xB8c77482e45F1F44dE1745F52C74426C631bDD52")}
-		_, err := poolSim.rateByPath(samplePath, new(big.Int).SetUint64(1000))
+		_, err := poolSim.rateByPath(samplePath, uint256.NewInt(1000))
 		assert.Equal(t, err, ErrInvalidReserve)
 	})
 
@@ -78,11 +78,11 @@ func TestUpdateUsesIntermediateAmount(t *testing.T) {
 	}
 	s := PoolSimulator{innerPoolByAnchor: map[string]*entity.Pool{"x": pair("a", "b"), "y": pair("b", "c")}}
 	path := []string{"a", "x", "b", "y", "c"}
-	amounts, err := s.rateByPath(path, big.NewInt(100))
+	amounts, err := s.rateByPath(path, uint256.NewInt(100))
 	if !assert.NoError(t, err) {
 		return
 	}
-	s.UpdateBalance(poolpkg.UpdateBalanceParams{SwapInfo: SwapInfo{ConversionPath: path, amounts: amounts}})
+	s.UpdateState(poolpkg.UpdateStateParams{SwapInfo: SwapInfo{ConversionPath: path, amounts: amounts}})
 	assert.Equal(t, entity.PoolReserves{"1100", "910"}, s.innerPoolByAnchor["x"].Reserves)
 	assert.Equal(t, entity.PoolReserves{"1090", "918"}, s.innerPoolByAnchor["y"].Reserves)
 }

@@ -53,7 +53,7 @@ func TestCloneStateIsTypedAndIsolated(t *testing.T) {
 	cloned := sim.CloneState()
 	require.NotNil(t, cloned, "CloneState must not leave the clone to go-clone")
 	require.IsType(t, sim, cloned)
-	testutil.TestCloneState(t, sim, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: sim}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xac3e018457b222d93114458476f3e3416abbe38f", Amount: bignumber.NewBig10("1000000000000000000")},
 		TokenOut:      "0x5e8422345238f34275888049021821e8e08caa1f",
 	}, nil)

@@ -96,7 +96,6 @@ func replayOnchainSwap(t *testing.T, sim *PoolSimulator, tc onchainSwap) {
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *res.TokenAmountOut,
-		Fee:            *res.Fee,
 		SwapInfo:       res.SwapInfo,
 	})
 }
@@ -110,14 +109,14 @@ func TestPoolSimulator_OnchainSwaps(t *testing.T) {
 			replayOnchainSwap(t, sim, tc)
 
 			require.Equal(t, tc.post, onchainStateOf(sim))
-			require.Equal(t, []*big.Int{bignumber.NewBig10(tc.post.B), bignumber.NewBig10(tc.post.Q)}, sim.Info.Reserves)
+			require.Equal(t, []*big.Int{bignumber.NewBig10(tc.post.B), bignumber.NewBig10(tc.post.Q)}, bigReserves(sim))
 
 			fresh := newOnchainSim(t, tc.pool, tc.post, tc.lpFeeRate, tc.mtFeeRate)
 			for in := range 2 {
 				params := pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  onchainTokens[in],
-						Amount: new(big.Int).Div(fresh.Info.Reserves[in], big.NewInt(100)),
+						Amount: new(big.Int).Div(fresh.Info.Reserves[in].ToBig(), big.NewInt(100)),
 					},
 					TokenOut: onchainTokens[1-in],
 				}
@@ -126,7 +125,6 @@ func TestPoolSimulator_OnchainSwaps(t *testing.T) {
 				require.Equal(t, wantErr, err)
 				if wantErr == nil {
 					require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-					require.Equal(t, want.Fee.Amount, got.Fee.Amount)
 				}
 			}
 		})
@@ -159,17 +157,16 @@ func TestPoolSimulator_UnsyncedSurplus(t *testing.T) {
 			want, err := synced.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: syncedAmountIn, TokenOut: onchainTokens[1-in]})
 			require.NoError(t, err)
 			require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-			require.Equal(t, want.Fee.Amount, got.Fee.Amount)
 
 			sim.UpdateBalance(pool.UpdateBalanceParams{
-				TokenAmountIn: tokenAmountIn, TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee, SwapInfo: got.SwapInfo,
+				TokenAmountIn: tokenAmountIn, TokenAmountOut: *got.TokenAmountOut, SwapInfo: got.SwapInfo,
 			})
 			synced.UpdateBalance(pool.UpdateBalanceParams{
-				TokenAmountIn: syncedAmountIn, TokenAmountOut: *want.TokenAmountOut, Fee: *want.Fee, SwapInfo: want.SwapInfo,
+				TokenAmountIn: syncedAmountIn, TokenAmountOut: *want.TokenAmountOut, SwapInfo: want.SwapInfo,
 			})
-			wantReserves := []*big.Int{synced.Info.Reserves[0], synced.Info.Reserves[1]}
+			wantReserves := bigReserves(synced)
 			wantReserves[1-in] = new(big.Int).Add(wantReserves[1-in], surplus[1-in])
-			require.Equal(t, wantReserves, sim.Info.Reserves)
+			require.Equal(t, wantReserves, bigReserves(sim))
 			require.Equal(t, wantReserves, []*big.Int{sim.B.ToBig(), sim.Q.ToBig()})
 			require.Equal(t, synced.R, sim.R)
 			require.Equal(t, shared.V2Unsynced{}, sim.unsynced, "a swap syncs both balances")
@@ -214,14 +211,14 @@ func TestPoolSimulator_UnsyncedDeficit(t *testing.T) {
 			require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 
 			sim.UpdateBalance(pool.UpdateBalanceParams{
-				TokenAmountIn: tokenAmountIn, TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee, SwapInfo: got.SwapInfo,
+				TokenAmountIn: tokenAmountIn, TokenAmountOut: *got.TokenAmountOut, SwapInfo: got.SwapInfo,
 			})
 			synced.UpdateBalance(pool.UpdateBalanceParams{
-				TokenAmountIn: syncedAmountIn, TokenAmountOut: *want.TokenAmountOut, Fee: *want.Fee, SwapInfo: want.SwapInfo,
+				TokenAmountIn: syncedAmountIn, TokenAmountOut: *want.TokenAmountOut, SwapInfo: want.SwapInfo,
 			})
-			wantReserves := []*big.Int{synced.Info.Reserves[0], synced.Info.Reserves[1]}
+			wantReserves := bigReserves(synced)
 			wantReserves[1-in] = new(big.Int).Sub(wantReserves[1-in], deficit[1-in])
-			require.Equal(t, wantReserves, sim.Info.Reserves)
+			require.Equal(t, wantReserves, bigReserves(sim))
 			require.Equal(t, shared.V2Unsynced{}, sim.unsynced)
 		})
 	}

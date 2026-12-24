@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // newTestPool builds a PoolSimulator from numbers taken from a live quoteBuyFromPool
@@ -66,7 +67,7 @@ func TestCalcAmountOut_FlatRateWithinDepth(t *testing.T) {
 	sim := newTestPool(t, "16304318509466102233884") // real CASHCAT balance at block 41,844,217-ish
 
 	// Same amount as the probe: amountOut must equal the probe's token amount exactly.
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
 			Amount: big.NewInt(219),
@@ -77,7 +78,7 @@ func TestCalcAmountOut_FlatRateWithinDepth(t *testing.T) {
 	require.Equal(t, big.NewInt(1_000_000_000_000_000), res.TokenAmountOut.Amount)
 
 	// No curve impact: 10x the input should give ~10x the output (linear rate).
-	res10x, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res10x, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
 			Amount: big.NewInt(2190),
@@ -93,7 +94,7 @@ func TestCalcAmountOut_ExceedsDepth(t *testing.T) {
 	// than silently overpromise inventory that the pool doesn't actually hold.
 	sim := newTestPool(t, "1000000000000000")
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
 			Amount: big.NewInt(2190), // would need 1e16 tokens out, only 1e15 available
@@ -107,7 +108,7 @@ func TestCalcAmountOut_Unavailable(t *testing.T) {
 	sim := newTestPool(t, "1000000000000000")
 	sim.Available = false
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
 			Amount: big.NewInt(1),
@@ -151,7 +152,7 @@ func TestCalcAmountOut_ZeroOutput(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
 			Amount: big.NewInt(1),

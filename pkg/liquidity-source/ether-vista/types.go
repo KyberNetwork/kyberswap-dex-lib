@@ -1,23 +1,23 @@
 package ethervista
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type RPCStateData struct {
-	Reserve0              *big.Int
-	Reserve1              *big.Int
+	Reserve0              *uint256.Int
+	Reserve1              *uint256.Int
 	RouterAddress         string
 	BuyTotalFee           uint
 	SellTotalFee          uint
-	USDCToETHBuyTotalFee  *big.Int
-	USDCToETHSellTotalFee *big.Int
+	USDCToETHBuyTotalFee  *uint256.Int
+	USDCToETHSellTotalFee *uint256.Int
 }
 
 type Extra struct {
-	RouterAddress         string   `json:"routerAddress"`
-	BuyTotalFee           uint     `json:"buyTotalFee"`
-	SellTotalFee          uint     `json:"sellTotalFee"`
-	USDCToETHBuyTotalFee  *big.Int `json:"usdcToETHBuyTotalFee"`
-	USDCToETHSellTotalFee *big.Int `json:"usdcToETHSellTotalFee"`
+	RouterAddress         string       `json:"routerAddress"`
+	BuyTotalFee           uint         `json:"buyTotalFee"`
+	SellTotalFee          uint         `json:"sellTotalFee"`
+	USDCToETHBuyTotalFee  *uint256.Int `json:"usdcToETHBuyTotalFee"`
+	USDCToETHSellTotalFee *uint256.Int `json:"usdcToETHSellTotalFee"`
 }
 
 type PoolMeta struct {

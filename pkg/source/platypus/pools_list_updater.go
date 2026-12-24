@@ -3,7 +3,6 @@ package platypus
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -357,14 +357,14 @@ func (p *PoolsListUpdater) getAssetStates(
 	return poolAssetStatesMap, nil
 }
 
-func (p *PoolsListUpdater) getSAvaxRate(ctx context.Context, address string) (*big.Int, error) {
-	var rate *big.Int
+func (p *PoolsListUpdater) getSAvaxRate(ctx context.Context, address string) (*uint256.Int, error) {
+	var rate *uint256.Int
 	request := p.ethClient.NewRequest().
 		AddCall(&ethrpc.Call{
 			ABI:    stakedAvaxABI,
 			Target: address,
 			Method: stakedAvaxMethodGetPooledAvaxByShares,
-			Params: []any{bOne},
+			Params: []any{WAD},
 		}, []any{&rate})
 	if _, err := request.Call(); err != nil {
 		return nil, err

@@ -36,7 +36,7 @@ var (
 func TestPoolSimulator_CalcAmountOut_UBTCUETH(t *testing.T) {
 	t.Parallel()
 	// token[0] = UBTC (8-dec), token[1] = UETH (18-dec)
-	testutil.TestCalcAmountOut(t, testutil.LegacySim{poolSimUBTCUETH}, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSimUBTCUETH}, map[int]map[int]map[string]string{
 		0: {
 			1: {
 				// exact first ladder entry
@@ -70,7 +70,7 @@ func TestPoolSimulator_Staleness(t *testing.T) {
 
 func TestPoolSimulator_CloneState(t *testing.T) {
 	t.Parallel()
-	testutil.TestCloneState(t, testutil.LegacySim{poolSimUBTCUETH}, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: poolSimUBTCUETH}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x9fdbda0a5e284c32744d2f17ee5c74b284993463",
 			Amount: bignumber.NewBig10("1000000"),

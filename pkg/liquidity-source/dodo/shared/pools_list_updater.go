@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"strconv"
 
 	"github.com/KyberNetwork/kutils"
@@ -139,13 +138,13 @@ func (d *PoolsListUpdater) GetNewPoolsByType(
 	var lastCreatedAtTimestamp = metadata.LastCreatedAtTimestamp
 	if len(subgraphPools) > 0 {
 		lastSubgraphPool := subgraphPools[len(subgraphPools)-1]
-		ts, ok := new(big.Int).SetString(lastSubgraphPool.CreatedAtTimestamp, 10)
-		if !ok {
+		ts, parseErr := strconv.ParseUint(lastSubgraphPool.CreatedAtTimestamp, 10, 64)
+		if parseErr != nil {
 			logger.WithFields(logger.Fields{
 				"createdAtTimestamp": lastSubgraphPool.CreatedAtTimestamp,
 				"poolID":             lastSubgraphPool.ID,
 				"error":              err,
-			}).Errorf("failed to set string createdAtTimestamp to *big.Int")
+			}).Errorf("failed to set string createdAtTimestamp to uint64")
 
 			return nil, Metadata{}, err
 		}
@@ -160,7 +159,7 @@ func (d *PoolsListUpdater) getPoolsList(
 	ctx context.Context,
 	first, skip int,
 	dexType string,
-	lastCreateTime *big.Int,
+	lastCreateTime uint64,
 ) ([]SubgraphPool, error) {
 	// 'CLASSICAL', 'DVM', 'DSP', 'DPP' pools
 	req := graphqlpkg.NewRequest(fmt.Sprintf(`{

@@ -2,7 +2,6 @@ package nadswap
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -70,7 +69,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 }
 
 func (u *PoolsListUpdater) getAllPairsLength(ctx context.Context) (int, error) {
-	var length *big.Int
+	var length *uint256.Int
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
 		ABI:    factoryABI,
@@ -80,7 +79,7 @@ func (u *PoolsListUpdater) getAllPairsLength(ctx context.Context) (int, error) {
 	if _, err := req.Call(); err != nil {
 		return 0, err
 	}
-	return int(length.Int64()), nil
+	return int(length.Uint64()), nil
 }
 
 func (u *PoolsListUpdater) getOffset(b []byte) (int, error) {
@@ -112,7 +111,7 @@ func (u *PoolsListUpdater) listPairAddresses(ctx context.Context, offset, batchS
 			ABI:    factoryABI,
 			Target: u.config.FactoryAddress,
 			Method: factoryMethodAllPairs,
-			Params: []any{big.NewInt(int64(offset + i))},
+			Params: []any{uint256.NewInt(uint64(offset + i))},
 		}, []any{&results[i]})
 	}
 	resp, err := req.TryAggregate()
@@ -132,8 +131,8 @@ func (u *PoolsListUpdater) listPairAddresses(ctx context.Context, offset, batchS
 type pairInfo struct {
 	Token0     common.Address
 	Token1     common.Address
-	Reserve0   *big.Int
-	Reserve1   *big.Int
+	Reserve0   *uint256.Int
+	Reserve1   *uint256.Int
 	Timestamp  uint32
 	HasFeeCfg  bool
 	QuoteToken common.Address
@@ -147,7 +146,7 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, pairs []common.Address
 	}
 
 	infos := make([]pairInfo, len(pairs))
-	reservesResults := make([]reservesRPCResult, len(pairs))
+	reservesResults := make([]ReserveData, len(pairs))
 
 	var feeCollector common.Address
 
@@ -218,9 +217,10 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, pairs []common.Address
 	pools := make([]entity.Pool, 0, len(pairs))
 	now := time.Now().Unix()
 	for i, p := range pairs {
-		r0u, _ := uint256.FromBig(infos[i].Reserve0)
-		r1u, _ := uint256.FromBig(infos[i].Reserve1)
-		extra := Extra{Reserve0: r0u, Reserve1: r1u, BlockTimestampLast: infos[i].Timestamp}
+		if infos[i].Reserve0 == nil || infos[i].Reserve1 == nil {
+			return nil, ErrReservesUnread
+		}
+		extra := Extra{Reserve0: infos[i].Reserve0, Reserve1: infos[i].Reserve1, BlockTimestampLast: infos[i].Timestamp}
 		se := StaticExtra{
 			IsMemePair:         infos[i].HasFeeCfg,
 			QuoteToken:         infos[i].QuoteToken,
@@ -242,8 +242,8 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, pairs []common.Address
 			Type:      DexType,
 			Timestamp: now,
 			Reserves: []string{
-				infos[i].Reserve0.String(),
-				infos[i].Reserve1.String(),
+				infos[i].Reserve0.Dec(),
+				infos[i].Reserve1.Dec(),
 			},
 			Tokens: []*entity.PoolToken{
 				{Address: hexutil.Encode(infos[i].Token0[:]), Swappable: true},

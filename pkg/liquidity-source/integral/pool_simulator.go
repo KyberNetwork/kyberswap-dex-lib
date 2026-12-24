@@ -2,7 +2,6 @@ package integral
 
 import (
 	"fmt"
-	"math/big"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/logger"
@@ -13,12 +12,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	relayerAddress string
 
@@ -48,14 +46,9 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, fmt.Errorf("failed to unmarshal Extra: %v", err)
 	}
 
-	numTokens := len(entityPool.Tokens)
-	tokens := make([]string, numTokens)
-	reserves := make([]*big.Int, numTokens)
-
-	for i := range numTokens {
-		tokenAddr := entityPool.Tokens[i].Address
-		tokens[i] = tokenAddr
-		reserves[i] = bignumber.NewBig(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	// apply safety buffer to limit max multiplier (85% for now)
@@ -72,14 +65,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                      sim,
 		isEnabled:                extra.IsEnabled,
 		relayerAddress:           extra.RelayerAddress,
 		price:                    extra.Price,
@@ -95,7 +81,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. It shares quote with the legacy method.
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !p.isEnabled {
 		return nil, ErrTR05
@@ -147,9 +132,13 @@ func (p *PoolSimulator) GetApprovalAddress(tokenIn, _ string) string {
 	return lo.Ternary(valueobject.IsNative(tokenIn), "", p.GetAddress())
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	if params.SwapLimit == nil {
+		return
+	}
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenAmountOut.Token
-	_, _, err := params.SwapLimitBig.UpdateLimit(tokenOut, tokenIn, params.TokenAmountOut.Amount, params.TokenAmountIn.Amount)
+	_, _, err := params.SwapLimit.UpdateLimit(tokenOut, tokenIn, &params.TokenAmountOut.Amount,
+		&params.TokenAmountIn.Amount)
 	if err != nil {
 		logger.Errorf("unable to update integral limit, error: %v", err)
 	}
@@ -217,15 +206,15 @@ func getDecimalsConverter(xDecimals, yDecimals uint8, inverted bool) *uint256.In
 	return new(uint256.Int).Set(u256.TenPow(exponent))
 }
 
-func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	tokens, reserves := p.GetTokens(), p.GetReserves()
-	limits := make(map[string]*big.Int, len(tokens))
+	limits := make(map[string]*uint256.Int, len(tokens))
 
 	for i, token := range tokens {
-		limits[token] = new(big.Int).Set(reserves[i])
+		limits[token] = reserves[i].Clone()
 	}
 
 	return limits
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator { return p }
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return p }

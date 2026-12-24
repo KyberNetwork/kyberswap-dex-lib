@@ -2,6 +2,7 @@ package bancorv21
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -109,7 +111,7 @@ func (d *PoolTracker) GetNewPoolState(
 // getAnchorCount gets the number of anchors
 // nolint: unused
 func (d *PoolTracker) getAnchorCount(ctx context.Context) (int, error) {
-	anchorCount := new(big.Int)
+	anchorCount := new(uint256.Int)
 	if _, err := d.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    converterRegistryABI,
 		Target: d.config.ConverterRegistry,
@@ -121,7 +123,7 @@ func (d *PoolTracker) getAnchorCount(ctx context.Context) (int, error) {
 	return int(anchorCount.Uint64()), nil
 }
 
-func (d *PoolTracker) updatePool(ctx context.Context, pool entity.Pool, innerPools []entity.Pool, anchors []common.Address, reserveData [][]*big.Int, fees []uint64, blockNumber *big.Int, tokensByAnchor map[string][]string) (entity.Pool, error) {
+func (d *PoolTracker) updatePool(ctx context.Context, pool entity.Pool, innerPools []entity.Pool, anchors []common.Address, reserveData [][]*uint256.Int, fees []uint64, blockNumber *big.Int, tokensByAnchor map[string][]string) (entity.Pool, error) {
 	pool.BlockNumber = blockNumber.Uint64()
 	// 1. update inner pools fee and reserves for inner pools
 	newInnerPools := make([]entity.Pool, len(innerPools))
@@ -140,6 +142,9 @@ func (d *PoolTracker) updatePool(ctx context.Context, pool entity.Pool, innerPoo
 
 		innerPool.Reserves = entity.PoolReserves{}
 		for _, reserve := range reserveData[i] {
+			if reserve == nil {
+				return pool, fmt.Errorf("failed to get reserve of pool %s", innerPool.Address)
+			}
 			innerPool.Reserves = append(innerPool.Reserves, reserve.String())
 		}
 
@@ -213,12 +218,12 @@ func (d *PoolTracker) getFee(ctx context.Context, pools []entity.Pool) ([]uint64
 	return results, nil
 }
 
-func (d *PoolTracker) getReservesFromRPCNode(ctx context.Context, pools []entity.Pool) ([][]*big.Int, *big.Int, error) {
-	reserves := make([][]*big.Int, len(pools))
+func (d *PoolTracker) getReservesFromRPCNode(ctx context.Context, pools []entity.Pool) ([][]*uint256.Int, *big.Int, error) {
+	reserves := make([][]*uint256.Int, len(pools))
 	getReservesRequest := d.ethrpcClient.NewRequest().SetContext(ctx)
 
 	for i, pool := range pools {
-		reserves[i] = make([]*big.Int, len(pool.Tokens))
+		reserves[i] = make([]*uint256.Int, len(pool.Tokens))
 		for j, token := range pool.Tokens {
 			getReservesRequest.AddCall(&ethrpc.Call{
 				ABI:    converterABI,

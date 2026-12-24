@@ -54,13 +54,13 @@ func TestCalcAmountOut(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(100_000), seen)
 	assert.Equal(t, big.NewInt(777), res.TokenAmountOut.Amount)
-	assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(100_000), GrossAmountOut: big.NewInt(777)}, taxed)
+	assert.Equal(t, Taxed{EffectiveAmountIn: uint256.NewInt(100_000), GrossAmountOut: uint256.NewInt(777)}, taxed)
 	assert.Equal(t, big.NewInt(1_000_000), param.TokenAmountIn.Amount)
 
 	res, taxed, err = CalcAmountOut(buyTaxedB, sell(1000), outQuote(big.NewInt(10_000), nil))
 	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(9900), res.TokenAmountOut.Amount)
-	assert.Equal(t, big.NewInt(10_000), taxed.GrossAmountOut)
+	assert.Equal(t, uint256.NewInt(10_000), taxed.GrossAmountOut)
 }
 
 // A swap neither side of which is taxed is the quote's, untouched, partial fill included.
@@ -121,13 +121,13 @@ func TestTaxedPartialFill(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.Equal(t, big.NewInt(tc.wantOut), res.TokenAmountOut.Amount, name)
 		assert.Equal(t, big.NewInt(tc.wantLeft), res.RemainingTokenAmountIn.Amount, name)
-		assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(tc.effective), GrossAmountOut: big.NewInt(tc.gross)}, taxed, name)
+		assert.Equal(t, Taxed{EffectiveAmountIn: uint256.NewInt(uint64(tc.effective)), GrossAmountOut: uint256.NewInt(uint64(tc.gross))}, taxed, name)
 
 		resIn, taxed, err := CalcAmountIn(tc.h, buy(tc.out), cappedIn(1000))
 		require.NoError(t, err, name)
 		assert.Equal(t, big.NewInt(tc.wantIn), resIn.TokenAmountIn.Amount, name)
 		assert.Equal(t, big.NewInt(tc.wantUnfilled), resIn.RemainingTokenAmountOut.Amount, name)
-		assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(tc.effective), GrossAmountOut: big.NewInt(tc.gross)}, taxed, name)
+		assert.Equal(t, Taxed{EffectiveAmountIn: uint256.NewInt(uint64(tc.effective)), GrossAmountOut: uint256.NewInt(uint64(tc.gross))}, taxed, name)
 
 		back, _, err := CalcAmountOut(tc.h, sell(tc.wantIn), cappedOut(1000))
 		require.NoError(t, err, name)
@@ -139,11 +139,11 @@ func TestTaxedPartialFill(t *testing.T) {
 	res, taxed, err := CalcAmountOut(sell10, sell(1000), outQuote(big.NewInt(5), big.NewInt(900)))
 	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(900), res.RemainingTokenAmountIn.Amount)
-	assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(900), GrossAmountOut: big.NewInt(5)}, taxed)
+	assert.Equal(t, Taxed{EffectiveAmountIn: uint256.NewInt(900), GrossAmountOut: uint256.NewInt(5)}, taxed)
 	resIn, taxed, err := CalcAmountIn(buy10, buy(900), inQuote(big.NewInt(5), big.NewInt(1001)))
 	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(1001), resIn.RemainingTokenAmountOut.Amount)
-	assert.Equal(t, Taxed{EffectiveAmountIn: big.NewInt(5), GrossAmountOut: big.NewInt(999)}, taxed)
+	assert.Equal(t, Taxed{EffectiveAmountIn: uint256.NewInt(5), GrossAmountOut: uint256.NewInt(999)}, taxed)
 }
 
 // What the pool refuses of what the sell tax leaves is the pool's error, as the swap would give nothing.
@@ -160,7 +160,7 @@ func TestHeavyTaxRoundTrip(t *testing.T) {
 	credited := new(big.Int).Lsh(big.NewInt(1), 126)
 	res, taxed, err := CalcAmountIn(sellTaxedA, buy(500), inQuote(credited, nil))
 	require.NoError(t, err)
-	assert.Equal(t, credited, taxed.EffectiveAmountIn)
+	assert.Equal(t, uint256.MustFromBig(credited), taxed.EffectiveAmountIn)
 	amountIn := res.TokenAmountIn.Amount
 	assert.Greater(t, amountIn.BitLen(), 128)
 
@@ -199,7 +199,7 @@ func TestFullAndHeavyTax(t *testing.T) {
 	heavy := NewHandler(&TaxInfo{ProbeVersion: CurrentProbeVersion, Token: "0xa", SellTaxBps: uint256.NewInt(9999)})
 	_, taxed, err = CalcAmountOut(heavy, sell(1), outQuote(big.NewInt(7), nil))
 	require.NoError(t, err)
-	assert.Equal(t, big.NewInt(1), taxed.EffectiveAmountIn)
+	assert.Equal(t, uint256.NewInt(1), taxed.EffectiveAmountIn)
 
 	max := bignumber.MaxUint256
 	_, _, err = CalcAmountIn(buyTaxedB, pool.CalcAmountInParams{
@@ -246,8 +246,8 @@ func TestTaxedOwnsItsAmounts(t *testing.T) {
 	require.NoError(t, err)
 	in.SetInt64(1)
 	res.TokenAmountOut.Amount.SetInt64(1)
-	assert.Equal(t, big.NewInt(500), taxed.EffectiveAmountIn, "exact-in, the untaxed input")
-	assert.Equal(t, big.NewInt(500), taxed.GrossAmountOut, "exact-in, the quote's output")
+	assert.Equal(t, uint256.NewInt(500), taxed.EffectiveAmountIn, "exact-in, the untaxed input")
+	assert.Equal(t, uint256.NewInt(500), taxed.GrossAmountOut, "exact-in, the quote's output")
 
 	echoIn := func(p pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) { // in = the output it got
 		return &pool.CalcAmountInResult{TokenAmountIn: &pool.TokenAmount{Token: p.TokenIn, Amount: p.TokenAmountOut.Amount}}, nil
@@ -258,8 +258,8 @@ func TestTaxedOwnsItsAmounts(t *testing.T) {
 	require.NoError(t, err)
 	out.SetInt64(1)
 	resIn.TokenAmountIn.Amount.SetInt64(1)
-	assert.Equal(t, big.NewInt(500), taxed.GrossAmountOut, "exact-out, the untaxed output")
-	assert.Equal(t, big.NewInt(500), taxed.EffectiveAmountIn, "exact-out, the quote's input")
+	assert.Equal(t, uint256.NewInt(500), taxed.GrossAmountOut, "exact-out, the untaxed output")
+	assert.Equal(t, uint256.NewInt(500), taxed.EffectiveAmountIn, "exact-out, the quote's input")
 
 	// A taxed leg is the amount the quote got: an integer of its own all the same.
 	var quoted *big.Int
@@ -271,7 +271,7 @@ func TestTaxedOwnsItsAmounts(t *testing.T) {
 		})
 	require.NoError(t, err)
 	quoted.SetInt64(1)
-	assert.Equal(t, big.NewInt(50), taxed.EffectiveAmountIn, "exact-in, the taxed input")
+	assert.Equal(t, uint256.NewInt(50), taxed.EffectiveAmountIn, "exact-in, the taxed input")
 	_, taxed, err = CalcAmountIn(buyTaxedB, pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xb", Amount: big.NewInt(10_000)}, TokenIn: "0xa"},
 		func(p pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
@@ -280,7 +280,7 @@ func TestTaxedOwnsItsAmounts(t *testing.T) {
 		})
 	require.NoError(t, err)
 	quoted.SetInt64(1)
-	assert.Equal(t, big.NewInt(10_101), taxed.GrossAmountOut, "exact-out, the taxed output")
+	assert.Equal(t, uint256.NewInt(10_101), taxed.GrossAmountOut, "exact-out, the taxed output")
 
 	twoTo256 := new(big.Int).Lsh(big.NewInt(1), 256)
 	_, _, err = CalcAmountOut(buyTaxedB, pool.CalcAmountOutParams{

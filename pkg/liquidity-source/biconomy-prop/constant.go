@@ -28,6 +28,7 @@ const (
 
 var (
 	ErrInvalidToken          = errors.New("biconomy-prop: tokenIn/tokenOut is not the pool pair")
+	ErrInvalidReserve        = errors.New("biconomy-prop: empty reserve")
 	ErrZeroAmountIn          = errors.New("biconomy-prop: zero amountIn")
 	ErrInsufficientLiquidity = errors.New("biconomy-prop: amountIn exceeds live board depth")
 	ErrZeroAmountOut         = errors.New("biconomy-prop: zero amountOut")

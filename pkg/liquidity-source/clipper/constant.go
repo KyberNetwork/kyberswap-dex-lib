@@ -16,6 +16,7 @@ var (
 	ErrInvalidPair          = errors.New("invalid pair")
 	ErrFMVCheckFailed       = errors.New("FMV check failed")
 	ErrAmountOutNaN         = errors.New("amountOut is NaN")
+	ErrInvalidAmountOut     = errors.New("invalid amount out")
 	ErrMinAmountInNotEnough = errors.WithMessage(pool.ErrSwapAmountBelowMin, "minAmountIn is not enough")
 
 	basisPoint float64 = 10000

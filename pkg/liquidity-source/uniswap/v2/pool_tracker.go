@@ -9,12 +9,12 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -72,7 +72,7 @@ func (d *PoolTracker) GetNewPoolState(
 
 	req := d.ethrpcClient.NewRequest().SetContext(ctx)
 	reserveData := logsReserve
-	var bals [2]*big.Int
+	var bals [2]*uint256.Int
 	if !fromLogs {
 		d.addReservesCall(req, p, &reserveData, bals[:])
 	}
@@ -99,9 +99,9 @@ func (d *PoolTracker) GetNewPoolState(
 			return p, ErrGetReservesUndecoded
 		}
 		if bals[0] == nil || bals[1] == nil ||
-			bals[0].Cmp(reserveData.Reserve0) < 0 || bals[1].Cmp(reserveData.Reserve1) < 0 {
-			reserveData.Reserve0 = bignumber.ZeroBI
-			reserveData.Reserve1 = bignumber.ZeroBI
+			bals[0].Lt(reserveData.Reserve0) || bals[1].Lt(reserveData.Reserve1) {
+			reserveData.Reserve0 = new(uint256.Int)
+			reserveData.Reserve1 = new(uint256.Int)
 		}
 
 		blockNumber = resp.BlockNumber
@@ -118,7 +118,7 @@ func (d *PoolTracker) GetNewPoolState(
 	if d.config.ChainID == valueobject.ChainIDBSC && p.Exchange == valueobject.ExchangePancake && len(p.Tokens) == 2 {
 		taxInfo = applyFlapSellTax(ctx, d.ethrpcClient, blockNumber, p.Address,
 			[2]string{p.Tokens[0].Address, p.Tokens[1].Address},
-			[2]*big.Int{reserveData.Reserve0, reserveData.Reserve1}, taxInfo)
+			[2]*uint256.Int{reserveData.Reserve0, reserveData.Reserve1}, taxInfo)
 	}
 
 	logger.
@@ -138,7 +138,7 @@ func (d *PoolTracker) GetNewPoolState(
 }
 
 // addReservesCall appends a getReserves and 2 balanceOf calls to req, filling out after the aggregate.
-func (d *PoolTracker) addReservesCall(req *ethrpc.Request, p entity.Pool, out *ReserveData, bals []*big.Int) {
+func (d *PoolTracker) addReservesCall(req *ethrpc.Request, p entity.Pool, out *ReserveData, bals []*uint256.Int) {
 	poolAddr := common.HexToAddress(p.Address)
 	req.AddCall(&ethrpc.Call{
 		ABI:    uniswapV2PairABI,

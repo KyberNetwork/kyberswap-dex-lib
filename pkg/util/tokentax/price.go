@@ -11,8 +11,8 @@ import (
 // Taxed is what a taxed swap moves at the pool, for its SwapInfo and UpdateBalance: the input
 // after the sell tax and the output before the buy tax. Both nil for a swap the tax does not touch.
 type Taxed struct {
-	EffectiveAmountIn *big.Int
-	GrossAmountOut    *big.Int
+	EffectiveAmountIn *uint256.Int
+	GrossAmountOut    *uint256.Int
 }
 
 // CalcAmountOut prices a swap through quote, the pool's own untaxed exact-in quote: the input less
@@ -36,7 +36,7 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 	}
 
 	offered := param.TokenAmountIn.Amount
-	var taxed Taxed
+	var effective *big.Int
 	if sellTax {
 		var amountIn uint256.Int
 		if amountIn.SetFromBig(param.TokenAmountIn.Amount) {
@@ -45,18 +45,18 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 		deductTax(&amountIn, &amountIn, h.SellTaxBps)
 		param.TokenAmountIn = pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig(),
 			AmountUsd: param.TokenAmountIn.AmountUsd}
-		taxed.EffectiveAmountIn = amountIn.ToBig()
+		effective = amountIn.ToBig()
 	} else {
-		taxed.EffectiveAmountIn = new(big.Int).Set(param.TokenAmountIn.Amount)
+		effective = new(big.Int).Set(param.TokenAmountIn.Amount)
 	}
 
 	result, err := quote(param)
 	if err != nil {
 		return nil, Taxed{}, err
 	}
-	if left := result.RemainingTokenAmountIn; partial(left, taxed.EffectiveAmountIn) {
+	if left := result.RemainingTokenAmountIn; partial(left, effective) {
 		var used uint256.Int
-		used.SetFromBig(taxed.EffectiveAmountIn.Sub(taxed.EffectiveAmountIn, left.Amount))
+		used.SetFromBig(effective.Sub(effective, left.Amount))
 		if sellTax && !grossUpTax(&used, &used, h.SellTaxBps) {
 			return nil, Taxed{}, ErrInvalidAmount
 		}
@@ -75,7 +75,8 @@ func CalcAmountOut(h Handler, param pool.CalcAmountOutParams,
 	if buyTax {
 		deductTax(&amountOut, &amountOut, h.BuyTaxBps)
 	}
-	taxed.GrossAmountOut = new(big.Int).Set(grossAmountOut)
+	taxed := Taxed{EffectiveAmountIn: uint256.MustFromBig(effective),
+		GrossAmountOut: uint256.MustFromBig(grossAmountOut)}
 	result.TokenAmountOut = &pool.TokenAmount{Token: result.TokenAmountOut.Token, Amount: amountOut.ToBig()}
 	return result, taxed, nil
 }
@@ -100,7 +101,7 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 	}
 
 	wanted := param.TokenAmountOut.Amount
-	var taxed Taxed
+	var gross *big.Int
 	if buyTax {
 		var amountOut uint256.Int
 		if amountOut.SetFromBig(param.TokenAmountOut.Amount) ||
@@ -109,18 +110,18 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 		}
 		param.TokenAmountOut = pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig(),
 			AmountUsd: param.TokenAmountOut.AmountUsd}
-		taxed.GrossAmountOut = amountOut.ToBig()
+		gross = amountOut.ToBig()
 	} else {
-		taxed.GrossAmountOut = new(big.Int).Set(param.TokenAmountOut.Amount)
+		gross = new(big.Int).Set(param.TokenAmountOut.Amount)
 	}
 
 	result, err := quote(param)
 	if err != nil {
 		return nil, Taxed{}, err
 	}
-	if left := result.RemainingTokenAmountOut; partial(left, taxed.GrossAmountOut) {
+	if left := result.RemainingTokenAmountOut; partial(left, gross) {
 		var filled uint256.Int
-		filled.SetFromBig(taxed.GrossAmountOut.Sub(taxed.GrossAmountOut, left.Amount))
+		filled.SetFromBig(gross.Sub(gross, left.Amount))
 		if buyTax {
 			deductTax(&filled, &filled, h.BuyTaxBps)
 		}
@@ -136,7 +137,8 @@ func CalcAmountIn(h Handler, param pool.CalcAmountInParams,
 	if amountIn.SetFromBig(effectiveAmountIn) || sellTax && !grossUpTax(&amountIn, &amountIn, h.SellTaxBps) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-	taxed.EffectiveAmountIn = new(big.Int).Set(effectiveAmountIn)
+	taxed := Taxed{EffectiveAmountIn: uint256.MustFromBig(effectiveAmountIn),
+		GrossAmountOut: uint256.MustFromBig(gross)}
 	result.TokenAmountIn = &pool.TokenAmount{Token: result.TokenAmountIn.Token, Amount: amountIn.ToBig()}
 	return result, taxed, nil
 }
@@ -186,7 +188,7 @@ func CalcAmtOut(h Handler, param pool.CalcAmtOutParams,
 	if out.IsZero() {
 		return nil, Taxed{}, ErrInvalidAmount
 	}
-	taxed := Taxed{EffectiveAmountIn: used.ToBig(), GrossAmountOut: out.ToBig()}
+	taxed := Taxed{EffectiveAmountIn: used.Clone(), GrossAmountOut: out.Clone()}
 	if buy {
 		deductTax(out, out, h.BuyTaxBps)
 	}
@@ -219,7 +221,7 @@ func CalcAmtIn(h Handler, param pool.CalcAmtInParams,
 		left.Amount.Sub(&wanted, &net)
 	}
 	in := &result.TokenAmountIn.Amount
-	taxed := Taxed{EffectiveAmountIn: in.ToBig(), GrossAmountOut: filled.ToBig()}
+	taxed := Taxed{EffectiveAmountIn: in.Clone(), GrossAmountOut: filled.Clone()}
 	if sell && !grossUpTax(in, in, h.SellTaxBps) {
 		return nil, Taxed{}, ErrInvalidAmount
 	}

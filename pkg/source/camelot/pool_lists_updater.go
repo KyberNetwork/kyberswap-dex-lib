@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/big"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -99,7 +101,7 @@ func (d *PoolListsUpdater) getNewPools(ctx context.Context, pairAddresses []comm
 	var (
 		token0Addresses = make([]common.Address, len(pairAddresses))
 		token1Addresses = make([]common.Address, len(pairAddresses))
-		feeDenominators = make([]*big.Int, len(pairAddresses))
+		feeDenominators = make([]*uint256.Int, len(pairAddresses))
 	)
 
 	req := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -193,7 +195,7 @@ func (d *PoolListsUpdater) getPairAddresses(ctx context.Context, offset uint64, 
 			ABI:    camelotFactoryABI,
 			Target: d.cfg.FactoryAddress,
 			Method: factoryMethodAllPairs,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(i)},
 		}, []any{&pairAddresses[i-start]})
 	}
 
@@ -210,7 +212,7 @@ func (d *PoolListsUpdater) getPairAddresses(ctx context.Context, offset uint64, 
 }
 
 func (d *PoolListsUpdater) getPairCount(ctx context.Context) (uint64, *big.Int, error) {
-	var pairCount *big.Int
+	var pairCount *uint256.Int
 
 	req := d.ethrpcClient.
 		NewRequest().

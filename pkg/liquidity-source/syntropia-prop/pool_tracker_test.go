@@ -1,10 +1,11 @@
 package syntropiaprop
 
 import (
-	"math/big"
 	"testing"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
@@ -20,33 +21,34 @@ func TestLensABIDecode(t *testing.T) {
 		BalanceBase:         fixtureBalanceWETH,
 		BalanceQuote:        fixtureBalanceUSDC,
 	}
-	encoded, err := lensABI.Methods["getOrderbook"].Outputs.Pack(book, big.NewInt(62603623), big.NewInt(1795711106))
+	encoded, err := ethrpcabi.PackArgs(lensABI.Methods["getOrderbook"].Outputs, book, uint256.NewInt(62603623),
+		uint256.NewInt(1795711106))
 	require.NoError(t, err)
 	var decoded getOrderbookResult
-	require.NoError(t, lensABI.UnpackIntoInterface(&decoded, "getOrderbook", encoded))
+	require.NoError(t, ethrpcabi.UnpackIntoInterface(&lensABI, &decoded, "getOrderbook", encoded))
 	require.Equal(t, book, decoded.Book)
 	require.Equal(t, uint64(62603623), decoded.BlockNumber.Uint64())
-	require.Equal(t, int64(1795711106), decoded.BlockTimestamp.Int64())
+	require.Equal(t, uint64(1795711106), decoded.BlockTimestamp.Uint64())
 }
 
 func TestLevelsToOrderbook(t *testing.T) {
 	t.Parallel()
 	probes := []Level{
-		{big.NewInt(10), big.NewInt(100)},
-		{big.NewInt(10), big.NewInt(150)}, // no more input than the level before: dropped
-		{big.NewInt(30), big.NewInt(200)},
+		{uint256.NewInt(10), uint256.NewInt(100)},
+		{uint256.NewInt(10), uint256.NewInt(150)}, // no more input than the level before: dropped
+		{uint256.NewInt(30), uint256.NewInt(200)},
 	}
 	levels, err := levelsToOrderbook(probes, 0, 0, 9_900)
 	require.NoError(t, err)
 	require.Equal(t, []orderbook.Level{{0, 0}, {10, 9.9}, {20, 4.95}}, levels)
-	require.Equal(t, int64(100), probes[0].AmountOut.Int64(), "the lens's data must not be modified")
+	require.Equal(t, uint64(100), probes[0].AmountOut.Uint64(), "the lens's data must not be modified")
 
 	// An inactive pair has no levels on either side, and must not quote.
 	levels, err = levelsToOrderbook(nil, 18, 6, 9_990)
 	require.NoError(t, err)
 	require.Nil(t, levels)
 
-	_, err = levelsToOrderbook([]Level{{AmountIn: big.NewInt(1)}}, 0, 0, 9_990)
+	_, err = levelsToOrderbook([]Level{{AmountIn: uint256.NewInt(1)}}, 0, 0, 9_990)
 	require.ErrorIs(t, err, ErrInvalidBook)
 }
 

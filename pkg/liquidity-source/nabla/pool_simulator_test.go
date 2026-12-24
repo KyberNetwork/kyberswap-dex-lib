@@ -495,17 +495,17 @@ func TestNewPoolSimulator_StaleCheck(t *testing.T) {
 	staleCheck := pool.FactoryOpts{StaleCheck: true}
 	now := time.Now().Unix()
 
-	_, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(now - 5), Opts: staleCheck})
+	_, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: newEntity(now - 5), Opts: staleCheck})
 	require.NoError(t, err)
 
-	_, err = pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(now - int64(MaxAge.Seconds()) - 5), Opts: staleCheck})
+	_, err = pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: newEntity(now - int64(MaxAge.Seconds()) - 5), Opts: staleCheck})
 	require.ErrorIs(t, err, ErrStalePrice)
 
 	// Pools written before priceTs existed count as stale until the tracker reads prices again.
-	_, err = pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(0), Opts: staleCheck})
+	_, err = pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: newEntity(0), Opts: staleCheck})
 	require.ErrorIs(t, err, ErrStalePrice)
 
-	_, err = pool.Factory(DexType)(pool.FactoryParams{EntityPool: newEntity(0)})
+	_, err = pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: newEntity(0)})
 	require.NoError(t, err)
 }
 

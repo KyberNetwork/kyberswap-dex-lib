@@ -64,11 +64,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 					Amount:    big.NewInt(270144768388),
 					AmountUsd: 0,
 				},
-				Fee: &pool.TokenAmount{
-					Token:     "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-					Amount:    nil,
-					AmountUsd: 0,
-				},
 				Gas: 65000,
 			},
 			wantErr: nil,
@@ -80,7 +75,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			assert.Nil(t1, err)
 
 			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
 					pool.CalcAmountOutParams{
 						TokenAmountIn: tt.args.tokenAmountIn,
 						TokenOut:      tt.args.tokenOut,
@@ -92,7 +87,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			assert.True(t, tt.want.TokenAmountOut.Amount.Cmp(got.TokenAmountOut.Amount) == 0)
 			assert.Equal(t, tt.want.TokenAmountOut.Token, got.TokenAmountOut.Token)
 			assert.Equal(t, tt.want.TokenAmountOut.AmountUsd, got.TokenAmountOut.AmountUsd)
-			assert.Equal(t, tt.want.Fee.Amount, got.Fee.Amount)
 			assert.Equal(t, tt.want.Gas, got.Gas)
 		})
 	}

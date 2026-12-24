@@ -28,23 +28,30 @@ func (d *PoolTracker) trackTokenTax(ctx context.Context, p entity.Pool, block *b
 		Block:  block, Now: now, Overrides: overrides, Config: d.config.TokenTax})
 }
 
-// CalcAmountOut prices a swap with the tokens' transfer tax (tokentax.CalcAmountOut): the pool is paid
+// CalcAmtOut prices a swap with the tokens' transfer tax (tokentax.CalcAmtOut): the pool is paid
 // the input less its sell tax, and pays out the output the swapper gets before its buy tax.
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	res, taxed, err := tokentax.CalcAmountOut(p.taxHandler, params, p.calcAmountOut)
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	res, taxed, err := tokentax.CalcAmtOut(p.taxHandler, params, p.calcAmtOut)
 	if err != nil || taxed.EffectiveAmountIn == nil { // untaxed: the pool's own quote
 		return res, err
 	}
-	res.SwapInfo = SwapInfo{Fee: res.Fee, EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
+	res.SwapInfo = taxedSwapInfo(res.SwapInfo, taxed)
 	return res, nil
 }
 
-// CalcAmountIn is the inverse of CalcAmountOut (tokentax.CalcAmountIn).
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	res, taxed, err := tokentax.CalcAmountIn(p.taxHandler, params, p.calcAmountIn)
+// CalcAmtIn is the inverse of CalcAmtOut (tokentax.CalcAmtIn).
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	res, taxed, err := tokentax.CalcAmtIn(p.taxHandler, params, p.calcAmtIn)
 	if err != nil || taxed.EffectiveAmountIn == nil { // untaxed: the pool's own quote
 		return res, err
 	}
-	res.SwapInfo = SwapInfo{Fee: res.Fee, EffectiveAmountIn: taxed.EffectiveAmountIn, GrossAmountOut: taxed.GrossAmountOut}
+	res.SwapInfo = taxedSwapInfo(res.SwapInfo, taxed)
 	return res, nil
+}
+
+// taxedSwapInfo adds the pool-side amounts to the pool's own SwapInfo.
+func taxedSwapInfo(swapInfo any, taxed tokentax.Taxed) SwapInfo {
+	si, _ := swapInfo.(SwapInfo)
+	si.EffectiveAmountIn, si.GrossAmountOut = taxed.EffectiveAmountIn, taxed.GrossAmountOut
+	return si
 }

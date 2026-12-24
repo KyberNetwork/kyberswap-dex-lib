@@ -2,8 +2,9 @@ package biswap
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -41,7 +42,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 	}
 
-	var lengthBI *big.Int
+	var lengthBI *uint256.Int
 
 	getNumPoolsRequest := d.ethrpcClient.NewRequest()
 	getNumPoolsRequest.AddCall(&ethrpc.Call{
@@ -56,7 +57,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, err
 	}
 
-	totalNumberOfPools := int(lengthBI.Int64())
+	totalNumberOfPools := int(lengthBI.Uint64())
 
 	currentOffset := metadata.Offset
 	batchSize := d.config.NewPoolLimit
@@ -75,7 +76,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			ABI:    biswapFactoryABI,
 			Target: d.config.FactoryAddress,
 			Method: factoryMethodGetPair,
-			Params: []any{big.NewInt(int64(currentOffset + j))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + j))},
 		}, []any{&pairAddresses[j]})
 	}
 

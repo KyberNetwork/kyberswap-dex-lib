@@ -3,7 +3,6 @@ package vooi
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -108,8 +108,8 @@ func (u *PoolsListUpdater) initPool(ctx context.Context, address string) (entity
 
 	var (
 		paused bool
-		a      *big.Int
-		lpFee  *big.Int
+		a      *uint256.Int
+		lpFee  *uint256.Int
 		assets = make([]Asset, lastIndex)
 	)
 
@@ -120,7 +120,7 @@ func (u *PoolsListUpdater) initPool(ctx context.Context, address string) (entity
 				ABI:    poolABI,
 				Target: address,
 				Method: poolMethodIndexToAsset,
-				Params: []any{big.NewInt(int64(i))},
+				Params: []any{uint256.NewInt(uint64(i))},
 			}, []any{&assets[i]})
 	}
 
@@ -201,7 +201,7 @@ func (u *PoolsListUpdater) initPool(ctx context.Context, address string) (entity
 }
 
 func (u *PoolsListUpdater) getLastIndex(_ context.Context, address string) (int, error) {
-	var lastIndex *big.Int
+	var lastIndex *uint256.Int
 
 	getLastIndexRequest := u.ethrpcClient.NewRequest()
 	getLastIndexRequest.AddCall(&ethrpc.Call{
@@ -224,5 +224,5 @@ func (u *PoolsListUpdater) getLastIndex(_ context.Context, address string) (int,
 		return 0, ErrFailedToGetLastIndex
 	}
 
-	return int(lastIndex.Int64()), nil
+	return int(lastIndex.Uint64()), nil
 }

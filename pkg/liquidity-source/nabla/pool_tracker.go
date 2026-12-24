@@ -6,7 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -14,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -173,8 +176,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 				Address: poolByAsset,
 				Curve:   curves[i],
 				Meta: NablaPoolMeta{
-					CurveBeta:   int256.MustFromBig(betaCParams[i].Beta),
-					CurveC:      int256.MustFromBig(betaCParams[i].C),
+					CurveBeta:   betaCParams[i].Beta,
+					CurveC:      betaCParams[i].C,
 					FeeProvider: feeProviders[i],
 				},
 			}
@@ -214,12 +217,12 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 func (t *PoolTracker) getRPCState(ctx context.Context, p *entity.Pool, extra *Extra) error {
 	n := len(p.Tokens)
 	var (
-		reserves             = make([]*big.Int, n)
-		reservesWithSlippage = make([]*big.Int, n)
-		totalLiabilities     = make([]*big.Int, n)
-		maxCoverageRatios    = make([]*big.Int, n)
+		reserves             = make([]*uint256.Int, n)
+		reservesWithSlippage = make([]*uint256.Int, n)
+		totalLiabilities     = make([]*uint256.Int, n)
+		maxCoverageRatios    = make([]*uint256.Int, n)
 		swapFees             = make([]SwapFees, n)
-		prices               = make([]*big.Int, n)
+		prices               = make([]*uint256.Int, n)
 	)
 	req := t.ethrpcClient.R().SetContext(ctx)
 	for i, sp := range extra.Pools {
@@ -268,18 +271,18 @@ func (t *PoolTracker) getRPCState(ctx context.Context, p *entity.Pool, extra *Ex
 	}
 
 	for i := range n {
-		extra.Pools[i].Meta.BackstopFee = int256.MustFromBig(swapFees[i].BackstopFee)
-		extra.Pools[i].Meta.ProtocolFee = int256.MustFromBig(swapFees[i].ProtocolFee)
-		extra.Pools[i].Meta.LpFee = int256.MustFromBig(swapFees[i].LpFee)
-		extra.Pools[i].Meta.MaxCoverageRatioForSwapIn = int256.MustFromBig(maxCoverageRatios[i])
+		extra.Pools[i].Meta.BackstopFee = i256.SafeToInt256(swapFees[i].BackstopFee)
+		extra.Pools[i].Meta.ProtocolFee = i256.SafeToInt256(swapFees[i].ProtocolFee)
+		extra.Pools[i].Meta.LpFee = i256.SafeToInt256(swapFees[i].LpFee)
+		extra.Pools[i].Meta.MaxCoverageRatioForSwapIn = i256.SafeToInt256(maxCoverageRatios[i])
 
-		extra.Pools[i].State.Reserve = int256.MustFromBig(reserves[i])
-		extra.Pools[i].State.ReserveWithSlippage = int256.MustFromBig(reservesWithSlippage[i])
-		extra.Pools[i].State.TotalLiabilities = int256.MustFromBig(totalLiabilities[i])
+		extra.Pools[i].State.Reserve = i256.SafeToInt256(reserves[i])
+		extra.Pools[i].State.ReserveWithSlippage = i256.SafeToInt256(reservesWithSlippage[i])
+		extra.Pools[i].State.TotalLiabilities = i256.SafeToInt256(totalLiabilities[i])
 
 		extra.Pools[i].State.Price = nil
 		if prices[i] != nil {
-			extra.Pools[i].State.Price = int256.MustFromBig(prices[i])
+			extra.Pools[i].State.Price = i256.SafeToInt256(prices[i])
 		}
 	}
 	if err = t.getSurgeFees(ctx, p, extra, resp.BlockNumber); err != nil {
@@ -327,14 +330,14 @@ func (t *PoolTracker) getSurgeFees(ctx context.Context, p *entity.Pool, extra *E
 }
 
 func (t *PoolTracker) getAssetPrices(ctx context.Context, oracle common.Address, assets []string,
-	blockNumber *big.Int) ([]*big.Int, error) {
+	blockNumber *big.Int) ([]*uint256.Int, error) {
 	if len(assets) == 0 {
 		return nil, nil
 	}
 
 	oracleAddr := hexutil.Encode(oracle[:])
 
-	prices := make([]*big.Int, len(assets))
+	prices := make([]*uint256.Int, len(assets))
 
 	if len(t.config.Whitelisted) == 0 {
 		req := t.ethrpcClient.R().SetContext(ctx).SetBlockNumber(blockNumber)
@@ -387,11 +390,9 @@ func (t *PoolTracker) getAssetPrices(ctx context.Context, oracle common.Address,
 			logger.Warnf("getAssetPrice(%v) failed: %v", assets[i], elem.Error)
 			continue
 		}
-		unpacked, err := oracleABI.Unpack("getAssetPrice", results[i])
-		if err != nil {
+		if err := ethabi.UnpackIntoInterface(&oracleABI, &prices[i], "getAssetPrice", results[i]); err != nil {
 			return nil, err
 		}
-		prices[i] = unpacked[0].(*big.Int)
 	}
 
 	return prices, nil
@@ -478,7 +479,7 @@ func (t *PoolTracker) handleEvents(ctx context.Context, p *entity.Pool, extra *E
 
 	if shouldGetAssetPrices {
 		assets := lo.Map(p.Tokens, func(token *entity.PoolToken, index int) string { return token.Address })
-		prices, err := t.getAssetPrices(ctx, extra.Oracle, assets, big.NewInt(int64(p.BlockNumber)))
+		prices, err := t.getAssetPrices(ctx, extra.Oracle, assets, new(big.Int).SetUint64(p.BlockNumber))
 		if err != nil {
 			logger.Errorf("failed to get asset prices: %v", err)
 			return
@@ -487,10 +488,10 @@ func (t *PoolTracker) handleEvents(ctx context.Context, p *entity.Pool, extra *E
 		for i := range extra.Pools {
 			extra.Pools[i].State.Price = nil
 			if prices[i] != nil {
-				extra.Pools[i].State.Price = int256.MustFromBig(prices[i])
+				extra.Pools[i].State.Price = i256.SafeToInt256(prices[i])
 			}
 		}
-		if err = t.getSurgeFees(ctx, p, extra, big.NewInt(int64(p.BlockNumber))); err != nil {
+		if err = t.getSurgeFees(ctx, p, extra, new(big.Int).SetUint64(p.BlockNumber)); err != nil {
 			logger.Errorf("failed to get surge fees: %v", err)
 			return
 		}

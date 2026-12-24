@@ -1,20 +1,23 @@
 package obric
 
-import "math/big"
+import (
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
+)
 
 type PoolState struct {
 	DecimalsX       uint8
 	DecimalsY       uint8
-	MultYBase       *big.Int
-	ReserveX        *big.Int
-	ReserveY        *big.Int
-	CurrentXK       *big.Int
-	PreK            *big.Int
+	MultYBase       *uint256.Int
+	ReserveX        *uint256.Int
+	ReserveY        *uint256.Int
+	CurrentXK       *uint256.Int
+	PreK            *uint256.Int
 	FeeMillionth    uint64
-	PriceMaxAge     *big.Int
-	PriceUpdateTime *big.Int
+	PriceMaxAge     *uint256.Int
+	PriceUpdateTime *uint256.Int
 	IsLocked        bool
-	Diff            *big.Int
+	Diff            *int256.Int
 	Enable          bool
 }
 

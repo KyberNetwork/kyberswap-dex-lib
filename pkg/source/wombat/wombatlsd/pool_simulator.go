@@ -3,10 +3,10 @@ package wombatlsd
 import (
 	"fmt"
 	"maps"
-	"math/big"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -14,19 +14,19 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	paused        bool
-	haircutRate   *big.Int
-	ampFactor     *big.Int
-	startCovRatio *big.Int
-	endCovRatio   *big.Int
+	haircutRate   *uint256.Int
+	ampFactor     *uint256.Int
+	startCovRatio *uint256.Int
+	endCovRatio   *uint256.Int
 	assets        map[string]wombat.Asset
 	gas           wombat.Gas
 }
 
 type wombatSwapInfo struct {
-	newFromAssetCash *big.Int
-	newToAssetCash   *big.Int
+	newFromAssetCash uint256.Int
+	newToAssetCash   uint256.Int
 }
 
 var _ = pool.RegisterFactory0(wombat.PoolTypeWombatLSD, NewPoolSimulator)
@@ -43,13 +43,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     entityPool.Address,
 			Type:        entityPool.Type,
 			Exchange:    entityPool.Exchange,
 			Tokens:      tokens,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		paused:        extra.Paused,
 		haircutRate:   extra.HaircutRate,
 		ampFactor:     extra.AmpFactor,
@@ -60,18 +60,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	tokenInIndex := p.GetTokenIndex(tokenAmountIn.Token)
 	tokenOutIndex := p.GetTokenIndex(tokenOut)
 
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct", tokenInIndex, tokenOutIndex)
+		return nil, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
-	amountOut, haircut, newFromAssetCash, newToAssetCash, err := Swap(
-		tokenAmountIn.Token, tokenOut, tokenAmountIn.Amount,
+	amountOut, _, newFromAssetCash, newToAssetCash, err := Swap(
+		tokenAmountIn.Token, tokenOut, &tokenAmountIn.Amount,
 		p.paused, p.haircutRate, p.ampFactor, p.startCovRatio, p.endCovRatio,
 		p.assets,
 	)
@@ -79,44 +79,34 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, err
 	}
 
-	tokenAmountOut := &pool.TokenAmount{
-		Token:  tokenOut,
-		Amount: amountOut,
-	}
-	fee := &pool.TokenAmount{
-		Token:  tokenAmountOut.Token,
-		Amount: haircut,
-	}
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: tokenAmountOut,
-		Fee:            fee,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		Gas:            p.gas.Swap,
 		SwapInfo: wombatSwapInfo{
-			newFromAssetCash: newFromAssetCash,
-			newToAssetCash:   newToAssetCash,
+			newFromAssetCash: *newFromAssetCash,
+			newToAssetCash:   *newToAssetCash,
 		},
 	}, nil
 }
 
-// CloneState copies the asset map: UpdateBalance stores new Asset values into it, with new Cash values.
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+// CloneState copies the asset map: UpdateState stores new Asset values into it, with new Cash values.
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.assets = maps.Clone(p.assets)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(wombatSwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for wombat-lsd pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for wombat-lsd pool, wrong swapInfo type")
 		return
 	}
 
 	fromAsset, toAsset := p.assets[params.TokenAmountIn.Token], p.assets[params.TokenAmountOut.Token]
 
-	fromAsset.Cash = new(big.Int).Set(swapInfo.newFromAssetCash)
-	toAsset.Cash = new(big.Int).Set(swapInfo.newToAssetCash)
+	fromAsset.Cash = new(uint256.Int).Set(&swapInfo.newFromAssetCash)
+	toAsset.Cash = new(uint256.Int).Set(&swapInfo.newToAssetCash)
 
 	p.assets[params.TokenAmountIn.Token] = fromAsset
 	p.assets[params.TokenAmountOut.Token] = toAsset

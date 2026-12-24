@@ -338,8 +338,6 @@ func TestCalcAmountOut_FeeDeducted(t *testing.T) {
 
 	// Output with fee should be less than without fee
 	assert.True(t, resultWithFee.TokenAmountOut.Amount.Cmp(resultNoFee.TokenAmountOut.Amount) < 0)
-	// Fee should be non-zero
-	assert.True(t, resultWithFee.Fee.Amount.Sign() > 0)
 }
 
 func TestUpdateBalance(t *testing.T) {
@@ -360,13 +358,12 @@ func TestUpdateBalance(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	oldReserveX := new(big.Int).Set(sim.Info.Reserves[0])
-	oldReserveY := new(big.Int).Set(sim.Info.Reserves[1])
+	oldReserveX := sim.Info.Reserves[0].ToBig()
+	oldReserveY := sim.Info.Reserves[1].ToBig()
 
 	sim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtokenX", Amount: inputAmount},
 		TokenAmountOut: *result.TokenAmountOut,
-		Fee:            *result.Fee,
 	})
 
 	// Reserve X should increase by inputAmount
@@ -391,7 +388,7 @@ func TestCloneState(t *testing.T) {
 	cloned := sim.CloneState().(*PoolSimulator)
 
 	// Modify cloned reserves
-	cloned.Info.Reserves[0] = big.NewInt(999)
+	cloned.Info.Reserves[0] = *uint256.NewInt(999)
 
 	// Original should be unchanged
 	assert.NotEqual(t, sim.Info.Reserves[0].String(), cloned.Info.Reserves[0].String())

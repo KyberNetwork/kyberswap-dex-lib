@@ -671,10 +671,10 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	}
 	params.SwapInfo = v4SwapInfo.PoolSwapInfo
 	if v4SwapInfo.EffectiveAmountIn != nil {
-		params.TokenAmountIn.Amount.SetFromBig(v4SwapInfo.EffectiveAmountIn)
+		params.TokenAmountIn.Amount = *v4SwapInfo.EffectiveAmountIn
 	}
 	if v4SwapInfo.GrossAmountOut != nil {
-		params.TokenAmountOut.Amount.SetFromBig(v4SwapInfo.GrossAmountOut)
+		params.TokenAmountOut.Amount = *v4SwapInfo.GrossAmountOut
 	}
 
 	// p.PoolSimulator tracks reserves at each currency's real on-chain decimals (see

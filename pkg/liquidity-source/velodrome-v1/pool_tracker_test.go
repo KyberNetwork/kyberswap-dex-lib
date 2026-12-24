@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -30,7 +31,7 @@ func TestPoolTracker_AddBalanceCalls(t *testing.T) {
 	}
 
 	req := ethrpc.New("http://127.0.0.1:0").NewRequest()
-	var bals [2]*big.Int
+	var bals [2]*uint256.Int
 	d.addBalanceCalls(req, p, bals[:])
 	require.Len(t, req.Calls, 2)
 	for i, call := range req.Calls {
@@ -64,7 +65,7 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 		pairAddr = "0x421a018cc5839c4c0300afb21c725776dc389b1a"
 		token0   = "0x236eec6359fb44cce8f97e99387aa7f8cd5cde1f"
 		token1   = "0x2791bca1f2de4661ed88a30c99a7a9449aa84174"
-		factory  = "0x1d21Db6cde1b18c7E47B0F7F42f4b3F68b9beeC9"
+		factory  = "0x1d21db6cde1b18c7e47b0f7f42f4b3f68b9beec9"
 		block    = uint64(100)
 	)
 	reserve0, reserve1 := big.NewInt(999_500_000_000_000), big.NewInt(730_000)
@@ -145,8 +146,8 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 				assert.Equal(t, block, got.BlockNumber)
 				extra := extraOf(got)
 				if tc.wantBals {
-					assert.Equal(t, tc.bal0, extra.Balance0)
-					assert.Equal(t, tc.bal1, extra.Balance1)
+					assert.Equal(t, uint256.MustFromBig(tc.bal0), extra.Balance0)
+					assert.Equal(t, uint256.MustFromBig(tc.bal1), extra.Balance1)
 				} else {
 					assert.Nil(t, extra.Balance0)
 					assert.Nil(t, extra.Balance1)
@@ -182,21 +183,21 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 	t.Run("log path reads the balances at the block of the Sync log", func(t *testing.T) {
 		d, stub := newTracker(t, big.NewInt(0), reserve1)
 		d.logDecoder = fakeLogDecoder{
-			reserves: uniswapv2.ReserveData{Reserve0: reserve0, Reserve1: reserve1, BlockTimestampLast: 1},
+			reserves: uniswapv2.ReserveData{Reserve0: uint256.MustFromBig(reserve0), Reserve1: uint256.MustFromBig(reserve1), BlockTimestampLast: 1},
 			block:    new(big.Int).SetUint64(block),
 		}
 		got, err := d.GetNewPoolState(context.Background(), pool,
 			poolpkg.GetNewPoolStateParams{Logs: []ethtypes.Log{{}}})
 		require.NoError(t, err)
 		assert.Equal(t, onChainReserves, got.Reserves)
-		assert.Zero(t, extraOf(got).Balance0.Sign())
-		assert.Equal(t, reserve1, extraOf(got).Balance1)
+		assert.True(t, extraOf(got).Balance0.IsZero())
+		assert.Equal(t, uint256.MustFromBig(reserve1), extraOf(got).Balance1)
 		require.Len(t, stub.Targets(), 1)
 		assert.Len(t, stub.Targets()[0], 3) // isPaused and the 2 balanceOf, the reserves come from the log
 
 		// the aggregate is pinned to the log's block: a stub chain at another block rejects it
 		d.logDecoder = fakeLogDecoder{
-			reserves: uniswapv2.ReserveData{Reserve0: reserve0, Reserve1: reserve1},
+			reserves: uniswapv2.ReserveData{Reserve0: uint256.MustFromBig(reserve0), Reserve1: uint256.MustFromBig(reserve1)},
 			block:    new(big.Int).SetUint64(block - 1),
 		}
 		_, err = d.GetNewPoolState(context.Background(), pool, poolpkg.GetNewPoolStateParams{Logs: []ethtypes.Log{{}}})

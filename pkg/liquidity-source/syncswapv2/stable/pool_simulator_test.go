@@ -58,8 +58,9 @@ func TestGetAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			pool, err := NewPoolSimulator(tc.entityPool)
+			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
+			pool := testutil.LegacySim{IPoolSim: poolSim}
 			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
 				return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,

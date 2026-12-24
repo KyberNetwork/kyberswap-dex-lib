@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"math/big"
 	"slices"
 	"sync/atomic"
 
@@ -14,12 +13,13 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -81,9 +81,9 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 
 	p.Extra = string(extraBytes)
-	p.Reserves = entity.PoolReserves{s.available[0].String(), s.available[1].String()}
+	p.Reserves = entity.PoolReserves{s.available[0].Dec(), s.available[1].Dec()}
 	p.BlockNumber = s.blockNumber
-	p.Timestamp = s.book.BlockTimestamp.Int64()
+	p.Timestamp = int64(s.book.BlockTimestamp.Uint64())
 	return p, nil
 }
 
@@ -123,8 +123,8 @@ func (t *PoolTracker) fetch(ctx context.Context, base, quote common.Address, rea
 	if s.book.Book.Base != base || s.book.Book.Quote != quote {
 		return nil, fmt.Errorf("%w: pair %s/%s", ErrInvalidBook, s.book.Book.Base, s.book.Book.Quote)
 	}
-	if resp.BlockNumber == nil || s.book.BlockTimestamp == nil || !s.book.BlockTimestamp.IsInt64() ||
-		s.book.BlockTimestamp.Sign() <= 0 {
+	if resp.BlockNumber == nil || s.book.BlockTimestamp == nil || !s.book.BlockTimestamp.IsUint64() ||
+		s.book.BlockTimestamp.Uint64() > math.MaxInt64 || s.book.BlockTimestamp.IsZero() {
 		return nil, fmt.Errorf("%w: block metadata", ErrInvalidBook)
 	}
 	s.blockNumber = resp.BlockNumber.Uint64()
@@ -143,19 +143,21 @@ func pairKey(a, b common.Address) [32]byte {
 func levelsToOrderbook(probes []Level, decimalsIn, decimalsOut uint8, buffer int64) ([]orderbook.Level, error) {
 	levels := make([]orderbook.Level, 1, len(probes)+1)
 	scaleIn, scaleOut := math.Pow10(int(decimalsIn)), math.Pow10(int(decimalsOut))
-	bufferBI := big.NewInt(buffer)
-	var previousIn, previousOut, deltaIn, deltaOut big.Int
+	var previousIn, previousOut, deltaIn, deltaOut, bufferU uint256.Int
+	bufferU.SetUint64(uint64(buffer))
 	for _, probe := range probes {
 		if probe.AmountIn == nil || probe.AmountOut == nil {
 			return nil, fmt.Errorf("%w: nil level", ErrInvalidBook)
 		}
-		bufferedOut := new(big.Int).Mul(probe.AmountOut, bufferBI)
-		bufferedOut.Div(bufferedOut, bignumber.BasisPoint)
-		if probe.AmountIn.Cmp(&previousIn) <= 0 || bufferedOut.Cmp(&previousOut) <= 0 {
+		// buffer <= 10000, so the result fits.
+		var bufferedOut uint256.Int
+		big256.MulDivDown(&bufferedOut, probe.AmountOut, &bufferU, big256.UBasisPoint)
+		if !probe.AmountIn.Gt(&previousIn) || !bufferedOut.Gt(&previousOut) {
 			continue
 		}
-		in, _ := deltaIn.Sub(probe.AmountIn, &previousIn).Float64()
-		out, _ := deltaOut.Sub(bufferedOut, &previousOut).Float64()
+		// neither wraps: both are greater than the previous level
+		in, _ := deltaIn.Sub(probe.AmountIn, &previousIn).ToBig().Float64()
+		out, _ := deltaOut.Sub(&bufferedOut, &previousOut).ToBig().Float64()
 		size := in / scaleIn
 		price := out / scaleOut / size
 		if price <= 0 || math.IsInf(price, 0) {
@@ -163,7 +165,7 @@ func levelsToOrderbook(probes []Level, decimalsIn, decimalsOut uint8, buffer int
 		}
 		levels = append(levels, orderbook.Level{size, price})
 		previousIn.Set(probe.AmountIn)
-		previousOut.Set(bufferedOut)
+		previousOut.Set(&bufferedOut)
 	}
 	if len(levels) == 1 {
 		return nil, nil

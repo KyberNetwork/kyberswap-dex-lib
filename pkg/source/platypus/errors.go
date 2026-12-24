@@ -15,4 +15,5 @@ var (
 	ErrZeroFromAmount   = errors.New("ZERO_FROM_AMOUNT")
 	ErrInsufficientCash = errors.New("INSUFFICIENT_CASH")
 	ErrUnsupportedSwap  = errors.New("UNSUPPORTED_SWAP")
+	ErrMathOverflow     = errors.New("math overflow")
 )

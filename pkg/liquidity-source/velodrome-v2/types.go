@@ -1,12 +1,9 @@
 package velodromev2
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
@@ -25,12 +22,12 @@ type PoolExtra struct {
 	TaxInfo *tokentax.TaxInfo `json:"tT,omitempty"`
 }
 
-// SwapInfo is a taxed swap's pool-side amounts (tokentax.Taxed): the reserves move by them, not by
-// the swapper's. An untaxed swap has none.
+// SwapInfo carries the pool's fee, which stays out of the reserves, and a taxed swap's pool-side amounts
+// (tokentax.Taxed): the reserves move by them, not by the swapper's. An untaxed swap has no amounts.
 type SwapInfo struct {
-	Fee               *pool.TokenAmount `json:"-"`
-	EffectiveAmountIn *big.Int          `json:"-"`
-	GrossAmountOut    *big.Int          `json:"-"`
+	Fee               uint256.Int  `json:"-"`
+	EffectiveAmountIn *uint256.Int `json:"-"`
+	GrossAmountOut    *uint256.Int `json:"-"`
 }
 
 type PoolMeta struct {
@@ -44,18 +41,18 @@ type PoolMeta struct {
 }
 
 type PoolMetadata struct {
-	Dec0 *big.Int
-	Dec1 *big.Int
-	R0   *big.Int
-	R1   *big.Int
+	Dec0 *uint256.Int
+	Dec1 *uint256.Int
+	R0   *uint256.Int
+	R1   *uint256.Int
 	St   bool
 	T0   common.Address
 	T1   common.Address
 }
 
 type ReserveData struct {
-	Reserve0 *big.Int
-	Reserve1 *big.Int
+	Reserve0 *uint256.Int
+	Reserve1 *uint256.Int
 }
 
 func (d ReserveData) IsZero() bool {
@@ -63,12 +60,12 @@ func (d ReserveData) IsZero() bool {
 }
 
 type GetReservesResult struct {
-	Reserve0           *big.Int
-	Reserve1           *big.Int
-	BlockTimestampLast *big.Int
+	Reserve0           *uint256.Int
+	Reserve1           *uint256.Int
+	BlockTimestampLast *uint256.Int
 }
 
 type PoolFactoryData struct {
-	AllPairsLength *big.Int
+	AllPairsLength *uint256.Int
 	IsPaused       bool
 }
