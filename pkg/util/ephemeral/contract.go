@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -73,7 +74,7 @@ func (c *Contract) PackCall(args ...any) ([]byte, error) {
 
 // packArgs is the constructor arguments of PackCall, without the creation code.
 func (c *Contract) packArgs(args ...any) ([]byte, error) {
-	packed, err := c.abi.Pack("", args...)
+	packed, err := ethrpcabi.Pack(&c.abi, "", args...)
 	if err != nil {
 		return nil, fmt.Errorf("ephemeral: packing %s's arguments: %w", c.Name, err)
 	}
@@ -94,11 +95,7 @@ func (c *Contract) UnpackCall(payload []byte, out any) error {
 	if err := checkCanonical(c.result, payload); err != nil {
 		return fmt.Errorf("payload is not the canonical encoding of a result: %w", err)
 	}
-	values, err := c.result.Unpack(payload)
-	if err != nil {
-		return err
-	}
-	return c.result.Copy(out, values)
+	return ethrpcabi.UnpackArgs(c.result, out, payload)
 }
 
 // UnpackArgs is the inverse of PackCall: the arguments of a call it packed, for a node that answers
@@ -113,7 +110,7 @@ func (c *Contract) UnpackArgs(call []byte) ([]any, error) {
 // PackResult is the inverse of UnpackCall: the revert payload of a run that returned values, for a
 // node that answers a call, such as a test's.
 func (c *Contract) PackResult(values ...any) ([]byte, error) {
-	return c.result.Pack(values...)
+	return ethrpcabi.PackArgs(c.result, values...)
 }
 
 // ContractError is a revert with one of the contract's own errors.
