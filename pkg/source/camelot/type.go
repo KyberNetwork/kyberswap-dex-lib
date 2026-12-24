@@ -1,7 +1,7 @@
 package camelot
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -11,31 +11,36 @@ type Metadata struct {
 }
 
 type StaticExtra struct {
-	FeeDenominator *big.Int `json:"feeDenominator"`
+	FeeDenominator *uint256.Int `json:"feeDenominator"`
 }
 type Factory struct {
 	FeeTo         common.Address `json:"feeTo"`
-	OwnerFeeShare *big.Int       `json:"ownerFeeShare"`
+	OwnerFeeShare *uint256.Int   `json:"ownerFeeShare"`
 }
 
 type Extra struct {
-	StableSwap           bool     `json:"stableSwap"`
-	Token0FeePercent     *big.Int `json:"token0FeePercent"`
-	Token1FeePercent     *big.Int `json:"token1FeePercent"`
-	PrecisionMultiplier0 *big.Int `json:"precisionMultiplier0"`
-	PrecisionMultiplier1 *big.Int `json:"precisionMultiplier1"`
+	StableSwap           bool         `json:"stableSwap"`
+	Token0FeePercent     *uint256.Int `json:"token0FeePercent"`
+	Token1FeePercent     *uint256.Int `json:"token1FeePercent"`
+	PrecisionMultiplier0 *uint256.Int `json:"precisionMultiplier0"`
+	PrecisionMultiplier1 *uint256.Int `json:"precisionMultiplier1"`
 
 	Factory *Factory `json:"factory"`
 }
 
 type Pair struct {
-	Reserve0             *big.Int
-	Reserve1             *big.Int
+	Reserve0             *uint256.Int
+	Reserve1             *uint256.Int
 	StableSwap           bool
 	Token0FeePercent     uint16
 	Token1FeePercent     uint16
-	PrecisionMultiplier0 *big.Int
-	PrecisionMultiplier1 *big.Int
+	PrecisionMultiplier0 *uint256.Int
+	PrecisionMultiplier1 *uint256.Int
+}
+
+// SwapInfo carries the fee, which leaves the pair's reserves.
+type SwapInfo struct {
+	Fee uint256.Int `json:"-"`
 }
 
 type Gas struct {
