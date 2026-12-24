@@ -43,7 +43,7 @@ func init() {
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSimAB, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{poolSimAB}, map[int]map[int]map[string]string{
 		0: {
 			1: {
 				"500":  "1000", // below first ladder entry -> spline toward origin
@@ -71,7 +71,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	// Two sequential B->A swaps on a fresh clone; consumedIn/consumedOut track
 	// correctly since the curve is linear (no depletion within the range tested).
-	testutil.TestCalcAmountOutWithUpdateBalance(t, poolSimAB, map[int]map[int][][][2]string{
+	testutil.TestCalcAmountOutWithUpdateBalance(t, testutil.LegacySim{poolSimAB}, map[int]map[int][][][2]string{
 		1: {
 			0: {{{"20", "10"}, {"20", "10"}}},
 		},
