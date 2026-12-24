@@ -259,6 +259,36 @@ func TestClock(t *testing.T) {
 	require.Equal(t, uint64(1_794_947_000), (&Hook{quoteAt: 1_794_947_000}).now())
 }
 
+// feeParamsAbi is feeParamsRaw as geth packs it: uint24/int24/uint40 need *big.Int.
+type feeParamsAbi struct {
+	MinFeeZeroForOne         *big.Int
+	MaxFeeZeroForOne         *big.Int
+	MinFeeOneForZero         *big.Int
+	MaxFeeOneForZero         *big.Int
+	Dynamic                  bool
+	Directional              bool
+	FilterPeriod             uint16
+	DecayPeriod              uint16
+	ReductionFactor          uint16
+	VariableFeeControl       *big.Int
+	MaxVolatilityAccumulator *big.Int
+	ResetPeriod              uint16
+	ResetTickFilter          *big.Int
+	SameMomentSeconds        uint8
+}
+
+// feeStateAbi is feeStateRaw as geth packs it: uint24/int24/uint40 need *big.Int.
+type feeStateAbi struct {
+	ReferenceTick       *big.Int
+	LastTick            *big.Int
+	Peak                *big.Int
+	VolatilityReference *big.Int
+	LastSwap            *big.Int
+	ResetTime           *big.Int
+	MoveTime            *big.Int
+	PeakTime            *big.Int
+}
+
 // trackStub is a chain at block head serving the hook's reads for pool, with the PoolManager's slot0 word at
 // slot0 (the tracked price and tick when nil).
 func trackStub(t *testing.T, head uint64, p entity.Pool, config poolConfigRaw, slot0 *common.Hash) *testutil.MulticallStub {
@@ -272,7 +302,7 @@ func trackStub(t *testing.T, head uint64, p entity.Pool, config poolConfigRaw, s
 	r := testutil.NewMethodResponder(t, kalosDynamicABI, poolManagerABI).
 		Set("poolConfig", config.Registered, config.Kind, config.FeeSide, config.Preset, config.KalosShareBps,
 			config.LaunchToken, config.BookFrozen).
-		Set("feeParams", feeParamsRaw{
+		Set("feeParams", feeParamsAbi{
 			MinFeeZeroForOne: big.NewInt(int64(params.MinFeeZeroForOne)), MaxFeeZeroForOne: big.NewInt(int64(params.MaxFeeZeroForOne)),
 			MinFeeOneForZero: big.NewInt(int64(params.MinFeeOneForZero)), MaxFeeOneForZero: big.NewInt(int64(params.MaxFeeOneForZero)),
 			Dynamic: params.Dynamic, Directional: params.Directional, FilterPeriod: uint16(params.FilterPeriod),
@@ -282,7 +312,7 @@ func trackStub(t *testing.T, head uint64, p entity.Pool, config poolConfigRaw, s
 			ResetPeriod:              uint16(params.ResetPeriod), ResetTickFilter: new(big.Int).SetUint64(params.ResetTickFilter),
 			SameMomentSeconds: uint8(params.SameMomentSeconds),
 		}).
-		Set("feeState", feeStateRaw{
+		Set("feeState", feeStateAbi{
 			ReferenceTick: big.NewInt(int64(state.ReferenceTick)), LastTick: big.NewInt(int64(state.LastTick)),
 			Peak: big.NewInt(int64(state.Peak)), VolatilityReference: new(big.Int).SetUint64(state.VolatilityReference),
 			LastSwap: new(big.Int).SetUint64(state.LastSwap), ResetTime: new(big.Int).SetUint64(state.ResetTime),
