@@ -131,7 +131,8 @@ func (t *PoolTracker) fetchOnchainState(
 func (t *PoolTracker) resolveHookState(
 	ctx context.Context, hook Hook, hookParam *HookParam, result *FetchRPCResult, ticks []Tick,
 ) error {
-	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
+	// v4 estimate: EstimateReservesFromTicksU256 truncates in float64 and drifts from it
+	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96.ToBig(), ticks)
 	hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
 
 	var err error
@@ -161,10 +162,9 @@ func rescaleNativeReserves(chainID valueobject.ChainID, p *entity.Pool) entity.P
 		return reserves
 	}
 	for i, isNative := range staticExtra.IsNative {
-		if isNative && i < len(reserves) {
-			amount, ok := new(big.Int).SetString(reserves[i], 10)
-			if ok {
-				reserves[i] = valueobject.WrapNativeAmount(chainID, amount).String()
+		if isNative && i < len(reserves) && chainID == valueobject.ChainIDArc {
+			if amount, err := uint256.FromDecimal(reserves[i]); err == nil {
+				reserves[i] = amount.Div(amount, arcNativeScale).Dec()
 			}
 		}
 	}
@@ -334,7 +334,7 @@ func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, para
 		}).Error("failed to fetch data from RPC")
 		return entity.Pool{}, 0, err
 	}
-	if rpcData.Liquidity.Cmp(snap.liquidity) != 0 || rpcData.Slot0.Tick.Int64() != int64(snap.tick) {
+	if !rpcData.Liquidity.Eq(snap.liquidity) || int(rpcData.Slot0.Tick) != snap.tick {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on liquidity or tick",
 			p.Address, snap.block)
 	}
@@ -365,10 +365,10 @@ func (t *PoolTracker) withState(ctx context.Context, p entity.Pool, rpcData *Fet
 
 	extraBytes, err := json.Marshal(Extra{
 		Extra: &uniswapv3.Extra{
-			Liquidity:            uint256.MustFromBig(rpcData.Liquidity),
+			Liquidity:            rpcData.Liquidity,
 			TickSpacing:          rpcData.TickSpacing,
-			SqrtPriceX96:         uint256.MustFromBig(rpcData.Slot0.SqrtPriceX96),
-			Tick:                 lo.ToPtr(int(rpcData.Slot0.Tick.Int64())),
+			SqrtPriceX96:         rpcData.Slot0.SqrtPriceX96,
+			Tick:                 lo.ToPtr(int(rpcData.Slot0.Tick)),
 			Ticks:                ticks,
 			LensBlock:            lensBlock,
 			TicksBasedStateBlock: rpcData.TicksBasedStateBlock,
@@ -448,10 +448,10 @@ func (t *PoolTracker) getPoolTicks(ctx context.Context, poolAddress string) ([]t
 
 type rpcTick struct {
 	Data struct {
-		LiquidityGross        *big.Int
-		LiquidityNet          *big.Int
-		FeeGrowthOutside0X128 *big.Int
-		FeeGrowthOutside1X128 *big.Int
+		LiquidityGross        *uint256.Int
+		LiquidityNet          *int256.Int
+		FeeGrowthOutside0X128 *uint256.Int
+		FeeGrowthOutside1X128 *uint256.Int
 	}
 }
 
@@ -489,7 +489,7 @@ func (t *PoolTracker) getPoolTicksFromRPC(
 			ABI:    shared.CLPoolManagerABI,
 			Target: t.config.CLPoolManagerAddress,
 			Method: shared.CLPoolManagerMethodGetPoolTickInfo,
-			Params: []any{common.HexToHash(p.Address), big.NewInt(tickIdx)},
+			Params: []any{common.HexToHash(p.Address), int32(tickIdx)},
 		}, []any{&rpcTicks[i]})
 	}
 
@@ -517,14 +517,14 @@ func (t *PoolTracker) getPoolTicksFromRPC(
 			// changed, use new value
 			combined = append(combined, ticklens.TickResp{
 				TickIdx:        strconv.FormatInt(tIdx, 10),
-				LiquidityGross: tick.Data.LiquidityGross.String(),
-				LiquidityNet:   tick.Data.LiquidityNet.String(),
+				LiquidityGross: tick.Data.LiquidityGross.Dec(),
+				LiquidityNet:   tick.Data.LiquidityNet.Dec(),
 			})
 		} else {
 			// use old value
 			combined = append(combined, ticklens.TickResp{
 				TickIdx:        strconv.Itoa(t.Index),
-				LiquidityGross: t.LiquidityGross.String(),
+				LiquidityGross: t.LiquidityGross.Dec(),
 				LiquidityNet:   t.LiquidityNet.Dec(),
 			})
 		}
@@ -794,7 +794,7 @@ func (t *PoolTracker) queryRPCTicksByIndexes(
 func (t *PoolTracker) queryRPCTicksByChunk(
 	ctx context.Context, addr string, ticks []int, blockNumber uint64,
 ) ([]tickspkg.Tick, error) {
-	tickResponses := make([]TicksResp, len(ticks))
+	tickResponses := make([]rpcTick, len(ticks))
 	ticksRequest := t.ethrpcClient.NewRequest()
 	ticksRequest.SetContext(ctx)
 	if blockNumber > 0 {
@@ -808,7 +808,7 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 			ABI:    shared.CLPoolManagerABI,
 			Target: t.config.CLPoolManagerAddress,
 			Method: getPoolTickInfoMethod,
-			Params: []any{common.HexToHash(addr), big.NewInt(int64(tick))},
+			Params: []any{common.HexToHash(addr), int32(tick)},
 		}, []any{&tickResponses[id]})
 	}
 
@@ -837,8 +837,8 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 	for id, tickResponse := range tickResponses {
 		result[id] = tickspkg.Tick{
 			TickIdx:        ticks[id],
-			LiquidityGross: uint256.MustFromBig(tickResponse.Data.LiquidityGross),
-			LiquidityNet:   int256.MustFromBig(tickResponse.Data.LiquidityNet),
+			LiquidityGross: tickResponse.Data.LiquidityGross,
+			LiquidityNet:   tickResponse.Data.LiquidityNet,
 		}
 	}
 
@@ -913,7 +913,7 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 		return entityPoolTicks[i].Index < entityPoolTicks[j].Index
 	})
 
-	if rpcState.Slot0.SqrtPriceX96.Sign() == 0 {
+	if rpcState.Slot0.SqrtPriceX96.IsZero() {
 		l.Error("sqrtPriceX96 is 0")
 		return p, errors.New("sqrtPriceX96 is 0")
 	}
@@ -927,10 +927,10 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 
 	extraBytes, err := json.Marshal(Extra{
 		Extra: &uniswapv3.Extra{
-			Liquidity:            uint256.MustFromBig(rpcState.Liquidity),
-			SqrtPriceX96:         uint256.MustFromBig(rpcState.Slot0.SqrtPriceX96),
+			Liquidity:            rpcState.Liquidity,
+			SqrtPriceX96:         rpcState.Slot0.SqrtPriceX96,
 			TickSpacing:          rpcState.TickSpacing,
-			Tick:                 lo.ToPtr(int(rpcState.Slot0.Tick.Int64())),
+			Tick:                 lo.ToPtr(int(rpcState.Slot0.Tick)),
 			Ticks:                entityPoolTicks,
 			LensBlock:            ticksBasedPool.LensBlock,
 			TicksBasedStateBlock: rpcState.TicksBasedStateBlock,

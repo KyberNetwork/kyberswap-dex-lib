@@ -122,8 +122,8 @@ func checkLivePool(t *testing.T, chain liveChain, rpcURL, id string) {
 	// The price and liquidity against CLPoolManager's own answer, at the lens's block.
 	rpcData, _, _, err := tracker.fetchOnchainState(ctx, &factoryPool, p.BlockNumber)
 	require.NoError(t, err)
-	assert.Zero(t, rpcData.Slot0.SqrtPriceX96.Cmp(extra.SqrtPriceX96.ToBig()), "price")
-	assert.Zero(t, rpcData.Liquidity.Cmp(extra.Liquidity.ToBig()), "liquidity")
+	assert.Zero(t, rpcData.Slot0.SqrtPriceX96.Cmp(extra.SqrtPriceX96), "price")
+	assert.Zero(t, rpcData.Liquidity.Cmp(extra.Liquidity), "liquidity")
 	assert.Equal(t, rpcData.TickSpacing, extra.TickSpacing, "tick spacing")
 
 	// Each tick against CLPoolManager's own answer for it, at the lens's block.
@@ -215,10 +215,10 @@ func newLivePool(t *testing.T, client *ethrpc.Client, cfg *Config, id string, bl
 		Currency0:    key.Currency0,
 		Currency1:    key.Currency1,
 		Hooks:        key.Hooks,
-		Fee:          key.Fee,
+		Fee:          big.NewInt(int64(key.Fee)),
 		Parameters:   key.Parameters,
-		SqrtPriceX96: slot0.SqrtPriceX96,
-		Tick:         slot0.Tick,
+		SqrtPriceX96: slot0.SqrtPriceX96.ToBig(),
+		Tick:         big.NewInt(int64(slot0.Tick)),
 	}, block)
 	require.NoError(t, err)
 	return *p

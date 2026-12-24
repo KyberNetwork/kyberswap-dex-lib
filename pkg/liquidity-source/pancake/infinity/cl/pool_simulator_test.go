@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -197,11 +198,11 @@ func TestPancakeInfinityCL(t *testing.T) {
 						valueobject.AddrZero, common.HexToAddress(p.Tokens[1].Address)),
 					Hooks:       poolMeta.HookAddress,
 					PoolManager: poolMeta.PoolManager,
-					Fee:         big.NewInt(int64(poolMeta.Fee)),
+					Fee:         poolMeta.Fee,
 					Parameters:  common.HexToHash(poolMeta.Parameters),
 				},
 				ZeroForOne:  i == 0,
-				ExactAmount: &amountIn,
+				ExactAmount: uint256.MustFromBig(&amountIn),
 				HookData:    poolMeta.HookData,
 			}
 
@@ -211,7 +212,7 @@ func TestPancakeInfinityCL(t *testing.T) {
 			require.Equal(t, simulateErr == nil, onchainErr == nil, fmt.Sprintf("%s : output mismatch", p.Address), quoteParams, p.BlockNumber, simulateErr, onchainErr)
 
 			if simulateRes != nil && onchainRes.AmountOut != nil {
-				require.True(t, checkAmountOutDiff(simulateRes.TokenAmountOut.Amount, onchainRes.AmountOut),
+				require.True(t, checkAmountOutDiff(simulateRes.TokenAmountOut.Amount, onchainRes.AmountOut.ToBig()),
 					fmt.Sprintf("[%s] expected amount out is %v but got %v", p.Address, simulateRes.TokenAmountOut.Amount, onchainRes.AmountOut))
 			}
 		}

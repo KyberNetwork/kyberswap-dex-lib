@@ -1,8 +1,6 @@
 package bin
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -49,10 +47,10 @@ type FetchRPCResult struct {
 }
 
 type BinResp struct {
-	BinReserveX  *big.Int
-	BinReserveY  *big.Int
-	BinLiquidity *big.Int
-	TotalShares  *big.Int
+	BinReserveX  *uint256.Int
+	BinReserveY  *uint256.Int
+	BinLiquidity *uint256.Int
+	TotalShares  *uint256.Int
 }
 
 type Extra struct {
@@ -82,8 +80,8 @@ type SwapInfo struct {
 }
 
 type Reserve struct {
-	ReserveX *big.Int
-	ReserveY *big.Int
+	ReserveX *uint256.Int
+	ReserveY *uint256.Int
 }
 
 type SubgraphBin struct {
