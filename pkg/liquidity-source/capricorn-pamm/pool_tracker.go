@@ -17,7 +17,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -65,10 +65,10 @@ func (t *PoolTracker) GetNewPoolState(
 
 	var (
 		reserves struct {
-			Reserve0 *big.Int
-			Reserve1 *big.Int
+			Reserve0 *uint256.Int
+			Reserve1 *uint256.Int
 		}
-		feeBpsRaw       *big.Int
+		feeBpsRaw       *uint256.Int
 		pricingEngineHx common.Address
 		paused          bool
 	)
@@ -85,8 +85,8 @@ func (t *PoolTracker) GetNewPoolState(
 	pricingEngineAddr := hexutil.Encode(pricingEngineHx[:])
 
 	var (
-		maxAmountIn0     *big.Int
-		maxAmountIn1     *big.Int
+		maxAmountIn0     *uint256.Int
+		maxAmountIn1     *uint256.Int
 		oracleRegistryHx common.Address
 	)
 	req2 := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
@@ -114,10 +114,10 @@ func (t *PoolTracker) GetNewPoolState(
 
 	var (
 		oraclePaused        bool
-		maxPushPriceAge     *big.Int
-		pythValidTimePeriod *big.Int
+		maxPushPriceAge     *uint256.Int
+		pythValidTimePeriod *uint256.Int
 		oraclePrice         struct {
-			PriceUd60x18 *big.Int
+			PriceUd60x18 *uint256.Int
 			PublishTime  uint32
 		}
 	)
@@ -142,8 +142,7 @@ func (t *PoolTracker) GetNewPoolState(
 		publishTime = uint64(oraclePrice.PublishTime)
 	}
 
-	r0 := uint256.MustFromBig(reserves.Reserve0)
-	r1 := uint256.MustFromBig(reserves.Reserve1)
+	r0, r1 := reserves.Reserve0, reserves.Reserve1
 	extra := Extra{
 		FeeBps:          feeBpsRaw.Uint64(),
 		Paused:          paused,
@@ -182,64 +181,64 @@ func (t *PoolTracker) GetNewPoolState(
 	return t.persist(p, extra, r0, r1, blockNumber), nil
 }
 
-func buildGrid(decimals uint8, reserveIn, maxAmountIn *big.Int) []*big.Int {
-	smallest := bignumber.TenPowInt(decimals)
-	if smallest.Sign() == 0 || reserveIn == nil || reserveIn.Sign() == 0 {
+func buildGrid(decimals uint8, reserveIn, maxAmountIn *uint256.Int) []*uint256.Int {
+	smallest := big256.TenPow(decimals)
+	if smallest.IsZero() || reserveIn == nil || reserveIn.IsZero() {
 		return nil
 	}
 
-	half := new(big.Int).Rsh(reserveIn, 1)
-	largest := half
-	if maxAmountIn != nil && maxAmountIn.Sign() > 0 && maxAmountIn.Cmp(half) < 0 {
-		largest = new(big.Int).Set(maxAmountIn)
+	largest := new(uint256.Int).Rsh(reserveIn, 1)
+	if maxAmountIn != nil && !maxAmountIn.IsZero() && maxAmountIn.Lt(largest) {
+		largest.Set(maxAmountIn)
 	}
-	if largest.Cmp(smallest) <= 0 {
-		return []*big.Int{new(big.Int).Set(smallest)}
+	if !largest.Gt(smallest) {
+		return []*uint256.Int{smallest.Clone()}
 	}
 
 	n := ladderPointsPerDirection
-	pts := []*big.Int{new(big.Int).Set(smallest)}
+	pts := []*uint256.Int{smallest.Clone()}
 	if n == 1 {
 		return pts
 	}
 
-	smallestF := new(big.Float).SetInt(smallest)
-	largestF := new(big.Float).SetInt(largest)
+	smallestF := new(big.Float).SetInt(smallest.ToBig())
+	largestF := new(big.Float).SetInt(largest.ToBig())
 	rFloat, _ := new(big.Float).Quo(largestF, smallestF).Float64()
 	if rFloat <= 1 {
 		return pts
 	}
 	step := math.Pow(rFloat, 1.0/float64(n-1))
 
-	cur := new(big.Float).SetInt(smallest)
+	cur := new(big.Float).SetInt(smallest.ToBig())
 	for i := 1; i < n-1; i++ {
 		cur.Mul(cur, big.NewFloat(step))
-		pt, _ := new(big.Float).Set(cur).Int(nil)
-		if pt == nil || pt.Sign() == 0 {
+		ptBig, _ := new(big.Float).Set(cur).Int(nil)
+		if ptBig == nil || ptBig.Sign() == 0 {
 			continue
 		}
-		if pt.Cmp(pts[len(pts)-1]) <= 0 || pt.Cmp(largest) >= 0 {
+		pt, overflow := uint256.FromBig(ptBig)
+		if overflow || !pt.Gt(pts[len(pts)-1]) || !pt.Lt(largest) {
 			continue
 		}
 		pts = append(pts, pt)
 	}
-	return append(pts, new(big.Int).Set(largest))
+	return append(pts, largest)
 }
 
 func (t *PoolTracker) probeLadders(
 	ctx context.Context,
 	poolAddress, token0Addr, token1Addr string,
-	grid0, grid1 []*big.Int,
+	grid0, grid1 []*uint256.Int,
 	blockNumber *big.Int,
 ) ([]LadderPoint, []LadderPoint, error) {
 	if len(grid0) == 0 && len(grid1) == 0 {
 		return nil, nil, nil
 	}
 
-	out0 := make([]*big.Int, len(grid0))
-	out1 := make([]*big.Int, len(grid1))
+	out0 := make([]*uint256.Int, len(grid0))
+	out1 := make([]*uint256.Int, len(grid1))
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
-	addProbe := func(tokenIn string, amounts []*big.Int, outs []*big.Int) {
+	addProbe := func(tokenIn string, amounts, outs []*uint256.Int) {
 		for i, amt := range amounts {
 			req.AddCall(&ethrpc.Call{
 				ABI:    pammPoolABI,
@@ -261,22 +260,17 @@ func (t *PoolTracker) probeLadders(
 		nil
 }
 
-func collectLadder(grid, out []*big.Int, results []bool, offset int) []LadderPoint {
+func collectLadder(grid, out []*uint256.Int, results []bool, offset int) []LadderPoint {
 	ladder := make([]LadderPoint, 0, len(grid))
 	for i, amt := range grid {
 		idx := offset + i
 		if idx >= len(results) || !results[idx] {
 			continue
 		}
-		if out[i] == nil || out[i].Sign() <= 0 {
+		if out[i] == nil || out[i].IsZero() {
 			continue
 		}
-		amtU, _ := uint256.FromBig(amt)
-		outU, _ := uint256.FromBig(out[i])
-		if amtU == nil || outU == nil {
-			continue
-		}
-		ladder = append(ladder, LadderPoint{AmountIn: amtU, AmountOut: outU})
+		ladder = append(ladder, LadderPoint{AmountIn: amt, AmountOut: out[i]})
 	}
 	return ladder
 }
