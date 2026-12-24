@@ -1,28 +1,37 @@
 package wombatmain
 
 import (
-	"github.com/KyberNetwork/blockchain-toolkit/dsmath"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/wombat"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
-	"math/big"
+	"fmt"
 	"strings"
+
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/wombat"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 func Swap(
 	fromToken string,
 	toToken string,
-	fromAmount *big.Int,
+	fromAmount *uint256.Int,
 	paused bool,
-	haircutRate, ampFactor, startCovRatio, endCovRatio *big.Int,
+	haircutRate, ampFactor, startCovRatio, endCovRatio *uint256.Int,
 	assetMap map[string]wombat.Asset,
-) (*big.Int, *big.Int, *big.Int, *big.Int, error) {
+) (actualToAmount, haircut, newFromAssetCash, newToAssetCash *uint256.Int, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			actualToAmount, haircut, newFromAssetCash, newToAssetCash = nil, nil, nil, nil
+			err = fmt.Errorf("swap failed: %v", r)
+		}
+	}()
+
 	if paused {
 		return nil, nil, nil, nil, ErrWombatPoolAlreadyPaused
 	}
 	if err := checkSameAddress(fromToken, toToken); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if fromAmount.Cmp(bignumber.ZeroBI) == 0 {
+	if fromAmount.IsZero() {
 		return nil, nil, nil, nil, ErrFromAmountIsZero
 	}
 
@@ -39,71 +48,50 @@ func Swap(
 		return nil, nil, nil, nil, ErrWombatAssetAlreadyPaused
 	}
 
-	fromAmount = dsmath.ToWAD(fromAmount, fromAsset.UnderlyingTokenDecimals)
-	actualToAmount, haircut, err := highCovRatioFeePoolV2QuoteFrom(fromAsset, toAsset, fromAmount, haircutRate, ampFactor, startCovRatio, endCovRatio)
+	fromAmount = wombat.ToWAD(fromAmount, fromAsset.UnderlyingTokenDecimals)
+	actualToAmount, haircut, err = highCovRatioFeePoolV2QuoteFrom(fromAsset, toAsset, fromAmount, haircutRate, ampFactor, startCovRatio, endCovRatio)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
 
-	newFromAssetCash := new(big.Int).Add(fromAsset.Cash, fromAmount)
-	newToAssetCash := new(big.Int).Sub(toAsset.Cash, new(big.Int).Add(actualToAmount, haircut))
-	if dsmath.WDiv(newToAssetCash, toAsset.Liability).Cmp(new(big.Int).Div(WAD, big.NewInt(100))) < 0 {
+	newFromAssetCash = wombat.Add(fromAsset.Cash, fromAmount)
+	// a negative cash is below the 1% coverage floor too
+	newToAssetCash, underflow := new(uint256.Int).SubOverflow(toAsset.Cash, wombat.Add(actualToAmount, haircut))
+	if underflow || wombat.WDiv(newToAssetCash, toAsset.Liability).Lt(minCovRatio) {
 		return nil, nil, nil, nil, ErrWombatForbidden
 	}
 
-	actualToAmount = dsmath.FromWAD(actualToAmount, toAsset.UnderlyingTokenDecimals)
-	if fromAmount.Cmp(bignumber.ZeroBI) > 0 {
-		haircut = dsmath.FromWAD(haircut, toAsset.UnderlyingTokenDecimals)
+	actualToAmount = wombat.FromWAD(actualToAmount, toAsset.UnderlyingTokenDecimals)
+	if !fromAmount.IsZero() {
+		haircut = wombat.FromWAD(haircut, toAsset.UnderlyingTokenDecimals)
 	} else {
-		haircut = dsmath.FromWAD(haircut, fromAsset.UnderlyingTokenDecimals)
+		haircut = wombat.FromWAD(haircut, fromAsset.UnderlyingTokenDecimals)
 	}
 
 	return actualToAmount, haircut, newFromAssetCash, newToAssetCash, nil
 }
 
+// highCovRatioFeePoolV2QuoteFrom quotes a non-negative fromAmount (the only sign a swap has).
 func highCovRatioFeePoolV2QuoteFrom(
 	fromAsset wombat.Asset,
 	toAsset wombat.Asset,
-	fromAmount, haircutRate, ampFactor, startCovRatio, endCovRatio *big.Int,
-) (*big.Int, *big.Int, error) {
+	fromAmount, haircutRate, ampFactor, startCovRatio, endCovRatio *uint256.Int,
+) (*uint256.Int, *uint256.Int, error) {
 	actualToAmount, haircut, err := poolV2QuoteFrom(fromAsset, toAsset, fromAmount, haircutRate, ampFactor)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if fromAmount.Cmp(bignumber.ZeroBI) >= 0 {
-		fromAssetCash := new(big.Int).Set(fromAsset.Cash)
-		fromAssetLiability := new(big.Int).Set(fromAsset.Liability)
-		finalFromAssetCovRatio := dsmath.WDiv(new(big.Int).Add(fromAssetCash, fromAmount), fromAssetLiability)
-
-		if finalFromAssetCovRatio.Cmp(startCovRatio) > 0 {
-			fee, err := getHighCovRatioFee(dsmath.WDiv(fromAssetCash, fromAssetLiability), finalFromAssetCovRatio, startCovRatio, endCovRatio)
-			if err != nil {
-				return nil, nil, err
-			}
-			highCovRatioFee := dsmath.WMul(fee, actualToAmount)
-			actualToAmount = new(big.Int).Sub(actualToAmount, highCovRatioFee)
-			haircut = new(big.Int).Add(haircut, highCovRatioFee)
-		}
-	} else {
-		toAssetCash := new(big.Int).Set(toAsset.Cash)
-		toAssetLiability := new(big.Int).Set(toAsset.Liability)
-		finalToAssetCovRatio := new(big.Int).Add(toAssetCash, dsmath.WDiv(actualToAmount, toAssetLiability))
-
-		if finalToAssetCovRatio.Cmp(startCovRatio) <= 0 {
-			return actualToAmount, haircut, nil
-		} else if dsmath.WDiv(toAssetCash, toAssetLiability).Cmp(endCovRatio) >= 0 {
-			return nil, nil, ErrCovRatioLimitExceeded
-		}
-
-		actualToAmount, err = findUpperBound(toAsset, fromAsset, new(big.Int).Neg(fromAmount), haircutRate, ampFactor, startCovRatio, endCovRatio)
+	finalFromAssetCovRatio := wombat.WDiv(wombat.Add(fromAsset.Cash, fromAmount), fromAsset.Liability)
+	if finalFromAssetCovRatio.Gt(startCovRatio) {
+		fee, err := getHighCovRatioFee(wombat.WDiv(fromAsset.Cash, fromAsset.Liability), finalFromAssetCovRatio,
+			startCovRatio, endCovRatio)
 		if err != nil {
 			return nil, nil, err
 		}
-		_, haircut, err = highCovRatioFeePoolV2QuoteFrom(toAsset, fromAsset, actualToAmount, haircutRate, ampFactor, startCovRatio, endCovRatio)
-		if err != nil {
-			return nil, nil, err
-		}
+		highCovRatioFee := wombat.WMul(fee, actualToAmount)
+		actualToAmount = wombat.Sub(actualToAmount, highCovRatioFee)
+		haircut = wombat.Add(haircut, highCovRatioFee)
 	}
 
 	return actualToAmount, haircut, nil
@@ -112,24 +100,18 @@ func highCovRatioFeePoolV2QuoteFrom(
 func poolV2QuoteFrom(
 	fromAsset wombat.Asset,
 	toAsset wombat.Asset,
-	fromAmount, haircutRate, ampFactor *big.Int,
-) (*big.Int, *big.Int, error) {
-	var haircut, actualToAmount *big.Int
-
-	var newFromAmount = new(big.Int).Set(fromAmount)
-	if newFromAmount.Cmp(bignumber.ZeroBI) < 0 {
-		newFromAmount = dsmath.WDiv(newFromAmount, new(big.Int).Sub(WADI, haircutRate))
-	}
-
-	fromCash := new(big.Int).Set(fromAsset.Cash)
-	fromLiability := new(big.Int).Set(fromAsset.Liability)
-	toCash := new(big.Int).Set(toAsset.Cash)
+	fromAmount, haircutRate, ampFactor *uint256.Int,
+) (*uint256.Int, *uint256.Int, error) {
+	newFromAmount := fromAmount
+	fromCash := fromAsset.Cash
+	fromLiability := fromAsset.Liability
+	toCash := toAsset.Cash
 
 	scaleFactor := poolV2QuoteFactor(fromAsset, toAsset)
-	if scaleFactor.Cmp(WAD) != 0 {
-		fromCash = new(big.Int).Div(new(big.Int).Mul(fromCash, scaleFactor), big.NewInt(1e18))
-		fromLiability = new(big.Int).Div(new(big.Int).Mul(fromLiability, scaleFactor), big.NewInt(1e18))
-		newFromAmount = new(big.Int).Div(new(big.Int).Mul(newFromAmount, scaleFactor), big.NewInt(1e18))
+	if !scaleFactor.Eq(big256.BONE) {
+		fromCash = wombat.Div(wombat.Mul(fromCash, scaleFactor), big256.BONE)
+		fromLiability = wombat.Div(wombat.Mul(fromLiability, scaleFactor), big256.BONE)
+		newFromAmount = wombat.Div(wombat.Mul(newFromAmount, scaleFactor), big256.BONE)
 	}
 
 	idealToAmount, err := swapQuoteFunc(
@@ -141,137 +123,109 @@ func poolV2QuoteFrom(
 		return nil, nil, err
 	}
 
-	if (newFromAmount.Cmp(bignumber.ZeroBI) > 0 && toCash.Cmp(idealToAmount) < 0) ||
-		(newFromAmount.Cmp(bignumber.ZeroBI) < 0 && fromAsset.Cash.Cmp(new(big.Int).Neg(newFromAmount)) < 0) {
+	if newFromAmount.IsZero() {
+		return idealToAmount, new(uint256.Int), nil
+	}
+	if toCash.Lt(idealToAmount) {
 		return nil, nil, ErrCashNotEnough
 	}
 
-	if newFromAmount.Cmp(bignumber.ZeroBI) > 0 {
-		haircut = dsmath.WMul(idealToAmount, haircutRate)
-		actualToAmount = new(big.Int).Sub(idealToAmount, haircut)
-	} else {
-		actualToAmount = new(big.Int).Set(idealToAmount)
-		haircut = dsmath.WMul(new(big.Int).Neg(newFromAmount), haircutRate)
-	}
+	haircut := wombat.WMul(idealToAmount, haircutRate)
 
-	return actualToAmount, haircut, nil
+	return wombat.Sub(idealToAmount, haircut), haircut, nil
 }
 
-func getHighCovRatioFee(initCovRatio, finalCovRatio, startCovRatio, endCovRatio *big.Int) (*big.Int, error) {
-	if finalCovRatio.Cmp(endCovRatio) > 0 {
+func getHighCovRatioFee(initCovRatio, finalCovRatio, startCovRatio, endCovRatio *uint256.Int) (*uint256.Int, error) {
+	if finalCovRatio.Gt(endCovRatio) {
 		return nil, ErrCovRatioLimitExceeded
-	} else if finalCovRatio.Cmp(startCovRatio) <= 0 || finalCovRatio.Cmp(initCovRatio) <= 0 {
-		return big.NewInt(0), nil
+	} else if !finalCovRatio.Gt(startCovRatio) || !finalCovRatio.Gt(initCovRatio) {
+		return new(uint256.Int), nil
 	}
 
-	a := big.NewInt(0)
-	if initCovRatio.Cmp(startCovRatio) > 0 {
-		a = new(big.Int).Mul(
-			new(big.Int).Sub(initCovRatio, startCovRatio),
-			new(big.Int).Sub(initCovRatio, startCovRatio))
+	a := new(uint256.Int)
+	if initCovRatio.Gt(startCovRatio) {
+		d := wombat.Sub(initCovRatio, startCovRatio)
+		a = wombat.Mul(d, d)
 	}
-	b := new(big.Int).Mul(
-		new(big.Int).Sub(finalCovRatio, startCovRatio),
-		new(big.Int).Sub(finalCovRatio, startCovRatio))
-	fee := dsmath.WDiv(
-		new(big.Int).Div(new(big.Int).Div(
-			new(big.Int).Sub(b, a),
-			new(big.Int).Sub(finalCovRatio, initCovRatio),
-		), bignumber.Two),
-		new(big.Int).Sub(endCovRatio, startCovRatio),
-	)
+	d := wombat.Sub(finalCovRatio, startCovRatio)
+	b := wombat.Mul(d, d)
+	x := wombat.Div(wombat.Sub(b, a), wombat.Sub(finalCovRatio, initCovRatio))
 
-	return fee, nil
+	return wombat.WDiv(x.Rsh(x, 1), wombat.Sub(endCovRatio, startCovRatio)), nil
 }
 
-func findUpperBound(fromAsset, toAsset wombat.Asset, toAmount, hairCutRate, ampFactor, startCovRatio, endCovRatio *big.Int) (*big.Int, error) {
-	decimals := fromAsset.UnderlyingTokenDecimals
-	toWadFactor := dsmath.ToWAD(big.NewInt(1), decimals)
-	high := dsmath.FromWAD(
-		new(big.Int).Sub(
-			dsmath.WMul(fromAsset.Liability, endCovRatio),
-			fromAsset.Cash,
-		),
-		decimals,
-	)
-	low := big.NewInt(1)
-
-	quote, _, err := highCovRatioFeePoolV2QuoteFrom(fromAsset, toAsset, new(big.Int).Mul(high, toWadFactor), hairCutRate, ampFactor, startCovRatio, endCovRatio)
-	if err != nil {
-		return nil, err
-	}
-	if quote.Cmp(toAmount) < 0 {
-		return nil, ErrCovRatioLimitExceeded
-	}
-	for low.Cmp(high) < 0 {
-		mid := new(big.Int).Div(new(big.Int).Add(low, high), bignumber.Two)
-		quote, _, err := highCovRatioFeePoolV2QuoteFrom(fromAsset, toAsset, new(big.Int).Mul(mid, toWadFactor), hairCutRate, ampFactor, startCovRatio, endCovRatio)
-		if err != nil {
-			return nil, err
-		}
-		if quote.Cmp(toAmount) >= 0 {
-			high = new(big.Int).Set(mid)
-		} else {
-			low = new(big.Int).Add(mid, bignumber.One)
-		}
-	}
-
-	return new(big.Int).Mul(high, toWadFactor), nil
-}
-
-func poolV2QuoteFactor(fromAsset, toAsset wombat.Asset) *big.Int {
+func poolV2QuoteFactor(fromAsset, toAsset wombat.Asset) *uint256.Int {
 	// virtual function; do nothing
-	return big.NewInt(1e18)
+	return big256.BONE
 }
 
-func swapQuoteFunc(ax, ay, lx, ly, dx, a *big.Int) (*big.Int, error) {
-	if lx.Cmp(bignumber.ZeroBI) == 0 || ly.Cmp(bignumber.ZeroBI) == 0 {
+func swapQuoteFunc(ax, ay, lx, ly, dx, a *uint256.Int) (*uint256.Int, error) {
+	if lx.IsZero() || ly.IsZero() {
 		return nil, ErrCoreUnderflow
 	}
-	d := new(big.Int).Sub(
-		new(big.Int).Add(ax, ay),
-		dsmath.WMul(
-			a,
-			new(big.Int).Add(
-				new(big.Int).Div(new(big.Int).Mul(lx, lx), ax),
-				new(big.Int).Div(new(big.Int).Mul(ly, ly), ay)),
-		),
-	)
-	rx := dsmath.WDiv(new(big.Int).Add(ax, dx), lx)
-	b := new(big.Int).Sub(
-		new(big.Int).Div(
-			new(big.Int).Mul(
-				lx,
-				new(big.Int).Sub(
-					rx,
-					dsmath.WDiv(a, rx)),
-			),
-			ly,
-		),
-		dsmath.WDiv(d, ly),
-	)
-	ry := solveQuad(b, a)
-	dy := new(big.Int).Sub(dsmath.WMul(ly, ry), ay)
-	if dy.Cmp(bignumber.ZeroBI) < 0 {
-		return new(big.Int).Neg(dy), nil
-	} else {
-		return new(big.Int).Set(dy), nil
+	// d = ax + ay - a * (lx^2/ax + ly^2/ay) and b are signed: magnitude and sign
+	sum := wombat.Add(ax, ay)
+	w := wombat.WMul(a, wombat.Add(wombat.Div(wombat.Mul(lx, lx), ax), wombat.Div(wombat.Mul(ly, ly), ay)))
+	var d uint256.Int
+	_, dNeg := d.SubOverflow(sum, w)
+	if dNeg {
+		d.Neg(&d)
 	}
+
+	rx := wombat.WDiv(wombat.Add(ax, dx), lx)
+	// u = lx * (rx - a/rx) / ly, floored
+	var t uint256.Int
+	_, tNeg := t.SubOverflow(rx, wombat.WDiv(a, rx))
+	if tNeg {
+		t.Neg(&t)
+	}
+	u := floorDiv(wombat.Mul(lx, &t), tNeg, ly)
+
+	// v = WDiv(d, ly), floored: (d*WAD + ly/2) / ly
+	n := wombat.Mul(&d, big256.BONE)
+	nNeg, overflow := big256.AddSigned(n, dNeg, new(uint256.Int).Rsh(ly, 1))
+	if overflow {
+		return nil, wombat.ErrMathOverflow
+	}
+	v := floorDiv(n, nNeg, ly)
+
+	// b = u - v; u and v are int256 in the contract
+	b := new(uint256.Int).Sub(u, v) // two's complement
+	bNeg := b.Sign() < 0
+	if bNeg {
+		b.Neg(b)
+	}
+
+	ry := solveQuad(b, bNeg, a)
+	dy := wombat.WMul(ly, ry)
+	if dy.Lt(ay) {
+		return dy.Sub(ay, dy), nil
+	}
+	return dy.Sub(dy, ay), nil
 }
 
-func solveQuad(b, c *big.Int) *big.Int {
-	return new(big.Int).Div(
-		new(big.Int).Sub(
-			signedSafeMathSqrt(
-				new(big.Int).Add(
-					new(big.Int).Mul(b, b),
-					new(big.Int).Mul(new(big.Int).Mul(c, bignumber.Four), WADI)),
-				b,
-			),
-			b,
-		),
-		bignumber.Two,
-	)
+// floorDiv divides a magnitude of the given sign by y > 0, rounding down, into two's complement.
+func floorDiv(x *uint256.Int, neg bool, y *uint256.Int) *uint256.Int {
+	var q, r uint256.Int
+	q.DivMod(x, y, &r)
+	if neg {
+		if !r.IsZero() {
+			q.AddUint64(&q, 1)
+		}
+		q.Neg(&q)
+	}
+	return &q
+}
+
+// solveQuad returns (sqrt(b^2 + 4c*WAD) - b) / 2, given b as a magnitude and sign.
+func solveQuad(b *uint256.Int, bNeg bool, c *uint256.Int) *uint256.Int {
+	z := signedSafeMathSqrt(wombat.Add(wombat.Mul(b, b), wombat.Mul(wombat.Mul(c, big256.U4), big256.BONE)), b)
+	if bNeg {
+		z = wombat.Add(z, b)
+	} else {
+		z = wombat.Sub(z, b) // sqrt >= b, so no underflow
+	}
+	return z.Rsh(z, 1)
 }
 
 func checkSameAddress(from, to string) error {
@@ -291,35 +245,23 @@ func assetOf(token string, assetMap map[string]wombat.Asset) (wombat.Asset, erro
 	return asset, nil
 }
 
-func signedSafeMathSqrt(y, guess *big.Int) *big.Int {
-	var z *big.Int
-	if y.Cmp(bignumber.Three) > 0 {
-		if guess.Cmp(bignumber.ZeroBI) > 0 && guess.Cmp(y) <= 0 {
-			z = new(big.Int).Set(guess)
-		} else if guess.Cmp(bignumber.ZeroBI) < 0 && new(big.Int).Neg(guess).Cmp(y) <= 0 {
-			z = new(big.Int).Neg(guess)
+// signedSafeMathSqrt is the Babylonian sqrt of y, starting from |guess| when it is in (0, y].
+func signedSafeMathSqrt(y, guess *uint256.Int) *uint256.Int {
+	z := new(uint256.Int)
+	if y.CmpUint64(3) > 0 {
+		if !guess.IsZero() && !guess.Gt(y) {
+			z.Set(guess)
 		} else {
-			z = new(big.Int).Set(y)
+			z.Set(y)
 		}
-		x := new(big.Int).Div(
-			new(big.Int).Add(
-				new(big.Int).Div(y, z),
-				z,
-			),
-			bignumber.Two,
-		)
-		for x.Cmp(z) != 0 {
-			z = new(big.Int).Set(x)
-			x = new(big.Int).Div(
-				new(big.Int).Add(
-					new(big.Int).Div(y, x),
-					x,
-				),
-				bignumber.Two,
-			)
+		var x, q uint256.Int
+		x.Rsh(x.Add(q.Div(y, z), z), 1)
+		for !x.Eq(z) {
+			z.Set(&x)
+			x.Rsh(x.Add(q.Div(y, &x), &x), 1)
 		}
-	} else if y.Cmp(bignumber.ZeroBI) != 0 {
-		z = new(big.Int).Set(bignumber.One)
+	} else if !y.IsZero() {
+		z.SetOne()
 	}
 
 	return z
