@@ -10,11 +10,12 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -42,7 +43,7 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, ErrInsufficientLiquidity
 	}
 
-	tokenReserves := []*big.Int{reserves.BaseTokenReserves, reserves.QuoteTokenReserves}
+	tokenReserves := []*uint256.Int{reserves.BaseTokenReserves, reserves.QuoteTokenReserves}
 
 	samples, err := t.fetchQuotes(ctx, p, tokenReserves, blockNumber)
 	if err != nil {
@@ -55,8 +56,8 @@ func (t *PoolTracker) GetNewPoolState(
 	samples = filterSamples(samples)
 
 	p.Reserves = []string{
-		reserves.BaseTokenReserves.String(),
-		reserves.QuoteTokenReserves.String(),
+		reserves.BaseTokenReserves.Dec(),
+		reserves.QuoteTokenReserves.Dec(),
 	}
 
 	extraBytes, err := json.Marshal(Extra{Samples: samples})
@@ -74,28 +75,28 @@ func (t *PoolTracker) GetNewPoolState(
 func (t *PoolTracker) fetchQuotes(
 	ctx context.Context,
 	p entity.Pool,
-	tokenReserves []*big.Int,
+	tokenReserves []*uint256.Int,
 	blockNumber *big.Int,
-) ([][][2]*big.Int, error) {
+) ([][][2]*uint256.Int, error) {
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
-	samples := make([][][2]*big.Int, 2)
+	samples := make([][][2]*uint256.Int, 2)
 
 	for i := range p.Tokens {
-		points := make([]*big.Int, 0, sampleSize+len(reserveSampleBps))
+		points := make([]*uint256.Int, 0, sampleSize+len(reserveSampleBps))
 
 		// Power-of-10 levels (covers small to large orders of magnitude)
 		dec := int(p.Tokens[i].Decimals)
 		start := max(0, dec-sampleSize/2)
 		for idx, k := 0, start; idx < sampleSize; idx, k = idx+1, k+1 {
-			points = append(points, bignumber.TenPowInt(k))
+			points = append(points, big256.TenPow(k))
 		}
 
 		// Reserve-based levels (fine-grained coverage near the liquidity boundary)
-		if tokenReserves != nil && tokenReserves[i] != nil && tokenReserves[i].Sign() > 0 {
+		if tokenReserves != nil && tokenReserves[i] != nil && !tokenReserves[i].IsZero() {
 			for _, bps := range reserveSampleBps {
-				pt := new(big.Int).Mul(tokenReserves[i], big.NewInt(int64(bps)))
-				pt.Div(pt, bignumber.BasisPoint)
-				if pt.Sign() > 0 {
+				pt := new(uint256.Int)
+				big256.MulDivDown(pt, tokenReserves[i], uint256.NewInt(uint64(bps)), big256.UBasisPoint)
+				if !pt.IsZero() {
 					points = append(points, pt)
 				}
 			}
@@ -103,13 +104,13 @@ func (t *PoolTracker) fetchQuotes(
 
 		// Sort and deduplicate
 		sort.Slice(points, func(a, b int) bool {
-			return points[a].Cmp(points[b]) < 0
+			return points[a].Lt(points[b])
 		})
 		points = dedupSorted(points)
 
-		samples[i] = make([][2]*big.Int, len(points))
+		samples[i] = make([][2]*uint256.Int, len(points))
 		for j, pt := range points {
-			samples[i][j] = [2]*big.Int{new(big.Int).Set(pt), big.NewInt(0)}
+			samples[i][j] = [2]*uint256.Int{pt.Clone(), new(uint256.Int)}
 			req.AddCall(&ethrpc.Call{
 				ABI:    poolABI,
 				Target: p.Address,
@@ -129,16 +130,15 @@ func (t *PoolTracker) fetchQuotes(
 	return samples, nil
 }
 
-func (t *PoolTracker) applyBuffer(samples [][][2]*big.Int) {
+func (t *PoolTracker) applyBuffer(samples [][][2]*uint256.Int) {
 	if t.cfg.Buffer <= 0 {
 		return
 	}
-	buf := big.NewInt(t.cfg.Buffer)
+	buf := uint256.NewInt(uint64(t.cfg.Buffer))
 	for i := range samples {
 		for j := range samples[i] {
 			if s1 := samples[i][j][1]; s1 != nil {
-				s1.Mul(s1, buf)
-				s1.Div(s1, bignumber.BasisPoint)
+				big256.MulDivDown(s1, s1, buf, big256.UBasisPoint)
 			}
 		}
 	}
@@ -161,11 +161,11 @@ func (t *PoolTracker) fetchReserves(ctx context.Context, poolAddr string) (getRe
 	return reserves, res.BlockNumber, nil
 }
 
-func filterSamples(samples [][][2]*big.Int) [][][2]*big.Int {
+func filterSamples(samples [][][2]*uint256.Int) [][][2]*uint256.Int {
 	for dir := range samples {
 		valid := samples[dir][:0]
 		for _, s := range samples[dir] {
-			if s[0] == nil || s[1] == nil || s[1].Sign() <= 0 {
+			if s[0] == nil || s[1] == nil || s[1].IsZero() {
 				continue
 			}
 			valid = append(valid, s)
@@ -175,7 +175,7 @@ func filterSamples(samples [][][2]*big.Int) [][][2]*big.Int {
 	return samples
 }
 
-func (t *PoolTracker) warnGapInQuotes(p entity.Pool, samples [][][2]*big.Int) {
+func (t *PoolTracker) warnGapInQuotes(p entity.Pool, samples [][][2]*uint256.Int) {
 	for dir := range samples {
 		seenPositive := false
 		zeroRunStart := -1
@@ -185,7 +185,7 @@ func (t *PoolTracker) warnGapInQuotes(p entity.Pool, samples [][][2]*big.Int) {
 			if pt[0] == nil || pt[1] == nil {
 				continue
 			}
-			if pt[1].Sign() > 0 {
+			if !pt[1].IsZero() {
 				if zeroRunStart >= 0 {
 					startAmt := samples[dir][zeroRunStart][0]
 					endAmt := samples[dir][i-1][0]
@@ -210,14 +210,14 @@ func (t *PoolTracker) warnGapInQuotes(p entity.Pool, samples [][][2]*big.Int) {
 	}
 }
 
-// dedupSorted removes consecutive duplicates from a sorted []*big.Int slice.
-func dedupSorted(sorted []*big.Int) []*big.Int {
+// dedupSorted removes consecutive duplicates from a sorted []*uint256.Int slice.
+func dedupSorted(sorted []*uint256.Int) []*uint256.Int {
 	if len(sorted) <= 1 {
 		return sorted
 	}
 	result := sorted[:1]
 	for _, v := range sorted[1:] {
-		if v.Cmp(result[len(result)-1]) != 0 {
+		if !v.Eq(result[len(result)-1]) {
 			result = append(result, v)
 		}
 	}
