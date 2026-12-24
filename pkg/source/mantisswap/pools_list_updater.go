@@ -2,7 +2,6 @@ package mantisswap
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -62,7 +62,7 @@ func (d *PoolsListUpdater) init(ctx context.Context) ([]entity.Pool, error) {
 			ABI:    MainPoolABI,
 			Target: d.config.MainPoolAddress,
 			Method: mainPoolMethodLpList,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&lpList[i]})
 	}
 	if _, err := callLpList.TryAggregate(); err != nil {
