@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -69,9 +71,9 @@ func TestWithStateAddsUnderlyingTokensOnce(t *testing.T) {
 		{Address: "0x91f70f89915f8e5fc9fdd8078685067a49cc6c28", Decimals: 6},
 	}}
 	rpcState := &FetchRPCResult{
-		Liquidity:        big.NewInt(9),
-		Slot0:            Slot0{SqrtPriceX96: big.NewInt(1), Tick: big.NewInt(-5), Unlocked: true},
-		Reserves:         [2]*big.Int{big.NewInt(3), big.NewInt(4)},
+		Liquidity:        uint256.NewInt(9),
+		Slot0:            Slot0{SqrtPriceX96: uint256.NewInt(1), Tick: lo.ToPtr(int32(-5)), Unlocked: true},
+		Reserves:         [2]*uint256.Int{uint256.NewInt(3), uint256.NewInt(4)},
 		UnderlyingTokens: []common.Address{weth, usdc},
 		Vaults:           [2]Vault{{ExchangeRate: uint256.NewInt(1)}, {ExchangeRate: uint256.NewInt(1)}},
 	}
