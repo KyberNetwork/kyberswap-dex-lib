@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -99,21 +98,11 @@ func (e *EventParser) handleTwammLog(log types.Log) ([]string, error) {
 	}
 
 	if log.Topics[0] == abis.OrderUpdatedEvent.ID {
-		values, err := abis.OrderUpdatedEvent.Inputs.Unpack(log.Data)
+		values, err := pools.UnpackOrderUpdated(log.Data)
 		if err != nil {
 			return nil, err
 		}
-
-		orderKey, ok := values[2].(struct {
-			SellToken common.Address `json:"sellToken"`
-			BuyToken  common.Address `json:"buyToken"`
-			Fee       uint64         `json:"fee"`
-			StartTime *big.Int       `json:"startTime"`
-			EndTime   *big.Int       `json:"endTime"`
-		})
-		if !ok {
-			return nil, fmt.Errorf("failed to parse orderKey")
-		}
+		orderKey := &values.OrderKey
 
 		token0, token1 := sort(orderKey.SellToken, orderKey.BuyToken)
 
