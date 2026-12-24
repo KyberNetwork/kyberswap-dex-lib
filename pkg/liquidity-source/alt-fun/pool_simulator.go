@@ -1,22 +1,20 @@
 package altfun
 
 import (
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	bouncetech "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bounce-tech"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	reserveToken *uint256.Int
 	reserveAsset *uint256.Int
@@ -61,15 +59,14 @@ func NewPoolSimulator(ep entity.Pool, basePoolMap map[string]pool.IPoolSim) (*Po
 
 	gradThresh := orZero(staticExtra.GraduationThresholdUsd)
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(ep.Address),
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:                    sim,
 		reserveToken:           orZero(extra.ReserveToken),
 		reserveAsset:           orZero(extra.ReserveAsset),
 		k:                      orZero(extra.K),
@@ -178,7 +175,7 @@ func (s *PoolSimulator) calcBuyOut(
 	// Zap fee on gross
 	feeOnGross := new(uint256.Int).Mul(usdcIn, s.buyFeeBps)
 	feeOnGross.Div(feeOnGross, bpsDenomU)
-	netUsdc := new(uint256.Int).Sub(usdcIn, feeOnGross)
+	netUsdc := new(uint256.Int).Sub(usdcIn, feeOnGross) // feeBps < 100%
 	if netUsdc.Lt(minUSDCU) {
 		return nil, nil, nil, nil, nil, ErrBelowMinAmount
 	}
@@ -447,10 +444,7 @@ func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned.reserveToken = s.reserveToken.Clone()
 	cloned.reserveAsset = s.reserveAsset.Clone()
 	cloned.tokenBalance = s.tokenBalance.Clone()
-	cloned.Info.Reserves = make([]*big.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
-	}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 
@@ -459,30 +453,4 @@ func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 		"blockNumber": s.Info.BlockNumber,
 		"zapAddress":  s.zapAddress,
 	}
-}
-
-// GetReserves returns the bonding-curve reserves as uint256, in token order.
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		out[i] = *reserveToU256(r)
-	}
-	return out
-}
-
-// CalcLimit returns nil: alt-fun has no shared inventory limit.
-func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
-}
-
-// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
-func reserveToU256(b *big.Int) *uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return new(uint256.Int)
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return new(uint256.Int)
-	}
-	return u
 }
