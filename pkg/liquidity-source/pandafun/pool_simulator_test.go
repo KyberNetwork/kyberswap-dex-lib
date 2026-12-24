@@ -42,11 +42,13 @@ func TestCalcAmtOut(t *testing.T) {
 	_, err = quote(0, 1, "1")
 	assert.ErrorIs(t, err, ErrTradeBelowMin)
 
-	// A sell takes its panda amount from the base reserve, leaving it negative: further sells reject.
+	// A sell takes its panda amount from the base reserve, leaving it negative: further sells reject
+	// and the reported base reserve is zero.
 	sim.UpdateState(pool.UpdateStateParams{
 		TokenAmountIn:  pool.TokenAmt{Token: "0xb", Amount: *uint256.MustFromDecimal("1000000000000000000000")},
 		TokenAmountOut: *sell.TokenAmountOut,
 	})
+	assert.True(t, sim.Info.Reserves[0].IsZero())
 	_, err = quote(1, 0, "1000000000000000000000")
 	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
 }
