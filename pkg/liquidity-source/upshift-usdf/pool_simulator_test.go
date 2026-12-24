@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -52,7 +54,7 @@ func newSim(t testing.TB, e Extra, at int64) *PoolSimulator {
 
 func quote(sim *PoolSimulator, amount string) (*pool.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: USDC, Amount: a}, TokenOut: USDF})
 }
 
@@ -144,7 +146,7 @@ func TestUpdateBalanceRollsAgain(t *testing.T) {
 	res, err := quote(sim, "1000000000")
 	require.NoError(t, err)
 	clone := sim.CloneState().(*PoolSimulator)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 
 	assert.EqualValues(t, 1695, sim.CurrentPeriod)
 	assert.Equal(t, "1423411", sim.TokenPrice.Dec())
@@ -161,7 +163,7 @@ func TestUpdateBalanceRollsAgain(t *testing.T) {
 
 func TestInvalid(t *testing.T) {
 	sim := newSim(t, staleExtra(), 1792142262)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: USDF, Amount: big.NewInt(1e9)}, TokenOut: USDC})
 	assert.ErrorIs(t, err, ErrInvalidSwapPath)
 	_, err = quote(sim, "0")

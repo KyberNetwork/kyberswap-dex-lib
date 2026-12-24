@@ -2,8 +2,9 @@ package valantisstex
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -16,7 +17,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var _ = pooltrack.RegisterFactoryCE0(DexType, NewPoolTracker)
@@ -67,12 +67,12 @@ func (t *PoolTracker) getNewPoolState(
 
 	var (
 		reserves struct {
-			Token0 *big.Int
-			Token1 *big.Int
+			Token0 *uint256.Int
+			Token1 *uint256.Int
 		}
 		withdrawalModule                     common.Address
-		rate0To1                             *big.Int
-		rate1To0                             *big.Int
+		rate0To1                             *uint256.Int
+		rate1To0                             *uint256.Int
 		swapFeeInBipsZtoO, swapFeeInBips0toZ struct {
 			Data SwapFeeModuleData
 		}
@@ -89,13 +89,13 @@ func (t *PoolTracker) getNewPoolState(
 			ABI:    swapFeeModuleABI,
 			Target: swapFeeModule,
 			Method: "getSwapFeeInBips",
-			Params: []any{common.HexToAddress(p.Tokens[0].Address), common.Address{}, bignumber.ZeroBI, common.Address{}, []byte{}},
+			Params: []any{common.HexToAddress(p.Tokens[0].Address), common.Address{}, big256.U0, common.Address{}, []byte{}},
 		}, []any{&swapFeeInBipsZtoO}).
 		AddCall(&ethrpc.Call{
 			ABI:    swapFeeModuleABI,
 			Target: swapFeeModule,
 			Method: "getSwapFeeInBips",
-			Params: []any{common.HexToAddress(p.Tokens[1].Address), common.Address{}, bignumber.ZeroBI, common.Address{}, []byte{}},
+			Params: []any{common.HexToAddress(p.Tokens[1].Address), common.Address{}, big256.U0, common.Address{}, []byte{}},
 		}, []any{&swapFeeInBips0toZ}).
 		AddCall(&ethrpc.Call{
 			ABI:    stexAMMABI,
@@ -115,13 +115,13 @@ func (t *PoolTracker) getNewPoolState(
 			ABI:    withdrawalModuleABI,
 			Target: withdrawalModule.String(),
 			Method: "convertToToken0",
-			Params: []any{bignumber.BONE},
+			Params: []any{big256.BONE},
 		}, []any{&rate1To0}).
 		AddCall(&ethrpc.Call{
 			ABI:    withdrawalModuleABI,
 			Target: withdrawalModule.String(),
 			Method: "convertToToken1",
-			Params: []any{bignumber.BONE},
+			Params: []any{big256.BONE},
 		}, []any{&rate0To1}).
 		Aggregate()
 	if err != nil {
@@ -136,10 +136,10 @@ func (t *PoolTracker) getNewPoolState(
 
 	extraBytes, err := json.Marshal(Extra{
 		WithdrawalModule:  withdrawalModule,
-		SwapFeeInBipsZtoO: uint256.MustFromBig(swapFeeInBipsZtoO.Data.FeeInBips),
-		SwapFeeInBipsOtoZ: uint256.MustFromBig(swapFeeInBips0toZ.Data.FeeInBips),
-		Rate0To1:          uint256.MustFromBig(rate0To1),
-		Rate1To0:          uint256.MustFromBig(rate1To0),
+		SwapFeeInBipsZtoO: swapFeeInBipsZtoO.Data.FeeInBips,
+		SwapFeeInBipsOtoZ: swapFeeInBips0toZ.Data.FeeInBips,
+		Rate0To1:          rate0To1,
+		Rate1To0:          rate1To0,
 		Gas:               cfg.Gas,
 	})
 	if err != nil {

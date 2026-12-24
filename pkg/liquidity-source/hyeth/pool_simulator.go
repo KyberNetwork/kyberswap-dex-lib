@@ -2,10 +2,8 @@ package hyeth
 
 import (
 	"errors"
-	"math/big"
 	"strings"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -14,13 +12,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type (
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 		gas                       Gas
 		managerIssueFee           *uint256.Int   // FlashMintHyETHV3 -> issuanceModule -> issuanceSettings(hyETH)
 		managerRedeemFee          *uint256.Int   // FlashMintHyETHV3 -> issuanceModule -> issuanceSettings(hyETH)
@@ -62,16 +59,13 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(p.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:                       sim,
 		managerIssueFee:           extra.ManagerIssueFee,
 		managerRedeemFee:          extra.ManagerRedeemFee,
 		component:                 extra.Component,
@@ -88,7 +82,7 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
@@ -99,12 +93,9 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &tokenAmountIn.Amount
 
-	if amountIn.Cmp(number.Zero) <= 0 {
+	if amountIn.IsZero() {
 		return nil, ErrInsufficientInputAmount
 	}
 
@@ -160,9 +151,8 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 	post.Fee = lo.Ternary(isRedeem, s.managerRedeemFee, s.managerIssueFee)
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: big.NewInt(0)},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[indexOut], Amount: *amountOut},
 		Gas:            lo.Ternary(isRedeem, s.gas.Redeem, s.gas.Issue),
 
 		SwapInfo: post,
@@ -186,12 +176,12 @@ func (s *PoolSimulator) GetApprovalAddress(tokenIn, _ string) string {
 
 // CloneState copies the simulator. UpdateBalance replaces the state's values instead of writing into them, so the
 // copy shares them with the original.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	post, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return

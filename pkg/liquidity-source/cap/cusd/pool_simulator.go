@@ -1,7 +1,6 @@
 package cusd
 
 import (
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -11,11 +10,10 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused             bool
 	assetsPaused       []bool
@@ -37,16 +35,13 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(ep.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:                sim,
 		decimals:           lo.Map(ep.Tokens, func(item *entity.PoolToken, index int) uint8 { return item.Decimals }),
 		paused:             extra.Paused,
 		assetsPaused:       extra.AssetsPaused,
@@ -61,9 +56,9 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
-		amountIn = uint256.MustFromBig(params.TokenAmountIn.Amount)
+		amountIn = &params.TokenAmountIn.Amount
 		tokenIn  = params.TokenAmountIn.Token
 		tokenOut = params.TokenOut
 	)
@@ -99,31 +94,24 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		}
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  s.Info.Tokens[indexOut],
-			Amount: amountOut.ToBig(),
+			Amount: *amountOut,
 		},
-		Fee: &pool.TokenAmount{
-			Token:  s.Info.Tokens[indexIn],
-			Amount: fee.ToBig(),
-		},
-		SwapInfo: pool.FeeSwapInfo{Fee: &pool.TokenAmount{
-			Token:  s.Info.Tokens[indexIn],
-			Amount: fee.ToBig(),
-		}},
-		Gas: lo.Ternary(isMint, defaultMintGas, defaultBurnGas),
+		SwapInfo: SwapInfo{Fee: fee},
+		Gas:      lo.Ternary(isMint, defaultMintGas, defaultBurnGas),
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	isMint := indexOut == len(s.Info.Tokens)-1
 	assetIndex := lo.Ternary(isMint, indexIn, indexOut)
 
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
-	amountOutWithFee := uint256.MustFromBig(params.TokenAmountOut.Amount)
-	amountOutWithFee.Add(amountOutWithFee, uint256.MustFromBig(pool.SwapInfoFee(params.SwapInfo).Amount))
+	amountIn := &params.TokenAmountIn.Amount
+	swapInfo, _ := params.SwapInfo.(SwapInfo) // a missing SwapInfo means a zero fee
+	amountOutWithFee := new(uint256.Int).Add(&params.TokenAmountOut.Amount, &swapInfo.Fee)
 
 	if isMint {
 		s.vaultAssetSupplies[assetIndex] = new(uint256.Int).Add(s.vaultAssetSupplies[assetIndex], amountIn)
@@ -140,7 +128,7 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.availableBalances = slices.Clone(s.availableBalances)
 	cloned.vaultAssetSupplies = slices.Clone(s.vaultAssetSupplies)

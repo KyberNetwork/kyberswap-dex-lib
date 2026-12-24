@@ -38,11 +38,11 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 
 	return lo.MapToSlice(pools, func(poolAddress string, _ struct{}) entity.Pool {
 		return entity.Pool{
-			Address:  poolAddress,
-			Exchange: string(valueobject.ExchangeWHLP),
-			Type:     DexType,
+			Address:   poolAddress,
+			Exchange:  string(valueobject.ExchangeWHLP),
+			Type:      DexType,
 			Timestamp: time.Now().Unix(),
-			Reserves: []string{unlimitedReserve, unlimitedReserve},
+			Reserves:  []string{unlimitedReserve, unlimitedReserve},
 			Tokens: []*entity.PoolToken{
 				{Address: poolAddress},
 				{Address: usdt0Address.Hex()},

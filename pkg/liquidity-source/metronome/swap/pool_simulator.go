@@ -1,7 +1,7 @@
 package metronomeswap
 
 import (
-	"math/big"
+	"slices"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -9,7 +9,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	bignumber "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // defaultGas is the gasUsed of a real swap() execution on a Tenderly vnet fork (chain head +1,
@@ -20,7 +19,7 @@ import (
 const defaultGas = 262490
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra    Extra
 	Decimals []uint8
 }
@@ -33,19 +32,16 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address })
-	reserves := lo.Map(p.Reserves, func(e string, _ int) *big.Int { return bignumber.NewBig(e) })
 	decimals := lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) uint8 { return e.Decimals })
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
+	// keep the stored token casing: Extra is keyed by it
+	sim.Info.Tokens = lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address })
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:      sim,
 		Extra:    extra,
 		Decimals: decimals,
 	}, nil
@@ -55,7 +51,7 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 // (MasterOracle.quote) minus a static per-ordered-pair fee taken from the gross output.
 // There is no bonding curve and no pooled reserves — the only capacity constraint is
 // syntheticTokenOut's maxTotalSupply headroom.
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	if tokenIn == tokenOut {
 		return nil, ErrSameToken
@@ -79,8 +75,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrTokenInactive
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -112,10 +108,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrExceedsMaxTotalSupply
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: fee.ToBig()},
-		SwapInfo:       pool.FeeSwapInfo{Fee: &pool.TokenAmount{Token: tokenOut, Amount: fee.ToBig()}},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		SwapInfo:       SwapInfo{Fee: *fee},
 		Gas:            defaultGas,
 	}, nil
 }
@@ -129,12 +124,11 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 // events on a real vnet swap(). Using params.TokenAmountOut.Amount (net only) here would
 // under-count totalSupply and silently let CalcAmountOut over-quote against the mint cap on
 // subsequent swaps.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenAmountOut.Token
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
-	netAmountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
-	fee := uint256.MustFromBig(pool.SwapInfoFee(params.SwapInfo).Amount)
-	grossAmountOut := new(uint256.Int).Add(netAmountOut, fee)
+	amountIn := &params.TokenAmountIn.Amount
+	swapInfo, _ := params.SwapInfo.(SwapInfo)
+	grossAmountOut := new(uint256.Int).Add(&params.TokenAmountOut.Amount, &swapInfo.Fee)
 
 	stateIn := s.Extra.Tokens[tokenIn]
 	stateIn.TotalSupply = new(uint256.Int).Sub(stateIn.TotalSupply, amountIn)
@@ -145,10 +139,10 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.Extra.Tokens[tokenOut] = stateOut
 
 	if indexIn := s.GetTokenIndex(tokenIn); indexIn >= 0 {
-		s.Info.Reserves[indexIn] = headroom(stateIn.MaxTotalSupply, stateIn.TotalSupply).ToBig()
+		s.Info.Reserves[indexIn] = *headroom(stateIn.MaxTotalSupply, stateIn.TotalSupply)
 	}
 	if indexOut := s.GetTokenIndex(tokenOut); indexOut >= 0 {
-		s.Info.Reserves[indexOut] = headroom(stateOut.MaxTotalSupply, stateOut.TotalSupply).ToBig()
+		s.Info.Reserves[indexOut] = *headroom(stateOut.MaxTotalSupply, stateOut.TotalSupply)
 	}
 }
 
@@ -180,9 +174,9 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{BlockNumber: s.Info.BlockNumber}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.Info.Reserves = lo.Map(s.Info.Reserves, func(r *big.Int, _ int) *big.Int { return new(big.Int).Set(r) })
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 
 	cloned.Extra.Tokens = make(map[string]TokenState, len(s.Extra.Tokens))
 	for token, state := range s.Extra.Tokens {

@@ -1,9 +1,8 @@
 package xsolvbtc
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type PoolMeta struct {
@@ -14,9 +13,9 @@ type PoolMeta struct {
 type PoolExtra struct {
 	DepositAllowed  bool
 	WithdrawFeeRate uint64
-	MaxMultiplier   *big.Int
+	MaxMultiplier   *uint256.Int
 	Oracle          common.Address
-	Nav             *big.Int
+	Nav             *uint256.Int
 }
 
 type Gas struct {

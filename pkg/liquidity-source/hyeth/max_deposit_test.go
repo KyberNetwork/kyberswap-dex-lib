@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -51,9 +53,9 @@ func TestRedeemKeepsAnUnlimitedDepositUnlimited(t *testing.T) {
 	swap := func(tokenIn, tokenOut string, amount *big.Int) {
 		t.Helper()
 		in := pool.TokenAmount{Token: tokenIn, Amount: amount}
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokenOut})
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokenOut})
 		require.NoError(t, err, "%s -> %s", tokenIn, tokenOut)
-		sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
 			Fee: *res.Fee, SwapInfo: res.SwapInfo})
 	}
 	oneEth := big.NewInt(1e18)

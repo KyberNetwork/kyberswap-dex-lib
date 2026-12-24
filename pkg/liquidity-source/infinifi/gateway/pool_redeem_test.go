@@ -54,7 +54,7 @@ func newRedeemPoolSim(t *testing.T) *PoolSimulator {
 // redeemCap and queues the rest for the recipient, so the simulator gives no quote ("").
 func TestPoolSimulator_RedeemMatchesChain(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, newRedeemPoolSim(t), map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: newRedeemPoolSim(t)}, map[int]map[int]map[string]string{
 		iusdIdx: {usdcIdx: {
 			oneThousand:                 oneThousand0, // paid in full
 			oneMillion:                  oneMillion0,
@@ -75,7 +75,7 @@ func TestPoolSimulator_RedeemConstraints(t *testing.T) {
 
 	quote := func(t *testing.T, sim *PoolSimulator, amount string) (*pool.CalcAmountOutResult, error) {
 		t.Helper()
-		return pool.CalcAmountOut(context.Background(), sim,
+		return pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: sim},
 			pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10(amount)}, sim.usdc, nil)
 	}
 
@@ -169,7 +169,7 @@ func TestPoolSimulator_RedeemConstraints(t *testing.T) {
 // Each row is one sequence of swaps applied to the same state.
 func TestPoolSimulator_RedeemUpdateBalance(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOutWithUpdateBalance(t, newRedeemPoolSim(t), map[int]map[int][][][2]string{
+	testutil.TestCalcAmountOutWithUpdateBalance(t, testutil.LegacySim{IPoolSim: newRedeemPoolSim(t)}, map[int]map[int][][][2]string{
 		iusdIdx: {usdcIdx: {
 			// paid in full twice: the farms refill the controller
 			{{oneThousand, oneThousand0}, {oneThousand, oneThousand0}},
@@ -191,14 +191,14 @@ func TestPoolSimulator_RedeemDrainsFarmsInPriorityOrder(t *testing.T) {
 	t.Parallel()
 	sim := newRedeemPoolSim(t)
 	var expectedSupply uint256.Int
-	expectedSupply.SetFromBig(sim.IUSDSupply)
+	expectedSupply.Set(sim.IUSDSupply)
 	expectedSupply.Sub(&expectedSupply, big256.FromBig(bignumber.NewBig10(oneMillion)))
 
-	_, err := pool.CalcAmountOut(context.Background(), sim,
+	_, err := pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: sim},
 		pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10(oneMillion)},
 		sim.usdc, nil)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10(oneMillion)},
 		TokenAmountOut: pool.TokenAmount{Token: sim.usdc, Amount: bignumber.NewBig10(oneMillion0)},
 		Fee:            pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10("0")},
@@ -212,12 +212,12 @@ func TestPoolSimulator_RedeemDrainsFarmsInPriorityOrder(t *testing.T) {
 	assert.Equal(t, expectedSupply.String(), sim.IUSDSupply.String())
 
 	// the next redeem can only use what is left
-	out, err := pool.CalcAmountOut(context.Background(), sim,
+	out, err := pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: sim},
 		pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10("1626748924542000000000000")},
 		sim.usdc, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "1626748924542", out.TokenAmountOut.Amount.String())
-	_, err = pool.CalcAmountOut(context.Background(), sim,
+	_, err = pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: sim},
 		pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10("1626748924543000000000000")},
 		sim.usdc, nil)
 	require.ErrorIs(t, err, pool.ErrNotEnoughInventory)
@@ -229,11 +229,11 @@ func TestPoolSimulator_RedeemCloneState(t *testing.T) {
 	cloned, ok := sim.CloneState().(*PoolSimulator)
 	require.True(t, ok)
 
-	_, err := pool.CalcAmountOut(context.Background(), cloned,
+	_, err := pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: cloned},
 		pool.TokenAmount{Token: cloned.iusd, Amount: bignumber.NewBig10(redeemCapIn)},
 		cloned.usdc, nil)
 	require.NoError(t, err)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: cloned.iusd, Amount: bignumber.NewBig10(redeemCapIn)},
 		TokenAmountOut: pool.TokenAmount{Token: cloned.usdc, Amount: bignumber.NewBig10(redeemCap)},
 		Fee:            pool.TokenAmount{Token: cloned.iusd, Amount: bignumber.NewBig10("0")},
@@ -253,9 +253,9 @@ func TestPoolSimulator_RedeemSkipsFarmsTheHookSkips(t *testing.T) {
 	redeem := func(t *testing.T, sim *PoolSimulator, amount string) {
 		t.Helper()
 		in := pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10(amount)}
-		out, err := pool.CalcAmountOut(context.Background(), sim, in, sim.usdc, nil)
+		out, err := pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: sim}, in, sim.usdc, nil)
 		require.NoError(t, err)
-		sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *out.TokenAmountOut,
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *out.TokenAmountOut,
 			Fee: pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10("0")}})
 	}
 	farmLiquidity := func(sim *PoolSimulator) []string {
@@ -298,7 +298,7 @@ func TestPoolSimulator_RedeemAtAnotherRatio(t *testing.T) {
 	}
 	quote := func(t *testing.T, sim *PoolSimulator, tokenIn, amount string) (*pool.CalcAmountOutResult, error) {
 		t.Helper()
-		return pool.CalcAmountOut(context.Background(), sim,
+		return pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: sim},
 			pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amount)}, sim.usdc, nil)
 	}
 
@@ -320,7 +320,9 @@ func TestPoolSimulator_RedeemAtAnotherRatio(t *testing.T) {
 		require.ErrorIs(t, err, ErrRedeemAmountTooLow)
 		require.ErrorIs(t, err, pool.ErrSwapAmountBelowMin)
 
-		iusd := sim.calculateUnstake(bignumber.NewBig10(oneThousand))
+		unstaked, err := sim.calculateUnstake(big256.New(oneThousand))
+		require.NoError(t, err)
+		iusd := unstaked.ToBig()
 		expected := new(big.Int).Div(new(big.Int).Mul(iusd, big.NewInt(800000)), bignumber.BONE)
 		out, err := quote(t, sim, sim.siusd, oneThousand)
 		require.NoError(t, err)
@@ -330,12 +332,12 @@ func TestPoolSimulator_RedeemAtAnotherRatio(t *testing.T) {
 	t.Run("update balance", func(t *testing.T) {
 		t.Parallel()
 		sim := newSim(t)
-		supply := new(big.Int).Sub(sim.IUSDSupply, bignumber.NewBig10(oneMillion))
+		supply := new(big.Int).Sub(sim.IUSDSupply.ToBig(), bignumber.NewBig10(oneMillion))
 		in := pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10(oneMillion)}
-		out, err := pool.CalcAmountOut(context.Background(), sim, in, sim.usdc, nil)
+		out, err := pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: sim}, in, sim.usdc, nil)
 		require.NoError(t, err)
 		assert.Equal(t, "800000000000", out.TokenAmountOut.Amount.String())
-		sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *out.TokenAmountOut,
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *out.TokenAmountOut,
 			Fee: pool.TokenAmount{Token: sim.iusd, Amount: bignumber.NewBig10("0")}})
 
 		assert.Equal(t, "0", sim.Redeem.Farms[1].Liquidity.String())             // 38222156928

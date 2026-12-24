@@ -1,21 +1,17 @@
 package midas
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
-	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	dv IDepositVault
 	rv IRedemptionVault
@@ -42,16 +38,13 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	if err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:       sim,
 		isDv:      staticExtra.IsDv,
 		vaultType: staticExtra.VaultType,
 		dv:        dv,
@@ -59,9 +52,9 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
-		amountIn = uint256.MustFromBig(params.TokenAmountIn.Amount)
+		amountIn = &params.TokenAmountIn.Amount
 		tokenIn  = params.TokenAmountIn.Token
 		tokenOut = params.TokenOut
 	)
@@ -87,21 +80,17 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  s.Info.Tokens[indexOut],
-			Amount: swapInfo.amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  s.Info.Tokens[indexIn],
-			Amount: swapInfo.fee.ToBig(),
+			Amount: *swapInfo.amountOut,
 		},
 		Gas:      swapInfo.gas,
 		SwapInfo: swapInfo,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo := params.SwapInfo.(*SwapInfo)
 	tokenIn := params.TokenAmountIn.Token
 	tokenOut := params.TokenAmountOut.Token
@@ -112,7 +101,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	if s.dv != nil {
 		cloned.dv = s.dv.CloneState().(IDepositVault)

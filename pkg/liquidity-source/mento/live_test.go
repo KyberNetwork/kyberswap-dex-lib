@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -185,7 +187,7 @@ func TestQuoteParity_Live(t *testing.T) {
 				require.NoError(t, err)
 
 				for i, size := range sizes {
-					res, simErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+					res, simErr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(size)},
 						TokenOut:      tokenOut,
 					})

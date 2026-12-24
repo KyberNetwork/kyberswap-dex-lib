@@ -1,7 +1,6 @@
 package gsm4626
 
 import (
-	"math/big"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -11,13 +10,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
 	underlyingAssetUnits *uint256.Int
@@ -40,16 +38,13 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	if extra.GhoUsed == nil {
 		extra.GhoUsed = new(uint256.Int)
 	}
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(p.Reserves, func(r string, _ int) *big.Int { return bignum.NewBig(r) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:                  sim,
 		Extra:                extra,
 		StaticExtra:          staticExtra,
 		underlyingAssetUnits: u256.TenPow(p.Tokens[1].Decimals),
@@ -99,10 +94,10 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo := params.SwapInfo.(*SwapInfo)
 	if swapInfo.IsBuy {
-		s.CurrentExposure = new(uint256.Int).Sub(s.CurrentExposure, uint256.MustFromBig(params.TokenAmountOut.Amount))
+		s.CurrentExposure = new(uint256.Int).Sub(s.CurrentExposure, &params.TokenAmountOut.Amount)
 
 		if s.GhoUsed.Lt(swapInfo.GrossAmount) {
 			s.GhoUsed = new(uint256.Int)
@@ -110,12 +105,12 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			s.GhoUsed = new(uint256.Int).Sub(s.GhoUsed, swapInfo.GrossAmount)
 		}
 	} else {
-		s.CurrentExposure = new(uint256.Int).Add(s.CurrentExposure, uint256.MustFromBig(params.TokenAmountIn.Amount))
+		s.CurrentExposure = new(uint256.Int).Add(s.CurrentExposure, &params.TokenAmountIn.Amount)
 		s.GhoUsed = new(uint256.Int).Add(s.GhoUsed, swapInfo.GrossAmount)
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.CurrentExposure = new(uint256.Int).Set(s.CurrentExposure)
 	cloned.GhoUsed = new(uint256.Int).Set(s.GhoUsed)

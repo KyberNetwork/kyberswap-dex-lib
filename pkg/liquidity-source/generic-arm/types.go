@@ -1,8 +1,6 @@
 package genericarm
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -64,32 +62,32 @@ type PoolState struct {
 	HasBlockNumber         bool
 	Token0                 common.Address
 	Token1                 common.Address
-	TradeRate0             *big.Int
-	TradeRate1             *big.Int
-	PriceScale             *big.Int
-	WithdrawsQueued        *big.Int
-	WithdrawsClaimed       *big.Int
-	Reserve0               *big.Int
-	Reserve1               *big.Int
+	TradeRate0             *uint256.Int
+	TradeRate1             *uint256.Int
+	PriceScale             *uint256.Int
+	WithdrawsQueued        *uint256.Int
+	WithdrawsClaimed       *uint256.Int
+	Reserve0               *uint256.Int
+	Reserve1               *uint256.Int
 	LiquidityAsset         common.Address
 	LiquidityAssetDecimals uint8
 	// BaseAssets/BaseAssetReserves are only populated for ArmType Pricable4626, one entry per
 	// getBaseAssets() address (same order); entity.Pool.Tokens ends up [Token0, BaseAssets[i].Address...].
 	BaseAssets        []PoolStateBaseAsset
-	BaseAssetReserves []*big.Int
+	BaseAssetReserves []*uint256.Int
 }
 
-// PoolStateBaseAsset is the *big.Int counterpart of BaseAssetInfo used while fetching on-chain state.
+// PoolStateBaseAsset is the *uint256.Int counterpart of BaseAssetInfo used while fetching on-chain state.
 type PoolStateBaseAsset struct {
 	Address                   common.Address
 	Decimals                  uint8
 	PeggedToLiquidityAsset    bool
-	BuyPrice                  *big.Int
-	SellPrice                 *big.Int
-	BuyLiquidityRemaining     *big.Int
-	SellLiquidityRemaining    *big.Int
-	ConvertRateAssetsPerShare *big.Int
-	ConvertRateSharesPerAsset *big.Int
+	BuyPrice                  *uint256.Int
+	SellPrice                 *uint256.Int
+	BuyLiquidityRemaining     *uint256.Int
+	SellLiquidityRemaining    *uint256.Int
+	ConvertRateAssetsPerShare *uint256.Int
+	ConvertRateSharesPerAsset *uint256.Int
 }
 
 // BaseAssetConfig mirrors AbstractARM's public baseAssetConfigs(address) getter. Different AbstractARM
@@ -97,12 +95,12 @@ type PoolStateBaseAsset struct {
 // populated when the 9-field layout matches (fetchAssetAndState always fetches decimals separately via
 // a plain ERC20 decimals() call too, so this field isn't relied upon).
 type BaseAssetConfig struct {
-	BuyPrice               *big.Int
-	SellPrice              *big.Int
-	BuyLiquidityRemaining  *big.Int
-	SellLiquidityRemaining *big.Int
-	CrossPrice             *big.Int
-	PendingRedeemAssets    *big.Int
+	BuyPrice               *uint256.Int
+	SellPrice              *uint256.Int
+	BuyLiquidityRemaining  *uint256.Int
+	SellLiquidityRemaining *uint256.Int
+	CrossPrice             *uint256.Int
+	PendingRedeemAssets    *uint256.Int
 	PeggedToLiquidityAsset bool
 	BaseAssetDecimals      uint8
 	Adapter                common.Address

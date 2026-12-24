@@ -30,9 +30,9 @@ func decBig(s string) *big.Int { v, _ := new(big.Int).SetString(s, 10); return v
 // Ethereum agEUR transmuter, tx 0x4d103fff4e73fc78533cde4aa4fe2cce1da044b4fc4d9439d4f0fd997b2f1e02.
 func getPool() PoolSimulator {
 	return PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Tokens: []string{"0x1abaea1f7c830bd89acc67ec4af516284b1bc33c", "0x1a7e4e63778b4f12a199c062f3efdd288afcbce8"},
-		},
+		}},
 		Decimals: []uint8{6, 18},
 		Transmuter: TransmuterState{
 			TotalStablecoinIssued: setUInt("11600921906778307242249332"),
@@ -208,9 +208,9 @@ func getMintPool() PoolSimulator {
 // Tx on chain: 0xd1462167e4f79bdd69dcccdc9ff9c0b6fed665b2e44de993ebd8285fb0079411
 func getMintPoolUSD() PoolSimulator {
 	return PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Tokens: []string{"0xbeef01735c132ada46aa9aa4c54623caa92a64cb", "0x0000206329b97db379d5e1bf586bbdb969c63274"},
-		},
+		}},
 		Decimals: []uint8{18, 18},
 		Transmuter: TransmuterState{
 			TotalStablecoinIssued: setUInt("12394643135438408381545155"),
@@ -260,13 +260,13 @@ func getMintPoolUSD() PoolSimulator {
 // and 0x95922b141227ccc542727f9a1501c91dface2c14bd3d52b63807ef25266c0a59.
 func getParallelPool() PoolSimulator {
 	return PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Tokens: []string{
 				"0xd3DCe716f3eF535C5Ff8d041c1A41C3bd89b97aE", // scUSD
 				"0xA19ebd8f9114519bF947671021c01d152c3777E4", // ygami_scUSD
 				"0x08417cdb7F52a5021bB4eb6E0deAf3f295c3f182", // USDp
 			},
-		},
+		}},
 		Decimals: []uint8{6, 6, 18},
 		Transmuter: TransmuterState{
 			TotalStablecoinIssued: setUInt("493987443536936298347938"),
@@ -487,7 +487,7 @@ func TestCalcAmountOutChainPins(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := tc.pool()
-			res, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: &p}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: setUInt(tc.amountIn).ToBig()},
 				TokenOut:      tc.tokenOut,
 			})
@@ -529,7 +529,7 @@ func TestCalcAmountOut_InvalidTokensRejected(t *testing.T) {
 			var res *pool.CalcAmountOutResult
 			var err error
 			require.NotPanics(t, func() {
-				res, err = p.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err = testutil.LegacySim{IPoolSim: &p}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: setUInt("1000000000000000000").ToBig()},
 					TokenOut:      tc.tokenOut,
 				})
@@ -550,9 +550,9 @@ func TestCalcAmountOut_burn_zero_issuance_rejected(t *testing.T) {
 		usda = "0x0000206329b97db379d5e1bf586bbdb969c63274"
 	)
 	p := PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Tokens: []string{usdc, usda},
-		},
+		}},
 		Decimals: []uint8{6, 18},
 		Transmuter: TransmuterState{
 			// Values mirror the router-api snapshot of pool 0xd253b62108d1831aed298fc2434a5a8e4e418053:
@@ -596,7 +596,7 @@ func TestCalcAmountOut_burn_zero_issuance_rejected(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, setUInt("1372531"), amountOut)
 
-	res, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: &p}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usda, Amount: amountIn.ToBig()},
 		TokenOut:      usdc,
 	})
@@ -675,7 +675,7 @@ func susdeBurnParams(amount string) pool.CalcAmountOutParams {
 // pair straddles the MAX_BURN_FEE revert.
 func TestParallelizerBurnMatchesIncidentQuotes(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, susdeSimulator(t, false), map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: susdeSimulator(t, false)}, map[int]map[int]map[string]string{
 		1: {0: {
 			"1000000000000000000":    "791852803571686335",
 			"100000000000000000000":  "79185280357168633527",
@@ -693,17 +693,17 @@ func TestUpdateBalanceBurnExposureDrift(t *testing.T) {
 	t.Parallel()
 	sim := susdeSimulator(t, false)
 
-	first, err := sim.CalcAmountOut(susdeBurnParams("1000000000000000000000"))
+	first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(susdeBurnParams("1000000000000000000000"))
 	require.NoError(t, err)
 	require.Equal(t, "764886309417391092639", first.TokenAmountOut.Amount.String())
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: usdp, Amount: setUInt("1000000000000000000000").ToBig()},
 		TokenAmountOut: *first.TokenAmountOut,
 		Fee:            *first.Fee,
 	})
 
-	second, err := sim.CalcAmountOut(susdeBurnParams("1000000000000000000000"))
+	second, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(susdeBurnParams("1000000000000000000000"))
 	require.NoError(t, err)
 	assert.Equal(t, "451967935245755696701", second.TokenAmountOut.Amount.String(),
 		"post-burn quote must match on-chain quoteIn after normalizedStables drift")
@@ -713,7 +713,7 @@ func TestUpdateBalanceBurnExposureDrift(t *testing.T) {
 // Pins are anvil fork quoteIn with isMintLive=1 at block 26589900.
 func TestMintExactInputCeilRounding(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, susdeSimulator(t, true), map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: susdeSimulator(t, true)}, map[int]map[int]map[string]string{
 		0: {1: {
 			"1565791266346117018238684": "1975414362896879275556032",
 			"1578791266346117018238684": "1978201273095188839835914",
@@ -737,7 +737,7 @@ func TestZeroIssuanceMintEarlyReturn(t *testing.T) {
 	collat.StablecoinsFromCollateral = uint256.NewInt(0)
 	sim.Transmuter.Collaterals[susde] = collat
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: susde, Amount: setUInt("1000000000000000000").ToBig()},
 		TokenOut:      usdp,
 	})
@@ -788,7 +788,7 @@ func forkNormalizerSimulator(t *testing.T) *PoolSimulator {
 
 func TestNormalizerQuotePinsWithNonBase27Normalizer(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, forkNormalizerSimulator(t), map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: forkNormalizerSimulator(t)}, map[int]map[int]map[string]string{
 		0: {1: { // mint sUSDe -> USDp, quoteIn pins
 			"1":                        "1",
 			"1000000000000000000":      "1261969320000000000",
@@ -825,12 +825,12 @@ func TestNormalizerUpdateBalanceNormalizerDeltas(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sim := forkNormalizerSimulator(t)
-			quote, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			quote, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(1e18)},
 				TokenOut:      tc.out,
 			})
 			require.NoError(t, err)
-			sim.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 				TokenAmountIn:  pool.TokenAmount{Token: tc.in, Amount: big.NewInt(1e18)},
 				TokenAmountOut: *quote.TokenAmountOut,
 			})
@@ -856,13 +856,13 @@ func TestNormalizerBurnBoundariesWithNormalizer(t *testing.T) {
 	collat.Fees.YFeeBurn = []*uint256.Int{uint256.NewInt(500_000)}
 	sim.Transmuter.Collaterals[susde] = collat
 	// floor(amountIn * 10/7) == ts.normalizedStables -> CannotBurnAllStableIssued on-chain
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdp, Amount: decBig(forkTotalIssued)},
 		TokenOut:      susde,
 	})
 	require.ErrorIs(t, err, ErrCannotBurnAllStableIssued)
 	// floor(amountIn * 10/7) > collat.normalizedStables (but < ts) -> per-collateral underflow
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdp, Amount: decBig("24306134215108595285162")},
 		TokenOut:      susde,
 	})
@@ -934,12 +934,12 @@ func TestBurnAllIssuedGuardPerFamily(t *testing.T) {
 		TokenOut:      trackedCollat,
 	}
 	angle := newTrackedSim(t, trackedState(true))
-	out, err := angle.CalcAmountOut(burn)
+	out, err := testutil.LegacySim{IPoolSim: angle}.CalcAmountOut(burn)
 	require.NoError(t, err)
 	require.Equal(t, "100000000000000000000", out.TokenAmountOut.Amount.String())
 
 	parallel := newTrackedSim(t, trackedState(false))
-	_, err = parallel.CalcAmountOut(burn)
+	_, err = testutil.LegacySim{IPoolSim: parallel}.CalcAmountOut(burn)
 	require.ErrorIs(t, err, ErrCannotBurnAllStableIssued)
 }
 
@@ -962,11 +962,11 @@ func TestMintCapFormulaPerFamily(t *testing.T) {
 		return newTrackedSim(t, ts)
 	}
 	// Angle: 51 + floor(100*2e27/1e27) = 251 <= 251 -> accepted.
-	out, err := setup(true).CalcAmountOut(mint)
+	out, err := testutil.LegacySim{IPoolSim: setup(true)}.CalcAmountOut(mint)
 	require.NoError(t, err)
 	require.Equal(t, "51", out.TokenAmountOut.Amount.String())
 	// Parallel: (100 + ceil(51/2)) * 2 = 252 > 251 -> rejected.
-	_, err = setup(false).CalcAmountOut(mint)
+	_, err = testutil.LegacySim{IPoolSim: setup(false)}.CalcAmountOut(mint)
 	require.ErrorIs(t, err, ErrInvalidSwap)
 
 	// Live arb/base Angle deployments carry cap 0: every mint reverts InvalidSwap on-chain.
@@ -974,7 +974,7 @@ func TestMintCapFormulaPerFamily(t *testing.T) {
 	zc := zeroCap.Collaterals[trackedCollat]
 	zc.StablecoinCap = uint256.NewInt(0)
 	zeroCap.Collaterals[trackedCollat] = zc
-	_, err = newTrackedSim(t, zeroCap).CalcAmountOut(mint)
+	_, err = testutil.LegacySim{IPoolSim: newTrackedSim(t, zeroCap)}.CalcAmountOut(mint)
 	require.ErrorIs(t, err, ErrInvalidSwap)
 }
 
@@ -987,12 +987,12 @@ func TestWhitelistedBurnRejected(t *testing.T) {
 	collat.OnlyWhitelisted = true
 	ts.Collaterals[trackedCollat] = collat
 	sim := newTrackedSim(t, ts)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedStable, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedCollat,
 	})
 	require.ErrorIs(t, err, ErrNotWhitelisted)
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedStable,
 	})
@@ -1020,7 +1020,7 @@ func TestLegacyExposureUsesPerCollateralIssuance(t *testing.T) {
 		YFeeBurn: []*uint256.Int{uint256.NewInt(500_000), uint256.NewInt(500_000), uint256.NewInt(999_000_000)},
 	}
 	ts.Collaterals[trackedCollat] = collat
-	_, err := newTrackedSim(t, ts).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: newTrackedSim(t, ts)}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedStable, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedCollat,
 	})
@@ -1035,7 +1035,7 @@ func TestLegacyUpdateBalanceKeepsNormalizedField(t *testing.T) {
 	ts.Normalizer, ts.NormalizedStables = nil, nil
 	sim := newTrackedSim(t, ts)
 	before := sim.Transmuter.Collaterals[trackedCollat].NormalizedStables.Dec()
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: trackedStable, Amount: big.NewInt(1e18)},
 		TokenAmountOut: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
 	})
@@ -1076,23 +1076,23 @@ func TestPythStalenessAndPrice(t *testing.T) {
 	}
 	sim := newTrackedSim(t, ts)
 	sim.quoteAt = publishTime + 60
-	_, err := sim.CalcAmountOut(mint)
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(mint)
 	require.NoError(t, err)
 	sim.quoteAt = publishTime + 61
-	_, err = sim.CalcAmountOut(mint)
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(mint)
 	require.ErrorIs(t, err, ErrStalePrice)
 	sim.quoteAt = publishTime - 60 // future publishTime within stalePeriod passes (absolute diff)
-	_, err = sim.CalcAmountOut(mint)
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(mint)
 	require.NoError(t, err)
 	sim.quoteAt = publishTime - 61 // future publishTime beyond stalePeriod is stale too
-	_, err = sim.CalcAmountOut(mint)
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(mint)
 	require.ErrorIs(t, err, ErrStalePrice)
 
 	collat.Config.OracleFeed.Pyth.PythState[0].Price = uint256.NewInt(0)
 	ts.Collaterals[trackedCollat] = collat
 	sim = newTrackedSim(t, ts)
 	sim.quoteAt = publishTime
-	_, err = sim.CalcAmountOut(mint)
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(mint)
 	require.ErrorIs(t, err, ErrInvalidRate)
 }
 
@@ -1111,7 +1111,7 @@ func TestBurnAboveIssuanceAcrossBreakpointRejected(t *testing.T) {
 	collat.Fees.XFeeBurn = []*uint256.Int{uint256.NewInt(1_000_000_000), uint256.NewInt(50_000_000)}
 	collat.Fees.YFeeBurn = []*uint256.Int{uint256.NewInt(0), uint256.NewInt(10_000_000)}
 	ts.Collaterals[trackedCollat] = collat
-	_, err := newTrackedSim(t, ts).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: newTrackedSim(t, ts)}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedStable, Amount: decBig("100000000000000000001")},
 		TokenOut:      trackedCollat,
 	})
@@ -1135,13 +1135,13 @@ func TestLegacyChecksUsePerCollateralIssuance(t *testing.T) {
 	}
 	e18 := func(n int64) *big.Int { return new(big.Int).Mul(big.NewInt(n), big.NewInt(1e18)) }
 	// Burning above the collateral's issuance underflows on chain.
-	_, err := build().CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: build()}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedStable, Amount: e18(101)},
 		TokenOut:      trackedCollat,
 	})
 	require.ErrorIs(t, err, ErrInsufficientStablecoinIssued)
 	// 100 issued + 40 minted <= cap 150: the chain accepts it.
-	_, err = build().CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: build()}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: e18(40)},
 		TokenOut:      trackedStable,
 	})
@@ -1170,8 +1170,8 @@ func TestCloneStateUpdateBalanceLeavesOriginal(t *testing.T) {
 		}
 		for _, order := range [][2]pool.UpdateBalanceParams{{mint, burn}, {burn, mint}} {
 			clone := sim.CloneState().(*PoolSimulator)
-			clone.UpdateBalance(order[0])
-			clone.UpdateBalance(order[1])
+			testutil.LegacySim{IPoolSim: clone}.UpdateBalance(order[0])
+			testutil.LegacySim{IPoolSim: clone}.UpdateBalance(order[1])
 			after, err := json.Marshal(sim.Transmuter)
 			require.NoError(t, err)
 			require.JSONEq(t, string(before), string(after), "legacy=%v", legacy)
@@ -1189,12 +1189,12 @@ const (
 
 func staleQuoteParams() (mint, burn pool.CalcAmountOutParams) {
 	return pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: staleScUSD, Amount: uint256.NewInt(1e6).ToBig()},
-		TokenOut:      staleUSDp,
-	}, pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: staleUSDp, Amount: uint256.NewInt(1e18).ToBig()},
-		TokenOut:      staleScUSD,
-	}
+			TokenAmountIn: pool.TokenAmount{Token: staleScUSD, Amount: uint256.NewInt(1e6).ToBig()},
+			TokenOut:      staleUSDp,
+		}, pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: staleUSDp, Amount: uint256.NewInt(1e18).ToBig()},
+			TokenOut:      staleScUSD,
+		}
 }
 
 // LibOracle.readChainlinkFeed reverts when block.timestamp - updatedAt > stalePeriod (strictly
@@ -1220,7 +1220,7 @@ func TestChainlinkStalenessBoundary(t *testing.T) {
 			sim := base
 			sim.quoteAt = tc.quoteAt
 			for _, params := range []pool.CalcAmountOutParams{mint, burn} {
-				out, err := sim.CalcAmountOut(params)
+				out, err := testutil.LegacySim{IPoolSim: &sim}.CalcAmountOut(params)
 				if tc.stale {
 					require.ErrorIs(t, err, ErrInvalidChainlinkRate)
 				} else {
@@ -1243,7 +1243,7 @@ func TestChainlinkNonPositiveAnswer(t *testing.T) {
 
 	mint, burn := staleQuoteParams()
 	for _, params := range []pool.CalcAmountOutParams{mint, burn} {
-		_, err := sim.CalcAmountOut(params)
+		_, err := testutil.LegacySim{IPoolSim: &sim}.CalcAmountOut(params)
 		require.ErrorIs(t, err, ErrInvalidChainlinkRate)
 	}
 }
@@ -1272,13 +1272,13 @@ func TestFactoryQuoteTimeStaleness(t *testing.T) {
 	}
 	mint, _ := staleQuoteParams()
 
-	indexed, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: ep})
+	indexed, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
 	out, err := testutil.QuoteOut(indexed, mint)
 	require.NoError(t, err)
 	require.Positive(t, out.TokenAmountOut.Amount.Sign())
 
-	routing, err := pool.Factory(DexType)(pool.FactoryParams{
+	routing, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{
 		EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: true},
 	})
 	require.NoError(t, err)
@@ -1286,22 +1286,20 @@ func TestFactoryQuoteTimeStaleness(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidChainlinkRate)
 
 	ep.Timestamp = 0
-	noSnapshot, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: ep})
+	noSnapshot, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
 	_, err = testutil.QuoteOut(noSnapshot, mint)
 	require.ErrorIs(t, err, ErrInvalidChainlinkRate)
 }
 
-// The quote result is built from one backing struct (calcAmountOutBacking + big256.ToBigBacked),
-// so a quote spends a fixed, small allocation budget instead of one heap object per big.Int and
-// TokenAmount. The budget pins the one-allocation result; it fails if the result regresses to
-// per-field allocation.
+// A quote spends a fixed, small allocation budget: it fails if the result or the math regresses
+// to per-field allocation.
 func TestCalcAmountOutResultAllocation(t *testing.T) {
 	sim := newTrackedSim(t, trackedState(true))
-	params := pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
+	params := pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: trackedCollat, Amount: *uint256.NewInt(1e18)},
 		TokenOut:      trackedStable,
 	}
-	allocs := testing.AllocsPerRun(200, func() { _, _ = sim.CalcAmountOut(params) })
+	allocs := testing.AllocsPerRun(200, func() { _, _ = sim.CalcAmtOut(params) })
 	require.LessOrEqual(t, allocs, float64(7))
 }

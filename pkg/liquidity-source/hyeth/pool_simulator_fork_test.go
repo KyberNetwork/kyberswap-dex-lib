@@ -50,7 +50,7 @@ func TestUpdateBalanceFollowsTheChain(t *testing.T) {
 			res, err := quote(s, tc.in, tc.out, amt)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, res.TokenAmountOut.Amount.String())
-			s.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+			s.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 
 			var want Extra
 			require.NoError(t, json.Unmarshal([]byte(tc.to), &want))

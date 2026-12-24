@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -12,9 +10,9 @@ type Extra struct {
 	IsPaused bool `json:"isPaused"`
 
 	// Token supplies
-	IUSDSupply       *big.Int `json:"iusdSupply"`       // Total iUSD supply
-	SIUSDTotalAssets *big.Int `json:"siusdTotalAssets"` // siUSD vault total assets (iUSD backing)
-	SIUSDSupply      *big.Int `json:"siusdSupply"`      // Total siUSD shares
+	IUSDSupply       *uint256.Int `json:"iusdSupply"`       // Total iUSD supply
+	SIUSDTotalAssets *uint256.Int `json:"siusdTotalAssets"` // siUSD vault total assets (iUSD backing)
+	SIUSDSupply      *uint256.Int `json:"siusdSupply"`      // Total siUSD shares
 
 	// liUSD bucket data - each bucket has its own exchange rate
 	LIUSDBuckets []bucket `json:"liusdBuckets"`

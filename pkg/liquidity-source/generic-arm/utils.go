@@ -2,7 +2,6 @@ package genericarm
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -12,27 +11,20 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-// uint256FromBigOrNil converts a *big.Int to *uint256.Int, returning nil when v is nil. Used for
+// uint256FromBigOrNil converts a *uint256.Int to *uint256.Int, returning nil when v is nil. Used for
 // fields that are only populated for some ArmType values.
-func uint256FromBigOrNil(v *big.Int) *uint256.Int {
-	if v == nil {
-		return nil
-	}
-	return uint256.MustFromBig(v)
-}
-
 // buildExtra converts fetched on-chain state into the persisted Extra, shared by the pool lister and
 // tracker so the two never drift on which fields are nil-safe for a given ArmType.
 func buildExtra(poolState *PoolState, armCfg ArmCfg) Extra {
 	return Extra{
-		TradeRate0:             uint256FromBigOrNil(poolState.TradeRate0),
-		TradeRate1:             uint256FromBigOrNil(poolState.TradeRate1),
-		PriceScale:             uint256FromBigOrNil(poolState.PriceScale),
-		WithdrawsQueued:        uint256FromBigOrNil(poolState.WithdrawsQueued),
-		WithdrawsClaimed:       uint256FromBigOrNil(poolState.WithdrawsClaimed),
+		TradeRate0:             poolState.TradeRate0,
+		TradeRate1:             poolState.TradeRate1,
+		PriceScale:             poolState.PriceScale,
+		WithdrawsQueued:        poolState.WithdrawsQueued,
+		WithdrawsClaimed:       poolState.WithdrawsClaimed,
 		LiquidityAsset:         poolState.LiquidityAsset,
 		LiquidityAssetDecimals: poolState.LiquidityAssetDecimals,
 		SwapTypes:              armCfg.SwapType,
@@ -52,12 +44,12 @@ func toBaseAssetInfos(baseAssets []PoolStateBaseAsset) []BaseAssetInfo {
 		out[i] = BaseAssetInfo{
 			Decimals:                  ba.Decimals,
 			PeggedToLiquidityAsset:    ba.PeggedToLiquidityAsset,
-			BuyPrice:                  uint256FromBigOrNil(ba.BuyPrice),
-			SellPrice:                 uint256FromBigOrNil(ba.SellPrice),
-			BuyLiquidityRemaining:     uint256FromBigOrNil(ba.BuyLiquidityRemaining),
-			SellLiquidityRemaining:    uint256FromBigOrNil(ba.SellLiquidityRemaining),
-			ConvertRateAssetsPerShare: uint256FromBigOrNil(ba.ConvertRateAssetsPerShare),
-			ConvertRateSharesPerAsset: uint256FromBigOrNil(ba.ConvertRateSharesPerAsset),
+			BuyPrice:                  ba.BuyPrice,
+			SellPrice:                 ba.SellPrice,
+			BuyLiquidityRemaining:     ba.BuyLiquidityRemaining,
+			SellLiquidityRemaining:    ba.SellLiquidityRemaining,
+			ConvertRateAssetsPerShare: ba.ConvertRateAssetsPerShare,
+			ConvertRateSharesPerAsset: ba.ConvertRateSharesPerAsset,
 		}
 	}
 	return out
@@ -90,7 +82,7 @@ func buildTokensAndReserves(poolState *PoolState, armCfg ArmCfg) ([]*entity.Pool
 
 func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, armAddr string, armCfg ArmCfg) (*PoolState, error) {
 	var poolState PoolState
-	var withdrawsQueued, withdrawsClaimed, withdrawsQueuedShares, withdrawsClaimedShares *big.Int
+	var withdrawsQueued, withdrawsClaimed, withdrawsQueuedShares, withdrawsClaimedShares *uint256.Int
 
 	calls := ethrpcClient.NewRequest().SetContext(ctx)
 
@@ -223,7 +215,7 @@ func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, armAdd
 			}).Errorf("failed to initPool: getBaseAssets returned no base asset")
 			return nil, ErrFailedToFetchPoolState
 		}
-		poolState.PriceScale = bignumber.NewBig(priceScale4626)
+		poolState.PriceScale = big256.New(priceScale4626)
 		poolState.BaseAssets = make([]PoolStateBaseAsset, len(baseAssetAddrs))
 		for i, addr := range baseAssetAddrs {
 			poolState.BaseAssets[i].Address = addr
@@ -301,7 +293,7 @@ func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, armAdd
 			Method: "decimals",
 		}, []any{&poolState.LiquidityAssetDecimals})
 
-		poolState.BaseAssetReserves = make([]*big.Int, len(poolState.BaseAssets))
+		poolState.BaseAssetReserves = make([]*uint256.Int, len(poolState.BaseAssets))
 		for i := range poolState.BaseAssets {
 			baseAssetAddr := poolState.BaseAssets[i].Address
 			addBalanceRequired("balanceOf(baseAsset)")
@@ -381,8 +373,8 @@ func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, armAdd
 			continue
 		}
 		hasRateCalls = true
-		refShares := bignumber.TenPowInt(ba.Decimals)
-		refAssets := bignumber.TenPowInt(poolState.LiquidityAssetDecimals)
+		refShares := big256.TenPow(ba.Decimals)
+		refAssets := big256.TenPow(poolState.LiquidityAssetDecimals)
 		rateCalls.AddCall(&ethrpc.Call{
 			ABI:    lidoArmABI,
 			Target: baseAssetConfigs[i].Adapter.Hex(),

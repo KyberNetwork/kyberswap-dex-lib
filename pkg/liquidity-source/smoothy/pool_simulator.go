@@ -1,24 +1,20 @@
 package smoothy
 
 import (
-	"math/big"
 	"slices"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 }
 
@@ -27,21 +23,18 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(ep.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(pt *entity.PoolToken, _ int) string { return pt.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:   sim,
 		Extra: extra,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn := params.TokenAmountIn.Token
 	tokenOut := params.TokenOut
 
@@ -50,24 +43,20 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	amountIn := params.TokenAmountIn.Amount
-	if amountIn == nil || amountIn.Sign() <= 0 {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrZeroSwap
 	}
 
-	swapInfo, err := p.getSwapAmount(inIdx, outIdx, number.SetFromBig(amountIn))
+	swapInfo, err := p.getSwapAmount(inIdx, outIdx, amountIn.Clone())
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: swapInfo.amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: swapInfo.fee.ToBig(),
+			Amount: *swapInfo.amountOut,
 		},
 		SwapInfo: swapInfo,
 		Gas:      defaultGas,
@@ -126,7 +115,6 @@ func (p *PoolSimulator) getSwapAmount(idxIn, idxOut int, amountIn *uint256.Int) 
 		amountIn:  amountIn,
 		amountOut: bTokenOutAmount,
 		adminFee:  adminFee,
-		fee:       fee,
 	}, nil
 }
 
@@ -323,23 +311,16 @@ func (p *PoolSimulator) log(x *uint256.Int) (*uint256.Int, error) {
 		return p.logApprox(x)
 	}
 
-	xx := new(big.Int).Lsh(x.ToBig(), 64)
-	xx.Div(xx, u256.BONE.ToBig())
+	xx := new(uint256.Int).Lsh(x, 64) // x < BONE<<63, so the shift fits
+	xx.Div(xx, u256.BONE)
 
 	yy, err := p.lg2(xx)
 	if err != nil {
 		return nil, err
 	}
 
-	result := new(big.Int).Mul(yy, ln2Multiplier.ToBig())
-	result.Rsh(result, 64)
-
-	y, overflow := uint256.FromBig(result)
-	if overflow {
-		return nil, number.ErrOverflow
-	}
-
-	return y, nil
+	result := yy.Mul(yy, ln2Multiplier) // yy < 2^71
+	return result.Rsh(result, 64), nil
 }
 
 func (p *PoolSimulator) logApprox(x *uint256.Int) (*uint256.Int, error) {
@@ -379,16 +360,16 @@ func (p *PoolSimulator) logApprox(x *uint256.Int) (*uint256.Int, error) {
 	return result, nil
 }
 
-func (p *PoolSimulator) lg2(x *big.Int) (*big.Int, error) {
-	if x.Sign() <= 0 {
+func (p *PoolSimulator) lg2(x *uint256.Int) (*uint256.Int, error) {
+	if x.IsZero() {
 		return nil, ErrLg2XMustBePositive
 	}
 
 	msb := int64(0)
-	xc := new(big.Int).Set(x)
-	temp := new(big.Int)
+	xc := new(uint256.Int).Set(x)
+	temp := new(uint256.Int)
 
-	temp.SetString("10000000000000000", 16)
+	temp.Lsh(u256.U1, 64)
 	if xc.Cmp(temp) >= 0 {
 		xc.Rsh(xc, 64)
 		msb += 64
@@ -429,10 +410,10 @@ func (p *PoolSimulator) lg2(x *big.Int) (*big.Int, error) {
 		msb += 1
 	}
 
-	res := big.NewInt(msb - 64)
+	res := uint256.NewInt(uint64(msb - 64)) // msb >= 64: log only calls this for x > BONE
 	res.Lsh(res, 64)
 
-	ux := new(big.Int).Set(x)
+	ux := new(uint256.Int).Set(x)
 	shiftAmount := 127 - msb
 	if shiftAmount > 0 {
 		ux.Lsh(ux, uint(shiftAmount))
@@ -440,19 +421,19 @@ func (p *PoolSimulator) lg2(x *big.Int) (*big.Int, error) {
 		ux.Rsh(ux, uint(-shiftAmount))
 	}
 
-	bit := new(big.Int).SetUint64(0x8000000000000000)
-	stopBit := new(big.Int).SetUint64(0x80000000000)
-	val127 := big.NewInt(127)
+	bit := uint256.NewInt(0x8000000000000000)
+	stopBit := uint256.NewInt(0x80000000000)
+	val127 := uint256.NewInt(127)
 
 	for bit.Cmp(stopBit) > 0 {
 		ux.Mul(ux, ux)
 
-		b := new(big.Int).Rsh(ux, 255)
+		b := new(uint256.Int).Rsh(ux, 255)
 
-		shift := new(big.Int).Add(val127, b)
+		shift := new(uint256.Int).Add(val127, b)
 		ux.Rsh(ux, uint(shift.Uint64()))
 
-		if b.Sign() > 0 {
+		if !b.IsZero() {
 			temp.Mul(bit, b)
 			res.Add(res, temp)
 		}
@@ -463,7 +444,7 @@ func (p *PoolSimulator) lg2(x *big.Int) (*big.Int, error) {
 	return res, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(*SwapInfo)
 	if !ok {
 		return
@@ -488,7 +469,7 @@ func (p *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return Meta{BlockNumber: p.Info.BlockNumber}
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.TokenInfos = slices.Clone(p.TokenInfos)
 	for i := range cloned.TokenInfos {

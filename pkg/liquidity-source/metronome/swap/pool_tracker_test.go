@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -145,11 +147,11 @@ func TestUpdateBalance_MatchesRealSequentialSwap(t *testing.T) {
 	// Now confirm our own UpdateBalance reproduces the exact same delta.
 	sim := newTestPoolSimulator(t)
 	before := new(uint256.Int).Set(sim.Extra.Tokens[msUSD].TotalSupply)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: msETH, Amount: fixtureAmountIn.ToBig()},
 		TokenAmountOut: pool.TokenAmount{Token: msUSD, Amount: fixtureNetOut.ToBig()},
 		Fee:            pool.TokenAmount{Token: msUSD, Amount: fixtureFee.ToBig()},
-		SwapInfo:       pool.FeeSwapInfo{Fee: &pool.TokenAmount{Token: msUSD, Amount: fixtureFee.ToBig()}},
+		SwapInfo:       SwapInfo{Fee: *fixtureFee},
 	})
 	simDelta := new(uint256.Int).Sub(sim.Extra.Tokens[msUSD].TotalSupply, before)
 	require.Equal(t, observedDelta.String(), simDelta.String())

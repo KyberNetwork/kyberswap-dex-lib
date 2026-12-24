@@ -37,3 +37,8 @@ type Extra struct {
 	// Value is FeeProvider.swapFees(tokenIn, tokenOut), 1e18-scaled fraction (e.g. 45bps == 4500000000000000).
 	SwapFeesBps map[string]*uint256.Int `json:"b"`
 }
+
+// SwapInfo carries the fee UpdateState adds back to the output token's supply.
+type SwapInfo struct {
+	Fee uint256.Int `json:"-"`
+}

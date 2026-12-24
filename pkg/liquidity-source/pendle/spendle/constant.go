@@ -3,7 +3,7 @@ package spendle
 import (
 	"errors"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -16,5 +16,5 @@ const (
 var (
 	ErrInvalidAmount = errors.New("invalid amount")
 
-	POne = bignumber.TenPowInt(18)
+	POne = big256.BONE
 )

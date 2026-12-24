@@ -135,7 +135,7 @@ func TestCalcAmountIn(t *testing.T) {
 			sim, err := NewPoolSimulator(tc.pool)
 			assert.NoError(t, err)
 			tokenOut := lo.Ternary(tc.tokenIn == t0, t1, t0)
-			res, err := sim.CalcAmountIn(poolPkg.CalcAmountInParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(poolPkg.CalcAmountInParams{
 				TokenAmountOut: poolPkg.TokenAmount{Token: tokenOut, Amount: bignumber.NewBig(tc.out)},
 				TokenIn:        tc.tokenIn,
 			})
