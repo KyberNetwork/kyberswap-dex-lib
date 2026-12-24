@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -147,8 +148,8 @@ func (t *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 		staticFeeParamsResp   staticFeeParamsResp
 		variableFeeParamsResp variableFeeParamsResp
 		reserves              reserves
-		activeBinID           *big.Int
-		priceX128             *big.Int
+		activeBinID           uint32
+		priceX128             *uint256.Int
 		blockNumberBI         *big.Int
 	)
 
@@ -182,21 +183,8 @@ func (t *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 	}
 
 	// params
-	staticFeeParams := staticFeeParams{
-		BaseFactor:               staticFeeParamsResp.BaseFactor,
-		FilterPeriod:             staticFeeParamsResp.FilterPeriod,
-		DecayPeriod:              staticFeeParamsResp.DecayPeriod,
-		ReductionFactor:          staticFeeParamsResp.ReductionFactor,
-		VariableFeeControl:       uint32(staticFeeParamsResp.VariableFeeControl.Uint64()),
-		ProtocolShare:            staticFeeParamsResp.ProtocolShare,
-		MaxVolatilityAccumulator: uint32(staticFeeParamsResp.MaxVolatilityAccumulator.Uint64()),
-	}
-	variableFeeParams := variableFeeParams{
-		VolatilityAccumulator: uint32(variableFeeParamsResp.VolatilityAccumulator.Uint64()),
-		VolatilityReference:   uint32(variableFeeParamsResp.VolatilityReference.Uint64()),
-		IdReference:           uint32(variableFeeParamsResp.IdReference.Uint64()),
-		TimeOfLastUpdate:      variableFeeParamsResp.TimeOfLastUpdate.Uint64(),
-	}
+	staticFeeParams := staticFeeParams(staticFeeParamsResp)
+	variableFeeParams := variableFeeParams(variableFeeParamsResp)
 
 	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumberBI).AddCall(&ethrpc.Call{
 		ABI:    pairABI,
@@ -213,7 +201,7 @@ func (t *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 		StaticFeeParams:   staticFeeParams,
 		VariableFeeParams: variableFeeParams,
 		Reserves:          reserves,
-		ActiveBinID:       uint32(activeBinID.Uint64()),
+		ActiveBinID:       activeBinID,
 		BinStep:           binStep,
 	}, nil
 }
@@ -618,22 +606,22 @@ func (t *PoolTracker) fetchAllBins(ctx context.Context, p *entity.Pool, binsFrom
 func (t *PoolTracker) validateBins(ctx context.Context, p *entity.Pool, bins []Bin) error {
 	l := log.Ctx(ctx).With().Str("address", p.Address).Str("exchange", p.Exchange).Logger()
 
-	binsReserveX := lo.Reduce(bins, func(agg *big.Int, item Bin, _ int) *big.Int {
+	binsReserveX := lo.Reduce(bins, func(agg *uint256.Int, item Bin, _ int) *uint256.Int {
 		return agg.Add(agg, item.ReserveX)
-	}, new(big.Int))
+	}, new(uint256.Int))
 
-	binsReserveY := lo.Reduce(bins, func(agg *big.Int, item Bin, _ int) *big.Int {
+	binsReserveY := lo.Reduce(bins, func(agg *uint256.Int, item Bin, _ int) *uint256.Int {
 		return agg.Add(agg, item.ReserveY)
-	}, new(big.Int))
+	}, new(uint256.Int))
 
-	reserveX, ok := new(big.Int).SetString(p.Reserves[0], 10)
-	if !ok {
+	reserveX, err := uint256.FromDecimal(p.Reserves[0])
+	if err != nil {
 		l.Err(ErrInvalidReserve).Msg("can not parse reserve X")
 		return ErrInvalidReserve
 	}
 
-	reserveY, ok := new(big.Int).SetString(p.Reserves[1], 10)
-	if !ok {
+	reserveY, err := uint256.FromDecimal(p.Reserves[1])
+	if err != nil {
 		l.Err(ErrInvalidReserve).Msg("can not parse reserve Y")
 		return ErrInvalidReserve
 	}
@@ -685,7 +673,7 @@ func (t *PoolTracker) queryRPCBinsByChunk(ctx context.Context, poolAddress strin
 			ABI:    pairABI,
 			Target: poolAddress,
 			Method: pairMethodGetBin,
-			Params: []any{big.NewInt(int64(binID))},
+			Params: []any{binID},
 		}, []any{&bins[idx]})
 	}
 	if _, err := req.Aggregate(); err != nil {
@@ -843,7 +831,7 @@ func (t *PoolTracker) binIDsFromLogs(l zerolog.Logger, logs []ethtypes.Log) ([]u
 
 func filterEmptyAndSortBins(bins []Bin) []Bin {
 	b := lo.Filter(bins, func(item Bin, _ int) bool {
-		return item.ReserveX.Sign() > 0 || item.ReserveY.Sign() > 0
+		return !item.ReserveX.IsZero() || !item.ReserveY.IsZero()
 	})
 	sort.Slice(b, func(i, j int) bool {
 		return b[i].ID < b[j].ID
@@ -861,5 +849,5 @@ func withActiveBin(bins []Bin, activeID uint32) []Bin {
 	if found {
 		return bins
 	}
-	return slices.Insert(slices.Clip(bins), i, Bin{ID: activeID, ReserveX: new(big.Int), ReserveY: new(big.Int)})
+	return slices.Insert(slices.Clip(bins), i, Bin{ID: activeID, ReserveX: new(uint256.Int), ReserveY: new(uint256.Int)})
 }
