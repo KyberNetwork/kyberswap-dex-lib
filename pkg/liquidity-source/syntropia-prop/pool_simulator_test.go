@@ -111,7 +111,7 @@ func TestPoolSimulator_MetaInfoAndLimit(t *testing.T) {
 	simulator := fixtureSimulator(t)
 	require.Equal(t, pool.MetaInfo{ApprovalAddress: testPool, BlockNumber: 62603623},
 		simulator.GetMetaInfo(testWETH, testUSDC))
-	require.Equal(t, map[string]*big.Int{testWETH: fixtureBalanceWETH, testUSDC: fixtureBalanceUSDC},
+	require.Equal(t, map[string]*big.Int{testWETH: fixtureBalanceWETH.ToBig(), testUSDC: fixtureBalanceUSDC.ToBig()},
 		simulator.CalculateLimit())
 }
 
