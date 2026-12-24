@@ -1,7 +1,7 @@
 package wombatstable
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -25,10 +25,10 @@ type Gas struct {
 }
 
 type Extra struct {
-	Amp             *big.Int             `json:"amp"`
-	Fee1e18         *big.Int             `json:"fee1e18"`
-	LpTokenBalances map[string]*big.Int  `json:"lpTokenBalances"`
-	TokenInfo       map[string]tokenInfo `json:"tokenInfo"`
+	Amp             *uint256.Int            `json:"amp"`
+	Fee1e18         *uint256.Int            `json:"fee1e18"`
+	LpTokenBalances map[string]*uint256.Int `json:"lpTokenBalances"`
+	TokenInfo       map[string]tokenInfo    `json:"tokenInfo"`
 }
 
 type StaticExtra struct {
@@ -45,9 +45,9 @@ type tokenInfo struct {
 type poolData struct {
 	Tokens          []*entity.PoolToken
 	PoolReserves    entity.PoolReserves
-	Amp             *big.Int
-	Fee1e18         *big.Int
-	LpTokenBalances map[string]*big.Int
+	Amp             *uint256.Int
+	Fee1e18         *uint256.Int
+	LpTokenBalances map[string]*uint256.Int
 }
 
 // rpc
@@ -57,9 +57,9 @@ type poolDataResp struct {
 		Pool           common.Address
 		PoolType       string
 		LpTokens       []common.Hash
-		MintedLPTokens []*big.Int
+		MintedLPTokens []*uint256.Int
 		ListedTokens   []common.Hash
-		Reserves       []*big.Int
+		Reserves       []*uint256.Int
 		PoolParams     []byte
 	}
 }

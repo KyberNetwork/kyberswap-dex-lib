@@ -2,8 +2,9 @@ package cpmm
 
 import (
 	"encoding/hex"
-	"math/big"
 	"strings"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -25,16 +26,16 @@ func (b *bytes32) unwrapToken() string {
 }
 
 type StaticExtra struct {
-	Weights          []*big.Int `json:"weights"`
-	PoolTokenNumber  uint       `json:"poolTokenNumber"`
-	NativeTokenIndex int        `json:"nativeTokenIndex"`
-	Vault            string     `json:"vault"`
+	Weights          []*uint256.Int `json:"weights"`
+	PoolTokenNumber  uint           `json:"poolTokenNumber"`
+	NativeTokenIndex int            `json:"nativeTokenIndex"`
+	Vault            string         `json:"vault"`
 }
 
 type Extra struct {
 	ChainID       valueobject.ChainID `json:"chainId"`
 	Fee1e9        uint32              `json:"fee1e9"`
-	FeeMultiplier *big.Int            `json:"feeMultiplier"`
+	FeeMultiplier *uint256.Int        `json:"feeMultiplier"`
 }
 
 type Meta struct {
@@ -53,7 +54,7 @@ type SwapInfo struct {
 
 type velocoreExecuteResult struct {
 	Tokens                 []string
-	R                      []*big.Int
-	FeeMultiplier          *big.Int
+	R                      []uint256.Int
+	FeeMultiplier          uint256.Int
 	IsFeeMultiplierUpdated bool
 }

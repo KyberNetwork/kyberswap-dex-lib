@@ -2,16 +2,14 @@ package wombatstable
 
 import (
 	"errors"
-	"math/big"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velocore-v2/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var (
@@ -19,13 +17,15 @@ var (
 	ErrInvariant            = errors.New("invariant")
 	ErrOverflow             = errors.New("overflow")
 	ErrNonPositiveAmountOut = errors.New("non positive amount out")
+	ErrAmountInTooLarge     = errors.New("amount in too large")
 )
 
+// PoolSimulator keeps signed quantities as two's complement: compare with Sign, divide with SDiv.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
-	amp             *big.Int
-	lpTokenBalances map[string]*big.Int
+	amp             *uint256.Int
+	lpTokenBalances map[string]*uint256.Int
 	tokenInfo       map[string]tokenInfo
 
 	vault    string
@@ -36,18 +36,9 @@ var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
 func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	var (
-		tokenNbr = len(entityPool.Tokens)
-		tokens   = make([]string, tokenNbr)
-		reserves = make([]*big.Int, tokenNbr)
-
 		extra       Extra
 		staticExtra StaticExtra
 	)
-
-	for i := range tokenNbr {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
-	}
 
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
@@ -57,18 +48,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	info := pool.PoolInfo{
-		Address:     entityPool.Address,
-		SwapFee:     nil,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info:            info,
+		Sim:             sim,
 		amp:             extra.Amp,
 		lpTokenBalances: extra.LpTokenBalances,
 		tokenInfo:       extra.TokenInfo,
@@ -77,7 +63,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 
 	err := p.validateTokens([]string{tokenAmountIn.Token, tokenOut})
@@ -85,33 +71,30 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
+	// keeps amount*1e18 inside int256
+	if tokenAmountIn.Amount.BitLen() > maxAmountBits {
+		return nil, ErrAmountInTooLarge
+	}
+
 	// NOTE: LP swap is not supported
 	// because it does not have IERC20 standard.
-	amountOut, err := p.swap(tokenAmountIn.Token, tokenOut, tokenAmountIn.Amount)
+	amountOut, err := p.swap(tokenAmountIn.Token, tokenOut, &tokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
 
-	amountOut = new(big.Int).Neg(amountOut)
-	if amountOut.Cmp(integer.Zero()) <= 0 {
+	amountOut.Neg(amountOut)
+	if amountOut.Sign() <= 0 {
 		return nil, ErrNonPositiveAmountOut
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: integer.Zero(),
-		},
-		Gas:      p.gas(params),
-		SwapInfo: nil,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		Gas:            p.gas(params),
 	}, nil
 }
 
-func (p *PoolSimulator) gas(params pool.CalcAmountOutParams) int64 {
+func (p *PoolSimulator) gas(params pool.CalcAmtOutParams) int64 {
 	// NOTE: with sc execution, tx failed if swap between
 	// USDT+ and USD+ through a pool containing them.
 
@@ -126,16 +109,20 @@ func (p *PoolSimulator) gas(params pool.CalcAmountOutParams) int64 {
 	return defaultGas.SwapNoConvert
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	for idx, token := range p.Info.Tokens {
 		if token == params.TokenAmountIn.Token {
-			p.Info.Reserves[idx] = new(big.Int).Add(p.Info.Reserves[idx], params.TokenAmountIn.Amount)
+			p.Info.Reserves[idx].Add(&p.Info.Reserves[idx], &params.TokenAmountIn.Amount)
 		}
 		if token == params.TokenAmountOut.Token {
-			p.Info.Reserves[idx] = new(big.Int).Sub(p.Info.Reserves[idx], params.TokenAmountOut.Amount)
+			// amountOut = Au - newAu <= reserve, as newAu >= 0
+			p.Info.Reserves[idx].Sub(&p.Info.Reserves[idx], &params.TokenAmountOut.Amount)
 		}
 	}
 }
+
+// CloneState returns nil: cloning is not supported.
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (t *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return Meta{
@@ -146,7 +133,7 @@ func (t *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 }
 
 // https://github.com/velocore/velocore-contracts/blob/c29678e5acbe5e60fc018e08289b49e53e1492f3/src/pools/wombat/WombatPool.sol#L164
-func (p *PoolSimulator) swap(k string, u string, dAk *big.Int) (*big.Int, error) {
+func (p *PoolSimulator) swap(k string, u string, dAk *uint256.Int) (*uint256.Int, error) {
 	Au, Lu, Du, err := p.tokenStatScaled(u)
 	if err != nil {
 		return nil, err
@@ -157,46 +144,35 @@ func (p *PoolSimulator) swap(k string, u string, dAk *big.Int) (*big.Int, error)
 		return nil, err
 	}
 
-	newDk, err := p.partialInvariant(
-		new(big.Int).Add(Ak, p.upscale(k, dAk)),
-		Lk,
-	)
+	var tmp uint256.Int
+	newDk, err := p.partialInvariant(tmp.Add(&Ak, p.upscale(k, dAk)), &Lk)
 	if err != nil {
 		return nil, err
 	}
 
-	newDu := new(big.Int).Sub(new(big.Int).Add(Dk, Du), newDk)
-	_4ac := new(big.Int).Mul(
-		new(big.Int).Quo(
-			new(big.Int).Mul(new(big.Int).Mul(integer.Four(), p.amp), Lu),
-			bignumber.BONE,
-		),
-		Lu,
-	)
+	var newDu, absDu, fourAC uint256.Int
+	newDu.Sub(newDu.Add(&Dk, &Du), &newDk)
 
-	var newAu *big.Int
-	{
-		v, overflow := uint256.FromBig(new(big.Int).Add(
-			new(big.Int).Mul(newDu, newDu),
-			_4ac,
-		))
-		if overflow {
-			return nil, ErrOverflow
-		}
-
-		newAu = new(big.Int).Quo(
-			new(big.Int).Add(
-				newDu,
-				new(big.Int).Add(
-					math.Common.SqrtRounding(v, true).ToBig(),
-					integer.One(),
-				),
-			),
-			integer.Two(),
-		)
+	if _, overflow := fourAC.MulOverflow(fourAC.Mul(big256.U4, p.amp), &Lu); overflow {
+		return nil, ErrOverflow
+	}
+	if _, overflow := fourAC.MulOverflow(fourAC.Div(&fourAC, big256.BONE), &Lu); overflow {
+		return nil, ErrOverflow
 	}
 
-	return p.downscale(u, new(big.Int).Sub(newAu, Au)), nil
+	var v uint256.Int
+	absDu.Abs(&newDu)
+	if _, overflow := v.MulOverflow(&absDu, &absDu); overflow {
+		return nil, ErrOverflow
+	}
+	if _, overflow := v.AddOverflow(&v, &fourAC); overflow {
+		return nil, ErrOverflow
+	}
+
+	newAu := new(uint256.Int).AddUint64(math.Common.SqrtRounding(&v, true), 1)
+	newAu.SDiv(newAu.Add(&newDu, newAu), big256.U2)
+
+	return p.downscale(u, newAu.Sub(newAu, &Au)), nil
 }
 
 func (p *PoolSimulator) validateTokens(tokens []string) error {
@@ -214,51 +190,44 @@ func (p *PoolSimulator) validateTokens(tokens []string) error {
 }
 
 // https://github.com/velocore/velocore-contracts/blob/c29678e5acbe5e60fc018e08289b49e53e1492f3/src/pools/wombat/WombatPool.sol#L145
-func (p *PoolSimulator) tokenStatScaled(token string) (*big.Int, *big.Int, *big.Int, error) {
-	scale := integer.TenPow(p.tokenInfo[token].Scale)
-	l := new(big.Int).Mul(
-		new(big.Int).Sub(maxUint128, p.lpTokenBalances[token]),
-		scale,
-	)
-	a := new(big.Int).Mul(p.getReserve(token), scale)
-	partialInvariant, err := p.partialInvariant(a, l)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return a, l, partialInvariant, nil
+func (p *PoolSimulator) tokenStatScaled(token string) (a, l, d uint256.Int, err error) {
+	scale := big256.TenPow(p.tokenInfo[token].Scale)
+	// lpTokenBalances = maxUint128 - minted, so this cannot wrap
+	l.Mul(l.Sub(big256.UMaxU128, p.lpTokenBalances[token]), scale)
+	a.Mul(p.getReserve(token), scale)
+	d, err = p.partialInvariant(&a, &l)
+	return a, l, d, err
 }
 
 // https://github.com/velocore/velocore-contracts/blob/c29678e5acbe5e60fc018e08289b49e53e1492f3/src/pools/wombat/WombatPool.sol#L137
-func (p *PoolSimulator) partialInvariant(a *big.Int, l *big.Int) (*big.Int, error) {
-	if a.Cmp(integer.Zero()) == 0 {
-		if l.Cmp(integer.Zero()) != 0 {
-			return nil, ErrInvariant
+func (p *PoolSimulator) partialInvariant(a, l *uint256.Int) (res uint256.Int, err error) {
+	if a.IsZero() {
+		if !l.IsZero() {
+			return res, ErrInvariant
 		}
-		return integer.Zero(), nil
+		return res, nil
 	}
-	return new(big.Int).Sub(
-		a, new(big.Int).Quo(
-			new(big.Int).Mul(
-				new(big.Int).Quo(
-					new(big.Int).Mul(l, p.amp),
-					bignumber.BONE,
-				), l,
-			), a,
-		),
-	), nil
+	var tmp uint256.Int
+	if _, overflow := tmp.MulOverflow(l, p.amp); overflow {
+		return res, ErrOverflow
+	}
+	if _, overflow := tmp.MulOverflow(tmp.Div(&tmp, big256.BONE), l); overflow || tmp.Sign() < 0 {
+		return res, ErrOverflow
+	}
+	res.Sub(a, tmp.SDiv(&tmp, a))
+	return res, nil
 }
 
 // https://github.com/velocore/velocore-contracts/blob/c29678e5acbe5e60fc018e08289b49e53e1492f3/src/pools/wombat/WombatPool.sol#L152
-func (p *PoolSimulator) upscale(t string, x *big.Int) *big.Int {
-	return new(big.Int).Mul(x, integer.TenPow(p.tokenInfo[t].Scale))
+func (p *PoolSimulator) upscale(t string, x *uint256.Int) *uint256.Int {
+	return new(uint256.Int).Mul(x, big256.TenPow(p.tokenInfo[t].Scale))
 }
 
 // https://github.com/velocore/velocore-contracts/blob/c29678e5acbe5e60fc018e08289b49e53e1492f3/src/pools/wombat/WombatPool.sol#L158
-func (p *PoolSimulator) downscale(t string, x *big.Int) *big.Int {
-	return new(big.Int).Quo(x, integer.TenPow(p.tokenInfo[t].Scale))
+func (p *PoolSimulator) downscale(t string, x *uint256.Int) *uint256.Int {
+	return new(uint256.Int).SDiv(x, big256.TenPow(p.tokenInfo[t].Scale))
 }
 
-func (p *PoolSimulator) getReserve(token string) *big.Int {
-	idx := p.GetTokenIndex(token)
-	return p.Info.Reserves[idx]
+func (p *PoolSimulator) getReserve(token string) *uint256.Int {
+	return &p.Info.Reserves[p.GetTokenIndex(token)]
 }
