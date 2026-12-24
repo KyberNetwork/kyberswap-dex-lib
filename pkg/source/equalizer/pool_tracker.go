@@ -2,8 +2,9 @@ package equalizer
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -42,7 +43,7 @@ func (d *PoolTracker) GetNewPoolState(
 
 	var (
 		reserve     Reserves
-		realFee     *big.Int
+		realFee     *uint256.Int
 		poolAddress = common.HexToAddress(p.Address)
 	)
 

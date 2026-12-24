@@ -1,7 +1,7 @@
 package equalizer
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -11,10 +11,10 @@ type Metadata struct {
 }
 
 type EqualizerMetadata struct {
-	Dec0 *big.Int
-	Dec1 *big.Int
-	R0   *big.Int
-	R1   *big.Int
+	Dec0 *uint256.Int
+	Dec1 *uint256.Int
+	R0   *uint256.Int
+	R1   *uint256.Int
 	St   bool
 	T0   common.Address
 	T1   common.Address
@@ -30,9 +30,9 @@ type MetaInfo struct {
 }
 
 type Reserves struct {
-	Reserve0           *big.Int
-	Reserve1           *big.Int
-	BlockTimestampLast *big.Int
+	Reserve0           uint256.Int
+	Reserve1           uint256.Int
+	BlockTimestampLast *uint256.Int
 }
 
 type Gas struct {

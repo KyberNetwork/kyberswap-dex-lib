@@ -29,8 +29,9 @@ func TestStablePoolAmountOut(t *testing.T) {
 	poolEntity := new(entity.Pool)
 	require.NoError(t, json.Unmarshal([]byte(poolEncoded), poolEntity))
 
-	poolSim, err := NewPoolSimulator(*poolEntity)
+	sim, err := NewPoolSimulator(*poolEntity)
 	require.NoError(t, err)
+	poolSim := testutil.LegacySim{IPoolSim: sim}
 
 	tokenIn := "0x50c42deacd8fc9773493ed674b675be577f2634b"
 	tokenOut := "0xdc2de2f2c0122ff7cb8482dc47da75a6a5d1a88b"
@@ -103,8 +104,9 @@ func TestCalcAmountOutConcurrentSafe(t *testing.T) {
 			err := json.Unmarshal([]byte(tc.poolEncoded), poolEntity)
 			require.NoError(t, err)
 
-			poolSim, err := NewPoolSimulator(*poolEntity)
+			sim, err := NewPoolSimulator(*poolEntity)
 			require.NoError(t, err)
+			poolSim := testutil.LegacySim{IPoolSim: sim}
 
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 				return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
