@@ -1,30 +1,16 @@
 package bancorv3
 
 import (
-	"github.com/holiman/uint256"
-
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-// Legacy big.Int CalcAmountOut, kept for parity tests until the golden data is removed.
+// big.Int forms of the native methods, so the tests keep their expected values.
 
 func (s *PoolSimulator) CalcAmountOut(params poolpkg.CalcAmountOutParams) (*poolpkg.CalcAmountOutResult, error) {
-	sourceAmount, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
+}
 
-	res, err := s.CalcAmtOut(poolpkg.CalcAmtOutParams{
-		TokenAmountIn: poolpkg.TokenAmt{Token: params.TokenAmountIn.Token, Amount: *sourceAmount, AmountUsd: params.TokenAmountIn.AmountUsd},
-		TokenOut:      params.TokenOut,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return &poolpkg.CalcAmountOutResult{
-		TokenAmountOut: &poolpkg.TokenAmount{Token: res.TokenAmountOut.Token, Amount: res.TokenAmountOut.Amount.ToBig()},
-		Gas:            res.Gas,
-		SwapInfo:       res.SwapInfo,
-	}, nil
+func (s *PoolSimulator) CalcAmountIn(params poolpkg.CalcAmountInParams) (*poolpkg.CalcAmountInResult, error) {
+	return testutil.LegacySim{IPoolSim: s}.CalcAmountIn(params)
 }
