@@ -50,17 +50,17 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	sim := realSim(b)
 	q := realQuote(sim)
 	for b.Loop() {
-		_, _ = testutil.LegacySim{sim}.CalcAmountOut(q)
+		_, _ = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(q)
 	}
 }
 
 func BenchmarkCloneUpdateBalance(b *testing.B) {
 	sim := realSim(b)
 	q := realQuote(sim)
-	res, err := testutil.LegacySim{sim}.CalcAmountOut(q)
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(q)
 	require.NoError(b, err)
 	params := pool.UpdateBalanceParams{TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee}
 	for b.Loop() {
-		testutil.LegacySim{sim}.CloneState().UpdateBalance(params)
+		testutil.LegacySim{IPoolSim: sim}.CloneState().UpdateBalance(params)
 	}
 }

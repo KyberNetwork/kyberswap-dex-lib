@@ -55,7 +55,7 @@ func newSim(t testing.TB, mutate func(*Extra), staleCheck bool) *PoolSimulator {
 
 func calc(sim *PoolSimulator, tokenIn, tokenOut, amount string) (*pool.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: a}, TokenOut: tokenOut,
 	})
 }
@@ -130,7 +130,7 @@ func TestUpdateBalanceAdvancesEpochCumulative(t *testing.T) {
 
 	first, err := calc(sim, usdt, wbnb, usdtIn(1500))
 	require.NoError(t, err)
-	testutil.LegacySim{sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: decBig(usdtIn(1500))}, TokenAmountOut: *first.TokenAmountOut,
 		SwapInfo: first.SwapInfo,
 	})
@@ -150,7 +150,7 @@ func TestUpdateBalanceAdvancesEpochCumulative(t *testing.T) {
 
 func TestSharedVaultInventory(t *testing.T) {
 	sim := newSim(t, nil, false)
-	limits := testutil.LegacySim{sim}.CalculateLimit()
+	limits := testutil.LegacySim{IPoolSim: sim}.CalculateLimit()
 	assert.Equal(t, "4130696923886726262", limits[vault+":"+wbnb].String())
 	inv := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(limits))
 

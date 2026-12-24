@@ -138,7 +138,7 @@ func compareLiveQuotes(t *testing.T, client *ethrpc.Client, p entity.Pool) {
 		maxErrorBeyondRoundingBps := 0.0
 		compared := 0
 		check := func(amount, actual *big.Int, status uint8) {
-			q, err := testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[dir].Address, Amount: amount}, TokenOut: p.Tokens[1-dir].Address})
+			q, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[dir].Address, Amount: amount}, TokenOut: p.Tokens[1-dir].Address})
 			if status != 0 || actual.Sign() == 0 {
 				require.Error(t, err)
 				return

@@ -145,42 +145,6 @@ func DepletionAmountIn(ladder []Point) (float64, bool) {
 	return 0, false
 }
 
-// EstimateNearCapacityAmount is EstimateNearCapacityAmountU256 on big.Int.
-// Out-of-range reserves map to nil.
-func EstimateNearCapacityAmount(prevLadder []Point, prevOutputReserve, currentOutputReserve *big.Int) *big.Int {
-	prev, okPrev := fromBigOrNil(prevOutputReserve)
-	cur, okCur := fromBigOrNil(currentOutputReserve)
-	if !okPrev || !okCur {
-		return nil
-	}
-	return toBig(EstimateNearCapacityAmountU256(prevLadder, prev, cur))
-}
-
-// EstimateFarthestProbedAmount is EstimateFarthestProbedAmountU256 on big.Int.
-// Out-of-range reserves map to nil.
-func EstimateFarthestProbedAmount(prevLadder []Point, prevOutputReserve, currentOutputReserve *big.Int) *big.Int {
-	prev, okPrev := fromBigOrNil(prevOutputReserve)
-	cur, okCur := fromBigOrNil(currentOutputReserve)
-	if !okPrev || !okCur {
-		return nil
-	}
-	return toBig(EstimateFarthestProbedAmountU256(prevLadder, prev, cur))
-}
-
-// BuildSamplePointsFrom is BuildSamplePointsFromU256 on big.Int. A negative
-// or out-of-range input maps to an empty grid.
-func BuildSamplePointsFrom(nearCapacityAmount *big.Int, n int) []*big.Int {
-	u, ok := fromBigOrNil(nearCapacityAmount)
-	if !ok {
-		return nil
-	}
-	pts, err := BuildSamplePointsFromU256(u, n)
-	if err != nil {
-		return nil
-	}
-	return toBigs(pts)
-}
-
 // SamplePoints is SamplePointsU256 on big.Int. An out-of-range input maps to
 // nil.
 func SamplePoints(p entity.Pool, dir int, currentInputReserve, currentOutputReserve *big.Int) []*big.Int {
@@ -191,16 +155,6 @@ func SamplePoints(p entity.Pool, dir int, currentInputReserve, currentOutputRese
 		return nil
 	}
 	return toBigs(pts)
-}
-
-// BuildDecimalsSweep is BuildDecimalsSweepU256 on big.Int.
-func BuildDecimalsSweep(decimals uint8) []*big.Int {
-	return BuildDecimalsSweepN(decimals, SampleSize)
-}
-
-// BuildDecimalsSweepN is BuildDecimalsSweepNU256 on big.Int.
-func BuildDecimalsSweepN(decimals uint8, n int) []*big.Int {
-	return toBigs(BuildDecimalsSweepNU256(decimals, n))
 }
 
 // canaryGrowthMultiples scales nearCapacityAmount by each factor to produce
@@ -259,13 +213,6 @@ func fromBigOrNil(b *big.Int) (*uint256.Int, bool) {
 	}
 	u, overflow := uint256.FromBig(b)
 	return u, !overflow
-}
-
-func toBig(u *uint256.Int) *big.Int {
-	if u == nil {
-		return nil
-	}
-	return u.ToBig()
 }
 
 func toBigs(us []*uint256.Int) []*big.Int {

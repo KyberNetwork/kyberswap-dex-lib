@@ -38,7 +38,7 @@ func TestFactoryAndSerialization(t *testing.T) {
 	}
 	first, err := testutil.QuoteOut(sim, q)
 	require.NoError(t, err)
-	testutil.LegacySim{sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee,
 	})
 	expected, err := testutil.QuoteOut(sim, q)

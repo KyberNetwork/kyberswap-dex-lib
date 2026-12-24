@@ -279,18 +279,18 @@ func TestSimulatorSplitAndClone(t *testing.T) {
 	for dir := range 2 {
 		sim := original.CloneState().(*PoolSimulator)
 		q := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[dir].Address, Amount: big.NewInt(3000)}, TokenOut: p.Tokens[1-dir].Address}
-		whole, err := testutil.LegacySim{sim}.CalcAmountOut(q)
+		whole, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(q)
 		require.NoError(t, err)
 		sum := new(big.Int)
 		q.TokenAmountIn.Amount = big.NewInt(100)
 		for range 30 {
-			quote, err := testutil.LegacySim{sim}.CalcAmountOut(q)
+			quote, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(q)
 			require.NoError(t, err)
-			again, err := testutil.LegacySim{sim}.CalcAmountOut(q)
+			again, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(q)
 			require.NoError(t, err)
 			require.Equal(t, quote, again)
 			sum.Add(sum, quote.TokenAmountOut.Amount)
-			testutil.LegacySim{sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *quote.TokenAmountOut, Fee: *quote.Fee})
+			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *quote.TokenAmountOut, Fee: *quote.Fee})
 		}
 		require.Equal(t, whole.TokenAmountOut.Amount, sum, "split route must walk the same curve")
 		require.Equal(t, [2]uint256.Int{}, original.consumedIn)
@@ -306,13 +306,13 @@ func TestSimulatorInvalidAmountAndUpdate(t *testing.T) {
 	p.Extra = `{"l":[[["100","200"],["200","390"]],[["200","100"],["400","195"]]]}`
 	sim, err := NewPoolSimulatorWith(p, math.MaxInt64)
 	require.NoError(t, err)
-	_, err = testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: testQuote, Amount: new(big.Int)}, TokenOut: testBase})
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: testQuote, Amount: new(big.Int)}, TokenOut: testBase})
 	require.ErrorIs(t, err, ladder.ErrZeroAmountIn)
 	for _, amounts := range [][2]*big.Int{
 		{big.NewInt(1), big.NewInt(1001)},
 		{new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)), big.NewInt(1)},
 	} {
-		testutil.LegacySim{sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: testQuote, Amount: amounts[0]}, TokenAmountOut: pool.TokenAmount{Token: testBase, Amount: amounts[1]}})
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: testQuote, Amount: amounts[0]}, TokenAmountOut: pool.TokenAmount{Token: testBase, Amount: amounts[1]}})
 		require.Equal(t, [2]uint256.Int{}, sim.consumedIn)
 		require.Equal(t, [2]uint256.Int{}, sim.consumedOut)
 		require.Equal(t, "1000", sim.GetReserves()[0].String())

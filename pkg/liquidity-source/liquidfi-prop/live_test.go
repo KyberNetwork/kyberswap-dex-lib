@@ -66,7 +66,7 @@ func TestLiveLister(t *testing.T) {
 				entry := common.HexToAddress(cfg.Entry)
 				raw, chainErr := client.GetETHClient().CallContract(ctx, ethereum.CallMsg{To: &entry, Data: data}, blockNumber)
 
-				res, simErr := testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
+				res, simErr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: p.Tokens[in].Address, Amount: amount.ToBig()}, TokenOut: p.Tokens[1-in].Address,
 				})
 				name := p.Tokens[in].Address + " " + strconv.FormatUint(div, 10)

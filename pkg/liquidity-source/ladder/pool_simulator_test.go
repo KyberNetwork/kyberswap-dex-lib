@@ -65,7 +65,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
 	sim := newTestPool(t, `"{\"l\":[[[1000000000000,1000000],[2000000000000,1900000]],[[1000000,1000000000000]]]}"`)
 
-	out, err := testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	out, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1000000000000")},
 		TokenOut:      testToken1,
 	})
@@ -80,7 +80,7 @@ func TestPoolSimulator_EmptyExtraMeansInactive(t *testing.T) {
 	// represented by empty ladders in both directions, not a separate flag.
 	sim := newTestPool(t, `"{}"`)
 
-	_, err := testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1")},
 		TokenOut:      testToken1,
 	})
@@ -93,14 +93,14 @@ func TestPoolSimulator_EmptyLadderOneDirectionOnly(t *testing.T) {
 	// must be independently rejected without affecting the other direction.
 	sim := newTestPool(t, `"{\"l\":[[[100,200]],[]]}"`)
 
-	out, err := testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	out, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("100")},
 		TokenOut:      testToken1,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "200", out.TokenAmountOut.Amount.String())
 
-	_, err = testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken1, Amount: bignumber.NewBig10("1")},
 		TokenOut:      testToken0,
 	})
@@ -113,18 +113,18 @@ func TestPoolSimulator_UpdateBalanceAndCloneState(t *testing.T) {
 
 	clone := sim.CloneState().(*PoolSimulator)
 
-	out, err := testutil.LegacySim{clone}.CalcAmountOut(pool.CalcAmountOutParams{
+	out, err := testutil.LegacySim{IPoolSim: clone}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1000000000000")},
 		TokenOut:      testToken1,
 	})
 	require.NoError(t, err)
-	testutil.LegacySim{clone}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1000000000000")},
 		TokenAmountOut: *out.TokenAmountOut,
 	})
 
 	// Original must be untouched by the clone's UpdateBalance.
-	origOut, err := testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	origOut, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1000000000000")},
 		TokenOut:      testToken1,
 	})
@@ -132,7 +132,7 @@ func TestPoolSimulator_UpdateBalanceAndCloneState(t *testing.T) {
 	assert.Equal(t, "1000000", origOut.TokenAmountOut.Amount.String())
 
 	// Clone's second quote reflects the curve position already consumed.
-	cloneOut2, err := testutil.LegacySim{clone}.CalcAmountOut(pool.CalcAmountOutParams{
+	cloneOut2, err := testutil.LegacySim{IPoolSim: clone}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1000000000000")},
 		TokenOut:      testToken1,
 	})
