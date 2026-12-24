@@ -2,7 +2,7 @@ package nemoprop
 
 import (
 	"context"
-	"math/big"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -99,7 +99,7 @@ func (t *PoolTracker) anchorsUpdatedAtMs(ctx context.Context) (int64, error) {
 	}
 
 	var current common.Address
-	var updatedMs *big.Int
+	var updatedMs *uint256.Int
 	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI: nemoSwapABI, Target: t.cfg.Address, Method: "pricing",
 	}, []any{&current}).AddCall(&ethrpc.Call{
@@ -111,8 +111,8 @@ func (t *PoolTracker) anchorsUpdatedAtMs(ctx context.Context) (int64, error) {
 		t.pricing.Store(&current)
 		return 0, nil
 	}
-	if !updatedMs.IsInt64() {
+	if !updatedMs.IsUint64() || updatedMs.Uint64() > math.MaxInt64 {
 		return 0, nil
 	}
-	return updatedMs.Int64(), nil
+	return int64(updatedMs.Uint64()), nil
 }

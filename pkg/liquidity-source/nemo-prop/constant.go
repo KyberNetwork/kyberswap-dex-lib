@@ -37,3 +37,6 @@ const (
 var (
 	ErrInvalidMarkets = errors.New("invalid getMarkets_v1 encoding")
 )
+
+// basisPoint is the denominator of Config.Buffer.
+const basisPoint = 10_000
