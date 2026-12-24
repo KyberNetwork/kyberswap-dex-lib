@@ -1,8 +1,6 @@
 package prmfun
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -14,7 +12,7 @@ type GetMemeResult struct {
 		Token          common.Address
 		Curve          common.Address
 		Creator        common.Address
-		GraduationDesk *big.Int
+		GraduationDesk *uint256.Int
 		CreatedAt      uint64
 	}
 }
@@ -60,6 +58,6 @@ type PoolMeta struct {
 }
 
 type GetReservesResult struct {
-	QuoteReserve *big.Int
-	TokenReserve *big.Int
+	QuoteReserve *uint256.Int
+	TokenReserve *uint256.Int
 }

@@ -65,8 +65,8 @@ func (t *PoolTracker) getNewPoolState(
 	var (
 		phase          uint8
 		reservesResult GetReservesResult
-		memeSold       *big.Int
-		deskRaised     *big.Int
+		memeSold       *uint256.Int
+		deskRaised     *uint256.Int
 		pair           common.Address
 		native         bool
 	)
@@ -102,8 +102,8 @@ func (t *PoolTracker) getNewPoolState(
 	if phase > PhasePaused {
 		return p, ErrInvalidState
 	}
-	for _, amount := range []*big.Int{reservesResult.QuoteReserve, reservesResult.TokenReserve, memeSold, deskRaised} {
-		if amount == nil || amount.Sign() < 0 || amount.BitLen() > 256 {
+	for _, amount := range []*uint256.Int{reservesResult.QuoteReserve, reservesResult.TokenReserve, memeSold, deskRaised} {
+		if amount == nil {
 			return p, ErrInvalidState
 		}
 	}
@@ -117,17 +117,14 @@ func (t *PoolTracker) getNewPoolState(
 	if err != nil {
 		return p, err
 	}
-	virtualDesk := uint256.MustFromBig(reservesResult.QuoteReserve)
-	virtualMeme := uint256.MustFromBig(reservesResult.TokenReserve)
-	uMemeSold := uint256.MustFromBig(memeSold)
-	uDeskRaised := uint256.MustFromBig(deskRaised)
+	virtualDesk, virtualMeme := reservesResult.QuoteReserve, reservesResult.TokenReserve
 
 	extra := Extra{
 		Phase:       phase,
 		VirtualMeme: virtualMeme,
 		VirtualDesk: virtualDesk,
-		MemeSold:    uMemeSold,
-		DeskRaised:  uDeskRaised,
+		MemeSold:    memeSold,
+		DeskRaised:  deskRaised,
 	}
 	target, err := uint256.FromDecimal(staticExtra.GraduationDesk)
 	if err != nil || !validState(extra, target) {
