@@ -18,6 +18,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -46,8 +47,7 @@ func newTestSim(t testing.TB, raw string) *PoolSimulator {
 func quote(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut, amountIn string) (*pool.CalcAmountOutResult, string,
 	string) {
 	amt := bignumber.NewBig(amountIn)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amt}, TokenOut: tokenOut})
+	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: amt}, tokenOut, nil)
 	require.NoError(t, err)
 	return res, res.TokenAmountOut.Amount.String(), new(big.Int).Sub(amt, res.RemainingTokenAmountIn.Amount).String()
 }
@@ -101,7 +101,7 @@ func TestUpdateBalance_MatchesSequentialSwaps(t *testing.T) {
 	clone := book.CloneState().(*PoolSimulator)
 	res, out, _ := quote(t, book, wmon, usdc, "132000000000000000000000")
 	require.Equal(t, "3801806700", out)
-	book.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	book.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 	_, out, _ = quote(t, book, wmon, usdc, "2000000000000000000000")
 	assert.Equal(t, "55997200", out)
 	_, out, _ = quote(t, book, usdc, wmon, "1000000000")
@@ -112,7 +112,7 @@ func TestUpdateBalance_MatchesSequentialSwaps(t *testing.T) {
 	amm := newTestSim(t, ammPoolJSON)
 	res, out, _ = quote(t, amm, wmon, token, "1000000000000000000000")
 	require.Equal(t, "4999452609481390360279105", out)
-	amm.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	amm.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 	_, out, _ = quote(t, amm, token, wmon, "1000000000000000000000000")
 	assert.Equal(t, "197271620427828399183", out)
 	_, out, _ = quote(t, amm, wmon, token, "1000000000000000000000")
@@ -122,17 +122,13 @@ func TestUpdateBalance_MatchesSequentialSwaps(t *testing.T) {
 func TestCalcAmountOut_Errors(t *testing.T) {
 	t.Parallel()
 	book := newTestSim(t, bookPoolJSON)
-	_, err := book.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1)}, TokenOut: usdc})
+	_, err := testutil.CalcAmountOutNative(book, pool.TokenAmount{Token: usdc, Amount: big.NewInt(1)}, usdc, nil)
 	assert.ErrorIs(t, err, ErrInvalidToken)
-	_, err = book.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: wmon, Amount: big.NewInt(1)}, TokenOut: usdc})
+	_, err = testutil.CalcAmountOutNative(book, pool.TokenAmount{Token: wmon, Amount: big.NewInt(1)}, usdc, nil)
 	assert.ErrorIs(t, err, ErrInsufficientBook) // rounds to zero output
-	_, err = book.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: wmon, Amount: big.NewInt(0)}, TokenOut: usdc})
+	_, err = testutil.CalcAmountOutNative(book, pool.TokenAmount{Token: wmon, Amount: big.NewInt(0)}, usdc, nil)
 	assert.ErrorIs(t, err, ErrInvalidAmount)
-	_, err = book.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: wmon, Amount: new(big.Int).Lsh(big.NewInt(1), 128)}, TokenOut: usdc})
+	_, err = testutil.CalcAmountOutNative(book, pool.TokenAmount{Token: wmon, Amount: new(big.Int).Lsh(big.NewInt(1), 128)}, usdc, nil)
 	assert.ErrorIs(t, err, ErrAmountTooLarge) // _marketOrder requires size <= type(uint128).max
 
 	var ep entity.Pool
@@ -229,14 +225,14 @@ func TestNativeSwap(t *testing.T) {
 func TestCalcAmountOut_Fee(t *testing.T) {
 	t.Parallel()
 	amm := newTestSim(t, ammPoolJSON)
-	res, _, _ := quote(t, amm, wmon, token, "1000000000000000000")
-	assert.Equal(t, wmon, res.Fee.Token)
-	assert.Equal(t, "300000000000000", res.Fee.Amount.String()) // 1e18 - ceil(1e18 * 99970 / 1e5)
+	res, err := amm.marketOrder(true, uint256.MustFromDecimal("1000000000000000000"))
+	require.NoError(t, err)
+	assert.Equal(t, "300000000000000", res.fee.Dec()) // 1e18 - ceil(1e18 * 99970 / 1e5)
 
-	res, out, _ := quote(t, amm, token, wmon, "1000000000000000000000")
-	assert.Equal(t, wmon, res.Fee.Token)
-	gross := new(big.Int).Add(res.Fee.Amount, res.TokenAmountOut.Amount)
-	assert.Equal(t, out, gross.Div(gross.Mul(gross, big.NewInt(99970)), big.NewInt(100000)).String())
+	res, err = amm.marketOrder(false, uint256.MustFromDecimal("1000000000000000000000"))
+	require.NoError(t, err)
+	gross := new(uint256.Int).Add(&res.fee, &res.amountOut)
+	assert.Equal(t, res.amountOut.Dec(), gross.Div(gross.Mul(gross, uint256.NewInt(99970)), uint256.NewInt(100000)).Dec())
 }
 
 func BenchmarkCalcAmountOut(b *testing.B) {
@@ -252,13 +248,13 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 		{"amm_buy", amm, wmon, token, "1000000000000000000000"},
 		{"amm_sell_through_bid", amm, token, wmon, "1000000000000000000000000"},
 	} {
-		params := pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: bc.tokenIn, Amount: bignumber.NewBig(bc.amountIn)},
+		params := pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: bc.tokenIn, Amount: *uint256.MustFromDecimal(bc.amountIn)},
 			TokenOut:      bc.tokenOut}
 		b.Run(bc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := bc.sim.CalcAmountOut(params); err != nil {
+				if _, err := bc.sim.CalcAmtOut(params); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -268,16 +264,16 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 
 func BenchmarkUpdateBalance(b *testing.B) {
 	book := newTestSim(b, bookPoolJSON)
-	res, err := book.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: wmon, Amount: bignumber.NewBig("134000000000000000000000")},
+	res, err := book.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: wmon, Amount: *uint256.MustFromDecimal("134000000000000000000000")},
 		TokenOut:      usdc})
 	if err != nil {
 		b.Fatal(err)
 	}
-	params := pool.UpdateBalanceParams{SwapInfo: res.SwapInfo}
+	params := pool.UpdateStateParams{SwapInfo: res.SwapInfo}
 	b.ReportAllocs()
 	for b.Loop() {
-		book.CloneState().UpdateBalance(params)
+		book.CloneState().UpdateState(params)
 	}
 }
 
