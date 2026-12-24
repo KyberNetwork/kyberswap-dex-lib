@@ -53,9 +53,9 @@ func BenchmarkCloneAndUpdateBalance(b *testing.B) {
 	sim, params := benchSim(b, true)
 	r, err := sim.quoteAtCapture(params)
 	require.NoError(b, err)
-	update := pool.UpdateBalanceParams{SwapInfo: r.SwapInfo}
+	update := pool.UpdateStateParams{SwapInfo: r.SwapInfo}
 	b.ReportAllocs()
 	for b.Loop() {
-		sim.CloneState().(*PoolSimulator).UpdateBalance(update)
+		sim.CloneState().(*PoolSimulator).UpdateState(update)
 	}
 }

@@ -1,7 +1,6 @@
 package thogprop
 
 import (
-	"math/big"
 	"slices"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	staticExtra            StaticExtra
 	state                  State
 	initialBalances        [maxTokens]uint256.Int
@@ -67,8 +66,6 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	if len(ep.Tokens) != n || len(ep.Reserves) != n || ep.BlockNumber != state.BlockNumber {
 		return nil, ErrInvalidState
 	}
-	tokens := make([]string, n)
-	reserves := make([]*big.Int, n)
 	for i, t := range state.Tokens {
 		if ep.Tokens[i] == nil || ep.Tokens[i].Address != t.Address {
 			return nil, ErrInvalidState
@@ -77,31 +74,26 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		if err != nil || *value != state.Balances[i] {
 			return nil, ErrInvalidState
 		}
-		tokens[i] = t.Address
-		reserves[i] = value.ToBig()
 	}
-	return &PoolSimulator{Pool: pool.Pool{Info: pool.PoolInfo{Address: ep.Address, Exchange: ep.Exchange, Type: ep.Type, Tokens: tokens, Reserves: reserves, BlockNumber: ep.BlockNumber}}, staticExtra: static, state: state,
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	return &PoolSimulator{Sim: sim, staticExtra: static, state: state,
 		initialBalances: state.Balances, capturedAtMs: extra.CapturedAtMs, blockTimeMs: defaultMs(extra.BlockTimeMs, defaultBlockTimeMs), maxSnapshotAgeMs: defaultMs(extra.MaxSnapshotAgeMs, defaultMaxSnapshotAgeMs),
 		outputBalanceBufferBps: defaultMs(extra.OutputBalanceBufferBps, defaultOutputBalanceBufferBps)}, nil
 }
 
-// CalcAmountOut advances the execution block with elapsed snapshot time and one
+// CalcAmtOut advances the execution block with elapsed snapshot time and one
 // block of inclusion delay. The stored contract policy supplies all age widening.
 // Gas-price/account-warmth penalties require an actual execution context and are
 // not assumed by this router interface. State.QuoteExecution exposes them.
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	return s.calcAmountOut(params, time.Now().UnixMilli())
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	return s.calcAmtOut(params, time.Now().UnixMilli())
 }
 
-func (s *PoolSimulator) calcAmountOut(params pool.CalcAmountOutParams, nowMs int64) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams, nowMs int64) (*pool.CalcAmtOutResult, error) {
 	i, o := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
-	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() < 0 {
-		return nil, ErrOverflow
-	}
-	amount, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
 	quoteBlock, snapshotAge, err := s.quoteContext(nowMs)
 	if err != nil {
 		return nil, err
@@ -110,7 +102,7 @@ func (s *PoolSimulator) calcAmountOut(params pool.CalcAmountOutParams, nowMs int
 	if err != nil {
 		return nil, err
 	}
-	q, afterSpread, available, err := s.state.quoteReadOnlyWithAvailable(&c, *amount)
+	q, afterSpread, available, err := s.state.quoteReadOnlyWithAvailable(&c, params.TokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
@@ -123,9 +115,9 @@ func (s *PoolSimulator) calcAmountOut(params pool.CalcAmountOutParams, nowMs int
 		return nil, err
 	}
 	swap.QuoteBlock, swap.SnapshotAgeMs, swap.freshOutflowDelta = quoteBlock, snapshotAge, freshDelta
-	return &pool.CalcAmountOutResult{TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: q.AmountOut.ToBig()}, Fee: &pool.TokenAmount{Token: params.TokenOut, Amount: new(big.Int)}, Gas: s.estimateGas(i, o), SwapInfo: swap}, nil
+	return &pool.CalcAmtOutResult{TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: q.AmountOut}, Gas: s.estimateGas(i, o), SwapInfo: swap}, nil
 }
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swap, ok := params.SwapInfo.(SwapInfo)
 	if !ok || swap.InputIndex < 0 || swap.OutputIndex < 0 || swap.InputIndex >= len(s.state.Tokens) || swap.OutputIndex >= len(s.state.Tokens) {
 		return
@@ -148,14 +140,14 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			s.state.Shares[endpoint.index].Shares = endpoint.units
 		}
 	}
-	s.Info.Reserves[swap.InputIndex] = swap.InputBalance.ToBig()
-	s.Info.Reserves[swap.OutputIndex] = swap.OutputBalance.ToBig()
+	s.Info.Reserves[swap.InputIndex] = swap.InputBalance
+	s.Info.Reserves[swap.OutputIndex] = swap.OutputBalance
 }
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
-	// Integer pointers are never mutated: updates replace them. State balances
-	// and shares/words are fixed arrays copied by value; token metadata is immutable.
+	// State balances and shares/words are fixed arrays copied by value;
+	// token metadata is immutable.
 	return &cloned
 }
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {

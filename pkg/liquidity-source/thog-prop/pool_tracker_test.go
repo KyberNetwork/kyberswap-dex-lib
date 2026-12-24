@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -30,7 +31,7 @@ func TestSnapshotRejectsIncompleteOrIncompatibleImages(t *testing.T) {
 		func(p *poolData) { p.Tokens[1].Token = p.Tokens[0].Token },
 		func(p *poolData) { // an earlier pricing model
 			metadata := p.Words[metadataVersions.slot-firstPageSlot].Value
-			metadata.Sub(metadata, new(big.Int).Lsh(big.NewInt(1), modelVersionShift))
+			metadata.Sub(metadata, new(uint256.Int).Lsh(uint256.NewInt(1), modelVersionShift))
 		},
 	} {
 		p := fixturePage(t, sample)

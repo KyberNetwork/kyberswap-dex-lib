@@ -183,7 +183,7 @@ func TestOutputBalanceHeadroomPersistsAcrossMultiLegUpdateBalance(t *testing.T) 
 	require.NoError(t, err)
 
 	clone := sim.CloneState().(*PoolSimulator)
-	clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: leg1Res.SwapInfo})
+	clone.UpdateState(pool.UpdateStateParams{SwapInfo: leg1Res.SwapInfo})
 
 	// Msgpack round-trip preserves initialBalances and outputBalanceBufferBps
 	// even after UpdateBalance shrinks live Balances[outIdx].
@@ -376,7 +376,7 @@ func TestOutputBalanceHeadroomCarriesFreshOutflowAcrossTwoInputRoute(t *testing.
 			require.False(t, leg1Swap.freshOutflowDelta.IsZero(), "aged leg 1 should carry positive zero-age delta")
 
 			afterLeg1 := sim.CloneState().(*PoolSimulator)
-			afterLeg1.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: leg1Res.SwapInfo})
+			afterLeg1.UpdateState(pool.UpdateStateParams{SwapInfo: leg1Res.SwapInfo})
 			require.Equal(t, leg1Swap.freshOutflowDelta, afterLeg1.extraFreshOutflow[outIdx])
 
 			// Round-trip the post-leg-1 simulator through msgpack to verify
