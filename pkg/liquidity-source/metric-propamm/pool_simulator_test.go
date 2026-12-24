@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -34,13 +35,13 @@ func TestPoolSimulator(t *testing.T) {
 	USDC := "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 
 	poolSimulator := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  "0xa07938ea73e9d8eb23535816d073c2731ea24946",
 			Exchange: DexType,
 			Type:     DexType,
 			Tokens:   []string{WETH, USDC},
-			Reserves: []*big.Int{bignumber.NewBig(reserves[0]), bignumber.NewBig(reserves[1])},
-		},
+			Reserves: []uint256.Int{*uint256.MustFromDecimal(reserves[0]), *uint256.MustFromDecimal(reserves[1])},
+		}},
 		poolTimestamp: time.Now().Unix(),
 		extra:         extra,
 		decimalsDiff:  12,
@@ -164,7 +165,7 @@ func TestPoolSimulator(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		result, err := poolSimulator.CalcAmountOut(tc.params)
+		result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(tc.params)
 		assert.Equal(t, tc.expectedErr, err)
 		if tc.expectedErr == nil {
 			assert.Equal(t, tc.expectedAmountOut, result.TokenAmountOut.Amount.String())
@@ -187,19 +188,19 @@ func TestCloneState(t *testing.T) {
 	USDC := "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 
 	p := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  "0xa07938ea73e9d8eb23535816d073c2731ea24946",
 			Exchange: DexType,
 			Type:     DexType,
 			Tokens:   []string{WETH, USDC},
-			Reserves: []*big.Int{bignumber.NewBig(reserves[0]), bignumber.NewBig(reserves[1])},
-		},
+			Reserves: []uint256.Int{*uint256.MustFromDecimal(reserves[0]), *uint256.MustFromDecimal(reserves[1])},
+		}},
 		poolTimestamp: time.Now().Unix(),
 		extra:         extra,
 		decimalsDiff:  12,
 	}
 
-	testutil.TestCloneState(t, p, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  WETH,
 			Amount: bignumber.NewBig("1000000000000000000"), // 1 WETH
@@ -221,16 +222,16 @@ func TestGasPerExtension(t *testing.T) {
 	gas := func(typ string, exts int) int64 {
 		extra.Extensions = exts
 		sim := &PoolSimulator{
-			Info: pool.PoolInfo{
+			Sim: pool.Sim{Info: pool.SimInfo{
 				Type:     typ,
 				Tokens:   []string{weth, usdc},
-				Reserves: []*big.Int{bignumber.NewBig(reserves[0]), bignumber.NewBig(reserves[1])},
-			},
+				Reserves: []uint256.Int{*uint256.MustFromDecimal(reserves[0]), *uint256.MustFromDecimal(reserves[1])},
+			}},
 			poolTimestamp: time.Now().Unix(),
 			extra:         extra,
 			decimalsDiff:  12,
 		}
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("10000000000000000")},
 			TokenOut:      usdc,
 		})
@@ -262,9 +263,9 @@ func TestFactoryStaleCheck(t *testing.T) {
 		Timestamp: time.Now().Unix() - 3600,
 	}
 	for _, staleCheck := range []bool{false, true} {
-		sim, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: staleCheck}})
+		sim, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: staleCheck}})
 		require.NoError(t, err)
-		_, err = pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("10000000000000000")}, usdc, nil)
+		_, err = pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("10000000000000000")}, usdc, nil)
 		if staleCheck {
 			assert.ErrorIs(t, err, ErrStalePoolData)
 		} else {
@@ -307,13 +308,13 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 			}
 		}
 		return &PoolSimulator{
-			Info: pool.PoolInfo{
+			Sim: pool.Sim{Info: pool.SimInfo{
 				Address:  "0xa07938ea73e9d8eb23535816d073c2731ea24946",
 				Exchange: DexType,
 				Type:     DexType,
 				Tokens:   []string{weth, usdc},
-				Reserves: []*big.Int{bignumber.NewBig(reserves[0]), bignumber.NewBig(reserves[1])},
-			},
+				Reserves: []uint256.Int{*uint256.MustFromDecimal(reserves[0]), *uint256.MustFromDecimal(reserves[1])},
+			}},
 			poolTimestamp: time.Now().Unix(),
 			extra:         extra,
 			decimalsDiff:  12,
@@ -332,11 +333,11 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 			bidIn := pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("200000000000000000")}
 			askIn := pool.TokenAmount{Token: usdc, Amount: bignumber.NewBig("400000000")}
 
-			wantBid, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+			wantBid, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
 			require.NoError(t, err)
-			wantAsk, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
+			wantAsk, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
 			require.NoError(t, err)
-			origRes0, origRes1 := new(big.Int).Set(orig.Info.Reserves[0]), new(big.Int).Set(orig.Info.Reserves[1])
+			origRes0, origRes1 := orig.Info.Reserves[0].ToBig(), orig.Info.Reserves[1].ToBig()
 
 			var wg sync.WaitGroup
 			for range 16 {
@@ -347,11 +348,11 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 						if step%2 == 1 {
 							in, outTok = askIn, weth
 						}
-						res, err := c.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: outTok})
+						res, err := testutil.LegacySim{IPoolSim: c}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: outTok})
 						if !assert.NoError(t, err) {
 							return
 						}
-						c.UpdateBalance(pool.UpdateBalanceParams{
+						testutil.LegacySim{IPoolSim: c}.UpdateBalance(pool.UpdateBalanceParams{
 							TokenAmountIn:  in,
 							TokenAmountOut: *res.TokenAmountOut,
 							Fee:            *res.Fee,
@@ -360,15 +361,15 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 					}
 					// Sibling clone after updates must still quote cleanly.
 					sibling := c.CloneState()
-					_, err := testutil.QuoteOut(sibling, pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+					_, err := testutil.QuoteOut(testutil.LegacySim{IPoolSim: sibling}, pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
 					assert.NoError(t, err)
 				})
 			}
 			wg.Wait()
 
-			gotBid, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+			gotBid, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
 			require.NoError(t, err)
-			gotAsk, err := orig.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
+			gotAsk, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
 			require.NoError(t, err)
 			require.Equal(t, wantBid.TokenAmountOut.Amount.String(), gotBid.TokenAmountOut.Amount.String())
 			require.Equal(t, wantAsk.TokenAmountOut.Amount.String(), gotAsk.TokenAmountOut.Amount.String())
@@ -378,7 +379,7 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 	}
 }
 
-var cloneStateSink pool.IPoolSimulator
+var cloneStateSink pool.IPoolSim
 
 func BenchmarkCloneState(b *testing.B) {
 	file, err := os.ReadFile("./pool_state_test.json")
@@ -394,13 +395,13 @@ func BenchmarkCloneState(b *testing.B) {
 		extra.Asks[i].CumulativeInput = big.NewInt(int64(i+1) * 1e9)
 	}
 	p := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  "0xa07938ea73e9d8eb23535816d073c2731ea24946",
 			Exchange: DexType,
 			Type:     DexType,
 			Tokens:   []string{"0x4200000000000000000000000000000000000006", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"},
-			Reserves: []*big.Int{bignumber.NewBig(reserves[0]), bignumber.NewBig(reserves[1])},
-		},
+			Reserves: []uint256.Int{*uint256.MustFromDecimal(reserves[0]), *uint256.MustFromDecimal(reserves[1])},
+		}},
 		poolTimestamp: time.Now().Unix(),
 		extra:         extra,
 		decimalsDiff:  12,
