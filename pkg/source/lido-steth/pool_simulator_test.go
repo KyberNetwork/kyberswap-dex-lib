@@ -46,7 +46,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		t.Run(fmt.Sprintf("deposit %v ETH in should get %v stETH out", amountIn, amountIn), func(t *testing.T) {
 			tokAmountIn := pool.TokenAmount{Token: tokens[0], Amount: amountIn}
 			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: tokAmountIn,
 					TokenOut:      tokens[1],
 					Limit:         nil,
@@ -59,7 +59,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			assert.Equal(t, big.NewInt(0), got.Fee.Amount)
 			assert.Equal(t, int64(60000), got.Gas)
 
-			p.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{
 				TokenAmountIn:  tokAmountIn,
 				TokenAmountOut: *got.TokenAmountOut,
 				Fee:            *got.Fee,

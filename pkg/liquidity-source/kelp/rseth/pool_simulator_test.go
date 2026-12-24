@@ -4,6 +4,12 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,15 +24,15 @@ const (
 
 func newTestPoolSimulator() *PoolSimulator {
 	return &PoolSimulator{
-		Info: poolpkg.PoolInfo{
+		Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 			Tokens: []string{testRsETH, testETHx},
-		},
+		}},
 
-		minAmountToDeposit:  bignumber.NewBig("100000000000000"),
-		totalDepositByAsset: map[string]*big.Int{testETHx: bignumber.NewBig("802460400000000000000")},
-		depositLimitByAsset: map[string]*big.Int{testETHx: bignumber.NewBig("4197539600000000000000")},
-		priceByAsset:        map[string]*big.Int{testETHx: bignumber.NewBig("1015786347348446492")},
-		rsETHPrice:          bignumber.NewBig("1000000000000000000"),
+		minAmountToDeposit:  big256.New("100000000000000"),
+		totalDepositByAsset: map[string]*uint256.Int{testETHx: big256.New("802460400000000000000")},
+		depositLimitByAsset: map[string]*uint256.Int{testETHx: big256.New("4197539600000000000000")},
+		priceByAsset:        map[string]*uint256.Int{testETHx: big256.New("1015786347348446492")},
+		rsETHPrice:          big256.New("1000000000000000000"),
 	}
 }
 
@@ -56,7 +62,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, err, tc.expectedError)
@@ -79,7 +85,7 @@ func TestPoolSimulator_CalcAmountOut_InvalidTokenIn(t *testing.T) {
 		t.Helper()
 		var err error
 		require.NotPanics(t, func() {
-			_, err = sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Amount: amountIn, Token: tokenIn},
 				TokenOut:      testRsETH,
 			})

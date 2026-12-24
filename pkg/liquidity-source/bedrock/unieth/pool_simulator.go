@@ -1,23 +1,23 @@
 package unieth
 
 import (
-	"math/big"
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused         bool
-	totalSupply    *big.Int
-	currentReserve *big.Int
+	totalSupply    *uint256.Int
+	currentReserve *uint256.Int
 
 	gas Gas
 }
@@ -30,15 +30,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:            sim,
 		paused:         extra.Paused,
 		totalSupply:    extra.TotalSupply,
 		currentReserve: extra.CurrentReserve,
@@ -46,7 +45,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.paused {
 		return nil, ErrPaused
 	}
@@ -56,26 +55,27 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrUnsupportedSwap
 	}
 
-	amountOut := new(big.Int).Set(params.TokenAmountIn.Amount) // default exchange ratio 1:1
+	amountOut := params.TokenAmountIn.Amount // default exchange ratio 1:1
 
-	if s.currentReserve.Cmp(bignumber.ZeroBI) > 0 { // avert division overflow
-		amountOut.Div(
-			new(big.Int).Mul(s.totalSupply, params.TokenAmountIn.Amount),
-			s.currentReserve,
-		)
+	if !s.currentReserve.IsZero() { // avert division overflow
+		if _, overflow := amountOut.MulDivOverflow(s.totalSupply, &params.TokenAmountIn.Amount,
+			s.currentReserve); overflow {
+			return nil, number.ErrOverflow
+		}
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: amountOut},
 		Gas:            s.gas.Mint,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	s.currentReserve = new(big.Int).Add(s.currentReserve, params.TokenAmountIn.Amount)
-	s.totalSupply = new(big.Int).Add(s.totalSupply, params.TokenAmountOut.Amount)
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	s.currentReserve = new(uint256.Int).Add(s.currentReserve, &params.TokenAmountIn.Amount)
+	s.totalSupply = new(uint256.Int).Add(s.totalSupply, &params.TokenAmountOut.Amount)
 }
+
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (s *PoolSimulator) CanSwapTo(token string) []string {
 	if token == UNIETH {

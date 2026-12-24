@@ -2,9 +2,10 @@ package etherfivampire
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	gethcommon "github.com/ethereum/go-ethereum/common"
@@ -147,7 +148,7 @@ func getPoolExtra(
 	}
 
 	// Update poolExtra.StETHTokenInfo from tokenInfo
-	poolExtra.StETHTokenInfo.DiscountInBasisPoints = big.NewInt(int64(tokenInfo.DiscountInBasisPoints))
+	poolExtra.StETHTokenInfo.DiscountInBasisPoints = uint256.NewInt(uint64(tokenInfo.DiscountInBasisPoints))
 	poolExtra.StETHTokenInfo.TotalDepositedThisPeriod = tokenInfo.TotalDepositedThisPeriod
 	poolExtra.StETHTokenInfo.TotalDeposited = tokenInfo.TotalDeposited
 	poolExtra.StETHTokenInfo.TimeBoundCapClockStartTime = tokenInfo.TimeBoundCapClockStartTime
@@ -172,6 +173,8 @@ func getCurvePoolInfo(
 	var (
 		curvePlainExtra CurvePlainExtra
 		curvePoolInfo   CurvePoolInfo
+
+		initialATime, futureATime uint256.Int // stored as int64, as curve/plain reads them
 	)
 
 	r := ethrpcClient.NewRequest().SetContext(ctx)
@@ -198,14 +201,14 @@ func getCurvePoolInfo(
 		Target: curveStETHToETHPool,
 		Method: "initial_A_time",
 		Params: nil,
-	}, []any{&curvePlainExtra.InitialATime})
+	}, []any{&initialATime})
 
 	r.AddCall(&ethrpc.Call{
 		ABI:    curvePlainABI,
 		Target: curveStETHToETHPool,
 		Method: "future_A_time",
 		Params: nil,
-	}, []any{&curvePlainExtra.FutureATime})
+	}, []any{&futureATime})
 
 	r.AddCall(&ethrpc.Call{
 		ABI:    curvePlainABI,
@@ -222,14 +225,14 @@ func getCurvePoolInfo(
 	}, []any{&curvePlainExtra.AdminFee})
 
 	nCoins := 2
-	balances := make([]*big.Int, nCoins)
+	balances := make([]uint256.Int, nCoins)
 
 	for i := range nCoins {
 		r.AddCall(&ethrpc.Call{
 			ABI:    curvePlainABI,
 			Target: curveStETHToETHPool,
 			Method: "balances",
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balances[i]})
 	}
 
@@ -239,11 +242,14 @@ func getCurvePoolInfo(
 
 	curvePoolInfo.Reserves = make([]string, nCoins+1)
 	for i := range nCoins {
-		curvePoolInfo.Reserves[i] = balances[i].String()
+		curvePoolInfo.Reserves[i] = balances[i].Dec()
 	}
 	// The last reserve is from the balanceV1 pool,
 	// we don't need to use it so set it to "0" instead of tracking.
 	curvePoolInfo.Reserves[nCoins] = "0"
+
+	curvePlainExtra.InitialATime = int64(initialATime.Uint64())
+	curvePlainExtra.FutureATime = int64(futureATime.Uint64())
 
 	extraBytes, err := json.Marshal(curvePlainExtra)
 	if err != nil {

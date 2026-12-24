@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -114,7 +116,7 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	// Fetch accountant related data
-	var rateInQuote = make([]*big.Int, len(p.Tokens)-1)
+	var rateInQuote = make([]*uint256.Int, len(p.Tokens)-1)
 
 	req = t.ethrpcClient.NewRequest().SetContext(ctx)
 	if overrides != nil {

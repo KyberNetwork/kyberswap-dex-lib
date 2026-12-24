@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	gethabi "github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -310,13 +312,13 @@ func TestPoolTracker_UsddPsmVatState(t *testing.T) {
 			p, err := NewPoolSimulator(got)
 			require.NoError(t, err)
 			joinWad := amountBig("1707367171985377788200214")
-			res, err := p.CalcAmountOut(sourcePool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(sourcePool.CalcAmountOutParams{
 				TokenAmountIn: sourcePool.TokenAmount{Token: usdd, Amount: joinWad},
 				TokenOut:      usdt,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, joinWad, res.TokenAmountOut.Amount)
-			_, err = p.CalcAmountOut(sourcePool.CalcAmountOutParams{
+			_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(sourcePool.CalcAmountOutParams{
 				TokenAmountIn: sourcePool.TokenAmount{Token: usdd, Amount: new(big.Int).Add(joinWad, big.NewInt(1))},
 				TokenOut:      usdt,
 			})

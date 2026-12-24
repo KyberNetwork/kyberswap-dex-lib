@@ -1,7 +1,7 @@
 package sfrxeth
 
 import (
-	"math/big"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
@@ -9,12 +9,11 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	submitPaused bool
 	totalSupply  *uint256.Int
@@ -31,25 +30,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	var (
-		tokens   = make([]string, len(entityPool.Tokens))
-		reserves = make([]*big.Int, len(entityPool.Tokens))
-	)
-
-	for i := 0; i < len(entityPool.Tokens); i++ {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:          sim,
 		submitPaused: extra.SubmitPaused,
 		totalAssets:  uint256.MustFromDecimal(entityPool.Reserves[0]),
 		totalSupply:  uint256.MustFromDecimal(entityPool.Reserves[1]),
@@ -57,7 +45,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.submitPaused {
 		return nil, ErrSubmitPaused
 	}
@@ -66,31 +54,23 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	amountOut, err := s.submitAndDeposit(uint256.MustFromBig(params.TokenAmountIn.Amount))
+	amountOut, err := s.submitAndDeposit(&params.TokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *amountOut},
 		Gas:            s.gas.SubmitAndDeposit,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	supply, overflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if overflow {
-		return
-	}
-	s.totalSupply.Add(s.totalSupply, supply)
-
-	assets, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return
-	}
-	s.totalAssets.Add(s.totalAssets, assets)
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	s.totalSupply.Add(s.totalSupply, &params.TokenAmountOut.Amount)
+	s.totalAssets.Add(s.totalAssets, &params.TokenAmountIn.Amount)
 }
+
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return PoolMeta{

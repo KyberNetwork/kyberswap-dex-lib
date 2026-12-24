@@ -2,17 +2,19 @@ package lido_steth
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	gas     int64
 	chainID valueobject.ChainID
 }
@@ -28,28 +30,21 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		return nil, fmt.Errorf("invalid pool reserves %v, %v", entityPool, numTokens)
 	}
 
-	var tokens = make([]string, numTokens)
-	var reserves = make([]*big.Int, numTokens)
-	for i := range numTokens {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(entityPool.Address)
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:     sim,
 		gas:     DefaultGas,
 		chainID: chainID,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	stEth := p.Info.Tokens[1]
@@ -74,36 +69,38 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	// convert input ETH to number of shares, then back to stETH
 	totalPooledEther := p.Info.Reserves[0]
 	totalShares := p.Info.Reserves[1]
-	shares := new(big.Int).Div(new(big.Int).Mul(tokenAmountIn.Amount, totalShares), totalPooledEther)
-	amountOut := new(big.Int).Div(new(big.Int).Mul(shares, totalPooledEther), totalShares)
+	if totalPooledEther.IsZero() || totalShares.IsZero() {
+		return nil, number.ErrDivByZero
+	}
+	var shares, amountOut uint256.Int
+	if _, overflow := shares.MulDivOverflow(&tokenAmountIn.Amount, &totalShares, &totalPooledEther); overflow {
+		return nil, number.ErrOverflow
+	}
+	if _, overflow := amountOut.MulDivOverflow(&shares, &totalPooledEther, &totalShares); overflow {
+		return nil, number.ErrOverflow
+	}
 	totalGas := p.gas
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
 			Amount: amountOut,
 		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: bignumber.ZeroBI,
-		},
-		SwapInfo: pool.FeeSwapInfo{Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: bignumber.ZeroBI,
-		}},
-		Gas: totalGas,
+		SwapInfo: struct{}{},
+		Gas:      totalGas,
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	if strings.EqualFold(params.TokenAmountIn.Token, p.Info.Tokens[0]) {
-		p.Info.Reserves[0] = new(big.Int).Add(p.Info.Reserves[0], params.TokenAmountIn.Amount)
-		p.Info.Reserves[1] = new(big.Int).Add(p.Info.Reserves[1], params.TokenAmountOut.Amount)
-	} else {
-		p.Info.Reserves[0] = new(big.Int).Add(p.Info.Reserves[0], params.TokenAmountOut.Amount)
-		p.Info.Reserves[1] = new(big.Int).Sub(new(big.Int).Add(p.Info.Reserves[1], params.TokenAmountIn.Amount), pool.SwapInfoFee(params.SwapInfo).Amount)
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
+	if !strings.EqualFold(params.TokenAmountIn.Token, p.Info.Tokens[0]) {
+		amountIn, amountOut = amountOut, amountIn
 	}
+	p.Info.Reserves[0].Add(&p.Info.Reserves[0], amountIn)
+	p.Info.Reserves[1].Add(&p.Info.Reserves[1], amountOut)
 }
+
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
 	// can only swap from ETH to stETH

@@ -3,9 +3,10 @@ package mkr_sky
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -100,7 +101,7 @@ func (d *PoolsListUpdater) getNewPool(ctx context.Context, pool *PoolItem) (enti
 	var (
 		tokens   = make([]*entity.PoolToken, 0, len(pool.Tokens))
 		reserves = make(entity.PoolReserves, 0, len(pool.Tokens))
-		rate     *big.Int
+		rate     *uint256.Int
 	)
 
 	req := d.ethrpcClient.R().SetContext(ctx)

@@ -1,7 +1,7 @@
 package rseth
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
@@ -11,11 +11,11 @@ type PoolMeta struct {
 }
 
 type PoolExtra struct {
-	MinAmountToDeposit  *big.Int            `json:"minAmountToDeposit"`
-	TotalDepositByAsset map[string]*big.Int `json:"totalDepositByAsset"`
-	DepositLimitByAsset map[string]*big.Int `json:"depositLimitByAsset"`
-	PriceByAsset        map[string]*big.Int `json:"priceByAsset"`
-	RSETHPrice          *big.Int            `json:"rsETHPrice"`
+	MinAmountToDeposit  *uint256.Int            `json:"minAmountToDeposit"`
+	TotalDepositByAsset map[string]*uint256.Int `json:"totalDepositByAsset"`
+	DepositLimitByAsset map[string]*uint256.Int `json:"depositLimitByAsset"`
+	PriceByAsset        map[string]*uint256.Int `json:"priceByAsset"`
+	RSETHPrice          *uint256.Int            `json:"rsETHPrice"`
 
 	supportedTokens []*entity.PoolToken
 }

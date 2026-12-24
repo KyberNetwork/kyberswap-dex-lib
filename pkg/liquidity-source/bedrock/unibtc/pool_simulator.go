@@ -1,19 +1,20 @@
 package unibtc
 
 import (
-	"math/big"
 	"slices"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	Tokens []*entity.PoolToken
 	extra  PoolExtra
@@ -28,23 +29,22 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:    sim,
 		Tokens: entity.ClonePoolTokens(entityPool.Tokens),
 		extra:  extra,
 		gas:    defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	idIn, idOut := s.Info.GetTokenIndex(params.TokenAmountIn.Token), s.Info.GetTokenIndex(params.TokenOut)
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	idIn, idOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if idIn < 0 || idIn == len(s.Tokens)-1 || idOut != len(s.Tokens)-1 {
 		return nil, ErrUnsupportedSwap
 	}
@@ -53,33 +53,39 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrUnsupportedToken
 	}
 
-	if s.extra.TokenUsedCaps[idIn] == nil || params.TokenAmountIn.Amount.Cmp(new(big.Int).Sub(s.extra.Caps[idIn], s.extra.TokenUsedCaps[idIn])) >= 0 {
+	amountIn := &params.TokenAmountIn.Amount
+	if s.extra.TokenUsedCaps[idIn] == nil {
+		return nil, ErrInsufficientCap
+	}
+	var capLeft uint256.Int
+	if _, underflow := capLeft.SubOverflow(s.extra.Caps[idIn], s.extra.TokenUsedCaps[idIn]); underflow ||
+		!amountIn.Lt(&capLeft) {
 		return nil, ErrInsufficientCap
 	}
 
-	var uniBTCAmt *big.Int
+	var uniBTCAmt uint256.Int
 	switch s.Tokens[idIn].Decimals {
 	case 8:
-		uniBTCAmt = params.TokenAmountIn.Amount
+		uniBTCAmt = *amountIn
 	case 18:
-		uniBTCAmt = new(big.Int).Div(params.TokenAmountIn.Amount, s.extra.ExchangeRateBase)
-	default:
-		uniBTCAmt = bignumber.ZeroBI
+		if s.extra.ExchangeRateBase.IsZero() {
+			return nil, number.ErrDivByZero
+		}
+		uniBTCAmt.Div(amountIn, s.extra.ExchangeRateBase)
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: uniBTCAmt},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: uniBTCAmt},
 		Gas:            s.gas.Mint,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	idIn := s.Info.GetTokenIndex(params.TokenAmountIn.Token)
-	s.extra.TokenUsedCaps[idIn] = new(big.Int).Add(s.extra.TokenUsedCaps[idIn], params.TokenAmountIn.Amount)
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	idIn := s.GetTokenIndex(params.TokenAmountIn.Token)
+	s.extra.TokenUsedCaps[idIn] = new(uint256.Int).Add(s.extra.TokenUsedCaps[idIn], &params.TokenAmountIn.Amount)
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.extra.TokenUsedCaps = slices.Clone(s.extra.TokenUsedCaps)
 	return &cloned
@@ -90,7 +96,7 @@ func (s *PoolSimulator) CanSwapTo(token string) []string {
 }
 
 func (s *PoolSimulator) CanSwapFrom(token string) []string {
-	id := s.Info.GetTokenIndex(token)
+	id := s.GetTokenIndex(token)
 	if id < 0 {
 		return []string{}
 	}
