@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
+
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -221,6 +223,10 @@ func (d *PoolTracker) updatePool(
 	reserveData velodromev2.ReserveData,
 	poolExtra velodromev2.PoolExtra,
 	blockNumber uint64) (entity.Pool, error) {
+	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil { // getReserves failed in the multicall
+		return pool, uniswapv2.ErrGetReservesUndecoded
+	}
+
 	if pool.BlockNumber > blockNumber {
 		return pool, nil
 	}

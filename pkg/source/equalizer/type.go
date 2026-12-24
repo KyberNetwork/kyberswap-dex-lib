@@ -30,8 +30,8 @@ type MetaInfo struct {
 }
 
 type Reserves struct {
-	Reserve0           uint256.Int
-	Reserve1           uint256.Int
+	Reserve0           *uint256.Int
+	Reserve1           *uint256.Int
 	BlockTimestampLast *uint256.Int
 }
 

@@ -2,6 +2,7 @@ package equalizer
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/holiman/uint256"
@@ -75,6 +76,10 @@ func (d *PoolTracker) GetNewPoolState(
 
 	if resp.BlockNumber != nil {
 		p.BlockNumber = resp.BlockNumber.Uint64()
+	}
+
+	if reserve.Reserve0 == nil || reserve.Reserve1 == nil || realFee == nil { // a call of the multicall failed
+		return entity.Pool{}, errors.New("failed to read reserves or fee")
 	}
 
 	p.Reserves = entity.PoolReserves{reserve.Reserve0.String(), reserve.Reserve1.String()}
