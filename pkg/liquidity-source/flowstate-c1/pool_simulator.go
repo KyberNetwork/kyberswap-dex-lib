@@ -2,7 +2,6 @@ package flowstatec1
 
 import (
 	"errors"
-	"math/big"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -11,11 +10,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	StaticExtra
 	Extra
 }
@@ -27,17 +25,15 @@ var (
 	ErrInsufficientLiquidity = errors.New("amount exceeds available tokens")
 	ErrInvalidProbe          = errors.New("invalid probe rate")
 	ErrZeroAmountOut         = errors.New("amountOut is zero")
+	ErrQuoteFailed           = errors.New("quote or balance call failed")
 )
 
 func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
-	info := pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address},
-		Reserves:    []*big.Int{bignumber.NewBig10(entityPool.Reserves[0]), bignumber.NewBig10(entityPool.Reserves[1])},
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	var staticExtra StaticExtra
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &staticExtra); err != nil {
@@ -50,7 +46,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info:        info,
+		Sim:         sim,
 		StaticExtra: staticExtra,
 		Extra:       extra,
 	}, nil
@@ -73,7 +69,7 @@ func (s *PoolSimulator) CanSwapTo(token string) []string {
 	return nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !s.Available {
 		return nil, ErrPoolNotAvailable
 	}
@@ -82,15 +78,10 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidProbe
 	}
 
-	amountIn, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInsufficientLiquidity
-	}
-
 	// No curve price impact up to FillableAmount (vendor spec 3.1): the unit rate
 	// sampled at ProbeAmount holds for any size, so scale linearly.
 	var amountOut uint256.Int
-	big256.MulDivDown(&amountOut, amountIn, s.ProbeAmount, s.ProbeQuoteCost)
+	big256.MulDivDown(&amountOut, &param.TokenAmountIn.Amount, s.ProbeAmount, s.ProbeQuoteCost)
 
 	if amountOut.IsZero() {
 		return nil, ErrZeroAmountOut
@@ -100,33 +91,26 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  s.Info.Tokens[1],
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  s.Info.Tokens[0],
-			Amount: nil,
+			Amount: amountOut,
 		},
 		Gas: defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
 
-// UpdateBalance reassigns FillableAmount to a new *uint256.Int rather than mutating
+// UpdateState reassigns FillableAmount to a new *uint256.Int rather than mutating
 // the existing one in place: CloneState is a shallow copy, and a clone's pointer
 // would otherwise alias the original's.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	amountOut, overflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if overflow {
-		return
-	}
-	s.FillableAmount = new(uint256.Int).Sub(s.FillableAmount, amountOut)
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	// cannot wrap for a quoted amount: CalcAmtOut rejects amountOut > FillableAmount.
+	s.FillableAmount = new(uint256.Int).Sub(s.FillableAmount, &params.TokenAmountOut.Amount)
 }
 
 func (s *PoolSimulator) GetApprovalAddress(_, _ string) string { return s.Market }
