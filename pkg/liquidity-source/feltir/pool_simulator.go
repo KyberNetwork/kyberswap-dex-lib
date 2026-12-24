@@ -1,26 +1,23 @@
 package feltir
 
 import (
-	"math/big"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
-	remainingIn [2]*big.Int
+	remainingIn [2]*uint256.Int
 }
 
 var (
@@ -39,41 +36,31 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return strings.ToLower(e.Address) })
-	reserves := lo.Map(p.Reserves, func(e string, _ int) *big.Int { return bignumber.NewBig(e) })
+	base, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
 
 	sim := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:         base,
 		Extra:       extra,
 		StaticExtra: staticExtra,
 	}
 
 	for dir := range 2 {
 		if dir < len(sim.Samples) && len(sim.Samples[dir]) > 0 {
-			sim.remainingIn[dir] = new(big.Int).Set(sim.Samples[dir][len(sim.Samples[dir])-1][0])
+			sim.remainingIn[dir] = sim.Samples[dir][len(sim.Samples[dir])-1][0].Clone()
 		}
 	}
 
 	return sim, nil
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. The quote runs in big.Int, converted once at each end.
 func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenOut := strings.ToLower(params.TokenOut)
-	amountOutBig, err := s.quote(params.TokenAmountIn.Token, tokenOut, params.TokenAmountIn.Amount.ToBig())
+	amountOut, err := s.quote(params.TokenAmountIn.Token, tokenOut, &params.TokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
-	}
-	amountOut, overflow := uint256.FromBig(amountOutBig)
-	if overflow {
-		return nil, ErrInsufficientLiquidity
 	}
 
 	if limit := params.Limit; limit != nil {
@@ -90,7 +77,7 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 }
 
 // quote returns the amount out for amountIn before any inventory limit. Token addresses are lowercase.
-func (s *PoolSimulator) quote(tokenIn, tokenOut string, amountIn *big.Int) (*big.Int, error) {
+func (s *PoolSimulator) quote(tokenIn, tokenOut string, amountIn *uint256.Int) (*uint256.Int, error) {
 	tokenIn = strings.ToLower(tokenIn)
 	indexIn := s.GetTokenIndex(tokenIn)
 	indexOut := s.GetTokenIndex(tokenOut)
@@ -105,68 +92,68 @@ func (s *PoolSimulator) quote(tokenIn, tokenOut string, amountIn *big.Int) (*big
 	samples := s.Samples[indexIn]
 
 	if rem := s.remainingIn[indexIn]; rem != nil {
-		if amountIn.Cmp(rem) > 0 {
+		if amountIn.Gt(rem) {
 			return nil, ErrInsufficientLiquidity
 		}
 	}
 
 	idx := sort.Search(len(samples), func(i int) bool {
-		return samples[i][0].Cmp(amountIn) > 0
+		return samples[i][0].Gt(amountIn)
 	})
 	sampleIndex := max(idx-1, 0)
 
-	amountOut := new(big.Int)
-	bignumber.MulDivDown(amountOut, amountIn, samples[sampleIndex][1], samples[sampleIndex][0])
-
-	if amountOut.Sign() <= 0 {
+	amountOut := new(uint256.Int)
+	_, overflow := amountOut.MulDivOverflow(amountIn, samples[sampleIndex][1], samples[sampleIndex][0])
+	if overflow || amountOut.IsZero() {
 		return nil, ErrInsufficientLiquidity
 	}
 	return amountOut, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	indexOut := s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
-	s.Info.Reserves[indexIn] = new(big.Int).Add(s.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	s.Info.Reserves[indexOut] = new(big.Int).Sub(s.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
-
-	if s.remainingIn[indexIn] != nil {
-		s.remainingIn[indexIn] = new(big.Int).Sub(s.remainingIn[indexIn], params.TokenAmountIn.Amount)
-		if s.remainingIn[indexIn].Sign() < 0 {
-			s.remainingIn[indexIn] = new(big.Int)
-		}
+	amtIn, amtOut := params.TokenAmountIn.Amount, params.TokenAmountOut.Amount
+	rIn, rOut := &s.Info.Reserves[indexIn], &s.Info.Reserves[indexOut]
+	rIn.Add(rIn, &amtIn)
+	// A quote without a limit may exceed the reserve: floor at 0, which refuses every later limited quote.
+	if _, underflow := rOut.SubOverflow(rOut, &amtOut); underflow {
+		rOut.Clear()
 	}
 
-	if limit := params.SwapLimitBig; limit != nil {
+	if rem := s.remainingIn[indexIn]; rem != nil {
+		next := new(uint256.Int)
+		if rem.Gt(&amtIn) {
+			next.Sub(rem, &amtIn) // no wrap: rem > amtIn
+		}
+		s.remainingIn[indexIn] = next
+	}
+
+	if limit := params.SwapLimit; limit != nil {
 		_, _, _ = limit.UpdateLimit(
 			params.TokenAmountOut.Token,
 			params.TokenAmountIn.Token,
-			params.TokenAmountOut.Amount,
-			params.TokenAmountIn.Amount,
+			&amtOut,
+			&amtIn,
 		)
 	}
 }
 
-func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	tokens, reserves := s.GetTokens(), s.GetReserves()
-	inventory := make(map[string]*big.Int, len(tokens))
+	inventory := make(map[string]*uint256.Int, len(tokens))
 	for i, token := range tokens {
-		inventory[token] = reserves[i]
+		inventory[token] = reserves[i].Clone()
 	}
 	return inventory
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
-	for i := range s.remainingIn {
-		if s.remainingIn[i] != nil {
-			cloned.remainingIn[i] = new(big.Int).Set(s.remainingIn[i])
-		}
-	}
 	return &cloned
 }
 
