@@ -8,6 +8,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/sourcegraph/conc/pool"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/iziswap/swap"
@@ -62,7 +63,7 @@ func (d *PoolTracker) GetNewPoolState(
 	leftMostPt := -rightMostPt
 
 	poolInfo := swap.PoolInfo{
-		CurrentPoint: int(rpcData.state.CurrentPoint.Int64()),
+		CurrentPoint: *rpcData.state.CurrentPoint,
 		Fee:          swapFee,
 		PointDelta:   pointDelta,
 		RightMostPt:  rightMostPt,
@@ -122,8 +123,8 @@ func (d *PoolTracker) GetNewPoolState(
 		p.BlockNumber = rpcData.blockNumber.Uint64()
 	}
 	p.Reserves = entity.PoolReserves{
-		rpcData.reserve0.String(),
-		rpcData.reserve1.String(),
+		rpcData.reserve0.Dec(),
+		rpcData.reserve1.Dec(),
 	}
 
 	logger.Infof("[iZiSwap] Finish updating state of pool: %v", p.Address)
@@ -134,8 +135,8 @@ func (d *PoolTracker) GetNewPoolState(
 func (d *PoolTracker) fetchPoolState(ctx context.Context, p entity.Pool) (FetchRPCResult, error) {
 	var (
 		state    State
-		reserve0 = zeroBI
-		reserve1 = zeroBI
+		reserve0 uint256.Int
+		reserve1 uint256.Int
 	)
 
 	rpcRequest := d.ethrpcClient.NewRequest()
