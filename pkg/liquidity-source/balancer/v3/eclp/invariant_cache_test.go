@@ -59,7 +59,7 @@ func TestInvariantCacheMatchesUncachedThroughSwaps(t *testing.T) {
 
 		for swap := range 30 {
 			for in := range 2 {
-				reserveIn, reserveOut := sim.Info.Reserves[in], sim.Info.Reserves[1-in]
+				reserveIn, reserveOut := sim.Info.Reserves[in].ToBig(), sim.Info.Reserves[1-in].ToBig()
 				for k, amount := range []*big.Int{big.NewInt(1000), frac(reserveIn, 1, 1e6), frac(reserveIn, 1, 1000),
 					frac(reserveIn, 1, 100), frac(reserveIn, 1, 10), frac(reserveIn, 1, 2), frac(reserveIn, 2, 1)} {
 					msg := fmt.Sprintf("%s swap %d, in %d, amount %d", sim.Info.Address, swap, in, k)
@@ -78,8 +78,8 @@ func TestInvariantCacheMatchesUncachedThroughSwaps(t *testing.T) {
 					msg := fmt.Sprintf("%s swap %d, in %d, amount out %d", sim.Info.Address, swap, in, k)
 					params := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokens[1-in],
 						Amount: amountOut}, TokenIn: tokens[in]}
-					want, wantErr := ref.CalcAmountIn(params)
-					got, gotErr := sim.CalcAmountIn(params)
+					want, wantErr := testutil.CalcAmountInNative(ref, params)
+					got, gotErr := testutil.CalcAmountInNative(sim, params)
 					require.Equal(t, wantErr, gotErr, msg)
 					if wantErr == nil {
 						require.Zero(t, want.TokenAmountIn.Amount.Cmp(got.TokenAmountIn.Amount), msg)
@@ -89,7 +89,7 @@ func TestInvariantCacheMatchesUncachedThroughSwaps(t *testing.T) {
 			}
 
 			in := rng.Intn(2)
-			amount := frac(sim.Info.Reserves[in], 1+rng.Int63n(50), 1000)
+			amount := frac(sim.Info.Reserves[in].ToBig(), 1+rng.Int63n(50), 1000)
 			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: amount},
 				TokenOut: tokens[1-in]}
 			for _, s := range []*base.PoolSimulator{sim, ref} {
@@ -97,7 +97,7 @@ func TestInvariantCacheMatchesUncachedThroughSwaps(t *testing.T) {
 				if err != nil {
 					continue // past the pool's bounds: no swap, the same for both (checked above)
 				}
-				s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+				testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 			}
 		}

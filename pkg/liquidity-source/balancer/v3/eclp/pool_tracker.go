@@ -2,7 +2,6 @@ package eclp
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -86,12 +85,15 @@ func (t *PoolTracker) getNewPoolState(
 	extra.ShouldCallComputeDynamicSwapFee = res.HooksConfigData.ShouldCallComputeDynamicSwapFee
 	extra.ShouldCallBeforeSwap = res.HooksConfigData.ShouldCallBeforeSwap
 	extra.ShouldCallAfterSwap = res.HooksConfigData.ShouldCallAfterSwap
-	extra.StaticSwapFeePercentage, _ = uint256.FromBig(res.StaticSwapFeePercentage)
+	extra.StaticSwapFeePercentage = res.StaticSwapFeePercentage
 	extra.AggregateSwapFeePercentage = res.AggregateSwapFee()
-	extra.BalancesLiveScaled18 = shared.FromBigs(res.PoolData.BalancesLiveScaled18)
-	extra.DecimalScalingFactors = shared.FromBigs(res.PoolData.DecimalScalingFactors)
-	extra.TokenRates = shared.FromBigs(res.PoolData.TokenRates)
+	extra.BalancesLiveScaled18 = res.PoolData.BalancesLiveScaled18
+	extra.DecimalScalingFactors = res.PoolData.DecimalScalingFactors
+	extra.TokenRates = res.PoolData.TokenRates
 	extra.Buffers = res.Buffers()
+	if res.Params.Alpha == nil || res.D.DSq == nil {
+		return p, ErrECLPParamsNotRead
+	}
 	extra.ECLPParams = res.ToInt256()
 
 	extraBytes, err := json.Marshal(extra)
@@ -108,7 +110,7 @@ func (t *PoolTracker) getNewPoolState(
 		// set all reserves to 0 to disable pool
 		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	} else {
-		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *big.Int, _ int) string { return v.String() })
+		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *uint256.Int, _ int) string { return v.Dec() })
 	}
 
 	return p, nil

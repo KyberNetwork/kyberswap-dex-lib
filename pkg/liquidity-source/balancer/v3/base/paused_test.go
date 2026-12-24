@@ -42,7 +42,7 @@ func newWeightedPool(t *testing.T, reserve string) pool.IPoolSimulator {
 		StaticExtra: "{}",
 	}})
 	require.NoError(t, err)
-	return sim
+	return testutil.LegacySim{IPoolSim: sim}
 }
 
 // A paused pool fails every swap, exact in with ErrPoolIsPaused and exact out too, so it lists no tokens to swap; an

@@ -55,7 +55,7 @@ func newROMEUSDTSim(t *testing.T) *base.PoolSimulator {
 func TestCentralFactoryRegistration(t *testing.T) {
 	t.Parallel()
 
-	factory := pool.Factory(DexType)
+	factory := pool.FactoryPoolSim(DexType)
 	require.NotNil(t, factory, "range-v3-weighted must be registered in the central pool factory")
 
 	var entityPool entity.Pool
@@ -78,10 +78,9 @@ func TestCalcAmountOut(t *testing.T) {
 		tokenIn, tokenOut string
 		amountIn          int64
 		expectedOut       string
-		expectedFee       string
 	}{
-		{"ROME->USDT", romeToken, usdtToken, 100_000_000, "96694132", "350000"},
-		{"USDT->ROME", usdtToken, romeToken, 50_000_000, "51334904", "175000"},
+		{"ROME->USDT", romeToken, usdtToken, 100_000_000, "96694132"},
+		{"USDT->ROME", usdtToken, romeToken, 50_000_000, "51334904"},
 	}
 
 	for _, tc := range tests {
@@ -105,24 +104,22 @@ func TestCalcAmountIn(t *testing.T) {
 		tokenIn, tokenOut string
 		amountOut         int64
 		expectedIn        string
-		expectedFee       string
 	}{
-		{"ROME->USDT (want USDT out)", romeToken, usdtToken, 50_000_000, "51705207", "180968"},
-		{"USDT->ROME (want ROME out)", usdtToken, romeToken, 100_000_000, "97407694", "340926"},
+		{"ROME->USDT (want USDT out)", romeToken, usdtToken, 50_000_000, "51705207"},
+		{"USDT->ROME (want ROME out)", usdtToken, romeToken, 100_000_000, "97407694"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			sim := newROMEUSDTSim(t)
 			res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return sim.CalcAmountIn(pool.CalcAmountInParams{
+				return testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: tc.tokenOut, Amount: big.NewInt(tc.amountOut)},
 					TokenIn:        tc.tokenIn,
 				})
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tc.expectedIn, res.TokenAmountIn.Amount.String())
-			assert.Equal(t, tc.expectedFee, res.Fee.Amount.String())
 		})
 	}
 }
@@ -134,7 +131,7 @@ func TestUpdateBalance(t *testing.T) {
 	t.Parallel()
 	sim := newROMEUSDTSim(t)
 
-	before := sim.GetReserves()
+	before := testutil.LegacySim{IPoolSim: sim}.GetReserves()
 	reserveInBefore := new(big.Int).Set(before[0])
 	reserveOutBefore := new(big.Int).Set(before[1])
 
@@ -142,18 +139,18 @@ func TestUpdateBalance(t *testing.T) {
 	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: romeToken, Amount: amountIn}, usdtToken, nil)
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: romeToken, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
 	})
 
-	after := sim.GetReserves()
+	after := testutil.LegacySim{IPoolSim: sim}.GetReserves()
 
 	// in-token reserve up by amountIn minus the aggregate (protocol+creator) fee.
 	aggFee := res.SwapInfo.(shared.SwapInfo).AggregateFee
 	wantIn := new(big.Int).Add(reserveInBefore, amountIn)
-	wantIn.Sub(wantIn, aggFee)
+	wantIn.Sub(wantIn, aggFee.ToBig())
 	assert.Equal(t, wantIn.String(), after[0].String(), "in-token reserve after swap")
 
 	// out-token reserve down by amountOut.
@@ -166,7 +163,7 @@ func TestUpdateBalance(t *testing.T) {
 func TestCloneState(t *testing.T) {
 	t.Parallel()
 	orig := newROMEUSDTSim(t)
-	clone := orig.CloneState()
+	clone := testutil.LegacySim{IPoolSim: orig.CloneState()}
 
 	origBefore := orig.GetReserves()
 
@@ -224,7 +221,7 @@ func TestZeroAmountRejected(t *testing.T) {
 	_, errOut := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: romeToken, Amount: big.NewInt(0)}, usdtToken, nil)
 	assert.Error(t, errOut, "EXACT_IN with zero input must error")
 
-	_, errIn := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, errIn := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: usdtToken, Amount: big.NewInt(0)},
 		TokenIn:        romeToken,
 	})

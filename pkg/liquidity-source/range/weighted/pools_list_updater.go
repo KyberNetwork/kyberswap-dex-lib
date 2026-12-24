@@ -146,8 +146,8 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, addrs []common.Address
 			// bufferTokens[tokenIndex], so it must be a len(tokens) slice of empty
 			// strings (not nil) or GetMetaInfo panics.
 			BufferTokens:          make([]string, len(imm.Tokens)),
-			NormalizedWeights:     shared.FromBigs(imm.NormalizedWeights),
-			DecimalScalingFactors: shared.FromBigs(imm.DecimalScalingFactors),
+			NormalizedWeights:     imm.NormalizedWeights,
+			DecimalScalingFactors: imm.DecimalScalingFactors,
 			FactoryAddress:        factoryOf[i],
 		}
 		staticExtraBytes, err := json.Marshal(staticExtra)
