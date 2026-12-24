@@ -101,9 +101,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		Buckets:      make([]Bucket, 0, len(distribution)),
 	}
 	for _, d := range distribution {
-		extra.Buckets = append(extra.Buckets, Bucket{
-			TickLower: d.TickLower, TickUpper: d.TickUpper, WeightBps: d.WeightBps,
-		})
+		extra.Buckets = append(extra.Buckets, Bucket(d))
 	}
 	h.state = extra
 	return json.Marshal(extra)

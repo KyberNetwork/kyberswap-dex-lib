@@ -49,7 +49,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -149,12 +148,12 @@ func (h *Hook) SqrtPriceLimit(zeroForOne bool) *uint256.Int {
 	var usdPerLot, factor uint256.Int // USD per LOT, 1e18, at the limit
 	off := uint64(h.BandBps - priceLimitBufferBps)
 	if zeroForOne == h.UsdgIs0 { // a buy pushes USD per LOT up
-		u256.MulDivDown(&usdPerLot, h.Nav, factor.SetUint64(bps+off), u256.UBasisPoint)
+		big256.MulDivDown(&usdPerLot, h.Nav, factor.SetUint64(bps+off), big256.UBasisPoint)
 	} else {
-		u256.MulDivUp(&usdPerLot, h.Nav, factor.SetUint64(bps-off), u256.UBasisPoint)
+		big256.MulDivUp(&usdPerLot, h.Nav, factor.SetUint64(bps-off), big256.UBasisPoint)
 	}
 	// NavJitHook._sqrtPriceForUsd18: ratioX192 = scale<<192/p (USDG is currency0) or p<<192/scale.
-	scale := u256.TenPow(36 - int(h.UsdgDecimals))
+	scale := big256.TenPow(36 - int(h.UsdgDecimals))
 	num, den := scale, &usdPerLot
 	if !h.UsdgIs0 {
 		num, den = &usdPerLot, scale
@@ -162,10 +161,10 @@ func (h *Hook) SqrtPriceLimit(zeroForOne bool) *uint256.Int {
 	var ratio uint256.Int
 	limit := new(uint256.Int)
 	if !zeroForOne { // an upper bound: floor
-		return limit.Sqrt(u256.MulDivDown(&ratio, num, u256.U2Pow192, den))
+		return limit.Sqrt(big256.MulDivDown(&ratio, num, big256.U2Pow192, den))
 	}
 	// a lower bound: ceil
-	limit.Sqrt(u256.MulDivUp(&ratio, num, u256.U2Pow192, den))
+	limit.Sqrt(big256.MulDivUp(&ratio, num, big256.U2Pow192, den))
 	if factor.Mul(limit, limit).Lt(&ratio) {
 		limit.AddUint64(limit, 1)
 	}
@@ -476,7 +475,7 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	// Exact-out: the ladder must deliver enough raw output that the haircut leaves amt.
 	raw := info.RawAmount.Set(&amt)
 	if dir == dirBuy {
-		u256.MulDivUp(raw, &amt, uPpm, uPpmAfterCut)
+		big256.MulDivUp(raw, &amt, uPpm, uPpmAfterCut)
 	}
 	var totalOut uint256.Int
 	if _, of := totalOut.AddOverflow(usedOut, raw); of {
@@ -508,7 +507,7 @@ var (
 
 // haircut sets z = floor(x * (ppm - buyHaircutPpm) / ppm) and returns z.
 func haircut(z, x *uint256.Int) *uint256.Int {
-	return u256.MulDivDown(z, x, uPpmAfterCut, uPpm)
+	return big256.MulDivDown(z, x, uPpmAfterCut, uPpm)
 }
 
 // hookGas: the quoter's estimate covers the whole swap; the v4 simulator adds its own base gas.
@@ -527,14 +526,14 @@ func quoteOut(ladder []Rung, amountIn *uint256.Int) (out uint256.Int, gas int64,
 	}
 	hi := ladder[i]
 	if i == 0 {
-		u256.MulDivDown(&out, amountIn, hi.Out, hi.In)
+		big256.MulDivDown(&out, amountIn, hi.Out, hi.In)
 	} else {
 		lo := ladder[i-1]
 		var dx, dy, span uint256.Int
 		dx.Sub(amountIn, lo.In)
 		dy.Sub(hi.Out, lo.Out)
 		span.Sub(hi.In, lo.In)
-		u256.MulDivDown(&out, &dx, &dy, &span).Add(&out, lo.Out)
+		big256.MulDivDown(&out, &dx, &dy, &span).Add(&out, lo.Out)
 	}
 	if out.IsZero() {
 		return out, 0, ErrZeroOutput
@@ -553,14 +552,14 @@ func quoteIn(ladder []Rung, amountOut *uint256.Int) (in uint256.Int, gas int64, 
 	}
 	hi := ladder[i]
 	if i == 0 {
-		u256.MulDivUp(&in, amountOut, hi.In, hi.Out)
+		big256.MulDivUp(&in, amountOut, hi.In, hi.Out)
 	} else {
 		lo := ladder[i-1]
 		var dy, dx, span uint256.Int
 		dy.Sub(amountOut, lo.Out)
 		dx.Sub(hi.In, lo.In)
 		span.Sub(hi.Out, lo.Out)
-		u256.MulDivUp(&in, &dy, &dx, &span).Add(&in, lo.In)
+		big256.MulDivUp(&in, &dy, &dx, &span).Add(&in, lo.In)
 	}
 	if in.IsZero() {
 		return in, 0, ErrZeroOutput
