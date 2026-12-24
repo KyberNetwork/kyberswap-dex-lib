@@ -1,7 +1,6 @@
 package clearv2
 
 import (
-	"math/big"
 	"slices"
 	"time"
 
@@ -9,16 +8,14 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator quotes rebalanceSwap, the permissionless swap that opens when one reserve asset
 // is over-weight. Only one direction of a reserve is open at a time. swap() (depeg/baseline
 // route, mints IOUs to the trader) is not modelled.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	staleCheck bool
 	b          *baseReserve // set on a base reserve
 	m          *metaReserve // set on a meta reserve, whose bLP is the base reserve `basePool`
@@ -57,15 +54,11 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, err
 	}
 	n := len(ep.Tokens)
-	p := &PoolSimulator{staleCheck: params.Opts.StaleCheck, basePoolID: static.BasePool}
-	p.Info = pool.PoolInfo{
-		Address:     ep.Address,
-		Exchange:    ep.Exchange,
-		Type:        ep.Type,
-		Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-		Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-		BlockNumber: ep.BlockNumber,
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
 	}
+	p := &PoolSimulator{Sim: sim, staleCheck: params.Opts.StaleCheck, basePoolID: static.BasePool}
 	acc, err := u256s(extra.Accounted, n)
 	if err != nil {
 		return nil, err
@@ -246,6 +239,7 @@ func (p *PoolSimulator) CanSwapFrom(address string) []string {
 
 func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	c := *p
+	c.Info.Reserves = slices.Clone(p.Info.Reserves)
 	if p.b != nil {
 		b := *p.b
 		b.accounted = slices.Clone(b.accounted)
@@ -267,21 +261,12 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	accIn, _ := p.engine().held(in)
 	accOut, _ := p.engine().held(out)
 	accIn.Add(accIn, amtIn)
-	accOut.Sub(accOut, amtOut)
-	p.Info.Reserves = slices.Clone(p.Info.Reserves)
-	p.Info.Reserves[in] = new(big.Int).Add(p.Info.Reserves[in], amtIn.ToBig())
-	p.Info.Reserves[out] = new(big.Int).Sub(p.Info.Reserves[out], amtOut.ToBig())
-}
-
-// GetReserves returns the reserves as uint256, in token order. A negative or oversized reserve is zero.
-func (p *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(p.Info.Reserves))
-	for i, r := range p.Info.Reserves {
-		if r != nil && r.Sign() >= 0 {
-			out[i].SetFromBig(r)
-		}
+	accOut.Sub(accOut, amtOut) // no underflow check: calc rejects an output above accounted (ErrInsufficient)
+	p.Info.Reserves[in].Add(&p.Info.Reserves[in], amtIn)
+	reserveOut := &p.Info.Reserves[out] // calc keeps the output within the accounted balance
+	if _, underflow := reserveOut.SubOverflow(reserveOut, amtOut); underflow {
+		reserveOut.Clear()
 	}
-	return out
 }
 
 // CalcLimit returns nil: the pool has no shared inventory limit.
