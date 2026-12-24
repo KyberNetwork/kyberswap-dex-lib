@@ -3,14 +3,13 @@ package shared
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -59,7 +58,7 @@ func (d *PoolTracker) getNewPoolStateDodoV1(ctx context.Context, p entity.Pool) 
 
 	var (
 		targetReserve                                         V1TargetReserve
-		i, k, lpFeeRate, mtFeeRate, baseReserve, quoteReserve *big.Int
+		i, k, lpFeeRate, mtFeeRate, baseReserve, quoteReserve *uint256.Int
 		rStatus                                               uint8
 		tradeAllowed, sellingAllowed, buyingAllowed           bool
 	)
@@ -162,15 +161,15 @@ func (d *PoolTracker) getNewPoolStateDodoV1(ctx context.Context, p entity.Pool) 
 	}
 
 	extra := V1Extra{
-		B:              number.SetFromBig(baseReserve),
-		Q:              number.SetFromBig(quoteReserve),
-		B0:             number.SetFromBig(targetReserve.BaseTarget),
-		Q0:             number.SetFromBig(targetReserve.QuoteTarget),
+		B:              baseReserve,
+		Q:              quoteReserve,
+		B0:             targetReserve.BaseTarget,
+		Q0:             targetReserve.QuoteTarget,
 		RStatus:        int(rStatus),
-		OraclePrice:    number.SetFromBig(i),
-		K:              number.SetFromBig(k),
-		MtFeeRate:      number.SetFromBig(mtFeeRate),
-		LpFeeRate:      number.SetFromBig(lpFeeRate),
+		OraclePrice:    i,
+		K:              k,
+		MtFeeRate:      mtFeeRate,
+		LpFeeRate:      lpFeeRate,
 		TradeAllowed:   tradeAllowed,
 		SellingAllowed: sellingAllowed,
 		BuyingAllowed:  buyingAllowed,
@@ -206,13 +205,13 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 	var (
 		state              V2PMMState
 		feeRate            V2FeeRate
-		lpFeeRate          *big.Int
-		minBaseSwapAmount  *big.Int
-		minQuoteSwapAmount *big.Int
-		baseBalance        *big.Int
-		quoteBalance       *big.Int
-		mtFeeBase          *big.Int
-		mtFeeQuote         *big.Int
+		lpFeeRate          *uint256.Int
+		minBaseSwapAmount  *uint256.Int
+		minQuoteSwapAmount *uint256.Int
+		baseBalance        *uint256.Int
+		quoteBalance       *uint256.Int
+		mtFeeBase          *uint256.Int
+		mtFeeQuote         *uint256.Int
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -301,7 +300,7 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 			"exchange":    p.Exchange,
 		}).Errorf("[DodoV2] failed to get pool feeRate, clear pool data")
 
-		if state.K.Sign() == 0 && (state.B.Sign() == 0 || state.Q.Sign() == 0) && p.Extra != "" {
+		if state.K.IsZero() && (state.B.IsZero() || state.Q.IsZero()) && p.Extra != "" {
 			p.Extra = ""
 			p.Reserves = entity.PoolReserves{"0", "0"}
 			return p, nil
@@ -311,31 +310,31 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 	}
 
 	extra := V2Extra{
-		I:         number.SetFromBig(state.I),
-		K:         number.SetFromBig(state.K),
-		B:         number.SetFromBig(state.B),
-		Q:         number.SetFromBig(state.Q),
-		B0:        number.SetFromBig(state.B0),
-		Q0:        number.SetFromBig(state.Q0),
-		R:         number.SetFromBig(state.R),
-		MtFeeRate: number.SetFromBig(feeRate.MtFeeRate),
-		LpFeeRate: number.SetFromBig(lpFeeRate),
+		I:         state.I,
+		K:         state.K,
+		B:         state.B,
+		Q:         state.Q,
+		B0:        state.B0,
+		Q0:        state.Q0,
+		R:         state.R,
+		MtFeeRate: feeRate.MtFeeRate,
+		LpFeeRate: lpFeeRate,
 	}
 	if len(resp.Result) > 4 &&
 		resp.Result[3] &&
 		resp.Result[4] &&
 		minBaseSwapAmount != nil &&
 		minQuoteSwapAmount != nil {
-		extra.MinBaseSwapAmount = number.SetFromBig(minBaseSwapAmount)
-		extra.MinQuoteSwapAmount = number.SetFromBig(minQuoteSwapAmount)
+		extra.MinBaseSwapAmount = minBaseSwapAmount
+		extra.MinQuoteSwapAmount = minQuoteSwapAmount
 	}
 	if len(resp.Result) > 8 {
 		bothFeeOk := resp.Result[7] && resp.Result[8] && mtFeeBase != nil && mtFeeQuote != nil
 		bothFeeFailed := !resp.Result[7] && !resp.Result[8]
 		switch {
 		case bothFeeOk:
-			extra.MtFeeBase = number.SetFromBig(mtFeeBase)
-			extra.MtFeeQuote = number.SetFromBig(mtFeeQuote)
+			extra.MtFeeBase = mtFeeBase
+			extra.MtFeeQuote = mtFeeQuote
 		case bothFeeFailed && !isGasSaving:
 			// Non-GSP variant (DVM/DSP/DPP/MagicLP) sends mtFee out on each swap; balances are net of fees.
 		default:
@@ -343,10 +342,10 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 			baseBalance, quoteBalance = nil, nil
 		}
 		if resp.Result[5] && baseBalance != nil {
-			extra.BaseBalance = number.SetFromBig(baseBalance)
+			extra.BaseBalance = baseBalance
 		}
 		if resp.Result[6] && quoteBalance != nil {
-			extra.QuoteBalance = number.SetFromBig(quoteBalance)
+			extra.QuoteBalance = quoteBalance
 		}
 	}
 
@@ -358,9 +357,12 @@ func (d *PoolTracker) getNewPoolStateDodoV2(ctx context.Context, p entity.Pool, 
 		}).Errorf("failed to marshaling the extra bytes data")
 		return entity.Pool{}, err
 	}
+	if state.B == nil || state.Q == nil {
+		return entity.Pool{}, fmt.Errorf("get pool state failed")
+	}
 
 	p.Extra = string(extraBytes)
-	p.SwapFee = float64(lpFeeRate.Int64() + feeRate.MtFeeRate.Int64())
+	p.SwapFee = float64(int64(lpFeeRate.Uint64() + feeRate.MtFeeRate.Uint64()))
 	p.Reserves = entity.PoolReserves{state.B.String(), state.Q.String()}
 	p.Timestamp = time.Now().Unix()
 
