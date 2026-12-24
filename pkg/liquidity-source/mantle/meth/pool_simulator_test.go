@@ -4,6 +4,9 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,13 +27,13 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return correct amount",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, METH},
-					Reserves: []*big.Int{
-						bignumber.NewBig("406545179820271452478787"),
-						bignumber.NewBig("406545179820271452478787"),
+					Reserves: []uint256.Int{
+						*big256.New("406545179820271452478787"),
+						*big256.New("406545179820271452478787"),
 					},
-				},
+				}},
 				isStakingPaused:        false,
 				minimumStakeBound:      uint256.MustFromDecimal("20000000000000000"),
 				maximumMETHSupply:      uint256.MustFromDecimal("3000000000000000000000000"),
@@ -50,13 +53,13 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return error when maximum METH supply exceeded",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, METH},
-					Reserves: []*big.Int{
-						bignumber.NewBig("406545179820271452478787"),
-						bignumber.NewBig("406545179820271452478787"),
+					Reserves: []uint256.Int{
+						*big256.New("406545179820271452478787"),
+						*big256.New("406545179820271452478787"),
 					},
-				},
+				}},
 				isStakingPaused:        false,
 				minimumStakeBound:      uint256.MustFromDecimal("20000000000000000"),
 				maximumMETHSupply:      uint256.MustFromDecimal("3000000000000000000000000"),
@@ -76,13 +79,13 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return correct amount",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, METH},
-					Reserves: []*big.Int{
-						bignumber.NewBig("406545179820271452478787"),
-						bignumber.NewBig("406545179820271452478787"),
+					Reserves: []uint256.Int{
+						*big256.New("406545179820271452478787"),
+						*big256.New("406545179820271452478787"),
 					},
-				},
+				}},
 				isStakingPaused:        false,
 				minimumStakeBound:      uint256.MustFromDecimal("20000000000000000"),
 				maximumMETHSupply:      uint256.MustFromDecimal("3000000000000000000000000"),
@@ -102,13 +105,13 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return error when token in is invalid",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, METH},
-					Reserves: []*big.Int{
-						bignumber.NewBig("406545179820271452478787"),
-						bignumber.NewBig("406545179820271452478787"),
+					Reserves: []uint256.Int{
+						*big256.New("406545179820271452478787"),
+						*big256.New("406545179820271452478787"),
 					},
-				},
+				}},
 				isStakingPaused: false,
 			},
 			param: poolpkg.CalcAmountOutParams{
@@ -123,13 +126,13 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return error when amount in is less than minimum stake bound",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, METH},
-					Reserves: []*big.Int{
-						bignumber.NewBig("406545179820271452478787"),
-						bignumber.NewBig("406545179820271452478787"),
+					Reserves: []uint256.Int{
+						*big256.New("406545179820271452478787"),
+						*big256.New("406545179820271452478787"),
 					},
-				},
+				}},
 				isStakingPaused:        false,
 				minimumStakeBound:      uint256.MustFromDecimal("20000000000000000"),
 				maximumMETHSupply:      uint256.MustFromDecimal("3000000000000000000000000"),
@@ -149,7 +152,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, err, tc.expectedError)
@@ -165,10 +168,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 	newSim := func() *PoolSimulator {
 		return &PoolSimulator{
-			Info: poolpkg.PoolInfo{
+			Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 				Tokens:   []string{WETH, METH},
-				Reserves: []*big.Int{bignumber.NewBig("1"), bignumber.NewBig("1")},
-			},
+				Reserves: []uint256.Int{*big256.New("1"), *big256.New("1")},
+			}},
 			minimumStakeBound:      uint256.MustFromDecimal("20000000000000000"),
 			maximumMETHSupply:      uint256.MustFromDecimal("3000000000000000000000000"),
 			totalControlled:        uint256.MustFromDecimal("491321321208383495845117"),
@@ -187,10 +190,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		sim := newSim()
 		stake := stakeParam("1000000000000000000000")
 
-		first, err := sim.CalcAmountOut(stake)
+		first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(stake)
 		require.NoError(t, err)
 
-		sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
 			TokenAmountIn:  stake.TokenAmountIn,
 			TokenAmountOut: poolpkg.TokenAmount{Token: METH, Amount: first.TokenAmountOut.Amount},
 			SwapInfo:       first.SwapInfo,
@@ -204,7 +207,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		).Dec(), sim.mETHTotalSupply.Dec())
 
 		// Same stake priced against the updated state must mint less mETH: totalControlled grew.
-		second, err := sim.CalcAmountOut(stake)
+		second, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(stake)
 		require.NoError(t, err)
 		assert.Equal(t, -1, second.TokenAmountOut.Amount.Cmp(first.TokenAmountOut.Amount))
 	})
@@ -212,11 +215,11 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Run("CloneState isolates totalControlled and mETH supply from later UpdateBalance", func(t *testing.T) {
 		sim := newSim()
 		stake := stakeParam("1000000000000000000000")
-		result, err := sim.CalcAmountOut(stake)
+		result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(stake)
 		require.NoError(t, err)
 
 		cloned := sim.CloneState().(*PoolSimulator)
-		sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
 			TokenAmountIn:  stake.TokenAmountIn,
 			TokenAmountOut: poolpkg.TokenAmount{Token: METH, Amount: result.TokenAmountOut.Amount},
 			SwapInfo:       result.SwapInfo,
