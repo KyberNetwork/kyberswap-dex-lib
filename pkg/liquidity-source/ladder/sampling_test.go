@@ -97,7 +97,7 @@ func TestEstimateFarthestProbedAmount(t *testing.T) {
 
 // TestBuildSamplePointsFrom checks that the grid it produces is anchored so
 // its top point lands at nearCapacityAmount (the sampleBpsMax point),
-// matching BuildSamplePointsN's own shape.
+// matching BuildSamplePointsNU256's own shape.
 func TestBuildSamplePointsFrom(t *testing.T) {
 	t.Parallel()
 
@@ -144,11 +144,12 @@ func TestSamplePoints_GuidedByPreviousLadder(t *testing.T) {
 		p := entity.Pool{
 			Tokens: []*entity.PoolToken{{Decimals: 6}, {Decimals: 18}},
 		} // Extra empty, Reserves empty
-		points := SamplePoints(p, 0, big.NewInt(1_000_000), big.NewInt(100))
+		points, err := SamplePointsU256(p, 0, uint256.NewInt(1_000_000), uint256.NewInt(100))
+		require.NoError(t, err)
 		assert.NotEmpty(t, points)
 		// grid is anchored on token0's decimals (6), not the input reserve
 		// (1_000_000) or the tiny prevLadder scale.
-		want := toBigs(BuildDecimalsSweepU256(6))
+		want := BuildDecimalsSweepU256(6)
 		assert.Equal(t, want, points)
 	})
 
@@ -157,9 +158,10 @@ func TestSamplePoints_GuidedByPreviousLadder(t *testing.T) {
 		p := entity.Pool{
 			Tokens: []*entity.PoolToken{{Decimals: 18}, {Decimals: 6}},
 		}
-		points := SamplePoints(p, 0, big.NewInt(0), big.NewInt(1000))
+		points, err := SamplePointsU256(p, 0, uint256.NewInt(0), uint256.NewInt(1000))
+		require.NoError(t, err)
 		assert.NotEmpty(t, points)
-		assert.Equal(t, toBigs(BuildDecimalsSweepU256(18)), points)
+		assert.Equal(t, BuildDecimalsSweepU256(18), points)
 	})
 
 	t.Run("subsequent probe: guided by previous ladder, scaled by reserve1 change", func(t *testing.T) {
@@ -171,7 +173,8 @@ func TestSamplePoints_GuidedByPreviousLadder(t *testing.T) {
 		// current reserve1 has grown 10x since the previous cycle; current
 		// input reserve0 is huge and unbalanced (would badly overstate the
 		// tradeable range if used directly).
-		points := SamplePoints(p, 0, big.NewInt(1_000_000_000), big.NewInt(1000))
+		points, err := SamplePointsU256(p, 0, uint256.NewInt(1_000_000_000), uint256.NewInt(1000))
+		require.NoError(t, err)
 		assert.NotEmpty(t, points)
 		last := points[len(points)-1]
 		// EstimateFarthestProbedAmount wins here: prevLadder0's own last
@@ -180,7 +183,7 @@ func TestSamplePoints_GuidedByPreviousLadder(t *testing.T) {
 		// nowhere near the unbalanced 1_000_000_000 input reserve -- the
 		// pool stays quotable out to its full previously-probed extent even
 		// though the dense/accurate part of the grid stops much earlier.
-		assert.Equal(t, int64(50_000), last.Int64())
+		assert.Equal(t, uint64(50_000), last.Uint64())
 	})
 }
 
@@ -253,17 +256,18 @@ func refreshNoKnee(t *testing.T, n int, quote func(in *big.Int) *big.Int) []floa
 		Tokens:   []*entity.PoolToken{{Decimals: 18}, {Decimals: 6}},
 		Reserves: entity.PoolReserves{"0", "1"},
 	}
-	maxProbes := len(toBigs(BuildDecimalsSweepU256(18))) + 3
+	maxProbes := len(BuildDecimalsSweepU256(18)) + 3
 	tops := make([]float64, 0, n)
 	for range n {
 		// A small input reserve must not cap a sell's growth.
-		points := SamplePoints(p, 0, big.NewInt(1e18), big.NewInt(1))
+		points, err := SamplePointsU256(p, 0, uint256.NewInt(1e18), uint256.NewInt(1))
+		require.NoError(t, err)
 		assert.LessOrEqual(t, len(points), maxProbes)
-		outs := make([]*big.Int, len(points))
+		outs := make([]*uint256.Int, len(points))
 		for i, pt := range points {
-			outs[i] = quote(pt)
+			outs[i] = u(quote(pt.ToBig()))
 		}
-		l := CollectLadder(points, outs)
+		l := CollectLadderU256(points, outs)
 		_, knee := DepletionAmountIn(l)
 		assert.False(t, knee, "linear venue must stay on the no-knee path")
 		extra, err := json.Marshal(Extra{Ladders: [2][]Point{l, nil}})

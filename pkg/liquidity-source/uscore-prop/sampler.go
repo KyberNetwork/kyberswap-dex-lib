@@ -36,7 +36,7 @@ type snapshot struct {
 var (
 	samplerABI      = lo.Must(abi.JSON(bytes.NewReader(samplerABIJson)))
 	samplerBytecode = common.FromHex(samplerBytecodeHex)
-	// sampleBps is the seed grid in bps of the basis, ladder.BuildSamplePointsN's for SampleSize.
+	// sampleBps is the seed grid in bps of the basis, ladder.BuildSamplePointsNU256's for SampleSize.
 	sampleBps = ladder.BuildSamplePointsNU256(uint256.NewInt(10000), ladder.SampleSize)
 )
 

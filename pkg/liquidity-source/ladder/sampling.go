@@ -2,15 +2,12 @@ package ladder
 
 import (
 	"math"
-	"math/big"
-
-	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
 
 // SampleSize is the default number of reserve-fraction probe points built by
-// BuildSamplePointsN / BuildSamplePointsFrom / BuildDecimalsSweep.
+// BuildSamplePointsNU256 / BuildSamplePointsFromU256 / BuildDecimalsSweepU256.
 const SampleSize = 16
 
 // sampleBpsMin/Max bound the reserve-fraction probe grid. 9900bps is as
@@ -87,18 +84,6 @@ func geometricBpsRange(lo, hi, n int) []int {
 	return bps
 }
 
-// BuildSamplePointsN returns a sorted, deduplicated grid of n probe amounts,
-// geometrically spaced between sampleBpsMin and sampleBpsMax and scaled by
-// reserve. Amounts that do not fit in uint256 (or a negative reserve) map to
-// nil, matching the legacy embedder contract (see BuildSamplePointsNU256).
-func BuildSamplePointsN(reserve *big.Int, n int) []*big.Int {
-	u, ok := fromBigOrNil(reserve)
-	if !ok {
-		return nil
-	}
-	return toBigs(BuildSamplePointsNU256(u, n))
-}
-
 // rateDropFraction is how far a ladder's marginal rate of return (the
 // amountOut/amountIn secant of one probe-to-probe segment) is allowed to
 // fall below the best marginal rate seen so far before DepletionAmountIn
@@ -145,18 +130,6 @@ func DepletionAmountIn(ladder []Point) (float64, bool) {
 	return 0, false
 }
 
-// SamplePoints is SamplePointsU256 on big.Int. An out-of-range input maps to
-// nil.
-func SamplePoints(p entity.Pool, dir int, currentInputReserve, currentOutputReserve *big.Int) []*big.Int {
-	in, _ := fromBigOrNil(currentInputReserve)
-	out, _ := fromBigOrNil(currentOutputReserve)
-	pts, err := SamplePointsU256(p, dir, in, out)
-	if err != nil {
-		return nil
-	}
-	return toBigs(pts)
-}
-
 // canaryGrowthMultiples scales nearCapacityAmount by each factor to produce
 // extra probe points past a guided grid's own ceiling.
 //
@@ -175,24 +148,6 @@ func SamplePoints(p entity.Pool, dir int, currentInputReserve, currentOutputRese
 // happens to come back with no rate-drop detected at all.
 var canaryGrowthMultiples = []int64{2, 4}
 
-// CollectLadder is CollectLadderU256 on big.Int. An out-of-range amount or
-// output maps to a dropped point.
-func CollectLadder(points []*big.Int, results []*big.Int) []Point {
-	pts := make([]Point, 0, len(points))
-	for i, amt := range points {
-		if i >= len(results) {
-			break
-		}
-		a, okA := fromBigOrNil(amt)
-		o, okO := fromBigOrNil(results[i])
-		if !okA || !okO {
-			continue
-		}
-		pts = append(pts, CollectLadderU256([]*uint256.Int{a}, []*uint256.Int{o})...)
-	}
-	return pts
-}
-
 // ZeroUnquotedReserves zeroes the output-side reserve of every direction with
 // no quote: an empty ladders[dir] means no token 1-dir is obtainable, so the
 // pool must not report it as liquidity.
@@ -203,37 +158,4 @@ func ZeroUnquotedReserves(reserves entity.PoolReserves, ladders [2][]Point) enti
 		}
 	}
 	return reserves
-}
-
-// fromBigOrNil converts a big.Int to uint256. A nil or negative value maps to
-// nil, and an out-of-range value reports ok=false.
-func fromBigOrNil(b *big.Int) (*uint256.Int, bool) {
-	if b == nil || b.Sign() < 0 {
-		return nil, false
-	}
-	u, overflow := uint256.FromBig(b)
-	return u, !overflow
-}
-
-func toBigs(us []*uint256.Int) []*big.Int {
-	if us == nil {
-		return nil
-	}
-	out := make([]*big.Int, len(us))
-	for i, u := range us {
-		out[i] = u.ToBig()
-	}
-	return out
-}
-
-func BuildNoKneePoints(decimals uint8, farthest *big.Int) []*big.Int {
-	u, ok := fromBigOrNil(farthest)
-	if !ok {
-		return nil
-	}
-	points, err := BuildNoKneePointsU256(decimals, u)
-	if err != nil {
-		return nil
-	}
-	return toBigs(points)
 }
