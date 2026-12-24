@@ -127,7 +127,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 					Decimals:  token1Decimals,
 				},
 			},
-			SwapFee:     float64(curPool.Fee.Int64()) / FeePercentPrecision,
+			SwapFee:     float64(int64(curPool.Fee.Uint64())) / FeePercentPrecision,
 			Extra:       string(extraBytes),
 			StaticExtra: string(staticExtraBytes),
 		}

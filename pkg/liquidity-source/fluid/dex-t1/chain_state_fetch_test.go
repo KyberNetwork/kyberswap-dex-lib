@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/stretchr/testify/require"
@@ -20,14 +21,14 @@ import (
 func TestBuild_FailsClosedOnZeroConfig(t *testing.T) {
 	t.Parallel()
 	f := NewChainStateFetch()
-	f.config1 = big.NewInt(1)
-	f.pex.SupplyToken0ExchangePrice = big.NewInt(1)
-	f.pex.BorrowToken0ExchangePrice = big.NewInt(1)
-	f.pex.SupplyToken1ExchangePrice = big.NewInt(1)
-	f.pex.BorrowToken1ExchangePrice = big.NewInt(1)
-	f.timestamp = big.NewInt(1)
+	f.config1 = uint256.NewInt(1)
+	f.pex.SupplyToken0ExchangePrice = uint256.NewInt(1)
+	f.pex.BorrowToken0ExchangePrice = uint256.NewInt(1)
+	f.pex.SupplyToken1ExchangePrice = uint256.NewInt(1)
+	f.pex.BorrowToken1ExchangePrice = uint256.NewInt(1)
+	f.timestamp = uint256.NewInt(1)
 	// config0 left zero (failed read)
-	_, err := f.Build(big.NewInt(3))
+	_, err := f.Build(uint256.NewInt(3))
 	require.Error(t, err, "zero config word must fail the refresh closed")
 }
 
@@ -38,12 +39,12 @@ func TestBuild_DoesNotInferModuleFromConfig(t *testing.T) {
 	cs := bscChainState(t, bscPool(t, bscFixture0))
 	f := NewChainStateFetch()
 	f.config0, f.config1 = cs.ConfigWord0, cs.ConfigWord1
-	f.timestamp = big.NewInt(cs.Timestamp)
+	f.timestamp = uint256.NewInt(uint64(cs.Timestamp))
 	f.pex.SupplyToken0ExchangePrice = cs.SupplyExPrice0
 	f.pex.BorrowToken0ExchangePrice = cs.BorrowExPrice0
 	f.pex.SupplyToken1ExchangePrice = cs.SupplyExPrice1
 	f.pex.BorrowToken1ExchangePrice = cs.BorrowExPrice1
-	built, err := f.Build(new(big.Int))
+	built, err := f.Build(new(uint256.Int))
 	require.NoError(t, err)
 	require.False(t, built.OldModule, "module detection moved to the implementation probe (DetectModule)")
 }

@@ -1,8 +1,6 @@
 package dexT1
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
@@ -15,42 +13,36 @@ import (
 // time deltas (block timestamp before a stored last-update) cannot occur on chain and are rejected.
 
 var (
-	fu1e4        = toU256(bI1e4)
-	fu1e12       = toU256(bI1e12)
-	fu1e27       = toU256(bI1e27)
-	fu1e31       = toU256(bI1e31)
-	fu1e54       = toU256(bI1e54)
-	fuSpy1e4     = toU256(spyTimes1e4)
-	fuSpy1e12    = toU256(spyTimes1e12)
-	fuOne        = uint256.NewInt(1)
-	fu2Pow80     = toU256(new(big.Int).Lsh(big.NewInt(1), 80))
-	fuSupplyKeep = toU256(userSupplyKeepMask)
-	fuBorrowKeep = toU256(userBorrowKeepMask)
-	fuConfigKeep = toU256(configKeepMask)
-	fPow10       [32]uint256.Int
+	fu1e4     = *big256.TenPow(4)
+	fu1e12    = *big256.TenPow(12)
+	fu1e27    = *big256.TenPow(27)
+	fu1e31    = *big256.TenPow(31)
+	fu1e54    = *big256.TenPow(54)
+	fuSpy1e4  = *uint256.NewInt(365 * 86400 * 1e4) // seconds per year * 1e4
+	fuSpy1e12 = *new(uint256.Int).Mul(&fuSpy1e4, big256.TenPow(8))
+	fuOne     = uint256.NewInt(1)
+	fu2Pow80  = *new(uint256.Int).Lsh(uint256.NewInt(1), 80)
+
+	fuSupplyKeep = *uint256.MustFromHex("0xC000000003FFFFFFFFFFFFFC0000000000000000000000000000000000000001")
+	fuBorrowKeep = *uint256.MustFromHex("0xfffffffffffffffffffffffc0000000000000000000000000000000000000001")
+	fuConfigKeep = *uint256.MustFromHex("0xfe000000000000000000000000000000000000000000000003fff0003fff0000")
+
+	fPow10 [32]uint256.Int
 )
 
 func init() {
 	for i := range fPow10 {
-		fPow10[i].SetFromBig(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(i)), nil))
+		fPow10[i] = *big256.TenPow(i)
 	}
 }
 
-func toU256(b *big.Int) uint256.Int {
-	var u uint256.Int
-	u.SetFromBig(b)
-	return u
-}
-
-// cowWord returns the evolved word as big.Int, reusing the original pointer when the value is
-// unchanged so a quote that leaves a word intact (e.g. exchange prices at the same timestamp) does
-// not allocate. ChainState fields are big.Int at the boundary; the math itself stays uint256.
-func cowWord(orig *big.Int, v *uint256.Int) *big.Int {
-	var o uint256.Int
-	if orig != nil && !o.SetFromBig(orig) && o.Cmp(v) == 0 {
+// cowWord returns the evolved word, reusing the original pointer when the value is unchanged so a
+// quote that leaves a word intact (e.g. exchange prices at the same timestamp) does not allocate.
+func cowWord(orig, v *uint256.Int) *uint256.Int {
+	if orig != nil && orig.Eq(v) {
 		return orig
 	}
-	return v.ToBig()
+	return new(uint256.Int).Set(v)
 }
 
 // fbits extracts n bits at shift (n <= 64).
@@ -175,7 +167,7 @@ type fastToken struct {
 
 func decodeFastToken(cs *ChainState, idx int) (fastToken, bool) {
 	var t fastToken
-	var cfg, cfg2, totals, sw, bw, maxUtil *big.Int
+	var cfg, cfg2, totals, sw, bw, maxUtil *uint256.Int
 	var sInt, bInt bool
 	if idx == 0 {
 		cfg, cfg2, totals, sw, bw, maxUtil = cs.ConfigWord0, cs.Configs2Word0, cs.TotalAmountsWord0,
@@ -189,15 +181,8 @@ func decodeFastToken(cs *ChainState, idx int) (fastToken, bool) {
 	if cfg == nil || cfg2 == nil || totals == nil || sw == nil || bw == nil || maxUtil == nil {
 		return t, false
 	}
-	if cfg.Sign() < 0 || cfg2.Sign() < 0 || totals.Sign() < 0 || sw.Sign() < 0 || bw.Sign() < 0 || maxUtil.Sign() < 0 ||
-		t.cfgWord.SetFromBig(cfg) || t.totalsWord.SetFromBig(totals) || t.sWord.SetFromBig(sw) ||
-		t.bWord.SetFromBig(bw) || t.maxUtilDex.SetFromBig(maxUtil) {
-		return t, false
-	}
-	var c2 uint256.Int
-	if c2.SetFromBig(cfg2) {
-		return t, false
-	}
+	t.cfgWord, t.totalsWord, t.sWord, t.bWord, t.maxUtilDex = *cfg, *totals, *sw, *bw, *maxUtil
+	c2 := *cfg2
 
 	t.rate = fbitsU(&t.cfgWord, 0, 16)
 	t.fee = fbitsU(&t.cfgWord, 16, 14)
@@ -866,7 +851,7 @@ func fNativeToRaw(amount, ex *uint256.Int, roundUp bool) (uint256.Int, bool) {
 	return r, true
 }
 
-func (cs *ChainState) evolveFast(swap0To1 bool, amountIn, deposit, payback, outCol, outDebt *big.Int) (*ChainState, error) {
+func (cs *ChainState) evolveFast(swap0To1 bool, amountIn, deposit, payback, outCol, outDebt *uint256.Int) (*ChainState, error) {
 	return cs.evolveWithView(nil, swap0To1, amountIn, deposit, payback, outCol, outDebt)
 }
 
@@ -973,17 +958,12 @@ func (cs *ChainState) evolveDecoded(tIn, tOut *fastToken, swap0To1 bool, amtIn, 
 	if !swap0To1 {
 		balanceIn, balanceOut = cs.LiquidityBalance1, cs.LiquidityBalance0
 	}
-	var newBalIn, newBalOut *big.Int
+	var newBalIn, newBalOut *uint256.Int
 	if balanceOut != nil {
-		var bo uint256.Int
-		if balanceOut.Sign() < 0 || bo.SetFromBig(balanceOut) {
-			return nil, ErrReservesMathPanic
-		}
-		if amountOut.Cmp(&bo) > 0 {
+		if amountOut.Cmp(balanceOut) > 0 {
 			return nil, ErrInsufficientLiquidityBalance
 		}
-		bo.Sub(&bo, &amountOut)
-		newBalOut = bo.ToBig()
+		newBalOut = new(uint256.Int).Sub(balanceOut, &amountOut)
 	}
 	if tOut.maxUtilDex.Cmp(&fu1e4) < 0 {
 		storedUtil := fbits(&cfgOut, 30, 14)
@@ -992,14 +972,11 @@ func (cs *ChainState) evolveDecoded(tIn, tOut *fastToken, swap0To1 bool, amtIn, 
 		}
 	}
 	if balanceIn != nil {
-		var bi uint256.Int
-		if balanceIn.Sign() < 0 || bi.SetFromBig(balanceIn) {
+		bi, o := new(uint256.Int).AddOverflow(balanceIn, amtIn)
+		if o {
 			return nil, ErrReservesMathPanic
 		}
-		if _, o := bi.AddOverflow(&bi, amtIn); o {
-			return nil, ErrReservesMathPanic
-		}
-		newBalIn = bi.ToBig()
+		newBalIn = bi
 	}
 
 	n := *cs
@@ -1037,9 +1014,9 @@ type chainView struct {
 	ts                               int64
 	old                              bool
 	s0, s1, b0, b1                   bool
-	us0, us1, ub0, ub1               *big.Int
-	cfg0, cfg1, tot0, tot1, c20, c21 *big.Int
-	mu0, mu1                         *big.Int
+	us0, us1, ub0, ub1               *uint256.Int
+	cfg0, cfg1, tot0, tot1, c20, c21 *uint256.Int
+	mu0, mu1                         *uint256.Int
 }
 
 func buildChainView(cs *ChainState) *chainView {
@@ -1073,12 +1050,8 @@ func (v *chainView) matches(cs *ChainState) bool {
 }
 
 // evolveWithView uses the cached decode of v when it still describes cs, else decodes both tokens.
-func (cs *ChainState) evolveWithView(v *chainView, swap0To1 bool, amountIn, deposit, payback, outCol, outDebt *big.Int) (*ChainState, error) {
-	var amtIn, dep, pay, oc, od uint256.Int
-	if amountIn == nil || deposit == nil || payback == nil || outCol == nil || outDebt == nil ||
-		amountIn.Sign() < 0 || deposit.Sign() < 0 || payback.Sign() < 0 || outCol.Sign() < 0 || outDebt.Sign() < 0 ||
-		amtIn.SetFromBig(amountIn) || dep.SetFromBig(deposit) || pay.SetFromBig(payback) ||
-		oc.SetFromBig(outCol) || od.SetFromBig(outDebt) || cs.Timestamp < 0 || cs.Timestamp >= 1<<33 {
+func (cs *ChainState) evolveWithView(v *chainView, swap0To1 bool, amountIn, deposit, payback, outCol, outDebt *uint256.Int) (*ChainState, error) {
+	if cs.Timestamp < 0 || cs.Timestamp >= 1<<33 {
 		return nil, ErrReservesMathPanic
 	}
 	var tIn, tOut *fastToken
@@ -1095,5 +1068,5 @@ func (cs *ChainState) evolveWithView(v *chainView, swap0To1 bool, amountIn, depo
 	if !swap0To1 {
 		tIn, tOut = tOut, tIn
 	}
-	return cs.evolveDecoded(tIn, tOut, swap0To1, &amtIn, &dep, &pay, &oc, &od)
+	return cs.evolveDecoded(tIn, tOut, swap0To1, amountIn, deposit, payback, outCol, outDebt)
 }

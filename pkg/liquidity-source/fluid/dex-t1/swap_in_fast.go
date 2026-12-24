@@ -2,37 +2,34 @@ package dexT1
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-// uint256 port of poolT1 coreModule/main.sol _swapIn pricing (the CalcAmountOut hot path). Reserves
-// are big.Int at the struct boundary; every amount, fee, routing, reserve-ratio and oracle-price
-// computation runs in uint256/big256 with no per-leg big.Int allocation. big.Int appears only to
-// return amountOut, to hand native deltas to evolve, and for the legacy (no ChainState) write-back.
+// poolT1 coreModule/main.sol _swapIn pricing (the CalcAmountOut hot path).
 
 var (
-	fu1e6     = toU256(SixDecimals)
-	fu100     = toU256(TwoDecimals)
-	fu5       = toU256(MaxPriceDiff)
-	fu1e8     = toU256(EightDecimals)
-	fu1e18    = toU256(bI1e18)
-	fu5e16    = toU256(big.NewInt(5e16))
-	fuMinSwap = toU256(MinSwapLiquidity)
-	uX96      = toU256(bX96)
-	uX128     = toU256(bX128)
+	fu1e6     = *SixDecimals
+	fu100     = *TwoDecimals
+	fu5       = *MaxPriceDiff
+	fu1e8     = *EightDecimals
+	fu1e18    = *big256.TenPow(18)
+	fu5e16    = *uint256.NewInt(5e16)
+	fuMinSwap = *MinSwapLiquidity
+	uX96      = *new(uint256.Int).Lsh(uint256.NewInt(1), 96)
+	uX128     = *new(uint256.Int).Lsh(uint256.NewInt(1), 128)
 )
 
-// uSet loads a non-negative big.Int into dst, reporting true on nil-negative/overflow. nil loads 0.
-func uSet(dst *uint256.Int, b *big.Int) bool {
+// uSet copies a reserve or limit into dst, reporting true when it is below zero. nil loads 0.
+func uSet(dst, b *uint256.Int) bool {
 	if b == nil {
 		dst.Clear()
 		return false
 	}
-	return b.Sign() < 0 || dst.SetFromBig(b)
+	dst.Set(b)
+	return dst.Sign() < 0
 }
 
 func toAdjustU(amount *uint256.Int, decimals int64) uint256.Int {
@@ -247,17 +244,22 @@ func checkSwapPriceU(swap0To1 bool, colIIn, colIOut, debtIIn, debtIOut, depositS
 		return newPrice, oraclePriceCheck(&storedOld, &newPrice)
 	}
 
+	return newPrice, priceBoundCheck(&oldPrice, &newPrice)
+}
+
+// priceBoundCheck is the conservative bound: the pool price may move at most 5%.
+func priceBoundCheck(oldPrice, newPrice *uint256.Int) error {
 	var diff, maxDiff uint256.Int
-	if oldPrice.Cmp(&newPrice) >= 0 {
-		diff.Sub(&oldPrice, &newPrice)
+	if oldPrice.Cmp(newPrice) >= 0 {
+		diff.Sub(oldPrice, newPrice)
 	} else {
-		diff.Sub(&newPrice, &oldPrice)
+		diff.Sub(newPrice, oldPrice)
 	}
-	big256.MulDivDown(&maxDiff, &oldPrice, &fu5, &fu100)
+	big256.MulDivDown(&maxDiff, oldPrice, &fu5, &fu100)
 	if diff.Cmp(&maxDiff) > 0 {
-		return newPrice, ErrInsufficientMaxPrice
+		return ErrInsufficientMaxPrice
 	}
-	return newPrice, nil
+	return nil
 }
 
 // compressDecodeU is the value the chain stores and re-reads for toBigNumber(32, 8, ROUND_DOWN):
@@ -281,7 +283,7 @@ func compressDecodeU(v *uint256.Int) uint256.Int {
 // feed back into pricing.
 func evolveOracleU(cs *ChainState, newPrice, centerPrice *uint256.Int) {
 	cn := compressDecodeU(newPrice)
-	last := cn.ToBig()
+	last := &cn
 	if cs.Timestamp-cs.OracleLastSwapTime == 0 && cs.oracleEvolved {
 		cs.OracleLastPrice = last
 		return
@@ -289,27 +291,25 @@ func evolveOracleU(cs *ChainState, newPrice, centerPrice *uint256.Int) {
 	cs.OracleOlderPrice = cs.OracleLastPrice
 	cs.OracleLastPrice = last
 	cc := compressDecodeU(centerPrice)
-	cs.OracleCenterPrice = cc.ToBig()
+	cs.OracleCenterPrice = &cc
 	cs.OracleLastSwapTime = cs.Timestamp
 	cs.oracleEvolved = true
 }
 
-func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, debtRes *DebtReserves,
-	limits *DexLimits, inDecimals, outDecimals int64, centerPrice *big.Int, syncTime int64,
-	feeFactor, revenueCut *big.Int, cs **ChainState, view *chainView) (uint256.Int, error) {
-	var amtIn, feeF, revCut, centerU uint256.Int
-	if amountIn == nil || amountIn.Sign() < 0 || amtIn.SetFromBig(amountIn) ||
-		feeFactor == nil || feeF.SetFromBig(feeFactor) || revenueCut == nil || revCut.SetFromBig(revenueCut) ||
-		centerPrice == nil || centerU.SetFromBig(centerPrice) {
+func swapInChain(swap0To1 bool, amountIn *uint256.Int, colRes *CollateralReserves, debtRes *DebtReserves,
+	limits *DexLimits, inDecimals, outDecimals int64, centerPrice *uint256.Int, syncTime int64,
+	feeFactor, revenueCut *uint256.Int, cs **ChainState, view *chainView) (uint256.Int, error) {
+	if amountIn == nil || feeFactor == nil || revenueCut == nil || centerPrice == nil {
 		return uint256.Int{}, ErrReservesMathPanic
 	}
+	amtIn, feeF, revCut, centerU := *amountIn, *feeFactor, *revenueCut, *centerPrice
 	t := toAdjustU(&amtIn, inDecimals)
 	if t.Cmp(&fu1e6) < 0 || amtIn.Cmp(&fu100) < 0 || t.Cmp(&uX96) > 0 || amtIn.Cmp(&uX128) > 0 {
 		return uint256.Int{}, ErrAmountInTooSmall
 	}
 
 	// in/out view of a token0/token1 pair for this swap direction.
-	orient := func(token0, token1 *big.Int) (in, out *big.Int) {
+	orient := func(token0, token1 *uint256.Int) (in, out *uint256.Int) {
 		if swap0To1 {
 			return token0, token1
 		}
@@ -325,7 +325,7 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 	if swap0To1 {
 		outWithdrawable, outBorrowable = &limits.WithdrawableToken1, &limits.BorrowableToken1
 	}
-	var borrowableB, withdrawableB *big.Int
+	var borrowableB, withdrawableB *uint256.Int
 	if *cs == nil {
 		borrowableB = toAdjustedAmount(getExpandedLimit(syncTime, *outBorrowable), outDecimals)
 		withdrawableB = toAdjustedAmount(getExpandedLimit(syncTime, *outWithdrawable), outDecimals)
@@ -466,8 +466,8 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 
 	// ---- reserve / limit evolution (copy-on-write) ----
 	if *cs != nil {
-		next, err := (*cs).evolveWithView(view, swap0To1, amountIn, depositNative.ToBig(), paybackNative.ToBig(),
-			outColNative.ToBig(), outDebtNative.ToBig())
+		next, err := (*cs).evolveWithView(view, swap0To1, &amtIn, &depositNative, &paybackNative,
+			&outColNative, &outDebtNative)
 		if err != nil {
 			return uint256.Int{}, err
 		}
@@ -480,12 +480,12 @@ func swapInChain(swap0To1 bool, amountIn *big.Int, colRes *CollateralReserves, d
 	} else {
 		*colRes = colRes.Clone()
 		*debtRes = debtRes.Clone()
-		applyLegacyDelta(swap0To1, depositScaled.ToBig(), paybackScaled.ToBig(), outCol.ToBig(), outDebt.ToBig(), colRes, debtRes)
+		applyLegacyDelta(swap0To1, &depositScaled, &paybackScaled, &outCol, &outDebt, colRes, debtRes)
 
 		*outWithdrawable = outWithdrawable.Clone()
 		*outBorrowable = outBorrowable.Clone()
-		subLimit(outWithdrawable, outColNative.ToBig())
-		subLimit(outBorrowable, outDebtNative.ToBig())
+		subLimit(outWithdrawable, &outColNative)
+		subLimit(outBorrowable, &outDebtNative)
 	}
 
 	return amountOutU, nil
