@@ -2,7 +2,6 @@ package pancakestable
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -93,7 +93,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 }
 
 func (u *PoolsListUpdater) getAllPoolsLength(ctx context.Context) (int, error) {
-	var allPoolsLength *big.Int
+	var allPoolsLength *uint256.Int
 
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 
@@ -108,7 +108,7 @@ func (u *PoolsListUpdater) getAllPoolsLength(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	return int(allPoolsLength.Int64()), nil
+	return int(allPoolsLength.Uint64()), nil
 }
 
 func (u *PoolsListUpdater) getOffset(metadataBytes []byte) (int, error) {
@@ -130,7 +130,7 @@ func (u *PoolsListUpdater) listPoolAddresses(ctx context.Context, offset int, ba
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 
 	for i := range batchSize {
-		index := big.NewInt(int64(offset + i))
+		index := uint256.NewInt(uint64(offset + i))
 
 		req.AddCall(&ethrpc.Call{
 			ABI:    factoryABI,
@@ -207,7 +207,7 @@ func newEntityPool(dexID string, poolAddress common.Address, tokens []*entity.Po
 func (u *PoolsListUpdater) listPoolTokens(ctx context.Context, poolAddresses []common.Address) ([][]common.Address, error) {
 	var (
 		req        = u.ethrpcClient.NewRequest().SetContext(ctx)
-		totalCoins = make([]*big.Int, len(poolAddresses))
+		totalCoins = make([]*uint256.Int, len(poolAddresses))
 	)
 
 	for i, poolAddress := range poolAddresses {
@@ -229,15 +229,15 @@ func (u *PoolsListUpdater) listPoolTokens(ctx context.Context, poolAddresses []c
 
 	for i, poolAddress := range poolAddresses {
 		totalCoins := totalCoins[i]
-		if totalCoins != nil && totalCoins.Sign() > 0 {
-			var tokens = make([]common.Address, totalCoins.Int64())
+		if totalCoins != nil && !totalCoins.IsZero() {
+			var tokens = make([]common.Address, totalCoins.Uint64())
 
-			for j := range totalCoins.Int64() {
+			for j := range totalCoins.Uint64() {
 				req2.AddCall(&ethrpc.Call{
 					ABI:    poolABI,
 					Target: poolAddress.Hex(),
 					Method: poolMethodCoins,
-					Params: []any{big.NewInt(j)},
+					Params: []any{uint256.NewInt(j)},
 				}, []any{&tokens[j]})
 			}
 
@@ -259,8 +259,8 @@ func (d *PoolsListUpdater) getPoolStaticData(
 	req := d.ethrpcClient.NewRequest().SetContext(ctx)
 
 	var (
-		precisionMultipliers = make([]*big.Int, numCoins)
-		rates                = make([]*big.Int, numCoins)
+		precisionMultipliers = make([]*uint256.Int, numCoins)
+		rates                = make([]*uint256.Int, numCoins)
 		lpToken              common.Address
 	)
 
@@ -269,14 +269,14 @@ func (d *PoolsListUpdater) getPoolStaticData(
 			ABI:    poolABI,
 			Target: poolAddress,
 			Method: poolMethodPrecisionMul,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&precisionMultipliers[i]})
 
 		req.AddCall(&ethrpc.Call{
 			ABI:    poolABI,
 			Target: poolAddress,
 			Method: poolMethodRates,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&rates[i]})
 	}
 
@@ -291,12 +291,12 @@ func (d *PoolsListUpdater) getPoolStaticData(
 		return StaticExtra{}, err
 	}
 
-	rateStrings := lo.Map(rates, func(item *big.Int, _ int) string {
-		return item.String()
+	rateStrings := lo.Map(rates, func(item *uint256.Int, _ int) string {
+		return item.Dec()
 	})
 
-	precisionStrings := lo.Map(precisionMultipliers, func(item *big.Int, _ int) string {
-		return item.String()
+	precisionStrings := lo.Map(precisionMultipliers, func(item *uint256.Int, _ int) string {
+		return item.Dec()
 	})
 
 	var staticExtra = StaticExtra{
