@@ -148,7 +148,7 @@ func TestLiquidation_KyberTx(t *testing.T) {
 		}
 	})
 	t.Run("testutil", func(t *testing.T) {
-		testutil.TestCalcAmountIn(t, sim)
+		testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim})
 	})
 }
 
@@ -355,7 +355,7 @@ func TestLiquidation_CloneStateIsolation(t *testing.T) {
 		return testutil.SwapOp(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amount)}, TokenOut: tokenOut})
 	}
-	testutil.TestCloneIsolation(t, sim, map[string]testutil.CloneOp{
+	testutil.TestCloneIsolation(t, testutil.LegacySim{IPoolSim: sim}, map[string]testutil.CloneOp{
 		"EV in":    swap(arbEVAddr, arbUSDTAddr, "342465750000000000000000"),
 		"USD₮0 in": swap(arbUSDTAddr, arbEVAddr, "12923449388"),
 	})
