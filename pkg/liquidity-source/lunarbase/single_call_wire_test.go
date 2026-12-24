@@ -1,7 +1,6 @@
 package lunarbase_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/KyberNetwork/msgpack/v5"
@@ -31,11 +30,11 @@ func TestSingleCallWireUsesV3OnlyForCompleteNoHashSnapshots(t *testing.T) {
 			require.Equal(t, uint64(2), version)
 			require.NotContains(t, fields, "SnapshotComplete")
 		}
-		decoded := wireMapRoundTrip(t, map[string]pool.IPoolSimulator{"pool": original})["pool"].(*lb.PoolSimulator)
+		decoded := wireMapRoundTrip(t, map[string]pool.IPoolSim{"pool": original})["pool"].(*lb.PoolSimulator)
 		require.Equal(t, original.Extra, decoded.Extra)
-		want, err := original.CalcAmountOut(wireQuoteParams())
+		want, err := lb.CalcOut(original, wireQuoteParams())
 		require.NoError(t, err)
-		got, err := decoded.CalcAmountOut(wireQuoteParams())
+		got, err := lb.CalcOut(decoded, wireQuoteParams())
 		require.NoError(t, err)
 		require.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
 		require.Equal(t, want.Fee, got.Fee)
@@ -48,8 +47,8 @@ func TestSingleCallWirePreservesKnownZeroFreshness(t *testing.T) {
 	extra.SnapshotComplete = true
 	extra.LatestUpdateBlock = 0
 	sim := wireSimulator(t, extra)
-	decoded := wireMapRoundTrip(t, map[string]pool.IPoolSimulator{"pool": sim})["pool"]
-	_, err := pool.DefaultCalcAmtOut(context.Background(), decoded, wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+	decoded := wireMapRoundTrip(t, map[string]pool.IPoolSim{"pool": sim})["pool"]
+	_, err := lb.CalcOut(decoded, wireQuoteParams())
 	require.ErrorIs(t, err, lb.ErrStalePool)
 
 	var fields map[string]msgpack.RawMessage

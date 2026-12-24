@@ -314,7 +314,7 @@ func TestVerifiedSnapshotAllowsValidEdgeStates(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1000)}, TokenOut: p.Tokens[1].Address})
+				_, err = CalcOut(sim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1000)}, TokenOut: p.Tokens[1].Address})
 				if err == nil {
 					t.Fatal("disabled or empty snapshot yielded an executable quote")
 				}

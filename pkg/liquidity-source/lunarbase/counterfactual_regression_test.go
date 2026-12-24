@@ -56,7 +56,7 @@ func cfSimulator(t *testing.T, p entity.Pool) *PoolSimulator {
 	return s
 }
 func cfCalc(s *PoolSimulator, side int, in *big.Int) (*pool.CalcAmountOutResult, error) {
-	return s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.GetTokens()[side], Amount: in}, TokenOut: s.GetTokens()[1-side]})
+	return CalcOut(s, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.GetTokens()[side], Amount: in}, TokenOut: s.GetTokens()[1-side]})
 }
 func cfFingerprint(s *PoolSimulator) string {
 	b, _ := json.Marshal(struct {
@@ -180,11 +180,11 @@ func TestCounterfactualQuotePurityCloneAndSequence(t *testing.T) {
 					t.Fatalf("output outside reserve %d/%d", scenario, step)
 				}
 				params := pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: s.GetTokens()[side], Amount: in}, TokenAmountOut: *a.TokenAmountOut, Fee: *a.Fee, SwapInfo: a.SwapInfo}
-				clone.UpdateBalance(params)
+				UpdateBal(clone, params)
 				if before != cfFingerprint(s) {
 					t.Fatalf("clone update leaked %d/%d", scenario, step)
 				}
-				s.UpdateBalance(params)
+				UpdateBal(s, params)
 				if cfFingerprint(s) != cfFingerprint(clone) {
 					t.Fatalf("same sequence differs %d/%d", scenario, step)
 				}

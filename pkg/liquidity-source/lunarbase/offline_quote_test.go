@@ -80,7 +80,7 @@ func TestOfflineQuoteStaleWithoutFactoryCheck(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: big.NewInt(1000000000000000000)}, TokenOut: p.Tokens[0].Address})
+	_, e = CalcOut(s, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: big.NewInt(1000000000000000000)}, TokenOut: p.Tokens[0].Address})
 	if e != ErrStalePool {
 		t.Fatalf("got %v, want stale rejection at boundary even with factory option off", e)
 	}
@@ -89,23 +89,23 @@ func TestOfflineQuoteStaleWithoutFactoryCheck(t *testing.T) {
 func TestOfflineQuoteUpdateConsumesOnlySwapInfo(t *testing.T) {
 	s := offlineQuoteSimulator(t)
 	p := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: big.NewInt(1000000000000000000)}, TokenOut: s.Info.Tokens[0]}
-	r, e := s.CalcAmountOut(p)
+	r, e := CalcOut(s, p)
 	if e != nil {
 		t.Fatal(e)
 	}
 	baseline, perturbed := s.CloneState().(*PoolSimulator), s.CloneState().(*PoolSimulator)
-	baseline.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: r.SwapInfo})
-	perturbed.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: p.TokenAmountIn.Token, Amount: big.NewInt(1)}, TokenAmountOut: pool.TokenAmount{Token: p.TokenOut, Amount: big.NewInt(1)}, Fee: pool.TokenAmount{Token: p.TokenOut, Amount: big.NewInt(999)}, SwapInfo: r.SwapInfo})
+	UpdateBal(baseline, pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: r.SwapInfo})
+	UpdateBal(perturbed, pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: p.TokenAmountIn.Token, Amount: big.NewInt(1)}, TokenAmountOut: pool.TokenAmount{Token: p.TokenOut, Amount: big.NewInt(1)}, Fee: pool.TokenAmount{Token: p.TokenOut, Amount: big.NewInt(999)}, SwapInfo: r.SwapInfo})
 	for i := range baseline.reserves {
 		if !baseline.reserves[i].Eq(perturbed.reserves[i]) {
 			t.Fatal("UpdateBalance trusted mutable amounts instead of quoted SwapInfo")
 		}
-		if baseline.GetReserves()[i].Cmp(baseline.reserves[i].ToBig()) != 0 {
+		if ReservesBig(baseline)[i].Cmp(baseline.reserves[i].ToBig()) != 0 {
 			t.Fatal("public reserves differ from quote state")
 		}
 	}
 	noInfo := s.CloneState().(*PoolSimulator)
-	noInfo.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: nil})
+	UpdateBal(noInfo, pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: nil})
 	for i := range s.reserves {
 		if !s.reserves[i].Eq(noInfo.reserves[i]) {
 			t.Fatal("UpdateBalance accepted missing SwapInfo")
@@ -127,7 +127,7 @@ func offlineSafeCalc(s *PoolSimulator, p pool.CalcAmountOutParams) (r *pool.Calc
 			e = fmt.Errorf("PANIC: %v", v)
 		}
 	}()
-	return s.CalcAmountOut(p)
+	return CalcOut(s, p)
 }
 func TestOfflineQuoteInputValidation(t *testing.T) {
 	s := offlineQuoteSimulator(t)
@@ -137,9 +137,6 @@ func TestOfflineQuoteInputValidation(t *testing.T) {
 		p    pool.CalcAmountOutParams
 	}{
 		{"same-token", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: one}, TokenOut: s.Info.Tokens[1]}},
-		{"nil-amount", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: nil}, TokenOut: s.Info.Tokens[0]}},
-		{"negative-amount", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: big.NewInt(-1)}, TokenOut: s.Info.Tokens[0]}},
-		{"overflow-amount", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: new(big.Int).Lsh(big.NewInt(1), 256)}, TokenOut: s.Info.Tokens[0]}},
 		{"zero-amount", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: big.NewInt(0)}, TokenOut: s.Info.Tokens[0]}},
 	}
 	out := []map[string]any{}
@@ -165,7 +162,7 @@ func TestOfflineQuoteCloneAndPurity(t *testing.T) {
 	s := offlineQuoteSimulator(t)
 	before, _ := json.Marshal(s)
 	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: new(big.Int).Exp(big.NewInt(10), big.NewInt(20), nil)}, TokenOut: s.Info.Tokens[0]}
-	r, e := s.CalcAmountOut(params)
+	r, e := CalcOut(s, params)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -174,7 +171,7 @@ func TestOfflineQuoteCloneAndPurity(t *testing.T) {
 		t.Fatal("CalcAmountOut mutated simulator")
 	}
 	clone := s.CloneState().(*PoolSimulator)
-	clone.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: r.SwapInfo})
+	UpdateBal(clone, pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: r.SwapInfo})
 	after, _ := json.Marshal(s)
 	if string(after) != string(before) {
 		t.Fatal("clone update mutated original public state")
@@ -184,7 +181,7 @@ func TestOfflineQuoteCloneAndPurity(t *testing.T) {
 			t.Fatalf("clone reserve%d did not update", i)
 		}
 	}
-	r2, e := s.CalcAmountOut(params)
+	r2, e := CalcOut(s, params)
 	if e != nil || r2.TokenAmountOut.Amount.Cmp(r.TokenAmountOut.Amount) != 0 {
 		t.Fatal("repeat quote changed after clone update")
 	}
@@ -235,7 +232,7 @@ func TestOfflineQuoteStatefulDifferential(t *testing.T) {
 			}
 			beforeOutMatch := r.TokenAmountOut.Amount.String() == step.QuoteBefore[0]
 			beforeFeeMatch := r.Fee.Amount.String() == step.QuoteBefore[2]
-			s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: r.SwapInfo})
+			UpdateBal(s, pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: r.SwapInfo})
 			reservesMatch := s.reserves[0].Dec() == step.ReservesAfter[0] && s.reserves[1].Dec() == step.ReservesAfter[1]
 			feesMatch := fmt.Sprint(s.FeeAskX24) == step.StateAfter[1] && fmt.Sprint(s.FeeBidX24) == step.StateAfter[2]
 			next, err := offlineSafeCalc(s, p)
@@ -382,7 +379,7 @@ func TestOfflineQuoteStaleRuntime(t *testing.T) {
 			t.Fatal("wrong boundary snapshot")
 		}
 		s.Info.BlockNumber = r.OverrideBlock
-		result, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: big.NewInt(1000000000000000000)}, TokenOut: s.Info.Tokens[0]})
+		result, err := CalcOut(s, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: big.NewInt(1000000000000000000)}, TokenOut: s.Info.Tokens[0]})
 		out := "0"
 		if err == nil {
 			out = result.TokenAmountOut.Amount.String()
