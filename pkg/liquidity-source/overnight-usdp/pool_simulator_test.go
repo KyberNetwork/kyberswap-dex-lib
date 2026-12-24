@@ -4,6 +4,11 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -22,19 +27,19 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "BSC : Mint USD+ from USDC",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{
 						"0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
 						"0xe80772eaf6e2e18b651f160bc9158b2a5cafca65",
 					},
-					Reserves: []*big.Int{
-						bignumber.NewBig(defaultReserves),
-						bignumber.NewBig(defaultReserves),
+					Reserves: []uint256.Int{
+						*big256.New(defaultReserves),
+						*big256.New(defaultReserves),
 					},
-				},
+				}},
 				isPaused:        false,
-				buyFee:          bignumber.Ten,
-				redeemFee:       bignumber.Ten,
+				buyFee:          big256.U10,
+				redeemFee:       big256.U10,
 				usdPlusDecimals: 6,
 				assetDecimals:   18,
 			},
@@ -50,19 +55,19 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "Base : Mint USD+ from USDC",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{
 						"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
 						"0xB79DD08EA68A908A97220C76d19A6aA9cBDE4376",
 					},
-					Reserves: []*big.Int{
-						bignumber.NewBig(defaultReserves),
-						bignumber.NewBig(defaultReserves),
+					Reserves: []uint256.Int{
+						*big256.New(defaultReserves),
+						*big256.New(defaultReserves),
 					},
-				},
+				}},
 				isPaused:        false,
-				buyFee:          bignumber.Ten,
-				redeemFee:       bignumber.Ten,
+				buyFee:          big256.U10,
+				redeemFee:       big256.U10,
 				usdPlusDecimals: 6,
 				assetDecimals:   6,
 			},
@@ -78,19 +83,19 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "Redeem USDC from USD+",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{
 						"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
 						"0xB79DD08EA68A908A97220C76d19A6aA9cBDE4376",
 					},
-					Reserves: []*big.Int{
-						bignumber.NewBig(defaultReserves),
-						bignumber.NewBig(defaultReserves),
+					Reserves: []uint256.Int{
+						*big256.New(defaultReserves),
+						*big256.New(defaultReserves),
 					},
-				},
+				}},
 				isPaused:        false,
-				buyFee:          bignumber.Ten,
-				redeemFee:       bignumber.Ten,
+				buyFee:          big256.U10,
+				redeemFee:       big256.U10,
 				usdPlusDecimals: 6,
 				assetDecimals:   6,
 			},
@@ -107,7 +112,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, err, tc.expectedError)

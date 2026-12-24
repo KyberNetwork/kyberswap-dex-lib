@@ -2,6 +2,7 @@ package stake
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -100,6 +101,10 @@ func (t *PoolTracker) getNewPoolState(
 		logger.WithFields(logger.Fields{"dex_id": t.config.DexID, "pool_id": p.Address, "error": err}).
 			Error("Failed to get new pool state")
 		return p, err
+	}
+
+	if amountToDelegate == nil {
+		return p, errors.New("lista-stake: amountToDelegate call failed")
 	}
 
 	extra := Extra{

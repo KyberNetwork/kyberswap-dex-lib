@@ -23,9 +23,9 @@ func Test_getNewPool(t *testing.T) {
 
 	config := &Config{
 		RateMethod:  "getExchangeRate",
-		DefaultRate: rateDefault,
+		DefaultRate: uint256.MustFromBig(rateDefault),
 		DexID:       "mkr-sky",
-		RateUnit:    big.NewInt(1),
+		RateUnit:    uint256.NewInt(1),
 	}
 
 	updater := NewPoolsListUpdater(config, rpcClient)

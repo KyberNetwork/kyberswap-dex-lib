@@ -3,7 +3,6 @@ package generic_simple_rate
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"time"
 
@@ -115,7 +114,7 @@ func (d *PoolsListUpdater) getNewPool(pool *PoolItem) (entity.Pool, error) {
 
 	var (
 		paused bool
-		rate   *big.Int
+		rate   *uint256.Int
 	)
 
 	req := d.ethrpcClient.NewRequest()
@@ -148,13 +147,13 @@ func (d *PoolsListUpdater) getNewPool(pool *PoolItem) (entity.Pool, error) {
 
 	defaultGas := DefaultGas
 	if d.config.DefaultGas != nil {
-		defaultGas = d.config.DefaultGas.Int64()
+		defaultGas = int64(d.config.DefaultGas.Uint64())
 	}
 
 	poolExtraBytes, err := json.Marshal(PoolExtra{
 		Paused:          paused,
-		Rate:            uint256.MustFromBig(rate),
-		RateUnit:        uint256.MustFromBig(d.config.RateUnit),
+		Rate:            rate,
+		RateUnit:        d.config.RateUnit,
 		IsRateInversed:  d.config.IsRateInversed,
 		IsBidirectional: d.config.IsBidirectional,
 		DefaultGas:      defaultGas,

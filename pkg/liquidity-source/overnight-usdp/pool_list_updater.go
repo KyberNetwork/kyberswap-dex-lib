@@ -2,7 +2,6 @@ package overnightusdp
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -103,7 +103,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 func (u *PoolsListUpdater) queryPoolInfo(ctx context.Context) (
 	usdcAddress, usdPlusAddress common.Address,
 	usdcDecimals, usdPlusDecimals uint8,
-	buyFee, redeemFee *big.Int,
+	buyFee, redeemFee *uint256.Int,
 	isPaused bool,
 	blockNumber uint64,
 	err error,

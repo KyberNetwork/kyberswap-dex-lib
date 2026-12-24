@@ -1,7 +1,6 @@
 package arberazap
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
@@ -14,12 +13,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	basePools []pool.IPoolSim
 }
 
@@ -30,16 +28,13 @@ func NewPoolSimulator(p entity.Pool, basePoolMap map[string]pool.IPoolSim) (*Poo
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address }),
-			Reserves:    lo.Map(p.Reserves, func(e string, _ int) *big.Int { return bignum.NewBig(e) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim: sim,
 		basePools: lo.Map(staticExtra.BasePools, func(basePool string, _ int) pool.IPoolSim {
 			return basePoolMap[basePool]
 		}),
@@ -133,31 +128,6 @@ func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.basePools = slices.Clone(s.basePools)
 	return &cloned
-}
-
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		out[i] = *reserveToU256(r)
-	}
-	return out
-}
-
-// CalcLimit returns nil: arbera-zap has no shared inventory limit.
-func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
-}
-
-// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
-func reserveToU256(b *big.Int) *uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return new(uint256.Int)
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return new(uint256.Int)
-	}
-	return u
 }
 
 func (s *PoolSimulator) SetBasePool(newBasePool pool.IPoolSim) {
