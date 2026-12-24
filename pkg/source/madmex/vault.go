@@ -4,30 +4,31 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type Vault struct {
-	BlockNumber              *big.Int `json:"-"`
-	HasDynamicFees           bool     `json:"hasDynamicFees"`
-	IncludeAmmPrice          bool     `json:"includeAmmPrice"`
-	IsSwapEnabled            bool     `json:"isSwapEnabled"`
-	StableSwapFeeBasisPoints *big.Int `json:"stableSwapFeeBasisPoints"`
-	StableTaxBasisPoints     *big.Int `json:"stableTaxBasisPoints"`
-	SwapFeeBasisPoints       *big.Int `json:"swapFeeBasisPoints"`
-	TaxBasisPoints           *big.Int `json:"taxBasisPoints"`
-	TotalTokenWeights        *big.Int `json:"totalTokenWeights"`
+	BlockNumber              *big.Int     `json:"-"`
+	HasDynamicFees           bool         `json:"hasDynamicFees"`
+	IncludeAmmPrice          bool         `json:"includeAmmPrice"`
+	IsSwapEnabled            bool         `json:"isSwapEnabled"`
+	StableSwapFeeBasisPoints *uint256.Int `json:"stableSwapFeeBasisPoints"`
+	StableTaxBasisPoints     *uint256.Int `json:"stableTaxBasisPoints"`
+	SwapFeeBasisPoints       *uint256.Int `json:"swapFeeBasisPoints"`
+	TaxBasisPoints           *uint256.Int `json:"taxBasisPoints"`
+	TotalTokenWeights        *uint256.Int `json:"totalTokenWeights"`
 
-	WhitelistedTokens []string            `json:"whitelistedTokens"`
-	PoolAmounts       map[string]*big.Int `json:"poolAmounts"`
-	BufferAmounts     map[string]*big.Int `json:"bufferAmounts"`
-	ReservedAmounts   map[string]*big.Int `json:"reservedAmounts"`
-	TokenDecimals     map[string]*big.Int `json:"tokenDecimals"`
-	StableTokens      map[string]bool     `json:"stableTokens"`
-	USDGAmounts       map[string]*big.Int `json:"usdgAmounts"`
-	MaxUSDGAmounts    map[string]*big.Int `json:"maxUsdgAmounts"`
-	TokenWeights      map[string]*big.Int `json:"tokenWeights"`
+	WhitelistedTokens []string                `json:"whitelistedTokens"`
+	PoolAmounts       map[string]*uint256.Int `json:"poolAmounts"`
+	BufferAmounts     map[string]*uint256.Int `json:"bufferAmounts"`
+	ReservedAmounts   map[string]*uint256.Int `json:"reservedAmounts"`
+	TokenDecimals     map[string]*uint256.Int `json:"tokenDecimals"`
+	StableTokens      map[string]bool         `json:"stableTokens"`
+	USDGAmounts       map[string]*uint256.Int `json:"usdgAmounts"`
+	MaxUSDGAmounts    map[string]*uint256.Int `json:"maxUsdgAmounts"`
+	TokenWeights      map[string]*uint256.Int `json:"tokenWeights"`
 
 	PriceFeedAddress common.Address  `json:"-"`
 	PriceFeed        *VaultPriceFeed `json:"priceFeed"`
@@ -35,21 +36,21 @@ type Vault struct {
 	USDGAddress common.Address `json:"-"`
 	USDG        *USDG          `json:"usdg"`
 
-	WhitelistedTokensCount *big.Int `json:"-"`
+	WhitelistedTokensCount *uint256.Int `json:"-"`
 
 	UseSwapPricing bool // currently not used, always false
 }
 
 func NewVault() *Vault {
 	return &Vault{
-		PoolAmounts:     make(map[string]*big.Int),
-		BufferAmounts:   make(map[string]*big.Int),
-		ReservedAmounts: make(map[string]*big.Int),
-		TokenDecimals:   make(map[string]*big.Int),
+		PoolAmounts:     make(map[string]*uint256.Int),
+		BufferAmounts:   make(map[string]*uint256.Int),
+		ReservedAmounts: make(map[string]*uint256.Int),
+		TokenDecimals:   make(map[string]*uint256.Int),
 		StableTokens:    make(map[string]bool),
-		USDGAmounts:     make(map[string]*big.Int),
-		MaxUSDGAmounts:  make(map[string]*big.Int),
-		TokenWeights:    make(map[string]*big.Int),
+		USDGAmounts:     make(map[string]*uint256.Int),
+		MaxUSDGAmounts:  make(map[string]*uint256.Int),
+		TokenWeights:    make(map[string]*uint256.Int),
 	}
 }
 
@@ -78,69 +79,73 @@ const (
 	VaultMethodTokenWeights    = "tokenWeights"
 )
 
-func (v *Vault) GetMinPrice(token string) (*big.Int, error) {
+func (v *Vault) GetMinPrice(token string) (*uint256.Int, error) {
 	return v.PriceFeed.GetPrice(token, false, v.IncludeAmmPrice, v.UseSwapPricing)
 }
 
-func (v *Vault) GetMaxPrice(token string) (*big.Int, error) {
+func (v *Vault) GetMaxPrice(token string) (*uint256.Int, error) {
 	return v.PriceFeed.GetPrice(token, true, v.IncludeAmmPrice, v.UseSwapPricing)
 }
 
-func (v *Vault) GetTargetUSDGAmount(token string) *big.Int {
+func (v *Vault) GetTargetUSDGAmount(token string) *uint256.Int {
 	supply := v.USDG.TotalSupply
 
-	if supply.Cmp(bignumber.ZeroBI) == 0 {
-		return bignumber.ZeroBI
+	if supply.IsZero() {
+		return big256.U0
 	}
 
 	weight := v.TokenWeights[token]
 
-	return new(big.Int).Div(new(big.Int).Mul(weight, supply), v.TotalTokenWeights)
+	target := new(uint256.Int).Mul(weight, supply)
+	return target.Div(target, v.TotalTokenWeights)
 }
 
-func (v *Vault) AdjustForDecimals(amount *big.Int, tokenDiv string, tokenMul string) *big.Int {
-	var decimalsDiv *big.Int
+func (v *Vault) AdjustForDecimals(amount *uint256.Int, tokenDiv string, tokenMul string) *uint256.Int {
+	var decimalsDiv *uint256.Int
 	if tokenDiv == v.USDG.Address {
 		decimalsDiv = USDGDecimals
 	} else {
 		decimalsDiv = v.TokenDecimals[tokenDiv]
 	}
 
-	var decimalsMul *big.Int
+	var decimalsMul *uint256.Int
 	if tokenMul == v.USDG.Address {
 		decimalsMul = USDGDecimals
 	} else {
 		decimalsMul = v.TokenDecimals[tokenMul]
 	}
 
-	return new(big.Int).Div(
-		new(big.Int).Mul(
-			amount,
-			new(big.Int).Exp(big.NewInt(10), decimalsMul, nil),
-		),
-		new(big.Int).Exp(big.NewInt(10), decimalsDiv, nil),
-	)
+	res, overflow := new(uint256.Int).MulDivOverflow(amount,
+		big256.TenPow(decimalsMul.Uint64()), big256.TenPow(decimalsDiv.Uint64()))
+	if overflow {
+		res.SetAllOne()
+	}
+	return res
 }
 
-func (v *Vault) IncreaseUSDGAmount(token string, amount *big.Int) {
-	v.USDGAmounts[token] = new(big.Int).Add(v.USDGAmounts[token], amount)
+func (v *Vault) IncreaseUSDGAmount(token string, amount *uint256.Int) {
+	v.USDGAmounts[token] = new(uint256.Int).Add(v.USDGAmounts[token], amount)
 }
 
-func (v *Vault) DecreaseUSDGAmount(token string, amount *big.Int) {
+func (v *Vault) DecreaseUSDGAmount(token string, amount *uint256.Int) {
 	currentUSDGAmount := v.USDGAmounts[token]
 
-	if currentUSDGAmount.Cmp(amount) < 0 {
-		v.USDGAmounts[token] = bignumber.ZeroBI
+	if currentUSDGAmount.Lt(amount) {
+		v.USDGAmounts[token] = new(uint256.Int)
 		return
 	}
 
-	v.USDGAmounts[token] = new(big.Int).Sub(v.USDGAmounts[token], amount)
+	v.USDGAmounts[token] = new(uint256.Int).Sub(v.USDGAmounts[token], amount)
 }
 
-func (v *Vault) IncreasePoolAmount(token string, amount *big.Int) {
-	v.PoolAmounts[token] = new(big.Int).Add(v.PoolAmounts[token], amount)
+func (v *Vault) IncreasePoolAmount(token string, amount *uint256.Int) {
+	v.PoolAmounts[token] = new(uint256.Int).Add(v.PoolAmounts[token], amount)
 }
 
-func (v *Vault) DecreasePoolAmount(token string, amount *big.Int) {
-	v.PoolAmounts[token] = new(big.Int).Sub(v.PoolAmounts[token], amount)
+func (v *Vault) DecreasePoolAmount(token string, amount *uint256.Int) {
+	next, underflow := new(uint256.Int).SubOverflow(v.PoolAmounts[token], amount)
+	if underflow {
+		next.Clear()
+	}
+	v.PoolAmounts[token] = next
 }

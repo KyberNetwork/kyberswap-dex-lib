@@ -2,12 +2,12 @@ package gmxglp
 
 import (
 	"context"
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -40,7 +40,7 @@ func NewYearnTokenVaultScanner(config *Config, ethrpcClient *ethrpc.Client) *Yea
 func (y *YearnTokenVaultScanner) getYearnTokenVaultScanner(ctx context.Context, address string) (*YearnTokenVault, error) {
 	withdrawalQueue := make([]common.Address, 10)
 	strategyList := []string{"0x321E9366a4Aaf40855713868710A306Ec665CA00"}
-	strategyListEstimatedTotalAssetsResult := make([]*big.Int, len(strategyList))
+	strategyListEstimatedTotalAssetsResult := make([]*uint256.Int, len(strategyList))
 	yearnTokenVault := &YearnTokenVault{
 		Address:         strings.ToLower(address),
 		WithdrawalQueue: make([]string, 0),
@@ -48,15 +48,15 @@ func (y *YearnTokenVaultScanner) getYearnTokenVaultScanner(ctx context.Context, 
 
 	type GetStrategies struct {
 		Strategies struct {
-			PerformanceFee    *big.Int `json:"performanceFee"`
-			Activation        *big.Int `json:"activation"`
-			DebtRatio         *big.Int `json:"debtRatio"`
-			MinDebtPerHarvest *big.Int `json:"minDebtPerHarvest"`
-			MaxDebtPerHarvest *big.Int `json:"maxDebtPerHarvest"`
-			LastReport        *big.Int `json:"lastReport"`
-			TotalDebt         *big.Int `json:"totalDebt"`
-			TotalGain         *big.Int `json:"totalGain"`
-			TotalLoss         *big.Int `json:"totalLoss"`
+			PerformanceFee    *uint256.Int `json:"performanceFee"`
+			Activation        *uint256.Int `json:"activation"`
+			DebtRatio         *uint256.Int `json:"debtRatio"`
+			MinDebtPerHarvest *uint256.Int `json:"minDebtPerHarvest"`
+			MaxDebtPerHarvest *uint256.Int `json:"maxDebtPerHarvest"`
+			LastReport        *uint256.Int `json:"lastReport"`
+			TotalDebt         *uint256.Int `json:"totalDebt"`
+			TotalGain         *uint256.Int `json:"totalGain"`
+			TotalLoss         *uint256.Int `json:"totalLoss"`
 		}
 	}
 	yearnStrategy := make([]GetStrategies, len(strategyList))
@@ -109,7 +109,7 @@ func (y *YearnTokenVaultScanner) getYearnTokenVaultScanner(ctx context.Context, 
 			ABI:    yearnTokenVaultABI,
 			Target: address,
 			Method: yearnTokenVaultMethodWithdrawalQueue,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&withdrawalQueue[i]})
 	}
 	for i, strategyAddress := range strategyList {

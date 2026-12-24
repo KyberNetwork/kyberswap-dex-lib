@@ -1,9 +1,9 @@
 package metavault
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // VaultUtils
@@ -18,17 +18,17 @@ func NewVaultUtils(vault *Vault) *VaultUtils {
 	}
 }
 
-func (u *VaultUtils) GetSwapFeeBasisPoints(tokenIn string, tokenOut string, usdmAmount *big.Int) *big.Int {
+func (u *VaultUtils) GetSwapFeeBasisPoints(tokenIn string, tokenOut string, usdmAmount *uint256.Int) *uint256.Int {
 	isStableSwap := u.vault.StableTokens[tokenIn] && u.vault.StableTokens[tokenOut]
 
-	var baseBps *big.Int
+	var baseBps *uint256.Int
 	if isStableSwap {
 		baseBps = u.vault.StableSwapFeeBasisPoints
 	} else {
 		baseBps = u.vault.SwapFeeBasisPoints
 	}
 
-	var taxBps *big.Int
+	var taxBps *uint256.Int
 	if isStableSwap {
 		taxBps = u.vault.StableTaxBasisPoints
 	} else {
@@ -38,66 +38,63 @@ func (u *VaultUtils) GetSwapFeeBasisPoints(tokenIn string, tokenOut string, usdm
 	feeBasisPoints0 := u.GetFeeBasisPoints(tokenIn, usdmAmount, baseBps, taxBps, true)
 	feeBasisPoints1 := u.GetFeeBasisPoints(tokenOut, usdmAmount, baseBps, taxBps, false)
 
-	if feeBasisPoints0.Cmp(feeBasisPoints1) > 0 {
+	if feeBasisPoints0.Gt(feeBasisPoints1) {
 		return feeBasisPoints0
 	} else {
 		return feeBasisPoints1
 	}
 }
 
-func (u *VaultUtils) GetFeeBasisPoints(token string, usdmDelta *big.Int, feeBasisPoints *big.Int, taxBasisPoints *big.Int, increment bool) *big.Int {
+func (u *VaultUtils) GetFeeBasisPoints(token string, usdmDelta *uint256.Int, feeBasisPoints *uint256.Int, taxBasisPoints *uint256.Int, increment bool) *uint256.Int {
 	if !u.vault.HasDynamicFees {
 		return feeBasisPoints
 	}
 
 	initialAmount := u.vault.USDMAmounts[token]
-	nextAmount := new(big.Int).Add(initialAmount, usdmDelta)
-
-	if !increment {
-		if usdmDelta.Cmp(initialAmount) > 0 {
-			nextAmount = bignumber.ZeroBI
-		} else {
-			nextAmount = new(big.Int).Sub(initialAmount, usdmDelta)
-		}
+	var nextAmount uint256.Int
+	if increment {
+		nextAmount.Add(initialAmount, usdmDelta)
+	} else if !usdmDelta.Gt(initialAmount) {
+		nextAmount.Sub(initialAmount, usdmDelta)
 	}
 
 	targetAmount := u.vault.GetTargetUSDMAmount(token)
 
-	if targetAmount.Cmp(bignumber.ZeroBI) == 0 {
+	if targetAmount.IsZero() {
 		return feeBasisPoints
 	}
 
-	var initialDiff *big.Int
-	if initialAmount.Cmp(targetAmount) > 0 {
-		initialDiff = new(big.Int).Sub(initialAmount, targetAmount)
-	} else {
-		initialDiff = new(big.Int).Sub(targetAmount, initialAmount)
-	}
+	var initialDiff, nextDiff uint256.Int
+	absDiff(&initialDiff, initialAmount, targetAmount)
+	absDiff(&nextDiff, &nextAmount, targetAmount)
 
-	var nextDiff *big.Int
-	if nextAmount.Cmp(targetAmount) > 0 {
-		nextDiff = new(big.Int).Sub(nextAmount, targetAmount)
-	} else {
-		nextDiff = new(big.Int).Sub(targetAmount, nextAmount)
-	}
+	if nextDiff.Lt(&initialDiff) {
+		rebateBps := new(uint256.Int).Mul(taxBasisPoints, &initialDiff)
+		rebateBps.Div(rebateBps, targetAmount)
 
-	if nextDiff.Cmp(initialDiff) < 0 {
-		rebateBps := new(big.Int).Div(new(big.Int).Mul(taxBasisPoints, initialDiff), targetAmount)
-
-		if rebateBps.Cmp(feeBasisPoints) > 0 {
-			return bignumber.ZeroBI
-		} else {
-			return new(big.Int).Sub(feeBasisPoints, rebateBps)
+		if rebateBps.Gt(feeBasisPoints) {
+			return big256.U0
 		}
+		return rebateBps.Sub(feeBasisPoints, rebateBps)
 	}
 
-	averageDiff := new(big.Int).Div(new(big.Int).Add(initialDiff, nextDiff), bignumber.Two)
+	var averageDiff uint256.Int
+	averageDiff.Rsh(averageDiff.Add(&initialDiff, &nextDiff), 1)
 
-	if averageDiff.Cmp(targetAmount) > 0 {
-		averageDiff = targetAmount
+	if averageDiff.Gt(targetAmount) {
+		averageDiff.Set(targetAmount)
 	}
 
-	taxBps := new(big.Int).Div(new(big.Int).Mul(taxBasisPoints, averageDiff), targetAmount)
+	taxBps := new(uint256.Int).Mul(taxBasisPoints, &averageDiff)
+	taxBps.Div(taxBps, targetAmount)
 
-	return new(big.Int).Add(feeBasisPoints, taxBps)
+	return taxBps.Add(feeBasisPoints, taxBps)
+}
+
+func absDiff(z, x, y *uint256.Int) {
+	if x.Gt(y) {
+		z.Sub(x, y)
+	} else {
+		z.Sub(y, x)
+	}
 }

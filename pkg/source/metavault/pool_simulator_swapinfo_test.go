@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -13,10 +15,9 @@ import (
 )
 
 func updateBalanceOf(p *PoolSimulator, in string, amount *big.Int, res *pool.CalcAmountOutResult, swapInfo any) {
-	p.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: in, Amount: amount},
 		TokenAmountOut: *res.TokenAmountOut,
-		Fee:            *res.Fee,
 		SwapInfo:       swapInfo,
 	})
 }
@@ -45,9 +46,9 @@ func TestPoolSimulator_SwapInfo(t *testing.T) {
 				require.True(t, ok, "SwapInfo has the type %T", res.SwapInfo)
 
 				// the SwapInfo holds what the quote computed
-				credited, err := viaInfo.vault.CreditedAmountIn(hop[0], amount)
+				credited, err := viaInfo.vault.CreditedAmountIn(hop[0], uint256.MustFromBig(amount))
 				require.NoError(t, err)
-				assert.Equal(t, credited, info.CreditedAmountIn.ToBig())
+				assert.Equal(t, credited, &info.CreditedAmountIn)
 				assert.Positive(t, info.UsdmAmount.Sign())
 
 				// consuming it ends where computing the amounts again ends
@@ -69,8 +70,8 @@ func TestPoolSimulator_SwapInfo(t *testing.T) {
 		credited, usdm := uint256.NewInt(7), uint256.NewInt(9)
 		poolA0Before, usdmA0Before := p.vault.PoolAmounts["A0"], p.vault.USDMAmounts["A0"]
 		updateBalanceOf(p, "A0", amount, res, SwapInfo{CreditedAmountIn: *credited, UsdmAmount: *usdm})
-		assert.Equal(t, new(big.Int).Add(poolA0Before, big.NewInt(7)), p.vault.PoolAmounts["A0"])
-		assert.Equal(t, new(big.Int).Add(usdmA0Before, big.NewInt(9)), p.vault.USDMAmounts["A0"])
+		assert.Equal(t, new(uint256.Int).AddUint64(poolA0Before, 7), p.vault.PoolAmounts["A0"])
+		assert.Equal(t, new(uint256.Int).AddUint64(usdmA0Before, 9), p.vault.USDMAmounts["A0"])
 	})
 
 	t.Run("a missing or foreign SwapInfo falls back to computing the amounts", func(t *testing.T) {
@@ -98,8 +99,8 @@ func TestPoolSimulator_SwapInfo(t *testing.T) {
 		info := res.SwapInfo.(SwapInfo)
 		before := info
 		updateBalanceOf(p, "A0", amount, res, info)
-		p.vault.PoolAmounts["A0"].Add(p.vault.PoolAmounts["A0"], big.NewInt(1))
-		p.vault.USDMAmounts["A0"].Add(p.vault.USDMAmounts["A0"], big.NewInt(1))
+		p.vault.PoolAmounts["A0"].Add(p.vault.PoolAmounts["A0"], uint256.NewInt(1))
+		p.vault.USDMAmounts["A0"].Add(p.vault.USDMAmounts["A0"], uint256.NewInt(1))
 		assert.Equal(t, before, res.SwapInfo)
 	})
 
@@ -130,24 +131,13 @@ func TestSwapInfo_JSON(t *testing.T) {
 	assert.JSONEq(t, `{"extra":{}}`, string(b))
 }
 
-func TestNewSwapInfo(t *testing.T) {
-	t.Parallel()
-
-	tooBig := new(big.Int).Lsh(big.NewInt(1), 256)
-	assert.Nil(t, newSwapInfo(tooBig, big.NewInt(1), big.NewInt(1)))
-	assert.Nil(t, newSwapInfo(big.NewInt(1), tooBig, big.NewInt(1)))
-	assert.Nil(t, newSwapInfo(big.NewInt(1), big.NewInt(1), tooBig))
-	assert.Equal(t, SwapInfo{CreditedAmountIn: *uint256.NewInt(1), UsdmAmount: *uint256.NewInt(2), Fee: *uint256.NewInt(3)},
-		newSwapInfo(big.NewInt(1), big.NewInt(2), big.NewInt(3)))
-}
-
 // The swap fee reads the vault through vaultUtils: after CloneState it must read the cloned vault, so that an
 // UpdateBalance on the clone moves the fee of the clone and leaves the original as it was.
 func TestPoolSimulator_CloneState_VaultUtils(t *testing.T) {
 	t.Parallel()
 
 	feeBps := func(p *PoolSimulator) string {
-		return p.vaultUtils.GetSwapFeeBasisPoints("A0", "A2", bigStr("100000000000000000000000")).String()
+		return p.vaultUtils.GetSwapFeeBasisPoints("A0", "A2", uint256.MustFromDecimal("100000000000000000000000")).String()
 	}
 
 	orig := newRealBalanceTestSimulator(t, balancesHealthy, balancesHealthy)

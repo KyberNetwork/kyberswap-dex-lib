@@ -1,6 +1,10 @@
 package fxdx
 
-import "math/big"
+import (
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+)
 
 const (
 	DexTypeFxdx = "fxdx"
@@ -10,8 +14,17 @@ const (
 
 var (
 	DefaultGas         = Gas{Swap: 286524}
-	BasisPointsDivisor = big.NewInt(10000)
-	PricePrecision     = new(big.Int).Exp(big.NewInt(10), big.NewInt(30), nil)
+	BasisPointsDivisor = big256.UBasisPoint
+	PricePrecision     = big256.TenPow(30)
 	OneUSD             = PricePrecision
-	USDFDecimals       = big.NewInt(18)
+	USDFDecimals       = uint256.NewInt(18)
 )
+
+// subBps returns BasisPointsDivisor - bps, floored at 0. The contract keeps bps below the divisor (SafeMath reverts).
+func subBps(bps *uint256.Int) *uint256.Int {
+	var z uint256.Int
+	if bps.Lt(BasisPointsDivisor) {
+		z.Sub(BasisPointsDivisor, bps)
+	}
+	return &z
+}

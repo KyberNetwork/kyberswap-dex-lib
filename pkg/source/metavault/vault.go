@@ -3,37 +3,39 @@ package metavault
 import (
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 type Vault struct {
-	BlockNumber              *big.Int `json:"-"`
-	HasDynamicFees           bool     `json:"hasDynamicFees"`
-	IncludeAmmPrice          bool     `json:"includeAmmPrice"`
-	IsSwapEnabled            bool     `json:"isSwapEnabled"`
-	StableSwapFeeBasisPoints *big.Int `json:"stableSwapFeeBasisPoints"`
-	StableTaxBasisPoints     *big.Int `json:"stableTaxBasisPoints"`
-	SwapFeeBasisPoints       *big.Int `json:"swapFeeBasisPoints"`
-	TaxBasisPoints           *big.Int `json:"taxBasisPoints"`
-	TotalTokenWeights        *big.Int `json:"totalTokenWeights"`
+	BlockNumber              *big.Int     `json:"-"`
+	HasDynamicFees           bool         `json:"hasDynamicFees"`
+	IncludeAmmPrice          bool         `json:"includeAmmPrice"`
+	IsSwapEnabled            bool         `json:"isSwapEnabled"`
+	StableSwapFeeBasisPoints *uint256.Int `json:"stableSwapFeeBasisPoints"`
+	StableTaxBasisPoints     *uint256.Int `json:"stableTaxBasisPoints"`
+	SwapFeeBasisPoints       *uint256.Int `json:"swapFeeBasisPoints"`
+	TaxBasisPoints           *uint256.Int `json:"taxBasisPoints"`
+	TotalTokenWeights        *uint256.Int `json:"totalTokenWeights"`
 
-	WhitelistedTokens []string            `json:"whitelistedTokens"`
-	PoolAmounts       map[string]*big.Int `json:"poolAmounts"`
-	BufferAmounts     map[string]*big.Int `json:"bufferAmounts"`
-	ReservedAmounts   map[string]*big.Int `json:"reservedAmounts"`
-	TokenDecimals     map[string]*big.Int `json:"tokenDecimals"`
-	StableTokens      map[string]bool     `json:"stableTokens"`
-	USDMAmounts       map[string]*big.Int `json:"usdmAmounts"`
-	MaxUSDMAmounts    map[string]*big.Int `json:"maxUsdmAmounts"`
-	TokenWeights      map[string]*big.Int `json:"tokenWeights"`
+	WhitelistedTokens []string                `json:"whitelistedTokens"`
+	PoolAmounts       map[string]*uint256.Int `json:"poolAmounts"`
+	BufferAmounts     map[string]*uint256.Int `json:"bufferAmounts"`
+	ReservedAmounts   map[string]*uint256.Int `json:"reservedAmounts"`
+	TokenDecimals     map[string]*uint256.Int `json:"tokenDecimals"`
+	StableTokens      map[string]bool         `json:"stableTokens"`
+	USDMAmounts       map[string]*uint256.Int `json:"usdmAmounts"`
+	MaxUSDMAmounts    map[string]*uint256.Int `json:"maxUsdmAmounts"`
+	TokenWeights      map[string]*uint256.Int `json:"tokenWeights"`
 
 	// TokenBalances is the vault accounting of each token's balance (Vault.tokenBalances) and RealBalances is
 	// the ERC20 balanceOf(vault), both read at the same block. A nil entry (or an extra saved before these
 	// fields existed) means unknown and is never treated as drained.
-	TokenBalances map[string]*big.Int `json:"tokenBalances,omitempty"`
-	RealBalances  map[string]*big.Int `json:"realBalances,omitempty"`
+	TokenBalances map[string]*uint256.Int `json:"tokenBalances,omitempty"`
+	RealBalances  map[string]*uint256.Int `json:"realBalances,omitempty"`
 
 	PriceFeedAddress common.Address  `json:"-"`
 	PriceFeed        *VaultPriceFeed `json:"priceFeed"`
@@ -41,23 +43,23 @@ type Vault struct {
 	USDMAddress common.Address `json:"-"`
 	USDM        *USDM          `json:"usdm"`
 
-	WhitelistedTokensCount *big.Int `json:"-"`
+	WhitelistedTokensCount *uint256.Int `json:"-"`
 
 	UseSwapPricing bool // not used for now, always false
 }
 
 func NewVault() *Vault {
 	return &Vault{
-		PoolAmounts:     make(map[string]*big.Int),
-		BufferAmounts:   make(map[string]*big.Int),
-		ReservedAmounts: make(map[string]*big.Int),
-		TokenDecimals:   make(map[string]*big.Int),
+		PoolAmounts:     make(map[string]*uint256.Int),
+		BufferAmounts:   make(map[string]*uint256.Int),
+		ReservedAmounts: make(map[string]*uint256.Int),
+		TokenDecimals:   make(map[string]*uint256.Int),
 		StableTokens:    make(map[string]bool),
-		USDMAmounts:     make(map[string]*big.Int),
-		MaxUSDMAmounts:  make(map[string]*big.Int),
-		TokenWeights:    make(map[string]*big.Int),
-		TokenBalances:   make(map[string]*big.Int),
-		RealBalances:    make(map[string]*big.Int),
+		USDMAmounts:     make(map[string]*uint256.Int),
+		MaxUSDMAmounts:  make(map[string]*uint256.Int),
+		TokenWeights:    make(map[string]*uint256.Int),
+		TokenBalances:   make(map[string]*uint256.Int),
+		RealBalances:    make(map[string]*uint256.Int),
 	}
 }
 
@@ -88,71 +90,76 @@ const (
 	ERC20MethodBalanceOf = "balanceOf"
 )
 
-func (v *Vault) GetMinPrice(token string) (*big.Int, error) {
+func (v *Vault) GetMinPrice(token string) (*uint256.Int, error) {
 	return v.PriceFeed.GetPrice(token, false, v.IncludeAmmPrice, v.UseSwapPricing)
 }
 
-func (v *Vault) GetMaxPrice(token string) (*big.Int, error) {
+func (v *Vault) GetMaxPrice(token string) (*uint256.Int, error) {
 	return v.PriceFeed.GetPrice(token, true, v.IncludeAmmPrice, v.UseSwapPricing)
 }
 
-func (v *Vault) GetTargetUSDMAmount(token string) *big.Int {
+func (v *Vault) GetTargetUSDMAmount(token string) *uint256.Int {
 	supply := v.USDM.TotalSupply
 
-	if supply.Cmp(bignumber.ZeroBI) == 0 {
-		return bignumber.ZeroBI
+	if supply.IsZero() {
+		return big256.U0
 	}
 
 	weight := v.TokenWeights[token]
 
-	return new(big.Int).Div(new(big.Int).Mul(weight, supply), v.TotalTokenWeights)
+	target := new(uint256.Int).Mul(weight, supply)
+	return target.Div(target, v.TotalTokenWeights)
 }
 
-func (v *Vault) AdjustForDecimals(amount *big.Int, tokenDiv string, tokenMul string) *big.Int {
-	var decimalsDiv *big.Int
+// AdjustForDecimals returns amount * 10^decimals(tokenMul) / 10^decimals(tokenDiv), saturating at the uint256 max.
+func (v *Vault) AdjustForDecimals(amount *uint256.Int, tokenDiv string, tokenMul string) *uint256.Int {
+	var decimalsDiv *uint256.Int
 	if tokenDiv == v.USDM.Address {
 		decimalsDiv = USDMDecimals
 	} else {
 		decimalsDiv = v.TokenDecimals[tokenDiv]
 	}
 
-	var decimalsMul *big.Int
+	var decimalsMul *uint256.Int
 	if tokenMul == v.USDM.Address {
 		decimalsMul = USDMDecimals
 	} else {
 		decimalsMul = v.TokenDecimals[tokenMul]
 	}
 
-	return new(big.Int).Div(
-		new(big.Int).Mul(
-			amount,
-			new(big.Int).Exp(big.NewInt(10), decimalsMul, nil),
-		),
-		new(big.Int).Exp(big.NewInt(10), decimalsDiv, nil),
-	)
+	res, overflow := new(uint256.Int).MulDivOverflow(amount,
+		big256.TenPow(decimalsMul.Uint64()), big256.TenPow(decimalsDiv.Uint64()))
+	if overflow {
+		res.SetAllOne()
+	}
+	return res
 }
 
-func (v *Vault) IncreaseUSDMAmount(token string, amount *big.Int) {
-	v.USDMAmounts[token] = new(big.Int).Add(v.USDMAmounts[token], amount)
+func (v *Vault) IncreaseUSDMAmount(token string, amount *uint256.Int) {
+	v.USDMAmounts[token] = new(uint256.Int).Add(v.USDMAmounts[token], amount)
 }
 
-func (v *Vault) DecreaseUSDMAmount(token string, amount *big.Int) {
+func (v *Vault) DecreaseUSDMAmount(token string, amount *uint256.Int) {
 	currentUSDMAmount := v.USDMAmounts[token]
 
-	if currentUSDMAmount.Cmp(amount) < 0 {
-		v.USDMAmounts[token] = bignumber.ZeroBI
+	if currentUSDMAmount.Lt(amount) {
+		v.USDMAmounts[token] = new(uint256.Int)
 		return
 	}
 
-	v.USDMAmounts[token] = new(big.Int).Sub(v.USDMAmounts[token], amount)
+	v.USDMAmounts[token] = new(uint256.Int).Sub(v.USDMAmounts[token], amount)
 }
 
-func (v *Vault) IncreasePoolAmount(token string, amount *big.Int) {
-	v.PoolAmounts[token] = new(big.Int).Add(v.PoolAmounts[token], amount)
+func (v *Vault) IncreasePoolAmount(token string, amount *uint256.Int) {
+	v.PoolAmounts[token] = new(uint256.Int).Add(v.PoolAmounts[token], amount)
 }
 
-func (v *Vault) DecreasePoolAmount(token string, amount *big.Int) {
-	v.PoolAmounts[token] = new(big.Int).Sub(v.PoolAmounts[token], amount)
+func (v *Vault) DecreasePoolAmount(token string, amount *uint256.Int) {
+	next, underflow := new(uint256.Int).SubOverflow(v.PoolAmounts[token], amount)
+	if underflow {
+		next.Clear()
+	}
+	v.PoolAmounts[token] = next
 }
 
 // CreditedAmountIn mirrors Vault._transferIn (called by swap with the amount the router sent to the vault already
@@ -164,16 +171,16 @@ func (v *Vault) DecreasePoolAmount(token string, amount *big.Int) {
 // (a donation), or minus the deficit. A deficit above the sent amount underflows (SafeMath) and a credit of 0 fails
 // swap's `amountIn > 0` check (code 27). A real balance or an accounting that is unknown (nil, e.g. an extra saved
 // before these fields existed) is not modelled: the sent amount is credited.
-func (v *Vault) CreditedAmountIn(token string, sent *big.Int) (*big.Int, error) {
+func (v *Vault) CreditedAmountIn(token string, sent *uint256.Int) (*uint256.Int, error) {
 	realBalance, tokenBalance := v.RealBalances[token], v.TokenBalances[token]
 	if realBalance == nil || tokenBalance == nil {
 		return sent, nil
 	}
-	credited := new(big.Int).Sub(new(big.Int).Add(realBalance, sent), tokenBalance)
-	if credited.Sign() < 0 {
+	credited, underflow := new(uint256.Int).SubOverflow(new(uint256.Int).Add(realBalance, sent), tokenBalance)
+	if underflow {
 		return nil, ErrVaultSubOverflow
 	}
-	if credited.Sign() == 0 {
+	if credited.IsZero() {
 		return nil, ErrVaultInvalidAmountIn
 	}
 	return credited, nil
@@ -182,17 +189,20 @@ func (v *Vault) CreditedAmountIn(token string, sent *big.Int) (*big.Int, error) 
 // SyncBalancesAfterSwap mirrors the balance part of swap on the real balances: _transferIn leaves
 // tokenBalances[in] = balanceOf(in) = realIn + sent and _transferOut leaves tokenBalances[out] = balanceOf(out) =
 // realOut - amountOutAfterFees. A real balance that is unknown (nil) stays unknown, and so does an unknown accounting.
-func (v *Vault) SyncBalancesAfterSwap(tokenIn string, sent *big.Int, tokenOut string, amountOutAfterFees *big.Int) {
-	v.moveRealBalance(tokenIn, sent)
-	v.moveRealBalance(tokenOut, new(big.Int).Neg(amountOutAfterFees))
+func (v *Vault) SyncBalancesAfterSwap(tokenIn string, sent *uint256.Int, tokenOut string, amountOutAfterFees *uint256.Int) {
+	v.moveRealBalance(tokenIn, sent, big256.U0)
+	v.moveRealBalance(tokenOut, big256.U0, amountOutAfterFees)
 }
 
-func (v *Vault) moveRealBalance(token string, delta *big.Int) {
+func (v *Vault) moveRealBalance(token string, in, out *uint256.Int) {
 	realBalance := v.RealBalances[token]
 	if realBalance == nil {
 		return
 	}
-	newBalance := new(big.Int).Add(realBalance, delta)
+	newBalance, underflow := new(uint256.Int).SubOverflow(new(uint256.Int).Add(realBalance, in), out)
+	if underflow {
+		newBalance.Clear()
+	}
 	v.RealBalances[token] = newBalance
 	if v.TokenBalances[token] != nil {
 		v.TokenBalances[token] = newBalance

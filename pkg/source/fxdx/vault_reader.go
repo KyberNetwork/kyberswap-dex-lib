@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/big"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -72,7 +74,7 @@ func (r *VaultReader) readWhitelistedTokens(
 	address string,
 	vault *Vault,
 ) error {
-	tokensLen := int(vault.WhitelistedTokensCount.Int64())
+	tokensLen := int(vault.WhitelistedTokensCount.Uint64())
 	whitelistedTokens := make([]common.Address, tokensLen)
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)
 
@@ -81,7 +83,7 @@ func (r *VaultReader) readWhitelistedTokens(
 			ABI:    r.abi,
 			Target: address,
 			Method: vaultMethodAllWhitelistedTokens,
-			Params: []any{new(big.Int).SetInt64(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&whitelistedTokens[i]})
 	}
 	if _, err := rpcRequest.TryAggregate(); err != nil {
@@ -100,16 +102,16 @@ func (r *VaultReader) readWhitelistedTokens(
 
 func (r *VaultReader) readTokensData(ctx context.Context, address string, vault *Vault) (*big.Int, error) {
 	tokensLen := len(vault.WhitelistedTokens)
-	poolAmounts := make([]*big.Int, tokensLen)
-	bufferAmounts := make([]*big.Int, tokensLen)
-	reservedAmounts := make([]*big.Int, tokensLen)
-	tokenDecimals := make([]*big.Int, tokensLen)
+	poolAmounts := make([]*uint256.Int, tokensLen)
+	bufferAmounts := make([]*uint256.Int, tokensLen)
+	reservedAmounts := make([]*uint256.Int, tokensLen)
+	tokenDecimals := make([]*uint256.Int, tokensLen)
 	stableTokens := make([]bool, tokensLen)
-	usdfAmounts := make([]*big.Int, tokensLen)
-	maxUSDFAmounts := make([]*big.Int, tokensLen)
-	tokenWeights := make([]*big.Int, tokensLen)
-	tokenBalances := make([]*big.Int, tokensLen)
-	balances := make([]*big.Int, tokensLen)
+	usdfAmounts := make([]*uint256.Int, tokensLen)
+	maxUSDFAmounts := make([]*uint256.Int, tokensLen)
+	tokenWeights := make([]*uint256.Int, tokensLen)
+	tokenBalances := make([]*uint256.Int, tokensLen)
+	balances := make([]*uint256.Int, tokensLen)
 
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)
 	callParamsFactory := CallParamsFactory(r.abi, address)
