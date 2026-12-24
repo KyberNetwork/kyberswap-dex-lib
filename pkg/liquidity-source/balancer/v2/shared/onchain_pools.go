@@ -3,7 +3,8 @@ package shared
 import (
 	"context"
 	"fmt"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -62,10 +63,10 @@ func (u *PoolsListUpdater) readOnchainPool(ctx context.Context, address string, 
 	}
 	var poolTokens struct {
 		Tokens          []common.Address
-		Balances        []*big.Int
-		LastChangeBlock *big.Int
+		Balances        []*uint256.Int
+		LastChangeBlock *uint256.Int
 	}
-	var weights []*big.Int
+	var weights []*uint256.Int
 	poolType := u.config.SubgraphPoolTypes[0]
 	req := u.ethrpcClient.R().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
 	req.AddCall(&ethrpc.Call{

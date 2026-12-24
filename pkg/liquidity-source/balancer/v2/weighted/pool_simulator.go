@@ -2,7 +2,6 @@ package weighted
 
 import (
 	"errors"
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -15,7 +14,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
@@ -33,7 +31,7 @@ var (
 
 type (
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 		basePools map[string]shared.IBasePool
 		paused    bool
 
@@ -71,9 +69,6 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 		extra       Extra
 		staticExtra StaticExtra
 
-		tokens   = make([]string, len(entityPool.Tokens))
-		reserves = make([]*big.Int, len(entityPool.Tokens))
-
 		totalAmountsIn          = make([]*uint256.Int, len(entityPool.Tokens))
 		scaledMaxTotalAmountsIn = make([]*uint256.Int, len(entityPool.Tokens))
 
@@ -98,12 +93,12 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 		}
 	}
 
-	for idx := range entityPool.Tokens {
-		tokens[idx] = entityPool.Tokens[idx].Address
-		reserves[idx] = bignumber.NewBig10(entityPool.Reserves[idx])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
-	scaledInitialBalances, err := _upscaleArray(staticExtra.PoolTypeVer, reserves, staticExtra.ScalingFactors)
+	scaledInitialBalances, err := _upscaleArray(staticExtra.PoolTypeVer, sim.Info.Reserves, staticExtra.ScalingFactors)
 	if err != nil {
 		return nil, err
 	}
@@ -124,17 +119,8 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 		scaledMaxTotalAmountsOut[idx] = maxOut
 	}
 
-	poolInfo := pool.PoolInfo{
-		Address:     entityPool.Address,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
-	}
-
 	p := &PoolSimulator{
-		Info:                      poolInfo,
+		Sim:                       sim,
 		basePools:                 basePools,
 		paused:                    extra.Paused,
 		swapFeePercentage:         extra.SwapFeePercentage,
@@ -226,15 +212,7 @@ func (s *PoolSimulator) OnExit(tokenOut string, bptAmountIn *uint256.Int) (*uint
 func (s *PoolSimulator) OnSwap(tokenIn, tokenOut string, amountIn *uint256.Int) (*uint256.Int, error) {
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
 
-	balanceIn, overflow := uint256.FromBig(s.Info.Reserves[indexIn])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	balanceOut, overflow := uint256.FromBig(s.Info.Reserves[indexOut])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
+	balanceIn, balanceOut := &s.Info.Reserves[indexIn], &s.Info.Reserves[indexOut]
 
 	scaledBalanceIn, err := _upscale(s.poolTypeVer, balanceIn, s.scalingFactors[indexIn])
 	if err != nil {
@@ -592,7 +570,7 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	return s.swapBetweenBasePools(tokenAmountIn.Token, tokenOut, amountIn)
 }
 
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if s.paused {
 		return nil, ErrPoolPaused
 	}
@@ -606,20 +584,8 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrTokenNotRegistered
 	}
 
-	reserveIn, overflow := uint256.FromBig(s.Info.Reserves[indexIn])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	reserveOut, overflow := uint256.FromBig(s.Info.Reserves[indexOut])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	reserveIn, reserveOut := &s.Info.Reserves[indexIn], &s.Info.Reserves[indexOut]
+	amountOut := &tokenAmountOut.Amount
 
 	if err := s.validateMaxOutRatio(indexOut, amountOut); err != nil {
 		return nil, err
@@ -660,26 +626,15 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, err
 	}
 
-	amountInAfterFee, err := s._addSwapFeeAmount(amountIn)
+	// the fee is not part of TokenAmountIn; the call stays for its error
+	_, err = s._addSwapFeeAmount(amountIn)
 	if err != nil {
 		return nil, err
 	}
 
-	feeAmount, err := math.FixedPoint.Sub(amountInAfterFee, amountIn)
-	if err != nil {
-		return nil, err
-	}
-
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: feeAmount.ToBig(),
-		},
-		Gas: defaultGas.Swap,
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
+		Gas:           defaultGas.Swap,
 	}, nil
 }
 
@@ -805,44 +760,16 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 func (s *PoolSimulator) updateBalance(tokenIn, tokenOut string, amountIn, amountOut *uint256.Int) {
 	for idx, token := range s.Info.Tokens {
 		if token == tokenIn {
-			s.Info.Reserves[idx] = new(big.Int).Add(s.Info.Reserves[idx], amountIn.ToBig())
+			s.Info.Reserves[idx].Add(&s.Info.Reserves[idx], amountIn)
 
 			s.totalAmountsIn[idx] = new(uint256.Int).Add(s.totalAmountsIn[idx], amountIn)
 		}
 
 		if token == tokenOut {
-			s.Info.Reserves[idx] = new(big.Int).Sub(s.Info.Reserves[idx], amountOut.ToBig())
+			// the swap math keeps amountOut below the balance
+			s.Info.Reserves[idx].Sub(&s.Info.Reserves[idx], amountOut)
 		}
 	}
-}
-
-// CalcAmtIn quotes exact-out in uint256 by wrapping CalcAmountIn, the one copy of the exact-out math.
-func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
-	res, err := s.CalcAmountIn(pool.CalcAmountInParams{
-		TokenAmountOut: pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: params.TokenAmountOut.Amount.ToBig()},
-		TokenIn:        params.TokenIn,
-		Limit:          pool.AsSwapLimitBig(params.Limit),
-	})
-	if err != nil {
-		return nil, err
-	}
-	in, err := tokenAmtFromBigWeighted(res.TokenAmountIn)
-	if err != nil {
-		return nil, err
-	}
-	return &pool.CalcAmtInResult{TokenAmountIn: in, Gas: res.Gas}, nil
-}
-
-// tokenAmtFromBigWeighted converts a legacy big.Int amount to uint256. A nil amount stays zero.
-func tokenAmtFromBigWeighted(t *pool.TokenAmount) (*pool.TokenAmt, error) {
-	if t == nil {
-		return nil, nil
-	}
-	out := &pool.TokenAmt{Token: t.Token, AmountUsd: t.AmountUsd}
-	if t.Amount != nil && (t.Amount.Sign() < 0 || out.Amount.SetFromBig(t.Amount)) {
-		return nil, ErrInvalidAmountIn
-	}
-	return out, nil
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
@@ -855,33 +782,13 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	}
 }
 
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		out[i] = *reserveToU256(r)
-	}
-	return out
-}
-
 func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	tokens, reserves := s.Info.Tokens, s.GetReserves()
+	tokens, reserves := s.Info.Tokens, slices.Clone(s.Info.Reserves)
 	inventory := make(map[string]*uint256.Int, len(tokens))
 	for i, token := range tokens {
 		inventory[token] = &reserves[i]
 	}
 	return inventory
-}
-
-// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
-func reserveToU256(b *big.Int) *uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return new(uint256.Int)
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return new(uint256.Int)
-	}
-	return u
 }
 
 func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {
@@ -1030,15 +937,10 @@ func _downscaleUp(poolTypeVer int, amount *uint256.Int, scalingFactor *uint256.I
 	return math.FixedPoint.DivUp(amount, scalingFactor)
 }
 
-func _upscaleArray(poolTypeVer int, balances []*big.Int, scalingFactors []*uint256.Int) ([]*uint256.Int, error) {
+func _upscaleArray(poolTypeVer int, balances []uint256.Int, scalingFactors []*uint256.Int) ([]*uint256.Int, error) {
 	upscaled := make([]*uint256.Int, len(balances))
-	for i, balance := range balances {
-		b, overflow := uint256.FromBig(balance)
-		if overflow {
-			return nil, ErrOverflow
-		}
-
-		upscaledI, err := _upscale(poolTypeVer, b, scalingFactors[i])
+	for i := range balances {
+		upscaledI, err := _upscale(poolTypeVer, &balances[i], scalingFactors[i])
 		if err != nil {
 			return nil, err
 		}

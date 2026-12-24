@@ -21,23 +21,23 @@ func TestRegularSwap(t *testing.T) {
 		reserve1, _ := new(big.Int).SetString("6999791779383984752", 10)
 		reserve2, _ := new(big.Int).SetString("3000000000000000000", 10)
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Tokens: []string{
 					"0x00C2A4be503869Fa751c2DbcB7156cc970b5a8dA",
 					"0xD4e7C1F3DA1144c9E2CfD1b015eDA7652b4a4399",
 					"0xF71d0774B214c4cf51E33Eb3d30Ef98132e4DBaA",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
-				},
+				),
 			},
 		}
 
 		regularSimulator := &regularSimulator{
-			Pool:              pool,
+			Sim:               pool,
 			swapFeePercentage: uint256.NewInt(100000000000000),
 			scalingFactors: []*uint256.Int{
 				uint256.NewInt(1000000000000000000),
@@ -50,7 +50,7 @@ func TestRegularSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:             pool,
+			Sim:              pool,
 			regularSimulator: regularSimulator,
 		}
 
@@ -83,23 +83,23 @@ func TestRegularSwap(t *testing.T) {
 		reserve1, _ := new(big.Int).SetString("6999791779383984752", 10)
 		reserve2, _ := new(big.Int).SetString("3000000000000000000", 10)
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Tokens: []string{
 					"0x00C2A4be503869Fa751c2DbcB7156cc970b5a8dA",
 					"0xD4e7C1F3DA1144c9E2CfD1b015eDA7652b4a4399",
 					"0xF71d0774B214c4cf51E33Eb3d30Ef98132e4DBaA",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
-				},
+				),
 			},
 		}
 
 		regularSimulator := &regularSimulator{
-			Pool:              pool,
+			Sim:               pool,
 			swapFeePercentage: uint256.NewInt(100000000000000),
 			scalingFactors: []*uint256.Int{
 				uint256.NewInt(10000000000),
@@ -112,7 +112,7 @@ func TestRegularSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:             pool,
+			Sim:              pool,
 			regularSimulator: regularSimulator,
 		}
 
@@ -150,19 +150,19 @@ func TestBptSwap(t *testing.T) {
 
 		bptTotalSupply := uint256.MustFromDecimal("2596148429267348624180999930418421")
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Address: "0x2Ba7Aa2213Fa2C909Cd9E46FeD5A0059542b36B0",
 				Tokens: []string{
 					"0x0000000000085d4780B73119b644AE5ecd22b376",
 					"0x2Ba7Aa2213Fa2C909Cd9E46FeD5A0059542b36B0",
 					"0xA13a9247ea42D743238089903570127DdA72fE44",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
-				},
+				),
 			},
 		}
 
@@ -207,7 +207,7 @@ func TestBptSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:         pool,
+			Sim:          pool,
 			bptSimulator: bptSimulator,
 		}
 
@@ -242,19 +242,19 @@ func TestBptSwap(t *testing.T) {
 
 		bptTotalSupply := uint256.MustFromDecimal("2596148429267348624180999930418421")
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Address: "0x2Ba7Aa2213Fa2C909Cd9E46FeD5A0059542b36B0",
 				Tokens: []string{
 					"0x0000000000085d4780B73119b644AE5ecd22b376",
 					"0x2Ba7Aa2213Fa2C909Cd9E46FeD5A0059542b36B0",
 					"0xA13a9247ea42D743238089903570127DdA72fE44",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
-				},
+				),
 			},
 		}
 
@@ -299,7 +299,7 @@ func TestBptSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:         pool,
+			Sim:          pool,
 			bptSimulator: bptSimulator,
 		}
 
@@ -335,8 +335,8 @@ func TestBptSwap(t *testing.T) {
 
 		bptTotalSupply := uint256.MustFromDecimal("2596148429318671447367809085209495")
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Address: "0x01536b22ea06e4a315e3daaf05a12683ed4dc14c",
 				Tokens: []string{
 					"0x01536b22ea06e4a315e3daaf05a12683ed4dc14c",
@@ -344,12 +344,12 @@ func TestBptSwap(t *testing.T) {
 					"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
 					"0xaF4ce7CD4F8891ecf1799878c3e9A35b8BE57E09",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
 					reserve3,
-				},
+				),
 			},
 		}
 
@@ -398,7 +398,7 @@ func TestBptSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:         pool,
+			Sim:          pool,
 			bptSimulator: bptSimulator,
 		}
 
@@ -434,8 +434,8 @@ func TestBptSwap(t *testing.T) {
 
 		bptTotalSupply := uint256.MustFromDecimal("2596148429318671447367809085209495")
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Address: "0x01536b22ea06e4a315e3daaf05a12683ed4dc14c",
 				Tokens: []string{
 					"0x01536b22ea06e4a315e3daaf05a12683ed4dc14c",
@@ -443,12 +443,12 @@ func TestBptSwap(t *testing.T) {
 					"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
 					"0xaF4ce7CD4F8891ecf1799878c3e9A35b8BE57E09",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
 					reserve3,
-				},
+				),
 			},
 		}
 
@@ -497,7 +497,7 @@ func TestBptSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:         pool,
+			Sim:          pool,
 			bptSimulator: bptSimulator,
 		}
 
@@ -532,19 +532,19 @@ func TestBptSwap(t *testing.T) {
 
 		bptTotalSupply := uint256.MustFromDecimal("2596148429267348624180999930418421")
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Address: "0x2Ba7Aa2213Fa2C909Cd9E46FeD5A0059542b36B0",
 				Tokens: []string{
 					"0x0000000000085d4780B73119b644AE5ecd22b376",
 					"0x2Ba7Aa2213Fa2C909Cd9E46FeD5A0059542b36B0",
 					"0xA13a9247ea42D743238089903570127DdA72fE44",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
-				},
+				),
 			},
 		}
 
@@ -589,7 +589,7 @@ func TestBptSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:         pool,
+			Sim:          pool,
 			bptSimulator: bptSimulator,
 		}
 
@@ -626,19 +626,19 @@ func TestBptSwap(t *testing.T) {
 
 		bptTotalSupply := uint256.MustFromDecimal("2596148429267348624180999930418421")
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Address: "0x2Ba7Aa2213Fa2C909Cd9E46FeD5A0059542b36B0",
 				Tokens: []string{
 					"0x0000000000085d4780B73119b644AE5ecd22b376",
 					"0x2Ba7Aa2213Fa2C909Cd9E46FeD5A0059542b36B0",
 					"0xA13a9247ea42D743238089903570127DdA72fE44",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
-				},
+				),
 			},
 		}
 
@@ -683,7 +683,7 @@ func TestBptSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:         pool,
+			Sim:          pool,
 			bptSimulator: bptSimulator,
 		}
 
@@ -719,8 +719,8 @@ func TestBptSwap(t *testing.T) {
 
 		bptTotalSupply := uint256.MustFromDecimal("2596148429318671447367809085209495")
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Address: "0x01536b22ea06e4a315e3daaf05a12683ed4dc14c",
 				Tokens: []string{
 					"0x01536b22ea06e4a315e3daaf05a12683ed4dc14c",
@@ -728,12 +728,12 @@ func TestBptSwap(t *testing.T) {
 					"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
 					"0xaF4ce7CD4F8891ecf1799878c3e9A35b8BE57E09",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
 					reserve3,
-				},
+				),
 			},
 		}
 
@@ -781,7 +781,7 @@ func TestBptSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:         pool,
+			Sim:          pool,
 			bptSimulator: bptSimulator,
 		}
 
@@ -817,8 +817,8 @@ func TestBptSwap(t *testing.T) {
 
 		bptTotalSupply := uint256.MustFromDecimal("2596148429318671447367809085209495")
 
-		pool := poolpkg.Pool{
-			Info: poolpkg.PoolInfo{
+		pool := poolpkg.Sim{
+			Info: poolpkg.SimInfo{
 				Address: "0x01536b22ea06e4a315e3daaf05a12683ed4dc14c",
 				Tokens: []string{
 					"0x01536b22ea06e4a315e3daaf05a12683ed4dc14c",
@@ -826,12 +826,12 @@ func TestBptSwap(t *testing.T) {
 					"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
 					"0xaF4ce7CD4F8891ecf1799878c3e9A35b8BE57E09",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
 					reserve2,
 					reserve3,
-				},
+				),
 			},
 		}
 
@@ -880,7 +880,7 @@ func TestBptSwap(t *testing.T) {
 		}
 
 		poolSimulator := &PoolSimulator{
-			Pool:         pool,
+			Sim:          pool,
 			bptSimulator: bptSimulator,
 		}
 
@@ -1031,7 +1031,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			assert.Nil(t, err)
 
 			got, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountInResult, error) {
-				return simulator.CalcAmountIn(tt.params)
+				return testutil.LegacySim{IPoolSim: simulator}.CalcAmountIn(tt.params)
 			})
 			if err != nil {
 				assert.ErrorIsf(t, err, tt.wantErr, "PoolSimulator.CalcAmountIn() error = %v, wantErr %v", err, tt.wantErr)

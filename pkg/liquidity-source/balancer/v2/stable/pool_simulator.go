@@ -2,7 +2,6 @@ package stable
 
 import (
 	"errors"
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -15,7 +14,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
@@ -27,7 +25,7 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	basePools map[string]shared.IBasePool
 
 	paused bool
@@ -60,9 +58,6 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 	var (
 		extra       Extra
 		staticExtra StaticExtra
-
-		tokens   = make([]string, len(entityPool.Tokens))
-		reserves = make([]*big.Int, len(entityPool.Tokens))
 	)
 
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
@@ -82,22 +77,13 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 		}
 	}
 
-	for idx := range entityPool.Tokens {
-		tokens[idx] = entityPool.Tokens[idx].Address
-		reserves[idx] = bignumber.NewBig10(entityPool.Reserves[idx])
-	}
-
-	poolInfo := pool.PoolInfo{
-		Address:     entityPool.Address,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info:                      poolInfo,
+		Sim:                       sim,
 		basePools:                 basePools,
 		paused:                    extra.Paused,
 		swapFeePercentage:         extra.SwapFeePercentage,
@@ -548,7 +534,7 @@ func (s *PoolSimulator) buildSwapResult(tokenOut string, amountOut *uint256.Int,
 }
 
 // https://etherscan.io/address/0x06df3b2bbb68adc8b0e302443692037ed9f91b42#code#F6#L65
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if s.paused {
 		return nil, ErrPoolPaused
 	}
@@ -566,12 +552,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrTokenNotRegistered
 	}
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountOut
-	}
-
-	amountOut, err := _upscale(amountOut, s.scalingFactors[indexOut])
+	amountOut, err := _upscale(&tokenAmountOut.Amount, s.scalingFactors[indexOut])
 	if err != nil {
 		return nil, err
 	}
@@ -605,56 +586,16 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}
 
 	// Fees are added after scaling happens, to reduce the complexity of the rounding direction analysis.
-	amountInAfterFee, err := s._addSwapFeeAmount(amountIn)
+	// the fee is not part of TokenAmountIn; the call stays for its error
+	_, err = s._addSwapFeeAmount(amountIn)
 	if err != nil {
 		return nil, err
 	}
 
-	feeAmount, err := math.FixedPoint.Sub(amountInAfterFee, amountIn)
-	if err != nil {
-		return nil, err
-	}
-
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: feeAmount.ToBig(),
-		},
-		Gas: defaultGas.Swap,
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
+		Gas:           defaultGas.Swap,
 	}, nil
-}
-
-// CalcAmtIn quotes exact-out in uint256 by wrapping CalcAmountIn, the one copy of the exact-out math.
-func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
-	res, err := s.CalcAmountIn(pool.CalcAmountInParams{
-		TokenAmountOut: pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: params.TokenAmountOut.Amount.ToBig()},
-		TokenIn:        params.TokenIn,
-		Limit:          pool.AsSwapLimitBig(params.Limit),
-	})
-	if err != nil {
-		return nil, err
-	}
-	in, err := tokenAmtFromBigStable(res.TokenAmountIn)
-	if err != nil {
-		return nil, err
-	}
-	return &pool.CalcAmtInResult{TokenAmountIn: in, Gas: res.Gas}, nil
-}
-
-// tokenAmtFromBigStable converts a legacy big.Int amount to uint256. A nil amount stays zero.
-func tokenAmtFromBigStable(t *pool.TokenAmount) (*pool.TokenAmt, error) {
-	if t == nil {
-		return nil, nil
-	}
-	out := &pool.TokenAmt{Token: t.Token, AmountUsd: t.AmountUsd}
-	if t.Amount != nil && (t.Amount.Sign() < 0 || out.Amount.SetFromBig(t.Amount)) {
-		return nil, ErrInvalidAmountIn
-	}
-	return out, nil
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
@@ -698,11 +639,12 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 func (s *PoolSimulator) updateBalance(tokenIn, tokenOut string, amountIn, amountOut *uint256.Int) {
 	for idx, token := range s.Info.Tokens {
 		if token == tokenIn {
-			s.Info.Reserves[idx] = new(big.Int).Add(s.Info.Reserves[idx], amountIn.ToBig())
+			s.Info.Reserves[idx].Add(&s.Info.Reserves[idx], amountIn)
 		}
 
 		if token == tokenOut {
-			s.Info.Reserves[idx] = new(big.Int).Sub(s.Info.Reserves[idx], amountOut.ToBig())
+			// the swap math keeps amountOut below the balance
+			s.Info.Reserves[idx].Sub(&s.Info.Reserves[idx], amountOut)
 		}
 	}
 }
@@ -723,33 +665,13 @@ func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	return &cloned
 }
 
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		out[i] = *reserveToU256(r)
-	}
-	return out
-}
-
 func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	tokens, reserves := s.Info.Tokens, s.GetReserves()
+	tokens, reserves := s.Info.Tokens, slices.Clone(s.Info.Reserves)
 	inventory := make(map[string]*uint256.Int, len(tokens))
 	for i, token := range tokens {
 		inventory[token] = &reserves[i]
 	}
 	return inventory
-}
-
-// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
-func reserveToU256(b *big.Int) *uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return new(uint256.Int)
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return new(uint256.Int)
-	}
-	return u
 }
 
 // https://etherscan.io/address/0x06df3b2bbb68adc8b0e302443692037ed9f91b42#code#F13#L490
@@ -779,15 +701,10 @@ func calculateInvariant(
 }
 
 // https://etherscan.io/address/0x063c624672e390363b25f0c6c68ad9067c34595b#code#F31#L530
-func _upscaleArray(reserves []*big.Int, scalingFactors []*uint256.Int) ([]*uint256.Int, error) {
+func _upscaleArray(reserves []uint256.Int, scalingFactors []*uint256.Int) ([]*uint256.Int, error) {
 	upscaled := make([]*uint256.Int, len(reserves))
-	for i, reserve := range reserves {
-		r, overflow := uint256.FromBig(reserve)
-		if overflow {
-			return nil, ErrInvalidReserve
-		}
-
-		upscaledI, err := _upscale(r, scalingFactors[i])
+	for i := range reserves {
+		upscaledI, err := _upscale(&reserves[i], scalingFactors[i])
 		if err != nil {
 			return nil, err
 		}

@@ -18,18 +18,18 @@ func Test_CalcAmountOut(t *testing.T) {
 	t.Run("1. should return OK", func(t *testing.T) {
 		// input
 		s := PoolSimulator{
-			Info: poolpkg.PoolInfo{
+			Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 				Tokens: []string{
 					"0xac3E018457B222d93114458476f3E3416Abbe38F",
 					"0xae78736Cd615f374D3085123A210448E74Fc6393",
 					"0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					big.NewInt(331125),
 					big.NewInt(320633),
 					big.NewInt(348846),
-				},
-			},
+				),
+			}},
 
 			swapFeePercentage: uint256.NewInt(3000000000000000),
 			scalingFactors: []*uint256.Int{
@@ -79,16 +79,16 @@ func Test_CalcAmountOut(t *testing.T) {
 		reserve1, _ := new(big.Int).SetString("1112301324508754708737", 10)
 
 		s := PoolSimulator{
-			Info: poolpkg.PoolInfo{
+			Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 				Tokens: []string{
 					"0x5a8F45b943A7E6a4BEA463A98de68940A153c78a",
 					"0xbE666bB32a8e4B6b2f2D0fb053d965bdfA277223",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
-				},
-			},
+				),
+			}},
 
 			swapFeePercentage: uint256.NewInt(1000000000000000),
 			scalingFactors: []*uint256.Int{
@@ -136,16 +136,16 @@ func Test_CalcAmountOut(t *testing.T) {
 		reserve1, _ := new(big.Int).SetString("1112301324508754708737", 10)
 
 		s := PoolSimulator{
-			Info: poolpkg.PoolInfo{
+			Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 				Tokens: []string{
 					"0x5a8F45b943A7E6a4BEA463A98de68940A153c78a",
 					"0xbE666bB32a8e4B6b2f2D0fb053d965bdfA277223",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
-				},
-			},
+				),
+			}},
 
 			swapFeePercentage: uint256.NewInt(1000000000000000),
 			scalingFactors: []*uint256.Int{
@@ -750,7 +750,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			assert.Nil(t, err)
 
 			got, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountInResult, error) {
-				return simulator.CalcAmountIn(tt.params)
+				return testutil.LegacySim{IPoolSim: simulator}.CalcAmountIn(tt.params)
 			})
 			if err != nil {
 				assert.ErrorIsf(t, err, tt.wantErr, "PoolSimulator.CalcAmountIn() error = %v, wantErr %v", err, tt.wantErr)

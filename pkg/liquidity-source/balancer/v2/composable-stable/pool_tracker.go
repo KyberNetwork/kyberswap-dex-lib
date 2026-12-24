@@ -155,14 +155,14 @@ func (t *PoolTracker) queryRPC(
 		tokenNbr = len(tokens)
 
 		poolTokens                        PoolTokensResp
-		bptTotalSupply                    *big.Int
+		bptTotalSupply                    *uint256.Int
 		ampParams                         AmplificationParameterResp
 		lastJoinExit                      LastJoinExitResp
 		rateProviders                     = make([]common.Address, tokenNbr)
 		tokenRateCaches                   = make([]TokenRateCacheResp, tokenNbr)
 		tokenRateCachesLegacy             = make([]TokenRateCacheLegacyResp, tokenNbr)
-		swapFeePercentage                 *big.Int
-		protocolFeePercentageCache        = make(map[int]*big.Int)
+		swapFeePercentage                 *uint256.Int
+		protocolFeePercentageCache        = make(map[int]*uint256.Int)
 		isTokenExemptFromYieldProtocolFee = make([]bool, tokenNbr)
 		isExemptFromYieldProtocolFee      bool
 		inRecoveryMode                    bool
@@ -257,16 +257,16 @@ func (t *PoolTracker) queryRPC(
 		Method: poolMethodGetSwapFeePercentage,
 	}, []any{&swapFeePercentage})
 
-	for _, feeType := range feeTypes {
-		value := big.NewInt(0)
-		protocolFeePercentageCache[feeType] = value
+	feeValues := make([]*uint256.Int, len(feeTypes))
+	for i, feeType := range feeTypes {
+		feeValues[i] = new(uint256.Int)
 
 		req.AddCall(&ethrpc.Call{
 			ABI:    poolABI,
 			Target: poolAddress,
 			Method: poolMethodGetProtocolFeePercentageCache,
-			Params: []any{big.NewInt(int64(feeType))},
-		}, []any{&value})
+			Params: []any{uint256.NewInt(uint64(feeType))},
+		}, []any{&feeValues[i]})
 	}
 
 	if poolTypeVer >= poolTypeVer5 {
@@ -294,6 +294,10 @@ func (t *PoolTracker) queryRPC(
 		return nil, err
 	}
 
+	for i, feeType := range feeTypes {
+		protocolFeePercentageCache[feeType] = feeValues[i]
+	}
+
 	if poolTypeVer == 0 {
 		for i := range tokenRateCaches {
 			if tokenRateCachesLegacy[i].Rate != nil {
@@ -317,11 +321,11 @@ func (t *PoolTracker) queryRPC(
 	req = t.ethrpcClient.R().SetContext(ctx).SetBlockNumber(blockNbr).SetOverrides(overrides)
 
 	rateUpdatedTokenIndexes := make([]int, 0, len(tokens))
-	updatedRate := make([]*big.Int, tokenNbr)
+	updatedRate := make([]*uint256.Int, tokenNbr)
 	for i, token := range tokens {
 		if !token.Swappable || token.Address == poolAddress ||
 			rateProviders[i].Hex() == zeroAddress || tokenRateCaches[i].Expires == nil ||
-			time.Now().Unix() < tokenRateCaches[i].Expires.Int64() {
+			time.Now().Unix() < int64(tokenRateCaches[i].Expires.Uint64()) {
 			continue
 		}
 
@@ -350,7 +354,7 @@ func (t *PoolTracker) queryRPC(
 				continue
 			}
 			tokenRateCaches[i].Rate = updatedRate[i]
-			tokenRateCaches[i].Expires = big.NewInt(time.Now().Unix() + tokenRateCaches[i].Duration.Int64())
+			tokenRateCaches[i].Expires = uint256.NewInt(uint64(time.Now().Unix()) + tokenRateCaches[i].Duration.Uint64())
 		}
 	}
 
@@ -383,7 +387,7 @@ func (t *PoolTracker) initExtra(
 			rate = number.Number_1e18
 		} else {
 			if rpcRes.TokenRateCaches[i].Rate != nil {
-				rate, _ = uint256.FromBig(rpcRes.TokenRateCaches[i].Rate)
+				rate = rpcRes.TokenRateCaches[i].Rate
 			}
 		}
 
@@ -398,23 +402,10 @@ func (t *PoolTracker) initExtra(
 		}
 	}
 
-	bptTotalSupply, overflow := uint256.FromBig(rpcRes.BptTotalSupply)
-	if overflow {
-		return nil, ErrOverflow
+	lastJoinExit := LastJoinExitData{
+		LastJoinExitAmplification: rpcRes.LastJoinExit.LastJoinExitAmplification,
+		LastPostJoinExitInvariant: rpcRes.LastJoinExit.LastPostJoinExitInvariant,
 	}
-
-	amp, overflow := uint256.FromBig(rpcRes.Amp)
-	if overflow {
-		return nil, ErrOverflow
-	}
-
-	var lastJoinExit LastJoinExitData
-	lastJoinExit.LastJoinExitAmplification, _ = uint256.FromBig(
-		rpcRes.LastJoinExit.LastJoinExitAmplification,
-	)
-	lastJoinExit.LastPostJoinExitInvariant, _ = uint256.FromBig(
-		rpcRes.LastJoinExit.LastPostJoinExitInvariant,
-	)
 
 	rateProviders := make([]string, len(rpcRes.RateProviders))
 	for i, rateProvider := range rpcRes.RateProviders {
@@ -423,23 +414,7 @@ func (t *PoolTracker) initExtra(
 
 	tokenRateCaches := make([]TokenRateCache, len(rpcRes.TokenRateCaches))
 	for i, tokenRateCache := range rpcRes.TokenRateCaches {
-		rate, _ := uint256.FromBig(tokenRateCache.Rate)
-		oldRate, _ := uint256.FromBig(tokenRateCache.OldRate)
-		duration, _ := uint256.FromBig(tokenRateCache.Duration)
-		expires, _ := uint256.FromBig(tokenRateCache.Expires)
-		tokenRateCaches[i] = TokenRateCache{
-			Rate:     rate,
-			OldRate:  oldRate,
-			Duration: duration,
-			Expires:  expires,
-		}
-	}
-
-	swapFeePercentage, _ := uint256.FromBig(rpcRes.SwapFeePercentage)
-
-	protocolFeePercentageCache := make(map[int]*uint256.Int)
-	for feeType, value := range rpcRes.ProtocolFeePercentageCache {
-		protocolFeePercentageCache[feeType], _ = uint256.FromBig(value)
+		tokenRateCaches[i] = TokenRateCache(tokenRateCache)
 	}
 
 	isTokenExemptFromYieldProtocolFee := rpcRes.IsTokenExemptFromYieldProtocolFee
@@ -455,13 +430,13 @@ func (t *PoolTracker) initExtra(
 	extra := Extra{
 		CanNotUpdateTokenRates:            canNotUpdateTokenRates,
 		ScalingFactors:                    scalingFactors,
-		BptTotalSupply:                    bptTotalSupply,
-		Amp:                               amp,
+		BptTotalSupply:                    rpcRes.BptTotalSupply,
+		Amp:                               rpcRes.Amp,
 		LastJoinExit:                      lastJoinExit,
 		RateProviders:                     rateProviders,
 		TokenRateCaches:                   tokenRateCaches,
-		SwapFeePercentage:                 swapFeePercentage,
-		ProtocolFeePercentageCache:        protocolFeePercentageCache,
+		SwapFeePercentage:                 rpcRes.SwapFeePercentage,
+		ProtocolFeePercentageCache:        rpcRes.ProtocolFeePercentageCache,
 		IsTokenExemptFromYieldProtocolFee: isTokenExemptFromYieldProtocolFee,
 		IsExemptFromYieldProtocolFee:      isExemptFromYieldProtocolFee,
 		InRecoveryMode:                    inRecoveryMode,
@@ -476,7 +451,7 @@ func (t *PoolTracker) initReserves(
 	tokens []*entity.PoolToken,
 	poolTokens PoolTokensResp,
 ) ([]string, error) {
-	reserveByToken := make(map[string]*big.Int)
+	reserveByToken := make(map[string]*uint256.Int)
 	for idx, token := range poolTokens.Tokens {
 		addr := hexutil.Encode(token[:])
 		reserveByToken[addr] = poolTokens.Balances[idx]
@@ -502,5 +477,5 @@ func (t *PoolTracker) initReserves(
 }
 
 func isNotPaused(pausedState PausedStateResp) bool {
-	return time.Now().Unix() > pausedState.BufferPeriodEndTime.Int64() || !pausedState.Paused
+	return time.Now().Unix() > int64(pausedState.BufferPeriodEndTime.Uint64()) || !pausedState.Paused
 }

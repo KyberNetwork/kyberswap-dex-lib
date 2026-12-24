@@ -13,14 +13,14 @@ import (
 
 func newCloneTestSimulator() *PoolSimulator {
 	tokens := []string{"0xaaa", "0xbbb", "0xccc"}
-	reserves := []*big.Int{big.NewInt(1000), big.NewInt(2000), big.NewInt(3000)}
-	p := poolpkg.Pool{Info: poolpkg.PoolInfo{Address: "0xbpt", Tokens: tokens, Reserves: reserves}}
+	reserves := []uint256.Int{*uint256.NewInt(1000), *uint256.NewInt(2000), *uint256.NewInt(3000)}
+	p := poolpkg.Sim{Info: poolpkg.SimInfo{Address: "0xbpt", Tokens: tokens, Reserves: reserves}}
 	cache := TokenRateCache{Rate: uint256.NewInt(5), OldRate: uint256.NewInt(7)}
 	return &PoolSimulator{
-		Pool:             p,
-		regularSimulator: &regularSimulator{Pool: p},
+		Sim:              p,
+		regularSimulator: &regularSimulator{Sim: p},
 		bptSimulator: &bptSimulator{
-			Pool:            p,
+			Sim:             p,
 			rateProviders:   []string{"0x1", "0x2", "0x3"},
 			tokenRateCaches: []TokenRateCache{cache, cache, cache},
 		},
@@ -39,10 +39,10 @@ func TestCloneStateRegularSwapIsIndependent(t *testing.T) {
 		TokenAmountOut: poolpkg.TokenAmt{Token: "0xbbb", Amount: *uint256.NewInt(20)},
 	})
 
-	require.Zero(t, orig.Info.Reserves[0].Cmp(big.NewInt(1000)), "original reserve 0 changed")
-	require.Zero(t, orig.Info.Reserves[1].Cmp(big.NewInt(2000)), "original reserve 1 changed")
-	require.Zero(t, c.Info.Reserves[0].Cmp(big.NewInt(1010)), "clone reserve 0 not updated")
-	require.Zero(t, c.Info.Reserves[1].Cmp(big.NewInt(1980)), "clone reserve 1 not updated")
+	require.Zero(t, orig.Info.Reserves[0].ToBig().Cmp(big.NewInt(1000)), "original reserve 0 changed")
+	require.Zero(t, orig.Info.Reserves[1].ToBig().Cmp(big.NewInt(2000)), "original reserve 1 changed")
+	require.Zero(t, c.Info.Reserves[0].ToBig().Cmp(big.NewInt(1010)), "clone reserve 0 not updated")
+	require.Zero(t, c.Info.Reserves[1].ToBig().Cmp(big.NewInt(1980)), "clone reserve 1 not updated")
 	require.Same(t, &c.Info.Reserves[0], &c.regularSimulator.Info.Reserves[0], "clone sub-simulator lost shared reserves")
 }
 
@@ -58,10 +58,10 @@ func TestCloneStateBptSwapIsIndependent(t *testing.T) {
 		TokenAmountOut: poolpkg.TokenAmt{Token: "0xbpt", Amount: *uint256.NewInt(20)},
 	})
 
-	require.Zero(t, orig.Info.Reserves[1].Cmp(big.NewInt(2000)), "original reserve 1 changed")
+	require.Zero(t, orig.Info.Reserves[1].ToBig().Cmp(big.NewInt(2000)), "original reserve 1 changed")
 	require.Equal(t, uint64(7), orig.bptSimulator.tokenRateCaches[1].OldRate.Uint64(), "original OldRate changed")
 	require.Equal(t, uint64(5), c.bptSimulator.tokenRateCaches[1].OldRate.Uint64(), "clone OldRate not updated")
-	require.Zero(t, c.Info.Reserves[1].Cmp(big.NewInt(2010)), "clone reserve 1 not updated")
+	require.Zero(t, c.Info.Reserves[1].ToBig().Cmp(big.NewInt(2010)), "clone reserve 1 not updated")
 }
 
 // TestBasePoolAssertion checks the factory-built pool satisfies shared.IBasePool. Weighted and stable meta pools
