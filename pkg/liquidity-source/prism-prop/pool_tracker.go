@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"math"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
@@ -50,7 +50,7 @@ func (t *PoolTracker) GetNewPoolState(
 		ABI:    routerABI,
 		Target: t.config.RouterAddress,
 		Method: methodGetOrderBookWithParams,
-		Params: []any{token0, token1, QuoteParams{MsgSender: executorAddress, GasPrice: new(big.Int)}},
+		Params: []any{token0, token1, QuoteParams{MsgSender: executorAddress, GasPrice: new(uint256.Int)}},
 	}, []any{&res}).TryBlockAndAggregate()
 	if err != nil {
 		l.WithFields(logger.Fields{"error": err}).Error("failed to aggregate RPC requests")
@@ -74,7 +74,7 @@ func (t *PoolTracker) GetNewPoolState(
 
 	// A token's reserve is what the book can pay out of it: asks pay base
 	// (token0), bids pay quote (token1).
-	var reserve0, reserve1 big.Int
+	var reserve0, reserve1 uint256.Int
 	for _, lvl := range book.Asks.Levels {
 		reserve0.Add(&reserve0, lvl.BaseAmount)
 	}
@@ -83,7 +83,7 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 
 	p.Timestamp = time.Now().Unix()
-	p.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
+	p.Reserves = entity.PoolReserves{reserve0.Dec(), reserve1.Dec()}
 	p.SwapFee = 0 // the levels already include the taker spread; clears the old calibrated fee
 	p.Extra = string(extraBytes)
 	p.BlockNumber = resp.BlockNumber.Uint64()
@@ -108,8 +108,8 @@ func toLevels(side BookSide, inIsBase bool, decimalsIn, decimalsOut uint8) []ord
 		if !inIsBase {
 			in, out = out, in
 		}
-		inF, _ := in.Float64()
-		outF, _ := out.Float64()
+		inF, _ := in.ToBig().Float64() // nearest; uint256.Float64 truncates
+		outF, _ := out.ToBig().Float64()
 		if inF <= 0 {
 			continue
 		}
