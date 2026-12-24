@@ -2,14 +2,17 @@ package reth
 
 import (
 	"errors"
-	"math/big"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -23,43 +26,41 @@ var (
 	ErrInsufficientETHBalance = errors.New("insufficient ETH balance for exchange")
 )
 
-var calcBase = new(big.Int).Set(bignumber.BONE)
-
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	// depositEnabled: RocketDAOProtocolSettingsDeposit.getDepositEnabled
 	depositEnabled bool
 
 	// minimumDeposit: RocketDAOProtocolSettingsDeposit.getMinimumDeposit
-	minimumDeposit *big.Int
+	minimumDeposit *uint256.Int
 
 	// maximumDepositPoolSize: RocketDAOProtocolSettingsDeposit.getMaximumDepositPoolSize
-	maximumDepositPoolSize *big.Int
+	maximumDepositPoolSize *uint256.Int
 
 	// assignDepositsEnabled: RocketDAOProtocolSettingsDeposit.getAssignDepositsEnabled
 	assignDepositsEnabled bool
 
 	// depositFee: RocketDAOProtocolSettingsDeposit.getDepositFee
-	depositFee *big.Int
+	depositFee *uint256.Int
 
 	// balance: RocketVault.balanceOf("rocketDepositPool")
-	balance *big.Int
+	balance *uint256.Int
 
 	// effectiveCapacity: RocketMinipoolQueue.getEffectiveCapacity
-	effectiveCapacity *big.Int
+	effectiveCapacity *uint256.Int
 
 	// totalETHBalance: RocketNetworkBalances.getTotalETHBalance
-	totalETHBalance *big.Int
+	totalETHBalance *uint256.Int
 
 	// totalRETHSupply: RocketNetworkBalances.getTotalRETHSupply
-	totalRETHSupply *big.Int
+	totalRETHSupply *uint256.Int
 
 	// excessBalance: RocketDepositPool.getExcessBalance
-	excessBalance *big.Int
+	excessBalance *uint256.Int
 
 	// rETHBalance: BalanceAt(RocketTokenRETH)
-	rETHBalance *big.Int
+	rETHBalance *uint256.Int
 
 	gas Gas
 }
@@ -72,17 +73,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                    sim,
 		depositEnabled:         extra.DepositEnabled,
 		minimumDeposit:         extra.MinimumDeposit,
 		maximumDepositPoolSize: extra.MaximumDepositPoolSize,
@@ -98,22 +96,21 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if param.TokenAmountIn.Token == p.Info.Tokens[0] && param.TokenOut == p.Info.Tokens[1] {
 		// ETH -> rETH
-		return p.deposit(param.TokenAmountIn.Amount)
+		return p.deposit(&param.TokenAmountIn.Amount)
 	}
 
 	// rETH -> ETH
-	return p.burn(param.TokenAmountIn.Amount)
+	return p.burn(&param.TokenAmountIn.Amount)
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	return p
 }
 
-func (p *PoolSimulator) UpdateBalance(_ pool.UpdateBalanceParams) {
-}
+func (p *PoolSimulator) UpdateState(pool.UpdateStateParams) {}
 
 func (p *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return PoolMeta{
@@ -131,17 +128,20 @@ func (s *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, chainId valueobj
 }
 
 // deposit ETH and mint rETH
-func (p *PoolSimulator) deposit(amount *big.Int) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) deposit(amount *uint256.Int) (*pool.CalcAmtOutResult, error) {
 	if !p.depositEnabled {
 		return nil, ErrDepositDisabled
-	} else if amount.Cmp(p.minimumDeposit) < 0 {
+	} else if amount.Lt(p.minimumDeposit) {
 		return nil, ErrDepositLessThanMinimum
 	}
 
-	capacityNeeded := new(big.Int).Add(p.balance, amount)
-	if capacityNeeded.Cmp(p.maximumDepositPoolSize) > 0 {
+	var capacityNeeded, maxCapacity uint256.Int
+	if _, overflow := capacityNeeded.AddOverflow(p.balance, amount); overflow {
+		return nil, number.ErrOverflow
+	}
+	if capacityNeeded.Gt(p.maximumDepositPoolSize) {
 		if p.assignDepositsEnabled {
-			if capacityNeeded.Cmp(new(big.Int).Add(p.maximumDepositPoolSize, p.effectiveCapacity)) > 0 {
+			if capacityNeeded.Gt(maxCapacity.Add(p.maximumDepositPoolSize, p.effectiveCapacity)) {
 				return nil, ErrDepositMatchWithMinipoolsMoreThanMaximum
 			}
 		} else {
@@ -149,47 +149,58 @@ func (p *PoolSimulator) deposit(amount *big.Int) (*pool.CalcAmountOutResult, err
 		}
 	}
 
-	depositFee := bignumber.MulDivDown(new(big.Int), amount, p.depositFee, calcBase)
-	depositNet := depositFee.Sub(amount, depositFee)
+	var depositFee, depositNet uint256.Int
+	if _, overflow := depositFee.MulDivOverflow(amount, p.depositFee, big256.BONE); overflow {
+		return nil, number.ErrOverflow
+	}
+	if _, underflow := depositNet.SubOverflow(amount, &depositFee); underflow {
+		return nil, number.ErrUnderflow
+	}
 
-	if p.totalRETHSupply.Sign() == 0 {
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{Token: p.Info.Tokens[1], Amount: depositNet},
-			Fee:            &pool.TokenAmount{Token: p.Info.Tokens[1], Amount: bignumber.ZeroBI},
+	if p.totalRETHSupply.IsZero() {
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut: &pool.TokenAmt{Token: p.Info.Tokens[1], Amount: depositNet},
 			Gas:            p.gas.Deposit,
 		}, nil
-	} else if p.totalETHBalance.Sign() <= 0 {
+	} else if p.totalETHBalance.IsZero() {
 		return nil, ErrZeroNetworkBalance
 	}
 
-	amountOut := bignumber.MulDivDown(depositNet, depositNet, p.totalRETHSupply, p.totalETHBalance)
+	var amountOut uint256.Int
+	if _, overflow := amountOut.MulDivOverflow(&depositNet, p.totalRETHSupply, p.totalETHBalance); overflow {
+		return nil, number.ErrOverflow
+	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: p.Info.Tokens[1], Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: p.Info.Tokens[1], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: p.Info.Tokens[1], Amount: amountOut},
 		Gas:            p.gas.Deposit,
 	}, nil
 }
 
 // burn rETH and withdraw ETH
-func (p *PoolSimulator) burn(amount *big.Int) (*pool.CalcAmountOutResult, error) {
-	ethAmount := p.getEthValue(amount)
-	ethBalance := new(big.Int).Add(p.excessBalance, p.rETHBalance)
-	if ethBalance.Cmp(ethAmount) < 0 {
+func (p *PoolSimulator) burn(amount *uint256.Int) (*pool.CalcAmtOutResult, error) {
+	ethAmount, err := p.getEthValue(amount)
+	if err != nil {
+		return nil, err
+	}
+	var ethBalance uint256.Int
+	if ethBalance.Add(p.excessBalance, p.rETHBalance).Lt(&ethAmount) {
 		return nil, ErrInsufficientETHBalance
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: p.Info.Tokens[0], Amount: ethAmount},
-		Fee:            &pool.TokenAmount{Token: p.Info.Tokens[0], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: p.Info.Tokens[0], Amount: ethAmount},
 		Gas:            p.gas.Burn,
 	}, nil
 }
 
-func (p *PoolSimulator) getEthValue(rethAmount *big.Int) *big.Int {
-	if p.totalRETHSupply.Sign() == 0 {
-		return rethAmount
+func (p *PoolSimulator) getEthValue(rethAmount *uint256.Int) (ethAmount uint256.Int, err error) {
+	if p.totalRETHSupply.IsZero() {
+		return *rethAmount, nil
 	}
 
-	return bignumber.MulDivDown(new(big.Int), rethAmount, p.totalETHBalance, p.totalRETHSupply)
+	if _, overflow := ethAmount.MulDivOverflow(rethAmount, p.totalETHBalance, p.totalRETHSupply); overflow {
+		err = number.ErrOverflow
+	}
+	return ethAmount, err
 }
