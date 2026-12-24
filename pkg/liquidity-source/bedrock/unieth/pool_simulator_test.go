@@ -4,6 +4,9 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -23,12 +26,12 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			// tx: 0x3e278a310bfa787d0c05a9ec7007b10c6f655a5273a9126bc8844512887fc3d3
 			name: "it should return correct amount",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, UNIETH},
-				},
+				}},
 				paused:         false,
-				totalSupply:    bignumber.NewBig("40654517980271452478787"),
-				currentReserve: bignumber.NewBig("43102498463014375406128"),
+				totalSupply:    big256.New("40654517980271452478787"),
+				currentReserve: big256.New("43102498463014375406128"),
 			},
 			param: poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
@@ -43,7 +46,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, err, tc.expectedError)
@@ -60,12 +63,12 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	t.Run("it should update balance correctly", func(t *testing.T) {
 		poolSimulator := &PoolSimulator{
-			Info: poolpkg.PoolInfo{
+			Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 				Tokens: []string{WETH, UNIETH},
-			},
+			}},
 			paused:         false,
-			totalSupply:    bignumber.NewBig("40654517980271452478787"),
-			currentReserve: bignumber.NewBig("43102498463014375406128"),
+			totalSupply:    big256.New("40654517980271452478787"),
+			currentReserve: big256.New("43102498463014375406128"),
 		}
 
 		params := poolpkg.UpdateBalanceParams{
@@ -77,9 +80,9 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			},
 		}
 
-		poolSimulator.UpdateBalance(params)
+		testutil.LegacySim{IPoolSim: poolSimulator}.UpdateBalance(params)
 
-		assert.Zero(t, poolSimulator.currentReserve.Cmp(bignumber.NewBig("43102604563014375406128")))
-		assert.Zero(t, poolSimulator.totalSupply.Cmp(bignumber.NewBig("40654618054385750240545")))
+		assert.Zero(t, poolSimulator.currentReserve.Cmp(big256.New("43102604563014375406128")))
+		assert.Zero(t, poolSimulator.totalSupply.Cmp(big256.New("40654618054385750240545")))
 	})
 }
