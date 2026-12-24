@@ -61,8 +61,8 @@ func creditTrack(t *testing.T, chain *fakeChain, carry bool) (entity.Pool, *node
 // A listing with a credit mode asks for no setting. Each sampled size is
 // classed by the front's plan, asked beside the door's quote in the target block (PLAN_ONLY, the door the taker): the
 // ladder pays the door's answer at every point, custody points first, then routed ones, and the step between is
-// marked. The ladders ride in the state's credit data alone, so a simulator that predates it quotes nothing, and the
-// pool's reserves are its balances: a route pays past them.
+// marked. The ladders ride in the state's credit data alone, so a simulator that predates it quotes nothing. A side's
+// reserve is the pool's balance, or its ladder's top where a route pays past that.
 func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	chain := creditChain()
 	got, n, target := creditTrack(t, chain, false)
@@ -88,7 +88,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	assert.Equal(t, bothClasses, e.Credit.Gas)
 	top := bid[len(bid)-1][1].ToBig()
 	assert.Greater(t, top.Cmp(big.NewInt(7_000e6)), 0, "the route pays past the pool's balance")
-	assert.Equal(t, entity.PoolReserves{"9000000000000000000", "7000000000"}, got.Reserves, "the pool's balances")
+	assert.Equal(t, entity.PoolReserves{"9000000000000000000", top.String()}, got.Reserves, "the pool's balance, and the route's top")
 
 	// every plan read ran in the target block, at PLAN_ONLY and no tip, the door the taker
 	plans := 0
@@ -168,6 +168,95 @@ func TestCreditModeThreeIsNotQuoted(t *testing.T) {
 	}
 	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got})
 	require.NoError(t, err)
+}
+
+// Where a pool may not pay a fill straight from its own tokens (its cheap fill is off), the front sends every size of
+// its listing through the pool's own swap, and that swap still pays from them what they cover, borrowing nothing. So on
+// a side that is routed whole a size the pool's balance covers, to the unit, is charged that fill's figure, whatever
+// the lender's, and one past the balance its lender's, each with the route's limit. On a side whose first sizes the
+// pool pays straight, the routed ones are charged its lender's, whatever the balance covers.
+func TestARouteThePoolsOwnTokensPayIsChargedLessThanALenders(t *testing.T) {
+	const ownRoute int64 = 230_000
+	for _, c := range []struct {
+		name   string
+		dir    int
+		kind   uint8
+		charge int64
+	}{
+		{"WETH in, Morpho Blue", 0, 0, gasRoute},
+		{"WETH in, Venus", 0, lenderVenus, gasVenus},
+		{"USDC in, Morpho Blue", 1, 0, gasRoute},
+		{"USDC in, Venus", 1, lenderVenus, gasVenus},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			chain := creditChain()
+			lentBy(chain, fakeLender{0, 1, c.kind})
+			tokens := [2]common.Address{testWETH, testUSDC}
+			// custodyTo: up to where the pool pays the side straight; held: its balance of the token the side pays
+			refresh := func(custodyTo int64, held *big.Int) (entity.Pool, Credit) {
+				chain.listings[1].route = [2]*fakeRoute{}
+				chain.listings[1].route[c.dir] = &fakeRoute{custodyTo: custodyTo}
+				chain.balances[[2]common.Address{tokens[1-c.dir], testPoolA}] = held
+				got, _, _ := creditTrack(t, chain, false)
+				credit := extraOf(t, got).Credit
+				require.NotNil(t, credit)
+				require.NotEmpty(t, credit.Ladders[c.dir])
+				return got, *credit
+			}
+			charges := func(got entity.Pool, credit Credit, held *big.Int) {
+				sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got})
+				require.NoError(t, err)
+				for k, pt := range credit.Ladders[c.dir] {
+					covered := pt[1].ToBig().Cmp(held) <= 0
+					want := c.charge
+					if covered {
+						want = ownRoute
+					}
+					res, err := calc(sim, hexutil.Encode(tokens[c.dir][:]), hexutil.Encode(tokens[1-c.dir][:]),
+						pt[0].ToBig(), nil)
+					require.NoError(t, err)
+					assert.Equal(t, want, res.Gas, "%s out, %s held", pt[1], held)
+					assert.Equal(t, SwapInfo{Routed: !covered, GasLimit: gasLimitRoute}, res.SwapInfo)
+					assert.Equal(t, covered, k < credit.From[c.dir])
+				}
+			}
+
+			unit := big.NewInt(1)
+			got, credit := refresh(0, unit)
+			run := credit.Ladders[c.dir]
+			require.Zero(t, credit.From[c.dir], "one unit covers no size")
+			charges(got, credit, unit)
+
+			top := run[len(run)-1][1].ToBig()
+			for _, held := range []*big.Int{new(big.Int).Rsh(top, 1), new(big.Int).Sub(top, unit), top} {
+				got, credit := refresh(0, held)
+				run := credit.Ladders[c.dir]
+				require.Equal(t, top, run[len(run)-1][1].ToBig())
+				require.Positive(t, credit.From[c.dir], "%s held covers a size, charged its lender's", held)
+				assert.Equal(t, held.Cmp(top) == 0, credit.From[c.dir] == len(run), "%s held of %s", held, top)
+				charges(got, credit, held)
+			}
+
+			_, credit = refresh(run[len(run)/2][0].ToBig().Int64(), top)
+			require.Positive(t, credit.From[c.dir])
+			require.Less(t, credit.From[c.dir], len(credit.Ladders[c.dir]))
+			assert.Equal(t, [2]int64{gasCustody, c.charge}, credit.Gas[c.dir], "a side routed in part")
+		})
+	}
+}
+
+// Where the source quotes none of the pool's lenders, a side the front routes whole is not quoted, whatever the pool's
+// balance covers: its route may draw on such a lender as it lands.
+func TestASideRoutedWholeWithNoLenderQuotedIsNotQuoted(t *testing.T) {
+	chain := creditChain()
+	lentBy(chain, fakeLender{0, 1, lenderMoolah})
+	chain.listings[1].route[0] = &fakeRoute{}
+	chain.balances[[2]common.Address{testUSDC, testPoolA}] = big.NewInt(40_000e6)
+	got, _, _ := creditTrack(t, chain, false)
+	credit := extraOf(t, got).Credit
+	require.NotNil(t, credit)
+	assert.Empty(t, credit.Ladders[0])
+	assert.NotEmpty(t, credit.Ladders[1])
 }
 
 // A route that pays less than the custody's last point (its pool's fee) ends the ladder there: no routed point is
@@ -619,7 +708,8 @@ func TestCreditListingPrefetchedReadIsTheReadItSaves(t *testing.T) {
 // A credit listing's own tokens end inside its side, where no read says, and its lender may fund less than the side.
 // Within a few refreshes its ladder's own part reaches that end and its routed part starts there, whatever bounds the
 // own part (the pool's balance, or a bucket below it) and whatever the route's fee, every point the door's answer and
-// its class. The routed part ends at the side's end, or for a side its lender bounds within a step of the lender's.
+// its class. The routed part ends at the side's end, or for a side its lender bounds within a step of the lender's. The
+// same goes for a pool whose cheap fill is off, whose front routes the own part too.
 func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 	wethIn := []fakeRung{{1e18, 3000, 1e12}, {9e18, 2999, 1e12}}
 	usdcIn := []fakeRung{{30_000e6, 333_333_333, 1}, {1_500_000e6, 333_300_000, 1}}
@@ -633,14 +723,18 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 		feePpm    int64
 		kind      uint8
 		refreshes int
+		cheapOff  bool
 	}{
-		{"the quote in", 1, usdcIn, 360_000e6, bi("119988999990000000000"), 0, 0, 1, 3},
-		{"the base in", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 0, 1, 3},
-		{"a route that takes 1%", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 10_000, 1, 4},
-		{"a lender short of the side", 0, wethIn, 26e17, big.NewInt(7_798_400_000), 49e17, 0, 1, 5},
-		{"a lender whose loans are not quoted", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 0, 3, 4},
-		{"a bucket below the balance", 0, wethIn, 35e17, big.NewInt(25_000e6), 0, 0, 1, 12},
-		{"a bucket and a route that takes 1%", 0, wethIn, 35e17, big.NewInt(25_000e6), 0, 10_000, 1, 12},
+		{"the quote in", 1, usdcIn, 360_000e6, bi("119988999990000000000"), 0, 0, 1, 3, false},
+		{"the base in", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 0, 1, 3, false},
+		{"a route that takes 1%", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 10_000, 1, 4, false},
+		{"a lender short of the side", 0, wethIn, 26e17, big.NewInt(7_798_400_000), 49e17, 0, 1, 5, false},
+		{"a lender whose loans are not quoted", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 0, 3, 4, false},
+		{"a bucket below the balance", 0, wethIn, 35e17, big.NewInt(25_000e6), 0, 0, 1, 12, false},
+		{"a bucket and a route that takes 1%", 0, wethIn, 35e17, big.NewInt(25_000e6), 0, 10_000, 1, 12, false},
+		{"no cheap fill, the quote in", 1, usdcIn, 360_000e6, bi("119988999990000000000"), 0, 0, 1, 3, true},
+		{"no cheap fill, the base in", 0, wethIn, 35e17, big.NewInt(10_497_500_000), 0, 0, 1, 3, true},
+		{"no cheap fill, a lender short of the side", 0, wethIn, 26e17, big.NewInt(7_798_400_000), 49e17, 0, 1, 5, true},
 	} {
 		chain := trackedChain()
 		lentBy(chain, fakeLender{0, 1, c.kind})
@@ -648,6 +742,9 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 		l.sides[c.dir] = fakeSide{rungs: c.rungs, minOut: 1}
 		l.route = [2]*fakeRoute{}
 		l.route[c.dir] = &fakeRoute{custodyTo: c.own, routeTo: c.reach, feePpm: c.feePpm}
+		if c.cheapOff {
+			l.route[c.dir].custodyTo = 0
+		}
 		chain.balances[[2]common.Address{[2]common.Address{testUSDC, testWETH}[c.dir], testPoolA}] = c.held
 		whole := c.rungs[len(c.rungs)-1].upTo
 		if c.reach != 0 {
@@ -684,6 +781,45 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 			whole -= whole / 5
 		}
 		assert.Greater(t, run[len(run)-1][0].Uint64(), uint64(whole), "%s: the top", c.name)
+	}
+}
+
+// Where its pool holds none of the token a side pays, a credit listing's side is routed whole. Its ladder climbs to
+// within a sixteenth of what its lender funds and stays there: no refresh loses the size the one before it found. Where
+// a fill then takes a tenth of that, the next refresh still quotes most of what is left.
+func TestCreditSideOfAnEmptyPoolKeepsItsTop(t *testing.T) {
+	for _, reach := range []int64{959e15, 12e17, 17e17, 31e17} {
+		chain := trackedChain()
+		lentBy(chain, fakeLender{0, 1, 1})
+		l := chain.listings[1]
+		l.route[0] = &fakeRoute{routeTo: reach}
+		l.outCap[0], l.fillableUnderCap = 1, true // the door names no top: it answers the pool's own part, which is none
+		chain.balances[[2]common.Address{testUSDC, testPoolA}] = new(big.Int)
+		n := chain.node(t, 900)
+		p := listed(t, n)
+		var tops []uint64
+		for range 12 {
+			p = track(t, n, p)
+			credit := extraOf(t, p).Credit
+			require.NotNil(t, credit)
+			require.NotEmpty(t, credit.Ladders[0])
+			assert.Zero(t, credit.From[0], "every size is routed")
+			top := credit.Ladders[0][len(credit.Ladders[0])-1]
+			tops = append(tops, top[0].Uint64())
+			assert.Equal(t, top[1].Dec(), p.Reserves[1], "the side's liquidity is what its lender pays: the pool holds none")
+		}
+		assert.IsNonDecreasing(t, tops, "a reach of %d", reach)
+		assert.Greater(t, tops[len(tops)-1], uint64(reach/17*16), "a reach of %d", reach)
+
+		left := reach / 10 * 9
+		l.route[0].routeTo = left
+		p = track(t, n, p)
+		credit := extraOf(t, p).Credit
+		require.NotNil(t, credit)
+		require.NotEmpty(t, credit.Ladders[0])
+		top := credit.Ladders[0][len(credit.Ladders[0])-1][0].Uint64()
+		assert.LessOrEqual(t, top, uint64(left), "a reach of %d", left)
+		assert.Greater(t, top, uint64(left/10*9), "a reach of %d, a tenth less than the refresh before found", left)
 	}
 }
 

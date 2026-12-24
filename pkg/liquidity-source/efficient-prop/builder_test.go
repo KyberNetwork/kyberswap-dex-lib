@@ -26,13 +26,14 @@ import (
 )
 
 // stateServer is a fake /state endpoint: it answers titan_getPammStateOverrides with its map, delay after the request,
-// and counts the reads.
+// and counts the reads. status, where set, is the HTTP status it answers in the map's place.
 type stateServer struct {
 	*httptest.Server
-	mu    sync.Mutex
-	m     map[string]any
-	hits  atomic.Int64
-	delay time.Duration
+	mu     sync.Mutex
+	m      map[string]any
+	hits   atomic.Int64
+	delay  time.Duration
+	status atomic.Int64
 }
 
 func newStateServer(t *testing.T) *stateServer {
@@ -51,6 +52,10 @@ func newStateServer(t *testing.T) *stateServer {
 		delay := s.delay
 		s.mu.Unlock()
 		time.Sleep(delay)
+		if status := s.status.Load(); status != 0 {
+			http.Error(w, "busy", int(status))
+			return
+		}
 		s.mu.Lock()
 		reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": s.m}
 		_ = json.NewEncoder(w).Encode(reply)
@@ -270,11 +275,12 @@ func TestBuilderSamplesTheDoorUnderTheTargetBlocksState(t *testing.T) {
 	assert.Zero(t, e.Allowance, "the allowance is taken off validUntil already")
 	assert.Equal(t, target*1000, e.ValidUntilMs, "the end of the state, the target block's time in ms")
 	assert.Equal(t, uint64(1000), e.AllowanceMs, "the config's allowance (1 s on a builder front) in ms")
-	// route finding quotes a fill until the target block's time less the allowance, to the millisecond
+	// route finding quotes it until ten seconds past the target block's time, less the allowance, to the millisecond:
+	// a route built on it lands in a later block, on the maker's word there
 	sim, simErr := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, simErr)
-	assert.True(t, sim.validAtMs(target*1000-1000), "at the target time less the allowance")
-	assert.False(t, sim.validAtMs(target*1000-1000+1), "a millisecond after")
+	assert.True(t, sim.validAtMs(target*1000+9_000), "ten seconds past the target time, less the allowance")
+	assert.False(t, sim.validAtMs(target*1000+9_001), "a millisecond after")
 	assert.Equal(t, entity.PoolReserves{"9000000000000000000", "40000000000"}, got.Reserves)
 	l := chain.listings[1]
 	for dir := range 2 {
@@ -399,10 +405,15 @@ func TestBuilderQuotesNothingWhereTheNodeIgnoresTheOverride(t *testing.T) {
 		edit(n)
 		tr := ethTracker(t, n, cfg, time.Now())
 		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
-		if err != nil {
-			continue // a node refusing the call fails the refresh, and the last state ages out
+		switch name {
+		case "state override":
+			require.NoError(t, err, name)
+			unserved(t, got, name)
+		case "no overrides":
+			assert.Error(t, err, name) // the refresh fails, and the last state ages out
+		default:
+			assert.ErrorIs(t, err, ErrMisplaced, name)
 		}
-		unserved(t, got, name)
 	}
 }
 
@@ -526,8 +537,8 @@ func TestBuilderCarriedBlockRefusalsAndGaps(t *testing.T) {
 	}
 }
 
-// A new map version, a higher target block, is picked up by the next refresh, which the tracker asks for at the
-// earlier of the state's validUntil and a second from now; a state with no ladder a second from now.
+// A new map version, a higher target block, is picked up by the next refresh, which the tracker asks for a second after
+// the state's read, with a ladder or none, before its block or after it.
 func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
@@ -546,8 +557,7 @@ func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
 		return next
 	}
 	assert.Equal(t, int64(target-4), at(target-5), "a second from its read")
-	assert.Equal(t, int64(target-1), at(target-1), "no later than validUntil")
-	assert.Equal(t, int64(target+3), at(target+3), "read past its validUntil: at once")
+	assert.Equal(t, int64(target+4), at(target+3), "the same past its block")
 	st.set(slot, 1235, nil)
 	assert.Equal(t, int64(target+8), at(target+7), "no ladder: a second from its read")
 
@@ -676,8 +686,9 @@ func TestBuilderTipCapZeroIsNoCap(t *testing.T) {
 	assert.Zero(t, sim.GetMetaInfo("", "").(PoolMeta).TipCapWei)
 }
 
-// Each read that runs in the target block checks that it did: a node that ignores the block override on the head read
-// alone, or on the sampling read alone, gives no state to quote.
+// Each read that runs in the target block checks that it did. A node that ignores the block override on the head read
+// alone, or on the sampling read alone, fails the refresh, as one that refuses the read does: the state before stands,
+// and the next refresh at the same head, under the same answer, asks again.
 func TestBuilderChecksEachReadRanInTheTargetBlock(t *testing.T) {
 	quote, fillable := common.FromHex("0xb6466384"), doorABI.Methods["quoteFillable"].ID
 	for name, ignore := range map[string]func([]byte) bool{
@@ -699,9 +710,14 @@ func TestBuilderChecksEachReadRanInTheTargetBlock(t *testing.T) {
 		}
 		cfg := ethConfig(st.URL)
 		p := ethListed(t, n, cfg)
-		require.NotEmpty(t, extraOf(t, ethTrack(t, n, cfg, p)).Ladders[0], "%s: quoted where the node runs it", name)
+		tr := ethTracker(t, n, cfg, time.Now())
 		n.ignoreOverridesIf = ignore
-		unserved(t, ethTrack(t, n, cfg, p), name)
+		_, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		assert.ErrorIs(t, err, ErrMisplaced, name)
+		n.ignoreOverridesIf = nil
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err, name)
+		assert.NotEmpty(t, extraOf(t, got).Ladders[0], "%s: quoted once the node runs it, at the same head", name)
 	}
 }
 

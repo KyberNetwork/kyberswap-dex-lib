@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"math/big"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
@@ -361,7 +362,7 @@ func bookLadder(b *fakeBook, sizes []*big.Int) []Point {
 }
 
 // bookGrid is the sizes the tracker asks a side at in a refresh that follows a state with ladder prev: its grid and
-// the side's top, and with edges, the side's rung boundaries and the sizes at its minimum fill.
+// the side's top, and with edges, the side's rung boundaries and its start over its minimum fill.
 func bookGrid(b *fakeBook, prev []Point, edges bool) []*big.Int {
 	dir := 1
 	if b.bid {
@@ -380,9 +381,7 @@ func bookGrid(b *fakeBook, prev []Point, edges bool) []*big.Int {
 			first = prev[0]
 		}
 		_, v, r := b.seen()
-		for _, size := range minSizes(v, dir, r, first) {
-			sizes = withSize(sizes, size)
-		}
+		sizes = overMinimum(sizes, minSize(v, dir, r, first))
 	}
 	return sizes
 }
@@ -452,10 +451,10 @@ func quotedSizes(t *testing.T, n *node, from int) [2]map[string]bool {
 	return sizes
 }
 
-// The minimum fill is read from the listing's settings word as the front packs it, and the sizes at it are the input
-// itself with the quote in, and with the base in the two inputs that bracket the least one paying it, from the last
-// ladder's first point.
-func TestMinSizes(t *testing.T) {
+// The minimum fill is read from the listing's settings word as the front packs it, and the size over it is 1/1024 over
+// the input itself with the quote in, and with the base in 1/256 over the one that pays it at the last ladder's first
+// point.
+func TestMinSize(t *testing.T) {
 	assert.Zero(t, minFill(nil).Sign())
 	assert.Equal(t, big.NewInt(50e6), minFill(shl(5|7<<18, 160)), "mantissa 5, exponent 7")
 	all := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
@@ -468,21 +467,26 @@ func TestMinSizes(t *testing.T) {
 	v := zeroView()
 	v.PairWord = big.NewInt(1 << 8) // the base is token 0: direction 0 has the base in
 	r := rungRead{settings: shl(5|7<<18, 160), ok: true}
-	assert.Equal(t, []*big.Int{big.NewInt(50e6)}, minSizes(v, 1, r, Point{}), "the quote in: the input itself")
-	assert.Empty(t, minSizes(v, 0, r, Point{}), "the base in, no ladder yet")
-	// 0.03 WETH paid 90.000001 USDC: 50 USDC takes over 50e6 * 3e16 / 90000002 and at most 50e6 * 3e16 / 90000001
+	assert.Equal(t, big.NewInt(50_048_829), minSize(v, 1, r, Point{}), "the quote in: 1/1024 over the input itself")
+	assert.Nil(t, minSize(v, 0, r, Point{}), "the base in, no ladder yet")
+	// 0.03 WETH paid 90.000001 USDC: 50 USDC takes at most 50e6 * 3e16 / 90000001, 16666666481481484 rounded up
 	first := Point{uint256.NewInt(3e16), uint256.NewInt(90_000_001)}
-	assert.Equal(t, []*big.Int{bi("16666666296296305"), bi("16666666481481484"), bi("16731770647424771")},
-		minSizes(v, 0, r, first), "the bracket, and one 1/256 above it for a price that fell")
+	assert.Equal(t, bi("16731770647424771"), minSize(v, 0, r, first), "1/256 over it")
 	v.PairWord = new(big.Int) // the base is token 1
-	assert.Equal(t, []*big.Int{big.NewInt(50e6)}, minSizes(v, 0, r, Point{}))
-	assert.Empty(t, minSizes(v, 0, rungRead{settings: new(big.Int), ok: true}, first), "no minimum")
-	assert.Empty(t, minSizes(v, 0, rungRead{settings: r.settings}, first), "no storage read")
+	assert.Equal(t, big.NewInt(50_048_829), minSize(v, 0, r, Point{}))
+	assert.Nil(t, minSize(v, 0, rungRead{settings: new(big.Int), ok: true}, first), "no minimum")
+	assert.Nil(t, minSize(v, 0, rungRead{settings: r.settings}, first), "no storage read")
+
+	sizes := []*big.Int{big.NewInt(1), big.NewInt(50e6), big.NewInt(100e6)}
+	assert.Equal(t, []*big.Int{big.NewInt(60e6), big.NewInt(100e6)}, overMinimum(slices.Clone(sizes), big.NewInt(60e6)))
+	assert.Equal(t, sizes, overMinimum(slices.Clone(sizes), nil))
+	assert.Equal(t, sizes, overMinimum(slices.Clone(sizes), maxPointInput), "past the most the front takes")
 }
 
-// With the sizes at the minimum fill the ladder starts where the listing does: with the quote in at the minimum
-// itself from the first refresh, with the base in within a few refreshes at an input the door refuses a little
-// under. Without them it starts at the grid's first size the door fills, and every smaller fill goes unquoted.
+// With the size over the minimum fill the ladder starts a little over where the listing does: with the quote in from
+// the first refresh, with the base in within a few refreshes at an input the door fills 1/512 under and refuses about
+// 1/200 under. Without it the ladder starts at the grid's first size the door fills, and every smaller fill goes
+// unquoted.
 func TestLadderStartsAtTheMinimumFill(t *testing.T) {
 	rng := rand.New(rand.NewSource(41))
 	var asks, bids int
@@ -498,14 +502,18 @@ func TestLadderStartsAtTheMinimumFill(t *testing.T) {
 		if len(old) == 0 || len(points) == 0 {
 			continue
 		}
-		least := b.minFill
+		least := new(big.Int).Rsh(b.minFill, 10)
+		least.Add(least, b.minFill).Add(least, big.NewInt(1))
 		if b.bid {
 			for range 3 {
 				points = bookLadder(b, bookGrid(b, points, true))
 			}
-			// the least input that pays the minimum: the door fills the first point and refuses 0.1% under it
 			x := points[0][0].ToBig()
-			under := new(big.Int).Sub(x, new(big.Int).Add(new(big.Int).Quo(x, big.NewInt(1000)), big.NewInt(2)))
+			_, err := b.quote(new(big.Int).Sub(x, new(big.Int).Rsh(x, 9)))
+			require.NoError(t, err, "trial %d: 1/512 under the first point, %s", trial, x)
+			// 1/200 less, and what one unit of the minimum costs: it is paid in whole units
+			under := new(big.Int).Sub(x, new(big.Int).Quo(x, big.NewInt(200)))
+			under.Sub(under, new(big.Int).Quo(x, b.minFill)).Sub(under, big.NewInt(2))
 			if _, err := b.quote(under); under.Sign() > 0 {
 				require.ErrorIs(t, err, errBelowMinimum, "trial %d: the ladder starts at %s and the door fills %s", trial,
 					x, under)
@@ -513,10 +521,10 @@ func TestLadderStartsAtTheMinimumFill(t *testing.T) {
 			least = x
 			bids++
 		} else {
-			if _, err := b.quote(b.minFill); err != nil {
-				continue // the rungs pay nothing for the minimum
+			if _, err := b.quote(least); err != nil {
+				continue // the rungs pay nothing for it
 			}
-			require.Equal(t, b.minFill, points[0][0].ToBig(), "trial %d: the ladder starts at the minimum", trial)
+			require.Equal(t, least, points[0][0].ToBig(), "trial %d: the ladder starts 1/1024 over the minimum", trial)
 			asks++
 		}
 		was, _ := new(big.Rat).SetFrac(old[0][0].ToBig(), least).Float64()
@@ -526,11 +534,31 @@ func TestLadderStartsAtTheMinimumFill(t *testing.T) {
 	assert.Greater(t, asks, 150)
 	assert.Greater(t, bids, 150)
 	t.Logf("%d sides: the first point is %.2f times the least fill in the mean on the grid as before, %.4f with the "+
-		"sizes at the minimum", asks+bids, before/float64(asks+bids), after/float64(asks+bids))
+		"size over the minimum", asks+bids, before/float64(asks+bids), after/float64(asks+bids))
 }
 
-// The tracker reads the minimum fill in the head read's storage call and starts each ladder there: 50 USDC in with
-// the quote in, and with the base in, from the second refresh, the least WETH that pays 50 USDC.
+// A route planned at a ladder's first point still fills where a little less arrives: with the quote in, a unit less
+// than the point is no less than the minimum, one of the grid's own sizes (1 USDC) included, and with the base in 1/512
+// less still pays it.
+func TestLadderLeavesRoomOverTheMinimumFill(t *testing.T) {
+	for _, usdc := range []uint64{1, 50} {
+		chain, _ := rungChain()
+		l := chain.listings[1]
+		l.settings = shl(usdc|6<<18, 160)
+		l.sides[0].minOut, l.minIn[1] = int64(usdc*1e6), int64(usdc*1e6)
+		n := chain.node(t, 1234)
+		e := extraOf(t, track(t, n, track(t, n, listed(t, n))))
+		in := e.Ladders[1][0][0].ToBig()
+		_, err := chain.quoteAt(l, 1, new(big.Int).Sub(in, big.NewInt(1)), n.time, 1234)
+		assert.NoError(t, err, "a minimum of %d USDC: a unit under the first point, %s", usdc, in)
+		in = e.Ladders[0][0][0].ToBig()
+		_, err = chain.quoteAt(l, 0, new(big.Int).Sub(in, new(big.Int).Rsh(in, 9)), n.time, 1234)
+		assert.NoError(t, err, "a minimum of %d USDC: 1/512 under the first point, %s", usdc, in)
+	}
+}
+
+// The tracker reads the minimum fill in the head read's storage call and starts each ladder a little over it: over 50
+// USDC with the quote in, and with the base in, from the second refresh, over the least WETH that pays 50 USDC.
 func TestTrackerStartsTheLadderAtTheMinimumFill(t *testing.T) {
 	chain, _ := rungChain()
 	l := chain.listings[1]
@@ -539,15 +567,15 @@ func TestTrackerStartsTheLadderAtTheMinimumFill(t *testing.T) {
 	n := chain.node(t, 1234)
 	p := track(t, n, listed(t, n))
 	e := extraOf(t, p)
-	assert.Equal(t, "50000000", e.Ladders[1][0][0].Dec(), "the quote in starts at the minimum")
+	assert.Equal(t, "50048829", e.Ladders[1][0][0].Dec(), "the quote in starts 1/1024 over the minimum")
 	assert.Greater(t, e.Ladders[0][0][0].Uint64(), uint64(17e15), "the base in starts on the grid at first")
 
 	multis := len(n.multis)
 	e = extraOf(t, track(t, n, p))
 	first := e.Ladders[0][0]
 	assert.GreaterOrEqual(t, first[1].Uint64(), uint64(50e6))
-	_, err := l.sides[0].quote(new(big.Int).Sub(first[0].ToBig(), big.NewInt(1e9)))
-	assert.ErrorIs(t, err, errBelowMinimum, "a billionth of a WETH less pays under the minimum")
+	_, err := l.sides[0].quote(new(big.Int).Sub(first[0].ToBig(), new(big.Int).Rsh(first[0].ToBig(), 7)))
+	assert.ErrorIs(t, err, errBelowMinimum, "1/128 less pays under the minimum")
 
 	// under an implementation not listed the settings are not read: the grid as it was
 	other, _ := rungChain()
@@ -557,7 +585,7 @@ func TestTrackerStartsTheLadderAtTheMinimumFill(t *testing.T) {
 	q := listed(t, m)
 	from := len(m.calls())
 	track(t, m, q)
-	assert.False(t, quotedSizes(t, m, from)[1]["50000000"])
+	assert.False(t, quotedSizes(t, m, from)[1]["50048829"])
 	// and the read is no request of its own
 	plain := trackedChain()
 	plain.listings[1].sides = l.sides
@@ -582,7 +610,7 @@ func TestCreditListingStartsTheLadderAtTheMinimumFill(t *testing.T) {
 	p := ethListed(t, n, cfg)
 	before := len(n.calls())
 	ethTrack(t, n, cfg, p)
-	assert.True(t, quotedSizes(t, n, before)[1]["50000000"], "the quote in: the minimum is asked")
+	assert.True(t, quotedSizes(t, n, before)[1]["50048829"], "the quote in: 1/1024 over the minimum is asked")
 }
 
 // rungEthChain is rungChain's listing 1 under the Ethereum config, with a credit mode where credit is set (as

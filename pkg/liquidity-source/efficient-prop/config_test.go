@@ -48,6 +48,21 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
+// A dexID other than the source's own is refused, with the reason: route finding's sets know the source by that id.
+func TestConfigTakesNoOtherDexID(t *testing.T) {
+	for id, ok := range map[string]bool{"": true, DexType: true, "efficient-prop-base": false, "Efficient-Prop": false} {
+		cfg := testConfig()
+		cfg.DexID = id
+		if ok {
+			assert.NoError(t, cfg.validate(), "%q", id)
+		} else {
+			err := cfg.validate()
+			assert.ErrorIs(t, err, ErrInvalidConfig, "%q", id)
+			assert.ErrorContains(t, err, "one-swap", "%q", id)
+		}
+	}
+}
+
 // An address is held as the chain's own are written, lowercase and with its 0x, however it is configured: a front named
 // with no 0x is found by its address, and one named in two spellings is named twice.
 func TestConfigAddressesAreHeldInOneForm(t *testing.T) {

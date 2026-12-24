@@ -194,6 +194,18 @@ func TestTrackerDarkSide(t *testing.T) {
 	assert.Equal(t, entity.PoolReserves{"0", "40000000000"}, p.Reserves)
 }
 
+// A listing with no credit mode has no route, so its reserve stays what its pool holds where its ladder's top is more:
+// a size past it is refused, as on a token whose balance fell under what the pool counts.
+func TestTrackerReserveOfAPlainListingIsItsPoolsBalance(t *testing.T) {
+	chain := trackedChain()
+	chain.balances[[2]common.Address{testUSDC, testPoolA}] = big.NewInt(1_000e6)
+	n := chain.node(t, 1234)
+	p := track(t, n, listed(t, n))
+	run := extraOf(t, p).Ladders[0]
+	require.Greater(t, run[len(run)-1][1].Uint64(), uint64(1_000e6))
+	assert.Equal(t, "1000000000", p.Reserves[1])
+}
+
 // A listing of credit mode 3 is not quoted, and not sampled: a WORD listing, and a PRINT listing.
 func TestTrackerSkipsAListingThatAlwaysRoutes(t *testing.T) {
 	for _, kind := range []string{"WORD", "PRINT"} {
@@ -361,6 +373,7 @@ func TestTrackerQuotesAnUnsampledWindowNoLaterThanItsBlock(t *testing.T) {
 func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
 	plain := func(t *testing.T) *node { return trackedChain().node(t, 1234) }
 	printing := func(t *testing.T) *node { _, n := printListing(t, 0, 30_000); return n }
+	session := func(t *testing.T) *node { _, n := printListing(t, 6, 30_000); return n }
 	guarded := func(t *testing.T) *node { _, n := guardedListing(t, 400); return n }
 	for _, c := range []struct {
 		name   string
@@ -371,6 +384,7 @@ func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
 		{"the print's life", printing, func(n *node) { n.refuseOverridesAfter = n.time + 3 }},
 		{"the source ids", printing, func(n *node) { n.refuseSlot = recordSlot(1, 10) }},
 		{"a source's entry", printing, func(n *node) { n.refuseSlot = sourceEntrySlot(1) }},
+		{"the session word", session, func(n *node) { n.refuseSlot = recordSlot(1, 13) }},
 		// 200 ms after the state's block, in its second: no print-life probe asks it
 		{"a hold's first block", guarded, func(n *node) { n.refuseNumber = n.block + 1 }},
 		{"every override", printing, func(n *node) { n.refuseOverrides = true }},
@@ -454,48 +468,124 @@ func sessionReads(chain *fakeChain, n *node) (tags []string) {
 	return tags
 }
 
-// A SESSION listing with a closed phase (its session word's closedAfter nonzero) is not served. In that phase its band
-// eases as the print ages while the word's levels tighten, so a quote can dip below every sample of the window, and
-// the refused gap between the phases may be shorter than a second. It is left out with the print fresh (the open
-// phase), stale under closedAfter (the gap) and past it (the closed phase), the session word read from the front's
-// storage at the state's block; and so is one whose session word cannot be read. closedAfter is 16 bits, 60 to 21,600
-// s: the delays 256 and 16,384, whose low 8 and 14 bits are zero, are left out too, so a read of fewer than 15 bits
-// would serve them (no delay in that range tells 15 bits from 16).
-func TestTrackerLeavesOutASessionListingWithAClosedPhase(t *testing.T) {
-	type phase struct {
-		name        string
-		closedAfter uint64 // s
-		ageMs       uint64 // the print's age at the state's block
-		refuse      bool
-	}
-	cases := []phase{{"session word unread", 60, 2_000, true}}
-	for _, closedAfter := range []uint64{60, 256, 16_384} {
-		cases = append(cases,
-			phase{fmt.Sprintf("closedAfter %d, open phase", closedAfter), closedAfter, 2_000, false},
-			phase{fmt.Sprintf("closedAfter %d, gap", closedAfter), closedAfter, closedAfter * 500, false},
-			phase{fmt.Sprintf("closedAfter %d, closed phase", closedAfter), closedAfter, closedAfter*1000 + 10_000,
-				false})
-	}
-	for _, c := range cases {
-		chain, n := printListing(t, 6, 8_000)
-		l := chain.listings[1]
-		l.printMs = n.time*1000 + chain.subMs - c.ageMs
-		l.session = sessionWord(c.closedAfter, 2_000)
-		if c.refuse {
-			n.refuseSlot = recordSlot(1, 13)
-		}
+// closingListing is printListing's listing bound SESSION with a closed phase: its max age in its settings word too, as
+// the front stores it, and its print ageMs old at the state's block. No level ages, as none of the front's does, and in
+// the closed phase the band around the stale print cuts every output by 5,000 ppm at first and 40 ppm less a second.
+func closingListing(t *testing.T, closedAfterS, maxAgeMs, ageMs uint64) (*fakeChain, *node) {
+	chain, n := printListing(t, 6, maxAgeMs)
+	l := chain.listings[1]
+	l.settings = new(big.Int).SetUint64(maxAgeMs << 48)
+	l.session = sessionWord(closedAfterS, 2_000)
+	l.printMs = n.time*1000 + chain.subMs - ageMs
+	l.decayPpmPerS, l.bandCutPpm, l.bandEasePpmPerS = 0, 5_000, 40
+	return chain, n
+}
+
+// unquoted checks that p's state holds no quote.
+func unquoted(t *testing.T, p entity.Pool, name string) {
+	t.Helper()
+	e := extraOf(t, p)
+	assert.Empty(t, e.Ladders[0], name)
+	assert.Empty(t, e.Ladders[1], name)
+	assert.Zero(t, e.ValidUntil, name)
+	assert.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves, name)
+}
+
+// A SESSION listing with a closed phase (its session word's closedAfter nonzero) is quoted in either phase, and never
+// over a change of phase: with its print fresh (the open phase) as far as the print lives, and with it at least
+// closedAfter old (the closed phase) for the whole window, at what the door fills at the window's start, since the band
+// around the stale print only eases. Between the two the door refuses, and nothing is quoted. The session word is read
+// from the front's storage at the state's block.
+func TestTrackerQuotesASessionListingInEitherPhase(t *testing.T) {
+	const maxAgeMs = 60_000
+	// the low 8 bits of the second delay, and the low 14 of the third, read 30 s: a shorter read of closedAfter takes
+	// them for a delay under the max age and leaves the listing out
+	for _, closedAfter := range []uint64{62, 256 + 30, 16_384 + 30, 21_600} {
+		name := fmt.Sprintf("closedAfter %d, ", closedAfter)
+
+		chain, n := closingListing(t, closedAfter, maxAgeMs, maxAgeMs-5_000)
 		p := track(t, n, track(t, n, listed(t, n)))
 		e := extraOf(t, p)
-		assert.Empty(t, e.Ladders[0], c.name)
-		assert.Empty(t, e.Ladders[1], c.name)
-		assert.Zero(t, e.ValidUntil, c.name)
-		assert.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves, c.name)
+		require.NotEmpty(t, e.Ladders[0], name+"open phase")
+		require.NotEmpty(t, e.Ladders[1], name+"open phase")
+		assert.Equal(t, printEndSecond(chain, chain.listings[1].printMs+maxAgeMs), e.ValidUntil, name+"open phase")
+		checkWindow(t, chain, p)
 		tags := sessionReads(chain, n)
-		assert.NotEmpty(t, tags, "%s: the session word is read", c.name)
+		assert.NotEmpty(t, tags, "%s: the session word is read", name)
 		for _, tag := range tags {
-			assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: at the state's block", c.name)
+			assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: at the state's block", name)
+		}
+
+		_, n = closingListing(t, closedAfter, maxAgeMs, closedAfter*1000-1_000)
+		unquoted(t, track(t, n, track(t, n, listed(t, n))), name+"a second before the closed phase")
+
+		for _, past := range []uint64{0, 10_000} {
+			chain, n = closingListing(t, closedAfter, maxAgeMs, closedAfter*1000+past)
+			p = track(t, n, track(t, n, listed(t, n)))
+			e = extraOf(t, p)
+			require.NotEmpty(t, e.Ladders[0], name+"closed phase")
+			require.NotEmpty(t, e.Ladders[1], name+"closed phase")
+			assert.Equal(t, uint64(p.Timestamp)+uint64(maxAge/time.Second)+e.Allowance, e.ValidUntil,
+				name+"closed phase")
+			for dir, l := range e.Ladders {
+				for _, pt := range l {
+					door, err := chain.quoteAtSub(chain.listings[1], dir, pt[0].ToBig(), n.time, n.block, -1)
+					require.NoError(t, err)
+					require.Equal(t, door, pt[1].ToBig(), name+"the door's answer at the block, the window's least")
+				}
+			}
+			checkWindow(t, chain, p)
 		}
 	}
+}
+
+// Between a SESSION listing's two phases the door refuses, for at least as long as closedAfter is past the listing's max
+// age. Where that may be under two seconds the seconds asked could step over it and quote a fill that lands in it, or at
+// the closed phase's first moment, below every sample: the listing is not quoted in either phase. Of two seconds it is.
+func TestTrackerLeavesOutASessionListingWhosePhasesMayMeet(t *testing.T) {
+	const closedAfter = 60
+	for _, c := range []struct {
+		name     string
+		maxAgeMs uint64
+		quoted   bool
+	}{
+		{"two seconds apart", 58_000, true},
+		{"a millisecond less", 58_001, false},
+		{"at once", 60_000, false},
+		{"the closed phase's delay inside the max age", 65_535, false},
+	} {
+		for _, ageMs := range []uint64{2_000, 57_000, 70_000} {
+			name := fmt.Sprintf("%s, a print of %d ms", c.name, ageMs)
+			_, n := closingListing(t, closedAfter, c.maxAgeMs, ageMs)
+			p := track(t, n, track(t, n, listed(t, n)))
+			if !c.quoted {
+				unquoted(t, p, name)
+				continue
+			}
+			e := extraOf(t, p)
+			assert.NotEmpty(t, e.Ladders[0], name)
+			assert.NotEmpty(t, e.Ladders[1], name)
+		}
+	}
+
+	// the stretch the seconds asked step over: the door refuses in the first four blocks of a second and fills in its
+	// last, the one asked
+	chain, n := closingListing(t, closedAfter, 59_100, 0)
+	l := chain.listings[1]
+	l.printMs = (n.time+4)*1000 + 850 - 59_100
+	for _, at := range []struct {
+		sub    int64
+		number uint64
+		fills  bool
+	}{{800, 22, true}, {0, 23, false}, {600, 26, false}, {800, 27, true}} {
+		second := n.time + 4
+		if at.number > 22 {
+			second++
+		}
+		_, err := chain.quoteAtSub(l, 0, big.NewInt(1e18), second, n.block+at.number, at.sub)
+		require.Equal(t, at.fills, err == nil, "the door in block %d", at.number)
+	}
+	unquoted(t, track(t, n, track(t, n, listed(t, n))), "phases 900 ms apart")
 }
 
 // A SESSION listing with no closed phase (closedAfter 0, whatever its other closed-phase settings) is served as a
@@ -545,6 +635,47 @@ func TestTrackerEndsAPrintRunAtItsFirstRefusal(t *testing.T) {
 	e := extraOf(t, p)
 	require.NotEmpty(t, e.Ladders[0])
 	assert.Equal(t, n.time+2, e.ValidUntil, "the last second before the gap")
+}
+
+// A tokenized stock's pair (its pair word's bit 15) is quoted at the door's answers alone, its checks in them. One that
+// begins to refuse inside the window (a session's longest length reached, a multiplier's switch near) ends a print's
+// run the second before. A listing priced by the maker's word alone is then not quoted, nor is one on Ethereum whose
+// check refuses in the target block.
+func TestTrackerQuotesNoStockPairPastItsChecks(t *testing.T) {
+	stock := big.NewInt(1<<8 | 1<<15)
+	for _, c := range []struct {
+		name   string
+		scopes uint8
+	}{{"a print", 0}, {"the maker's word alone", 2}} {
+		chain, n := printListing(t, c.scopes, 30_000)
+		l := chain.listings[1]
+		l.view.PairWord = stock
+		p := track(t, n, track(t, n, listed(t, n)))
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], c.name)
+		require.NotEmpty(t, extraOf(t, p).Ladders[1], c.name)
+		checkWindow(t, chain, p)
+
+		l.gapFromMs, l.gapToMs = (n.time+5)*1000, math.MaxUint64
+		p = track(t, n, p)
+		if c.scopes != 0 {
+			unquoted(t, p, c.name)
+			continue
+		}
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], c.name)
+		assert.Equal(t, n.time+4, extraOf(t, p).ValidUntil, "%s: the last second before the check turns", c.name)
+		checkWindow(t, chain, p)
+	}
+
+	r := newHeadRig(t)
+	l := r.chain.listings[1]
+	l.view.PairWord = stock
+	r.answer(0, 1)
+	r.refresh()
+	require.NotEmpty(t, extraOf(t, r.p).Ladders[0], "Ethereum")
+	l.gapFromMs, l.gapToMs = slotTime(slotAfter(r.n.time))*1000, math.MaxUint64
+	r.answer(0, 2)
+	r.refresh()
+	unserved(t, r.p, "Ethereum")
 }
 
 // A refresh its logs ask for does not read a block before them: a node behind them has not seen what they moved, so the

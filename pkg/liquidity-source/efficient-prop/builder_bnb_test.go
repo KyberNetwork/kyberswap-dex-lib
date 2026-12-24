@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -188,7 +189,8 @@ func msCalls(n *node) int {
 // On BNB Chain a /state answer's slot is its block number, and names no second: the target block, the head's next, is
 // at the head's milliseconds (the node's milliTimestamp) plus one 450 ms block. The refresh samples the door there,
 // at that block's second, and a second later too, a block that comes late, each size keeping its lower output. The
-// state is valid to the target block's time in ms, and route finding stops 100 ms before it (BNB Chain's allowance).
+// state holds the target block's time in ms, and route finding quotes it for ten seconds more, less 100 ms (BNB Chain's
+// allowance): a route search works on a state some seconds old, by when BNB Chain is many blocks on.
 func TestBNBSamplesTheTargetBlockAtTheHeadsMillisecondsPlusOneBlock(t *testing.T) {
 	chain := bnbChain()
 	// the head's second is five after the wall clock's, so the state's end less the allowance, now+1.050, comes 5.051
@@ -216,8 +218,8 @@ func TestBNBSamplesTheTargetBlockAtTheHeadsMillisecondsPlusOneBlock(t *testing.T
 	assert.Equal(t, uint64(100_000_000), e.TipCapWei)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	assert.True(t, sim.validAtMs(targetMs-100), "until 100 ms before the target block")
-	assert.False(t, sim.validAtMs(targetMs-99))
+	assert.True(t, sim.validAtMs(targetMs+9_900), "ten seconds past the target block, less the allowance")
+	assert.False(t, sim.validAtMs(targetMs+9_901))
 
 	seconds := map[uint64]int{}
 	for _, q := range quotesAfter(n, before) {
@@ -380,7 +382,7 @@ func TestBNBPlacesPrecompileSubSecondThroughPrevRandao(t *testing.T) {
 		before := len(n.calls())
 
 		e := extraOf(t, ethTrack(t, n, cfg, p))
-		assert.Equal(t, nextMs, e.ValidUntilMs)
+		assert.Equal(t, targetMs, e.ValidUntilMs)
 		seenTarget, seenLate, seenNext := 0, 0, 0
 		for _, q := range quotesAfter(n, before) {
 			switch {
@@ -583,7 +585,7 @@ func TestBNBPlacesPrecompileSubSecondThroughPrevRandao(t *testing.T) {
 }
 
 // Where the listing and the word both carry, a fill may still read the word in the block after the target, one block
-// (450 ms) later: that block is sampled too, at its own second, and the state is valid to its time.
+// (450 ms) later: that block is sampled too, at its own second. The state's own time stays its target block's.
 func TestBNBSamplesTheCarriedBlockOneBlockLater(t *testing.T) {
 	chain := bnbChain()
 	chain.listings[1].view.Scopes = 2 | 8
@@ -599,7 +601,7 @@ func TestBNBSamplesTheCarriedBlockOneBlockLater(t *testing.T) {
 	before := len(n.calls())
 	e := extraOf(t, ethTrack(t, n, cfg, p))
 	require.NotEmpty(t, e.Ladders[0])
-	assert.Equal(t, nextMs, e.ValidUntilMs, "valid to the carried block's time")
+	assert.Equal(t, targetMs, e.ValidUntilMs, "the target block's time")
 	assert.Equal(t, bnbSecond(nextMs-100), e.ValidUntil)
 	assert.Equal(t, now, e.ValidUntil, "the end, now+1.100, is inside second now+1")
 	var carried int
@@ -777,7 +779,7 @@ func TestBNBStateFetchMergeWindow(t *testing.T) {
 		held int
 	}{{"BNB Chain: 100 ms", bnbConfig(fast.URL), 1}, {"Ethereum: 300 ms", ethConfig(fast.URL), 2}} {
 		c.cfg.Fronts[0].Titan.URLs = []string{slow.URL, fast.URL}
-		answers := ethTracker(t, n, c.cfg, time.Now()).stateAnswers(context.Background(), &c.cfg.Fronts[0])
+		answers, _ := ethTracker(t, n, c.cfg, time.Now()).stateAnswers(context.Background(), &c.cfg.Fronts[0], 0)
 		assert.Len(t, answers, c.held, c.name)
 	}
 }
@@ -797,7 +799,7 @@ func TestBNBStateFetchTimeout(t *testing.T) {
 		cfg  *Config
 		held int
 	}{{"BNB Chain: 400 ms", bnbConfig(slow.URL), 0}, {"Ethereum: 1 s", eth, 1}} {
-		answers := ethTracker(t, n, c.cfg, time.Now()).stateAnswers(context.Background(), &c.cfg.Fronts[0])
+		answers, _ := ethTracker(t, n, c.cfg, time.Now()).stateAnswers(context.Background(), &c.cfg.Fronts[0], 0)
 		assert.Len(t, answers, c.held, c.name)
 	}
 }
@@ -818,37 +820,71 @@ func TestBNBLateSecondRefusingEverySizeQuotesNothing(t *testing.T) {
 	p := ethListed(t, n, cfg)
 	e := extraOf(t, ethTrack(t, n, cfg, p))
 	require.NotEmpty(t, e.Ladders[0])
-	assert.Equal(t, headMs+900, e.ValidUntilMs, "valid to the carried block")
+	assert.Equal(t, headMs+450, e.ValidUntilMs, "the target block's time")
 
 	l.gapFromMs, l.gapToMs = (now+1)*1000, (now+3)*1000
 	unserved(t, ethTrack(t, n, cfg, p), "the late second refuses every size")
 }
 
-// A word that lives three seconds is quoted whatever the target block's millisecond where its desk stamped it 350 ms
-// before the block, or at it. Stamped 1.1 s before, it is quoted from the block's 99th millisecond on: earlier, its life
-// ends before the late second's sample does.
-func TestBNBQuotesAThreeSecondWord(t *testing.T) {
-	const life = 3_000
+// A refresh whose late second the node refuses fails, asked ahead beside the head read or not, and the state held
+// stands: the target block's outputs are not quoted as if the second after had agreed.
+func TestBNBFailsARefreshWhoseLateSecondIsRefused(t *testing.T) {
+	now := uint64(time.Now().Unix())
+	n := bnbNode(t, bnbChain(), 1234, now*1000+700, true, nil) // the target block at now+1.150
+	st := newStateServer(t)
+	// the maker's k-th post of the listing's word for block 1235
+	post := func(k int) {
+		w := deskSlot0(1235, false)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: w.SetBit(w, 100+k, 1)})
+	}
+	cfg := bnbConfig(st.URL)
+	clock := time.Now()
+	tr := ethTracker(t, n, cfg, clock)
+	tr.now = func() time.Time { return clock }
+	p := ethListed(t, n, cfg)
+	for k, name := range []string{"nothing asked ahead", "asked ahead"} {
+		post(2 * k)
+		n.refuseOverridesAfter = now + 1
+		clock = clock.Add(time.Second)
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		assert.ErrorContains(t, err, "header not found", name)
+		assert.Equal(t, p, got, name)
+
+		n.refuseOverridesAfter = 0
+		post(2*k + 1)
+		clock = clock.Add(time.Second)
+		p, err = tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err, name)
+		require.NotEmpty(t, extraOf(t, p).Ladders[0], name)
+	}
+}
+
+// A word is quoted where it outlives the late second's sample, whose last millisecond is up to 1,999 ms after the target
+// block. One of 4 s does, whatever the block's millisecond and however long before the block its desk stamped it here.
+// One of 2 s, the next shorter life a desk's word can hold, does only where the block's millisecond makes up for that.
+func TestBNBQuotesAWordThatOutlivesTheLateSecond(t *testing.T) {
 	second := (uint64(time.Now().Unix()) + 5) * 1000
 	for _, precompile := range []bool{false, true} {
-		for _, lead := range []uint64{0, 350, 1_100} {
-			for _, m := range []uint64{0, 98, 99, 549, 999} {
-				name := fmt.Sprintf("precompile %t, stamped %d ms before, at millisecond %d", precompile, lead, m)
-				chain, target := bnbChain(), second+m
-				chain.listings[1].gapFromMs, chain.listings[1].gapToMs = target-lead+life+1, math.MaxUint64
-				n := bnbNode(t, chain, 1234, target-450, true, &precompile)
-				st := newStateServer(t)
-				st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-				cfg := bnbConfig(st.URL)
-				got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
-				if lead == 1_100 && m < 99 {
-					unserved(t, got, name)
-					continue
+		for _, life := range []uint64{2_000, 4_000} {
+			for _, lead := range []uint64{0, 350, 1_100} {
+				for _, m := range []uint64{0, 348, 349, 999} {
+					name := fmt.Sprintf("precompile %t, a life of %d ms, stamped %d ms before, at millisecond %d", precompile, life, lead, m)
+					chain, target := bnbChain(), second+m
+					chain.listings[1].gapFromMs, chain.listings[1].gapToMs = target-lead+life+1, math.MaxUint64
+					n := bnbNode(t, chain, 1234, target-450, true, &precompile)
+					st := newStateServer(t)
+					st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+					cfg := bnbConfig(st.URL)
+					got := ethTrack(t, n, cfg, ethListed(t, n, cfg))
+					if life == 2_000 && m+1 < lead {
+						unserved(t, got, name)
+						continue
+					}
+					e := extraOf(t, got)
+					assert.NotEmpty(t, e.Ladders[0], name)
+					assert.NotEmpty(t, e.Ladders[1], name)
+					assert.Equal(t, target, e.ValidUntilMs, name)
 				}
-				e := extraOf(t, got)
-				assert.NotEmpty(t, e.Ladders[0], name)
-				assert.NotEmpty(t, e.Ladders[1], name)
-				assert.Equal(t, target, e.ValidUntilMs, name)
 			}
 		}
 	}
@@ -869,31 +905,31 @@ func TestBNBHeadMillisecondsOutsideItsSecondAreNotRead(t *testing.T) {
 	assert.Equal(t, now*1000+450, e.ValidUntilMs)
 }
 
-// A state read after its window is over (the /state answer came too late for the allowance) is logged, once a minute
-// at most a front; one read in time is not.
-func TestBNBLogsAStateWhoseWindowIsOver(t *testing.T) {
-	chain := bnbChain()
-	now := uint64(time.Now().Unix())
-	n := bnbNode(t, chain, 1234, now*1000+100, true, nil) // the target block at now.550
-	st := newStateServer(t)
-	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := bnbConfig(st.URL)
-	p := ethListed(t, n, cfg)
+// A route search works on a state some seconds old, by when BNB Chain is many blocks on: the state read at a head is
+// quoted for the ten seconds after it, though its own block came 450 ms after the head, and no longer.
+func TestBNBQuotesAStateSecondsOld(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		atMs   uint64
-		overMs []uint64
-	}{{"in time", now*1000 + 300, nil}, {"over by 150 ms", now*1000 + 600, []uint64{150}}} {
-		tr := ethTracker(t, n, cfg, time.UnixMilli(int64(c.atMs)))
-		var got []uint64
-		tr.windowWarn = func(_ string, overMs uint64) { got = append(got, overMs) }
-		_, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		ageMs  uint64
+		quoted bool
+	}{{500, true}, {2_100, true}, {4_000, true}, {7_300, true}, {11_000, false}} {
+		headMs := uint64(time.Now().UnixMilli()) - c.ageMs
+		n := bnbNode(t, bnbChain(), 1234, headMs, true, nil)
+		st := newStateServer(t)
+		st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := bnbConfig(st.URL)
+		got, err := ethTracker(t, n, cfg, time.UnixMilli(int64(headMs+100))).GetNewPoolState(context.Background(),
+			ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
-		assert.Equal(t, c.overMs, got, c.name)
-		tr.warnEmptyWindow(cfg.Fronts[0].Address, 1)
-		if c.overMs != nil {
-			assert.Len(t, got, 1, "%s: once a minute at most", c.name)
+		ladder0 := extraOf(t, got).Ladders[0]
+		require.NotEmpty(t, ladder0)
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
+		if !c.quoted {
+			assert.ErrorIs(t, err, ladder.ErrStale, "%d ms", c.ageMs)
+			continue
 		}
+		require.NoError(t, err, "%d ms", c.ageMs)
+		_, err = calc(sim, got.Tokens[0].Address, got.Tokens[1].Address, ladder0[0][0].ToBig(), nil)
+		assert.NoError(t, err, "%d ms", c.ageMs)
 	}
 }
 

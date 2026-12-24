@@ -19,7 +19,8 @@ type PoolSimulator struct {
 	pool.Pool
 
 	curves [2]curve
-	// custody is what the listing's pool holds of each token: it pays every listing of that pool.
+	// custody is the state's reserve of each token: what the listing's pool holds, which pays every listing of that
+	// pool, or on a listing with a credit mode what its ladder pays, where that is more.
 	custody [2]uint256.Int
 	// filled marks a direction that took a fill in this route: it takes no other. The fill moved the side's board by
 	// its output, rounded up to a board unit of the output token, which can carry a later fill past a level's end or
@@ -29,10 +30,10 @@ type PoolSimulator struct {
 	staticExtra StaticExtra
 	tipCapWei   uint64
 	// gas is each direction's (0: token0 in, 1: token1 in), as the tracker decided it (Extra.Gas); on a listing with a
-	// credit mode, its fills' inside the custody (Credit)
+	// credit mode, that of the fills its pool's own tokens pay (Credit)
 	gas [2]int64
-	// credit is whether the listing has a credit mode (Extra.Credit): a fill at or past its ladder's first routed point
-	// is a route, charged routeGas and paid past the custody, and a fill in either direction ends both, since a fill
+	// credit is whether the listing has a credit mode (Extra.Credit): a fill at or past its ladder's point From is a
+	// route through a lender, charged routeGas and paid past the custody, and one in either direction ends both, since it
 	// moves the custody and a route the pool's debt, which every later quote of either side reads. Its pool's other
 	// listings are out of the route with it: the source takes one swap a route (valueobject.SingleSwapSourceSet)
 	credit   bool
@@ -45,8 +46,7 @@ type PoolSimulator struct {
 	// seconds after its quote.
 	validUntil uint64
 	allowance  uint64
-	// validUntilMs and allowanceMs are the same in milliseconds (Extra.ValidUntilMs, AllowanceMs) where the state has
-	// them, else zero: validAt then reads the second figures.
+	// validUntilMs and allowanceMs are Extra's ValidUntilMs and AllowanceMs, zero on a front read at the head
 	validUntilMs uint64
 	allowanceMs  uint64
 	staleCheck   bool
@@ -60,10 +60,11 @@ var (
 	_ = pool.RegisterUseSwapLimit(DexType)
 )
 
-// SwapInfo is a fill's class when it was quoted: whether it is a credit route, and on a listing with a credit mode the
-// gas limit a route fill fits. The front classes the fill again as it lands, so a size quoted inside the custody
-// carries that limit too. The limit is not the charge: Gas is the least fill's of the class quoted, which a route may
-// spend several times, and GasLimit covers the dearest.
+// SwapInfo is a fill's class when it was quoted: whether it is a route charged its lender's figure (one the pool's own
+// swap pays from its balance is not, though the front routes it), and on a listing with a credit mode the gas limit a
+// route fill fits. The front classes the fill again as it lands, so a size quoted inside the custody carries that limit
+// too. The limit is not the charge: Gas is the least fill's of the class quoted, which a route may spend several times,
+// and GasLimit covers the dearest.
 type SwapInfo struct {
 	Routed   bool  `json:"routed,omitempty"`
 	GasLimit int64 `json:"gasLimit,omitempty"`
@@ -202,7 +203,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 	grossBig := grossOut.ToBig()
 	if limit := params.Limit; limit != nil && !routed {
-		if l := limit.GetLimit(s.limitKey(out)); l == nil || grossBig.Cmp(l) > 0 {
+		// nil: the limit names no room for the token, as a one-swap limiter does until its swap is done
+		if l := limit.GetLimit(s.limitKey(out)); l != nil && grossBig.Cmp(l) > 0 {
 			return nil, pool.ErrNotEnoughInventory
 		}
 	}
@@ -254,8 +256,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-// validAt reports whether a fill quoted in unix second now, landing within the allowance, lands within the sampled
-// window, where the sampled word certainly stands.
+// validAt reports whether route finding quotes the state in unix second now (Extra.validAt).
 func (s *PoolSimulator) validAt(now uint64) bool {
 	return s.validAtMs(now * 1000)
 }

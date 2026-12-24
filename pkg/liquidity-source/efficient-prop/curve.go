@@ -15,9 +15,9 @@ import (
 var ErrBelowFirstPoint = errors.WithMessage(pool.ErrSwapAmountBelowMin,
 	"efficient-prop: amount below the smallest sampled size")
 
-// ErrCreditStep: the amount is between a credit listing's last size filled inside its pool's custody and its first
-// routed size, where neither point bounds the fill (Credit). A larger amount fills through the route, so it wraps
-// pool.ErrSwapAmountBelowMin too.
+// ErrCreditStep: the amount is between the last size a credit listing's pool pays from its own tokens and the first it
+// pays through its lender, where neither point bounds the fill (Credit). A larger amount fills through the lender, so
+// it wraps pool.ErrSwapAmountBelowMin too.
 var ErrCreditStep = errors.WithMessage(pool.ErrSwapAmountBelowMin,
 	"efficient-prop: amount between the custody and the credit route")
 
@@ -46,19 +46,19 @@ const maxLadderRungs = 16
 // below it, which only ever lowers the quote. Under the first point it quotes nothing (the listing's minimum fill),
 // and past the last nothing (a fill is all or nothing, and the door refused the next size sampled or none was sampled).
 //
-// On a listing with a credit mode, points from `from` on are sizes the front routes to its pool's own swap, and those
-// before it sizes it fills inside the custody: the span between the two (span from, where 0 < from < m) quotes
+// On a listing with a credit mode, points from `from` on (Credit.From) are sizes charged as a route through a lender,
+// and those before it sizes the pool's own tokens pay: the span between the two (span from, where 0 < from < m) quotes
 // nothing, since the route's output need not continue the custody's. Its slope still judges the spans beside it,
 // which only turns their chords off.
 type curve struct {
 	x, y []uint256.Int
 	// chord[k] is span k's verdict, from point k-1 to point k; chord[0], under the first point, is never on.
 	chord []bool
-	// from is the index of the first routed point; m where none routes
+	// from is the index of the first point charged as a route through a lender (Credit.From); m where none is
 	from int
 }
 
-// newCurve is the curve of points, the first routed one at from (len(points) where none routes).
+// newCurve is the curve of points, from as Credit.From has it (len(points) on a listing with no credit mode).
 func newCurve(points []Point, from int) (curve, error) {
 	m := len(points)
 	if m > maxLadderPoints || from < 0 || from > m {

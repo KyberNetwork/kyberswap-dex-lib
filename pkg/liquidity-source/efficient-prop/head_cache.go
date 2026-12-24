@@ -43,30 +43,31 @@ type sharedHead struct {
 	mu   sync.Mutex
 	at   time.Time
 	id   headID
+	due  uint64 // the newest block of the logs the probe was made for (0: none)
 	held bool
 }
 
 // headProbe is the chain's head, number and hash, for front f: the latest block read from the node, or the last probe's
-// where that is under stateEvery old (the window the front's /state read is shared over: 250 ms, 100 ms on BNB Chain),
-// so the listings of one front refreshed together ask the node once. Sharing delays seeing a new head by up to that
-// window, which does no harm: a state's validity ends on the wall clock (ValidUntilMs less the allowance), the
-// allowance before its target block, so a state read at a head the chain has already moved past is refused by then; and
-// an answer for the new head's next block is not the held head's next, so nothing is quoted from it. ok is false where
-// the node does not answer a block.
-func (t *PoolTracker) headProbe(ctx context.Context, f *Front) (id headID, ok bool) {
+// where that is under stateEvery old (the window the front's /state read is shared over: 250 ms, 100 ms on BNB Chain)
+// and at or past due, the newest block of the logs that asked for the refresh (0: none), or was made for logs of due's
+// block or a later one (a node behind them), so the listings of one front refreshed together ask the node once.
+// Sharing delays seeing a new head no log names by up to that window, which does no harm: an answer for the new head's
+// next block is not the held head's next, so the state of the held head's stands until the new one is read. ok is false
+// where the node does not answer a block.
+func (t *PoolTracker) headProbe(ctx context.Context, f *Front, due uint64) (id headID, ok bool) {
 	s := t.heads[f.Address]
 	if s == nil || t.stateEvery <= 0 {
 		return t.readHead0(ctx)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if age := t.now().Sub(s.at); s.held && age >= 0 && age < t.stateEvery {
+	if age := t.now().Sub(s.at); s.held && age >= 0 && age < t.stateEvery && max(s.id.number.Uint64(), s.due) >= due {
 		return s.id, true
 	}
 	ctx, cancel := context.WithTimeout(ctx, t.stateTimeout(f))
 	defer cancel()
 	if id, ok = t.readHead0(ctx); ok && ctx.Err() == nil {
-		s.id, s.at, s.held = id, t.now(), true
+		s.id, s.at, s.due, s.held = id, t.now(), due, true
 	}
 	return id, ok
 }
@@ -271,8 +272,8 @@ type nextAsk struct {
 }
 
 // sizeGuide is the last state of the listing that held a ladder, its Extra and reserves: the sizes of a refresh whose
-// last state holds none (a refresh no answer covered writes none) are drawn from it (sizingPool). Sizes only, never a
-// price.
+// last state holds none (a refresh no answer covers writes none once the last state has ended) are drawn from it
+// (sizingPool). Sizes only, never a price.
 type sizeGuide struct {
 	extra    string
 	reserves entity.PoolReserves
