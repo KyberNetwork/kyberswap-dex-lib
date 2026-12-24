@@ -2,7 +2,6 @@ package wildcard
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -64,7 +64,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		ABI:    factoryABI,
 		Target: u.config.FactoryAddress,
 		Method: "getPairs",
-		Params: []any{big.NewInt(int64(offset)), big.NewInt(int64(offset + batchSize))},
+		Params: []any{uint256.NewInt(uint64(offset)), uint256.NewInt(uint64(offset + batchSize))},
 	}, []any{&pairs})
 
 	_, err = req.Aggregate()

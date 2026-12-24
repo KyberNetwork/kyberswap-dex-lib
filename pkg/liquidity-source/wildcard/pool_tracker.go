@@ -2,19 +2,20 @@ package wildcard
 
 import (
 	"context"
-	"math/big"
+	"errors"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -65,14 +66,14 @@ func (t *PoolTracker) getNewPoolState(
 
 func TrackPools(ctx context.Context, pools []entity.Pool, rpcClient *ethrpc.Client, cfg *Config) ([]entity.Pool, error) {
 	req := rpcClient.NewRequest().SetContext(ctx)
-	reserves := make([][]*big.Int, len(pools))
+	reserves := make([][]*uint256.Int, len(pools))
 	extras := make([]Extra, len(pools))
 	for i, pool := range pools {
 		err := json.Unmarshal([]byte(pool.Extra), &extras[i])
 		if err != nil {
 			return nil, err
 		}
-		reserves[i] = make([]*big.Int, 2)
+		reserves[i] = make([]*uint256.Int, 2)
 		for j, token := range pool.Tokens {
 			if !extras[i].IsNative[j] {
 				req.AddCall(&ethrpc.Call{
@@ -102,16 +103,16 @@ func TrackPools(ctx context.Context, pools []entity.Pool, rpcClient *ethrpc.Clie
 	}
 
 	req = rpcClient.NewRequest().SetContext(ctx)
-	samples := make([][][][2]*big.Int, len(pools))
+	samples := make([][][][2]*uint256.Int, len(pools))
 	for i, pool := range pools {
-		samples[i] = make([][][2]*big.Int, len(pool.Tokens))
+		samples[i] = make([][][2]*uint256.Int, len(pool.Tokens))
 		for j := range pool.Tokens {
-			samples[i][j] = make([][2]*big.Int, sampleSize)
+			samples[i][j] = make([][2]*uint256.Int, sampleSize)
 			start := lo.Ternary(pool.Tokens[j].Decimals < sampleSize/2, 0, pool.Tokens[j].Decimals-sampleSize/2)
 			end := pool.Tokens[j].Decimals + sampleSize/2
 			index := 0
 			for k := start; k <= end; k++ {
-				samples[i][j][index] = [2]*big.Int{bignumber.TenPowInt(k), big.NewInt(0)}
+				samples[i][j][index] = [2]*uint256.Int{big256.TenPow(k), new(uint256.Int)}
 				req.AddCall(&ethrpc.Call{
 					ABI:    pairABI,
 					Target: pool.Address,
@@ -131,20 +132,23 @@ func TrackPools(ctx context.Context, pools []entity.Pool, rpcClient *ethrpc.Clie
 			pools[i].BlockNumber = resp.BlockNumber.Uint64()
 		}
 	}
-	buffer := big.NewInt(bps - cfg.PriceTolerance)
+	if cfg.PriceTolerance > bps {
+		return nil, errors.New("price tolerance above 100%")
+	}
+	buffer := uint256.NewInt(uint64(bps - cfg.PriceTolerance))
 	for i := range samples {
 		for j := range samples[i] {
-			samples[i][j] = lo.Filter(samples[i][j], func(sample [2]*big.Int, _ int) bool {
+			samples[i][j] = lo.Filter(samples[i][j], func(sample [2]*uint256.Int, _ int) bool {
 				ok := sample[0] != nil && sample[1] != nil
 				if ok {
-					sample[1].Mul(sample[1], buffer).Div(sample[1], bignumber.BasisPoint)
+					big256.MulDivDown(sample[1], sample[1], buffer, big256.UBasisPoint)
 				}
 				return ok
 			})
 		}
 	}
 	for i := range pools {
-		pools[i].Reserves = []string{reserves[i][0].String(), reserves[i][1].String()}
+		pools[i].Reserves = []string{reserves[i][0].Dec(), reserves[i][1].Dec()}
 		extras[i].Samples = samples[i]
 		extraBytes, err := json.Marshal(extras[i])
 		if err != nil {

@@ -1,22 +1,21 @@
 package wildcard
 
 import (
-	"math/big"
 	"slices"
 	"sort"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	Decimals []uint8
 }
@@ -27,21 +26,19 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address }),
-			Reserves:    lo.Map(p.Reserves, func(e string, _ int) *big.Int { return bignumber.NewBig(e) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:      sim,
 		Extra:    extra,
 		Decimals: lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) uint8 { return e.Decimals }),
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = params.TokenAmountIn
 		tokenOut      = params.TokenOut
@@ -58,32 +55,37 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	samples := s.Samples[indexIn]
 	idx := sort.Search(len(samples), func(i int) bool {
-		return samples[i][0].Cmp(tokenAmountIn.Amount) > 0
+		return samples[i][0].Gt(&tokenAmountIn.Amount)
 	})
 	sampleIndex := max(idx-1, 0)
-	amountOut := bignumber.MulDivDown(big.NewInt(0), tokenAmountIn.Amount, samples[sampleIndex][1], samples[sampleIndex][0])
+	var amountOut uint256.Int
+	_, overflow := amountOut.MulDivOverflow(&tokenAmountIn.Amount, samples[sampleIndex][1], samples[sampleIndex][0])
 
-	if amountOut.Cmp(s.Info.Reserves[indexOut]) >= 0 {
+	// an amount above 256 bits exceeds any reserve
+	if overflow || !amountOut.Lt(&s.Info.Reserves[indexOut]) {
 		return nil, ErrInsufficientLiquidity
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: big.NewInt(0)},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
 		Gas:            defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
 
-	s.Info.Reserves[indexIn] = new(big.Int).Add(s.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	s.Info.Reserves[indexOut] = new(big.Int).Sub(s.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
+	s.Info.Reserves[indexIn].Add(&s.Info.Reserves[indexIn], &params.TokenAmountIn.Amount)
+	// an emptied reserve stays at zero, which rejects every later quote as a negative one did
+	reserveOut := &s.Info.Reserves[indexOut]
+	if _, underflow := reserveOut.SubOverflow(reserveOut, &params.TokenAmountOut.Amount); underflow {
+		reserveOut.Clear()
+	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
