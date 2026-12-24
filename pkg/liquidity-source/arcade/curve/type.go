@@ -1,8 +1,6 @@
 package curve
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -39,7 +37,7 @@ type SwapInfo struct {
 	Token string `json:"token"`
 	// AmountIn is what the hook actually pulls: on a buy that fills the curve it is
 	// less than the amount offered, and the rest never leaves the caller.
-	AmountIn *big.Int `json:"amountIn"`
+	AmountIn *uint256.Int `json:"amountIn"`
 
 	NewTokensSold      *uint256.Int `json:"-"`
 	NewRealUsdcReserve *uint256.Int `json:"-"`
@@ -57,9 +55,9 @@ type MetaInfo struct {
 
 // Decode targets, field order matching the ABI outputs.
 type curveStateResult struct {
-	VirtualUsdcReserve *big.Int
-	RealUsdcReserve    *big.Int
-	TokensSold         *big.Int
+	VirtualUsdcReserve *uint256.Int
+	RealUsdcReserve    *uint256.Int
+	TokensSold         *uint256.Int
 	Mode               uint8
 	Status             uint8
 	Creator            common.Address
