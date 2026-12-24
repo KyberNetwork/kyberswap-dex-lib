@@ -155,27 +155,21 @@ func (u *PoolTracker) getNewPoolState(
 		p.BlockNumber = resp.BlockNumber.Uint64()
 	}
 
+	for _, v := range []*uint256.Int{reserve.Reserve0, reserve.Reserve1, pairFee.FeesLP, pairFee.FeesPool,
+		fictiveReserve.FictiveReserve0, fictiveReserve.FictiveReserve1, priceAverage.PriceAverage0,
+		priceAverage.PriceAverage1, priceAverage.PriceAverageLastTimestamp, feeToAmount.Fees0, feeToAmount.Fees1} {
+		if v == nil {
+			return entity.Pool{}, ErrStateUnread
+		}
+	}
+
 	extraBytes, err := json.Marshal(SmardexPair{
-		PairFee: PairFee{
-			FeesLP:   uint256.MustFromBig(pairFee.FeesLP),
-			FeesPool: uint256.MustFromBig(pairFee.FeesPool),
-			FeesBase: uint256.MustFromBig(pairFee.FeesBase),
-		},
-		FictiveReserve: FictiveReserve{
-			FictiveReserve0: uint256.MustFromBig(fictiveReserve.FictiveReserve0),
-			FictiveReserve1: uint256.MustFromBig(fictiveReserve.FictiveReserve1),
-		},
-		PriceAverage: PriceAverage{
-			PriceAverage0:             uint256.MustFromBig(priceAverage.PriceAverage0),
-			PriceAverage1:             uint256.MustFromBig(priceAverage.PriceAverage1),
-			PriceAverageLastTimestamp: uint256.MustFromBig(priceAverage.PriceAverageLastTimestamp),
-		},
-		FeeToAmount: FeeToAmount{
-			Fees0: uint256.MustFromBig(feeToAmount.Fees0),
-			Fees1: uint256.MustFromBig(feeToAmount.Fees1),
-		},
-		FeeOff:  feeToCall >= 0 && ok(resp, feeToCall) && feeTo == (common.Address{}),
-		Factory: lo.Ternary(factoryCall < 0 || ok(resp, factoryCall), factory, common.Address{}),
+		PairFee:        PairFee(pairFee),
+		FictiveReserve: FictiveReserve(fictiveReserve),
+		PriceAverage:   PriceAverage(priceAverage),
+		FeeToAmount:    FeeToAmount(feeToAmount),
+		FeeOff:         feeToCall >= 0 && ok(resp, feeToCall) && feeTo == (common.Address{}),
+		Factory:        lo.Ternary(factoryCall < 0 || ok(resp, factoryCall), factory, common.Address{}),
 	})
 	if err != nil {
 		logger.WithFields(logger.Fields{
@@ -188,7 +182,7 @@ func (u *PoolTracker) getNewPoolState(
 
 	p.Timestamp = time.Now().Unix()
 	p.Extra = string(extraBytes)
-	p.Reserves = []string{reserve.Reserve0.String(), reserve.Reserve1.String()}
+	p.Reserves = []string{reserve.Reserve0.Dec(), reserve.Reserve1.Dec()}
 
 	return p, nil
 

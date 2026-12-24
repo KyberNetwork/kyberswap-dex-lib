@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The Ethereum SDEX/WETH pair 0xf3a4b8ef at block 26375928, as the tracker read it, and a swap of 1 WETH for SDEX
@@ -46,11 +47,11 @@ func TestPoolFeeFollowsTheFactorysFeeTo(t *testing.T) {
 				Tokens:   []*entity.PoolToken{{Address: feeOffSDEX}, {Address: feeOffWETH}}, Extra: extra})
 			require.NoError(t, err)
 
-			res, err := s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: feeOffWETH, Amount: big.NewInt(1e18)}, TokenOut: feeOffSDEX})
 			require.NoError(t, err)
 			require.Equal(t, "2776892190115132227287221", res.TokenAmountOut.Amount.String())
-			s.UpdateBalance(poolpkg.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+			s.UpdateState(poolpkg.UpdateStateParams{SwapInfo: res.SwapInfo})
 
 			require.Equal(t, []string{"41234279981009044582927996", tc.reserve1},
 				[]string{s.Info.Reserves[0].String(), s.Info.Reserves[1].String()})
