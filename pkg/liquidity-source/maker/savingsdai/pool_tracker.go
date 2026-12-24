@@ -2,7 +2,6 @@ package savingsdai
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -66,8 +65,8 @@ func (t *PoolTracker) getNewPoolState(
 	}()
 
 	var (
-		savingsRate, rho, chi    *big.Int
-		totalAssets, totalSupply *big.Int
+		savingsRate, rho, chi    *uint256.Int
+		totalAssets, totalSupply *uint256.Int
 	)
 
 	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)
@@ -115,9 +114,9 @@ func (t *PoolTracker) getNewPoolState(
 
 	extraBytes, err := json.Marshal(Extra{
 		BlockTimestamp: uint256.NewInt(blockTimestamp + Blocktime),
-		SavingsRate:    uint256.MustFromBig(savingsRate),
-		RHO:            uint256.MustFromBig(rho),
-		CHI:            uint256.MustFromBig(chi),
+		SavingsRate:    savingsRate,
+		RHO:            rho,
+		CHI:            chi,
 	})
 	if err != nil {
 		return p, err

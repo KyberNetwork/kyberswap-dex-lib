@@ -1,7 +1,7 @@
 package stake
 
 import (
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -10,7 +10,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -20,7 +19,7 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused                  bool
 	depositRate             *uint256.Int
@@ -39,17 +38,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, ErrInvalidToken
 	}
 
-	tokens := make([]string, numTokens)
-	reserves := make([]*uint256.Int, numTokens)
-	for i := range entityPool.Tokens {
-		tokens[i] = entityPool.Tokens[i].Address
-		r, err := uint256.FromDecimal(entityPool.Reserves[i])
-		if err != nil {
-			return nil, err
-		}
-		reserves[i] = r
-	}
-
 	var extra Extra
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
@@ -59,16 +47,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    []*big.Int{reserves[0].ToBig(), reserves[1].ToBig()},
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                     sim,
 		paused:                  extra.Paused,
 		depositRate:             extra.DepositRate,
 		withdrawRate:            extra.WithdrawRate,
@@ -79,7 +65,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if p.paused {
 		return nil, ErrPoolPaused
 	}
@@ -90,10 +76,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountIn := &param.TokenAmountIn.Amount
 
 	var amountOut uint256.Int
 	gas := int64(gasDeposit)
@@ -116,11 +99,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		if amountOut.Lt(p.minBnb) {
 			return nil, ErrAmountTooSmall
 		}
-		reserveOut, overflow := uint256.FromBig(p.GetReserves()[tokenOutIndex])
-		if overflow {
-			return nil, ErrOverflow
-		}
-		if amountOut.Gt(reserveOut) {
+		if amountOut.Gt(&p.Info.Reserves[tokenOutIndex]) {
 			return nil, ErrInsufficientLiquidity
 		}
 		gas = gasInstantWithdraw
@@ -130,31 +109,30 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrZeroAmountOut
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: amountOut},
 		Gas:            gas,
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenInIndex := p.GetTokenIndex(params.TokenAmountIn.Token)
 	tokenOutIndex := p.GetTokenIndex(params.TokenAmountOut.Token)
 
 	// Both legs share the same on-chain buffer (amountToDelegate): deposit tops it up, instant
 	// withdraw draws it down -- mirror that so a route quoting multiple hops through this pool
 	// doesn't over-withdraw beyond what's actually available.
-	reserves := make([]*big.Int, len(p.Info.Reserves))
-	copy(reserves, p.Info.Reserves)
-	reserves[tokenInIndex] = new(big.Int).Add(reserves[tokenInIndex], params.TokenAmountIn.Amount)
-	reserves[tokenOutIndex] = new(big.Int).Sub(reserves[tokenOutIndex], params.TokenAmountOut.Amount)
-	p.Info.Reserves = reserves
+	in, out := &p.Info.Reserves[tokenInIndex], &p.Info.Reserves[tokenOutIndex]
+	in.Add(in, &params.TokenAmountIn.Amount)
+	// instantWithdraw is capped by CalcAmtOut; deposit draws on the sentinel reserve, floored at 0.
+	if _, underflow := out.SubOverflow(out, &params.TokenAmountOut.Amount); underflow {
+		out.Clear()
+	}
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
-	cloned.Info.Reserves = make([]*big.Int, len(p.Info.Reserves))
-	copy(cloned.Info.Reserves, p.Info.Reserves)
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 

@@ -6,6 +6,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
@@ -51,7 +53,7 @@ func TestPoolTracker_MatchesPreviewDeposit(t *testing.T) {
 			AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: "previewDeposit",
 				Params: []any{common.HexToAddress(asset), amount}}, []any{&out}).Call()
 		require.NoError(t, err)
-		res, serr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, serr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: asset, Amount: amount}, TokenOut: lp})
 		if sim.DepositsPaused {
 			assert.ErrorIs(t, serr, ErrDepositsPaused)

@@ -2,7 +2,6 @@ package usd_ai
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/holiman/uint256"
@@ -10,11 +9,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	scaleFactor       *uint256.Int // 10^(18 - baseTokenDecimals)
 	baseTokenDecimals uint8
 	gas               int64
@@ -28,29 +26,21 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 	scaleFactor := big256.TenPow(int(usdaiDecimals) - int(baseTokenDecimals))
 
-	tokens := make([]string, 2)
-	reserves := make([]*big.Int, 2)
-	for i := range 2 {
-		tokens[i] = strings.ToLower(entityPool.Tokens[i].Address)
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:               sim,
 		scaleFactor:       scaleFactor,
 		baseTokenDecimals: baseTokenDecimals,
 		gas:               DefaultGas,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 
@@ -60,8 +50,8 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, fmt.Errorf("usd-ai: invalid token in/out")
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow || amountIn.IsZero() {
+	amountIn := &tokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, fmt.Errorf("usd-ai: invalid amount in")
 	}
 
@@ -72,20 +62,19 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		amountOut = new(uint256.Int).Div(amountIn, p.scaleFactor)
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: bignumber.ZeroBI,
+			Amount: *amountOut,
 		},
 		Gas: p.gas,
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(_ pool.UpdateBalanceParams) {}
+// CloneState returns nil: cloning is unsupported.
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (p *PoolSimulator) UpdateState(_ pool.UpdateStateParams) {}
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn, _ string) any {
 	tokenInIndex := p.GetTokenIndex(tokenIn)

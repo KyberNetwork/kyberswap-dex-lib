@@ -3,9 +3,10 @@ package honey
 import (
 	"testing"
 
-	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
+
+	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 func s(s string) *uint256.Int {

@@ -1,23 +1,20 @@
 package upshiftusdf
 
 import (
-	"math/big"
 	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator models Vault.deposit(amount): compute() rolls the day and price from the
 // clock, then USDF = amount*1e6/tokenPrice. Tokens are [USDC, USDF]; deposit only.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	// now is the quote clock; tests inject a fixed one.
 	now func() time.Time
@@ -34,34 +31,26 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		extra.TotalSupply == nil || len(entityPool.Tokens) != 2 {
 		return nil, ErrInvalidExtra
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, _ int) *big.Int { return bignumber.NewBig10(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:   sim,
 		Extra: extra,
 		now:   time.Now,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
 	if tokenIn != s.Info.Tokens[0] || tokenOut != s.Info.Tokens[1] {
 		return nil, ErrInvalidSwapPath
 	}
-	if param.TokenAmountIn.Amount == nil || param.TokenAmountIn.Amount.Sign() <= 0 {
+	amount := &param.TokenAmountIn.Amount
+	if amount.IsZero() {
 		return nil, ErrZeroAmount
-	}
-	amount, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
 	}
 	if amount.Lt(s.MinDeposit) {
 		return nil, ErrBelowMinDeposit
@@ -88,16 +77,15 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: shares.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: shares},
 		Gas:            gas(days),
 		SwapInfo:       SwapInfo{Days: days, NewPrice: &newPrice, Shares: &shares},
 	}, nil
 }
 
 // UpdateBalance applies the roll and the mint, as deposit() does on-chain.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok || info.NewPrice == nil || info.Shares == nil {
 		return
@@ -110,7 +98,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 }
 
 // CloneState is shallow: UpdateBalance replaces fields wholesale and never writes through pointers.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
@@ -135,7 +123,7 @@ func (s *PoolSimulator) CanSwapFrom(token string) []string {
 
 // Reserves reports the remaining USDF mintable under maxSupply and its USDC value at the
 // stored price. maxSupply 0 (unlimited) reports 2^128.
-func Reserves(e *Extra) []*big.Int {
+func Reserves(e *Extra) []uint256.Int {
 	var usdf, usdc uint256.Int
 	switch {
 	case e.MaxSupply.IsZero():
@@ -146,7 +134,7 @@ func Reserves(e *Extra) []*big.Int {
 	if !e.TokenPrice.IsZero() {
 		big256.MulDivDown(&usdc, &usdf, e.TokenPrice, usdfMultiplier)
 	}
-	return []*big.Int{usdc.ToBig(), usdf.ToBig()}
+	return []uint256.Int{usdc, usdf}
 }
 
 func gas(days uint64) int64 {

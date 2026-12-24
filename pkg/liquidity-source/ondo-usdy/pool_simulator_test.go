@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -25,15 +27,16 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			poolSimulator: &PoolSimulator{
 				paused: true,
 			},
+			param:         poolpkg.CalcAmountOutParams{TokenAmountIn: poolpkg.TokenAmount{Amount: big.NewInt(0)}},
 			expectedError: ErrPoolPaused,
 		},
 		{
 			name: "should return success when wrap",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address: "0xab575258d37eaa5c8956efabe71f4ee8f6397cf3",
 					Tokens:  []string{"0x5be26527e817998a7206475496fde1e68957c5a6", "0xab575258d37eaa5c8956efabe71f4ee8f6397cf3"},
-				},
+				}},
 				paused:      false,
 				totalShares: uint256.MustFromDecimal("100000000000000000000000000000"),
 				oraclePrice: uint256.NewInt(1064060720000000000),
@@ -50,10 +53,10 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "should return success when unwrap",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address: "0xab575258d37eaa5c8956efabe71f4ee8f6397cf3",
 					Tokens:  []string{"0x5be26527e817998a7206475496fde1e68957c5a6", "0xab575258d37eaa5c8956efabe71f4ee8f6397cf3"},
-				},
+				}},
 				paused:      false,
 				totalShares: uint256.MustFromDecimal("100000000000000000000000000000"),
 				oraclePrice: uint256.NewInt(1064060720000000000),
@@ -70,10 +73,10 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "should return an error when unwrap exceeds total shares",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address: "0xab575258d37eaa5c8956efabe71f4ee8f6397cf3",
 					Tokens:  []string{"0x5be26527e817998a7206475496fde1e68957c5a6", "0xab575258d37eaa5c8956efabe71f4ee8f6397cf3"},
-				},
+				}},
 				paused:      false,
 				totalShares: uint256.MustFromDecimal("100000"),
 				oraclePrice: uint256.NewInt(1064060720000000000),
@@ -90,7 +93,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, err, tc.expectedError)
 			} else {

@@ -39,7 +39,7 @@ const livePrice = "999892810000000000000000000000"
 // expected values are FxSaveHelper.quoteFxSave at the same block
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, newSim(t, livePrice), map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: newSim(t, livePrice)}, map[int]map[int]map[string]string{
 		idxFxUSD: {idxFxSave: {
 			"1":                         "",
 			"1000000000000000000":       "879751159195853947",
@@ -58,7 +58,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, newSim(t, livePrice))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: newSim(t, livePrice)})
 }
 
 // consecutive deposits on an anvil fork of the same block; the fork's later timestamps
@@ -79,7 +79,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		{fxUSD, "500000000000000000000000", "439875566994777680284328"},
 		{usdc, "1234567891", "1085996079838810237218"},
 	} {
-		res, in := quote(sim, step.token, step.in)
+		res, in := quote(testutil.LegacySim{IPoolSim: sim}, step.token, step.in)
 		want, _ := new(big.Float).SetInt(bignumber.NewBig(step.out)).Float64()
 		got, _ := res.TokenAmountOut.Amount.Float64()
 		assert.InEpsilon(t, want, got, 1e-7)
@@ -91,7 +91,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		want4[2].Add(want4[2], shares)
 		want4[3].Add(want4[3], res.TokenAmountOut.Amount)
 		want4[4].Add(want4[4], shares)
-		sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
 			SwapInfo: res.SwapInfo})
 		assert.Equal(t, want4, fields(sim))
 	}
@@ -109,7 +109,7 @@ func TestPoolSimulator_DepositClosed(t *testing.T) {
 	t.Parallel()
 	sim := newSim(t, "0")
 	for _, token := range []string{fxUSD, usdc} {
-		_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: token, Amount: big.NewInt(1e18)}, TokenOut: fxSave})
 		assert.ErrorIs(t, err, ErrDepositClosed)
 	}

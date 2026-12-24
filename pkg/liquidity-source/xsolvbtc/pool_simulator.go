@@ -1,22 +1,21 @@
 package xsolvbtc
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	Tokens          []*entity.PoolToken
 	extra           PoolExtra
-	withdrawFeeRate *big.Int
+	withdrawFeeRate *uint256.Int
 	gas             Gas
 }
 
@@ -27,59 +26,61 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:             sim,
 		Tokens:          entity.ClonePoolTokens(entityPool.Tokens),
 		extra:           extra,
-		withdrawFeeRate: big.NewInt(int64(extra.WithdrawFeeRate)),
+		withdrawFeeRate: uint256.NewInt(extra.WithdrawFeeRate),
 		gas:             defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.extra.Nav == nil {
 		return nil, ErrNavNotSet
 	}
 
-	idIn, idOut := s.Info.GetTokenIndex(params.TokenAmountIn.Token), s.Info.GetTokenIndex(params.TokenOut)
-	var amountOut *big.Int
-	fee := new(big.Int)
+	idIn, idOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
+	amountIn := &params.TokenAmountIn.Amount
+	var amountOut, fee uint256.Int
 	if idIn == 0 { // solvBTC aka deposit
 		if !s.extra.DepositAllowed {
 			return nil, ErrDepositNotAllowed
 		}
-		xSolvBtcAmount := new(big.Int)
-		if s.extra.Nav.Sign() != 0 {
-			xSolvBtcAmount.Mul(params.TokenAmountIn.Amount, bignumber.TenPowInt(int(s.Tokens[idOut].Decimals))).Div(xSolvBtcAmount, s.extra.Nav)
+		if !s.extra.Nav.IsZero() {
+			if _, overflow := amountOut.MulDivOverflow(amountIn, big256.TenPow(s.Tokens[idOut].Decimals), s.extra.Nav); overflow {
+				return nil, ErrOverflow
+			}
 		}
-		if xSolvBtcAmount.Cmp(params.TokenAmountIn.Amount) < 0 {
+		if amountOut.Lt(amountIn) {
 			return nil, ErrXSolvBTCAmount
 		}
-		amountOut = xSolvBtcAmount
 	} else { // xSolvBTC aka withdraw
-		solvBTCAmount, factor := new(big.Int), new(big.Int)
-		factor.Mul(params.TokenAmountIn.Amount, s.extra.MaxMultiplier).Div(factor, BasisPoint)
-		solvBTCAmount.Mul(params.TokenAmountIn.Amount, s.extra.Nav).Div(solvBTCAmount, bignumber.TenPowInt(int(s.Tokens[idIn].Decimals)))
-		fee.Mul(solvBTCAmount, s.withdrawFeeRate).Div(fee, BasisPoint)
-		solvBTCAmount.Sub(solvBTCAmount, fee)
-
-		if solvBTCAmount.Cmp(factor) >= 0 {
+		var factor uint256.Int
+		if _, overflow := factor.MulDivOverflow(amountIn, s.extra.MaxMultiplier, BasisPoint); overflow {
+			return nil, ErrOverflow
+		}
+		if _, overflow := amountOut.MulDivOverflow(amountIn, s.extra.Nav, big256.TenPow(s.Tokens[idIn].Decimals)); overflow {
+			return nil, ErrOverflow
+		}
+		if _, overflow := fee.MulDivOverflow(&amountOut, s.withdrawFeeRate, BasisPoint); overflow {
+			return nil, ErrOverflow
+		}
+		if _, underflow := amountOut.SubOverflow(&amountOut, &fee); underflow {
 			return nil, ErrSolvBTCAmount
 		}
-		amountOut = solvBTCAmount
+		if !amountOut.Lt(&factor) {
+			return nil, ErrSolvBTCAmount
+		}
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: fee},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: amountOut},
 		Gas:            lo.Ternary(idIn == 0, s.gas.Deposit, s.gas.Withdraw),
 		SwapInfo: &SwapInfo{
 			IsDeposit: idIn == 0,
@@ -87,9 +88,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {}
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {}
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	return p
 }
 

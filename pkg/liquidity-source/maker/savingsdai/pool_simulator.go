@@ -1,8 +1,6 @@
 package savingsdai
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -10,12 +8,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/maker/savingsusds"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type (
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 
 		now         *uint256.Int
 		rho         *uint256.Int
@@ -46,11 +43,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return token.Address
 	})
 
-	reserves := lo.Map(entityPool.Reserves, func(reserve string, _ int) *big.Int {
-		return bignumber.NewBig10(reserve)
-	})
-
-	if len(tokens) != 2 && len(reserves) != 2 {
+	if len(tokens) != 2 && len(entityPool.Reserves) != 2 {
 		return nil, ErrInvalidToken
 	}
 
@@ -58,16 +51,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         sim,
 		now:         extra.BlockTimestamp,
 		rho:         extra.RHO,
 		chi:         extra.CHI,
@@ -75,17 +65,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 
 	if err := s.validate(tokenAmountIn.Token, tokenOut); err != nil {
 		return nil, err
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountIn := &tokenAmountIn.Amount
 
 	chi, err := s._chi()
 	if err != nil {
@@ -100,14 +87,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		s.redeem(amountIn, chi),
 	)
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: bignumber.ZeroBI,
+			Amount: *amountOut,
 		},
 		Gas: s.estimateGas(isDeposit),
 		SwapInfo: SwapInfo{
@@ -117,7 +100,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// CloneState returns nil: cloning is unsupported.
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return

@@ -78,8 +78,10 @@ func TestCloneStateAndConcurrentQuotes(t *testing.T) {
 	for _, d := range [][2]string{{testHyeth, testWeth}, {testWeth, testHyeth}} {
 		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: d[0], Amount: big.NewInt(1e18)},
 			TokenOut: d[1]}
-		testutil.TestCloneState(t, p, params, nil)
-		_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) { return p.CalcAmountOut(params) })
+		testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, params, nil)
+		_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(params)
+		})
 		require.NoError(t, err)
 	}
 }

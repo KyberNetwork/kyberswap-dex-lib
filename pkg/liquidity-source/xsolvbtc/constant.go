@@ -2,7 +2,8 @@ package xsolvbtc
 
 import (
 	"errors"
-	"math/big"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -10,7 +11,7 @@ const (
 )
 
 var (
-	BasisPoint = big.NewInt(10000)
+	BasisPoint = big256.UBasisPoint
 	defaultGas = Gas{
 		Deposit:  100000,
 		Withdraw: 134000,
@@ -24,4 +25,5 @@ var (
 	ErrDepositNotAllowed = errors.New("deposit not allowed")
 	ErrXSolvBTCAmount    = errors.New("xSolvBTC amount error")
 	ErrSolvBTCAmount     = errors.New("solvBTC amount error") // solvBTC amount is less than factor
+	ErrOverflow          = errors.New("overflow")
 )

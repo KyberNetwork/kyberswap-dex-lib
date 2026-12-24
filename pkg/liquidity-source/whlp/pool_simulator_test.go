@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,8 +17,7 @@ import (
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	rate := big.NewInt(1136787)
-	extraBytes, err := json.Marshal(Extra{RateInQuote: rate})
-	require.NoError(t, err)
+	extraBytes := []byte(`{"rateInQuote":1136787}`)
 
 	staticExtraBytes, err := json.Marshal(StaticExtra{
 		Accountant:    accountantAddress,
@@ -42,7 +43,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	require.NoError(t, err)
 
 	amountIn := big.NewInt(1_000_000)
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdt0Address.Hex(), Amount: amountIn},
 		TokenOut:      whlpVaultAddress,
 	})

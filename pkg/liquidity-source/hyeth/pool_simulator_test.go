@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -31,7 +33,7 @@ func TestPoolSimulator_issue(t *testing.T) {
 	// revert of getRequiredComponentIssuanceUnits
 	p := getPool()
 	assert.Equal(t, uint256.NewInt(1e18), p.getRequiredAmountSetToken(uint256.NewInt(1255394901774434543)))
-	amountOut, err := p.CalcAmountOut(
+	amountOut, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
 		pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
@@ -50,7 +52,7 @@ func TestPoolSimulator_redeem(t *testing.T) {
 	// getRequiredComponentRedemptionUnits
 	p := getPool()
 	assert.Equal(t, uint256.NewInt(1255394901774434537), p.getRequiredComponentRedemptionUnits(uint256.NewInt(1e18)))
-	amountOut, err := p.CalcAmountOut(
+	amountOut, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
 		pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xc4506022fb8090774e8a628d5084eed61d9b99ee",
@@ -84,7 +86,7 @@ func newPoolWithEpru(t *testing.T, epru ...string) *PoolSimulator {
 }
 
 func quote(p *PoolSimulator, in, out string, amt *big.Int) (*pool.CalcAmountOutResult, error) {
-	return p.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
 		TokenOut:      out,
 	})

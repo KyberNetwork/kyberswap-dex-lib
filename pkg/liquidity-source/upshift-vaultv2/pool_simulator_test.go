@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -47,7 +49,7 @@ func newSim(t *testing.T, e Extra) *PoolSimulator {
 
 func quote(sim *PoolSimulator, amount string) (*pool.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: ausd, Amount: a}, TokenOut: earnLP})
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: ausd, Amount: a}, TokenOut: earnLP})
 }
 
 // Expected values are vault.previewDeposit at the same block.
@@ -114,7 +116,7 @@ func TestUpdateBalance_Sequential(t *testing.T) {
 	in := pool.TokenAmount{Token: ausd, Amount: big.NewInt(200000000)}
 	res, err := quote(sim, "200000000")
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 
 	// 100000001 of headroom is left, so one more unit fails.
 	_, err = quote(sim, "100000001")

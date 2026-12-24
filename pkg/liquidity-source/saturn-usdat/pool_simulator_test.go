@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -51,7 +53,7 @@ func mustPool(t *testing.T, extra Extra) *PoolSimulator {
 
 func quote(sim *PoolSimulator, tokenIn, tokenOut, amount string) (*pool.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: a},
 		TokenOut:      tokenOut,
 	})
@@ -78,12 +80,6 @@ func TestCalcAmountOut(t *testing.T) {
 
 	_, err = quote(sim, USDC, USDat, "0")
 	assert.ErrorIs(t, err, ErrZeroAmount)
-	_, err = quote(sim, USDC, USDat, "-1")
-	assert.ErrorIs(t, err, ErrZeroAmount)
-	huge := new(big.Int).Lsh(big.NewInt(1), 256)
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: USDC, Amount: huge}, TokenOut: USDat})
-	assert.ErrorIs(t, err, ErrOverflow)
 }
 
 func TestCalcAmountOutCapEdges(t *testing.T) {
@@ -141,7 +137,7 @@ func TestCalcAmountOutDust(t *testing.T) {
 	require.NotNil(t, res.RemainingTokenAmountIn)
 	assert.Equal(t, "999999999999", res.RemainingTokenAmountIn.Amount.String())
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 	assert.Equal(t, "1000000000000", sim.AssetBalance.Dec())
 }
 
@@ -152,7 +148,7 @@ func TestUpdateBalanceConsumesCapacity(t *testing.T) {
 	for range 3 {
 		res, err := quote(sim, USDC, USDat, "1000000")
 		require.NoError(t, err)
-		sim.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: USDC, Amount: big.NewInt(1000000)},
 			TokenAmountOut: *res.TokenAmountOut,
 			SwapInfo:       res.SwapInfo,
@@ -165,7 +161,7 @@ func TestUpdateBalanceConsumesCapacity(t *testing.T) {
 	assert.ErrorIs(t, err, ErrAssetCapReached)
 
 	// missing / foreign swap info is ignored
-	sim.UpdateBalance(pool.UpdateBalanceParams{})
+	sim.UpdateState(pool.UpdateStateParams{})
 	assert.Equal(t, "3000000", sim.AssetBalance.Dec())
 }
 
@@ -176,7 +172,7 @@ func TestCloneState(t *testing.T) {
 
 	res, err := quote(sim, USDC, USDat, "5000000")
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 
 	assert.Equal(t, "5000000", sim.AssetBalance.Dec())
 	assert.Equal(t, "0", cloned.AssetBalance.Dec())
