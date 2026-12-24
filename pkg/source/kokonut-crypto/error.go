@@ -15,4 +15,6 @@ var (
 	ErrK0                = errors.New("k0")
 	ErrD                 = errors.New("D")
 	ErrLoss              = errors.New("loss")
+	ErrOverflow          = errors.New("uint256 overflow")
+	ErrMissingState      = errors.New("missing pool state")
 )
