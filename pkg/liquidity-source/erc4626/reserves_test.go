@@ -1,8 +1,9 @@
 package erc4626
 
 import (
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,7 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
 
-func bigStr(s string) *big.Int { v, _ := new(big.Int).SetString(s, 10); return v }
+func bigStr(s string) *uint256.Int { return uint256.MustFromDecimal(s) }
 
 // Reserves are [shares, assets], each in its own token's units. The price graph skips a hop when the
 // output token's reserve is below the output amount, so a wrong unit hides a direction.
@@ -48,7 +49,7 @@ func TestUpdateEntityStateReservesUnits(t *testing.T) {
 			name: "maxRedeem zero",
 			cfg:  both,
 			state: PoolState{TotalAssets: bigStr("1200000000000000000000000000"), TotalSupply: bigStr("1000000000000000000000000000"),
-				MaxRedeem: big.NewInt(0)},
+				MaxRedeem: uint256.NewInt(0)},
 			want: entity.PoolReserves{"1000000000000000000000000000", "0"},
 		},
 		{ // deposit-only vault: no totalSupply read, no redeem reserve

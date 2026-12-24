@@ -25,12 +25,12 @@ type (
 	}
 
 	Extra struct {
-		Unlocked     bool     `json:"unlocked"`
-		Liquidity    *big.Int `json:"liquidity"`
-		SqrtPriceX96 *big.Int `json:"sqrtPriceX96"`
-		Tick         *big.Int `json:"tick"`
-		Ticks        []Tick   `json:"ticks"`
-		Vaults       [2]Vault `json:"vaults"`
+		Unlocked     bool         `json:"unlocked"`
+		Liquidity    *uint256.Int `json:"liquidity"`
+		SqrtPriceX96 *uint256.Int `json:"sqrtPriceX96"`
+		Tick         *int32       `json:"tick"`
+		Ticks        []Tick       `json:"ticks"`
+		Vaults       [2]Vault     `json:"vaults"`
 
 		// sB: the block of the tracker's read of the pool state, see tickspkg.TicksBasedStateBlock.
 		tickspkg.TicksBasedStateBlock
@@ -59,9 +59,9 @@ type (
 
 	FetchRPCResult struct {
 		BlockNumber      uint64
-		Liquidity        *big.Int
+		Liquidity        *uint256.Int
 		Slot0            Slot0
-		Reserves         [2]*big.Int
+		Reserves         [2]*uint256.Int
 		UnderlyingTokens []common.Address
 		Vaults           [2]Vault
 	}
@@ -69,10 +69,10 @@ type (
 	TicksResp struct {
 		LiquidityGross                 *big.Int
 		LiquidityNet                   *big.Int
-		FeeGrowthOutside0X128          *big.Int
-		FeeGrowthOutside1X128          *big.Int
-		TickCumulativeOutside          *big.Int
-		SecondsPerLiquidityOutsideX128 *big.Int
+		FeeGrowthOutside0X128          *uint256.Int
+		FeeGrowthOutside1X128          *uint256.Int
+		TickCumulativeOutside          int64
+		SecondsPerLiquidityOutsideX128 *uint256.Int
 		SecondsOutside                 uint32
 		Initialized                    bool
 	}
@@ -80,9 +80,9 @@ type (
 	VaultRPC struct {
 		DepositPaused        bool
 		RedeemPaused         bool
-		MinDeposit           *big.Int
-		ExchangeRate         *big.Int
-		MinRedeemInterval    *big.Int
+		MinDeposit           *uint256.Int
+		ExchangeRate         *uint256.Int
+		MinRedeemInterval    *uint256.Int
 		RedeemCoolDownExempt bool
 	}
 
@@ -96,8 +96,8 @@ type (
 	}
 
 	Slot0 struct {
-		SqrtPriceX96               *big.Int
-		Tick                       *big.Int
+		SqrtPriceX96               *uint256.Int
+		Tick                       *int32
 		ObservationIndex           uint16
 		ObservationCardinality     uint16
 		ObservationCardinalityNext uint16

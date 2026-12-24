@@ -2,8 +2,9 @@ package vaultT1
 
 import (
 	"context"
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -74,8 +75,8 @@ func TestPoolTracker(t *testing.T) {
 		}
 
 		var extra struct {
-			WithAbsorb bool     `json:"withAbsorb"`
-			Ratio      *big.Int `json:"ratio"`
+			WithAbsorb bool         `json:"withAbsorb"`
+			Ratio      *uint256.Int `json:"ratio"`
 		}
 		err = json.Unmarshal([]byte(newPool.Extra), &extra)
 		require.NoError(t, err)
@@ -83,7 +84,7 @@ func TestPoolTracker(t *testing.T) {
 
 		require.NotNil(t, extra.WithAbsorb)
 		require.NotNil(t, extra.Ratio)
-		require.IsType(t, &big.Int{}, extra.Ratio)
+		require.IsType(t, &uint256.Int{}, extra.Ratio)
 
 		jsonEncoded, _ := json.MarshalIndent(newPool, "", "  ")
 		t.Logf("Updated wstETH-weETH Pool: %s\n", string(jsonEncoded))
@@ -114,8 +115,8 @@ func TestPoolTracker(t *testing.T) {
 		}
 
 		var extra struct {
-			WithAbsorb bool     `json:"withAbsorb"`
-			Ratio      *big.Int `json:"ratio"`
+			WithAbsorb bool         `json:"withAbsorb"`
+			Ratio      *uint256.Int `json:"ratio"`
 		}
 		err = json.Unmarshal([]byte(newPool.Extra), &extra)
 		require.NoError(t, err)
@@ -123,7 +124,7 @@ func TestPoolTracker(t *testing.T) {
 
 		require.NotNil(t, extra.WithAbsorb)
 		require.NotNil(t, extra.Ratio)
-		require.IsType(t, &big.Int{}, extra.Ratio)
+		require.IsType(t, &uint256.Int{}, extra.Ratio)
 
 		jsonEncoded, _ := json.MarshalIndent(newPool, "", "  ")
 		t.Logf("Updated USDC_ETH Pool: %s\n", string(jsonEncoded))

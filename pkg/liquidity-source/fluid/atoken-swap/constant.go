@@ -3,7 +3,7 @@ package atokenswap
 import (
 	"errors"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -17,9 +17,10 @@ const (
 )
 
 var (
-	PremiumPrecision = bignumber.TenPowInt(6)
+	PremiumPrecision = big256.TenPow(6)
 
 	ErrInvalidAmountIn       = errors.New("invalid amountIn")
+	ErrInvalidPremium        = errors.New("invalid premium")
 	ErrInvalidAmountOut      = errors.New("invalid amount out")
 	ErrInvalidToken          = errors.New("invalid token")
 	ErrContractPaused        = errors.New("contract is paused")

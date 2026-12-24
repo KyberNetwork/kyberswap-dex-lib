@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -18,7 +20,6 @@ import (
 // getLimits gives the same in-limit. The pool deposits the whole input, the LP fee included (less a protocol fee,
 // none here), so a swap of more than that reverts with E_SupplyCapExceeded on a fork. The simulator, like the pool's
 // own computeQuote, checked the in-limit against the input less the fee, and quoted inputs up to 9997254931.
-//
 func TestDepositStaysUnderTheSupplyCap(t *testing.T) {
 	srv := rpcreplay.New(t, "testdata/unichain-63466002-0x880c2a0b.json")
 	ctx := context.Background()
@@ -35,7 +36,7 @@ func TestDepositStaysUnderTheSupplyCap(t *testing.T) {
 	require.NoError(t, err)
 
 	quote := func(amountIn int64) (*poolpkg.CalcAmountOutResult, error) {
-		return sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: tracked.Tokens[0].Address, Amount: big.NewInt(amountIn)},
 			TokenOut:      tracked.Tokens[1].Address})
 	}

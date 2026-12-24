@@ -1,8 +1,9 @@
 package erc4626
 
 import (
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,13 +13,13 @@ var limitCfg = VaultCfg{Gas: GasCfg{Deposit: 1}, DepositsPausedMethod: "deposits
 
 func TestResolveLimits(t *testing.T) {
 	t.Parallel()
-	s := PoolState{RawPaused: big.NewInt(1), MaxSupply: big.NewInt(100), TotalSupply: big.NewInt(70)}
+	s := PoolState{RawPaused: uint256.NewInt(1), MaxSupply: uint256.NewInt(100), TotalSupply: uint256.NewInt(70)}
 	require.NoError(t, s.ResolveLimits(limitCfg))
 	assert.True(t, s.Paused)
-	assert.Equal(t, int64(30), s.MintHeadroom.Int64())
+	assert.Equal(t, int64(30), int64(s.MintHeadroom.Uint64()))
 
 	// supply at or above the cap leaves zero headroom, not a negative or nil one
-	s = PoolState{RawPaused: big.NewInt(0), MaxSupply: big.NewInt(100), TotalSupply: big.NewInt(100)}
+	s = PoolState{RawPaused: uint256.NewInt(0), MaxSupply: uint256.NewInt(100), TotalSupply: uint256.NewInt(100)}
 	require.NoError(t, s.ResolveLimits(limitCfg))
 	assert.False(t, s.Paused)
 	require.NotNil(t, s.MintHeadroom)
@@ -28,9 +29,9 @@ func TestResolveLimits(t *testing.T) {
 func TestResolveLimitsFailsOnMissingRead(t *testing.T) {
 	t.Parallel()
 	// a reverted pause or cap read must fail the refresh, not read as "not paused / no cap"
-	s := PoolState{MaxSupply: big.NewInt(100), TotalSupply: big.NewInt(70)}
+	s := PoolState{MaxSupply: uint256.NewInt(100), TotalSupply: uint256.NewInt(70)}
 	assert.ErrorIs(t, s.ResolveLimits(limitCfg), ErrReadFailed)
-	s = PoolState{RawPaused: big.NewInt(0), MaxSupply: big.NewInt(100)}
+	s = PoolState{RawPaused: uint256.NewInt(0), MaxSupply: uint256.NewInt(100)}
 	assert.ErrorIs(t, s.ResolveLimits(limitCfg), ErrReadFailed)
 
 	// not configured: nothing tracked
@@ -42,15 +43,15 @@ func TestResolveLimitsFailsOnMissingRead(t *testing.T) {
 
 func TestResolveMaxDeposit(t *testing.T) {
 	t.Parallel()
-	no, yes, total := big.NewInt(0), big.NewInt(1), big.NewInt(561)
-	vaultV2 := func(recvShares, sendShares, sendAssets *big.Int) PoolState {
+	no, yes, total := uint256.NewInt(0), uint256.NewInt(1), uint256.NewInt(561)
+	vaultV2 := func(recvShares, sendShares, sendAssets *uint256.Int) PoolState {
 		return PoolState{MaxDeposit: no, CanReceiveShares: recvShares, CanSendShares: sendShares, CanSendAssets: sendAssets}
 	}
 	ignoreZero := VaultCfg{IgnoreZeroMaxDeposit: true}
 	for name, tc := range map[string]struct {
 		s    PoolState
 		cfg  VaultCfg
-		want *big.Int
+		want *uint256.Int
 	}{
 		"read failed":         {PoolState{}, VaultCfg{}, total},
 		"closed":              {PoolState{MaxDeposit: no}, VaultCfg{}, no}, // e.g. Aave stata over its supply cap
@@ -60,8 +61,8 @@ func TestResolveMaxDeposit(t *testing.T) {
 		"gated share send":    {vaultV2(yes, no, yes), VaultCfg{}, no},
 		"half read":           {vaultV2(yes, yes, nil), VaultCfg{}, no},
 		"ignore zero":         {PoolState{MaxDeposit: no}, ignoreZero, total},
-		"bounded":             {PoolState{MaxDeposit: big.NewInt(7)}, ignoreZero, big.NewInt(7)},
-		"no limit":            {PoolState{MaxDeposit: new(big.Int).Lsh(big.NewInt(1), 200)}, VaultCfg{}, nil},
+		"bounded":             {PoolState{MaxDeposit: uint256.NewInt(7)}, ignoreZero, uint256.NewInt(7)},
+		"no limit":            {PoolState{MaxDeposit: new(uint256.Int).Lsh(uint256.NewInt(1), 200)}, VaultCfg{}, nil},
 	} {
 		tc.s.TotalAssets = total
 		tc.s.ResolveMaxDeposit(tc.cfg)

@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
@@ -14,12 +13,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	StaticExtra
 	Extra
 	reserves        [2]*uint256.Int
@@ -39,25 +37,21 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:             sim,
 		collateralValue: uint256.NewInt(0),
-		reserves:        [2]*uint256.Int{big256.New(entityPool.Reserves[0]), big256.New(entityPool.Reserves[1])},
+		reserves:        [2]*uint256.Int{sim.Info.Reserves[0].Clone(), sim.Info.Reserves[1].Clone()},
 		StaticExtra:     staticExtra,
 		Extra:           extra,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if p.Pause != 1 {
 		return nil, shared.ErrSwapIsPaused
 	}
@@ -68,25 +62,21 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, shared.ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, shared.ErrInvalidAmountIn
-	}
+	amountIn := tokenAmountIn.Amount
 
-	_, amountOut, swapInfo, err := p.swap(true, indexIn == 0, amountIn)
+	_, amountOut, swapInfo, err := p.swap(true, indexIn == 0, &amountIn)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: p.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: p.Info.Tokens[indexOut], Amount: *amountOut},
 		Gas:            DefaultGas,
 		SwapInfo:       swapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if p.Pause != 1 {
 		return nil, shared.ErrSwapIsPaused
 	}
@@ -97,19 +87,15 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, shared.ErrInvalidToken
 	}
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, shared.ErrInvalidAmountOut
-	}
+	amountOut := tokenAmountOut.Amount
 
-	amountIn, _, swapInfo, err := p.swap(false, indexIn == 0, amountOut)
+	amountIn, _, swapInfo, err := p.swap(false, indexIn == 0, &amountOut)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: p.Info.Tokens[indexIn], Amount: *amountIn},
 		Gas:           DefaultGas,
 		SwapInfo:      swapInfo,
 	}, nil
@@ -262,7 +248,7 @@ func (p *PoolSimulator) updateAndCheckSolvency(
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.reserves = [2]*uint256.Int(lo.Map(p.reserves[:], func(r *uint256.Int, _ int) *uint256.Int {
 		return r.Clone()
@@ -282,7 +268,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(*shared.SwapInfo)
 	if !ok {
 		return
@@ -309,7 +295,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	withdrawAmt, borrowAmt := swapInfo.WithdrawAmount, swapInfo.BorrowAmount
 	buyVault := p.Vaults[to]
 	buyVault.IsControllerEnabled = swapInfo.IsBuyVaultControlled
-	buyVault.Cash = shared.SubTill0(buyVault.Cash, uint256.MustFromBig(params.TokenAmountOut.Amount))
+	buyVault.Cash = shared.SubTill0(buyVault.Cash, &params.TokenAmountOut.Amount)
 	buyVault.Debt = new(uint256.Int).Add(buyVault.Debt, borrowAmt)
 	buyVault.MaxWithdraw = shared.SubTill0(buyVault.MaxWithdraw, withdrawAmt)
 	buyVault.TotalBorrows = new(uint256.Int).Add(buyVault.TotalBorrows, borrowAmt)

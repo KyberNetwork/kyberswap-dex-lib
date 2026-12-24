@@ -1,7 +1,7 @@
 package wcm
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 )
 
 type Gas struct {
@@ -10,8 +10,8 @@ type Gas struct {
 }
 
 type OrderBookLevel struct {
-	Price    *big.Int `json:"price"`
-	Quantity *big.Int `json:"quantity"`
+	Price    *uint256.Int `json:"price"`
+	Quantity *uint256.Int `json:"quantity"`
 }
 
 type OrderBook struct {
@@ -26,19 +26,19 @@ type StaticExtra struct {
 }
 
 type Extra struct {
-	OrderBook          OrderBook `json:"orderBook"`
-	MinOrderQuantity   *big.Int  `json:"minOrderQuantity"`
-	TakerFeeMultiplier *big.Int  `json:"takerFeeMultiplier"`
-	FromMaxFee         *big.Int  `json:"fromMaxFee"`
-	ToMaxFee           *big.Int  `json:"toMaxFee"`
-	IsHalted           bool      `json:"isHalted"`
+	OrderBook          OrderBook    `json:"orderBook"`
+	MinOrderQuantity   *uint256.Int `json:"minOrderQuantity"`
+	TakerFeeMultiplier *uint256.Int `json:"takerFeeMultiplier"`
+	FromMaxFee         *uint256.Int `json:"fromMaxFee"`
+	ToMaxFee           *uint256.Int `json:"toMaxFee"`
+	IsHalted           bool         `json:"isHalted"`
 }
 
 type SwapInfo struct {
-	IsBuy          bool     `json:"isBuy"`
-	ExecutedLevels int      `json:"executedLevels"`
-	GrossBase      *big.Int `json:"grossBase"`
-	GrossQuote     *big.Int `json:"grossQuote"`
+	IsBuy          bool         `json:"isBuy"`
+	ExecutedLevels int          `json:"executedLevels"`
+	GrossBase      *uint256.Int `json:"grossBase"`
+	GrossQuote     *uint256.Int `json:"grossQuote"`
 }
 
 type Metadata struct {
