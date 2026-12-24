@@ -355,8 +355,8 @@ func Test_Quoter(t *testing.T) {
 	poolKey := uniswapv4.PoolKey{
 		Currency0:   common.HexToAddress(token0),
 		Currency1:   common.HexToAddress(token1),
-		Fee:         big.NewInt(0),
-		TickSpacing: big.NewInt(5),
+		Fee:         0,
+		TickSpacing: 5,
 		Hooks:       common.HexToAddress("0x000052423c1db6b7ff8641b85a7eefc7b2791888"),
 	}
 	blockNumber := new(big.Int).SetUint64(p.BlockNumber)

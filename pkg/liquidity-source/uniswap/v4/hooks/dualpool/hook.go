@@ -2,7 +2,6 @@ package dualpool
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -54,8 +53,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	key := uniswapv4.PoolKey{
 		Currency0:   currency(p.Tokens[0].Address, staticExtra.IsNative[0]),
 		Currency1:   currency(p.Tokens[1].Address, staticExtra.IsNative[1]),
-		Fee:         big.NewInt(int64(staticExtra.Fee)),
-		TickSpacing: big.NewInt(int64(staticExtra.TickSpacing)),
+		Fee:         staticExtra.Fee,
+		TickSpacing: staticExtra.TickSpacing,
 		Hooks:       staticExtra.HooksAddress,
 	}
 	poolID := common.HexToHash(p.Address)
@@ -93,17 +92,17 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 
 	extra := Extra{
 		Live:         live,
-		Balance0:     uint256.MustFromBig(balances.Token0),
-		Balance1:     uint256.MustFromBig(balances.Token1),
-		SqrtPriceX96: uint256.MustFromBig(slot0.SqrtPriceX96),
-		Tick:         int32(slot0.Tick.Int64()),
-		ProtocolFee:  uint32(slot0.ProtocolFee.Uint64()),
-		LpFee:        uint32(slot0.LpFee.Uint64()),
+		Balance0:     balances.Token0,
+		Balance1:     balances.Token1,
+		SqrtPriceX96: slot0.SqrtPriceX96,
+		Tick:         slot0.Tick,
+		ProtocolFee:  slot0.ProtocolFee,
+		LpFee:        slot0.LpFee,
 		Buckets:      make([]Bucket, 0, len(distribution)),
 	}
 	for _, d := range distribution {
 		extra.Buckets = append(extra.Buckets, Bucket{
-			TickLower: int32(d.TickLower.Int64()), TickUpper: int32(d.TickUpper.Int64()), WeightBps: d.WeightBps,
+			TickLower: d.TickLower, TickUpper: d.TickUpper, WeightBps: d.WeightBps,
 		})
 	}
 	h.state = extra
@@ -166,16 +165,12 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 // gives AmountSpecified out, and takes the whole swap off the pool.
 func (h *Hook) calcIn(params *uniswapv4.BeforeSwapParams,
 	swap func(amountIn *uint256.Int) (*swapResult, error)) (*uniswapv4.BeforeSwapResult, error) {
-	calcAmountOut := func(amountInBI *big.Int) (*big.Int, error) {
-		var amountIn uint256.Int
-		if amountIn.SetFromBig(amountInBI) {
-			return nil, uniswapv4.ErrInvalidAmountIn
-		}
-		res, err := swap(&amountIn)
+	calcAmountOut := func(amountIn *uint256.Int) (*uint256.Int, error) {
+		res, err := swap(amountIn.Clone()) // MinAmountIn reuses amountIn
 		if err != nil {
 			return nil, err
 		}
-		return res.amountOut.ToBig(), nil
+		return res.amountOut, nil
 	}
 	// spot price guess: token1 per token0 = (sqrtPriceX96 / 2^96)^2
 	var guess, price uint256.Int
@@ -185,13 +180,11 @@ func (h *Hook) calcIn(params *uniswapv4.BeforeSwapParams,
 	} else {
 		big256.MulDivUp(&guess, params.AmountSpecified, &price, q192)
 	}
-	amountInBI, err := uniswapv4.MinAmountIn(big256.ToBig(params.AmountSpecified), big256.ToBig(&guess), calcAmountOut)
+	amountIn, err := uniswapv4.MinAmountIn(params.AmountSpecified, &guess, calcAmountOut)
 	if err != nil {
 		return nil, err
 	}
-	var amountIn uint256.Int
-	amountIn.SetFromBig(amountInBI)
-	res, err := swap(&amountIn)
+	res, err := swap(amountIn)
 	if err != nil {
 		return nil, err
 	}

@@ -3,7 +3,6 @@ package uniswapv4
 import (
 	"fmt"
 	"maps"
-	"math/big"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -117,8 +116,13 @@ func newPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID, stale
 	entityPool.Reserves = slices.Clone(entityPool.Reserves)
 	for i, isNative := range staticExtra.IsNative {
 		if isNative && i < len(entityPool.Reserves) {
-			if amount, ok := new(big.Int).SetString(entityPool.Reserves[i], 10); ok {
-				entityPool.Reserves[i] = valueobject.UnwrapNativeAmount(chainID, amount).String()
+			if amount, err := big256.NewUint256(entityPool.Reserves[i]); err == nil {
+				if chainID == valueobject.ChainIDArc {
+					if _, overflow := amount.MulOverflow(amount, arcNativeScale); overflow {
+						amount.Set(big256.UMax)
+					}
+				}
+				entityPool.Reserves[i] = amount.Dec()
 			}
 		}
 	}
@@ -687,7 +691,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	p.PoolSimulator.UpdateState(params)
 	if provider, ok := p.hook.(HookPoolStateProvider); ok {
 		state := provider.PoolState()
-		p.Info.Reserves = []uint256.Int{*uint256.MustFromBig(state.Reserves[0]), *uint256.MustFromBig(state.Reserves[1])}
+		p.Info.Reserves = []uint256.Int{state.Reserves[0], state.Reserves[1]}
 		p.V3Pool.SqrtRatioX96.Set(&state.SqrtPriceX96)
 		p.V3Pool.Liquidity.Set(&state.Liquidity)
 		p.V3Pool.TickCurrent = state.Tick

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
@@ -25,7 +26,7 @@ var lens = ephemeral.MustLoad("V4Lens", lensJSON)
 type lensSnapshot struct {
 	block     uint64
 	tick      int
-	liquidity *big.Int
+	liquidity *uint256.Int
 	ticks     []Tick
 }
 
@@ -47,7 +48,7 @@ func (t *PoolTracker) snapshot(ctx context.Context, p entity.Pool, block *big.In
 	if err := pool.Check(); err != nil {
 		return nil, fmt.Errorf("lens snapshot of %s at block %d: %w", p.Address, pool.Block, err)
 	}
-	s := lensSnapshot{block: pool.Block, tick: pool.Tick, liquidity: pool.Liquidity.ToBig(),
+	s := lensSnapshot{block: pool.Block, tick: pool.Tick, liquidity: pool.Liquidity,
 		ticks: make([]Tick, len(pool.Ticks))}
 	for i, tk := range pool.Ticks {
 		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}

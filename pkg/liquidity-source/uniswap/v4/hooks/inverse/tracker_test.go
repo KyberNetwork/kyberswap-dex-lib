@@ -148,20 +148,20 @@ func TestTrackPinnedSnapshot(t *testing.T) {
 						}
 						result = []any{address}
 					case "getSlot0":
-						result = []any{s.SqrtPriceX96.ToBig(), n(int64(s.Tick)), n(int64(s.ProtocolFee)), n(3000)}
+						result = []any{s.SqrtPriceX96.ToBig(), big.NewInt(int64(s.Tick)), big.NewInt(int64(s.ProtocolFee)), big.NewInt(3000)}
 					case "getPositionInfo":
-						result = []any{s.Liquidity.ToBig(), n(0), n(0)}
+						result = []any{s.Liquidity.ToBig(), big.NewInt(0), big.NewInt(0)}
 						if tt.feeWrap {
-							result[2] = sub(new(big.Int).Lsh(n(1), 256), n(5))
+							result[2] = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(5))
 						}
 					case "getFeeGrowthInside":
-						result = []any{n(0), n(0)}
+						result = []any{big.NewInt(0), big.NewInt(0)}
 						if tt.zeroLiquidity {
 							// Nonzero historical growth still produces zero fees when L == 0.
-							result = []any{new(big.Int).Set(q128), new(big.Int).Set(q128)}
+							result = []any{q128.ToBig(), q128.ToBig()}
 						}
 						if tt.feeWrap {
-							result[1] = sub(up(s.Fees1.ToBig(), q128, s.Liquidity.ToBig()), n(5))
+							result[1] = new(big.Int).Sub(up(&s.Fees1, q128, &s.Liquidity).ToBig(), big.NewInt(5))
 						}
 					case "indexRay", "workingIndexRay":
 						result = []any{s.Index.ToBig()}
@@ -170,7 +170,7 @@ func TestTrackPinnedSnapshot(t *testing.T) {
 					case "nativeBalance":
 						result = []any{s.NativeInverse.ToBig()}
 					case "prepaidNominal", "prepaidShares", "protocolFeesAccrued":
-						result = []any{n(0)}
+						result = []any{big.NewInt(0)}
 					case "market":
 						result = []any{hook}
 					case "balanceOf":
@@ -182,12 +182,12 @@ func TestTrackPinnedSnapshot(t *testing.T) {
 					results[i], e = m.Outputs.Pack(result...)
 					require.NoError(t, e)
 				}
-				packed, e := multi.Methods["aggregate"].Outputs.Pack(n(1), results)
+				packed, e := multi.Methods["aggregate"].Outputs.Pack(big.NewInt(1), results)
 				require.NoError(t, e)
 				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":"%s"}`, request.ID, hexutil.Encode(packed))
 			}))
 			defer server.Close()
-			p := &uniswapv4.HookParam{Cfg: &uniswapv4.Config{ChainID: 4663}, RpcClient: ethrpc.New(server.URL).SetMulticallContract(common.HexToAddress("0xca11")), HookAddress: hook, BlockNumber: n(1), Pool: &entity.Pool{Address: poolID.Hex(), Tokens: []*entity.PoolToken{{Address: hexutil.Encode(token[:]), Decimals: 18}, {Address: hexutil.Encode(quoteAddress[:]), Decimals: 18}}, StaticExtra: fmt.Sprintf(`{"fee":3000,"tS":60,"hooks":"%s"}`, hook)}}
+			p := &uniswapv4.HookParam{Cfg: &uniswapv4.Config{ChainID: 4663}, RpcClient: ethrpc.New(server.URL).SetMulticallContract(common.HexToAddress("0xca11")), HookAddress: hook, BlockNumber: big.NewInt(1), Pool: &entity.Pool{Address: poolID.Hex(), Tokens: []*entity.PoolToken{{Address: hexutil.Encode(token[:]), Decimals: 18}, {Address: hexutil.Encode(quoteAddress[:]), Decimals: 18}}, StaticExtra: fmt.Sprintf(`{"fee":3000,"tS":60,"hooks":"%s"}`, hook)}}
 			if tt.override {
 				p.Overrides = map[common.Address]gethclient.OverrideAccount{hook: {Code: []byte{0}}}
 			}
@@ -229,7 +229,7 @@ func TestTrackPinnedSnapshot(t *testing.T) {
 
 func TestTrackRejectsUnpinnedState(t *testing.T) {
 	h := newHook(Extra{})
-	for _, p := range []*uniswapv4.HookParam{nil, {}, {BlockNumber: n(0)}, {Cfg: &uniswapv4.Config{ChainID: 1}}} {
+	for _, p := range []*uniswapv4.HookParam{nil, {}, {BlockNumber: big.NewInt(0)}, {Cfg: &uniswapv4.Config{ChainID: 1}}} {
 		_, err := h.Track(context.Background(), p)
 		require.ErrorIs(t, err, ErrState)
 		require.Equal(t, Extra{}, h.State)

@@ -15,7 +15,6 @@ package ponsv2
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -103,9 +102,9 @@ func (e *Extra) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Befor
 		if e.FeeBps >= basisPoints {
 			return nil, uniswapv4.ErrInvalidFee
 		}
-		specified := big256.ToBig(params.AmountSpecified)
-		gross := uniswapv4.GrossBeforeFee(specified, big.NewInt(e.FeeBps), big.NewInt(basisPoints))
-		delta = big256.FromBig(gross.Sub(gross, specified))
+		gross := uniswapv4.GrossBeforeFee(params.AmountSpecified, uint256.NewInt(uint64(e.FeeBps)),
+			uint256.NewInt(basisPoints))
+		delta = gross.Sub(gross, params.AmountSpecified)
 	}
 	return &uniswapv4.BeforeSwapResult{DeltaSpecified: delta, DeltaUnspecified: new(uint256.Int)}, nil
 }

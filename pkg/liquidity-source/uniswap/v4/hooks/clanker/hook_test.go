@@ -272,7 +272,7 @@ func TestDynamicFeeHook_QuoteLeavesStateUntouched(t *testing.T) {
 		Pool:      &p,
 		HookExtra: uniswapv4.HookExtra(extra.HookExtra),
 	}).(*DynamicFeeHook)
-	fVars, protocolFee, lpFee := *h.PoolFVars, new(big.Int).Set(h.ProtocolFee), h.poolSim.V3Pool.Fee
+	fVars, protocolFee, lpFee := *h.PoolFVars, h.ProtocolFee.Clone(), h.poolSim.V3Pool.Fee
 
 	params := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: uint256.NewInt(1e18)}
 	res, err := h.BeforeSwap(params)

@@ -78,7 +78,7 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 		}
 		amount := pool.TokenAmount{Token: in, Amount: v.Input.ToBig()}
 		before := newHook(s).PoolState()
-		_, e := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: in, Amount: new(big.Int).Lsh(n(1), 128)}, out, nil)
+		_, e := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: in, Amount: new(big.Int).Lsh(big.NewInt(1), 128)}, out, nil)
 		require.Error(t, e)
 		result, e := testutil.CalcAmountOutNative(sim, amount, out, nil)
 		require.NoError(t, e)
@@ -87,7 +87,7 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 		require.Equal(t, before.Liquidity, sim.V3Pool.Liquidity)
 		require.Equal(t, before.Tick, sim.V3Pool.TickCurrent)
 		for j := range before.Reserves {
-			require.Zero(t, before.Reserves[j].Cmp(sim.Info.Reserves[j].ToBig()))
+			require.Zero(t, before.Reserves[j].Cmp(&sim.Info.Reserves[j]))
 		}
 		require.Equal(t, v.Output.Dec(), result.TokenAmountOut.Amount.String())
 		// CalcAmountIn reverses exact-in, so the vector's output needs at most its input
@@ -103,7 +103,7 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 		require.Equal(t, expected.Liquidity, sim.V3Pool.Liquidity)
 		require.Equal(t, expected.Tick, sim.V3Pool.TickCurrent)
 		for j := range expected.Reserves {
-			require.Zero(t, expected.Reserves[j].Cmp(sim.Info.Reserves[j].ToBig()))
+			require.Zero(t, expected.Reserves[j].Cmp(&sim.Info.Reserves[j]))
 		}
 	}
 	require.Equal(t, initial.SqrtPriceX96, original.V3Pool.SqrtRatioX96)

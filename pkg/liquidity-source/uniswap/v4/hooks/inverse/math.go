@@ -2,10 +2,11 @@ package inverse
 
 import (
 	"errors"
-	"math/big"
 
 	v3utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var (
@@ -13,14 +14,14 @@ var (
 	ErrBounds        = errors.New("inverse: trade outside contract bounds")
 	ErrRounding      = errors.New("inverse: native rounding or custody limit")
 	ErrController    = errors.New("inverse: unsupported protocol fee controller")
-	ray              = new(big.Int).Exp(big.NewInt(10), big.NewInt(27), nil)
-	maxDelta         = sub(new(big.Int).Lsh(big.NewInt(1), 127), big.NewInt(1))
-	maxReserve       = sub(new(big.Int).Lsh(big.NewInt(1), 112), big.NewInt(1))
-	q128             = new(big.Int).Lsh(big.NewInt(1), 128)
-	q192             = new(big.Int).Lsh(big.NewInt(1), 192)
-	maxInitialShares = new(big.Int).Exp(n(10), n(30), nil)
-	maxRelativePrice = new(big.Int).Exp(n(10), n(36), nil)
-	maxIndex         = new(big.Int).Exp(n(10), n(45), nil)
+	ray              = big256.TenPow(27)
+	maxDelta         = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(big256.U1, 127), 1)
+	maxReserve       = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(big256.U1, 112), 1)
+	q128             = new(uint256.Int).Lsh(big256.U1, 128)
+	q192             = new(uint256.Int).Lsh(big256.U1, 192)
+	maxInitialShares = big256.TenPow(30)
+	maxRelativePrice = big256.TenPow(36)
+	maxIndex         = big256.TenPow(45)
 	lowerSqrt        = sqrtTick(minTick)
 	upperSqrt        = sqrtTick(maxTick)
 )
@@ -28,55 +29,62 @@ var (
 const minTick = -887220
 const maxTick = 887220
 
-// Arbitrary-width intermediates implement Solidity FullMath (512-bit products),
-// with explicit EVM result bounds below. Helpers never mutate their arguments.
-func n(x int64) *big.Int                   { return big.NewInt(x) }
-func add(a, b *big.Int) *big.Int           { return new(big.Int).Add(a, b) }
-func sub(a, b *big.Int) *big.Int           { return new(big.Int).Sub(a, b) }
-func mul(a, b *big.Int) *big.Int           { return new(big.Int).Mul(a, b) }
-func div(a, b *big.Int) *big.Int           { return new(big.Int).Quo(a, b) }
-func md(a, b, c *big.Int) *big.Int         { return div(mul(a, b), c) }
-func up(a, b, c *big.Int) *big.Int         { return div(add(mul(a, b), sub(c, n(1))), c) }
-func absdiff(a, b *big.Int) *big.Int       { return new(big.Int).Abs(sub(a, b)) }
-func u(a *big.Int) *uint256.Int            { return uint256.MustFromBig(a) }
-func positiveBound(a, limit *big.Int) bool { return a.Sign() > 0 && a.Cmp(limit) <= 0 }
+// md and up are Solidity FullMath (512-bit products) with explicit EVM result bounds below. add, sub and
+// mul are used only where the operand bounds keep the result in [0, 2^256). Helpers never mutate arguments.
+func n(x int64) *uint256.Int             { return uint256.NewInt(uint64(x)) }
+func add(a, b *uint256.Int) *uint256.Int { return new(uint256.Int).Add(a, b) }
+func sub(a, b *uint256.Int) *uint256.Int { return new(uint256.Int).Sub(a, b) }
+func mul(a, b *uint256.Int) *uint256.Int { return new(uint256.Int).Mul(a, b) }
+func div(a, b *uint256.Int) *uint256.Int { return new(uint256.Int).Div(a, b) }
+func md(a, b, c *uint256.Int) *uint256.Int {
+	return big256.MulDivDown(new(uint256.Int), a, b, c)
+}
+func up(a, b, c *uint256.Int) *uint256.Int {
+	return big256.MulDivUp(new(uint256.Int), a, b, c)
+}
+func absdiff(a, b *uint256.Int) *uint256.Int {
+	if a.Lt(b) {
+		return sub(b, a)
+	}
+	return sub(a, b)
+}
+func positiveBound(a, limit *uint256.Int) bool { return !a.IsZero() && !a.Gt(limit) }
 
 func (s Extra) validate() error {
 	if s.Version != 1 || !s.Live || s.BlockNumber == 0 || s.ProtocolFee&0xfff > 1000 || s.ProtocolFee>>12 > 1000 {
 		return ErrState
 	}
-	if s.InitialShares.CmpUint64(1e18) < 0 || s.InitialShares.ToBig().Cmp(maxInitialShares) > 0 ||
-		s.InitialQuote.CmpUint64(1e12) < 0 || !positiveBound(s.InitialQuote.ToBig(), maxReserve) || s.InitialQuote.Cmp(&s.InitialShares) >= 0 {
+	if s.InitialShares.CmpUint64(1e18) < 0 || s.InitialShares.Gt(maxInitialShares) ||
+		s.InitialQuote.CmpUint64(1e12) < 0 || !positiveBound(&s.InitialQuote, maxReserve) || s.InitialQuote.Cmp(&s.InitialShares) >= 0 {
 		return ErrState
 	}
-	if s.ReserveShares.CmpUint64(1e9) < 0 || s.ReserveShares.Cmp(&s.InitialShares) > 0 || !positiveBound(s.ReserveQuote.ToBig(), maxReserve) ||
-		s.Index.ToBig().Cmp(ray) < 0 || !positiveBound(s.Index.ToBig(), maxIndex) ||
-		s.Index.ToBig().Cmp(md(maxDelta, ray, s.InitialShares.ToBig())) > 0 || s.CustodiedShares.Cmp(&s.ReserveShares) < 0 || s.CustodiedShares.Cmp(&s.InitialShares) > 0 ||
-		!positiveBound(s.Liquidity.ToBig(), maxDelta) || s.Tick < minTick || s.Tick >= maxTick {
+	if s.ReserveShares.CmpUint64(1e9) < 0 || s.ReserveShares.Gt(&s.InitialShares) || !positiveBound(&s.ReserveQuote, maxReserve) ||
+		s.Index.Lt(ray) || !positiveBound(&s.Index, maxIndex) ||
+		s.Index.Gt(md(maxDelta, ray, &s.InitialShares)) || s.CustodiedShares.Lt(&s.ReserveShares) || s.CustodiedShares.Gt(&s.InitialShares) ||
+		!positiveBound(&s.Liquidity, maxDelta) || s.Tick < minTick || s.Tick >= maxTick {
 		return ErrState
 	}
 	for _, v := range []*uint256.Int{&s.NativeQuote, &s.HookQuote, &s.NativeInverse, &s.Fees0, &s.Fees1} {
-		if v.ToBig().Cmp(maxDelta) > 0 {
+		if v.Gt(maxDelta) {
 			return ErrState
 		}
 	}
-	if s.RoundingQuote.ToBig().Cmp(maxReserve) > 0 || s.Sequence == (uint256.Int{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}) {
+	if s.RoundingQuote.Gt(maxReserve) || s.Sequence == (uint256.Int{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}) {
 		return ErrState
 	}
-	lo, hi := lowerSqrt, upperSqrt
-	if s.SqrtPriceX96.ToBig().Cmp(lo) <= 0 || s.SqrtPriceX96.ToBig().Cmp(hi) >= 0 ||
-		s.NativeInverse.ToBig().Cmp(md(s.CustodiedShares.ToBig(), s.Index.ToBig(), ray)) > 0 ||
-		add(s.HookQuote.ToBig(), s.NativeQuote.ToBig()).Cmp(add(s.ReserveQuote.ToBig(), s.RoundingQuote.ToBig())) < 0 {
+	if !s.SqrtPriceX96.Gt(lowerSqrt) || !s.SqrtPriceX96.Lt(upperSqrt) ||
+		s.NativeInverse.Gt(md(&s.CustodiedShares, &s.Index, ray)) ||
+		add(&s.HookQuote, &s.NativeQuote).Lt(add(&s.ReserveQuote, &s.RoundingQuote)) {
 		return ErrState
 	}
 	tick, err := v3utils.GetTickAtSqrtRatioV2(&s.SqrtPriceX96)
-	if err != nil || (s.Tick != tick && (s.Tick != tick-1 || s.SqrtPriceX96.ToBig().Cmp(sqrtTick(tick)) != 0)) {
+	if err != nil || (s.Tick != tick && (s.Tick != tick-1 || !s.SqrtPriceX96.Eq(sqrtTick(tick)))) {
 		return ErrState
 	}
 	return nil
 }
 
-func quote(s Extra, zeroForOne bool, input *big.Int) (*big.Int, Extra, error) {
+func quote(s Extra, zeroForOne bool, input *uint256.Int) (*uint256.Int, Extra, error) {
 	if err := s.validate(); err != nil {
 		return nil, s, err
 	}
@@ -89,8 +97,8 @@ func quote(s Extra, zeroForOne bool, input *big.Int) (*big.Int, Extra, error) {
 		pf = s.ProtocolFee & 0xfff
 	}
 	fee := int64(pf) + 3000 - int64(pf)*3000/1_000_000
-	x, y, idx := s.ReserveShares.ToBig(), s.ReserveQuote.ToBig(), s.Index.ToBig()
-	var shares, qt *big.Int
+	x, y, idx := s.ReserveShares.Clone(), s.ReserveQuote.Clone(), s.Index.Clone()
+	var shares, qt *uint256.Int
 	refInput := input
 	rin, rout := y, x
 	if !buy {
@@ -102,7 +110,7 @@ func quote(s Extra, zeroForOne bool, input *big.Int) (*big.Int, Extra, error) {
 	}
 	effective := mul(refInput, n(1_000_000-fee))
 	output := md(effective, rout, add(mul(rin, n(1_000_000)), effective))
-	if output.Sign() == 0 {
+	if output.IsZero() {
 		return nil, s, ErrBounds
 	}
 	if buy {
@@ -115,23 +123,23 @@ func quote(s Extra, zeroForOne bool, input *big.Int) (*big.Int, Extra, error) {
 	if !buy {
 		nx, ny = sub(add(x, shares), protocolInput), sub(y, qt)
 	}
-	if nx.Cmp(n(1e9)) < 0 || nx.Cmp(s.InitialShares.ToBig()) > 0 || !positiveBound(ny, maxReserve) {
+	if nx.Lt(n(1e9)) || nx.Gt(&s.InitialShares) || !positiveBound(ny, maxReserve) {
 		return nil, s, ErrBounds
 	}
-	relative := md(ny, mul(s.InitialShares.ToBig(), ray), mul(nx, s.InitialQuote.ToBig()))
-	if relative.Cmp(n(1e18)) < 0 || relative.Cmp(maxRelativePrice) > 0 {
+	relative := md(ny, mul(&s.InitialShares, ray), mul(nx, &s.InitialQuote))
+	if relative.Lt(n(1e18)) || relative.Gt(maxRelativePrice) {
 		return nil, s, ErrBounds
 	}
 	ni := md(relative, relative, ray)
-	if ni.Cmp(ray) < 0 || ni.Cmp(maxIndex) > 0 || ni.Cmp(md(maxDelta, ray, s.InitialShares.ToBig())) > 0 ||
-		(buy && ni.Cmp(idx) <= 0) || (!buy && ni.Cmp(idx) >= 0) {
+	if ni.Lt(ray) || ni.Gt(maxIndex) || ni.Gt(md(maxDelta, ray, &s.InitialShares)) ||
+		(buy && !ni.Gt(idx)) || (!buy && !ni.Lt(idx)) {
 		return nil, s, ErrBounds
 	}
 	nativeIn, out := sub(input, n(1)), md(shares, ni, ray)
 	if !buy {
 		nativeIn, out = md(shares, ni, ray), qt
 	}
-	if nativeIn.Sign() <= 0 || nativeIn.Cmp(input) >= 0 || !positiveBound(out, maxDelta) {
+	if nativeIn.IsZero() || !nativeIn.Lt(input) || !positiveBound(out, maxDelta) {
 		return nil, s, ErrBounds
 	}
 	vs, vq := mul(x, n(1_000_000-fee)), mul(y, n(1_000_000-fee))
@@ -146,21 +154,21 @@ func quote(s Extra, zeroForOne bool, input *big.Int) (*big.Int, Extra, error) {
 		return nil, s, ErrBounds
 	}
 	// Remove the previous full-range position, including collectable LP fees.
-	recovered0, recovered1, err := positionAmounts(s.SqrtPriceX96.ToBig(), s.Liquidity.ToBig(), false)
+	recovered0, recovered1, err := positionAmounts(&s.SqrtPriceX96, &s.Liquidity, false)
 	if err != nil {
 		return nil, s, err
 	}
-	recovered0 = add(recovered0, s.Fees0.ToBig())
-	recovered1 = add(recovered1, s.Fees1.ToBig())
+	recovered0 = add(recovered0, &s.Fees0)
+	recovered1 = add(recovered1, &s.Fees1)
 	recoveredInv, recoveredQuote := recovered0, recovered1
 	if !s.Inverse0 {
 		recoveredInv, recoveredQuote = recovered1, recovered0
 	}
-	if recovered0.Cmp(maxDelta) > 0 || recovered1.Cmp(maxDelta) > 0 {
+	if recovered0.Gt(maxDelta) || recovered1.Gt(maxDelta) {
 		return nil, s, ErrRounding
 	}
-	loss := sub(s.NativeQuote.ToBig(), recoveredQuote)
-	if loss.Sign() < 0 || loss.Cmp(n(32)) > 0 || loss.Cmp(s.RoundingQuote.ToBig()) > 0 || recoveredInv.Cmp(s.NativeInverse.ToBig()) > 0 {
+	loss, negative := new(uint256.Int).SubOverflow(&s.NativeQuote, recoveredQuote)
+	if negative || loss.GtUint64(32) || loss.Gt(&s.RoundingQuote) || recoveredInv.Gt(&s.NativeInverse) {
 		return nil, s, ErrRounding
 	}
 	// Re-denominate idle custody and install the next full-range position.
@@ -168,7 +176,7 @@ func quote(s Extra, zeroForOne bool, input *big.Int) (*big.Int, Extra, error) {
 	if err != nil {
 		return nil, s, err
 	}
-	liq := new(big.Int).Sqrt(mul(vi, vq))
+	liq := new(uint256.Int).Sqrt(mul(vi, vq))
 	d0, d1, err := positionAmounts(start, liq, true)
 	if err != nil {
 		return nil, s, err
@@ -177,17 +185,17 @@ func quote(s Extra, zeroForOne bool, input *big.Int) (*big.Int, Extra, error) {
 	if !s.Inverse0 {
 		depositInv, depositQuote = d1, d0
 	}
-	hookQuote := sub(add(s.HookQuote.ToBig(), recoveredQuote), depositQuote)
-	if hookQuote.Sign() < 0 || depositInv.Cmp(md(s.CustodiedShares.ToBig(), ni, ray)) > 0 || !positiveBound(d0, maxDelta) || !positiveBound(d1, maxDelta) {
+	hookQuote, negative := new(uint256.Int).SubOverflow(add(&s.HookQuote, recoveredQuote), depositQuote)
+	if negative || depositInv.Gt(md(&s.CustodiedShares, ni, ray)) || !positiveBound(d0, maxDelta) || !positiveBound(d1, maxDelta) {
 		return nil, s, ErrRounding
 	}
-	tick, err := v3utils.GetTickAtSqrtRatioV2(u(start))
+	tick, err := v3utils.GetTickAtSqrtRatioV2(start)
 	if err != nil {
 		return nil, s, err
 	}
-	if start.Cmp(s.SqrtPriceX96.ToBig()) == 0 {
+	if start.Eq(&s.SqrtPriceX96) {
 		tick = s.Tick
-	} else if start.Cmp(s.SqrtPriceX96.ToBig()) < 0 && tick%15360 == 0 && start.Cmp(sqrtTick(tick)) == 0 {
+	} else if start.Lt(&s.SqrtPriceX96) && tick%15360 == 0 && start.Eq(sqrtTick(tick)) {
 		tick--
 	}
 	end, nt, nativeOut, proto, lpFees, err := nativeSwap(start, tick, liq, nativeIn, zeroForOne, fee, int64(pf))
@@ -198,117 +206,120 @@ func quote(s Extra, zeroForOne bool, input *big.Int) (*big.Int, Extra, error) {
 	if buy {
 		bound = add(add(up(n(32), vi, vq), up(n(32), ni, ray)), n(32))
 	}
-	if !positiveBound(nativeOut, maxDelta) || absdiff(nativeOut, out).Cmp(bound) > 0 {
+	if !positiveBound(nativeOut, maxDelta) || absdiff(nativeOut, out).Gt(bound) {
 		return nil, s, ErrRounding
 	}
 	down := buy == s.Inverse0
-	if (down && end.Cmp(s.SqrtPriceX96.ToBig()) >= 0) || (!down && end.Cmp(s.SqrtPriceX96.ToBig()) <= 0) {
+	if (down && !end.Lt(&s.SqrtPriceX96)) || (!down && !end.Gt(&s.SqrtPriceX96)) {
 		return nil, s, ErrBounds
 	}
 	expected := md(md(ny, ray, nx), ray, ni)
 	actual := md(end, mul(end, ray), q192)
 	if !s.Inverse0 {
-		if actual.Sign() == 0 {
+		if actual.IsZero() {
 			return nil, s, ErrBounds
 		}
 		actual = md(ray, ray, actual)
 	}
-	if absdiff(actual, expected).Cmp(add(div(expected, n(10_000_000)), n(2))) > 0 {
+	if absdiff(actual, expected).Gt(add(div(expected, n(10_000_000)), n(2))) {
 		return nil, s, ErrRounding
 	}
-	custody := s.CustodiedShares.ToBig()
+	custody := s.CustodiedShares.Clone()
 	nativeQuote, nativeInv := depositQuote, depositInv
+	var short bool // a balance below went negative: ErrRounding, in the final check
 	if buy {
-		if proto.Cmp(protocolInput) > 0 {
+		if proto.Gt(protocolInput) {
 			return nil, s, ErrRounding
 		}
 		custody = sub(custody, shares)
 		nativeQuote = add(nativeQuote, sub(nativeIn, proto))
-		nativeInv = sub(nativeInv, nativeOut)
+		nativeInv, short = new(uint256.Int).SubOverflow(nativeInv, nativeOut)
 		hookQuote = add(hookQuote, n(1))
 	} else {
-		if proto.Sign() > 0 && !s.FeeControllerSupported {
+		if !proto.IsZero() && !s.FeeControllerSupported {
 			return nil, s, ErrController
 		}
 		feeShares := up(proto, ray, ni)
-		if feeShares.Cmp(protocolInput) > 0 {
+		if feeShares.Gt(protocolInput) {
 			return nil, s, ErrRounding
 		}
 		custody = sub(add(custody, shares), feeShares)
-		nativeQuote = sub(nativeQuote, nativeOut)
+		var shortQuote, shortHook bool
+		nativeQuote, shortQuote = new(uint256.Int).SubOverflow(nativeQuote, nativeOut)
 		nativeInv = add(nativeInv, sub(nativeIn, proto))
-		hookQuote = add(hookQuote, sub(nativeOut, out))
+		hookQuote, shortHook = new(uint256.Int).SubOverflow(add(hookQuote, nativeOut), out)
+		short = shortQuote || shortHook
 	}
-	rounding := sub(s.RoundingQuote.ToBig(), loss)
-	if nativeQuote.Sign() < 0 || nativeInv.Sign() < 0 || hookQuote.Sign() < 0 || custody.Cmp(nx) < 0 ||
-		nativeInv.Cmp(md(custody, ni, ray)) > 0 || add(nativeQuote, hookQuote).Cmp(add(ny, rounding)) < 0 {
+	rounding := sub(&s.RoundingQuote, loss)
+	if short || custody.Lt(nx) ||
+		nativeInv.Gt(md(custody, ni, ray)) || add(nativeQuote, hookQuote).Lt(add(ny, rounding)) {
 		return nil, s, ErrRounding
 	}
 	next := s
-	next.ReserveShares = *u(nx)
-	next.ReserveQuote = *u(ny)
-	next.Index = *u(ni)
-	next.CustodiedShares = *u(custody)
-	next.NativeInverse = *u(nativeInv)
-	next.NativeQuote = *u(nativeQuote)
-	next.HookQuote = *u(hookQuote)
-	next.RoundingQuote = *u(rounding)
-	next.SqrtPriceX96 = *u(end)
-	next.Liquidity = *u(liq)
+	next.ReserveShares = *nx
+	next.ReserveQuote = *ny
+	next.Index = *ni
+	next.CustodiedShares = *custody
+	next.NativeInverse = *nativeInv
+	next.NativeQuote = *nativeQuote
+	next.HookQuote = *hookQuote
+	next.RoundingQuote = *rounding
+	next.SqrtPriceX96 = *end
+	next.Liquidity = *liq
 	next.Tick = nt
 	next.Sequence.AddUint64(&s.Sequence, 1)
 	next.Fees0.Clear()
 	next.Fees1.Clear()
 	if zeroForOne {
-		next.Fees0 = *u(lpFees)
+		next.Fees0 = *lpFees
 	} else {
-		next.Fees1 = *u(lpFees)
+		next.Fees1 = *lpFees
 	}
 	return out, next, nil
 }
 
-func sqrtTick(tick int) *big.Int {
+func sqrtTick(tick int) *uint256.Int {
 	var x uint256.Int
 	_ = v3utils.GetSqrtRatioAtTickV2(tick, &x)
-	return x.ToBig()
+	return &x
 }
-func sqrtPrice(inverse, quote *big.Int, inverse0 bool) (*big.Int, error) {
+func sqrtPrice(inverse, quote *uint256.Int, inverse0 bool) (*uint256.Int, error) {
 	num, den := quote, inverse
 	if !inverse0 {
 		num, den = inverse, quote
 	}
-	result := new(big.Int)
+	result := new(uint256.Int)
 	if div(num, den).BitLen() <= 64 {
 		result.Sqrt(md(num, q192, den))
 	} else {
 		result.Sqrt(md(num, q128, den))
 		result.Lsh(result, 32)
 	}
-	if result.Cmp(lowerSqrt) <= 0 || result.Cmp(upperSqrt) >= 0 {
+	if !result.Gt(lowerSqrt) || !result.Lt(upperSqrt) {
 		return nil, ErrBounds
 	}
 	return result, nil
 }
-func positionAmounts(sqrt, liq *big.Int, roundUp bool) (*big.Int, *big.Int, error) {
+func positionAmounts(sqrt, liq *uint256.Int, roundUp bool) (*uint256.Int, *uint256.Int, error) {
 	var a, b uint256.Int
-	if err := v3utils.GetAmount0DeltaV2(u(sqrt), u(upperSqrt), u(liq), roundUp, &a); err != nil {
+	if err := v3utils.GetAmount0DeltaV2(sqrt, upperSqrt, liq, roundUp, &a); err != nil {
 		return nil, nil, err
 	}
-	if err := v3utils.GetAmount1DeltaV2(u(lowerSqrt), u(sqrt), u(liq), roundUp, &b); err != nil {
+	if err := v3utils.GetAmount1DeltaV2(lowerSqrt, sqrt, liq, roundUp, &b); err != nil {
 		return nil, nil, err
 	}
-	return a.ToBig(), b.ToBig(), nil
+	return &a, &b, nil
 }
 
 // Match v4-core's bitmap-word steps, not merely the two initialized ticks.
 // Fee rounding (including protocol collection) happens at EVERY such step.
-func nativeSwap(start *big.Int, tick int, liq, input *big.Int, zero bool, fee, pf int64) (end *big.Int, endTick int, out, protocol, lpFees *big.Int, err error) {
-	end = new(big.Int).Set(start)
+func nativeSwap(start *uint256.Int, tick int, liq, input *uint256.Int, zero bool, fee, pf int64) (end *uint256.Int, endTick int, out, protocol, lpFees *uint256.Int, err error) {
+	end = start.Clone()
 	out = n(0)
 	protocol = n(0)
 	growth := n(0)
-	remaining := new(big.Int).Set(input)
-	for steps := 0; remaining.Sign() > 0; steps++ {
+	remaining := input.Clone()
+	for steps := 0; !remaining.IsZero(); steps++ {
 		if steps > 120 {
 			return nil, 0, nil, nil, nil, ErrBounds
 		}
@@ -323,18 +334,18 @@ func nativeSwap(start *big.Int, tick int, liq, input *big.Int, zero bool, fee, p
 			next = min((((compressed+1)>>8)*256+255)*60, maxTick)
 		}
 		target := sqrtTick(next)
-		sn, si, so, sf, e := computeSwapStepExactIn(u(end), u(target), u(liq), u(remaining), uint64(fee))
+		sn, si, so, sf, e := computeSwapStepExactIn(end, target, liq, remaining, uint64(fee))
 		if e != nil {
 			return nil, 0, nil, nil, nil, e
 		}
-		paid := add(si.ToBig(), sf.ToBig())
+		paid := add(si, sf)
 		remaining = sub(remaining, paid)
 		p := md(paid, n(pf), n(1_000_000))
 		protocol = add(protocol, p)
-		growth = add(growth, md(sub(sf.ToBig(), p), q128, liq))
-		out = add(out, so.ToBig())
-		end = sn.ToBig()
-		if end.Cmp(target) == 0 {
+		growth = add(growth, md(sub(sf, p), q128, liq)) // pf <= fee, so p <= sf
+		out = add(out, so)
+		end = sn.Clone()
+		if end.Eq(target) {
 			tick = next
 			if zero {
 				tick--
@@ -349,7 +360,7 @@ func nativeSwap(start *big.Int, tick int, liq, input *big.Int, zero bool, fee, p
 			}
 		}
 	}
-	if out.Sign() <= 0 {
+	if out.IsZero() {
 		return nil, 0, nil, nil, nil, ErrBounds
 	}
 	return end, tick, out, protocol, md(growth, liq, q128), nil

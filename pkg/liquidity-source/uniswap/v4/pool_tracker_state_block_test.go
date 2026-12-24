@@ -2,7 +2,6 @@ package uniswapv4
 
 import (
 	"context"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -108,9 +107,9 @@ func TestStateBlock_FollowsEveryRead(t *testing.T) {
 func TestBuildExtra_ReadBlockAloneIsNotAChange(t *testing.T) {
 	res := func(block uint64) *FetchRPCResult {
 		return &FetchRPCResult{
-			Liquidity:            big.NewInt(1e18),
+			Liquidity:            uint256.NewInt(1e18),
 			TickSpacing:          60,
-			Slot0:                Slot0Data{SqrtPriceX96: big.NewInt(1e9), Tick: big.NewInt(0)},
+			Slot0:                Slot0Data{SqrtPriceX96: uint256.NewInt(1e9), Tick: new(int32)},
 			TicksBasedStateBlock: tickspkg.TicksBasedStateBlock{StateBlock: block},
 		}
 	}
@@ -142,9 +141,9 @@ func TestBuildExtra_ReadBlockAloneIsNotAChange(t *testing.T) {
 func TestBuildExtra_OnlyTaxRatesAreAChange(t *testing.T) {
 	res := func(info *tokentax.TaxInfo) *FetchRPCResult {
 		return &FetchRPCResult{
-			Liquidity:   big.NewInt(1e18),
+			Liquidity:   uint256.NewInt(1e18),
 			TickSpacing: 60,
-			Slot0:       Slot0Data{SqrtPriceX96: big.NewInt(1e9), Tick: big.NewInt(0)},
+			Slot0:       Slot0Data{SqrtPriceX96: uint256.NewInt(1e9), Tick: new(int32)},
 			TaxInfo:     info,
 		}
 	}
@@ -194,9 +193,9 @@ func TestBuildExtra_OnlyTaxRatesAreAChange(t *testing.T) {
 func TestBuildExtra_FeeAndReservesChanges(t *testing.T) {
 	res := func(swapFee uint32, reserves entity.PoolReserves) *FetchRPCResult {
 		return &FetchRPCResult{
-			Liquidity:            big.NewInt(1e18),
+			Liquidity:            uint256.NewInt(1e18),
 			TickSpacing:          60,
-			Slot0:                Slot0Data{SqrtPriceX96: big.NewInt(1e9), Tick: big.NewInt(0)},
+			Slot0:                Slot0Data{SqrtPriceX96: uint256.NewInt(1e9), Tick: new(int32)},
 			SwapFee:              swapFee,
 			Reserves:             reserves,
 			TicksBasedStateBlock: tickspkg.TicksBasedStateBlock{StateBlock: 130},

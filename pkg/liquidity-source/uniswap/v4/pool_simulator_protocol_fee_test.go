@@ -63,8 +63,8 @@ func newProtocolFeeTestPool(t *testing.T, slot0 Slot0Data, staticFee uint32, hoo
 		{Index: -887220, LiquidityGross: l, LiquidityNet: net},
 		{Index: 887220, LiquidityGross: l, LiquidityNet: new(int256.Int).Neg(net)},
 	}
-	slot0.SqrtPriceX96, slot0.Tick = new(big.Int).Lsh(big.NewInt(1), 96), big.NewInt(0)
-	res := FetchRPCResult{Liquidity: L, Slot0: slot0, TickSpacing: 60, HookExtra: hookExtra}
+	slot0.SqrtPriceX96, slot0.Tick = new(uint256.Int).Lsh(uint256.NewInt(1), 96), new(int32)
+	res := FetchRPCResult{Liquidity: l, Slot0: slot0, TickSpacing: 60, HookExtra: hookExtra}
 	// same as fetchOnchainState
 	res.SwapFee = uint32(CalculateSwapFee(directionalProtocolFee(slot0.ProtocolFee, true), FeeAmount(slot0.LpFee)))
 
@@ -157,7 +157,7 @@ func TestPoolSimulator_HookLpFeeOverrideKeepsProtocolFee(t *testing.T) {
 
 func TestFetchRPCResult_ToExtra_ProtocolFee(t *testing.T) {
 	t.Parallel()
-	res := FetchRPCResult{Liquidity: big.NewInt(1), Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1), Tick: big.NewInt(0),
+	res := FetchRPCResult{Liquidity: uint256.NewInt(1), Slot0: Slot0Data{SqrtPriceX96: uint256.NewInt(1), Tick: new(int32),
 		LpFee: 3000}}
 
 	// protocol fee off: Extra is unchanged from before pF existed

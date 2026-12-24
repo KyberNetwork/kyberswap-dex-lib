@@ -72,8 +72,8 @@ func TestHook_Track_Live(t *testing.T) {
 	key := uniswapv4.PoolKey{
 		Currency0:   common.HexToAddress(p.Tokens[0].Address),
 		Currency1:   common.HexToAddress(p.Tokens[1].Address),
-		Fee:         big.NewInt(500),
-		TickSpacing: big.NewInt(10),
+		Fee:         500,
+		TickSpacing: 10,
 		Hooks:       common.HexToAddress("0xd1bcbcca41f3bdb6b4812652959c6df725ea2ac0"),
 	}
 	hook := hexutil.Encode(hookAddr[:])
@@ -89,8 +89,8 @@ func TestHook_Track_Live(t *testing.T) {
 	require.Equal(t, bal.Token0.String(), extra.Balance0.Dec())
 	require.Equal(t, bal.Token1.String(), extra.Balance1.Dec())
 	require.Equal(t, s0.SqrtPriceX96.String(), extra.SqrtPriceX96.Dec())
-	require.Equal(t, int32(s0.Tick.Int64()), extra.Tick)
-	require.Equal(t, uint32(s0.LpFee.Uint64()), extra.LpFee)
+	require.Equal(t, s0.Tick, extra.Tick)
+	require.Equal(t, s0.LpFee, extra.LpFee)
 
 	// Properties of the pool at any block: static 500 fee, tick matches the price,
 	// and the distribution splits the reserves into ordered ranges summing to 100%.
