@@ -123,7 +123,7 @@ func TestCloneState_IsolatesConsumption(t *testing.T) {
 	res, err := quote(t, sim, testNVDA, testUSDC, 1e8)
 	require.NoError(t, err)
 	cloned := sim.CloneState()
-	testutil.LegacySim{cloned}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testNVDA, Amount: big.NewInt(1e8)},
 		TokenAmountOut: *res.TokenAmountOut,
 	})
