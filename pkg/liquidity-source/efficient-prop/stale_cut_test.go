@@ -36,17 +36,17 @@ func staleOut(t *testing.T, sim *PoolSimulator) *big.Int {
 	return res.TokenAmountOut.Amount
 }
 
-// A quote is whole within the leniency, loses 0.5 bps a second past it, and is never cut without StaleCheck.
+// A quote is whole within the leniency, loses 0.75 bps a second past it, and is never cut without StaleCheck.
 func TestStaleCut(t *testing.T) {
 	t.Parallel()
 	full := staleOut(t, staleSim(t, 0, true))
 	assert.Equal(t, full, staleOut(t, staleSim(t, 1500*time.Millisecond, true)), "within the leniency")
 	assert.Equal(t, full, staleOut(t, staleSim(t, 6*time.Second, false)), "indexing cuts nothing")
 
-	sim := staleSim(t, 6*time.Second, true) // 4 s past the leniency: 2 bps, and the test's own run time
+	sim := staleSim(t, 6*time.Second, true) // 4 s past the leniency: 3 bps, and the test's own run time
 	cut := new(big.Int).Sub(full, staleOut(t, sim))
 	bps := func(x float64) float64 { f, _ := full.Float64(); return f * x / 1e4 }
 	got, _ := cut.Float64()
-	assert.InDelta(t, bps(2), got, bps(0.1))
+	assert.InDelta(t, bps(3), got, bps(0.1))
 	testutil.TestCalcAmountIn(t, sim, 16)
 }

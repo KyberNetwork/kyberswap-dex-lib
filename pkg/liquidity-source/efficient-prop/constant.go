@@ -37,10 +37,11 @@ const (
 	maxAge = 10 * time.Second
 
 	// staleLeniency is how long past its target block a state read through /state is quoted whole: one refresh
-	// interval (1 s) and one /state read (1 s). Past it the quote is cut linearly, 1/staleCutDiv of the output a
-	// millisecond: 0.5 bps a second, so 3.5 bps at Ethereum's oldest, about the p95 overquote one block on.
+	// interval (1 s) and one /state read (1 s). Past it the quote is cut linearly, staleCutNum/staleCutDiv of the
+	// output a millisecond: 0.75 bps a second, so 5.25 bps at Ethereum's oldest, about the p95 overquote two blocks on.
 	staleLeniency = 2 * time.Second
-	staleCutDiv   = 20_000_000
+	staleCutNum   = 3
+	staleCutDiv   = 40_000_000
 
 	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
 	refreshEvery = time.Second

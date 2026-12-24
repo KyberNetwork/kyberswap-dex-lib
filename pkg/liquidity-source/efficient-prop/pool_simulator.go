@@ -222,7 +222,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	// cut after the custody and limit checks: the chain still pays the door's full answer
 	if s.staleMs != 0 {
 		var cut, age uint256.Int
-		grossOut.Sub(&grossOut, big256.MulDivUp(&cut, &grossOut, age.SetUint64(s.staleMs), uStaleCutDiv))
+		grossOut.Sub(&grossOut, big256.MulDivUp(&cut, &grossOut, age.SetUint64(s.staleMs*staleCutNum), uStaleCutDiv))
 		if grossOut.IsZero() {
 			return nil, ladder.ErrNoQuote
 		}

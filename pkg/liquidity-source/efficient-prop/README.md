@@ -216,8 +216,8 @@ pinned to that block:
   behind the chain by more than the allowance quotes past a word's end, and one that runs ahead quotes for less time.
   With `StaleCheck` off, no age gate applies.
 - **Stale cut.** On a front read through `/state`, a quote is whole for 2 s past its state's target block (a refresh
-  interval and a `/state` read), then cut linearly by 0.5 bps a second, at most 3.5 bps on Ethereum and 3.95 on BNB
-  Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut.
+  interval and a `/state` read), then cut linearly by 0.75 bps a second, at most 5.25 bps on Ethereum and 5.93 on
+  BNB Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut.
 
 ## Refresh
 
