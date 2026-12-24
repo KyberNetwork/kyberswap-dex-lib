@@ -4,19 +4,19 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"math/big"
 	"sync"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -86,12 +86,13 @@ func (t *PoolTracker) getNewPoolState(
 	if book.Base != base || book.Quote != quote {
 		return entity.Pool{}, fmt.Errorf("elfomofi: helper returned a different pair: %s/%s", book.Base, book.Quote)
 	}
-	if book.BalanceBase == nil || book.BalanceQuote == nil || book.BalanceBase.Sign() < 0 || book.BalanceQuote.Sign() < 0 {
+	if book.BalanceBase == nil || book.BalanceQuote == nil {
 		return entity.Pool{}, fmt.Errorf("elfomofi: helper returned invalid balances")
 	}
-	if helperBlock == nil || !helperBlock.IsUint64() || helperBlock.Sign() == 0 ||
-		helperTimestamp == nil || !helperTimestamp.IsInt64() || helperTimestamp.Sign() <= 0 || resp.BlockNumber == nil ||
-		helperBlock.Cmp(resp.BlockNumber) != 0 {
+	if helperBlock == nil || !helperBlock.IsUint64() || helperBlock.IsZero() ||
+		helperTimestamp == nil || !helperTimestamp.IsUint64() || helperTimestamp.Uint64() > math.MaxInt64 ||
+		helperTimestamp.IsZero() || resp.BlockNumber == nil || !resp.BlockNumber.IsUint64() ||
+		helperBlock.Uint64() != resp.BlockNumber.Uint64() {
 		return entity.Pool{}, fmt.Errorf("elfomofi: helper returned invalid block metadata")
 	}
 
@@ -111,9 +112,9 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	p.Extra = string(extraBytes)
-	p.Reserves = []string{book.BalanceBase.String(), book.BalanceQuote.String()}
+	p.Reserves = []string{book.BalanceBase.Dec(), book.BalanceQuote.Dec()}
 	p.BlockNumber = helperBlock.Uint64()
-	p.Timestamp = helperTimestamp.Int64()
+	p.Timestamp = int64(helperTimestamp.Uint64())
 
 	return p, nil
 }
@@ -154,24 +155,24 @@ func cumulativeLevelsToOrderbook(probes []CumulativeLevel, decimalsIn, decimalsO
 		return nil, nil
 	}
 	levels := make([]orderbook.Level, 1, len(probes)+1) // zero-size sentinel
-	var previousIn, previousOut big.Int
-	bufferBI := big.NewInt(buffer)
+	var previousIn, previousOut, bufferU uint256.Int
+	bufferU.SetUint64(uint64(buffer))
 	for _, probe := range probes {
 		if probe.AmountIn == nil || probe.AmountOut == nil {
 			return nil, fmt.Errorf("elfomofi: helper returned a nil cumulative level")
 		}
-		if probe.AmountIn.Sign() <= 0 || probe.AmountOut.Sign() <= 0 {
+		if probe.AmountIn.IsZero() || probe.AmountOut.IsZero() {
 			continue
 		}
-		bufferedOut := new(big.Int).Mul(probe.AmountOut, bufferBI)
-		bufferedOut.Div(bufferedOut, bignumber.BasisPoint)
-		if probe.AmountIn.Cmp(&previousIn) <= 0 || bufferedOut.Cmp(&previousOut) <= 0 {
+		// buffer <= 10000, so the result fits.
+		var bufferedOut, deltaIn, deltaOut uint256.Int
+		big256.MulDivDown(&bufferedOut, probe.AmountOut, &bufferU, big256.UBasisPoint)
+		if !probe.AmountIn.Gt(&previousIn) || !bufferedOut.Gt(&previousOut) {
 			continue
 		}
-		deltaIn := new(big.Int).Sub(probe.AmountIn, &previousIn)
-		deltaOut := new(big.Int).Sub(bufferedOut, &previousOut)
-		inFloat, _ := deltaIn.Float64()
-		outFloat, _ := deltaOut.Float64()
+		// neither wraps: both are greater than the previous level
+		inFloat, _ := deltaIn.Sub(probe.AmountIn, &previousIn).ToBig().Float64()
+		outFloat, _ := deltaOut.Sub(&bufferedOut, &previousOut).ToBig().Float64()
 		size := inFloat / math.Pow10(int(decimalsIn))
 		price := outFloat / math.Pow10(int(decimalsOut)) / size
 		if size <= 0 || price <= 0 || math.IsInf(size, 0) || math.IsInf(price, 0) || math.IsNaN(price) {
@@ -179,7 +180,7 @@ func cumulativeLevelsToOrderbook(probes []CumulativeLevel, decimalsIn, decimalsO
 		}
 		levels = append(levels, orderbook.Level{size, price})
 		previousIn.Set(probe.AmountIn)
-		previousOut.Set(bufferedOut)
+		previousOut.Set(&bufferedOut)
 	}
 	if len(levels) == 1 {
 		return nil, nil
