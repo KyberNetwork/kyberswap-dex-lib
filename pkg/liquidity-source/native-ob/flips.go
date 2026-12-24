@@ -22,6 +22,11 @@ type pairState struct {
 	bidPos, askPos uint32
 }
 
+type pairResult struct {
+	Pair struct{ BidPos, AskPos, BidTick, AskTick uint32 }
+	Live bool
+}
+
 // readFlips returns, per book side, the orders a flip would grow, as it would leave them.
 func (t *PoolTracker) readFlips(ctx context.Context, core string, config *big.Int,
 	filled map[orderKey]common.Address, block *big.Int) ([2][]Order, error) {
@@ -151,10 +156,6 @@ func (t *PoolTracker) readPairs(ctx context.Context, config *big.Int, filled map
 		return nil, nil
 	}
 
-	type pairResult struct {
-		Pair struct{ BidPos, AskPos, BidTick, AskTick uint32 }
-		Live bool
-	}
 	results := make([]pairResult, len(pairs))
 	req = t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
 	for i, pair := range pairs {

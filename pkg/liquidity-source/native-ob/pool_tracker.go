@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/go-resty/resty/v2"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
@@ -28,6 +29,7 @@ import (
 type PoolTracker struct {
 	config       *Config
 	ethrpcClient *ethrpc.Client
+	client       *resty.Client // the hosted API, nil without one
 }
 
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
@@ -39,11 +41,17 @@ func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, 
 	if config.StartBlock == 0 {
 		return nil, errors.New("native-ob: startBlock is required")
 	}
-	return &PoolTracker{config: config, ethrpcClient: ethrpcClient}, nil
+	t := &PoolTracker{config: config, ethrpcClient: ethrpcClient}
+	if config.HTTP.BaseURL != "" {
+		t.client = resty.New().SetBaseURL(config.HTTP.BaseURL).
+			SetTimeout(cmp.Or(config.HTTP.Timeout.Duration, 5*time.Second))
+	}
+	return t, nil
 }
 
 // GetNewPoolState reads every known order onchain at one block. The contract cannot enumerate orders, so their
-// positions come from its logs, read from the deploy block on. Until they reach the head the book is withheld.
+// positions come from its logs, read from the deploy block on, or from the hosted API's book and the logs since.
+// Until they reach the head the book is withheld.
 func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	params poolpkg.GetNewPoolStateParams) (entity.Pool, error) {
 	var staticExtra StaticExtra
@@ -71,7 +79,21 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	if err = addKeys(keys, staticExtra, params.Logs); err != nil {
 		return p, err
 	}
-	scanned, err := t.scanLogs(ctx, keys, staticExtra, prev.Synced, head)
+	synced := prev.Synced
+	if synced == 0 && t.client != nil { // no cursor: start from the API's book instead of the deploy block
+		if block, err := t.seedKeys(ctx, keys, staticExtra, config, resp.BlockNumber); err != nil {
+			logger.Warnf("native-ob: seed %s, backfilling instead: %v", p.Address, err)
+		} else {
+			block = min(block, head)
+			synced = block - min(block, reorgDepth)
+		}
+	}
+	scanned, err := t.scanLogs(ctx, keys, staticExtra, synced, head)
+	if err != nil && synced != prev.Synced { // the RPC cannot serve the logs since the API's block
+		logger.Warnf("native-ob: seed %s, backfilling instead: %v", p.Address, err)
+		synced = prev.Synced
+		scanned, err = t.scanLogs(ctx, keys, staticExtra, synced, head)
+	}
 	if err != nil {
 		return p, err
 	}
@@ -81,7 +103,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 		return p, err
 	}
 
-	state := nextExtra(prev.Synced, head, scanned, keys, orders, filled)
+	state := nextExtra(synced, head, scanned, keys, orders, filled)
 	if scanned >= head {
 		if state.Flips, err = t.readFlips(ctx, staticExtra.Core, config, filled, resp.BlockNumber); err != nil {
 			return p, err
