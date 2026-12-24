@@ -3,7 +3,6 @@ package st0x
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -68,7 +67,7 @@ func (h *Hook) GetReserves(ctx context.Context, param *uniswapv4.HookParam) (ent
 	token0 := common.HexToAddress(param.Pool.Tokens[0].Address)
 	token1 := common.HexToAddress(param.Pool.Tokens[1].Address)
 
-	var reserve0, reserve1 *big.Int
+	var reserve0, reserve1 *uint256.Int
 	req := param.RpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
 		ABI:    propAMMHookABI,
@@ -85,8 +84,7 @@ func (h *Hook) GetReserves(ctx context.Context, param *uniswapv4.HookParam) (ent
 		return nil, fmt.Errorf("failed to fetch st0x reserves: %w", err)
 	}
 
-	h.Reserve0, _ = uint256.FromBig(reserve0)
-	h.Reserve1, _ = uint256.FromBig(reserve1)
+	h.Reserve0, h.Reserve1 = reserve0, reserve1
 
 	return entity.PoolReserves{h.Reserve0.Dec(), h.Reserve1.Dec()}, nil
 }
@@ -99,10 +97,10 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	var (
 		price struct {
 			Data struct {
-				Price, UpdatedAt, SpreadBps *big.Int
+				Price, UpdatedAt, SpreadBps *uint256.Int
 			}
 		}
-		maxStaleness *big.Int
+		maxStaleness *uint256.Int
 	)
 
 	req := param.RpcClient.NewRequest().SetContext(ctx)

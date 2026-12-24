@@ -138,11 +138,11 @@ func TestRPCQuotes(t *testing.T) {
 	}
 	_, err = req.Aggregate()
 	require.NoError(t, err)
-	ext, err := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{Liquidity: uint256.MustFromBig(liquidity), SqrtPriceX96: uint256.MustFromBig(slot.SqrtPriceX96), Tick: lo.ToPtr(int(slot.Tick.Int64())), TickSpacing: 10, Ticks: ticks}})
+	ext, err := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{Liquidity: uint256.MustFromBig(liquidity), SqrtPriceX96: slot.SqrtPriceX96, Tick: lo.ToPtr(int(slot.Tick)), TickSpacing: 10, Ticks: ticks}})
 	require.NoError(t, err)
 	static, err := json.Marshal(uniswapv4.StaticExtra{IsNative: [2]bool{true, false}, Fee: 8388608, TickSpacing: 10, HooksAddress: HookAddress})
 	require.NoError(t, err)
-	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(slot.SqrtPriceX96, ticks)
+	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(slot.SqrtPriceX96.ToBig(), ticks)
 	f := fixture{Pool: entity.Pool{Address: livePool, Type: uniswapv4.DexType, Exchange: valueobject.ExchangeUniswapV4EVPLUSAI,
 		BlockNumber: block, Timestamp: int64(header.Time), SwapFee: 500, Reserves: []string{reserve0.String(), reserve1.String()},
 		Tokens: []*entity.PoolToken{{Address: weth, Decimals: 18, Swappable: true}, {Address: usdg, Decimals: 6, Swappable: true}}, Extra: string(ext), StaticExtra: string(static)}}
