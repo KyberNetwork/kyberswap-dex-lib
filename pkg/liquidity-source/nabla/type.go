@@ -1,10 +1,9 @@
 package nabla
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type NablaPoolMeta struct {
@@ -36,19 +35,19 @@ type NablaPool struct {
 }
 
 type SwapFees struct {
-	LpFee       *big.Int
-	BackstopFee *big.Int
-	ProtocolFee *big.Int
+	LpFee       *uint256.Int
+	BackstopFee *uint256.Int
+	ProtocolFee *uint256.Int
 }
 
 type SurgeFees struct {
-	SwapInFee  *big.Int
-	SwapOutFee *big.Int
+	SwapInFee  *uint256.Int
+	SwapOutFee *uint256.Int
 }
 
 type Params struct {
-	Beta *big.Int
-	C    *big.Int
+	Beta *int256.Int
+	C    *int256.Int
 }
 
 type Extra struct {
