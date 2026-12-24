@@ -1,7 +1,6 @@
 package oneinchaqua
 
 import (
-	"math/big"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -12,13 +11,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // PoolSimulator quotes one Aqua strategy of a SwapVM router. Tokens follow the entity pool order.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	State       state
 	StaticExtra StaticExtra
 
@@ -36,9 +34,9 @@ var (
 )
 
 var (
-	_ pool.IPoolSimulator         = (*PoolSimulator)(nil)
-	_ pool.ISwapLimitMergePolicy  = (*PoolSimulator)(nil)
-	_ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
+	_ pool.IPoolSim              = (*PoolSimulator)(nil)
+	_ pool.ISwapLimitMergePolicy = (*PoolSimulator)(nil)
+	_ pool.ICalcAmtIn            = (*PoolSimulator)(nil)
 )
 
 func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
@@ -63,7 +61,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := []string{strings.ToLower(entityPool.Tokens[0].Address), strings.ToLower(entityPool.Tokens[1].Address)}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
+	s.Sim = sim
+	tokens := sim.Info.Tokens
 	if tokens[0] == tokens[1] {
 		return nil, ErrInvalidState
 	}
@@ -77,18 +81,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 	s.StaticExtra.Aqua = strings.ToLower(s.StaticExtra.Aqua)
 
-	reserves := make([]*big.Int, 2)
-	for i, r := range entityPool.Reserves {
-		reserves[i] = bignumber.NewBig(r)
-	}
-	s.Info = pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
-	}
 	return s, nil
 }
 
@@ -120,37 +112,28 @@ func (s *PoolSimulator) snapshotLimit(i int) uint256.Int {
 
 // limitOf is the fillable cap of token i: the shared limit when the caller tracks one, else the pool's
 // own wallet snapshot. A key the shared limit does not hold means the maker has no balance.
-func (s *PoolSimulator) limitOf(i int, limit pool.SwapLimitBig) uint256.Int {
+func (s *PoolSimulator) limitOf(i int, limit pool.SwapLimit) uint256.Int {
 	if limit == nil {
 		return s.snapshotLimit(i)
 	}
 	v := limit.GetLimit(s.limitKeys[i])
-	if v == nil || v.Sign() <= 0 {
+	if v == nil {
 		return uint256.Int{}
 	}
-	var u uint256.Int
-	if u.SetFromBig(v) {
-		return *big256.UMax // a limit above 2^256 is no cap
-	}
-	return u
+	return *v
 }
 
-// quoteAlloc is everything a successful CalcAmountOut hands out, in one allocation: the result, its two
-// token amounts, the amounts as big integers backed by the same object, the swap info and the buffer the
-// fee amounts are collected in.
+// quoteAlloc is everything a successful CalcAmtOut hands out, in one allocation: the result, its token
+// amount, the swap info and the buffer the fee amounts are collected in.
 type quoteAlloc struct {
-	result    pool.CalcAmountOutResult
-	out, fee  pool.TokenAmount
-	outBig    big.Int
-	feeBig    big.Int
-	outWords  [4]big.Word
-	feeWords  [4]big.Word
+	result    pool.CalcAmtOutResult
+	out       pool.TokenAmt
 	info      SwapInfo
 	run       quoteResult
 	feeBuffer [4]uint256.Int
 }
 
-// CalcAmtOut is CalcAmountOut in uint256: the amount in and the limit are uint256, and the amounts out are uint256.
+// CalcAmtOut quotes an exact-in swap.
 func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if in < 0 || out < 0 || in == out {
@@ -159,29 +142,15 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if params.TokenAmountIn.Amount.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
-	amountIn := params.TokenAmountIn.Amount
-	q, err := s.quoteOut(in, out, &amountIn, pool.AsSwapLimitBig(params.Limit))
-	if err != nil {
-		return nil, err
-	}
-	info := q.result.SwapInfo.(*SwapInfo)
-	return &pool.CalcAmtOutResult{
-		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[out], Amount: info.AmountOut},
-		Gas:            q.result.Gas,
-		SwapInfo:       info,
-	}, nil
-}
-
-// quoteOut runs the state guards and the quote for an amountIn that is already above zero.
-func (s *PoolSimulator) quoteOut(in, out int, amountIn *uint256.Int, limit pool.SwapLimitBig) (*quoteAlloc, error) {
 	if err := s.checkQuotable(); err != nil {
 		return nil, err
 	}
+	amountIn := params.TokenAmountIn.Amount
 	q := new(quoteAlloc)
-	if err := s.quote(q, in, out, amountIn, limit); err != nil {
+	if err := s.quote(q, in, out, &amountIn, params.Limit); err != nil {
 		return nil, err
 	}
-	return q, nil
+	return &q.result, nil
 }
 
 // tracked reports whether the tracker has read the strategy: the lister leaves BlockNumber at zero, and every
@@ -200,7 +169,7 @@ func (s *PoolSimulator) checkQuotable() error {
 }
 
 // quote prices an exact-in swap of amountIn (above zero) and fills q.result.
-func (s *PoolSimulator) quote(q *quoteAlloc, in, out int, amountIn *uint256.Int, limit pool.SwapLimitBig) error {
+func (s *PoolSimulator) quote(q *quoteAlloc, in, out int, amountIn *uint256.Int, limit pool.SwapLimit) error {
 	q.run.FeeIns = q.feeBuffer[:0]
 	tokenInLt := (in == 0) == s.token0Lt
 	if err := runProgram(&q.run, s.program, &s.State.Raw[in], &s.State.Raw[out], amountIn, tokenInLt); err != nil {
@@ -210,8 +179,8 @@ func (s *PoolSimulator) quote(q *quoteAlloc, in, out int, amountIn *uint256.Int,
 }
 
 // settle turns the program result in q.run for amountIn into q.result. It is the one place the caps, the
-// fee pulls and the push bound are applied, for CalcAmountOut and for CalcAmountIn.
-func (s *PoolSimulator) settle(q *quoteAlloc, in, out int, amountIn *uint256.Int, limit pool.SwapLimitBig) error {
+// fee pulls and the push bound are applied, for CalcAmtOut and for CalcAmtIn.
+func (s *PoolSimulator) settle(q *quoteAlloc, in, out int, amountIn *uint256.Int, limit pool.SwapLimit) error {
 	rawIn, rawOut := &s.State.Raw[in], &s.State.Raw[out]
 	amountOut := &q.run.AmountOut
 	if amountOut.IsZero() {
@@ -230,7 +199,7 @@ func (s *PoolSimulator) settle(q *quoteAlloc, in, out int, amountIn *uint256.Int
 	}
 	// The push credits the full amountIn on top of what the fee pulls left in the strategy.
 	var after uint256.Int
-	after.Sub(rawIn, &info.FeeCollected)
+	after.Sub(rawIn, &info.FeeCollected) // collectFees never collects more than rawIn
 	if _, overflow := after.AddOverflow(&after, amountIn); overflow || after.Gt(uMaxUint248) {
 		return ErrOverflow
 	}
@@ -240,9 +209,8 @@ func (s *PoolSimulator) settle(q *quoteAlloc, in, out int, amountIn *uint256.Int
 	if !info.FeeCollected.IsZero() {
 		gas = defaultGasFeeCollected
 	}
-	q.out = pool.TokenAmount{Token: s.Info.Tokens[out], Amount: big256.ToBigBacked(&q.outBig, &q.outWords, amountOut)}
-	q.fee = pool.TokenAmount{Token: s.Info.Tokens[in], Amount: big256.ToBigBacked(&q.feeBig, &q.feeWords, &info.FeeCollected)}
-	q.result = pool.CalcAmountOutResult{TokenAmountOut: &q.out, Fee: &q.fee, Gas: gas, SwapInfo: info}
+	q.out = pool.TokenAmt{Token: s.Info.Tokens[out], Amount: *amountOut}
+	q.result = pool.CalcAmtOutResult{TokenAmountOut: &q.out, Gas: gas, SwapInfo: info}
 	return nil
 }
 
@@ -250,7 +218,7 @@ func (s *PoolSimulator) settle(q *quoteAlloc, in, out int, amountIn *uint256.Int
 // fee and the collected part in info. A pull needs the strategy's tokenIn balance and the maker's wallet
 // limit to cover it, after the pulls before it. The current router skips a pull it cannot make; the launch
 // router reverts, so the quote is refused.
-func (s *PoolSimulator) collectFees(info *SwapInfo, feeIns []uint256.Int, rawIn *uint256.Int, in int, limit pool.SwapLimitBig) error {
+func (s *PoolSimulator) collectFees(info *SwapInfo, feeIns []uint256.Int, rawIn *uint256.Int, in int, limit pool.SwapLimit) error {
 	if len(feeIns) == 0 {
 		return nil
 	}
@@ -275,14 +243,14 @@ func (s *PoolSimulator) collectFees(info *SwapInfo, feeIns []uint256.Int, rawIn 
 	return nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
 
-// UpdateBalance applies a swap on the strategy and on the pool's own wallet snapshot, and on the shared
+// UpdateState applies a swap on the strategy and on the pool's own wallet snapshot, and on the shared
 // limit when the router tracks one.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(*SwapInfo)
 	if !ok || info == nil {
 		return
@@ -293,6 +261,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 
 	rawIn, rawOut := &s.State.Raw[in], &s.State.Raw[out]
+	// info comes from a quote on this state, which bounds FeeCollected by rawIn and AmountOut by rawOut.
 	rawIn.Sub(rawIn, &info.FeeCollected)
 	rawIn.Add(rawIn, &info.AmountIn)
 	rawOut.Sub(rawOut, &info.AmountOut)
@@ -301,30 +270,30 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	s.publishReserves()
 
-	if params.SwapLimitBig == nil {
+	if params.SwapLimit == nil {
 		return
 	}
-	credit := new(big.Int)
+	var credit uint256.Int
 	if s.State.Allowance[in].Cmp(uUnlimitedAllowance) >= 0 {
-		info.AmountIn.IntoBig(&credit)
+		credit = info.AmountIn
 	}
-	if _, _, err := params.SwapLimitBig.UpdateLimit(s.limitKeys[out], s.limitKeys[in], info.AmountOut.ToBig(), credit); err != nil {
+	if _, _, err := params.SwapLimit.UpdateLimit(s.limitKeys[out], s.limitKeys[in], &info.AmountOut, &credit); err != nil {
 		return
 	}
 	if info.FeeIn.IsZero() {
 		return
 	}
 	// UpdateLimit refuses a decrease above the balance instead of flooring at zero.
-	cur := params.SwapLimitBig.GetLimit(s.limitKeys[in])
+	cur := params.SwapLimit.GetLimit(s.limitKeys[in])
 	if cur == nil {
 		return
 	}
-	debit := info.FeeIn.ToBig()
-	if cur.Cmp(debit) < 0 {
-		debit = new(big.Int).Set(cur)
+	debit := info.FeeIn
+	if cur.Lt(&debit) {
+		debit = *cur
 	}
-	if debit.Sign() > 0 {
-		_, _, _ = params.SwapLimitBig.UpdateLimit(s.limitKeys[in], s.limitKeys[in], debit, new(big.Int))
+	if !debit.IsZero() {
+		_, _, _ = params.SwapLimit.UpdateLimit(s.limitKeys[in], s.limitKeys[in], &debit, new(uint256.Int))
 	}
 }
 
@@ -352,37 +321,30 @@ func subFloor(z, x *uint256.Int) {
 	z.Sub(z, x)
 }
 
-// reserveBuf holds the two published reserves in one allocation.
-type reserveBuf struct {
-	values   [2]big.Int
-	words    [2][4]big.Word
-	pointers [2]*big.Int
-}
-
 // publishReserves replaces the pool reserves with the fillable amount of each token, min(strategy balance,
 // wallet limit). The slice is new, so a clone made before keeps its own.
 func (s *PoolSimulator) publishReserves() {
-	b := new(reserveBuf)
-	for i := range b.pointers {
+	reserves := make([]uint256.Int, 2)
+	for i := range reserves {
 		limit := s.snapshotLimit(i)
 		fillable := &s.State.Raw[i]
 		if limit.Lt(fillable) {
 			fillable = &limit
 		}
-		b.pointers[i] = big256.ToBigBacked(&b.values[i], &b.words[i], fillable)
+		reserves[i] = *fillable
 	}
-	s.Info.Reserves = b.pointers[:]
+	s.Info.Reserves = reserves
 }
 
-// CalculateLimit publishes the maker's wallet limit per token. A strategy that is terminal or has no
+// CalcLimit publishes the maker's wallet limit per token. A strategy that is terminal or has no
 // wallet snapshot yet publishes nothing: under the min merge a key without a read would pin the limit
 // of every other strategy of the maker at zero.
-func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	if !s.live() || !s.tracked() {
 		return nil
 	}
 	l0, l1 := s.snapshotLimit(0), s.snapshotLimit(1)
-	return map[string]*big.Int{s.limitKeys[0]: l0.ToBig(), s.limitKeys[1]: l1.ToBig()}
+	return map[string]*uint256.Int{s.limitKeys[0]: &l0, s.limitKeys[1]: &l1}
 }
 
 // GetLimitMergePolicy several strategies of one maker publish snapshots of the same wallet taken at
@@ -409,31 +371,25 @@ func (s *PoolSimulator) GetApprovalAddress(_, _ string) string { return s.Static
 // the inversion has wrong.
 const maxRefineSteps = 8
 
-// quoteInAlloc is everything a successful CalcAmountIn hands out, in one allocation: the exact-in quote it
+// quoteInAlloc is everything a successful CalcAmtIn hands out, in one allocation: the exact-in quote it
 // is built from plus its own result.
 type quoteInAlloc struct {
 	quoteAlloc
-	result    pool.CalcAmountInResult
-	amountIn  pool.TokenAmount
-	remaining pool.TokenAmount
-	inBig     big.Int
-	inWords   [4]big.Word
-	zeroBig   big.Int
+	result    pool.CalcAmtInResult
+	amountIn  pool.TokenAmt
+	remaining pool.TokenAmt
 }
 
-// CalcAmountIn returns the smallest amountIn for which CalcAmountOut gives at least TokenAmountOut, and
-// the CalcAmountOut result of that amountIn. Swaps are sent exact-in, so the router's exact-out rounding is
-// not ported. The pipeline is inverted from xycSwap outwards (invertFees).
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// CalcAmtIn returns the smallest amountIn for which CalcAmtOut gives at least TokenAmountOut, and the
+// CalcAmtOut result of that amountIn. Swaps are sent exact-in, so the router's exact-out rounding is not
+// ported. The pipeline is inverted from xycSwap outwards (invertFees).
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	in, out := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if in < 0 || out < 0 || in == out {
 		return nil, ErrInvalidToken
 	}
-	if params.TokenAmountOut.Amount == nil || params.TokenAmountOut.Amount.Sign() <= 0 {
-		return nil, ErrInvalidAmountOut
-	}
-	var target uint256.Int
-	if target.SetFromBig(params.TokenAmountOut.Amount) {
+	target := params.TokenAmountOut.Amount
+	if target.IsZero() {
 		return nil, ErrInvalidAmountOut
 	}
 	if err := s.checkQuotable(); err != nil {
@@ -482,12 +438,12 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if err := s.settle(&q.quoteAlloc, in, out, &amountIn, params.Limit); err != nil {
 		return nil, err
 	}
-	q.amountIn = pool.TokenAmount{Token: s.Info.Tokens[in], Amount: big256.ToBigBacked(&q.inBig, &q.inWords, &amountIn)}
-	q.remaining = pool.TokenAmount{Token: s.Info.Tokens[out], Amount: &q.zeroBig}
-	q.result = pool.CalcAmountInResult{
+	q.amountIn = pool.TokenAmt{Token: s.Info.Tokens[in], Amount: amountIn}
+	// The amount out is at least the target, so nothing of it remains.
+	q.remaining = pool.TokenAmt{Token: s.Info.Tokens[out]}
+	q.result = pool.CalcAmtInResult{
 		TokenAmountIn:           &q.amountIn,
 		RemainingTokenAmountOut: &q.remaining,
-		Fee:                     q.quoteAlloc.result.Fee,
 		Gas:                     q.quoteAlloc.result.Gas,
 		SwapInfo:                q.quoteAlloc.result.SwapInfo,
 	}
