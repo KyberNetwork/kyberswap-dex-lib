@@ -179,7 +179,7 @@ func divUp(res, x, d *uint256.Int) {
 
 // takeList encodes the take list: segments of kind u8 | length u16 | bytes, position entries (pos u32 | tick u32)
 // and batch groups (maker | slot u16 | mask u8 | tick u32). The filled orders come first, then backups.
-func takeList(orders []Order, fills []fill) []byte {
+func takeList(orders []Order, fills []fill) ([]byte, []FlipStep) {
 	list := make([]byte, 0, 3+(len(fills)+backups)*30)
 	seg, last := -1, -1
 	add := func(o *Order) {
@@ -201,8 +201,14 @@ func takeList(orders []Order, fills []fill) []byte {
 		list = binary.BigEndian.AppendUint32(list, o.Tick)
 		binary.BigEndian.PutUint16(list[seg+1:], uint16(len(list)-seg-3))
 	}
+	var flips []FlipStep
 	for _, f := range fills {
-		add(&orders[f.idx])
+		o := &orders[f.idx]
+		add(o)
+		if o.Flip != nil { // its entry, a flipped order being a pool one, is the last position | tick written
+			flips = append(flips, FlipStep{Strategy: o.Flip.Strategy, Pair: o.Flip.Pair, Probes: flipProbes,
+				Entry: uint16(len(list) - 8)})
+		}
 	}
 	for i, n := fills[len(fills)-1].idx+1, 0; i < len(orders) && n < backups; i++ {
 		if orders[i].Units != 0 {
@@ -210,5 +216,5 @@ func takeList(orders []Order, fills []fill) []byte {
 			n++
 		}
 	}
-	return list
+	return list, flips
 }

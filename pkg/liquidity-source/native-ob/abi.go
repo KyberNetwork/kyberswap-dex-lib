@@ -10,11 +10,11 @@ import (
 //go:embed abi/olo.json
 var oloBytes []byte
 
-var oloABI abi.ABI
-
-func init() {
-	var err error
-	if oloABI, err = abi.JSON(bytes.NewReader(oloBytes)); err != nil {
+// a variable initializer, not init(): the topic lists of events.go are variables built from it
+var oloABI = func() abi.ABI {
+	parsed, err := abi.JSON(bytes.NewReader(oloBytes))
+	if err != nil {
 		panic(err)
 	}
-}
+	return parsed
+}()

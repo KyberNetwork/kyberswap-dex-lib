@@ -18,6 +18,15 @@ const (
 	listBatch = 100
 	callBatch = 500
 
+	defaultLogRange = 5_000
+	logWindows      = 20  // getLogs calls one refresh makes at most while catching up
+	reorgDepth      = 128 // logs this close to the head are read again on the next refresh
+
+	flipProbes = 3 // positions past a busy one a flip may rest its order in; the router follows it there
+	// eth_estimateGas of 1, 6 and 9 flips through swapRoute on mainnet: once per swap with flips, and per flip
+	flipRouteGas = 26_160
+	flipGas      = 55_248
+
 	feeDenom = 1_000_000
 
 	// price of tick t: (100_000 + t % perDecade) * 10^(t / perDecade - expOffset) quote wei per base wei
