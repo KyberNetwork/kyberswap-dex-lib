@@ -659,14 +659,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				assert.JSONEq(t, string(expectedOidJSON), string(oidJSON), fmt.Sprintf("Order hashes don't match.\nGot: %s\nExpected: %s\n%s", oidJSON, expectedOidJSON, oinfo))
 				fmt.Println(oinfo)
 
-				sims[tc.pool].UpdateBalance(pool.UpdateBalanceParams{
-					TokenAmountIn: pool.TokenAmount{
-						Token:  swap.tokenIn,
-						Amount: uint256.MustFromDecimal(swap.amountIn).ToBig(),
-					},
-					TokenAmountOut: *res.TokenAmountOut,
-					SwapInfo:       res.SwapInfo,
-				})
+				sims[tc.pool].UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 			})
 		}
 	}
