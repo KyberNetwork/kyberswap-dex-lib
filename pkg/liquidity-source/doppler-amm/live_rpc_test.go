@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -63,7 +65,7 @@ func TestLiveMarketRefresh(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: refreshed})
 	require.NoError(t, err)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[0].Address, Amount: bi("1000000000000")},
 		TokenOut:      ep.Tokens[1].Address,
 	})

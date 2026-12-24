@@ -2,10 +2,12 @@ package doppleramm
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -67,15 +69,15 @@ func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, log t
 }
 
 type marketCreatedEvent struct {
-	MarketID            *big.Int       `abi:"marketId"`
+	MarketID            *uint256.Int   `abi:"marketId"`
 	MarketConfigPointer common.Address `abi:"marketConfigPointer"`
 	TokenX              common.Address `abi:"tokenX"`
 	TokenY              common.Address `abi:"tokenY"`
-	Liquidity           *big.Int       `abi:"liquidity"`
-	UniqueKey           *big.Int       `abi:"uniqueKey"`
-	LPTokenID           *big.Int       `abi:"lpTokenId"`
-	BootstrapX          *big.Int       `abi:"bootstrapX"`
-	BootstrapY          *big.Int       `abi:"bootstrapY"`
+	Liquidity           *uint256.Int   `abi:"liquidity"`
+	UniqueKey           *uint256.Int   `abi:"uniqueKey"`
+	LPTokenID           *uint256.Int   `abi:"lpTokenId"`
+	BootstrapX          *uint256.Int   `abi:"bootstrapX"`
+	BootstrapY          *uint256.Int   `abi:"bootstrapY"`
 }
 
 // DecodePoolCreated keeps only markets this source can quote: spot markets (CPMM module, no
@@ -103,14 +105,14 @@ func (f *PoolFactory) DecodePoolCreated(log types.Log) (*entity.Pool, error) {
 	}
 
 	var event marketCreatedEvent
-	if err := ammABI.UnpackIntoInterface(&event, "MarketCreated", log.Data); err != nil {
+	if err := abi.UnpackIntoInterface(&ammABI, &event, "MarketCreated", log.Data); err != nil {
 		return nil, err
 	}
 	if event.MarketID == nil || event.TokenX == (common.Address{}) || event.TokenY == (common.Address{}) {
 		return nil, ErrUnsupportedMarket
 	}
 
-	marketID := hexutil.Encode(common.BigToHash(event.MarketID).Bytes())
+	marketID := hexutil.Encode(common.Hash(event.MarketID.Bytes32()).Bytes())
 	static := StaticExtra{
 		MarketID: marketID,
 		TokenX:   hexutil.Encode(event.TokenX[:]),
