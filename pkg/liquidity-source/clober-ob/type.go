@@ -1,8 +1,6 @@
 package cloberob
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
@@ -47,10 +45,10 @@ type SwapInfo struct {
 }
 
 type GetExpectedOutputParams struct {
-	Id             *big.Int
-	LimitPrice     *big.Int
-	BaseAmount     *big.Int
-	MinQuoteAmount *big.Int
+	Id             *uint256.Int
+	LimitPrice     *uint256.Int
+	BaseAmount     *uint256.Int
+	MinQuoteAmount *uint256.Int
 	HookData       []byte
 }
 
