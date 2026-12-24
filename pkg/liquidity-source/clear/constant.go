@@ -21,9 +21,10 @@ const (
 )
 
 var (
-	ErrInvalidToken     = errors.New("invalid token")
-	ErrInvalidIOUToken  = errors.New("invalid iou token")
-	ErrInvalidAmountIn  = errors.New("invalid amount in")
-	ErrInvalidAmountOut = errors.New("invalid amount out")
-	ErrPoolNotFound     = errors.New("pool not found")
+	ErrInvalidToken       = errors.New("invalid token")
+	ErrInvalidIOUToken    = errors.New("invalid iou token")
+	ErrInvalidAmountIn    = errors.New("invalid amount in")
+	ErrInvalidAmountOut   = errors.New("invalid amount out")
+	ErrPoolNotFound       = errors.New("pool not found")
+	ErrFailedToGetBalance = errors.New("failed to get vault token balance")
 )

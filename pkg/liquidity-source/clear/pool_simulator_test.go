@@ -49,7 +49,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			poolSim: getPoolSim(1000000, 2000000, 0, 1000000)},
 	}
 	for _, tc := range testCases {
-		testutil.TestCalcAmountOut(t, tc.poolSim, map[int]map[int]map[string]string{
+		testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: tc.poolSim}, map[int]map[int]map[string]string{
 			tc.indexIn: {tc.indexOut: {tc.amountIn: tc.amountOut}},
 		})
 	}
