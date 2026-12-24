@@ -271,7 +271,7 @@ func (t *PoolTracker) fetchStrategiesBatch(
 			ABI:    controllerABI,
 			Target: t.config.Controller.String(),
 			Method: "strategiesByPair",
-			Params: []any{token0, token1, big.NewInt(int64(startIndex)), big.NewInt(int64(endIndex))},
+			Params: []any{token0, token1, uint256.NewInt(uint64(startIndex)), uint256.NewInt(uint64(endIndex))},
 		}, []any{&rawStrategies}).
 		Aggregate(); err != nil {
 		return nil, err
@@ -305,7 +305,7 @@ func (t *PoolTracker) fetchStrategiesByIDs(
 				ABI:    controllerABI,
 				Target: t.config.Controller.String(),
 				Method: "strategy",
-				Params: []any{id.ToBig()},
+				Params: []any{id},
 			}, []any{&raws[i]})
 		}
 		if _, err := req.Aggregate(); err != nil {

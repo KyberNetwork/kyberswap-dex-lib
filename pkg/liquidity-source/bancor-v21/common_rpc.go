@@ -2,7 +2,6 @@ package bancorv21
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -129,7 +128,7 @@ func listPairTokens(ctx context.Context, ethrpcClient *ethrpc.Client, pairAddres
 				ABI:    converterABI,
 				Target: pairAddress.Hex(),
 				Method: converterGetTokens,
-				Params: []any{big.NewInt(int64(i))},
+				Params: []any{uint256.NewInt(uint64(i))},
 			}, []any{&tokens[index][i]})
 		}
 	}
