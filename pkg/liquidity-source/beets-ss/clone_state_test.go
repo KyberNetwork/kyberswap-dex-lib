@@ -3,6 +3,8 @@ package beets_ss
 import (
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
@@ -19,14 +21,14 @@ const (
 
 func newClonePool(t *testing.T) pool.IPoolSimulator {
 	t.Helper()
-	extra, err := json.Marshal(Extra{TotalSupply: bignumber.NewBig10("1000000000000000000000"),
-		TotalAssets: bignumber.NewBig10("1050000000000000000000")})
+	extra, err := json.Marshal(Extra{TotalSupply: big256.New("1000000000000000000000"),
+		TotalAssets: big256.New("1050000000000000000000")})
 	require.NoError(t, err)
 	p, err := NewPoolSimulator(entity.Pool{Address: "0xbeets", Exchange: "beets-ss", Type: "beets-ss",
 		Reserves: entity.PoolReserves{"1000000000000000000000", "1050000000000000000000"}, Tokens: cloneTestTokens(),
 		Extra: string(extra)})
 	require.NoError(t, err)
-	return p
+	return testutil.LegacySim{IPoolSim: p}
 }
 
 func cloneTestTokens() []*entity.PoolToken {

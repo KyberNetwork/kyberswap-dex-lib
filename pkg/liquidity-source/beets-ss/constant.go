@@ -2,7 +2,6 @@ package beets_ss
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/holiman/uint256"
 )
@@ -17,7 +16,6 @@ var (
 	defaultGas = Gas{Swap: 60000}
 
 	MIN_DEPOSIT = uint256.NewInt(1e16)
-	ZERO        = big.NewInt(0)
 
 	methodTotalSupply   = "totalSupply"
 	methodTotalAssets   = "totalAssets"
