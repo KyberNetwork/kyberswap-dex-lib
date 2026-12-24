@@ -241,7 +241,7 @@ func TestVerificationMultiHop(t *testing.T) {
 				r.exec, r.execErr = clone.quoteExecution(r.in, r.out, r.amountIn, execCtx)
 				if r.simErr = err; err == nil {
 					r.sim = res.TokenAmountOut.Amount
-					clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+					clone.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 				}
 				prev = r.sim
 				rc.rows = append(rc.rows, r)

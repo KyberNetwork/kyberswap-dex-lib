@@ -72,7 +72,7 @@ func TestLiveBoltArbitrum(t *testing.T) {
 					res, err := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amtIn}, TokenOut: base})
 					require.NoError(t, err)
-					wantF, _ := want.BaseOut.Float64()
+					wantF := want.BaseOut.Float64()
 					gotF, _ := res.TokenAmountOut.Amount.Float64()
 					rel := gotF/wantF - 1
 					maxRel = math.Max(maxRel, math.Abs(rel))

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,9 +85,9 @@ func fixturePage(t testing.TB, snapshot contractSnapshot) poolData {
 		require.Equal(t, uint16(8), p.SchemaVersion)
 		metadata := &p.Words[metadataVersions.slot-firstPageSlot]
 		require.EqualValues(t, metadataVersions.slot, metadata.Slot)
-		old := new(big.Int).Rsh(new(big.Int).Set(metadata.Value), modelVersionShift).Uint64() & 255
+		old := new(uint256.Int).Rsh(metadata.Value, modelVersionShift).Uint64() & 255
 		require.Equal(t, uint64(2), old)
-		metadata.Value = new(big.Int).Add(metadata.Value, new(big.Int).Lsh(big.NewInt(1), modelVersionShift))
+		metadata.Value = new(uint256.Int).Add(metadata.Value, new(uint256.Int).Lsh(uint256.NewInt(1), modelVersionShift))
 	}
 	return p
 }
@@ -231,7 +230,7 @@ func TestSimulatorOneBlockQuotesPurityAndUpdates(t *testing.T) {
 			}
 			require.Equal(t, expected.AmountOut.ToBig(), result.TokenAmountOut.Amount)
 			clone := sim.CloneState().(*PoolSimulator)
-			clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: result.SwapInfo})
+			clone.UpdateState(pool.UpdateStateParams{SwapInfo: result.SwapInfo})
 			require.Equal(t, before, sim.state)
 			swap := result.SwapInfo.(SwapInfo)
 			require.Equal(t, swap.InputBalance, clone.state.Balances[c.InputIndex])

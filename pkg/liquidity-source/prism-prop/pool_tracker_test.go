@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,7 +32,7 @@ func newSim(t testing.TB) *PoolSimulator {
 	data, err := hex.DecodeString(realOrderBookHex)
 	require.NoError(t, err)
 	var res getOrderBookResult
-	require.NoError(t, routerABI.UnpackIntoInterface(&res, methodGetOrderBookWithParams, data))
+	require.NoError(t, ethrpcabi.UnpackIntoInterface(&routerABI, &res, methodGetOrderBookWithParams, data))
 
 	extra, err := json.Marshal(orderbook.Extra{LevelsFrom: [2][]orderbook.Level{
 		toLevels(res.Book.Bids, true, 18, 6),

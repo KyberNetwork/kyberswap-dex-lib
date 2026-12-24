@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestLiveAgingMatchesCurveAtEveryModeledBlock(t *testing.T) {
@@ -65,17 +66,17 @@ func TestFactoryRoutingExpiresSameInstanceAndIndexerSkipsAge(t *testing.T) {
 		require.NoError(t, err)
 		ep.Extra = string(data)
 		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1_000_000)}, TokenOut: s.Tokens[3].Address}
-		live, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: true}})
+		live, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: true}})
 		require.NoError(t, err)
-		indexer, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: false}})
+		indexer, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: false}})
 		require.NoError(t, err)
-		before, err := pool.DefaultCalcAmtOut(context.Background(), live, params.TokenAmountIn, params.TokenOut, nil)
+		before, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: live}, params.TokenAmountIn, params.TokenOut, nil)
 		require.NoError(t, err)
 		require.True(t, before.IsValid())
 		time.Sleep(5 * time.Second)
-		_, err = pool.DefaultCalcAmtOut(context.Background(), live, params.TokenAmountIn, params.TokenOut, nil)
+		_, err = pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: live}, params.TokenAmountIn, params.TokenOut, nil)
 		require.ErrorIs(t, err, ErrStaleSnapshot)
-		_, err = pool.DefaultCalcAmtOut(context.Background(), indexer, params.TokenAmountIn, params.TokenOut, nil)
+		_, err = pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: indexer}, params.TokenAmountIn, params.TokenOut, nil)
 		require.NoError(t, err)
 		meta := live.GetMetaInfo("", "").(MetaInfo)
 		require.Equal(t, int64(5000), meta.SnapshotAgeMs)

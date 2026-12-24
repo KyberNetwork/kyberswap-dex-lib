@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -66,7 +67,7 @@ func TestLiveBase(t *testing.T) {
 				Params: []any{common.HexToAddress(baseConfig.Vault), amountIn}}, []any{&lensOut}).Call()
 		require.NoError(t, err)
 
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: amountIn},
 			TokenOut:      p.Tokens[1].Address,
 		})

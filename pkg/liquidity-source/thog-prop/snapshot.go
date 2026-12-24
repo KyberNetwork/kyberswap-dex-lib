@@ -1,8 +1,7 @@
 package thogprop
 
 import (
-	"math/big"
-
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
@@ -36,27 +35,27 @@ type categoryMetadata struct {
 }
 type storageWord struct {
 	Slot  uint16
-	Value *big.Int
+	Value *uint256.Int
 }
 type poolData struct {
 	SchemaVersion     uint16
-	BlockNumber       *big.Int
-	BaseFeePerGas     *big.Int
+	BlockNumber       *uint256.Int
+	BaseFeePerGas     *uint256.Int
 	ParentBlockHash   [32]byte
 	TokenCount        uint8
 	CategoryCount     uint8
 	StartTokenIndex   uint8
 	Tokens            []tokenMetadata
-	Balances          []*big.Int
+	Balances          []*uint256.Int
 	Categories        []categoryMetadata
 	Words             []storageWord
-	NativeBalance     *big.Int
-	PortfolioBalances []*big.Int
+	NativeBalance     *uint256.Int
+	PortfolioBalances []*uint256.Int
 }
 
 func decodeSnapshot(data []byte) (poolData, error) {
 	var out struct{ Data poolData }
-	err := thogAMMABI.UnpackIntoInterface(&out, methodGetPoolData, data)
+	err := ethrpcabi.UnpackIntoInterface(&thogAMMABI, &out, methodGetPoolData, data)
 	return out.Data, err
 }
 
@@ -70,17 +69,12 @@ func snapshotState(p poolData, shares map[string]ShareBalance) (s State, err err
 	if p.SchemaVersion != schemaVersion || n < 1 || n > maxTokens || categories < 1 || categories > n || p.StartTokenIndex != 0 || len(p.Tokens) != n || len(p.Balances) != n || len(p.PortfolioBalances) != n || len(p.Categories) != categories || len(p.Words) != pageWords || p.BlockNumber == nil || !p.BlockNumber.IsUint64() {
 		return s, ErrInvalidState
 	}
-	convert := func(n *big.Int) uint256.Int {
-		if n == nil || n.Sign() < 0 {
+	convert := func(n *uint256.Int) uint256.Int {
+		if n == nil {
 			err = ErrInvalidState
 			return uint256.Int{}
 		}
-		v, overflow := uint256.FromBig(n)
-		if overflow {
-			err = ErrOverflow
-			return uint256.Int{}
-		}
-		return *v
+		return *n
 	}
 	s.BlockNumber = p.BlockNumber.Uint64()
 	s.BaseFee = convert(p.BaseFeePerGas)

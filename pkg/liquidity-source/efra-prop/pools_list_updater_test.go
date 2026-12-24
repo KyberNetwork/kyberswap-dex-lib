@@ -1,12 +1,12 @@
 package efraprop
 
 import (
-	"math/big"
 	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -57,11 +57,11 @@ func TestBuildPools_InvalidToken(t *testing.T) {
 // The venue's fee is flat USDC and comes off the output, so a haircut must scale the probed
 // amountOut only; a zero buffer must leave probes untouched.
 func TestApplyBuffer(t *testing.T) {
-	outs := []*big.Int{big.NewInt(180_000_000), big.NewInt(356_400_000)}
+	outs := []*uint256.Int{uint256.NewInt(180_000_000), uint256.NewInt(356_400_000)}
 	(&PoolTracker{cfg: &Config{Buffer: 9_990}}).applyBuffer(outs)
-	assert.Equal(t, []*big.Int{big.NewInt(179_820_000), big.NewInt(356_043_600)}, outs)
+	assert.Equal(t, []*uint256.Int{uint256.NewInt(179_820_000), uint256.NewInt(356_043_600)}, outs)
 
-	untouched := []*big.Int{big.NewInt(180_000_000)}
+	untouched := []*uint256.Int{uint256.NewInt(180_000_000)}
 	(&PoolTracker{cfg: &Config{}}).applyBuffer(untouched)
-	assert.Equal(t, []*big.Int{big.NewInt(180_000_000)}, untouched)
+	assert.Equal(t, []*uint256.Int{uint256.NewInt(180_000_000)}, untouched)
 }
