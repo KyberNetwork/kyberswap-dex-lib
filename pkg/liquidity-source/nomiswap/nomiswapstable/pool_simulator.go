@@ -2,9 +2,7 @@ package nomiswapstable
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
-	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -12,11 +10,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nomiswap"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	swapFee                   uint32
 	tokenPrecisionMultipliers []*uint256.Int
 	A                         *uint256.Int
@@ -31,46 +28,34 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	var tokens = make([]string, 2)
-	tokens[0] = entityPool.Tokens[0].Address
-	tokens[1] = entityPool.Tokens[1].Address
-
-	var reserves = make([]*big.Int, 2)
-	reserves[0] = bignumber.NewBig10(entityPool.Reserves[0])
-	reserves[1] = bignumber.NewBig10(entityPool.Reserves[1])
-
-	var info = pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info:                      info,
+		Sim:                       sim,
 		swapFee:                   extra.SwapFee,
 		tokenPrecisionMultipliers: []*uint256.Int{extra.Token0PrecisionMultiplier, extra.Token1PrecisionMultiplier},
 		A:                         extra.A,
 		gas:                       defaultGas,
 	}, nil
 }
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	var tokenInIndex = p.GetTokenIndex(tokenAmountIn.Token)
 	var tokenOutIndex = p.GetTokenIndex(tokenOut)
 	amountOut := getAmountOut(
-		uint256.MustFromBig(tokenAmountIn.Amount),
-		uint256.MustFromBig(p.Info.Reserves[tokenInIndex]),
-		uint256.MustFromBig(p.Info.Reserves[tokenOutIndex]),
+		&tokenAmountIn.Amount,
+		&p.Info.Reserves[tokenInIndex],
+		&p.Info.Reserves[tokenOutIndex],
 		uint256.NewInt(uint64(p.swapFee)),
 		p.tokenPrecisionMultipliers[tokenInIndex],
 		p.tokenPrecisionMultipliers[tokenOutIndex],
@@ -78,40 +63,30 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	)
 
 	if amountOut.Sign() <= 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("amountOut is %d", amountOut.Uint64())
+		return &pool.CalcAmtOutResult{}, fmt.Errorf("amountOut is %d", amountOut.Uint64())
 	}
 
-	if amountOut.Cmp(uint256.MustFromBig(p.Info.Reserves[tokenOutIndex])) > 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("amountOut is %d bigger then reserve %d", amountOut.Uint64(), p.Info.Reserves[tokenOutIndex])
+	if amountOut.Gt(&p.Info.Reserves[tokenOutIndex]) {
+		return &pool.CalcAmtOutResult{}, fmt.Errorf("amountOut is %d bigger then reserve %s", amountOut.Uint64(),
+			p.Info.Reserves[tokenOutIndex].Dec())
 	}
 
-	tokenAmountOut := &pool.TokenAmount{
-		Token:  tokenOut,
-		Amount: amountOut.ToBig(),
-	}
-
-	fee := &pool.TokenAmount{
-		Token:  tokenAmountOut.Token,
-		Amount: nil,
-	}
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: tokenAmountOut,
-		Fee:            fee,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		// Gas:            p.gas.Swap,
 	}, nil
 
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	var input, output = params.TokenAmountIn, params.TokenAmountOut
-	var tokenInIndex = p.GetTokenIndex(input.Token)
-	var tokenOutIndex = p.GetTokenIndex(output.Token)
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	input, output := &params.TokenAmountIn, &params.TokenAmountOut
+	tokenInIndex := p.GetTokenIndex(input.Token)
+	tokenOutIndex := p.GetTokenIndex(output.Token)
 
-	var inputAmount, _ = calAmountAfterFee(uint256.MustFromBig(input.Amount), uint256.NewInt(uint64(p.swapFee)))
-	var outputAmount = output.Amount
-	p.Info.Reserves[tokenInIndex] = new(big.Int).Add(p.Info.Reserves[tokenInIndex], inputAmount.ToBig())
-	p.Info.Reserves[tokenOutIndex] = new(big.Int).Sub(p.Info.Reserves[tokenOutIndex], outputAmount)
+	inputAmount, _ := calAmountAfterFee(&input.Amount, uint256.NewInt(uint64(p.swapFee)))
+	p.Info.Reserves[tokenInIndex].Add(&p.Info.Reserves[tokenInIndex], inputAmount)
+	// output <= reserve: the quote refuses a larger one.
+	p.Info.Reserves[tokenOutIndex].Sub(&p.Info.Reserves[tokenOutIndex], &output.Amount)
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
