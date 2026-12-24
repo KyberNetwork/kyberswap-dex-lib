@@ -65,7 +65,11 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			Address:   token,
 			Swappable: true,
 		})
-		reserves = append(reserves, vault.PoolAmounts[token].String())
+		reserve := "0"
+		if amount := vault.PoolAmounts[token]; amount != nil {
+			reserve = amount.String()
+		}
+		reserves = append(reserves, reserve)
 	}
 
 	// Add glpToken

@@ -1,6 +1,6 @@
 package gmxglp
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 const (
 	glpManagerMethodGlp          = "glp"
@@ -14,8 +14,8 @@ type GlpManager struct {
 	StakeGlp string `json:"stakeGlp"`
 
 	// getAumInUsdg(true)
-	MaximiseAumInUsdg *big.Int `json:"maximiseAumInUsdg"`
+	MaximiseAumInUsdg *uint256.Int `json:"maximiseAumInUsdg"`
 	// getAumInUsdg(false)
-	NotMaximiseAumInUsdg *big.Int `json:"notMaximiseAumInUsdg"`
-	GlpTotalSupply       *big.Int `json:"glpSupply"`
+	NotMaximiseAumInUsdg *uint256.Int `json:"notMaximiseAumInUsdg"`
+	GlpTotalSupply       *uint256.Int `json:"glpSupply"`
 }
