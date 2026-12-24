@@ -1,9 +1,8 @@
 package helper
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -26,7 +25,7 @@ import (
 // uint40 nonce or epoch
 // uint40 series
 type MakerTraits struct {
-	value *big.Int
+	value uint256.Int
 }
 
 const (
@@ -53,15 +52,13 @@ const (
 
 // NewMakerTraits creates a new MakerTraits instance with the given value
 func NewMakerTraits(val string) *MakerTraits {
-	value := new(big.Int)
-	if val != "" {
-		if len(val) >= 2 && val[0:2] == "0x" {
-			value.SetString(val[2:], 16)
-		} else {
-			value.SetString(val, 10)
-		}
+	mt := &MakerTraits{}
+	if len(val) >= 2 && val[0:2] == "0x" {
+		mt.value.SetBytes(common.FromHex(val))
+	} else if val != "" && mt.value.SetFromDecimal(val) != nil {
+		mt.value.Clear()
 	}
-	return &MakerTraits{value: value}
+	return mt
 }
 
 // DefaultMakerTraits returns a MakerTraits instance with default values
@@ -71,34 +68,39 @@ func DefaultMakerTraits() *MakerTraits {
 
 // getBit gets a bit value at the specified position
 func (mt *MakerTraits) getBit(pos uint) uint {
-	return mt.value.Bit(int(pos))
+	return getBit(&mt.value, pos)
 }
 
 // setBit sets a bit value at the specified position
 func (mt *MakerTraits) setBit(pos uint, val int) *MakerTraits {
-	mt.value.SetBit(mt.value, int(pos), uint(val))
+	setBit(&mt.value, pos, uint(val))
 	return mt
 }
 
+// rangeMask returns the bits [start, end).
+func rangeMask(start, end uint) *uint256.Int {
+	var low uint256.Int
+	low.Lsh(uint256.NewInt(1), start)
+	mask := new(uint256.Int).Lsh(uint256.NewInt(1), end)
+	return mask.Sub(mask, &low) // end > start
+}
+
 // getMask gets a value from a bit range
-func (mt *MakerTraits) getMask(start, end uint) *big.Int {
-	mask := new(big.Int).Lsh(big.NewInt(1), end)
-	mask.Sub(mask, new(big.Int).Lsh(big.NewInt(1), start))
-	result := new(big.Int).And(mt.value, mask)
+func (mt *MakerTraits) getMask(start, end uint) *uint256.Int {
+	result := rangeMask(start, end)
+	result.And(&mt.value, result)
 	return result.Rsh(result, start)
 }
 
-// setMask sets a value in a bit range
-func (mt *MakerTraits) setMask(start, end uint, val *big.Int) *MakerTraits {
+// setMask sets a value in a bit range. It does not cut val to the range.
+func (mt *MakerTraits) setMask(start, end uint, val *uint256.Int) *MakerTraits {
 	// Clear the bits in the range
-	clearMask := new(big.Int).Lsh(big.NewInt(1), end)
-	clearMask.Sub(clearMask, new(big.Int).Lsh(big.NewInt(1), start))
-	clearMask.Not(clearMask)
-	mt.value.And(mt.value, clearMask)
+	clearMask := rangeMask(start, end)
+	mt.value.And(&mt.value, clearMask.Not(clearMask))
 
 	// Set the new value
-	valShifted := new(big.Int).Lsh(val, start)
-	mt.value.Or(mt.value, valShifted)
+	var valShifted uint256.Int
+	mt.value.Or(&mt.value, valShifted.Lsh(val, start))
 	return mt
 }
 
@@ -106,13 +108,14 @@ func (mt *MakerTraits) setMask(start, end uint, val *big.Int) *MakerTraits {
 func (mt *MakerTraits) AllowedSender() common.Address {
 	val := mt.getMask(allowedSenderStart, allowedSenderEnd)
 	addr := make([]byte, 20)
-	val.FillBytes(addr[10:]) // Fill only last 10 bytes
+	b := val.Bytes32()
+	copy(addr[10:], b[22:]) // Fill only last 10 bytes
 	return common.BytesToAddress(addr)
 }
 
 // IsPrivate returns true if the order has a specific allowed sender
 func (mt *MakerTraits) IsPrivate() bool {
-	return mt.getMask(allowedSenderStart, allowedSenderEnd).Sign() != 0
+	return !mt.getMask(allowedSenderStart, allowedSenderEnd).IsZero()
 }
 
 // WithAllowedSender sets the allowed sender for the order
@@ -121,51 +124,51 @@ func (mt *MakerTraits) WithAllowedSender(sender common.Address) *MakerTraits {
 		return mt.WithAnySender()
 	}
 	// Take last 10 bytes of the address
-	val := new(big.Int).SetBytes(sender.Bytes()[10:])
+	val := new(uint256.Int).SetBytes(sender.Bytes()[10:])
 	return mt.setMask(allowedSenderStart, allowedSenderEnd, val)
 }
 
 // WithAnySender removes sender check
 func (mt *MakerTraits) WithAnySender() *MakerTraits {
-	return mt.setMask(allowedSenderStart, allowedSenderEnd, big.NewInt(0))
+	return mt.setMask(allowedSenderStart, allowedSenderEnd, new(uint256.Int))
 }
 
 // Expiration returns the expiration timestamp in seconds, nil if no expiration
-func (mt *MakerTraits) Expiration() *big.Int {
+func (mt *MakerTraits) Expiration() *uint256.Int {
 	val := mt.getMask(expirationStart, expirationEnd)
-	if val.Sign() == 0 {
+	if val.IsZero() {
 		return nil
 	}
 	return val
 }
 
 // WithExpiration sets the expiration timestamp
-func (mt *MakerTraits) WithExpiration(expiration *big.Int) *MakerTraits {
+func (mt *MakerTraits) WithExpiration(expiration *uint256.Int) *MakerTraits {
 	if expiration == nil {
-		expiration = big.NewInt(0)
+		expiration = new(uint256.Int)
 	}
 	return mt.setMask(expirationStart, expirationEnd, expiration)
 }
 
 // NonceOrEpoch returns the nonce or epoch value
-func (mt *MakerTraits) NonceOrEpoch() *big.Int {
+func (mt *MakerTraits) NonceOrEpoch() *uint256.Int {
 	return mt.getMask(nonceOrEpochStart, nonceOrEpochEnd)
 }
 
 // WithNonce sets the nonce value
-func (mt *MakerTraits) WithNonce(nonce *big.Int) *MakerTraits {
+func (mt *MakerTraits) WithNonce(nonce *uint256.Int) *MakerTraits {
 	return mt.setMask(nonceOrEpochStart, nonceOrEpochEnd, nonce)
 }
 
 // WithEpoch sets the epoch and series values
-func (mt *MakerTraits) WithEpoch(series, epoch *big.Int) *MakerTraits {
+func (mt *MakerTraits) WithEpoch(series, epoch *uint256.Int) *MakerTraits {
 	mt.setSeries(series)
 	mt.enableEpochManagerCheck()
 	return mt.WithNonce(epoch)
 }
 
 // Series returns the current series value
-func (mt *MakerTraits) Series() *big.Int {
+func (mt *MakerTraits) Series() *uint256.Int {
 	return mt.getMask(seriesStart, seriesEnd)
 }
 
@@ -291,8 +294,8 @@ func (mt *MakerTraits) DisableNativeUnwrap() *MakerTraits {
 }
 
 // Build returns the final traits value
-func (mt *MakerTraits) Build() *big.Int {
-	return new(big.Int).Set(mt.value)
+func (mt *MakerTraits) Build() *uint256.Int {
+	return new(uint256.Int).Set(&mt.value)
 }
 
 // IsBitInvalidatorMode returns true if bit invalidator mode is used
@@ -303,7 +306,8 @@ func (mt *MakerTraits) IsBitInvalidatorMode() bool {
 // IsExpired checks if the order has expired
 func (mt *MakerTraits) IsExpired(currentTime int64) bool {
 	expiration := mt.Expiration()
-	return expiration != nil && expiration.Cmp(big.NewInt(currentTime)) < 0
+	// The expiration has 40 bits, so it fits int64.
+	return expiration != nil && int64(expiration.Uint64()) < currentTime
 }
 
 // enableEpochManagerCheck enables epoch manager check
@@ -315,6 +319,6 @@ func (mt *MakerTraits) enableEpochManagerCheck() {
 }
 
 // setSeries sets the series value
-func (mt *MakerTraits) setSeries(series *big.Int) {
+func (mt *MakerTraits) setSeries(series *uint256.Int) {
 	mt.setMask(seriesStart, seriesEnd, series)
 }

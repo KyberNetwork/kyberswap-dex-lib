@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"math"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	ethmath "github.com/ethereum/go-ethereum/common/math"
+	"github.com/holiman/uint256"
 )
 
 const (
@@ -85,16 +84,16 @@ func (e Extension) getOffsets() common.Hash {
 	}
 
 	cumulativeSum := 0
-	bytesAccumulator := big.NewInt(0)
+	var bytesAccumulator, shiftVal uint256.Int
 
 	for i, length := range lengthMap {
 		cumulativeSum += length
-		shiftVal := big.NewInt(int64(cumulativeSum))
-		shiftVal.Lsh(shiftVal, uint(offsetSlotSizeInBits*i)) // nolint:gosec // Shift left
-		bytesAccumulator.Add(bytesAccumulator, shiftVal)     // Add to accumulator
+		shiftVal.SetUint64(uint64(cumulativeSum))
+		shiftVal.Lsh(&shiftVal, uint(offsetSlotSizeInBits*i)) // nolint:gosec // Shift left
+		bytesAccumulator.Add(&bytesAccumulator, &shiftVal)    // Add to accumulator
 	}
 
-	return common.Hash(ethmath.PaddedBigBytes(bytesAccumulator, offsetLength))
+	return bytesAccumulator.Bytes32()
 }
 
 // DecodeExtension decodes the encoded extension string into an Extension struct.
@@ -117,21 +116,16 @@ func DecodeExtension(encodedExtension string) (Extension, error) {
 				len(extensionDataBytes), offsetLength)
 	}
 
-	offset := new(big.Int).SetBytes(extensionDataBytes[:offsetLength])
-
-	maxInt32 := big.NewInt(math.MaxInt32)
+	var offset, slot uint256.Int
+	offset.SetBytes(extensionDataBytes[:offsetLength])
 
 	extensionData := extensionDataBytes[offsetLength:]
 
 	data := [totalOffsetSlots][]byte{}
 	prevLength := 0
 	for i := range totalOffsetSlots {
-		length := int(new(big.Int).And(
-			new(big.Int).Rsh(
-				offset, uint(i*offsetSlotSizeInBits), // nolint:gosec
-			),
-			maxInt32,
-		).Int64())
+		slot.Rsh(&offset, uint(i*offsetSlotSizeInBits)) // nolint:gosec
+		length := int(slot.Uint64() & math.MaxInt32)
 
 		start := prevLength
 		end := length

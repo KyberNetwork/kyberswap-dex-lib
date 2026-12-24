@@ -44,7 +44,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 		poolEntity entity.Pool
 	}
 	type args struct {
-		param pool.CalcAmountOutParams
+		param amountOutParams
 	}
 	tests := []struct {
 		name    string
@@ -94,7 +94,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: amountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 						Amount: uint256.NewInt(101).ToBig(),
@@ -165,7 +165,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: amountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 						Amount: uint256.NewInt(100000000).ToBig(),
@@ -253,7 +253,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: amountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0x6b175474e89094c44da98b954eedeac495271d0f", // this token is not in pool
 						Amount: big.NewInt(1000000000000000000),
@@ -306,7 +306,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: amountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 						Amount: big.NewInt(102),
@@ -418,8 +418,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
-			limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
-			res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
+			limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit()))
+			res, err := sims[tc.pool].CalcAmountOut(amountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "A",
 					Amount: uint256.MustFromDecimal(tc.amountIn).ToBig(),
@@ -521,10 +521,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 	for _, tc := range testcases {
 		resetSim()
-		limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
+		limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit()))
 		for i, swap := range tc.swaps {
 			t.Run(fmt.Sprintf("%v swap %d", tc.name, i), func(t *testing.T) {
-				res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := sims[tc.pool].CalcAmountOut(amountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "A",
 						Amount: uint256.MustFromDecimal(swap.amountIn).ToBig(),
@@ -552,7 +552,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				assert.Equal(t, swap.expOrderHashes, oid, oinfo)
 				fmt.Println(oinfo)
 
-				sims[tc.pool].UpdateBalance(pool.UpdateBalanceParams{
+				sims[tc.pool].UpdateBalance(updateParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "A",
 						Amount: uint256.MustFromDecimal(swap.amountIn).ToBig(),
@@ -668,10 +668,10 @@ func TestPoolSimulator_Inventory(t *testing.T) {
 
 	for _, tc := range testcases {
 		resetSim()
-		limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
+		limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit()))
 		for i, swap := range tc.swaps {
 			t.Run(fmt.Sprintf("%v swap %d", tc.name, i), func(t *testing.T) {
-				res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := sims[tc.pool].CalcAmountOut(amountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "A",
 						Amount: uint256.MustFromDecimal(swap.amountIn).ToBig(),
@@ -699,7 +699,7 @@ func TestPoolSimulator_Inventory(t *testing.T) {
 				assert.Equal(t, swap.expOrderHashes, oid, oinfo)
 				fmt.Println(oinfo)
 
-				sims[tc.pool].UpdateBalance(pool.UpdateBalanceParams{
+				sims[tc.pool].UpdateBalance(updateParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "A",
 						Amount: uint256.MustFromDecimal(swap.amountIn).ToBig(),
@@ -740,7 +740,7 @@ func TestPoolSimulator_CalcAmountOut_NoPartialFillsWithoutExtension(t *testing.T
 	takingAmount := uint256.MustFromDecimal("1647844178754187351427369")
 
 	// the original order has already expired, drop its expiration so the case does not depend on wall clock
-	makerTraits := "0x" + helper1inch.NewMakerTraits(mainnetNoPartialFillsTraits).WithExpiration(nil).Build().Text(16)
+	makerTraits := "0x" + helper1inch.NewMakerTraits(mainnetNoPartialFillsTraits).WithExpiration(nil).Build().Hex()[2:]
 	require.False(t, helper1inch.NewMakerTraits(makerTraits).IsPartialFillAllowed())
 	require.False(t, helper1inch.NewMakerTraits(makerTraits).IsExpired(time.Now().Unix()))
 
@@ -775,13 +775,13 @@ func TestPoolSimulator_CalcAmountOut_NoPartialFillsWithoutExtension(t *testing.T
 	require.NoError(t, err)
 
 	halfTakingAmount := new(uint256.Int).Div(takingAmount, uint256.NewInt(2))
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = sim.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: takerAsset, Amount: halfTakingAmount.ToBig()},
 		TokenOut:      makerAsset,
 	})
 	require.ErrorIs(t, err, ErrAmountInBelowOrderMin)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: takerAsset, Amount: takingAmount.ToBig()},
 		TokenOut:      makerAsset,
 	})
@@ -825,7 +825,7 @@ func TestPoolSimulator_CloneState(t *testing.T) {
 	require.NoError(t, err)
 
 	amountIn := big.NewInt(50)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: takerAsset, Amount: amountIn},
 		TokenOut:      makerAsset,
 	})
@@ -838,7 +838,7 @@ func TestPoolSimulator_CloneState(t *testing.T) {
 	require.True(t, ok)
 	require.NotSame(t, sim.takeToken0Orders[0], clonedSim.takeToken0Orders[0])
 
-	clonedSim.UpdateBalance(pool.UpdateBalanceParams{
+	clonedSim.UpdateBalance(updateParams{
 		TokenAmountIn:  pool.TokenAmount{Token: takerAsset, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -853,7 +853,7 @@ func TestPoolSimulator_CloneState(t *testing.T) {
 	assert.Equal(t, "10432185", clonedSim.takeToken0Orders[0].MakerBalance.String())
 	assert.Equal(t, "895050", clonedSim.takeToken0Orders[0].MakerAllowance.String())
 
-	after, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	after, err := sim.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: takerAsset, Amount: amountIn},
 		TokenOut:      makerAsset,
 	})
