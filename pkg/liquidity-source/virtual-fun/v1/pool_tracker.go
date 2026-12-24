@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -14,7 +16,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolTracker struct {
@@ -86,7 +87,7 @@ func (d *PoolTracker) getNewPoolState(
 		if reserve == nil {
 			newReserves = append(newReserves, "0")
 		} else {
-			newReserves = append(newReserves, reserve.String())
+			newReserves = append(newReserves, reserve.Dec())
 		}
 	}
 
@@ -122,11 +123,11 @@ func (d *PoolTracker) getBondingData(
 	poolAddress string,
 	tokens []*entity.PoolToken,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) ([]*big.Int, [2]*big.Int, bool, *big.Int, *big.Int, error) {
+) ([]*uint256.Int, [2]*uint256.Int, bool, *uint256.Int, *big.Int, error) {
 	var (
-		tokenReserves = make([]*big.Int, len(tokens))
-		pairReserves  [2]*big.Int
-		gradThreshold *big.Int
+		tokenReserves = make([]*uint256.Int, len(tokens))
+		pairReserves  [2]*uint256.Int
+		gradThreshold *uint256.Int
 		tradable      = true
 	)
 
@@ -167,7 +168,7 @@ func (d *PoolTracker) getBondingData(
 
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
-		return nil, [2]*big.Int{}, tradable, nil, nil, err
+		return nil, [2]*uint256.Int{}, tradable, nil, nil, err
 	}
 
 	// Check the last call result
@@ -178,10 +179,9 @@ func (d *PoolTracker) getBondingData(
 	return tokenReserves, pairReserves, tradable, gradThreshold, resp.BlockNumber, nil
 }
 
-func (d *PoolTracker) getTax(ctx context.Context, poolAddress string, blocknumber *big.Int) (*big.Int, *big.Int, *big.Int, error) {
+func (d *PoolTracker) getTax(ctx context.Context, poolAddress string, blocknumber *big.Int) (*uint256.Int, *uint256.Int, *uint256.Int, error) {
 	var (
-		buyTax, sellTax = bignumber.ZeroBI, bignumber.ZeroBI
-		kLast           = bignumber.ZeroBI
+		buyTax, sellTax, kLast = new(uint256.Int), new(uint256.Int), new(uint256.Int)
 	)
 
 	req := d.ethrpcClient.NewRequest().SetContext(ctx)
