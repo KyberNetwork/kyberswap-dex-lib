@@ -1,10 +1,6 @@
 package ilyrislb
 
-import (
-	"math/big"
-
-	"github.com/holiman/uint256"
-)
+import "github.com/holiman/uint256"
 
 // StaticExtra holds pool immutables.
 type StaticExtra struct {
@@ -58,7 +54,7 @@ type SwapInfo struct {
 	xForY       bool
 	newActiveID int32
 	fills       []binFill
-	fee         *big.Int // fee in tokenIn that CalcAmountOut charged
+	fee         uint256.Int // fee in tokenIn that CalcAmtOut charged
 }
 
 // binFill is the net (post-fee) movement of one bin: in joins the input side, out leaves.

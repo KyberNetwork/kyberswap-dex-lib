@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // liveSim loads the WETH/USDG pool (196 bins) captured from Robinhood block 81899939.
@@ -38,7 +39,7 @@ func benchQuote(b *testing.B, xForY bool, amount int64) {
 	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, TokenOut: out}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := s.CalcAmountOut(params); err != nil {
+		if _, err := (testutil.LegacySim{IPoolSim: s}).CalcAmountOut(params); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -51,13 +52,13 @@ func BenchmarkCalcAmountOutYForX(b *testing.B)  { benchQuote(b, false, 8_000_000
 func BenchmarkCloneStateUpdateBalance(b *testing.B) {
 	s := liveSim(b)
 	in := pool.TokenAmount{Token: s.Info.Tokens[0], Amount: big.NewInt(3e15)}
-	res, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: s.Info.Tokens[1]})
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: s.Info.Tokens[1]})
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
 		c := s.CloneState()
-		c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+		testutil.LegacySim{IPoolSim: c}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 	}
 }

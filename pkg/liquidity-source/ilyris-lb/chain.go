@@ -2,7 +2,8 @@ package ilyrislb
 
 import (
 	"context"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -15,7 +16,7 @@ type chainReader interface {
 	PoolState(ctx context.Context, pool string) (RawPoolState, error)
 	// ScanBitmap reads getBitmapWord per word and nextNonEmptyBin per probe in one multicall.
 	ScanBitmap(ctx context.Context, pool string, blockNumber uint64, words []int32,
-		probes []binProbe) ([]*big.Int, []binProbeResult, error)
+		probes []binProbe) ([]*uint256.Int, []binProbeResult, error)
 	// BinReserves reads getBinReserves(ids) in one multicall.
 	BinReserves(ctx context.Context, pool string, blockNumber uint64, ids []int32) ([]RawBin, error)
 	// GuardState reads the guard flags and dry-runs checkSwap both ways at blockNumber.
@@ -38,7 +39,7 @@ type RawPoolState struct {
 
 type RawBin struct {
 	ID                 int32
-	ReserveX, ReserveY *big.Int
+	ReserveX, ReserveY *uint256.Int
 }
 
 type RawGuardState struct {
