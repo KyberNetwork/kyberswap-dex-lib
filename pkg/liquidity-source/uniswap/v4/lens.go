@@ -41,7 +41,7 @@ func (t *PoolTracker) snapshot(ctx context.Context, p entity.Pool, block *big.In
 	pool, err := ephemeral.ReadTicks(ctx, t.ethrpcClient.GetETHClient(), lens, t.config.LensGas,
 		ephemeral.WordLower, ephemeral.WordUpper, block,
 		common.HexToAddress(t.config.StateViewAddress), common.HexToHash(p.Address),
-		big.NewInt(int64(staticExtra.TickSpacing)))
+		int32(staticExtra.TickSpacing))
 	if err != nil {
 		return nil, fmt.Errorf("lens snapshot of %s: %w", p.Address, err)
 	}
