@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func newTestPool(t *testing.T, sqrtPriceX96, liquidity, sqrtPaX96, sqrtPbX96 string, fee uint32) *PoolSimulator {
@@ -62,7 +63,7 @@ func TestCalcAmountOut_ZeroForOne(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: big.NewInt(1000000), // small swap
@@ -72,11 +73,11 @@ func TestCalcAmountOut_ZeroForOne(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, result.TokenAmountOut.Amount.Sign() > 0, "amountOut should be positive")
-	assert.True(t, result.Fee.Amount.Sign() >= 0, "fee should be non-negative")
+	assert.NotZero(t, result.SwapInfo.(SwapInfo).Fee, "fee should be charged")
 	assert.Equal(t, int64(150000), result.Gas)
 
 	t.Logf("amountIn=1000000, amountOut=%s, fee=%s",
-		result.TokenAmountOut.Amount.String(), result.Fee.Amount.String())
+		result.TokenAmountOut.Amount.String(), result.SwapInfo)
 }
 
 func TestCalcAmountOut_OneForZero(t *testing.T) {
@@ -87,7 +88,7 @@ func TestCalcAmountOut_OneForZero(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken1",
 			Amount: big.NewInt(1000000),
@@ -99,7 +100,7 @@ func TestCalcAmountOut_OneForZero(t *testing.T) {
 	assert.True(t, result.TokenAmountOut.Amount.Sign() > 0, "amountOut should be positive")
 
 	t.Logf("amountIn=1000000, amountOut=%s, fee=%s",
-		result.TokenAmountOut.Amount.String(), result.Fee.Amount.String())
+		result.TokenAmountOut.Amount.String(), result.SwapInfo)
 }
 
 func TestCalcAmountOut_ZeroLiquidity(t *testing.T) {
@@ -110,7 +111,7 @@ func TestCalcAmountOut_ZeroLiquidity(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: big.NewInt(1000000),
@@ -129,7 +130,7 @@ func TestCalcAmountOut_InvalidToken(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xinvalid",
 			Amount: big.NewInt(1000000),
@@ -147,7 +148,7 @@ func TestCalcAmountOut_PriceAtBoundary(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPa, "1000000000000000000", sqrtPa, sqrtPb, 3000)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: big.NewInt(1000000),
@@ -159,7 +160,7 @@ func TestCalcAmountOut_PriceAtBoundary(t *testing.T) {
 	assert.Error(t, err)
 
 	// But oneForZero should work
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken1",
 			Amount: big.NewInt(1000000),
@@ -181,7 +182,7 @@ func TestUpdateBalance(t *testing.T) {
 
 	originalPrice := new(uint256.Int).Set(sim.sqrtPriceX96)
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: big.NewInt(1000000),
@@ -190,10 +191,10 @@ func TestUpdateBalance(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: result.TokenAmountOut.Amount},
-		SwapInfo:       SwapInfo{Fee: result.Fee.Amount},
+		SwapInfo:       result.SwapInfo,
 	})
 
 	// Price should have decreased (zeroForOne pushes price down)
@@ -202,8 +203,9 @@ func TestUpdateBalance(t *testing.T) {
 
 	// Reserves should be updated: input reserve increases by (amountIn - fee),
 	// since fees are transferred to feeReceiver and not kept in the pool.
+	fee := result.SwapInfo.(SwapInfo).Fee
 	initReserve, _ := new(big.Int).SetString("1000000000000000000000", 10)
-	amountInLessFee := new(big.Int).Sub(big.NewInt(1000000), result.Fee.Amount)
+	amountInLessFee := new(big.Int).Sub(big.NewInt(1000000), fee.ToBig())
 	expectedReserve0 := new(big.Int).Add(initReserve, amountInLessFee)
 	expectedReserve1 := new(big.Int).Sub(new(big.Int).Set(initReserve), result.TokenAmountOut.Amount)
 	assert.Equal(t, expectedReserve0.String(), sim.Info.Reserves[0].String())
@@ -222,7 +224,7 @@ func TestCloneState(t *testing.T) {
 
 	// Modify original
 	sim.sqrtPriceX96 = uint256.NewInt(12345)
-	sim.Info.Reserves[0] = big.NewInt(999)
+	sim.Info.Reserves[0] = *uint256.NewInt(999)
 
 	// Clone should be unaffected
 	assert.Equal(t, sqrtPrice, cloned.sqrtPriceX96.Dec())
@@ -239,7 +241,7 @@ func TestCalcAmountOut_LargeSwap(t *testing.T) {
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
 	// Very large input — should be partially consumed with remainder
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: new(big.Int).Exp(big.NewInt(10), big.NewInt(30), nil), // 10^30
@@ -255,7 +257,7 @@ func TestCalcAmountOut_LargeSwap(t *testing.T) {
 	assert.True(t, result.RemainingTokenAmountIn.Amount.Sign() > 0,
 		"should have unconsumed input for a very large swap")
 
-	t.Logf("amountOut=%s, fee=%s", result.TokenAmountOut.Amount.String(), result.Fee.Amount.String())
+	t.Logf("amountOut=%s, fee=%s", result.TokenAmountOut.Amount.String(), result.SwapInfo)
 	t.Logf("remaining=%s", result.RemainingTokenAmountIn.Amount.String())
 }
 
@@ -316,12 +318,12 @@ func TestNewPoolSimulator_InvalidExtra(t *testing.T) {
 // CalcAmountOut edge cases
 // ---------------------------------------------------------------------------
 
-func TestCalcAmountOut_NilAmount(t *testing.T) {
+func TestCalcAmountOut_ZeroAmount(t *testing.T) {
 	sim := newTestPool(t, "79228162514264337593543950336", "1000000000000000000",
 		"74505858973476688699204988068", "84377791587915437410404619782", 3000)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: nil},
+	_, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: "0xtoken0"},
 		TokenOut:      "0xtoken1",
 	})
 	assert.ErrorIs(t, err, ErrZeroAmountIn)
@@ -332,7 +334,7 @@ func TestCalcAmountOut_NilLiquidity(t *testing.T) {
 		"74505858973476688699204988068", "84377791587915437410404619782", 3000)
 	sim.liquidity = nil
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
@@ -348,14 +350,14 @@ func TestCalcAmountOut_PriceBelowRange(t *testing.T) {
 	sim := newTestPool(t, belowPa, "1000000000000000000", sqrtPa, sqrtPb, 3000)
 
 	// After clamping to sqrtPa, zeroForOne fails (at lower bound)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
 	assert.ErrorIs(t, err, ErrNoSwapLimit)
 
 	// oneForZero should work (clamped price == sqrtPa < sqrtPb)
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken0",
 	})
@@ -372,14 +374,14 @@ func TestCalcAmountOut_PriceAboveRange(t *testing.T) {
 	sim := newTestPool(t, abovePb, "1000000000000000000", sqrtPa, sqrtPb, 3000)
 
 	// After clamping to sqrtPb, oneForZero fails (at upper bound)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken0",
 	})
 	assert.ErrorIs(t, err, ErrNoSwapLimit)
 
 	// zeroForOne should work (clamped price == sqrtPb > sqrtPa)
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
@@ -395,14 +397,14 @@ func TestCalcAmountOut_PriceAtUpperBoundary(t *testing.T) {
 	sim := newTestPool(t, sqrtPb, "1000000000000000000", sqrtPa, sqrtPb, 3000)
 
 	// oneForZero can't go higher
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken0",
 	})
 	assert.ErrorIs(t, err, ErrNoSwapLimit)
 
 	// zeroForOne should work
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
@@ -423,16 +425,16 @@ func TestUpdateBalance_OneForZero(t *testing.T) {
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 	originalPrice := new(uint256.Int).Set(sim.sqrtPriceX96)
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken0",
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken0", Amount: result.TokenAmountOut.Amount},
-		SwapInfo:       SwapInfo{Fee: result.Fee.Amount},
+		SwapInfo:       result.SwapInfo,
 	})
 
 	// Price should have increased (oneForZero pushes price up)
@@ -447,10 +449,10 @@ func TestUpdateBalance_PriceBelowRange(t *testing.T) {
 	// Manually move price below sqrtPa to trigger clamping in UpdateBalance
 	sim.sqrtPriceX96 = uint256.MustFromDecimal("70000000000000000000000000000")
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(900)},
-		SwapInfo:       SwapInfo{Fee: big.NewInt(3)},
+		SwapInfo:       SwapInfo{Fee: *uint256.NewInt(3)},
 	})
 
 	// Price was clamped up from below sqrtPa; oneForZero pushes it further up
@@ -465,10 +467,10 @@ func TestUpdateBalance_PriceAboveRange(t *testing.T) {
 	// Manually move price above sqrtPb to trigger clamping in UpdateBalance
 	sim.sqrtPriceX96 = uint256.MustFromDecimal("90000000000000000000000000000")
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(900)},
-		SwapInfo:       SwapInfo{Fee: big.NewInt(3)},
+		SwapInfo:       SwapInfo{Fee: *uint256.NewInt(3)},
 	})
 
 	// Price was clamped down from above sqrtPb; zeroForOne pushes it lower
@@ -485,10 +487,10 @@ func TestUpdateBalance_ErrorFallback_ZeroForOne(t *testing.T) {
 	// Set liquidity to zero so GetNextSqrtPriceFromInput errors
 	sim.liquidity = uint256.NewInt(0)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(900)},
-		SwapInfo:       SwapInfo{Fee: big.NewInt(3)},
+		SwapInfo:       SwapInfo{Fee: *uint256.NewInt(3)},
 	})
 
 	// zeroForOne error fallback sets price to sqrtPaX96
@@ -504,10 +506,10 @@ func TestUpdateBalance_ErrorFallback_OneForZero(t *testing.T) {
 	// Set liquidity to zero so GetNextSqrtPriceFromInput errors
 	sim.liquidity = uint256.NewInt(0)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(900)},
-		SwapInfo:       SwapInfo{Fee: big.NewInt(3)},
+		SwapInfo:       SwapInfo{Fee: *uint256.NewInt(3)},
 	})
 
 	// oneForZero error fallback sets price to sqrtPbX96
@@ -525,32 +527,32 @@ func TestUpdateBalance_ConsecutiveSwaps(t *testing.T) {
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
 	// First swap: zeroForOne
-	r1, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	r1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: r1.TokenAmountOut.Amount},
-		SwapInfo:       SwapInfo{Fee: r1.Fee.Amount},
+		SwapInfo:       r1.SwapInfo,
 	})
 
 	priceAfterFirst := new(uint256.Int).Set(sim.sqrtPriceX96)
 
 	// Second swap: same direction, pool should still work
-	r2, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	r2, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
 	require.NoError(t, err)
 	assert.True(t, r2.TokenAmountOut.Amount.Sign() > 0)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: r2.TokenAmountOut.Amount},
-		SwapInfo:       SwapInfo{Fee: r2.Fee.Amount},
+		SwapInfo:       r2.SwapInfo,
 	})
 
 	// Price should continue decreasing
@@ -598,8 +600,8 @@ func TestRecomputeRange_LargeBalance1_PaCollapses(t *testing.T) {
 	sim := newTestPool(t, "79228162514264337593543950336", "1000000",
 		"74505858973476688699204988068", "84377791587915437410404619782", 3000)
 
-	sim.Info.Reserves[0] = big.NewInt(0)
-	sim.Info.Reserves[1] = big.NewInt(2000000)
+	sim.Info.Reserves[0] = *uint256.NewInt(0)
+	sim.Info.Reserves[1] = *uint256.NewInt(2000000)
 
 	sim.recomputeRange()
 
@@ -619,8 +621,8 @@ func TestRecomputeRange_SqrtPaBelowMinRatio(t *testing.T) {
 
 	sim := newTestPool(t, sqrtP, liq, "4295128739", "5000000000", 3000)
 
-	sim.Info.Reserves[0] = big.NewInt(0)
-	sim.Info.Reserves[1] = big.NewInt(200)
+	sim.Info.Reserves[0] = *uint256.NewInt(0)
+	sim.Info.Reserves[1] = *uint256.NewInt(200)
 
 	sim.recomputeRange()
 
@@ -635,8 +637,8 @@ func TestRecomputeRange_LargeBalance0_PbCollapses(t *testing.T) {
 	sim := newTestPool(t, "79228162514264337593543950336", "1",
 		"74505858973476688699204988068", "84377791587915437410404619782", 3000)
 
-	sim.Info.Reserves[0] = big.NewInt(2)
-	sim.Info.Reserves[1] = big.NewInt(0)
+	sim.Info.Reserves[0] = *uint256.NewInt(2)
+	sim.Info.Reserves[1] = *uint256.NewInt(0)
 
 	sim.recomputeRange()
 
@@ -658,8 +660,8 @@ func TestRecomputeRange_SqrtPbAboveMax(t *testing.T) {
 
 	sim := newTestPool(t, q96Str, q96Str, "4295128739", q96Str, 3000)
 
-	sim.Info.Reserves[0] = q96Minus1
-	sim.Info.Reserves[1] = big.NewInt(0)
+	sim.Info.Reserves[0] = *uint256.MustFromBig(q96Minus1)
+	sim.Info.Reserves[1] = *uint256.NewInt(0)
 
 	sim.recomputeRange()
 
@@ -673,8 +675,8 @@ func TestRecomputeRange_SqrtPbNearSqrtP(t *testing.T) {
 	sim := newTestPool(t, "79228162514264337593543950336", "1000000000000000000",
 		"74505858973476688699204988068", "84377791587915437410404619782", 3000)
 
-	sim.Info.Reserves[0] = big.NewInt(0)
-	sim.Info.Reserves[1] = big.NewInt(0)
+	sim.Info.Reserves[0] = *uint256.NewInt(0)
+	sim.Info.Reserves[1] = *uint256.NewInt(0)
 
 	sim.recomputeRange()
 
@@ -689,8 +691,8 @@ func TestRecomputeRange_PaGePb_BothCollapse(t *testing.T) {
 	sim := newTestPool(t, "79228162514264337593543950336", "1",
 		"74505858973476688699204988068", "84377791587915437410404619782", 3000)
 
-	sim.Info.Reserves[0] = big.NewInt(2)
-	sim.Info.Reserves[1] = big.NewInt(2)
+	sim.Info.Reserves[0] = *uint256.NewInt(2)
+	sim.Info.Reserves[1] = *uint256.NewInt(2)
 
 	sim.recomputeRange()
 
@@ -698,31 +700,4 @@ func TestRecomputeRange_PaGePb_BothCollapse(t *testing.T) {
 		"pa should collapse to sqrtP")
 	assert.Equal(t, sim.sqrtPriceX96.Dec(), sim.sqrtPbX96.Dec(),
 		"pb should collapse to sqrtP")
-}
-
-// ---------------------------------------------------------------------------
-// uint256FromBigInt
-// ---------------------------------------------------------------------------
-
-func TestUint256FromBigInt(t *testing.T) {
-	t.Run("nil returns zero", func(t *testing.T) {
-		result := uint256FromBigInt(nil)
-		assert.True(t, result.IsZero())
-	})
-
-	t.Run("zero", func(t *testing.T) {
-		result := uint256FromBigInt(big.NewInt(0))
-		assert.True(t, result.IsZero())
-	})
-
-	t.Run("positive value", func(t *testing.T) {
-		result := uint256FromBigInt(big.NewInt(12345))
-		assert.Equal(t, "12345", result.Dec())
-	})
-
-	t.Run("large value", func(t *testing.T) {
-		v, _ := new(big.Int).SetString("79228162514264337593543950336", 10)
-		result := uint256FromBigInt(v)
-		assert.Equal(t, "79228162514264337593543950336", result.Dec())
-	})
 }

@@ -7,7 +7,6 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var errInvalidLadder = errors.New("invalid ladder")
@@ -55,8 +54,8 @@ func shapeLadder(raw []ladder.Point, deliverableOut *uint256.Int, buffer int64) 
 		prevIn, prevOut = p.AmountIn(), p.AmountOut()
 	}
 
-	if buffer > 0 && buffer < bignumber.BasisPoint.Int64() {
-		scale := float64(buffer) / float64(bignumber.BasisPoint.Int64())
+	if buffer > 0 && buffer < basisPoint {
+		scale := float64(buffer) / float64(basisPoint)
 		for i := range shaped {
 			shaped[i][1] *= scale
 		}

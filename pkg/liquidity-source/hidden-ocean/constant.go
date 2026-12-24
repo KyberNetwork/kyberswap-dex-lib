@@ -41,6 +41,7 @@ var (
 	ErrZeroAmountIn   = errors.New("zero amount in")
 	ErrNoSwapLimit    = errors.New("no swap at price limit")
 	ErrPoolStateStale = errors.New("pool state is stale")
+	ErrPoolStateCall  = errors.New("pool state call failed")
 )
 
 const (

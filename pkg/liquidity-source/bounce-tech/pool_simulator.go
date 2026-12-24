@@ -1,21 +1,19 @@
 package bouncetech
 
 import (
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	exchangeRate   *uint256.Int
 	redemptionFee  *uint256.Int
@@ -26,7 +24,10 @@ type PoolSimulator struct {
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
-var _ pool.ICalcAmtIn = (*PoolSimulator)(nil)
+var _ interface {
+	pool.IPoolSim
+	pool.ICalcAmtIn
+} = (*PoolSimulator)(nil)
 
 func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	var extra Extra
@@ -51,15 +52,14 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		minTxSize = new(uint256.Int)
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(ep.Address),
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:            sim,
 		exchangeRate:   exchangeRate,
 		redemptionFee:  redemptionFee,
 		targetLeverage: targetLeverage,
@@ -111,8 +111,8 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 		}
 
 		// The LT contract checks the gross base amount before paying redemption fees.
-		reserve := reserveToU256(s.Info.Reserves[0]) // USDC reserve = baseAssetBalance
-		if grossAmountOut.Gt(reserve) {
+		// USDC reserve = baseAssetBalance
+		if grossAmountOut.Gt(&s.Info.Reserves[0]) {
 			return nil, ErrInsufficientBalance
 		}
 	}
@@ -138,27 +138,6 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	}
 	return &pool.CalcAmtInResult{
 		TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
-		Gas:           gas,
-		SwapInfo:      SwapInfo{IsMint: isMint, Fee: *fee},
-	}, nil
-}
-
-// CalcAmountIn is the legacy big.Int form of CalcAmtIn.
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	if params.TokenAmountOut.Amount == nil || params.TokenAmountOut.Amount.Sign() <= 0 {
-		return nil, ErrZeroAmount
-	}
-	var amountOut uint256.Int
-	if overflow := amountOut.SetFromBig(params.TokenAmountOut.Amount); overflow {
-		return nil, ErrZeroAmount
-	}
-	amountIn, fee, isMint, gas, err := s.calcAmtIn(params.TokenIn, params.TokenAmountOut.Token, &amountOut)
-	if err != nil {
-		return nil, err
-	}
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: fee.ToBig()},
 		Gas:           gas,
 		SwapInfo:      SwapInfo{IsMint: isMint, Fee: *fee},
 	}, nil
@@ -197,8 +176,7 @@ func (s *PoolSimulator) calcAmtIn(tokenIn, tokenOut string, amountOut *uint256.I
 		if !s.minTxSize.IsZero() && grossUsdc.Lt(s.minTxSize) {
 			return nil, nil, false, 0, ErrBelowMinAmount
 		}
-		reserve := s.Info.Reserves[0]
-		if grossUsdc.ToBig().Cmp(reserve) > 0 {
+		if grossUsdc.Gt(&s.Info.Reserves[0]) {
 			return nil, nil, false, 0, ErrInsufficientBalance
 		}
 		fee = new(uint256.Int).Mul(grossUsdc, s.redemptionFee)
@@ -278,8 +256,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	}
 	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 
-	usdcReserve := reserveToU256(s.Info.Reserves[0])
-	ltReserve := reserveToU256(s.Info.Reserves[1])
+	usdcReserve, ltReserve := &s.Info.Reserves[0], &s.Info.Reserves[1]
 
 	if si.IsMint {
 		// USDC in, LT out: USDC reserve increases, LT supply increases
@@ -293,45 +270,15 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		} else {
 			usdcReserve.Sub(usdcReserve, grossOut)
 		}
+		// wraps only if more LT is redeemed than exists; no quote reads this reserve.
 		ltReserve.Sub(ltReserve, amountIn)
 	}
-
-	s.Info.Reserves[0] = usdcReserve.ToBig()
-	s.Info.Reserves[1] = ltReserve.ToBig()
 }
 
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.Info.Reserves = make([]*big.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
-	}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
-}
-
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		out[i] = *reserveToU256(r)
-	}
-	return out
-}
-
-// CalcLimit returns nil: bounce-tech has no shared inventory limit.
-func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
-}
-
-// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
-func reserveToU256(b *big.Int) *uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return new(uint256.Int)
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return new(uint256.Int)
-	}
-	return u
 }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {

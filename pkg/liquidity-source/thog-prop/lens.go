@@ -9,10 +9,12 @@ import (
 	"slices"
 	"strings"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
@@ -33,12 +35,13 @@ func mustLensABI() abi.ABI {
 
 func lensResultArguments() abi.Arguments {
 	var args abi.Arguments
-	for _, name := range []string{"bytes4", "uint256", "uint256", "bytes", "address[]", "uint256[]", "uint256[]"} {
-		t, err := abi.NewType(name, "", nil)
+	for _, arg := range [][2]string{{"tag", "bytes4"}, {"block", "uint256"}, {"timestamp", "uint256"}, {"page", "bytes"},
+		{"tokens", "address[]"}, {"amounts", "uint256[]"}, {"multipliers", "uint256[]"}} {
+		t, err := abi.NewType(arg[1], "", nil)
 		if err != nil {
 			panic(err)
 		}
-		args = append(args, abi.Argument{Type: t})
+		args = append(args, abi.Argument{Name: arg[0], Type: t})
 	}
 	return args
 }
@@ -75,25 +78,31 @@ func decodeSnapshotLens(data []byte, proxy common.Address) (State, uint64, error
 		}
 		return State{}, 0, refreshFailure(kind, "lens read", fmt.Errorf("target %s selector %x: 0x%x", target, values[1].([4]byte), values[2].([]byte)))
 	}
-	values, err := snapshotLensResult.Unpack(data)
-	if err != nil {
+	var out struct {
+		Tag                  [4]byte
+		Block, Timestamp     *uint256.Int
+		Page                 []byte
+		Tokens               []common.Address
+		Amounts, Multipliers []*uint256.Int
+	}
+	if err := ethrpcabi.UnpackArgs(snapshotLensResult, &out, data); err != nil {
 		return State{}, 0, refreshFailure("validation", "lens result", err)
 	}
-	if values[0].([4]byte) != [4]byte{'T', 'H', 'G', '8'} {
+	if out.Tag != [4]byte{'T', 'H', 'G', '8'} {
 		return State{}, 0, refreshFailure("validation", "lens tag", ErrInvalidState)
 	}
-	block, timestamp := values[1].(*big.Int), values[2].(*big.Int)
-	if !block.IsUint64() || !timestamp.IsUint64() || timestamp.Sign() <= 0 {
+	block, timestamp := out.Block, out.Timestamp
+	if !block.IsUint64() || !timestamp.IsUint64() || timestamp.IsZero() {
 		return State{}, 0, refreshFailure("validation", "lens context", ErrInvalidState)
 	}
-	page, err := decodeSnapshot(values[3].([]byte))
+	page, err := decodeSnapshot(out.Page)
 	if err != nil {
 		return State{}, 0, refreshFailure("validation", "lens page", err)
 	}
-	if page.BlockNumber == nil || page.BlockNumber.Cmp(block) != 0 {
+	if page.BlockNumber == nil || !page.BlockNumber.Eq(block) {
 		return State{}, 0, refreshFailure("validation", "lens block", ErrInvalidState)
 	}
-	tokens, amounts, multipliers := values[4].([]common.Address), values[5].([]*big.Int), values[6].([]*big.Int)
+	tokens, amounts, multipliers := out.Tokens, out.Amounts, out.Multipliers
 	if len(tokens) != len(amounts) || len(tokens) != len(multipliers) || len(tokens) > maxTokens {
 		return State{}, 0, refreshFailure("validation", "lens share tokens", ErrInvalidState)
 	}
@@ -101,13 +110,10 @@ func decodeSnapshotLens(data []byte, proxy common.Address) (State, uint64, error
 	shares := make(map[string]ShareBalance, len(tokens))
 	for i, token := range tokens {
 		key := hexutil.Encode(token[:])
-		if _, exists := shares[key]; exists || multipliers[i].Sign() == 0 {
+		if _, exists := shares[key]; exists || multipliers[i].IsZero() {
 			return State{}, 0, refreshFailure("validation", "lens share tokens", ErrInvalidState)
 		}
-		var holding ShareBalance
-		holding.Shares.SetBytes(amounts[i].Bytes())
-		holding.Multiplier.SetBytes(multipliers[i].Bytes())
-		shares[key] = holding
+		shares[key] = ShareBalance{Shares: *amounts[i], Multiplier: *multipliers[i]}
 	}
 	state, err := snapshotState(page, shares)
 	if err != nil {
