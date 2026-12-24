@@ -2,7 +2,6 @@ package erc4626
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -12,7 +11,6 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -94,21 +92,17 @@ func (t *PoolTracker) getNewPoolState(
 }
 
 func UpdateEntityState(p *entity.Pool, vaultCfg VaultCfg, state *PoolState) error {
-	var mintHeadroom *uint256.Int
-	if state.MintHeadroom != nil {
-		mintHeadroom = uint256.MustFromBig(state.MintHeadroom)
-	}
 	extraBytes, err := json.Marshal(Extra{
 		Gas:          Gas(vaultCfg.Gas),
-		MaxDeposit:   uint256.MustFromBig(state.MaxDeposit),
-		MaxRedeem:    uint256.MustFromBig(state.MaxRedeem),
-		MinDeposit:   uint256.MustFromBig(state.MinDeposit),
-		DepositRates: lo.Map(state.DepositRates, func(item *big.Int, _ int) *uint256.Int { return uint256.MustFromBig(item) }),
-		RedeemRates:  lo.Map(state.RedeemRates, func(item *big.Int, _ int) *uint256.Int { return uint256.MustFromBig(item) }),
-		TotalAssets:  uint256.MustFromBig(state.TotalAssets),
+		MaxDeposit:   state.MaxDeposit,
+		MaxRedeem:    state.MaxRedeem,
+		MinDeposit:   state.MinDeposit,
+		DepositRates: state.DepositRates,
+		RedeemRates:  state.RedeemRates,
+		TotalAssets:  state.TotalAssets,
 
 		DepositsPaused: state.Paused,
-		MintHeadroom:   mintHeadroom,
+		MintHeadroom:   state.MintHeadroom,
 		MaxAge:         vaultCfg.MaxAge,
 	})
 	if err != nil {
@@ -145,8 +139,8 @@ func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, vaultA
 	var (
 		assetToken common.Address
 		poolState  = PoolState{
-			DepositRates: make([]*big.Int, len(PrefetchAmounts)),
-			RedeemRates:  make([]*big.Int, len(PrefetchAmounts)),
+			DepositRates: make([]*uint256.Int, len(PrefetchAmounts)),
+			RedeemRates:  make([]*uint256.Int, len(PrefetchAmounts)),
 		}
 	)
 
@@ -184,7 +178,7 @@ func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, vaultA
 				ABI:    ABI,
 				Target: vaultAddr,
 				Method: Erc4626MethodPreviewDeposit,
-				Params: []any{amt.ToBig()},
+				Params: []any{amt},
 			}, []any{&poolState.DepositRates[i]})
 		}
 	}
@@ -216,7 +210,7 @@ func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, vaultA
 				ABI:    ABI,
 				Target: vaultAddr,
 				Method: Erc4626MethodPreviewRedeem,
-				Params: []any{amt.ToBig()},
+				Params: []any{amt},
 			}, []any{&poolState.RedeemRates[i]})
 		}
 	}
@@ -230,7 +224,7 @@ func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, vaultA
 	}
 
 	poolState.ResolveMaxDeposit(vaultCfg)
-	if poolState.MinDeposit != nil && poolState.MinDeposit.Sign() == 0 {
+	if poolState.MinDeposit != nil && poolState.MinDeposit.IsZero() {
 		poolState.MinDeposit = nil
 	}
 	poolState.ResolveMaxRedeem(vaultCfg)

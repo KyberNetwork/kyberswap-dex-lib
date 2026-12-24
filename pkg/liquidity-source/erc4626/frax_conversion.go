@@ -2,7 +2,6 @@ package erc4626
 
 import (
 	"errors"
-	"math/big"
 	"slices"
 
 	v3math "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
@@ -47,7 +46,7 @@ func (f *FraxConversion) amount(out *uint256.Int, in *uint256.Int, deposit, inve
 	return nil
 }
 
-func (s *PoolSimulator) fraxAmount(amount *big.Int, deposit, inverse bool) (*uint256.Int, error) {
+func (s *PoolSimulator) fraxAmount(value *uint256.Int, deposit, inverse bool) (*uint256.Int, error) {
 	if s.stale() {
 		return nil, ErrERC4626StalePoolData
 	}
@@ -55,9 +54,8 @@ func (s *PoolSimulator) fraxAmount(amount *big.Int, deposit, inverse bool) (*uin
 	if deposit {
 		reserveIndex = 0
 	}
-	available, reserveOverflow := uint256.FromBig(s.Info.Reserves[reserveIndex])
-	value, amountOverflow := uint256.FromBig(amount)
-	if value == nil || amount.Sign() <= 0 || amountOverflow || reserveOverflow {
+	available := &s.Info.Reserves[reserveIndex]
+	if value.IsZero() {
 		return nil, errFraxConversion
 	}
 	var result, maxIn uint256.Int
@@ -83,11 +81,11 @@ func (s *PoolSimulator) fraxAmount(amount *big.Int, deposit, inverse bool) (*uin
 	return &result, nil
 }
 
-func (s *PoolSimulator) updateFraxInventory(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) updateFraxInventory(params pool.UpdateStateParams) {
 	in := s.GetTokenIndex(params.TokenAmountIn.Token)
 	out := s.GetTokenIndex(params.TokenAmountOut.Token)
 	reserves := slices.Clone(s.Info.Reserves)
-	reserves[in] = new(big.Int).Add(reserves[in], params.TokenAmountIn.Amount)
-	reserves[out] = new(big.Int).Sub(reserves[out], params.TokenAmountOut.Amount)
+	reserves[in].Add(&reserves[in], &params.TokenAmountIn.Amount)
+	reserves[out].Sub(&reserves[out], &params.TokenAmountOut.Amount) // the quote rejects amountOut > reserve
 	s.Info.Reserves = reserves
 }
