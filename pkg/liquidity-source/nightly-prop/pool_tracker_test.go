@@ -23,8 +23,8 @@ import (
 // partner, a price and two levels.
 func swappableState() rpcPoolStateV1 {
 	return rpcPoolStateV1{
-		BlockNumber:            big.NewInt(525_043_339),
-		BlockTimestamp:         big.NewInt(1_794_921_438),
+		BlockNumber:            uint256.NewInt(525_043_339),
+		BlockTimestamp:         uint256.NewInt(1_794_921_438),
 		Base:                   common.HexToAddress(arbitrumWeth),
 		Quote:                  common.HexToAddress(arbitrumUsdc),
 		BaseDecimals:           18,
@@ -38,15 +38,15 @@ func swappableState() rpcPoolStateV1 {
 		MidPrice:               182_107_498_496,
 		BidSpread:              283,
 		AskSpread:              284,
-		PriceTimestampMs:       big.NewInt(1_794_921_430_000),
+		PriceTimestampMs:       uint256.NewInt(1_794_921_430_000),
 		MaxPriceAgeMs:          30_000,
 		PositionLevelID:        0,
-		PositionFraction:       big.NewInt(7),
+		PositionFraction:       uint256.NewInt(7),
 		LowestLevelID:          -1,
 		Levels: []rpcPoolStateV1PriceLevel{
-			{LowerOffset: -100, UpperOffset: 0, BaseAmount: big.NewInt(0), QuoteAmount: big.NewInt(10)},
-			{LowerOffset: 0, UpperOffset: 100, BidExtraSpread: 1, AskExtraSpread: 2, BaseAmount: big.NewInt(3),
-				QuoteAmount: big.NewInt(4)},
+			{LowerOffset: -100, UpperOffset: 0, BaseAmount: uint256.NewInt(0), QuoteAmount: uint256.NewInt(10)},
+			{LowerOffset: 0, UpperOffset: 100, BidExtraSpread: 1, AskExtraSpread: 2, BaseAmount: uint256.NewInt(3),
+				QuoteAmount: uint256.NewInt(4)},
 		},
 	}
 }
@@ -101,7 +101,7 @@ func TestNewExtra_JSON(t *testing.T) {
 // TestNewExtra_FractionAboveUint104: the contract's position fraction is a uint104.
 func TestNewExtra_FractionAboveUint104(t *testing.T) {
 	state := swappableState()
-	state.PositionFraction = new(big.Int).Lsh(big.NewInt(1), 104)
+	state.PositionFraction = new(uint256.Int).Lsh(uint256.NewInt(1), 104)
 	_, err := newExtra(state)
 	require.ErrorIs(t, err, math.ErrOverflow)
 }
@@ -137,7 +137,7 @@ func TestExtraReserves_NotSwappable(t *testing.T) {
 // reserves. The simulator checks the age when it quotes.
 func TestExtraReserves_StalePrice(t *testing.T) {
 	state := swappableState()
-	state.PriceTimestampMs = big.NewInt(1_000)
+	state.PriceTimestampMs = uint256.NewInt(1_000)
 	extra, err := newExtra(state)
 	require.NoError(t, err)
 	require.NoError(t, extra.swapError())
