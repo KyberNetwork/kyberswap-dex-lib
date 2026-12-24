@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestLiveLister runs the lister and tracker against a node (an anvil fork at a block where the
@@ -65,7 +66,7 @@ func TestLiveLister(t *testing.T) {
 				entry := common.HexToAddress(cfg.Entry)
 				raw, chainErr := client.GetETHClient().CallContract(ctx, ethereum.CallMsg{To: &entry, Data: data}, blockNumber)
 
-				res, simErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, simErr := testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: p.Tokens[in].Address, Amount: amount.ToBig()}, TokenOut: p.Tokens[1-in].Address,
 				})
 				name := p.Tokens[in].Address + " " + strconv.FormatUint(div, 10)

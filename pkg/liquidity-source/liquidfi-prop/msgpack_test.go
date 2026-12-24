@@ -1,7 +1,6 @@
 package liquidfiprop_test
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -14,6 +13,7 @@ import (
 	liquidfiprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquidfi-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The router ships simulators between services via msgpack, so a decoded simulator must quote
@@ -38,18 +38,18 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	params := func(n int64) pool.CalcAmountOutParams {
 		return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: amt(n)}, TokenOut: wbnb}
 	}
-	res, err := sim.CalcAmountOut(params(1800))
+	res, err := testutil.QuoteOut(sim, params(1800))
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 
-	enc, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"p": sim})
+	enc, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"p": sim})
 	require.NoError(t, err)
-	dec, err := msgpack.DecodePoolSimulatorsMap(enc)
+	dec, err := msgpack.DecodePoolSimsMap(enc)
 	require.NoError(t, err)
 
-	want, err := sim.CalcAmountOut(params(1000))
+	want, err := testutil.QuoteOut(sim, params(1000))
 	require.NoError(t, err)
-	got, err := pool.DefaultCalcAmtOut(context.Background(), dec["p"], params(1000).TokenAmountIn, params(1000).TokenOut, nil)
+	got, err := testutil.QuoteOut(dec["p"], params(1000))
 	require.NoError(t, err)
 	assert.Equal(t, want.TokenAmountOut.Amount.String(), got.TokenAmountOut.Amount.String())
 	assert.Equal(t, 1, want.TokenAmountOut.Amount.Cmp(big.NewInt(0)))

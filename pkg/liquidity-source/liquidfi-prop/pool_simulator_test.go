@@ -13,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -54,7 +55,7 @@ func newSim(t testing.TB, mutate func(*Extra), staleCheck bool) *PoolSimulator {
 
 func calc(sim *PoolSimulator, tokenIn, tokenOut, amount string) (*pool.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: a}, TokenOut: tokenOut,
 	})
 }
@@ -129,7 +130,7 @@ func TestUpdateBalanceAdvancesEpochCumulative(t *testing.T) {
 
 	first, err := calc(sim, usdt, wbnb, usdtIn(1500))
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: decBig(usdtIn(1500))}, TokenAmountOut: *first.TokenAmountOut,
 		SwapInfo: first.SwapInfo,
 	})
@@ -149,25 +150,20 @@ func TestUpdateBalanceAdvancesEpochCumulative(t *testing.T) {
 
 func TestSharedVaultInventory(t *testing.T) {
 	sim := newSim(t, nil, false)
-	limits := sim.CalculateLimit()
+	limits := testutil.LegacySim{sim}.CalculateLimit()
 	assert.Equal(t, "4130696923886726262", limits[vault+":"+wbnb].String())
-	inv := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(limits)))
+	inv := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(limits))
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: decBig(usdtIn(3000))}, TokenOut: wbnb, Limit: inv,
-	})
+	res, err := testutil.CalcAmountOutNative(sim,
+		pool.TokenAmount{Token: usdt, Amount: decBig(usdtIn(3000))}, wbnb, inv)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: decBig(usdtIn(3000))}, TokenAmountOut: *res.TokenAmountOut,
-		SwapInfo: res.SwapInfo, SwapLimitBig: inv,
-	})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo, SwapLimit: inv})
 	// Another pair of the same vault sees the reduced WBNB inventory.
 	assert.Equal(t, new(big.Int).Sub(decBig("4130696923886726262"), res.TokenAmountOut.Amount).String(),
-		inv.GetLimit(vault+":"+wbnb).String())
+		inv.GetLimit(vault+":"+wbnb).Dec())
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: decBig(usdtIn(1000))}, TokenOut: wbnb, Limit: inv,
-	})
+	_, err = testutil.CalcAmountOutNative(sim,
+		pool.TokenAmount{Token: usdt, Amount: decBig(usdtIn(1000))}, wbnb, inv)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
 }
 
@@ -176,7 +172,7 @@ func TestCloneStateIsIndependent(t *testing.T) {
 	clone := sim.CloneState().(*PoolSimulator)
 	res, err := calc(clone, usdt, wbnb, usdtIn(2000))
 	require.NoError(t, err)
-	clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	clone.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 
 	assert.True(t, sim.Extra.Cum[0].IsZero())
 	assert.Equal(t, "4130696923886726262", sim.Info.Reserves[1].String())
