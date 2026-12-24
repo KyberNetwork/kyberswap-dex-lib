@@ -232,7 +232,7 @@ func refillOrders(swapInfo *SwapInfo, dropped []*FilledOrderInfo, write bool) (*
 		return nil, ErrCannotFulfillAmountIn
 	}
 
-	return amountToBig(&amountOut), nil
+	return amountOut.ToBig(), nil
 }
 
 // loadTerms loads f's terms into t and the making it had left at quote time into

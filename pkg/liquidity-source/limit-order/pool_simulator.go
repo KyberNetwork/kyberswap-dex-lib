@@ -22,7 +22,7 @@ import (
 
 type (
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 		ordersMapping map[int64]*order
 		// extra fields
 		sellOrderIDs []int64
@@ -32,7 +32,7 @@ type (
 
 		// store min(balance, allowance) for all unique pair of maker:makerAsset in this pool
 		// will be aggregated up by router-service to be a global value for all maker:makerAsset in LO
-		allMakersBalanceAllowance map[makerAndAsset]*big.Int
+		allMakersBalanceAllowance map[makerAndAsset]*uint256.Int
 	}
 )
 
@@ -42,16 +42,9 @@ var _ = pool.RegisterUseSwapLimit(valueobject.ExchangeKyberSwapLimitOrderDS)
 
 func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	var numTokens = len(entityPool.Tokens)
-	var tokens = make([]string, numTokens)
-	var reserves = make([]*big.Int, numTokens)
 	if numTokens != 2 {
 		return nil, fmt.Errorf("pool's number of tokens should equal 2")
 	}
-	for i := range numTokens {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
-	}
-
 	var contractAddress string
 	var staticExtra StaticExtra
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &staticExtra); err != nil {
@@ -67,7 +60,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 	numOrders := len(extra.BuyOrders) + len(extra.SellOrders)
-	allMakersBalanceAllowance := make(map[makerAndAsset]*big.Int, numOrders)
+	allMakersBalanceAllowance := make(map[makerAndAsset]*uint256.Int, numOrders)
 	ordersMapping := make(map[int64]*order, numOrders)
 	sellOrderIDs, buyOrderIDs := make([]int64, len(extra.SellOrders)), make([]int64, len(extra.BuyOrders))
 	for i, buyOrder := range extra.BuyOrders {
@@ -88,16 +81,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		}
 		allMakersBalanceAllowance[NewMakerAndAsset(sellOrder.Maker, sellOrder.MakerAsset)] = sellOrder.MakerBalanceAllowance
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			SwapFee:     big.NewInt(0),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:           sim,
 		sellOrderIDs:  sellOrderIDs,
 		buyOrderIDs:   buyOrderIDs,
 		ordersMapping: ordersMapping,
@@ -108,16 +98,16 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.ordersMapping = maps.Clone(p.ordersMapping)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for LO pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for LO pool, wrong swapInfo type")
 		return
 	}
 
@@ -130,17 +120,22 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		order := &updated
 		p.ordersMapping[filledOrderInfo.OrderID] = order
 
-		filledTakingAmount, _ := new(big.Int).SetString(filledOrderInfo.FilledTakingAmount, 10)
-		filledMakingAmount, _ := new(big.Int).SetString(filledOrderInfo.FilledMakingAmount, 10)
+		filledTakingAmount := uint256.MustFromDecimal(filledOrderInfo.FilledTakingAmount)
+		filledMakingAmount := uint256.MustFromDecimal(filledOrderInfo.FilledMakingAmount)
 
-		order.FilledTakingAmount = new(big.Int).Add(order.FilledTakingAmount, filledTakingAmount)
-		order.FilledMakingAmount = new(big.Int).Add(order.FilledMakingAmount, filledMakingAmount)
+		order.FilledTakingAmount = new(uint256.Int).Add(order.FilledTakingAmount, filledTakingAmount)
+		order.FilledMakingAmount = new(uint256.Int).Add(order.FilledMakingAmount, filledMakingAmount)
 
 		if order.AvailableMakingAmount != nil {
-			order.AvailableMakingAmount = new(big.Int).Sub(order.AvailableMakingAmount, filledMakingAmount)
+			// An order with nothing left is skipped, so stop at zero.
+			available, underflow := new(uint256.Int).SubOverflow(order.AvailableMakingAmount, filledMakingAmount)
+			if underflow {
+				available.Clear()
+			}
+			order.AvailableMakingAmount = available
 		}
-		if params.SwapLimitBig != nil {
-			_, _, _ = params.SwapLimitBig.UpdateLimit(
+		if params.SwapLimit != nil {
+			_, _, _ = params.SwapLimit.UpdateLimit(
 				NewMakerAndAsset(order.Maker, order.MakerAsset),
 				NewMakerAndAsset(order.Maker, order.TakerAsset),
 				filledMakingAmount,
@@ -150,43 +145,11 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (p *PoolSimulator) calcAmountOut(
-	tokenAmountIn pool.TokenAmount,
-	tokenOut string,
-	limit pool.SwapLimit,
-) (*pool.CalcAmountOutResult, error) {
-	swapSide := p.getSwapSide(tokenAmountIn.Token, tokenOut)
-	var amountIn uint256.Int
-	amountInOK := setAmount(&amountIn, tokenAmountIn.Amount)
-	amountOut, feeAmount, swapInfo, noOrders, err := p.calcAmountOutWithSwapInfo(swapSide, amountIn, amountInOK, limit)
-	if err != nil {
-		return nil, err
-	}
-
-	var fee *big.Int
-	if !noOrders {
-		fee = amountToBig(&feeAmount)
-	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountToBig(&amountOut),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: fee,
-		},
-		Gas:      p.estimateGas(len(swapInfo.FilledOrders)),
-		SwapInfo: swapInfo,
-	}, nil
-}
-
-// CalcAmtOut is CalcAmountOut with uint256 amounts, with the same fields and errors.
+// CalcAmtOut walks the orders of the taken side in their sorted order until amountIn is used up.
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenOut := params.TokenOut
 	swapSide := p.getSwapSide(params.TokenAmountIn.Token, tokenOut)
-	amountOut, _, swapInfo, _, err := p.calcAmountOutWithSwapInfo(swapSide, params.TokenAmountIn.Amount,
-		true, params.Limit)
+	amountOut, swapInfo, err := p.calcAmountOutWithSwapInfo(swapSide, params.TokenAmountIn.Amount, params.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -205,55 +168,34 @@ func addUsedMaking(usedByMaker map[string]uint256.Int, maker string, making *uin
 	usedByMaker[maker] = total
 }
 
-// setAmount sets z to b and reports whether b is a usable amount: non-nil, non-negative and
-// below 2^256. z is 0 otherwise.
-func setAmount(z *uint256.Int, b *big.Int) bool {
-	if b == nil || b.Sign() < 0 || z.SetFromBig(b) {
+// setAmount sets z to b and reports whether b is set. z is 0 otherwise.
+func setAmount(z, b *uint256.Int) bool {
+	if b == nil {
 		z.Clear()
 		return false
 	}
+	z.Set(b)
 	return true
 }
 
-// backedBigInt is a result big.Int with its own word storage, so it costs one allocation.
-type backedBigInt struct {
-	b big.Int
-	w [4]big.Word
-}
-
-// amountToBig converts z, keeping zero as big.Int's canonical zero (nil abs) like big.NewInt(0),
-// which a word-backed conversion does not, so results stay reflect.DeepEqual to big.Int ones.
-func amountToBig(z *uint256.Int) *big.Int {
-	if z.IsZero() {
-		return new(big.Int)
+// amountString formats a stored amount; a missing one reads "<nil>".
+func amountString(b *uint256.Int) string {
+	if b == nil {
+		return "<nil>"
 	}
-	r := new(backedBigInt)
-	return big256.ToBigBacked(&r.b, &r.w, z)
+	return b.Dec()
 }
 
-// amountString formats a stored amount; uint256 does it in one allocation, big.Int in two.
-func amountString(b *big.Int) string {
-	var z uint256.Int
-	if setAmount(&z, b) {
-		return z.Dec()
-	}
-	return b.String()
-}
-
-// calcAmountOutWithSwapInfo runs the fill walk. noOrders reports no order on this side, which
-// returns no fee. amountInOK false means amountIn is not a usable amount.
-func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn uint256.Int, amountInOK bool,
-	limit pool.SwapLimit) (uint256.Int, uint256.Int, SwapInfo, bool, error) {
+// calcAmountOutWithSwapInfo runs the fill walk. With no order on this side it returns zero and no error.
+func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn uint256.Int,
+	limit pool.SwapLimit) (uint256.Int, SwapInfo, error) {
 	orderIDs := p.getOrderIDsBySwapSide(swapSide)
 	if limit != nil {
 		// EX-2684: Filter out orders that are not in allowedSenders list.
 		orderIDs = p.filterOrdersByAllowedSenders(orderIDs, limit.GetAllowedSenders())
 	}
 	if len(orderIDs) == 0 {
-		return uint256.Int{}, uint256.Int{}, SwapInfo{}, true, nil
-	}
-	if !amountInOK {
-		return uint256.Int{}, uint256.Int{}, SwapInfo{}, false, ErrCannotFulfillAmountIn
+		return uint256.Int{}, SwapInfo{}, nil
 	}
 
 	swapInfo := SwapInfo{
@@ -264,7 +206,7 @@ func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn ui
 	isFulfillAmountIn := false
 
 	// we need to update maker's remaining balance in 2 places:
-	// - in UpdateBalance: mainly to deal with case where maker has orders with same makerAsset but different takerAsset
+	// - in UpdateState: mainly to deal with case where maker has orders with same makerAsset but different takerAsset
 	// - when simulating filling each order here: we cannot do the same as in kyber-pmm (simulating first then check inventory limit at the end)
 	//				because in LO we have multiple makers, and also because we still need to allow orders that have part of the balance available
 	//		the problem is that in this func we cannot update the limit,
@@ -273,7 +215,7 @@ func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn ui
 	balances := makerBalances{limit: limit}
 
 	var (
-		totalAmountOut, totalFeeAmount, totalMakingAmount             uint256.Int
+		totalAmountOut, totalMakingAmount                             uint256.Int
 		ownMaking, remainingMaking, remainingTaking, amountInAfterFee uint256.Int
 		terms                                                         orderTerms
 		fill                                                          orderFill
@@ -281,7 +223,7 @@ func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn ui
 	for i, orderID := range orderIDs {
 		order, ok := p.ordersMapping[orderID]
 		if !ok {
-			return uint256.Int{}, uint256.Int{}, swapInfo, false, fmt.Errorf("order %d is not existed in pool", orderID)
+			return uint256.Int{}, swapInfo, fmt.Errorf("order %d is not existed in pool", orderID)
 		}
 
 		// Get remaining making amount, taking amount
@@ -301,7 +243,6 @@ func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn ui
 		if fill.making.IsZero() { // order too small
 			continue
 		}
-		totalFeeAmount.Add(&totalFeeAmount, &fill.makerFee)
 		totalAmountOut.Add(&totalAmountOut, &fill.making)
 		totalAmountOut.Sub(&totalAmountOut, &fill.makerFee)
 
@@ -347,9 +288,9 @@ func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn ui
 		break
 	}
 	if !isFulfillAmountIn {
-		return uint256.Int{}, uint256.Int{}, SwapInfo{}, false, ErrCannotFulfillAmountIn
+		return uint256.Int{}, SwapInfo{}, ErrCannotFulfillAmountIn
 	}
-	return totalAmountOut, totalFeeAmount, swapInfo, false, nil
+	return totalAmountOut, swapInfo, nil
 }
 
 // fallbackThreshold is ceil(amountOut * FallbackPercentageOfTotalMakingAmount): fallback orders
@@ -576,14 +517,14 @@ func NewMakerAndAsset(maker, makerAsset string) makerAndAsset {
 	return maker + ":" + makerAsset
 }
 
-func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	count := len(p.allMakersBalanceAllowance)
 	if count == 0 {
 		return nil
 	}
-	res := make(map[string]*big.Int, count)
+	res := make(map[string]*uint256.Int, count)
 	for k, v := range p.allMakersBalanceAllowance {
-		res[k] = new(big.Int).Set(v)
+		res[k] = new(uint256.Int).Set(v)
 	}
 	return res
 }
@@ -591,12 +532,6 @@ func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
 // Inventory is an alias for swaplimit.Inventory
 // Deprecated: directly use swaplimit.Inventory.
 type Inventory = swaplimit.Inventory
-
-// NewInventory has key: "<maker>:<makerAsset>", value: maker's min(balance, allowance) for makerAsset
-// Deprecated: directly use swaplimit.NewInventory.
-func NewInventory(balance map[string]*big.Int) pool.SwapLimitBig {
-	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexTypeLimitOrder, swaplimit.ToU256Balances(balance)))
-}
 
 func (s *PoolSimulator) CanSwapFrom(address string) []string {
 	if s.GetTokenIndex(address) == -1 {
