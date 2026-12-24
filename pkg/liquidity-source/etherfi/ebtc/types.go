@@ -1,7 +1,7 @@
 package etherfiebtc
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -48,15 +48,15 @@ type Asset struct {
 
 type AccountantState struct {
 	PayoutAddress                  common.Address `json:"-"`
-	HighwaterMark                  *big.Int       `json:"-"`
-	FeesOwedInBase                 *big.Int       `json:"-"`
-	TotalSharesLastUpdate          *big.Int       `json:"-"`
-	ExchangeRate                   *big.Int       `json:"exchangeRate"`
+	HighwaterMark                  *uint256.Int   `json:"-"`
+	FeesOwedInBase                 *uint256.Int   `json:"-"`
+	TotalSharesLastUpdate          *uint256.Int   `json:"-"`
+	ExchangeRate                   *uint256.Int   `json:"exchangeRate"`
 	AllowedExchangeRateChangeUpper uint16         `json:"-"`
 	AllowedExchangeRateChangeLower uint16         `json:"-"`
 	LastUpdateTimestamp            uint64         `json:"lastUpdateTimestamp"`
 	IsPaused                       bool           `json:"isPaused"`
-	MinimumUpdateDelayInSeconds    *big.Int       `json:"-"`
+	MinimumUpdateDelayInSeconds    uint32         `json:"-"`
 	ManagementFee                  uint16         `json:"-"`
 	PerformanceFee                 uint16         `json:"-"`
 }

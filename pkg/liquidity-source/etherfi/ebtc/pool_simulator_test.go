@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 
@@ -147,7 +149,7 @@ func TestPoolSimulator_GetAmountOut(t *testing.T) {
 				TokenOut:      tt.tokenOut,
 			}
 
-			result, err := p.CalcAmountOut(params)
+			result, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(params)
 			if tt.expectedErr != nil {
 				assert.Error(t, err)
 				assert.Equal(t, tt.expectedErr, err)
