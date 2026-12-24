@@ -37,7 +37,7 @@ func init() {
 // applyFlapSellTax probes the Pool Launch sell hook against the same block as the tracked reserves.
 // A bump returns a copy of info; info itself is never changed.
 func applyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int, pair string,
-	tokens [2]string, reserves [2]*big.Int, info *tokentax.TaxInfo,
+	tokens [2]string, reserves [2]*uint256.Int, info *tokentax.TaxInfo,
 ) *tokentax.TaxInfo {
 	if block == nil || block.Sign() <= 0 || info == nil || info.Token == "" {
 		return info
@@ -45,7 +45,7 @@ func applyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int
 	pairAddress := common.HexToAddress(pair)
 	for i, token := range tokens {
 		if !strings.EqualFold(info.Token, token) || !strings.HasSuffix(token, "7777") || reserves[i] == nil || reserves[1-i] == nil ||
-			reserves[i].Sign() <= 0 || reserves[1-i].Sign() <= 0 {
+			reserves[i].IsZero() || reserves[1-i].IsZero() {
 			continue
 		}
 		code, err := client.GetETHClient().CodeAt(ctx, common.HexToAddress(token), block)
@@ -54,9 +54,9 @@ func applyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int
 		}
 		var mainPool common.Address
 		var transferred bool
-		var sellTax *big.Int
+		var sellTax *uint256.Int
 		var before, after struct {
-			Reserve0, Reserve1, BlockTimestampLast *big.Int
+			Reserve0, Reserve1, BlockTimestampLast *uint256.Int
 		}
 		// A zero transfer runs the sell hook without adding any user input.
 		// The following reads see its effects within the same eth_call.
@@ -64,17 +64,17 @@ func applyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int
 		req.AddCall(&ethrpc.Call{ABI: flapABI, Target: token, Method: "mainPool"}, []any{&mainPool})
 		req.AddCall(&ethrpc.Call{ABI: flapABI, Target: pair, Method: "getReserves"}, []any{&before})
 		req.AddCall(&ethrpc.Call{ABI: flapABI, Target: token, Method: "transfer",
-			Params: []any{pairAddress, big.NewInt(0)}}, []any{&transferred})
+			Params: []any{pairAddress, new(uint256.Int)}}, []any{&transferred})
 		req.AddCall(&ethrpc.Call{ABI: flapABI, Target: token, Method: "sellTaxRate"}, []any{&sellTax})
 		req.AddCall(&ethrpc.Call{ABI: flapABI, Target: pair, Method: "getReserves"}, []any{&after})
 		if _, err := req.Aggregate(); err != nil || mainPool != pairAddress || !transferred ||
-			sellTax == nil || sellTax.Sign() < 0 || !sellTax.IsUint64() || sellTax.Uint64() >= 10_000 ||
+			sellTax == nil || !sellTax.IsUint64() || sellTax.Uint64() >= 10_000 ||
 			before.Reserve0 == nil || before.Reserve1 == nil ||
-			reserves[0].Cmp(before.Reserve0) != 0 || reserves[1].Cmp(before.Reserve1) != 0 {
+			!reserves[0].Eq(before.Reserve0) || !reserves[1].Eq(before.Reserve1) {
 			continue
 		}
 
-		post := [2]*big.Int{after.Reserve0, after.Reserve1}
+		post := [2]*uint256.Int{after.Reserve0, after.Reserve1}
 		effective := flapEffectiveSellTax(sellTax.Uint64(), reserves[i], reserves[1-i], post[i], post[1-i])
 		// effective is at least the token's sellTaxRate(). The sell is only ever raised to it: a higher
 		// rate the probe found stands, and a lower one (a sell that reverted in the probe, or that it
@@ -94,21 +94,17 @@ func applyFlapSellTax(ctx context.Context, client *ethrpc.Client, block *big.Int
 	return info
 }
 
-func flapEffectiveSellTax(sellTax uint64, token, quote, postToken, postQuote *big.Int) uint64 {
-	if postToken == nil || postQuote == nil || postToken.Sign() <= 0 || postQuote.Sign() <= 0 ||
+func flapEffectiveSellTax(sellTax uint64, token, quote, postToken, postQuote *uint256.Int) uint64 {
+	if postToken == nil || postQuote == nil || postToken.IsZero() || postQuote.IsZero() ||
 		token.BitLen() > 112 || quote.BitLen() > 112 || postToken.BitLen() > 112 || postQuote.BitLen() > 112 {
 		return sellTax
 	}
 	// Scale the retained input by the ratio of post-flush to pre-flush spot prices.
 	// The reserve products and the basis-point multiplier use at most 238 bits.
 	var numerator, denominator, scratch uint256.Int
-	numerator.SetFromBig(token)
-	scratch.SetFromBig(postQuote)
-	numerator.Mul(&numerator, &scratch)
+	numerator.Mul(token, postQuote)
 	numerator.Mul(&numerator, scratch.SetUint64(10_000-sellTax))
-	denominator.SetFromBig(quote)
-	scratch.SetFromBig(postToken)
-	denominator.Mul(&denominator, &scratch)
+	denominator.Mul(quote, postToken)
 	numerator.Div(&numerator, &denominator)
 	if numerator.Lt(big256.UBasisPoint) {
 		return max(sellTax, 10_000-max(uint64(1), numerator.Uint64()))

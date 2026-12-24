@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
@@ -44,8 +45,8 @@ func (d *LogDecoder) Decode(logs []types.Log, blockHeaders map[uint64]entity.Blo
 	}
 
 	return ReserveData{
-		Reserve0:           syncEvent.Reserve0,
-		Reserve1:           syncEvent.Reserve1,
+		Reserve0:           uint256.MustFromBig(syncEvent.Reserve0),
+		Reserve1:           uint256.MustFromBig(syncEvent.Reserve1),
 		BlockTimestampLast: uint32(blockTimestamp),
 	}, new(big.Int).SetUint64(blockNumber), nil
 }

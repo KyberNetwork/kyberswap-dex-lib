@@ -45,16 +45,14 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "[swap0to1] it should return correct amountOut and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x3041cbd36888becc7bbcbc0045e3b1f144466f5f",
 						Tokens: []string{"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("10089138480746"), bignumber.NewBig("10066716097576")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("10089138480746"),
-					uint256.MustFromDecimal("10066716097576")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("10089138480746"), *uint256.MustFromDecimal("10066716097576")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 				taxHandler:   tokentax.Handler{},
@@ -70,17 +68,14 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "[swap1to0] it should return correct amountOut and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x576cea6d4461fcb3a9d43e922c9b54c0f791599a",
 						Tokens: []string{"0x32a7c02e79c4ea1008dd6564b35f131428673c41",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("70361282326226590645832"),
-							bignumber.NewBig("54150601005")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("70361282326226590645832"),
-					uint256.MustFromDecimal("54150601005")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("70361282326226590645832"), *uint256.MustFromDecimal("54150601005")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 				taxHandler:   tokentax.Handler{},
@@ -98,23 +93,16 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			// Verified against on-chain tx output: 31404648971357222354
 			name: "[swap0to1] token-tax buy: VIRTUAL=>REPPO exact match",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x70000c1cb3ee34a7323211607ac3162665b49549",
 						Tokens: []string{
 							"0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
 							"0xff8104251e7761163fac3211ef5583fb3f8583d6",
 						},
-						Reserves: []*big.Int{
-							bignumber.NewBig("64759685176877841920"),
-							bignumber.NewBig("2092201468546951388637"),
-						},
 					},
 				},
-				reserves: []*uint256.Int{
-					uint256.MustFromDecimal("64759685176877841920"),
-					uint256.MustFromDecimal("2092201468546951388637"),
-				},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("64759685176877841920"), *uint256.MustFromDecimal("2092201468546951388637")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 				taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
@@ -137,7 +125,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return tc.poolSimulator.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -180,16 +168,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 		{
 			name: "[swap0to1] it should return correct amountIn and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x3041cbd36888becc7bbcbc0045e3b1f144466f5f",
 						Tokens: []string{"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("100000000"), bignumber.NewBig("100000000")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("100000000"),
-					uint256.MustFromDecimal("100000000")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("100000000"), *uint256.MustFromDecimal("100000000")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
@@ -204,16 +190,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 		{
 			name: "[swap1to0] it should return correct amountIn and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x576cea6d4461fcb3a9d43e922c9b54c0f791599a",
 						Tokens: []string{"0x32a7c02e79c4ea1008dd6564b35f131428673c41",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("100000000000000000000"), bignumber.NewBig("100000000")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("100000000000000000000"),
-					uint256.MustFromDecimal("100000000")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("100000000000000000000"), *uint256.MustFromDecimal("100000000")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
@@ -230,23 +214,16 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			// for the exact net amountOut produced there must gross up to (at least) the original amountIn.
 			name: "[swap0to1] token-tax buy: VIRTUAL=>REPPO grosses up amountIn",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x70000c1cb3ee34a7323211607ac3162665b49549",
 						Tokens: []string{
 							"0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
 							"0xff8104251e7761163fac3211ef5583fb3f8583d6",
 						},
-						Reserves: []*big.Int{
-							bignumber.NewBig("64759685176877841920"),
-							bignumber.NewBig("2092201468546951388637"),
-						},
 					},
 				},
-				reserves: []*uint256.Int{
-					uint256.MustFromDecimal("64759685176877841920"),
-					uint256.MustFromDecimal("2092201468546951388637"),
-				},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("64759685176877841920"), *uint256.MustFromDecimal("2092201468546951388637")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 				taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
@@ -267,7 +244,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountIn(pool.CalcAmountInParams{
+			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: tc.tokenAmountOut,
 				TokenIn:        tc.tokenIn,
 				Limit:          nil,
@@ -281,7 +258,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 
 				// Round-trip: feeding the grossed-up amountIn back through CalcAmountOut must
 				// deliver at least the originally requested net amountOut.
-				outResult, err := tc.poolSimulator.CalcAmountOut(pool.CalcAmountOutParams{
+				outResult, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: result.TokenAmountIn.Amount},
 					TokenOut:      tc.tokenAmountOut.Token,
 				})
@@ -293,20 +270,17 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 		})
 	}
 
-	testutil.TestCalcAmountIn(t, poolSim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim})
 
 	taxPoolSim := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Info: pool.SimInfo{
 			Address: "0x70000c1cb3ee34a7323211607ac3162665b49549",
 			Tokens: []string{
 				"0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
 				"0xff8104251e7761163fac3211ef5583fb3f8583d6",
 			},
 		},
-		reserves: []*uint256.Int{
-			uint256.MustFromDecimal("64759685176877841920"),
-			uint256.MustFromDecimal("2092201468546951388637"),
-		},
+		reserves:     []uint256.Int{*uint256.MustFromDecimal("64759685176877841920"), *uint256.MustFromDecimal("2092201468546951388637")},
 		fee:          number.NewUint256("3"),
 		feePrecision: number.NewUint256("1000"),
 		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
@@ -315,7 +289,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			SellTaxBps: uint256.NewInt(100),
 		}),
 	}
-	testutil.TestCalcAmountIn(t, taxPoolSim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: taxPoolSim})
 }
 
 func TestPoolSimulator_UpdateBalance(t *testing.T) {
@@ -329,16 +303,14 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		{
 			name: "[swap0to1] it should return correct amountOut and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x3041cbd36888becc7bbcbc0045e3b1f144466f5f",
 						Tokens: []string{"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("10089138480746"), bignumber.NewBig("10066716097576")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("10089138480746"),
-					uint256.MustFromDecimal("10066716097576")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("10089138480746"), *uint256.MustFromDecimal("10066716097576")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
@@ -356,17 +328,14 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		{
 			name: "[swap1to0] it should return correct amountOut and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x576cea6d4461fcb3a9d43e922c9b54c0f791599a",
 						Tokens: []string{"0x32a7c02e79c4ea1008dd6564b35f131428673c41",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("70361282326226590645832"),
-							bignumber.NewBig("54150601005")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("70361282326226590645832"),
-					uint256.MustFromDecimal("54150601005")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("70361282326226590645832"), *uint256.MustFromDecimal("54150601005")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
@@ -383,10 +352,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.poolSimulator.UpdateBalance(tc.params)
+			testutil.LegacySim{IPoolSim: &tc.poolSimulator}.UpdateBalance(tc.params)
 
-			assert.Equal(t, tc.expectedReserves[0], tc.poolSimulator.reserves[0])
-			assert.Equal(t, tc.expectedReserves[1], tc.poolSimulator.reserves[1])
+			assert.Equal(t, tc.expectedReserves[0], &tc.poolSimulator.reserves[0])
+			assert.Equal(t, tc.expectedReserves[1], &tc.poolSimulator.reserves[1])
 		})
 	}
 }
@@ -395,17 +364,14 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 // token0 = VIRTUAL (no tax), token1 = agent token (0xff81..., buy=sell=100bp).
 func newTaxPoolSim() *PoolSimulator {
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Info: pool.SimInfo{
 			Address: "0x70000c1cb3ee34a7323211607ac3162665b49549",
 			Tokens: []string{
 				"0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
 				"0xff8104251e7761163fac3211ef5583fb3f8583d6",
 			},
 		},
-		reserves: []*uint256.Int{
-			uint256.MustFromDecimal("64759685176877841920"),
-			uint256.MustFromDecimal("2092201468546951388637"),
-		},
+		reserves:     []uint256.Int{*uint256.MustFromDecimal("64759685176877841920"), *uint256.MustFromDecimal("2092201468546951388637")},
 		fee:          number.NewUint256("3"),
 		feePrecision: number.NewUint256("1000"),
 		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion,
@@ -428,11 +394,11 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 
 	t.Run("sell agent: reserve grows by effectiveAmountIn, not full amountIn", func(t *testing.T) {
 		s := newTaxPoolSim()
-		reserveAgent0 := new(uint256.Int).Set(s.reserves[1])
-		reserveVirtual0 := new(uint256.Int).Set(s.reserves[0])
+		reserveAgent0 := new(uint256.Int).Set(&s.reserves[1])
+		reserveVirtual0 := new(uint256.Int).Set(&s.reserves[0])
 
 		amountIn := bignumber.NewBig("1000000000000000000") // 1e18 agent
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: agent, Amount: amountIn},
 			TokenOut:      virtual,
 		})
@@ -440,9 +406,9 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 
 		swapInfo := res.SwapInfo.(SwapInfo)
 		// sell tax 100bp: effective = 1e18 - floor(1e18*100/10000) = 0.99e18
-		assert.Equal(t, bignumber.NewBig("990000000000000000"), swapInfo.EffectiveAmountIn)
+		assert.Equal(t, uint256.NewInt(990000000000000000), swapInfo.EffectiveAmountIn)
 
-		s.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: agent, Amount: amountIn},
 			TokenAmountOut: pool.TokenAmount{Token: virtual, Amount: res.TokenAmountOut.Amount},
 			SwapInfo:       swapInfo,
@@ -450,19 +416,19 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 
 		// agent reserve += effectiveAmountIn (0.99e18), NOT full 1e18
 		wantAgent := new(uint256.Int).Add(reserveAgent0, uint256.MustFromDecimal("990000000000000000"))
-		assert.Equal(t, wantAgent, s.reserves[1])
+		assert.Equal(t, wantAgent, &s.reserves[1])
 		// virtual reserve -= grossAmountOut (virtual is untaxed, gross == net)
-		wantVirtual := new(uint256.Int).Sub(reserveVirtual0, uint256.MustFromBig(swapInfo.GrossAmountOut))
-		assert.Equal(t, wantVirtual, s.reserves[0])
+		wantVirtual := new(uint256.Int).Sub(reserveVirtual0, swapInfo.GrossAmountOut)
+		assert.Equal(t, wantVirtual, &s.reserves[0])
 	})
 
 	t.Run("buy agent: reserve shrinks by grossAmountOut, not user net out", func(t *testing.T) {
 		s := newTaxPoolSim()
-		reserveAgent0 := new(uint256.Int).Set(s.reserves[1])
-		reserveVirtual0 := new(uint256.Int).Set(s.reserves[0])
+		reserveAgent0 := new(uint256.Int).Set(&s.reserves[1])
+		reserveVirtual0 := new(uint256.Int).Set(&s.reserves[0])
 
 		amountIn := bignumber.NewBig("1000000000000000000") // 1e18 virtual
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: virtual, Amount: amountIn},
 			TokenOut:      agent,
 		})
@@ -470,11 +436,11 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 
 		swapInfo := res.SwapInfo.(SwapInfo)
 		// virtual has no sell tax: effective == full amountIn
-		assert.Equal(t, amountIn, swapInfo.EffectiveAmountIn)
+		assert.Equal(t, uint256.MustFromBig(amountIn), swapInfo.EffectiveAmountIn)
 		// buy tax 100bp makes user net < pair gross
-		assert.True(t, swapInfo.GrossAmountOut.Cmp(res.TokenAmountOut.Amount) > 0)
+		assert.True(t, swapInfo.GrossAmountOut.ToBig().Cmp(res.TokenAmountOut.Amount) > 0)
 
-		s.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: virtual, Amount: amountIn},
 			TokenAmountOut: pool.TokenAmount{Token: agent, Amount: res.TokenAmountOut.Amount},
 			SwapInfo:       swapInfo,
@@ -482,10 +448,10 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 
 		// virtual reserve += full amountIn
 		wantVirtual := new(uint256.Int).Add(reserveVirtual0, uint256.MustFromBig(amountIn))
-		assert.Equal(t, wantVirtual, s.reserves[0])
+		assert.Equal(t, wantVirtual, &s.reserves[0])
 		// agent reserve -= grossAmountOut (pair sends gross, not the user's net amount)
-		wantAgent := new(uint256.Int).Sub(reserveAgent0, uint256.MustFromBig(swapInfo.GrossAmountOut))
-		assert.Equal(t, wantAgent, s.reserves[1])
+		wantAgent := new(uint256.Int).Sub(reserveAgent0, swapInfo.GrossAmountOut)
+		assert.Equal(t, wantAgent, &s.reserves[1])
 	})
 }
 
@@ -509,13 +475,13 @@ const (
 // newCapPoolSim builds a pancake-fee (25/10000) pool with the reserves of the real bsc pairs above.
 func newCapPoolSim(token0, token1, reserve0, reserve1 string) PoolSimulator {
 	return PoolSimulator{
-		Pool: pool.Pool{
-			Info: pool.PoolInfo{
+		Sim: pool.Sim{
+			Info: pool.SimInfo{
 				Address: "0xc69eb845f8b6ff661662e5221d3456b256834bec",
 				Tokens:  []string{token0, token1},
 			},
 		},
-		reserves:     []*uint256.Int{uint256.MustFromDecimal(reserve0), uint256.MustFromDecimal(reserve1)},
+		reserves:     []uint256.Int{*uint256.MustFromDecimal(reserve0), *uint256.MustFromDecimal(reserve1)},
 		fee:          number.NewUint256("25"),
 		feePrecision: number.NewUint256("10000"),
 	}
@@ -597,7 +563,7 @@ func TestPoolSimulator_CalcAmountOut_Uint112Overflow(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return tc.poolSimulator.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -652,7 +618,7 @@ func TestPoolSimulator_CalcAmountIn_Uint112Overflow(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountIn(pool.CalcAmountInParams{
+			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: tc.tokenAmountOut,
 				TokenIn:        tc.tokenIn,
 				Limit:          nil,
@@ -754,16 +720,14 @@ func BenchmarkPoolSimulatorCalcAmountOut(b *testing.B) {
 		{
 			name: "[swap0to1] it should return correct amountOut and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x3041cbd36888becc7bbcbc0045e3b1f144466f5f",
 						Tokens: []string{"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("10089138480746"), bignumber.NewBig("10066716097576")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("10089138480746"),
-					uint256.MustFromDecimal("10066716097576")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("10089138480746"), *uint256.MustFromDecimal("10066716097576")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
@@ -776,17 +740,14 @@ func BenchmarkPoolSimulatorCalcAmountOut(b *testing.B) {
 		{
 			name: "[swap1to0] it should return correct amountOut and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x576cea6d4461fcb3a9d43e922c9b54c0f791599a",
 						Tokens: []string{"0x32a7c02e79c4ea1008dd6564b35f131428673c41",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("70361282326226590645832"),
-							bignumber.NewBig("54150601005")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("70361282326226590645832"),
-					uint256.MustFromDecimal("54150601005")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("70361282326226590645832"), *uint256.MustFromDecimal("54150601005")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
@@ -801,7 +762,7 @@ func BenchmarkPoolSimulatorCalcAmountOut(b *testing.B) {
 	for _, tc := range testCases {
 		b.Run(tc.name, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				_, _ = tc.poolSimulator.CalcAmountOut(pool.CalcAmountOutParams{
+				_, _ = testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -823,16 +784,14 @@ func BenchmarkPoolSimulatorCalcAmountIn(b *testing.B) {
 		{
 			name: "[swap0to1] it should return correct amountIn and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x3041cbd36888becc7bbcbc0045e3b1f144466f5f",
 						Tokens: []string{"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("100000000"), bignumber.NewBig("100000000")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("100000000"),
-					uint256.MustFromDecimal("100000000")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("100000000"), *uint256.MustFromDecimal("100000000")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
@@ -847,16 +806,14 @@ func BenchmarkPoolSimulatorCalcAmountIn(b *testing.B) {
 		{
 			name: "[swap1to0] it should return correct amountIn and fee",
 			poolSimulator: PoolSimulator{
-				Pool: pool.Pool{
-					Info: pool.PoolInfo{
+				Sim: pool.Sim{
+					Info: pool.SimInfo{
 						Address: "0x576cea6d4461fcb3a9d43e922c9b54c0f791599a",
 						Tokens: []string{"0x32a7c02e79c4ea1008dd6564b35f131428673c41",
 							"0xdac17f958d2ee523a2206206994597c13d831ec7"},
-						Reserves: []*big.Int{bignumber.NewBig("100000000000000000000"), bignumber.NewBig("100000000")},
 					},
 				},
-				reserves: []*uint256.Int{uint256.MustFromDecimal("100000000000000000000"),
-					uint256.MustFromDecimal("100000000")},
+				reserves:     []uint256.Int{*uint256.MustFromDecimal("100000000000000000000"), *uint256.MustFromDecimal("100000000")},
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
@@ -873,7 +830,7 @@ func BenchmarkPoolSimulatorCalcAmountIn(b *testing.B) {
 	for _, tc := range testCases {
 		b.Run(tc.name, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				_, _ = tc.poolSimulator.CalcAmountIn(pool.CalcAmountInParams{
+				_, _ = testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(pool.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
 					TokenIn:        tc.tokenIn,
 					Limit:          nil,
@@ -889,9 +846,9 @@ func TestPoolSimulator_WholeAmountTaxed(t *testing.T) {
 	t.Parallel()
 	const tokenA, tokenB = "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b", "0xff8104251e7761163fac3211ef5583fb3f8583d6"
 	sim := &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{Address: "0x70000c1cb3ee34a7323211607ac3162665b49549",
+		Sim: pool.Sim{Info: pool.SimInfo{Address: "0x70000c1cb3ee34a7323211607ac3162665b49549",
 			Tokens: []string{tokenA, tokenB}}},
-		reserves:     []*uint256.Int{uint256.MustFromDecimal("64759685176877841920"), uint256.MustFromDecimal("2092201468546951388637")},
+		reserves:     []uint256.Int{*uint256.MustFromDecimal("64759685176877841920"), *uint256.MustFromDecimal("2092201468546951388637")},
 		fee:          number.NewUint256("3"),
 		feePrecision: number.NewUint256("1000"),
 		taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion, Token: tokenB, BuyTaxBps: uint256.NewInt(10000),
@@ -901,16 +858,16 @@ func TestPoolSimulator_WholeAmountTaxed(t *testing.T) {
 	untaxed.taxHandler = tokentax.Handler{}
 	for _, dir := range [][2]string{{tokenB, tokenA}, {tokenA, tokenB}} {
 		in := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
-		got, err := sim.CalcAmountIn(in)
+		got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(in)
 		require.NoError(t, err)
-		want, err := untaxed.CalcAmountIn(in)
+		want, err := testutil.LegacySim{IPoolSim: &untaxed}.CalcAmountIn(in)
 		require.NoError(t, err)
 		assert.Equal(t, want, got, "exact-out, %s in", dir[0])
 
 		out := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
-		gotOut, err := sim.CalcAmountOut(out)
+		gotOut, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(out)
 		require.NoError(t, err)
-		wantOut, err := untaxed.CalcAmountOut(out)
+		wantOut, err := testutil.LegacySim{IPoolSim: &untaxed}.CalcAmountOut(out)
 		require.NoError(t, err)
 		assert.Equal(t, wantOut, gotOut, "exact-in, %s in", dir[0])
 	}

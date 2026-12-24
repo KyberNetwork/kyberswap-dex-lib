@@ -29,8 +29,8 @@ type PoolExtra struct {
 // the swapper's. An untaxed swap has none.
 type SwapInfo struct {
 	Fee               *pool.TokenAmount `json:"-"`
-	EffectiveAmountIn *big.Int          `json:"-"`
-	GrossAmountOut    *big.Int          `json:"-"`
+	EffectiveAmountIn *uint256.Int      `json:"-"`
+	GrossAmountOut    *uint256.Int      `json:"-"`
 }
 
 type PoolMeta struct {
