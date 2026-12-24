@@ -37,7 +37,7 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	}
 
 	amountIn := &tokenAmountIn.Amount
-	if amountIn.IsZero() {
+	if amountIn.Sign() <= 0 { // bit 255 included: amountIn*997 below would wrap
 		return nil, ErrInvalidAmountIn
 	}
 
