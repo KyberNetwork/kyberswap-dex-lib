@@ -32,7 +32,7 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	quoteToken string
 	tokenInfos map[string]TokenInfo
 	decimals   map[string]uint8
@@ -74,13 +74,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,
 			Type:        entityPool.Type,
 			Tokens:      tokens,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		quoteToken:   extra.QuoteToken,
 		tokenInfos:   extra.TokenInfos,
 		decimals:     decimals,
@@ -101,7 +101,7 @@ func (s *PoolSimulator) now() int64 {
 	return time.Now().Unix()
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.isPaused {
 		return nil, ErrPoolIsPaused
 	}
@@ -115,14 +115,11 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	tokenOutIndex := s.GetTokenIndex(tokenOut)
 
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("TokenInIndex: %v or TokenOutIndex: %v is not correct",
+		return nil, fmt.Errorf("TokenInIndex: %v or TokenOutIndex: %v is not correct",
 			tokenInIndex, tokenOutIndex)
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := tokenAmountIn.Amount.Clone() // the math below writes to it
 
 	if tokenFrom, ok := s.tokenInfos[params.TokenAmountIn.Token]; ok {
 		if new(uint256.Int).Add(tokenFrom.Reserve, amountIn).Gt(tokenFrom.CapBal) {
@@ -155,24 +152,17 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	swapInfo.swapFee = swapFee
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: swapFee.ToBig(),
-		},
-		Gas:      s.gas.Swap,
-		SwapInfo: swapInfo,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		Gas:            s.gas.Swap,
+		SwapInfo:       swapInfo,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	_, ok := params.SwapInfo.(*woofiV2SwapInfo)
 	if !ok {
-		logger.Error("failed to UpdateBalancer for WooFiV2 pool, wrong swapInfo type")
+		logger.Error("failed to UpdateState for WooFiV2 pool, wrong swapInfo type")
 		return
 	}
 
@@ -579,10 +569,10 @@ func (s *PoolSimulator) _wooracleCloPriceInQuote(fromToken string, toToken strin
 	return refPrice, int64(refTimestamp.Uint64())
 }
 
-func (s *PoolSimulator) updateBalanceSellQuote(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) updateBalanceSellQuote(params pool.UpdateStateParams) {
 	swapInfo := params.SwapInfo.(*woofiV2SwapInfo)
-	amountIn, _ := uint256.FromBig(params.TokenAmountIn.Amount)
-	amountOut, _ := uint256.FromBig(params.TokenAmountOut.Amount)
+	amountIn := params.TokenAmountIn.Amount.Clone()
+	amountOut := params.TokenAmountOut.Amount.Clone()
 	swapFee := swapInfo.swapFee.Clone()
 	tokenInfoIn, tokenInfoOut := s.tokenInfos[params.TokenAmountIn.Token], s.tokenInfos[params.TokenAmountOut.Token]
 
@@ -618,10 +608,10 @@ func (s *PoolSimulator) updateBalanceSellQuote(params pool.UpdateBalanceParams) 
 	}
 }
 
-func (s *PoolSimulator) updateBalanceSellBase(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) updateBalanceSellBase(params pool.UpdateStateParams) {
 	swapInfo := params.SwapInfo.(*woofiV2SwapInfo)
-	amountIn, _ := uint256.FromBig(params.TokenAmountIn.Amount)
-	amountOut, _ := uint256.FromBig(params.TokenAmountOut.Amount)
+	amountIn := params.TokenAmountIn.Amount.Clone()
+	amountOut := params.TokenAmountOut.Amount.Clone()
 	swapFee := swapInfo.swapFee.Clone()
 	tokenInfoIn, tokenInfoOut := s.tokenInfos[params.TokenAmountIn.Token], s.tokenInfos[params.TokenAmountOut.Token]
 
@@ -660,10 +650,10 @@ func (s *PoolSimulator) updateBalanceSellBase(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) updateBalanceSwapBaseToBase(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) updateBalanceSwapBaseToBase(params pool.UpdateStateParams) {
 	swapInfo := params.SwapInfo.(*woofiV2SwapInfo)
-	amountIn, _ := uint256.FromBig(params.TokenAmountIn.Amount)
-	amountOut, _ := uint256.FromBig(params.TokenAmountOut.Amount)
+	amountIn := params.TokenAmountIn.Amount.Clone()
+	amountOut := params.TokenAmountOut.Amount.Clone()
 	swapFee := swapInfo.swapFee.Clone()
 	tokenInfoIn, tokenInfoOut := s.tokenInfos[params.TokenAmountIn.Token], s.tokenInfos[params.TokenAmountOut.Token]
 	tokenInfoQuote := s.tokenInfos[s.quoteToken]
@@ -708,7 +698,7 @@ func (s *PoolSimulator) updateBalanceSwapBaseToBase(params pool.UpdateBalancePar
 	}
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.tokenInfos = maps.Clone(p.tokenInfos)
 	cloned.cloracle = maps.Clone(p.cloracle)

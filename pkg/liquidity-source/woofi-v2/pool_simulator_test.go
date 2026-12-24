@@ -277,10 +277,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 					Token:  "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
 					Amount: bignumber.NewBig10("486858012"),
 				},
-				Fee: &poolpkg.TokenAmount{
-					Token:  "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
-					Amount: bignumber.NewBig10("121744"),
-				},
 				Gas: DefaultGas.Swap,
 				SwapInfo: woofiV2SwapInfo{
 					swapFee:  number.NewUint256("121744"),
@@ -340,10 +336,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				TokenAmountOut: &poolpkg.TokenAmount{
 					Token:  "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
 					Amount: bignumber.NewBig10("2340162457578084112"),
-				},
-				Fee: &poolpkg.TokenAmount{
-					Token:  "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
-					Amount: bignumber.NewBig10("934864"),
 				},
 				Gas: DefaultGas.Swap,
 				SwapInfo: woofiV2SwapInfo{
@@ -417,10 +409,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 					Token:  "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
 					Amount: bignumber.NewBig10("32603174295822426732"),
 				},
-				Fee: &poolpkg.TokenAmount{
-					Token:  "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
-					Amount: bignumber.NewBig10("13032560"),
-				},
 				Gas: DefaultGas.Swap,
 				SwapInfo: woofiV2SwapInfo{
 					swapFee:       number.NewUint256("13032560"),
@@ -434,12 +422,12 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:  "poolAddress",
 					Exchange: "woofi-v2",
 					Type:     "woofi-v2",
 					Tokens:   []string{"0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8", "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f"},
-				},
+				}},
 				quoteToken: tc.quoteToken,
 				tokenInfos: tc.tokenInfos,
 				decimals:   tc.decimals,
@@ -645,12 +633,12 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:  "poolAddress",
 					Exchange: "woofi-v2",
 					Type:     "woofi-v2",
 					Tokens:   []string{"0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8", "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f"},
-				},
+				}},
 				quoteToken: tc.quoteToken,
 				tokenInfos: tc.tokenInfos,
 				decimals:   tc.decimals,
@@ -666,7 +654,6 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			updateBalanceParams := poolpkg.UpdateBalanceParams{
 				TokenAmountIn:  tc.params.TokenAmountIn,
 				TokenAmountOut: *result.TokenAmountOut,
-				Fee:            *result.Fee,
 				SwapInfo:       result.SwapInfo,
 			}
 			pool.UpdateBalance(updateBalanceParams)
