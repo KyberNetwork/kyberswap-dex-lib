@@ -174,9 +174,9 @@ func TestTrackerProbesPastTheLastTop(t *testing.T) {
 
 	tr, err := NewPoolTracker(testConfig(), n.client())
 	require.NoError(t, err)
-	sizes := tr.probeSizes(p, 0, big.NewInt(40_000e6))
-	assert.Contains(t, sizes, new(big.Int).Lsh(topIn, 1))
-	assert.Contains(t, sizes, new(big.Int).Lsh(topIn, 2))
+	sizes := tr.probeSizes(p, 0, u256(big.NewInt(40_000e6)))
+	assert.Contains(t, sizes, u256(new(big.Int).Lsh(topIn, 1)))
+	assert.Contains(t, sizes, u256(new(big.Int).Lsh(topIn, 2)))
 	for k := 1; k < len(sizes); k++ {
 		assert.Equal(t, 1, sizes[k].Cmp(sizes[k-1]), "ascending, no repeats")
 	}
@@ -649,7 +649,7 @@ func TestTrackerQuotesNoStockPairPastItsChecks(t *testing.T) {
 	}{{"a print", 0}, {"the maker's word alone", 2}} {
 		chain, n := printListing(t, c.scopes, 30_000)
 		l := chain.listings[1]
-		l.view.PairWord = stock
+		l.view.PairWord = u256(stock)
 		p := track(t, n, track(t, n, listed(t, n)))
 		require.NotEmpty(t, extraOf(t, p).Ladders[0], c.name)
 		require.NotEmpty(t, extraOf(t, p).Ladders[1], c.name)
@@ -668,7 +668,7 @@ func TestTrackerQuotesNoStockPairPastItsChecks(t *testing.T) {
 
 	r := newHeadRig(t)
 	l := r.chain.listings[1]
-	l.view.PairWord = stock
+	l.view.PairWord = u256(stock)
 	r.answer(0, 1)
 	r.refresh()
 	require.NotEmpty(t, extraOf(t, r.p).Ladders[0], "Ethereum")
@@ -766,20 +766,20 @@ func TestTrackerQuotesAPrintListingAsFarAsItsPrintLives(t *testing.T) {
 // else BaseTime's where they do, else the second's start; a seconds clock the second's start.
 func TestClockMoment(t *testing.T) {
 	u := func(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
-	c := frontClock{ClockMode: u(clockBlocks), ClockBlock: u(1000), ClockMs: u(5_000_000)}
+	c := frontClock{ClockMode: u256(u(clockBlocks)), ClockBlock: u256(u(1000)), ClockMs: u256(u(5_000_000))}
 	assert.Equal(t, uint64(5_000_400), c.moment(5000, 1002, nil), "the anchor places the block")
-	assert.Equal(t, uint64(5_000_400), c.moment(5000, 1002, u(5_000_900)), "the anchor before BaseTime")
-	assert.Equal(t, uint64(5_001_700), c.moment(5001, 1002, u(5_001_700)), "BaseTime where the anchor does not")
-	assert.Equal(t, uint64(5_001_000), c.moment(5001, 1002, u(5_002_100)), "BaseTime in another second")
+	assert.Equal(t, uint64(5_000_400), c.moment(5000, 1002, u256(u(5_000_900))), "the anchor before BaseTime")
+	assert.Equal(t, uint64(5_001_700), c.moment(5001, 1002, u256(u(5_001_700))), "BaseTime where the anchor does not")
+	assert.Equal(t, uint64(5_001_000), c.moment(5001, 1002, u256(u(5_002_100))), "BaseTime in another second")
 	assert.Equal(t, uint64(5_001_000), c.moment(5001, 1002, nil), "no BaseTime")
-	assert.Equal(t, uint64(4_500), c.moment(4, 999, u(4_500)), "BaseTime for a block before the anchor")
-	c.ClockMode = u(clockSeconds)
-	assert.Equal(t, uint64(5_000_000), c.moment(5000, 1002, u(5_000_400)), "a seconds clock")
+	assert.Equal(t, uint64(4_500), c.moment(4, 999, u256(u(4_500))), "BaseTime for a block before the anchor")
+	c.ClockMode = u256(u(clockSeconds))
+	assert.Equal(t, uint64(5_000_000), c.moment(5000, 1002, u256(u(5_000_400))), "a seconds clock")
 }
 
 func TestClockPlace(t *testing.T) {
 	u := func(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
-	blocks := frontClock{ClockMode: u(2), ClockBlock: u(1000), ClockMs: u(1_700_000_000_400)}
+	blocks := frontClock{ClockMode: u256(u(2)), ClockBlock: u256(u(1000)), ClockMs: u256(u(1_700_000_000_400))}
 	o, ok := blocks.place(1_700_000_013_999)
 	assert.True(t, ok)
 	assert.Equal(t, override{time: 1_700_000_013, number: 1000 + 67}, o, "13.999 s on: the block at 13.800")
@@ -789,21 +789,21 @@ func TestClockPlace(t *testing.T) {
 	_, ok = blocks.place(1_700_000_000_399)
 	assert.False(t, ok, "before the anchor")
 
-	seconds := frontClock{ClockMode: u(0), ClockBlock: u(0), ClockMs: u(0)}
+	seconds := frontClock{ClockMode: u256(u(0)), ClockBlock: u256(u(0)), ClockMs: u256(u(0))}
 	o, ok = seconds.place(1_700_000_013_999)
 	assert.True(t, ok)
 	assert.Equal(t, override{time: 1_700_000_013}, o)
 
 	for _, mode := range []uint64{1, 3} {
-		_, ok = frontClock{ClockMode: u(mode), ClockBlock: u(1000), ClockMs: u(1_700_000_000_400)}.place(1_700_000_013_999)
+		_, ok = frontClock{ClockMode: u256(u(mode)), ClockBlock: u256(u(1000)), ClockMs: u256(u(1_700_000_000_400))}.place(1_700_000_013_999)
 		assert.False(t, ok, "mode %d", mode)
 	}
 
 	// Pinned on BaseTime with the count a second ahead of it: block 1100 counts 20.450, BaseTime reads 19.450. The
 	// block place picks for 20.040, two 200 ms steps on (19.850), counts 20.850, in 20.040's own second, so the front
 	// reads its count there and no block reads 20.040: place refuses it. 20.300's block counts 21.250, another second.
-	ahead := frontClock{ClockMode: u(2), ClockBlock: u(1000), ClockMs: u(1_700_000_000_450)}
-	require.False(t, ahead.pin(1_700_000_019, 1100, u(1_700_000_019_450)))
+	ahead := frontClock{ClockMode: u256(u(2)), ClockBlock: u256(u(1000)), ClockMs: u256(u(1_700_000_000_450))}
+	require.False(t, ahead.pin(1_700_000_019, 1100, u256(u(1_700_000_019_450))))
 	_, ok = ahead.place(1_700_000_020_040)
 	assert.False(t, ok, "the count falls in the moment's second")
 	o, ok = ahead.place(1_700_000_020_300)
@@ -821,11 +821,11 @@ func TestClockPin(t *testing.T) {
 	u := func(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
 	// block 1100 counts 1_700_000_020_400 from its anchor
 	clock := func() frontClock {
-		return frontClock{ClockMode: u(2), ClockBlock: u(1000), ClockMs: u(1_700_000_000_400)}
+		return frontClock{ClockMode: u256(u(2)), ClockBlock: u256(u(1000)), ClockMs: u256(u(1_700_000_000_400))}
 	}
 
 	onBaseTime := clock()
-	assert.False(t, onBaseTime.pin(1_700_000_025, 1100, u(1_700_000_025_600)), "5.2 s off")
+	assert.False(t, onBaseTime.pin(1_700_000_025, 1100, u256(u(1_700_000_025_600))), "5.2 s off")
 	o, ok := onBaseTime.place(1_700_000_030_999)
 	assert.True(t, ok)
 	assert.Equal(t, override{time: 1_700_000_030, number: 1100 + 26, baseTimeMs: 1_700_000_030_999}, o,
@@ -848,7 +848,7 @@ func TestClockPin(t *testing.T) {
 		{1_700_000_019, 1_700_000_019_400, false}, // a second behind
 	} {
 		k := clock()
-		assert.Equal(t, c.steps, k.pin(c.sec, 1100, u(c.baseTimeMs)), "BaseTime %d", c.baseTimeMs)
+		assert.Equal(t, c.steps, k.pin(c.sec, 1100, u256(u(c.baseTimeMs))), "BaseTime %d", c.baseTimeMs)
 	}
 
 	counted := clock()
@@ -862,8 +862,8 @@ func TestClockPin(t *testing.T) {
 	_, ok = neither.place(1_700_000_030_999)
 	assert.False(t, ok, "the clock reads the second's start: no override places a moment")
 
-	seconds := frontClock{ClockMode: u(0), ClockBlock: u(0), ClockMs: u(0)}
-	assert.False(t, seconds.pin(1_700_000_025, 1100, u(1_700_000_025_600)), "a seconds clock never steps back")
+	seconds := frontClock{ClockMode: u256(u(0)), ClockBlock: u256(u(0)), ClockMs: u256(u(0))}
+	assert.False(t, seconds.pin(1_700_000_025, 1100, u256(u(1_700_000_025_600))), "a seconds clock never steps back")
 	o, ok = seconds.place(1_700_000_030_999)
 	assert.True(t, ok)
 	assert.Equal(t, override{time: 1_700_000_030}, o)
@@ -909,18 +909,18 @@ func TestCollectRun(t *testing.T) {
 	outs := []*big.Int{big.NewInt(0), big.NewInt(20), big.NewInt(30), big.NewInt(0), big.NewInt(50), big.NewInt(60)}
 
 	// under the minimum, then a run, then a refusal: the run ends there, though a larger size passes again
-	run := collectRun(sizes, outs, []bool{false, true, true, false, true, true})
+	run := collectRun(u256s(sizes), u256s(outs), []bool{false, true, true, false, true, true})
 	assert.Equal(t, []Point{
 		{uint256.NewInt(2), uint256.NewInt(20)}, {uint256.NewInt(3), uint256.NewInt(30)},
 	}, run)
 
 	// a falling output ends the run
 	outs[3] = big.NewInt(25)
-	run = collectRun(sizes, outs, []bool{false, true, true, true, true, true})
+	run = collectRun(u256s(sizes), u256s(outs), []bool{false, true, true, true, true, true})
 	assert.Len(t, run, 2)
 
 	// a success that paid nothing is no point
-	run = collectRun(sizes[:1], []*big.Int{big.NewInt(0)}, []bool{true})
+	run = collectRun(u256s(sizes[:1]), u256s([]*big.Int{big.NewInt(0)}), []bool{true})
 	assert.Empty(t, run)
 }
 
@@ -1345,7 +1345,7 @@ func TestTrackerSamplesAHoldOnASecondsClock(t *testing.T) {
 		chain.holdMs = map[common.Address]int64{testSource: 2_000}
 		l.decayPpmPerS = 20
 		n := chain.node(t, 1234)
-		l.view.Word = testWord(int64(n.time*1000), 30)
+		l.view.Word = u256(testWord(int64(n.time*1000), 30))
 		l.printMs, l.printMaxAgeMs = n.time*1000-1_000, 20_000
 		l.heldUntilMs, l.heldCutPpm[0] = n.time*1000+heldFor, 300
 		l.outCap[0], l.fillableUnderCap = 5_000e6, true
@@ -1371,7 +1371,7 @@ func TestTrackerSamplesAHoldEndingInTheWindowsLastSecond(t *testing.T) {
 	l.decayPpmPerS = 600
 	n := chain.node(t, 1234)
 	head := n.time*1000 + chain.subMs
-	l.view.Word = testWord(int64(head), 30)
+	l.view.Word = u256(testWord(int64(head), 30))
 	// the print dies after T+1.900: the last block of T+1 (T+1.800) fills, T+2's does not
 	l.printMs, l.printMaxAgeMs = head-1_000, 1_000+1_100
 	l.heldUntilMs, l.heldCutPpm[0] = head+400, 300
@@ -1391,7 +1391,7 @@ func TestTrackerDropsATopRefusedOnlyInTheHoldsFirstBlock(t *testing.T) {
 	l := chain.listings[1]
 	l.decayPpmPerS = 1_000
 	head := n.time*1000 + chain.subMs
-	l.view.Word = testWord(int64(head), 30)
+	l.view.Word = u256(testWord(int64(head), 30))
 	l.heldUntilMs, l.heldCutPpm[0] = head+200, 300
 	l.outCap[0], l.fillableUnderCap = 5_000e6, true
 	p := track(t, n, listed(t, n))
@@ -1438,7 +1438,7 @@ func TestTrackerOnBaseTimeLeavesOutAGuardedListing(t *testing.T) {
 			head := n.time*1000 + chain.subMs
 			chain.clockBlock0 = 1234 - 50
 			chain.clockMs0 = head - 5_000 - 50*200
-			l.view.Word = testWord(int64(head), 30)
+			l.view.Word = u256(testWord(int64(head), 30))
 			l.printMs, l.printMaxAgeMs = head-1_000, 20_000
 			if guarded {
 				// the hold cuts more than the whole window's drift, so the window's end does not bound it

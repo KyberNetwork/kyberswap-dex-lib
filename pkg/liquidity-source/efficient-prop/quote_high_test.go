@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
@@ -398,13 +400,13 @@ func TestQuoteHighEachStepBasePricesItsRungs(t *testing.T) {
 // read from the front.
 func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
 	want := DoorView{
-		PairWord: big.NewInt(0x100), Token0: common.HexToAddress("0x01"), Token1: common.HexToAddress("0x02"),
+		PairWord: u256(big.NewInt(0x100)), Token0: common.HexToAddress("0x01"), Token1: common.HexToAddress("0x02"),
 		Pool: common.HexToAddress("0x03"), BaseIndex: 1, QuoteIndex: 2, Flags: 1, KeyEpoch: 7, Desk: 3,
 		WordIndex: 2, Scopes: 2, FenceBidPpm: 500, FenceAskPpm: 600, TipCap: 0x8001, ConfMul: 10, CreditMode: 1,
-		BidFillMs: big.NewInt(11), AskFillMs: big.NewInt(12), Ticket: big.NewInt(13), Word: big.NewInt(14),
-		Depth: [4]*big.Int{big.NewInt(21), big.NewInt(22), big.NewInt(23), big.NewInt(24)}, StepPpm: 5,
+		BidFillMs: 11, AskFillMs: 12, Ticket: u256(big.NewInt(13)), Word: u256(big.NewInt(14)),
+		Depth: [4]*uint256.Int{u256(big.NewInt(21)), u256(big.NewInt(22)), u256(big.NewInt(23)), u256(big.NewInt(24))}, StepPpm: 5,
 	}
-	data, err := frontABI.Methods["doorView"].Outputs.Pack(want)
+	data, err := ethabi.PackArgs(frontABI.Methods["doorView"].Outputs, want)
 	require.NoError(t, err)
 	require.Len(t, data, viewWords*32)
 	var got doorViewOut
@@ -418,7 +420,7 @@ func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
 	assert.Equal(t, doorViewOut{}, got, "a refused answer leaves the view untouched")
 	odd := want
 	odd.StepPpm = 3
-	data, err = frontABI.Methods["doorView"].Outputs.Pack(odd)
+	data, err = ethabi.PackArgs(frontABI.Methods["doorView"].Outputs, odd)
 	require.NoError(t, err)
 	assert.ErrorIs(t, unpackView(data, &got), ErrGeneration, "a step base the front never answers")
 	assert.NoError(t, viewOf(zeroView()), "all zero: a listing never reserved")
@@ -435,8 +437,8 @@ func qhPairWord(u, bidExp, askExp uint64) *big.Int {
 
 // qhBoards is the extSloads read of a listing's two boards with the running amounts bid and ask (bits 52-91).
 func qhBoards(bid, ask uint64) rungRead {
-	return rungRead{ok: true, settings: new(big.Int), board: [2]*big.Int{
-		new(big.Int).Lsh(new(big.Int).SetUint64(bid), 52), new(big.Int).Lsh(new(big.Int).SetUint64(ask), 52)}}
+	return rungRead{ok: true, settings: u256(new(big.Int)), board: [2]*uint256.Int{
+		u256(new(big.Int).Lsh(new(big.Int).SetUint64(bid), 52)), u256(new(big.Int).Lsh(new(big.Int).SetUint64(ask), 52))}}
 }
 
 // The chain's own "left" (PropAMMLandingCore._left: hLeft of the quote's high half over the side's board, times 10 to
@@ -446,8 +448,8 @@ func qhBoards(bid, ask uint64) rungRead {
 // not empty, or whose step base is none the front answers is not read.
 func TestLeftsAreTheChainsOwn(t *testing.T) {
 	h := qhHigh(qhSide{m: 300, tier: 5, rungs: 4, ref: 8}, qhSide{m: 100, x: 1, tier: 2, rungs: 3})
-	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: big.NewInt(1), StepPpm: 10,
-		Depth: [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), big.NewInt(2_870_000), bi("400000000000000")}}
+	v := DoorView{PairWord: u256(qhPairWord(36, 12, 4)), Word: u256(big.NewInt(1)), StepPpm: 10,
+		Depth: [4]*uint256.Int{u256(new(big.Int).SetUint64(h)), u256(new(big.Int)), u256(big.NewInt(2_870_000)), u256(bi("400000000000000"))}}
 	r := qhBoards(12_365, 0)
 	left, ok := ladderLefts(v, r, sightSlackMs)
 	require.True(t, ok)
@@ -455,11 +457,11 @@ func TestLeftsAreTheChainsOwn(t *testing.T) {
 	assert.Equal(t, "400000000000000", left[1].String())
 
 	off := v
-	off.Depth[2] = big.NewInt(2_870_001)
+	off.Depth[2] = u256(big.NewInt(2_870_001))
 	_, ok = ladderLefts(off, r, sightSlackMs)
 	assert.False(t, ok, "a unit off")
 	off = v
-	off.Depth[1] = big.NewInt(1)
+	off.Depth[1] = u256(big.NewInt(1))
 	_, ok = ladderLefts(off, r, sightSlackMs)
 	assert.False(t, ok, "word 1 not empty")
 	off = v
@@ -481,8 +483,8 @@ func TestLeftsAreTheChainsOwn(t *testing.T) {
 // unit more of input buying at the next level.
 func TestEdgesLandOnEachLevelsEnd(t *testing.T) {
 	h := qhHigh(qhSide{m: 250, x: 2, tier: 3, rungs: 4}, qhSide{m: 100, rungs: 1})
-	v := DoorView{PairWord: qhPairWord(36, 12, 0), Word: big.NewInt(1 | 2<<8), StepPpm: 10,
-		Depth: [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), big.NewInt(4_000), new(big.Int)}}
+	v := DoorView{PairWord: u256(qhPairWord(36, 12, 0)), Word: u256(big.NewInt(1 | 2<<8)), StepPpm: 10,
+		Depth: [4]*uint256.Int{u256(new(big.Int).SetUint64(h)), u256(new(big.Int)), u256(big.NewInt(4_000)), u256(new(big.Int))}}
 	edges := ladderEdges(v, 0, qhBoards(0, 0))
 	var got []uint64
 	for _, e := range edges {
@@ -516,9 +518,9 @@ func TestValidityIsTheWords(t *testing.T) {
 	makerMs := uint64(1_800_000_000_000)
 	word := new(big.Int).Lsh(new(big.Int).SetUint64(makerMs), 72)
 	word.Or(word, new(big.Int).Lsh(big.NewInt(8), 120)).Or(word, big.NewInt(1)) // an 8 s life
-	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: word, StepPpm: 10}
+	v := DoorView{PairWord: u256(qhPairWord(36, 12, 4)), Word: u256(word), StepPpm: 10}
 	assert.Equal(t, (makerMs+8_000-999)/1_000, validUntil(v, 30_000, 0))
-	assert.Zero(t, validUntil(DoorView{Word: new(big.Int)}, 30_000, 0), "no word: no state")
+	assert.Zero(t, validUntil(DoorView{Word: u256(new(big.Int))}, 30_000, 0), "no word: no state")
 }
 
 // The desk's firm state (PropAMMDesk.sol, slot 0x100 + i): the quote at bits 64-191, its version at 192-206, the firm
@@ -557,7 +559,7 @@ func TestFirmBitIs252(t *testing.T) {
 // blind: it is quoted no later than the block's own second.
 func TestWindowReadsNoAge(t *testing.T) {
 	s := pinned{time: 2_000_000_000, ms: 2_000_000_000_000}
-	c := frontClock{ClockMode: big.NewInt(1), AgeSlackMs: big.NewInt(0)}
+	c := frontClock{ClockMode: u256(big.NewInt(1)), AgeSlackMs: u256(big.NewInt(0))}
 	w := (&PoolTracker{}).window(s, c, [2]uint64{s.time + 5, s.time + 5}, printLife{})
 	for dir := range 2 {
 		require.True(t, w.blind[dir])
@@ -639,14 +641,14 @@ func TestOneFillADirectionARoute(t *testing.T) {
 // a fresh reference, while the ask, fresh, is sized as before.
 func TestSoldOutSideIsAskedNothing(t *testing.T) {
 	h := qhHigh(qhSide{m: 300, tier: 7, rungs: 1}, qhSide{m: 300, tier: 7, rungs: 1})
-	v := DoorView{PairWord: qhPairWord(36, 12, 4), Word: big.NewInt(1 | 2<<8), StepPpm: 10,
-		Depth: [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), new(big.Int), bi("300000000000000")}}
+	v := DoorView{PairWord: u256(qhPairWord(36, 12, 4)), Word: u256(big.NewInt(1 | 2<<8)), StepPpm: 10,
+		Depth: [4]*uint256.Int{u256(new(big.Int).SetUint64(h)), u256(new(big.Int)), u256(new(big.Int)), u256(bi("300000000000000"))}}
 	r := qhBoards(300, 0)
 	left, ok := ladderLefts(v, r, sightSlackMs)
 	require.True(t, ok)
 	require.Zero(t, left[0].Sign(), "the bid has nothing left")
 	a := &askInputs{view: v, rungs: r, layout: true, lefts: left,
-		reserves: [2]*big.Int{bi("100000000000000000000"), big.NewInt(1_000_000_000_000)}}
+		reserves: [2]*uint256.Int{u256(bi("100000000000000000000")), u256(big.NewInt(1_000_000_000_000))}}
 	points := a.sizes(&PoolTracker{}, simPool(t, [2][]Point{}, time.Now().Unix()))
 	assert.Empty(t, points[0], "no size asked of a sold-out side")
 	assert.NotEmpty(t, points[1], "the other side is sized")
@@ -681,34 +683,34 @@ func TestOneSideExponentCutHoldKeepsHealthySideQuoting(t *testing.T) {
 			h         = uint64(0x009d452879a00bf4)
 		)
 		// Pair with 18/18 decimals (wstETH/WETH, boardExp=12 on both sides); ask untouched with exponent 6.
-		askLeft := new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, false, 0)), tenTo(12))
-		bidLeftBoundary := new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, true, bidFilled)), tenTo(12))
+		askLeft := new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, false, 0)), tenTo(12).ToBig())
+		bidLeftBoundary := new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, true, bidFilled)), tenTo(12).ToBig())
 		require.Equal(t, "512000000000000000", bidLeftBoundary.String())
 		require.Equal(t, "1048576000000000000", askLeft.String())
 
 		r := rungRead{
 			ok:       true,
-			settings: new(big.Int),
-			board:    [2]*big.Int{qhBoardWord(bidFillMs, bidFilled, payerExp), new(big.Int)},
+			settings: u256(new(big.Int)),
+			board:    [2]*uint256.Int{u256(qhBoardWord(bidFillMs, bidFilled, payerExp)), u256(new(big.Int))},
 		}
 		v := DoorView{
-			PairWord: qhPairWord(24, 12, 12),
-			Word:     testWord(int64(makerTime), 30),
+			PairWord: u256(qhPairWord(24, 12, 12)),
+			Word:     u256(testWord(int64(makerTime), 30)),
 			StepPpm:  10,
-			Depth:    [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), new(big.Int), askLeft},
+			Depth:    [4]*uint256.Int{u256(new(big.Int).SetUint64(h)), u256(new(big.Int)), u256(new(big.Int)), u256(askLeft)},
 		}
 		left, ok := ladderLefts(v, r, sightMs)
 		require.True(t, ok, "one-side exponent cut must not invalidate the listing")
 		assert.Zero(t, left[0].Sign(), "cut bid stays held at 0")
-		assert.Equal(t, askLeft, left[1], "healthy ask keeps its full left")
+		assert.Equal(t, u256(askLeft), left[1], "healthy ask keeps its full left")
 
 		// One millisecond later (ts == bidFillMs + sightMs): hold lifts and bidLeft resumes.
-		v.Word = testWord(int64(bidFillMs+sightMs), 30)
-		v.Depth[2] = bidLeftBoundary
+		v.Word = u256(testWord(int64(bidFillMs+sightMs), 30))
+		v.Depth[2] = u256(bidLeftBoundary)
 		left, ok = ladderLefts(v, r, sightMs)
 		require.True(t, ok)
-		assert.Equal(t, bidLeftBoundary, left[0])
-		assert.Equal(t, askLeft, left[1])
+		assert.Equal(t, u256(bidLeftBoundary), left[0])
+		assert.Equal(t, u256(askLeft), left[1])
 	})
 	for _, tc := range []struct {
 		name    string
@@ -733,7 +735,7 @@ func TestOneSideExponentCutHoldKeepsHealthySideQuoting(t *testing.T) {
 
 			makerMs := uint64(time.Now().UnixMilli())
 			tag := makerMs - (sightMs - 1) // 1 ms inside grace: ts < tag + sightMs
-			l.view.Word = testWord(int64(makerMs), 30)
+			l.view.Word = u256(testWord(int64(makerMs), 30))
 			l.boards[tc.cutSide] = qhBoardWord(tag, 0, 5)
 			l.boards[1-tc.cutSide] = new(big.Int)
 
@@ -747,7 +749,7 @@ func TestOneSideExponentCutHoldKeepsHealthySideQuoting(t *testing.T) {
 			assert.NotEmpty(t, e.Ladders[1-tc.cutSide], "healthy opposite side must keep quoting")
 
 			// Exact boundary (+1 ms): ts == tag + sightMs -> grace expired, both sides quote.
-			l.view.Word = testWord(int64(tag+sightMs), 30)
+			l.view.Word = u256(testWord(int64(tag+sightMs), 30))
 			gotBoundary := track(t, n, p)
 			eBoundary := extraOf(t, gotBoundary)
 			assert.NotEmpty(t, eBoundary.Ladders[0], "bid resumes at exact sightMs boundary")

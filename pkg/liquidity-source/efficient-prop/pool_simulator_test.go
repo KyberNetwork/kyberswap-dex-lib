@@ -220,9 +220,9 @@ func TestSimulatorNeverQuotesAboveTheDoor(t *testing.T) {
 		default: // the boundaries and a few sizes anywhere
 			twice := new(big.Int).Lsh(edges[len(edges)-1], 1)
 			for range rng.Intn(12) {
-				sizes = withSize(sizes, new(big.Int).Add(new(big.Int).Rand(rng, twice), one))
+				sizes = bigs(withSize(u256s(sizes), u256(new(big.Int).Add(new(big.Int).Rand(rng, twice), one))))
 			}
-			sizes = withEdges(sizes, edges)
+			sizes = bigs(withEdges(u256s(sizes), u256s(edges)))
 		}
 		points := bookLadder(b, sizes)
 		sim, in, out := bookSim(t, b, points)

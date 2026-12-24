@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -106,7 +108,7 @@ type builderFacts struct {
 	atOK      bool
 	block     *big.Int
 	multicall common.Address
-	headTime  *big.Int
+	headTime  *uint256.Int
 	clock     frontClock
 	clockOK   bool
 	// headMs is the head's milliseconds (taken from 0x70 whenever it answers a valid 32-byte reading in headTime's
@@ -118,8 +120,8 @@ type builderFacts struct {
 	msAnswered, msOK bool
 	slots            listingSlots
 	slotted          bool
-	ids, live        *big.Int
-	entries          map[uint32]*big.Int
+	ids, live        *uint256.Int
+	entries          map[uint32]*uint256.Int
 }
 
 // factsHint is what a listing's facts named at an earlier head: its desk, its pair slot and its source ids. The next
@@ -128,7 +130,7 @@ type builderFacts struct {
 type factsHint struct {
 	desk      uint32
 	wordIndex uint8
-	ids       *big.Int
+	ids       *uint256.Int
 }
 
 // setPrecompile validates BNB Chain's millisecond precompile (0x70) reading ret at the head against headTime and the
@@ -165,7 +167,7 @@ func (f *builderFacts) setPrecompile(ret []byte, headerMs uint64) {
 // same (headPlan.same).
 func (f *builderFacts) guessAt(hd headID) *builderFacts {
 	g := *f
-	g.block, g.headTime, g.headMs = hd.number, new(big.Int).SetUint64(hd.time), hd.ms
+	g.block, g.headTime, g.headMs = hd.number, uint256.NewInt(hd.time), hd.ms
 	return &g
 }
 
@@ -266,7 +268,7 @@ func (e *headEntry) getHint() *factsHint {
 // quote (a listing with a credit mode), and its doorView, whose scopes say which window samples it takes. A refresh
 // whose answer covers the listing asks the door at those sizes in its head read (prefetch).
 type nextAsk struct {
-	sizes [2][]*big.Int
+	sizes [2][]*uint256.Int
 	plan  bool
 	view  DoorView
 }

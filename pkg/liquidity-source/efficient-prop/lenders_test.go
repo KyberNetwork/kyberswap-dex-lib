@@ -97,7 +97,7 @@ func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 		{"a pair past the pool's first two tokens", []fakeLender{{0, 2, 2}}, view(func(v *DoorView) { v.QuoteIndex = 2 }),
 			byVenus},
 		{"an asset-module pair", []fakeLender{venus},
-			view(func(v *DoorView) { v.PairWord = big.NewInt(1<<8 | 1<<15) }), byVenus},
+			view(func(v *DoorView) { v.PairWord = u256(big.NewInt(1<<8 | 1<<15)) }), byVenus},
 
 		{"Moolah alone", []fakeLender{moolah}, as, custody},
 		{"Moolah beside another", []fakeLender{venus, moolah}, as, custody},

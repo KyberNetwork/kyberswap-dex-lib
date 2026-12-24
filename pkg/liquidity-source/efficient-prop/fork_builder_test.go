@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -404,7 +406,7 @@ func (b *builderFork) ready(cfg *Config, p entity.Pool, dir int) (entity.Pool, o
 // quoteUnder is the door's quote pinned to block, run in o's block on its state; ok false where the door refuses.
 func (b *builderFork) quoteUnder(door, tokenIn, tokenOut string, size *big.Int, block uint64,
 	o override) (*big.Int, bool) {
-	data, err := doorABI.Pack("quote", common.HexToAddress(tokenIn), common.HexToAddress(tokenOut), size)
+	data, err := ethabi.Pack(&doorABI, "quote", common.HexToAddress(tokenIn), common.HexToAddress(tokenOut), size)
 	require.NoError(b.t, err)
 	var raw hexutil.Bytes
 	args := []any{map[string]any{"to": common.HexToAddress(door), "data": hexutil.Bytes(data)},
