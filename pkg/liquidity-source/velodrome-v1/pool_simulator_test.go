@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -65,13 +67,13 @@ func TestPoolSimulator_getAmountOut(t *testing.T) {
 		{
 			name: "[volatile][1to0] it should return correct amount",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0x79c912fef520be002c2b6e57ec4324e260f38e50",
 						Tokens: []string{"0x4200000000000000000000000000000000000006",
 							"0x7f5c764cbc14f9669b88837ca1490cca17c31607"},
-						Reserves: []*big.Int{bignumber.NewBig10("31229966656506421921"),
-							bignumber.NewBig10("63506727363")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("31229966656506421921"),
+							*uint256.MustFromDecimal("63506727363")},
 					},
 				},
 				isPaused:     false,
@@ -92,13 +94,13 @@ func TestPoolSimulator_getAmountOut(t *testing.T) {
 		{
 			name: "[volatile][0to1] it should return correct amount",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0x79c912fef520be002c2b6e57ec4324e260f38e50",
 						Tokens: []string{"0x4200000000000000000000000000000000000006",
 							"0x7f5c764cbc14f9669b88837ca1490cca17c31607"},
-						Reserves: []*big.Int{bignumber.NewBig10("31220354779450883153"),
-							bignumber.NewBig10("63526279313")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("31220354779450883153"),
+							*uint256.MustFromDecimal("63526279313")},
 					},
 				},
 				isPaused:     false,
@@ -119,12 +121,13 @@ func TestPoolSimulator_getAmountOut(t *testing.T) {
 		{
 			name: "[stable][1to0] it should return correct amount",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0xe08d427724d8a2673fe0be3a81b7db17be835b36",
 						Tokens: []string{"0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 							"0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"},
-						Reserves: []*big.Int{bignumber.NewBig10("2052127179"), bignumber.NewBig10("1705017421")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("2052127179"),
+							*uint256.MustFromDecimal("1705017421")},
 					},
 				},
 				isPaused:     false,
@@ -144,12 +147,13 @@ func TestPoolSimulator_getAmountOut(t *testing.T) {
 		{
 			name: "[stable][0to1] it should return correct amount",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0xe08d427724d8a2673fe0be3a81b7db17be835b36",
 						Tokens: []string{"0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 							"0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"},
-						Reserves: []*big.Int{bignumber.NewBig10("6110873648"), bignumber.NewBig10("6651345170")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("6110873648"),
+							*uint256.MustFromDecimal("6651345170")},
 					},
 				},
 				isPaused:     false,
@@ -200,13 +204,13 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 		{
 			name: "[volatile][0to1] it should return correct amount",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0x79c912fef520be002c2b6e57ec4324e260f38e50",
 						Tokens: []string{"0x4200000000000000000000000000000000000006",
 							"0x7f5c764cbc14f9669b88837ca1490cca17c31607"},
-						Reserves: []*big.Int{bignumber.NewBig10("31229966656506421921"),
-							bignumber.NewBig10("63506727363")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("31229966656506421921"),
+							*uint256.MustFromDecimal("63506727363")},
 					},
 				},
 				isPaused:     false,
@@ -227,13 +231,13 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 		{
 			name: "[volatile][1to0] it should return correct amount",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0x79c912fef520be002c2b6e57ec4324e260f38e50",
 						Tokens: []string{"0x4200000000000000000000000000000000000006",
 							"0x7f5c764cbc14f9669b88837ca1490cca17c31607"},
-						Reserves: []*big.Int{bignumber.NewBig10("31220354779450883153"),
-							bignumber.NewBig10("63526279313")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("31220354779450883153"),
+							*uint256.MustFromDecimal("63526279313")},
 					},
 				},
 				isPaused:     false,
@@ -254,12 +258,13 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 		{
 			name: "[stable][1to0] it should return correct amount",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0xe08d427724d8a2673fe0be3a81b7db17be835b36",
 						Tokens: []string{"0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 							"0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"},
-						Reserves: []*big.Int{bignumber.NewBig10("2052127179"), bignumber.NewBig10("1705017421")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("2052127179"),
+							*uint256.MustFromDecimal("1705017421")},
 					},
 				},
 				isPaused:     false,
@@ -279,12 +284,13 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 		{
 			name: "[stable][0to1] it should return correct amount",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0xe08d427724d8a2673fe0be3a81b7db17be835b36",
 						Tokens: []string{"0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 							"0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"},
-						Reserves: []*big.Int{bignumber.NewBig10("6110873648"), bignumber.NewBig10("6651345170")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("6110873648"),
+							*uint256.MustFromDecimal("6651345170")},
 					},
 				},
 				isPaused:     false,
@@ -334,13 +340,13 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		{
 			name: "[volatile][1to0] it should update reserve correctly",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0x79c912fef520be002c2b6e57ec4324e260f38e50",
 						Tokens: []string{"0x4200000000000000000000000000000000000006",
 							"0x7f5c764cbc14f9669b88837ca1490cca17c31607"},
-						Reserves: []*big.Int{bignumber.NewBig10("31229966656506421921"),
-							bignumber.NewBig10("63506727363")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("31229966656506421921"),
+							*uint256.MustFromDecimal("63506727363")},
 					},
 				},
 				isPaused:     false,
@@ -359,8 +365,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					Amount: bignumber.NewBig10("33762029")},
 				Fee: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 					Amount: bignumber.NewBig10("16881")},
-				SwapInfo: poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
-					Amount: bignumber.NewBig10("16881")}},
+				SwapInfo: FeeSwapInfo{Fee: *big256.New("16881")},
 			},
 			expectedReserves: []*uint256.Int{uint256.MustFromDecimal("31213381009513059821"),
 				uint256.MustFromDecimal("63540472511")},
@@ -368,13 +373,13 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		{
 			name: "[volatile][0to1] it should update reserve correctly",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0x79c912fef520be002c2b6e57ec4324e260f38e50",
 						Tokens: []string{"0x4200000000000000000000000000000000000006",
 							"0x7f5c764cbc14f9669b88837ca1490cca17c31607"},
-						Reserves: []*big.Int{bignumber.NewBig10("31220354779450883153"),
-							bignumber.NewBig10("63526279313")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("31220354779450883153"),
+							*uint256.MustFromDecimal("63526279313")},
 					},
 				},
 				isPaused:     false,
@@ -393,8 +398,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					Amount: bignumber.NewBig10("3655170221820867")},
 				Fee: poolpkg.TokenAmount{Token: "0x4200000000000000000000000000000000000006",
 					Amount: bignumber.NewBig10("1827585110910")},
-				SwapInfo: poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x4200000000000000000000000000000000000006",
-					Amount: bignumber.NewBig10("1827585110910")}},
+				SwapInfo: FeeSwapInfo{Fee: *big256.New("1827585110910")},
 			},
 			expectedReserves: []*uint256.Int{uint256.MustFromDecimal("31224008122087593110"),
 				uint256.MustFromDecimal("63518846467")},
@@ -402,12 +406,13 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		{
 			name: "[stable][1to0] it should update reserve correctly",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0xe08d427724d8a2673fe0be3a81b7db17be835b36",
 						Tokens: []string{"0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 							"0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"},
-						Reserves: []*big.Int{bignumber.NewBig10("2052127179"), bignumber.NewBig10("1705017421")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("2052127179"),
+							*uint256.MustFromDecimal("1705017421")},
 					},
 				},
 				isPaused:     false,
@@ -425,8 +430,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					Amount: bignumber.NewBig10("36283954")},
 				Fee: poolpkg.TokenAmount{Token: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58",
 					Amount: bignumber.NewBig10("18141")},
-				SwapInfo: poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58",
-					Amount: bignumber.NewBig10("18141")}},
+				SwapInfo: FeeSwapInfo{Fee: *big256.New("18141")},
 			},
 			expectedReserves: []*uint256.Int{uint256.MustFromDecimal("2015819715"),
 				uint256.MustFromDecimal("1741283234")},
@@ -434,12 +438,13 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		{
 			name: "[stable][0to1] it should update reserve correctly",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{
+					Info: poolpkg.SimInfo{
 						Address: "0xe08d427724d8a2673fe0be3a81b7db17be835b36",
 						Tokens: []string{"0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 							"0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"},
-						Reserves: []*big.Int{bignumber.NewBig10("6110873648"), bignumber.NewBig10("6651345170")},
+						Reserves: []uint256.Int{*uint256.MustFromDecimal("6110873648"),
+							*uint256.MustFromDecimal("6651345170")},
 					},
 				},
 				isPaused:     false,
@@ -457,8 +462,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					Amount: bignumber.NewBig10("302268108")},
 				Fee: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 					Amount: bignumber.NewBig10("151134")},
-				SwapInfo: poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
-					Amount: bignumber.NewBig10("151134")}},
+				SwapInfo: FeeSwapInfo{Fee: *big256.New("151134")},
 			},
 			expectedReserves: []*uint256.Int{uint256.MustFromDecimal("6412990622"),
 				uint256.MustFromDecimal("6349217936")},
@@ -520,7 +524,7 @@ func TestCalcAmountIn(t *testing.T) {
 			poolSimulator, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
 
-			testutil.TestCalcAmountIn(t, poolSimulator, 16)
+			testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSimulator}, 16)
 		})
 	}
 }
@@ -571,7 +575,7 @@ func TestPoolSimulator_AeroV2OnChain(t *testing.T) {
 		withBalances := tc.pool
 		var extra PoolExtra
 		assert.NoError(t, json.Unmarshal([]byte(tc.pool.Extra), &extra))
-		extra.Balance0, extra.Balance1 = bignumber.NewBig10(tc.pool.Reserves[0]), bignumber.NewBig10(tc.pool.Reserves[1])
+		extra.Balance0, extra.Balance1 = big256.New(tc.pool.Reserves[0]), big256.New(tc.pool.Reserves[1])
 		extraBytes, err := json.Marshal(extra)
 		assert.NoError(t, err)
 		withBalances.Extra = string(extraBytes)

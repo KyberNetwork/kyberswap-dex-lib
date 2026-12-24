@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -16,7 +18,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type (
@@ -279,8 +280,8 @@ func (u *PoolsListUpdater) listMetadata(ctx context.Context, pairAddresses []com
 	for i, pairAddress := range pairAddresses {
 		pairHex := hexutil.Encode(pairAddress[:])
 		if u.config.ManualMetadata {
-			metadataList[i].R0 = bignumber.ZeroBI
-			metadataList[i].R1 = bignumber.ZeroBI
+			metadataList[i].R0 = big256.U0
+			metadataList[i].R1 = big256.U0
 			if u.config.Stable != nil {
 				metadataList[i].St = *u.config.Stable
 			} else {

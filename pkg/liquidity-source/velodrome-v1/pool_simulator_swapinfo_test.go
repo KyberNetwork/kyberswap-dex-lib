@@ -152,11 +152,11 @@ func TestPoolSimulator_SwapInfo(t *testing.T) {
 		legacy := newBalanceTestSimulator(t, tp, reserves, nil)
 		res, err := quote(legacy, 0, amountIn)
 		require.NoError(t, err)
-		assert.IsType(t, poolpkg.FeeSwapInfo{}, res.SwapInfo)
+		assert.IsType(t, FeeSwapInfo{}, res.SwapInfo)
 		resIn, err := legacy.CalcAmountIn(poolpkg.CalcAmountInParams{
 			TokenAmountOut: poolpkg.TokenAmount{Token: tokenB, Amount: big.NewInt(500_000_000)}, TokenIn: tokenA})
 		require.NoError(t, err)
-		assert.IsType(t, poolpkg.FeeSwapInfo{}, resIn.SwapInfo)
+		assert.IsType(t, FeeSwapInfo{}, resIn.SwapInfo)
 
 		ref := newBalanceTestSimulator(t, tp, reserves, nil)
 		updateBalanceWithoutSwapInfo(ref, 0, amountIn, res)
