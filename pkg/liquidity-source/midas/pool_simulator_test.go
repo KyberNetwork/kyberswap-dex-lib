@@ -147,7 +147,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 
 	for _, tc := range testCases {
 		ts.T().Run(tc.pool, func(t *testing.T) {
-			cloned := ts.sims[tc.pool].CloneState()
+			cloned := testutil.LegacySim{IPoolSim: ts.sims[tc.pool]}.CloneState()
 
 			res, err := pool.DefaultCalcAmtOut(context.Background(), cloned, pool.TokenAmount{
 				Token:  tc.tokenIn,
@@ -186,7 +186,7 @@ func TestCalcAmountOutShouldNotPanic(t *testing.T) {
 	sim, err := NewPoolSimulator(entity)
 	assert.NoError(t, err)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x2fe058ccf29f123f9dd2aec0418aa66a877d8e50",
 			Amount: bignum.NewBig("4859754219688795000000"),
@@ -236,10 +236,10 @@ func (ts *PoolSimulatorTestSuite) TestCloneStateIsolatesSwaps() {
 				if err != nil {
 					return nil, err
 				}
-				cloned.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(pool.UpdateBalanceParams{
 					TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 				assert.NotEqual(t, fresh, cloned, "the swap must move the clone")
-				return orig.CalcAmountOut(params)
+				return testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(params)
 			})
 			require.NoError(t, err)
 			require.Equal(t, fresh, orig, "a swap on a clone moved the original")

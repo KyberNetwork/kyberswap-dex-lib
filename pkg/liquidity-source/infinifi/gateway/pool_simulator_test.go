@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,7 +79,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	poolSim := getPoolSim(false)
 	for _, tc := range testCases {
 		t.Run("", func(t *testing.T) {
-			testutil.TestCalcAmountOut(t, lo.Ternary(tc.poolSim != nil, tc.poolSim, poolSim), map[int]map[int]map[string]string{
+			testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: lo.Ternary(tc.poolSim != nil, tc.poolSim, poolSim)}, map[int]map[int]map[string]string{
 				tc.indexIn: {
 					tc.indexOut: {
 						tc.amountIn: tc.amountOut,
@@ -105,10 +106,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 	poolExtra := Extra{
 		IsPaused:         false,
-		IUSDSupply:       initialIUSD,
-		SIUSDTotalAssets: initialSIUSDAssets,
-		SIUSDSupply:      initialSIUSDSupply,
-		LIUSDBuckets:     []bucket{{TotalSupply: initialLIUSD1moSupply, BucketData: bucketData{TotalReceiptTokens: initialLIUSD1moReceipts}}},
+		IUSDSupply:       uint256.MustFromBig(initialIUSD),
+		SIUSDTotalAssets: uint256.MustFromBig(initialSIUSDAssets),
+		SIUSDSupply:      uint256.MustFromBig(initialSIUSDSupply),
+		LIUSDBuckets:     []bucket{{TotalSupply: uint256.MustFromBig(initialLIUSD1moSupply), BucketData: bucketData{TotalReceiptTokens: uint256.MustFromBig(initialLIUSD1moReceipts)}}},
 	}
 
 	poolEntity := entity.Pool{
@@ -140,7 +141,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInUSDC := mustParseBig("1000000")              // 1 USDC
 		amountOutIUSD := mustParseBig("1000000000000000000") // 1 iUSD
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: usdcAddr, Amount: amountInUSDC},
 			TokenAmountOut: pool.TokenAmount{Token: iusdAddr, Amount: amountOutIUSD},
 			Fee:            pool.TokenAmount{Token: usdcAddr, Amount: big.NewInt(0)},
@@ -158,7 +159,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInIUSD := mustParseBig("1000000000000000000") // 1 iUSD
 		amountOutUSDC := mustParseBig("1000000")            // 1 USDC
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: iusdAddr, Amount: amountInIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: usdcAddr, Amount: amountOutUSDC},
 			Fee:            pool.TokenAmount{Token: iusdAddr, Amount: big.NewInt(0)},
@@ -176,7 +177,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInIUSD := mustParseBig("1000000000000000000")  // 1 iUSD
 		amountOutSIUSD := mustParseBig("500000000000000000") // 0.5 siUSD
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: iusdAddr, Amount: amountInIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: siusdAddr, Amount: amountOutSIUSD},
 			Fee:            pool.TokenAmount{Token: iusdAddr, Amount: big.NewInt(0)},
@@ -197,7 +198,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInSIUSD := mustParseBig("1000000000000000000") // 1 siUSD
 		amountOutIUSD := mustParseBig("2000000000000000000") // 2 iUSD
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: siusdAddr, Amount: amountInSIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: iusdAddr, Amount: amountOutIUSD},
 			Fee:            pool.TokenAmount{Token: siusdAddr, Amount: big.NewInt(0)},
@@ -218,7 +219,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInIUSD := mustParseBig("2000000000000000000")   // 2 iUSD
 		amountOutLIUSD := mustParseBig("2000000000000000000") // 2 liUSD
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: iusdAddr, Amount: amountInIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: liusd1moAddr, Amount: amountOutLIUSD},
 			Fee:            pool.TokenAmount{Token: iusdAddr, Amount: big.NewInt(0)},
@@ -239,7 +240,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInUSDC := mustParseBig("1000000")              // 1 USDC
 		amountOutSIUSD := mustParseBig("500000000000000000") // 0.5 siUSD (based on 2:1 rate)
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: usdcAddr, Amount: amountInUSDC},
 			TokenAmountOut: pool.TokenAmount{Token: siusdAddr, Amount: amountOutSIUSD},
 			Fee:            pool.TokenAmount{Token: usdcAddr, Amount: big.NewInt(0)},
@@ -265,7 +266,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInSIUSD := mustParseBig("1000000000000000000") // 1 siUSD
 		amountOutUSDC := mustParseBig("2000000")             // 2 USDC (2:1 rate via 2 iUSD)
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: siusdAddr, Amount: amountInSIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: usdcAddr, Amount: amountOutUSDC},
 			Fee:            pool.TokenAmount{Token: siusdAddr, Amount: big.NewInt(0)},
@@ -293,7 +294,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInUSDC := mustParseBig("1000000")               // 1 USDC
 		amountOutLIUSD := mustParseBig("1000000000000000000") // 1 liUSD (based on 1:1 rate)
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: usdcAddr, Amount: amountInUSDC},
 			TokenAmountOut: pool.TokenAmount{Token: liusd1moAddr, Amount: amountOutLIUSD},
 			Fee:            pool.TokenAmount{Token: usdcAddr, Amount: big.NewInt(0)},

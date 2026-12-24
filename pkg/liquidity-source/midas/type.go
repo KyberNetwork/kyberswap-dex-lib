@@ -1,8 +1,6 @@
 package midas
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
@@ -19,23 +17,23 @@ type TokenConfig struct {
 
 type ChainlinkPriceRpcResult struct {
 	IsBadData bool
-	UpdatedAt *big.Int
-	Price     *big.Int
+	UpdatedAt *uint256.Int
+	Price     *uint256.Int
 }
 
 type RedemptionRpcResult struct {
 	Usdc                     common.Address
-	RedemptionFee            *big.Int
-	UstbBalance              *big.Int
+	RedemptionFee            *uint256.Int
+	UstbBalance              *uint256.Int
 	ChainlinkPrice           ChainlinkPriceRpcResult
-	ChainLinkFeedPrecision   *big.Int
-	SuperstateTokenPrecision *big.Int
+	ChainLinkFeedPrecision   *uint256.Int
+	SuperstateTokenPrecision *uint256.Int
 }
 
 type TokenConfigRpcResult struct {
 	DataFeed  common.Address
-	Fee       *big.Int
-	Allowance *big.Int
+	Fee       *uint256.Int
+	Allowance *uint256.Int
 	Stable    bool
 }
 
@@ -45,32 +43,32 @@ type VaultStateRpcResult struct {
 	PaymentTokens        []common.Address
 	Paused               bool
 	FnPaused             bool
-	InstantDailyLimit    *big.Int
-	DailyLimits          *big.Int
-	InstantFee           *big.Int
-	MinAmount            *big.Int
+	InstantDailyLimit    *uint256.Int
+	DailyLimits          *uint256.Int
+	InstantFee           *uint256.Int
+	MinAmount            *uint256.Int
 	TokensConfig         []TokenConfigRpcResult
 	MTokenDataFeed       common.Address
 	WaivedFeeRestriction bool
 	MTokenDecimals       uint8
 
-	MTokenRate *big.Int
-	TokenRates []*big.Int
+	MTokenRate *uint256.Int
+	TokenRates []*uint256.Int
 
 	// For deposit vault
-	MinMTokenAmountForFirstDeposit *big.Int
-	TotalMinted                    *big.Int
-	MaxSupplyCap                   *big.Int
-	MTokenTotalSupply              *big.Int
+	MinMTokenAmountForFirstDeposit *uint256.Int
+	TotalMinted                    *uint256.Int
+	MaxSupplyCap                   *uint256.Int
+	MTokenTotalSupply              *uint256.Int
 
 	// For redemption vault
-	TokenBalances []*big.Int
+	TokenBalances []*uint256.Int
 
 	// For redemption vault with ustb
 	Redemption RedemptionRpcResult
 
 	// For redemption vault with swapper
-	MToken2Balance        *big.Int
+	MToken2Balance        *uint256.Int
 	SwapperVaultType      VaultType
 	MTbillRedemptionVault *VaultStateRpcResult
 }
@@ -175,15 +173,15 @@ func (r *RedemptionRpcResult) ToRedemptionState() *RedemptionState {
 
 	return &RedemptionState{
 		Usdc:          r.Usdc,
-		RedemptionFee: uint256.MustFromBig(r.RedemptionFee),
-		UstbBalance:   uint256.MustFromBig(r.UstbBalance),
+		RedemptionFee: r.RedemptionFee,
+		UstbBalance:   r.UstbBalance,
 		ChainlinkPrice: &ChainlinkPrice{
 			IsBadData: r.ChainlinkPrice.IsBadData,
-			UpdatedAt: uint256.MustFromBig(r.ChainlinkPrice.UpdatedAt),
-			Price:     uint256.MustFromBig(r.ChainlinkPrice.Price),
+			UpdatedAt: r.ChainlinkPrice.UpdatedAt,
+			Price:     r.ChainlinkPrice.Price,
 		},
-		ChainLinkFeedPrecision:   uint256.MustFromBig(r.ChainLinkFeedPrecision),
-		SuperstateTokenPrecision: uint256.MustFromBig(r.SuperstateTokenPrecision),
+		ChainLinkFeedPrecision:   r.ChainLinkFeedPrecision,
+		SuperstateTokenPrecision: r.SuperstateTokenPrecision,
 	}
 }
 
@@ -199,20 +197,20 @@ func (v *VaultStateRpcResult) ToVaultState(mToken string, vaultType VaultType) *
 		}),
 		Paused:            v.Paused,
 		FnPaused:          v.FnPaused,
-		InstantDailyLimit: uint256.MustFromBig(v.InstantDailyLimit),
-		DailyLimits:       uint256.MustFromBig(v.DailyLimits),
-		InstantFee:        uint256.MustFromBig(v.InstantFee),
-		MinAmount:         uint256.MustFromBig(v.MinAmount),
+		InstantDailyLimit: v.InstantDailyLimit,
+		DailyLimits:       v.DailyLimits,
+		InstantFee:        v.InstantFee,
+		MinAmount:         v.MinAmount,
 		TokenConfigs: lo.Map(v.TokensConfig, func(cfg TokenConfigRpcResult, _ int) TokenConfig {
 			return TokenConfig{
-				Fee:       uint256.MustFromBig(cfg.Fee),
-				Allowance: uint256.MustFromBig(cfg.Allowance),
+				Fee:       cfg.Fee,
+				Allowance: cfg.Allowance,
 				Stable:    cfg.Stable,
 			}
 		}),
-		MTokenRate: lo.Ternary(v.MTokenRate == nil, new(uint256.Int), uint256.MustFromBig(v.MTokenRate)),
-		TokenRates: lo.Map(v.TokenRates, func(rate *big.Int, _ int) *uint256.Int {
-			return lo.Ternary(rate == nil, new(uint256.Int), uint256.MustFromBig(rate))
+		MTokenRate: lo.Ternary(v.MTokenRate == nil, new(uint256.Int), v.MTokenRate),
+		TokenRates: lo.Map(v.TokenRates, func(rate *uint256.Int, _ int) *uint256.Int {
+			return lo.Ternary(rate == nil, new(uint256.Int), rate)
 		}),
 		WaivedFeeRestriction: v.WaivedFeeRestriction,
 		MTokenDecimals:       v.MTokenDecimals,
@@ -220,18 +218,18 @@ func (v *VaultStateRpcResult) ToVaultState(mToken string, vaultType VaultType) *
 
 	switch vaultType {
 	case depositVault:
-		vault.MinMTokenAmountForFirstDeposit = uint256.MustFromBig(v.MinMTokenAmountForFirstDeposit)
-		vault.TotalMinted = uint256.MustFromBig(v.TotalMinted)
-		vault.MaxSupplyCap = uint256.MustFromBig(v.MaxSupplyCap)
-		vault.MTokenTotalSupply = uint256.MustFromBig(v.MTokenTotalSupply)
+		vault.MinMTokenAmountForFirstDeposit = v.MinMTokenAmountForFirstDeposit
+		vault.TotalMinted = v.TotalMinted
+		vault.MaxSupplyCap = v.MaxSupplyCap
+		vault.MTokenTotalSupply = v.MTokenTotalSupply
 	case redemptionVault:
-		vault.TokenBalances = toU256Slice(v.TokenBalances)
+		vault.TokenBalances = v.TokenBalances
 	case redemptionVaultUstb:
-		vault.TokenBalances = toU256Slice(v.TokenBalances)
+		vault.TokenBalances = v.TokenBalances
 		vault.Redemption = v.Redemption.ToRedemptionState()
 	case redemptionVaultSwapper:
-		vault.TokenBalances = toU256Slice(v.TokenBalances)
-		vault.MToken2Balance = uint256.MustFromBig(v.MToken2Balance)
+		vault.TokenBalances = v.TokenBalances
+		vault.MToken2Balance = v.MToken2Balance
 		if v.MTbillRedemptionVault != nil {
 			vault.SwapperVaultType = v.SwapperVaultType
 			vault.MTbillRedemptionVault = v.MTbillRedemptionVault.ToVaultState(v.MTbillRedemptionVault.MToken, v.SwapperVaultType)
