@@ -2,11 +2,9 @@ package gyroeclp
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -92,27 +90,27 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	paused := !IsNotPaused(rpcResp.PausedState)
-	swapFeePercentage, _ := uint256.FromBig(rpcResp.SwapFeePercentage)
-	paramsAlpha, _ := int256.FromBig(rpcResp.ECLPParamsResp.Params.Alpha)
-	paramsBeta, _ := int256.FromBig(rpcResp.ECLPParamsResp.Params.Beta)
-	paramsC, _ := int256.FromBig(rpcResp.ECLPParamsResp.Params.C)
-	paramsS, _ := int256.FromBig(rpcResp.ECLPParamsResp.Params.S)
-	paramsLambda, _ := int256.FromBig(rpcResp.ECLPParamsResp.Params.Lambda)
-	tauAlphaX, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.TauAlpha.X)
-	tauAlphaY, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.TauAlpha.Y)
-	tauBetaX, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.TauBeta.X)
-	tauBetaY, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.TauBeta.Y)
-	u, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.U)
-	v, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.V)
-	w, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.W)
-	z, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.Z)
-	dSq, _ := int256.FromBig(rpcResp.ECLPParamsResp.D.DSq)
+	swapFeePercentage := rpcResp.SwapFeePercentage
+	paramsAlpha := rpcResp.ECLPParamsResp.Params.Alpha
+	paramsBeta := rpcResp.ECLPParamsResp.Params.Beta
+	paramsC := rpcResp.ECLPParamsResp.Params.C
+	paramsS := rpcResp.ECLPParamsResp.Params.S
+	paramsLambda := rpcResp.ECLPParamsResp.Params.Lambda
+	tauAlphaX := rpcResp.ECLPParamsResp.D.TauAlpha.X
+	tauAlphaY := rpcResp.ECLPParamsResp.D.TauAlpha.Y
+	tauBetaX := rpcResp.ECLPParamsResp.D.TauBeta.X
+	tauBetaY := rpcResp.ECLPParamsResp.D.TauBeta.Y
+	u := rpcResp.ECLPParamsResp.D.U
+	v := rpcResp.ECLPParamsResp.D.V
+	w := rpcResp.ECLPParamsResp.D.W
+	z := rpcResp.ECLPParamsResp.D.Z
+	dSq := rpcResp.ECLPParamsResp.D.DSq
 
 	var tokenRates []*uint256.Int
 	if staticExtra.PoolTypeVer > PoolTypeVer1 {
 		tokenRates = make([]*uint256.Int, 2)
-		tokenRates[0], _ = uint256.FromBig(rpcResp.TokenRatesResp.Rate0)
-		tokenRates[1], _ = uint256.FromBig(rpcResp.TokenRatesResp.Rate1)
+		tokenRates[0] = rpcResp.TokenRatesResp.Rate0
+		tokenRates[1] = rpcResp.TokenRatesResp.Rate1
 	}
 
 	extra := Extra{
@@ -153,7 +151,7 @@ func (t *PoolTracker) getNewPoolState(
 }
 
 func (t *PoolTracker) initReserves(p entity.Pool, poolTokens PoolTokensResp) ([]string, error) {
-	reserveByToken := make(map[string]*big.Int)
+	reserveByToken := make(map[string]*uint256.Int)
 	for idx, token := range poolTokens.Tokens {
 		addr := hexutil.Encode(token[:])
 		reserveByToken[addr] = poolTokens.Balances[idx]
@@ -241,5 +239,5 @@ func (t *PoolTracker) queryRPC(
 }
 
 func IsNotPaused(pausedState PausedStateResp) bool {
-	return time.Now().Unix() > pausedState.BufferPeriodEndTime.Int64() || !pausedState.Paused
+	return time.Now().Unix() > int64(pausedState.BufferPeriodEndTime.Uint64()) || !pausedState.Paused
 }

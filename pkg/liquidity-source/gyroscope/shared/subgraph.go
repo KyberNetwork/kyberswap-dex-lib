@@ -2,16 +2,15 @@ package shared
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 )
 
 type SubgraphPool struct {
-	ID              string   `json:"id"`
-	Address         string   `json:"address"`
-	PoolType        string   `json:"poolType"`
-	PoolTypeVersion *big.Int `json:"poolTypeVersion"`
-	CreateTime      *big.Int `json:"createTime"`
+	ID              string `json:"id"`
+	Address         string `json:"address"`
+	PoolType        string `json:"poolType"`
+	PoolTypeVersion *int64 `json:"poolTypeVersion"`
+	CreateTime      int64  `json:"createTime"`
 	Tokens          []struct {
 		Address  string `json:"address"`
 		Decimals int    `json:"decimals"`
@@ -21,7 +20,7 @@ type SubgraphPool struct {
 
 func BuildSubgraphPoolsQuery(
 	poolTypes []string,
-	lastCreateTime *big.Int,
+	lastCreateTime int64,
 	first int,
 	skip int,
 ) string {

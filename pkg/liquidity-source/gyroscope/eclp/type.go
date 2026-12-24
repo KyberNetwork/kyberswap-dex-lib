@@ -1,8 +1,6 @@
 package gyroeclp
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -49,51 +47,51 @@ type Extra struct {
 }
 
 type TokenRatesResp struct {
-	Rate0 *big.Int
-	Rate1 *big.Int
+	Rate0 *uint256.Int
+	Rate1 *uint256.Int
 }
 
 type PoolTokensResp struct {
 	Tokens          []common.Address
-	Balances        []*big.Int
-	LastChangeBlock *big.Int
+	Balances        []*uint256.Int
+	LastChangeBlock *uint256.Int
 }
 
 type PausedStateResp struct {
 	Paused              bool
-	PauseWindowEndTime  *big.Int
-	BufferPeriodEndTime *big.Int
+	PauseWindowEndTime  *uint256.Int
+	BufferPeriodEndTime *uint256.Int
 }
 
 type ECLPParamsResp struct {
 	Params struct {
-		Alpha  *big.Int
-		Beta   *big.Int
-		C      *big.Int
-		S      *big.Int
-		Lambda *big.Int
+		Alpha  *int256.Int
+		Beta   *int256.Int
+		C      *int256.Int
+		S      *int256.Int
+		Lambda *int256.Int
 	}
 
 	D struct {
 		TauAlpha struct {
-			X *big.Int
-			Y *big.Int
+			X *int256.Int
+			Y *int256.Int
 		}
 		TauBeta struct {
-			X *big.Int
-			Y *big.Int
+			X *int256.Int
+			Y *int256.Int
 		}
-		U   *big.Int
-		V   *big.Int
-		W   *big.Int
-		Z   *big.Int
-		DSq *big.Int
+		U   *int256.Int
+		V   *int256.Int
+		W   *int256.Int
+		Z   *int256.Int
+		DSq *int256.Int
 	}
 }
 
 type RPCResp struct {
 	PoolTokens        PoolTokensResp
-	SwapFeePercentage *big.Int
+	SwapFeePercentage *uint256.Int
 	PausedState       PausedStateResp
 	TokenRatesResp    TokenRatesResp
 	ECLPParamsResp    ECLPParamsResp
