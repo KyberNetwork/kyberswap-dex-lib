@@ -15,7 +15,6 @@ package cashcat
 import (
 	"context"
 	"errors"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -29,8 +28,7 @@ import (
 
 var (
 	// FeeDenom is the hook's fee scale: 1e6 = 100%.
-	FeeDenom  = big.NewInt(1e6)
-	uFeeDenom = uint256.NewInt(1e6)
+	FeeDenom = uint256.NewInt(1e6)
 
 	ErrNotCalibrated = errors.New("cashcat: fee rate not tracked yet")
 	ErrFeeTooHigh    = errors.New("cashcat: fee rate exceeds 100%")
@@ -41,7 +39,7 @@ type Hook struct {
 	// FeeRate is the pool's flat fee in pips of the quote side (1e6 = 100%),
 	// read once via Track (immutable for the pool's life) and persisted in
 	// HookExtra.
-	FeeRate *big.Int `json:"f,omitempty"`
+	FeeRate *uint256.Int `json:"f,omitempty"`
 }
 
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
@@ -57,11 +55,11 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 	return hook
 }, HookAddresses...)
 
-func (h *Hook) feeRate() (*big.Int, error) {
+func (h *Hook) feeRate() (*uint256.Int, error) {
 	if h.FeeRate == nil {
 		return nil, ErrNotCalibrated
 	}
-	if h.FeeRate.Cmp(FeeDenom) > 0 {
+	if h.FeeRate.Gt(FeeDenom) {
 		return nil, ErrFeeTooHigh
 	}
 	return h.FeeRate, nil
@@ -85,7 +83,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		return nil, ErrNotCalibrated
 	}
 
-	var feeRate *big.Int
+	var feeRate *uint256.Int
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    cashCatHookV2ABI,
 		Target: param.HookAddress.Hex(),
@@ -97,7 +95,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	if feeRate == nil {
 		return nil, ErrNotCalibrated
 	}
-	if feeRate.Cmp(FeeDenom) > 0 {
+	if feeRate.Gt(FeeDenom) {
 		return nil, ErrFeeTooHigh
 	}
 	h.FeeRate = feeRate
@@ -115,24 +113,23 @@ func quoteSpecified(calcOut, zeroForOne bool) bool {
 }
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
-	feeRate, err := h.feeRate()
+	rate, err := h.feeRate()
 	if err != nil {
 		return nil, err
 	}
-	rate := u256.FromBig(feeRate)
 	deltaSpecified := new(uint256.Int)
 	if quoteSpecified(params.CalcOut, params.ZeroForOne) {
 		if params.CalcOut {
 			// Exact-input sell of the quote asset: skim the fee off the
 			// full input, _feeFor(amount, rate, exactOutput=false).
-			u256.MulDivDown(deltaSpecified, params.AmountSpecified, rate, uFeeDenom)
+			u256.MulDivDown(deltaSpecified, params.AmountSpecified, rate, FeeDenom)
 		} else {
 			// Exact-output buy of the quote asset: the named amount is
 			// what the trader keeps, so gross up to the leg it implies,
 			// _feeFor(amount, rate, exactOutput=true).
 			var denom uint256.Int
-			denom.Sub(uFeeDenom, rate)
-			if denom.Sign() <= 0 {
+			denom.Sub(FeeDenom, rate)
+			if denom.IsZero() {
 				return nil, ErrFeeTooHigh
 			}
 			u256.MulDivDown(deltaSpecified, params.AmountSpecified, rate, &denom)
@@ -145,25 +142,24 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 }
 
 func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
-	feeRate, err := h.feeRate()
+	rate, err := h.feeRate()
 	if err != nil {
 		return nil, err
 	}
-	rate := u256.FromBig(feeRate)
 	hookFee := new(uint256.Int)
 	if !quoteSpecified(params.CalcOut, params.ZeroForOne) {
 		if params.CalcOut {
 			// Exact-input sell of the base asset: fee on the actual quote
 			// moved, _feeFor(amountOut, rate, exactOutput=false).
-			u256.MulDivDown(hookFee, params.AmountOut, rate, uFeeDenom)
+			u256.MulDivDown(hookFee, params.AmountOut, rate, FeeDenom)
 		} else {
 			// Exact-output sell of the base asset: fee on the actual quote
 			// moved, grossed up, _feeFor(amountIn, rate, exactOutput=true).
 			// AmountIn here is the pre-fee requirement, which is exactly
 			// the base the gross-up inverts.
 			var denom uint256.Int
-			denom.Sub(uFeeDenom, rate)
-			if denom.Sign() <= 0 {
+			denom.Sub(FeeDenom, rate)
+			if denom.IsZero() {
 				return nil, ErrFeeTooHigh
 			}
 			u256.MulDivDown(hookFee, params.AmountIn, rate, &denom)

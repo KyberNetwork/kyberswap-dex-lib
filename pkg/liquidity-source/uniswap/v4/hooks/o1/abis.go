@@ -2,7 +2,6 @@ package o1
 
 import (
 	"bytes"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -54,5 +53,5 @@ type poolConfigRaw struct {
 	BaseFeeBps             uint16
 	AntiSnipeStartTotalBps uint16
 	AntiSnipeWindowSeconds uint32
-	LaunchTime             *big.Int
+	LaunchTime             uint64 // uint48
 }

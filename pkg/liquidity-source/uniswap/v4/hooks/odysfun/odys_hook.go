@@ -2,7 +2,6 @@ package odysfun
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -78,7 +77,7 @@ func (h *OdysFunHook) Track(ctx context.Context, param *uniswapv4.HookParam) (js
 			LaunchTime      uint64
 			Graduated       bool
 			InitialFeeBps   uint16
-			PlatformAccrued *big.Int
+			PlatformAccrued *uint256.Int
 			SettledFeeBps   uint16
 			SettleTimestamp uint64
 		}
@@ -109,7 +108,7 @@ func (h *OdysFunHook) Track(ctx context.Context, param *uniswapv4.HookParam) (js
 			LaunchTime      uint64
 			Graduated       bool
 			InitialFeeBps   uint16
-			PlatformAccrued *big.Int
+			PlatformAccrued *uint256.Int
 		}
 		req.AddCall(&ethrpc.Call{
 			ABI:    odysHookLegacyABI,
