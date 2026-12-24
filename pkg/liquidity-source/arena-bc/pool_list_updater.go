@@ -2,7 +2,6 @@ package arenabc
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -96,7 +96,7 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, offset, newOffset uint
 			ABI:    tokenManagerABI,
 			Target: u.config.TokenManager,
 			Method: tokenManagerMethodTokenParams,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(i)},
 		}, []any{&tokenParametersList[i-offset]})
 	}
 
@@ -126,7 +126,7 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, offset, newOffset uint
 		staticExtraBytes, _ := json.Marshal(StaticExtra{
 			ChainId:      u.config.ChainId,
 			TokenManager: u.config.TokenManager,
-			TokenId:      big.NewInt(int64(i) + int64(offset)),
+			TokenId:      uint256.NewInt(uint64(i) + offset),
 		})
 
 		pool := entity.Pool{
@@ -147,8 +147,8 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, offset, newOffset uint
 	return pools, nil
 }
 
-func (u *PoolsListUpdater) getTokenIdentifier(ctx context.Context) (*big.Int, error) {
-	var tokenIdentifier *big.Int
+func (u *PoolsListUpdater) getTokenIdentifier(ctx context.Context) (*uint256.Int, error) {
+	var tokenIdentifier *uint256.Int
 	req := u.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{
 			ABI:    tokenManagerABI,

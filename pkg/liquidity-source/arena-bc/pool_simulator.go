@@ -2,7 +2,6 @@ package arenabc
 
 import (
 	"math"
-	"math/big"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -11,15 +10,14 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	chainId      valueobject.ChainID
-	tokenId      *big.Int
+	tokenId      *uint256.Int
 	tokenManager string
 
 	isPaused              bool
@@ -51,15 +49,13 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, _ int) *big.Int { return bignum.NewBig(item) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:          sim,
 		chainId:      staticExtra.ChainId,
 		tokenId:      staticExtra.TokenId,
 		tokenManager: staticExtra.TokenManager,
@@ -81,7 +77,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
@@ -97,7 +93,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrLpAlreadyDeployed
 	}
 
-	amountIn := uint256.MustFromBig(tokenAmountIn.Amount)
+	amountIn := &tokenAmountIn.Amount
 	if amountIn.IsZero() {
 		return nil, ErrZeroSwap
 	}
@@ -119,10 +115,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut:         &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		RemainingTokenAmountIn: swapInfo.remainingTokenIn,
-		Fee:                    &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: swapInfo.fee.ToBig()},
 		Gas:                    gas,
 		SwapInfo:               swapInfo,
 	}, nil
@@ -139,7 +134,7 @@ func (s *PoolSimulator) GetApprovalAddress(tokenIn, _ string) string {
 	return lo.Ternary(s.GetTokenIndex(tokenIn) == 0, "", s.tokenManager)
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.totalSupply = new(uint256.Int).Set(s.totalSupply)
 	cloned.nativeBalance = new(uint256.Int).Set(s.nativeBalance)
@@ -147,7 +142,7 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo := params.SwapInfo.(*SwapInfo)
 
 	s.totalSupply = swapInfo.totalSupply
@@ -188,17 +183,16 @@ func (s *PoolSimulator) sell(tokenAmount *uint256.Int) (*uint256.Int, *SwapInfo,
 		return nil, nil, 0, ErrTotalSupplyOverflowOrUnderflow
 	}
 
-	return new(uint256.Int).Sub(reward, fee), &SwapInfo{
+	return new(uint256.Int).Sub(reward, fee), &SwapInfo{ // fee is a few percent of reward
 		TokenManager:  s.tokenManager,
 		IsBuy:         false,
 		TokenId:       s.tokenId,
 		SwapAmount:    new(uint256.Int).Sub(tokenAmount, remaining),
-		fee:           fee,
 		totalSupply:   &currentTotalSupply,
 		nativeBalance: &currentNativeBalance,
-		remainingTokenIn: &pool.TokenAmount{
+		remainingTokenIn: &pool.TokenAmt{
 			Token:  s.Info.Tokens[1],
-			Amount: remaining.ToBig(),
+			Amount: *remaining,
 		},
 	}, sellGas, nil
 }
@@ -252,10 +246,9 @@ func (s *PoolSimulator) buyAndCreateLpIfPossible(nativeAmount *uint256.Int) (*ui
 		SwapAmount:              nativeAmount,
 		MinScaledTokenAmountOut: minTokenAmountOut.Div(minTokenAmountOut, granularityScaler).Uint64(),
 		MaxScaledTokenAmountOut: maxTokenAmountOut.Div(maxTokenAmountOut, granularityScaler).Uint64(),
-		fee:                     fee,
-		remainingTokenIn: &pool.TokenAmount{
+		remainingTokenIn: &pool.TokenAmt{
 			Token:  s.Info.Tokens[0],
-			Amount: new(uint256.Int).Sub(nativeAmount, cost).ToBig(),
+			Amount: *new(uint256.Int).Sub(nativeAmount, cost), // cost <= nativeAmount: the search only keeps costs below it
 		},
 		totalSupply:   &currentTotalSupply,
 		nativeBalance: &currentNativeBalance,
@@ -329,7 +322,7 @@ func (s *PoolSimulator) estimateCalculateCostWithFeesGas(acceptableTokenAmountDi
 	return calculateCostOverheadGas + int64(math.Ceil(math.Log2(acceptableTokenAmountDiff.Float64())))*calculateCostGas
 }
 
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
@@ -345,7 +338,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrLpAlreadyDeployed
 	}
 
-	amountOut := uint256.MustFromBig(tokenAmountOut.Amount)
+	amountOut := &tokenAmountOut.Amount
 	if amountOut.IsZero() {
 		return nil, ErrZeroSwap
 	}
@@ -367,9 +360,8 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: swapInfo.fee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
 		Gas:           gas,
 		SwapInfo:      swapInfo,
 	}, nil
@@ -430,7 +422,6 @@ func (s *PoolSimulator) buyAndCreateLpIfPossibleWithAmountOut(tokenAmount *uint2
 		SwapAmount:              cost,
 		MinScaledTokenAmountOut: minTokenAmountOut.Div(minTokenAmountOut, granularityScaler).Uint64(),
 		MaxScaledTokenAmountOut: maxTokenAmountOut.Div(maxTokenAmountOut, granularityScaler).Uint64(),
-		fee:                     fee,
 		totalSupply:             &currentTotalSupply,
 		nativeBalance:           &currentNativeBalance,
 	}, gas, nil
@@ -446,7 +437,6 @@ func (s *PoolSimulator) sellWithAmountOut(nativeAmount *uint256.Int) (*uint256.I
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	fee := getFee(reward, s.protocolFeeBasisPoint, s.creatorFeeBasisPoints, s.referralFeeBasisPoint)
 
 	var currentNativeBalance, currentTotalSupply uint256.Int
 	if _, underflow := currentNativeBalance.SubOverflow(s.nativeBalance, reward); underflow {
@@ -460,7 +450,6 @@ func (s *PoolSimulator) sellWithAmountOut(nativeAmount *uint256.Int) (*uint256.I
 		IsBuy:         false,
 		TokenId:       s.tokenId,
 		SwapAmount:    tokenAmount,
-		fee:           fee,
 		totalSupply:   &currentTotalSupply,
 		nativeBalance: &currentNativeBalance,
 	}, sellGas, nil
