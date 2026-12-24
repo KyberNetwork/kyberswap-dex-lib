@@ -29,6 +29,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/twocrypto-ng/lazy"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const tryBlockAndAggregateABI = `[{"name":"tryBlockAndAggregate","type":"function","stateMutability":"nonpayable",
@@ -581,8 +582,8 @@ func TestPoolV3_StateAfterTradeIsRefused(t *testing.T) {
 		SwapInfo:       res.SwapInfo,
 	})
 
-	assert.Equal(t, new(big.Int).Add(sim.GetReserves()[0], in), traded.GetReserves()[0])
-	assert.Equal(t, new(big.Int).Sub(sim.GetReserves()[1], res.TokenAmountOut.Amount), traded.GetReserves()[1])
+	assert.Equal(t, new(big.Int).Add(testutil.LegacySim{IPoolSim: sim}.GetReserves()[0], in), testutil.LegacySim{IPoolSim: traded}.GetReserves()[0])
+	assert.Equal(t, new(big.Int).Sub(testutil.LegacySim{IPoolSim: sim}.GetReserves()[1], res.TokenAmountOut.Amount), testutil.LegacySim{IPoolSim: traded}.GetReserves()[1])
 	for _, s := range []*twocryptong.PoolSimulator{traded, traded.CloneState().(*twocryptong.PoolSimulator)} {
 		_, err = quote(s, 0, 1, "212030264242577757258")
 		assert.EqualError(t, err, errStateAfterTrade)
@@ -598,7 +599,7 @@ func TestPoolV3_StateAfterTradeIsRefused(t *testing.T) {
 // The pool reverts a trade that leaves its balances 1000:1 or worse (_assert_balance); the quote refuses it.
 func TestPoolV3_RefusesATradeThePoolReverts(t *testing.T) {
 	sim := newPool(t, poolV3tBTCFresh, nil)
-	in := new(big.Int).Mul(sim.GetReserves()[1], big.NewInt(1000))
+	in := new(big.Int).Mul(testutil.LegacySim{IPoolSim: sim}.GetReserves()[1], big.NewInt(1000))
 	_, err := quote(sim, 1, 0, in.String())
 	assert.Error(t, err)
 }
@@ -675,7 +676,7 @@ func TestPoolV3_OldStateQuotesDoNotPanic(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, %d to %d", name, d[0], d[1]), func(t *testing.T) {
 				sim := newPoolV3(t, tc.raw, tc.customMath)
 				tokens, reserves := sim.GetTokens(), sim.GetReserves()
-				amount := func(i int) *big.Int { return new(big.Int).Div(reserves[i], big.NewInt(tc.divisor)) }
+				amount := func(i int) *big.Int { return new(big.Int).Div(reserves[i].ToBig(), big.NewInt(tc.divisor)) }
 
 				require.NotPanics(t, func() {
 					_, _ = sim.CalcAmountOut(pool.CalcAmountOutParams{

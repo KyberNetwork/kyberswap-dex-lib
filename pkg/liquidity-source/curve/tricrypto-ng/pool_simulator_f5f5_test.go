@@ -139,5 +139,5 @@ func TestPoolF5f5_TestCalcAmountIn(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(poolF5JSON), &poolEntity))
 	p, err := NewPoolSimulator(poolEntity)
 	require.NoError(t, err)
-	testutil.TestCalcAmountIn(t, p)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: p})
 }

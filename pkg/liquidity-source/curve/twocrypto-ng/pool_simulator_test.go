@@ -243,7 +243,7 @@ func TestUpdateBalance(t *testing.T) {
 					SwapLimitBig:   nil,
 				})
 			})
-			fmt.Println("balances", p.Reserves[0].Dec(), p.Reserves[1].Dec())
+			fmt.Println("balances", p.Info.Reserves[0].Dec(), p.Info.Reserves[1].Dec())
 			fmt.Println("PriceOracle", p.Extra.PriceOracle[0].Dec())
 			fmt.Println("PriceScale", p.Extra.PriceScale[0].Dec())
 			fmt.Println("LastPrices", p.Extra.LastPrices[0].Dec())

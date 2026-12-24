@@ -2,7 +2,6 @@ package twocryptong
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/int256"
@@ -187,10 +186,8 @@ const (
 )
 
 // MaTimeFromRebalancingParams returns the EMA time constant packed in packed_rebalancing_params.
-func MaTimeFromRebalancingParams(packed *big.Int) *uint256.Int {
-	var maTime uint256.Int
-	maTime.SetFromBig(packed)
-	return maTime.And(&maTime, maTimeMask)
+func MaTimeFromRebalancingParams(packed *uint256.Int) *uint256.Int {
+	return new(uint256.Int).And(packed, maTimeMask)
 }
 
 var maTimeMask = new(uint256.Int).SetUint64(1<<64 - 1)

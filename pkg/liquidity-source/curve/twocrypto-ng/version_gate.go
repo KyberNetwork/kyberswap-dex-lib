@@ -1,11 +1,10 @@
 package twocryptong
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 )
 
 // StoredVersion is the version() a stored pool state recorded, or "" (no state, or state stored before the
@@ -27,7 +26,7 @@ func StoredVersion(extra string) string {
 // policy() exists on v3.0.0 pools only and allowed_extra_profit() on every version but v3.0.0, so a pool of a
 // stored version reads the one it has.
 func AddVersionCalls(add func(*ethrpc.Call, []any), poolAddress, storedExtra string, v21d *V21dRPC, v3 *V3RPC,
-	policy *common.Address, allowedExtraProfit **big.Int) {
+	policy *common.Address, allowedExtraProfit **uint256.Int) {
 	addPolicy := func() {
 		add(&ethrpc.Call{ABI: CurveTwocryptoNGABI, Target: poolAddress, Method: poolMethodPolicy}, []any{policy})
 	}

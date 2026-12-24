@@ -5,7 +5,6 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -75,20 +74,20 @@ func (t *PoolTracker) getNewPoolState(
 		v21d         V21dRPC
 		v3           V3RPC
 
-		d, feeGamma, midFee, outFee, futureAGammaTime, futureAGamma, initialAGammaTime, initialAGamma *big.Int
+		d, feeGamma, midFee, outFee, futureAGammaTime, futureAGamma, initialAGammaTime, initialAGamma *uint256.Int
 
-		xcpProfit, virtualPrice, allowedExtraProfit, adjustmentStep, lpSupply, rebalancingParams *big.Int
+		xcpProfit, virtualPrice, allowedExtraProfit, adjustmentStep, lpSupply, rebalancingParams *uint256.Int
 
-		balances = make([]*big.Int, len(p.Tokens))
+		balances = make([]*uint256.Int, len(p.Tokens))
 
 		numDepCoins = len(p.Tokens) - 1 // other coins will have price based on the 1st coin
 
 		// These 3 slices only has length = number of tokens - 1 (check in the contract)
-		priceScales  = make([]*big.Int, numDepCoins)
-		priceOracles = make([]*big.Int, numDepCoins)
-		lastPrices   = make([]*big.Int, numDepCoins)
+		priceScales  = make([]*uint256.Int, numDepCoins)
+		priceOracles = make([]*uint256.Int, numDepCoins)
+		lastPrices   = make([]*uint256.Int, numDepCoins)
 
-		blockTimestamp *big.Int
+		blockTimestamp *uint256.Int
 	)
 
 	calls := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetFrom(shared.AddrDummy).
@@ -157,7 +156,7 @@ func (t *PoolTracker) getNewPoolState(
 			ABI:    CurveTwocryptoNGABI,
 			Target: p.Address,
 			Method: poolMethodBalances,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balances[i]})
 	}
 
@@ -187,21 +186,21 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	var extra = Extra{
-		InitialA:           number.SetFromBig(new(big.Int).Rsh(initialAGamma, 128)),
-		InitialGamma:       new(uint256.Int).And(number.SetFromBig(initialAGamma), PriceMask),
-		InitialAGammaTime:  initialAGammaTime.Int64(),
-		FutureA:            number.SetFromBig(new(big.Int).Rsh(futureAGamma, 128)),
-		FutureGamma:        new(uint256.Int).And(number.SetFromBig(futureAGamma), PriceMask),
-		FutureAGammaTime:   futureAGammaTime.Int64(),
-		D:                  number.SetFromBig(d),
-		FeeGamma:           number.SetFromBig(feeGamma),
-		MidFee:             number.SetFromBig(midFee),
-		OutFee:             number.SetFromBig(outFee),
-		LpSupply:           number.SetFromBig(lpSupply),
-		XcpProfit:          number.SetFromBig(xcpProfit),
-		VirtualPrice:       number.SetFromBig(virtualPrice),
-		AllowedExtraProfit: number.SetFromBig(allowedExtraProfit),
-		AdjustmentStep:     number.SetFromBig(adjustmentStep),
+		InitialA:           new(uint256.Int).Rsh(initialAGamma, 128),
+		InitialGamma:       new(uint256.Int).And(initialAGamma, PriceMask),
+		InitialAGammaTime:  int64(initialAGammaTime.Uint64()),
+		FutureA:            new(uint256.Int).Rsh(futureAGamma, 128),
+		FutureGamma:        new(uint256.Int).And(futureAGamma, PriceMask),
+		FutureAGammaTime:   int64(futureAGammaTime.Uint64()),
+		D:                  d,
+		FeeGamma:           feeGamma,
+		MidFee:             midFee,
+		OutFee:             outFee,
+		LpSupply:           lpSupply,
+		XcpProfit:          xcpProfit,
+		VirtualPrice:       virtualPrice,
+		AllowedExtraProfit: allowedExtraProfit,
+		AdjustmentStep:     adjustmentStep,
 		UseCustomMath:      UseCustomMath(math),
 		PolicyAddress:      PolicyHex(policy),
 	}
@@ -227,11 +226,11 @@ func (t *PoolTracker) getNewPoolState(
 		}
 	}
 	extra.PriceScale = make([]uint256.Int, len(priceScales))
-	lo.ForEach(priceScales, func(item *big.Int, i int) { extra.PriceScale[i].SetFromBig(item) })
+	lo.ForEach(priceScales, func(item *uint256.Int, i int) { extra.PriceScale[i].Set(item) })
 	extra.PriceOracle = make([]uint256.Int, len(priceOracles))
-	lo.ForEach(priceOracles, func(item *big.Int, i int) { extra.PriceOracle[i].SetFromBig(item) })
+	lo.ForEach(priceOracles, func(item *uint256.Int, i int) { extra.PriceOracle[i].Set(item) })
 	extra.LastPrices = make([]uint256.Int, len(lastPrices))
-	lo.ForEach(lastPrices, func(item *big.Int, i int) { extra.LastPrices[i].SetFromBig(item) })
+	lo.ForEach(lastPrices, func(item *uint256.Int, i int) { extra.LastPrices[i].Set(item) })
 
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
@@ -240,8 +239,11 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	var reserves = make(entity.PoolReserves, 0, len(balances)+1)
-	for i := range balances {
-		reserves = append(reserves, balances[i].String())
+	for _, b := range balances {
+		if b == nil {
+			return entity.Pool{}, ErrInvalidReserve
+		}
+		reserves = append(reserves, b.Dec())
 	}
 
 	p.Extra = string(extraBytes)

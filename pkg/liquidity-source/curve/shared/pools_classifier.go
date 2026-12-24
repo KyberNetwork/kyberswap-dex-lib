@@ -2,12 +2,12 @@ package shared
 
 import (
 	"context"
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -78,7 +78,7 @@ func (u *PoolsListUpdater) classifyPoolsFromMainRegistry(ctx context.Context, _ 
 	typeMap := make(map[string]CurvePoolType, len(pools))
 
 	// Curve's offchain API doesn't have enough info, so fetch them via RPC
-	gammaList := make([]*big.Int, len(pools))
+	gammaList := make([]*uint256.Int, len(pools))
 	underlyingCoins128 := make([][MaxTokenCount]common.Address, len(pools))
 	underlyingCoins256 := make([][MaxTokenCount]common.Address, len(pools))
 
@@ -90,12 +90,12 @@ func (u *PoolsListUpdater) classifyPoolsFromMainRegistry(ctx context.Context, _ 
 				ABI:    underlyingCoins128ABI,
 				Target: pool.Address,
 				Method: poolMethodUnderlyingCoins,
-				Params: []any{big.NewInt(int64(coinIdx))},
+				Params: []any{uint256.NewInt(uint64(coinIdx))},
 			}, []any{&underlyingCoins128[poolIdx][coinIdx]}).AddCall(&ethrpc.Call{
 				ABI:    underlyingCoins256ABI,
 				Target: pool.Address,
 				Method: poolMethodUnderlyingCoins,
-				Params: []any{big.NewInt(int64(coinIdx))},
+				Params: []any{uint256.NewInt(uint64(coinIdx))},
 			}, []any{&underlyingCoins256[poolIdx][coinIdx]})
 		}
 
