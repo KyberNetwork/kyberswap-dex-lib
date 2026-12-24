@@ -2,6 +2,7 @@ package polydex
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -64,6 +65,9 @@ func (d *PoolTracker) GetNewPoolState(
 	p.BlockNumber = resp.BlockNumber.Uint64()
 
 	p.Timestamp = time.Now().Unix()
+	if reserves.Reserve0 == nil || reserves.Reserve1 == nil {
+		return entity.Pool{}, errors.New("failed to read reserves")
+	}
 	p.Reserves = entity.PoolReserves{
 		reserves.Reserve0.String(),
 		reserves.Reserve1.String(),

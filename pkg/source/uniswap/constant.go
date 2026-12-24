@@ -1,16 +1,21 @@
 package uniswap
 
-import "math/big"
+import (
+	"errors"
+	"math/big"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+)
 
 const (
-	DexTypeUniswap     = "uniswap"
-	defaultTokenWeight = 50
+	DexTypeUniswap = "uniswap"
 )
 
 var (
-	zeroBI         = big.NewInt(0)
-	defaultGas     = Gas{SwapBase: 60000, SwapNonBase: 102000}
-	defaultSwapFee = "2"
-	bOne           = new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	bOneFloat, _   = new(big.Float).SetString("1000000000000000000")
+	defaultGas   = Gas{SwapBase: 60000}
+	bOne         = big256.TenPow(18)
+	bOneFloat, _ = new(big.Float).SetString("1000000000000000000")
+
+	ErrInvalidSwapFee   = errors.New("swap fee above 100%")
+	ErrAmountInOverflow = errors.New("amountIn overflows")
 )
