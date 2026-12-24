@@ -9,6 +9,8 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -82,12 +84,12 @@ func sweepSizes(ls []Ladder) []*big.Int {
 	for _, l := range ls {
 		for k, p := range l.Points {
 			x := p[0].ToBig()
-			sizes = append(sizes, new(big.Int).Sub(x, one), x, new(big.Int).Add(x, one))
+			sizes = append(sizes, new(big.Int).Sub(x, bone), x, new(big.Int).Add(x, bone))
 			if k == 0 || l.Flat>>k&1 == 0 {
 				continue
 			}
 			a := l.Points[k-1][0].ToBig()
-			step := maxBig(new(big.Int).Quo(new(big.Int).Sub(x, a), big.NewInt(sweepFlat)), one)
+			step := maxBig(new(big.Int).Quo(new(big.Int).Sub(x, a), big.NewInt(sweepFlat)), bone)
 			for s := new(big.Int).Add(a, step); s.Cmp(x) < 0; s = new(big.Int).Add(s, step) {
 				sizes = append(sizes, s)
 			}
@@ -123,18 +125,18 @@ func logSizes(lo, hi *big.Int, n int) []*big.Int {
 			if keep {
 				sizes = append(sizes, new(big.Int).Set(x))
 			}
-			x.Add(x, maxBig(new(big.Int).Quo(x, s), one))
+			x.Add(x, maxBig(new(big.Int).Quo(x, s), bone))
 		}
 		return append(sizes, new(big.Int).Set(hi)), true
 	}
 	a, b := big.NewInt(1), new(big.Int).Set(hi)
 	for a.Cmp(b) < 0 {
 		m := new(big.Int).Add(a, b)
-		m.Add(m, one).Rsh(m, 1)
+		m.Add(m, bone).Rsh(m, 1)
 		if _, ok := walk(m, false); ok {
 			a = m
 		} else {
-			b = m.Sub(m, one)
+			b = m.Sub(m, bone)
 		}
 	}
 	sizes, _ := walk(a, true)
@@ -161,7 +163,7 @@ func forkTolerance(sale bool, req []*big.Int, cvWad *big.Int, params []*big.Int,
 	}
 	p36 := new(big.Int)
 	if usd1.Sign() != 0 {
-		p36.Mul(usd0, bignumber.TenPowInt(int(d1))).Mul(p36, e36).Quo(p36, new(big.Int).Mul(usd1, bignumber.TenPowInt(int(d0))))
+		p36.Mul(usd0, bignumber.TenPowInt(int(d1))).Mul(p36, be36).Quo(p36, new(big.Int).Mul(usd1, bignumber.TenPowInt(int(d0))))
 	}
 	legs := func(k ...int) *big.Int {
 		s := new(big.Int)
@@ -187,19 +189,19 @@ func forkTolerance(sale bool, req []*big.Int, cvWad *big.Int, params []*big.Int,
 		n := new(big.Int)
 		if !unread {
 			n.Sub(legs(0, 1), req[15+3])
-			n.Mul(maxBig(n, new(big.Int)), e36).Quo(n, p36)
+			n.Mul(maxBig(n, new(big.Int)), be36).Quo(n, p36)
 		}
-		cvOut := cv.Mul(cv, e36).Quo(cv, p36)
+		cvOut := cv.Mul(cv, be36).Quo(cv, p36)
 		units := float64(float64(8e-18*f(n.Add(n.Add(n, v), cvOut)))*book) * (1 + 1/root)
 		return big.NewInt(4 + int64(units))
 	}
 	if cvWad.Sign() == 0 {
-		cv.Mul(legs(0, 1, 2), p36).Quo(cv, e36)
+		cv.Mul(legs(0, 1, 2), p36).Quo(cv, be36)
 		cv.Add(cv, maxBig(new(big.Int).Sub(legs(4, 5), req[15+7]), new(big.Int))).Lsh(cv, 1)
 	}
-	u := new(big.Int).Quo(p36, e36)
+	u := new(big.Int).Quo(p36, be36)
 	units := float64((4e-18+float64(2.5e-18*root))*f(cv)) * book
-	return u.Add(u, one).Lsh(u, 1).Add(u, big.NewInt(4+int64(units)))
+	return u.Add(u, bone).Lsh(u, 1).Add(u, big.NewInt(4+int64(units)))
 }
 
 // leverReads are the words the tolerance reads, as the tracker reads them: the hook's params(), and the request the
@@ -214,7 +216,7 @@ func leverReads(ctx context.Context, c *ethrpc.Client, taker, pl, hook, in, out 
 		if len(ret) != 32*words {
 			return nil, ErrRead
 		}
-		return lo.Times(words, func(k int) *big.Int { return word(ret, k) }), nil
+		return lo.Times(words, func(k int) *big.Int { return word(ret, k).ToBig() }), nil
 	}
 	data, err := hookABI.Pack("params")
 	if err != nil {
@@ -237,8 +239,8 @@ func leverReads(ctx context.Context, c *ethrpc.Client, taker, pl, hook, in, out 
 // forcedAsk is a walk's ask with its seeds from `from` up left out and rungs in their place, and none above them.
 func forcedAsk(a sampleAsk, from uint64, rungs []uint64) sampleAsk {
 	edge := new(big.Int).SetUint64(from)
-	a.Seeds = slices.Concat(lo.Filter(a.Seeds, func(s *big.Int, _ int) bool { return s.Cmp(edge) < 0 }),
-		lo.Map(rungs, func(r uint64, _ int) *big.Int { return new(big.Int).SetUint64(r) }))
+	a.Seeds = slices.Concat(lo.Filter(a.Seeds, func(s *uint256.Int, _ int) bool { return s.ToBig().Cmp(edge) < 0 }),
+		lo.Map(rungs, func(r uint64, _ int) *uint256.Int { return uint256.NewInt(r) }))
 	return a
 }
 
@@ -277,11 +279,11 @@ func leverPoolOf(t *testing.T, fx *forkFixture, p entity.Pool) leverPool {
 		for k, want := range leverParams {
 			require.Equal(t, want, params[k].String(), "params() word %d", k)
 		}
-		row := []*big.Int{d.row.spread, d.row.spreadDn, d.row.upCap, d.row.dnCap, d.row.ceiling, d.row.band,
+		row := []*uint256.Int{d.row.spread, d.row.spreadDn, d.row.upCap, d.row.dnCap, d.row.ceiling, d.row.band,
 			d.row.feedGate, d.row.upFloor}
 		require.Equal(t, lo.Map(params[27:35], func(w *big.Int, _ int) string { return w.String() }),
-			lo.Map(row, func(w *big.Int, _ int) string { return w.String() }), "the row the tracker read")
-		require.True(t, rowOk(d.row, live) && d.trusted, "the deployed row passes rowOk")
+			lo.Map(row, func(w *uint256.Int, _ int) string { return w.Dec() }), "the row the tracker read")
+		require.True(t, rowOk(d.row, toU(live)) && d.trusted, "the deployed row passes rowOk")
 		require.Equal(t, cfg.taker(), common.BigToAddress(req[0]), "the caller the pool hands the hook")
 		lp.tol[[2]int{d.in, d.out}] = forkTolerance(d.in == 0, req, lev[0], params, st.tokens[d.in].Config.Decimals,
 			st.tokens[d.out].Config.Decimals)
@@ -314,7 +316,7 @@ func checkSweeps(t *testing.T, fx *forkFixture, sims []map[string]*PoolSimulator
 			c, err := newCurve(quotingLadder(ladders[r]))
 			require.NoError(t, err)
 			for i, a := range sizes {
-				res, err := sims[r][sw.Pool].CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sims[r][sw.Pool]}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: sw.TokenIn, Amount: a}, TokenOut: sw.TokenOut})
 				switch {
 				case paid[i] == 0:
@@ -360,10 +362,10 @@ func settleInOf(d direction, st *poolState, w walk) settleIn {
 
 // lessAbove is the walk less its probe above: the one asked at used + (used >> aboveShift) + 1 of a priced,
 // leverage-labelled probe. false: the walk holds no such probe.
-func lessAbove(w walk, tiers []*big.Int) (walk, bool) {
+func lessAbove(w walk, tiers []*uint256.Int) (walk, bool) {
 	rest := lo.Reject(w.probes, func(q sampled, _ int) bool {
 		return slices.ContainsFunc(w.probes, func(top sampled) bool {
-			ask := new(big.Int).Rsh(top.used, aboveShift)
+			ask := new(uint256.Int).Rsh(top.used, aboveShift)
 			return top.status == statusPriced && isTierOf(tiers, top.fee) &&
 				q.ask.Cmp(ask.Add(ask, top.used).Add(ask, one)) == 0
 		})
@@ -380,7 +382,7 @@ func tierPointsStand(t *testing.T, name string, d direction, st *poolState, w wa
 	t.Helper()
 	in := settleInOf(d, st, w)
 	s, r := settle(in), newRoom(in)
-	isTier := func(f *big.Int) bool { return isTierOf(in.tiers, f) }
+	isTier := func(f *uint256.Int) bool { return isTierOf(in.tiers, f) }
 	left := lo.Map(w.probes, func(q sampled, _ int) sampled {
 		q.fee = orZero(q.fee)
 		return q
@@ -403,7 +405,7 @@ func tierPointsStand(t *testing.T, name string, d direction, st *poolState, w wa
 		probe, ok := lo.Find(w.probes, func(q sampled) bool { return live(q) && q.used.Cmp(x) == 0 })
 		require.True(t, ok && r != nil && r.passes(probe.used, probe.out), "%s: a tier point at %s inside its margin",
 			name, x)
-		above := new(big.Int).Rsh(x, aboveShift)
+		above := new(uint256.Int).Rsh(x, aboveShift)
 		above.Add(above, x)
 		require.True(t, top.Cmp(above) >= 0, "%s: a tier point at %s with no priced point of its ladder above it",
 			name, x)

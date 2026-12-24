@@ -1,7 +1,9 @@
 package everlongflamm
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // A venue that holds a minimum position (CAP_HELD_REPAY, Lista Moolah's) is passed over by the Router's plan where a
@@ -21,56 +23,54 @@ const (
 
 var (
 	// minPartsBandWad is the least band the protocol's part is bounded by (FLAMMStore.MIN_FEE_BAND_WAD, 1 %).
-	minPartsBandWad = big.NewInt(1e16)
-	e19             = new(big.Int).Exp(big.NewInt(10), big.NewInt(19), nil)
+	minPartsBandWad = uint256.NewInt(1e16)
+	e19             = big256.TenPow(19)
 )
 
 // heldRepay is what a refresh read of the live venue holding a minimum position that lends a token: its minimum
 // (minimumDebt), nil where that read failed or answered not ok, as the venue then lends nothing; and whether it is the
 // only live venue lending the token.
 type heldRepay struct {
-	floor *big.Int
+	floor *uint256.Int
 	sole  bool
 }
 
 // withMargin is a minimum with the margin a fill landing after the read needs, as the venue's minimum moves with its
-// oracle: 1 % over, rounded up.
-func withMargin(floor *big.Int) *big.Int {
-	m := new(big.Int).Add(floor, big.NewInt(99))
-	m.Quo(m, big.NewInt(100))
-	return m.Add(m, floor)
+// oracle: 1 % over, rounded up. It saturates at the largest uint256.
+func withMargin(floor *uint256.Int) *uint256.Int {
+	m := new(uint256.Int).Div(floor, big256.U100)
+	if !new(uint256.Int).Mod(floor, big256.U100).IsZero() {
+		m.AddUint64(m, 1)
+	}
+	if _, over := m.AddOverflow(m, floor); over {
+		m.SetAllOne()
+	}
+	return m
 }
 
 // heldParts bounds what the protocol's part and the operator's share add to a payout of y labelled f in a band of
 // `band`: the larger of the label's fee, the band's bound at the highest spread rate (three tenths of the band, at
-// least 1 %) and the notional floor (a thousandth of y), each rounded up, plus one. False where the label is no fee.
-func heldParts(y, f, band *big.Int) (*big.Int, bool) {
-	if f.Cmp(wad) >= 0 {
+// least 1 %) and the notional floor (a thousandth of y), each rounded up, plus one. False where the label is no fee,
+// or a part is past 256 bits and so past any custody.
+func heldParts(y, f, band *uint256.Int) (*uint256.Int, bool) {
+	if !f.Lt(wad) {
 		return nil, false
 	}
-	fee := ceilDiv(new(big.Int).Mul(y, f), new(big.Int).Sub(wad, f))
+	fee, okFee := mulDivCeil(y, f, new(uint256.Int).Sub(wad, f))
 	b := band
-	if b.Cmp(minPartsBandWad) < 0 {
+	if b.Lt(minPartsBandWad) {
 		b = minPartsBandWad
 	}
-	bound := ceilDiv(new(big.Int).Mul(new(big.Int).Mul(y, b), big.NewInt(3)), e19)
-	floor := ceilDiv(y, big.NewInt(1_000))
-	parts := fee
-	if bound.Cmp(parts) > 0 {
-		parts = bound
+	y3, over := new(uint256.Int).MulOverflow(y, big256.U3)
+	bound, okBound := mulDivCeil(y3, b, e19)
+	if !okFee || over || !okBound {
+		return nil, false
 	}
-	if floor.Cmp(parts) > 0 {
-		parts = floor
-	}
-	return parts.Add(parts, one), true
-}
-
-func ceilDiv(a, b *big.Int) *big.Int {
-	q, r := new(big.Int).QuoRem(a, b, new(big.Int))
-	if r.Sign() != 0 {
-		q.Add(q, one)
-	}
-	return q
+	parts := big256.Max(fee, bound)
+	floor, _ := mulDivCeil(y, one, big256.U1000)
+	parts = big256.Max(parts, floor)
+	_, over = parts.AddOverflow(parts, one)
+	return parts, !over
 }
 
 // keepHeld is the range of a settled ladder's points (x, y: the pool's outputs, each at most what it paid there) that
@@ -85,29 +85,32 @@ func ceilDiv(a, b *big.Int) *big.Int {
 // output too, the low piece alone is kept, as a draw split between venues can leave the minimum's slice under it.
 // Where E is not past F every draw passes the minimum, and the ladder stands. Otherwise the piece whose top pays more
 // is kept: the high one where it has a point, as every point of it pays past custody.
-func keepHeld(x, y []*big.Int, probes []sampled, legs *[8]*big.Int, band *big.Int, g heldRepay) (lo, hi int) {
+func keepHeld(x, y []*uint256.Int, probes []sampled, legs *[8]*uint256.Int, band *uint256.Int, g heldRepay) (lo, hi int) {
 	if legs == nil {
 		return 0, 0
 	}
 	held := legs[4]
-	freed := new(big.Int).Add(held, legs[5])
-	freed.Add(freed, legs[6])
+	freed, over0 := new(uint256.Int).AddOverflow(held, legs[5])
+	freed, over1 := freed.AddOverflow(freed, legs[6])
 	low := 0
 	for k := range y {
-		label, paid := new(big.Int), y[k]
+		label, paid := new(uint256.Int), y[k]
 		for _, p := range probes {
-			if p.used == nil || p.used.Cmp(x[k]) > 0 {
+			if p.used == nil || p.used.Gt(x[k]) {
 				continue
 			}
-			if (p.status == statusPriced || p.status == statusClipped) && p.fee != nil && p.fee.Cmp(label) > 0 {
+			if (p.status == statusPriced || p.status == statusClipped) && p.fee != nil && p.fee.Gt(label) {
 				label = p.fee
 			}
-			if p.used.Cmp(x[k]) == 0 && p.out != nil && p.out.Cmp(paid) > 0 {
+			if p.used.Eq(x[k]) && p.out != nil && p.out.Gt(paid) {
 				paid = p.out
 			}
 		}
 		parts, ok := heldParts(paid, label, band)
-		if !ok || parts.Add(parts, paid).Cmp(held) > 0 {
+		if !ok {
+			break
+		}
+		if _, over := parts.AddOverflow(parts, paid); over || parts.Gt(held) {
 			break
 		}
 		low++
@@ -115,17 +118,23 @@ func keepHeld(x, y []*big.Int, probes []sampled, legs *[8]*big.Int, band *big.In
 	if g.floor == nil || !g.sole || low == len(y) {
 		return 0, low
 	}
+	// the edge is freed + margin - owed: every draw passes the minimum where that is not past freed
 	owed := legs[7]
-	edge := new(big.Int).Add(freed, withMargin(g.floor))
-	if owed.Sign() > 0 {
-		edge.Add(edge, big.NewInt(releaseSlack))
+	margin := withMargin(g.floor)
+	if !owed.IsZero() {
+		if _, over := margin.AddOverflow(margin, uint256.NewInt(releaseSlack)); over {
+			margin.SetAllOne()
+		}
 	}
-	edge.Sub(edge, owed)
-	if edge.Cmp(freed) <= 0 {
+	if !owed.Lt(margin) {
 		return 0, len(y)
 	}
+	edge, over2 := new(uint256.Int).AddOverflow(freed, margin.Sub(margin, owed))
+	if over0 || over1 || over2 {
+		return 0, low
+	}
 	for k := range y {
-		if y[k].Cmp(edge) >= 0 {
+		if !y[k].Lt(edge) {
 			return k, len(y)
 		}
 	}
