@@ -1,7 +1,6 @@
 package smardex
 
 import (
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/logger"
@@ -10,13 +9,12 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var now = time.Now
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	SmardexPair
 	gas Gas
 }
@@ -29,23 +27,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	numTokens := len(entityPool.Tokens)
-	tokens := make([]string, numTokens)
-	reserves := make([]*big.Int, numTokens)
-	for i := range numTokens {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:            sim,
 		PairFee:        pair.PairFee,
 		FictiveReserve: pair.FictiveReserve,
 		PriceAverage:   pair.PriceAverage,
@@ -55,11 +43,11 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
-		amountIn      = uint256.MustFromBig(tokenAmountIn.Amount)
+		amountIn      = &tokenAmountIn.Amount
 	)
 	if tokenAmountIn.Token == tokenOut {
 		return nil, ErrSameAddress
@@ -79,8 +67,8 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		fictiveReserveOut  = p.FictiveReserve.FictiveReserve1
 		priceAverageIn     = p.PriceAverage.PriceAverage0
 		priceAverageOut    = p.PriceAverage.PriceAverage1
-		balanceIn          = p.GetReserves()[0]
-		balanceOut         = p.GetReserves()[1]
+		balanceIn          = &p.GetReserves()[0]
+		balanceOut         = &p.GetReserves()[1]
 		userTradeTimestamp = uint256.NewInt(uint64(now().Unix()))
 	)
 	if !zeroForOne {
@@ -88,10 +76,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		fictiveReserveOut = p.FictiveReserve.FictiveReserve0
 		priceAverageIn = p.PriceAverage.PriceAverage1
 		priceAverageOut = p.PriceAverage.PriceAverage0
-		balanceIn = p.GetReserves()[1]
-		balanceOut = p.GetReserves()[0]
+		balanceIn = &p.GetReserves()[1]
+		balanceOut = &p.GetReserves()[0]
 	}
-	reserveIn := uint256.MustFromBig(balanceIn)
+	reserveIn := balanceIn.Clone()
 
 	var err error
 	// compute new price average
@@ -105,7 +93,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		GetAmountParameters{
 			amount:            amountIn,
 			reserveIn:         reserveIn,
-			reserveOut:        uint256.MustFromBig(balanceOut),
+			reserveOut:        balanceOut.Clone(),
 			fictiveReserveIn:  fictiveReserveIn,
 			fictiveReserveOut: fictiveReserveOut,
 			priceAverageIn:    priceAverageIn,
@@ -132,27 +120,20 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	newPriceAverageIn, newPriceAverageOut := priceAverageIn, priceAverageOut
 	newFictiveReserveIn, newFictiveReserveOut := result.newFictiveReserveIn, result.newFictiveReserveOut
 	newReserve0, newReserve1 := newReserveIn, result.newReserveOut
-	outToken, feeOut := p.GetTokens()[1], feeToAmount1
+	outToken := p.GetTokens()[1]
 	if zeroForOne {
 		feeToAmount0.Add(feeToAmount0, poolFee)
 	} else {
-		outToken, feeOut = p.GetTokens()[0], feeToAmount0
+		outToken = p.GetTokens()[0]
 		feeToAmount1.Add(feeToAmount1, poolFee)
 		newPriceAverageIn, newPriceAverageOut = priceAverageOut, priceAverageIn
 		newFictiveReserveIn, newFictiveReserveOut = result.newFictiveReserveOut, result.newFictiveReserveIn
 		newReserve0, newReserve1 = result.newReserveOut, newReserveIn
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  outToken,
-			Amount: result.amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  outToken,
-			Amount: feeOut.ToBig(),
-		},
-		Gas: p.gas.Swap,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: outToken, Amount: *result.amountOut},
+		Gas:            p.gas.Swap,
 		SwapInfo: SwapInfo{
 			newReserve0:               newReserve0,
 			newReserve1:               newReserve1,
@@ -167,9 +148,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-// CloneState is a struct copy: UpdateBalance replaces Reserves, FictiveReserve, PriceAverage and
+// CloneState is a struct copy: UpdateState replaces Reserves, FictiveReserve, PriceAverage and
 // FeeToAmount wholesale and never writes through their pointers.
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	return &cloned
 }
@@ -178,14 +159,14 @@ func (p *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{BlockNumber: p.Info.BlockNumber}
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warnf("failed to UpdateBalance for Smardex %v %v pool, wrong swapInfo type",
+		logger.Warnf("failed to UpdateState for Smardex %v %v pool, wrong swapInfo type",
 			p.Info.Address, p.Info.Exchange)
 		return
 	}
-	p.Info.Reserves = []*big.Int{si.newReserve0.ToBig(), si.newReserve1.ToBig()}
+	p.Info.Reserves = []uint256.Int{*si.newReserve0, *si.newReserve1}
 	p.FictiveReserve = FictiveReserve{
 		si.newFictiveReserve0,
 		si.newFictiveReserve1,

@@ -11,12 +11,12 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type (
@@ -114,8 +114,8 @@ func (d *PoolTracker) getReserves(
 	var (
 		getReservesResult uniswapv2.ReserveData
 
-		originalReserve0 = bignumber.ZeroBI
-		originalReserve1 = bignumber.ZeroBI
+		originalReserve0 = new(uint256.Int)
+		originalReserve1 = new(uint256.Int)
 
 		originalToken0, fwToken0 = tokens[0], tokens[2]
 		originalToken1, fwToken1 = tokens[1], tokens[3]
@@ -151,6 +151,10 @@ func (d *PoolTracker) getReserves(
 	resp, err := getReservesRequest.Aggregate()
 	if err != nil {
 		return uniswapv2.ReserveData{}, uniswapv2.ReserveData{}, nil, err
+	}
+
+	if getReservesResult.Reserve0 == nil || getReservesResult.Reserve1 == nil {
+		return uniswapv2.ReserveData{}, uniswapv2.ReserveData{}, nil, uniswapv2.ErrGetReservesUndecoded
 	}
 
 	fwReserves := uniswapv2.ReserveData{

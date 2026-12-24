@@ -26,7 +26,7 @@ func TestGetAmountOut(t *testing.T) {
 		{
 			name: "test token0 as tokenIn",
 			entityPool: entity.Pool{
-				Address:  "0x1e40450F8E21BB68490D7D91Ab422888Fb3D60f1",
+				Address:  "0x1e40450f8e21bb68490d7d91ab422888fb3d60f1",
 				Exchange: "nomiswap",
 				Type:     "nomiswap-stable",
 				Reserves: []string{
@@ -35,30 +35,30 @@ func TestGetAmountOut(t *testing.T) {
 				},
 				Tokens: []*entity.PoolToken{
 					{
-						Address:   "0x55d398326f99059fF775485246999027B3197955",
+						Address:   "0x55d398326f99059ff775485246999027b3197955",
 						Swappable: true,
 					},
 					{
-						Address:   "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+						Address:   "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
 						Swappable: true,
 					},
 				},
 				Extra: "{\"swapFee\":6,\"token0PrecisionMultiplier\":1,\"token1PrecisionMultiplier\":1,\"a\":200000}",
 			},
 			tokenAmountIn: pool.TokenAmount{
-				Token:  "0x55d398326f99059fF775485246999027B3197955",
+				Token:  "0x55d398326f99059ff775485246999027b3197955",
 				Amount: bignumber.NewBig("1000000000000000000"),
 			},
-			tokenOut: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+			tokenOut: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
 			expectedAmountOut: &pool.TokenAmount{
-				Token:  "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+				Token:  "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
 				Amount: bignumber.NewBig("1000029391004839352"),
 			},
 			expectedErr: nil,
 		}, {
 			name: "test token1 as tokenIn",
 			entityPool: entity.Pool{
-				Address:  "0x1e40450F8E21BB68490D7D91Ab422888Fb3D60f1",
+				Address:  "0x1e40450f8e21bb68490d7d91ab422888fb3d60f1",
 				Exchange: "nomiswap",
 				Type:     "nomiswap-stable",
 				Reserves: []string{
@@ -67,23 +67,23 @@ func TestGetAmountOut(t *testing.T) {
 				},
 				Tokens: []*entity.PoolToken{
 					{
-						Address:   "0x55d398326f99059fF775485246999027B3197955",
+						Address:   "0x55d398326f99059ff775485246999027b3197955",
 						Swappable: true,
 					},
 					{
-						Address:   "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+						Address:   "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
 						Swappable: true,
 					},
 				},
 				Extra: "{\"swapFee\":6,\"token0PrecisionMultiplier\":1,\"token1PrecisionMultiplier\":1,\"a\":200000}",
 			},
 			tokenAmountIn: pool.TokenAmount{
-				Token:  "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+				Token:  "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
 				Amount: bignumber.NewBig("1000000000000000000"),
 			},
-			tokenOut: "0x55d398326f99059fF775485246999027B3197955",
+			tokenOut: "0x55d398326f99059ff775485246999027b3197955",
 			expectedAmountOut: &pool.TokenAmount{
-				Token:  "0x55d398326f99059fF775485246999027B3197955",
+				Token:  "0x55d398326f99059ff775485246999027b3197955",
 				Amount: bignumber.NewBig("999850607765728933"),
 			},
 			expectedErr: nil,
@@ -95,7 +95,7 @@ func TestGetAmountOut(t *testing.T) {
 			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
 			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -123,7 +123,7 @@ func TestCloneState(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, p, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x55d398326f99059ff775485246999027b3197955",
 			Amount: big.NewInt(1e18),

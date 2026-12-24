@@ -166,7 +166,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	amountIn, amountOut := params.TokenAmountIn.Amount, params.TokenAmountOut.Amount
 	if si, ok := params.SwapInfo.(SwapInfo); ok && si.EffectiveAmountIn != nil && si.GrossAmountOut != nil {
 		// a taxed swap moves the pool by what it was paid and paid out
-		amountIn, amountOut = si.EffectiveAmountIn, si.GrossAmountOut
+		amountIn, amountOut = si.EffectiveAmountIn.ToBig(), si.GrossAmountOut.ToBig()
 		fee = *si.Fee
 	}
 	p.Info.Reserves[indexIn] = new(big.Int).Sub(new(big.Int).Add(p.Info.Reserves[indexIn], amountIn),

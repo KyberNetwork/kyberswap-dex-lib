@@ -64,14 +64,14 @@ func TestTaxedAeroPool(t *testing.T) {
 	want := aeroQuote(t, untaxed, aeroDEGEN, less(sellIn, 300), aeroWETH)
 	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 	assert.Equal(t, want.Fee.Amount, got.Fee.Amount, "the pool's fee is on what it is paid")
-	assert.Equal(t, SwapInfo{Fee: want.Fee, EffectiveAmountIn: less(sellIn, 300), GrossAmountOut: want.TokenAmountOut.Amount}, got.SwapInfo)
+	assert.Equal(t, SwapInfo{Fee: want.Fee, EffectiveAmountIn: uint256.MustFromBig(less(sellIn, 300)), GrossAmountOut: uint256.MustFromBig(want.TokenAmountOut.Amount)}, got.SwapInfo)
 
 	buyIn := big.NewInt(1e16)
 	got = aeroQuote(t, taxed, aeroWETH, buyIn, aeroDEGEN)
 	wantBuy := aeroQuote(t, untaxed, aeroWETH, buyIn, aeroDEGEN)
 	gross := wantBuy.TokenAmountOut.Amount
 	assert.Equal(t, less(gross, 100), got.TokenAmountOut.Amount)
-	assert.Equal(t, SwapInfo{Fee: wantBuy.Fee, EffectiveAmountIn: buyIn, GrossAmountOut: gross}, got.SwapInfo)
+	assert.Equal(t, SwapInfo{Fee: wantBuy.Fee, EffectiveAmountIn: uint256.MustFromBig(buyIn), GrossAmountOut: uint256.MustFromBig(gross)}, got.SwapInfo)
 
 	plain := aeroQuote(t, untaxed, aeroDEGEN, sellIn, aeroWETH)
 	assert.Equal(t, pool.FeeSwapInfo{Fee: plain.Fee}, plain.SwapInfo, "an untaxed swap carries its fee in SwapInfo")

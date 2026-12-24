@@ -2,6 +2,7 @@ package nadswap
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // commonHex parses a hex string into a common.Address.
@@ -28,7 +30,7 @@ func commonHex(s string) common.Address {
 // tokenAddr returns the canonical hex form for a placeholder token id so that the
 // entity.Pool tokens and the StaticExtra quoteToken normalize to the same value.
 func tokenAddr(id string) string {
-	return common.HexToAddress(id).Hex()
+	return strings.ToLower(common.HexToAddress(id).Hex())
 }
 
 func buildPool(t *testing.T, isMeme bool, quote, token0, token1 string, r0, r1 string, feeRate uint16) *PoolSimulator {
@@ -62,7 +64,7 @@ func TestPoolSimulator_CalcAmountOut_GeneralPair(t *testing.T) {
 	t.Parallel()
 	sim := buildPool(t, false, "", "0x0a", "0x0b", "10000", "10000", 0)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenOut:      tokenAddr("0x0b"),
 	})
@@ -73,7 +75,7 @@ func TestPoolSimulator_CalcAmountOut_GeneralPair(t *testing.T) {
 func TestPoolSimulator_CalcAmountOut_MemeBuy(t *testing.T) {
 	t.Parallel()
 	sim := buildPool(t, true, "0x0a", "0x0a", "0x0b", "10000", "10000", 100)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenOut:      tokenAddr("0x0b"),
 	})
@@ -85,7 +87,7 @@ func TestPoolSimulator_CalcAmountOut_MemeSell(t *testing.T) {
 	t.Parallel()
 	// quote is T1; selling T0 -> T1 means sell direction
 	sim := buildPool(t, true, "0x0b", "0x0a", "0x0b", "10000", "10000", 100)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenOut:      tokenAddr("0x0b"),
 	})
@@ -96,7 +98,7 @@ func TestPoolSimulator_CalcAmountOut_MemeSell(t *testing.T) {
 func TestPoolSimulator_CalcAmountIn_MemeBuy(t *testing.T) {
 	t.Parallel()
 	sim := buildPool(t, true, "0x0a", "0x0a", "0x0b", "10000", "10000", 100)
-	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenAddr("0x0b"), Amount: big.NewInt(898)},
 		TokenIn:        tokenAddr("0x0a"),
 	})
@@ -110,13 +112,13 @@ func TestPoolSimulator_CalcAmountIn_MemeBuy(t *testing.T) {
 func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	sim := buildPool(t, false, "", "0x0a", "0x0b", "10000", "10000", 0)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenOut:      tokenAddr("0x0b"),
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -140,20 +142,20 @@ func TestPoolSimulator_CloneState_InfoReservesIndependent(t *testing.T) {
 	sim := buildPool(t, false, "", "0x0a", "0x0b", "10000", "10000", 0)
 	clone := sim.CloneState().(*PoolSimulator)
 	// Mutate clone's Info.Reserves[0]; the original must not change.
-	clone.Info.Reserves[0] = big.NewInt(1)
-	assert.Equal(t, "10000", sim.Info.Reserves[0].String())
+	clone.Info.Reserves[0].SetUint64(1)
+	assert.Equal(t, "10000", sim.Info.Reserves[0].Dec())
 }
 
 func TestPoolSimulator_CalcAmountOut_MemeBuy_ReserveDeltas(t *testing.T) {
 	t.Parallel()
 	// quote=T0, base=T1, reserves 10000/10000, feeRate=100
 	sim := buildPool(t, true, "0x0a", "0x0a", "0x0b", "10000", "10000", 100)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenOut:      tokenAddr("0x0b"),
 	})
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -170,12 +172,12 @@ func TestPoolSimulator_CalcAmountOut_MemeSell_ReserveDeltas(t *testing.T) {
 	t.Parallel()
 	// quote=T1, base=T0, reserves 10000/10000, feeRate=100
 	sim := buildPool(t, true, "0x0b", "0x0a", "0x0b", "10000", "10000", 100)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenOut:      tokenAddr("0x0b"),
 	})
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -192,7 +194,7 @@ func TestPoolSimulator_CalcAmountOut_RejectsZeroOutput(t *testing.T) {
 	t.Parallel()
 	// Reserves so disproportionate that 1 unit input rounds to 0 output.
 	sim := buildPool(t, false, "", "0x0a", "0x0b", "1000000000000000000", "1", 0)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1)},
 		TokenOut:      tokenAddr("0x0b"),
 	})
@@ -202,18 +204,18 @@ func TestPoolSimulator_CalcAmountOut_RejectsZeroOutput(t *testing.T) {
 func TestPoolSimulator_UpdateBalance_SyncsInfoReserves(t *testing.T) {
 	t.Parallel()
 	sim := buildPool(t, false, "", "0x0a", "0x0b", "10000", "10000", 0)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenOut:      tokenAddr("0x0b"),
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenAddr("0x0a"), Amount: big.NewInt(1000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
 	})
 	// Info.Reserves must reflect the new state too (not just the private fields).
-	assert.Equal(t, "11000", sim.Info.Reserves[0].String())
-	assert.Equal(t, "9093", sim.Info.Reserves[1].String())
+	assert.Equal(t, "11000", sim.Info.Reserves[0].Dec())
+	assert.Equal(t, "9093", sim.Info.Reserves[1].Dec())
 }

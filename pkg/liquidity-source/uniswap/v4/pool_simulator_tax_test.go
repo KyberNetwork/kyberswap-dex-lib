@@ -67,8 +67,8 @@ func TestTaxedPool_SellTax(t *testing.T) {
 	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount, "USDC out is untaxed")
 	assert.Equal(t, big.NewInt(1e15), amountIn, "the input is left as it was")
 	si := got.SwapInfo.(SwapInfo)
-	assert.Equal(t, less(amountIn, 300), si.EffectiveAmountIn)
-	assert.Equal(t, want.TokenAmountOut.Amount, si.GrossAmountOut)
+	assert.Equal(t, uint256.MustFromBig(less(amountIn, 300)), si.EffectiveAmountIn)
+	assert.Equal(t, uint256.MustFromBig(want.TokenAmountOut.Amount), si.GrossAmountOut)
 }
 
 // TestTaxedPool_BuyTax: a buy-taxed output reaches the swapper less 1% of what take pays out.
@@ -80,8 +80,8 @@ func TestTaxedPool_BuyTax(t *testing.T) {
 
 	assert.Equal(t, less(gross, 100), got.TokenAmountOut.Amount)
 	si := got.SwapInfo.(SwapInfo)
-	assert.Equal(t, amountIn, si.EffectiveAmountIn)
-	assert.Equal(t, gross, si.GrossAmountOut)
+	assert.Equal(t, uint256.MustFromBig(amountIn), si.EffectiveAmountIn)
+	assert.Equal(t, uint256.MustFromBig(gross), si.GrossAmountOut)
 }
 
 // TestUntaxedPoolQuotesAsBefore: a pool known untaxed, or taxed on a token it does not hold, quotes

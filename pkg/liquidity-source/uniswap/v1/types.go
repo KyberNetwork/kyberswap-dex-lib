@@ -1,10 +1,10 @@
 package uniswapv1
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type ReserveData struct {
-	Reserve0 *big.Int
-	Reserve1 *big.Int
+	Reserve0 *uint256.Int
+	Reserve1 *uint256.Int
 }
 
 func (d ReserveData) IsZero() bool {

@@ -2,8 +2,9 @@ package smardex
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -57,7 +58,7 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 		}
 	}
 
-	var pairsLength *big.Int
+	var pairsLength *uint256.Int
 	if _, err := u.ethrpcClient.NewRequest().AddCall(&ethrpc.Call{
 		ABI:    factoryABI,
 		Target: u.config.FactoryAddress,
@@ -69,7 +70,7 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 
 		return nil, metadataBytes, err
 	}
-	totalNumberOfPools := int(pairsLength.Int64())
+	totalNumberOfPools := int(pairsLength.Uint64())
 
 	pagingSize := u.config.PoolPagingSize
 	currentOffset := metadata.Offset
@@ -87,7 +88,7 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 			ABI:    factoryABI,
 			Target: u.config.FactoryAddress,
 			Method: factoryAllPairsMethod,
-			Params: []any{big.NewInt(int64(currentOffset + i))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + i))},
 		}, []any{&poolAddresses[i]})
 	}
 	if _, err := getPoolAddressReq.Aggregate(); err != nil {

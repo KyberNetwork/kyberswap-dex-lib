@@ -2,20 +2,22 @@ package dmm
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Weights   []uint
-	VReserves []*big.Int
+	VReserves []uint256.Int
+	swapFee   uint256.Int
 	gas       Gas
 }
 
@@ -27,56 +29,50 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	var tokens = make([]string, 2)
-	var weights = make([]uint, 2)
-	var reserves = make([]*big.Int, 2)
-	var vReserves = make([]*big.Int, 2)
-	var swapFee = NewBig10(extra.FeeInPrecision)
-
-	if len(entityPool.Reserves) == 2 && len(entityPool.Tokens) == 2 {
-		tokens[0] = entityPool.Tokens[0].Address
-		weights[0] = defaultTokenWeight
-		reserves[0] = NewBig10(entityPool.Reserves[0])
-		vReserves[0] = NewBig10(extra.VReserves[0])
-		tokens[1] = entityPool.Tokens[1].Address
-		weights[1] = defaultTokenWeight
-		reserves[1] = NewBig10(entityPool.Reserves[1])
-		vReserves[1] = NewBig10(extra.VReserves[1])
+	if len(entityPool.Reserves) != 2 || len(entityPool.Tokens) != 2 || len(extra.VReserves) != 2 {
+		return nil, ErrInvalidPool
 	}
 
-	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			SwapFee:     swapFee,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
-		Weights:   weights,
-		VReserves: vReserves,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
+
+	s := &PoolSimulator{
+		Sim:       sim,
+		Weights:   []uint{defaultTokenWeight, defaultTokenWeight},
+		VReserves: make([]uint256.Int, 2),
 		gas:       defaultGas,
-	}, nil
+	}
+	if err := s.swapFee.SetFromDecimal(extra.FeeInPrecision); err != nil {
+		return nil, err
+	}
+	for i, r := range extra.VReserves {
+		if err := s.VReserves[i].SetFromDecimal(r); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	var tokenInIndex = t.GetTokenIndex(tokenAmountIn.Token)
 	var tokenOutIndex = t.GetTokenIndex(tokenOut)
 
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("TokenInIndex: %v or TokenOutIndex: %v is not correct", tokenInIndex, tokenOutIndex)
+		return &pool.CalcAmtOutResult{}, fmt.Errorf("TokenInIndex: %v or TokenOutIndex: %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
 	amountOut, err := GetAmountOut(
-		tokenAmountIn.Amount,
-		t.Info.Reserves[tokenInIndex],
-		t.Info.Reserves[tokenOutIndex],
-		t.VReserves[tokenInIndex],
-		t.VReserves[tokenOutIndex],
-		t.Info.SwapFee,
+		&tokenAmountIn.Amount,
+		&t.Info.Reserves[tokenInIndex],
+		&t.Info.Reserves[tokenOutIndex],
+		&t.VReserves[tokenInIndex],
+		&t.VReserves[tokenOutIndex],
+		&t.swapFee,
 	)
 	if err != nil {
 		return nil, err
@@ -87,38 +83,38 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		totalGas = t.gas.SwapNonBase
 	}
 
-	if amountOut.Cmp(zeroBI) > 0 {
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut},
-			Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: nil},
+	if !amountOut.IsZero() {
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 			Gas:            totalGas,
 		}, nil
 	}
 
-	return &pool.CalcAmountOutResult{}, fmt.Errorf("invalid amount out: %v", amountOut.String())
+	return &pool.CalcAmtOutResult{}, fmt.Errorf("invalid amount out: %v", amountOut.Dec())
 }
 
-// CloneState copies the reserve and virtual-reserve slices UpdateBalance writes by index. The big.Int
-// values are replaced on write, not changed in place, so sharing them is safe.
-func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
+// CloneState copies the reserve and virtual-reserve slices UpdateState writes by index.
+func (t *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *t
 	cloned.Info.Reserves = slices.Clone(t.Info.Reserves)
 	cloned.VReserves = slices.Clone(t.VReserves)
 	return &cloned
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	input, output := params.TokenAmountIn, params.TokenAmountOut
-	var inputAmount = new(big.Int).Div(new(big.Int).Mul(input.Amount, new(big.Int).Sub(bONE, t.Info.SwapFee)), bONE)
-	var outputAmount = output.Amount
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	input, output := &params.TokenAmountIn, &params.TokenAmountOut
+	var feeFactor, inputAmount uint256.Int
+	// swapFee <= 1e18: GetAmountOut refuses a larger one.
+	big256.MulDivDown(&inputAmount, &input.Amount, feeFactor.Sub(big256.BONE, &t.swapFee), big256.BONE)
 	for i := range t.Info.Tokens {
 		if t.Info.Tokens[i] == input.Token {
-			t.Info.Reserves[i] = new(big.Int).Add(t.Info.Reserves[i], inputAmount)
-			t.VReserves[i] = new(big.Int).Add(t.VReserves[i], inputAmount)
+			t.Info.Reserves[i].Add(&t.Info.Reserves[i], &inputAmount)
+			t.VReserves[i].Add(&t.VReserves[i], &inputAmount)
 		}
 		if t.Info.Tokens[i] == output.Token {
-			t.Info.Reserves[i] = new(big.Int).Sub(t.Info.Reserves[i], outputAmount)
-			t.VReserves[i] = new(big.Int).Sub(t.VReserves[i], outputAmount)
+			// the quote keeps output below both the reserve and the virtual reserve
+			t.Info.Reserves[i].Sub(&t.Info.Reserves[i], &output.Amount)
+			t.VReserves[i].Sub(&t.VReserves[i], &output.Amount)
 		}
 	}
 }
