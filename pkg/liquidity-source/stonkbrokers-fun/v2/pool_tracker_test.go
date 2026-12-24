@@ -6,6 +6,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -189,7 +191,7 @@ func (ts *PoolTrackerTestSuite) TestQuoteMatchesLens() {
 		big.NewInt(10_000_000_000_000_000),
 		big.NewInt(1_000_000_000_000_000_000),
 	} {
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: amountIn},
 			TokenOut:      p.Tokens[0].Address,
 		})

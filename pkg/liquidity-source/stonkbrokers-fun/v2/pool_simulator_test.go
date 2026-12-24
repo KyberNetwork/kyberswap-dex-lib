@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -88,13 +90,15 @@ func buildLiveLaunch176Pool(t *testing.T) *PoolSimulator {
 func TestCalcAmountOut_LiveVerifiedWethLaunch176(t *testing.T) {
 	sim := buildLiveLaunch176Pool(t)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wethToken, Amount: big.NewInt(0).SetUint64(10_000_000_000_000_000)},
 		TokenOut:      moonToken,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "23534122942428164868379888", res.TokenAmountOut.Amount.String())
-	require.Equal(t, "100000000000000", res.Fee.Amount.String())
+	// the tax is the part of the input the curve did not take
+	net := new(uint256.Int).Sub(res.SwapInfo.(SwapInfo).NewVQuote, sim.extra.VQuote)
+	require.Equal(t, "100000000000000", new(uint256.Int).Sub(uint256.NewInt(10_000_000_000_000_000), net).Dec())
 	require.Equal(t, int64(defaultGas), res.Gas)
 
 	swapInfo, ok := res.SwapInfo.(SwapInfo)
@@ -104,7 +108,7 @@ func TestCalcAmountOut_LiveVerifiedWethLaunch176(t *testing.T) {
 
 func TestCalcAmountOut_SellDirectionRejected(t *testing.T) {
 	sim := buildLiveLaunch176Pool(t)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: moonToken, Amount: big.NewInt(1_000_000)},
 		TokenOut:      wethToken,
 	})
@@ -131,7 +135,7 @@ func TestCalcAmountOut_GatesRejectUntradeableStates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sim := buildLiveLaunch176Pool(t)
 			tc.mutate(sim)
-			_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: wethToken, Amount: big.NewInt(1_000_000_000_000_000)},
 				TokenOut:      moonToken,
 			})
@@ -147,7 +151,7 @@ func TestCalcAmountOut_StalePriceRejected(t *testing.T) {
 	sim := buildLiveLaunch176Pool(t)
 	sim.extra.DirectFeed.UpdatedAt = uint64(time.Now().Add(-49 * time.Hour).Unix())
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wethToken, Amount: big.NewInt(1_000_000_000_000_000)},
 		TokenOut:      moonToken,
 	})
@@ -163,7 +167,7 @@ func TestCalcAmountOut_TwapModeMissingReadingRejected(t *testing.T) {
 	sim.extra.DirectFeed = nil
 	sim.extra.Twap = nil
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wethToken, Amount: big.NewInt(1_000_000_000_000_000)},
 		TokenOut:      moonToken,
 	})
@@ -175,7 +179,7 @@ func TestUpdateBalance_ConsumesSwapInfo(t *testing.T) {
 	origVQuote := new(uint256.Int).Set(sim.extra.VQuote)
 	origVToken := new(uint256.Int).Set(sim.extra.VToken)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wethToken, Amount: big.NewInt(0).SetUint64(10_000_000_000_000_000)},
 		TokenOut:      moonToken,
 	})
@@ -185,7 +189,7 @@ func TestUpdateBalance_ConsumesSwapInfo(t *testing.T) {
 	require.True(t, sim.extra.VQuote.Eq(origVQuote))
 	require.True(t, sim.extra.VToken.Eq(origVToken))
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: wethToken, Amount: big.NewInt(0).SetUint64(10_000_000_000_000_000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -201,12 +205,12 @@ func TestCloneState_IsIndependent(t *testing.T) {
 	sim := buildLiveLaunch176Pool(t)
 	clone := sim.CloneState().(*PoolSimulator)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wethToken, Amount: big.NewInt(0).SetUint64(10_000_000_000_000_000)},
 		TokenOut:      moonToken,
 	})
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: wethToken, Amount: big.NewInt(0).SetUint64(10_000_000_000_000_000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -246,7 +250,7 @@ func TestUpdateBalance_MatchesRealStateTransition(t *testing.T) {
 	sim := buildLiveLaunch176Pool(t)
 	amountIn := big.NewInt(0).SetUint64(10_000_000_000_000_000) // 0.01 ETH
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wethToken, Amount: amountIn},
 		TokenOut:      moonToken,
 	})
@@ -254,7 +258,7 @@ func TestUpdateBalance_MatchesRealStateTransition(t *testing.T) {
 	require.Equal(t, realTokensOut, res.TokenAmountOut.Amount.String(),
 		"quote must match the ERC20 Transfer the pad actually emitted")
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: wethToken, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -278,7 +282,7 @@ func buildPoolWithModes(t *testing.T, eoaOnly bool, maxBuyPpm uint32) *PoolSimul
 
 func quoteBuy176(t *testing.T, sim *PoolSimulator, amountIn *big.Int) (*pool.CalcAmountOutResult, error) {
 	t.Helper()
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wethToken, Amount: amountIn},
 		TokenOut:      moonToken,
 	})
