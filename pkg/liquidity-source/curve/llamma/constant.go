@@ -49,4 +49,5 @@ var (
 	ErrZeroSwapAmount      = errors.New("zero swap amount")
 	ErrWadExpOverflow      = errors.New("wad_exp overflow")
 	ErrInsufficientBalance = errors.New("insufficient balance")
+	ErrInvalidReserve      = errors.New("invalid reserve")
 )
