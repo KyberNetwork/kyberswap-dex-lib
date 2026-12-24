@@ -1,8 +1,10 @@
 package flywheelfun
 
 import (
+	"bytes"
 	"fmt"
-	"math/big"
+
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -22,10 +24,10 @@ func asset(a common.Address) string {
 	return hexutil.Encode(a[:])
 }
 func keyID(k poolKey) (string, error) {
-	if k.Fee == nil || k.TickSpacing == nil || k.Fee.Sign() < 0 || k.Fee.BitLen() > 24 || !k.TickSpacing.IsInt64() || k.TickSpacing.Sign() <= 0 || k.TickSpacing.Int64() > 32767 || k.Currency0.Big().Cmp(k.Currency1.Big()) >= 0 {
+	if k.Fee >= 1<<24 || k.TickSpacing <= 0 || k.TickSpacing > 32767 || bytes.Compare(k.Currency0[:], k.Currency1[:]) >= 0 {
 		return "", ErrState
 	}
-	data, err := keyArguments.Pack(k.Currency0, k.Currency1, k.Fee, k.TickSpacing, k.Hooks)
+	data, err := ethrpcabi.PackArgs(keyArguments, k.Currency0, k.Currency1, k.Fee, k.TickSpacing, k.Hooks)
 	if err != nil {
 		return "", err
 	}
@@ -37,7 +39,7 @@ func keyID(k poolKey) (string, error) {
 func hopFor(base pool.IPoolSim) (routeHop, error) {
 	switch b := base.(type) {
 	case *v3.PoolSimulator:
-		return routeHop{Kind: 3, Pool: common.HexToAddress(b.GetAddress()), Key: poolKey{Fee: new(big.Int), TickSpacing: new(big.Int)}}, nil
+		return routeHop{Kind: 3, Pool: common.HexToAddress(b.GetAddress()), Key: poolKey{}}, nil
 	case *v4.PoolSimulator:
 		t := b.GetTokens()
 		m := b.GetMetaInfo(t[0], t[1]).(v4.PoolMetaInfo)
@@ -45,7 +47,7 @@ func hopFor(base pool.IPoolSim) (routeHop, error) {
 		if m.HookAddress != (common.Address{}) {
 			return routeHop{}, ErrUnsupported
 		}
-		key := poolKey{Currency0: m.TokenIn, Currency1: m.TokenOut, Fee: big.NewInt(int64(m.Fee)), TickSpacing: big.NewInt(int64(m.TickSpacing))}
+		key := poolKey{Currency0: m.TokenIn, Currency1: m.TokenOut, Fee: uint32(m.Fee), TickSpacing: int32(m.TickSpacing)}
 		if id, err := keyID(key); err != nil || id != b.GetAddress() {
 			return routeHop{}, ErrState
 		}

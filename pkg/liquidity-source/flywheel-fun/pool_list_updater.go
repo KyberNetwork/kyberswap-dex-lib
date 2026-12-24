@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -71,7 +72,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadata []byte) ([]
 		return nil, metadata, err
 	}
 	block := head.Number
-	var count *big.Int
+	var count *uint256.Int
 	_, err = u.rpc.NewRequest().SetContext(ctx).SetBlockNumber(block).AddCall(&ethrpc.Call{ABI: factoryABI, Target: Factory, Method: "allLaunchesCount"}, []any{&count}).Call()
 	if err != nil {
 		return nil, metadata, err
@@ -88,7 +89,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadata []byte) ([]
 	if size > 0 {
 		req := u.rpc.NewRequest().SetContext(ctx).SetBlockNumber(block)
 		for i := range addresses {
-			req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: Factory, Method: "allLaunches", Params: []any{new(big.Int).SetUint64(cursor.Offset + uint64(i))}}, []any{&addresses[i]})
+			req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: Factory, Method: "allLaunches", Params: []any{uint256.NewInt(cursor.Offset + uint64(i))}}, []any{&addresses[i]})
 		}
 		if _, err = req.Aggregate(); err != nil {
 			return nil, metadata, err

@@ -20,12 +20,12 @@ import (
 
 type CurveRPC struct {
 	Creator, QuoteAsset                                                                                         common.Address
-	QuoteReserve, TokenReserve, VirtualQuoteOffset, GraduationThreshold, LaunchTimestamp, SnipeTaxWindowSeconds *big.Int
+	QuoteReserve, TokenReserve, VirtualQuoteOffset, GraduationThreshold, LaunchTimestamp, SnipeTaxWindowSeconds *uint256.Int
 	SnipeTaxStartBps, CreatorFeeBps, ProtocolFeeBps, TradingFeeBps                                              uint16
 	Graduated                                                                                                   bool
 	Pool, Token0, Token1                                                                                        common.Address
-	PositionTokenId                                                                                             *big.Int
-	VirtualTokenOffset, CurveInvariant                                                                          *big.Int
+	PositionTokenId                                                                                             *uint256.Int
+	VirtualTokenOffset, CurveInvariant                                                                          *uint256.Int
 }
 type PoolTracker struct {
 	rpc    *ethrpc.Client
@@ -69,7 +69,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	}
 	var c CurveRPC
 	var f, a common.Address
-	var held *big.Int
+	var held *uint256.Int
 	req := t.rpc.NewRequest().SetContext(ctx).SetBlockNumber(head.Number)
 	req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: Factory, Method: "curves", Params: []any{common.HexToAddress(p.Address)}}, []any{&c})
 	req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: Factory, Method: "nativeMarketAdapter"}, []any{&a})
@@ -83,15 +83,16 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	}
 	state := CurveState{Graduated: c.Graduated}
 	for _, pair := range []struct {
-		src *big.Int
+		src *uint256.Int
 		dst *uint256.Int
 	}{{c.QuoteReserve, &state.QuoteReserve}, {c.TokenReserve, &state.TokenReserve}, {c.VirtualQuoteOffset, &state.VirtualQuote}, {c.GraduationThreshold, &state.Threshold}, {c.VirtualTokenOffset, &state.VirtualToken}, {c.CurveInvariant, &state.Invariant}} {
-		if pair.src == nil || pair.src.Sign() < 0 || pair.dst.SetFromBig(pair.src) {
+		if pair.src == nil {
 			return p, ErrState
 		}
+		*pair.dst = *pair.src
 	}
-	realTokens := new(big.Int).Sub(c.TokenReserve, c.VirtualTokenOffset)
-	if state.Invariant.IsZero() || realTokens.Sign() < 0 || held == nil || (!c.Graduated && held.Cmp(realTokens) < 0) {
+	realTokens, underflow := new(uint256.Int).SubOverflow(c.TokenReserve, c.VirtualTokenOffset)
+	if state.Invariant.IsZero() || underflow || held == nil || (!c.Graduated && held.Lt(realTokens)) {
 		return p, ErrState
 	}
 
@@ -136,7 +137,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		if id := s.BasePools[0]; common.IsHexAddress(id) {
 			req.AddCall(&ethrpc.Call{ABI: stateABI, Target: id, Method: "slot0"}, []any{&v3slot})
 		} else {
-			root := mappingSlot(common.HexToHash(id).Big(), common.BigToHash(big.NewInt(6)))
+			root := mappingSlot(common.HexToHash(id), intKey(6))
 			req.AddCall(&ethrpc.Call{ABI: stateABI, Target: Manager, Method: "extsload", Params: []any{[]common.Hash{root}}}, []any{&v4slot})
 		}
 	}
@@ -211,8 +212,10 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 			quoteIsToken0 := leaf < WETH && common.IsHexAddress(s.BasePools[0])
 			if len(v4slot) == 1 {
 				price.SetBytes(v4slot[0][12:]) // sqrtPriceX96 is slot0's low 160 bits
-			} else if v3slot.SqrtPriceX96 == nil || price.SetFromBig(v3slot.SqrtPriceX96) {
+			} else if v3slot.SqrtPriceX96 == nil {
 				return p, ErrState
+			} else {
+				price = *v3slot.SqrtPriceX96
 			}
 			if err = quoteToWETH(&quote, &price, quoteIsToken0); err != nil {
 				return p, err
