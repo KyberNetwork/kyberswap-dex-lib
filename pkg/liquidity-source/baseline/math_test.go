@@ -1,7 +1,6 @@
 package baseline
 
 import (
-	"errors"
 	"math/big"
 	"testing"
 
@@ -57,20 +56,6 @@ func TestLnWadBIMatchesSoladyVectors(t *testing.T) {
 	}
 }
 
-func TestLnWadBIRejectsValuesAboveInt256Domain(t *testing.T) {
-	x := new(big.Int).Lsh(big.NewInt(1), 300)
-
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("lnWadBI panicked: %v", r)
-		}
-	}()
-
-	if _, err := lnWadBI(x); !errors.Is(err, errInvalidCurveState) {
-		t.Fatalf("lnWadBI(1 << 300) error mismatch: want=%v got=%v", errInvalidCurveState, err)
-	}
-}
-
 func TestApplyQuoteStateSettlesPendingSurplusBelowSafety(t *testing.T) {
 	state := &QuoteState{
 		TotalSupply:             uint256.MustFromDecimal("100000000000000000000"),
@@ -83,7 +68,7 @@ func TestApplyQuoteStateSettlesPendingSurplusBelowSafety(t *testing.T) {
 		QuoteBlockSellDeltaCirc: uint256.NewInt(0),
 	}
 
-	applyQuoteState(state, big.NewInt(10), big.NewInt(-100), big.NewInt(3))
+	applyQuoteState(state, uint256.NewInt(10), s256(big.NewInt(-100)), uint256.NewInt(3))
 
 	assertTestBIEqual(t, "total reserves", "1122", uToBI(state.TotalReserves))
 	assertTestBIEqual(t, "pending surplus", "3", uToBI(state.PendingSurplus))
@@ -104,7 +89,7 @@ func TestApplyQuoteStateClearsPendingSurplusAboveSafety(t *testing.T) {
 		QuoteBlockSellDeltaCirc: uint256.NewInt(0),
 	}
 
-	applyQuoteState(state, big.NewInt(10), big.NewInt(-100), big.NewInt(3))
+	applyQuoteState(state, uint256.NewInt(10), s256(big.NewInt(-100)), uint256.NewInt(3))
 
 	assertTestBIEqual(t, "total reserves", "1097", uToBI(state.TotalReserves))
 	assertTestBIEqual(t, "pending surplus", "0", uToBI(state.PendingSurplus))
@@ -124,8 +109,8 @@ func TestApplyQuoteStateDoesNotSettleLocallyRecordedPendingSurplusSameBlock(t *t
 		QuoteBlockSellDeltaCirc: uint256.NewInt(0),
 	}
 
-	applyQuoteState(state, big.NewInt(10), big.NewInt(-100), big.NewInt(3))
-	applyQuoteState(state, big.NewInt(10), big.NewInt(-100), big.NewInt(3))
+	applyQuoteState(state, uint256.NewInt(10), s256(big.NewInt(-100)), uint256.NewInt(3))
+	applyQuoteState(state, uint256.NewInt(10), s256(big.NewInt(-100)), uint256.NewInt(3))
 
 	assertTestBIEqual(t, "total reserves", "1194", uToBI(state.TotalReserves))
 	assertTestBIEqual(t, "pending surplus", "6", uToBI(state.PendingSurplus))
@@ -133,13 +118,13 @@ func TestApplyQuoteStateDoesNotSettleLocallyRecordedPendingSurplusSameBlock(t *t
 
 func TestRPCQuoteStateDoesNotInferPendingSurplusSettlement(t *testing.T) {
 	state := rpcQuoteState{
-		TotalSupply:             mustTestBI(t, "100000000000000000000"),
-		TotalBTokens:            mustTestBI(t, "94000000000000000000"),
-		TotalReserves:           mustTestBI(t, "1000"),
-		PendingSurplus:          mustTestBI(t, "25"),
-		LiquidityFeePct:         wadBI,
-		QuoteBlockBuyDeltaCirc:  big.NewInt(1),
-		QuoteBlockSellDeltaCirc: big.NewInt(0),
+		TotalSupply:             uint256.MustFromBig(mustTestBI(t, "100000000000000000000")),
+		TotalBTokens:            uint256.MustFromBig(mustTestBI(t, "94000000000000000000")),
+		TotalReserves:           uint256.MustFromBig(mustTestBI(t, "1000")),
+		PendingSurplus:          uint256.MustFromBig(mustTestBI(t, "25")),
+		LiquidityFeePct:         wad.Clone(),
+		QuoteBlockBuyDeltaCirc:  uint256.MustFromBig(big.NewInt(1)),
+		QuoteBlockSellDeltaCirc: uint256.MustFromBig(big.NewInt(0)),
 	}.toQuoteState()
 
 	if state.SettlePendingSurplus {
