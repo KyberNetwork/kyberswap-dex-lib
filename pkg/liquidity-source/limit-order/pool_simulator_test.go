@@ -1,7 +1,6 @@
 package limitorder
 
 import (
-	"context"
 	"fmt"
 	"math/big"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -70,12 +70,12 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("200"),
-							MakingAmount:         parseBigInt("400"),
-							FeeConfig:            parseBigInt("100"),
+							TakingAmount:         uint256.MustFromDecimal("200"),
+							MakingAmount:         uint256.MustFromDecimal("400"),
+							FeeConfig:            uint256.MustFromDecimal("100"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -96,12 +96,12 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("300"),
-							MakingAmount:         parseBigInt("300"),
-							FeeConfig:            parseBigInt("100"),
+							TakingAmount:         uint256.MustFromDecimal("300"),
+							MakingAmount:         uint256.MustFromDecimal("300"),
+							FeeConfig:            uint256.MustFromDecimal("100"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -236,11 +236,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("992000"),
-							MakingAmount:         parseBigInt("1000000"),
+							TakingAmount:         uint256.MustFromDecimal("992000"),
+							MakingAmount:         uint256.MustFromDecimal("1000000"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -261,11 +261,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("1010000"),
-							MakingAmount:         parseBigInt("1000000"),
+							TakingAmount:         uint256.MustFromDecimal("1010000"),
+							MakingAmount:         uint256.MustFromDecimal("1000000"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -398,11 +398,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("200"),
-							MakingAmount:         parseBigInt("400"),
+							TakingAmount:         uint256.MustFromDecimal("200"),
+							MakingAmount:         uint256.MustFromDecimal("400"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 100,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -423,11 +423,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("300"),
-							MakingAmount:         parseBigInt("300"),
+							TakingAmount:         uint256.MustFromDecimal("300"),
+							MakingAmount:         uint256.MustFromDecimal("300"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -560,11 +560,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("700"),
-							MakingAmount:         parseBigInt("1400"),
+							TakingAmount:         uint256.MustFromDecimal("700"),
+							MakingAmount:         uint256.MustFromDecimal("1400"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -585,11 +585,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("240"),
-							MakingAmount:         parseBigInt("250"),
+							TakingAmount:         uint256.MustFromDecimal("240"),
+							MakingAmount:         uint256.MustFromDecimal("250"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -610,11 +610,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("200"),
-							MakingAmount:         parseBigInt("300"),
+							TakingAmount:         uint256.MustFromDecimal("200"),
+							MakingAmount:         uint256.MustFromDecimal("300"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -635,11 +635,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("100"),
-							MakingAmount:         parseBigInt("100"),
+							TakingAmount:         uint256.MustFromDecimal("100"),
+							MakingAmount:         uint256.MustFromDecimal("100"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -800,11 +800,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("992000"),
-							MakingAmount:         parseBigInt("1000000"),
+							TakingAmount:         uint256.MustFromDecimal("992000"),
+							MakingAmount:         uint256.MustFromDecimal("1000000"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -825,11 +825,11 @@ func TestPool_CalcAmountOut(t *testing.T) {
 							Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 							AllowedSenders:       "0x0000000000000000000000000000000000000000",
-							TakingAmount:         parseBigInt("1010000"),
-							MakingAmount:         parseBigInt("1000000"),
+							TakingAmount:         uint256.MustFromDecimal("1010000"),
+							MakingAmount:         uint256.MustFromDecimal("1000000"),
 							FeeRecipient:         "0x0000000000000000000000000000000000000000",
-							FilledMakingAmount:   parseBigInt("0"),
-							FilledTakingAmount:   parseBigInt("0"),
+							FilledMakingAmount:   uint256.MustFromDecimal("0"),
+							FilledTakingAmount:   uint256.MustFromDecimal("0"),
 							MakerTokenFeePercent: 0,
 							MakerAssetData:       "",
 							TakerAssetData:       "",
@@ -862,9 +862,9 @@ func TestPool_CalcAmountOut(t *testing.T) {
 			p, err := NewPoolSimulator(tt.poolEntity)
 			assert.Equal(t, nil, err)
 			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit())))
+				limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit()))
 				return p.CalcAmountOut(
-					pool.CalcAmountOutParams{
+					amountOutParams{
 						TokenAmountIn: tt.args.tokenAmountIn,
 						TokenOut:      tt.args.tokenOut,
 						Limit:         limit,
@@ -942,10 +942,10 @@ func TestPool_CalcAmountOut_v2(t *testing.T) {
 			BuyOrders: lo.Map(orders, func(o testorder, _ int) *order {
 				return &order{
 					ID:                    o.id,
-					MakingAmount:          bignumber.NewBig10(o.makingAmount),
-					TakingAmount:          bignumber.NewBig10(o.takingAmount),
-					AvailableMakingAmount: bignumber.NewBig10(o.avaiMakingAmount),
-					MakerBalanceAllowance: bignumber.NewBig10("100000000000000000000"),
+					MakingAmount:          big256.New(o.makingAmount),
+					TakingAmount:          big256.New(o.takingAmount),
+					AvailableMakingAmount: big256.New(o.avaiMakingAmount),
+					MakerBalanceAllowance: big256.New("100000000000000000000"),
 				}
 			}),
 		}
@@ -963,8 +963,8 @@ func TestPool_CalcAmountOut_v2(t *testing.T) {
 
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
-			limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
-			res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
+			limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit()))
+			res, err := sims[tc.pool].CalcAmountOut(amountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "A",
 					Amount: bignumber.NewBig10(tc.amountIn),
@@ -1046,12 +1046,12 @@ func TestPool_UpdateBalance(t *testing.T) {
 				BuyOrders: lo.Map(orders, func(o testorder, _ int) *order {
 					return &order{
 						ID:                    o.id,
-						MakingAmount:          bignumber.NewBig10(o.makingAmount),
-						TakingAmount:          bignumber.NewBig10(o.takingAmount),
-						AvailableMakingAmount: bignumber.NewBig10(o.avaiMakingAmount),
-						MakerBalanceAllowance: bignumber.NewBig10("100000000000000000000"),
-						FilledMakingAmount:    big.NewInt(0),
-						FilledTakingAmount:    big.NewInt(0),
+						MakingAmount:          big256.New(o.makingAmount),
+						TakingAmount:          big256.New(o.takingAmount),
+						AvailableMakingAmount: big256.New(o.avaiMakingAmount),
+						MakerBalanceAllowance: big256.New("100000000000000000000"),
+						FilledMakingAmount:    uint256.NewInt(0),
+						FilledTakingAmount:    uint256.NewInt(0),
 					}
 				}),
 			}
@@ -1074,13 +1074,13 @@ func TestPool_UpdateBalance(t *testing.T) {
 		for i, swap := range tc.swaps {
 			t.Run(fmt.Sprintf("%v swap %d", tc.name, i), func(t *testing.T) {
 				cloned := sims[tc.pool].CloneState()
-				calcAmountOutParams := pool.CalcAmountOutParams{
+				calcAmountOutParams := amountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "A",
 						Amount: bignumber.NewBig10(swap.amountIn),
 					},
 					TokenOut: "B",
-					Limit:    pool.AsSwapLimitBig(limit),
+					Limit:    limit,
 				}
 				res, err := sims[tc.pool].CalcAmountOut(calcAmountOutParams)
 
@@ -1093,7 +1093,7 @@ func TestPool_UpdateBalance(t *testing.T) {
 
 				assert.Equal(t, swap.expAmountOut, res.TokenAmountOut.Amount.String())
 
-				clonedRes, err := pool.DefaultCalcAmtOut(context.Background(), cloned, calcAmountOutParams.TokenAmountIn, calcAmountOutParams.TokenOut, limit)
+				clonedRes, err := cloned.(*PoolSimulator).CalcAmountOut(calcAmountOutParams)
 				require.Nil(t, err)
 				assert.Equal(t, res.TokenAmountOut, clonedRes.TokenAmountOut)
 
@@ -1110,7 +1110,7 @@ func TestPool_UpdateBalance(t *testing.T) {
 				assert.Equal(t, swap.expOrderIds, oid, oinfo)
 				fmt.Println(oinfo)
 
-				sims[tc.pool].UpdateBalance(pool.UpdateBalanceParams{
+				sims[tc.pool].UpdateBalance(updateParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "A",
 						Amount: bignumber.NewBig10(swap.amountIn),
@@ -1118,10 +1118,10 @@ func TestPool_UpdateBalance(t *testing.T) {
 					TokenAmountOut: *res.TokenAmountOut,
 					Fee:            *res.Fee,
 					SwapInfo:       res.SwapInfo,
-					SwapLimitBig:   pool.AsSwapLimitBig(limit),
+					SwapLimitBig:   limit,
 				})
 
-				clonedRes, err = pool.DefaultCalcAmtOut(context.Background(), cloned, calcAmountOutParams.TokenAmountIn, calcAmountOutParams.TokenOut, limit)
+				clonedRes, err = cloned.(*PoolSimulator).CalcAmountOut(calcAmountOutParams)
 				require.Nil(t, err)
 				assert.Equal(t, res.TokenAmountOut, clonedRes.TokenAmountOut)
 			})
@@ -1205,12 +1205,12 @@ func TestPool_Inventory(t *testing.T) {
 						Maker:                 o.maker,
 						MakerAsset:            "B",
 						TakerAsset:            "A",
-						MakingAmount:          bignumber.NewBig10(o.makingAmount),
-						TakingAmount:          bignumber.NewBig10(o.takingAmount),
-						AvailableMakingAmount: bignumber.NewBig10(o.avaiMakingAmount),
-						MakerBalanceAllowance: makerBalances[o.maker],
-						FilledMakingAmount:    big.NewInt(0),
-						FilledTakingAmount:    big.NewInt(0),
+						MakingAmount:          big256.New(o.makingAmount),
+						TakingAmount:          big256.New(o.takingAmount),
+						AvailableMakingAmount: big256.New(o.avaiMakingAmount),
+						MakerBalanceAllowance: uint256.MustFromBig(makerBalances[o.maker]),
+						FilledMakingAmount:    uint256.NewInt(0),
+						FilledTakingAmount:    uint256.NewInt(0),
 					}
 				}),
 			}
@@ -1224,17 +1224,17 @@ func TestPool_Inventory(t *testing.T) {
 			p, err := NewPoolSimulator(poolEnt)
 			require.Nil(t, err)
 			// fake spent balance
-			p.allMakersBalanceAllowance = makerAssetBalance
+			p.allMakersBalanceAllowance = swaplimit.ToU256Balances(makerAssetBalance)
 			return p
 		})
 	}
 
 	for _, tc := range testcases {
 		resetSim()
-		limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
+		limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit()))
 		for i, swap := range tc.swaps {
 			t.Run(fmt.Sprintf("%v swap %d", tc.name, i), func(t *testing.T) {
-				res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := sims[tc.pool].CalcAmountOut(amountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "A",
 						Amount: bignumber.NewBig10(swap.amountIn),
@@ -1265,7 +1265,7 @@ func TestPool_Inventory(t *testing.T) {
 				assert.Equal(t, swap.expOrderIds, oid, oinfo)
 				fmt.Println(oinfo)
 
-				sims[tc.pool].UpdateBalance(pool.UpdateBalanceParams{
+				sims[tc.pool].UpdateBalance(updateParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "A",
 						Amount: bignumber.NewBig10(swap.amountIn),
@@ -1334,10 +1334,10 @@ func TestPool_CalcAmountOut_TakerAssetFee(t *testing.T) {
 			BuyOrders: lo.Map(orders, func(o testorder, _ int) *order {
 				return &order{
 					ID:                    o.id,
-					MakingAmount:          bignumber.NewBig10(o.makingAmount),
-					TakingAmount:          bignumber.NewBig10(o.takingAmount),
-					AvailableMakingAmount: bignumber.NewBig10(o.makingAmount),
-					MakerBalanceAllowance: bignumber.NewBig10("100000000000000000000"),
+					MakingAmount:          big256.New(o.makingAmount),
+					TakingAmount:          big256.New(o.takingAmount),
+					AvailableMakingAmount: big256.New(o.makingAmount),
+					MakerBalanceAllowance: big256.New("100000000000000000000"),
 					MakerTokenFeePercent:  o.feePct,
 					IsTakerAssetFee:       o.IsTakerAssetFee,
 				}
@@ -1357,8 +1357,8 @@ func TestPool_CalcAmountOut_TakerAssetFee(t *testing.T) {
 
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
-			limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
-			res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
+			limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit()))
+			res, err := sims[tc.pool].CalcAmountOut(amountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "A",
 					Amount: bignumber.NewBig10(tc.amountIn),
@@ -1400,37 +1400,37 @@ func TestPool_FilterAllowedSenders(t *testing.T) {
 				ID:             1,
 				AllowedSenders: "0x0000000000000000000000000000000000000000",
 				MakerAsset:     "A", TakerAsset: "B",
-				MakingAmount:          parseBigInt("1"),
-				TakingAmount:          parseBigInt("1"),
-				AvailableMakingAmount: parseBigInt("100"),
-				MakerBalanceAllowance: parseBigInt("100000000000000000000"),
+				MakingAmount:          uint256.MustFromDecimal("1"),
+				TakingAmount:          uint256.MustFromDecimal("1"),
+				AvailableMakingAmount: uint256.MustFromDecimal("100"),
+				MakerBalanceAllowance: uint256.MustFromDecimal("100000000000000000000"),
 			},
 			{
 				ID:             2,
 				AllowedSenders: "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67",
 				MakerAsset:     "A", TakerAsset: "B",
-				MakingAmount:          parseBigInt("1"),
-				TakingAmount:          parseBigInt("1"),
-				AvailableMakingAmount: parseBigInt("100"),
-				MakerBalanceAllowance: parseBigInt("100000000000000000000"),
+				MakingAmount:          uint256.MustFromDecimal("1"),
+				TakingAmount:          uint256.MustFromDecimal("1"),
+				AvailableMakingAmount: uint256.MustFromDecimal("100"),
+				MakerBalanceAllowance: uint256.MustFromDecimal("100000000000000000000"),
 			},
 			{
 				ID:             3,
 				AllowedSenders: "0xf081470f5c6fbccf48cc4e5b82dd926409dcdd67",
 				MakerAsset:     "A", TakerAsset: "B",
-				MakingAmount:          parseBigInt("1"),
-				TakingAmount:          parseBigInt("1"),
-				AvailableMakingAmount: parseBigInt("100"),
-				MakerBalanceAllowance: parseBigInt("100000000000000000000"),
+				MakingAmount:          uint256.MustFromDecimal("1"),
+				TakingAmount:          uint256.MustFromDecimal("1"),
+				AvailableMakingAmount: uint256.MustFromDecimal("100"),
+				MakerBalanceAllowance: uint256.MustFromDecimal("100000000000000000000"),
 			},
 			{
 				ID:             4,
 				AllowedSenders: "0x11ddD59C33c73C44733b4123a86Ea5ce57F6e854",
 				MakerAsset:     "A", TakerAsset: "B",
-				MakingAmount:          parseBigInt("1"),
-				TakingAmount:          parseBigInt("1"),
-				AvailableMakingAmount: parseBigInt("100"),
-				MakerBalanceAllowance: parseBigInt("100000000000000000000"),
+				MakingAmount:          uint256.MustFromDecimal("1"),
+				TakingAmount:          uint256.MustFromDecimal("1"),
+				AvailableMakingAmount: uint256.MustFromDecimal("100"),
+				MakerBalanceAllowance: uint256.MustFromDecimal("100000000000000000000"),
 			},
 		},
 	}
@@ -1446,7 +1446,7 @@ func TestPool_FilterAllowedSenders(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Use all orders if we don't pass swapLimit
-	res, _ := p.CalcAmountOut(pool.CalcAmountOutParams{
+	res, _ := p.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "A",
 			Amount: parseBigInt("400"),
@@ -1459,23 +1459,23 @@ func TestPool_FilterAllowedSenders(t *testing.T) {
 
 	// Use the first 3 orders when filter allowedSenders
 	// Use all orders if we don't pass swapLimit
-	_, err = p.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = p.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "A",
 			Amount: parseBigInt("400"),
 		},
 		TokenOut: "B",
-		Limit:    pool.AsSwapLimitBig(swaplimit.NewInventoryWithAllowedSenders("", swaplimit.ToU256Balances(p.CalculateLimit()), "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67")),
+		Limit:    swaplimit.NewInventoryWithAllowedSenders("", swaplimit.ToU256Balances(p.CalculateLimit()), "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67"),
 	})
 	assert.Equal(t, ErrCannotFulfillAmountIn, err)
 
-	res, _ = p.CalcAmountOut(pool.CalcAmountOutParams{
+	res, _ = p.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "A",
 			Amount: parseBigInt("300"),
 		},
 		TokenOut: "B",
-		Limit:    pool.AsSwapLimitBig(swaplimit.NewInventoryWithAllowedSenders("", swaplimit.ToU256Balances(p.CalculateLimit()), "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67")),
+		Limit:    swaplimit.NewInventoryWithAllowedSenders("", swaplimit.ToU256Balances(p.CalculateLimit()), "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67"),
 	})
 	assert.Equal(t, "300", res.TokenAmountOut.Amount.String())
 }
@@ -1531,10 +1531,10 @@ func TestPool_CalcAmtOut_MatchesCalcAmountOut(t *testing.T) {
 		extra := Extra{BuyOrders: lo.Map(orders, func(o testorder, _ int) *order {
 			return &order{
 				ID:                    o.id,
-				MakingAmount:          bignumber.NewBig10(o.makingAmount),
-				TakingAmount:          bignumber.NewBig10(o.takingAmount),
-				AvailableMakingAmount: bignumber.NewBig10(o.makingAmount),
-				MakerBalanceAllowance: bignumber.NewBig10("100000000000000000000000000000000000000000"),
+				MakingAmount:          big256.New(o.makingAmount),
+				TakingAmount:          big256.New(o.takingAmount),
+				AvailableMakingAmount: big256.New(o.makingAmount),
+				MakerBalanceAllowance: big256.New("100000000000000000000000000000000000000000"),
 				MakerTokenFeePercent:  o.feePct,
 				IsTakerAssetFee:       o.isTakerAssetFee,
 			}
@@ -1560,10 +1560,10 @@ func TestPool_CalcAmtOut_MatchesCalcAmountOut(t *testing.T) {
 						limit = swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit()))
 					}
 					amtIn := bignumber.NewBig10(amt)
-					want, wantErr := p.CalcAmountOut(pool.CalcAmountOutParams{
+					want, wantErr := p.CalcAmountOut(amountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amtIn},
 						TokenOut:      tokenOut,
-						Limit:         pool.AsSwapLimitBig(limit),
+						Limit:         limit,
 					})
 					var amtIn256 uint256.Int
 					require.False(t, amtIn256.SetFromBig(amtIn))
@@ -1599,12 +1599,12 @@ func newSimWithBuyOrders(t testing.TB, n int) *PoolSimulator {
 			Maker:                 fmt.Sprintf("maker%d", i),
 			MakerAsset:            "B",
 			TakerAsset:            "A",
-			MakingAmount:          big.NewInt(100),
-			TakingAmount:          big.NewInt(int64(1000 * (i + 1))),
-			AvailableMakingAmount: big.NewInt(100),
-			MakerBalanceAllowance: big.NewInt(1e18),
-			FilledMakingAmount:    big.NewInt(0),
-			FilledTakingAmount:    big.NewInt(0),
+			MakingAmount:          uint256.NewInt(100),
+			TakingAmount:          uint256.NewInt(uint64(1000 * (i + 1))),
+			AvailableMakingAmount: uint256.NewInt(100),
+			MakerBalanceAllowance: uint256.NewInt(1e18),
+			FilledMakingAmount:    uint256.NewInt(0),
+			FilledTakingAmount:    uint256.NewInt(0),
 		}
 	}
 	extra, err := json.Marshal(Extra{BuyOrders: orders})
@@ -1626,12 +1626,13 @@ func newSimWithBuyOrders(t testing.TB, n int) *PoolSimulator {
 func TestPool_CloneState(t *testing.T) {
 	t.Parallel()
 	sim := newSimWithBuyOrders(t, 3)
-	params := pool.CalcAmountOutParams{
+	params := amountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
 		TokenOut:      "B",
 		Limit:         NewInventory(sim.CalculateLimit()),
 	}
-	testutil.TestCloneState(t, sim, params, swapLimitFromBig(params.Limit))
+	testutil.TestCloneStateIPoolSim(t, sim, pool.CalcAmtOutParams{TokenAmountIn: toAmt(params.TokenAmountIn),
+		TokenOut: params.TokenOut, Limit: params.Limit})
 }
 
 // Clones share the original's orders, so clones swapping on several goroutines may only read them:
@@ -1640,8 +1641,8 @@ func TestPool_CloneStateConcurrent(t *testing.T) {
 	t.Parallel()
 	orig := newSimWithBuyOrders(t, 3)
 	// A fresh inventory per swap: goroutines must not share or drain one.
-	params := func() pool.CalcAmountOutParams {
-		return pool.CalcAmountOutParams{
+	params := func() amountOutParams {
+		return amountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
 			TokenOut:      "B",
 			Limit:         NewInventory(orig.CalculateLimit()),
@@ -1655,7 +1656,17 @@ func TestPool_CloneStateConcurrent(t *testing.T) {
 		wg.Go(func() {
 			for range 50 {
 				// The second swap fills an order the first one has already copied.
-				testutil.SwapOp(params(), params())(t, orig.CloneState())
+				clone := orig.CloneState().(*PoolSimulator)
+				for range 2 {
+					p := params()
+					res, err := clone.CalcAmountOut(p)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					clone.UpdateBalance(updateParams{TokenAmountIn: p.TokenAmountIn,
+						TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo, SwapLimitBig: p.Limit})
+				}
 			}
 		})
 	}
@@ -1686,4 +1697,19 @@ func BenchmarkPool_CloneState(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Extra stored before the uint256 port holds amounts as bare JSON numbers; it must still load, above 2^255 too.
+func TestExtra_ReadsBigIntFormat(t *testing.T) {
+	t.Parallel()
+	const max = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(`{"BuyOrders":[{"id":1,"makingAmount":`+max+`,"takingAmount":"5",
+		"feeConfig":null,"availableMakingAmount":7}]}`), &extra))
+	o := extra.BuyOrders[0]
+	assert.Equal(t, max, o.MakingAmount.Dec())
+	assert.Equal(t, "5", o.TakingAmount.Dec())
+	assert.Equal(t, "7", o.AvailableMakingAmount.Dec())
+	assert.Nil(t, o.FeeConfig)
+	assert.Nil(t, o.MakerBalanceAllowance)
 }

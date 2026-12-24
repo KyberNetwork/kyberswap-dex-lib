@@ -94,11 +94,11 @@ type FilledOrderInfo struct {
 	// Some extra fields compared to Order
 
 	// FilledMakingAmount is the amount of maker asset that has been filled
-	// But keep in mind that this is just the amount that has been filled after ONE CalcAmountOut call, not the total amount that has been filled in this order
+	// But keep in mind that this is just the amount that has been filled after ONE CalcAmtOut call, not the total amount that has been filled in this order
 	FilledMakingAmount *uint256.Int `json:"filledMakingAmount"`
 
 	// FilledTakingAmount is the amount of taker asset that has been filled
-	// But keep in mind that this is just the amount that has been filled after ONE CalcAmountOut call, not the total amount that has been filled in this order
+	// But keep in mind that this is just the amount that has been filled after ONE CalcAmtOut call, not the total amount that has been filled in this order
 	FilledTakingAmount *uint256.Int `json:"filledTakingAmount"`
 
 	IsBackup bool `json:"isBackup"`
@@ -118,6 +118,7 @@ func (o *Order) GetTakerAsset() string {
 	return o.TakerAsset
 }
 
+// The big.Int accessors serve order sorting and filtering in services outside this library.
 func (o *Order) GetMakingAmount() *big.Int {
 	return o.MakingAmount.ToBig()
 }
@@ -185,12 +186,7 @@ func (o *Order) CalcTakingAmount(
 		return takingAmount, nil
 	}
 
-	return uint256.MustFromBig(
-		o.FeeTakerExtension.GetTakingAmount(
-			taker,
-			takingAmount.ToBig(),
-		),
-	), nil
+	return o.FeeTakerExtension.GetTakingAmount(taker, takingAmount), nil
 }
 
 func (o *Order) CalcMakingAmount(
@@ -217,12 +213,7 @@ func (o *Order) CalcMakingAmount(
 		return makingAmount, nil
 	}
 
-	return uint256.MustFromBig(
-		o.FeeTakerExtension.GetMakingAmount(
-			taker,
-			makingAmount.ToBig(),
-		),
-	), nil
+	return o.FeeTakerExtension.GetMakingAmount(taker, makingAmount), nil
 }
 
 func (o *Order) GetOrderHash() string {

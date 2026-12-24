@@ -1,7 +1,7 @@
 package deepstateob
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 )
@@ -56,17 +56,17 @@ type TreeRPC struct {
 
 // LensSideRPC mirrors DeepstateBookLens.Side.
 type LensSideRPC struct {
-	Ticks      []int32    `abi:"ticks"`
-	Quantities []*big.Int `abi:"quantities"`
-	Truncated  bool       `abi:"truncated"`
+	Ticks      []int32        `abi:"ticks"`
+	Quantities []*uint256.Int `abi:"quantities"`
+	Truncated  bool           `abi:"truncated"`
 }
 
 // LensBookRPC mirrors DeepstateBookLens.Book -- the single struct returned
 // by getBook(token0,token1,maxNodes), collapsing feeConfig/poolEpoch/roots/
 // both BFS walks into one eth_call.
 type LensBookRPC struct {
-	Epoch  *big.Int    `abi:"epoch"`
-	FeeBps uint16      `abi:"feeBps"`
-	Bid    LensSideRPC `abi:"bid"`
-	Ask    LensSideRPC `abi:"ask"`
+	Epoch  *uint256.Int `abi:"epoch"`
+	FeeBps uint16       `abi:"feeBps"`
+	Bid    LensSideRPC  `abi:"bid"`
+	Ask    LensSideRPC  `abi:"ask"`
 }

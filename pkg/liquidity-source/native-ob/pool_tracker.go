@@ -65,7 +65,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 		}
 	}
 
-	var config *big.Int
+	var config *uint256.Int
 	resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI: oloABI, Target: staticExtra.Core, Method: "configOf", Params: []any{staticExtra.MarketID},
 	}, []any{&config}).TryBlockAndAggregate()
@@ -109,7 +109,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 			return p, err
 		}
 	}
-	state.Config = uint256.MustFromBig(config)
+	state.Config = config
 	extra, err := json.Marshal(state)
 	if err != nil {
 		return p, err
@@ -243,14 +243,14 @@ func sortedKeys(keys map[orderKey]uint64) []orderKey {
 	})
 }
 
-func (t *PoolTracker) readOrders(ctx context.Context, core string, config *big.Int, keys map[orderKey]uint64,
+func (t *PoolTracker) readOrders(ctx context.Context, core string, config *uint256.Int, keys map[orderKey]uint64,
 	block *big.Int) ([2][]Order, map[orderKey]common.Address, error) {
 	var orders [2][]Order
 	// the owners of the pool orders with unclaimed fills
 	filled := make(map[orderKey]common.Address)
 	for chunk := range slices.Chunk(sortedKeys(keys), callBatch) {
-		words := make([]*big.Int, len(chunk))
-		batches := make([]struct{ Word, Set *big.Int }, len(chunk))
+		words := make([]*uint256.Int, len(chunk))
+		batches := make([]struct{ Word, Set *uint256.Int }, len(chunk))
 		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
 		for i, key := range chunk {
 			if key.maker == (common.Address{}) {
@@ -266,13 +266,13 @@ func (t *PoolTracker) readOrders(ctx context.Context, core string, config *big.I
 		}
 		for i, key := range chunk {
 			if key.maker == (common.Address{}) {
-				word := uint256.MustFromBig(words[i])
+				word := words[i]
 				if bits(word, wordFilled)&unitsMask != 0 {
 					filled[key] = ownerOf(word)
 				}
 				addPoolOrder(&orders, key.pos, word)
 			} else {
-				addBatchOrders(&orders, key.maker, key.slot, uint256.MustFromBig(batches[i].Word))
+				addBatchOrders(&orders, key.maker, key.slot, batches[i].Word)
 			}
 		}
 	}

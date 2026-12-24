@@ -56,7 +56,7 @@ func TestCalcAmountOut_WXTZ_USDC(t *testing.T) {
 	sim := mustNewSim(t, wxtzUsdcPoolJSON)
 
 	// token0=WXTZ, token1=USDC
-	testutil.TestCalcAmountOut(t, sim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: sim}, map[int]map[int]map[string]string{
 		0: {1: {
 			// sell 0.1 WXTZ (1 share at bid 21769): gross=21769, fee=ceil(21769*0.0002)=5, net=21764
 			"100000000000000000": "21764",
@@ -77,7 +77,7 @@ func TestCalcAmountOut_WXTZ_USDC(t *testing.T) {
 
 func TestCalcAmountIn_WXTZ_USDC(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, mustNewSim(t, wxtzUsdcPoolJSON))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: mustNewSim(t, wxtzUsdcPoolJSON)})
 }
 
 // WXTZ/WETH: sfX=1e12 (1e-6 WXTZ/share), sfY=100 (100 wei WETH/share), fee=0.0003
@@ -87,7 +87,7 @@ func TestCalcAmountOut_WXTZ_WETH(t *testing.T) {
 	sim := mustNewSim(t, wxtzWethPoolJSON)
 
 	// token0=WXTZ, token1=WETH
-	testutil.TestCalcAmountOut(t, sim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: sim}, map[int]map[int]map[string]string{
 		0: {1: {
 			// sell 1 WXTZ = 1e18 wei → 1e6 shares at bid 1376000
 			// gross = 1e6 * 1376000 = 1376000000000 scaled Y, * sfY=100 → 137600000000000 wei WETH
@@ -111,5 +111,5 @@ func TestCalcAmountOut_WXTZ_WETH(t *testing.T) {
 
 func TestCalcAmountIn_WXTZ_WETH(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, mustNewSim(t, wxtzWethPoolJSON))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: mustNewSim(t, wxtzWethPoolJSON)})
 }

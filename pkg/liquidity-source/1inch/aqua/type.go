@@ -53,7 +53,7 @@ type PoolMeta struct {
 	Data            string `json:"data"`
 }
 
-// SwapInfo is the result of CalcAmountOut that UpdateBalance consumes.
+// SwapInfo is the result of CalcAmtOut that UpdateState consumes.
 type SwapInfo struct {
 	AmountIn     uint256.Int `json:"amountIn"`
 	AmountOut    uint256.Int `json:"amountOut"`

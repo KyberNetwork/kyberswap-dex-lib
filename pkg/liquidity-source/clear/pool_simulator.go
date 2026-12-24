@@ -1,21 +1,18 @@
 package clear
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra Extra
 }
 
@@ -29,32 +26,19 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
-	// Parse reserves from entity
-	reserves := make([]*big.Int, len(entityPool.Tokens))
-	for i, r := range entityPool.Reserves {
-		reserve, ok := new(big.Int).SetString(r, 10)
-		if !ok {
-			reserve = big.NewInt(0)
-		}
-		reserves[i] = reserve
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
-
-	info := pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      lo.Map(entityPool.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address }),
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
-	}
+	sim.Info.Address = strings.ToLower(entityPool.Address)
 
 	return &PoolSimulator{
-		Info:  info,
+		Sim:   sim,
 		extra: extra,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	// Validate tokens
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenAmountIn.Token), p.GetTokenIndex(tokenOut)
@@ -62,7 +46,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidToken
 	} else if len(p.Info.Tokens) != len(p.extra.IOUs) {
 		return nil, ErrInvalidIOUToken
-	} else if tokenAmountIn.Amount == nil || tokenAmountIn.Amount.Sign() <= 0 {
+	} else if tokenAmountIn.Amount.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -72,14 +56,13 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	// Estimate output based on cached reserves ratio
 	// This is an approximation - actual output comes from previewSwap
-	amountOut := p.estimateAmountOut(tokenInIndex, tokenOutIndex, tokenAmountIn.Amount)
-	if amountOut == nil || amountOut.Cmp(p.GetReserves()[tokenOutIndex]) > 0 {
+	amountOut := p.estimateAmountOut(tokenInIndex, tokenOutIndex, &tokenAmountIn.Amount)
+	if amountOut == nil || amountOut.Gt(&p.Info.Reserves[tokenOutIndex]) {
 		return nil, ErrInvalidAmountOut
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: bignumber.ZeroBI}, // Clear handles fees internally
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		SwapInfo: SwapInfo{
 			SwapAddress: p.extra.SwapAddress,
 			IOU:         p.extra.IOUs[tokenOutIndex],
@@ -90,32 +73,35 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 // estimateAmountOut estimates the output amount based on cached data
 // For Clear protocol, this is an approximation since actual pricing requires RPC
-func (p *PoolSimulator) estimateAmountOut(tokenInIndex, tokenOutIndex int, amountIn *big.Int) *big.Int {
+func (p *PoolSimulator) estimateAmountOut(tokenInIndex, tokenOutIndex int, amountIn *uint256.Int) *uint256.Int {
 	if p.extra.Rates == nil {
 		return nil
 	}
 	rate := p.extra.Rates[tokenInIndex][tokenOutIndex]
-	if rate[1] == nil || rate[1].Sign() == 0 {
+	if rate[1] == nil || rate[1].IsZero() {
 		return nil
 	}
 
 	// Simple ratio calculation: amountOut = amountIn * reserveOut / reserveIn
-	amtIn := uint256.MustFromBig(amountIn)
-	amtOut, _ := amtIn.MulDivOverflow(amtIn, rate[1], rate[0])
-	return amtOut.ToBig()
+	amtOut, _ := new(uint256.Int).MulDivOverflow(amountIn, rate[1], rate[0])
+	return amtOut
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenAmtIn, tokenAmtOut := params.TokenAmountIn, params.TokenAmountOut
 	inIndex, outIndex := p.GetTokenIndex(tokenAmtIn.Token), p.GetTokenIndex(tokenAmtOut.Token)
-	p.Info.Reserves = slices.Clone(p.Info.Reserves)
-	p.Info.Reserves[inIndex] = new(big.Int).Add(p.Info.Reserves[inIndex], tokenAmtIn.Amount)
-	p.Info.Reserves[outIndex] = new(big.Int).Sub(p.Info.Reserves[outIndex], tokenAmtOut.Amount)
+	p.Info.Reserves[inIndex].Add(&p.Info.Reserves[inIndex], &tokenAmtIn.Amount)
+	// CalcAmtOut rejects an output above the reserve; a larger one leaves the reserve empty.
+	reserveOut := &p.Info.Reserves[outIndex]
+	if _, underflow := reserveOut.SubOverflow(reserveOut, &tokenAmtOut.Amount); underflow {
+		reserveOut.Clear()
+	}
 }
 
 func (p *PoolSimulator) GetMetaInfo(_, _ string) any {

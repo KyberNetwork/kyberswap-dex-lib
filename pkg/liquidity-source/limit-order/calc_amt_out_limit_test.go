@@ -12,7 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // A maker's balance in the limit caps what that maker fills. Native CalcAmtOut must match the legacy
@@ -29,10 +29,10 @@ func TestPool_CalcAmtOut_BindingMakerBalance(t *testing.T) {
 			Maker:                 makerAddr,
 			MakerAsset:            "B",
 			TakerAsset:            "A",
-			MakingAmount:          bignumber.NewBig10("10000000000"),
-			TakingAmount:          bignumber.NewBig10("10000000000"),
-			AvailableMakingAmount: bignumber.NewBig10("10000000000"),
-			MakerBalanceAllowance: bignumber.NewBig10("10000000000"),
+			MakingAmount:          big256.New("10000000000"),
+			TakingAmount:          big256.New("10000000000"),
+			AvailableMakingAmount: big256.New("10000000000"),
+			MakerBalanceAllowance: big256.New("10000000000"),
 		}
 	}
 	sExtra, err := json.Marshal(Extra{BuyOrders: []*order{newOrder(1001, maker), newOrder(1002, other)}})
@@ -58,10 +58,10 @@ func TestPool_CalcAmtOut_BindingMakerBalance(t *testing.T) {
 			Limit:         limit,
 		})
 		require.NoError(t, err)
-		legacy, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+		legacy, err := p.CalcAmountOut(amountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: "A", Amount: amountIn.ToBig()},
 			TokenOut:      "B",
-			Limit:         pool.AsSwapLimitBig(limit),
+			Limit:         limit,
 		})
 		require.NoError(t, err)
 		return native, legacy

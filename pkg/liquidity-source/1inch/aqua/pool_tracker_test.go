@@ -506,13 +506,12 @@ func TestTrackerMalformedValues(t *testing.T) {
 		all[i] = true
 	}
 	tp.rawAt = [2]int{0, 3}
-	w0, w1 := &walletRead{balanceAt: 1, balance: big.NewInt(1), allowance: big.NewInt(1)}, &walletRead{balanceAt: 4, balance: big.NewInt(1), allowance: big.NewInt(1)}
+	w0, w1 := &walletRead{balanceAt: 1, balance: uint256.NewInt(1), allowance: uint256.NewInt(1)}, &walletRead{balanceAt: 4, balance: uint256.NewInt(1), allowance: uint256.NewInt(1)}
 	tp.wallet = [2]*walletRead{w0, w1}
-	big248 := new(big.Int).Lsh(big.NewInt(1), 248)
+	big248 := new(uint256.Int).Lsh(uint256.NewInt(1), 248)
 	for name, raw := range map[string][2]rawBalancesOutput{
-		"balance above uint248": {{Balance: big248, TokensCount: big.NewInt(2)}, {Balance: big.NewInt(1), TokensCount: big.NewInt(2)}},
-		"negative balance":      {{Balance: big.NewInt(-1), TokensCount: big.NewInt(2)}, {Balance: big.NewInt(1), TokensCount: big.NewInt(2)}},
-		"nil output":            {{}, {Balance: big.NewInt(1), TokensCount: big.NewInt(2)}},
+		"balance above uint248": {{Balance: big248, TokensCount: uint256.NewInt(2)}, {Balance: uint256.NewInt(1), TokensCount: uint256.NewInt(2)}},
+		"nil output":            {{}, {Balance: uint256.NewInt(1), TokensCount: uint256.NewInt(2)}},
 	} {
 		tp.raw = raw
 		p, err := tp.build(all, 9, 99, 0)
@@ -520,39 +519,39 @@ func TestTrackerMalformedValues(t *testing.T) {
 		require.Equal(t, e, p, name+": the stored pool stands")
 	}
 	// A huge tokensCount is not a count: inactive.
-	tp.raw = [2]rawBalancesOutput{{Balance: big.NewInt(1), TokensCount: new(big.Int).Lsh(big.NewInt(1), 70)}, {Balance: big.NewInt(1), TokensCount: big.NewInt(2)}}
+	tp.raw = [2]rawBalancesOutput{{Balance: uint256.NewInt(1), TokensCount: new(uint256.Int).Lsh(uint256.NewInt(1), 70)}, {Balance: uint256.NewInt(1), TokensCount: uint256.NewInt(2)}}
 	p, err := tp.build(all, 9, 99, 0)
 	require.NoError(t, err)
 	require.True(t, decodeExtra(t, p).Inactive)
 	// Docked on one token wins over a zero count on the other.
-	tp.raw = [2]rawBalancesOutput{{Balance: big.NewInt(0), TokensCount: big.NewInt(tokensCountDocked)}, {Balance: big.NewInt(0), TokensCount: big.NewInt(0)}}
+	tp.raw = [2]rawBalancesOutput{{Balance: uint256.NewInt(0), TokensCount: uint256.NewInt(tokensCountDocked)}, {Balance: uint256.NewInt(0), TokensCount: uint256.NewInt(0)}}
 	p, err = tp.build(all, 9, 99, 0)
 	require.NoError(t, err)
 	require.True(t, decodeExtra(t, p).Docked)
 
-	// Wallet values that are not uint256 fail closed for that token.
-	tp.raw = [2]rawBalancesOutput{{Balance: big.NewInt(5), TokensCount: big.NewInt(2)}, {Balance: big.NewInt(5), TokensCount: big.NewInt(2)}}
-	w0.balance = new(big.Int).Lsh(big.NewInt(1), 256)
-	w1.allowance = big.NewInt(-1)
+	// Wallet values that did not decode fail closed for that token.
+	tp.raw = [2]rawBalancesOutput{{Balance: uint256.NewInt(5), TokensCount: uint256.NewInt(2)}, {Balance: uint256.NewInt(5), TokensCount: uint256.NewInt(2)}}
+	w0.balance = nil
+	w1.allowance = nil
 	p, err = tp.build(all, 9, 99, 0)
 	require.NoError(t, err)
 	require.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves)
-	w0.balance, w1.allowance = big.NewInt(3), big.NewInt(4)
+	w0.balance, w1.allowance = uint256.NewInt(3), uint256.NewInt(4)
 	p, err = tp.build(all, 9, 99, 0)
 	require.NoError(t, err)
 	require.Equal(t, entity.PoolReserves{"1", "1"}, p.Reserves, "min(raw, balance, allowance) per token")
 	require.Equal(t, int64(99), p.Timestamp)
-	_, _, good := walletLimit(&walletRead{balanceAt: 1, balance: big.NewInt(1), allowance: big.NewInt(1)}, []bool{true, false, true})
+	_, _, good := walletLimit(&walletRead{balanceAt: 1, balance: uint256.NewInt(1), allowance: uint256.NewInt(1)}, []bool{true, false, true})
 	require.False(t, good)
 }
 
 func TestSimulatorFactory(t *testing.T) {
 	t.Parallel()
 	e := newEntity(t, poolOpts{})
-	sim, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: e})
+	sim, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: e})
 	require.NoError(t, err)
 	require.IsType(t, &PoolSimulator{}, sim)
-	_, err = pool.Factory(DexType)(pool.FactoryParams{EntityPool: entity.Pool{}})
+	_, err = pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: entity.Pool{}})
 	require.Error(t, err)
 }
 
