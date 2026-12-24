@@ -2,7 +2,8 @@ package fxdx
 
 import (
 	"context"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -33,7 +34,7 @@ func (r *FeeUtilsV2Reader) Read(ctx context.Context, vault *Vault) (*FeeUtilsV2,
 
 		boolValues    = make([]bool, 2)
 		addressValues = make([]common.Address, 2)
-		intValues     = make([]*big.Int, 3+len(vault.WhitelistedTokens))
+		intValues     = make([]*uint256.Int, 3+len(vault.WhitelistedTokens))
 
 		getStateResponse = []any{&addressValues, &intValues, &boolValues}
 	)
@@ -75,7 +76,7 @@ func (r *FeeUtilsV2Reader) Read(ctx context.Context, vault *Vault) (*FeeUtilsV2,
 		feeUtils.SwapFeeBasisPoints[tokenAddr] = intValues[index+2]
 		// getStates packs 5 + 3*n ints per token: tax, mintBurn, swap, rolloverRateFactor, n
 		// (= relativePnlLists length), then n (relativePnl, positionFee, profitFee) triples.
-		index += 5 + 3*int(intValues[index+4].Int64())
+		index += 5 + 3*int(intValues[index+4].Uint64())
 	}
 
 	return feeUtils, nil

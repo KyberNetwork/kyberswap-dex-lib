@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	gethabi "github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -154,7 +156,7 @@ func TestFeeUtilsV2ReaderMixedTierCounts(t *testing.T) {
 		"0x4200000000000000000000000000000000000042": {25, 25}, // OP
 	}
 	for token, st := range want {
-		assert.Equal(t, big.NewInt(st[0]), feeUtils.SwapFeeBasisPoints[token], "swap %s", token)
-		assert.Equal(t, big.NewInt(st[1]), feeUtils.TaxBasisPoints[token], "tax %s", token)
+		assert.Equal(t, uint256.NewInt(uint64(st[0])), feeUtils.SwapFeeBasisPoints[token], "swap %s", token)
+		assert.Equal(t, uint256.NewInt(uint64(st[1])), feeUtils.TaxBasisPoints[token], "tax %s", token)
 	}
 }
