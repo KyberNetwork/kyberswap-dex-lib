@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Ethereum pools of the saddle type, state of 2026-10-10.
@@ -74,14 +75,18 @@ func quoteOf(sim pool.IPoolSimulator, in pool.CalcAmountOutParams) (q quote) {
 	if err != nil {
 		return quote{err: err.Error()}
 	}
-	return quote{amountOut: res.TokenAmountOut.Amount.String(), fee: res.Fee.Amount.String(), gas: res.Gas}
+	fee := res.Fee.Amount
+	if info, ok := res.SwapInfo.(SwapInfo); ok {
+		fee = info.fee.ToBig()
+	}
+	return quote{amountOut: res.TokenAmountOut.Amount.String(), fee: fee.String(), gas: res.Gas}
 }
 
 // requireSameQuote: the port quotes exactly what the big.Int implementation quoted, fails where it
 // failed with the same error, and fails (instead of panicking) where it panicked.
 func requireSameQuote(t *testing.T, legacy *legacyPoolSimulator, port *PoolSimulator, in pool.CalcAmountOutParams) quote {
 	t.Helper()
-	want, got := quoteOf(legacy, in), quoteOf(port, in)
+	want, got := quoteOf(legacy, in), quoteOf(testutil.LegacySim{IPoolSim: port}, in)
 	if strings.HasPrefix(want.err, "panic:") {
 		require.NotEmpty(t, got.err, "legacy %s, port quoted %+v for %s", want.err, got, in.TokenAmountIn.Amount)
 		require.NotContains(t, got.err, "panic")
@@ -110,10 +115,10 @@ func operations(p *PoolSimulator) (ops [][3]any) {
 	for i, tokenIn := range p.Info.Tokens {
 		for j, tokenOut := range p.Info.Tokens {
 			if i != j {
-				ops = append(ops, [3]any{tokenIn, tokenOut, p.Info.Reserves[i]})
+				ops = append(ops, [3]any{tokenIn, tokenOut, p.Info.Reserves[i].ToBig()})
 			}
 		}
-		ops = append(ops, [3]any{tokenIn, p.LpToken, p.Info.Reserves[i]})
+		ops = append(ops, [3]any{tokenIn, p.LpToken, p.Info.Reserves[i].ToBig()})
 		ops = append(ops, [3]any{p.LpToken, tokenIn, p.LpSupply.ToBig()})
 	}
 	return ops
@@ -177,9 +182,12 @@ func TestEquivalence_Sequences(t *testing.T) {
 					Fee: *res.Fee, SwapInfo: pool.FeeSwapInfo{Fee: res.Fee}}
 				legacy = legacy.CloneState().(*legacyPoolSimulator)
 				legacy.UpdateBalance(update)
+				portRes, err := testutil.LegacySim{IPoolSim: port}.CalcAmountOut(in)
+				require.NoError(t, err)
+				update.SwapInfo = portRes.SwapInfo
 				port = port.CloneState().(*PoolSimulator)
-				port.UpdateBalance(update)
-				require.Equal(t, legacy.Info.Reserves, port.Info.Reserves, name)
+				testutil.LegacySim{IPoolSim: port}.UpdateBalance(update)
+				require.Equal(t, legacy.Info.Reserves, testutil.LegacySim{IPoolSim: port}.GetReserves(), name)
 				require.Equal(t, legacy.LpSupply, port.LpSupply.ToBig(), name)
 				applied++
 			}
@@ -263,7 +271,7 @@ func TestRampNotStartedFails(t *testing.T) {
 	t.Parallel()
 	port, err := NewPoolSimulator(withRamp(t, testPoolABC, "48000", "92000", 3600, 7200))
 	require.NoError(t, err)
-	_, err = port.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: port}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1e18)}, TokenOut: "B"})
 	require.ErrorIs(t, err, errRampNotStarted)
 }
@@ -285,7 +293,7 @@ func BenchmarkSaddle(b *testing.B) {
 		{"add 1k USDC", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}, TokenOut: lp}},
 		{"remove 1k LP→USDC", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: lp, Amount: new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1000))}, TokenOut: usdc}},
 	} {
-		for name, sim := range map[string]pool.IPoolSimulator{"legacy": legacy, "uint256": port} {
+		for name, sim := range map[string]pool.IPoolSimulator{"legacy": legacy, "uint256": testutil.LegacySim{IPoolSim: port}} {
 			b.Run(c.name+"/"+name, func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {

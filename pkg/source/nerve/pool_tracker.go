@@ -3,8 +3,9 @@ package nerve
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -63,8 +64,8 @@ func (d *PoolTracker) GetNewPoolState(
 	extra := Extra{
 		InitialA:           swapStorage.InitialA.String(),
 		FutureA:            swapStorage.FutureA.String(),
-		InitialATime:       swapStorage.InitialATime.Int64(),
-		FutureATime:        swapStorage.FutureATime.Int64(),
+		InitialATime:       int64(swapStorage.InitialATime.Uint64()),
+		FutureATime:        int64(swapStorage.FutureATime.Uint64()),
 		SwapFee:            swapStorage.SwapFee.String(),
 		AdminFee:           swapStorage.AdminFee.String(),
 		DefaultWithdrawFee: swapStorage.DefaultWithdrawFee.String(),
@@ -84,11 +85,11 @@ func (d *PoolTracker) GetNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	balances := make([]*big.Int, len(p.Tokens))
+	balances := make([]*uint256.Int, len(p.Tokens))
 	for i := range balances {
-		balances[i] = Zero
+		balances[i] = new(uint256.Int)
 	}
-	var totalSupply *big.Int
+	var totalSupply *uint256.Int
 
 	rpcRequest := d.ethrpcClient.NewRequest().SetContext(ctx)
 	if resp.BlockNumber != nil {
@@ -115,6 +116,10 @@ func (d *PoolTracker) GetNewPoolState(
 	if err != nil {
 		log.Errorf("failed to get reserve, err: %v", err)
 		return entity.Pool{}, err
+	}
+
+	if totalSupply == nil {
+		return entity.Pool{}, fmt.Errorf("failed to get total supply of %s", lpToken)
 	}
 
 	reserves := entity.PoolReserves{}
