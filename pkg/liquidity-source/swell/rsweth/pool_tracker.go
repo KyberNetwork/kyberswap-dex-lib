@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	gethcommon "github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -73,7 +75,7 @@ func (t *PoolTracker) getExtra(
 ) (PoolExtra, uint64, error) {
 	var (
 		paused          bool
-		rswETHToETHRate *big.Int
+		rswETHToETHRate *uint256.Int
 	)
 
 	getPoolStateRequest := t.ethrpcClient.NewRequest().SetContext(ctx)

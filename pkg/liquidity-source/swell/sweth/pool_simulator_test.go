@@ -4,6 +4,9 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/swell/common"
@@ -24,11 +27,11 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			// tx: 0x4386a5ad1eac66c76155a3facb57404e9ac4a8c4a4a397507acde2fc985db41e
 			name: "it should return correct amount",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{common.WETH, common.SWETH},
-				},
+				}},
 				paused:         false,
-				swETHToETHRate: bignumber.NewBig("1056161260917865806"),
+				swETHToETHRate: big256.New("1056161260917865806"),
 			},
 			param: poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
@@ -43,7 +46,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, err, tc.expectedError)
