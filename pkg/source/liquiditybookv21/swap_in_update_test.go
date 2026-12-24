@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestSwapInUpdatesBinsAsSwapOut: a swap quoted by the amount out leaves the bins as the same swap
@@ -18,14 +20,14 @@ import (
 // the protocol's share of its fee, and gives what went out of it, the last bin included.
 func TestSwapInUpdatesBinsAsSwapOut(t *testing.T) {
 	const active = 8388608
-	e18 := bignumber.TenPowInt(18)
+	e18 := big256.TenPow(18)
 	var bins []Bin
 	for i := uint32(5); i >= 1; i-- {
-		bins = append(bins, Bin{ID: active - i, ReserveX: new(big.Int), ReserveY: e18})
+		bins = append(bins, Bin{ID: active - i, ReserveX: new(uint256.Int), ReserveY: e18})
 	}
 	bins = append(bins, Bin{ID: active, ReserveX: e18, ReserveY: e18})
 	for i := uint32(1); i <= 5; i++ {
-		bins = append(bins, Bin{ID: active + i, ReserveX: e18, ReserveY: new(big.Int)})
+		bins = append(bins, Bin{ID: active + i, ReserveX: e18, ReserveY: new(uint256.Int)})
 	}
 	extra, err := json.Marshal(Extra{
 		RpcBlockTimestamp: 1713521596,
@@ -53,19 +55,19 @@ func TestSwapInUpdatesBinsAsSwapOut(t *testing.T) {
 			"2500000000000000000", "4999999999999999999"} {
 			byOut, byIn := newSim(), newSim()
 			x, _ := new(big.Int).SetString(amountOut, 10)
-			resIn, err := byOut.CalcAmountIn(pool.CalcAmountInParams{
+			resIn, err := testutil.LegacySim{IPoolSim: byOut}.CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: x}, TokenIn: in})
 			require.NoError(t, err)
-			resOut, err := byIn.CalcAmountOut(pool.CalcAmountOutParams{
+			resOut, err := testutil.LegacySim{IPoolSim: byIn}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: *resIn.TokenAmountIn, TokenOut: out})
 			require.NoError(t, err)
 			if resOut.TokenAmountOut.Amount.Cmp(x) != 0 {
 				continue // rounding gave the exact-in swap a little more out
 			}
 			compared++
-			byOut.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
+			testutil.LegacySim{IPoolSim: byOut}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: x}, SwapInfo: resIn.SwapInfo})
-			byIn.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
+			testutil.LegacySim{IPoolSim: byIn}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
 				TokenAmountOut: *resOut.TokenAmountOut, SwapInfo: resOut.SwapInfo})
 			assert.Equal(t, byIn.activeBinID, byOut.activeBinID, "%s out of %s", amountOut, out)
 			assert.Equal(t, byIn.bins, byOut.bins, "%s out of %s", amountOut, out)

@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
@@ -46,7 +47,8 @@ func (d *PoolFactoryDecoder) DecodePoolCreated(event types.Log) (*entity.Pool, e
 		return nil, ErrMalformedLog
 	}
 
-	poolType := event.Topics[3].Big()
+	var poolType uint256.Int
+	poolType.SetBytes32(event.Topics[3][:])
 	if !poolType.IsUint64() || poolType.Uint64() > poolTypeStable {
 		// a type this source does not know how to price
 		return nil, nil

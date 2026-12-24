@@ -95,7 +95,7 @@ func TestSingleCallSnapshotKnownZeroMetadata(t *testing.T) {
 			require.NoError(t, err)
 			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, ChainID: valueobject.ChainIDBSC})
 			require.NoError(t, err)
-			_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1000)}, TokenOut: p.Tokens[1].Address})
+			_, err = CalcOut(sim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1000)}, TokenOut: p.Tokens[1].Address})
 			if name == "zero_update" {
 				require.ErrorIs(t, err, ErrStalePool)
 				require.False(t, sim.IsStale(24))

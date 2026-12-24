@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // swapInFixture is one LBRouter exact-out swap, recorded from the chain: the pair's state at the
@@ -56,14 +57,14 @@ func TestSwapInUpdateMatchesChain(t *testing.T) {
 				in, out = out, in
 			}
 			amountOut, _ := new(big.Int).SetString(fixture.Swap.AmountOut, 10)
-			res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: amountOut},
 				TokenIn:        in,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, fixture.Swap.AmountIn, res.TokenAmountIn.Amount.String(), "the amount in")
 
-			sim.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 				TokenAmountIn:  *res.TokenAmountIn,
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: amountOut},
 				SwapInfo:       res.SwapInfo,
@@ -74,7 +75,7 @@ func TestSwapInUpdateMatchesChain(t *testing.T) {
 			more := new(big.Int).Sub(paid, amountOut)
 			want := make([]string, len(fixture.After.Bins))
 			for i, b := range fixture.After.Bins {
-				x, y := new(big.Int).Set(b.ReserveX), new(big.Int).Set(b.ReserveY)
+				x, y := b.ReserveX.ToBig(), b.ReserveY.ToBig()
 				if b.ID == fixture.After.ActiveBinID {
 					if fixture.Swap.SwapForY {
 						y.Add(y, more)

@@ -32,4 +32,5 @@ var (
 	ErrZeroReserve           = errors.New("zero reserve")
 	ErrZeroVirtualReserve    = errors.New("zero virtual reserve")
 	ErrInvalidAlpha          = errors.New("invalid alpha")
+	ErrOverflow              = errors.New("overflow")
 )

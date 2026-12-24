@@ -34,10 +34,10 @@ func snapshotSimulator(t *testing.T) (*PoolSimulator, entity.Pool) {
 	// Historical price fixture predates liquidity tracking; use ample synthetic
 	// limits so this test isolates the independently verified swap math.
 	for i := range 2 {
-		f.Extra.FloatBalance[i] = big.NewInt(0)
-		f.Extra.SwapOutWithdraw[i] = big.NewInt(1_000_000_000_000)
-		f.Extra.SwapOutBorrow[i] = big.NewInt(1_000_000_000_000)
-		f.Extra.LiquidityDebt[i] = big.NewInt(1_000_000_000_000)
+		f.Extra.FloatBalance[i] = uint256.NewInt(0)
+		f.Extra.SwapOutWithdraw[i] = uint256.NewInt(1_000_000_000_000)
+		f.Extra.SwapOutBorrow[i] = uint256.NewInt(1_000_000_000_000)
+		f.Extra.LiquidityDebt[i] = uint256.NewInt(1_000_000_000_000)
 		f.Extra.LiquidityLimits[i] = &LiquidityLimits{Allowed: [4]bool{true, true, true, true}}
 		l := f.Extra.LiquidityLimits[i]
 		l.DepositSafe = true
@@ -171,7 +171,7 @@ func TestFetchDynamicFeeFlagRejected(t *testing.T) {
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		t.Fatal(err)
 	}
-	extra.DexVariables2.SetBit(extra.DexVariables2, 141, 1)
+	extra.DexVariables2[2] |= 1 << (141 - 128)
 	b, err := json.Marshal(extra)
 	if err != nil {
 		t.Fatal(err)

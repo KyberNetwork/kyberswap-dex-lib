@@ -2,7 +2,6 @@ package cl
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -63,9 +62,12 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 	// simulator, matching the Unwrap/WrapNativeAmount pair CalcAmountOut applies below.
 	entityPool.Reserves = slices.Clone(entityPool.Reserves)
 	for i, isNative := range staticExtra.IsNative {
-		if isNative && i < len(entityPool.Reserves) {
-			if amount, ok := new(big.Int).SetString(entityPool.Reserves[i], 10); ok {
-				entityPool.Reserves[i] = valueobject.UnwrapNativeAmount(chainID, amount).String()
+		if isNative && i < len(entityPool.Reserves) && chainID == valueobject.ChainIDArc {
+			if amount, err := uint256.FromDecimal(entityPool.Reserves[i]); err == nil {
+				if _, overflow := amount.MulOverflow(amount, arcNativeScale); overflow {
+					return nil, uniswapv3.ErrOverflow
+				}
+				entityPool.Reserves[i] = amount.Dec()
 			}
 		}
 	}

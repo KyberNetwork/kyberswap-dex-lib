@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // onchainQuote is what LBRouter.getSwapOut returned for a pair at one block.
@@ -47,7 +48,7 @@ func assertQuotes(t *testing.T, sim *PoolSimulator, quotes []onchainQuote) {
 			in, out = tokenY, tokenX
 		}
 		amountIn, _ := new(big.Int).SetString(q.AmountIn, 10)
-		got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: amountIn},
 			TokenOut:      out,
 		})

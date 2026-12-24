@@ -243,7 +243,7 @@ func TestCalculateVarsEighteenDecimalCode(t *testing.T) {
 	// Storage code 15 stands for 18 decimals on either token.
 	cfg := packExchangePrices(0, 0, 0, 0, 0, precision1e12, precision1e12, 0, 0)
 	v := new(uint256.Int).Lsh(uint256.NewInt(15), BITS_DEX_V2_VARIABLES2_TOKEN_0_DECIMALS)
-	c, err := _calculateVars(v.ToBig(), cfg, cfg, 1)
+	c, err := _calculateVars(v, cfg, cfg, 1)
 	require.NoError(t, err)
-	require.Equal(t, int64(1_000_000_000), c.Token0DenominatorPrecision.Int64())
+	require.Equal(t, int64(1_000_000_000), int64(c.Token0DenominatorPrecision.Uint64()))
 }

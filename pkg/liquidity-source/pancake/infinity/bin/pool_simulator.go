@@ -2,7 +2,6 @@ package bin
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -24,7 +22,7 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	hook     Hook
 	exchange string
 
@@ -64,17 +62,21 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		exchange = strings.Replace(hook.GetExchange(), DexType, entityPool.Exchange, 1)
 	}
 
+	reserves := make([]uint256.Int, len(entityPool.Reserves))
+	for i, r := range entityPool.Reserves {
+		_ = reserves[i].SetFromDecimal(r) // a malformed reserve stays zero
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  entityPool.Address,
 			Exchange: entityPool.Exchange,
 			Type:     entityPool.Type,
 			Tokens: lo.Map(entityPool.Tokens,
 				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
+			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		vault:          staticExtra.VaultAddress,
 		binPoolManager: staticExtra.PoolManagerAddress,
 		permit2:        staticExtra.Permit2Address,
@@ -330,24 +332,6 @@ func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.bins = slices.Clone(p.bins)
 	return &cloned
-}
-
-// GetReserves returns the reserves as uint256. A nil, negative, or oversized reserve becomes zero.
-func (p *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(p.Info.Reserves))
-	for i, r := range p.Info.Reserves {
-		if r != nil && r.Sign() >= 0 {
-			if u, overflow := uint256.FromBig(r); !overflow {
-				out[i] = *u
-			}
-		}
-	}
-	return out
-}
-
-// CalcLimit returns nil: bin pools have no shared inventory limit.
-func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

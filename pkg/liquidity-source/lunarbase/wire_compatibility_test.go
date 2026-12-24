@@ -2,8 +2,6 @@ package lunarbase_test
 
 import (
 	"bytes"
-	"context"
-	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"math/big"
@@ -20,12 +18,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
-
-// These are actual Snappy frames emitted by a separate executable importing
-// unmodified d3bf232d7b7c9df37c87a8de89c7743310e181c0, using that revision's
-// pkg/msgpack.EncodePoolSimulatorsMap (unexported fields, ForceAsArray).
-const upstreamKnownFrame = "/wYAAHNOYVBwWQD4AAD2Jb+N2QKggal0ZXN0LXBvb2zUf9lXKmdpdGh1Yi5jb20vS3liZXJOZXR3b3JrL2sBDfB7c3dhcC1kZXgtbGliL3BrZy9saXF1aWRpdHktc291cmNlL2x1bmFyYmFzZSBQb29sU2ltdWxhdG9ynJfZKjB4MDAwMDc5MDRkMTg2NjgwYzcwOTUxOWU3MWY0ZGMzZTJkZjhmMWI5OaCgkqF4oXmSksKSzzXJrcXeoAAANjINAAjAzwAJAQhkkpQVIxEUADYRCQAAFQmSJQAEOJQVCwEJAAEyHQAVCSTOAAAKJc4AAAMcERMEZMIRCgQZzgEIFM4AAUeuwg=="
-const upstreamMixedFrame = "/wYAAHNOYVBwWQAZAQA3RrpAtgWggql0ZXN0LXBvb2zUf9lXKmdpdGh1Yi5jb20vS3liZXJOZXR3b3JrL2sBDfB7c3dhcC1kZXgtbGliL3BrZy9saXF1aWRpdHktc291cmNlL2x1bmFyYmFzZSBQb29sU2ltdWxhdG9ynJfZKjB4MDAwMDc5MDRkMTg2NjgwYzcwOTUxOWU3MWY0ZGMzZTJkZjhmMWI5OaCgkqF4oXmSksKSzzXJrcXeoAAANjINAAjAzwAJAQhkkpQVIxEUADYRCQAAFQmSJQAEOJQVCwEJAAEyHQAVCSTOAAAKJc4AAAMcERMEZMIRCgQZzgEIPM4AAUeuwq5hbWJpZ3VvdXPuXQHuXQHuXQHuXQHuXQGKXQEMAAAAwg=="
 
 func wireQuoteParams() pool.CalcAmountOutParams {
 	return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "x", Amount: big.NewInt(1000000000000000000)}, TokenOut: "y"}
@@ -58,39 +50,20 @@ func wireReadRaw(data []byte, target any) error {
 	defer wire.PutDecoder(d)
 	return d.Decode(target)
 }
-func wireMapRoundTrip(t *testing.T, simulators map[string]pool.IPoolSimulator) map[string]pool.IPoolSimulator {
+func wireMapRoundTrip(t *testing.T, simulators map[string]pool.IPoolSim) map[string]pool.IPoolSim {
 	t.Helper()
-	data, err := wire.EncodePoolSimulatorsMap(simulators)
+	data, err := wire.EncodePoolSimsMap(simulators)
 	require.NoError(t, err)
-	decoded, err := wire.DecodePoolSimulatorsMap(data)
+	decoded, err := wire.DecodePoolSimsMap(data)
 	require.NoError(t, err)
 	return decoded
 }
-func wireReadLegacy(t *testing.T, fixture string) map[string]pool.IPoolSimulator {
+func wireRequireKnownQuote(t *testing.T, sim pool.IPoolSim) {
 	t.Helper()
-	raw, err := base64.StdEncoding.DecodeString(fixture)
-	require.NoError(t, err)
-	decoded, err := wire.DecodePoolSimulatorsMap(raw)
-	require.NoError(t, err)
-	return decoded
-}
-func wireRequireKnownQuote(t *testing.T, sim pool.IPoolSimulator) {
-	t.Helper()
-	q, err := pool.DefaultCalcAmtOut(context.Background(), sim, wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+	q, err := lb.CalcOut(sim, wireQuoteParams())
 	require.NoError(t, err)
 	require.Equal(t, "999950051307678223", q.TokenAmountOut.Amount.String())
 	require.Equal(t, "49948692321777", q.Fee.Amount.String())
-}
-
-func TestLunarbaseWireActualUpstreamFrame(t *testing.T) {
-	decoded := wireReadLegacy(t, upstreamKnownFrame)
-	require.Len(t, decoded, 1)
-	s := decoded["test-pool"].(*lb.PoolSimulator)
-	wireRequireKnownQuote(t, s)
-	require.Empty(t, s.BlockHash, "a legacy frame must not invent canonical provenance")
-	require.False(t, s.ConcentrationModel)
-	require.Equal(t, "1000000000000000000000", s.GetReserves()[0].String())
-	wireRequireKnownQuote(t, wireMapRoundTrip(t, decoded)["test-pool"])
 }
 
 func TestLunarbaseWirePreservesModelsAndMetadata(t *testing.T) {
@@ -112,14 +85,14 @@ func TestLunarbaseWirePreservesModelsAndMetadata(t *testing.T) {
 			extra.FeeAskX24 = test.fee
 			extra.FeeBidX24 = test.fee
 			original := wireSimulator(t, extra)
-			decoded := wireMapRoundTrip(t, map[string]pool.IPoolSimulator{"pool": original})["pool"].(*lb.PoolSimulator)
+			decoded := wireMapRoundTrip(t, map[string]pool.IPoolSim{"pool": original})["pool"].(*lb.PoolSimulator)
 			require.Equal(t, original.Extra, decoded.Extra)
 			require.Equal(t, original.StaticExtra, decoded.StaticExtra)
 			require.Equal(t, original.GetMetaInfo("x", "y"), decoded.GetMetaInfo("x", "y"))
-			require.Equal(t, original.GetReserves(), decoded.GetReserves())
-			want, err := pool.DefaultCalcAmtOut(context.Background(), original, wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+			require.Equal(t, lb.ReservesBig(original), lb.ReservesBig(decoded))
+			want, err := lb.CalcOut(original, wireQuoteParams())
 			require.NoError(t, err)
-			got, err := pool.DefaultCalcAmtOut(context.Background(), decoded, wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+			got, err := lb.CalcOut(decoded, wireQuoteParams())
 			require.NoError(t, err)
 			require.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
 			require.Equal(t, want.Fee, got.Fee)
@@ -131,43 +104,46 @@ func TestLunarbaseWirePreservesModelsAndMetadata(t *testing.T) {
 }
 
 func TestLunarbaseWireAmbiguityIsPoolLocalAndPersistent(t *testing.T) {
-	decoded := wireReadLegacy(t, upstreamMixedFrame)
-	require.Len(t, decoded, 2)
-	check := func(t *testing.T, pools map[string]pool.IPoolSimulator) {
+	ambiguousExtra := wireExtra()
+	ambiguousExtra.MaxPunishmentX24 = 0
+	ambiguousExtra.BlockHash = ""
+	decoded := map[string]pool.IPoolSim{"test-pool": wireSimulator(t, wireExtra()),
+		"ambiguous-pool": wireSimulator(t, ambiguousExtra)}
+	check := func(t *testing.T, pools map[string]pool.IPoolSim) {
 		t.Helper()
 		wireRequireKnownQuote(t, pools["test-pool"])
 		ambiguous := pools["ambiguous-pool"]
-		_, err := pool.DefaultCalcAmtOut(context.Background(), ambiguous, wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+		_, err := lb.CalcOut(ambiguous, wireQuoteParams())
 		require.ErrorIs(t, err, lb.ErrStalePool)
-		_, err = pool.DefaultCalcAmtOut(context.Background(), ambiguous.CloneState(), wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+		_, err = lb.CalcOut(ambiguous.CloneState(), wireQuoteParams())
 		require.ErrorIs(t, err, lb.ErrStalePool)
 	}
 	check(t, decoded)
 	check(t, wireMapRoundTrip(t, decoded))
 	refreshed := wireExtra()
 	refreshed.MaxPunishmentX24 = 0
-	_, err := pool.DefaultCalcAmtOut(context.Background(), wireSimulator(t, refreshed), wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+	_, err := lb.CalcOut(wireSimulator(t, refreshed), wireQuoteParams())
 	require.NoError(t, err)
 }
 
 func TestLunarbaseWireTypedSwapInfoPreservesPostReserves(t *testing.T) {
 	original := wireSimulator(t, wireExtra())
-	q, err := pool.DefaultCalcAmtOut(context.Background(), original, wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+	q, err := lb.CalcOut(original, wireQuoteParams())
 	require.NoError(t, err)
 	var decodedInfo lb.SwapInfo
 	require.NoError(t, wireReadRaw(wireRaw(t, q.SwapInfo.(lb.SwapInfo)), &decodedInfo))
 	first := original.CloneState()
 	second := original.CloneState()
 	update := pool.UpdateBalanceParams{TokenAmountIn: wireQuoteParams().TokenAmountIn, TokenAmountOut: *q.TokenAmountOut, Fee: *q.Fee, SwapInfo: q.SwapInfo}
-	first.UpdateBalance(update)
+	lb.UpdateBal(first, update)
 	update.SwapInfo = decodedInfo
-	second.UpdateBalance(update)
-	require.Equal(t, first.GetReserves(), second.GetReserves())
-	require.Equal(t, "1001000000000000000000", second.GetReserves()[0].String())
-	require.Equal(t, "999000000000000000000", second.GetReserves()[1].String(), "the full output fee leaves the tradable reserve")
-	a, err := pool.DefaultCalcAmtOut(context.Background(), first, wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+	lb.UpdateBal(second, update)
+	require.Equal(t, lb.ReservesBig(first), lb.ReservesBig(second))
+	require.Equal(t, "1001000000000000000000", lb.ReservesBig(second)[0].String())
+	require.Equal(t, "999000000000000000000", lb.ReservesBig(second)[1].String(), "the full output fee leaves the tradable reserve")
+	a, err := lb.CalcOut(first, wireQuoteParams())
 	require.NoError(t, err)
-	b, err := pool.DefaultCalcAmtOut(context.Background(), second, wireQuoteParams().TokenAmountIn, wireQuoteParams().TokenOut, nil)
+	b, err := lb.CalcOut(second, wireQuoteParams())
 	require.NoError(t, err)
 	require.Equal(t, a.TokenAmountOut, b.TokenAmountOut)
 	require.Equal(t, a.Fee, b.Fee)

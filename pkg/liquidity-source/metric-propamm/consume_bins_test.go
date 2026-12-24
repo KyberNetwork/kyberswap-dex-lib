@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // testBins are two bins at prices 110 and 120 holding 100 and 100 more of the maker token, starting at price 100.
@@ -98,7 +99,7 @@ func TestUpdateBalanceMovesTheLegacyStartPrice(t *testing.T) {
 	c := s.CloneState().(*PoolSimulator)
 	first := c.extra.Bids[0]
 	out := new(big.Int).Div(first.CumulativeVolume, big.NewInt(2))
-	c.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: c}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1)},
 		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: out},
 	})
@@ -123,7 +124,7 @@ func TestUpdateBalanceMovesTheLegacyAskStartPrice(t *testing.T) {
 
 	first := s.extra.Asks[0]
 	out := new(big.Int).Div(first.CumulativeVolume, big.NewInt(2))
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testUSDC, Amount: big.NewInt(1)},
 		TokenAmountOut: pool.TokenAmount{Token: testWETH, Amount: out},
 	})

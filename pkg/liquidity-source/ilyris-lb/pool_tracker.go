@@ -2,12 +2,12 @@ package ilyrislb
 
 import (
 	"context"
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -94,7 +94,7 @@ func (t *PoolTracker) fetchBins(ctx context.Context, poolAddr string, blockNumbe
 		}
 		for i, w := range words {
 			for b := 0; b < bits[i].BitLen(); b++ {
-				if id := w<<8 + int32(b); bits[i].Bit(b) == 1 && id >= minBinID && id <= maxBinID {
+				if id := w<<8 + int32(b); bits[i][b/64]>>(b%64)&1 == 1 && id >= minBinID && id <= maxBinID {
 					ids = append(ids, id)
 				}
 			}
@@ -119,14 +119,14 @@ func (t *PoolTracker) fetchBins(ctx context.Context, poolAddr string, blockNumbe
 
 func applyState(p entity.Pool, st *RawPoolState, g RawGuardState) (entity.Pool, error) {
 	bins := make([]Bin, 0, len(st.Bins))
-	var sumX, sumY big.Int
+	var sumX, sumY uint256.Int
 	for _, b := range st.Bins {
-		if b.ReserveX.Sign() == 0 && b.ReserveY.Sign() == 0 {
+		if b.ReserveX.IsZero() && b.ReserveY.IsZero() {
 			continue
 		}
 		bin := Bin{ID: b.ID}
-		bin.ReserveX.SetFromBig(b.ReserveX)
-		bin.ReserveY.SetFromBig(b.ReserveY)
+		bin.ReserveX = *b.ReserveX
+		bin.ReserveY = *b.ReserveY
 		bins = append(bins, bin)
 		sumX.Add(&sumX, b.ReserveX)
 		sumY.Add(&sumY, b.ReserveY)

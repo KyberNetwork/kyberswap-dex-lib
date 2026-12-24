@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func annFor(a uint64) *uint256.Int {
@@ -111,7 +112,7 @@ func TestRoundTripCreatesNoValue(t *testing.T) {
 
 			for _, amount := range []string{"1", "1000", "1000000", "250000000"} {
 				start := uint256.MustFromDecimal(amount).ToBig()
-				out, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				out, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: "token0", Amount: start},
 					TokenOut:      "token1",
 				})
@@ -120,7 +121,7 @@ func TestRoundTripCreatesNoValue(t *testing.T) {
 					continue
 				}
 
-				clone := sim.CloneState()
+				clone := testutil.LegacySim{IPoolSim: sim}.CloneState()
 				clone.UpdateBalance(pool.UpdateBalanceParams{
 					TokenAmountIn:  pool.TokenAmount{Token: "token0", Amount: start},
 					TokenAmountOut: *out.TokenAmountOut,
@@ -145,13 +146,13 @@ func TestExactOutputDeliversWhatItQuotes(t *testing.T) {
 		sim := newTestPool(t, "1000000000", "900000000000000000000", 400, feeToken)
 
 		for _, amountOut := range []string{"1000000000000", "5000000000000000000", "300000000000000000000"} {
-			in, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			in, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: "token1", Amount: uint256.MustFromDecimal(amountOut).ToBig()},
 				TokenIn:        "token0",
 			})
 			require.NoError(t, err, "feeToken %d amountOut %s", feeToken, amountOut)
 
-			out, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: *in.TokenAmountIn,
 				TokenOut:      "token1",
 			})

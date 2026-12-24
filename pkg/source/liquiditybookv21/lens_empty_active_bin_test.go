@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -36,11 +37,11 @@ func emptyActiveBinChain(t *testing.T) (*PoolTracker, func() []string, func()) {
 // emptyActiveBinWant is the set the RPC path stores for that pair since it keeps the active bin.
 func emptyActiveBinWant() []Bin {
 	const active = 8388608
-	e18 := big.NewInt(1e18)
+	e18 := uint256.NewInt(1e18)
 	return []Bin{
-		{ID: active - 1, ReserveX: new(big.Int), ReserveY: e18},
-		{ID: active, ReserveX: new(big.Int), ReserveY: new(big.Int)},
-		{ID: active + 1, ReserveX: e18, ReserveY: new(big.Int)},
+		{ID: active - 1, ReserveX: new(uint256.Int), ReserveY: e18},
+		{ID: active, ReserveX: new(uint256.Int), ReserveY: new(uint256.Int)},
+		{ID: active + 1, ReserveX: e18, ReserveY: new(uint256.Int)},
 	}
 }
 
@@ -56,7 +57,7 @@ func assertQuotesBothWays(t *testing.T, p entity.Pool, label string) {
 	sim, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 	for _, in := range []string{"0xa", "0xb"} {
-		_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(1000)},
 			TokenOut:      otherToken[in],
 		})
@@ -88,9 +89,9 @@ func TestLensRepairKeepsEmptyActiveBin(t *testing.T) {
 	const active = 8388608
 	pair := common.HexToAddress("0x1111111111111111111111111111111111111111")
 	stale, err := json.Marshal(Extra{ActiveBinID: active, Bins: []Bin{
-		{ID: active - 1, ReserveX: new(big.Int), ReserveY: big.NewInt(1e18)},
-		{ID: active, ReserveX: big.NewInt(5), ReserveY: big.NewInt(5)},
-		{ID: active + 1, ReserveX: big.NewInt(2e18), ReserveY: new(big.Int)},
+		{ID: active - 1, ReserveX: new(uint256.Int), ReserveY: uint256.NewInt(1e18)},
+		{ID: active, ReserveX: uint256.NewInt(5), ReserveY: uint256.NewInt(5)},
+		{ID: active + 1, ReserveX: uint256.NewInt(2e18), ReserveY: new(uint256.Int)},
 	}})
 	require.NoError(t, err)
 	p := entity.Pool{Address: strings.ToLower(pair.Hex()), Exchange: "traderjoe-v21", Type: DexTypeLiquidityBookV21,

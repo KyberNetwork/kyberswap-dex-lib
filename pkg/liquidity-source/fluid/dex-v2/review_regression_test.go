@@ -26,15 +26,15 @@ func TestBorrowExchangePriceRoundsGrowthUp(t *testing.T) {
 		field.Lsh(&field, f.shift)
 		packed.Or(&packed, &field)
 	}
-	supply, borrow, err := _calcExchangePrice(&packed, 101)
+	supply, borrow, err := _calcExchangePrice(uint256.MustFromBig(&packed), 101)
 	require.NoError(t, err)
 	require.Equal(t, "1000000000000", supply.String())
 	require.Equal(t, "1000000000004", borrow.String())
 	// Exact division and no elapsed time must not receive an extra unit.
-	_, borrow, err = _calcExchangePrice(&packed, 100+31536)
+	_, borrow, err = _calcExchangePrice(uint256.MustFromBig(&packed), 100+31536)
 	require.NoError(t, err)
 	require.Equal(t, "1000000100000", borrow.String())
-	_, borrow, err = _calcExchangePrice(&packed, 100)
+	_, borrow, err = _calcExchangePrice(uint256.MustFromBig(&packed), 100)
 	require.NoError(t, err)
 	require.Equal(t, "1000000000000", borrow.String())
 }

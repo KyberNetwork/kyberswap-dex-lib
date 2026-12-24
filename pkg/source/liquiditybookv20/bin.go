@@ -1,27 +1,25 @@
 package liquiditybookv20
 
-import (
-	"math/big"
-)
+import "github.com/holiman/uint256"
 
 type Bin struct {
-	ID       uint32   `json:"id"`
-	ReserveX *big.Int `json:"reserveX"`
-	ReserveY *big.Int `json:"reserveY"`
+	ID       uint32       `json:"id"`
+	ReserveX *uint256.Int `json:"reserveX"`
+	ReserveY *uint256.Int `json:"reserveY"`
 }
 
 func (b *Bin) isEmptyForSwap(swapForX bool) bool {
 	if swapForX {
-		return b.ReserveX.Sign() == 0
+		return b.ReserveX.IsZero()
 	}
-	return b.ReserveY.Sign() == 0
+	return b.ReserveY.IsZero()
 }
 
 func (b *Bin) isEmpty() bool {
-	return b.ReserveX.Sign() == 0 && b.ReserveY.Sign() == 0
+	return b.ReserveX.IsZero() && b.ReserveY.IsZero()
 }
 
-func (b *Bin) getReserveOut(swapForX bool) *big.Int {
+func (b *Bin) getReserveOut(swapForX bool) *uint256.Int {
 	if swapForX {
 		return b.ReserveX
 	}
@@ -32,53 +30,45 @@ func (b *Bin) getAmounts(
 	fp *feeParameters,
 	activeID uint32,
 	swapForY bool,
-	amountIn *big.Int,
-) (*big.Int, *big.Int, *big.Int, *big.Int, error) {
-	var (
-		amountInToBin  *big.Int
-		amountOutOfBin *big.Int
-		totalFee       *big.Int
-		protocolFee    *big.Int
-	)
-
+	amountIn *uint256.Int,
+) (*uint256.Int, *uint256.Int, *uint256.Int, *uint256.Int, error) {
 	price, err := getPriceFromID(activeID, fp.BinStep)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
 
 	binReserveOut := b.getReserveOut(!swapForY)
-	var maxAmountInToBin *big.Int
+	amountInToBin, amountOutOfBin := new(uint256.Int), binReserveOut
 	if swapForY {
-		if maxAmountInToBin, err = shiftDivRoundUp(binReserveOut, scaleOffset, price); err != nil {
-			return nil, nil, nil, nil, err
-		}
+		err = shiftDivRoundUp(amountInToBin, binReserveOut, scaleOffset, price)
 	} else {
-		if maxAmountInToBin, err = mulShiftRoundUp(binReserveOut, price, scaleOffset); err != nil {
-			return nil, nil, nil, nil, err
-		}
+		err = mulShiftRoundUp(amountInToBin, binReserveOut, price, scaleOffset)
+	}
+	if err != nil {
+		return nil, nil, nil, nil, err
 	}
 
 	fp.updateVolatilityAccumulated(activeID)
 
-	totalFee, protocolFee = fp.getFeeAmountDistribution(fp.getFeeAmount(maxAmountInToBin))
+	fee, err := fp.getFeeAmount(amountInToBin)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	totalFee, protocolFee := fp.getFeeAmountDistribution(fee)
 
-	if new(big.Int).Add(maxAmountInToBin, totalFee).Cmp(amountIn) <= 0 {
-		amountInToBin = maxAmountInToBin
-		amountOutOfBin = binReserveOut
-	} else {
+	var maxAmountIn uint256.Int
+	if maxAmountIn.Add(amountInToBin, totalFee).Cmp(amountIn) > 0 {
 		totalFee, protocolFee = fp.getFeeAmountDistribution(fp.getFeeAmountFrom(amountIn))
-		amountInToBin = new(big.Int).Sub(amountIn, totalFee)
+		amountInToBin.Sub(amountIn, totalFee)
 
+		amountOutOfBin = new(uint256.Int)
 		if swapForY {
-			amountOutOfBin, err = mulShiftRoundDown(amountInToBin, price, scaleOffset)
-			if err != nil {
-				return nil, nil, nil, nil, err
-			}
+			err = mulShiftRoundDown(amountOutOfBin, amountInToBin, price, scaleOffset)
 		} else {
-			amountOutOfBin, err = shiftDivRoundDown(amountInToBin, scaleOffset, price)
-			if err != nil {
-				return nil, nil, nil, nil, err
-			}
+			err = shiftDivRoundDown(amountOutOfBin, amountInToBin, scaleOffset, price)
+		}
+		if err != nil {
+			return nil, nil, nil, nil, err
 		}
 
 		if amountOutOfBin.Cmp(binReserveOut) > 0 {
@@ -90,33 +80,21 @@ func (b *Bin) getAmounts(
 }
 
 type binReserveChanges struct {
-	BinID      uint32   `json:"binId"`
-	AmountXIn  *big.Int `json:"amountInX"`
-	AmountXOut *big.Int `json:"amountOutX"`
-	AmountYIn  *big.Int `json:"amountInY"`
-	AmountYOut *big.Int `json:"amountOutY"`
+	BinID      uint32      `json:"binId"`
+	AmountXIn  uint256.Int `json:"amountInX"`
+	AmountXOut uint256.Int `json:"amountOutX"`
+	AmountYIn  uint256.Int `json:"amountInY"`
+	AmountYOut uint256.Int `json:"amountOutY"`
 }
 
 func newBinReserveChanges(
 	binID uint32,
 	swapForX bool,
-	amountIn *big.Int,
-	amountOut *big.Int,
+	amountIn *uint256.Int,
+	amountOut *uint256.Int,
 ) binReserveChanges {
 	if swapForX {
-		return binReserveChanges{
-			BinID:      binID,
-			AmountXIn:  new(big.Int),
-			AmountXOut: amountOut,
-			AmountYIn:  amountIn,
-			AmountYOut: new(big.Int),
-		}
+		return binReserveChanges{BinID: binID, AmountXOut: *amountOut, AmountYIn: *amountIn}
 	}
-	return binReserveChanges{
-		BinID:      binID,
-		AmountXIn:  amountIn,
-		AmountXOut: new(big.Int),
-		AmountYIn:  new(big.Int),
-		AmountYOut: amountOut,
-	}
+	return binReserveChanges{BinID: binID, AmountXIn: *amountIn, AmountYOut: *amountOut}
 }

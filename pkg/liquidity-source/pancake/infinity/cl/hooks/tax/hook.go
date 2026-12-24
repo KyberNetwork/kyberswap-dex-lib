@@ -2,7 +2,6 @@ package alpha
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -32,8 +31,8 @@ type Hook struct {
 }
 
 type Extra struct {
-	TaxRate        *big.Int `json:"t,omitempty"`
-	TaxCurrencyIdx int      `json:"c,omitempty"`
+	TaxRate        *uint256.Int `json:"t,omitempty"`
+	TaxCurrencyIdx int          `json:"c,omitempty"`
 }
 
 func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
@@ -62,7 +61,7 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 func (h *Hook) BeforeSwap(params *cl.BeforeSwapParams) (*cl.BeforeSwapResult, error) {
 	deltaSpecific := new(uint256.Int)
 	if params.ZeroForOne == (h.TaxCurrencyIdx == 0) {
-		u256.MulDivDown(deltaSpecific, params.AmountSpecified, u256.FromBig(h.TaxRate), u256.UBasisPoint)
+		u256.MulDivDown(deltaSpecific, params.AmountSpecified, h.TaxRate, u256.UBasisPoint)
 	}
 	return &cl.BeforeSwapResult{
 		DeltaSpecified:   deltaSpecific,
@@ -73,7 +72,7 @@ func (h *Hook) BeforeSwap(params *cl.BeforeSwapParams) (*cl.BeforeSwapResult, er
 func (h *Hook) AfterSwap(params *cl.AfterSwapParams) (*cl.AfterSwapResult, error) {
 	hookFeeAmt := new(uint256.Int)
 	if params.ZeroForOne != (h.TaxCurrencyIdx == 0) {
-		u256.MulDivDown(hookFeeAmt, params.AmountOut, u256.FromBig(h.TaxRate), u256.UBasisPoint)
+		u256.MulDivDown(hookFeeAmt, params.AmountOut, h.TaxRate, u256.UBasisPoint)
 	}
 	return &cl.AfterSwapResult{
 		HookFee: hookFeeAmt,

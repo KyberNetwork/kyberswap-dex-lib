@@ -1,6 +1,6 @@
 package umbraedamm
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 // Extra is the mutable per-pool state the tracker refreshes each block.
 //
@@ -19,8 +19,8 @@ type Extra struct {
 // never recomputes swap math. Fees exit reserves into accumulators (K stays constant), so the
 // reserve deltas differ from the user-facing in/out amounts.
 type SwapInfo struct {
-	ReserveInDelta  *big.Int `json:"-"`
-	ReserveOutDelta *big.Int `json:"-"`
+	ReserveInDelta  *uint256.Int `json:"-"`
+	ReserveOutDelta *uint256.Int `json:"-"`
 }
 
 type PoolMeta struct {

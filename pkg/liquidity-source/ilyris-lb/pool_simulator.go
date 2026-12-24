@@ -1,7 +1,6 @@
 package ilyrislb
 
 import (
-	"math/big"
 	"slices"
 	"sort"
 	"strings"
@@ -14,7 +13,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	binStepBps     uint32
 	decimalFactor  uint256.Int
 	activeID       int32
@@ -55,14 +54,14 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}
 
 	p := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     strings.ToLower(ep.Address),
 			Exchange:    ep.Exchange,
 			Type:        ep.Type,
 			Tokens:      []string{strings.ToLower(ep.Tokens[0].Address), strings.ToLower(ep.Tokens[1].Address)},
-			Reserves:    []*big.Int{sumX.ToBig(), sumY.ToBig()},
+			Reserves:    []uint256.Int{sumX, sumY},
 			BlockNumber: ep.BlockNumber,
-		},
+		}},
 		binStepBps:     se.BinStepBps,
 		activeID:       ex.ActiveID,
 		bins:           bins,
@@ -77,7 +76,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	return p, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	// The guard is skipped by quoteExactIn but enforced by swapExactIn. Its frozen() is
 	// freezeStart <= now < freezeEnd, so a scheduled window does not block until it starts.
 	if p.swapsPaused {
@@ -89,8 +88,8 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if inIdx < 0 || outIdx < 0 || inIdx == outIdx {
 		return nil, ErrInvalidToken
 	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn.IsZero() {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrInsufficientLiquidity
 	}
 
@@ -107,12 +106,10 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if crossed < 0 {
 		crossed = -crossed
 	}
-	feeBig := fee.ToBig()
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: feeBig},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: amountOut},
 		Gas:            baseSwapGas + crossed*perExtraBinGas,
-		SwapInfo:       SwapInfo{xForY: xForY, newActiveID: finalID, fills: fills, fee: feeBig},
+		SwapInfo:       SwapInfo{xForY: xForY, newActiveID: finalID, fills: fills, fee: fee},
 	}, nil
 }
 
@@ -214,7 +211,7 @@ func (p *PoolSimulator) nextWithOutput(fromID int32, xForY bool) (int, bool) {
 	return 0, false
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -224,9 +221,14 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		inIdx, outIdx = 0, 1
 	}
 	// Net of fee: BinPool credits the fee to per-share accumulators, not to bin reserves.
-	reserveIn := new(big.Int).Add(p.Info.Reserves[inIdx], params.TokenAmountIn.Amount)
-	p.Info.Reserves[inIdx] = reserveIn.Sub(reserveIn, si.fee)
-	p.Info.Reserves[outIdx] = new(big.Int).Sub(p.Info.Reserves[outIdx], params.TokenAmountOut.Amount)
+	reserveIn, reserveOut := &p.Info.Reserves[inIdx], &p.Info.Reserves[outIdx]
+	reserveIn.Add(reserveIn, &params.TokenAmountIn.Amount)
+	if _, underflow := reserveIn.SubOverflow(reserveIn, &si.fee); underflow {
+		reserveIn.Clear()
+	}
+	if _, underflow := reserveOut.SubOverflow(reserveOut, &params.TokenAmountOut.Amount); underflow {
+		reserveOut.Clear()
+	}
 
 	p.bins = slices.Clone(p.bins)
 	for i := range si.fills {
@@ -245,9 +247,9 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	p.feeRate = p.fee.totalFeeRate(p.binStepBps, p.activeID, p.blockTimestamp)
 }
 
-// CloneState copies Info.Reserves, which UpdateBalance writes by index. Bins are replaced
+// CloneState copies Info.Reserves, which UpdateState writes by index. Bins are replaced
 // wholesale and the fee state is a value, so both are safe to share.
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned

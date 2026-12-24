@@ -43,8 +43,8 @@ func TestSwapInLimitAfterMsgpackRoundTrip(t *testing.T) {
 	sim, err := liquiditybookv20.NewPoolSimulator(p)
 	require.NoError(t, err)
 
-	quote := func(s pool.IPoolSimulator, in, out string, amount int64) (*pool.CalcAmountOutResult, error) {
-		return testutil.QuoteOut(s, pool.CalcAmountOutParams{
+	quote := func(s pool.IPoolSim, in, out string, amount int64) (*pool.CalcAmountOutResult, error) {
+		return testutil.QuoteOut(testutil.LegacySim{IPoolSim: s}, pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, TokenOut: out})
 	}
 	for _, pair := range [][2]string{{"0xa", "0xb"}, {"0xb", "0xa"}} {
@@ -52,9 +52,9 @@ func TestSwapInLimitAfterMsgpackRoundTrip(t *testing.T) {
 		require.ErrorIs(t, err, liquiditybookv20.ErrNotFoundBinID)
 	}
 
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{p.Address: sim})
 	require.NoError(t, err)
-	sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	sims, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
 	decoded := sims[p.Address]
 
@@ -65,7 +65,7 @@ func TestSwapInLimitAfterMsgpackRoundTrip(t *testing.T) {
 			require.Equal(t, wantErr, gotErr, "%v, %d", pair, amount)
 			if wantErr == nil {
 				require.Zero(t, want.TokenAmountOut.Amount.Cmp(got.TokenAmountOut.Amount), "%v, %d", pair, amount)
-				require.Zero(t, want.Fee.Amount.Cmp(got.Fee.Amount), "%v, %d", pair, amount)
+				require.Equal(t, want.SwapInfo, got.SwapInfo, "%v, %d", pair, amount)
 			}
 		}
 	}

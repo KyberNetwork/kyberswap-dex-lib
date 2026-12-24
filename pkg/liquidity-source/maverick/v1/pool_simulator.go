@@ -3,7 +3,6 @@ package maverickv1
 import (
 	"fmt"
 	"maps"
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/logger"
@@ -13,11 +12,10 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	decimals []uint8
 	state    *MaverickPoolState
 }
@@ -41,8 +39,10 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 	// the reserves are binBalanceA and binBalanceB, in 18 decimals
 	var balances [2]*uint256.Int
+	reserves := make([]uint256.Int, 2)
 	for i := range balances {
-		reserve, err := uint256.FromDecimal(entityPool.Reserves[i])
+		reserve := &reserves[i]
+		err := reserve.SetFromDecimal(entityPool.Reserves[i])
 		if err != nil {
 			return nil, err
 		}
@@ -55,14 +55,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	binMapIds := lo.Keys(binMap)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,
 			Type:        entityPool.Type,
 			Tokens:      []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address},
-			Reserves:    []*big.Int{bignumber.NewBig10(entityPool.Reserves[0]), bignumber.NewBig10(entityPool.Reserves[1])},
+			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		decimals: []uint8{entityPool.Tokens[0].Decimals, entityPool.Tokens[1].Decimals},
 		state: &MaverickPoolState{
 			Fee:              extra.Fee,
@@ -79,17 +79,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenAmountIn.Token), p.GetTokenIndex(tokenOut)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return nil, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountIn := &tokenAmountIn.Amount
 
 	scaledAmountIn, err := scaleFromAmount(amountIn, p.decimals[tokenInIndex])
 	if err != nil {
@@ -112,13 +109,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: scaledAmountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenAmountIn.Token,
+			Amount: *scaledAmountOut,
 		},
 		// this is not really correct, because some ticks required `nextActive` while some doesn't
 		// but should be good enough for now
@@ -131,17 +125,14 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenIn, tokenAmountOut := param.TokenIn, param.TokenAmountOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenAmountOut.Token)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return nil, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountOut := &tokenAmountOut.Amount
 
 	scaledAmountOut, err := scaleFromAmount(amountOut, p.decimals[tokenOutIndex])
 	if err != nil {
@@ -164,13 +155,10 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{
 			Token:  tokenIn,
-			Amount: scaledAmountIn.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenIn,
+			Amount: *scaledAmountIn,
 		},
 		// this is not really correct, because some tick required `nextActive` while some doesn't
 		// but should be good enough for now
@@ -183,17 +171,17 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	state := *p.state
 	cloned.state = &state
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	newState, ok := params.SwapInfo.(maverickSwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalancer for Maverick pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for Maverick pool, wrong swapInfo type")
 		return
 	}
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 
@@ -15,7 +16,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	poolTimestamp int64
 	noStaleCheck  bool // set by the factory when Opts.StaleCheck is false (indexing)
 	extra         Extra
@@ -50,17 +51,23 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	reserves := make([]uint256.Int, len(entityPool.Reserves))
+	for i, r := range entityPool.Reserves {
+		if err := reserves[i].SetFromDecimal(r); err != nil {
+			return nil, err
+		}
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  entityPool.Address,
 			Exchange: entityPool.Exchange,
 			Type:     entityPool.Type,
 			Tokens: lo.Map(entityPool.Tokens,
 				func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, _ int) *big.Int { return bignumber.NewBig(item) }),
+			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		poolTimestamp: entityPool.Timestamp,
 		extra:         extra,
 		staticExtra:   staticExtra,
@@ -68,7 +75,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !s.extra.QuoteAvailable {
 		return nil, ErrUnavailableQuote
 	}
@@ -79,7 +86,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	zeroToOne := params.TokenAmountIn.Token == s.Info.Tokens[0]
 
-	amountOut, err := s.getRate(zeroToOne, params.TokenAmountIn.Amount)
+	rate, err := s.getRate(zeroToOne, params.TokenAmountIn.Amount.ToBig())
 	if err != nil {
 		return nil, err
 	}
@@ -89,35 +96,36 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	if amountOut.Cmp(s.Info.Reserves[indexOut]) > 0 {
+	var amountOut uint256.Int
+	if overflow := amountOut.SetFromBig(rate); overflow || amountOut.Gt(&s.Info.Reserves[indexOut]) {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  params.TokenOut,
 			Amount: amountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  params.TokenOut,
-			Amount: bignumber.ZeroBI,
 		},
 		Gas: baseGas + int64(s.extra.Extensions)*gasPerExtension,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn == -1 || indexOut == -1 {
 		return
 	}
-	s.Info.Reserves[indexIn] = new(big.Int).Add(s.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	s.Info.Reserves[indexOut] = new(big.Int).Sub(s.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
+	reserveIn, reserveOut := &s.Info.Reserves[indexIn], &s.Info.Reserves[indexOut]
+	reserveIn.Add(reserveIn, &params.TokenAmountIn.Amount)
+	if _, underflow := reserveOut.SubOverflow(reserveOut, &params.TokenAmountOut.Amount); underflow {
+		reserveOut.Clear()
+	}
+	amountIn, amountOut := params.TokenAmountIn.Amount.ToBig(), params.TokenAmountOut.Amount.ToBig()
 
 	if indexIn == 0 {
-		s.extra.Bids, s.extra.InitBid = consumeBins(s.extra.Bids, s.extra.InitBid, params.TokenAmountIn.Amount, params.TokenAmountOut.Amount)
+		s.extra.Bids, s.extra.InitBid = consumeBins(s.extra.Bids, s.extra.InitBid, amountIn, amountOut)
 	} else {
-		s.extra.Asks, s.extra.InitAsk = consumeBins(s.extra.Asks, s.extra.InitAsk, params.TokenAmountIn.Amount, params.TokenAmountOut.Amount)
+		s.extra.Asks, s.extra.InitAsk = consumeBins(s.extra.Asks, s.extra.InitAsk, amountIn, amountOut)
 	}
 }
 
@@ -166,10 +174,10 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	}
 }
 
-// CloneState shallow-copies Asks and Bids because UpdateBalance replaces the
+// CloneState shallow-copies Asks and Bids because UpdateState replaces the
 // consumed side via consumeBins (which allocates a new slice and new big.Ints)
 // and never mutates existing Bin slices or their big.Int fields in place.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned

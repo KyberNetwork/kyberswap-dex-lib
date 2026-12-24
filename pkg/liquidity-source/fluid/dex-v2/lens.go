@@ -7,6 +7,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 )
@@ -29,9 +30,9 @@ const (
 type lensSnapshot struct {
 	block        uint64
 	tickSpacing  int
-	sqrtPriceX96 *big.Int
+	sqrtPriceX96 *uint256.Int
 	tick         int
-	liquidity    *big.Int
+	liquidity    *uint256.Int
 	ticks        []Tick
 }
 
@@ -48,10 +49,10 @@ func (t *PoolTracker) snapshot(ctx context.Context, address string, block *big.I
 	if err := p.Check(); err != nil {
 		return nil, fmt.Errorf("lens snapshot of %s at block %d: %w", address, p.Block, err)
 	}
-	s := lensSnapshot{block: p.Block, tickSpacing: p.TickSpacing, sqrtPriceX96: p.SqrtPriceX96.ToBig(),
-		tick: p.Tick, liquidity: p.Liquidity.ToBig(), ticks: make([]Tick, len(p.Ticks))}
+	s := lensSnapshot{block: p.Block, tickSpacing: p.TickSpacing, sqrtPriceX96: p.SqrtPriceX96,
+		tick: p.Tick, liquidity: p.Liquidity, ticks: make([]Tick, len(p.Ticks))}
 	for i, tk := range p.Ticks {
-		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet.ToBig(), LiquidityGross: tk.LiquidityGross.ToBig()}
+		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}
 	}
 	return &s, nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // goldenDigest was recorded from the implementation that deep-cloned every bin on each quote.
@@ -28,7 +29,7 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 		in, out := tokens[i%2], tokens[1-i%2]
 		amt := new(big.Int).Rand(rng, new(big.Int).Lsh(big.NewInt(1), uint(40+rng.Intn(40))))
 		tin := pool.TokenAmount{Token: in, Amount: amt}
-		res, err := p.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
+		res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 		if err != nil {
 			_, _ = fmt.Fprintln(h, "err", err)
 			continue
@@ -37,10 +38,10 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 		_, _ = fmt.Fprintln(h, res.TokenAmountOut.Amount, res.Gas, res.SwapInfo.(maverickSwapInfo).activeTick)
 		if i%3 == 0 {
 			c := p.CloneState().(*PoolSimulator)
-			p.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: tin, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+			testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: tin, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 			_, _ = fmt.Fprintln(h, p.state.Bins, p.state.ActiveTick)
 			// the clone taken before the update must not see it
-			c2, err2 := c.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
+			c2, err2 := testutil.LegacySim{IPoolSim: c}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 			require.NoError(t, err2)
 			require.Equal(t, res.TokenAmountOut.Amount.String(), c2.TokenAmountOut.Amount.String())
 		}
@@ -61,7 +62,7 @@ func BenchmarkCalcAmountOutQuote(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := maverickPool.CalcAmountOut(param); err != nil {
+		if _, err := (testutil.LegacySim{IPoolSim: maverickPool}).CalcAmountOut(param); err != nil {
 			b.Fatal(err)
 		}
 	}
