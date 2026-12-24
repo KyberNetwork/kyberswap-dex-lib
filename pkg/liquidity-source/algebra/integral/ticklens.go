@@ -2,7 +2,6 @@ package integral
 
 import (
 	"context"
-	"math/big"
 	"sort"
 	"strconv"
 
@@ -34,7 +33,7 @@ func (d *PoolTracker) getPoolTicksFromSC(ctx context.Context, pool entity.Pool, 
 			ABI:    poolV12ABI,
 			Target: pool.Address,
 			Method: poolTicksMethod,
-			Params: []any{big.NewInt(tick)},
+			Params: []any{tick},
 		}, []any{&populatedTicks[i]})
 	}
 
@@ -54,7 +53,7 @@ func (d *PoolTracker) getPoolTicksFromSC(ctx context.Context, pool entity.Pool, 
 			ticks = append(ticks, TickResp{
 				TickIdx:        strconv.FormatInt(changedTicks[i], 10),
 				LiquidityGross: populatedTicks[i].LiquidityTotal.String(),
-				LiquidityNet:   populatedTicks[i].LiquidityDelta.String(),
+				LiquidityNet:   populatedTicks[i].LiquidityDelta.Dec(),
 			})
 		}
 	}

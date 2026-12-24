@@ -2,11 +2,11 @@ package algebrav1
 
 import (
 	"encoding/json"
-	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,9 +19,9 @@ type feeFixture struct {
 	BlockTimestamp            uint32               `json:"blockTimestamp"`
 	Tick                      int64                `json:"tick"`
 	TimepointIndex            uint16               `json:"timepointIndex"`
-	Liquidity                 *big.Int             `json:"liquidity"`
+	Liquidity                 *uint256.Int         `json:"liquidity"`
 	FeeConfig                 FeeConfiguration     `json:"feeConfig"`
-	VolumePerLiquidityInBlock *big.Int             `json:"volumePerLiquidityInBlock"`
+	VolumePerLiquidityInBlock *uint256.Int         `json:"volumePerLiquidityInBlock"`
 	Timepoints                map[uint16]Timepoint `json:"timepoints"`
 	StoredFee                 uint16               `json:"storedFee"`
 	SwapFee                   uint16               `json:"swapFee"`

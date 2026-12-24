@@ -25,7 +25,7 @@ func TestPriceLimitReportsTheUnspentInput(t *testing.T) {
 		limit := new(uint256.Int).Mul(&sim.V3Pool.SqrtRatioX96, uint256.NewInt(bps))
 		limit.Div(limit, uint256.NewInt(10000))
 		params := pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: new(big.Int).Set(sim.Info.Reserves[in])},
+			TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: sim.Info.Reserves[in].ToBig()},
 			TokenOut:      sim.Info.Tokens[1-in]}
 		res, err := sim.CalcAmountOutWithPriceLimit(params, *limit)
 		require.NoError(t, err)

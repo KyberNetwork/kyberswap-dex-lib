@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
@@ -69,7 +71,7 @@ func forkBaseEntity(id string, key poolKey, block *big.Int, extra v3.Extra, fee 
 	if err != nil {
 		return entity.Pool{}, err
 	}
-	r0, r1 := v4.EstimateReservesFromTicks(extra.SqrtPriceX96, extra.Ticks)
+	r0, r1 := v4.EstimateReservesFromTicks(extra.SqrtPriceX96.ToBig(), extra.Ticks)
 	p := entity.Pool{Address: id, Exchange: v4.DexType, Type: v4.DexType, BlockNumber: block.Uint64(), SwapFee: float64(fee), Extra: string(data), Tokens: []*entity.PoolToken{{Address: asset(key.Currency0), Swappable: true}, {Address: asset(key.Currency1), Swappable: true}}, Reserves: entity.PoolReserves{r0.String(), r1.String()}}
 	if kind == 3 {
 		p.Type = v3.DexTypeUniswapV3
@@ -151,7 +153,9 @@ func (t *PoolTracker) forkTrackV4(ctx context.Context, h forkBaseHop, block *big
 	if err != nil {
 		return entity.Pool{}, h, err
 	}
-	extra := v3.Extra{Liquidity: liquidity, SqrtPriceX96: price, Tick: tick, TickSpacing: uint64(h.Key.TickSpacing.Uint64())}
+	tickInt := int(tick.Int64())
+	extra := v3.Extra{Liquidity: uint256.MustFromBig(liquidity), SqrtPriceX96: uint256.MustFromBig(price), Tick: &tickInt,
+		TickSpacing: h.Key.TickSpacing.Uint64()}
 	mask128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
 	for i, w := range ticks {
 		x := w.Big()
@@ -160,10 +164,11 @@ func (t *PoolTracker) forkTrackV4(ctx context.Context, h forkBaseHop, block *big
 		if gross.Sign() == 0 {
 			return entity.Pool{}, h, ErrState
 		}
-		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: gross, LiquidityNet: net})
+		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: uint256.MustFromBig(gross),
+			LiquidityNet: int256.MustFromBig(net)})
 	}
 	if canonical {
-		if extra.Ticks[0].LiquidityNet.Cmp(liquidity) != 0 || new(big.Int).Neg(extra.Ticks[1].LiquidityNet).Cmp(liquidity) != 0 || extra.Ticks[0].LiquidityGross.Cmp(liquidity) != 0 || extra.Ticks[1].LiquidityGross.Cmp(liquidity) != 0 {
+		if extra.Ticks[0].LiquidityNet.ToBig().Cmp(liquidity) != 0 || new(big.Int).Neg(extra.Ticks[1].LiquidityNet.ToBig()).Cmp(liquidity) != 0 || !extra.Ticks[0].LiquidityGross.Eq(extra.Liquidity) || !extra.Ticks[1].LiquidityGross.Eq(extra.Liquidity) {
 			return entity.Pool{}, h, ErrState
 		}
 		lp = 0
@@ -250,7 +255,9 @@ func (t *PoolTracker) forkTrackV3(ctx context.Context, h forkBaseHop, block *big
 			}
 		}
 	}
-	extra := v3.Extra{Liquidity: liq, SqrtPriceX96: slot.SqrtPriceX96, Tick: slot.Tick, TickSpacing: spacing.Uint64()}
+	slotTick := int(slot.Tick.Int64())
+	extra := v3.Extra{Liquidity: uint256.MustFromBig(liq), SqrtPriceX96: uint256.MustFromBig(slot.SqrtPriceX96), Tick: &slotTick,
+		TickSpacing: spacing.Uint64()}
 	for i, v := range ticks {
 		if len(v) != 32 {
 			return entity.Pool{}, h, ErrState
@@ -260,7 +267,8 @@ func (t *PoolTracker) forkTrackV3(ctx context.Context, h forkBaseHop, block *big
 		if gross.Sign() == 0 {
 			return entity.Pool{}, h, ErrState
 		}
-		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: gross, LiquidityNet: net})
+		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: uint256.MustFromBig(gross),
+			LiquidityNet: int256.MustFromBig(net)})
 	}
 	h.Key = poolKey{Currency0: a, Currency1: b, Fee: fee, TickSpacing: spacing}
 	h.LPFee = uint32(fee.Uint64())

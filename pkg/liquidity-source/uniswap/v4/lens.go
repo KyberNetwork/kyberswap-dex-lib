@@ -47,7 +47,7 @@ func (t *PoolTracker) snapshot(ctx context.Context, p entity.Pool, block *big.In
 	if err := pool.Check(); err != nil {
 		return nil, fmt.Errorf("lens snapshot of %s at block %d: %w", p.Address, pool.Block, err)
 	}
-	s := lensSnapshot{block: pool.Block, tick: pool.Tick, liquidity: pool.Liquidity,
+	s := lensSnapshot{block: pool.Block, tick: pool.Tick, liquidity: pool.Liquidity.ToBig(),
 		ticks: make([]Tick, len(pool.Ticks))}
 	for i, tk := range pool.Ticks {
 		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}

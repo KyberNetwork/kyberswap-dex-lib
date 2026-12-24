@@ -27,6 +27,7 @@ type PoolSimulator struct {
 	staticExtra StaticExtra
 	hook        Hook
 	chainID     valueobject.ChainID
+	swapFee     uint64
 }
 
 var _ = pool.RegisterFactory1(DexType, NewPoolSimulator)
@@ -81,6 +82,7 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		staticExtra:   staticExtra,
 		hook:          hook,
 		chainID:       chainID,
+		swapFee:       uint64(entityPool.SwapFee),
 	}, nil
 }
 
@@ -439,7 +441,7 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		HookAddress: p.staticExtra.HooksAddress,
 		HookData:    []byte{},
 		PriceLimit:  p.GetSqrtPriceLimit(tokenIn == p.GetTokens()[0]),
-		SwapFee:     p.Info.SwapFee.Uint64(),
+		SwapFee:     p.swapFee,
 
 		TicksBasedStateBlock: p.StateBlockMeta(),
 	}

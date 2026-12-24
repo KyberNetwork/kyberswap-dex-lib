@@ -87,8 +87,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 
 // storedSlot0 is the price and tick the v4 tracker read for the pool this round.
 type storedSlot0 struct {
-	SqrtPriceX96 *big.Int `json:"sqrtPriceX96"`
-	Tick         *big.Int `json:"tick"`
+	SqrtPriceX96 *uint256.Int `json:"sqrtPriceX96"`
+	Tick         *int         `json:"tick"`
 }
 
 func read(ctx context.Context, param *uniswapv4.HookParam, block *big.Int, manager common.Address,
@@ -125,9 +125,9 @@ func read(ctx context.Context, param *uniswapv4.HookParam, block *big.Int, manag
 	}
 	if check {
 		// slot0: sqrtPriceX96 in bits 0..159, tick (int24) in bits 160..183.
-		price := new(big.Int).SetBytes(slot0[12:])
+		price := new(uint256.Int).SetBytes(slot0[12:])
 		tick := int64(int32(uint32(slot0[9])<<24|uint32(slot0[10])<<16|uint32(slot0[11])<<8) >> 8)
-		if price.Cmp(stored.SqrtPriceX96) != 0 || tick != stored.Tick.Int64() {
+		if !price.Eq(stored.SqrtPriceX96) || tick != int64(*stored.Tick) {
 			return Extra{}, ErrStateMoved
 		}
 	}

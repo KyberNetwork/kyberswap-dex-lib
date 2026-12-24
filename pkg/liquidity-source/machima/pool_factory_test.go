@@ -2,17 +2,18 @@ package machima
 
 import (
 	"context"
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
 
 func testFactoryConfig() *Config {
@@ -129,14 +130,14 @@ func TestMetadataMatchesTicksBasedCheckpoint(t *testing.T) {
 	var m Metadata
 	require.NoError(t, json.Unmarshal([]byte(persisted), &m))
 	require.NotNil(t, m.LastCreatedAtTimestamp, "checkpoint must load, otherwise every bootstrap rescans from 0")
-	assert.Equal(t, "1783793595", m.LastCreatedAtTimestamp.String())
+	assert.Equal(t, "1783793595", m.LastCreatedAtTimestamp.Dec())
 
 	// And what we emit must be readable back by the same shape.
-	out, err := json.Marshal(Metadata{LastCreatedAtTimestamp: big.NewInt(42)})
+	out, err := json.Marshal(Metadata{LastCreatedAtTimestamp: uint256.NewInt(42)})
 	require.NoError(t, err)
 	var back Metadata
 	require.NoError(t, json.Unmarshal(out, &back))
-	assert.Equal(t, "42", back.LastCreatedAtTimestamp.String())
+	assert.Equal(t, "42", back.LastCreatedAtTimestamp.Dec())
 }
 
 // A creation log must be filed under the new pool, not the factory, or its state is never read.

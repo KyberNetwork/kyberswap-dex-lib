@@ -3,16 +3,17 @@ package algebrav1
 import (
 	"bytes"
 	"fmt"
-	"math/big"
 	"strings"
 	"text/template"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolsListQueryParams struct {
 	AllowSubgraphError     bool
-	LastCreatedAtTimestamp *big.Int
+	LastCreatedAtTimestamp *uint256.Int
 	First                  int
 	Skip                   int
 	LastPoolIdsQuery       string
@@ -24,12 +25,12 @@ type PoolTicksQueryParams struct {
 	Skip               int
 }
 
-func getPoolsListQuery(allowSubgraphError bool, lastCreatedAtTimestamp *big.Int, lastPoolIds []string, first, skip int) string {
+func getPoolsListQuery(allowSubgraphError bool, lastCreatedAtTimestamp *uint256.Int, lastPoolIds []string, first, skip int) string {
 	var tpl bytes.Buffer
 	var lastPoolIdsQ string
 
 	if lastCreatedAtTimestamp == nil {
-		lastCreatedAtTimestamp = bignumber.ZeroBI
+		lastCreatedAtTimestamp = big256.U0
 	}
 
 	if len(lastPoolIds) > 0 {

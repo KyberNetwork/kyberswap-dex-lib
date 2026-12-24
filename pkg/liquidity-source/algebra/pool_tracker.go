@@ -48,7 +48,7 @@ func (d *PoolTracker[Timepoint, TimepointRPC]) GetTimepoints(ctx context.Context
 			req.Calls = make([]*ethrpc.Call, 0, len(indices))
 			for i, tpIdx := range indices {
 				call := *callPrototype
-				call.Params = []any{big.NewInt(int64(tpIdx))}
+				call.Params = []any{tpIdx}
 				req.AddCall(&call, []any{&page[i]})
 			}
 			_, err := req.Aggregate()

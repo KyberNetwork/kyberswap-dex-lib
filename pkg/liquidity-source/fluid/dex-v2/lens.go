@@ -48,10 +48,10 @@ func (t *PoolTracker) snapshot(ctx context.Context, address string, block *big.I
 	if err := p.Check(); err != nil {
 		return nil, fmt.Errorf("lens snapshot of %s at block %d: %w", address, p.Block, err)
 	}
-	s := lensSnapshot{block: p.Block, tickSpacing: int(p.TickSpacing.Int64()), sqrtPriceX96: p.SqrtPriceX96,
-		tick: p.Tick, liquidity: p.Liquidity, ticks: make([]Tick, len(p.Ticks))}
+	s := lensSnapshot{block: p.Block, tickSpacing: p.TickSpacing, sqrtPriceX96: p.SqrtPriceX96.ToBig(),
+		tick: p.Tick, liquidity: p.Liquidity.ToBig(), ticks: make([]Tick, len(p.Ticks))}
 	for i, tk := range p.Ticks {
-		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}
+		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet.ToBig(), LiquidityGross: tk.LiquidityGross.ToBig()}
 	}
 	return &s, nil
 }

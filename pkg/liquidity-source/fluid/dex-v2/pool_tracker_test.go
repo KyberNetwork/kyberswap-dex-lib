@@ -8,9 +8,12 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/dex-v2/abis"
@@ -120,7 +123,8 @@ func (c *pinnedTicks) read(_ context.Context, _ string, indexes []int, block uin
 	byIndex := lo.KeyBy(testTicks(), func(tk Tick) int { return tk.Index })
 	return lo.Map(indexes, func(i int, _ int) tickspkg.Tick {
 		tk := byIndex[i]
-		return tickspkg.Tick{TickIdx: i, LiquidityGross: tk.LiquidityGross, LiquidityNet: tk.LiquidityNet}
+		return tickspkg.Tick{TickIdx: i, LiquidityGross: uint256.MustFromBig(tk.LiquidityGross),
+			LiquidityNet: int256.MustFromBig(tk.LiquidityNet)}
 	}), nil
 }
 

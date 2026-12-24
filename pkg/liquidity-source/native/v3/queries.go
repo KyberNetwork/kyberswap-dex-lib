@@ -2,8 +2,9 @@ package v3
 
 import (
 	"bytes"
-	"math/big"
 	"text/template"
+
+	"github.com/holiman/uint256"
 
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 )
@@ -13,7 +14,7 @@ type (
 	PoolTicksQueryParams = uniswapv3.PoolTicksQueryParams
 )
 
-func getPoolsListQuery(allowSubgraphError bool, lastCreatedAtTimestamp *big.Int, first, skip int) string {
+func getPoolsListQuery(allowSubgraphError bool, lastCreatedAtTimestamp *uint256.Int, first, skip int) string {
 	var tpl bytes.Buffer
 	td := PoolsListQueryParams{
 		AllowSubgraphError:     allowSubgraphError,

@@ -61,14 +61,7 @@ func NewPoolSimulator(entityPool entity.Pool, _ valueobject.ChainID) (*PoolSimul
 		return nil, ErrTaxTooHigh
 	}
 
-	// Decode the same Extra a second time into the UniV3 tick-math shape. Both views share the
-	// JSON field names; uint256/int256 accept the plain numbers big.Int writes.
-	var v3Extra uniswapv3.ExtraTickU256
-	if err := json.Unmarshal([]byte(entityPool.Extra), &v3Extra); err != nil {
-		return nil, err
-	}
-
-	v3Sim, err := uniswapv3.NewPoolSimulatorWithExtra(entityPool, &v3Extra, uniswapv3.SimulatorConfig{})
+	v3Sim, err := uniswapv3.NewPoolSimulatorWithExtra(entityPool, &extra.Extra, uniswapv3.SimulatorConfig{})
 	if err != nil {
 		return nil, err
 	}
@@ -89,9 +82,7 @@ func NewPoolSimulator(entityPool entity.Pool, _ valueobject.ChainID) (*PoolSimul
 		xma:                strings.ToLower(staticExtra.XMA),
 	}
 	if extra.XmaSellSqrtPriceLimit != nil {
-		if overflow := sim.xmaSellSqrtPriceLimit.SetFromBig(extra.XmaSellSqrtPriceLimit); overflow {
-			return nil, ErrOverflow
-		}
+		sim.xmaSellSqrtPriceLimit = *extra.XmaSellSqrtPriceLimit
 	}
 	return sim, nil
 }

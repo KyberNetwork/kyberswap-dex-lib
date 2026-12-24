@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/int256"
+	"github.com/samber/lo"
+
 	"github.com/KyberNetwork/ethrpc"
 	wire "github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common"
@@ -77,14 +80,15 @@ func integrationPool(t *testing.T, h *Hook) entity.Pool {
 	if s := v.Standing; s != nil {
 		liquidity.Set(s.Liquidity)
 		ticks = []uniswapv3.Tick{
-			{Index: s.Lower, LiquidityGross: s.Liquidity, LiquidityNet: s.Liquidity},
-			{Index: s.Upper, LiquidityGross: s.Liquidity, LiquidityNet: new(big.Int).Neg(s.Liquidity)},
+			{Index: s.Lower, LiquidityGross: uint256.MustFromBig(s.Liquidity), LiquidityNet: int256.MustFromBig(s.Liquidity)},
+			{Index: s.Upper, LiquidityGross: uint256.MustFromBig(s.Liquidity),
+				LiquidityNet: int256.MustFromBig(new(big.Int).Neg(s.Liquidity))},
 		}
 	}
 	hookRaw, err := json.Marshal(h.Extra)
 	require.NoError(t, err)
-	extra, err := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{Liquidity: liquidity,
-		SqrtPriceX96: v.SqrtPriceX96, Tick: big.NewInt(int64(v.Tick)), TickSpacing: 1, Ticks: ticks}, HookExtra: hookRaw})
+	extra, err := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{Liquidity: uint256.MustFromBig(liquidity),
+		SqrtPriceX96: uint256.MustFromBig(v.SqrtPriceX96), Tick: lo.ToPtr(int(v.Tick)), TickSpacing: 1, Ticks: ticks}, HookExtra: hookRaw})
 	require.NoError(t, err)
 	hookAddr := HookAddresses[0]
 	if h.Market.Mq != nil {

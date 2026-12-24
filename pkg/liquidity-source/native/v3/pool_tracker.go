@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -963,8 +964,8 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 	for id, tickResponse := range tickResponses {
 		result[id] = tickspkg.Tick{
 			TickIdx:        ticks[id],
-			LiquidityGross: tickResponse.LiquidityGross,
-			LiquidityNet:   tickResponse.LiquidityNet,
+			LiquidityGross: uint256.MustFromBig(tickResponse.LiquidityGross),
+			LiquidityNet:   int256.MustFromBig(tickResponse.LiquidityNet),
 		}
 	}
 

@@ -298,8 +298,8 @@ func slot0Word(t *testing.T, p entity.Pool) common.Hash {
 	t.Helper()
 	var extra storedSlot0
 	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
-	w := new(big.Int).Set(extra.SqrtPriceX96)
-	w.Or(w, new(big.Int).Lsh(big.NewInt(extra.Tick.Int64()&0xffffff), 160))
+	w := extra.SqrtPriceX96.ToBig()
+	w.Or(w, new(big.Int).Lsh(big.NewInt(int64(*extra.Tick)&0xffffff), 160))
 	return common.BigToHash(w)
 }
 

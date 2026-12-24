@@ -111,7 +111,7 @@ func checkPool(ctx context.Context, t *testing.T, client *ethclient.Client, trac
 	require.NoError(t, err, address)
 	require.Zero(t, rpcData.Liquidity.Cmp(snap.liquidity), "%s: liquidity", address)
 	require.Equal(t, snap.tick, int(rpcData.State.Tick), "%s: tick", address)
-	require.Zero(t, rpcData.State.Price.ToBig().Cmp(snap.sqrtPriceX96), "%s: price", address)
+	require.Zero(t, rpcData.State.Price.Cmp(snap.sqrtPriceX96), "%s: price", address)
 
 	indexes := make([]int, len(snap.ticks))
 	for i, tick := range snap.ticks {

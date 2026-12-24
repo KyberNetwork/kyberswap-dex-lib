@@ -1,10 +1,13 @@
 package machima
 
 import (
-	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
+
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -27,13 +30,13 @@ func newLensTracker(t *testing.T, useLens bool) *PoolTracker {
 func trackedPool(t *testing.T) entity.Pool {
 	t.Helper()
 	extra := Extra{
-		Liquidity:    big.NewInt(1000),
-		SqrtPriceX96: big.NewInt(1 << 62),
+		Liquidity:    uint256.NewInt(1000),
+		SqrtPriceX96: uint256.NewInt(1 << 62),
 		TickSpacing:  200,
-		Tick:         big.NewInt(-200),
+		Tick:         lo.ToPtr(-200),
 		Ticks: []uniswapv3.Tick{
-			{Index: -400, LiquidityGross: big.NewInt(1000), LiquidityNet: big.NewInt(1000)},
-			{Index: 400, LiquidityGross: big.NewInt(1000), LiquidityNet: big.NewInt(-1000)},
+			{Index: -400, LiquidityGross: uint256.NewInt(1000), LiquidityNet: int256.NewInt(1000)},
+			{Index: 400, LiquidityGross: uint256.NewInt(1000), LiquidityNet: int256.NewInt(-1000)},
 		},
 		LensBlock: 41,
 		BuyTaxBps: 100, SellTaxBps: 100, HasTax: true, PoolDeploymentTime: 7,

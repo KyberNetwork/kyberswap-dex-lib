@@ -5,9 +5,11 @@ import (
 	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
@@ -59,7 +61,7 @@ func poolEntity(id string, key poolKey, block *big.Int, extra v3.Extra, fee uint
 	if err != nil {
 		return entity.Pool{}, err
 	}
-	r0, r1 := v4.EstimateReservesFromTicks(extra.SqrtPriceX96, extra.Ticks)
+	r0, r1 := v4.EstimateReservesFromTicks(extra.SqrtPriceX96.ToBig(), extra.Ticks)
 	return entity.Pool{Address: id, Exchange: v4.DexType, Type: v4.DexType, BlockNumber: block.Uint64(), SwapFee: float64(fee), Extra: string(data), StaticExtra: string(static), Tokens: []*entity.PoolToken{{Address: asset(key.Currency0), Swappable: true}, {Address: asset(key.Currency1), Swappable: true}}, Reserves: entity.PoolReserves{r0.String(), r1.String()}}, nil
 }
 
@@ -98,7 +100,9 @@ func (t *PoolTracker) trackV4(ctx context.Context, key poolKey, block *big.Int) 
 	if err != nil {
 		return entity.Pool{}, protocol, err
 	}
-	extra := v3.Extra{Liquidity: liquidity, SqrtPriceX96: price, Tick: tick, TickSpacing: key.TickSpacing.Uint64()}
+	tickInt := int(tick.Int64())
+	extra := v3.Extra{Liquidity: uint256.MustFromBig(liquidity), SqrtPriceX96: uint256.MustFromBig(price), Tick: &tickInt,
+		TickSpacing: key.TickSpacing.Uint64()}
 	mask128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
 	for i, w := range ticks {
 		x := w.Big()
@@ -107,9 +111,11 @@ func (t *PoolTracker) trackV4(ctx context.Context, key poolKey, block *big.Int) 
 		if gross.Sign() == 0 {
 			return entity.Pool{}, protocol, ErrState
 		}
-		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: gross, LiquidityNet: net})
+		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: uint256.MustFromBig(gross),
+			LiquidityNet: int256.MustFromBig(net)})
 	}
-	if extra.Ticks[0].LiquidityNet.Cmp(liquidity) != 0 || new(big.Int).Neg(extra.Ticks[1].LiquidityNet).Cmp(liquidity) != 0 || extra.Ticks[0].LiquidityGross.Cmp(liquidity) != 0 || extra.Ticks[1].LiquidityGross.Cmp(liquidity) != 0 {
+	if extra.Ticks[0].LiquidityNet.ToBig().Cmp(liquidity) != 0 || new(big.Int).Neg(extra.Ticks[1].LiquidityNet.ToBig()).Cmp(liquidity) != 0 ||
+		!extra.Ticks[0].LiquidityGross.Eq(extra.Liquidity) || !extra.Ticks[1].LiquidityGross.Eq(extra.Liquidity) {
 		return entity.Pool{}, protocol, ErrState
 	}
 	// The native hook charges no LP fee.

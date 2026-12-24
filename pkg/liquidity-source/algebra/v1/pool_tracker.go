@@ -12,10 +12,11 @@ import (
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
-	v3Entities "github.com/daoleno/uniswapv3-sdk/entities"
+	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
 
@@ -25,7 +26,6 @@ import (
 	sourcePool "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	abipkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/metrics"
@@ -154,7 +154,7 @@ func (t *PoolTracker) bootstrapPool(
 
 	ticks := make([]v3Entities.Tick, 0, len(poolTicks))
 	for _, tickResp := range poolTicks {
-		tick, err := transformTickRespToTickBigInt(tickResp)
+		tick, err := transformTickRespToTick(tickResp)
 		if err != nil {
 			l.WithFields(logger.Fields{
 				"error": err,
@@ -163,7 +163,7 @@ func (t *PoolTracker) bootstrapPool(
 		}
 
 		// LiquidityGross = 0 means that the tick is uninitialized
-		if tick.LiquidityGross.Cmp(bignumber.ZeroBI) == 0 {
+		if tick.LiquidityGross.IsZero() {
 			continue
 		}
 
@@ -228,7 +228,7 @@ func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, para
 		}).Error("failed to fetch data from RPC")
 		return entity.Pool{}, 0, err
 	}
-	if rpcData.Liquidity.Cmp(snap.liquidity) != 0 || rpcData.State.Tick.Int64() != int64(snap.tick) {
+	if !rpcData.Liquidity.Eq(snap.liquidity) || rpcData.State.Tick != snap.tick {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on liquidity or tick",
 			p.Address, snap.block)
 	}
@@ -246,7 +246,7 @@ func withState(p entity.Pool, rpcData *FetchRPCResult, ticks []v3Entities.Tick,
 		Liquidity:   rpcData.Liquidity,
 		GlobalState: rpcData.State,
 		Ticks:       ticks,
-		TickSpacing: int24(rpcData.TickSpacing.Int64()),
+		TickSpacing: int24(rpcData.TickSpacing),
 
 		TicksBasedStateBlock: tickspkg.TicksBasedStateBlock{StateBlock: rpcData.BlockNumber},
 	})
@@ -277,7 +277,7 @@ func withState(p entity.Pool, rpcData *FetchRPCResult, ticks []v3Entities.Tick,
 func entityTicks(ticks []tickspkg.Tick) []v3Entities.Tick {
 	out := make([]v3Entities.Tick, 0, len(ticks))
 	for _, tick := range ticks {
-		if tick.LiquidityGross.Sign() == 0 {
+		if tick.LiquidityGross.IsZero() {
 			continue
 		}
 		out = append(out, v3Entities.Tick{
@@ -415,7 +415,8 @@ func (t *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 // approximateFee sets the fee a swap pays at block (nil for the latest block), which the pool computes again at the
 // first swap of a block from the timepoints it writes then. The fee in globalState is the one the last swap paid.
 func (t *PoolTracker) approximateFee(ctx context.Context, poolAddress, dataStorageOperator string,
-	state *GlobalState, currentLiquidity, block *big.Int) error {
+	state *GlobalState, currentLiquidity *uint256.Int,
+	block *big.Int) error {
 	l := logger.WithFields(logger.Fields{
 		"poolAddress": poolAddress,
 		"dexID":       t.config.DexID,
@@ -468,7 +469,7 @@ func (t *PoolTracker) approximateFee(ctx context.Context, poolAddress, dataStora
 		data:    timepoints,
 		updates: map[uint16]Timepoint{},
 	}
-	currentTick := int24(state.Tick.Int64())
+	currentTick := int24(state.Tick)
 	newTimepointIndex, err := ts.write(
 		state.TimepointIndex,
 		blockTimestamp,
@@ -558,7 +559,7 @@ func (t *PoolTracker) getPoolTimepoints(ctx context.Context, currentIndex uint16
 }
 
 func (t *PoolTracker) getPoolVolumePerLiquidityInBlock(ctx context.Context, poolAddress common.Address,
-	block *big.Int) (*big.Int, error) {
+	block *big.Int) (*uint256.Int, error) {
 	// liquidity and volumePerLiquidityInBlock share slot 3, the volume in its upper 128 bits; read at the
 	// state's block (ethrpc's GetStorageAt reads the latest)
 	slot, err := t.EthrpcClient.GetETHClient().StorageAt(ctx, poolAddress, slot3, block)
@@ -568,7 +569,7 @@ func (t *PoolTracker) getPoolVolumePerLiquidityInBlock(ctx context.Context, pool
 	if len(slot) != common.HashLength {
 		return nil, ErrUnmarshalVolLiq
 	}
-	return new(big.Int).SetBytes(slot[:16]), nil
+	return new(uint256.Int).SetBytes(slot[:16]), nil
 }
 
 func (t *PoolTracker) getPoolTicks(ctx context.Context, poolAddress string) ([]TickResp, error) {
@@ -803,7 +804,7 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 		Liquidity:   rpcState.Liquidity,
 		GlobalState: rpcState.State,
 		Ticks:       entityPoolTicks,
-		TickSpacing: int32(rpcState.TickSpacing.Int64()),
+		TickSpacing: int32(rpcState.TickSpacing),
 
 		TicksBasedStateBlock: tickspkg.TicksBasedStateBlock{StateBlock: rpcState.BlockNumber},
 	})
@@ -1018,7 +1019,7 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 			ABI:    algebraV1PoolABI,
 			Target: addr,
 			Method: methodGetTicks,
-			Params: []any{big.NewInt(int64(tick))},
+			Params: []any{tick},
 		}, []any{&tickResponses[id]})
 	}
 

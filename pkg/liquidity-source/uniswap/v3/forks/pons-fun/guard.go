@@ -1,9 +1,8 @@
 package ponsfun
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -12,8 +11,8 @@ import (
 type Guard struct {
 	launchToken         string
 	multicall3          string
-	restrictionEndBlock *big.Int // L1 block
-	l1BlockNumber       *big.Int
+	restrictionEndBlock *uint256.Int // L1 block
+	l1BlockNumber       *uint256.Int
 }
 
 func NewGuard(chainID valueobject.ChainID, multicall3, token0, token1 string) *Guard {

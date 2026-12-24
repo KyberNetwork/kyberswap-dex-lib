@@ -2,24 +2,23 @@ package algebrav1
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/logger"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	globalState GlobalStateUint256
 	liquidity   *v3Utils.Uint128
 	ticks       *v3Entities.TickListDataProvider
@@ -54,20 +53,17 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address}
-	reserves := []*big.Int{bignumber.NewBig10(entityPool.Reserves[0]), bignumber.NewBig10(entityPool.Reserves[1])}
+	base, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	base.Info.Address = strings.ToLower(entityPool.Address)
+	base.Info.Tokens = []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address} // as given
 	tickMin := extra.Ticks[0].Index
 	tickMax := extra.Ticks[len(extra.Ticks)-1].Index
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         base,
 		globalState: extra.GlobalState,
 		liquidity:   extra.Liquidity,
 		ticks:       ticks,
@@ -78,7 +74,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenIn, tokenAmountOut := param.TokenIn, param.TokenAmountOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenAmountOut.Token)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
@@ -87,7 +83,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 
 	zeroForOne := strings.EqualFold(tokenIn, p.Info.Tokens[0])
 	var amountOut v3Utils.Int256
-	if overflow := amountOut.SetFromBig(tokenAmountOut.Amount); overflow {
+	if err := v3Utils.ToInt256(&tokenAmountOut.Amount, &amountOut); err != nil {
 		return nil, ErrOverflow
 	}
 	var priceLimit v3Utils.Uint160
@@ -102,29 +98,21 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, ErrZeroAmountIn
 	}
 
-	amountIn := swapResult.amountCalculated.ToBig()
-	var remainingTokenAmountOut *pool.TokenAmount
-	if swapResult.remainingAmountRequired != nil {
-		remainingTokenAmountOut = &pool.TokenAmount{
-			Token:  tokenAmountOut.Token,
-			Amount: swapResult.remainingAmountRequired.ToBig(),
-		}
+	res := &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: uint256.Int(*swapResult.amountCalculated)},
+		Gas:           BaseGas + swapResult.crossInitTickLoops*CrossInitTickGas,
+		SwapInfo:      swapResult.StateUpdate,
 	}
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn,
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenIn,
-		},
-		RemainingTokenAmountOut: remainingTokenAmountOut,
-		Gas:                     BaseGas + swapResult.crossInitTickLoops*CrossInitTickGas,
-		SwapInfo:                swapResult.StateUpdate,
-	}, nil
+	if swapResult.remainingAmountRequired != nil {
+		// exact out counts down from a negative amount: the unfilled output is its negation
+		remaining := &pool.TokenAmt{Token: tokenAmountOut.Token}
+		remaining.Amount.Neg((*uint256.Int)(swapResult.remainingAmountRequired))
+		res.RemainingTokenAmountOut = remaining
+	}
+	return res, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenAmountIn.Token), p.GetTokenIndex(tokenOut)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
@@ -133,7 +121,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	zeroForOne := strings.EqualFold(tokenOut, p.Info.Tokens[1])
 	var amountIn v3Utils.Int256
-	if overflow := amountIn.SetFromBig(tokenAmountIn.Amount); overflow {
+	if err := v3Utils.ToInt256(&tokenAmountIn.Amount, &amountIn); err != nil {
 		return nil, ErrOverflow
 	}
 	var priceLimit v3Utils.Uint160
@@ -148,39 +136,30 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrZeroAmountOut
 	}
 
-	amountOut := swapResult.amountCalculated.Neg(swapResult.amountCalculated).ToBig()
-	var remainingTokenAmountIn *pool.TokenAmount
-	if swapResult.remainingAmountRequired != nil {
-		remainingTokenAmountIn = &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: swapResult.remainingAmountRequired.ToBig(),
-		}
+	amountOut := swapResult.amountCalculated.Neg(swapResult.amountCalculated)
+	res := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: uint256.Int(*amountOut)},
+		Gas:            BaseGas + swapResult.crossInitTickLoops*CrossInitTickGas,
+		SwapInfo:       swapResult.StateUpdate,
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenAmountIn.Token,
-		},
-		RemainingTokenAmountIn: remainingTokenAmountIn,
-		Gas:                    BaseGas + swapResult.crossInitTickLoops*CrossInitTickGas,
-		SwapInfo:               swapResult.StateUpdate,
-	}, nil
+	if swapResult.remainingAmountRequired != nil {
+		res.RemainingTokenAmountIn = &pool.TokenAmt{Token: tokenAmountIn.Token,
+			Amount: uint256.Int(*swapResult.remainingAmountRequired)}
+	}
+	return res, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.liquidity = p.liquidity.Clone()
 	cloned.globalState.Price = p.globalState.Price.Clone()
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(*StateUpdate)
 	if !ok {
-		logger.Warnf("failed to UpdateBalance for Algebra %v %v pool, wrong swapInfo type",
+		logger.Warnf("failed to UpdateState for Algebra %v %v pool, wrong swapInfo type",
 			p.Info.Address, p.Info.Exchange)
 		return
 	}

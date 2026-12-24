@@ -29,20 +29,20 @@ func TestLensDecodesPartialSnapshot(t *testing.T) {
 	var r ephemeral.BinSnapshot
 	require.NoError(t, lens.UnpackCall(testutil.HexFixture(t, "testdata/lens/partial.hex"), &r))
 
-	assert.EqualValues(t, 8385550, r.ActiveId.Int64())
+	assert.EqualValues(t, 8385550, r.ActiveId)
 	assert.Equal(t, "29018820194444211860444", r.ReserveX.String())
 	assert.Equal(t, "29780301724155", r.ReserveY.String())
-	assert.EqualValues(t, 98196115, r.BlockNumber.Int64())
-	assert.EqualValues(t, 8382266, r.NextId.Int64())
+	assert.EqualValues(t, 98196115, r.BlockNumber.Uint64())
+	assert.EqualValues(t, 8382266, r.NextId)
 	assert.False(t, r.Done)
 	require.Len(t, r.Bins, 43)
 	first, middle, last := r.Bins[0], r.Bins[21], r.Bins[42]
-	assert.EqualValues(t, 8382223, first.Id.Int64())
+	assert.EqualValues(t, 8382223, first.Id)
 	assert.Zero(t, first.ReserveX.Sign())
 	assert.Equal(t, "488162069806", first.ReserveY.String())
-	assert.EqualValues(t, 8382244, middle.Id.Int64())
+	assert.EqualValues(t, 8382244, middle.Id)
 	assert.Equal(t, "488162069806", middle.ReserveY.String())
-	assert.EqualValues(t, 8382265, last.Id.Int64())
+	assert.EqualValues(t, 8382265, last.Id)
 	assert.Equal(t, "488162069806", last.ReserveY.String())
 }
 

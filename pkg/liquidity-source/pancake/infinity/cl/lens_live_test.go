@@ -117,13 +117,13 @@ func checkLivePool(t *testing.T, chain liveChain, rpcURL, id string) {
 	checked := lo.Map(extra.Ticks, func(tk Tick, _ int) ephemeral.Tick {
 		return ephemeral.Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}
 	})
-	require.NoError(t, ephemeral.CheckTicks(checked, int(extra.Tick.Int64()), extra.Liquidity))
+	require.NoError(t, ephemeral.CheckTicks(checked, *extra.Tick, extra.Liquidity))
 
 	// The price and liquidity against CLPoolManager's own answer, at the lens's block.
 	rpcData, _, _, err := tracker.fetchOnchainState(ctx, &factoryPool, p.BlockNumber)
 	require.NoError(t, err)
-	assert.Zero(t, rpcData.Slot0.SqrtPriceX96.Cmp(extra.SqrtPriceX96), "price")
-	assert.Zero(t, rpcData.Liquidity.Cmp(extra.Liquidity), "liquidity")
+	assert.Zero(t, rpcData.Slot0.SqrtPriceX96.Cmp(extra.SqrtPriceX96.ToBig()), "price")
+	assert.Zero(t, rpcData.Liquidity.Cmp(extra.Liquidity.ToBig()), "liquidity")
 	assert.Equal(t, rpcData.TickSpacing, extra.TickSpacing, "tick spacing")
 
 	// Each tick against CLPoolManager's own answer for it, at the lens's block.

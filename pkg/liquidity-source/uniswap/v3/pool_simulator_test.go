@@ -198,48 +198,18 @@ func TestTickRoundingToZero(t *testing.T) {
 	require.ErrorIs(t, err, ErrZeroAmount)
 }
 
-// TestCmpU256Big pins the uint256/big.Int comparison that replaces big.Int compares on the native
-// path, including the out-of-range bounds where a plain conversion would silently wrap.
-func TestCmpU256Big(t *testing.T) {
-	t.Parallel()
-	maxU256 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
-	over := new(big.Int).Add(maxU256, big.NewInt(1))
-	cases := []struct {
-		name string
-		u    uint256.Int
-		b    *big.Int
-		want int
-	}{
-		{"equal", *uint256.NewInt(5), big.NewInt(5), 0},
-		{"u below", *uint256.NewInt(4), big.NewInt(5), -1},
-		{"u above", *uint256.NewInt(6), big.NewInt(5), 1},
-		{"zero vs zero", uint256.Int{}, big.NewInt(0), 0},
-		{"negative b is below every u", *uint256.NewInt(0), big.NewInt(-1), 1},
-		{"b above 2^256-1 is above every u", *new(uint256.Int).SetAllOne(), over, -1},
-		{"u max equals b max", *new(uint256.Int).SetAllOne(), maxU256, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, cmpU256Big(&tc.u, tc.b))
-		})
-	}
-}
-
-// TestExceedsMaxTxU256 must agree with exceedsMaxTx for every amount, including the exact cap
-// (not over it) and the case where the guard is unset or the token is not the launched one.
-func TestExceedsMaxTxU256(t *testing.T) {
+// TestExceedsMaxTx pins the launch cap: the exact cap is allowed, and only the launched token is capped.
+func TestExceedsMaxTx(t *testing.T) {
 	t.Parallel()
 	const launched, other = "0xlaunched", "0xother"
-	capAmt := big.NewInt(50)
-	guarded := &PoolSimulator{maxTxToken: launched, maxTxAmount: capAmt}
+	guarded := &PoolSimulator{maxTxToken: launched, maxTxAmount: uint256.NewInt(50)}
 	unguarded := &PoolSimulator{}
 
-	for _, amt := range []int64{0, 49, 50, 51} {
-		u := uint256.NewInt(uint64(amt))
-		b := big.NewInt(amt)
-		assert.Equal(t, guarded.exceedsMaxTx(launched, b), guarded.exceedsMaxTxU256(launched, u), "amt %d", amt)
-		assert.Equal(t, guarded.exceedsMaxTx(other, b), guarded.exceedsMaxTxU256(other, u), "other token %d", amt)
-		assert.Equal(t, unguarded.exceedsMaxTx(launched, b), unguarded.exceedsMaxTxU256(launched, u), "unguarded %d", amt)
+	for _, amt := range []uint64{0, 49, 50, 51} {
+		u := uint256.NewInt(amt)
+		assert.Equal(t, amt > 50, guarded.exceedsMaxTx(launched, u), "amt %d", amt)
+		assert.False(t, guarded.exceedsMaxTx(other, u), "other token %d", amt)
+		assert.False(t, unguarded.exceedsMaxTx(launched, u), "unguarded %d", amt)
 	}
 }
 
@@ -293,7 +263,7 @@ func TestMaxTxGuard(t *testing.T) {
 	pairedToken := poolEntity.Tokens[1].Address   // WETH
 
 	extra.MaxTxToken = launchedToken
-	extra.MaxTxAmount = bignumber.NewBig10("50000000000000000000") // 50 tokens
+	extra.MaxTxAmount = uint256.MustFromDecimal("50000000000000000000") // 50 tokens
 
 	poolSim, err := NewPoolSimulatorWithExtra(*poolEntity, &extra, SimulatorConfig{})
 	require.NoError(t, err)
@@ -329,7 +299,7 @@ func TestMaxTxGuard(t *testing.T) {
 			TokenOut:      launchedToken,
 		})
 		require.NoError(t, err)
-		assert.LessOrEqual(t, res.TokenAmountOut.Amount.Cmp(extra.MaxTxAmount), 0)
+		assert.LessOrEqual(t, res.TokenAmountOut.Amount.Cmp(extra.MaxTxAmount.ToBig()), 0)
 	})
 
 	t.Run("sell above cap (CalcAmountIn) rejected", func(t *testing.T) {

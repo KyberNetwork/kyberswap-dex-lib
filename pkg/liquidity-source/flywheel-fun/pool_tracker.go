@@ -200,11 +200,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 			if er := json.Unmarshal([]byte(parent.Pool.Extra), &ex); er != nil {
 				return p, er
 			}
-			price, over := uint256.FromBig(ex.SqrtPriceX96)
-			if over {
-				return p, ErrState
-			}
-			if er := quoteToWETH(&quote, price, parent.Pool.Tokens[0].Address == parent.Token); er != nil {
+			if er := quoteToWETH(&quote, ex.SqrtPriceX96, parent.Pool.Tokens[0].Address == parent.Token); er != nil {
 				return p, er
 			}
 		}

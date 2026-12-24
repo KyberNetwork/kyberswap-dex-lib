@@ -9,11 +9,14 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	ethabi "github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
 
@@ -57,8 +60,8 @@ var tickIndexTopicArgs = ethabi.Arguments{
 }
 
 type tickIndexTopics struct {
-	TickLower *big.Int
-	TickUpper *big.Int
+	TickLower int
+	TickUpper int
 }
 
 func extractTickIndexes(event ethtypes.Log) (lower, upper int, err error) {
@@ -67,11 +70,11 @@ func extractTickIndexes(event ethtypes.Log) (lower, upper int, err error) {
 	}
 
 	var topics tickIndexTopics
-	if err := ethabi.ParseTopics(&topics, tickIndexTopicArgs, event.Topics[2:4]); err != nil {
+	if err := ethrpcabi.ParseTopics(&topics, tickIndexTopicArgs, event.Topics[2:4]); err != nil {
 		return 0, 0, err
 	}
 
-	return int(topics.TickLower.Int64()), int(topics.TickUpper.Int64()), nil
+	return topics.TickLower, topics.TickUpper, nil
 }
 
 type Tracker struct {
@@ -188,10 +191,8 @@ func (t *Tracker) FetchPoolTicks(ctx context.Context, p entity.Pool) (entity.Poo
 
 // refetchTicks reads the pool's stored ticks again at the block of its state.
 func (t *Tracker) refetchTicks(ctx context.Context, p entity.Pool) (entity.Pool, error) {
-	// Reads through the uint256 shape - tolerant of both quoted and plain numbers - since some
-	// already-persisted pools still carry the uint256-shaped Extra written before buildExtra
-	// switched back to the big.Int Extra. Only Ticks[i].Index is used, unaffected either way.
-	var extra ExtraTickU256
+	// Extra reads both quoted and plain numbers, so it loads Extra written by every older version.
+	var extra Extra
 	if len(p.Extra) > 0 {
 		if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 			return entity.Pool{}, err
@@ -212,11 +213,9 @@ func (t *Tracker) refetchTicks(ctx context.Context, p entity.Pool) (entity.Pool,
 		return entity.Pool{}, err
 	}
 
-	extra.Ticks = nil // replaced below
-	out := extra.ToExtra()
-	out.Ticks = toTicks(refetchedTicks)
+	extra.Ticks = toTicks(refetchedTicks)
 
-	extraBytes, err := json.Marshal(out)
+	extraBytes, err := json.Marshal(extra)
 	if err != nil {
 		logger.WithFields(logger.Fields{
 			"error": err,
@@ -234,7 +233,7 @@ func toTicks(ticks []tickspkg.Tick) []Tick {
 	result := make([]Tick, 0, len(ticks))
 	for _, tick := range ticks {
 		// skip uninitialized ticks
-		if tick.LiquidityGross.Sign() == 0 {
+		if tick.LiquidityGross.IsZero() {
 			continue
 		}
 
@@ -377,7 +376,7 @@ func (t *Tracker) computeTicksFromLogs(
 			continue
 		}
 
-		if liquidityDelta.Sign() == 0 {
+		if liquidityDelta.IsZero() {
 			continue
 		}
 
@@ -525,7 +524,7 @@ func (t *Tracker) updateState(
 		return p, err
 	}
 
-	p.SwapFee, _ = rpcState.Fee.Float64()
+	p.SwapFee = float64(rpcState.Fee)
 	p.Extra = string(extraBytes)
 	p.Reserves = entity.PoolReserves{
 		rpcState.Reserve0.String(),
@@ -542,14 +541,14 @@ func toTicksFromMap(ticks map[int]tickspkg.Tick) []Tick {
 }
 
 func buildExtra(rpcData *FetchRPCResult, ticks []Tick) Extra {
-	var tick *big.Int
+	var tick *int
 	if rpcData.Slot0.Unlocked {
 		tick = rpcData.Slot0.Tick
 	}
 
 	var tickSpacing uint64
 	if rpcData.TickSpacing != nil {
-		tickSpacing = rpcData.TickSpacing.Uint64()
+		tickSpacing = uint64(*rpcData.TickSpacing)
 	}
 
 	return Extra{
@@ -579,7 +578,7 @@ func (t *Tracker) getAffectedTickIdsFromLogs(logs []ethtypes.Log) ([]int, error)
 			return nil, err
 		}
 
-		if liquidityDelta.Sign() == 0 {
+		if liquidityDelta.IsZero() {
 			continue
 		}
 
@@ -594,9 +593,9 @@ func (t *Tracker) getAffectedTickIdsFromLogs(logs []ethtypes.Log) ([]int, error)
 // log. Burn has one shape across every merged fork; Mint has two (see mintEventID /
 // mintWithIndexEventID in constant.go) that only differ in where `amount` sits within Data,
 // since ramses-v2's static-fee pool inserts a non-indexed `index` field before it.
-func (t *Tracker) extractEventData(event ethtypes.Log) (int, int, *big.Int, error) {
+func (t *Tracker) extractEventData(event ethtypes.Log) (int, int, *int256.Int, error) {
 	if len(event.Topics) == 0 || valueobject.IsZeroAddress(event.Address) {
-		return 0, 0, zeroBI, nil
+		return 0, 0, new(int256.Int), nil
 	}
 
 	switch event.Topics[0] {
@@ -635,36 +634,36 @@ func (t *Tracker) extractEventData(event ethtypes.Log) (int, int, *big.Int, erro
 
 	default:
 		metrics.IncrUnprocessedEventTopic(t.config.DexID, event.Topics[0].Hex())
-		return 0, 0, zeroBI, nil
+		return 0, 0, new(int256.Int), nil
 	}
 }
 
-// readDataWord reads the (wordIdx)-th unsigned 32-byte word from an event's non-indexed Data.
-func readDataWord(data []byte, wordIdx int) (*big.Int, error) {
+// readDataWord reads the (wordIdx)-th 32-byte word from an event's non-indexed Data.
+func readDataWord(data []byte, wordIdx int) (*int256.Int, error) {
 	start := wordIdx * 32
 	if len(data) < start+32 {
 		return nil, ErrMalformedLog
 	}
-	return new(big.Int).SetBytes(data[start : start+32]), nil
+	return (*int256.Int)(new(uint256.Int).SetBytes32(data[start : start+32])), nil // a uint128 amount
 }
 
 func (t *Tracker) applyLiquidityChange(
 	ticks map[int]tickspkg.Tick,
 	tickIdx int,
-	liquidityDelta *big.Int,
+	liquidityDelta *int256.Int,
 	isLower bool,
 ) (isValid bool) {
 	tick, exists := ticks[tickIdx]
 	if !exists {
 		tick = tickspkg.Tick{
 			TickIdx:        tickIdx,
-			LiquidityGross: big.NewInt(0),
-			LiquidityNet:   big.NewInt(0),
+			LiquidityGross: new(uint256.Int),
+			LiquidityNet:   new(int256.Int),
 		}
 	}
 
-	var newLiquidityGross big.Int
-	newLiquidityGross.Add(tick.LiquidityGross, liquidityDelta)
+	var newLiquidityGross uint256.Int // uint128 plus a signed delta: bit 255 is the sign
+	newLiquidityGross.Add(tick.LiquidityGross, (*uint256.Int)(liquidityDelta))
 
 	// exception: liquidityGross should never be negative
 	if newLiquidityGross.Sign() < 0 {
@@ -734,7 +733,7 @@ func (t *Tracker) queryRPCTicksByChunk(
 			ABI:    abis.UniswapV3PoolABI,
 			Target: address,
 			Method: methodTicks,
-			Params: []any{big.NewInt(int64(tick))},
+			Params: []any{tick},
 		}, []any{&tickResponses[id]})
 	}
 
@@ -915,8 +914,8 @@ func (t *Tracker) bootstrapFromLens(ctx context.Context, p entity.Pool, param po
 		}).Error("failed to fetch data from RPC")
 		return entity.Pool{}, 0, err
 	}
-	if rpcData.Liquidity == nil || rpcData.Slot0.Tick == nil || rpcData.Liquidity.Cmp(snap.liquidity) != 0 ||
-		rpcData.Slot0.Tick.Int64() != int64(snap.tick) {
+	if rpcData.Liquidity == nil || rpcData.Slot0.Tick == nil || !rpcData.Liquidity.Eq(snap.liquidity) ||
+		*rpcData.Slot0.Tick != snap.tick {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on liquidity or tick",
 			p.Address, snap.block)
 	}
@@ -939,7 +938,7 @@ func withState(p entity.Pool, rpcData *FetchRPCResult, ticks []Tick, param poolp
 		return entity.Pool{}, err
 	}
 
-	p.SwapFee, _ = rpcData.Fee.Float64()
+	p.SwapFee = float64(rpcData.Fee)
 	p.Extra = string(extraBytes)
 	p.Timestamp = max(p.Timestamp, int64(lo.LastOrEmpty(param.Logs).BlockTimestamp))
 	p.Reserves = entity.PoolReserves{
@@ -963,12 +962,12 @@ func (t *Tracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNumber 
 	})
 
 	var (
-		liquidity   *big.Int
-		tickSpacing *big.Int
-		fee         *big.Int
-		currentFee  *big.Int
-		reserve0    = zeroBI
-		reserve1    = zeroBI
+		liquidity   *uint256.Int
+		tickSpacing *int
+		fee         *uint64
+		currentFee  *uint64
+		reserve0    uint256.Int
+		reserve1    uint256.Int
 
 		slot0Std    slot0RawStandard
 		slot0Katana slot0RawKatana
@@ -1077,8 +1076,8 @@ func (t *Tracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNumber 
 		Slot0:              slot0,
 		TickSpacing:        tickSpacing,
 		Fee:                resolveFee(fee, currentFee, slot0.Fee),
-		Reserve0:           reserve0,
-		Reserve1:           reserve1,
+		Reserve0:           &reserve0,
+		Reserve1:           &reserve1,
 		BuyRestrictedToken: ponsGuard.BuyRestrictedToken(),
 		MaxTxToken:         maxTxToken,
 		MaxTxAmount:        maxTxAmount,
@@ -1106,16 +1105,16 @@ func resolveSlot0(katana slot0RawKatana, std slot0RawStandard, slip slot0RawSlip
 // ramses-v2's dynamic pool and nuri-v2 implement both, but their fee() is a stale value fixed
 // at deploy time, not the live dynamic fee - only currentFee() is current. Falls back to
 // slot0's embedded fee (solidly-v3, which has neither method) if both calls reverted.
-func resolveFee(fee, currentFee, slot0Fee *big.Int) *big.Int {
+func resolveFee(fee, currentFee, slot0Fee *uint64) uint64 {
 	switch {
 	case currentFee != nil:
-		return currentFee
+		return *currentFee
 	case fee != nil:
-		return fee
+		return *fee
 	case slot0Fee != nil:
-		return slot0Fee
+		return *slot0Fee
 	default:
-		return zeroBI
+		return 0
 	}
 }
 

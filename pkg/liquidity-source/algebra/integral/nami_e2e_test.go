@@ -53,7 +53,7 @@ func TestNamiHistoricalTrackerQuote(t *testing.T) {
 	require.NotNil(t, state.NamiFee)
 	sim := ps.CloneState().(*PoolSimulator)
 	sim.globalState = state.State
-	sim.liquidity = uint256.MustFromBig(state.Liquidity)
+	sim.liquidity = state.Liquidity
 	sim.dynamicFee = state.DynamicFee
 	sim.volatilityOracle = state.VolatilityOracle
 	sim.timepoints = NewTimepointStorage(state.Timepoints)

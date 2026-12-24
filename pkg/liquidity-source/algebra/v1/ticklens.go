@@ -2,7 +2,6 @@ package algebrav1
 
 import (
 	"context"
-	"math/big"
 	"sort"
 	"strconv"
 
@@ -33,7 +32,7 @@ func (t *PoolTracker) getPoolTicksFromSC(ctx context.Context, pool entity.Pool, 
 			ABI:    algebraV1PoolABI,
 			Target: pool.Address,
 			Method: methodGetTicks,
-			Params: []any{new(big.Int).SetInt64(tick)},
+			Params: []any{tick},
 		}, []any{&populatedTicks[i]})
 	}
 
@@ -53,7 +52,7 @@ func (t *PoolTracker) getPoolTicksFromSC(ctx context.Context, pool entity.Pool, 
 			ticks = append(ticks, TickResp{
 				TickIdx:        strconv.FormatInt(changedTicks[i], 10),
 				LiquidityGross: populatedTicks[i].LiquidityTotal.String(),
-				LiquidityNet:   populatedTicks[i].LiquidityDelta.String(),
+				LiquidityNet:   populatedTicks[i].LiquidityDelta.Dec(),
 			})
 		}
 	}
@@ -89,7 +88,7 @@ func (t *PoolTracker) getPoolTicksFromSC(ctx context.Context, pool entity.Pool, 
 				combined = append(combined, TickResp{
 					TickIdx:        strconv.Itoa(t.Index),
 					LiquidityGross: t.LiquidityGross.String(),
-					LiquidityNet:   t.LiquidityNet.String(),
+					LiquidityNet:   t.LiquidityNet.Dec(),
 				})
 			}
 		}

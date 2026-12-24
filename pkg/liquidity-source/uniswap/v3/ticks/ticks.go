@@ -3,10 +3,8 @@ package ticks
 import (
 	"errors"
 	"maps"
-	"math/big"
 	"strconv"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -30,9 +28,9 @@ type ExtraTickU256 struct {
 }
 
 type Tick struct {
-	TickIdx        int      `json:"tickIdx"`
-	LiquidityGross *big.Int `json:"liquidityGross"`
-	LiquidityNet   *big.Int `json:"liquidityNet"`
+	TickIdx        int          `json:"tickIdx"`
+	LiquidityGross *uint256.Int `json:"liquidityGross"`
+	LiquidityNet   *int256.Int  `json:"liquidityNet"`
 }
 
 type TickU256 struct {
@@ -149,8 +147,8 @@ func NewTicksBasedPool(pool entity.Pool) (TicksBasedPool, error) {
 	for _, tick := range extra.Ticks {
 		ticks[tick.Index] = Tick{
 			TickIdx:        tick.Index,
-			LiquidityGross: tick.LiquidityGross.ToBig(),
-			LiquidityNet:   tick.LiquidityNet.ToBig(),
+			LiquidityGross: tick.LiquidityGross,
+			LiquidityNet:   tick.LiquidityNet,
 		}
 	}
 
@@ -171,7 +169,7 @@ func (t TicksBasedPool) HasAllValidTicks() bool {
 }
 
 func (t TicksBasedPool) HasValidTicks() bool {
-	var sum big.Int
+	var sum int256.Int
 	for _, t := range t.Ticks {
 		sum.Add(&sum, t.LiquidityNet)
 	}
@@ -196,9 +194,9 @@ func ValidatePoolTicks(pool TicksBasedPool, ticks []Tick) error {
 		tickMap[tick.TickIdx] = tick
 	}
 
-	sum := integer.Zero()
+	var sum int256.Int
 	for _, tick := range tickMap {
-		sum.Add(sum, tick.LiquidityNet)
+		sum.Add(&sum, tick.LiquidityNet)
 	}
 
 	if sum.Sign() != 0 {
@@ -207,7 +205,7 @@ func ValidatePoolTicks(pool TicksBasedPool, ticks []Tick) error {
 				"address":         pool.Address,
 				"oldTicks":        oldTicks,
 				"newTicks":        ticks,
-				"sumLiquidityNet": sum,
+				"sumLiquidityNet": sum.Dec(),
 			}
 			if len(pool.Ticks) < 10 {
 				logFields["poolTicks"] = pool.Ticks

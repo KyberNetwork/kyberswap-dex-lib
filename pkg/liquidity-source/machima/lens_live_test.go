@@ -213,7 +213,7 @@ func tickLensAt(t *testing.T, ctx context.Context, client *ethclient.Client, poo
 func tickSet(ts []uniswapv3.Tick) []string {
 	set := make([]string, 0, len(ts))
 	for _, tk := range ts {
-		set = append(set, big.NewInt(int64(tk.Index)).String()+"/"+tk.LiquidityNet.String()+"/"+tk.LiquidityGross.String())
+		set = append(set, big.NewInt(int64(tk.Index)).String()+"/"+tk.LiquidityNet.Dec()+"/"+tk.LiquidityGross.String())
 	}
 	slices.SortFunc(set, compareTick)
 	return set
