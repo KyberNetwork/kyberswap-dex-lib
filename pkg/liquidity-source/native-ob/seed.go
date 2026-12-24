@@ -128,10 +128,10 @@ func parseDepth(data []byte) ([]orderKey, []jitPair, uint64, error) {
 
 // seedKeys adds the positions of the API's book, and returns the block the book is of.
 func (t *PoolTracker) seedKeys(ctx context.Context, keys map[orderKey]uint64, staticExtra StaticExtra,
-	config, block *big.Int) (uint64, error) {
+	config *uint256.Int, block *big.Int) (uint64, error) {
 	resp, err := t.client.R().SetContext(ctx).SetQueryParams(map[string]string{
 		"marketId": strconv.FormatUint(uint64(staticExtra.MarketID), 10),
-		"version":  strconv.FormatUint(new(big.Int).Rsh(config, 208).Uint64()&0xffff, 10),
+		"version":  strconv.FormatUint(new(uint256.Int).Rsh(config, 208).Uint64()&0xffff, 10),
 		"orders":   "true",
 		"crossing": "true",
 		"limit":    strconv.Itoa(depthLimit),
@@ -163,7 +163,7 @@ func (t *PoolTracker) seedKeys(ctx context.Context, keys map[orderKey]uint64, st
 }
 
 // readLegs returns both positions of each live pair.
-func (t *PoolTracker) readLegs(ctx context.Context, config *big.Int, pairs []jitPair,
+func (t *PoolTracker) readLegs(ctx context.Context, config *uint256.Int, pairs []jitPair,
 	block *big.Int) ([]orderKey, error) {
 	strategies := make(map[common.Address]*common.Address)
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
