@@ -1,7 +1,5 @@
 package mkr_sky
 
-import "math/big"
-
 const (
 	DexType = "mkr-sky"
 
@@ -14,6 +12,4 @@ const (
 	DefaultGas      int64 = 60000
 )
 
-var (
-	WAD = big.NewInt(1e18) // 10**18
-)
+var ()
