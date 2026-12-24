@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -46,7 +48,7 @@ var feeDoorABI = mustABI([]byte(`[
 
 // feeDoorCreate2 computes PropAMMFeeDoors.doorOf(listing) locally: CREATE2(factory, bytes32(listing), codehash).
 func feeDoorCreate2(factory common.Address, codehash common.Hash, listing uint32) common.Address {
-	return crypto.CreateAddress2(factory, common.BigToHash(big.NewInt(int64(listing))), codehash.Bytes())
+	return crypto.CreateAddress2(factory, uintHash(uint64(listing)), codehash.Bytes())
 }
 
 // isContractCode mirrors PropAMMFeeDoor._isContract: non-empty bytecode and not an EIP-7702
@@ -93,7 +95,7 @@ func readFeeFactory(ctx context.Context, client *ethrpc.Client, f Front, block *
 
 type feeDoorImmutables struct {
 	front, token0, token1, claimant common.Address
-	listing, maxFeePpm              *big.Int
+	listing, maxFeePpm              *uint256.Int
 }
 
 func (g feeDoorImmutables) matches(front common.Address, id uint32, token0, token1 common.Address) bool {

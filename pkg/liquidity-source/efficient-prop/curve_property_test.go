@@ -39,7 +39,7 @@ func (s contractLadderSpec) scale() *uint256.Int {
 }
 
 func (s contractLadderSpec) anchor() *uint256.Int {
-	a := new(big.Int).Mul(new(big.Int).SetUint64(s.mantissa), tenTo(s.unitExp))
+	a := new(big.Int).Mul(new(big.Int).SetUint64(s.mantissa), tenTo(s.unitExp).ToBig())
 	u, overflow := uint256.FromBig(a)
 	if overflow {
 		panic("anchor overflow")
@@ -65,7 +65,7 @@ func (s contractLadderSpec) book(inBound *big.Int) (ladderBook, func(uint64) uin
 	if s.bid {
 		outExp = s.quoteExp
 	}
-	unit, _ := uint256.FromBig(tenTo(outExp))
+	unit, _ := uint256.FromBig(tenTo(outExp).ToBig())
 	var k ladderBook
 	k.total.Mul(uint256.NewInt(t), unit)
 	k.cursor.Mul(uint256.NewInt(paid), unit)
@@ -191,27 +191,27 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 	if s.bid {
 		outExp = s.quoteExp
 	}
-	left := new(big.Int).Mul(new(big.Int).SetUint64(highLeft(s.high, s.bid, s.filled)), tenTo(outExp))
+	left := new(big.Int).Mul(new(big.Int).SetUint64(highLeft(s.high, s.bid, s.filled)), tenTo(outExp).ToBig())
 	dir := 1
 	if s.bid {
 		dir = 0
 	}
 	view := DoorView{
-		PairWord: pw,
-		Word:     word,
-		Depth:    [4]*big.Int{new(big.Int).SetUint64(s.high), new(big.Int), new(big.Int), new(big.Int)},
+		PairWord: u256(pw),
+		Word:     u256(word),
+		Depth:    [4]*uint256.Int{u256(new(big.Int).SetUint64(s.high)), u256(new(big.Int)), u256(new(big.Int)), u256(new(big.Int))},
 		StepPpm:  s.stepPpm,
 	}
 	var rr rungRead
 	rr.ok = true
-	rr.settings = new(big.Int)
-	rr.board = [2]*big.Int{new(big.Int), new(big.Int)}
+	rr.settings = u256(new(big.Int))
+	rr.board = [2]*uint256.Int{u256(new(big.Int)), u256(new(big.Int))}
 	if s.bid {
-		view.Depth[2] = left
-		rr.board[0] = new(big.Int).Lsh(new(big.Int).SetUint64(s.filled), 52)
+		view.Depth[2] = u256(left)
+		rr.board[0] = u256(new(big.Int).Lsh(new(big.Int).SetUint64(s.filled), 52))
 	} else {
-		view.Depth[3] = left
-		rr.board[1] = new(big.Int).Lsh(new(big.Int).SetUint64(s.filled), 52)
+		view.Depth[3] = u256(left)
+		rr.board[1] = u256(new(big.Int).Lsh(new(big.Int).SetUint64(s.filled), 52))
 	}
 	if s.credit {
 		view.CreditMode = 2
@@ -233,20 +233,20 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 	ask := &askInputs{
 		view:     view,
 		rungs:    rr,
-		reserves: reserves,
+		reserves: [2]*uint256.Int(u256s(reserves[:])),
 		credit:   s.credit,
 		layout:   true,
 	}
-	ask.tops[dir] = fillableOut{FillableAmountIn: fillable}
+	ask.tops[dir] = fillableOut{FillableAmountIn: u256(fillable)}
 	ask.topsOK[dir] = true
-	ask.lefts[dir] = left
+	ask.lefts[dir] = u256(left)
 
 	sizes := ask.sizes(&PoolTracker{}, ep)[dir]
 	var pts []Point
 	for _, sz := range sizes {
-		u, o := s.eval(sz)
-		if u.Cmp(sz) == 0 && o.Sign() > 0 && sz.BitLen() <= maxPointBits && o.BitLen() <= maxPointBits {
-			xU, _ := uint256.FromBig(sz)
+		u, o := s.eval(sz.ToBig())
+		if u.Cmp(sz.ToBig()) == 0 && o.Sign() > 0 && sz.BitLen() <= maxPointBits && o.BitLen() <= maxPointBits {
+			xU, _ := uint256.FromBig(sz.ToBig())
 			yU, _ := uint256.FromBig(o)
 			pts = append(pts, Point{xU, yU})
 			if len(pts) == maxLadderPoints {
@@ -453,7 +453,7 @@ func TestCurveNeverOverquotesContractLadder_Property(t *testing.T) {
 				}
 				var lim *big.Int
 				if banded {
-					anchor := new(big.Int).Mul(new(big.Int).SetUint64(mant), tenTo(sh.unitExp))
+					anchor := new(big.Int).Mul(new(big.Int).SetUint64(mant), tenTo(sh.unitExp).ToBig())
 					// Clamp either all levels or the first half of levels with a non-round ppm offset.
 					clampPpm := int64(50 + rng.Intn(20_000))
 					if bid {

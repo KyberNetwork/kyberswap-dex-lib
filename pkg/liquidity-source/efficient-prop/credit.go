@@ -1,8 +1,9 @@
 package efficientprop
 
 import (
-	"math/big"
 	"slices"
+
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -30,7 +31,7 @@ const (
 
 // planOnly is the tip word of a plan read: PLAN_ONLY at no tip, the door's own tip in an eth_call that sets no gas
 // price.
-var planOnly = new(big.Int).Lsh(big.NewInt(1), planOnlyBit)
+var planOnly = new(uint256.Int).Lsh(big256.U1, planOnlyBit)
 
 // planRead names a listing with a credit mode whose sizes are classed by its front's plan.
 type planRead struct {
@@ -40,7 +41,7 @@ type planRead struct {
 
 // calls asks the front's plan of every size of both directions, in quoteCalls' order, the door the taker (on which
 // the answer does not depend); none where p is nil.
-func (p *planRead) calls(door common.Address, tokens [2]common.Address, points [2][]*big.Int) []call {
+func (p *planRead) calls(door common.Address, tokens [2]common.Address, points [2][]*uint256.Int) []call {
 	if p == nil {
 		return nil
 	}
@@ -48,17 +49,17 @@ func (p *planRead) calls(door common.Address, tokens [2]common.Address, points [
 	for dir := range points {
 		for _, size := range points[dir] {
 			calls = append(calls, call{abi: &frontABI, target: p.front, method: "quoteFrom",
-				params: []any{tokens[dir], tokens[1-dir], size, big.NewInt(int64(p.listing)), planOnly, door}})
+				params: []any{tokens[dir], tokens[1-dir], size, p.listing, planOnly, door}})
 		}
 	}
 	return calls
 }
 
 // readPlans is the plan calls' answers by direction and size: nil where the call reverted.
-func readPlans(rets [][]byte, points [2][]*big.Int) (planned [2][]*big.Int) {
+func readPlans(rets [][]byte, points [2][]*uint256.Int) (planned [2][]*uint256.Int) {
 	k := 0
 	for dir := range points {
-		planned[dir] = make([]*big.Int, len(points[dir]))
+		planned[dir] = make([]*uint256.Int, len(points[dir]))
 		for i := range points[dir] {
 			if k < len(rets) {
 				planned[dir][i] = unpackUint(&frontABI, "quoteFrom", rets[k])
@@ -73,9 +74,9 @@ func readPlans(rets [][]byte, points [2][]*big.Int) (planned [2][]*big.Int) {
 // answers a nonzero output tagged ROUTED; inside the custody where it answers untagged the door's own output. Any other
 // size is no point (its output nil): the door refused it, the plan refused it (0, or a revert), or the plan answered
 // another amount untagged, which no state of the front gives beside the door's quote.
-func classify(outputs, planned [2][]*big.Int) (classed [2][]*big.Int, routed [2][]bool) {
+func classify(outputs, planned [2][]*uint256.Int) (classed [2][]*uint256.Int, routed [2][]bool) {
 	for dir := range outputs {
-		classed[dir] = make([]*big.Int, len(outputs[dir]))
+		classed[dir] = make([]*uint256.Int, len(outputs[dir]))
 		routed[dir] = make([]bool, len(outputs[dir]))
 		for i, out := range outputs[dir] {
 			if out == nil || i >= len(planned[dir]) || planned[dir][i] == nil {
@@ -83,11 +84,13 @@ func classify(outputs, planned [2][]*big.Int) (classed [2][]*big.Int, routed [2]
 			}
 			pl := planned[dir][i]
 			switch {
-			case pl.Bit(routedBit) == 1:
-				if new(big.Int).SetBit(pl, routedBit, 0).Sign() > 0 {
+			case bits(pl, routedBit, 1) == 1:
+				untagged := *pl
+				untagged[3] &^= 1 << 63 // routedBit
+				if !untagged.IsZero() {
 					classed[dir][i], routed[dir][i] = out, true
 				}
-			case pl.Cmp(out) == 0:
+			case pl.Eq(out):
 				classed[dir][i] = out
 			}
 		}
@@ -101,12 +104,12 @@ func classify(outputs, planned [2][]*big.Int) (classed [2][]*big.Int, routed [2]
 // that point (its pool's fee), ends the custody's part, and the run goes on at the next routed size that is a point:
 // nothing is quoted between the two parts. Past a routed point, a size that is no point or is inside the custody ends
 // the run, as any other falling output does.
-func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Point, from int) {
+func collectClassedRun(sizes, outputs []*uint256.Int, ok, routed []bool) (run []Point, from int) {
 	from = -1
 	ended := false // the custody's part
 	for i, size := range sizes {
-		pass := i < len(ok) && ok[i] && i < len(outputs) && outputs[i] != nil && outputs[i].Sign() > 0 &&
-			outputs[i].BitLen() <= maxPointBits && size.Sign() > 0 && size.BitLen() <= maxPointBits
+		pass := i < len(ok) && ok[i] && i < len(outputs) && outputs[i] != nil && !outputs[i].IsZero() &&
+			outputs[i].BitLen() <= maxPointBits && !size.IsZero() && size.BitLen() <= maxPointBits
 		r := i < len(routed) && routed[i]
 		if from >= 0 && (!pass || !r) {
 			break
@@ -115,7 +118,7 @@ func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Poin
 			ended = len(run) > 0
 			continue
 		}
-		x, y := uint256.MustFromBig(size), uint256.MustFromBig(outputs[i])
+		x, y := size.Clone(), outputs[i].Clone()
 		if len(run) > 0 && (!x.Gt(run[len(run)-1][0]) || y.Lt(run[len(run)-1][1])) {
 			if r && from < 0 {
 				ended = true
@@ -171,12 +174,13 @@ func routable(views [][]byte, base, quote uint8) (gas int64) {
 	if len(views) == 0 {
 		return 0
 	}
-	count, ok := exactly(&poolABI, "venueCount", views[0])
-	if !ok || count[0].(*big.Int).Cmp(big.NewInt(int64(len(views)-1))) > 0 {
+	_, ok := exactly(&poolABI, "venueCount", views[0])
+	var venues uint256.Int // exactly holds views[0] to the one word
+	if !ok || !venues.SetBytes(views[0]).IsUint64() || venues.Uint64() > uint64(len(views)-1) {
 		return 0
 	}
 	lends := map[uint8]bool{}
-	for _, view := range views[1 : 1+count[0].(*big.Int).Int64()] {
+	for _, view := range views[1 : 1+venues.Uint64()] {
 		lender, ok := exactly(&poolABI, "venueInfo", view)
 		if !ok {
 			return 0
@@ -211,29 +215,44 @@ func routable(views [][]byte, base, quote uint8) (gas int64) {
 // And for a side that ends where its lender does, one is the ladder's top, which the grid does not ask where the pool
 // holds none of the token, one an eighth under it, for an end a fill has brought nearer, and two are short steps past
 // it.
-func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
+func endSizes(run []Point, from int, balance *uint256.Int) []*uint256.Int {
 	if len(run) == 0 || from < 0 || from > len(run) || slices.ContainsFunc(run, func(p Point) bool {
 		return p[0] == nil || p[1] == nil || p[0].IsZero() || p[1].IsZero()
 	}) {
 		return nil
 	}
-	under := func(x *big.Int) *big.Int { return new(big.Int).Sub(x, new(big.Int).Rsh(x, 8)) }
-	over := func(x *big.Int) *big.Int { return new(big.Int).Add(x, new(big.Int).Rsh(x, 8)) }
-	pays := func(p Point) *big.Int {
-		x := new(big.Int).Mul(balance, p[0].ToBig())
-		return x.Quo(x, p[1].ToBig())
+	// an amount past 256 bits is held at the largest: the caller drops any size at or past maxPointInput
+	add := func(x, y *uint256.Int) *uint256.Int {
+		z, overflow := new(uint256.Int).AddOverflow(x, y)
+		if overflow {
+			z.SetAllOne()
+		}
+		return z
 	}
-	top := run[len(run)-1][0].ToBig()
-	sizes := []*big.Int{new(big.Int).Sub(top, new(big.Int).Rsh(top, 3)), top,
-		new(big.Int).Add(top, new(big.Int).Rsh(top, 4)), new(big.Int).Add(top, new(big.Int).Rsh(top, 2))}
+	less := func(x *uint256.Int, n uint) *uint256.Int {
+		z := new(uint256.Int).Rsh(x, n)
+		return z.Sub(x, z) // z is a part of x
+	}
+	more := func(x *uint256.Int, n uint) *uint256.Int { return add(x, new(uint256.Int).Rsh(x, n)) }
+	under := func(x *uint256.Int) *uint256.Int { return less(x, 8) }
+	over := func(x *uint256.Int) *uint256.Int { return more(x, 8) }
+	pays := func(p Point) *uint256.Int {
+		x, overflow := new(uint256.Int).MulDivOverflow(balance, p[0], p[1])
+		if overflow {
+			x.SetAllOne()
+		}
+		return x
+	}
+	top := run[len(run)-1][0].Clone()
+	sizes := []*uint256.Int{less(top, 3), top, more(top, 4), more(top, 2)}
 	if from == 0 {
 		return sizes
 	}
-	own, end := run[from-1][0].ToBig(), pays(run[from-1])
+	own, end := run[from-1][0].Clone(), pays(run[from-1])
 	if from < len(run) {
-		routed, past := run[from][0].ToBig(), pays(run[from])
-		if routed.Cmp(end) <= 0 {
-			end.Rsh(end.Add(own, routed), 1)
+		routed, past := run[from][0].Clone(), pays(run[from])
+		if !routed.Gt(end) {
+			end.Rsh(end.Add(own, routed), 1) // ladder sizes, under 2^129 together
 			past = end
 			sizes = append(sizes, over(routed))
 		}
@@ -245,9 +264,9 @@ func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
 // gridReserve is the reserve of token out a direction's sampling grid is scaled by (probeSizes): its pool's balance,
 // or on a listing with a credit mode (credit) the reserve the last state recorded, so the grid follows the last ladder
 // unscaled where it has one: a pool that may borrow the token pays out no amount its balance bounds.
-func gridReserve(p entity.Pool, out int, balance *big.Int, credit bool) *big.Int {
+func gridReserve(p entity.Pool, out int, balance *uint256.Int, credit bool) *uint256.Int {
 	if credit && len(p.Reserves) == 2 {
-		if r, ok := new(big.Int).SetString(p.Reserves[out], 10); ok && r.Sign() > 0 {
+		if r, err := uint256.FromDecimal(p.Reserves[out]); err == nil && !r.IsZero() {
 			return r
 		}
 	}

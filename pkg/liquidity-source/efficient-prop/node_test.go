@@ -15,6 +15,10 @@ import (
 	"testing"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -636,7 +640,7 @@ func (l *fakeListing) aged(ageNow uint64) bool {
 
 // closedAt is whether the listing is in its closed phase at the age clock ageNow.
 func (l *fakeListing) closedAt(ageNow uint64) bool {
-	after := bits(l.session, 0, 16)
+	after := bits(u256(l.session), 0, 16)
 	return (l.view.Scopes>>1)&3 == 3 && after != 0 && l.aged(ageNow) && ageNow >= l.printMs+after*1000
 }
 
@@ -657,18 +661,18 @@ func (l *fakeListing) cutAt(dir int, nowMs, ageNow uint64) int64 {
 	}
 	// a fill selling the pair's base takes the bid, depth[0]; one buying it the ask, depth[2]
 	depth := l.view.Depth[2]
-	if (dir == 0) == (l.view.PairWord != nil && l.view.PairWord.Bit(8) == 1) {
+	if (dir == 0) == (l.view.PairWord != nil && bits(l.view.PairWord, 8, 1) == 1) {
 		depth = l.view.Depth[0]
 	}
-	start := max(makerMs, bits(depth, 12, 48), bits(l.controls, 16, 48))
-	if l.controls != nil && nowMs < start+bits(l.controls, 176, 16) {
-		cut += int64(bits(l.controls, 156, 20))
+	start := max(makerMs, bits(depth, 12, 48), bits(u256(l.controls), 16, 48))
+	if l.controls != nil && nowMs < start+bits(u256(l.controls), 176, 16) {
+		cut += int64(bits(u256(l.controls), 156, 20))
 	}
 	if nowMs < l.heldUntilMs {
 		cut += l.heldCutPpm[dir]
 	}
 	if l.closedAt(ageNow) {
-		past := int64((ageNow-l.printMs)/1000 - bits(l.session, 0, 16))
+		past := int64((ageNow-l.printMs)/1000 - bits(u256(l.session), 0, 16))
 		cut += max(0, l.bandCutPpm-l.bandEasePpmPerS*past)
 	}
 	return cut
@@ -922,7 +926,7 @@ func (c *fakeChain) poolAnswer(pool common.Address, view string, ret []byte) {
 }
 
 func packOut(a abi.ABI, method string, v ...any) []byte {
-	b, err := a.Methods[method].Outputs.Pack(v...)
+	b, err := ethabi.PackArgs(a.Methods[method].Outputs, v...)
 	if err != nil {
 		panic(err)
 	}
@@ -1225,8 +1229,8 @@ func (c *fakeChain) quoteAtCall(l *fakeListing, dir int, amountIn *big.Int, at, 
 
 func zeroView() DoorView {
 	z := func() *big.Int { return new(big.Int) }
-	return DoorView{PairWord: z(), BidFillMs: z(), AskFillMs: z(), Ticket: z(), Word: z(),
-		Depth: [4]*big.Int{z(), z(), z(), z()}}
+	return DoorView{PairWord: u256(z()), BidFillMs: 0, AskFillMs: 0, Ticket: u256(z()), Word: u256(z()),
+		Depth: [4]*uint256.Int{u256(z()), u256(z()), u256(z()), u256(z())}}
 }
 
 // fakeHigh is the quote's high half a fake listing's desk answers for its boards: each side the largest total, 511 x
@@ -1258,15 +1262,15 @@ func (l *fakeListing) answeredAt(sightMs uint64) DoorView {
 	}
 	pw := new(big.Int)
 	if v.PairWord != nil {
-		pw.Set(v.PairWord)
+		pw.Set(v.PairWord.ToBig())
 	}
 	for _, at := range []uint{112, 120} {
-		if bits(pw, at, 8) == 0 {
+		if bits(u256(pw), at, 8) == 0 {
 			pw.Or(pw, new(big.Int).Lsh(big.NewInt(16), at))
 		}
 	}
-	v.PairWord = pw
-	filled := [2]uint64{bits(l.boards[0], 52, 40), bits(l.boards[1], 52, 40)}
+	v.PairWord = u256(pw)
+	filled := [2]uint64{bits(u256(l.boards[0]), 52, 40), bits(u256(l.boards[1]), 52, 40)}
 	h := l.high
 	if h == 0 {
 		h = fakeHigh(filled[0], filled[1])
@@ -1278,13 +1282,13 @@ func (l *fakeListing) answeredAt(sightMs uint64) DoorView {
 		if bid {
 			sideExp = (h >> 9) & 15
 		}
-		if ts < bits(b, 4, 48)+sightMs && bits(b, 247, 4) > sideExp {
+		if ts < bits(u256(b), 4, 48)+sightMs && bits(u256(b), 247, 4) > sideExp {
 			return new(big.Int)
 		}
-		exp, _ := boardExp(pw, !bid)
-		return new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, bid, filled[side])), tenTo(uint64(exp)))
+		exp, _ := boardExp(u256(pw), !bid)
+		return new(big.Int).Mul(new(big.Int).SetUint64(highLeft(h, bid, filled[side])), tenTo(uint64(exp)).ToBig())
 	}
-	v.Depth = [4]*big.Int{new(big.Int).SetUint64(h), new(big.Int), left(true, 0), left(false, 1)}
+	v.Depth = [4]*uint256.Int{u256(new(big.Int).SetUint64(h)), u256(new(big.Int)), u256(left(true, 0)), u256(left(false, 1))}
 	return v
 }
 
@@ -1360,7 +1364,7 @@ func (c *fakeChain) liveWord(l *fakeListing) *big.Int {
 	if l.sourceIds == nil {
 		return new(big.Int)
 	}
-	return liveOf(c.sources[uint32(bits(l.sourceIds, 0, 32))], false)
+	return liveOf(c.sources[uint32(bits(u256(l.sourceIds), 0, 32))], false)
 }
 
 // liveOf is the record word 2 the front writes for a listing reading entry e, its backup where onBackup.

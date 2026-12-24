@@ -1,12 +1,15 @@
 package efficientprop
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"math/big"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -345,12 +348,12 @@ func (p *EventParser) rebound(ctx context.Context, log types.Log) bool {
 	if err != nil {
 		return true // which listing it is cannot be told
 	}
-	if _, learned := p.known.makers[doorOf(f, hash, uint32(log.Topics[1].Big().Uint64()))]; learned || !bound {
+	if _, learned := p.known.makers[doorOf(f, hash, topicUint32(log.Topics[1]))]; learned || !bound {
 		return learned
 	}
 	cell, err := p.hashes.cell(ctx, f)
 	return err != nil || slices.Contains(p.desks.list(),
-		deskContractOf(log.Address, cell, uint32(log.Topics[2].Big().Uint64())))
+		deskContractOf(log.Address, cell, topicUint32(log.Topics[2])))
 }
 
 func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, error) {
@@ -369,10 +372,10 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 			return every(), nil
 		}
 		if deskTopics[topic] {
-			if len(log.Topics) < 2 || log.Topics[1].Big().BitLen() > 32 {
+			if len(log.Topics) < 2 || topicInt(log.Topics[1]).BitLen() > 32 {
 				return nil, nil
 			}
-			k := deskKey{front: log.Address, desk: uint32(log.Topics[1].Big().Uint64())}
+			k := deskKey{front: log.Address, desk: topicUint32(log.Topics[1])}
 			cell, err := p.hashes.cell(ctx, f)
 			if err != nil {
 				p.skipFront(f, err)
@@ -390,11 +393,11 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 		if !ok || len(log.Topics) <= k {
 			return nil, nil
 		}
-		id := log.Topics[k].Big()
-		if id.Sign() == 0 && everyAtZero[topic] {
+		id := topicInt(log.Topics[k])
+		if id.IsZero() && everyAtZero[topic] {
 			return every(), nil
 		}
-		if id.Sign() == 0 || id.BitLen() > 24 {
+		if id.IsZero() || id.BitLen() > 24 {
 			return nil, nil // no listing
 		}
 		hash, err := p.hashes.door(ctx, f)
@@ -439,7 +442,7 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 	case topicPosted:
 		// a post that stored no feed moved no print; anyone's contract may log it, so a lane not learned is not asked
 		// for
-		if p.builder || new(big.Int).SetBytes(log.Data).Sign() == 0 {
+		if p.builder || len(bytes.TrimLeft(log.Data, "\x00")) == 0 {
 			return nil, nil
 		}
 		return p.learnedDoors(ctx, func(l learned) ([]string, bool) {
@@ -451,9 +454,14 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 
 // sourceChange is whether a front's log is a listing's source change: setSource logs SettingsSet(listing, kind,
 // value) with kind 34 (its first data word), and no ListingBound.
+// topicInt is a 32-byte word as an unsigned integer, topicUint32 its low 32 bits.
+func topicInt(w common.Hash) *uint256.Int { return new(uint256.Int).SetBytes32(w[:]) }
+
+func topicUint32(w common.Hash) uint32 { return uint32(topicInt(w).Uint64()) }
+
 func sourceChange(log types.Log) bool {
 	return log.Topics[0] == topicSettingsSet && len(log.Data) >= common.HashLength &&
-		new(big.Int).SetBytes(log.Data[:common.HashLength]).Cmp(big.NewInt(kindSource)) == 0
+		common.BytesToHash(log.Data[:common.HashLength]) == uintHash(kindSource)
 }
 
 // approvedDoors is those of doors whose maker is approved now.
@@ -674,7 +682,7 @@ func (p *EventParser) learnLanes(ctx context.Context, f Front, doorHash common.H
 		return nil, err
 	}
 	sourcesOf := func(ids eth.StorageRead) []uint32 {
-		w := ids.Result.Big()
+		w := topicInt(ids.Result)
 		return []uint32{uint32(bits(w, 0, 32)), uint32(bits(w, 32, 32))}
 	}
 	var sources []uint32
@@ -707,7 +715,7 @@ func (p *EventParser) learnLanes(ctx context.Context, f Front, doorHash common.H
 // doorOf is a listing's door: the CREATE2 address of the listing id under the front's door factory and hash, the
 // doors' creation code hash the factory answers (DOOR_CODEHASH()), as the factory's own doorOf computes it.
 func doorOf(f Front, hash common.Hash, listing uint32) string {
-	a := crypto.CreateAddress2(common.HexToAddress(f.DoorFactory), common.BigToHash(big.NewInt(int64(listing))),
+	a := crypto.CreateAddress2(common.HexToAddress(f.DoorFactory), uintHash(uint64(listing)),
 		hash.Bytes())
 	return hexutil.Encode(a[:])
 }

@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"sync"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -105,7 +106,7 @@ func (h *codeHashes) door(ctx context.Context, f Front) (common.Hash, error) {
 func (h *codeHashes) cell(ctx context.Context, f Front) (common.Hash, error) {
 	return h.get(hashKey{cell: true, target: common.HexToAddress(f.Address)}, func() (common.Hash, error) {
 		var cell common.Hash
-		var kind *big.Int
+		var kind *uint256.Int
 		resp, err := tryAll(h.client.NewRequest().SetContext(ctx).AddCall(cellCall(f.Address, &cell)).
 			AddCall(kindCall(f.Address, &kind)))
 		if err != nil {
@@ -121,17 +122,17 @@ func cellCall(front string, out *common.Hash) (*ethrpc.Call, []any) {
 	return &ethrpc.Call{ABI: frontABI, Target: front, Method: "CELL_CODEHASH"}, []any{out}
 }
 
-func kindCall(front string, out **big.Int) (*ethrpc.Call, []any) {
+func kindCall(front string, out **uint256.Int) (*ethrpc.Call, []any) {
 	return &ethrpc.Call{ABI: frontABI, Target: front, Method: "LANE_KIND"}, []any{out}
 }
 
 // deskHash is cell, front's answer to cellCall, where it answered both calls (ok) and its lane is of kind want: how a
 // front's desks land their quotes, and the clock its prices are read by, hang on the kind.
-func deskHash(front string, want int64, ok []bool, cell common.Hash, kind *big.Int) (common.Hash, error) {
+func deskHash(front string, want int64, ok []bool, cell common.Hash, kind *uint256.Int) (common.Hash, error) {
 	if !ok[0] || cell == (common.Hash{}) {
 		return common.Hash{}, fmt.Errorf("%w: front %s", ErrCellCodehash, front)
 	}
-	if !ok[1] || kind == nil || kind.Cmp(big.NewInt(want)) != 0 {
+	if !ok[1] || kind == nil || !kind.IsUint64() || kind.Uint64() != uint64(want) {
 		return common.Hash{}, fmt.Errorf("%w: front %s answers %v, want %d", ErrLaneKind, front, kind, want)
 	}
 	return cell, nil

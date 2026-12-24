@@ -540,11 +540,11 @@ func TestFeeDoorTrackerNoDoorOfFallbackAndBackoff(t *testing.T) {
 	t.Run("unsorted pair tokens still match verified fee door (L6)", func(t *testing.T) {
 		imm := feeDoorImmutables{
 			front:     testFront,
-			listing:   big.NewInt(1),
+			listing:   u256(big.NewInt(1)),
 			token0:    testUSDC, // > testWETH
 			token1:    testWETH,
 			claimant:  testFeeClaimant,
-			maxFeePpm: big.NewInt(int64(feeDoorCeilingPPM)),
+			maxFeePpm: u256(big.NewInt(int64(feeDoorCeilingPPM))),
 		}
 		assert.True(t, imm.matches(testFront, 1, testUSDC, testWETH))
 		assert.False(t, imm.matches(testFront, 1, testWETH, testUSDC))

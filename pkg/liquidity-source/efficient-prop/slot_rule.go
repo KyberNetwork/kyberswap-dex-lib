@@ -2,8 +2,11 @@ package efficientprop
 
 import (
 	"encoding/binary"
-	"math/big"
 	"slices"
+
+	"github.com/holiman/uint256"
+
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -78,29 +81,29 @@ func (l listingSlots) owns(slot common.Hash, quote common.Hash) bool {
 
 // firm is whether a quote word has the firm bit.
 func firm(quote common.Hash) bool {
-	return new(big.Int).SetBytes(quote[:]).Bit(quoteFirmBit) == 1
+	return bits(new(uint256.Int).SetBytes32(quote[:]), quoteFirmBit, 1) == 1
 }
 
 // foreign is whether slot is one no answer may write on the desk contract: every slot but a pair's quote or firm word.
 func (l listingSlots) foreign(slot common.Hash) bool {
-	n := new(big.Int).SetBytes(slot[:])
+	n := new(uint256.Int).SetBytes32(slot[:])
 	return !inPairs(n, quoteWordBase) && !inPairs(n, firmWordBase)
 }
 
 // inPairs is whether n is base + i for an i of 0-255.
-func inPairs(n *big.Int, base int64) bool {
-	return n.Cmp(big.NewInt(base)) >= 0 && n.Cmp(big.NewInt(base+255)) <= 0
+func inPairs(n *uint256.Int, base int64) bool {
+	return n.IsUint64() && n.Uint64() >= uint64(base) && n.Uint64() <= uint64(base)+255
 }
 
 // live is whether the desk word read at the head names a desk that is not stopped; false where it was not read.
 func (l listingSlots) live() bool {
-	return l.deskKnown && new(big.Int).SetBytes(l.deskWord[:]).Bit(deskStoppedBit) == 0
+	return l.deskKnown && bits(new(uint256.Int).SetBytes32(l.deskWord[:]), deskStoppedBit, 1) == 0
 }
 
 // fresh is whether the quote word w counts under the desk word read at the head: the desk is live and w's desk epoch
 // is the desk word's.
 func (l listingSlots) fresh(w common.Hash) bool {
-	d, q := new(big.Int).SetBytes(l.deskWord[:]), new(big.Int).SetBytes(w[:])
+	d, q := new(uint256.Int).SetBytes32(l.deskWord[:]), new(uint256.Int).SetBytes32(w[:])
 	return l.live() && bits(d, deskEpochLo, deskEpochBits) == bits(q, quoteEpochLo, quoteEpochBits)
 }
 
@@ -119,13 +122,13 @@ type deskRule struct {
 
 // deskContractOf is desk's contract: the CREATE2 address of front at salt (1 << 252) | desk under cellHash.
 func deskContractOf(front common.Address, cellHash common.Hash, desk uint32) common.Address {
-	salt := new(big.Int).Lsh(big.NewInt(1), 252)
-	salt.Or(salt, new(big.Int).SetUint64(uint64(desk)))
-	return crypto.CreateAddress2(front, common.BigToHash(salt), cellHash[:])
+	salt := new(uint256.Int).Lsh(big256.U1, 252)
+	salt.Or(salt, uint256.NewInt(uint64(desk)))
+	return crypto.CreateAddress2(front, salt.Bytes32(), cellHash[:])
 }
 
 func pairSlot(base int64, wordIndex uint8) common.Hash {
-	return common.BigToHash(big.NewInt(base + int64(wordIndex)))
+	return uintHash(uint64(base) + uint64(wordIndex))
 }
 
 // read is the call that names the desk contract of front's listing, bound to a desk (never 0), and a new holder for
@@ -151,7 +154,7 @@ func (r deskRule) deskWord(front common.Address, desk uint32) (common.Address, c
 	if desk == 0 {
 		return common.Address{}, common.Hash{}, false
 	}
-	return deskContractOf(front, r.cellHash, desk), common.BigToHash(big.NewInt(deskWordSlot)), true
+	return deskContractOf(front, r.cellHash, desk), uintHash(deskWordSlot), true
 }
 
 // lowStamp is a slot's low 32 bits.
