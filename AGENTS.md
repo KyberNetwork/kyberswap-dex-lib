@@ -58,7 +58,7 @@ pkg/liquidity-source/<dex>/
 Name a new source `<protocol>-<family>`. Use that same string for the directory under
 `pkg/liquidity-source/`, for `DexType`, and for the `pkg/valueobject` exchange constant.
 
-- For protocols with multiple generations, prefer nested packages (brownfi/v2, brownfi/v3).
+- For protocols with multiple generations, prefer nested packages (unipool/v3, brownfi/v3).
 - Sources outside these families keep a plain name: `carbon`, `pendle`. Existing names stay.
 
 Suffixes:
@@ -129,7 +129,7 @@ of `CalcAmountOut`. Registering the simulator factory exposes it in `pool.CanCal
 - When liquidity or a limit caps the fill, return the unfilled part in `RemainingTokenAmountOut`; `nil` or zero means fully filled. Honour `Limit` when the pool uses swap limits.
 
 Every implementation must pass `testutil.TestCalcAmountIn`. Build a real `poolSim` from an
-`entity.Pool` fixture and call the helper, as in `pkg/liquidity-source/brownfi/v2/pool_simulator_test.go`:
+`entity.Pool` fixture and call the helper, as in `pkg/liquidity-source/brownfi/v3/pool_simulator_test.go`:
 
 ```go
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {

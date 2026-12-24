@@ -40,7 +40,6 @@ import (
 	pkg_liquiditysource_boltprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bolt-prop"
 	pkg_liquiditysource_bouncetech "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/bounce-tech"
 	pkg_liquiditysource_brownfi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/brownfi"
-	pkg_liquiditysource_brownfi_v2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/brownfi/v2"
 	pkg_liquiditysource_brownfi_v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/brownfi/v3"
 	pkg_liquiditysource_btrprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/btr-prop"
 	pkg_liquiditysource_caliberprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/caliberprop"
@@ -97,7 +96,6 @@ import (
 	pkg_liquiditysource_flywheelfun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/flywheel-fun"
 	pkg_liquiditysource_forteamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/forte-amm"
 	pkg_liquiditysource_frax_sfrxeth "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth"
-	pkg_liquiditysource_frax_sfrxethconvertor "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth-convertor"
 	pkg_liquiditysource_fxsave "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fxsave"
 	pkg_liquiditysource_gblin "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/gblin"
 	pkg_liquiditysource_genericarm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/generic-arm"
@@ -300,10 +298,8 @@ import (
 	pkg_source_curve_tricrypto "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve/tricrypto"
 	pkg_source_curve_two "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve/two"
 	pkg_source_dmm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/dmm"
-	pkg_source_elastic "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/elastic"
 	pkg_source_equalizer "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/equalizer"
 	pkg_source_fraxswap "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/fraxswap"
-	pkg_source_fulcrom "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/fulcrom"
 	pkg_source_fxdx "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/fxdx"
 	pkg_source_gmx "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/gmx"
 	pkg_source_gmxglp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/gmx-glp"
@@ -319,19 +315,16 @@ import (
 	pkg_source_metavault "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/metavault"
 	pkg_source_platypus "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/platypus"
 	pkg_source_polmatic "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pol-matic"
-	pkg_source_quickperps "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/quickperps"
 	pkg_source_saddle "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/saddle"
 	pkg_source_swapbasedperp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/swapbased-perp"
 	pkg_source_syncswap_syncswapclassic "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/syncswap/syncswapclassic"
 	pkg_source_syncswap_syncswapstable "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/syncswap/syncswapstable"
-	pkg_source_synthetix "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/synthetix"
 	pkg_source_uniswap "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/uniswap"
 	pkg_source_usdfi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/usdfi"
 	pkg_source_velocimeter "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/velocimeter"
 	pkg_source_vooi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/vooi"
 	pkg_source_wombat_wombatlsd "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/wombat/wombatlsd"
 	pkg_source_wombat_wombatmain "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/wombat/wombatmain"
-	pkg_source_zkerafinance "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/zkera-finance"
 )
 
 // registeredTypes lists every registered concrete type, for tests.
@@ -370,7 +363,6 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_boltprop.PoolSimulator{},
 	&pkg_liquiditysource_bouncetech.PoolSimulator{},
 	&pkg_liquiditysource_brownfi.PoolSimulator{},
-	&pkg_liquiditysource_brownfi_v2.PoolSimulator{},
 	&pkg_liquiditysource_brownfi_v3.PoolSimulator{},
 	&pkg_liquiditysource_btrprop.PoolSimulator{},
 	&pkg_liquiditysource_caliberprop.PoolSimulator{},
@@ -427,7 +419,6 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_flywheelfun.PoolSimulator{},
 	&pkg_liquiditysource_forteamm.PoolSimulator{},
 	&pkg_liquiditysource_frax_sfrxeth.PoolSimulator{},
-	&pkg_liquiditysource_frax_sfrxethconvertor.PoolSimulator{},
 	&pkg_liquiditysource_fxsave.PoolSimulator{},
 	&pkg_liquiditysource_gblin.PoolSimulator{},
 	&pkg_liquiditysource_genericarm.PoolSimulator{},
@@ -630,10 +621,8 @@ var registeredTypes = []any{
 	&pkg_source_curve_tricrypto.PoolSimulator{},
 	&pkg_source_curve_two.PoolSimulator{},
 	&pkg_source_dmm.PoolSimulator{},
-	&pkg_source_elastic.PoolSimulator{},
 	&pkg_source_equalizer.PoolSimulator{},
 	&pkg_source_fraxswap.PoolSimulator{},
-	&pkg_source_fulcrom.PoolSimulator{},
 	&pkg_source_fxdx.PoolSimulator{},
 	&pkg_source_gmx.PoolSimulator{},
 	&pkg_source_gmxglp.PoolSimulator{},
@@ -649,19 +638,16 @@ var registeredTypes = []any{
 	&pkg_source_metavault.PoolSimulator{},
 	&pkg_source_platypus.PoolSimulator{},
 	&pkg_source_polmatic.PoolSimulator{},
-	&pkg_source_quickperps.PoolSimulator{},
 	&pkg_source_saddle.PoolSimulator{},
 	&pkg_source_swapbasedperp.PoolSimulator{},
 	&pkg_source_syncswap_syncswapclassic.PoolSimulator{},
 	&pkg_source_syncswap_syncswapstable.PoolSimulator{},
-	&pkg_source_synthetix.PoolSimulator{},
 	&pkg_source_uniswap.PoolSimulator{},
 	&pkg_source_usdfi.PoolSimulator{},
 	&pkg_source_velocimeter.PoolSimulator{},
 	&pkg_source_vooi.PoolSimulator{},
 	&pkg_source_wombat_wombatlsd.PoolSimulator{},
 	&pkg_source_wombat_wombatmain.PoolSimulator{},
-	&pkg_source_zkerafinance.PoolSimulator{},
 }
 
 func init() {
