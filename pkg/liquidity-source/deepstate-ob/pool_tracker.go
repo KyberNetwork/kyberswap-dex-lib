@@ -3,7 +3,6 @@ package deepstateob
 import (
 	"context"
 	"math"
-	"math/big"
 	"slices"
 	"sort"
 	"strconv"
@@ -52,7 +51,7 @@ func (t *PoolTracker) GetNewPoolState(
 
 	var (
 		feeBps               uint16
-		epoch                *big.Int
+		epoch                *uint256.Int
 		bidLeaves, askLeaves []decodedNode
 		blockNumber          uint64
 		err                  error
@@ -114,7 +113,7 @@ func (t *PoolTracker) GetNewPoolState(
 // produced this snapshot is available without a second call.
 func (t *PoolTracker) getBookViaLens(
 	ctx context.Context, lens string, token0, token1 common.Address,
-) (feeBps uint16, epoch *big.Int, bidLeaves, askLeaves []decodedNode, blockNumber uint64, err error) {
+) (feeBps uint16, epoch *uint256.Int, bidLeaves, askLeaves []decodedNode, blockNumber uint64, err error) {
 	var book LensBookRPC
 	// go-ethereum's abi.Arguments.Copy treats a single named output as a
 	// plain value, not a tuple, so it overwrites book.Field(0) with the
@@ -123,7 +122,7 @@ func (t *PoolTracker) getBookViaLens(
 	// same fix as pkg/liquidity-source/uniswap/v4/hooks/aegisprop/hook.go.
 	resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI: deepstateBookLensABI, Target: lens, Method: methodGetBook,
-		Params: []any{token0, token1, big.NewInt(lensMaxNodes)},
+		Params: []any{token0, token1, uint256.NewInt(lensMaxNodes)},
 	}, []any{&struct{ *LensBookRPC }{&book}}).TryBlockAndAggregate()
 	if err != nil {
 		return 0, nil, nil, nil, 0, err
@@ -144,9 +143,7 @@ func (t *PoolTracker) getBookViaLens(
 func sideToLeaves(side LensSideRPC) []decodedNode {
 	leaves := make([]decodedNode, len(side.Ticks))
 	for i, tick := range side.Ticks {
-		q := new(uint256.Int)
-		q.SetFromBig(side.Quantities[i])
-		leaves[i] = decodedNode{tick: tick, quantity: q}
+		leaves[i] = decodedNode{tick: tick, quantity: side.Quantities[i]}
 	}
 	return leaves
 }
@@ -157,8 +154,9 @@ func sideToLeaves(side LensSideRPC) []decodedNode {
 // trips instead of getBookViaLens's one.
 func (t *PoolTracker) getBookNaive(
 	ctx context.Context, router string, token0, token1 common.Address,
-) (feeBps uint16, epoch *big.Int, bidLeaves, askLeaves []decodedNode, blockNumber uint64, err error) {
+) (feeBps uint16, epoch *uint256.Int, bidLeaves, askLeaves []decodedNode, blockNumber uint64, err error) {
 	var feeConfig FeeConfigRPC
+	epoch = new(uint256.Int)
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
 		ABI: deepstateV1ABI, Target: router, Method: methodFeeConfig,
@@ -166,7 +164,7 @@ func (t *PoolTracker) getBookNaive(
 	req.AddCall(&ethrpc.Call{
 		ABI: deepstateV1ABI, Target: router, Method: methodPoolEpoch,
 		Params: []any{poolID(token0, token1)},
-	}, []any{&epoch})
+	}, []any{epoch})
 	resp, err := req.TryAggregate()
 	if err != nil {
 		return 0, nil, nil, nil, 0, err

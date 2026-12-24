@@ -154,17 +154,12 @@ func TestPoolSimulator_GetAmountOut(t *testing.T) {
 
 			var limit pool.SwapLimit
 			if !errors.Is(tt.expectedErr, ErrNoSwapLimit) {
-				limit = swaplimit.NewInventory("pmm-1", swaplimit.ToU256Balances(poolSimulator.CalculateLimit()))
-			}
-
-			params := pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: tt.tokenIn, Amount: tt.amountIn},
-				TokenOut:      tt.tokenOut,
-				Limit:         pool.AsSwapLimitBig(limit),
+				limit = swaplimit.NewInventory("pmm-1", poolSimulator.CalcLimit())
 			}
 
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return poolSimulator.CalcAmountOut(params)
+				return testutil.CalcAmountOutNative(poolSimulator,
+					pool.TokenAmount{Token: tt.tokenIn, Amount: tt.amountIn}, tt.tokenOut, limit)
 			})
 
 			if tt.expectedErr != nil {
@@ -181,15 +176,6 @@ func TestPoolSimulator_GetAmountOut(t *testing.T) {
 							tt.expectedAmountOut.String(),
 							result.TokenAmountOut.Amount.String())
 					}
-					native, err := poolSimulator.CalcAmtOut(pool.CalcAmtOutParams{
-						TokenAmountIn: pool.TokenAmt{Token: tt.tokenIn, Amount: *uint256.MustFromBig(tt.amountIn)},
-						TokenOut:      tt.tokenOut,
-						Limit:         limit,
-					})
-					require.NoError(t, err)
-					assert.Equal(t, result.TokenAmountOut.Amount.String(), native.TokenAmountOut.Amount.Dec(),
-						"native CalcAmtOut must match CalcAmountOut")
-					assert.Equal(t, result.Gas, native.Gas, "native gas must match")
 				}
 			}
 		})
@@ -268,29 +254,21 @@ func TestPoolSimulator_MultiSwap(t *testing.T) {
 			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entityPool})
 			require.NoError(t, err)
 
-			limit := pool.AsSwapLimitBig(swaplimit.NewInventory("pmm-1", swaplimit.ToU256Balances(sim.CalculateLimit())))
+			limit := swaplimit.NewInventory("pmm-1", sim.CalcLimit())
 
 			var errSequential error
 			for range tt.numberOfSwaps {
-				params := pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: tt.tokenIn, Amount: tt.amountPerSwap},
-					TokenOut:      tt.tokenOut,
-					Limit:         limit,
-				}
-
+				in := pool.TokenAmount{Token: tt.tokenIn, Amount: tt.amountPerSwap}
 				_, errSequential = testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-					return sim.CalcAmountOut(params)
+					return testutil.CalcAmountOutNative(sim, in, tt.tokenOut, limit)
 				})
 				if errSequential != nil {
 					break
 				}
 
-				sim.UpdateBalance(pool.UpdateBalanceParams{
-					TokenAmountIn:  params.TokenAmountIn,
-					TokenAmountOut: pool.TokenAmount{},
-					Fee:            pool.TokenAmount{},
-					SwapInfo:       nil,
-					SwapLimitBig:   limit,
+				sim.UpdateState(pool.UpdateStateParams{
+					TokenAmountIn: pool.TokenAmt{Token: tt.tokenIn, Amount: *uint256.MustFromBig(tt.amountPerSwap)},
+					SwapLimit:     limit,
 				})
 			}
 
@@ -300,18 +278,13 @@ func TestPoolSimulator_MultiSwap(t *testing.T) {
 			sim2, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entityPool2})
 			require.NoError(t, err)
 
-			limit2 := pool.AsSwapLimitBig(swaplimit.NewInventory("pmm-1", swaplimit.ToU256Balances(sim2.CalculateLimit())))
+			limit2 := swaplimit.NewInventory("pmm-1", sim2.CalcLimit())
 
 			totalAmount := new(big.Int).Mul(tt.amountPerSwap, big.NewInt(int64(tt.numberOfSwaps)))
 
-			params := pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: tt.tokenIn, Amount: totalAmount},
-				TokenOut:      tt.tokenOut,
-				Limit:         limit2,
-			}
-
+			in := pool.TokenAmount{Token: tt.tokenIn, Amount: totalAmount}
 			_, errBatch := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return sim2.CalcAmountOut(params)
+				return testutil.CalcAmountOutNative(sim2, in, tt.tokenOut, limit2)
 			})
 
 			if tt.expectedErr != nil {
@@ -334,5 +307,5 @@ var (
 )
 
 func TestCalcAmountIn_WithFee(t *testing.T) {
-	testutil.TestCalcAmountIn(t, poolSim2)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim2})
 }

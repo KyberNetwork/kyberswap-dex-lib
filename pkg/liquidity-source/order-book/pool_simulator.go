@@ -4,7 +4,6 @@ import (
 	"math"
 	"math/big"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -14,12 +13,11 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Gas         Gas
 	levelsFroms [2][]Level
 	tokens      [2]*entity.PoolToken
@@ -52,6 +50,11 @@ func NewPoolSimulatorWith(entityPool entity.Pool, maxAge time.Duration) (*PoolSi
 		return nil, ErrLevelsTooOld
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	var extra Extra
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
@@ -59,16 +62,7 @@ func NewPoolSimulatorWith(entityPool entity.Pool, maxAge time.Duration) (*PoolSi
 
 	firstLevelFrom0, firstLevelFrom1 := lo.FirstOrEmpty(extra.LevelsFrom[0]), lo.FirstOrEmpty(extra.LevelsFrom[1])
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  strings.ToLower(entityPool.Address),
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         sim,
 		Gas:         lo.ValueOr(gasByDex, entityPool.Exchange, defaultGas),
 		levelsFroms: extra.LevelsFrom,
 		tokens:      [2]*entity.PoolToken(entity.ClonePoolTokens(entityPool.Tokens)),
@@ -98,7 +92,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	return result, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenIn, tokenOut, amtOut := params.TokenIn, params.TokenAmountOut.Token, params.TokenAmountOut.Amount
 	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
@@ -106,25 +100,24 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}
 
 	if limit := params.Limit; limit != nil {
-		inventoryLimitOut := limit.GetLimit(tokenOut)
-		if amtOut.Cmp(inventoryLimitOut) > 0 {
+		if inventoryLimit := limit.GetLimit(tokenOut); inventoryLimit == nil || amtOut.Gt(inventoryLimit) {
 			return nil, ErrSwapLimitExceeded
 		}
 	}
 
-	return p.calcIn(amtOut, p.tokens[indexIn], p.tokens[indexOut], p.levelsFroms[indexIn], p.minTrades[indexIn])
+	return p.calcIn(&amtOut, p.tokens[indexIn], p.tokens[indexOut], p.levelsFroms[indexIn], p.minTrades[indexIn])
 }
 
-func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	tokens, reserves := p.GetTokens(), p.GetReserves()
-	inventory := make(map[string]*big.Int, len(tokens))
+	inventory := make(map[string]*uint256.Int, len(tokens))
 	for i, token := range tokens {
-		inventory[token] = reserves[i]
+		inventory[token] = reserves[i].Clone()
 	}
 	return inventory
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.levelsFroms = [2][]Level{
 		slices.Clone(p.levelsFroms[0]),
@@ -133,19 +126,19 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	amtIn := params.TokenAmountIn.Amount
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenAmountOut.Token
 	indexIn := p.GetTokenIndex(tokenIn)
 
-	amtInF, _ := amtIn.Float64()
+	amtInF, _ := amtIn.ToBig().Float64()
 	amtInAfterDecimals := amtInF / math.Pow10(int(p.tokens[indexIn].Decimals))
 	p.levelsFroms[indexIn] = updateLevelsState(amtInAfterDecimals, p.levelsFroms[indexIn])
 
-	if limit := params.SwapLimitBig; limit != nil {
-		_, _, err := limit.UpdateLimit(tokenOut, tokenIn, params.TokenAmountOut.Amount, amtIn)
+	if limit := params.SwapLimit; limit != nil {
+		_, _, err := limit.UpdateLimit(tokenOut, tokenIn, &params.TokenAmountOut.Amount, &amtIn)
 		if err != nil {
-			log.Err(err).Msg("orderbook.UpdateBalance failed")
+			log.Err(err).Msg("orderbook.UpdateState failed")
 		}
 	}
 }
@@ -180,9 +173,9 @@ func (p *PoolSimulator) calcOutAmt(amountIn *uint256.Int, tokenIn, tokenOut *ent
 	}, nil
 }
 
-func (p *PoolSimulator) calcIn(amountOut *big.Int, tokenIn, tokenOut *entity.PoolToken, priceLevel []Level,
-	minTrade float64) (*pool.CalcAmountInResult, error) {
-	amtOutF, _ := amountOut.Float64()
+func (p *PoolSimulator) calcIn(amountOut *uint256.Int, tokenIn, tokenOut *entity.PoolToken, priceLevel []Level,
+	minTrade float64) (*pool.CalcAmtInResult, error) {
+	amtOutF, _ := amountOut.ToBig().Float64()
 	amtOutF /= 1 - p.fee
 	amtOutAfterDecimals := amtOutF / math.Pow10(int(tokenOut.Decimals))
 	amtInAfterDecimals, levels, err := getAmountIn(amtOutAfterDecimals, priceLevel, minTrade)
@@ -192,10 +185,16 @@ func (p *PoolSimulator) calcIn(amountOut *big.Int, tokenIn, tokenOut *entity.Poo
 
 	amtInF := amtInAfterDecimals * math.Pow10(int(tokenIn.Decimals))
 	amountIn, _ := big.NewFloat(amtInF).Int(nil)
+	if amountIn == nil || amountIn.Sign() < 0 {
+		return nil, ErrAmountInOverflow
+	}
+	var amountInU uint256.Int
+	if amountInU.SetFromBig(amountIn) {
+		return nil, ErrAmountInOverflow
+	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn.Address, Amount: amountIn},
-		Fee:           &pool.TokenAmount{Token: tokenIn.Address, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn.Address, Amount: amountInU},
 		Gas:           p.Gas.Base + levels*p.Gas.Level,
 	}, nil
 }

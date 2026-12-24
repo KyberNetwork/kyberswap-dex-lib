@@ -63,7 +63,7 @@ func TestPoolSimulator_CalcAmountOut_AboveDepth(t *testing.T) {
 
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, fixtureSimulator(t))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: fixtureSimulator(t)})
 }
 
 // A second swap must be priced after the first: two halves add up to one whole.
@@ -82,7 +82,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	original := fixtureSimulator(t)
 	split := original.CloneState().(*PoolSimulator)
 	first := quote(split, half)
-	split.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: split}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: half},
 		TokenAmountOut: *first.TokenAmountOut,
 	})
@@ -112,7 +112,7 @@ func TestPoolSimulator_MetaInfoAndLimit(t *testing.T) {
 	require.Equal(t, pool.MetaInfo{ApprovalAddress: testPool, BlockNumber: 62603623},
 		simulator.GetMetaInfo(testWETH, testUSDC))
 	require.Equal(t, map[string]*big.Int{testWETH: fixtureBalanceWETH, testUSDC: fixtureBalanceUSDC},
-		simulator.CalculateLimit())
+		testutil.LegacySim{IPoolSim: simulator}.CalculateLimit())
 }
 
 func TestPoolSimulator_ZeroAmountOut(t *testing.T) {
@@ -149,7 +149,7 @@ func TestPoolSimulator_Expiry(t *testing.T) {
 			TokenOut:      testUSDC,
 		})
 		require.ErrorIs(t, err, tc.want, "%+v", tc)
-		_, err = simulator.CalcAmountIn(pool.CalcAmountInParams{
+		_, err = testutil.CalcAmountInNative(simulator, pool.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: big.NewInt(1_000_000)},
 			TokenIn:        testWETH,
 		})
@@ -215,7 +215,7 @@ func TestPoolSimulator_DecayCalcAmountIn(t *testing.T) {
 	t.Parallel()
 	s := decaySimulator(t, 3*time.Second, 1000, 10)
 	want := big.NewInt(5_000_000_000)
-	in, err := s.CalcAmountIn(pool.CalcAmountInParams{
+	in, err := testutil.CalcAmountInNative(s, pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: want},
 		TokenIn:        testWETH,
 	})
