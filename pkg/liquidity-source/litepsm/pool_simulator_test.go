@@ -32,7 +32,7 @@ func TestCloneState(t *testing.T) {
 	require.NoError(t, err)
 
 	// DAI in, USDC out (buyGem): 1 DAI → ~1 USDC
-	testutil.TestCloneState(t, p, poolpkg.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "0x6b175474e89094c44da98b954eedeac495271d0f",
 			Amount: new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil),
@@ -78,14 +78,14 @@ func TestGasByPath(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			buy, err := p.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			buy, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: tc.dai, Amount: big.NewInt(1e18)},
 				TokenOut:      usdc,
 			})
 			require.NoError(t, err)
 			require.Equal(t, tc.buyGas, buy.Gas)
 
-			sell, err := p.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			sell, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: usdc, Amount: big.NewInt(1e6)},
 				TokenOut:      tc.dai,
 			})

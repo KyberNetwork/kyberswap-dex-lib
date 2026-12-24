@@ -88,7 +88,7 @@ func usddPsmQuote(t *testing.T, p *PoolSimulator, tokenIn, amount string) (*pool
 	if tokenIn == usdd {
 		tokenOut = usdt
 	}
-	return p.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	})
@@ -176,10 +176,9 @@ func TestUsddPsmStateAfterSwap(t *testing.T) {
 		t.Helper()
 		res, err := usddPsmQuote(t, p, tokenIn, amount)
 		require.NoError(t, err)
-		p.UpdateBalance(poolpkg.UpdateBalanceParams{
-			TokenAmountIn:  poolpkg.TokenAmount{Token: tokenIn, Amount: new(big.Int).SetUint64(0).Add(amountBig(amount), res.Fee.Amount)},
+		testutil.LegacySim{IPoolSim: p}.UpdateBalance(poolpkg.UpdateBalanceParams{
+			TokenAmountIn:  poolpkg.TokenAmount{Token: tokenIn, Amount: amountBig(amount)},
 			TokenAmountOut: *res.TokenAmountOut,
-			Fee:            *res.Fee,
 			SwapInfo:       res.SwapInfo,
 		})
 	}
@@ -213,10 +212,9 @@ func TestUsddPsmStateAfterSellFundsTheJoin(t *testing.T) {
 	p := usddPsmPool(t, nil)
 	res, err := usddPsmQuote(t, p, usdt, sold)
 	require.NoError(t, err)
-	p.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(poolpkg.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: usdt, Amount: amountBig(sold)},
 		TokenAmountOut: *res.TokenAmountOut,
-		Fee:            *res.Fee,
 		SwapInfo:       res.SwapInfo,
 	})
 	// vat.usdd(usddJoin) / RAY at the fixture, plus the 1 USDT sold
@@ -236,7 +234,7 @@ func TestUsddPsmCloneState(t *testing.T) {
 		v.IlkLine = new(uint256.Int).Add(new(uint256.Int).Mul(v.IlkArt, v.Rate), uint256.MustFromDecimal("1500000000000000000000000000000000000000000000"))
 	})
 	amount := new(big.Int).SetUint64(1e18)
-	testutil.TestCloneState(t, p, poolpkg.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: usdt, Amount: amount},
 		TokenOut:      usdd,
 	}, nil)
