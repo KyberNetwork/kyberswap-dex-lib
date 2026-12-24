@@ -280,7 +280,7 @@ func markActivity(hook Hook, hookParam *HookParam, p *entity.Pool) {
 func (t *PoolTracker) resolveHookState(
 	ctx context.Context, hook Hook, hookParam *HookParam, result *FetchRPCResult, ticks []Tick,
 ) error {
-	reserve0, reserve1 := EstimateReservesFromTicks(result.Slot0.SqrtPriceX96.ToBig(), ticks)
+	reserve0, reserve1 := EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
 	hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
 
 	if extraBytes, err := json.Marshal(result.ToExtra(ticks)); err == nil {

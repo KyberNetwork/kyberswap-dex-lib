@@ -71,7 +71,7 @@ func forkBaseEntity(id string, key poolKey, block *big.Int, extra v3.Extra, fee 
 	if err != nil {
 		return entity.Pool{}, err
 	}
-	r0, r1 := v4.EstimateReservesFromTicks(extra.SqrtPriceX96.ToBig(), extra.Ticks)
+	r0, r1 := v4.EstimateReservesFromTicks(extra.SqrtPriceX96, extra.Ticks)
 	p := entity.Pool{Address: id, Exchange: v4.DexType, Type: v4.DexType, BlockNumber: block.Uint64(), SwapFee: float64(fee), Extra: string(data), Tokens: []*entity.PoolToken{{Address: asset(key.Currency0), Swappable: true}, {Address: asset(key.Currency1), Swappable: true}}, Reserves: entity.PoolReserves{r0.String(), r1.String()}}
 	if kind == 3 {
 		p.Type = v3.DexTypeUniswapV3

@@ -13,7 +13,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/native/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -34,12 +33,12 @@ const TickBase = 1.0001
 
 var Q96 = math.Pow(2, 96)
 
-func EstimateReservesFromTicks(sqrtPriceX96 *big.Int, ticks []Tick) (amt0, amt1 *big.Int) {
+func EstimateReservesFromTicks(sqrtPriceX96 *uint256.Int, ticks []Tick) (amt0, amt1 *uint256.Int) {
 	if len(ticks) == 0 {
-		return bignumber.ZeroBI, bignumber.ZeroBI
+		return big256.U0, big256.U0
 	}
 	var L, totalAmt0, totalAmt1 float64
-	price, _ := sqrtPriceX96.Float64()
+	price, _ := sqrtPriceX96.ToBig().Float64() // uint256.Float64 truncates
 	price /= Q96
 
 	upper := math.Pow(TickBase, float64(ticks[0].Index)/2)
@@ -61,10 +60,20 @@ func EstimateReservesFromTicks(sqrtPriceX96 *big.Int, ticks []Tick) (amt0, amt1 
 		}
 	}
 
-	var tmp big.Float
-	amt0, _ = tmp.SetFloat64(totalAmt0).Int(new(big.Int))
-	amt1, _ = tmp.SetFloat64(totalAmt1).Int(new(big.Int))
-	return amt0, amt1
+	return floatToU256(totalAmt0), floatToU256(totalAmt1)
+}
+
+// floatToU256 truncates f. A negative f is zero and one past 256 bits saturates.
+func floatToU256(f float64) *uint256.Int {
+	if f <= 0 {
+		return new(uint256.Int)
+	}
+	bi, _ := big.NewFloat(f).Int(nil)
+	z, overflow := uint256.FromBig(bi)
+	if overflow {
+		z.SetAllOne()
+	}
+	return z
 }
 
 func EstimateReservesFromTicksU256(sqrtPriceX96 *uint256.Int, ticks []v3.TickU256) (amt0, amt1 *uint256.Int) {

@@ -142,7 +142,7 @@ func TestRPCQuotes(t *testing.T) {
 	require.NoError(t, err)
 	static, err := json.Marshal(uniswapv4.StaticExtra{IsNative: [2]bool{true, false}, Fee: 8388608, TickSpacing: 10, HooksAddress: HookAddress})
 	require.NoError(t, err)
-	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(slot.SqrtPriceX96.ToBig(), ticks)
+	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(slot.SqrtPriceX96, ticks)
 	f := fixture{Pool: entity.Pool{Address: livePool, Type: uniswapv4.DexType, Exchange: valueobject.ExchangeUniswapV4EVPLUSAI,
 		BlockNumber: block, Timestamp: int64(header.Time), SwapFee: 500, Reserves: []string{reserve0.String(), reserve1.String()},
 		Tokens: []*entity.PoolToken{{Address: weth, Decimals: 18, Swappable: true}, {Address: usdg, Decimals: 6, Swappable: true}}, Extra: string(ext), StaticExtra: string(static)}}

@@ -1,7 +1,6 @@
 package uniswapv4
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -11,7 +10,6 @@ import (
 
 	v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/native/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // BenchmarkCalculateReservesFromTicks/monad/0x327e...4b71-16         		   34908	     30883 ns/op
@@ -24,19 +22,19 @@ import (
 // BenchmarkEstimateReservesFromTicks/ethereum/0xce93...f4fb/right-16   	  331810	      3608 ns/op
 func BenchmarkEstimateReservesFromTicks(b *testing.B) {
 	type args struct {
-		sqrtPriceX96 *big.Int
+		sqrtPriceX96 *uint256.Int
 		ticks        []Tick
 	}
 	tests := []struct {
 		name  string
 		args  args
-		want  *big.Int
-		want1 *big.Int
+		want  *uint256.Int
+		want1 *uint256.Int
 	}{
 		{
 			"monad/0x327ebb1d4930262df6ad436b73805224caab4b71",
 			args{
-				bignumber.NewBig10("7453123888791196607554378126430981"),
+				uint256.MustFromDecimal("7453123888791196607554378126430981"),
 				[]Tick{
 					{Index: -887272, LiquidityGross: uint256.MustFromDecimal("765114625359041857607"),
 						LiquidityNet: int256.MustFromDec("765114625359041857607")},
@@ -74,13 +72,13 @@ func BenchmarkEstimateReservesFromTicks(b *testing.B) {
 						LiquidityNet: int256.MustFromDec("-765114625359041857607")},
 				},
 			},
-			bignumber.NewBig10("8133317892537814"),           // 8133317892535114"),
-			bignumber.NewBig10("71978274773382566248448000"), // 71978274773358695221586273"),
+			uint256.MustFromDecimal("8133317892537814"),           // 8133317892535114"),
+			uint256.MustFromDecimal("71978274773382566248448000"), // 71978274773358695221586273"),
 		},
 		{
 			"ethereum/0xce93ea3914c62e0008348cf39fd006e130e7c503935fb01d154b971c8663f4fb",
 			args{
-				bignumber.NewBig10("79197716553732212498174"),
+				uint256.MustFromDecimal("79197716553732212498174"),
 				[]Tick{
 					{Index: -276527, LiquidityGross: uint256.MustFromDecimal("98980320539201"),
 						LiquidityNet: int256.MustFromDec("98980320539201")},
@@ -140,13 +138,13 @@ func BenchmarkEstimateReservesFromTicks(b *testing.B) {
 						LiquidityNet: int256.MustFromDec("-98980320539201")},
 				},
 			},
-			bignumber.NewBig10("2095552366121604704370688"), // 2095552357818872570419923"),
-			bignumber.NewBig10("132570769007"),              // 132570777309"),
+			uint256.MustFromDecimal("2095552366121604704370688"), // 2095552357818872570419923"),
+			uint256.MustFromDecimal("132570769007"),              // 132570777309"),
 		},
 		{
 			"ethereum/0xce93ea3914c62e0008348cf39fd006e130e7c503935fb01d154b971c8663f4fb/left",
 			args{
-				bignumber.NewBig10("78428000000000000000000"),
+				uint256.MustFromDecimal("78428000000000000000000"),
 				[]Tick{
 					{Index: -276527, LiquidityGross: uint256.MustFromDecimal("98980320539201"),
 						LiquidityNet: int256.MustFromDec("98980320539201")},
@@ -206,13 +204,13 @@ func BenchmarkEstimateReservesFromTicks(b *testing.B) {
 						LiquidityNet: int256.MustFromDec("-98980320539201")},
 				},
 			},
-			bignumber.NewBig10("2228235627014885761613824"), // 2228235627026004796995655"),
-			bignumber.NewBig10("0"),
+			uint256.MustFromDecimal("2228235627014885761613824"), // 2228235627026004796995655"),
+			uint256.MustFromDecimal("0"),
 		},
 		{
 			"ethereum/0xce93ea3914c62e0008348cf39fd006e130e7c503935fb01d154b971c8663f4fb/right",
 			args{
-				bignumber.NewBig10("80020483637005745701403"),
+				uint256.MustFromDecimal("80020483637005745701403"),
 				[]Tick{
 					{Index: -276527, LiquidityGross: uint256.MustFromDecimal("98980320539201"),
 						LiquidityNet: int256.MustFromDec("98980320539201")},
@@ -272,8 +270,8 @@ func BenchmarkEstimateReservesFromTicks(b *testing.B) {
 						LiquidityNet: int256.MustFromDec("-98980320539201")},
 				},
 			},
-			bignumber.NewBig10("0"),
-			bignumber.NewBig10("2228112054269"), // 2228112054248"),
+			uint256.MustFromDecimal("0"),
+			uint256.MustFromDecimal("2228112054269"), // 2228112054248"),
 		},
 	}
 	for _, tt := range tests {
