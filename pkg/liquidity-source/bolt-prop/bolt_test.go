@@ -205,7 +205,7 @@ func TestUpdateBalanceAndClone(t *testing.T) {
 	in := big.NewInt(123991408363515550)
 	res, err := calc(sim, testWETH, testBUSD, in)
 	require.NoError(t, err)
-	testutil.LegacySim{sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: in},
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: in},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 
 	assert.Equal(t, "24749999972", sim.GetReserves()[1].String())
@@ -217,11 +217,11 @@ func TestUpdateBalanceAndClone(t *testing.T) {
 // The reserve is in output units, so the largest quote input is reserve * in / out of the largest
 // quoted anchor; anchors that reverted (nil or zero out) are skipped.
 func TestMaxQuoteIn(t *testing.T) {
-	anchors := []*big.Int{big.NewInt(10), big.NewInt(100), big.NewInt(1000)}
-	outs := []swapResult{{BaseOut: big.NewInt(5)}, {BaseOut: big.NewInt(50)}, {}}
-	assert.Equal(t, "2000", maxQuoteIn(big.NewInt(1000), anchors, outs).String()) // 1000*100/50
-	assert.Nil(t, maxQuoteIn(big.NewInt(1000), anchors, []swapResult{{}, {}, {}}))
-	assert.Nil(t, maxQuoteIn(big.NewInt(0), anchors, outs))
+	anchors := []*uint256.Int{uint256.NewInt(10), uint256.NewInt(100), uint256.NewInt(1000)}
+	outs := []swapResult{{BaseOut: uint256.NewInt(5)}, {BaseOut: uint256.NewInt(50)}, {}}
+	assert.Equal(t, "2000", maxQuoteIn(uint256.NewInt(1000), anchors, outs).String()) // 1000*100/50
+	assert.Nil(t, maxQuoteIn(uint256.NewInt(1000), anchors, []swapResult{{}, {}, {}}))
+	assert.Nil(t, maxQuoteIn(uint256.NewInt(0), anchors, outs))
 }
 
 // Pairs over one Bolt pool share its reserve and price, which the simulators do not share.

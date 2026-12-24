@@ -2,7 +2,6 @@ package boltprop
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -60,8 +59,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		}
 	}
 
-	var reserves [2]*big.Int
-	var anchors [2][]*big.Int
+	var reserves [2]*uint256.Int
+	var anchors [2][]*uint256.Int
 	var anchorOut [2][]swapResult
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	for dir, venue := range staticExtra.Pools {
@@ -69,7 +68,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 			continue
 		}
 		quote := common.HexToAddress(p.Tokens[dir].Address)
-		anchors[dir] = ladder.BuildDecimalsSweepN(p.Tokens[dir].Decimals, anchorCount)
+		anchors[dir] = ladder.BuildDecimalsSweepNU256(p.Tokens[dir].Decimals, anchorCount)
 		anchorOut[dir] = make([]swapResult, len(anchors[dir]))
 		req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue, Method: "getBaseReserve"}, []any{&reserves[dir]})
 		for i, a := range anchors[dir] {
@@ -85,19 +84,19 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		return p, ErrNoBlockNumber
 	}
 
-	var points [2][]*big.Int
+	var points [2][]*uint256.Int
 	var outs [2][]swapResult
 	req = t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
 	for dir, venue := range staticExtra.Pools {
 		if reserves[dir] == nil {
-			reserves[dir] = new(big.Int)
+			reserves[dir] = new(uint256.Int)
 		}
 		maxIn := maxQuoteIn(reserves[dir], anchors[dir], anchorOut[dir])
 		if maxIn == nil {
 			continue
 		}
 		quote := common.HexToAddress(p.Tokens[dir].Address)
-		points[dir] = ladder.BuildSamplePointsN(maxIn, ladder.SampleSize)
+		points[dir] = ladder.BuildSamplePointsNU256(maxIn, ladder.SampleSize)
 		outs[dir] = make([]swapResult, len(points[dir]))
 		for i, pt := range points[dir] {
 			req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue, Method: "simulateSwap",
@@ -112,11 +111,11 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 
 	var ladders [2][]ladder.Point
 	for dir := range ladders {
-		results := make([]*big.Int, len(outs[dir]))
+		results := make([]*uint256.Int, len(outs[dir]))
 		for i := range outs[dir] {
 			results[i] = outs[dir][i].BaseOut
 		}
-		ladders[dir] = ladder.CollectLadder(points[dir], results)
+		ladders[dir] = ladder.CollectLadderU256(points[dir], results)
 	}
 
 	extra, err := json.Marshal(ladder.Extra{Ladders: ladders})
@@ -126,7 +125,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	p.Extra = string(extra)
 	// The pool of direction dir sells Tokens[1-dir], so its base reserve is that token's reserve.
 	p.Reserves = ladder.ZeroUnquotedReserves(
-		entity.PoolReserves{reserves[1].String(), reserves[0].String()}, ladders)
+		entity.PoolReserves{reserves[1].Dec(), reserves[0].Dec()}, ladders)
 	p.BlockNumber = resp.BlockNumber.Uint64()
 	p.Timestamp = time.Now().Unix()
 	return p, nil
@@ -151,20 +150,16 @@ func (t *PoolTracker) refreshPools(ctx context.Context, p *entity.Pool, staticEx
 // maxQuoteIn returns reserve * in / out for the largest anchor that quoted, or nil when none
 // did. The anchor's out is after fees, so this slightly overshoots the real cap; the grid's
 // top point is 99% of it and reverting points are dropped.
-func maxQuoteIn(reserve *big.Int, anchors []*big.Int, outs []swapResult) *big.Int {
-	if reserve.Sign() <= 0 {
+func maxQuoteIn(reserve *uint256.Int, anchors []*uint256.Int, outs []swapResult) *uint256.Int {
+	if reserve.IsZero() {
 		return nil
 	}
 	for i := len(anchors) - 1; i >= 0; i-- {
 		out := outs[i].BaseOut
-		if out == nil || out.Sign() <= 0 {
+		if out == nil || out.IsZero() {
 			continue
 		}
-		var r, in, o uint256.Int
-		if r.SetFromBig(reserve) || in.SetFromBig(anchors[i]) || o.SetFromBig(out) {
-			return nil
-		}
-		return big256.MulDiv(&r, &in, &o).ToBig()
+		return big256.MulDiv(reserve, anchors[i], out)
 	}
 	return nil
 }
