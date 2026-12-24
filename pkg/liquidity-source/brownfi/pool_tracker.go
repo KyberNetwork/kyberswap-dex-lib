@@ -73,8 +73,15 @@ func (d *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 
-	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil || fee == nil || kappa == nil || oPrice == nil {
+	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil || fee == nil {
 		return p, ErrStateUnread
+	}
+	// A reverting price (or kappa) stores 0, which quotes nothing: keeping the last one would quote it stale.
+	if kappa == nil {
+		kappa = new(uint256.Int)
+	}
+	if oPrice == nil {
+		oPrice = new(uint256.Int)
 	}
 
 	if p.BlockNumber > resp.BlockNumber.Uint64() {
