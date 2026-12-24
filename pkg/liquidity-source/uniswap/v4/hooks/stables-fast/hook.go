@@ -55,7 +55,6 @@ package stablesfast
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -98,9 +97,7 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 // protocol guard's pause, neither of which emits an event on the pool.
 func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawMessage, error) {
 	var (
-		// `feePipsFor` returns uint24 and go-ethereum decodes anything but a native width
-		// as *big.Int.
-		feePips   *big.Int
+		feePips   *uint256.Int
 		recipient common.Address
 	)
 
@@ -128,12 +125,12 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		return nil, err
 	}
 
-	if feePips == nil || feePips.Cmp(maxFeePips) > 0 {
+	if feePips == nil || feePips.Gt(maxFeePips) {
 		return nil, ErrFeeAboveMax
 	}
 
 	h.Extra = Extra{
-		FeePips:    feePips.Int64(),
+		FeePips:    int64(feePips.Uint64()),
 		Registered: recipient != (common.Address{}),
 		Tracked:    true,
 	}

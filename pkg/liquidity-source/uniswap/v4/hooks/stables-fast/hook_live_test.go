@@ -41,7 +41,7 @@ func TestTrack_Live(t *testing.T) {
 	assert.True(t, h.Registered, "a live market's pool is registered with the hook")
 	// The rate every market ships with. It is owner-mutable, so this asserts the bound the
 	// bytecode enforces as well as the shipped value.
-	assert.LessOrEqual(t, h.FeePips, maxFeePips.Int64())
+	assert.LessOrEqual(t, h.FeePips, int64(maxFeePips.Uint64()))
 	assert.EqualValues(t, 5_000, h.FeePips, "the shipped 0.50% skim")
 }
 
