@@ -1,7 +1,6 @@
 package lunyafun
 
 import (
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/logger"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -26,7 +24,7 @@ var nowUnix = func() uint64 { return uint64(time.Now().Unix()) }
 // recipient - the creator, or an address named in the launch's parameters - pays no surcharge and
 // receives more than this quotes, never less.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	phase uint8
 	curve curveState
@@ -46,16 +44,22 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
+	reserves := make([]uint256.Int, len(entityPool.Reserves))
+	for i, r := range entityPool.Reserves {
+		if err := reserves[i].SetFromDecimal(r); err != nil {
+			return nil, err
+		}
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     entityPool.Address,
 			Exchange:    entityPool.Exchange,
 			Type:        entityPool.Type,
 			Tokens:      lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig10(r) }),
-			SwapFee:     big.NewInt(int64(extra.CurveFeeBps)),
+			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		phase: extra.Phase,
 		curve: curveState{
 			reserve:      *extra.Reserve,
@@ -73,7 +77,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
@@ -83,8 +87,8 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrNotTrading
 	}
 
-	var amountIn uint256.Int
-	if overflow := amountIn.SetFromBig(params.TokenAmountIn.Amount); overflow || amountIn.Sign() <= 0 {
+	amountIn := params.TokenAmountIn.Amount
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmount
 	}
 
@@ -134,29 +138,27 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		swapInfo = SwapInfo{NextReserve: &nextReserve, NextSold: &nextSold}
 	}
 
-	amountOutBI := amountOut.ToBig()
-	if amountOutBI.Cmp(p.Info.Reserves[indexOut]) > 0 {
+	if amountOut.Gt(&p.Info.Reserves[indexOut]) {
 		return nil, ErrInsufficientReserve
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut:         &pool.TokenAmount{Token: tokenOut, Amount: amountOutBI},
-		Fee:                    &pool.TokenAmount{Token: tokenIn, Amount: bignumber.ZeroBI},
-		RemainingTokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: remaining.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+		RemainingTokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: remaining},
 		Gas:                    p.gas.BaseGas,
 		SwapInfo:               swapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok || si.NextReserve == nil || si.NextSold == nil {
-		logger.Warn("failed to UpdateBalance for lunya-fun pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for lunya-fun pool, wrong swapInfo type")
 		return
 	}
 
@@ -168,7 +170,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	if p.curve.curveSupply.Gt(&p.curve.sold) {
 		tokensLeft.Sub(&p.curve.curveSupply, &p.curve.sold)
 	}
-	p.Info.Reserves = []*big.Int{p.curve.reserve.ToBig(), tokensLeft.ToBig()}
+	p.Info.Reserves = []uint256.Int{p.curve.reserve, tokensLeft} // a new slice: clones share the old one
 }
 
 func (p *PoolSimulator) GetMetaInfo(_, tokenOut string) any {

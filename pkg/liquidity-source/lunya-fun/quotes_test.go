@@ -19,6 +19,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // quoteFixture is a launch as PoolTracker read it, next to what the launch's own quoteBuy and quoteSell
@@ -114,7 +115,7 @@ func TestPoolTracker_ArcTestnet(t *testing.T) {
 
 		sim, err := NewPoolSimulator(p)
 		require.NoError(t, err)
-		_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000)},
 			TokenOut:      p.Tokens[1].Address,
 		})
@@ -226,7 +227,7 @@ func assertFixture(t *testing.T, f quoteFixture) {
 	quote, base := f.Pool.Tokens[0].Address, f.Pool.Tokens[1].Address
 
 	for _, c := range f.Buys {
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: quote, Amount: bignumber.NewBig10(c.AmountIn)},
 			TokenOut:      base,
 		})
@@ -241,7 +242,7 @@ func assertFixture(t *testing.T, f quoteFixture) {
 	}
 
 	for _, c := range f.Sells {
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: base, Amount: bignumber.NewBig10(c.AmountIn)},
 			TokenOut:      quote,
 		})
@@ -292,16 +293,16 @@ func TestUpdateBalance(t *testing.T) {
 			require.NoError(t, err)
 			quote, base := f.Pool.Tokens[0].Address, f.Pool.Tokens[1].Address
 
-			amountIn := new(big.Int).Div(sim.GetReserves()[0], big.NewInt(10))
+			amountIn := new(big.Int).Div(sim.GetReserves()[0].ToBig(), big.NewInt(10))
 			params := pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amountIn},
 				TokenOut:      base,
 			}
 
-			before, err := sim.CalcAmountOut(params)
+			before, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(params)
 			require.NoError(t, err)
 
-			clone := sim.CloneState()
+			clone := testutil.LegacySim{IPoolSim: sim}.CloneState()
 			bought, err := pool.DefaultCalcAmtOut(context.Background(), clone, params.TokenAmountIn, params.TokenOut, nil)
 			require.NoError(t, err)
 			assert.Equal(t, before.TokenAmountOut.Amount, bought.TokenAmountOut.Amount, "quoting is pure")
@@ -312,7 +313,7 @@ func TestUpdateBalance(t *testing.T) {
 				SwapInfo:       bought.SwapInfo,
 			})
 
-			again, err := sim.CalcAmountOut(params)
+			again, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(params)
 			require.NoError(t, err)
 			assert.Equal(t, before.TokenAmountOut.Amount, again.TokenAmountOut.Amount, "the original is untouched")
 
