@@ -2,24 +2,20 @@ package kuruobv2
 
 import (
 	"math"
-	"math/big"
 	"slices"
 	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
 }
@@ -50,27 +46,25 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		staticExtra.QuoteDecimals > maxQuoteDecimals || extra.TakerFeePps >= feeDenominator.Uint64() {
 		return nil, ErrInvalidStaticExtra
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 	return &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: entityPool.BlockNumber,
-		}},
+		Sim:         sim,
 		Extra:       extra,
 		StaticExtra: staticExtra,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	idxIn, idxOut := p.GetTokenIndex(params.TokenAmountIn.Token), p.GetTokenIndex(params.TokenOut)
 	if idxIn < 0 || idxOut < 0 || idxIn == idxOut {
 		return nil, ErrInvalidToken
 	}
-	var amountIn, used, out uint256.Int
-	if amountIn.SetFromBig(params.TokenAmountIn.Amount) || amountIn.BitLen() > 128 { // swap takes uint128
+	amountIn := params.TokenAmountIn.Amount
+	var used, out uint256.Int
+	if amountIn.BitLen() > 128 { // swap takes uint128
 		return nil, ErrOverflow
 	} else if amountIn.IsZero() {
 		return nil, ErrZeroAmountOut
@@ -90,13 +84,13 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if !si.PartialFill.IsZero() {
 		levels++
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: out.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: bignumber.ZeroBI},
-		RemainingTokenAmountIn: &pool.TokenAmount{Token: params.TokenAmountIn.Token,
-			Amount: amountIn.Sub(&amountIn, &used).ToBig()},
-		Gas:      gasBase + gasLevel*levels,
-		SwapInfo: si,
+	// no underflow check: both walks spend at most amountIn (sell rounds down to lots, buy budgets the fee first).
+	amountIn.Sub(&amountIn, &used)
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: params.TokenOut, Amount: out},
+		RemainingTokenAmountIn: &pool.TokenAmt{Token: params.TokenAmountIn.Token, Amount: amountIn},
+		Gas:                    gasBase + gasLevel*levels,
+		SwapInfo:               si,
 	}, nil
 }
 
@@ -189,13 +183,13 @@ func (p *PoolSimulator) buy(amountIn, used, out *uint256.Int, si *SwapInfo) erro
 	return nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Bids, cloned.Asks = slices.Clone(p.Bids), slices.Clone(p.Asks)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -206,6 +200,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	*book = (*book)[min(si.FullLevels, len(*book)):]
 	if len(*book) > 0 && !si.PartialFill.IsZero() {
+		// no underflow check: PartialFill is below the size of the level it partly filled.
 		(*book)[0].Size.Sub(&(*book)[0].Size, &si.PartialFill)
 	}
 }
