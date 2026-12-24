@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // While public swaps are off, every swap fails with ErrSwapNotPublic, so the pool lists no tokens to swap; with them
@@ -18,7 +19,7 @@ func TestCanSwapToIsEmptyWhilePublicSwapIsOff(t *testing.T) {
 	maxIn := uint256.MustFromDecimal("115792089237316195423570985008687907853269984665640564039457584007913129639935")
 	for _, public := range []bool{false, true} {
 		sim := PoolSimulator{
-			Pool: pool.Pool{Info: pool.PoolInfo{Tokens: []string{weth, wbtc}}},
+			Sim: pool.Sim{Info: pool.SimInfo{Tokens: []string{weth, wbtc}}},
 			records: map[string]Record{
 				weth: {Bound: true, Balance: number.NewUint256("181453339134494385762"),
 					Denorm: number.NewUint256("25000000000000000000")},
@@ -34,7 +35,7 @@ func TestCanSwapToIsEmptyWhilePublicSwapIsOff(t *testing.T) {
 			in, out string
 			amount  int64
 		}{{weth, wbtc, 81275824825923290}, {wbtc, weth, 437981}} {
-			_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.LegacySim{IPoolSim: &sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: pair.in, Amount: big.NewInt(pair.amount)}, TokenOut: pair.out})
 			if public {
 				require.NoError(t, err)

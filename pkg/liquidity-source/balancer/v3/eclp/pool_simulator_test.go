@@ -163,7 +163,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return tc.pool.CalcAmountIn(pool.CalcAmountInParams{
+				return testutil.CalcAmountInNative(tc.pool, pool.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
 					TokenIn:        tc.tokenIn,
 				})

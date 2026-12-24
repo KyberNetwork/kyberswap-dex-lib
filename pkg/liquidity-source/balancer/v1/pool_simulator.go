@@ -3,17 +3,14 @@ package balancerv1
 import (
 	"errors"
 	"maps"
-	"math/big"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
@@ -26,7 +23,7 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	records    map[string]Record
 	publicSwap bool
@@ -46,12 +43,16 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	var (
 		totalAmountsIn    = make(map[string]*uint256.Int)
 		maxTotalAmountsIn = make(map[string]*uint256.Int)
 	)
-	for _, token := range entityPool.Tokens {
-		tokenAddr := token.Address
+	for _, tokenAddr := range sim.Info.Tokens {
 		balance := extra.Records[tokenAddr].Balance
 
 		maxIn, err := BNum.BMul(balance, BConst.MAX_IN_RATIO)
@@ -64,14 +65,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:               sim,
 		records:           extra.Records,
 		publicSwap:        extra.PublicSwap,
 		swapFee:           extra.SwapFee,
@@ -81,27 +75,22 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
-
-	amountOut, _, err := s.swapExactAmountIn(params.TokenAmountIn.Token, amountIn, params.TokenOut, nil, nil)
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	amountIn := params.TokenAmountIn.Amount
+	amountOut, _, err := s.swapExactAmountIn(params.TokenAmountIn.Token, &amountIn, params.TokenOut, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: big.NewInt(0)},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *amountOut},
 		Gas:            s.gas.SwapExactAmountIn,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	inRecord, outRecord := s.records[params.TokenAmountIn.Token], s.records[params.TokenAmountOut.Token]
-	amountIn, amountOut := uint256.MustFromBig(params.TokenAmountIn.Amount), uint256.MustFromBig(params.TokenAmountOut.Amount)
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 	newTotalAmountIn := s.totalAmountsIn[params.TokenAmountIn.Token]
 
 	newBalanceIn, err := BNum.BAdd(inRecord.Balance, amountIn)
@@ -142,17 +131,17 @@ func (s *PoolSimulator) CanSwapTo(address string) []string {
 	if !s.publicSwap {
 		return nil
 	}
-	return s.Pool.CanSwapTo(address)
+	return s.Sim.CanSwapTo(address)
 }
 
 func (s *PoolSimulator) CanSwapFrom(address string) []string {
 	return s.CanSwapTo(address)
 }
 
-// CloneState copies what UpdateBalance writes: it stores new entries in records and totalAmountsIn and never
+// CloneState copies what UpdateState writes: it stores new entries in records and totalAmountsIn and never
 // changes a number in place (BAdd and BSub return new ones), so copies of the two maps are enough. Without it,
 // the generic clone fallback copied the whole simulator by reflection.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.records = maps.Clone(s.records)
 	cloned.totalAmountsIn = maps.Clone(s.totalAmountsIn)

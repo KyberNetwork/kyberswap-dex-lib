@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -59,8 +60,8 @@ func TestCloneStateIsolatesSwaps(t *testing.T) {
 		amount := new(big.Int).Div(new(big.Int).Mul(balance, big.NewInt(1+rng.Int63n(100))), big.NewInt(1000))
 		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: amount},
 			TokenOut: tokens[1-in]}
-		want, wantErr := twin.CalcAmountOut(params)
-		got, gotErr := clone.CalcAmountOut(params)
+		want, wantErr := testutil.LegacySim{IPoolSim: twin}.CalcAmountOut(params)
+		got, gotErr := testutil.LegacySim{IPoolSim: clone}.CalcAmountOut(params)
 		require.Equal(t, wantErr, gotErr, "swap %d", swap)
 		if wantErr != nil {
 			continue // a protocol limit, such as the cumulative max total in ratio: no swap
@@ -68,7 +69,7 @@ func TestCloneStateIsolatesSwaps(t *testing.T) {
 		require.Zero(t, want.TokenAmountOut.Amount.Cmp(got.TokenAmountOut.Amount), "swap %d", swap)
 
 		for _, s := range []*PoolSimulator{twin, clone} {
-			s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+			testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 				TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee, SwapInfo: got.SwapInfo})
 		}
 		require.Equal(t, twin, clone, "swap %d", swap)

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -34,8 +35,9 @@ func TestCalcAmountOut(t *testing.T) {
 			tokenOut = "0xcc22f6aa610d1b2a0e89ef228079cb3e1831b1d1"
 		)
 
-		simulator, err := NewPoolSimulator(entityPool)
+		s, err := NewPoolSimulator(entityPool)
 		assert.Nil(t, err)
+		simulator := testutil.LegacySim{IPoolSim: s}
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
@@ -70,8 +72,9 @@ func TestCalcAmountOut(t *testing.T) {
 			tokenOut = "0xa219439258ca9da29e9cc4ce5596924745e12b93"
 		)
 
-		simulator, err := NewPoolSimulator(entityPool)
+		s, err := NewPoolSimulator(entityPool)
 		assert.Nil(t, err)
+		simulator := testutil.LegacySim{IPoolSim: s}
 
 		_, err = testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
@@ -103,8 +106,9 @@ func TestCalcAmountOut(t *testing.T) {
 			tokenOut = "0x515ac85ef7d21b5033a0ad71b194d4c52661b8ca"
 		)
 
-		simulator, err := NewPoolSimulator(entityPool)
+		s, err := NewPoolSimulator(entityPool)
 		assert.Nil(t, err)
+		simulator := testutil.LegacySim{IPoolSim: s}
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
@@ -134,8 +138,9 @@ func TestCalcAmountOut(t *testing.T) {
 			tokenOut = "0x2039bb4116b4efc145ec4f0e2ea75012d6c0f181"
 		)
 
-		simulator, err := NewPoolSimulator(entityPool)
+		s, err := NewPoolSimulator(entityPool)
 		assert.Nil(t, err)
+		simulator := testutil.LegacySim{IPoolSim: s}
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
@@ -168,10 +173,10 @@ func TestVelocoreExecute(t *testing.T) {
 				"0xcc22f6aa610d1b2a0e89ef228079cb3e1831b1d1",
 			}
 
-			r = []*big.Int{
-				new(big.Int).Mul(big.NewInt(1e4), big.NewInt(-6996)),
-				unknownBI,
-				unknownBI,
+			r = []uint256.Int{
+				neg(1e4 * 6996),
+				*unknownR,
+				*unknownR,
 			}
 		)
 
@@ -205,10 +210,10 @@ func TestVelocoreExecute(t *testing.T) {
 				"0xcc22f6aa610d1b2a0e89ef228079cb3e1831b1d1",
 			}
 
-			r = []*big.Int{
-				unknownBI,
-				unknownBI,
-				new(big.Int).Mul(big.NewInt(1e4), big.NewInt(-6996)),
+			r = []uint256.Int{
+				*unknownR,
+				*unknownR,
+				neg(1e4 * 6996),
 			}
 		)
 
@@ -245,10 +250,10 @@ func TestVelocoreExecuteFallback(t *testing.T) {
 				"0xcc22f6aa610d1b2a0e89ef228079cb3e1831b1d1",
 			}
 
-			r = []*big.Int{
-				new(big.Int).Mul(big.NewInt(1e4), big.NewInt(-6996)),
-				unknownBI,
-				unknownBI,
+			r = []uint256.Int{
+				neg(1e4 * 6996),
+				*unknownR,
+				*unknownR,
 			}
 		)
 
@@ -282,10 +287,10 @@ func TestVelocoreExecuteFallback(t *testing.T) {
 				"0xcc22f6aa610d1b2a0e89ef228079cb3e1831b1d1",
 			}
 
-			r = []*big.Int{
-				unknownBI,
-				unknownBI,
-				new(big.Int).Mul(bigint1e9, big.NewInt(-6996)),
+			r = []uint256.Int{
+				*unknownR,
+				*unknownR,
+				neg(1e9 * 6996),
 			}
 		)
 
@@ -300,4 +305,11 @@ func TestVelocoreExecuteFallback(t *testing.T) {
 
 		// contract:  [538774,0,-6996000000000]
 	})
+}
+
+// neg returns -x in two's complement.
+func neg(x uint64) uint256.Int {
+	var z uint256.Int
+	z.Neg(z.SetUint64(x))
+	return z
 }

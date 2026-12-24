@@ -202,7 +202,7 @@ func (ts *ParitySuite) assertPairParity(sim *base.PoolSimulator, tracked entity.
 		}
 
 		oracleIn, oracleErr := ts.querySwapExactOut(block, tracked.Address, tokenIn, tokenOut, amountOut)
-		res, simErr := sim.CalcAmountIn(pool.CalcAmountInParams{
+		res, simErr := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut},
 			TokenIn:        tokenIn,
 		})

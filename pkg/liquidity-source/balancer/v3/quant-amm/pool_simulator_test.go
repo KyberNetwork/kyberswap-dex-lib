@@ -112,5 +112,5 @@ func TestCalcAmountOut(t *testing.T) {
 
 func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, poolSim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim})
 }

@@ -1,8 +1,6 @@
 package stable
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/shared"
@@ -27,12 +25,12 @@ type RpcResult struct {
 }
 
 type SurgePercentagesRpc struct {
-	MaxSurgeFeePercentage    *big.Int
-	SurgeThresholdPercentage *big.Int
+	MaxSurgeFeePercentage    *uint256.Int
+	SurgeThresholdPercentage *uint256.Int
 }
 
 type AmplificationParameterRpc struct {
-	Value      *big.Int
+	Value      *uint256.Int
 	IsUpdating bool
-	Precision  *big.Int
+	Precision  *uint256.Int
 }

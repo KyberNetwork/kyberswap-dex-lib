@@ -24,14 +24,14 @@ func TestCalcAmountOut(t *testing.T) {
 		reserves[2], _ = new(big.Int).SetString("8897791020011100123456", 10)
 
 		s := PoolSimulator{
-			Info: pool.PoolInfo{
-				Reserves: reserves,
+			Sim: pool.Sim{Info: pool.SimInfo{
+				Reserves: u256s(reserves...),
 				Tokens: []string{
 					"0xdac17f958d2ee523a2206206994597c13d831ec7",
 					"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 					"0x6b175474e89094c44da98b954eedeac495271d0f",
 				},
-			},
+			}},
 			swapFeePercentage: uint256.NewInt(50000000000000),
 			amp:               uint256.NewInt(5000),
 			scalingFactors:    []*uint256.Int{uint256.NewInt(100), uint256.NewInt(1), uint256.NewInt(100)},
@@ -62,14 +62,14 @@ func TestCalcAmountOut(t *testing.T) {
 		reserves[2], _ = new(big.Int).SetString("13288977911102200123456", 10)
 
 		s := PoolSimulator{
-			Info: pool.PoolInfo{
-				Reserves: reserves,
+			Sim: pool.Sim{Info: pool.SimInfo{
+				Reserves: u256s(reserves...),
 				Tokens: []string{
 					"0xdac17f958d2ee523a2206206994597c13d831ec7",
 					"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 					"0x6b175474e89094c44da98b954eedeac495271d0f",
 				},
-			},
+			}},
 			swapFeePercentage: uint256.NewInt(50000000000000),
 			amp:               uint256.NewInt(1390000),
 			scalingFactors:    []*uint256.Int{uint256.NewInt(100), uint256.NewInt(1), uint256.NewInt(100)},
@@ -108,14 +108,14 @@ func TestCalcAmountOut(t *testing.T) {
 		reserves[2], _ = new(big.Int).SetString("1328897131447911102200123456", 10)
 
 		s := PoolSimulator{
-			Info: pool.PoolInfo{
-				Reserves: reserves,
+			Sim: pool.Sim{Info: pool.SimInfo{
+				Reserves: u256s(reserves...),
 				Tokens: []string{
 					"0xdac17f958d2ee523a2206206994597c13d831ec7",
 					"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 					"0x6b175474e89094c44da98b954eedeac495271d0f",
 				},
-			},
+			}},
 			swapFeePercentage: uint256.NewInt(53332221119995),
 			amp:               uint256.NewInt(1390000),
 			scalingFactors:    []*uint256.Int{uint256.NewInt(100), uint256.NewInt(1000), uint256.NewInt(100)},
@@ -336,7 +336,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			assert.Nil(t, err)
 
 			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return simulator.CalcAmountIn(tt.params)
+				return testutil.LegacySim{IPoolSim: simulator}.CalcAmountIn(tt.params)
 			})
 			if err != nil {
 				assert.ErrorIsf(t, err, tt.wantErr, "PoolSimulator.CalcAmountIn() error = %v, wantErr %v", err, tt.wantErr)
@@ -352,25 +352,25 @@ func TestCanSwapTo(t *testing.T) {
 	t.Parallel()
 	// Setup base pools
 	basePool1 := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address: "pool1",
 			Tokens:  []string{"pool1", "ETH", "USDT"},
-		},
+		}},
 	}
 
 	basePool2 := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address: "pool2",
 			Tokens:  []string{"pool2", "BTC", "USDT"},
-		},
+		}},
 	}
 
 	// Setup main pool
 	pool := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address: "main_pool",
 			Tokens:  []string{"pool1", "pool2", "USDC"},
-		},
+		}},
 		basePools: map[string]shared.IBasePool{
 			"pool1": basePool1,
 			"pool2": basePool2,

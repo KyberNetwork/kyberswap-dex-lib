@@ -18,7 +18,7 @@ import (
 // through the main pool used to emit a BPT -> BPT hop that reverts with BAL#509.
 func newNestedPools(withSecondBasePool bool) *PoolSimulator {
 	newPool := func(address string, tokens ...string) *PoolSimulator {
-		return &PoolSimulator{Info: pool.PoolInfo{Address: address, Tokens: tokens}}
+		return &PoolSimulator{Sim: pool.Sim{Info: pool.SimInfo{Address: address, Tokens: tokens}}}
 	}
 
 	basePools := map[string]shared.IBasePool{

@@ -2,8 +2,9 @@ package shared
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
+
+	"github.com/holiman/uint256"
 )
 
 type NestedToken struct {
@@ -16,12 +17,12 @@ type NestedPool struct {
 }
 
 type PoolToken struct {
-	NormalizedWeight *big.Int   `json:"-"`
-	Address          string     `json:"address"`
-	IsAllowed        bool       `json:"isAllowed"`
-	Weight           string     `json:"weight"`
-	Decimals         int        `json:"decimals"`
-	NestedPool       NestedPool `json:"nestedPool"`
+	NormalizedWeight *uint256.Int `json:"-"`
+	Address          string       `json:"address"`
+	IsAllowed        bool         `json:"isAllowed"`
+	Weight           string       `json:"weight"`
+	Decimals         int          `json:"decimals"`
+	NestedPool       NestedPool   `json:"nestedPool"`
 }
 
 type SubgraphPool struct {

@@ -1,8 +1,6 @@
 package shared
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -26,7 +24,7 @@ type Extra struct {
 
 type RpcResult struct {
 	HooksConfigRPC
-	StaticSwapFeePercentage *big.Int
+	StaticSwapFeePercentage *uint256.Int
 	PoolDataRPC
 	Buffers        func() []*ExtraBuffer
 	IsPoolDisabled bool
@@ -41,8 +39,8 @@ type ExtraBuffer struct {
 }
 
 type Rate struct {
-	DepositRate *big.Int
-	RedeemRate  *big.Int
+	DepositRate *uint256.Int
+	RedeemRate  *uint256.Int
 }
 
 type PoolDataRPC struct {
@@ -50,10 +48,10 @@ type PoolDataRPC struct {
 		PoolConfigBits        [32]byte
 		Tokens                []common.Address
 		TokenInfo             []TokenInfo
-		BalancesRaw           []*big.Int
-		BalancesLiveScaled18  []*big.Int
-		TokenRates            []*big.Int
-		DecimalScalingFactors []*big.Int
+		BalancesRaw           []*uint256.Int
+		BalancesLiveScaled18  []*uint256.Int
+		TokenRates            []*uint256.Int
+		DecimalScalingFactors []*uint256.Int
 	}
 }
 
@@ -82,9 +80,9 @@ type HooksConfigRPC struct {
 
 type SwapInfo struct {
 	Buffers                []*ExtraBuffer
-	AggregateFee           *big.Int
-	AmountInBeforeConvert  *big.Int // vault amount in (pool-token units), set by CalcAmountIn
-	AmountOutBeforeConvert *big.Int // vault amount out (pool-token units), set by CalcAmountOut
+	AggregateFee           *uint256.Int
+	AmountInBeforeConvert  *uint256.Int // vault amount in (pool-token units), set by CalcAmountIn
+	AmountOutBeforeConvert *uint256.Int // vault amount out (pool-token units), set by CalcAmountOut
 }
 
 type PoolMetaInfo struct {

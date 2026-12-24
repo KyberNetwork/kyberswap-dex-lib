@@ -58,7 +58,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return tc.poolSimulator.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
+				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
 			})
 
 			assert.ErrorIs(t, err, tc.expectedError)
@@ -115,7 +115,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.poolSimulator.UpdateBalance(tc.params)
+			testutil.LegacySim{IPoolSim: &tc.poolSimulator}.UpdateBalance(tc.params)
 
 			assert.Equal(t, 0, tc.expectedBalanceIn.Cmp(tc.poolSimulator.records[tc.params.TokenAmountIn.Token].Balance))
 			assert.Equal(t, 0, tc.expectedBalanceOut.Cmp(tc.poolSimulator.records[tc.params.TokenAmountOut.Token].Balance))

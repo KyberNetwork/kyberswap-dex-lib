@@ -57,15 +57,23 @@ func (s mockWeightedRPC) handle(t *testing.T, callData []byte) (bool, []byte) {
 	case shared.VaultMethodGetStaticSwapFeePercentage:
 		return true, lo.Must(m.Outputs.Pack(big.NewInt(3e15)))
 	case shared.VaultMethodGetPoolData:
-		var pd shared.PoolDataRPC
+		var pd struct {
+			PoolConfigBits        [32]byte
+			Tokens                []common.Address
+			TokenInfo             []shared.TokenInfo
+			BalancesRaw           []*big.Int
+			BalancesLiveScaled18  []*big.Int
+			TokenRates            []*big.Int
+			DecimalScalingFactors []*big.Int
+		}
 		bal1 := new(big.Int).Mul(big.NewInt(10), big.NewInt(1e18))
-		pd.PoolData.Tokens = []common.Address{common.HexToAddress("0xaa"), common.HexToAddress("0xbb")}
-		pd.PoolData.TokenInfo = make([]shared.TokenInfo, 2)
-		pd.PoolData.BalancesRaw = []*big.Int{big.NewInt(10_000_000), bal1}
-		pd.PoolData.BalancesLiveScaled18 = []*big.Int{big.NewInt(10_000_000), bal1}
-		pd.PoolData.TokenRates = []*big.Int{big.NewInt(1e18), big.NewInt(1e18)}
-		pd.PoolData.DecimalScalingFactors = []*big.Int{big.NewInt(1), big.NewInt(1)}
-		return true, lo.Must(m.Outputs.Pack(pd.PoolData))
+		pd.Tokens = []common.Address{common.HexToAddress("0xaa"), common.HexToAddress("0xbb")}
+		pd.TokenInfo = make([]shared.TokenInfo, 2)
+		pd.BalancesRaw = []*big.Int{big.NewInt(10_000_000), bal1}
+		pd.BalancesLiveScaled18 = []*big.Int{big.NewInt(10_000_000), bal1}
+		pd.TokenRates = []*big.Int{big.NewInt(1e18), big.NewInt(1e18)}
+		pd.DecimalScalingFactors = []*big.Int{big.NewInt(1), big.NewInt(1)}
+		return true, lo.Must(m.Outputs.Pack(pd))
 	default:
 		return true, lo.Must(m.Outputs.Pack(false))
 	}
