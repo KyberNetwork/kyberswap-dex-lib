@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
@@ -20,11 +22,11 @@ func TestIsSwapPathOpen(t *testing.T) {
 	safeMode := new(big.Int).Lsh(big.NewInt(1), 8*inSafeModeByte)
 	swapProxy, _ := new(big.Int).SetString("f4c1ae63429721186af767dcd0d485d00ecfd5d2", 16)
 
-	require.False(t, isSwapPathOpen(big.NewInt(0), big.NewInt(0)), "mainnet: swap sidecar unset")
-	require.False(t, isSwapPathOpen(hotPathOnly, big.NewInt(0)), "hot path open does not help userCmd")
-	require.True(t, isSwapPathOpen(big.NewInt(0), swapProxy), "hot path closed is fine when the sidecar is set")
-	require.True(t, isSwapPathOpen(hotPathOnly, swapProxy))
-	require.False(t, isSwapPathOpen(safeMode, swapProxy), "safe mode only allows boot/safe-mode paths")
+	require.False(t, isSwapPathOpen(uint256.MustFromBig(big.NewInt(0)), uint256.MustFromBig(big.NewInt(0))), "mainnet: swap sidecar unset")
+	require.False(t, isSwapPathOpen(uint256.MustFromBig(hotPathOnly), uint256.MustFromBig(big.NewInt(0))), "hot path open does not help userCmd")
+	require.True(t, isSwapPathOpen(uint256.MustFromBig(big.NewInt(0)), uint256.MustFromBig(swapProxy)), "hot path closed is fine when the sidecar is set")
+	require.True(t, isSwapPathOpen(uint256.MustFromBig(hotPathOnly), uint256.MustFromBig(swapProxy)))
+	require.False(t, isSwapPathOpen(uint256.MustFromBig(safeMode), uint256.MustFromBig(swapProxy)), "safe mode only allows boot/safe-mode paths")
 }
 
 // The tracker publishes zero reserves for a closed swap path; the simulator must then refuse

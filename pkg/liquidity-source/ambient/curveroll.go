@@ -2,7 +2,6 @@ package ambient
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/holiman/uint256"
 
@@ -232,10 +231,4 @@ func setShaveUp(curve *CurveState, inBaseQty bool, burnDown uint256.Int) (paidBa
 		burnSwap = burnDown
 	}
 	return
-}
-
-// FlowToBig converts a signed two's-complement uint256 to *big.Int.
-// f is passed by value so &f is a safe local pointer for big256.ToBig.
-func FlowToBig(f uint256.Int) *big.Int {
-	return u256.ToBig(&f)
 }

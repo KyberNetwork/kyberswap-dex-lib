@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -50,12 +52,12 @@ func (f *TickFetcher) ReadSlotsBatch(
 	ctx context.Context,
 	slots []common.Hash,
 	blockNum *big.Int,
-) ([]*big.Int, error) {
+) ([]uint256.Int, error) {
 	if len(slots) == 0 {
 		return nil, nil
 	}
 
-	out := make([]*big.Int, len(slots))
+	out := make([]uint256.Int, len(slots))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(BatchConcurrency)
 	for start := 0; start < len(slots); start += MaxBatchSize {
@@ -76,7 +78,7 @@ func (f *TickFetcher) readSlotsBatchChunk(
 	ctx context.Context,
 	slots []common.Hash,
 	blockNum *big.Int,
-	out []*big.Int,
+	out []uint256.Int,
 ) error {
 	var blockArg string
 	if blockNum == nil {
@@ -116,7 +118,7 @@ func (f *TickFetcher) readSlotsBatchChunk(
 		if len(raw) != 32 {
 			return fmt.Errorf("batch elem %d (slot=%s): unexpected len=%d", i, slots[i].Hex(), len(raw))
 		}
-		out[i] = new(big.Int).SetBytes(raw)
+		out[i].SetBytes(raw)
 	}
 	return nil
 }
@@ -146,7 +148,7 @@ func batchCallWithRetry(ctx context.Context, client *rpc.Client, batch []rpc.Bat
 	return err
 }
 
-func (f *TickFetcher) readSlot(ctx context.Context, slot common.Hash, blockNum *big.Int) (*big.Int, error) {
+func (f *TickFetcher) readSlot(ctx context.Context, slot common.Hash, blockNum *big.Int) (res256 uint256.Int, _ error) {
 	data := make([]byte, 0, len(selectorReadSlot)+32)
 	data = append(data, selectorReadSlot[:]...)
 	data = append(data, slot[:]...)
@@ -156,31 +158,26 @@ func (f *TickFetcher) readSlot(ctx context.Context, slot common.Hash, blockNum *
 		Data: data,
 	}, blockNum)
 	if err != nil {
-		return nil, err
+		return res256, err
 	}
 	if len(res) != 32 {
-		return nil, fmt.Errorf("unexpected readSlot return length=%d", len(res))
+		return res256, fmt.Errorf("unexpected readSlot return length=%d", len(res))
 	}
 
-	return new(big.Int).SetBytes(res), nil
+	res256.SetBytes(res)
+	return res256, nil
 }
 
-func setBitPositions(word *big.Int) []uint8 {
-	if word == nil || word.Sign() == 0 {
+func setBitPositions(word *uint256.Int) []uint8 {
+	if word.IsZero() {
 		return nil
 	}
 
-	limbs := word.Bits()
 	out := make([]uint8, 0, word.BitLen())
 
-	for limbIdx, limb := range limbs {
-		u := uint(limb)
+	for limbIdx, u := range word {
 		for u != 0 {
-			pos := limbIdx*bits.UintSize + bits.TrailingZeros(u)
-			if pos >= 256 {
-				return out
-			}
-			out = append(out, uint8(pos))
+			out = append(out, uint8(limbIdx*64+bits.TrailingZeros64(u)))
 			u &= u - 1
 		}
 	}
