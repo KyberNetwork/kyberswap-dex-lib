@@ -12,6 +12,14 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
+// A fee of 100% or more leaves nothing, so no gross amount can reach net: the pool must refuse it.
+func TestGrossBeforeFee_FeeTakesAll(t *testing.T) {
+	t.Parallel()
+	for _, feeNum := range []uint64{10_000, 10_001} {
+		assert.Equal(t, big256.UMax, GrossBeforeFee(uint256.NewInt(5), uint256.NewInt(feeNum), uint256.NewInt(10_000)))
+	}
+}
+
 // GrossBeforeFee must exactly invert the exact-in fee deduction: gross leaves at least net after the fee,
 // and gross-1 does not.
 func TestGrossBeforeFee(t *testing.T) {

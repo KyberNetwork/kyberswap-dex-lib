@@ -10,11 +10,14 @@ import (
 
 // GrossBeforeFee inverts an exact-in fee deduction net = gross - floor(gross*feeNum/feeDenom): it returns the min
 // gross leaving at least net, i.e. floor((net-1)*feeDenom/(feeDenom-feeNum)) + 1. feeNum must be < feeDenom.
-// A gross past 256 bits saturates to the max uint256.
+// A gross past 256 bits, or a fee that takes everything, saturates to the max uint256.
 func GrossBeforeFee(net, feeNum, feeDenom *uint256.Int) *uint256.Int {
 	var gross, denom uint256.Int
 	if net.IsZero() {
 		return &gross
+	}
+	if !feeNum.Lt(feeDenom) {
+		return gross.Set(big256.UMax)
 	}
 	gross.SubUint64(net, 1)
 	if _, overflow := gross.MulDivOverflow(&gross, feeDenom, denom.Sub(feeDenom, feeNum)); overflow ||
