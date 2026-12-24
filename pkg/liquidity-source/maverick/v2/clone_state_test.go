@@ -27,7 +27,7 @@ func newClonePool(t *testing.T) pool.IPoolSimulator {
 		Reserves: entity.PoolReserves{"1000000000000000000000", "1000000000000000000000"}, Tokens: cloneTestTokens(),
 		Extra: extra, StaticExtra: `{"tickSpacing":10}`})
 	require.NoError(t, err)
-	return p
+	return testutil.LegacySim{IPoolSim: p}
 }
 
 func cloneTestTokens() []*entity.PoolToken {

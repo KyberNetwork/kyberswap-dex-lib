@@ -2,15 +2,14 @@ package maverickv2
 
 import (
 	"context"
-	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -22,7 +21,7 @@ type PoolsListUpdater struct {
 }
 
 type PoolsListUpdaterMetadata struct {
-	LastIndex *big.Int `json:"lastIndex"`
+	LastIndex int `json:"lastIndex"`
 }
 
 var _ = poollist.RegisterFactoryCE(DexType, NewPoolsListUpdater)
@@ -52,8 +51,8 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			Warn("getOffset failed")
 	}
 
-	startIndex := new(big.Int).Add(lastIndexPrevRound, integer.One())
-	endIndex := new(big.Int).Add(lastIndexPrevRound, big.NewInt(int64(u.config.NewPoolLimit)))
+	startIndex := lastIndexPrevRound + 1
+	endIndex := lastIndexPrevRound + u.config.NewPoolLimit
 
 	factoryPools, err := u.getPoolsFromFactory(ctx, startIndex, endIndex)
 	if err != nil {
@@ -78,8 +77,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, nil
 	}
 
-	endIndex = new(big.Int).Add(startIndex, big.NewInt(int64(numberOfFactoryPools)))
-	endIndex.Sub(endIndex, integer.One())
+	endIndex = startIndex + numberOfFactoryPools - 1
 
 	logger.WithFields(
 		logger.Fields{
@@ -124,20 +122,20 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 }
 
 // getOffset gets index of the last pool that is fetched
-func (u *PoolsListUpdater) getOffset(metadataBytes []byte) (*big.Int, error) {
+func (u *PoolsListUpdater) getOffset(metadataBytes []byte) (int, error) {
 	if len(metadataBytes) == 0 {
-		return integer.Zero(), nil
+		return 0, nil
 	}
 
 	var metadata PoolsListUpdaterMetadata
 	if err := json.Unmarshal(metadataBytes, &metadata); err != nil {
-		return integer.Zero(), err
+		return 0, err
 	}
 
 	return metadata.LastIndex, nil
 }
 
-func (u *PoolsListUpdater) getPoolsFromFactory(ctx context.Context, startIndex *big.Int, endIndex *big.Int) ([]common.Address, error) {
+func (u *PoolsListUpdater) getPoolsFromFactory(ctx context.Context, startIndex, endIndex int) ([]common.Address, error) {
 	var poolAddrs []common.Address
 
 	lookupRequest := u.ethrpcClient.NewRequest().SetContext(ctx)
@@ -157,11 +155,11 @@ func (u *PoolsListUpdater) getPoolsFromFactory(ctx context.Context, startIndex *
 }
 
 // listPoolData receives list of pool addresses and returns their tokenA, tokenB and tick spacing
-func (u *PoolsListUpdater) listPoolData(ctx context.Context, poolAddresses []common.Address) ([]common.Address, []common.Address, []*big.Int, error) {
+func (u *PoolsListUpdater) listPoolData(ctx context.Context, poolAddresses []common.Address) ([]common.Address, []common.Address, []*uint256.Int, error) {
 	var (
 		listTokenAResult = make([]common.Address, len(poolAddresses))
 		listTokenBResult = make([]common.Address, len(poolAddresses))
-		tickSpacingList  = make([]*big.Int, len(poolAddresses))
+		tickSpacingList  = make([]*uint256.Int, len(poolAddresses))
 	)
 
 	listDataRequest := u.ethrpcClient.NewRequest().SetContext(ctx)
@@ -196,7 +194,7 @@ func (u *PoolsListUpdater) listPoolData(ctx context.Context, poolAddresses []com
 	return listTokenAResult, listTokenBResult, tickSpacingList, nil
 }
 
-func (u *PoolsListUpdater) newMetadata(lastIndex *big.Int) ([]byte, error) {
+func (u *PoolsListUpdater) newMetadata(lastIndex int) ([]byte, error) {
 	metadata := PoolsListUpdaterMetadata{
 		LastIndex: lastIndex,
 	}
@@ -232,7 +230,7 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, poolAddrs []common.Add
 
 		// Create StaticExtra with data from both on-chain and API
 		staticExtra := StaticExtra{
-			TickSpacing: int32(tickSpacingList[i].Int64()),
+			TickSpacing: int32(tickSpacingList[i].Uint64()),
 		}
 
 		staticExtraBytes, err := json.Marshal(staticExtra)

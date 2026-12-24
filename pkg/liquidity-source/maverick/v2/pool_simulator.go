@@ -3,7 +3,6 @@ package maverickv2
 import (
 	"fmt"
 	"maps"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -17,11 +16,10 @@ import (
 	maverickv1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/maverick/v1"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	decimals []uint8
 	state    *MaverickPoolState
 }
@@ -43,16 +41,22 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	reserves := make([]uint256.Int, 2)
+	for i := range reserves {
+		if err := reserves[i].SetFromDecimal(entityPool.Reserves[i]); err != nil {
+			return nil, err
+		}
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens:   []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address},
-			Reserves: []*big.Int{bignumber.NewBig10(entityPool.Reserves[0]),
-				bignumber.NewBig10(entityPool.Reserves[1])},
+		Sim: pool.Sim{Info: pool.SimInfo{
+			Address:     entityPool.Address,
+			Exchange:    entityPool.Exchange,
+			Type:        entityPool.Type,
+			Tokens:      []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address},
+			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		decimals: []uint8{entityPool.Tokens[0].Decimals, entityPool.Tokens[1].Decimals},
 		state: &MaverickPoolState{
 			FeeAIn:           extra.FeeAIn,
@@ -67,19 +71,16 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenAmountIn.Token), p.GetTokenIndex(tokenOut)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return nil, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
-	// scale to AMM Amount 10^18
-	scaledAmountIn := scaleFromAmount(amountIn, p.decimals[tokenInIndex])
+	// scale to AMM Amount 10^18; scaleFromAmount writes its argument, a copy of the caller's amount
+	amountIn := tokenAmountIn.Amount
+	scaledAmountIn := scaleFromAmount(&amountIn, p.decimals[tokenInIndex])
 
 	newState := *p.state
 	newState.changedTicks = nil
@@ -91,13 +92,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	// scale back to token amount
 	scaledAmountOut := ScaleToAmount(amountOut, p.decimals[tokenOutIndex])
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: scaledAmountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenAmountIn.Token,
+			Amount: *scaledAmountOut,
 		},
 		Gas: GasSwap + GasCrossBin*int64(binCrossed),
 		SwapInfo: maverickSwapInfo{
@@ -109,20 +107,16 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenIn, tokenAmountOut := param.TokenIn, param.TokenAmountOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenAmountOut.Token)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return nil, fmt.Errorf("tokenInIndex %v or tokenOutIndex %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
-
 	// scale to AMM Amount 10^18
-	scaledAmountOut := scaleFromAmount(amountOut, p.decimals[tokenOutIndex])
+	amountOut := tokenAmountOut.Amount
+	scaledAmountOut := scaleFromAmount(&amountOut, p.decimals[tokenOutIndex])
 
 	newState := *p.state
 	newState.changedTicks = nil
@@ -134,13 +128,10 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	// scale back to token amount
 	scaledAmountIn := ScaleToAmount(amountIn, p.decimals[tokenInIndex])
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{
 			Token:  tokenIn,
-			Amount: scaledAmountIn.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenIn,
+			Amount: *scaledAmountIn,
 		},
 		Gas: GasSwap + GasCrossBin*int64(binCrossed),
 		SwapInfo: maverickSwapInfo{
@@ -152,9 +143,9 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
-	cloned.Info.Reserves = slices.Clone(p.Info.Reserves) // UpdateBalance assigns into its slots
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves) // UpdateState writes into it
 	// UpdateBalance replaces the state's maps and deep-copies them before it moves bins, so the clone only needs a
 	// state struct of its own.
 	state := *p.state
@@ -162,10 +153,10 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	newState, ok := params.SwapInfo.(maverickSwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for Maverick pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for Maverick pool, wrong swapInfo type")
 		return
 	}
 
@@ -188,12 +179,14 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	tokenAmountIn, tokenAmountOut := params.TokenAmountIn, params.TokenAmountOut
 	// Update reserves based on swap direction
-	if isTokenAIn := strings.EqualFold(tokenAmountIn.Token, p.Info.Tokens[0]); isTokenAIn {
-		p.Info.Reserves[0] = new(big.Int).Add(p.Info.Reserves[0], tokenAmountIn.Amount)
-		p.Info.Reserves[1] = new(big.Int).Sub(p.Info.Reserves[1], tokenAmountOut.Amount)
-	} else {
-		p.Info.Reserves[0] = new(big.Int).Sub(p.Info.Reserves[0], tokenAmountOut.Amount)
-		p.Info.Reserves[1] = new(big.Int).Add(p.Info.Reserves[1], tokenAmountIn.Amount)
+	inIdx := 1
+	if strings.EqualFold(tokenAmountIn.Token, p.Info.Tokens[0]) {
+		inIdx = 0
+	}
+	reserveIn, reserveOut := &p.Info.Reserves[inIdx], &p.Info.Reserves[1-inIdx]
+	reserveIn.Add(reserveIn, &tokenAmountIn.Amount)
+	if _, underflow := reserveOut.SubOverflow(reserveOut, &tokenAmountOut.Amount); underflow {
+		reserveOut.Clear()
 	}
 }
 

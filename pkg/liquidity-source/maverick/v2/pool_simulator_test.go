@@ -30,7 +30,7 @@ func BenchmarkPoolSimulator_CalcAmountOut(b *testing.B) {
 
 	poolSim, _ := NewPoolSimulator(poolEntity)
 
-	testutil.TestCalcAmountIn(b, poolSim)
+	testutil.TestCalcAmountIn(b, testutil.LegacySim{IPoolSim: poolSim})
 }
 
 func TestSimpleSwaps_USDC_USDT(t *testing.T) {
@@ -56,7 +56,7 @@ func TestSimpleSwaps_USDC_USDT(t *testing.T) {
 
 	// Perform a swap to get swap info
 	amountIn := big.NewInt(10000000) // 10 USDC
-	result, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  poolEntity.Tokens[0].Address, // USDC
 			Amount: amountIn,
@@ -72,11 +72,11 @@ func TestSimpleSwaps_USDC_USDT(t *testing.T) {
 	require.True(t, ok)
 
 	// Store state before UpdateBalance
-	beforeUpdateReserveA := new(big.Int).Set(poolSim.Info.Reserves[0])
-	beforeUpdateReserveB := new(big.Int).Set(poolSim.Info.Reserves[1])
+	beforeUpdateReserveA := poolSim.Info.Reserves[0].ToBig()
+	beforeUpdateReserveB := poolSim.Info.Reserves[1].ToBig()
 
 	// Test UpdateBalance
-	poolSim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  poolEntity.Tokens[0].Address, // USDC
 			Amount: amountIn,
@@ -122,14 +122,14 @@ func TestSimpleSwaps_USDC_USDT(t *testing.T) {
 		expectedReserveA := new(big.Int).Add(beforeUpdateReserveA, amountIn)
 		expectedReserveB := new(big.Int).Sub(beforeUpdateReserveB, result.TokenAmountOut.Amount)
 
-		require.Equal(t, expectedReserveA.String(), poolSim.Pool.Info.Reserves[0].String(), "Reserve A should be updated correctly")
-		require.Equal(t, expectedReserveB.String(), poolSim.Pool.Info.Reserves[1].String(), "Reserve B should be updated correctly")
+		require.Equal(t, expectedReserveA.String(), poolSim.Info.Reserves[0].String(), "Reserve A should be updated correctly")
+		require.Equal(t, expectedReserveB.String(), poolSim.Info.Reserves[1].String(), "Reserve B should be updated correctly")
 	})
 
 	// Test error handling
 	t.Run("Invalid SwapInfo Type", func(t *testing.T) {
 		// This should not panic but should log a warning
-		poolSim.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(pool.UpdateBalanceParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  poolEntity.Tokens[0].Address,
 				Amount: big.NewInt(1000),
@@ -145,7 +145,7 @@ func TestSimpleSwaps_USDC_USDT(t *testing.T) {
 	})
 
 	t.Run("CalcAmountIn", func(t *testing.T) {
-		testutil.TestCalcAmountIn(t, poolSim, 4) // so slow...
+		testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim}, 4) // so slow...
 	})
 }
 
@@ -170,7 +170,7 @@ func TestSimpleSwaps_MAV_WETH(t *testing.T) {
 	poolSim, err := NewPoolSimulator(poolEntity)
 	require.NoError(t, err)
 
-	cloned := poolSim.CloneState()
+	cloned := testutil.LegacySim{IPoolSim: poolSim}.CloneState()
 
 	// Perform a swap to get swap info
 	amountIn := big.NewInt(1_000_000_000_000_000_000) // 1 MAV
@@ -178,7 +178,7 @@ func TestSimpleSwaps_MAV_WETH(t *testing.T) {
 		Token:  poolEntity.Tokens[0].Address, // MAV
 		Amount: amountIn,
 	}
-	result, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: tokenAmtIn,
 		TokenOut:      poolEntity.Tokens[1].Address, // WETH
 		Limit:         nil,
@@ -197,7 +197,7 @@ func TestSimpleSwaps_MAV_WETH(t *testing.T) {
 		SwapInfo:       result.SwapInfo,
 	})
 
-	result, err = poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err = testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: tokenAmtIn,
 		TokenOut:      poolEntity.Tokens[1].Address, // WETH
 		Limit:         nil,
@@ -216,7 +216,7 @@ func TestSimpleSwaps_MAV_WETH(t *testing.T) {
 	require.Equal(t, "22034204484076", result.TokenAmountOut.Amount.String(), "Swap amount should match expected value")
 
 	t.Run("CalcAmountIn", func(t *testing.T) {
-		testutil.TestCalcAmountIn(t, poolSim, 4) // so slow...
+		testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim}, 4) // so slow...
 	})
 }
 
@@ -281,7 +281,7 @@ func TestDebugSwap_MAV_WETH(t *testing.T) {
 	require.True(t, ok)
 	fmt.Printf("\nSwapping 20 MAV (%s) for WETH\n", amountIn.String())
 
-	result, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  poolEntity.Tokens[0].Address, // MAV
 			Amount: amountIn,
@@ -336,7 +336,7 @@ func loadEzEthWeth(t *testing.T) (*PoolSimulator, entity.Pool) {
 
 func quoteOut(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) *pool.CalcAmountOutResult {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	})
@@ -398,7 +398,7 @@ func TestCalcAmountOut_PastCapacityIsRefused(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			amountIn := bignumber.NewBig10(tc.amountIn)
-			_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: amountIn},
 				TokenOut:      tc.tokOut,
 			})
@@ -431,7 +431,7 @@ func TestCalcAmountIn_PastCapacityIsRefused(t *testing.T) {
 	ezEth, weth := ep.Tokens[0].Address, ep.Tokens[1].Address
 
 	want := bignumber.NewBig10("1000000000000000000") // 1 WETH out; the pool holds about 0.0526
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: weth, Amount: want},
 		TokenIn:        ezEth,
 	})
@@ -457,20 +457,20 @@ func TestSwapInsufficientLiquidity(t *testing.T) {
 
 	calcAmountOut := func(t *testing.T, tokenIn, tokenOut string, amountIn *big.Int) (*pool.CalcAmountOutResult, error) {
 		t.Helper()
-		return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+		return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 			TokenOut:      tokenOut,
 		})
 	}
 	calcAmountIn := func(t *testing.T, tokenIn, tokenOut string, amountOut *big.Int) (*pool.CalcAmountInResult, error) {
 		t.Helper()
-		return poolSim.CalcAmountIn(pool.CalcAmountInParams{
+		return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountIn(pool.CalcAmountInParams{
 			TokenIn:        tokenIn,
 			TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut},
 		})
 	}
 
-	reservesBefore := []*big.Int{new(big.Int).Set(poolSim.Info.Reserves[0]), new(big.Int).Set(poolSim.Info.Reserves[1])}
+	reservesBefore := []*big.Int{poolSim.Info.Reserves[0].ToBig(), poolSim.Info.Reserves[1].ToBig()}
 
 	t.Run("tokenB in within liquidity", func(t *testing.T) {
 		result, err := calcAmountOut(t, tokenB, tokenA, big.NewInt(1_000_000_000)) // 1,000 USDC
