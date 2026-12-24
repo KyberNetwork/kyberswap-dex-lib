@@ -6,10 +6,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -36,11 +37,11 @@ func snapshot(s *PoolSimulator) ([]string, []binState, uint32, feeParameters) {
 // was, and the clone quotes as a fresh simulator given the same swaps.
 func TestCloneStateIsTypedAndIsolated(t *testing.T) {
 	const active = 8388608
-	e18 := bignumber.TenPowInt(18)
+	e18 := big256.TenPow(18)
 	var bins []Bin
 	for i := uint32(1); i <= 6; i++ {
-		bins = append(bins, Bin{ID: active - i, ReserveX: new(big.Int), ReserveY: new(big.Int).Set(e18)})
-		bins = append(bins, Bin{ID: active + i, ReserveX: new(big.Int).Set(e18), ReserveY: new(big.Int)})
+		bins = append(bins, Bin{ID: active - i, ReserveX: new(uint256.Int), ReserveY: new(uint256.Int).Set(e18)})
+		bins = append(bins, Bin{ID: active + i, ReserveX: new(uint256.Int).Set(e18), ReserveY: new(uint256.Int)})
 	}
 	slices.SortFunc(bins, func(a, b Bin) int { return cmp.Compare(a.ID, b.ID) })
 	orig := newTestSim(t, withActiveBin(bins, active), active)
@@ -51,13 +52,13 @@ func TestCloneStateIsTypedAndIsolated(t *testing.T) {
 	c := cloned.(*PoolSimulator)
 	r0, b0, a0, f0 := snapshot(orig)
 
-	amt := new(big.Int).Mul(big.NewInt(3), e18)
+	amt := new(big.Int).Mul(big.NewInt(3), e18.ToBig())
 	for _, sim := range []*PoolSimulator{c, twin} {
 		for _, in := range []string{"0xa", "0xb", "0xa"} {
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: otherToken[in]})
 			require.NoError(t, err)
-			sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
+			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
 				TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 		}
 	}
@@ -79,18 +80,18 @@ func TestCloneStateIsTypedAndIsolated(t *testing.T) {
 // as a price graph reads one shared simulator and swaps only its clones.
 func TestCloneStateIsolatesSwaps(t *testing.T) {
 	const active = 8388608
-	e18 := bignumber.TenPowInt(18)
+	e18 := big256.TenPow(18)
 	var bins []Bin
 	for i := uint32(1); i <= 6; i++ {
-		bins = append(bins, Bin{ID: active - i, ReserveX: new(big.Int), ReserveY: new(big.Int).Set(e18)})
-		bins = append(bins, Bin{ID: active + i, ReserveX: new(big.Int).Set(e18), ReserveY: new(big.Int)})
+		bins = append(bins, Bin{ID: active - i, ReserveX: new(uint256.Int), ReserveY: new(uint256.Int).Set(e18)})
+		bins = append(bins, Bin{ID: active + i, ReserveX: new(uint256.Int).Set(e18), ReserveY: new(uint256.Int)})
 	}
 	slices.SortFunc(bins, func(a, b Bin) int { return cmp.Compare(a.ID, b.ID) })
-	amt := new(big.Int).Mul(big.NewInt(2), e18)
+	amt := new(big.Int).Mul(big.NewInt(2), e18.ToBig())
 	swap := func(in string) pool.CalcAmountOutParams {
 		return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: otherToken[in]}
 	}
-	testutil.TestCloneIsolation(t, newTestSim(t, withActiveBin(bins, active), active), map[string]testutil.CloneOp{
+	testutil.TestCloneIsolation(t, testutil.LegacySim{IPoolSim: newTestSim(t, withActiveBin(bins, active), active)}, map[string]testutil.CloneOp{
 		"x then y": testutil.SwapOp(swap("0xa"), swap("0xb")),
 	})
 }
