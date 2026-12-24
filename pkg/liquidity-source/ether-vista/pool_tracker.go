@@ -2,6 +2,7 @@ package ethervista
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -23,8 +25,8 @@ type (
 	}
 
 	GetReservesResult struct {
-		Reserve0           *big.Int
-		Reserve1           *big.Int
+		Reserve0           *uint256.Int
+		Reserve1           *uint256.Int
 		BlockTimestampLast uint32
 	}
 )
@@ -82,6 +84,10 @@ func (d *PoolTracker) getNewPoolState(
 			).
 			Info("skip update: data block number is less than current pool block number")
 		return p, nil
+	}
+
+	if rpcStateData.Reserve0 == nil || rpcStateData.Reserve1 == nil {
+		return p, errors.New("failed to read reserves")
 	}
 
 	logger.
@@ -173,8 +179,8 @@ func (d *PoolTracker) getRPCState(
 	}
 
 	var (
-		usdcToETHBuyTotalFee  *big.Int
-		usdcToETHSellTotalFee *big.Int
+		usdcToETHBuyTotalFee  *uint256.Int
+		usdcToETHSellTotalFee *uint256.Int
 	)
 
 	rpcRequest = d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -186,13 +192,13 @@ func (d *PoolTracker) getRPCState(
 		ABI:    routerABI,
 		Target: routerAddress.Hex(),
 		Method: routerMethodUSDCToEth,
-		Params: []any{big.NewInt(int64(buyTotalFee))},
+		Params: []any{uint256.NewInt(uint64(buyTotalFee))},
 	}, []any{&usdcToETHBuyTotalFee})
 	rpcRequest.AddCall(&ethrpc.Call{
 		ABI:    routerABI,
 		Target: routerAddress.Hex(),
 		Method: routerMethodUSDCToEth,
-		Params: []any{big.NewInt(int64(sellTotalFee))},
+		Params: []any{uint256.NewInt(uint64(sellTotalFee))},
 	}, []any{&usdcToETHSellTotalFee})
 
 	_, err = rpcRequest.TryBlockAndAggregate()
