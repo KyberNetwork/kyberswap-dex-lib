@@ -2,7 +2,6 @@ package spireprop
 
 import (
 	"errors"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +15,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra       Extra
 	StaticExtra StaticExtra
 	StaleCheck  bool
@@ -27,11 +26,11 @@ type PoolSimulator struct {
 }
 
 var (
-	_                             = pool.RegisterFactory(DexType, NewPoolSimulator)
-	_                             = pool.RegisterUseSwapLimit(valueobject.ExchangeSpireProp)
-	_ pool.IPoolSimulator         = (*PoolSimulator)(nil)
-	_ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
-	_ pool.ISwapLimitMergePolicy  = (*PoolSimulator)(nil)
+	_                            = pool.RegisterFactory(DexType, NewPoolSimulator)
+	_                            = pool.RegisterUseSwapLimit(valueobject.ExchangeSpireProp)
+	_ pool.IPoolSim              = (*PoolSimulator)(nil)
+	_ pool.ICalcAmtIn            = (*PoolSimulator)(nil)
+	_ pool.ISwapLimitMergePolicy = (*PoolSimulator)(nil)
 )
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -63,13 +62,13 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 
 	s.StaticExtra.Vault = strings.ToLower(s.StaticExtra.Vault)
-	s.Info = pool.PoolInfo{
+	s.Info = pool.SimInfo{
 		Address: strings.ToLower(p.Address), Exchange: p.Exchange, Type: p.Type, BlockNumber: p.BlockNumber,
 		Tokens:   []string{base, quote},
 		Reserves: s.Extra.reserves(),
 	}
 	// The snapshot may contain a paused, unposted or malformed quote. Keep its
-	// accounting and return the quote error from CalcAmountOut.
+	// accounting and return the quote error from CalcAmtOut.
 	s.compileCurve()
 	return s, nil
 }
@@ -117,10 +116,10 @@ func (e *Extra) newCurve(w QuoteWord) (*CurveV2, error) {
 	return NewCurveV2(&e.RefSqrtX96, e.BandPpm, e.OffsetStepPpb, w)
 }
 
-func (e *Extra) reserves() []*big.Int {
+func (e *Extra) reserves() []uint256.Int {
 	r0 := uMin(e.FreeBaseBalance, e.BaseBucketAvail)
 	r1 := uMin(e.FreeQuoteBalance, e.QuoteBucketAvail)
-	return []*big.Int{r0.ToBig(), r1.ToBig()}
+	return []uint256.Int{r0, r1}
 }
 
 // totalFee mirrors PropVaultBase._prepare / _baseFees for the default pricer.
@@ -175,7 +174,7 @@ func (s *PoolSimulator) quoteBlock() (uint64, error) {
 	return s.Info.BlockNumber + lag, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	block, err := s.quoteBlock()
 	if err != nil {
 		return nil, err
@@ -185,27 +184,24 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 // QuoteAt applies the block-based quote rules to this snapshot at the given block,
 // holding its balances and already-refilled buckets fixed.
-func (s *PoolSimulator) QuoteAt(params pool.CalcAmountOutParams, block uint64) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) QuoteAt(params pool.CalcAmtOutParams, block uint64) (*pool.CalcAmtOutResult, error) {
 	in := s.GetTokenIndex(strings.ToLower(params.TokenAmountIn.Token))
 	out := s.GetTokenIndex(strings.ToLower(params.TokenOut))
 	if in < 0 || out < 0 || in == out {
 		return nil, ErrInvalidToken
 	}
-	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
-		return nil, ErrInvalidAmount
-	}
-	var amountIn uint256.Int
-	if amountIn.SetFromBig(params.TokenAmountIn.Amount) || amountIn.BitLen() > 128 {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() || amountIn.BitLen() > 128 {
 		return nil, ErrInvalidAmount
 	}
 	buy, curve, start, fee, inventory, err := s.prepareQuote(in, block, params.Limit)
 	if err != nil {
 		return nil, err
 	}
-	return s.quotePrepared(buy, out, &amountIn, curve, &start, fee, inventory)
+	return s.quotePrepared(buy, out, amountIn, curve, &start, fee, inventory)
 }
 
-func (s *PoolSimulator) prepareQuote(in int, block uint64, limit pool.SwapLimitBig) (
+func (s *PoolSimulator) prepareQuote(in int, block uint64, limit pool.SwapLimit) (
 	buy bool, curve *CurveV2, start uint256.Int, fee uint32, inventory *quoteInventory, err error,
 ) {
 	e := &s.Extra
@@ -228,7 +224,7 @@ func (s *PoolSimulator) prepareQuote(in int, block uint64, limit pool.SwapLimitB
 
 func (s *PoolSimulator) quotePrepared(
 	buy bool, out int, amountIn *uint256.Int, curve *CurveV2, start *uint256.Int, fee uint32, inventory *quoteInventory,
-) (*pool.CalcAmountOutResult, error) {
+) (*pool.CalcAmtOutResult, error) {
 	e := &s.Extra
 	quote := curve.SellBase
 	if buy {
@@ -270,9 +266,8 @@ func (s *PoolSimulator) quotePrepared(
 	if !validCumAtoms(&cum) {
 		return nil, ErrOverflow
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[out], Amount: trade.Out.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: trade.TotalFee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[out], Amount: trade.Out},
 		Gas:            defaultGas,
 		SwapInfo: swapInfo{
 			poolAddress: s.Info.Address, swapSeq: s.swapSeq, cumAtoms: cum, buy: buy,
@@ -281,11 +276,11 @@ func (s *PoolSimulator) quotePrepared(
 	}, nil
 }
 
-// CalcAmountIn returns the minimal TokenAmountIn whose CalcAmountOut covers
+// CalcAmtIn returns the minimal TokenAmountIn whose CalcAmtOut covers
 // TokenAmountOut. When curve liquidity, outflow buckets, free balances, or a
 // shared SwapLimit caps the fill, it returns the minimal input for the maximum
 // fillable output and reports the unfilled shortfall in RemainingTokenAmountOut.
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	block, err := s.quoteBlock()
 	if err != nil {
 		return nil, err
@@ -295,7 +290,8 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if in < 0 || out < 0 || in == out {
 		return nil, ErrInvalidToken
 	}
-	if params.TokenAmountOut.Amount == nil || params.TokenAmountOut.Amount.Sign() <= 0 {
+	target := params.TokenAmountOut.Amount
+	if target.IsZero() {
 		return nil, ErrInvalidAmount
 	}
 	buy, curve, start, fee, inventory, err := s.prepareQuote(in, block, params.Limit)
@@ -307,36 +303,29 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, err
 	}
 
-	targetBig := params.TokenAmountOut.Amount
-	var targetU256 uint256.Int
-	targetFitsU256 := !targetU256.SetFromBig(targetBig)
-
 	var firstErr error
 	var upperBound *uint256.Int
-	if targetFitsU256 {
-		candIn, reachable, err := curve.MinInForOut(&start, &targetU256, buy, fee, s.Extra.ProtocolFeePips)
-		if err != nil {
-			return nil, err
+	candIn, reachable, err := curve.MinInForOut(&start, &target, buy, fee, s.Extra.ProtocolFeePips)
+	if err != nil {
+		return nil, err
+	}
+	if reachable {
+		res, err := s.quotePrepared(buy, out, &candIn, curve, &start, fee, inventory)
+		if err == nil {
+			return &pool.CalcAmtInResult{
+				TokenAmountIn:           &pool.TokenAmt{Token: s.Info.Tokens[in], Amount: candIn},
+				RemainingTokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[out]},
+				Gas:                     res.Gas,
+				SwapInfo:                res.SwapInfo,
+			}, nil
 		}
-		if reachable {
-			res, err := s.quotePrepared(buy, out, &candIn, curve, &start, fee, inventory)
-			if err == nil {
-				return &pool.CalcAmountInResult{
-					TokenAmountIn:           &pool.TokenAmount{Token: s.Info.Tokens[in], Amount: candIn.ToBig()},
-					RemainingTokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[out], Amount: new(big.Int)},
-					Fee:                     res.Fee,
-					Gas:                     res.Gas,
-					SwapInfo:                res.SwapInfo,
-				}, nil
-			}
-			firstErr = err
-			if candIn.Gt(uOne) {
-				var ub uint256.Int
-				ub.SubUint64(&candIn, 1)
-				upperBound = &ub
-			} else {
-				return nil, firstErr
-			}
+		firstErr = err
+		if candIn.Gt(uOne) {
+			var ub uint256.Int
+			ub.SubUint64(&candIn, 1) // no wrap: candIn > 1
+			upperBound = &ub
+		} else {
+			return nil, firstErr
 		}
 	}
 
@@ -361,14 +350,13 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		}
 	}
 
-	remaining := new(big.Int).Sub(targetBig, bestRes.TokenAmountOut.Amount)
-	if remaining.Sign() < 0 {
-		remaining.SetInt64(0)
+	remaining := &pool.TokenAmt{Token: s.Info.Tokens[out]}
+	if target.Gt(&bestRes.TokenAmountOut.Amount) {
+		remaining.Amount.Sub(&target, &bestRes.TokenAmountOut.Amount)
 	}
-	return &pool.CalcAmountInResult{
-		TokenAmountIn:           &pool.TokenAmount{Token: s.Info.Tokens[in], Amount: bestIn.ToBig()},
-		RemainingTokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[out], Amount: remaining},
-		Fee:                     bestRes.Fee,
+	return &pool.CalcAmtInResult{
+		TokenAmountIn:           &pool.TokenAmt{Token: s.Info.Tokens[in], Amount: bestIn},
+		RemainingTokenAmountOut: remaining,
 		Gas:                     bestRes.Gas,
 		SwapInfo:                bestRes.SwapInfo,
 	}, nil
@@ -377,7 +365,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 // maxValidIn binary-searches the greatest input that quotes successfully.
 func (s *PoolSimulator) maxValidIn(
 	buy bool, out int, curve *CurveV2, start *uint256.Int, fee uint32, inventory *quoteInventory, upperBound *uint256.Int,
-) (uint256.Int, *pool.CalcAmountOutResult, error) {
+) (uint256.Int, *pool.CalcAmtOutResult, error) {
 	hi := *uMaxUint128
 	if upperBound != nil && upperBound.Lt(&hi) {
 		hi = *upperBound
@@ -393,7 +381,7 @@ func (s *PoolSimulator) maxValidIn(
 	}
 
 	var lo, mid, bestIn uint256.Int
-	var bestRes *pool.CalcAmountOutResult
+	var bestRes *pool.CalcAmtOutResult
 	for lo.Lt(&hi) {
 		mid.Add(&lo, &hi)
 		mid.AddUint64(&mid, 1)
@@ -424,25 +412,20 @@ func (s *PoolSimulator) quoteLimitKey() string {
 
 // Without a SwapLimit the exact free balance and bucket apply. With one, a single
 // value min(free, bucket) is shared by all pairs of the vault, so it caps both.
-func (s *PoolSimulator) quoteInventory(limit pool.SwapLimitBig) *quoteInventory {
+func (s *PoolSimulator) quoteInventory(limit pool.SwapLimit) *quoteInventory {
 	if limit == nil {
 		return &quoteInventory{free: s.Extra.FreeQuoteBalance, bucket: s.Extra.QuoteBucketAvail}
 	}
 	avail := limit.GetLimit(s.quoteLimitKey())
-	if avail == nil || avail.Sign() < 0 {
+	if avail == nil {
 		return nil
 	}
-	var inv quoteInventory
-	if inv.free.SetFromBig(avail) {
-		return nil
-	}
-	inv.bucket = inv.free
-	return &inv
+	return &quoteInventory{free: *avail, bucket: *avail}
 }
 
-func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	avail := uMin(s.Extra.FreeQuoteBalance, s.Extra.QuoteBucketAvail)
-	return map[string]*big.Int{s.quoteLimitKey(): avail.ToBig()}
+	return map[string]*uint256.Int{s.quoteLimitKey(): &avail}
 }
 
 // GetLimitMergePolicy takes the smaller snapshot: pairs of a vault are tracked at
@@ -451,7 +434,7 @@ func (s *PoolSimulator) GetLimitMergePolicy(string) pool.SwapLimitMergePolicy {
 	return pool.SwapLimitMergeMin
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swap, ok := params.SwapInfo.(swapInfo)
 	e := &s.Extra
 	// Every applied swap increments swapSeq, so a result can only be applied
@@ -477,17 +460,18 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		}
 		freeAfter.Sub(&e.FreeQuoteBalance, &debit)
 		bucketAfter.Sub(&e.QuoteBucketAvail, &swap.amountOut)
-		if params.SwapLimitBig != nil {
+		if params.SwapLimit != nil {
 			// Buys leave the shared limit untouched: a larger value could hide that
 			// the bucket binds, so only outflow lowers it.
 			key := s.quoteLimitKey()
-			if _, _, err := params.SwapLimitBig.UpdateLimit(key, key, debit.ToBig(), new(big.Int)); err != nil {
+			if _, _, err := params.SwapLimit.UpdateLimit(key, key, &debit, new(uint256.Int)); err != nil {
 				return
 			}
 		}
 	}
 
 	if swap.buy {
+		// no wrap: the quote checked both, and swapSeq pins the state it saw
 		e.FreeBaseBalance.Sub(&e.FreeBaseBalance, &swap.amountOut)
 		e.BaseBucketAvail.Sub(&e.BaseBucketAvail, &swap.amountOut)
 	} else {
@@ -500,7 +484,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.Info.Reserves = e.reserves()
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	// All accounting fields in Extra are value types. Quote configuration,
 	// token addresses and the compiled curve are immutable.
 	cloned := *s

@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -109,14 +110,14 @@ func TestLiveParity(t *testing.T) {
 				cases[i].AmountOut = outs[i].AmountOut.String()
 			}
 			amount, _ := new(big.Int).SetString(cases[i].AmountIn, 10)
-			res, err := sim.QuoteAt(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[cases[i].IndexIn].Address, Amount: amount},
+			res, err := sim.QuoteAt(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: p.Tokens[cases[i].IndexIn].Address, Amount: *uint256.MustFromBig(amount)},
 				TokenOut: p.Tokens[1-cases[i].IndexIn].Address}, cases[i].Block)
 			if cases[i].AmountOut == "" || cases[i].AmountOut == "0" {
 				require.Error(t, err, "simulator accepted a quote the vault rejects: %s %+v", p.Address, cases[i])
 				continue
 			}
 			require.NoError(t, err, "%s %+v", p.Address, cases[i])
-			require.Equal(t, cases[i].AmountOut, res.TokenAmountOut.Amount.String(), "%s %+v", p.Address, cases[i])
+			require.Equal(t, cases[i].AmountOut, res.TokenAmountOut.Amount.Dec(), "%s %+v", p.Address, cases[i])
 			executable++
 		}
 		// Keep the fixture small: every executable quote plus a few rejected ones.
