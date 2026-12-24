@@ -64,23 +64,23 @@ func TestTaxedAeroPool(t *testing.T) {
 	want := aeroQuote(t, untaxed, aeroDEGEN, less(sellIn, 300), aeroWETH)
 	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 	assert.Equal(t, want.Fee.Amount, got.Fee.Amount, "the pool's fee is on what it is paid")
-	assert.Equal(t, SwapInfo{Fee: want.Fee, EffectiveAmountIn: uint256.MustFromBig(less(sellIn, 300)), GrossAmountOut: uint256.MustFromBig(want.TokenAmountOut.Amount)}, got.SwapInfo)
+	assert.Equal(t, SwapInfo{Fee: *uint256.MustFromBig(want.Fee.Amount), EffectiveAmountIn: uint256.MustFromBig(less(sellIn, 300)), GrossAmountOut: uint256.MustFromBig(want.TokenAmountOut.Amount)}, got.SwapInfo)
 
 	buyIn := big.NewInt(1e16)
 	got = aeroQuote(t, taxed, aeroWETH, buyIn, aeroDEGEN)
 	wantBuy := aeroQuote(t, untaxed, aeroWETH, buyIn, aeroDEGEN)
 	gross := wantBuy.TokenAmountOut.Amount
 	assert.Equal(t, less(gross, 100), got.TokenAmountOut.Amount)
-	assert.Equal(t, SwapInfo{Fee: wantBuy.Fee, EffectiveAmountIn: uint256.MustFromBig(buyIn), GrossAmountOut: uint256.MustFromBig(gross)}, got.SwapInfo)
+	assert.Equal(t, SwapInfo{Fee: *uint256.MustFromBig(wantBuy.Fee.Amount), EffectiveAmountIn: uint256.MustFromBig(buyIn), GrossAmountOut: uint256.MustFromBig(gross)}, got.SwapInfo)
 
 	plain := aeroQuote(t, untaxed, aeroDEGEN, sellIn, aeroWETH)
-	assert.Equal(t, pool.FeeSwapInfo{Fee: plain.Fee}, plain.SwapInfo, "an untaxed swap carries its fee in SwapInfo")
+	assert.Equal(t, SwapInfo{Fee: *uint256.MustFromBig(plain.Fee.Amount)}, plain.SwapInfo, "an untaxed swap carries its fee in SwapInfo")
 }
 
 // Exact-out inverts exact-in with the tax on either side.
 func TestTaxedAeroPool_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, taxedAeroPool(t, degenTaxed))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: taxedAeroPool(t, degenTaxed)})
 }
 
 // The pool moves by what it was paid and paid out, as an untaxed pool swapping those amounts does.
@@ -135,7 +135,7 @@ func TestTrackTokenTax(t *testing.T) {
 	assert.Equal(t, &due, on.trackTokenTax(t.Context(), p, big.NewInt(9), true, now), "overrides keep it")
 	assert.EqualValues(t, 1, stub.Calls.Load())
 
-	updated, err := on.updatePool(p, ReserveData{Reserve0: big.NewInt(1), Reserve1: big.NewInt(2)}, false, 30, info, 10)
+	updated, err := on.updatePool(p, ReserveData{Reserve0: uint256.NewInt(1), Reserve1: uint256.NewInt(2)}, false, 30, info, 10)
 	require.NoError(t, err)
 	var extra PoolExtra
 	require.NoError(t, json.Unmarshal([]byte(updated.Extra), &extra))

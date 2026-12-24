@@ -2,8 +2,9 @@ package solidlyv2
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -129,7 +130,7 @@ func (d *PoolTracker) updateShadowLegacyPool(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (entity.Pool, error) {
 	var (
-		fee               = ZERO
+		fee               = new(uint256.Int)
 		getReservesResult MemecoreReserves
 	)
 
@@ -172,7 +173,7 @@ func (d *PoolTracker) updateStandardPool(
 ) (entity.Pool, error) {
 	var (
 		isPaused          bool
-		fee               *big.Int
+		fee               *uint256.Int
 		getReservesResult velodromev2.GetReservesResult
 	)
 

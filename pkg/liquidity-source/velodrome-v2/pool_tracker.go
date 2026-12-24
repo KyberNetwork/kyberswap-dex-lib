@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -98,10 +100,10 @@ func (d *PoolTracker) getPoolData(
 ) (ReserveData, bool, uint64, *big.Int, error) {
 	var (
 		isPaused          bool
-		fee               *big.Int
+		fee               *uint256.Int
 		getReservesResult = GetReservesResult{
-			Reserve0: big.NewInt(0),
-			Reserve1: big.NewInt(0),
+			Reserve0: new(uint256.Int),
+			Reserve1: new(uint256.Int),
 		}
 	)
 
