@@ -265,7 +265,7 @@ func TestUpdateBalance(t *testing.T) {
 			})
 
 			for i, expBalance := range tc.expectedBalances {
-				assert.Equal(t, bignumber.NewBig10(expBalance), p.Info.Reserves[i])
+				assert.Equal(t, bignumber.NewBig10(expBalance), p.Info.Reserves[i].ToBig())
 			}
 		})
 	}
@@ -423,7 +423,7 @@ func TestCloneState(t *testing.T) {
 	}, map[string]pool.IPoolSim{"0xbebc44782c7db0a1a60cb6fe97d0b483032ff1c7": basePool})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, p, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "Am", Amount: big.NewInt(1000)},
 		TokenOut:      "Bm",
 	}, nil)

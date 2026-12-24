@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,7 +90,7 @@ func quoteAll(p *PoolSimulator, rng *rand.Rand) []string {
 		for _, pair := range dCachePairs {
 			in, to := pair[0], pair[1]
 			amount := new(big.Int).Lsh(big.NewInt(1+rng.Int64N(1_000_000)), uint(rng.IntN(55)))
-			out = append(out, outcome(pool.CalcAmountOut(context.Background(), p,
+			out = append(out, outcome(pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: p},
 				pool.TokenAmount{Token: in, Amount: amount}, to, nil)))
 		}
 	}
@@ -100,7 +102,7 @@ func swap(p *PoolSimulator, rng *rand.Rand) {
 	pair := dCachePairs[rng.IntN(len(dCachePairs))]
 	in, to := pair[0], pair[1]
 	amount := new(big.Int).Lsh(big.NewInt(1+rng.Int64N(1_000_000)), uint(10+rng.IntN(50)))
-	res, err := pool.CalcAmountOut(context.Background(), p, pool.TokenAmount{Token: in, Amount: amount}, to, nil)
+	res, err := pool.CalcAmountOut(context.Background(), testutil.LegacySim{IPoolSim: p}, pool.TokenAmount{Token: in, Amount: amount}, to, nil)
 	if err != nil {
 		return
 	}
@@ -213,7 +215,7 @@ func TestDCacheIgnoredAfterStateChangeWithoutWriter(t *testing.T) {
 
 	q := newDCachePools(t, false, 1000)
 	q.Reserves[0] = new(uint256.Int).Mul(q.Reserves[0], uint256.NewInt(2))
-	q.Info.Reserves[0] = q.Reserves[0].ToBig()
+	q.Info.Reserves[0] = *q.Reserves[0]
 	require.Equal(t, quoteAll(uncached(q), rand.New(rand.NewPCG(2, 2))), quoteAll(q, rand.New(rand.NewPCG(2, 2))))
 }
 
@@ -238,7 +240,7 @@ func TestDCacheKeepsDFailure(t *testing.T) {
 	t.Parallel()
 	p := newDCachePools(t, false, 1000)
 	p.Reserves[0] = new(uint256.Int)
-	p.Info.Reserves[0] = new(big.Int)
+	p.Info.Reserves[0] = uint256.Int{}
 	p.cacheD()
 	require.True(t, p.dCache.ok)
 	require.ErrorIs(t, p.dCache.err, ErrDenominatorZero)

@@ -1,7 +1,7 @@
 package curve
 
 import (
-	"math/big"
+	"github.com/KyberNetwork/int256"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -95,13 +95,13 @@ type PoolBaseExtra struct {
 }
 
 type PoolPlainOracleExtra struct {
-	Rates        []*big.Int `json:"rates"`
-	InitialA     string     `json:"initialA"`
-	FutureA      string     `json:"futureA"`
-	InitialATime int64      `json:"initialATime"`
-	FutureATime  int64      `json:"futureATime"`
-	SwapFee      string     `json:"swapFee"`
-	AdminFee     string     `json:"adminFee"`
+	Rates        []*int256.Int `json:"rates"`
+	InitialA     string        `json:"initialA"`
+	FutureA      string        `json:"futureA"`
+	InitialATime int64         `json:"initialATime"`
+	FutureATime  int64         `json:"futureATime"`
+	SwapFee      string        `json:"swapFee"`
+	AdminFee     string        `json:"adminFee"`
 }
 
 type PoolMetaExtra struct {
