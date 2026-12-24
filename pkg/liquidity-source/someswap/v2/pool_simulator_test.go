@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestHighPrecisionBPS tests the new high-precision BPS format (10^9)
@@ -108,7 +109,7 @@ func TestHighPrecisionBPS(t *testing.T) {
 			assert.InDelta(t, tc.expectedFeePerc, actualFeePerc, 0.0001)
 
 			sim := createTestSimulator(t, tc.reserveIn, tc.reserveOut, tc.baseFee, tc.wToken0, tc.wToken1)
-			result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  sim.Info.Tokens[tc.tokenIn],
 					Amount: tc.amountIn.ToBig(),
@@ -188,13 +189,13 @@ func TestDynamicFeeFromExtra(t *testing.T) {
 	amountIn := uint256.NewInt(1_000_000_000)
 
 	// Swap token1 -> token0 (uses wToken1 = 100%)
-	resultNoDyn, err := simNoDyn.CalcAmountOut(pool.CalcAmountOutParams{
+	resultNoDyn, err := testutil.LegacySim{IPoolSim: simNoDyn}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: amountIn.ToBig()},
 		TokenOut:      "0xtoken0",
 	})
 	require.NoError(t, err)
 
-	resultWithDyn, err := simWithDyn.CalcAmountOut(pool.CalcAmountOutParams{
+	resultWithDyn, err := testutil.LegacySim{IPoolSim: simWithDyn}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: amountIn.ToBig()},
 		TokenOut:      "0xtoken0",
 	})
