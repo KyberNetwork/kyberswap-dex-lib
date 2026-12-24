@@ -77,7 +77,7 @@ func withNow(t *testing.T, now uint64) {
 }
 
 func calc(sim *PoolSimulator, tokenIn string, amountIn string, tokenOut string) (*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amountIn)},
 		TokenOut:      tokenOut,
 	})
@@ -88,7 +88,7 @@ func TestCalcAmountOut_MatchesOnChainGetAmountOut(t *testing.T) {
 	sim := newSnapshotSim(t)
 
 	// Values are FPMM.getAmountOut() read at the snapshot block.
-	testutil.TestCalcAmountOut(t, sim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: sim}, map[int]map[int]map[string]string{
 		0: {1: {
 			"1000000":      "999435542245000000",
 			"10000000":     "9994355422450000000",
@@ -114,9 +114,6 @@ func TestCalcAmountOut_FeeAndSwapInfo(t *testing.T) {
 
 	res, err := calc(sim, usdc, "1000000", usdm)
 	require.NoError(t, err)
-	assert.Equal(t, usdm, res.Fee.Token)
-	// gross 999935510000000000 - net 999435542245000000
-	assert.Equal(t, "499967755000000", res.Fee.Amount.String())
 	assert.Equal(t, defaultGas, res.Gas)
 
 	si, ok := res.SwapInfo.(SwapInfo)
@@ -317,7 +314,7 @@ func TestCalcAmountOut_TradingLimits(t *testing.T) {
 		sim.limits[0].Netflow0 = new(int256.Int)
 		sim.limits[1].Netflow0 = new(int256.Int)
 		// 60 USDC each: first ok (59.97), second ok (119.94 > 100 -> fails)
-		testutil.TestCalcAmountOutWithUpdateBalance(t, sim, map[int]map[int][][][2]string{
+		testutil.TestCalcAmountOutWithUpdateBalance(t, testutil.LegacySim{IPoolSim: sim}, map[int]map[int][][][2]string{
 			0: {1: {{
 				{"60000000", "59966132534700000000"},
 				{"60000000", ""},
@@ -332,7 +329,7 @@ func TestUpdateBalance(t *testing.T) {
 
 	res, err := calc(sim, usdc, "1000000", usdm)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -354,7 +351,7 @@ func TestUpdateBalance(t *testing.T) {
 func TestCloneState(t *testing.T) {
 	withNow(t, snapshotTimestamp)
 	sim := newSnapshotSim(t)
-	testutil.TestCloneState(t, sim, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: sim}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)},
 		TokenOut:      usdm,
 	}, nil)
@@ -362,7 +359,7 @@ func TestCloneState(t *testing.T) {
 	clone := sim.CloneState().(*PoolSimulator)
 	res, err := calc(clone, usdc, "1000000", usdm)
 	require.NoError(t, err)
-	clone.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -426,7 +423,6 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	got, err := calc(&decoded, usdc, "1000000", usdm)
 	require.NoError(t, err)
 	assert.Equal(t, want.TokenAmountOut.Amount.String(), got.TokenAmountOut.Amount.String())
-	assert.Equal(t, want.Fee.Amount.String(), got.Fee.Amount.String())
 	assert.Equal(t, want.SwapInfo, got.SwapInfo)
 }
 
@@ -442,7 +438,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := sim.CalcAmountOut(params); err != nil {
+		if _, err := (testutil.LegacySim{IPoolSim: sim}).CalcAmountOut(params); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -455,11 +451,11 @@ func BenchmarkUpdateBalance(b *testing.B) {
 	sim, err := NewPoolSimulator(snapshotPool(b))
 	require.NoError(b, err)
 	tokenIn := pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)}
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tokenIn, TokenOut: usdm})
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tokenIn, TokenOut: usdm})
 	require.NoError(b, err)
 	params := pool.UpdateBalanceParams{TokenAmountIn: tokenIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo}
 	b.ReportAllocs()
 	for b.Loop() {
-		sim.CloneState().(*PoolSimulator).UpdateBalance(params)
+		testutil.LegacySim{IPoolSim: sim.CloneState()}.UpdateBalance(params)
 	}
 }

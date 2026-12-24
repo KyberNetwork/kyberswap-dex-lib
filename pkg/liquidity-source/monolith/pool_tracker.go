@@ -2,7 +2,6 @@ package monolith
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -36,10 +35,10 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	}
 
 	var (
-		free, deadline, coinSupply   *big.Int
-		chi, ssr, vaultSupply, share *big.Int
+		free, deadline, coinSupply   *uint256.Int
+		chi, ssr, vaultSupply, share *uint256.Int
 		rho                          uint64
-		tin, tout, psmDai, pocket    *big.Int
+		tin, tout, psmDai, pocket    *uint256.Int
 	)
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: lenderABI, Target: p.Address, Method: lenderMethodFreePsmAssets}, []any{&free}).
@@ -72,14 +71,14 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 		return p, err
 	}
 
-	extra := Extra{FreePsmAssets: uint256.MustFromBig(free), Deadline: deadline.Uint64()}
+	extra := Extra{FreePsmAssets: free, Deadline: deadline.Uint64()}
 	if static.Vault != "" {
-		extra.Chi, extra.Rho, extra.Ssr = uint256.MustFromBig(chi), rho, uint256.MustFromBig(ssr)
-		extra.VaultTotalSupply, extra.LenderShares = uint256.MustFromBig(vaultSupply), uint256.MustFromBig(share)
+		extra.Chi, extra.Rho, extra.Ssr = chi, rho, ssr
+		extra.VaultTotalSupply, extra.LenderShares = vaultSupply, share
 	}
 	if static.SUsds != "" {
-		extra.Tin, extra.Tout = uint256.MustFromBig(tin), uint256.MustFromBig(tout)
-		extra.PsmDai, extra.PsmPocket = uint256.MustFromBig(psmDai), uint256.MustFromBig(pocket)
+		extra.Tin, extra.Tout = tin, tout
+		extra.PsmDai, extra.PsmPocket = psmDai, pocket
 	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {

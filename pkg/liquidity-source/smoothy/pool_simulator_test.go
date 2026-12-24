@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -131,7 +133,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 
 	for _, tc := range testCases {
 		ts.T().Run(tc.pool, func(t *testing.T) {
-			sim := ts.sims[tc.pool].CloneState()
+			sim := testutil.LegacySim{IPoolSim: ts.sims[tc.pool]}.CloneState()
 
 			res, err := pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{
 				Token:  tc.tokenIn,

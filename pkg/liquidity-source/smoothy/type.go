@@ -23,7 +23,6 @@ type SwapInfo struct {
 	amountIn  *uint256.Int
 	amountOut *uint256.Int
 	adminFee  *uint256.Int
-	fee       *uint256.Int
 }
 
 type Meta struct {

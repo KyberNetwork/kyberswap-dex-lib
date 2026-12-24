@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/kutils/klog"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -48,13 +51,13 @@ type DecodedOracleConfig struct {
 }
 
 type DecodedHyperparameters struct {
-	UserDeviation      *big.Int
-	BurnRatioDeviation *big.Int
+	UserDeviation      *uint256.Int
+	BurnRatioDeviation *uint256.Int
 }
 
 type DecodedIssuedByCollateral struct {
-	StablecoinsFromCollateral *big.Int
-	StablecoinsIssued         *big.Int
+	StablecoinsFromCollateral *uint256.Int
+	StablecoinsIssued         *uint256.Int
 }
 
 type DecodedPyth struct {
@@ -66,11 +69,11 @@ type DecodedPyth struct {
 }
 
 type DecodedChainlink struct {
-	RoundId         *big.Int
-	Answer          *big.Int
-	StartedAt       *big.Int
-	UpdatedAt       *big.Int
-	AnsweredInRound *big.Int
+	RoundId         *uint256.Int
+	Answer          *int256.Int
+	StartedAt       *uint256.Int
+	UpdatedAt       *uint256.Int
+	AnsweredInRound *uint256.Int
 }
 
 type DecodedPythStateTuple struct {
@@ -78,10 +81,10 @@ type DecodedPythStateTuple struct {
 }
 
 type DecodedPythState struct {
-	Price       int64    // price from Pyth
-	Conf        uint64   // confidence interval
-	Expo        int32    // exponent
-	PublishTime *big.Int // publish timestamp
+	Price       int64        // price from Pyth
+	Conf        uint64       // confidence interval
+	Expo        int32        // exponent
+	PublishTime *uint256.Int // publish timestamp
 }
 
 type DecodedFeeMints struct {
@@ -90,12 +93,12 @@ type DecodedFeeMints struct {
 }
 
 type DecodedMax struct {
-	MaxValue *big.Int
+	MaxValue *uint256.Int
 }
 
 type DecodedMorpho struct {
 	Oracle              common.Address
-	NormalizationFactor *big.Int
+	NormalizationFactor *uint256.Int
 }
 
 type ManagerData struct {
@@ -109,7 +112,7 @@ type CollateralInfo struct {
 	IsBurnLive        uint8
 	Decimals          uint8
 	OnlyWhitelisted   uint8
-	NormalizedStables *big.Int
+	NormalizedStables *uint256.Int
 	XFeeMint          []uint64
 	YFeeMint          []int64
 	XFeeBurn          []uint64
@@ -201,9 +204,9 @@ func (t *PoolTracker) refresh(
 	collateralInfo := make([]*CollateralInfo, len(collateralList))
 	oracleConfigs := make([]DecodedOracleConfig, len(collateralList))
 	issuedByCollateral := make([]DecodedIssuedByCollateral, len(collateralList))
-	stablecoinCap := make([]*big.Int, len(collateralList))
-	collateralBalances := make([]*big.Int, len(collateralList))
-	var totalStablecoinIssued *big.Int
+	stablecoinCap := make([]*uint256.Int, len(collateralList))
+	collateralBalances := make([]*uint256.Int, len(collateralList))
+	var totalStablecoinIssued *uint256.Int
 
 	calls := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 	for i, collateral := range collateralList {
@@ -250,6 +253,10 @@ func (t *PoolTracker) refresh(
 	if _, err := calls.TryAggregate(); err != nil {
 		return p, err
 	}
+	// a failed read stays nil, which the reserves below cannot print
+	if totalStablecoinIssued == nil || slices.Contains(collateralBalances, nil) {
+		return p, errors.New("angle-transmuter: balanceOf or getTotalIssued call failed")
+	}
 
 	exchange := valueobject.Exchange(p.Exchange)
 	// Convert on-chain oracle types to our enum
@@ -261,7 +268,7 @@ func (t *PoolTracker) refresh(
 
 	transmuterState := TransmuterState{
 		Collaterals:           make(map[string]CollateralState),
-		TotalStablecoinIssued: uint256.MustFromBig(totalStablecoinIssued),
+		TotalStablecoinIssued: totalStablecoinIssued,
 	}
 
 	pyths := [2][]Pyth{
@@ -313,11 +320,7 @@ func (t *PoolTracker) refresh(
 			switch cfg.typ {
 			case PYTH:
 				var decodedPyth DecodedPyth
-				unpacked, err := PythArgument.Unpack(cfg.data)
-				if err != nil {
-					return p, err
-				}
-				if err := PythArgument.Copy(&decodedPyth, unpacked); err != nil {
+				if err := ethabi.UnpackArgs(PythArgument, &decodedPyth, cfg.data); err != nil {
 					return p, err
 				}
 				pyths[j][i] = Pyth{
@@ -340,12 +343,7 @@ func (t *PoolTracker) refresh(
 				}
 			case CHAINLINK_FEEDS:
 				var chainlink Chainlink
-				unpacked, err := ChainlinkArgument.Unpack(cfg.data)
-				if err != nil {
-					return p, err
-				}
-
-				if err := ChainlinkArgument.Copy(&chainlink, unpacked); err != nil {
+				if err := ethabi.UnpackArgs(ChainlinkArgument, &chainlink, cfg.data); err != nil {
 					return p, err
 				}
 
@@ -360,18 +358,13 @@ func (t *PoolTracker) refresh(
 				}
 			case MORPHO_ORACLE:
 				var decodedMorpho DecodedMorpho
-				unpacked, err := MorphoArgument.Unpack(cfg.data)
-				if err != nil {
-					return p, err
-				}
-
-				if err := MorphoArgument.Copy(&decodedMorpho, unpacked); err != nil {
+				if err := ethabi.UnpackArgs(MorphoArgument, &decodedMorpho, cfg.data); err != nil {
 					return p, err
 				}
 
 				morphos[j][i] = Morpho{
 					Oracle:              decodedMorpho.Oracle,
-					NormalizationFactor: uint256.MustFromBig(decodedMorpho.NormalizationFactor),
+					NormalizationFactor: decodedMorpho.NormalizationFactor,
 				}
 
 				addCall(&ethrpc.Call{
@@ -381,15 +374,10 @@ func (t *PoolTracker) refresh(
 				}, []any{&morphos[j][i].RawState})
 			case MAX:
 				var decodedMax DecodedMax
-				unpacked, err := MaxArgument.Unpack(cfg.data)
-				if err != nil {
+				if err := ethabi.UnpackArgs(MaxArgument, &decodedMax, cfg.data); err != nil {
 					return p, err
 				}
-
-				if err := MaxArgument.Copy(&decodedMax, unpacked); err != nil {
-					return p, err
-				}
-				maxes[j][i] = uint256.MustFromBig(decodedMax.MaxValue)
+				maxes[j][i] = decodedMax.MaxValue
 			}
 		}
 	}
@@ -462,8 +450,8 @@ func (t *PoolTracker) refresh(
 			IsBurnLive:        collatInfo.IsBurnLive != 0,
 			IsMintLive:        collatInfo.IsMintLive != 0,
 			OnlyWhitelisted:   collatInfo.OnlyWhitelisted != 0,
-			Balance:           uint256.MustFromBig(collateralBalances[i]),
-			NormalizedStables: uint256.MustFromBig(collatInfo.NormalizedStables),
+			Balance:           collateralBalances[i],
+			NormalizedStables: collatInfo.NormalizedStables,
 			Fees: Fees{
 				XFeeMint: lo.Map(collatInfo.XFeeMint, func(item uint64, _ int) *uint256.Int {
 					return uint256.NewInt(item)
@@ -478,27 +466,20 @@ func (t *PoolTracker) refresh(
 					return u256.MustFromInt64(item)
 				}),
 			},
-			StablecoinsFromCollateral: uint256.MustFromBig(issuedByCollateral[i].StablecoinsFromCollateral),
-			StablecoinsIssued:         uint256.MustFromBig(issuedByCollateral[i].StablecoinsIssued),
-			StablecoinCap:             uint256.MustFromBig(stablecoinCap[i]),
+			StablecoinsFromCollateral: issuedByCollateral[i].StablecoinsFromCollateral,
+			StablecoinsIssued:         issuedByCollateral[i].StablecoinsIssued,
+			StablecoinCap:             stablecoinCap[i],
 			Config: Oracle{
 				OracleType: OracleReadType(oracleConfigs[i].OracleType),
 				TargetType: OracleReadType(oracleConfigs[i].TargetType),
 				OracleFeed: t.getOracleFeed(0, i, oracleCfg, pyths, chainlinks, morphos, maxes),
 				TargetFeed: t.getOracleFeed(1, i, oracleCfg, pyths, chainlinks, morphos, maxes),
 				Hyperparameters: func() Hyperparameters {
-					unpacked, err := HyperparametersArgument.Unpack(oracleCfg.Hyperparameters)
-					if err != nil {
-						return Hyperparameters{}
-					}
 					var params DecodedHyperparameters
-					if err := HyperparametersArgument.Copy(&params, unpacked); err != nil {
+					if err := ethabi.UnpackArgs(HyperparametersArgument, &params, oracleCfg.Hyperparameters); err != nil {
 						return Hyperparameters{}
 					}
-					return Hyperparameters{
-						UserDeviation:      uint256.MustFromBig(params.UserDeviation),
-						BurnRatioDeviation: uint256.MustFromBig(params.BurnRatioDeviation),
-					}
+					return Hyperparameters(params)
 				}(),
 			},
 		}
@@ -518,7 +499,7 @@ func (t *PoolTracker) refresh(
 			Swappable: true,
 		}
 	}), p.Tokens[len(p.Tokens)-1]) // last one is stable token
-	p.Reserves = append(lo.Map(collateralBalances, func(b *big.Int, _ int) string {
+	p.Reserves = append(lo.Map(collateralBalances, func(b *uint256.Int, _ int) string {
 		return b.String()
 	}), defaultReserve)
 
@@ -563,8 +544,8 @@ func (t *PoolTracker) getOracleFeed(oracleOrTarget int, index int, oracleCfg Dec
 					}
 					return PythState{
 						Price:     price,
-						Expo:      uint256.MustFromBig(big.NewInt(int64(item.Expo))),
-						Timestamp: uint256.MustFromBig(item.PublishTime),
+						Expo:      u256.MustFromInt64(int64(item.Expo)),
+						Timestamp: item.PublishTime,
 					}
 				})
 			return &pyths[oracleOrTarget][index]
@@ -574,7 +555,7 @@ func (t *PoolTracker) getOracleFeed(oracleOrTarget int, index int, oracleCfg Dec
 		Chainlink: lo.Ternary(oracleType == CHAINLINK_FEEDS, func() *Chainlink {
 			chainlinks[oracleOrTarget][index].Answers = lo.Map(chainlinks[oracleOrTarget][index].RawStates,
 				func(item DecodedChainlink, _ int) *uint256.Int {
-					return uint256.MustFromBig(item.Answer)
+					return (*uint256.Int)(item.Answer)
 				})
 			chainlinks[oracleOrTarget][index].UpdatedAt = lo.Map(chainlinks[oracleOrTarget][index].RawStates,
 				func(item DecodedChainlink, _ int) uint64 {
@@ -585,7 +566,7 @@ func (t *PoolTracker) getOracleFeed(oracleOrTarget int, index int, oracleCfg Dec
 			return nil
 		})(),
 		Morpho: lo.Ternary(oracleType == MORPHO_ORACLE, func() *Morpho {
-			morphos[oracleOrTarget][index].Price = uint256.MustFromBig(morphos[oracleOrTarget][index].RawState)
+			morphos[oracleOrTarget][index].Price = morphos[oracleOrTarget][index].RawState
 			return &morphos[oracleOrTarget][index]
 		}, func() *Morpho {
 			return nil

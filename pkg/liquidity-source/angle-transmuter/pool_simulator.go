@@ -2,7 +2,6 @@ package angletransmuter
 
 import (
 	"maps"
-	"math/big"
 	"strings"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // nowFunc is the wall clock the simulator evaluates Chainlink staleness against. Tests override it.
@@ -21,7 +19,7 @@ var nowFunc = func() uint64 { return uint64(time.Now().Unix()) }
 
 type (
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 		Decimals   []uint8
 		Transmuter TransmuterState
 
@@ -50,40 +48,33 @@ func (s *PoolSimulator) now() uint64 {
 }
 
 func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
-	tokens := lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address })
-	reserves := lo.Map(p.Reserves, func(e string, _ int) *big.Int { return bignum.NewBig(e) })
-
 	var extra Extra
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
+	// keep the stored token casing: Extra is keyed by it
+	sim.Info.Tokens = lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address })
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:        sim,
 		Decimals:   lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) uint8 { return e.Decimals }),
 		Transmuter: extra.Transmuter,
 	}, nil
 }
 
 // https://github.com/AngleProtocol/angle-transmuter/blob/6e1f2eb1f961d6c3b1cdaefe068d967c33c41936/contracts/transmuter/facets/Swapper.sol#L177
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &params.TokenAmountIn.Amount
 
 	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidSwap
@@ -144,24 +135,13 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidSwap
 	}
 
-	b := &calcAmountOutBacking{}
-	b.out = pool.TokenAmount{Token: tokenOut, Amount: u256.ToBigBacked(&b.outBI, &b.outWords, amountOut)}
-	b.fee = pool.TokenAmount{Token: tokenIn, Amount: u256.ToBigBacked(&b.feeBI, &b.feeWords, new(uint256.Int))}
-	b.res = pool.CalcAmountOutResult{
-		TokenAmountOut: &b.out,
-		Fee:            &b.fee,
-		Gas:            lo.Ternary(isMint, defaultMintGas, defaultBurnGas),
-	}
+	// one allocation for the result and its amount
+	b := &struct {
+		res pool.CalcAmtOutResult
+		out pool.TokenAmt
+	}{out: pool.TokenAmt{Token: tokenOut, Amount: *amountOut}}
+	b.res = pool.CalcAmtOutResult{TokenAmountOut: &b.out, Gas: lo.Ternary(isMint, defaultMintGas, defaultBurnGas)}
 	return &b.res, nil
-}
-
-// calcAmountOutBacking holds everything a CalcAmountOut result points to, so the result costs one
-// allocation instead of one per big.Int and TokenAmount.
-type calcAmountOutBacking struct {
-	res                pool.CalcAmountOutResult
-	out, fee           pool.TokenAmount
-	outBI, feeBI       big.Int
-	outWords, feeWords [4]big.Word
 }
 
 func (s *PoolSimulator) checkAmounts(collatInfo *CollateralState, amountIn, amountOut *uint256.Int) error {
@@ -395,15 +375,15 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 
 // CloneState is shallow: UpdateBalance is copy-on-write (it never mutates a shared *uint256.Int
 // in place), so only the collateral map needs its own copy.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Transmuter.Collaterals = maps.Clone(s.Transmuter.Collaterals)
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
-	amountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	amountIn := &params.TokenAmountIn.Amount
+	amountOut := &params.TokenAmountOut.Amount
 	isMint := params.TokenAmountOut.Token == s.Info.Tokens[len(s.Info.Tokens)-1]
 	collateral := lo.Ternary(isMint, params.TokenAmountIn.Token, params.TokenAmountOut.Token)
 	ts, collat := &s.Transmuter, s.Transmuter.Collaterals[collateral]
