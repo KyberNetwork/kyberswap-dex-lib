@@ -1,15 +1,13 @@
 package efficientprop
 
 import (
-	"math/big"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
@@ -17,7 +15,7 @@ import (
 
 // PoolSimulator quotes one listing door from the ladders its tracker sampled at one block (curve).
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	curves [2]curve
 	// custody is the state's reserve of each token: what the listing's pool holds, which pays every listing of that
@@ -110,14 +108,6 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 
 	s := &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    make([]*big.Int, 2),
-			BlockNumber: ep.BlockNumber,
-		}},
 		staticExtra:  staticExtra,
 		tipCapWei:    extra.TipCapWei,
 		validUntil:   extra.ValidUntil,
@@ -173,12 +163,16 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		if err := s.custody[i].SetFromDecimal(ep.Reserves[i]); err != nil {
 			return nil, ErrInvalidState
 		}
-		s.Info.Reserves[i] = s.custody[i].ToBig()
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	s.Sim = sim
 	return s, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if in < 0 || out < 0 || in == out {
 		return nil, ladder.ErrInvalidToken
@@ -189,12 +183,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if s.filled[in] {
 		return nil, ErrSecondFill
 	}
-	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ladder.ErrZeroAmountIn
-	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ladder.ErrAmountInTooLarge
 	}
 
 	var grossOut uint256.Int
@@ -211,10 +202,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if !routed && grossOut.Gt(&s.custody[out]) {
 		return nil, ladder.ErrInsufficientLiquidity
 	}
-	grossBig := grossOut.ToBig()
 	if limit := params.Limit; limit != nil && !routed {
 		// nil: the limit names no room for the token, as a one-swap limiter does until its swap is done
-		if l := limit.GetLimit(s.limitKey(out)); l != nil && grossBig.Cmp(l) > 0 {
+		if l := limit.GetLimit(s.limitKey(out)); l != nil && grossOut.Gt(l) {
 			return nil, pool.ErrNotEnoughInventory
 		}
 	}
@@ -226,7 +216,6 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		if grossOut.IsZero() {
 			return nil, ladder.ErrNoQuote
 		}
-		grossBig = grossOut.ToBig()
 	}
 
 	// On a fee-door route the partner quotes GROSS output (identical to the front route); the router applies its own
@@ -238,24 +227,19 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if routed {
 		gas = s.routeGas[in]
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: grossBig},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: new(big.Int)},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: grossOut},
 		Gas:            gas,
 		SwapInfo:       info,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if in < 0 || out < 0 || in == out {
 		return
 	}
-	amountIn, inOverflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	amountOut, outOverflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if inOverflow || outOverflow {
-		return
-	}
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 	s.filled[in] = true
 	if s.credit {
 		s.filled[out] = true
@@ -268,11 +252,11 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	} else {
 		s.custody[out].Sub(&s.custody[out], amountOut)
 	}
-	s.Info.Reserves = []*big.Int{s.custody[0].ToBig(), s.custody[1].ToBig()}
+	s.Info.Reserves = []uint256.Int{s.custody[0], s.custody[1]}
 
-	if limit := params.SwapLimitBig; limit != nil {
+	if limit := params.SwapLimit; limit != nil {
 		// the input adds nothing to the pool's room for it: time alone refills an outflow bucket
-		_, _, _ = limit.UpdateLimit(s.limitKey(out), s.limitKey(in), params.TokenAmountOut.Amount, new(big.Int))
+		_, _, _ = limit.UpdateLimit(s.limitKey(out), s.limitKey(in), amountOut, new(uint256.Int))
 	}
 }
 
@@ -287,31 +271,31 @@ func (s *PoolSimulator) validAtMs(now uint64) bool {
 		AllowanceMs: s.allowanceMs}.validAt(now)
 }
 
-// CloneState copies what UpdateBalance writes: the custody and filled arrays are values, and Info.Reserves is replaced
+// CloneState copies what UpdateState writes: the custody and filled arrays are values, and Info.Reserves is replaced
 // whole. The curves never change after construction, so clones share them.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.Info.Reserves = []*big.Int{new(big.Int).Set(s.Info.Reserves[0]), new(big.Int).Set(s.Info.Reserves[1])}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 
-// CalculateLimit is, for each token, what the ladder paying it out proves its pool pays at the refresh from its
+// CalcLimit is, for each token, what the ladder paying it out proves its pool pays at the refresh from its
 // custody: its last point's output inside the custody (a credit listing's last custody point), no more than the pool
 // holds (none where no ladder pays it). It is keyed by pool and token, so the listings of one pool share it, the larger
 // of theirs standing (the default merge): a pool's room for a token (its balance less any fee owed, its outflow
 // bucket, its cap) is shared by its listings and may be under its balance, and each ladder's top is under a fill the
-// room took at the refresh. A route's reach past the custody is its own listing's (CalcAmountOut).
-func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
-	limits := make(map[string]*big.Int, 2)
+// room took at the refresh. A route's reach past the custody is its own listing's (CalcAmtOut).
+func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
+	limits := make(map[string]*uint256.Int, 2)
 	for out := range 2 {
-		var l uint256.Int
+		l := new(uint256.Int)
 		if c := &s.curves[1-out]; c.from > 0 {
 			l.Set(&c.y[c.from-1])
 		}
 		if l.Gt(&s.custody[out]) {
 			l.Set(&s.custody[out])
 		}
-		limits[s.limitKey(out)] = l.ToBig()
+		limits[s.limitKey(out)] = l
 	}
 	return limits
 }

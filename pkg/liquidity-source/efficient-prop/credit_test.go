@@ -128,7 +128,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	res, err := calc(sim, usdc, weth, e.Credit.Ladders[1][0][0].ToBig(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, gasCustody, res.Gas, "the quote in, inside the custody")
-	limits := sim.CalculateLimit()
+	limits := limitsBig(sim)
 	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKey(1)], "the shared limit is the custody's last point")
 
 	// a simulator that reads only the ladders a state held before credit data quotes nothing
@@ -419,10 +419,7 @@ func TestSimulatorCreditState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(610_501), res.Gas)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(2e18)},
-		TokenAmountOut: pool.TokenAmount{Token: simUSDC, Amount: res.TokenAmountOut.Amount},
-	})
+	updateBig(sim, pool.TokenAmount{Token: simWETH, Amount: big.NewInt(2e18)}, pool.TokenAmount{Token: simUSDC, Amount: res.TokenAmountOut.Amount}, nil, nil)
 	_, err = calc(sim, simUSDC, simWETH, big.NewInt(300e6), nil)
 	assert.ErrorIs(t, err, ErrSecondFill, "the other side after a route")
 
@@ -496,17 +493,17 @@ func TestCollectClassedRun(t *testing.T) {
 	assert.Equal(t, []bool{false, true, false, false, false}, routed[0])
 }
 
-func invFromBig(limits map[string]*big.Int) pool.SwapLimitBig {
-	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(limits)))
+func invFromBig(limits map[string]*big.Int) pool.SwapLimit {
+	return swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(limits))
 }
 
 // sharedLimit is the route's shared limits of sims, merged as route finding merges them.
-func sharedLimit(sims ...*PoolSimulator) pool.SwapLimitBig {
+func sharedLimit(sims ...*PoolSimulator) pool.SwapLimit {
 	limits := map[string]*uint256.Int{}
 	for _, sim := range sims {
 		pool.MergeSwapLimits(limits, pool.AsIPoolSim(sim))
 	}
-	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, limits))
+	return swaplimit.NewInventory(DexType, limits)
 }
 
 // A credit route is quoted only on a pool no fill of the route has touched, past the pool's balance, and once taken
@@ -521,7 +518,7 @@ func TestCreditRoutePaysPastTheCustody(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
 	inv := sharedLimit(sim)
-	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKey(1)), "the custody, never the route's reach")
+	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKey(1)).ToBig(), "the custody, never the route's reach")
 
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)

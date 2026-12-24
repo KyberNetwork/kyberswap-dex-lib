@@ -72,13 +72,12 @@ func mustSim(t *testing.T, ladders [2][]Point) *PoolSimulator {
 	return s
 }
 
-func calc(sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, limit pool.SwapLimitBig) (
+func calc(sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, limit pool.SwapLimit) (
 	*pool.CalcAmountOutResult, error) {
-	return sim.(*PoolSimulator).CalcAmountOut(pool.CalcAmountOutParams{
+	return quoteBig(sim, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
-		Limit:         limit,
-	})
+	}, limit)
 }
 
 func bi(s string) *big.Int {
@@ -299,10 +298,7 @@ func TestSimulatorTakesOneFillADirection(t *testing.T) {
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
 	require.NoError(t, err)
 	cloned := sim.CloneState().(*PoolSimulator)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
-		TokenAmountOut: *res.TokenAmountOut,
-	})
+	updateBig(cloned, pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)}, *res.TokenAmountOut, nil, nil)
 
 	_, err = calc(cloned, simWETH, simUSDC, big.NewInt(1e18), nil)
 	assert.ErrorIs(t, err, ErrSecondFill)
@@ -325,7 +321,7 @@ func TestSimulatorCustodyAndSharedLimit(t *testing.T) {
 	_, err = calc(sim, simWETH, simUSDC, big.NewInt(2e18), nil)
 	assert.ErrorIs(t, err, ladder.ErrInsufficientLiquidity)
 
-	limits := sim.CalculateLimit()
+	limits := limitsBig(sim)
 	assert.Equal(t, map[string]*big.Int{
 		simCustody + ":" + simWETH: bi("999000999000999000"), // the ladder's top, under the custody
 		simCustody + ":" + simUSDC: big.NewInt(4000e6),       // the custody, under the ladder's top
@@ -334,12 +330,8 @@ func TestSimulatorCustodyAndSharedLimit(t *testing.T) {
 	inv := invFromBig(limits)
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), inv)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
-		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimitBig:   inv,
-	})
-	assert.Equal(t, big.NewInt(1000e6), inv.GetLimit(simCustody+":"+simUSDC))
+	updateBig(sim, pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)}, *res.TokenAmountOut, nil, inv)
+	assert.Equal(t, big.NewInt(1000e6), inv.GetLimit(simCustody+":"+simUSDC).ToBig())
 
 	// a second door on the same pool sees the custody the first spent
 	other := simPool(t, simLadders(), time.Now().Unix())
@@ -495,17 +487,17 @@ func TestSimulatorLimitIsWhatTheLadderProves(t *testing.T) {
 	assert.Equal(t, map[string]*big.Int{
 		simCustody + ":" + simWETH: bi("999000999000999000"), // buying WETH: the ladder's top output
 		simCustody + ":" + simUSDC: big.NewInt(8991e6),       // selling WETH
-	}, sim.CalculateLimit())
+	}, limitsBig(sim))
 
 	// a direction with no ladder proves nothing
 	sim = mustSim(t, [2][]Point{simLadders()[0], nil})
-	assert.Zero(t, sim.CalculateLimit()[simCustody+":"+simWETH].Sign())
+	assert.Zero(t, limitsBig(sim)[simCustody+":"+simWETH].Sign())
 
 	// two listings of one pool: the route takes no more of USDC than the larger ladder's top in all
 	small := mustSim(t, [2][]Point{{pt(1e17, 300e6), pt(1e18, 3000e6)}, nil})
 	large := mustSim(t, simLadders())
-	limits := small.CalculateLimit()
-	for k, v := range large.CalculateLimit() {
+	limits := limitsBig(small)
+	for k, v := range limitsBig(large) {
 		if limits[k] == nil || v.Cmp(limits[k]) > 0 {
 			limits[k] = v
 		}
@@ -513,22 +505,17 @@ func TestSimulatorLimitIsWhatTheLadderProves(t *testing.T) {
 	inv := invFromBig(limits)
 	res, err := calc(large, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
-	large.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(3e18)},
-		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimitBig:   inv,
-	})
+	updateBig(large, pool.TokenAmount{Token: simWETH, Amount: big.NewInt(3e18)}, *res.TokenAmountOut, nil, inv)
 	_, err = calc(small, simWETH, simUSDC, big.NewInt(1e17), inv)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory, "the larger ladder's top is spent")
 }
 
 // fillSim applies a quoted fill of sim to its state and the shared limit, as route finding does.
-func fillSim(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, inv pool.SwapLimitBig) {
+func fillSim(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, inv pool.SwapLimit) {
 	t.Helper()
 	res, err := calc(sim, tokenIn, tokenOut, amountIn, inv)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
-		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo, SwapLimitBig: inv})
+	updateBig(sim, pool.TokenAmount{Token: tokenIn, Amount: amountIn}, *res.TokenAmountOut, res.SwapInfo, inv)
 }
 
 // A pool's room for a token may be its outflow bucket, which time alone refills. So a fill that pays the pool the token
@@ -547,7 +534,7 @@ func TestSimulatorAnInflowAddsNothingToTheSharedLimit(t *testing.T) {
 	back := listing("0x9999999999999999999999999999999999999999", [2][]Point{nil, simLadders()[1]}, third)
 	inv := sharedLimit(first, second, back)
 	room := big.NewInt(8991e6)
-	require.Equal(t, room, inv.GetLimit(first.limitKey(1)))
+	require.Equal(t, room, inv.GetLimit(first.limitKey(1)).ToBig())
 
 	fillSim(t, first, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.Zero(t, inv.GetLimit(first.limitKey(1)).Sign(), "the first listing took it all")
@@ -565,8 +552,8 @@ func TestSimulatorTakesALimitWithoutARoom(t *testing.T) {
 	want, err := calc(sim, simWETH, simUSDC, size, nil)
 	require.NoError(t, err)
 	inv := invFromBig(map[string]*big.Int{simCustody + ":" + simWETH: bi("1000000000000000000")})
-	once := pool.AsSwapLimitBig(swaplimit.NewSingleSwapLimit(DexType))
-	for name, limit := range map[string]pool.SwapLimitBig{"another token's room alone": inv, "one swap a route": once} {
+	once := swaplimit.NewSingleSwapLimit(DexType)
+	for name, limit := range map[string]pool.SwapLimit{"another token's room alone": inv, "one swap a route": once} {
 		got, err := calc(sim, simWETH, simUSDC, size, limit)
 		require.NoError(t, err, name)
 		assert.Equal(t, want.TokenAmountOut, got.TokenAmountOut, name)

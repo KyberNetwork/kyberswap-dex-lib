@@ -325,8 +325,8 @@ func TestBuilderSamplesTheDoorUnderTheTargetBlocksState(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
 	pt := e.Ladders[0][len(e.Ladders[0])/2]
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{
-		Token: hexutil.Encode(testWETH[:]), Amount: pt[0].ToBig()}, TokenOut: hexutil.Encode(testUSDC[:])})
+	res, err := quoteBig(sim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{
+		Token: hexutil.Encode(testWETH[:]), Amount: pt[0].ToBig()}, TokenOut: hexutil.Encode(testUSDC[:])}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, pt[1].ToBig(), res.TokenAmountOut.Amount)
 }
