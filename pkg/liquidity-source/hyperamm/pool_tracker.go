@@ -2,7 +2,6 @@ package hyperamm
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -18,7 +17,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -86,7 +84,7 @@ func (t *PoolTracker) getNewPoolState(
 	precision := big256.TenPow(18 + p.Tokens[1].Decimals - p.Tokens[0].Decimals)
 	if hasDecimals {
 		var (
-			gridPrice0To1, gridPrice1To0 *big.Int
+			gridPrice0To1, gridPrice1To0 *uint256.Int
 			gridLiquidity                availableLiquidity
 		)
 		if _, err := t.addStateCalls(t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides),
@@ -120,7 +118,7 @@ func (t *PoolTracker) getNewPoolState(
 	// nothing because of a transient failure.
 	var (
 		isPaused                     bool
-		fairPrice0To1, fairPrice1To0 *big.Int
+		fairPrice0To1, fairPrice1To0 *uint256.Int
 		liquidity                    availableLiquidity
 		feeAtZero                    [2]feeResult
 		feeResults                   [2][]feeResult
@@ -133,13 +131,13 @@ func (t *PoolTracker) getNewPoolState(
 	}, []any{&isPaused})
 	t.addStateCalls(req, p.Address, swapFeeModuleAddr, &fairPrice0To1, &fairPrice1To0, &liquidity)
 	for dir := range feeAtZero {
-		req.AddCall(feeCall(swapFeeModuleAddr, p.Tokens[dir].Address, bignumber.ZeroBI), []any{&feeAtZero[dir]})
+		req.AddCall(feeCall(swapFeeModuleAddr, p.Tokens[dir].Address, big256.U0), []any{&feeAtZero[dir]})
 	}
 	const requiredCalls = 6
 	for dir, amounts := range gridAmounts {
 		feeResults[dir] = make([]feeResult, len(amounts))
 		for i, amt := range amounts {
-			req.AddCall(feeCall(swapFeeModuleAddr, p.Tokens[dir].Address, amt.ToBig()), []any{&feeResults[dir][i]})
+			req.AddCall(feeCall(swapFeeModuleAddr, p.Tokens[dir].Address, amt), []any{&feeResults[dir][i]})
 		}
 	}
 	tryResp, err := req.TryBlockAndAggregate()
@@ -251,23 +249,18 @@ func gridMaxIn(dir int, r0, r1, fp01, fp10, precision *uint256.Int) *uint256.Int
 	return big256.MulDivDown(new(uint256.Int), r0, precision, fp10)
 }
 
-// stateU256 converts a required multicall read to uint256. A nil value means the
-// call's return data failed to decode (TryBlockAndAggregate does not error on
-// that when requireSuccess is false).
-func stateU256(v *big.Int, name string) (*uint256.Int, error) {
+// stateU256 rejects a required multicall read that stayed nil: its return data failed to
+// decode (TryBlockAndAggregate does not error on that when requireSuccess is false).
+func stateU256(v *uint256.Int, name string) (*uint256.Int, error) {
 	if v == nil {
 		return nil, errors.Errorf("hyperamm: %s failed to decode", name)
 	}
-	u, overflow := uint256.FromBig(v)
-	if overflow {
-		return nil, errors.Errorf("hyperamm: %s overflows uint256", name)
-	}
-	return u, nil
+	return v, nil
 }
 
 // availableLiquidity is the return value of the lens getAvailableLiquidity call.
 type availableLiquidity struct {
-	Token0Amount, Token1Amount *big.Int
+	Token0Amount, Token1Amount *uint256.Int
 }
 
 // feeResult is the return value of one getSwapFeeInBips call.
@@ -277,7 +270,7 @@ type feeResult struct {
 
 // addStateCalls adds the fair price of both directions and the available liquidity to req.
 func (t *PoolTracker) addStateCalls(req *ethrpc.Request, poolAddr, swapFeeModuleAddr string,
-	price0To1, price1To0 **big.Int, liquidity *availableLiquidity) *ethrpc.Request {
+	price0To1, price1To0 **uint256.Int, liquidity *availableLiquidity) *ethrpc.Request {
 	return req.
 		AddCall(&ethrpc.Call{
 			ABI:    hyperAMMSwapFeeModuleABI,
@@ -300,7 +293,7 @@ func (t *PoolTracker) addStateCalls(req *ethrpc.Request, poolAddr, swapFeeModule
 }
 
 // feeCall builds the getSwapFeeInBips call for amountIn of tokenIn.
-func feeCall(swapFeeModuleAddr, tokenIn string, amountIn *big.Int) *ethrpc.Call {
+func feeCall(swapFeeModuleAddr, tokenIn string, amountIn *uint256.Int) *ethrpc.Call {
 	return &ethrpc.Call{
 		ABI:    hyperAMMSwapFeeModuleABI,
 		Target: swapFeeModuleAddr,
@@ -310,7 +303,7 @@ func feeCall(swapFeeModuleAddr, tokenIn string, amountIn *big.Int) *ethrpc.Call 
 }
 
 // decodeState converts the fair prices and the available liquidity read by addStateCalls to uint256.
-func decodeState(price0To1, price1To0 *big.Int, liquidity *availableLiquidity) (fp01, fp10, r0, r1 *uint256.Int, err error) {
+func decodeState(price0To1, price1To0 *uint256.Int, liquidity *availableLiquidity) (fp01, fp10, r0, r1 *uint256.Int, err error) {
 	if fp01, err = stateU256(price0To1, "fairPrice0To1"); err != nil {
 		return
 	}
