@@ -17,21 +17,31 @@ const (
 	// ones beside it (Front.PoolCodeVersions).
 	poolCodeVersionCurrent uint32 = 5
 
-	// A fill is charged one of three fixed figures, the same on every pool and chain (README, Execution and gas): each is
+	// A fill is charged one of four fixed figures, the same on every pool and chain (README, Execution and gas): each is
 	// set under the least first fill in a fresh block measured of its class, on Ethereum and BNB Chain, so a slightly
 	// cheaper build of the front or the pool needs no change here. What is measured is what the fill adds to its
-	// transaction's receipt. gasCustody is a fill the pool pays from its own tokens, and one through its lender is
-	// gasVenus where that is a Venus one, gasRoute where it is of any other kind, measured or not (routable).
+	// transaction's receipt. gasCustody is a fill the pool pays straight from its own tokens, gasOwnRoute one it pays
+	// from them by way of its own swap, and one through its lender is gasVenus where that is a Venus one, gasRoute where
+	// it is of any other kind, measured or not (routable).
 	// gasLimitRoute is a gas limit for a listing that may route: the dearest route measured (2,315,263 before refunds)
 	// and half of it, rounded up to 50,000.
 	gasCustody    int64 = 112_000
+	gasOwnRoute   int64 = 230_000
 	gasRoute      int64 = 440_000
 	gasVenus      int64 = 1_100_000
 	gasLimitRoute int64 = 3_500_000
 
 	// maxAge bounds quoting a sampled ladder, beside its word's end (Extra.ValidUntil). A listing's operator re-posts
-	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved.
+	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved. On a front read through
+	// /state (Front.Titan), whose maker writes a word for each block, it is the only bound (Extra.validAt).
 	maxAge = 10 * time.Second
+
+	// staleLeniency is how long past its target block a state read through /state is quoted whole: one refresh
+	// interval (1 s) and one /state read (1 s). Past it the quote is cut linearly, staleCutNum/staleCutDiv of the
+	// output a millisecond: 0.75 bps a second, so 5.25 bps at Ethereum's oldest, about the p95 overquote two blocks on.
+	staleLeniency = 2 * time.Second
+	staleCutNum   = 3
+	staleCutDiv   = 40_000_000
 
 	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
 	refreshEvery = time.Second
@@ -51,8 +61,10 @@ const (
 	maxStateTimeout     = 10 * time.Second
 	// minStateTimeout is the shortest: under it no url answers, and a figure meant in milliseconds is refused.
 	minStateTimeout = time.Millisecond
-	// maxStateBytes bounds a /state answer: a longer one is a failed read of its url.
+	// maxStateBytes bounds a /state answer: a longer one is a failed read of its url. maxErrorBytes is what is read of
+	// an error's text (shownError): a host's own message, or the page under an error status, may be as long.
 	maxStateBytes = 4 << 20
+	maxErrorBytes = 4 << 10
 	// maxAccountSlots bounds the slots an answer may write of a price contract a listing reads: a print's update writes
 	// two. An answer that writes more covers none of those listings, so no url fills the calls sent to the node.
 	maxAccountSlots = 64
@@ -68,10 +80,6 @@ const (
 	// maxWordLife is the longest a front's word may stand, s (its maxTtlMs is at most 30,000): on a chain read at the
 	// head an allowance of that or more quotes nothing, and is refused.
 	maxWordLife = 30
-	// On a front read through /state (Front.Titan) a quote is good for its target block alone, and route finding stops
-	// the chain's allowance before the block's time (builderClock.allowanceMs). A longer allowance drops more of each
-	// block's quoting time, and a shorter one quotes routes that may reach the builder after it has built the block,
-	// which then revert (README, Ethereum and BNB Chain).
 
 	// scanBatch is how many listings the lister reads in one multicall.
 	scanBatch = 64
@@ -142,8 +150,8 @@ type builderClock struct {
 	// milliTimestamp, else the start of the head's second) plus one block, and the block may be late, so the second
 	// after it is sampled too
 	beacon bool
-	// allowanceMs is the default inclusion allowance (Config.InclusionAllowanceMs): how long before its target block
-	// a route quoted from a state must reach the block's builder; minAllowanceMs the least one configured
+	// allowanceMs is the default inclusion allowance (Config.InclusionAllowanceMs), taken off the time a state is
+	// quoted for; minAllowanceMs the least one configured
 	allowanceMs, minAllowanceMs uint64
 	// shareWindow is how long one /state fetch and one head probe serve the refreshes of a front's listings
 	// (stateShareWindow on Ethereum), mergeWindow how long a fetch waits for the other urls after the first answer that
@@ -167,11 +175,7 @@ var msPrecompile = common.HexToAddress("0x00000000000000000000000000000000000000
 // builderClocks are the builder chains' clocks. Ethereum: 12 s slots, each block at its beacon slot's second, a 1 s
 // allowance and no shorter one (a whole second, as before the allowance took milliseconds). BNB Chain: 450 ms blocks
 // (450.4 ms on average over the 30,000 blocks to 135,693,393, 25 Nov 2026), each header's milliseconds in its
-// milliTimestamp, an allowance of 100 ms and none under 50, and a
-// /state timeout of at most one block. The 100 ms is not measured: how long before a block the builder must hold a
-// fill to place the desk's update ahead of it is unknown; the builder's stated 100 ms is its cut-off for a desk's
-// update. Where the /state answer comes later than that, the window is empty and nothing is
-// quoted (the tracker logs it, warnEmptyWindow).
+// milliTimestamp, an allowance of 100 ms and none under 50, and a /state timeout of at most one block.
 var builderClocks = map[valueobject.ChainID]builderClock{
 	valueobject.ChainIDEthereum: {blockMs: 12_000, beacon: true, allowanceMs: 1_000, minAllowanceMs: 1_000,
 		shareWindow: stateShareWindow, mergeWindow: titan.DefaultMergeWindow, timeout: defaultStateTimeout,
@@ -190,6 +194,7 @@ var (
 	ErrLaneKind      = errors.New("efficient-prop: front's lane is not of its chain's kind")
 	ErrNoBlockNumber = errors.New("efficient-prop: multicall returned no block number")
 	ErrSecondFill    = errors.New("efficient-prop: direction already filled in this route, no further fill is proven")
+	ErrMisplaced     = errors.New("efficient-prop: the node ran a read outside the block it was asked in")
 	// ErrGeneration: the front is not of the generation this source reads. Its doorView answered other than 25 words
 	// naming a listing's step base.
 	ErrGeneration = errors.New("efficient-prop: front is not of the generation this source reads")

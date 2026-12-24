@@ -201,14 +201,16 @@ func routable(views [][]byte, base, quote uint8) (gas int64) {
 	return gas
 }
 
-// endSizes are the sizes a credit listing's side is asked beside its grid, from its last ladder (run, its first routed
-// point at from) and its pool's balance of the token it pays. No read says where the part its pool fills from its own
+// endSizes are the sizes a credit listing's side is asked beside its grid, from its last ladder (run, split at from,
+// Credit.From) and its pool's balance of the token it pays. No read says where the part its pool fills from its own
 // tokens ends: at the input that pays the balance, or before it where a bucket, a cap or a fee owed bounds it. The
 // sizes are 1/256 under the input that pays the balance at the last own point's price, and 1/256 over the one that pays
 // it at the first routed point's, which has the route's fee in it. Where the front routes a size under the input the
 // balance would pay, the end is between the two points: the sizes are about their middle, which halves the span at each
 // refresh, and one is 1/256 over the routed point. One is 1/256 under the last own point, for a price that has moved.
-// And two are short steps past the ladder's top, for a side that ends where its lender does.
+// And for a side that ends where its lender does, one is the ladder's top, which the grid does not ask where the pool
+// holds none of the token, one an eighth under it, for an end a fill has brought nearer, and two are short steps past
+// it.
 func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
 	if len(run) == 0 || from < 0 || from > len(run) || slices.ContainsFunc(run, func(p Point) bool {
 		return p[0] == nil || p[1] == nil || p[0].IsZero() || p[1].IsZero()
@@ -222,7 +224,8 @@ func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
 		return x.Quo(x, p[1].ToBig())
 	}
 	top := run[len(run)-1][0].ToBig()
-	sizes := []*big.Int{new(big.Int).Add(top, new(big.Int).Rsh(top, 2)), new(big.Int).Add(top, new(big.Int).Rsh(top, 1))}
+	sizes := []*big.Int{new(big.Int).Sub(top, new(big.Int).Rsh(top, 3)), top,
+		new(big.Int).Add(top, new(big.Int).Rsh(top, 4)), new(big.Int).Add(top, new(big.Int).Rsh(top, 2))}
 	if from == 0 {
 		return sizes
 	}

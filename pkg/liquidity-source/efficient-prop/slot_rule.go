@@ -92,14 +92,16 @@ func inPairs(n *big.Int, base int64) bool {
 	return n.Cmp(big.NewInt(base)) >= 0 && n.Cmp(big.NewInt(base+255)) <= 0
 }
 
-// fresh is whether the quote word w counts under the desk word read at the head: the desk is not stopped and w's desk
-// epoch is the desk word's. A desk word not read counts no word.
+// live is whether the desk word read at the head names a desk that is not stopped; false where it was not read.
+func (l listingSlots) live() bool {
+	return l.deskKnown && new(big.Int).SetBytes(l.deskWord[:]).Bit(deskStoppedBit) == 0
+}
+
+// fresh is whether the quote word w counts under the desk word read at the head: the desk is live and w's desk epoch
+// is the desk word's.
 func (l listingSlots) fresh(w common.Hash) bool {
-	if !l.deskKnown {
-		return false
-	}
 	d, q := new(big.Int).SetBytes(l.deskWord[:]), new(big.Int).SetBytes(w[:])
-	return d.Bit(deskStoppedBit) == 0 && bits(d, deskEpochLo, deskEpochBits) == bits(q, quoteEpochLo, quoteEpochBits)
+	return l.live() && bits(d, deskEpochLo, deskEpochBits) == bits(q, quoteEpochLo, quoteEpochBits)
 }
 
 // same is whether two reads name the same slots: the same desk contract and the same quote and firm words.

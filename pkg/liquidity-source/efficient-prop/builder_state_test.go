@@ -338,7 +338,8 @@ func TestBuilderStateFetchBoundsAHangingHost(t *testing.T) {
 		cfg.Fronts[0].Titan.Timeout = 600 * time.Millisecond
 		tr := ethTracker(t, n, cfg, time.Now())
 		start := time.Now()
-		answers := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		answers, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
+		require.NoError(t, err, "%s: one url answered", c.name)
 		elapsed := time.Since(start)
 		assert.Less(t, elapsed, c.limit, c.name)
 		require.Len(t, answers, c.held, c.name)
@@ -375,8 +376,9 @@ func TestBuilderStateAnswerIsBounded(t *testing.T) {
 			defer mu.Unlock()
 			logged = append(logged, err.Error())
 		}
-		answers := tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+		answers, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 		assert.Len(t, answers, c.held, c.name)
+		assert.Equal(t, c.held == 1, err == nil, c.name)
 		mu.Lock()
 		if c.held == 1 {
 			assert.Empty(t, logged, c.name)
@@ -429,7 +431,8 @@ func TestBuilderStateAnswerIsBoundedPastItsJSON(t *testing.T) {
 		logged := make(chan string, 1)
 		tr.warn = func(_ string, err error) { logged <- err.Error() }
 		start := time.Now()
-		assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]), c.name)
+		_, err = tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
+		assert.ErrorContains(t, err, "the answer is above 4194304 bytes", c.name)
 		assert.Less(t, time.Since(start), 3*time.Second, c.name)
 		select {
 		case text := <-logged:
@@ -454,7 +457,8 @@ func TestBuilderAReadPastTheTimeoutEndsThere(t *testing.T) {
 		cfg.Fronts[0].Titan.Timeout = timeout
 		tr.warn = func(_ string, err error) { logged <- err.Error() }
 		start := time.Now()
-		assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+		answers, _ := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
+		assert.Empty(t, answers)
 		return time.Since(start)
 	}
 	// a quarter of the shortest of three: a first read is cold, and a machine that falls idle reads the next faster
@@ -483,7 +487,8 @@ func TestBuilderStateRedirectIsNotFollowed(t *testing.T) {
 	tr := ethTracker(t, n, cfg, time.Now())
 	logged := make(chan string, 1)
 	tr.warn = func(_ string, err error) { logged <- err.Error() }
-	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
+	assert.ErrorContains(t, err, "307")
 	assert.Zero(t, named.hits.Load(), "the host the redirect names")
 	select {
 	case text := <-logged:
@@ -517,7 +522,7 @@ func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
 	cfg.Fronts[0].Titan.Timeout = 600 * time.Millisecond
 	tr := ethTracker(t, nd, cfg, time.Now())
 	start := time.Now()
-	tr.stateAnswers(context.Background(), &cfg.Fronts[0])
+	_, _ = tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
 	assert.Less(t, time.Since(start), 600*time.Millisecond+time.Second, "the front's lock")
 
 	took := func(apart bool, blocks int) time.Duration {
@@ -614,7 +619,9 @@ func TestBuilderLogsTwoURLsOfOneHostApart(t *testing.T) {
 		keyless(t, url, err)
 		logged <- url
 	}
-	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
+	require.Error(t, err)
+	keyless(t, "", err)
 	close(logged)
 	var urls []string
 	for url := range logged {
@@ -639,7 +646,9 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 		keyless(t, url, err)
 		logged <- err
 	}
-	assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+	_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
+	require.Error(t, err)
+	keyless(t, "", err)
 	require.Len(t, logged, 1)
 	text := (<-logged).Error()
 	assert.True(t, strings.HasPrefix(text, "502 Bad Gateway: http://host.example \u20ac"), "%.80s", text)
@@ -650,6 +659,14 @@ func TestBuilderLogsTheStartOfALongError(t *testing.T) {
 	// a url that stands across the cut has lost its key before the text is cut
 	for before := 440; before < 512; before++ {
 		keyless(t, "", shownError(errors.New(strings.Repeat("a", before)+" http://keyuser:keypass@host.example/state?key=SECRETKEY")))
+	}
+	// and a text is looked through to its first maxErrorBytes alone, so megabytes of one take no refresh's time
+	assert.Equal(t, "http://host.example", shownError(errors.New("http://host.example/"+strings.Repeat("k", maxErrorBytes)+" end")).Error())
+	// a url that stands across that end shows nothing of its key either, wherever in it the end falls
+	first, url := "http://host.example/", " http://keyuser:keypass@host.example/state?key=SECRETKEY"
+	for in := range len(url) {
+		text := first + strings.Repeat("k", maxErrorBytes-len(first)-in) + url
+		keyless(t, "", shownError(errors.New(text)))
 	}
 }
 
@@ -673,7 +690,9 @@ func TestBuilderLogsAFailedCallOfAnOddURLWithoutItsKey(t *testing.T) {
 				keyless(t, url, err)
 				logged <- err
 			}
-			assert.Empty(t, tr.stateAnswers(context.Background(), &cfg.Fronts[0]))
+			_, err := tr.stateAnswers(context.Background(), &cfg.Fronts[0], 0)
+			require.Error(t, err)
+			keyless(t, "", err)
 			require.Len(t, logged, 1)
 			assert.Contains(t, (<-logged).Error(), "Post ", "the failed call's error")
 		})
@@ -912,6 +931,42 @@ func TestBuilderListingsRefreshedTogetherShareOneStateFetch(t *testing.T) {
 	assert.Equal(t, 2, probes(), "and probed again, once for both listings")
 }
 
+// A refresh a log asks for reads the head and the /state answers past held ones of an earlier block, so the listing is
+// quoted for the block after its log's at once, and the next refresh its logs ask for shares both.
+func TestBuilderRefreshReadsTheHeadAndTheAnswersOfItsLogs(t *testing.T) {
+	r := newHeadRig(t)
+	r.answer(0, 1)
+	r.refresh()
+	require.NotEmpty(t, extraOf(t, r.p).Ladders[0])
+	probes := func() int { return r.n.requestCounts()["eth_getBlockByNumber"] }
+	probed, fetched := probes(), r.st.hits.Load()
+	// refresh is one a log of block asks for: it quotes the listing for the block after, on so many probes and fetches
+	// since the first
+	refresh := func(block uint64, moreProbes int, moreFetches int64) {
+		t.Helper()
+		got, err := r.tr.GetNewPoolState(context.Background(), r.p,
+			pool.GetNewPoolStateParams{Logs: []types.Log{{BlockNumber: block}}})
+		require.NoError(t, err)
+		assert.Equal(t, block, got.BlockNumber)
+		assert.NotEmpty(t, extraOf(t, got).Ladders[0])
+		assert.Equal(t, probed+moreProbes, probes())
+		assert.Equal(t, fetched+moreFetches, r.st.hits.Load())
+	}
+	// inside the share window: the probe of block 1234 is held, and the answers for block 1235
+	r.n.block, r.n.time = 1235, r.n.time+slotSeconds
+	refresh(1234, 0, 1)
+	r.st.setEntries(slotAfter(r.n.time), 1236, map[string]stateEntry{"a": {cellOf(7): cellSlots(1236, false, 0),
+		create3Child(testFront, printIDs[0]): printSlots}})
+	refresh(1235, 1, 2)
+	refresh(1235, 1, 2)
+	for range 3 { // a node behind a log is asked once for it, whatever the number of the refreshes it asks for
+		_, err := r.tr.GetNewPoolState(context.Background(), r.p,
+			pool.GetNewPoolStateParams{Logs: []types.Log{{BlockNumber: 1236}}})
+		require.ErrorContains(t, err, "behind block 1236")
+		assert.Equal(t, probed+2, probes())
+	}
+}
+
 // A head probe that fails is not shared: the next caller probes again, and with the node answering it is cached.
 func TestBuilderFailedHeadProbeIsNotShared(t *testing.T) {
 	chain := ethChain()
@@ -922,17 +977,17 @@ func TestBuilderFailedHeadProbeIsNotShared(t *testing.T) {
 	n.mu.Lock()
 	n.noBlocks = true
 	n.mu.Unlock()
-	_, ok := tr.headProbe(context.Background(), f)
+	_, ok := tr.headProbe(context.Background(), f, 0)
 	assert.False(t, ok)
-	_, ok = tr.headProbe(context.Background(), f)
+	_, ok = tr.headProbe(context.Background(), f, 0)
 	assert.False(t, ok)
 	n.mu.Lock()
 	n.noBlocks = false
 	n.mu.Unlock()
-	id, ok := tr.headProbe(context.Background(), f)
+	id, ok := tr.headProbe(context.Background(), f, 0)
 	require.True(t, ok, "probed again after the failures")
 	assert.Equal(t, uint64(1234), id.number.Uint64())
-	_, _ = tr.headProbe(context.Background(), f)
+	_, _ = tr.headProbe(context.Background(), f, 0)
 	assert.Equal(t, 3, n.requestCounts()["eth_getBlockByNumber"], "two failures and one probe, the last shared")
 }
 
@@ -960,7 +1015,7 @@ func TestNodeReadsUnderALockHaveATimeLimit(t *testing.T) {
 	tr := ethTracker(t, n, cfg, time.Now())
 	tr.ethrpcClient = client
 	f := &cfg.Fronts[0]
-	_, ok := tr.headProbe(context.Background(), f)
+	_, ok := tr.headProbe(context.Background(), f, 0)
 	require.True(t, ok)
 	require.Len(t, limits, 1)
 	assert.LessOrEqual(t, limits[0], tr.stateTimeout(f))
@@ -1413,10 +1468,44 @@ func TestBuilderPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	samePriced(t, r.fresh(last), r.p, "not asked ahead, the same state")
 }
 
-// A refresh no answer covers writes no ladder, and the refresh that next quotes the listing draws its sizes from the
-// last state that held one: the ladder it last had, not the first refresh's sweep. So the sizes its last quoted refresh
-// named are the ones it needs, and its pinned read is asked ahead at a new head too; its state is the one read from
-// that last state.
+// A move of the price moves the size at a side's end, so a refresh draws one size or more its head read did not ask.
+// Where each is within 1/2048 of the one asked, the refresh takes the sizes asked: no read after the head read, each
+// point the door's quote at its size, the top still under what the side fills. Past that it reads the pinned read.
+func TestBuilderAsksAheadAcrossASmallPriceMove(t *testing.T) {
+	r := newHeadRig(t)
+	r.answer(0, 1)
+	r.refresh()
+	require.NotEmpty(t, extraOf(t, r.p).Ladders[0])
+	l := r.chain.listings[1]
+	for i, c := range []struct {
+		name        string
+		part, calls int64
+	}{
+		{"the price up a little", -4096, 1},
+		{"the price down a little", 4096, 1},
+		{"the price up by more", -512, 2},
+	} {
+		// a price up by 1/part: the side fills that much less of its input, each unit at that much more
+		r.n.mu.Lock()
+		for k := range l.sides[0].rungs {
+			g := &l.sides[0].rungs[k]
+			g.upTo, g.den = g.upTo+g.upTo/c.part, g.den+g.den/c.part
+		}
+		r.n.mu.Unlock()
+		r.answer(0, uint(2+i))
+		assert.Equal(t, int(c.calls), r.refresh()["eth_call"], c.name)
+		served(t, r.chain, 1, r.p, slotTime(slotAfter(r.n.time)), c.name)
+		bid := extraOf(t, r.p).Ladders[0]
+		depth, top := l.sides[0].rungs[len(l.sides[0].rungs)-1].upTo, bid[len(bid)-1][0].ToBig().Int64()
+		assert.Less(t, top, depth-depth/2100, c.name)
+		assert.Greater(t, top, depth-depth/600, c.name)
+	}
+}
+
+// A refresh no answer covers, once the state held is past its end, writes no ladder, and the refresh that next quotes the
+// listing draws its sizes from the last state that held one: the ladder it last had, not the first refresh's sweep. So
+// the sizes its last quoted refresh named are the ones it needs, and its pinned read is asked ahead at a new head too;
+// its state is the one read from that last state.
 func TestBuilderSizesFollowTheLastLadderAcrossAHeadWithNoAnswer(t *testing.T) {
 	r := newHeadRig(t)
 	r.answer(0, 1)
@@ -1426,8 +1515,9 @@ func TestBuilderSizesFollowTheLastLadderAcrossAHeadWithNoAnswer(t *testing.T) {
 
 	r.newHead()
 	r.st.setEntries(0, 1234, nil)
+	r.now = time.Unix(last.Timestamp, 0).Add(maxAge)
 	r.refresh()
-	require.Empty(t, extraOf(t, r.p).Ladders[0], "no answer: no ladder")
+	require.Empty(t, extraOf(t, r.p).Ladders[0], "no answer, and the state held past its end: no ladder")
 
 	r.answer(0, 2)
 	d := r.refresh()
@@ -1482,8 +1572,9 @@ func TestBNBPrefetchAsksTheLateSampleWithTheHeadRead(t *testing.T) {
 }
 
 // Where no answer covers the listing's update for the head's next block, a refresh reads the head's facts alone: no
-// read under an override and no sample, and its state quotes nothing. Its standing reasons are read from the facts as
-// from the head read: a desk not approved is idle, an approved one is not (its next answer is a block away).
+// read under an override and no sample. Once the state held is past its end it quotes nothing. Its standing reasons are
+// read from the facts as from the head read: a desk not approved is idle, an approved one is not (its next answer is a
+// block away).
 func TestBuilderListingNoAnswerCoversReadsTheFactsAlone(t *testing.T) {
 	r := newHeadRig(t)
 	r.answer(0, 1)
@@ -1492,6 +1583,7 @@ func TestBuilderListingNoAnswerCoversReadsTheFactsAlone(t *testing.T) {
 
 	r.newHead()
 	r.st.setEntries(0, 1234, nil)
+	r.now = time.Unix(r.p.Timestamp, 0).Add(maxAge)
 	assert.Equal(t, map[string]int{"eth_call": 1, "eth_getStorageAt": 3, "eth_getBlockByNumber": 1}, r.refresh(),
 		"a new head, no answer: the facts in one batch, its binding known")
 	unserved(t, r.p, "no answer")
@@ -1509,20 +1601,20 @@ func TestBuilderListingNoAnswerCoversReadsTheFactsAlone(t *testing.T) {
 	assert.True(t, extraOf(t, r.p).Idle, "its desk not approved: idle")
 }
 
-// A storage read the node refuses is no fact of the head. The refresh that meets it fails, or quotes nothing where the
-// word is the desk's, and the next one at the same head, under the same answer, asks again and quotes the listing: with
-// nothing known of it, and with its binding known from an earlier head, where its words are asked ahead.
+// A storage read the node refuses is no fact of the head. The refresh that meets it fails, and the next one at the same
+// head, under the same answer, asks again and quotes the listing: with nothing known of it, and with its binding known
+// from an earlier head, where its words are asked ahead.
 func TestBuilderAsksARefusedReadAgainAtTheSameHead(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		slot  common.Hash
 		known bool
-		fails bool
 	}{
-		{"the desk word", common.BigToHash(big.NewInt(deskWordSlot)), false, false},
-		{"the desk word, asked ahead", common.BigToHash(big.NewInt(deskWordSlot)), true, false},
-		{"the source ids", sourceIdsSlot(1), false, true},
-		{"a source's entry", sourceSlot(printIDs[1]), false, true},
+		{"the desk word", common.BigToHash(big.NewInt(deskWordSlot)), false},
+		{"the desk word, asked ahead", common.BigToHash(big.NewInt(deskWordSlot)), true},
+		{"the source ids", sourceIdsSlot(1), false},
+		{"the live source", liveSourceSlot(1), false},
+		{"a source's entry", sourceSlot(printIDs[1]), false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newHeadRig(t)
@@ -1533,12 +1625,16 @@ func TestBuilderAsksARefusedReadAgainAtTheSameHead(t *testing.T) {
 				r.newHead()
 			}
 			r.n.refuseSlot = c.slot
-			if c.fails {
-				_, err := r.tr.GetNewPoolState(context.Background(), r.p, pool.GetNewPoolStateParams{})
-				require.Error(t, err, "the read refused")
-			} else {
-				r.refresh()
-				unserved(t, r.p, "the read refused")
+			r.now = r.now.Add(stateShareWindow)
+			_, err := r.tr.GetNewPoolState(context.Background(), r.p, pool.GetNewPoolStateParams{})
+			require.Error(t, err, "the read refused")
+			// it did not wait for its /state fetch, which reads the clock: that ends before the clock moves on
+			for _, s := range r.tr.shared {
+				require.Eventually(t, func() bool {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return s.at.Equal(r.now)
+				}, time.Minute, time.Millisecond)
 			}
 			r.n.refuseSlot = common.Hash{}
 			r.refresh()
@@ -1566,6 +1662,153 @@ func TestBuilderKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 	r.now = time.Unix(good.Timestamp, 0).Add(maxAge + time.Second)
 	r.refresh()
 	assert.Equal(t, uint64(1233), r.p.BlockNumber, "past maxAge: read at the head the node has")
+}
+
+// A refresh no /state url answers fails, and its error says why: the state held stands to its own end, and the refresh
+// after it, at the same head under the same answer, asks the node for nothing.
+func TestBuilderKeepsItsStateWhereNoURLAnswers(t *testing.T) {
+	r := newHeadRig(t)
+	other := newStateServer(t)
+	r.cfg = printConfig(r.st.URL, other.URL)
+	r.tr = ethTracker(t, r.n, r.cfg, r.now)
+	r.tr.now = func() time.Time { return r.now }
+	r.answer(0, 1)
+	r.refresh()
+	held := r.p
+	require.NotEmpty(t, extraOf(t, held).Ladders[0])
+
+	r.st.status.Store(http.StatusBadGateway)
+	other.status.Store(http.StatusTooManyRequests)
+	r.now = r.now.Add(stateShareWindow)
+	got, err := r.tr.GetNewPoolState(context.Background(), held, pool.GetNewPoolStateParams{})
+	require.ErrorContains(t, err, "no /state url of front "+r.cfg.Fronts[0].Address+" answered: http://127.0.0.1")
+	assert.Regexp(t, "502 Bad Gateway|429 Too Many Requests", err)
+	assert.Equal(t, held, got)
+
+	r.now = r.now.Add(refreshEvery)
+	r.st.status.Store(0)
+	r.answer(0, 1)
+	assert.Zero(t, r.refresh()["eth_call"], "the state priced before stands")
+	assert.Equal(t, extraOf(t, held).Ladders, extraOf(t, r.p).Ladders)
+}
+
+// Where no answer holds the listing's update for the head's next block (the maker's next one is not out yet, or this
+// url does not carry it), the state held stands, at the same head and at a new one, for as long as route finding quotes
+// it. What the head says ends it at once: its desk stopped or no longer approved, the listing frozen, paused by its
+// maker, refused for its controls or retired. So does an answer whose update quotes nothing.
+func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
+	quoted := func(t *testing.T) *headRig {
+		r := newHeadRig(t)
+		r.now = time.Unix(int64(r.n.time)+1, 0)
+		r.answer(0, 1)
+		r.refresh()
+		require.NotEmpty(t, extraOf(t, r.p).Ladders[0])
+		return r
+	}
+	t.Run("to its own end", func(t *testing.T) {
+		r := quoted(t)
+		held := r.p
+		r.st.setEntries(slotAfter(r.n.time), 1235, nil)
+		stands := func(msg string) {
+			t.Helper()
+			r.refresh()
+			assert.Equal(t, r.now.Unix(), extraOf(t, r.p).ReadAt, msg)
+			assert.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p), msg)
+			want := extraOf(t, held)
+			want.ReadAt = r.now.Unix()
+			assert.Equal(t, want, extraOf(t, r.p), msg)
+			got := r.p
+			got.Extra = held.Extra
+			assert.Equal(t, held, got, msg)
+		}
+		stands("the same head")
+		r.newHead()
+		stands("a new head")
+		// its block's time and ten seconds, less the allowance of one
+		r.now = time.Unix(int64(slotTime(slotAfter(r.n.time)))+9, 0).Add(-stateShareWindow)
+		stands("its last moment")
+		r.refresh()
+		unserved(t, r.p, "past its end")
+		assert.False(t, extraOf(t, r.p).Idle)
+	})
+	for name, stop := range map[string]func(*headRig){
+		"its desk stopped":            func(r *headRig) { r.chain.deskWords = map[uint32]*big.Int{7: deskWordOf(0, true, 1234)} },
+		"its desk no longer approved": func(r *headRig) { r.tr.desks.static = map[common.Address]struct{}{} },
+		"its controls refused":        func(r *headRig) { r.chain.listings[1].view.Flags |= 1 << 1 },
+		"frozen":                      func(r *headRig) { r.chain.listings[1].view.Flags |= 1 << 2 },
+		"its maker's pause":           func(r *headRig) { r.chain.listings[1].view.Flags |= 1 << 3 },
+		"retired":                     func(r *headRig) { r.chain.listings[1].view.Flags &^= flagLive },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := quoted(t)
+			r.st.setEntries(slotAfter(r.n.time), 1235, nil)
+			r.newHead()
+			stop(r)
+			r.refresh()
+			unserved(t, r.p, name)
+		})
+	}
+	t.Run("one whose word carries, no longer", func(t *testing.T) {
+		r := newHeadRig(t)
+		r.now = time.Unix(int64(r.n.time)+1, 0)
+		r.chain.listings[1].view.Scopes |= 8
+		slot := slotAfter(r.n.time)
+		r.st.setEntries(slot, 1235, map[string]stateEntry{"a": {cellOf(7): cellSlots(1235, true, 1),
+			create3Child(testFront, printIDs[0]): printSlots}})
+		r.refresh()
+		e := extraOf(t, r.p)
+		require.NotEmpty(t, e.Ladders[0])
+		require.Greater(t, e.ValidUntil, slotTime(slot), "the block it carries into is sampled")
+		assert.True(t, e.validAt(slotTime(slot)*1000+9_000))
+		assert.False(t, e.validAt(slotTime(slot)*1000+9_001), "ten seconds past its own block, less the allowance")
+	})
+	t.Run("an update that quotes nothing", func(t *testing.T) {
+		r := quoted(t)
+		l := r.chain.listings[1]
+		l.gapFromMs, l.gapToMs = 1, 1<<62
+		r.answer(0, 2)
+		r.refresh()
+		unserved(t, r.p, "the door fills nothing under it")
+	})
+}
+
+// A /state url down for minutes: the state held is quoted to its own end and no later, every refresh fails, and a service
+// that asks for the state it holds whenever that is due asks the url once a second at most, and the node nothing.
+func TestBuilderURLDownForMinutes(t *testing.T) {
+	r := newHeadRig(t)
+	r.now = time.Unix(int64(r.n.time)+1, 0)
+	r.answer(0, 1)
+	r.refresh()
+	end := slotTime(slotAfter(r.n.time)) * 1000
+	require.Equal(t, end, extraOf(t, r.p).ValidUntilMs)
+	r.st.status.Store(http.StatusBadGateway)
+	reads, asked := r.st.hits.Load(), len(r.n.calls())
+	probes := r.n.requestCounts()["eth_getBlockByNumber"]
+	const down = 120
+	for range down * 10 {
+		r.now = r.now.Add(100 * time.Millisecond)
+		if r.tr.NextUpdateAt(r.p) > r.now.Unix() {
+			continue
+		}
+		got, err := r.tr.GetNewPoolState(context.Background(), r.p, pool.GetNewPoolStateParams{})
+		require.ErrorContains(t, err, "502 Bad Gateway")
+		r.p = got
+	}
+	assert.LessOrEqual(t, r.st.hits.Load()-reads, int64(down), "the url")
+	assert.Len(t, r.n.calls(), asked, "the node's calls")
+	assert.LessOrEqual(t, r.n.requestCounts()["eth_getBlockByNumber"]-probes, 1, "the node's head")
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: r.p})
+	require.NoError(t, err)
+	assert.True(t, sim.validAtMs(end+9_000))
+	assert.False(t, sim.validAtMs(end+9_001), "dark from its own end on")
+
+	r.st.status.Store(0)
+	r.n.block, r.n.time = 1235, r.n.time+slotSeconds
+	r.st.setEntries(slotAfter(r.n.time), 1236, map[string]stateEntry{"a": {cellOf(7): cellSlots(1236, false, 0),
+		create3Child(testFront, printIDs[0]): printSlots}})
+	r.now = r.now.Add(refreshEvery)
+	r.refresh()
+	assert.NotEmpty(t, extraOf(t, r.p).Ladders[0], "quoted again once the url answers")
 }
 
 // A listing whose pair slot moved between two heads is read again at the new one: the facts asked ahead under the
@@ -1690,14 +1933,15 @@ func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 			first := refresh(ethListed(t, n, cfg))
 			require.NotEmpty(t, extraOf(t, first).Ladders[0])
 			if !bnb {
-				require.Greater(t, extraOf(t, first).ValidUntilMs, targetMs, "the carried word's block sampled")
+				require.Greater(t, extraOf(t, first).ValidUntil, targetMs/1000, "the carried word's block sampled")
 			}
 
 			n.ignoreOverridesIf = samples
 			post(2)
 			e := extraOf(t, refresh(first))
 			require.NotEmpty(t, e.Ladders[0], "the pinned read asked ahead ran in the target block")
-			assert.Equal(t, targetMs, e.ValidUntilMs, "the sample run elsewhere is none: to the cap")
+			assert.Equal(t, cfg.clock().lastSecond(targetMs-cfg.builderAllowanceMs()), e.ValidUntil,
+				"the sample run elsewhere is none: to the cap")
 		})
 	}
 }

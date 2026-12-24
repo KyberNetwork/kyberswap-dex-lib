@@ -54,9 +54,10 @@ type deskListAnswer struct {
 // answering a list that is refused) the static set rules, less every desk that list left out. So a
 // failing url never brings a desk in: not one of the list's that the static set does not name, and not one of the
 // static set's that the list had dropped. A list is refused whole where its status is not 200, its body is above
-// maxDeskListBytes, it names another chain, an address that is not one, more than maxDeskListDesks desks, no
-// updatedAt, an updatedAt more than deskListMaxAhead ahead of the clock (held, it would refuse every later list), or
-// one before the held list's (an older list served again).
+// maxDeskListBytes, it names another chain, an address that is not one, more than maxDeskListDesks desks, no desks
+// (absent or null; an empty list approves nobody, and rules), no updatedAt, an updatedAt more than deskListMaxAhead
+// ahead of the clock (held, it would refuse every later list), or one before the held list's (an older list served
+// again).
 type approvedDesks struct {
 	static  map[common.Address]struct{}
 	url     string
@@ -270,6 +271,9 @@ func (d *approvedDesks) fetch(ctx context.Context) (a deskListAnswer, err error)
 	}
 	if a.UpdatedAt == 0 {
 		return a, errors.New("the list names no updatedAt")
+	}
+	if a.Desks == nil {
+		return a, errors.New("the list names no desks") // an empty one approves nobody, and rules
 	}
 	if now := d.now(); a.UpdatedAt > uint64(now.Add(deskListMaxAhead).Unix()) {
 		return a, fmt.Errorf("its updatedAt %d is ahead of the clock's %d", a.UpdatedAt, now.Unix())

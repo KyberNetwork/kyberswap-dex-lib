@@ -41,12 +41,14 @@ var noWordSelector = hexutil.Encode(crypto.Keccak256([]byte("NoWord()"))[:4])
 // under the same overrides in the target block (at every sampled size, between them, outside them and at a sweep by the
 // input token's decimals: never over the door, never a size the door refuses, equal at a sampled size); then lands the
 // desks' updates, fills the ladder's first size from the taker in that block, and checks the fill paid the state's
-// output to the wei. Then, per listing, with its desk's update left out of the next block: a refresh quotes nothing,
-// and the same fill reverts NoWord there, moving none of the taker's tokens. A map whose entries hold the quote
+// output to the wei. Then, per listing, with its desk's update left out of the next block: a refresh of the listing as
+// listed, which holds no state yet, quotes nothing, and the same fill reverts NoWord there, moving none of the taker's
+// tokens. A map whose entries hold the quote
 // contracts alone, without the price contracts', quotes no listing that reads a print (on a fork whose listings read
 // none, a WORD one, that case is logged as not applying). A map that the chain has passed (replayed after its block is
 // mined) quotes nothing, nor does a map whose slot is a slot later than its block's, a carrying listing's word set to a
-// 16 s life included, while the next poll of the true map quotes again. EFFICIENT_PROP_PRINTS, required, is how many of
+// 16 s life included, while the next poll of the true map quotes again; the state read before that block was mined
+// stands in it and has ended a block later, twelve seconds on. EFFICIENT_PROP_PRINTS, required, is how many of
 // the fork's listings read a print (3 on the wstETH pool's PRINT dump, 0 on its WORD dump): exactly that many are
 // quoted as reading one (its fence kind, read from the front) and checked on the map without the price contracts'
 // entries. Where a listing carries (its binding's scopes bit 3), its word is set to carry with a
@@ -98,9 +100,9 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 	// the target block's state: every listing quoted, the simulator never over the door, and a fill of its first size
 	// in that block paid the state's output
 	type filled struct {
-		p    entity.Pool
-		dir  int
-		size *big.Int
+		listed, p entity.Pool
+		dir       int
+		size      *big.Int
 	}
 	var fills []filled
 	// a listing of credit mode 3 is idle, and is left out of the rest
@@ -162,7 +164,7 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 						"declared gas %d", p.Address, dir, pt[0], out, o.number, gas)
 				}
 			}
-			fills = append(fills, filled{p: p, dir: dir, size: size})
+			fills = append(fills, filled{listed: pools[k], p: p, dir: dir, size: size})
 		}
 	}
 
@@ -173,7 +175,7 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 		}
 		cell := b.cellOf(f.p)
 		b.step("set", "--skip", cell.Hex())
-		p, o := b.refresh(b.cfg, f.p)
+		p, o := b.refresh(b.cfg, f.listed)
 		e := b.extra(p)
 		require.Empty(t, e.ladders()[0], "%s: quoted with no update of its desk in the target block", p.Address)
 		require.Empty(t, e.ladders()[1], "%s: quoted with no update of its desk in the target block", p.Address)
@@ -245,14 +247,24 @@ func TestForkBuilderFillsTheSampledQuote(t *testing.T) {
 		"the replayed map quotes while its block is ahead of the head")
 	b.step("send")
 	b.step("mine")
-	for _, p := range pools {
-		p, _ = b.refresh(stale, p)
-		e := b.extra(p)
+	passed := func(p entity.Pool) {
+		q, _ := b.refresh(stale, p)
+		e := b.extra(q)
 		require.Empty(t, e.ladders()[0], "%s: quoted on a map the chain has passed", p.Address)
 		require.Empty(t, e.ladders()[1], "%s: quoted on a map the chain has passed", p.Address)
 		require.Zero(t, e.ValidUntil)
 	}
+	for _, p := range pools {
+		passed(p)
+	}
 	t.Logf("a map of block %d replayed at head %d: no listing quoted", replay.number, b.head().Number)
+	q, _ := b.refresh(stale, p)
+	held := b.extra(q)
+	require.Equal(t, e.ladders(), held.ladders(), "%s: its last state stands in its own block", p.Address)
+	b.step("send")
+	b.step("mine")
+	passed(p)
+	t.Logf("the state of block %d stood in it, and has ended at head %d", replay.number, b.head().Number)
 
 	// a map whose slot is a slot later than its block's (a missed slot, or an answer ahead of the wall clock): no
 	// listing is quoted, a carrying one with a 16 s life included, whose door still fills at that later second
@@ -336,7 +348,8 @@ func (b *builderFork) state(cfg *Config) override {
 		b.t.Cleanup(c.Close)
 		clients = append(clients, stateClient{url: url, client: c})
 	}
-	answers := fetchAnswers(b.ctx, clients, cfg.Fronts[0].Titan.Timeout, 0, nil)
+	answers, err := fetchAnswers(b.ctx, clients, cfg.Fronts[0].Titan.Timeout, 0, nil)
+	require.NoError(b.t, err)
 	var a *answer
 	for k := range answers {
 		if answers[k].number != nil && (a == nil || answers[k].number.Cmp(a.number) > 0) {
@@ -350,13 +363,16 @@ func (b *builderFork) state(cfg *Config) override {
 }
 
 // refresh refreshes p under cfg twice, the second sizing from the first's ladder, and answers the /state answer it
-// was read on. A /state server that traces the next block on the fork itself moves the fork's head while it traces,
-// so the answer is read once first, and the refreshes read it again from the server's cache.
+// was read on. The tracker's clock stands at the fork's head, which may be far from the host's. A /state server that
+// traces the next block on the fork itself moves the fork's head while it traces, so the answer is read once first,
+// and the refreshes read it again from the server's cache.
 func (b *builderFork) refresh(cfg *Config, p entity.Pool) (entity.Pool, override) {
 	t := b.t
 	o := b.state(cfg)
 	tr, err := NewPoolTracker(cfg, b.client)
 	require.NoError(t, err)
+	now := time.Unix(int64(b.head().Time), 0)
+	tr.now = func() time.Time { return now }
 	for range 2 {
 		p, err = tr.GetNewPoolState(b.ctx, p, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
@@ -685,7 +701,7 @@ func (b *builderFork) laterSlot(pools []entity.Pool) {
 		q, o := b.ready(b.cfg, p, -1)
 		eq := b.extra(q)
 		require.NotZero(t, len(eq.ladders()[0])+len(eq.ladders()[1]), "%s: not quoted on the true map", p.Address)
-		s, _ := b.refresh(shifted, q)
+		s, _ := b.refresh(shifted, p)
 		e := b.extra(s)
 		require.Empty(t, e.ladders()[0], "%s: quoted on a map a slot later than its block's", p.Address)
 		require.Empty(t, e.ladders()[1], "%s: quoted on a map a slot later than its block's", p.Address)

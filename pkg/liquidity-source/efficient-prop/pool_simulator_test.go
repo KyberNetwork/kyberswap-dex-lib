@@ -19,6 +19,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 )
 
 const (
@@ -556,10 +557,23 @@ func TestSimulatorAnInflowAddsNothingToTheSharedLimit(t *testing.T) {
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
 }
 
-// A limit with no entry for the pool's token is no room: nothing is quoted.
-func TestSimulatorRefusesAMissingLimit(t *testing.T) {
+// A limit that names no room for the pool's token bounds nothing: the pool's own balance still does. The router's
+// limiter of a source that takes one swap a route is such a one until its swap is done, and zero from then on.
+func TestSimulatorTakesALimitWithoutARoom(t *testing.T) {
+	size := big.NewInt(1e18)
 	sim := mustSim(t, simLadders())
+	want, err := calc(sim, simWETH, simUSDC, size, nil)
+	require.NoError(t, err)
 	inv := invFromBig(map[string]*big.Int{simCustody + ":" + simWETH: bi("1000000000000000000")})
-	_, err := calc(sim, simWETH, simUSDC, big.NewInt(1e18), inv)
-	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
+	once := pool.AsSwapLimitBig(swaplimit.NewSingleSwapLimit(DexType))
+	for name, limit := range map[string]pool.SwapLimitBig{"another token's room alone": inv, "one swap a route": once} {
+		got, err := calc(sim, simWETH, simUSDC, size, limit)
+		require.NoError(t, err, name)
+		assert.Equal(t, want.TokenAmountOut, got.TokenAmountOut, name)
+	}
+
+	fillSim(t, sim, simWETH, simUSDC, size, once)
+	other := mustSim(t, simLadders())
+	_, err = calc(other, simWETH, simUSDC, size, once)
+	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory, "the route's one swap is done")
 }

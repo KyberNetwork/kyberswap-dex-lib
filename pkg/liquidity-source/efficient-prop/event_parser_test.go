@@ -25,6 +25,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
 var (
@@ -295,8 +296,17 @@ func TestEventParserLearnsNothingFromAStrangersLogs(t *testing.T) {
 	assert.Equal(t, []types.Log{push}, got[door(1)])
 }
 
+// askers are logs that each ask what the parser learned of desk 7, whose quote contract is cell, no two alike.
+func askers(cell common.Address) []types.Log {
+	logs := []types.Log{{Address: cell, Topics: []common.Hash{topicLaneFill}}}
+	for _, event := range []string{"DeskStopped", "DeskRevived", "DeskKeySet"} {
+		logs = append(logs, types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events[event].ID, id(7)}})
+	}
+	return logs
+}
+
 // A batch may hold any number of logs that rebind a listing or change its source, each followed by one that asks what the
-// parser learned. The batch learns the fronts once, and every log of it still reaches its doors.
+// parser learned. The batch learns the fronts once.
 func TestEventParserLearnsOnceABatch(t *testing.T) {
 	storage := testChain()
 	storage.listings[1].view.Desk, storage.listings[4].view.Desk = 7, 7
@@ -311,24 +321,20 @@ func TestEventParserLearnsOnceABatch(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := NewPoolFactory(c.cfg, c.node.client())
-			fill := types.Log{Address: c.cell, Topics: []common.Hash{topicLaneFill}}
+			asks := askers(c.cell)
 			var logs []types.Log
-			for range 5 {
-				for _, moved := range []types.Log{
-					{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskOpened"].ID, id(99), {}}},
-					{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}},
-					{Address: testFront, Topics: []common.Hash{frontABI.Events["PoolReserved"].ID, id(1), id(4)}},
-					sourceSet(4, 1),
-				} {
-					logs = append(logs, moved, fill)
-				}
+			for i, moved := range []types.Log{
+				{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskOpened"].ID, id(99), {}}},
+				{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}},
+				{Address: testFront, Topics: []common.Hash{frontABI.Events["PoolReserved"].ID, id(1), id(4)}},
+				sourceSet(4, 1),
+			} {
+				logs = append(logs, moved, asks[i])
 			}
 			got, err := p.Decode(context.Background(), logs)
 			require.NoError(t, err)
 			assert.Equal(t, 1, c.node.requestCounts()["eth_blockNumber"], "learnings, one block read each")
-			assert.Len(t, got, 2)
-			assert.Len(t, got[door(1)], 20, "every fill")
-			assert.Len(t, got[door(4)], 35, "every fill, and the logs that name the listing")
+			assert.Equal(t, map[string][]types.Log{door(1): asks, door(4): logs[1:]}, got)
 		})
 	}
 }
@@ -354,13 +360,11 @@ func TestEventParserDoesNotRetryAFailedLearningAtEveryLog(t *testing.T) {
 	p.ethrpcClient = ethrpc.New(down.URL).SetMulticallContract(multicall3)
 	aSecondOn(p)
 	chain.listings[4].view.Desk = 7
-	logs := []types.Log{{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}}
-	for range 40 {
-		logs = append(logs, push)
-	}
-	got, err = p.Decode(context.Background(), logs)
+	bound := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}
+	asks := askers(storageCellA)
+	got, err = p.Decode(context.Background(), append([]types.Log{bound}, asks...))
 	require.NoError(t, err)
-	assert.Len(t, got[door(1)], 40, "the doors last learned are kept")
+	assert.Equal(t, asks, got[door(1)], "the doors last learned are kept")
 	assert.EqualValues(t, 1, tries.Load(), "requests to the failing node")
 
 	p.ethrpcClient = n.client()
@@ -438,10 +442,11 @@ func TestEventParserLearnsABindingFromANodeThatHasItsBlock(t *testing.T) {
 				Topics: []common.Hash{frontABI.Events["ListingBound"].ID, id(4), id(7)}}
 			learnings := func() int { return c.node.requestCounts()["eth_blockNumber"] }
 
-			got, err := p.Decode(context.Background(), []types.Log{bound, fill, fill})
+			asks := askers(c.cell)
+			got, err := p.Decode(context.Background(), append([]types.Log{bound}, asks...))
 			require.NoError(t, err)
-			assert.Len(t, got[door(1)], 2)
-			assert.Len(t, got[door(4)], 1, "the log that names it")
+			assert.Equal(t, asks, got[door(1)])
+			assert.Equal(t, []types.Log{bound}, got[door(4)], "the log that names it")
 			assert.Equal(t, 1, learnings(), "a node that is behind is asked once a second, not at each log")
 
 			// the node reaches the block of the binding
@@ -495,10 +500,17 @@ func TestEventParserMapsALanesPostToItsListings(t *testing.T) {
 		assert.Equal(t, []string{learnedAt}, storageReads(chain, n, slot), "the binding read at the learned block")
 	}
 
-	// a lane posts as often as it likes: a batch maps its first post that stored something, and none after it
-	got, err = p.Decode(context.Background(), []types.Log{posted(testSource, 0), post, posted(testSource, 1), post})
+	// a lane posts as often as it likes: a batch maps its last post that stored something and none before it, in the
+	// batch's order, so a refresh has to reach that post's block. One the chain took back does not stand in for it
+	at := func(block uint64, log types.Log) types.Log { log.BlockNumber = block; return log }
+	fill := at(898, types.Log{Address: common.HexToAddress(door(1)), Topics: []common.Hash{topicSwapped}})
+	last, back := at(899, post), at(900, post)
+	back.Removed = true
+	got, err = p.Decode(context.Background(), []types.Log{at(897, posted(testSource, 0)), at(897, post), fill,
+		at(898, posted(testSource, 1)), last, at(899, posted(testSource, 0)), back})
 	require.NoError(t, err)
-	assert.Equal(t, map[string][]types.Log{door(1): {post}, door(2): {post}}, got)
+	assert.Equal(t, map[string][]types.Log{door(1): {fill, last, back}, door(2): {last, back}}, got)
+	assert.Equal(t, uint64(899), eth.GetLatestBlockNumberFromLogs(got[door(2)]))
 
 	// a lane not approved, and a post that stored nothing: nothing, and no learning again
 	before := len(n.calls())
@@ -670,6 +682,104 @@ func TestEventParserReadsTheLanesInBatches(t *testing.T) {
 	assert.LessOrEqual(t, largest.Load(), int64(scanBatch), "the largest batch sent")
 }
 
+// A desk's push, its key changes and a lane's post move many listings each and cost their maker next to nothing, so one
+// transaction may hold thousands of them, each with topics of its contract's own choosing. A log of the front may name
+// any pair and move every listing. Of those alike (alikeLogs) a batch maps the last the chain still holds and none before
+// it, and of those the chain took back after it one.
+func TestEventParserMapsTheLastOfRepeatedLogs(t *testing.T) {
+	p := NewPoolFactory(testConfig(), manyPrintListings(3).node(t, 900).client())
+	repeated := func(n uint32, block uint64, back bool) (logs []types.Log) {
+		post := posted(testSource, 1)
+		post.Topics = append(post.Topics, id(n))
+		for _, log := range []types.Log{
+			post,
+			{Address: storageCellA, Topics: []common.Hash{topicDeskPush, id(n)}},
+			{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskKeySet"].ID, id(7), id(n)}},
+			{Address: testFront, Topics: []common.Hash{frontABI.Events["PairRetired"].ID, id(n)}},
+			{Address: testFront, Topics: []common.Hash{frontABI.Events["AssetModuleSet"].ID, id(n), id(0)}},
+		} {
+			log.BlockNumber, log.Removed = block, back
+			logs = append(logs, log)
+		}
+		return logs
+	}
+	var logs []types.Log
+	for n := range uint32(100) {
+		logs = append(logs, repeated(n, 898, false)...)
+	}
+	logs = slices.Concat(logs, repeated(100, 899, false), repeated(101, 900, true), repeated(102, 900, true))
+	got, err := p.Decode(context.Background(), logs)
+	require.NoError(t, err)
+	want := slices.Concat(repeated(100, 899, false), repeated(102, 900, true))
+	assert.Equal(t, map[string][]types.Log{door(1): want, door(2): want, door(3): want}, got)
+	assert.Equal(t, uint64(899), eth.GetLatestBlockNumberFromLogs(got[door(1)]))
+}
+
+// One at a time too, the logs alike of a block give their doors once, whatever topics of their own they carry: a
+// maker's thousand posts or key changes in a transaction ask for one refresh a door. The one that gave them gives them
+// again when it is handed over again, and so do the other blocks' logs, in whatever order the blocks' logs come, a
+// block's logs a reorg takes back, and logs that name no block. A post that stored nothing does not stand in for one
+// after it that did.
+func TestEventParserMapsRepeatedLogsAloneOnceABlock(t *testing.T) {
+	p := NewPoolFactory(testConfig(), manyPrintListings(3).node(t, 900).client())
+	alone := func(log types.Log) []string {
+		t.Helper()
+		got, err := p.DecodePoolAddressesFromFactoryLog(context.Background(), log)
+		require.NoError(t, err)
+		return got
+	}
+	all := []string{door(1), door(2), door(3)}
+	blocks := []struct {
+		name string
+		hash common.Hash
+		back bool
+	}{{"a block", common.Hash{1}, false}, {"the next", common.Hash{2}, false},
+		{"the next, taken back", common.Hash{2}, true}}
+	index := uint(0)
+	in := func(log types.Log, block common.Hash, back bool) types.Log {
+		index++
+		log.BlockHash, log.Removed, log.Index = block, back, index
+		return log
+	}
+	post := posted(testSource, 1)
+	for _, log := range []types.Log{
+		post,
+		{Address: storageCellA, Topics: []common.Hash{topicDeskPush}},
+		{Address: testFront, Topics: []common.Hash{frontABI.Events["DeskKeySet"].ID, id(7)}},
+		{Address: testFront, Topics: []common.Hash{frontABI.Events["PairRetired"].ID}},
+		{Address: testFront, Topics: []common.Hash{frontABI.Events["AssetModuleSet"].ID, id(1), id(0)}},
+		{Address: testFront, Topics: []common.Hash{frontABI.Events["AllPaused"].ID}},
+	} {
+		firsts := make([]types.Log, len(blocks))
+		for i, b := range blocks {
+			if log.Topics[0] == topicPosted {
+				assert.Empty(t, alone(in(posted(testSource, 0), b.hash, b.back)), b.name)
+			}
+			firsts[i] = in(log, b.hash, b.back)
+			assert.ElementsMatch(t, all, alone(firsts[i]), b.name)
+		}
+		for n := range uint32(100) {
+			for _, b := range blocks {
+				again := in(log, b.hash, b.back)
+				again.Topics = append(slices.Clone(log.Topics), id(n))
+				assert.Empty(t, alone(again), b.name)
+			}
+		}
+		for i, first := range firsts {
+			assert.ElementsMatch(t, all, alone(first), "%s: the first, handed over again", blocks[i].name)
+		}
+	}
+	lease := types.Log{Address: testFront, Topics: []common.Hash{frontABI.Events["LeaseSet"].ID, id(2)}}
+	assert.Equal(t, []string{door(2)}, alone(in(lease, blocks[0].hash, false)), "a listing named for the first time")
+	for range 3 {
+		assert.ElementsMatch(t, all, alone(in(post, common.Hash{}, false)), "no block named")
+	}
+	for n := range uint32(2 * maxAlone) {
+		alone(in(post, common.Hash(id(n+3)), false))
+		require.LessOrEqual(t, len(p.alone), maxAlone)
+	}
+}
+
 // A refused read of the lanes' binding leaves the lanes unmapped and keeps what the same learning read of the desks:
 // a desk's post still reaches its doors, a lane's post reaches none, and the parser learns again at any log, a desk's
 // post included, no sooner than relearnAfter.
@@ -786,8 +896,14 @@ func TestEventParserMapsDeskAndFrontWideLogs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]types.Log{door(4): {l}}, got, event)
 	}
+	// two desks' stops in one batch: each its own listings
+	seven, nine := log("DeskStopped", id(7)), log("DeskStopped", id(9))
+	got, err := p.Decode(context.Background(), []types.Log{seven, nine})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(1): {seven}, door(4): {nine}}, got)
+
 	key := log("MakerKeySet", id(1))
-	got, err := p.Decode(context.Background(), []types.Log{key})
+	got, err = p.Decode(context.Background(), []types.Log{key})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]types.Log{door(1): {key}}, got)
 

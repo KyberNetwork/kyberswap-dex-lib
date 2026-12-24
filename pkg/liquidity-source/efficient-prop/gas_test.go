@@ -8,8 +8,9 @@ import (
 
 // fillsMeasured are the fills this source's gas is set from, each the first of its pool and its lender in its block,
 // through KyberSwap's adapter with the executor keeping one unit of the input: by pool, the figure its class is charged
-// (from its own tokens, or by its credit route, through a lender with no figure of its own or through Venus), least the
-// least any of them cost, and dearest the most any had to be given, before refunds.
+// (from its own tokens, straight or by way of its own swap, or by its credit route, through a lender with no figure of
+// its own or through Venus), least the least any of them cost, and dearest the most any had to be given, before
+// refunds.
 var fillsMeasured = []struct {
 	pool                   string
 	charge, least, dearest int64
@@ -21,6 +22,11 @@ var fillsMeasured = []struct {
 	{"BNB Chain, credit mode 2", gasCustody, 131_418, 190_254},
 	{"Ethereum, one safety hook", gasCustody, 295_458, 401_807},
 	{"Ethereum, three safety hooks", gasCustody, 341_716, 532_931},
+	{"Ethereum, a fork's pool and the live one, its own tokens by its own swap", gasOwnRoute, 276_367, 314_335},
+	{"Ethereum, the same two, all the pool holds of the output", gasOwnRoute, 286_885, 380_041},
+	{"BNB Chain, its own tokens by its own swap", gasOwnRoute, 239_280, 248_647},
+	{"BNB Chain, the same, no cap a swap and no proxy token", gasOwnRoute, 232_581, 236_219},
+	{"BNB Chain, the same, all the pool holds of the output, Venus read", gasOwnRoute, 1_220_404, 1_228_021},
 	{"Ethereum, Morpho Blue", gasRoute, 498_340, 675_820},
 	{"Ethereum, Morpho Blue, no debt, all the collateral taken back", gasRoute, 444_972, 462_172},
 	{"Ethereum, Morpho Blue, the same, the lender paying the taker", gasRoute, 443_192, 455_592},
@@ -41,5 +47,6 @@ func TestTheChargesAndTheLimitHoldEveryFillMeasured(t *testing.T) {
 		}
 	}
 	assert.GreaterOrEqual(t, gasCustody, least[gasCustody]*98/100, "far under the least fill from a pool's own tokens")
+	assert.GreaterOrEqual(t, gasOwnRoute, least[gasOwnRoute]*98/100, "far under the least fill of them by the pool's swap")
 	assert.GreaterOrEqual(t, gasRoute, least[gasRoute]*98/100, "far under the least fill through any other lender")
 }
