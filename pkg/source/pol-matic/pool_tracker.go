@@ -3,8 +3,9 @@ package polmatic
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -74,8 +75,8 @@ func (t *PoolTracker) getNewPoolState(
 	}()
 
 	var (
-		maticReserves   *big.Int
-		polygonReserves *big.Int
+		maticReserves   uint256.Int
+		polygonReserves uint256.Int
 	)
 
 	poolAddress := common.HexToAddress(p.Address)
