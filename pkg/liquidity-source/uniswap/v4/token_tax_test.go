@@ -403,7 +403,7 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 // The taxed amounts in SwapInfo are the simulator's own, never in its JSON.
 func TestSwapInfo_TaxedAmountsHidden(t *testing.T) {
 	t.Parallel()
-	info := SwapInfo{Taxed: tokentax.Taxed{EffectiveAmountIn: big.NewInt(1), GrossAmountOut: big.NewInt(2)}}
+	info := SwapInfo{Taxed: tokentax.Taxed{EffectiveAmountIn: uint256.NewInt(1), GrossAmountOut: uint256.NewInt(2)}}
 	encoded, err := json.Marshal(info)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), "Amount")

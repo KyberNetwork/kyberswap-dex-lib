@@ -92,6 +92,10 @@ func (d *PoolTracker) GetNewPoolState(
 		balances = [2]*big.Int{}
 	}
 
+	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil {
+		return p, uniswapv2.ErrGetReservesUndecoded
+	}
+
 	return d.updatePool(p, *reserveData, isPaused, fee, resp.BlockNumber, balances)
 }
 

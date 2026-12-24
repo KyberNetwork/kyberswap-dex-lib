@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -182,7 +183,7 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 	t.Run("log path reads the balances at the block of the Sync log", func(t *testing.T) {
 		d, stub := newTracker(t, big.NewInt(0), reserve1)
 		d.logDecoder = fakeLogDecoder{
-			reserves: uniswapv2.ReserveData{Reserve0: reserve0, Reserve1: reserve1, BlockTimestampLast: 1},
+			reserves: uniswapv2.ReserveData{Reserve0: uint256.MustFromBig(reserve0), Reserve1: uint256.MustFromBig(reserve1), BlockTimestampLast: 1},
 			block:    new(big.Int).SetUint64(block),
 		}
 		got, err := d.GetNewPoolState(context.Background(), pool,
@@ -196,7 +197,7 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 
 		// the aggregate is pinned to the log's block: a stub chain at another block rejects it
 		d.logDecoder = fakeLogDecoder{
-			reserves: uniswapv2.ReserveData{Reserve0: reserve0, Reserve1: reserve1},
+			reserves: uniswapv2.ReserveData{Reserve0: uint256.MustFromBig(reserve0), Reserve1: uint256.MustFromBig(reserve1)},
 			block:    new(big.Int).SetUint64(block - 1),
 		}
 		_, err = d.GetNewPoolState(context.Background(), pool, poolpkg.GetNewPoolStateParams{Logs: []ethtypes.Log{{}}})
