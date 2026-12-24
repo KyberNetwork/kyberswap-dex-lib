@@ -1,14 +1,14 @@
 package angstrom
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 )
 
 type HookExtra struct {
-	UnlockedFee         *big.Int `json:"uFee"`
-	ProtocolUnlockedFee *big.Int `json:"pFee"`
+	UnlockedFee         *uint256.Int `json:"uFee"`
+	ProtocolUnlockedFee *uint256.Int `json:"pFee"`
 
 	LatestAttestations     []Attestation `json:"latestAttestations,omitempty"`
 	LatestAttestationsTime int64         `json:"latestAttestationsTime,omitempty"`

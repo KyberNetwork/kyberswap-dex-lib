@@ -19,6 +19,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -190,7 +191,7 @@ func parityOne(ctx context.Context, rc *rpc.Client, d *parityDeploy, venue, lot,
 	side := map[bool]string{true: "buy", false: "sell"}[buy]
 	s := paritySample{Venue: venue, Side: side, AmountIn: amt.String()}
 	zfo := buy == usdgIs0
-	in := SwapInput{BuyLot: buy, AmountIn: amt}
+	in := SwapInput{BuyLot: buy, AmountIn: u256b(amt)}
 	sim, serr := Quote(cfg, m, in)
 	cons, cerr := QuoteConservative(cfg, m, in)
 	q, qrev, qerr := quoteV4(ctx, rc, d.Quoter, lot, hook, usdgIs0, zfo, amt, nil)
@@ -218,12 +219,12 @@ func parityOne(ctx context.Context, rc *rpc.Client, d *parityDeploy, venue, lot,
 		}
 		s.Quoter = q.String()
 		if serr == nil {
-			dev := new(big.Int).Sub(sim.AmountOut, q)
+			dev := new(big.Int).Sub(sim.AmountOut.ToBig(), q)
 			s.DevRaw = dev.String()
 			f, _ := new(big.Float).Quo(new(big.Float).SetInt(dev), new(big.Float).SetInt(q)).Float64()
 			s.DevBps = f * 1e4
 		}
-		s.Over = cerr == nil && cons.AmountOut.Cmp(q) > 0
+		s.Over = cerr == nil && cons.AmountOut.ToBig().Cmp(q) > 0
 	}
 	compare()
 	if !buy && qerr != nil && bytes.Contains(qrev, sel("SellExceedsFloat(uint256,uint256)")) {
@@ -260,8 +261,8 @@ func quoteV4(ctx context.Context, rc *rpc.Client, quoter, lot, hook string, usdg
 	c0, c1 := lotUsdg(lot, usdgIs0)
 	b2i := map[bool]int64{true: 1, false: 0}
 	data := append(sel("quoteExactInputSingle(((address,address,uint24,int24,address),bool,uint128,bytes))"),
-		concat([][]byte{encWord(big.NewInt(32)), encAddr(c0), encAddr(c1), encWord(big.NewInt(0)), encWord(big.NewInt(1)),
-			encAddr(hook), encWord(big.NewInt(b2i[zfo])), encWord(amt), encWord(big.NewInt(256)), encWord(big.NewInt(0))})...)
+		concat([][]byte{encWord(u256b(big.NewInt(32))), encAddr(c0), encAddr(c1), encWord(u256b(big.NewInt(0))), encWord(u256b(big.NewInt(1))),
+			encAddr(hook), encWord(u256b(big.NewInt(b2i[zfo]))), encWord(u256b(amt)), encWord(u256b(big.NewInt(256))), encWord(u256b(big.NewInt(0)))})...)
 	msg := map[string]any{"to": quoter, "data": hexutil.Bytes(data), "gas": hexutil.Uint64(30_000_000)}
 	var out hexutil.Bytes
 	args := []any{msg, parityBlock}
@@ -276,7 +277,7 @@ func quoteV4(ctx context.Context, rc *rpc.Client, quoter, lot, hook string, usdg
 		}
 		return nil, nil, err
 	}
-	return wordAt(out, 0), nil, nil
+	return wordAt(out, 0).ToBig(), nil, nil
 }
 
 var parityUsdg = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168"
@@ -294,7 +295,7 @@ func balanceOf(ctx context.Context, rc *rpc.Client, token, who string) (*big.Int
 	if err := rc.CallContext(ctx, &out, "eth_call", msg, parityBlock); err != nil {
 		return nil, err
 	}
-	return wordAt(out, 0), nil
+	return wordAt(out, 0).ToBig(), nil
 }
 
 // parityBlock is the block tag the quoter / slot-probe helpers read at (the live test pins one block).
@@ -313,11 +314,11 @@ func backedFloatOverride(ctx context.Context, rc *rpc.Client, lot, pm string, lo
 		return nil, fmt.Errorf("totalSupply slot: %w", err)
 	}
 	diffs[lot][tsSlot.Hex()] = common.BigToHash(new(big.Int).Add(ts, amt)).Hex()
-	units := make([]*big.Int, len(m.Constituents))
+	units := make([]*uint256.Int, len(m.Constituents))
 	for i, c := range m.Constituents {
 		units[i] = c.Unit
 	}
-	for i, need := range MintAmounts(units, amt) {
+	for i, need := range MintAmounts(units, u256b(amt)) {
 		tok := strings.ToLower(m.Constituents[i].Stock)
 		slot, bal, err := findSlot(ctx, rc, tok, append(sel("balanceOf(address)"), encAddr(lot)...), nil,
 			func(base common.Hash) common.Hash { return crypto.Keccak256Hash(encAddr(lot), base.Bytes()) })
@@ -327,7 +328,7 @@ func backedFloatOverride(ctx context.Context, rc *rpc.Client, lot, pm string, lo
 		if diffs[tok] == nil {
 			diffs[tok] = map[string]string{}
 		}
-		diffs[tok][slot.Hex()] = common.BigToHash(new(big.Int).Add(bal, need)).Hex()
+		diffs[tok][slot.Hex()] = common.BigToHash(new(big.Int).Add(bal, need.ToBig())).Hex()
 	}
 	ov := map[string]any{}
 	for a, d := range diffs {
@@ -367,7 +368,7 @@ func findSlotUncached(ctx context.Context, rc *rpc.Client, token string, call []
 			args = append(args, ov)
 		}
 		err := retryLimited(ctx, func() error { return rc.CallContext(ctx, &out, "eth_call", args...) })
-		return wordAt(out, 0), err
+		return wordAt(out, 0).ToBig(), err
 	}
 	cur, err := view(nil)
 	if err != nil {
@@ -394,11 +395,11 @@ func lotBalanceSlot(t *testing.T, ctx context.Context, rc *rpc.Client, token, wh
 	t.Helper()
 	marker := big.NewInt(0x1234567)
 	for base := range int64(12) {
-		slot := crypto.Keccak256Hash(encAddr(who), encWord(big.NewInt(base)))
+		slot := crypto.Keccak256Hash(encAddr(who), encWord(u256b(big.NewInt(base))))
 		var out hexutil.Bytes
 		msg := map[string]any{"to": token, "data": hexutil.Bytes(append(sel("balanceOf(address)"), encAddr(who)...))}
 		ov := map[string]any{token: map[string]any{"stateDiff": map[string]string{slot.Hex(): common.BigToHash(marker).Hex()}}}
-		if err := rc.CallContext(ctx, &out, "eth_call", msg, "latest", ov); err == nil && wordAt(out, 0).Cmp(marker) == 0 {
+		if err := rc.CallContext(ctx, &out, "eth_call", msg, "latest", ov); err == nil && wordAt(out, 0).ToBig().Cmp(marker) == 0 {
 			return slot
 		}
 	}

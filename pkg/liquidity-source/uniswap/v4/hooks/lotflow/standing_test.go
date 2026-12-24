@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,7 +34,7 @@ func withStanding(t *testing.T, id string, liq *big.Int, dLo, dHi int) (*Case, *
 	require.NoError(t, err)
 	m := marketOf(t, c)
 	t0 := c.Pre.Venue.Tick
-	m.Venue.Standing = &StandingPosition{Liquidity: liq, Lower: t0 + dLo, Upper: t0 + dHi}
+	m.Venue.Standing = &StandingPosition{Liquidity: u256b(liq), Lower: t0 + dLo, Upper: t0 + dHi}
 	return c, m
 }
 
@@ -57,8 +58,8 @@ func TestStandingBuyRecentred(t *testing.T) {
 	eq(t, bigS("4914555618981265903070"), s.Added1)
 	eq(t, bigS("1"), s.ToOwner0)
 	eq(t, bigS("91707209390555259446"), s.ToOwner1)
-	for _, x := range [][3]*big.Int{{s.Lifted0, s.Added0, s.ToOwner0}, {s.Lifted1, s.Added1, s.ToOwner1}} {
-		eq(t, x[0], new(big.Int).Add(x[1], x[2]), "lifted = re-added + to owner")
+	for _, x := range [][3]any{{s.Lifted0, s.Added0, s.ToOwner0}, {s.Lifted1, s.Added1, s.ToOwner1}} {
+		eq(t, x[0], new(uint256.Int).Add(word(x[1]), word(x[2])), "lifted = re-added + to owner")
 	}
 	// the venue ends at the new centre, not where the user's swap left it
 	eq(t, bigS("78801400613099849516437902027549694"), res.PostSqrtPriceX96)
@@ -117,18 +118,18 @@ func TestStandingLeftoverReducesSellFloat(t *testing.T) {
 	cfg := fixtureConfig(c, FinalisedRules)
 	res, err := Quote(cfg, m, inputOf(c))
 	require.NoError(t, err)
-	needed := res.Venue.LotLeftOnHook(false, res.Inventory)
-	leftLot := res.Standing.ToOwner1 // LOT is currency1
+	needed := unsignedOf(res.Venue.LotLeftOnHook(false, res.Inventory))
+	leftLot := unsignedOf(res.Standing.ToOwner1) // LOT is currency1
 
 	// float = needed + leftover: passes; one wei less: SellExceedsFloat(needed-1, needed)
-	m.PmLotBalance = new(big.Int).Add(needed, leftLot)
+	m.PmLotBalance = new(uint256.Int).Add(needed, leftLot)
 	_, err = Quote(cfg, m, inputOf(c))
 	require.NoError(t, err)
-	m.PmLotBalance.Sub(m.PmLotBalance, big.NewInt(1))
+	m.PmLotBalance.SubUint64(m.PmLotBalance, 1)
 	_, err = Quote(cfg, m, inputOf(c))
 	var sef *SellExceedsFloatError
 	require.ErrorAs(t, err, &sef)
-	eq(t, new(big.Int).Sub(needed, big.NewInt(1)), sef.Float)
+	eq(t, new(uint256.Int).SubUint64(needed, 1), sef.Float)
 	eq(t, needed, sef.Needed)
 	var se *SwapError
 	require.True(t, errors.As(err, &se))

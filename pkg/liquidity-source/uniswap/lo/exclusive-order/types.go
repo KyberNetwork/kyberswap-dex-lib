@@ -1,37 +1,37 @@
 package uniswaplo
 
 import (
-	"math/big"
-
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type OrderInfo struct {
 	Reactor                      common.Address
 	Swapper                      common.Address
-	Nonce                        *big.Int
-	Deadline                     *big.Int
+	Nonce                        *uint256.Int
+	Deadline                     *uint256.Int
 	AdditionalValidationContract common.Address
 	AdditionalValidationData     []uint8
 }
 
 type DutchOutput struct {
 	Token       common.Address
-	StartAmount *big.Int
-	EndAmount   *big.Int
+	StartAmount *uint256.Int
+	EndAmount   *uint256.Int
 	Recipient   common.Address
 }
 
 type ExclusiveDutchOrder struct {
 	Info                   OrderInfo
-	DecayStartTime         *big.Int
-	DecayEndTime           *big.Int
+	DecayStartTime         *uint256.Int
+	DecayEndTime           *uint256.Int
 	ExclusiveFiller        common.Address
-	ExclusivityOverrideBps *big.Int
+	ExclusivityOverrideBps *uint256.Int
 	InputToken             common.Address
-	InputStartAmount       *big.Int
-	InputEndAmount         *big.Int
+	InputStartAmount       *uint256.Int
+	InputEndAmount         *uint256.Int
 	Outputs                []DutchOutput
 }
 
@@ -64,15 +64,10 @@ var orderTuple, _ = abi.NewType("tuple", "", []abi.ArgumentMarshaling{
 var orderArguments = abi.Arguments{{Type: orderTuple}}
 
 func DecodeOrder(order []byte) (ExclusiveDutchOrder, error) {
-	inputs, err := orderArguments.Unpack(order)
-	if err != nil {
-		return ExclusiveDutchOrder{}, err
-	}
-
 	input := struct {
 		Order ExclusiveDutchOrder
 	}{}
-	if err = orderArguments.Copy(&input, inputs); err != nil {
+	if err := ethrpcabi.UnpackArgs(orderArguments, &input, order); err != nil {
 		return ExclusiveDutchOrder{}, err
 	}
 	return input.Order, nil

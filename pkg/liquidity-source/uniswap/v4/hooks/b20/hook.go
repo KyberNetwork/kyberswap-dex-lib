@@ -9,7 +9,6 @@ package b20
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -85,7 +84,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		BaseFeeBps:             int64(raw.BaseFeeBps),
 		AntiSnipeStartTotalBps: int64(raw.AntiSnipeStartTotalBps),
 		AntiSnipeWindowSeconds: int64(raw.AntiSnipeWindowSeconds),
-		LaunchTime:             raw.LaunchTime.Int64(),
+		LaunchTime:             int64(raw.LaunchTime),
 	}
 	return json.Marshal(h)
 }
@@ -167,14 +166,12 @@ func FeeAmount(magnitude *uint256.Int, feeBps int64) *uint256.Int {
 }
 
 // feeGrossUp returns the fee to add to net so that deducting FeeAmount from the sum leaves net.
-// It walks GrossBeforeFee in big.Int, the shared helper's type.
 func feeGrossUp(net *uint256.Int, feeBps int64) *uint256.Int {
 	if feeBps == 0 || net == nil || net.IsZero() {
 		return new(uint256.Int)
 	}
-	netBig := u256.ToBig(net)
-	gross := uniswapv4.GrossBeforeFee(netBig, big.NewInt(feeBps), big.NewInt(bps))
-	return u256.FromBig(gross.Sub(gross, netBig))
+	gross := uniswapv4.GrossBeforeFee(net, uint256.NewInt(uint64(feeBps)), uBps)
+	return gross.Sub(gross, net)
 }
 
 // Delegate rather than rely on promotion: Hook embeds both the uniswapv4.Hook

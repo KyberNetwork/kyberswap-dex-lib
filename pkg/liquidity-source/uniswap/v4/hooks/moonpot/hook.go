@@ -29,7 +29,6 @@ package moonpot
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -75,13 +74,13 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	key := uniswapv4.PoolKey{
 		Currency0:   currency(p.Tokens[0].Address, staticExtra.IsNative[0]),
 		Currency1:   currency(p.Tokens[1].Address, staticExtra.IsNative[1]),
-		Fee:         big.NewInt(int64(staticExtra.Fee)),
-		TickSpacing: big.NewInt(int64(staticExtra.TickSpacing)),
+		Fee:         staticExtra.Fee,
+		TickSpacing: staticExtra.TickSpacing,
 		Hooks:       param.HookAddress,
 	}
 
 	var (
-		feeBps, sellLimit *big.Int
+		feeBps, sellLimit *uint256.Int
 		tokenIsCurrency0  bool
 	)
 	target := param.HookAddress.Hex()
@@ -105,7 +104,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		Tracked:          true,
 		FeeBps:           feeBps.Uint64(),
 		TokenIsCurrency0: tokenIsCurrency0,
-		SellLimit:        uint256.MustFromBig(sellLimit),
+		SellLimit:        sellLimit,
 	}
 	return json.Marshal(h.Extra)
 }

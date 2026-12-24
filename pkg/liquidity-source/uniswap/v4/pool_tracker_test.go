@@ -143,7 +143,7 @@ func TestPoolTracker_GetTickFromStateView(t *testing.T) {
 			if live[i].LiquidityNet.Sign() == 0 {
 				continue
 			}
-			tick.LiquidityGross, tick.LiquidityNet = uint256.MustFromBig(live[i].LiquidityGross), int256.MustFromBig(live[i].LiquidityNet)
+			tick.LiquidityGross, tick.LiquidityNet = live[i].LiquidityGross, live[i].LiquidityNet
 		}
 		wantTicks = append(wantTicks, tick)
 	}

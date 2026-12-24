@@ -31,6 +31,7 @@ import (
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
@@ -148,7 +149,7 @@ func (t *PoolTracker) fetchOnchainState(
 			continue
 		}
 		if result.FewReserves == nil {
-			result.FewReserves = make([]*big.Int, len(p.Tokens))
+			result.FewReserves = make([]*uint256.Int, len(p.Tokens))
 		}
 		rpcRequests.AddCall(&ethrpc.Call{
 			ABI:    abi.Erc20ABI,
@@ -279,7 +280,7 @@ func markActivity(hook Hook, hookParam *HookParam, p *entity.Pool) {
 func (t *PoolTracker) resolveHookState(
 	ctx context.Context, hook Hook, hookParam *HookParam, result *FetchRPCResult, ticks []Tick,
 ) error {
-	reserve0, reserve1 := EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
+	reserve0, reserve1 := EstimateReservesFromTicks(result.Slot0.SqrtPriceX96.ToBig(), ticks)
 	hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
 
 	if extraBytes, err := json.Marshal(result.ToExtra(ticks)); err == nil {
@@ -314,9 +315,12 @@ func rescaleNativeReserves(chainID valueobject.ChainID, p *entity.Pool) entity.P
 	}
 	for i, isNative := range staticExtra.IsNative {
 		if isNative && i < len(reserves) {
-			amount, ok := new(big.Int).SetString(reserves[i], 10)
-			if ok {
-				reserves[i] = valueobject.WrapNativeAmount(chainID, amount).String()
+			amount, err := big256.NewUint256(reserves[i])
+			if err == nil {
+				if chainID == valueobject.ChainIDArc {
+					amount.Div(amount, arcNativeScale)
+				}
+				reserves[i] = amount.Dec()
 			}
 		}
 	}
@@ -476,7 +480,7 @@ func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, para
 		}).Error("failed to fetch data from RPC")
 		return entity.Pool{}, 0, err
 	}
-	if rpcData.Liquidity.Cmp(snap.liquidity) != 0 || rpcData.Slot0.Tick.Int64() != int64(snap.tick) {
+	if rpcData.Liquidity.Cmp(snap.liquidity) != 0 || int(*rpcData.Slot0.Tick) != snap.tick {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on liquidity or tick",
 			p.Address, snap.block)
 	}
@@ -643,10 +647,10 @@ func (t *PoolTracker) getPoolTicks(ctx context.Context, poolAddress string) ([]t
 }
 
 type stateViewTick struct {
-	LiquidityGross        *big.Int
-	LiquidityNet          *big.Int
-	FeeGrowthOutside0X128 *big.Int
-	FeeGrowthOutside1X128 *big.Int
+	LiquidityGross        *uint256.Int
+	LiquidityNet          *int256.Int
+	FeeGrowthOutside0X128 *uint256.Int
+	FeeGrowthOutside1X128 *uint256.Int
 }
 
 func (t *PoolTracker) getPoolTicksFromStateView(
@@ -702,7 +706,7 @@ func (t *PoolTracker) getPoolTicksFromStateView(
 			ABI:    stateViewABI,
 			Target: t.config.StateViewAddress,
 			Method: "getTickInfo",
-			Params: []any{common.HexToHash(p.Address), big.NewInt(tickIdx)},
+			Params: []any{common.HexToHash(p.Address), int32(tickIdx)},
 		}, []any{&stateViewTicks[i]})
 	}
 
@@ -742,7 +746,7 @@ func (t *PoolTracker) getPoolTicksFromStateView(
 		combined = append(combined, ticklens.TickResp{
 			TickIdx:        strconv.FormatInt(tIdx, 10),
 			LiquidityGross: tick.LiquidityGross.String(),
-			LiquidityNet:   tick.LiquidityNet.String(),
+			LiquidityNet:   tick.LiquidityNet.Dec(),
 		})
 	}
 
@@ -1084,7 +1088,7 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 			ABI:    stateViewABI,
 			Target: t.config.StateViewAddress,
 			Method: "getTickLiquidity",
-			Params: []any{stringToBytes32(addr), big.NewInt(int64(tick))},
+			Params: []any{stringToBytes32(addr), int32(tick)},
 		}, []any{&tickResponses[id]})
 	}
 
@@ -1119,8 +1123,8 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 	for id, tickResponse := range tickResponses {
 		result[id] = tickspkg.Tick{
 			TickIdx:        ticks[id],
-			LiquidityGross: uint256.MustFromBig(tickResponse.LiquidityGross),
-			LiquidityNet:   int256.MustFromBig(tickResponse.LiquidityNet),
+			LiquidityGross: tickResponse.LiquidityGross,
+			LiquidityNet:   tickResponse.LiquidityNet,
 		}
 	}
 

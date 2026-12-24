@@ -2,23 +2,21 @@ package uniswaplo
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	// static extra fields
 	token0 string
@@ -51,7 +49,7 @@ var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	var numTokens = len(entityPool.Tokens)
 	var tokens = make([]string, numTokens)
-	var reserves = make([]*big.Int, numTokens)
+	var reserves = make([]uint256.Int, numTokens)
 	if numTokens != 2 {
 		return nil, fmt.Errorf("pool's number of tokens should equal 2")
 	}
@@ -83,7 +81,11 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 			tokens[i] = entityPool.Tokens[i].Address
 		}
 
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
+		if r := entityPool.Reserves[i]; r != "" {
+			if err := reserves[i].SetFromDecimal(r); err != nil {
+				return nil, fmt.Errorf("reserve %d %q: %w", i, r, err)
+			}
+		}
 	}
 
 	var extra Extra
@@ -103,16 +105,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     strings.ToLower(entityPool.Address),
-			SwapFee:     integer.Zero(),
 			Exchange:    entityPool.Exchange,
 			Type:        entityPool.Type,
 			Tokens:      tokens,
 			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-			// Checked:    false,
-		},
+		}},
 		token0:                  tokens[0],
 		token1:                  tokens[1],
 		isNativeToken0:          isNativeToken0,
@@ -126,7 +126,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) GetAllAmountInToTake(tokenIn string) ([]*big.Int, error) {
+func (p *PoolSimulator) GetAllAmountInToTake(tokenIn string) ([]*uint256.Int, error) {
 	swapSide := p.getSwapSide(tokenIn)
 	if swapSide == SwapSideUnknown {
 		return nil, ErrTokenInNotSupported
@@ -137,9 +137,9 @@ func (p *PoolSimulator) GetAllAmountInToTake(tokenIn string) ([]*big.Int, error)
 		return nil, ErrNoOrderAvailable
 	}
 
-	results := make([]*big.Int, 0, len(orders))
+	results := make([]*uint256.Int, 0, len(orders))
 	for _, order := range orders {
-		results = append(results, order.Outputs[0].StartAmount.ToBig())
+		results = append(results, order.Outputs[0].StartAmount.Clone())
 	}
 
 	return results, nil
@@ -259,10 +259,13 @@ func (p *PoolSimulator) estimateGasForExecutor(numberOfFilledOrders int) int64 {
 	return int64(BaseGas) + int64(numberOfFilledOrders)*int64(GasPerOrderExecutor)
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// CloneState returns nil: the orders are not cloneable.
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for LO1inch pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for LO1inch pool, wrong swapInfo type")
 		return
 	}
 
@@ -337,3 +340,5 @@ func (p *PoolSimulator) getOrdersBySwapSide(swapSide SwapSide) []*DutchOrder {
 
 	return p.takeToken1Orders
 }
+
+var _ pool.IPoolSim = (*PoolSimulator)(nil)

@@ -1,8 +1,6 @@
 package dualpool
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 )
 
@@ -37,20 +35,20 @@ type SwapInfo struct {
 }
 
 type distributionEntry struct {
-	TickLower *big.Int
-	TickUpper *big.Int
+	TickLower int32
+	TickUpper int32
 	WeightBps uint16
 }
 
 // multi-output ABI results unpack into one struct whose fields are the output names
 type effectiveLiquidityResp struct {
-	Token0 *big.Int
-	Token1 *big.Int
+	Token0 *uint256.Int
+	Token1 *uint256.Int
 }
 
 type slot0Resp struct {
-	SqrtPriceX96 *big.Int
-	Tick         *big.Int
-	ProtocolFee  *big.Int
-	LpFee        *big.Int
+	SqrtPriceX96 *uint256.Int
+	Tick         int32
+	ProtocolFee  uint32
+	LpFee        uint32
 }

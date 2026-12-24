@@ -70,7 +70,7 @@ func trackDirect(ctx context.Context, param *uniswapv4.HookParam) (json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(common.BigToHash(id).Hex(), p.Address) {
+	if !strings.EqualFold(common.Hash(id.Bytes32()).Hex(), p.Address) {
 		return nil, ErrNotAVenue
 	}
 	tr := &Tracker{Cfg: cfg, Hook: hook, PoolManager: l.PM, NavGuard: l.NavGuard, Registry: l.Registry,

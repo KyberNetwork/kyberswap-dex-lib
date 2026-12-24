@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -57,12 +58,12 @@ func TestResolveHookState_TrackSeesFreshPoolState(t *testing.T) {
 	require.NoError(t, err)
 	p := &entity.Pool{Address: "0xpool", Extra: string(staleExtra)}
 
-	freshSqrtPrice, _ := new(big.Int).SetString("79267784519130042428790663799", 10) // price +0.1%
+	freshSqrtPrice := uint256.MustFromDecimal("79267784519130042428790663799") // price +0.1%
 	freshTicks := ticks(2e18)
 	result := &FetchRPCResult{
-		Liquidity:   big.NewInt(2e18),
+		Liquidity:   uint256.NewInt(2e18),
 		TickSpacing: 60,
-		Slot0:       Slot0Data{SqrtPriceX96: freshSqrtPrice, Tick: big.NewInt(9)},
+		Slot0:       Slot0Data{SqrtPriceX96: freshSqrtPrice, Tick: lo.ToPtr(int32(9))},
 	}
 
 	hook := &extraSpyHook{BaseHook: &BaseHook{}}
@@ -99,8 +100,8 @@ func (h reservesFromExtraHook) GetReserves(_ context.Context, param *HookParam) 
 func TestResolveHookState_GetReservesSeesTrackOutput(t *testing.T) {
 	tracker := &PoolTracker{config: &Config{}}
 	hookParam := &HookParam{Cfg: tracker.config, Pool: &entity.Pool{Address: "0xpool"}}
-	result := &FetchRPCResult{Liquidity: big.NewInt(0), TickSpacing: 60,
-		Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1 << 62), Tick: big.NewInt(0)}}
+	result := &FetchRPCResult{Liquidity: uint256.NewInt(0), TickSpacing: 60,
+		Slot0: Slot0Data{SqrtPriceX96: uint256.NewInt(1 << 62), Tick: new(int32)}}
 
 	require.NoError(t, tracker.resolveHookState(context.Background(),
 		reservesFromExtraHook{&BaseHook{}}, hookParam, result, nil))
@@ -112,9 +113,9 @@ func TestResolveHookState_GetReservesSeesTrackOutput(t *testing.T) {
 // every hook's carried state would silently reset on each refresh.
 func TestFetchRPCResult_ToExtra_CarriesHookExtra(t *testing.T) {
 	result := &FetchRPCResult{
-		Liquidity:   big.NewInt(7),
+		Liquidity:   uint256.NewInt(7),
 		TickSpacing: 60,
-		Slot0:       Slot0Data{SqrtPriceX96: big.NewInt(11), Tick: big.NewInt(-3)},
+		Slot0:       Slot0Data{SqrtPriceX96: uint256.NewInt(11), Tick: lo.ToPtr(int32(-3))},
 		HookExtra:   json.RawMessage(`{"model":1}`),
 	}
 	ticks := []Tick{{Index: -60, LiquidityGross: uint256.NewInt(7), LiquidityNet: int256.NewInt(7)}}

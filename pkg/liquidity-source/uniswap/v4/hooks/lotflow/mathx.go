@@ -1,102 +1,166 @@
 package lotflow
 
 import (
-	"math/big"
-
+	"github.com/KyberNetwork/int256"
+	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 	"github.com/holiman/uint256"
 
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-// Exact integer helpers. Everything on the arithmetic path is math/big so that every Solidity
-// mulDiv/floor/ceil is reproduced bit for bit; tick math goes through dex-lib's uniswap v3 TickMath.
+// Exact integer helpers. Every Solidity mulDiv/floor/ceil is reproduced bit for bit (mulDiv keeps the
+// 512-bit product); tick math goes through dex-lib's uniswap v3 TickMath. A result that leaves uint256
+// or a zero divisor panics, which the hook's entry points recover as ErrNumeric.
 
 var (
-	bigBps  = big.NewInt(10_000)
-	bigE18  = new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	bigE36  = new(big.Int).Exp(big.NewInt(10), big.NewInt(36), nil)
-	bigQ96  = new(big.Int).Lsh(big.NewInt(1), 96)
-	bigQ128 = new(big.Int).Lsh(big.NewInt(1), 128)
-	bigQ192 = new(big.Int).Lsh(big.NewInt(1), 192)
-	maxU128 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+	bigBps  = uint256.NewInt(10_000)
+	bigE18  = big256.BONE
+	bigE36  = new(uint256.Int).Mul(big256.BONE, big256.BONE)
+	bigQ64  = new(uint256.Int).Lsh(big256.U1, 64)
+	bigQ96  = new(uint256.Int).Lsh(big256.U1, 96)
+	bigQ128 = new(uint256.Int).Lsh(big256.U1, 128)
+	bigQ192 = new(uint256.Int).Lsh(big256.U1, 192)
+	maxU128 = new(uint256.Int).SubUint64(bigQ128, 1)
 
-	MinSqrtPrice = uniswapv3.MinSqrtRatioU256.ToBig()
-	MaxSqrtPrice = uniswapv3.MaxSqrtRatioU256P1.ToBig() // TickMath.MAX_SQRT_PRICE (exclusive bound)
+	MinSqrtPrice = uniswapv3.MinSqrtRatioU256
+	MaxSqrtPrice = uniswapv3.MaxSqrtRatioU256P1 // TickMath.MAX_SQRT_PRICE (exclusive bound)
 )
 
-func pow10(n int) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil) }
-
-// mulDiv = floor(a*b/d).
-func mulDiv(a, b, d *big.Int) *big.Int {
-	z := new(big.Int).Mul(a, b)
-	return z.Quo(z, d)
+func check(bad bool) {
+	if bad {
+		panic("lotflow: uint256 overflow or division by zero")
+	}
 }
 
-// mulDivUp = ceil(a*b/d) for non-negative operands.
-func mulDivUp(a, b, d *big.Int) *big.Int { return divUp(new(big.Int).Mul(a, b), d) }
+func add(a, b *uint256.Int) *uint256.Int {
+	z, overflow := new(uint256.Int).AddOverflow(a, b)
+	check(overflow)
+	return z
+}
 
-// divUp = ceil(a/d) for non-negative operands.
-func divUp(a, d *big.Int) *big.Int {
-	q, r := new(big.Int).QuoRem(a, d, new(big.Int))
-	if r.Sign() != 0 {
-		q.Add(q, big.NewInt(1))
+// sub = a - b where the result must not be negative.
+func sub(a, b *uint256.Int) *uint256.Int {
+	z, underflow := new(uint256.Int).SubOverflow(a, b)
+	check(underflow)
+	return z
+}
+
+func mul(a, b *uint256.Int) *uint256.Int {
+	z, overflow := new(uint256.Int).MulOverflow(a, b)
+	check(overflow)
+	return z
+}
+
+func absDiff(a, b *uint256.Int) *uint256.Int {
+	z := new(uint256.Int)
+	if a.Lt(b) {
+		a, b = b, a
+	}
+	return z.Sub(a, b)
+}
+
+// pow10 = 10^n; 1 for n <= 0.
+func pow10(n int) *uint256.Int {
+	check(n > 77)
+	return new(uint256.Int).Exp(big256.U10, uint256.NewInt(uint64(max(n, 0))))
+}
+
+// mulDiv = floor(a*b/d).
+func mulDiv(a, b, d *uint256.Int) *uint256.Int {
+	z, overflow := new(uint256.Int).MulDivOverflow(a, b, d)
+	check(overflow || d.IsZero())
+	return z
+}
+
+// mulDivUp = ceil(a*b/d).
+func mulDivUp(a, b, d *uint256.Int) *uint256.Int {
+	z := new(uint256.Int)
+	check(d.IsZero() || v3Utils.MulDivRoundingUpV2(a, b, d, z) != nil)
+	return z
+}
+
+// divUp = ceil(a/d).
+func divUp(a, d *uint256.Int) *uint256.Int {
+	check(d.IsZero())
+	q, r := new(uint256.Int).DivMod(a, d, new(uint256.Int))
+	if !r.IsZero() {
+		q.AddUint64(q, 1)
 	}
 	return q
 }
 
 // bpsUp = floor(x*(1e4+bps)/1e4); bpsDown = floor(x*(1e4-bps)/1e4).
-func bpsUp(x *big.Int, bps uint64) *big.Int {
-	return mulDiv(x, new(big.Int).Add(bigBps, new(big.Int).SetUint64(bps)), bigBps)
+func bpsUp(x *uint256.Int, bps uint64) *uint256.Int {
+	return mulDiv(x, add(bigBps, uint256.NewInt(bps)), bigBps)
 }
 
-func bpsDown(x *big.Int, bps uint64) *big.Int {
-	return mulDiv(x, new(big.Int).Sub(bigBps, new(big.Int).SetUint64(bps)), bigBps)
+func bpsDown(x *uint256.Int, bps uint64) *uint256.Int {
+	return mulDiv(x, sub(bigBps, uint256.NewInt(bps)), bigBps)
+}
+
+// sqrtRatio = floor(sqrt(floor(a*2^192/d))). The ratio itself can reach 2^312 (a = 1e36, d = 1).
+func sqrtRatio(a, d *uint256.Int) *uint256.Int {
+	check(d.IsZero())
+	q, overflow := new(uint256.Int).MulDivOverflow(a, bigQ192, d)
+	if !overflow {
+		return q.Sqrt(q)
+	}
+	// Newton from above the root; floor(floor(N/x)/d) = floor(N/(x*d))
+	x := new(uint256.Int).Lsh(big256.U1, uint(a.BitLen()+192-d.BitLen())/2+1)
+	for {
+		y := mulDiv(a, bigQ192, x)
+		y.Div(y, d).Add(y, x).Rsh(y, 1)
+		if !y.Lt(x) {
+			return x
+		}
+		x = y
+	}
 }
 
 // SqrtPriceAtTick is TickMath.getSqrtPriceAtTick.
-func SqrtPriceAtTick(tick int) (*big.Int, error) {
+func SqrtPriceAtTick(tick int) (*uint256.Int, error) {
 	var r uint256.Int
 	if err := uniswapv3.GetSqrtRatioAtTick(tick, &r); err != nil {
 		return nil, err
 	}
-	return r.ToBig(), nil
+	return &r, nil
 }
 
 // TickAtSqrtPrice is TickMath.getTickAtSqrtPrice.
-func TickAtSqrtPrice(sqrtP *big.Int) (int, error) {
-	u, overflow := uint256.FromBig(sqrtP)
-	if overflow {
-		return 0, ErrLiquidityCast
-	}
-	return uniswapv3.GetTickAtSqrtRatio(u)
+func TickAtSqrtPrice(sqrtP *uint256.Int) (int, error) {
+	return uniswapv3.GetTickAtSqrtRatio(sqrtP)
 }
 
 // amount0Delta / amount1Delta are SqrtPriceMath.getAmount0Delta / getAmount1Delta (unsigned form).
-func amount0Delta(sa, sb, liq *big.Int, roundUp bool) *big.Int {
-	if sa.Cmp(sb) > 0 {
+// liq is a uint128, so liq<<96 fits.
+func amount0Delta(sa, sb, liq *uint256.Int, roundUp bool) *uint256.Int {
+	if sa.Gt(sb) {
 		sa, sb = sb, sa
 	}
-	n1 := new(big.Int).Lsh(liq, 96)
-	n2 := new(big.Int).Sub(sb, sa)
+	n1 := new(uint256.Int).Lsh(liq, 96)
+	n2 := new(uint256.Int).Sub(sb, sa)
 	if roundUp {
 		return divUp(mulDivUp(n1, n2, sb), sa)
 	}
-	return new(big.Int).Quo(mulDiv(n1, n2, sb), sa)
+	q := mulDiv(n1, n2, sb)
+	check(sa.IsZero())
+	return q.Div(q, sa)
 }
 
-func amount1Delta(sa, sb, liq *big.Int, roundUp bool) *big.Int {
-	if sa.Cmp(sb) > 0 {
+func amount1Delta(sa, sb, liq *uint256.Int, roundUp bool) *uint256.Int {
+	if sa.Gt(sb) {
 		sa, sb = sb, sa
 	}
 	if roundUp {
-		return mulDivUp(liq, new(big.Int).Sub(sb, sa), bigQ96)
+		return mulDivUp(liq, new(uint256.Int).Sub(sb, sa), bigQ96)
 	}
-	return mulDiv(liq, new(big.Int).Sub(sb, sa), bigQ96)
+	return mulDiv(liq, new(uint256.Int).Sub(sb, sa), bigQ96)
 }
 
 // positionAmounts is v4 Pool.modifyLiquidity's amount calculation for a position [lower, upper]
 // with |liquidityDelta| = liq at (sqrtP, tick): rounded up when adding, down when removing.
-func positionAmounts(sqrtP *big.Int, tick, lower, upper int, liq *big.Int, add bool) (amt0, amt1 *big.Int,
+func positionAmounts(sqrtP *uint256.Int, tick, lower, upper int, liq *uint256.Int, add bool) (amt0, amt1 *uint256.Int,
 	err error) {
 	sl, err := SqrtPriceAtTick(lower)
 	if err != nil {
@@ -108,10 +172,16 @@ func positionAmounts(sqrtP *big.Int, tick, lower, upper int, liq *big.Int, add b
 	}
 	switch {
 	case tick < lower:
-		return amount0Delta(sl, su, liq, add), new(big.Int), nil
+		return amount0Delta(sl, su, liq, add), new(uint256.Int), nil
 	case tick < upper:
 		return amount0Delta(sqrtP, su, liq, add), amount1Delta(sl, sqrtP, liq, add), nil
 	default:
-		return new(big.Int), amount1Delta(sl, su, liq, add), nil
+		return new(uint256.Int), amount1Delta(sl, su, liq, add), nil
 	}
 }
+
+// signedOf reads a uint256 holding a two's-complement int256.
+func signedOf(x *uint256.Int) *int256.Int { return (*int256.Int)(x) }
+
+// unsignedOf is the two's-complement word of an int256.
+func unsignedOf(x *int256.Int) *uint256.Int { return (*uint256.Int)(x) }

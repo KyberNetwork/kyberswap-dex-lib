@@ -25,22 +25,24 @@ var stateABI = mustABI(`[
  {"type":"function","name":"token1","inputs":[],"outputs":[{"type":"address"}]}
 ]`)
 
-func addSlot(slot common.Hash, n int64) common.Hash {
-	return common.BigToHash(new(big.Int).Add(slot.Big(), big.NewInt(n)))
+func addSlot(slot common.Hash, n uint64) common.Hash {
+	v := new(uint256.Int).SetBytes32(slot[:])
+	return v.AddUint64(v, n).Bytes32()
 }
-func mappingSlot(index *big.Int, slot common.Hash) common.Hash {
-	x := new(big.Int).Set(index)
-	if x.Sign() < 0 {
-		x.Add(x, new(big.Int).Lsh(big.NewInt(1), 256))
-	}
-	return crypto.Keccak256Hash(common.LeftPadBytes(x.Bytes(), 32), slot[:])
+func mappingSlot(key, slot common.Hash) common.Hash {
+	return crypto.Keccak256Hash(key[:], slot[:])
 }
-func signed(n *big.Int, bits uint) *big.Int {
-	out := new(big.Int).And(n, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bits), big.NewInt(1)))
-	if out.Bit(int(bits-1)) != 0 {
-		out.Sub(out, new(big.Int).Lsh(big.NewInt(1), bits))
-	}
-	return out
+
+// intKey is a signed mapping key, sign-extended to 32 bytes.
+func intKey(v int) common.Hash {
+	var key int256.Int
+	key.SetInt64(int64(v))
+	return (*uint256.Int)(&key).Bytes32()
+}
+
+// signed reads the low bits (a whole number of bytes) of x as a two's complement number.
+func signed(x *uint256.Int, bits uint) *int256.Int {
+	return (*int256.Int)(new(uint256.Int).ExtendSign(x, uint256.NewInt(uint64(bits/8-1))))
 }
 func (t *PoolTracker) loadSlots(ctx context.Context, slots []common.Hash, block *big.Int) ([]common.Hash, error) {
 	var out []common.Hash
@@ -57,7 +59,7 @@ func poolEntity(id string, key poolKey, block *big.Int, extra v3.Extra, fee uint
 	if err != nil {
 		return entity.Pool{}, err
 	}
-	static, err := json.Marshal(v4.StaticExtra{Fee: uint32(key.Fee.Uint64()), TickSpacing: int32(key.TickSpacing.Int64()), HooksAddress: key.Hooks, IsNative: [2]bool{key.Currency0 == (common.Address{}), key.Currency1 == (common.Address{})}})
+	static, err := json.Marshal(v4.StaticExtra{Fee: key.Fee, TickSpacing: key.TickSpacing, HooksAddress: key.Hooks, IsNative: [2]bool{key.Currency0 == (common.Address{}), key.Currency1 == (common.Address{})}})
 	if err != nil {
 		return entity.Pool{}, err
 	}
@@ -72,49 +74,46 @@ func (t *PoolTracker) trackV4(ctx context.Context, key poolKey, block *big.Int) 
 	if err != nil {
 		return entity.Pool{}, protocol, err
 	}
-	if key.Hooks != common.HexToAddress(NativeHook) || key.Fee.Uint64() != 0x800000 || key.TickSpacing.Int64() != 200 || key.Currency0 == (common.Address{}) {
+	if key.Hooks != common.HexToAddress(NativeHook) || key.Fee != 0x800000 || key.TickSpacing != 200 || key.Currency0 == (common.Address{}) {
 		return entity.Pool{}, protocol, ErrState
 	}
-	root := mappingSlot(common.HexToHash(id).Big(), common.BigToHash(big.NewInt(6)))
+	root := mappingSlot(common.HexToHash(id), intKey(6))
 	words, err := t.loadSlots(ctx, []common.Hash{root, addSlot(root, 3)}, block)
 	if err != nil {
 		return entity.Pool{}, protocol, err
 	}
-	slot := words[0].Big()
-	mask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 160), big.NewInt(1))
-	price := new(big.Int).And(slot, mask)
-	tick := signed(new(big.Int).Rsh(slot, 160), 24)
-	packed := new(big.Int).Rsh(slot, 184).Uint64() & 0xffffff
+	slot := new(uint256.Int).SetBytes32(words[0][:])
+	price := new(uint256.Int).SetBytes(words[0][12:]) // low 160 bits
+	tick := signed(new(uint256.Int).Rsh(slot, 160), 24)
+	packed := new(uint256.Int).Rsh(slot, 184).Uint64() & 0xffffff
 	protocol = [2]uint32{uint32(packed & 4095), uint32(packed >> 12)}
-	liquidity := new(big.Int).And(words[1].Big(), new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1)))
-	if price.Sign() == 0 || liquidity.Sign() == 0 || protocol[0] > 1000 || protocol[1] > 1000 {
+	liquidity := new(uint256.Int).SetBytes(words[1][16:])
+	if price.IsZero() || liquidity.IsZero() || protocol[0] > 1000 || protocol[1] > 1000 {
 		return entity.Pool{}, protocol, ErrState
 	}
 	// The native hook pins one full-range position.
 	indices := []int{-887200, 887200}
 	slots := make([]common.Hash, len(indices))
 	for i, ix := range indices {
-		slots[i] = mappingSlot(big.NewInt(int64(ix)), addSlot(root, 4))
+		slots[i] = mappingSlot(intKey(ix), addSlot(root, 4))
 	}
 	ticks, err := t.loadSlots(ctx, slots, block)
 	if err != nil {
 		return entity.Pool{}, protocol, err
 	}
 	tickInt := int(tick.Int64())
-	extra := v3.Extra{Liquidity: uint256.MustFromBig(liquidity), SqrtPriceX96: uint256.MustFromBig(price), Tick: &tickInt,
-		TickSpacing: key.TickSpacing.Uint64()}
-	mask128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+	extra := v3.Extra{Liquidity: liquidity, SqrtPriceX96: price, Tick: &tickInt,
+		TickSpacing: uint64(key.TickSpacing)}
 	for i, w := range ticks {
-		x := w.Big()
-		gross := new(big.Int).And(x, mask128)
-		net := signed(new(big.Int).Rsh(x, 128), 128)
-		if gross.Sign() == 0 {
+		gross := new(uint256.Int).SetBytes(w[16:])
+		net := signed(new(uint256.Int).SetBytes(w[:16]), 128)
+		if gross.IsZero() {
 			return entity.Pool{}, protocol, ErrState
 		}
-		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: uint256.MustFromBig(gross),
-			LiquidityNet: int256.MustFromBig(net)})
+		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: gross, LiquidityNet: net})
 	}
-	if extra.Ticks[0].LiquidityNet.ToBig().Cmp(liquidity) != 0 || new(big.Int).Neg(extra.Ticks[1].LiquidityNet.ToBig()).Cmp(liquidity) != 0 ||
+	if !(*uint256.Int)(extra.Ticks[0].LiquidityNet).Eq(liquidity) ||
+		!new(uint256.Int).Neg((*uint256.Int)(extra.Ticks[1].LiquidityNet)).Eq(liquidity) ||
 		!extra.Ticks[0].LiquidityGross.Eq(extra.Liquidity) || !extra.Ticks[1].LiquidityGross.Eq(extra.Liquidity) {
 		return entity.Pool{}, protocol, ErrState
 	}
@@ -126,7 +125,7 @@ func (t *PoolTracker) trackV4(ctx context.Context, key poolKey, block *big.Int) 
 func (t *PoolTracker) canonical(ctx context.Context, token string, c CurveRPC, block *big.Int) (entity.Pool, [2]uint32, error) {
 	var wrapped struct{ Key poolKey }
 	var id common.Hash
-	if c.Pool == (common.Address{}) || c.PositionTokenId == nil || c.PositionTokenId.Sign() == 0 {
+	if c.Pool == (common.Address{}) || c.PositionTokenId == nil || c.PositionTokenId.IsZero() {
 		return entity.Pool{}, [2]uint32{}, ErrState
 	}
 	_, err := t.rpc.NewRequest().SetContext(ctx).SetBlockNumber(block).
@@ -147,7 +146,8 @@ func (t *PoolTracker) canonical(ctx context.Context, token string, c CurveRPC, b
 }
 
 type v3Slot struct {
-	SqrtPriceX96, Tick                                                   *big.Int
+	SqrtPriceX96                                                         *uint256.Int
+	Tick                                                                 int32
 	ObservationIndex, ObservationCardinality, ObservationCardinalityNext uint16
 	FeeProtocol                                                          uint8
 	Unlocked                                                             bool

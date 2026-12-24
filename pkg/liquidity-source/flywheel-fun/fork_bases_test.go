@@ -77,7 +77,7 @@ func forkBaseEntity(id string, key poolKey, block *big.Int, extra v3.Extra, fee 
 		p.Type = v3.DexTypeUniswapV3
 		p.Exchange = p.Type
 	} else {
-		b, e := json.Marshal(v4.StaticExtra{Fee: uint32(key.Fee.Uint64()), TickSpacing: int32(key.TickSpacing.Int64()), HooksAddress: key.Hooks, IsNative: [2]bool{key.Currency0 == (common.Address{}), key.Currency1 == (common.Address{})}})
+		b, e := json.Marshal(v4.StaticExtra{Fee: key.Fee, TickSpacing: key.TickSpacing, HooksAddress: key.Hooks, IsNative: [2]bool{key.Currency0 == (common.Address{}), key.Currency1 == (common.Address{})}})
 		if e != nil {
 			return p, e
 		}
@@ -91,13 +91,13 @@ func (t *PoolTracker) forkTrackV4(ctx context.Context, h forkBaseHop, block *big
 		return entity.Pool{}, h, err
 	}
 	if canonical {
-		if h.Key.Hooks != common.HexToAddress(NativeHook) || h.Key.Fee.Uint64() != 0x800000 || h.Key.TickSpacing.Int64() != 200 || h.Key.Currency0 == (common.Address{}) {
+		if h.Key.Hooks != common.HexToAddress(NativeHook) || uint64(h.Key.Fee) != 0x800000 || int64(h.Key.TickSpacing) != 200 || h.Key.Currency0 == (common.Address{}) {
 			return entity.Pool{}, h, ErrState
 		}
-	} else if h.Key.Hooks != (common.Address{}) || h.Key.Fee.Uint64() >= 1_000_000 {
+	} else if h.Key.Hooks != (common.Address{}) || uint64(h.Key.Fee) >= 1_000_000 {
 		return entity.Pool{}, h, ErrUnsupported
 	}
-	root := mappingSlot(common.HexToHash(id).Big(), common.BigToHash(big.NewInt(6)))
+	root := mappingSlot(common.HexToHash(id), intKey(6))
 	words, err := t.loadSlots(ctx, []common.Hash{root, addSlot(root, 3)}, block)
 	if err != nil {
 		return entity.Pool{}, h, err
@@ -105,24 +105,24 @@ func (t *PoolTracker) forkTrackV4(ctx context.Context, h forkBaseHop, block *big
 	slot := words[0].Big()
 	mask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 160), big.NewInt(1))
 	price := new(big.Int).And(slot, mask)
-	tick := signed(new(big.Int).Rsh(slot, 160), 24)
+	tick := signedBig(new(big.Int).Rsh(slot, 160), 24)
 	packed := new(big.Int).Rsh(slot, 184).Uint64() & 0xffffff
 	lp := uint32(new(big.Int).Rsh(slot, 208).Uint64() & 0xffffff)
 	h.Protocol = [2]uint32{uint32(packed & 4095), uint32(packed >> 12)}
 	h.LPFee = lp
 	liquidity := new(big.Int).And(words[1].Big(), new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1)))
-	if price.Sign() == 0 || liquidity.Sign() == 0 || h.Protocol[0] > 1000 || h.Protocol[1] > 1000 || (!canonical && lp != uint32(h.Key.Fee.Uint64())) {
+	if price.Sign() == 0 || liquidity.Sign() == 0 || h.Protocol[0] > 1000 || h.Protocol[1] > 1000 || (!canonical && lp != uint32(uint64(h.Key.Fee))) {
 		return entity.Pool{}, h, ErrState
 	}
 	indices := []int{-887200, 887200}
 	if !canonical {
-		lo, hi, e := wordRange(int(h.Key.TickSpacing.Int64()))
+		lo, hi, e := wordRange(int(int64(h.Key.TickSpacing)))
 		if e != nil {
 			return entity.Pool{}, h, e
 		}
 		slots := make([]common.Hash, hi-lo+1)
 		for w := lo; w <= hi; w++ {
-			slots[w-lo] = mappingSlot(big.NewInt(int64(w)), addSlot(root, 5))
+			slots[w-lo] = mappingSlot(intKey(w), addSlot(root, 5))
 		}
 		bitmaps, e := t.loadSlots(ctx, slots, block)
 		if e != nil {
@@ -133,7 +133,7 @@ func (t *PoolTracker) forkTrackV4(ctx context.Context, h forkBaseHop, block *big
 			bits := b.Big()
 			for bit := range 256 {
 				if bits.Bit(bit) != 0 {
-					ix := ((lo+j)*256 + bit) * int(h.Key.TickSpacing.Int64())
+					ix := ((lo+j)*256 + bit) * int(int64(h.Key.TickSpacing))
 					if ix < -887272 || ix > 887272 {
 						return entity.Pool{}, h, ErrState
 					}
@@ -147,7 +147,7 @@ func (t *PoolTracker) forkTrackV4(ctx context.Context, h forkBaseHop, block *big
 	}
 	slots := make([]common.Hash, len(indices))
 	for i, ix := range indices {
-		slots[i] = mappingSlot(big.NewInt(int64(ix)), addSlot(root, 4))
+		slots[i] = mappingSlot(intKey(ix), addSlot(root, 4))
 	}
 	ticks, err := t.loadSlots(ctx, slots, block)
 	if err != nil {
@@ -155,12 +155,12 @@ func (t *PoolTracker) forkTrackV4(ctx context.Context, h forkBaseHop, block *big
 	}
 	tickInt := int(tick.Int64())
 	extra := v3.Extra{Liquidity: uint256.MustFromBig(liquidity), SqrtPriceX96: uint256.MustFromBig(price), Tick: &tickInt,
-		TickSpacing: h.Key.TickSpacing.Uint64()}
+		TickSpacing: uint64(h.Key.TickSpacing)}
 	mask128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
 	for i, w := range ticks {
 		x := w.Big()
 		gross := new(big.Int).And(x, mask128)
-		net := signed(new(big.Int).Rsh(x, 128), 128)
+		net := signedBig(new(big.Int).Rsh(x, 128), 128)
 		if gross.Sign() == 0 {
 			return entity.Pool{}, h, ErrState
 		}
@@ -243,7 +243,7 @@ func (t *PoolTracker) forkTrackV3(ctx context.Context, h forkBaseHop, block *big
 		end := min(start+100, len(indices))
 		batch := make([]rpc.BatchElem, end-start)
 		for i := start; i < end; i++ {
-			key := mappingSlot(big.NewInt(int64(indices[i])), common.BigToHash(big.NewInt(5)))
+			key := mappingSlot(intKey(indices[i]), intKey(5))
 			batch[i-start] = rpc.BatchElem{Method: "eth_getStorageAt", Args: []any{h.Pool, key, hexutil.EncodeBig(block)}, Result: &ticks[i]}
 		}
 		if err = t.rpc.GetETHClient().Client().BatchCallContext(ctx, batch); err != nil {
@@ -255,23 +255,31 @@ func (t *PoolTracker) forkTrackV3(ctx context.Context, h forkBaseHop, block *big
 			}
 		}
 	}
-	slotTick := int(slot.Tick.Int64())
-	extra := v3.Extra{Liquidity: uint256.MustFromBig(liq), SqrtPriceX96: uint256.MustFromBig(slot.SqrtPriceX96), Tick: &slotTick,
+	slotTick := int(slot.Tick)
+	extra := v3.Extra{Liquidity: uint256.MustFromBig(liq), SqrtPriceX96: slot.SqrtPriceX96, Tick: &slotTick,
 		TickSpacing: spacing.Uint64()}
 	for i, v := range ticks {
 		if len(v) != 32 {
 			return entity.Pool{}, h, ErrState
 		}
 		gross := new(big.Int).SetBytes(v[16:])
-		net := signed(new(big.Int).SetBytes(v[:16]), 128)
+		net := signedBig(new(big.Int).SetBytes(v[:16]), 128)
 		if gross.Sign() == 0 {
 			return entity.Pool{}, h, ErrState
 		}
 		extra.Ticks = append(extra.Ticks, v3.Tick{Index: indices[i], LiquidityGross: uint256.MustFromBig(gross),
 			LiquidityNet: int256.MustFromBig(net)})
 	}
-	h.Key = poolKey{Currency0: a, Currency1: b, Fee: fee, TickSpacing: spacing}
+	h.Key = poolKey{Currency0: a, Currency1: b, Fee: uint32(fee.Uint64()), TickSpacing: int32(spacing.Int64())}
 	h.LPFee = uint32(fee.Uint64())
 	p, err := forkBaseEntity(strings.ToLower(id), h.Key, block, extra, uint32(fee.Uint64()), 3)
 	return p, h, err
+}
+
+func signedBig(n *big.Int, bits uint) *big.Int {
+	out := new(big.Int).And(n, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bits), big.NewInt(1)))
+	if out.Bit(int(bits-1)) != 0 {
+		out.Sub(out, new(big.Int).Lsh(big.NewInt(1), bits))
+	}
+	return out
 }

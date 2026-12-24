@@ -2,7 +2,6 @@ package hooklet
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/goccy/go-json"
@@ -25,9 +24,9 @@ type HookletExtra struct {
 
 type FeeOverrideRPC struct {
 	OverrideZeroToOne bool
-	FeeZeroToOne      *big.Int
+	FeeZeroToOne      *uint256.Int
 	OverrideOneToZero bool
-	FeeOneToZero      *big.Int
+	FeeOneToZero      *uint256.Int
 }
 
 func NewFeeOverrideHooklet(extra uniswapv4.HookExtra) IHooklet {
@@ -60,9 +59,9 @@ func (h *feeOverrideHooklet) Track(ctx context.Context, params HookletParams) (j
 
 	return json.Marshal(&HookletExtra{
 		OverrideZeroToOne: feeOverride.OverrideZeroToOne,
-		FeeZeroToOne:      uint256.MustFromBig(feeOverride.FeeZeroToOne),
+		FeeZeroToOne:      feeOverride.FeeZeroToOne,
 		OverrideOneToZero: feeOverride.OverrideOneToZero,
-		FeeOneToZero:      uint256.MustFromBig(feeOverride.FeeOneToZero),
+		FeeOneToZero:      feeOverride.FeeOneToZero,
 	})
 }
 

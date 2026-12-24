@@ -166,9 +166,9 @@ the live table above predates the re-read). Wall time depends on the RPC; these 
 
 ## Performance
 
-No quote-path optimisation in v1. Each quote runs the hook's swap on `math/big` state (legs over
+No quote-path optimisation in v1. Each quote runs the hook's swap on `uint256` state (legs over
 every constituent, candidate probing, NAV check); #1740 interpolates a 12-point ladder.
-`go test -bench . -benchmem`, go1.26, darwin/arm64 (Apple M4 Max), one run:
+`go test -bench . -benchmem`, go1.26, darwin/arm64 (Apple M4 Max), one run, before the uint256 port:
 
 | | 2 constituents | 5 constituents | WETH basket (3) |
 | --- | --- | --- | --- |

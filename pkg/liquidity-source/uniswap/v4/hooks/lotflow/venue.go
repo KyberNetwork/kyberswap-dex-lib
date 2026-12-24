@@ -2,7 +2,6 @@ package lotflow
 
 import (
 	"fmt"
-	"math/big"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/holiman/uint256"
@@ -33,18 +32,18 @@ type Venue struct {
 	Params       Params
 
 	// SqrtPriceX96 / Tick are the pool's slot0 before the swap (the reposition starts here).
-	SqrtPriceX96 *big.Int
+	SqrtPriceX96 *uint256.Int
 	Tick         int
 	// Standing is the hook's standing position on this venue (nil = none); see standing.go.
 	Standing *StandingPosition
 }
 
-func (v *Venue) toUsd18(usdgRaw *big.Int) *big.Int {
-	return new(big.Int).Mul(usdgRaw, pow10(18-v.UsdgDecimals))
+func (v *Venue) toUsd18(usdgRaw *uint256.Int) *uint256.Int {
+	return mul(usdgRaw, pow10(18-v.UsdgDecimals))
 }
 
-func (v *Venue) fromUsd18(usd18 *big.Int) *big.Int {
-	return new(big.Int).Quo(usd18, pow10(18-v.UsdgDecimals))
+func (v *Venue) fromUsd18(usd18 *uint256.Int) *uint256.Int {
+	return new(uint256.Int).Div(usd18, pow10(18-v.UsdgDecimals))
 }
 
 // ZeroForOne is the venue swap direction of a buy (USDG in) or sell (LOT in).
@@ -52,54 +51,54 @@ func (v *Venue) ZeroForOne(buyLot bool) bool { return buyLot == v.UsdgIs0 }
 
 // BuyInventory is `_quote` on an exact-input buy of `amountIn` raw USDG: the LOT to mint,
 // floor(floor(a*1e12*1e18/nav)*(1e4+sizeBufferBps)/1e4).
-func (v *Venue) BuyInventory(amountIn, nav *big.Int) (*big.Int, error) {
+func (v *Venue) BuyInventory(amountIn, nav *uint256.Int) (*uint256.Int, error) {
 	inv := bpsUp(mulDiv(v.toUsd18(amountIn), bigE18, nav), v.Params.SizeBufferBps)
-	if inv.Sign() == 0 {
+	if inv.IsZero() {
 		return nil, ErrTradeTooSmall
 	}
 	return inv, nil
 }
 
 // BuyPrice18 is the buy edge: the executed constituent cost (raw USDG) per LOT plus buySpreadBps.
-func (v *Venue) BuyPrice18(cost, inventory *big.Int) *big.Int {
+func (v *Venue) BuyPrice18(cost, inventory *uint256.Int) *uint256.Int {
 	return bpsUp(mulDiv(v.toUsd18(cost), bigE18, inventory), v.Params.BuySpreadBps)
 }
 
 // SellPrice18 is the sell edge: NAV less sellSpreadBps.
-func (v *Venue) SellPrice18(nav *big.Int) *big.Int { return bpsDown(nav, v.Params.SellSpreadBps) }
+func (v *Venue) SellPrice18(nav *uint256.Int) *uint256.Int {
+	return bpsDown(nav, v.Params.SellSpreadBps)
+}
 
 // SellInventory is `_quote` on an exact-input sell of `amountIn` LOT wei: the USDG (raw) placed,
 // floor(floor(a*price18/1e18)/1e12*(1e4+sizeBufferBps)/1e4).
-func (v *Venue) SellInventory(amountIn, price18 *big.Int) (*big.Int, error) {
+func (v *Venue) SellInventory(amountIn, price18 *uint256.Int) (*uint256.Int, error) {
 	inv := bpsUp(v.fromUsd18(mulDiv(amountIn, price18, bigE18)), v.Params.SizeBufferBps)
-	if inv.Sign() == 0 {
+	if inv.IsZero() {
 		return nil, ErrTradeTooSmall
 	}
 	return inv, nil
 }
 
 // SqrtPriceForUsd18 is `_sqrtPriceForUsd18`.
-func (v *Venue) SqrtPriceForUsd18(p18 *big.Int) *big.Int {
+func (v *Venue) SqrtPriceForUsd18(p18 *uint256.Int) *uint256.Int {
 	scale := pow10(36 - v.UsdgDecimals)
-	var ratioX192 *big.Int
 	if v.UsdgIs0 {
-		ratioX192 = mulDiv(scale, bigQ192, p18)
-	} else {
-		ratioX192 = mulDiv(p18, bigQ192, scale)
+		return sqrtRatio(scale, p18)
 	}
-	return new(big.Int).Sqrt(ratioX192)
+	return sqrtRatio(p18, scale)
 }
 
 // PoolUsd18 is `_poolUsd18`: USD (1e18) per LOT at venue sqrtPrice s. A sqrtPrice low enough that
 // raw18 floors to zero is FullMath.mulDiv's zero-denominator revert on chain.
-func (v *Venue) PoolUsd18(s *big.Int) (*big.Int, error) {
+func (v *Venue) PoolUsd18(s *uint256.Int) (*uint256.Int, error) {
 	scale := pow10(36 - v.UsdgDecimals)
-	raw18 := mulDiv(s, new(big.Int).Mul(s, bigE18), bigQ192)
+	raw18 := mulDiv(s, mul(s, bigE18), bigQ192)
 	if v.UsdgIs0 {
-		if raw18.Sign() == 0 {
+		if raw18.IsZero() {
 			return nil, ErrMulDivZero
 		}
-		return new(big.Int).Quo(mulDiv(scale, bigE36, raw18), bigE18), nil
+		q := mulDiv(scale, bigE36, raw18)
+		return q.Div(q, bigE18), nil
 	}
 	return mulDiv(raw18, scale, bigE36), nil
 }
@@ -109,20 +108,20 @@ func (v *Venue) PoolUsd18(s *big.Int) (*big.Int, error) {
 type Position struct {
 	Lower, Upper int
 	EdgeTick     int
-	Liquidity    *big.Int
+	Liquidity    *uint256.Int
 	// pool slot0 after the reposition (the zero-amount hook Swap the indexer must skip)
-	SqrtPriceX96 *big.Int
+	SqrtPriceX96 *uint256.Int
 	Tick         int
 	// what adding the position cost the hook, per currency
-	Added0, Added1 *big.Int
-	inventory      *big.Int
+	Added0, Added1 *uint256.Int
+	inventory      *uint256.Int
 	buyLot         bool
 }
 
 // Range is `_range`: the edge tick b, rounded in the hook's favour, and the position
 // [b-width, b] if the user's swap moves the price down, else [b, b+width].
-func (v *Venue) Range(price18 *big.Int, buyLot bool) (lower, upper, edge int, err error) {
-	if price18.Sign() <= 0 {
+func (v *Venue) Range(price18 *uint256.Int, buyLot bool) (lower, upper, edge int, err error) {
+	if price18.IsZero() {
 		return 0, 0, 0, fmt.Errorf("lotflow: zero edge price") // FullMath.mulDiv reverts on chain
 	}
 	t, err := TickAtSqrtPrice(v.SqrtPriceForUsd18(price18))
@@ -146,7 +145,7 @@ func (v *Venue) Range(price18 *big.Int, buyLot bool) (lower, upper, edge int, er
 
 // Place is `_range` + `_reposition` + the JIT add of `_place`. The pool's pre-swap slot0 must be set
 // on the Venue (SqrtPriceX96, Tick).
-func (v *Venue) Place(price18, inventory *big.Int, buyLot bool) (*Position, error) {
+func (v *Venue) Place(price18, inventory *uint256.Int, buyLot bool) (*Position, error) {
 	lower, upper, b, err := v.Range(price18, buyLot)
 	if err != nil {
 		return nil, err
@@ -167,18 +166,18 @@ func (v *Venue) Place(price18, inventory *big.Int, buyLot bool) (*Position, erro
 	if err != nil {
 		return nil, err
 	}
-	var liq *big.Int
-	if v.ZeroForOne(buyLot) {
-		// LiquidityAmounts.getLiquidityForAmount1
-		liq = mulDiv(inventory, bigQ96, new(big.Int).Sub(sb, sa))
-	} else {
-		// LiquidityAmounts.getLiquidityForAmount0
-		liq = mulDiv(inventory, mulDiv(sa, sb, bigQ96), new(big.Int).Sub(sb, sa))
+	// LiquidityAmounts.getLiquidityForAmount1, else getLiquidityForAmount0
+	factor := bigQ96
+	if !v.ZeroForOne(buyLot) {
+		factor = mulDiv(sa, sb, bigQ96)
 	}
-	if liq.Cmp(maxU128) > 0 {
+	width := new(uint256.Int).Sub(sb, sa) // sb > sa: width > 0 ticks
+	check(width.IsZero())
+	liq, overflow := new(uint256.Int).MulDivOverflow(inventory, factor, width)
+	if overflow || liq.Gt(maxU128) {
 		return nil, ErrLiquidityCast
 	}
-	if liq.Sign() == 0 {
+	if liq.IsZero() {
 		return nil, ErrTradeTooSmall
 	}
 	a0, a1, err := positionAmounts(sqrtP, tick, lower, upper, liq, true)
@@ -190,7 +189,7 @@ func (v *Venue) Place(price18, inventory *big.Int, buyLot bool) (*Position, erro
 }
 
 // reposition is `_reposition` from the venue's pre-swap slot0.
-func (v *Venue) reposition(target *big.Int) (*big.Int, int, error) {
+func (v *Venue) reposition(target *uint256.Int) (*uint256.Int, int, error) {
 	if v.SqrtPriceX96 == nil {
 		return nil, 0, fmt.Errorf("lotflow: venue pre-swap slot0 not set")
 	}
@@ -200,66 +199,62 @@ func (v *Venue) reposition(target *big.Int) (*big.Int, int, error) {
 // repositionFrom is `_reposition`: a 1-wei exact-input swap with limit `target` through the empty
 // pool. It returns slot0 after it; the tick follows the v4 swap loop (a stop exactly on a word edge
 // moving down leaves tick = edge-1), so it is run through the same swap engine as everything else.
-func repositionFrom(sqrtP *big.Int, tick int, target *big.Int) (*big.Int, int, error) {
-	if sqrtP.Cmp(target) == 0 {
-		return new(big.Int).Set(sqrtP), tick, nil
+func repositionFrom(sqrtP *uint256.Int, tick int, target *uint256.Int) (*uint256.Int, int, error) {
+	if sqrtP.Eq(target) {
+		return sqrtP.Clone(), tick, nil
 	}
-	p, err := newV3Pool(0, sqrtP, new(big.Int), tick, nil, 1)
+	p, err := newV3Pool(0, sqrtP, new(uint256.Int), tick, nil, 1)
 	if err != nil {
 		return nil, 0, err
 	}
-	zfo := target.Cmp(sqrtP) < 0
-	res, err := p.Swap(zfo, *uint256.NewInt(1), *uint256.MustFromBig(target))
+	zfo := target.Lt(sqrtP)
+	res, err := p.Swap(zfo, *uint256.NewInt(1), *target)
 	if err != nil {
 		return nil, 0, err
 	}
-	return res.SqrtRatioX96.ToBig(), res.CurrentTick, nil
+	after := res.SqrtRatioX96
+	return &after, res.CurrentTick, nil
 }
 
 // VenueSwapResult is the user's swap against the JIT position.
 type VenueSwapResult struct {
-	AmountIn     *big.Int // input consumed (== amountIn unless the swap ran into its price limit)
-	AmountOut    *big.Int
-	SqrtPriceX96 *big.Int
+	AmountIn     *uint256.Int // input consumed (== amountIn unless the swap ran into its price limit)
+	AmountOut    *uint256.Int
+	SqrtPriceX96 *uint256.Int
 	Tick         int
 	// what removing the position returned to the hook, per currency (rounded down)
-	Removed0, Removed1 *big.Int
+	Removed0, Removed1 *uint256.Int
 	pos                *Position
 	usdgIs0            bool
 }
 
 // Swap runs the user's exact-input swap of amountIn with sqrtPriceLimitX96 against pos, then the
 // position's removal (`_removeJit`).
-func (v *Venue) Swap(pos *Position, buyLot bool, amountIn, sqrtPriceLimitX96 *big.Int) (*VenueSwapResult, error) {
-	active := new(big.Int)
+func (v *Venue) Swap(pos *Position, buyLot bool, amountIn, sqrtPriceLimitX96 *uint256.Int) (*VenueSwapResult, error) {
+	active := new(uint256.Int)
 	if pos.Lower <= pos.Tick && pos.Tick < pos.Upper {
 		active.Set(pos.Liquidity)
 	}
+	net := signedOf(pos.Liquidity)
 	ticks := []uniswapv3.TickU256{
-		{Index: pos.Lower, LiquidityGross: uint256.MustFromBig(pos.Liquidity),
-			LiquidityNet: int256.MustFromBig(pos.Liquidity)},
-		{Index: pos.Upper, LiquidityGross: uint256.MustFromBig(pos.Liquidity),
-			LiquidityNet: int256.MustFromBig(new(big.Int).Neg(pos.Liquidity))},
+		{Index: pos.Lower, LiquidityGross: pos.Liquidity.Clone(), LiquidityNet: net.Clone()},
+		{Index: pos.Upper, LiquidityGross: pos.Liquidity.Clone(), LiquidityNet: new(int256.Int).Neg(net)},
 	}
 	p, err := newV3Pool(0, pos.SqrtPriceX96, active, pos.Tick, ticks, 1)
 	if err != nil {
 		return nil, err
 	}
-	amt, overflow := uint256.FromBig(amountIn)
-	if overflow || amt.Sign() < 0 {
+	if amountIn.Sign() < 0 { // above int256: the engine would read it as exact output
 		return nil, fmt.Errorf("lotflow: amountIn out of range")
 	}
-	lim, overflow := uint256.FromBig(sqrtPriceLimitX96)
-	if overflow {
-		return nil, fmt.Errorf("lotflow: sqrtPriceLimitX96 out of range")
-	}
-	res, err := p.Swap(v.ZeroForOne(buyLot), *amt, *lim)
+	res, err := p.Swap(v.ZeroForOne(buyLot), *amountIn, *sqrtPriceLimitX96)
 	if err != nil {
 		return nil, err
 	}
-	consumed := new(big.Int).Sub(amountIn, signed(&res.RemainingAmountIn))
-	out := new(big.Int).Neg(signed(&res.AmountCalculated))
-	sqrtP := res.SqrtRatioX96.ToBig()
+	// exact input: 0 <= remaining <= amountIn and calculated <= 0
+	consumed := new(uint256.Int).Sub(amountIn, &res.RemainingAmountIn)
+	out := new(uint256.Int).Neg(&res.AmountCalculated)
+	sqrtP := res.SqrtRatioX96.Clone()
 	r0, r1, err := positionAmounts(sqrtP, res.CurrentTick, pos.Lower, pos.Upper, pos.Liquidity, false)
 	if err != nil {
 		return nil, err
@@ -268,7 +263,7 @@ func (v *Venue) Swap(pos *Position, buyLot bool, amountIn, sqrtPriceLimitX96 *bi
 		Removed0: r0, Removed1: r1, pos: pos, usdgIs0: v.UsdgIs0}, nil
 }
 
-func (r *VenueSwapResult) usdgLot(a0, a1 *big.Int) (usdg, lot *big.Int) {
+func (r *VenueSwapResult) usdgLot(a0, a1 *uint256.Int) (usdg, lot *uint256.Int) {
 	if r.usdgIs0 {
 		return a0, a1
 	}
@@ -278,50 +273,49 @@ func (r *VenueSwapResult) usdgLot(a0, a1 *big.Int) (usdg, lot *big.Int) {
 // LotLeftOnHook is the LOT `_unwind` redeems: on a buy, the minted inventory the position did not
 // take plus what its removal returned; on a sell, what the removal returned (the user's LOT, which
 // the hook takes from the PoolManager). inventory is the buy's minted LOT (ignored on a sell).
-func (r *VenueSwapResult) LotLeftOnHook(buyLot bool, inventory *big.Int) *big.Int {
+func (r *VenueSwapResult) LotLeftOnHook(buyLot bool, inventory *uint256.Int) *int256.Int {
 	_, lotRemoved := r.usdgLot(r.Removed0, r.Removed1)
-	left := new(big.Int).Set(lotRemoved)
+	left := lotRemoved.Clone()
 	if buyLot {
 		_, lotAdded := r.usdgLot(r.pos.Added0, r.pos.Added1)
-		left.Add(left, new(big.Int).Sub(inventory, lotAdded))
+		// two's complement: the add may round up past the inventory
+		left.Add(left, new(uint256.Int).Sub(inventory, lotAdded))
 	}
-	return left
+	return signedOf(left)
 }
 
 // HookUsdgDelta is the hook's USDG PoolManager delta from the venue alone: removed minus added. The
 // caller adds sell-leg proceeds and subtracts buy-leg cost to get the `_unwind` delta.
-func (r *VenueSwapResult) HookUsdgDelta(_ bool) *big.Int {
+func (r *VenueSwapResult) HookUsdgDelta(_ bool) *int256.Int {
 	usdgRemoved, _ := r.usdgLot(r.Removed0, r.Removed1)
 	usdgAdded, _ := r.usdgLot(r.pos.Added0, r.pos.Added1)
-	return new(big.Int).Sub(usdgRemoved, usdgAdded)
+	return signedOf(new(uint256.Int).Sub(usdgRemoved, usdgAdded))
 }
 
 // RequireInBand is `_requireInBand` on the venue price after the user's swap.
-func (v *Venue) RequireInBand(sqrtP, nav *big.Int) error {
+func (v *Venue) RequireInBand(sqrtP, nav *uint256.Int) error {
 	px, err := v.PoolUsd18(sqrtP)
 	if err != nil {
 		return err
 	}
-	diff := new(big.Int).Sub(px, nav)
-	diff.Abs(diff)
-	if new(big.Int).Mul(diff, bigBps).Cmp(new(big.Int).Mul(nav, new(big.Int).SetUint64(v.Params.BandBps))) > 0 {
-		return &OutsideBandError{Px: px, Nav: new(big.Int).Set(nav)}
+	if mul(absDiff(px, nav), bigBps).Gt(mul(nav, uint256.NewInt(v.Params.BandBps))) {
+		return &OutsideBandError{Px: px, Nav: nav.Clone()}
 	}
 	return nil
 }
 
 // RequireFloat is `_unwind`'s pay-after sell check: the LOT the hook takes must be in the PoolManager.
-func RequireFloat(floatLot, needed *big.Int) error {
-	if floatLot.Cmp(needed) < 0 {
-		return &SellExceedsFloatError{Float: new(big.Int).Set(floatLot), Needed: new(big.Int).Set(needed)}
+func RequireFloat(floatLot *int256.Int, needed *uint256.Int) error {
+	if floatLot.Sign() < 0 || unsignedOf(floatLot).Lt(needed) {
+		return &SellExceedsFloatError{Float: floatLot.Clone(), Needed: needed.Clone()}
 	}
 	return nil
 }
 
 // RequireProfitable is `_unwind`'s final check on the hook's USDG delta.
-func RequireProfitable(usdgDelta *big.Int) error {
+func RequireProfitable(usdgDelta *int256.Int) error {
 	if usdgDelta.Sign() < 0 {
-		return &NotProfitableError{Delta: new(big.Int).Set(usdgDelta)}
+		return &NotProfitableError{Delta: usdgDelta.Clone()}
 	}
 	return nil
 }
@@ -341,7 +335,7 @@ func sentinels(spacing int) (lo, hi int) {
 // directly from slot0, in-range liquidity and initialized ticks. It bypasses NewPool's checks on
 // purpose: a real pool's tick may sit one below its sqrtPrice's tick after a downward stop on a tick
 // boundary, and a fixture's tick window need not sum to zero net liquidity.
-func newV3Pool(fee uint32, sqrtP, liquidity *big.Int, tick int, ticks []uniswapv3.TickU256,
+func newV3Pool(fee uint32, sqrtP, liquidity *uint256.Int, tick int, ticks []uniswapv3.TickU256,
 	spacing int) (*uniswapv3.Pool, error) {
 	lo, hi := sentinels(spacing)
 	all := make([]uniswapv3.TickU256, 0, len(ticks)+2)
@@ -364,19 +358,9 @@ func newV3Pool(fee uint32, sqrtP, liquidity *big.Int, tick int, ticks []uniswapv
 		Fee:            uniswapv3.FeeAmount(fee),
 		TickSpacing:    spacing,
 		TickCurrent:    tick,
-		SqrtRatioX96:   *uint256.MustFromBig(sqrtP),
-		Liquidity:      *uint256.MustFromBig(liquidity),
+		SqrtRatioX96:   *sqrtP,
+		Liquidity:      *liquidity,
 		Ticks:          all,
 		TickSqrtPrices: prices,
 	}, nil
-}
-
-// signed reads a uint256 holding a two's-complement int256.
-func signed(x *uint256.Int) *big.Int {
-	if x.Sign() < 0 {
-		var n uint256.Int
-		n.Neg(x)
-		return new(big.Int).Neg(n.ToBig())
-	}
-	return x.ToBig()
 }

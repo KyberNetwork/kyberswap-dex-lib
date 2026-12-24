@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -188,7 +189,7 @@ func TestDirectionalProtocolFee(t *testing.T) {
 func syntheticBase(t *testing.T, quote string, kind uint8, block uint64, forgedID string) (pool.IPoolSim, string) {
 	t.Helper()
 	liq := new(big.Int).Exp(big.NewInt(10), big.NewInt(24), nil)
-	key := poolKey{Currency1: common.HexToAddress(quote), Fee: big.NewInt(3000), TickSpacing: big.NewInt(60)}
+	key := poolKey{Currency1: common.HexToAddress(quote), Fee: 3000, TickSpacing: 60}
 	id, err := keyID(key)
 	require.NoError(t, err)
 	gross, net := uint256.MustFromBig(liq), int256.MustFromBig(liq)
@@ -219,9 +220,8 @@ func TestRouteFromBasePool(t *testing.T) {
 		q := quoteBuy(t, s, 10000000000)
 		info := q.SwapInfo.(SwapInfo)
 		require.Equal(t, []byte{0x4e, 0x41, 0x54, 0x31}, []byte(info.Route[:4]))
-		decoded, err := routeArguments.Unpack(info.Route[4:])
-		require.NoError(t, err)
-		hops := *abi.ConvertType(decoded[0], new([]routeHop)).(*[]routeHop)
+		var hops []routeHop
+		require.NoError(t, ethrpcabi.UnpackArgs(routeArguments, &hops, info.Route[4:]))
 		require.Len(t, hops, 1)
 		require.Equal(t, kind, hops[0].Kind)
 		if kind == 3 {
@@ -230,8 +230,8 @@ func TestRouteFromBasePool(t *testing.T) {
 			require.Equal(t, common.Address{}, hops[0].Pool)
 			require.Equal(t, common.Address{}, hops[0].Key.Currency0, "native ETH side")
 			require.Equal(t, common.HexToAddress(st.Quote), hops[0].Key.Currency1)
-			require.Equal(t, int64(3000), hops[0].Key.Fee.Int64())
-			require.Equal(t, int64(60), hops[0].Key.TickSpacing.Int64())
+			require.Equal(t, int64(3000), int64(hops[0].Key.Fee))
+			require.Equal(t, int64(60), int64(hops[0].Key.TickSpacing))
 		}
 		s.UpdateState(pool.UpdateStateParams{SwapInfo: info})
 		sell, err := s.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: *q.TokenAmountOut, TokenOut: WETH})

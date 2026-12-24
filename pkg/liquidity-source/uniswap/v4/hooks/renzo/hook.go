@@ -3,7 +3,6 @@ package renzo
 import (
 	"context"
 	"errors"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -17,10 +16,10 @@ import (
 type Hook struct {
 	uniswapv4.Hook
 	hook             string
-	rate             *big.Int
-	poolSqrtPriceX96 *big.Int
-	minFeeBps        *big.Int
-	maxFeeBps        *big.Int
+	rate             *uint256.Int
+	poolSqrtPriceX96 *uint256.Int
+	minFeeBps        *uint256.Int
+	maxFeeBps        *uint256.Int
 }
 
 type RenzoExtra struct {
@@ -38,16 +37,16 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 
 	var extra RenzoExtra
 	if err := param.HookExtra.Unmarshal(&extra); err == nil {
-		hook.rate = big.NewInt(int64(extra.Rate))
-		hook.minFeeBps = big.NewInt(int64(extra.MinFeeBps))
-		hook.maxFeeBps = big.NewInt(int64(extra.MaxFeeBps))
+		hook.rate = uint256.NewInt(extra.Rate)
+		hook.minFeeBps = uint256.NewInt(extra.MinFeeBps)
+		hook.maxFeeBps = uint256.NewInt(extra.MaxFeeBps)
 	}
 
 	if param.Pool != nil && param.Pool.Extra != "" {
 		var extra uniswapv4.ExtraU256
 		if err := json.Unmarshal([]byte(param.Pool.Extra), &extra); err == nil {
 			if extra.ExtraTickU256 != nil && extra.SqrtPriceX96 != nil {
-				hook.poolSqrtPriceX96 = extra.SqrtPriceX96.ToBig()
+				hook.poolSqrtPriceX96 = extra.SqrtPriceX96
 			}
 		}
 	}
@@ -68,7 +67,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		}
 	}
 
-	var rate, minFeeBps, maxFeeBps *big.Int
+	var rate, minFeeBps, maxFeeBps *uint256.Int
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).AddCall(&ethrpc.Call{
 		ABI:    rateProviderABI,
 		Target: extra.RateProviderAddress.Hex(),
@@ -92,19 +91,19 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 }
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
-	if h.poolSqrtPriceX96 == nil || h.rate == nil {
+	if h.poolSqrtPriceX96 == nil || h.rate == nil || h.rate.IsZero() {
 		return nil, errors.New("sqrtPriceX96 or rate is not set")
 	}
 	referenceSqrtPriceX96 := exchangeRateToSqrtPriceX96(h.rate)
-	var fee *big.Int
-	if params.ZeroForOne || h.poolSqrtPriceX96.Cmp(referenceSqrtPriceX96) < 0 {
+	var fee *uint256.Int
+	if params.ZeroForOne || h.poolSqrtPriceX96.Lt(referenceSqrtPriceX96) {
 		fee = h.minFeeBps
 	} else {
 		fee = absPercentageDifferenceWad(h.poolSqrtPriceX96, referenceSqrtPriceX96)
-		fee = fee.Div(fee, B1e12)
-		if fee.Cmp(h.minFeeBps) < 0 {
+		fee.Div(fee, B1e12)
+		if fee.Lt(h.minFeeBps) {
 			fee = h.minFeeBps
-		} else if fee.Cmp(h.maxFeeBps) > 0 {
+		} else if fee.Gt(h.maxFeeBps) {
 			fee = h.maxFeeBps
 		}
 	}
@@ -115,16 +114,19 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	}, nil
 }
 
-func exchangeRateToSqrtPriceX96(rate *big.Int) *big.Int {
-	num, den := new(big.Int), new(big.Int)
-	num.Sqrt(WAD).Mul(num, q96).Div(num, den.Sqrt(rate))
-	return num
+func exchangeRateToSqrtPriceX96(rate *uint256.Int) *uint256.Int {
+	var num, den uint256.Int
+	num.Sqrt(WAD).Mul(&num, q96)
+	return new(uint256.Int).Div(&num, den.Sqrt(rate))
 }
 
-func absPercentageDifferenceWad(sqrtPriceX96, denominatorX96 *big.Int) *big.Int {
-	percentageDiffWad, divX96 := new(big.Int), new(big.Int)
-	divX96.Mul(sqrtPriceX96, q96).Div(divX96, denominatorX96)
-	percentageDiffWad.Mul(divX96, divX96).Mul(percentageDiffWad, WAD).Div(percentageDiffWad,
-		q192).Sub(percentageDiffWad, WAD).Abs(percentageDiffWad)
-	return percentageDiffWad
+// The square of divX96 can pass 256 bits, so it goes through a 512-bit MulDiv.
+func absPercentageDifferenceWad(sqrtPriceX96, denominatorX96 *uint256.Int) *uint256.Int {
+	var divX96, scaled uint256.Int
+	divX96.Mul(sqrtPriceX96, q96).Div(&divX96, denominatorX96) // sqrtPriceX96 is uint160
+	res, _ := new(uint256.Int).MulDivOverflow(&divX96, scaled.Mul(&divX96, WAD), q192)
+	if res.Lt(WAD) {
+		return res.Sub(WAD, res)
+	}
+	return res.Sub(res, WAD)
 }

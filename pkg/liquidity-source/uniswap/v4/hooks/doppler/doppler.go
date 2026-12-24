@@ -2,7 +2,6 @@ package doppler
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -37,7 +36,7 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 
 type PoolState struct {
 	Numeraire                     common.Address
-	TotalTokensOnBondingCurve     *big.Int
+	TotalTokensOnBondingCurve     *uint256.Int
 	DopplerHook                   common.Address
 	GraduationDopplerHookCalldata []byte
 	Status                        uint8
@@ -157,25 +156,25 @@ func newRehypeDHook(dExtra json.RawMessage, feeDenominator int64) IDHook {
 
 // feeDistributionRPC is the ABI decode target for getFeeDistributionInfo.
 type feeDistributionRPC struct {
-	AssetFeesToAssetBuybackWad         *big.Int
-	AssetFeesToNumeraireBuybackWad     *big.Int
-	AssetFeesToBeneficiaryWad          *big.Int
-	AssetFeesToLpWad                   *big.Int
-	NumeraireFeesToAssetBuybackWad     *big.Int
-	NumeraireFeesToNumeraireBuybackWad *big.Int
-	NumeraireFeesToBeneficiaryWad      *big.Int
-	NumeraireFeesToLpWad               *big.Int
+	AssetFeesToAssetBuybackWad         *uint256.Int
+	AssetFeesToNumeraireBuybackWad     *uint256.Int
+	AssetFeesToBeneficiaryWad          *uint256.Int
+	AssetFeesToLpWad                   *uint256.Int
+	NumeraireFeesToAssetBuybackWad     *uint256.Int
+	NumeraireFeesToNumeraireBuybackWad *uint256.Int
+	NumeraireFeesToBeneficiaryWad      *uint256.Int
+	NumeraireFeesToLpWad               *uint256.Int
 }
 
 // feeLegsByCurrency returns the extra afterSwap work when the swap fee is taken in currency0 and in currency1: a share
 // for LP runs the rebalance search, a swap and a full-range liquidity add; a buyback into the other token runs a swap.
 // Direct buybacks and beneficiary shares are plain transfers.
 func (d *feeDistributionRPC) feeLegsByCurrency(assetIsToken0 bool) [2]uint8 {
-	legs := func(lp, buybackSwap *big.Int) (l uint8) {
-		if lp != nil && lp.Sign() > 0 {
+	legs := func(lp, buybackSwap *uint256.Int) (l uint8) {
+		if lp != nil && !lp.IsZero() {
 			l |= feeLegLp
 		}
-		if buybackSwap != nil && buybackSwap.Sign() > 0 {
+		if buybackSwap != nil && !buybackSwap.IsZero() {
 			l |= feeLegBuybackSwap
 		}
 		return l
@@ -198,12 +197,12 @@ type feeScheduleRPC struct {
 }
 
 type HookFees struct {
-	Fees0             *big.Int
-	Fees1             *big.Int
-	BeneficiaryFees0  *big.Int
-	BeneficiaryFees1  *big.Int
-	AirlockOwnerFees0 *big.Int
-	AirlockOwnerFees1 *big.Int
+	Fees0             *uint256.Int
+	Fees1             *uint256.Int
+	BeneficiaryFees0  *uint256.Int
+	BeneficiaryFees1  *uint256.Int
+	AirlockOwnerFees0 *uint256.Int
+	AirlockOwnerFees1 *uint256.Int
 	CustomFee         int64
 }
 

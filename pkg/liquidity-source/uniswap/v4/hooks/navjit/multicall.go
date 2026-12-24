@@ -7,10 +7,12 @@ import (
 	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 )
 
 // cappedMulticallAddr is where the gas-capped multicall is injected. It is the canonical address of
@@ -31,25 +33,25 @@ const quoteGasCap = 3_205_396
 
 type cappedCall struct {
 	Target   common.Address
-	GasLimit *big.Int
+	GasLimit *uint256.Int
 	CallData []byte
 }
 
 type cappedResult struct {
 	Success    bool
-	GasUsed    *big.Int
+	GasUsed    *uint256.Int
 	ReturnData []byte
 }
 
 func newCappedCall(a abi.ABI, target common.Address, method string, params ...any) (cappedCall, error) {
-	data, err := a.Pack(method, params...)
-	return cappedCall{Target: target, GasLimit: new(big.Int).SetUint64(quoteGasCap), CallData: data}, err
+	data, err := ethrpcabi.Pack(&a, method, params...)
+	return cappedCall{Target: target, GasLimit: uint256.NewInt(quoteGasCap), CallData: data}, err
 }
 
 // unpack decodes a successful sub-call's output of a's method into out; a failed or undecodable
 // sub-call reports false.
 func (r cappedResult) unpack(a abi.ABI, method string, out any) bool {
-	return r.Success && a.UnpackIntoInterface(out, method, r.ReturnData) == nil
+	return r.Success && ethrpcabi.UnpackIntoInterface(&a, out, method, r.ReturnData) == nil
 }
 
 // cappedMulticall runs calls in one eth_call at block, each with a gas limit of gasCap. A sub-call
@@ -61,7 +63,7 @@ func cappedMulticall(ctx context.Context, rc *ethrpc.Client, overrides map[commo
 	ov[cappedMulticallAddr] = gethclient.OverrideAccount{Code: cappedMulticallCode}
 
 	var out struct {
-		BlockNumber *big.Int
+		BlockNumber *uint256.Int
 		ReturnData  []cappedResult
 	}
 	_, err := rc.NewRequest().SetContext(ctx).SetOverrides(ov).SetBlockNumber(block).

@@ -1,10 +1,9 @@
 package uniswapv4
 
 import (
-	"math/big"
-
 	"github.com/samber/lo"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -66,7 +65,7 @@ type Extra struct {
 	// FewReserves (fwR), aligned with token order, is the underlying balance held by each
 	// Few-wrapped pool token's contract: FewWrappedToken.unwrapTo pays out of that balance alone,
 	// so it caps how much of the token can be unwrapped. Set only for pools holding a Few token.
-	FewReserves []*big.Int `json:"fwR,omitempty"`
+	FewReserves []*uint256.Int `json:"fwR,omitempty"`
 	// Fees (pF) is slot0 bits 184..231 as packed on-chain: lpFee<<24 | protocolFee, where protocolFee
 	// holds the zeroForOne fee in its low 12 bits and the oneForZero fee in the next 12. Set only
 	// while the protocol fee is on. entity.Pool.SwapFee stays the zeroForOne-combined fee, so a
@@ -88,21 +87,21 @@ type ExtraU256 struct {
 }
 
 type Slot0Data struct {
-	SqrtPriceX96 *big.Int `json:"sqrtPriceX96"`
-	Tick         *big.Int `json:"tick"`
-	ProtocolFee  uint32   `json:"protocolFee"`
-	LpFee        uint32   `json:"lpFee"`
+	SqrtPriceX96 *uint256.Int `json:"sqrtPriceX96"`
+	Tick         *int32       `json:"tick"`
+	ProtocolFee  uint32       `json:"protocolFee"`
+	LpFee        uint32       `json:"lpFee"`
 }
 
 type FetchRPCResult struct {
-	Liquidity   *big.Int            `json:"l"`
+	Liquidity   *uint256.Int        `json:"l"`
 	Slot0       Slot0Data           `json:"s0"`
 	TickSpacing int32               `json:"tS"`
 	Reserves    entity.PoolReserves `json:"rs"`
 	SwapFee     uint32              `json:"swapFee"`
 	HookExtra   json.RawMessage     `json:"hX,omitempty"`
 	TrackedAt   int64               `json:"lv,omitempty"`
-	FewReserves []*big.Int          `json:"fwR,omitempty"`
+	FewReserves []*uint256.Int      `json:"fwR,omitempty"`
 	TaxInfo     *tokentax.TaxInfo   `json:"tT,omitempty"`
 	// LensBlock is the block the ticks were last read whole at through the lens, 0 if never.
 	LensBlock uint64 `json:"-"`
@@ -130,14 +129,10 @@ func (r *FetchRPCResult) ToExtra(ticks []Tick) Extra {
 		FewReserves: r.FewReserves,
 		TaxInfo:     r.TaxInfo,
 	}
-	if r.Liquidity != nil {
-		extra.Liquidity = uint256.MustFromBig(r.Liquidity)
-	}
-	if r.Slot0.SqrtPriceX96 != nil {
-		extra.SqrtPriceX96 = uint256.MustFromBig(r.Slot0.SqrtPriceX96)
-	}
+	extra.Liquidity = r.Liquidity
+	extra.SqrtPriceX96 = r.Slot0.SqrtPriceX96
 	if r.Slot0.Tick != nil {
-		extra.Tick = lo.ToPtr(int(r.Slot0.Tick.Int64()))
+		extra.Tick = lo.ToPtr(int(*r.Slot0.Tick))
 	}
 	if r.Slot0.ProtocolFee != 0 {
 		extra.Fees = uint64(r.Slot0.LpFee)<<24 | uint64(r.Slot0.ProtocolFee)
@@ -146,8 +141,8 @@ func (r *FetchRPCResult) ToExtra(ticks []Tick) Extra {
 }
 
 type TicksResp struct {
-	LiquidityGross *big.Int
-	LiquidityNet   *big.Int
+	LiquidityGross *uint256.Int
+	LiquidityNet   *int256.Int
 }
 
 type Tick = uniswapv3.Tick
@@ -202,7 +197,7 @@ type WrapInfo struct {
 type PoolKey struct {
 	Currency0   common.Address
 	Currency1   common.Address
-	Fee         *big.Int
-	TickSpacing *big.Int
+	Fee         uint32 // uint24
+	TickSpacing int32  // int24
 	Hooks       common.Address
 }

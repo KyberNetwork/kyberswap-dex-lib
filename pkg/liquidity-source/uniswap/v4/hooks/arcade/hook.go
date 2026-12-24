@@ -26,7 +26,6 @@ package arcade
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"time"
 
@@ -38,7 +37,6 @@ import (
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -154,7 +152,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		BuyCapEnabled:    maxBuyBps != 0,
 	}
 	if obs.GradMcapTick != nil {
-		h.GradMcapTick = obs.GradMcapTick.Int64()
+		h.GradMcapTick = int64(*obs.GradMcapTick)
 	}
 	return json.Marshal(h)
 }
@@ -182,13 +180,13 @@ func (e *Extra) PumpFeeBps() int64 {
 }
 
 // PerTxMaxBuyTokens mirrors ArcadeHook._perTxMaxBuyTokens. Returns nil when uncapped.
-func (e *Extra) PerTxMaxBuyTokens(now int64) *big.Int {
+func (e *Extra) PerTxMaxBuyTokens(now int64) *uint256.Int {
 	elapsed := max(now-e.LaunchedAt, 0)
 	if elapsed >= buyCapWindowSeconds {
 		return nil
 	}
 	capBps := int64(100 + (elapsed/buyCapStepSeconds)*100)
-	return bignumber.MulDivDown(new(big.Int), TotalSupply, big.NewInt(capBps), big.NewInt(bps))
+	return u256.MulDivDown(new(uint256.Int), TotalSupply, uint256.NewInt(uint64(capBps)), uBps)
 }
 
 // hookTakesPumpFee: the pool is a PUMP pool of a generation that charges the trading fee
@@ -228,14 +226,12 @@ func fee(amount *uint256.Int, feeBps int64) *uint256.Int {
 }
 
 // feeGrossUp returns the fee to add to net so that deducting fee from the sum leaves net.
-// It walks GrossBeforeFee in big.Int, the shared helper's type.
 func feeGrossUp(net *uint256.Int, feeBps int64) *uint256.Int {
 	if feeBps = clampFeeBps(feeBps); feeBps <= 0 || net == nil || net.IsZero() {
 		return new(uint256.Int)
 	}
-	netBig := u256.ToBig(net)
-	gross := uniswapv4.GrossBeforeFee(netBig, big.NewInt(feeBps), big.NewInt(bps))
-	return u256.FromBig(gross.Sub(gross, netBig))
+	gross := uniswapv4.GrossBeforeFee(net, uint256.NewInt(uint64(feeBps)), uBps)
+	return gross.Sub(gross, net)
 }
 
 // BeforeSwap: a graduated v1 PUMP pool (exact-in) takes its fee from the input when that
@@ -280,7 +276,7 @@ func (e *Extra) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSw
 	}
 	isBuy := params.ZeroForOne == e.QuoteIsCurrency0 // quote in, launch token out
 	if isBuy && e.BuyCapEnabled {
-		if limit := e.PerTxMaxBuyTokens(NowFn()); limit != nil && params.AmountOut.Cmp(u256.FromBig(limit)) > 0 {
+		if limit := e.PerTxMaxBuyTokens(NowFn()); limit != nil && params.AmountOut.Gt(limit) {
 			return nil, ErrBuyExceedsCap
 		}
 	}

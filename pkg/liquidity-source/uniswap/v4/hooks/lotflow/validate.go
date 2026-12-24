@@ -3,7 +3,6 @@ package lotflow
 import (
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/holiman/uint256"
 
@@ -33,12 +32,10 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{errInvalid}, args...)...)
 }
 
-func nonNeg(v *big.Int) bool { return v != nil && v.Sign() >= 0 }
+func uintBits(v *uint256.Int, bits int) bool { return v != nil && v.BitLen() <= bits }
 
-func uintBits(v *big.Int, bits int) bool { return nonNeg(v) && v.BitLen() <= bits }
-
-func sqrtPriceOK(v *big.Int) bool {
-	return v != nil && v.Cmp(MinSqrtPrice) >= 0 && v.Cmp(MaxSqrtPrice) < 0
+func sqrtPriceOK(v *uint256.Int) bool {
+	return v != nil && !v.Lt(MinSqrtPrice) && v.Lt(MaxSqrtPrice)
 }
 
 func decimalsOK(d int) bool { return d >= 0 && d <= 18 }
@@ -80,7 +77,7 @@ func validateMarket(m *Market) error {
 
 func validateConstituent(c *MarketConstituent, mqMarket bool) error {
 	switch {
-	case !uintBits(c.Unit, 256) || c.Unit.Sign() == 0:
+	case !uintBits(c.Unit, 256) || c.Unit.IsZero():
 		return invalid("unit")
 	case !uintBits(c.Nav.Unit, 256):
 		return invalid("nav unit")
@@ -138,7 +135,7 @@ func validatePool(p *LegPool) error {
 		return invalid("sqrtPrice")
 	}
 	if p.Tick != t {
-		if at, err := SqrtPriceAtTick(t); err != nil || p.Tick != t-1 || at.Cmp(p.SqrtPriceX96) != 0 {
+		if at, err := SqrtPriceAtTick(t); err != nil || p.Tick != t-1 || !at.Eq(p.SqrtPriceX96) {
 			return invalid("tick %d at the tick %d of its sqrtPrice", p.Tick, t)
 		}
 	}
@@ -147,7 +144,7 @@ func validatePool(p *LegPool) error {
 	split := len(p.Ticks)
 	for i, tk := range p.Ticks {
 		switch {
-		case !uintBits(u256(tk.LiquidityGross), 128) || tk.LiquidityNet == nil:
+		case !uintBits(tk.LiquidityGross, 128) || tk.LiquidityNet == nil:
 			return invalid("tick %d", tk.Index)
 		case i > 0 && tk.Index <= p.Ticks[i-1].Index:
 			return invalid("ticks not strictly ascending at %d", tk.Index)
@@ -158,25 +155,19 @@ func validatePool(p *LegPool) error {
 			split = i
 		}
 	}
-	up, down := new(big.Int).Set(p.Liquidity), new(big.Int).Set(p.Liquidity)
+	// two's complement: a negative running liquidity has bit 255 set and fails the 128-bit check
+	up, down := p.Liquidity.Clone(), p.Liquidity.Clone()
 	for i := split; i < len(p.Ticks); i++ {
-		if !uintBits(up.Add(up, p.Ticks[i].LiquidityNet.ToBig()), 128) {
+		if !uintBits(up.Add(up, unsignedOf(p.Ticks[i].LiquidityNet)), 128) {
 			return invalid("liquidity above tick %d", p.Ticks[i].Index)
 		}
 	}
 	for i := split - 1; i >= 0; i-- {
-		if !uintBits(down.Sub(down, p.Ticks[i].LiquidityNet.ToBig()), 128) {
+		if !uintBits(down.Sub(down, unsignedOf(p.Ticks[i].LiquidityNet)), 128) {
 			return invalid("liquidity below tick %d", p.Ticks[i].Index)
 		}
 	}
 	return nil
-}
-
-func u256(v *uint256.Int) *big.Int {
-	if v == nil {
-		return nil
-	}
-	return v.ToBig()
 }
 
 func validateTwap(s *TwapState) error {

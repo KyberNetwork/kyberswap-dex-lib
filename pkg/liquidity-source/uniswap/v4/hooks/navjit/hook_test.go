@@ -234,11 +234,11 @@ func TestGetReserves_ReportsTheTopRungs(t *testing.T) {
 }
 
 func TestToLadder_StopsAtTheFirstRevertOrNonMonotoneRung(t *testing.T) {
-	in := []*big.Int{big.NewInt(1), big.NewInt(10), big.NewInt(100), big.NewInt(1000)}
-	out := []quoteResult{{big.NewInt(2), big.NewInt(5)}, {big.NewInt(20), big.NewInt(5)},
-		{big.NewInt(200), big.NewInt(5)}, {big.NewInt(2000), big.NewInt(5)}}
+	in := []*uint256.Int{uint256.NewInt(1), uint256.NewInt(10), uint256.NewInt(100), uint256.NewInt(1000)}
+	out := []quoteResult{{uint256.NewInt(2), uint256.NewInt(5)}, {uint256.NewInt(20), uint256.NewInt(5)},
+		{uint256.NewInt(200), uint256.NewInt(5)}, {uint256.NewInt(2000), uint256.NewInt(5)}}
 	assert.Len(t, toLadder(in, out, []bool{true, true, false, true}), 2, "a revert ends the ladder")
-	out[2].AmountOut = big.NewInt(20)
+	out[2].AmountOut = uint256.NewInt(20)
 	assert.Len(t, toLadder(in, out, []bool{true, true, true, true}), 2, "a flat rung ends the ladder")
 	assert.Len(t, toLadder(in, out, []bool{false, true, true, true}), 0)
 }
