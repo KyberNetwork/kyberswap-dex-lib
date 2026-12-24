@@ -2,10 +2,8 @@ package lazy
 
 import (
 	"context"
-	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -75,7 +73,7 @@ func (t *PoolTracker) getNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	d := &rpcData{balances: make([]*big.Int, len(p.Tokens))}
+	d := &rpcData{balances: make([]*uint256.Int, len(p.Tokens))}
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
 		SetFrom(shared.AddrDummy) // poolMethodStoredRates behaves differently for tx.origin == 0
 	addRPCCalls(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, p.Address, d)
@@ -91,9 +89,9 @@ func (t *PoolTracker) getNewPoolState(
 }
 
 type rpcData struct {
-	initialA, futureA, initialATime, futureATime, swapFee, adminFee, offpegFeeMultiplier, lpSupply *big.Int
-	storedRates                                                                                    [shared.MaxTokenCount]*big.Int
-	balances                                                                                       []*big.Int
+	initialA, futureA, initialATime, futureATime, swapFee, adminFee, offpegFeeMultiplier, lpSupply *uint256.Int
+	storedRates                                                                                    [shared.MaxTokenCount]*uint256.Int
+	balances                                                                                       []*uint256.Int
 }
 
 func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress string, d *rpcData) {
@@ -112,13 +110,13 @@ func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress string, d *rpcData
 func buildPoolState(lg logger.Logger, p entity.Pool, d *rpcData) (entity.Pool, error) {
 	numTokens := len(p.Tokens)
 	var extra = stablemetang.Extra{
-		InitialA:            number.SetFromBig(d.initialA),
-		FutureA:             number.SetFromBig(d.futureA),
-		InitialATime:        d.initialATime.Int64(),
-		FutureATime:         d.futureATime.Int64(),
-		SwapFee:             number.SetFromBig(d.swapFee),
-		AdminFee:            number.SetFromBig(d.adminFee),
-		OffpegFeeMultiplier: number.SetFromBig(d.offpegFeeMultiplier),
+		InitialA:            d.initialA,
+		FutureA:             d.futureA,
+		InitialATime:        int64(d.initialATime.Uint64()),
+		FutureATime:         int64(d.futureATime.Uint64()),
+		SwapFee:             d.swapFee,
+		AdminFee:            d.adminFee,
+		OffpegFeeMultiplier: d.offpegFeeMultiplier,
 	}
 
 	if err := updateRateMultipliers(lg, &extra, numTokens, d.storedRates[:numTokens]); err != nil {
@@ -138,10 +136,16 @@ func buildPoolState(lg logger.Logger, p entity.Pool, d *rpcData) (entity.Pool, e
 	}
 
 	var reserves = make(entity.PoolReserves, 0, len(d.balances)+1)
-	for i := range d.balances {
-		reserves = append(reserves, d.balances[i].String())
+	for _, b := range d.balances {
+		if b == nil {
+			return entity.Pool{}, stablemetang.ErrInvalidReserve
+		}
+		reserves = append(reserves, b.Dec())
 	}
-	reserves = append(reserves, d.lpSupply.String())
+	if d.lpSupply == nil {
+		return entity.Pool{}, stablemetang.ErrInvalidReserve
+	}
+	reserves = append(reserves, d.lpSupply.Dec())
 
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
@@ -150,7 +154,7 @@ func buildPoolState(lg logger.Logger, p entity.Pool, d *rpcData) (entity.Pool, e
 	return p, nil
 }
 
-func updateRateMultipliers(lg logger.Logger, extra *stablemetang.Extra, numTokens int, customRates []*big.Int) error {
+func updateRateMultipliers(lg logger.Logger, extra *stablemetang.Extra, numTokens int, customRates []*uint256.Int) error {
 	extra.RateMultipliers = make([]uint256.Int, numTokens)
 	lg.Debugf("pool use stored rate %v", customRates)
 
@@ -158,10 +162,7 @@ func updateRateMultipliers(lg logger.Logger, extra *stablemetang.Extra, numToken
 		if customRates[i] == nil {
 			return stablemetang.ErrInvalidStoredRates
 		}
-		if overflow := extra.RateMultipliers[i].SetFromBig(customRates[i]); overflow {
-			lg.WithFields(logger.Fields{"storedRates": customRates}).Error("invalid stored rates")
-			return stablemetang.ErrInvalidStoredRates
-		}
+		extra.RateMultipliers[i].Set(customRates[i])
 	}
 	return nil
 }
