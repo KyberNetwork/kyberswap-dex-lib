@@ -1,6 +1,7 @@
 package crystalob
 
 import (
+	"cmp"
 	"context"
 	"math/big"
 	"os"
@@ -34,6 +35,7 @@ var balanceSlots = map[string]int64{
 // Crystal.swap (exact input, orderType 0, worstPrice 0, as executeCrystal calls it) at the
 // tracked block. Needs an RPC that supports eth_call state overrides: CRYSTAL_RPC=<monad rpc>.
 func TestOnChainParity(t *testing.T) {
+	monadRouter := cmp.Or(os.Getenv("CRYSTAL_ROUTER"), monadRouter) // e.g. the v2 core
 	rpcURL := os.Getenv("CRYSTAL_RPC")
 	if rpcURL == "" {
 		t.Skip("set CRYSTAL_RPC to run")

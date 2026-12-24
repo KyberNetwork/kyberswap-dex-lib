@@ -94,6 +94,7 @@ const (
 	ExchangeCompoundV2                  = "compound-v2"
 	ExchangeCronaSwap                   = "cronaswap"
 	ExchangeCrystalOB                   = "crystal-ob"
+	ExchangeCrystalOBV2                 = "crystal-ob-v2"
 	ExchangeCurve                       = "curve"
 	ExchangeCurveLending                = "curve-lending"
 	ExchangeCurveLlamma                 = "curve-llamma"
