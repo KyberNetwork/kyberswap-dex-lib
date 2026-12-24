@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
@@ -507,11 +509,11 @@ func TestASecondFillIsChargedAtMostItsMeasuredGas(t *testing.T) {
 			for _, next := range ladders {
 				s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 				require.NoError(t, err)
-				res, err := s.CalcAmountOut(at(p, first))
+				res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(at(p, first))
 				require.NoError(t, err)
-				s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: at(p, first).TokenAmountIn,
-					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
-				res, err = s.CalcAmountOut(at(p, next))
+				testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: at(p, first).TokenAmountIn,
+					TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+				res, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(at(p, next))
 				if first.In == next.In {
 					require.ErrorIs(t, err, ladder.ErrNoQuote, "a direction takes one fill per route")
 					continue

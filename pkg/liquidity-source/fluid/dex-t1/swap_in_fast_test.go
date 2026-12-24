@@ -5,6 +5,10 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
@@ -19,6 +23,16 @@ func bp(s string) *big.Int {
 		panic("bad decimal " + s)
 	}
 	return b
+}
+
+// big.Int forms of production constants, for the reference math in tests.
+var (
+	bI1e27      = bignumber.TenPowInt(27)
+	spyTimes1e4 = big.NewInt(365 * 86400 * 1e4)
+)
+
+func toU256(b *big.Int) uint256.Int {
+	return *uint256.MustFromBig(b)
 }
 
 func up(s string) *uint256.Int {
@@ -59,17 +73,17 @@ func TestOracle_EvolveFirstSwapNewBlockThenSameBlock(t *testing.T) {
 	t.Parallel()
 	cs := &ChainState{
 		Timestamp: 1000, OracleLastSwapTime: 1000,
-		OracleOlderPrice:  bp(dec1e27),
-		OracleLastPrice:   bp("960000000000000000000000000"),
-		OracleCenterPrice: bp("1250000000000000000000000000"),
+		OracleOlderPrice:  up(dec1e27),
+		OracleLastPrice:   up("960000000000000000000000000"),
+		OracleCenterPrice: up("1250000000000000000000000000"),
 	}
 	newP := up("1015000000000000000000000000")
 	center := up("1251000000000000000000000000")
 	evolveOracleU(cs, newP, center)
 	cn, cc := compressDecodeU(newP), compressDecodeU(center)
-	require.Equal(t, bp("960000000000000000000000000"), cs.OracleOlderPrice)
-	require.Equal(t, cn.ToBig(), cs.OracleLastPrice)
-	require.Equal(t, cc.ToBig(), cs.OracleCenterPrice)
+	require.Equal(t, up("960000000000000000000000000"), cs.OracleOlderPrice)
+	require.Equal(t, &cn, cs.OracleLastPrice)
+	require.Equal(t, &cc, cs.OracleCenterPrice)
 	require.Equal(t, int64(1000), cs.OracleLastSwapTime)
 
 	older, ctr := cs.OracleOlderPrice, cs.OracleCenterPrice
@@ -78,7 +92,7 @@ func TestOracle_EvolveFirstSwapNewBlockThenSameBlock(t *testing.T) {
 	c2 := compressDecodeU(p2)
 	require.Equal(t, older, cs.OracleOlderPrice)
 	require.Equal(t, ctr, cs.OracleCenterPrice)
-	require.Equal(t, c2.ToBig(), cs.OracleLastPrice)
+	require.Equal(t, &c2, cs.OracleLastPrice)
 }
 
 // Full-simulator integration: a snapshot whose last swap shares its block still quotes the first
@@ -92,19 +106,19 @@ func TestOracle_SameBlockSnapshotFirstSwapIntegration(t *testing.T) {
 	require.NoError(t, err)
 	cs := sim.ChainState
 	cs.OracleLastSwapTime = cs.Timestamp
-	cs.OracleOlderPrice = bp("1000000000000000000000000000000") // 1e30: same-block gate would revert
-	cs.OracleLastPrice = new(big.Int).Set(sim.CenterPrice)
-	cs.OracleCenterPrice = new(big.Int).Set(sim.CenterPrice)
+	cs.OracleOlderPrice = up("1000000000000000000000000000000") // 1e30: same-block gate would revert
+	cs.OracleLastPrice = sim.CenterPrice.Clone()
+	cs.OracleCenterPrice = sim.CenterPrice.Clone()
 	one := big.NewInt(1e18)
 	param := pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: one}, TokenOut: sim.Info.Tokens[0]}
-	res, err := sim.CalcAmountOut(param)
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(param)
 	require.NoError(t, err, "first swap runs in a later block: gated against lastPrice ~ center")
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: param.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 
-	sim.ChainState.OracleOlderPrice = bp("1000000000000000000000000000000")
-	_, err = sim.CalcAmountOut(param)
+	sim.ChainState.OracleOlderPrice = up("1000000000000000000000000000000")
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(param)
 	require.ErrorIs(t, err, ErrOracleUpdateHugeSwapDiff, "second swap of the route is same-block: olderPrice gate")
 }
 
@@ -134,26 +148,26 @@ func TestOracle_Integration_StoredPriceGate(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
 	one := big.NewInt(1e18)
 
-	setOracle := func(s *PoolSimulator, last *big.Int) {
+	setOracle := func(s *PoolSimulator, last *uint256.Int) {
 		s.ChainState.OracleLastPrice = last
 		s.ChainState.OracleOlderPrice = last
-		s.ChainState.OracleCenterPrice = new(big.Int).Set(s.CenterPrice)
+		s.ChainState.OracleCenterPrice = s.CenterPrice.Clone()
 		s.ChainState.OracleLastSwapTime = s.ChainState.Timestamp - 100 // new block -> lastPrice gate
 	}
 	quote := func(s *PoolSimulator) error {
-		_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: one}, TokenOut: s.Info.Tokens[0]})
 		return err
 	}
 
 	far, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
-	setOracle(far, bp("1000000000000000000000000000000")) // 1e30
+	setOracle(far, up("1000000000000000000000000000000")) // 1e30
 	require.ErrorIs(t, quote(far), ErrOracleUpdateHugeSwapDiff)
 
 	near, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
-	setOracle(near, new(big.Int).Set(near.CenterPrice)) // newPrice ~ center -> diff ~ 0
+	setOracle(near, near.CenterPrice.Clone()) // newPrice ~ center -> diff ~ 0
 	require.NoError(t, quote(near))
 
 	// absent snapshot -> conservative fallback accepts the same small swap

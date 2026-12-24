@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
@@ -65,7 +69,7 @@ func swapInLegacy(swap0To1 bool, adjustedIn *big.Int, colReserves CollateralRese
 	inDecimals, outDecimals int64, limits DexLimits, centerPrice *big.Int, syncTime int64) (*big.Int, error) {
 	// Old fixtures use nil debt to mean "no payback cap"; production swapInChain clones reserves
 	// (nil-unsafe) and caps payback only when debt is non-nil, so map nil to an unreachable cap.
-	noCap := new(big.Int).Lsh(big.NewInt(1), 200)
+	noCap := new(uint256.Int).Lsh(uint256.NewInt(1), 200)
 	if debtReserves.Token0Debt == nil {
 		debtReserves.Token0Debt = noCap
 	}
@@ -74,12 +78,43 @@ func swapInLegacy(swap0To1 bool, adjustedIn *big.Int, colReserves CollateralRese
 	}
 	col, debt, lim := colReserves.Clone(), debtReserves.Clone(), limits.Clone()
 	var cs *ChainState
-	out, err := swapInChain(swap0To1, adjustedIn, &col, &debt, &lim, DexAmountsDecimals, outDecimals,
-		centerPrice, syncTime, SixDecimals, EightDecimals, &cs, nil)
+	out, err := swapInChain(swap0To1, big256.FromBig(adjustedIn), &col, &debt, &lim, DexAmountsDecimals, outDecimals,
+		big256.FromBig(centerPrice), syncTime, SixDecimals, EightDecimals, &cs, nil)
 	if err != nil {
 		return nil, err
 	}
 	return out.ToBig(), nil
+}
+
+func swapRoutingOutBig(t, x, y, x2, y2 *big.Int) *big.Int {
+	a, ok := swapRoutingOut(big256.FromBig(t), big256.FromBig(x), big256.FromBig(y), big256.FromBig(x2), big256.FromBig(y2))
+	if !ok {
+		panic("routing overflow")
+	}
+	return a.ToBig()
+}
+
+func getAmountInBig(amountOut, iReserveIn, iReserveOut *big.Int) *big.Int {
+	return getAmountIn(big256.FromBig(amountOut), big256.FromBig(iReserveIn), big256.FromBig(iReserveOut)).ToBig()
+}
+
+func swapOutBig(swap0To1 bool, amountOut *big.Int, colReserves CollateralReserves, debtReserves DebtReserves,
+	inDecimals, outDecimals int64, limits DexLimits, centerPrice *big.Int, syncTime int64) (*big.Int, error) {
+	in, err := swapOutAdjusted(swap0To1, big256.FromBig(amountOut), colReserves, debtReserves, inDecimals, outDecimals,
+		limits, big256.FromBig(centerPrice), syncTime)
+	if err != nil {
+		return nil, err
+	}
+	return in.ToBig(), nil
+}
+
+// adjustedBig and unadjustedBig are toAdjustedAmount / fromAdjustedAmount on the big.Int test amounts.
+func adjustedBig(amount *big.Int, decimals int64) *big.Int {
+	return toAdjustedAmount(big256.FromBig(amount), decimals).ToBig()
+}
+
+func unadjustedBig(amount *big.Int, decimals int64) *big.Int {
+	return fromAdjustedAmount(big256.FromBig(amount), decimals).ToBig()
 }
 
 func getApproxCenterPriceIn(amountToSwap *big.Int, swap0To1 bool, colReserves CollateralReserves, debtReserves DebtReserves) (*big.Int, error) {
@@ -96,15 +131,15 @@ func getApproxCenterPriceIn(amountToSwap *big.Int, swap0To1 bool, colReserves Co
 	var colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut *big.Int
 
 	if swap0To1 {
-		colIReserveIn = colReserves.Token0ImaginaryReserves
-		colIReserveOut = colReserves.Token1ImaginaryReserves
-		debtIReserveIn = debtReserves.Token0ImaginaryReserves
-		debtIReserveOut = debtReserves.Token1ImaginaryReserves
+		colIReserveIn = colReserves.Token0ImaginaryReserves.ToBig()
+		colIReserveOut = colReserves.Token1ImaginaryReserves.ToBig()
+		debtIReserveIn = debtReserves.Token0ImaginaryReserves.ToBig()
+		debtIReserveOut = debtReserves.Token1ImaginaryReserves.ToBig()
 	} else {
-		colIReserveIn = colReserves.Token1ImaginaryReserves
-		colIReserveOut = colReserves.Token0ImaginaryReserves
-		debtIReserveIn = debtReserves.Token1ImaginaryReserves
-		debtIReserveOut = debtReserves.Token0ImaginaryReserves
+		colIReserveIn = colReserves.Token1ImaginaryReserves.ToBig()
+		colIReserveOut = colReserves.Token0ImaginaryReserves.ToBig()
+		debtIReserveIn = debtReserves.Token1ImaginaryReserves.ToBig()
+		debtIReserveOut = debtReserves.Token0ImaginaryReserves.ToBig()
 	}
 
 	var a *big.Int
@@ -162,20 +197,20 @@ func getApproxCenterPriceOut(amountOut *big.Int, swap0To1 bool, colReserves Coll
 	var colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut *big.Int
 
 	if swap0To1 {
-		colIReserveIn = colReserves.Token0ImaginaryReserves
-		colIReserveOut = colReserves.Token1ImaginaryReserves
-		debtIReserveIn = debtReserves.Token0ImaginaryReserves
-		debtIReserveOut = debtReserves.Token1ImaginaryReserves
+		colIReserveIn = colReserves.Token0ImaginaryReserves.ToBig()
+		colIReserveOut = colReserves.Token1ImaginaryReserves.ToBig()
+		debtIReserveIn = debtReserves.Token0ImaginaryReserves.ToBig()
+		debtIReserveOut = debtReserves.Token1ImaginaryReserves.ToBig()
 	} else {
-		colIReserveIn = colReserves.Token1ImaginaryReserves
-		colIReserveOut = colReserves.Token0ImaginaryReserves
-		debtIReserveIn = debtReserves.Token1ImaginaryReserves
-		debtIReserveOut = debtReserves.Token0ImaginaryReserves
+		colIReserveIn = colReserves.Token1ImaginaryReserves.ToBig()
+		colIReserveOut = colReserves.Token0ImaginaryReserves.ToBig()
+		debtIReserveIn = debtReserves.Token1ImaginaryReserves.ToBig()
+		debtIReserveOut = debtReserves.Token0ImaginaryReserves.ToBig()
 	}
 
 	var a *big.Int
 	if colPoolEnabled && debtPoolEnabled {
-		a = swapRoutingOut(amountOut, colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut)
+		a = swapRoutingOutBig(amountOut, colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut)
 	} else if debtPoolEnabled {
 		a = big.NewInt(-1) // Route from debt pool
 	} else if colPoolEnabled {
@@ -188,12 +223,12 @@ func getApproxCenterPriceOut(amountOut *big.Int, swap0To1 bool, colReserves Coll
 	amountInDebt := new(big.Int)
 
 	if a.Sign() <= 0 {
-		amountInDebt = getAmountIn(amountOut, debtIReserveIn, debtIReserveOut)
+		amountInDebt = getAmountInBig(amountOut, debtIReserveIn, debtIReserveOut)
 	} else if a.Cmp(amountOut) >= 0 {
-		amountInCollateral = getAmountIn(amountOut, colIReserveIn, colIReserveOut)
+		amountInCollateral = getAmountInBig(amountOut, colIReserveIn, colIReserveOut)
 	} else {
-		amountInCollateral = getAmountIn(a, colIReserveIn, colIReserveOut)
-		amountInDebt = getAmountIn(new(big.Int).Sub(amountOut, a), debtIReserveIn, debtIReserveOut)
+		amountInCollateral = getAmountInBig(a, colIReserveIn, colIReserveOut)
+		amountInDebt = getAmountInBig(new(big.Int).Sub(amountOut, a), debtIReserveIn, debtIReserveOut)
 	}
 
 	var price *big.Int
@@ -226,31 +261,31 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return correct amount",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 					Exchange:    "fluid-dex-t1",
 					Type:        "fluid-dex-t1",
 					Tokens:      []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-					Reserves:    []*big.Int{bignumber.NewBig("5264013433389911488"), bignumber.NewBig("2569095126840549696")},
+					Reserves:    []uint256.Int{*big256.New("5264013433389911488"), *big256.New("2569095126840549696")},
 					BlockNumber: 20836530,
-					SwapFee:     bignumber.NewBig("100"),
-				},
+				}},
+				SwapFee: *big256.New("100"),
 				CollateralReserves: CollateralReserves{
-					Token0RealReserves:      bignumber.NewBig("2169934539358"),
-					Token1RealReserves:      bignumber.NewBig("19563846299171"),
-					Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-					Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+					Token0RealReserves:      big256.New("2169934539358"),
+					Token1RealReserves:      big256.New("19563846299171"),
+					Token0ImaginaryReserves: big256.New("62490032619260838"),
+					Token1ImaginaryReserves: big256.New("73741038977020279"),
 				},
 				DebtReserves: DebtReserves{
-					Token0Debt:              bignumber.NewBig("16590678644536"),
-					Token1Debt:              bignumber.NewBig("2559733858855"),
-					Token0RealReserves:      bignumber.NewBig("2169108220421"),
-					Token1RealReserves:      bignumber.NewBig("19572550738602"),
-					Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-					Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+					Token0Debt:              big256.New("16590678644536"),
+					Token1Debt:              big256.New("2559733858855"),
+					Token0RealReserves:      big256.New("2169108220421"),
+					Token1RealReserves:      big256.New("19572550738602"),
+					Token0ImaginaryReserves: big256.New("62511862774117387"),
+					Token1ImaginaryReserves: big256.New("73766803277429176"),
 				},
 				DexLimits:      limitsWide(),
-				CenterPrice:    big.NewInt(1),
+				CenterPrice:    uint256.NewInt(1),
 				SyncTimestamp:  time.Now().Unix() - 10,
 				Token0Decimals: 18,
 				Token1Decimals: 18,
@@ -271,31 +306,31 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return correct amount for 0.5 wstETH",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 					Exchange:    "fluid-dex-t1",
 					Type:        "fluid-dex-t1",
 					Tokens:      []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-					Reserves:    []*big.Int{bignumber.NewBig("5264013433389911488"), bignumber.NewBig("2569095126840549696")},
+					Reserves:    []uint256.Int{*big256.New("5264013433389911488"), *big256.New("2569095126840549696")},
 					BlockNumber: 20836530,
-					SwapFee:     bignumber.NewBig("100"),
-				},
+				}},
+				SwapFee: *big256.New("100"),
 				CollateralReserves: CollateralReserves{
-					Token0RealReserves:      bignumber.NewBig("2169934539358"),
-					Token1RealReserves:      bignumber.NewBig("19563846299171"),
-					Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-					Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+					Token0RealReserves:      big256.New("2169934539358"),
+					Token1RealReserves:      big256.New("19563846299171"),
+					Token0ImaginaryReserves: big256.New("62490032619260838"),
+					Token1ImaginaryReserves: big256.New("73741038977020279"),
 				},
 				DebtReserves: DebtReserves{
-					Token0Debt:              bignumber.NewBig("16590678644536"),
-					Token1Debt:              bignumber.NewBig("2559733858855"),
-					Token0RealReserves:      bignumber.NewBig("2169108220421"),
-					Token1RealReserves:      bignumber.NewBig("19572550738602"),
-					Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-					Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+					Token0Debt:              big256.New("16590678644536"),
+					Token1Debt:              big256.New("2559733858855"),
+					Token0RealReserves:      big256.New("2169108220421"),
+					Token1RealReserves:      big256.New("19572550738602"),
+					Token0ImaginaryReserves: big256.New("62511862774117387"),
+					Token1ImaginaryReserves: big256.New("73766803277429176"),
 				},
 				DexLimits:      limitsWide(),
-				CenterPrice:    big.NewInt(1),
+				CenterPrice:    uint256.NewInt(1),
 				SyncTimestamp:  time.Now().Unix() - 10,
 				Token0Decimals: 18,
 				Token1Decimals: 18,
@@ -315,31 +350,31 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return correct amount for 0.8 ETH",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 					Exchange:    "fluid-dex-t1",
 					Type:        "fluid-dex-t1",
 					Tokens:      []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-					Reserves:    []*big.Int{bignumber.NewBig("5264013433389911488"), bignumber.NewBig("2569095126840549696")},
+					Reserves:    []uint256.Int{*big256.New("5264013433389911488"), *big256.New("2569095126840549696")},
 					BlockNumber: 20836530,
-					SwapFee:     bignumber.NewBig("100"),
-				},
+				}},
+				SwapFee: *big256.New("100"),
 				CollateralReserves: CollateralReserves{
-					Token0RealReserves:      bignumber.NewBig("2169934539358"),
-					Token1RealReserves:      bignumber.NewBig("19563846299171"),
-					Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-					Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+					Token0RealReserves:      big256.New("2169934539358"),
+					Token1RealReserves:      big256.New("19563846299171"),
+					Token0ImaginaryReserves: big256.New("62490032619260838"),
+					Token1ImaginaryReserves: big256.New("73741038977020279"),
 				},
 				DebtReserves: DebtReserves{
-					Token0Debt:              bignumber.NewBig("16590678644536"),
-					Token1Debt:              bignumber.NewBig("2559733858855"),
-					Token0RealReserves:      bignumber.NewBig("2169108220421"),
-					Token1RealReserves:      bignumber.NewBig("19572550738602"),
-					Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-					Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+					Token0Debt:              big256.New("16590678644536"),
+					Token1Debt:              big256.New("2559733858855"),
+					Token0RealReserves:      big256.New("2169108220421"),
+					Token1RealReserves:      big256.New("19572550738602"),
+					Token0ImaginaryReserves: big256.New("62511862774117387"),
+					Token1ImaginaryReserves: big256.New("73766803277429176"),
 				},
 				DexLimits:      limitsWide(),
-				CenterPrice:    new(big.Int).Mul(big.NewInt(1.2e18), big.NewInt(1e9)),
+				CenterPrice:    new(uint256.Int).Mul(uint256.NewInt(1.2e18), uint256.NewInt(1e9)),
 				SyncTimestamp:  time.Now().Unix() - 10,
 				Token0Decimals: 18,
 				Token1Decimals: 18,
@@ -360,31 +395,31 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return error for swap amount exceeding reserve",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 					Exchange:    "fluid-dex-t1",
 					Type:        "fluid-dex-t1",
 					Tokens:      []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-					Reserves:    []*big.Int{bignumber.NewBig("18760613183894"), bignumber.NewBig("22123580158026")},
+					Reserves:    []uint256.Int{*big256.New("18760613183894"), *big256.New("22123580158026")},
 					BlockNumber: 20836530,
-					SwapFee:     bignumber.NewBig("100"),
-				},
+				}},
+				SwapFee: *big256.New("100"),
 				CollateralReserves: CollateralReserves{
-					Token0RealReserves:      bignumber.NewBig("2169934539358"),
-					Token1RealReserves:      bignumber.NewBig("19563846299171"),
-					Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-					Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+					Token0RealReserves:      big256.New("2169934539358"),
+					Token1RealReserves:      big256.New("19563846299171"),
+					Token0ImaginaryReserves: big256.New("62490032619260838"),
+					Token1ImaginaryReserves: big256.New("73741038977020279"),
 				},
 				DebtReserves: DebtReserves{
-					Token0Debt:              bignumber.NewBig("16590678644536"),
-					Token1Debt:              bignumber.NewBig("2559733858855"),
-					Token0RealReserves:      bignumber.NewBig("2169108220421"),
-					Token1RealReserves:      bignumber.NewBig("19572550738602"),
-					Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-					Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+					Token0Debt:              big256.New("16590678644536"),
+					Token1Debt:              big256.New("2559733858855"),
+					Token0RealReserves:      big256.New("2169108220421"),
+					Token1RealReserves:      big256.New("19572550738602"),
+					Token0ImaginaryReserves: big256.New("62511862774117387"),
+					Token1ImaginaryReserves: big256.New("73766803277429176"),
 				},
 				DexLimits:      limitsWide(),
-				CenterPrice:    big.NewInt(1),
+				CenterPrice:    uint256.NewInt(1),
 				SyncTimestamp:  time.Now().Unix() - 10,
 				Token0Decimals: 18,
 				Token1Decimals: 18,
@@ -403,7 +438,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, err, tc.expectedError)
@@ -413,7 +448,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 					t.Log("Result is nil")
 				} else {
 					t.Logf("Result Amount: %s", result.TokenAmountOut.Amount.String())
-					t.Logf("Fee Amount: %s", result.Fee.Amount.String())
 
 				}
 
@@ -438,31 +472,31 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 		{
 			name: "it should return correct amount",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 					Exchange:    "fluid-dex-t1",
 					Type:        "fluid-dex-t1",
 					Tokens:      []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-					Reserves:    []*big.Int{bignumber.NewBig("5264013433389911488"), bignumber.NewBig("2569095126840549696")},
+					Reserves:    []uint256.Int{*big256.New("5264013433389911488"), *big256.New("2569095126840549696")},
 					BlockNumber: 20836530,
-					SwapFee:     bignumber.NewBig("100"),
-				},
+				}},
+				SwapFee: *big256.New("100"),
 				CollateralReserves: CollateralReserves{
-					Token0RealReserves:      bignumber.NewBig("2169934539358"),
-					Token1RealReserves:      bignumber.NewBig("19563846299171"),
-					Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-					Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+					Token0RealReserves:      big256.New("2169934539358"),
+					Token1RealReserves:      big256.New("19563846299171"),
+					Token0ImaginaryReserves: big256.New("62490032619260838"),
+					Token1ImaginaryReserves: big256.New("73741038977020279"),
 				},
 				DebtReserves: DebtReserves{
-					Token0Debt:              bignumber.NewBig("16590678644536"),
-					Token1Debt:              bignumber.NewBig("2559733858855"),
-					Token0RealReserves:      bignumber.NewBig("2169108220421"),
-					Token1RealReserves:      bignumber.NewBig("19572550738602"),
-					Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-					Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+					Token0Debt:              big256.New("16590678644536"),
+					Token1Debt:              big256.New("2559733858855"),
+					Token0RealReserves:      big256.New("2169108220421"),
+					Token1RealReserves:      big256.New("19572550738602"),
+					Token0ImaginaryReserves: big256.New("62511862774117387"),
+					Token1ImaginaryReserves: big256.New("73766803277429176"),
 				},
 				DexLimits:      limitsWide(),
-				CenterPrice:    big.NewInt(1),
+				CenterPrice:    uint256.NewInt(1),
 				SyncTimestamp:  time.Now().Unix() - 10,
 				Token0Decimals: 18,
 				Token1Decimals: 18,
@@ -480,31 +514,31 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 		{
 			name: "it should return correct amount for 0.5 wstETH",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 					Exchange:    "fluid-dex-t1",
 					Type:        "fluid-dex-t1",
 					Tokens:      []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-					Reserves:    []*big.Int{bignumber.NewBig("5264013433389911488"), bignumber.NewBig("2569095126840549696")},
+					Reserves:    []uint256.Int{*big256.New("5264013433389911488"), *big256.New("2569095126840549696")},
 					BlockNumber: 20836530,
-					SwapFee:     bignumber.NewBig("100"),
-				},
+				}},
+				SwapFee: *big256.New("100"),
 				CollateralReserves: CollateralReserves{
-					Token0RealReserves:      bignumber.NewBig("2169934539358"),
-					Token1RealReserves:      bignumber.NewBig("19563846299171"),
-					Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-					Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+					Token0RealReserves:      big256.New("2169934539358"),
+					Token1RealReserves:      big256.New("19563846299171"),
+					Token0ImaginaryReserves: big256.New("62490032619260838"),
+					Token1ImaginaryReserves: big256.New("73741038977020279"),
 				},
 				DebtReserves: DebtReserves{
-					Token0Debt:              bignumber.NewBig("16590678644536"),
-					Token1Debt:              bignumber.NewBig("2559733858855"),
-					Token0RealReserves:      bignumber.NewBig("2169108220421"),
-					Token1RealReserves:      bignumber.NewBig("19572550738602"),
-					Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-					Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+					Token0Debt:              big256.New("16590678644536"),
+					Token1Debt:              big256.New("2559733858855"),
+					Token0RealReserves:      big256.New("2169108220421"),
+					Token1RealReserves:      big256.New("19572550738602"),
+					Token0ImaginaryReserves: big256.New("62511862774117387"),
+					Token1ImaginaryReserves: big256.New("73766803277429176"),
 				},
 				DexLimits:      limitsWide(),
-				CenterPrice:    big.NewInt(1),
+				CenterPrice:    uint256.NewInt(1),
 				SyncTimestamp:  time.Now().Unix() - 10,
 				Token0Decimals: 18,
 				Token1Decimals: 18,
@@ -522,31 +556,31 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 		{
 			name: "it should return correct amount for 0.8 ETH",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 					Exchange:    "fluid-dex-t1",
 					Type:        "fluid-dex-t1",
 					Tokens:      []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-					Reserves:    []*big.Int{bignumber.NewBig("5264013433389911488"), bignumber.NewBig("2569095126840549696")},
+					Reserves:    []uint256.Int{*big256.New("5264013433389911488"), *big256.New("2569095126840549696")},
 					BlockNumber: 20836530,
-					SwapFee:     bignumber.NewBig("100"),
-				},
+				}},
+				SwapFee: *big256.New("100"),
 				CollateralReserves: CollateralReserves{
-					Token0RealReserves:      bignumber.NewBig("2169934539358"),
-					Token1RealReserves:      bignumber.NewBig("19563846299171"),
-					Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-					Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+					Token0RealReserves:      big256.New("2169934539358"),
+					Token1RealReserves:      big256.New("19563846299171"),
+					Token0ImaginaryReserves: big256.New("62490032619260838"),
+					Token1ImaginaryReserves: big256.New("73741038977020279"),
 				},
 				DebtReserves: DebtReserves{
-					Token0Debt:              bignumber.NewBig("16590678644536"),
-					Token1Debt:              bignumber.NewBig("2559733858855"),
-					Token0RealReserves:      bignumber.NewBig("2169108220421"),
-					Token1RealReserves:      bignumber.NewBig("19572550738602"),
-					Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-					Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+					Token0Debt:              big256.New("16590678644536"),
+					Token1Debt:              big256.New("2559733858855"),
+					Token0RealReserves:      big256.New("2169108220421"),
+					Token1RealReserves:      big256.New("19572550738602"),
+					Token0ImaginaryReserves: big256.New("62511862774117387"),
+					Token1ImaginaryReserves: big256.New("73766803277429176"),
 				},
 				DexLimits:      limitsWide(),
-				CenterPrice:    new(big.Int).Mul(big.NewInt(1.2e18), big.NewInt(1e9)),
+				CenterPrice:    new(uint256.Int).Mul(uint256.NewInt(1.2e18), uint256.NewInt(1e9)),
 				SyncTimestamp:  time.Now().Unix() - 10,
 				Token0Decimals: 18,
 				Token1Decimals: 18,
@@ -564,31 +598,31 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 		{
 			name: "it should return error for swap amount exceeding reserve",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Address:     "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 					Exchange:    "fluid-dex-t1",
 					Type:        "fluid-dex-t1",
 					Tokens:      []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-					Reserves:    []*big.Int{bignumber.NewBig("8792764353113222"), bignumber.NewBig("10371036463574636")},
+					Reserves:    []uint256.Int{*big256.New("8792764353113222"), *big256.New("10371036463574636")},
 					BlockNumber: 20836530,
-					SwapFee:     bignumber.NewBig("100"),
-				},
+				}},
+				SwapFee: *big256.New("100"),
 				CollateralReserves: CollateralReserves{
-					Token0RealReserves:      bignumber.NewBig("2169934539358"),
-					Token1RealReserves:      bignumber.NewBig("19563846299171"),
-					Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-					Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+					Token0RealReserves:      big256.New("2169934539358"),
+					Token1RealReserves:      big256.New("19563846299171"),
+					Token0ImaginaryReserves: big256.New("62490032619260838"),
+					Token1ImaginaryReserves: big256.New("73741038977020279"),
 				},
 				DebtReserves: DebtReserves{
-					Token0Debt:              bignumber.NewBig("16590678644536"),
-					Token1Debt:              bignumber.NewBig("2559733858855"),
-					Token0RealReserves:      bignumber.NewBig("2169108220421"),
-					Token1RealReserves:      bignumber.NewBig("19572550738602"),
-					Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-					Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+					Token0Debt:              big256.New("16590678644536"),
+					Token1Debt:              big256.New("2559733858855"),
+					Token0RealReserves:      big256.New("2169108220421"),
+					Token1RealReserves:      big256.New("19572550738602"),
+					Token0ImaginaryReserves: big256.New("62511862774117387"),
+					Token1ImaginaryReserves: big256.New("73766803277429176"),
 				},
 				DexLimits:      limitsWide(),
-				CenterPrice:    big.NewInt(1),
+				CenterPrice:    uint256.NewInt(1),
 				SyncTimestamp:  time.Now().Unix() - 10,
 				Token0Decimals: 18,
 				Token1Decimals: 18,
@@ -606,14 +640,13 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountIn(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountIn(tc.param)
 
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, tc.expectedError, err)
 			} else {
 				t.Logf("Expected Amount In: %s", tc.expectedAmountIn.String())
 				t.Logf("Result Amount: %s", result.TokenAmountIn.Amount.String())
-				t.Logf("Fee Amount: %s", result.Fee.Amount.String())
 
 				if tc.expectedAmountIn != nil {
 					assert.Zero(t, tc.expectedAmountIn.Cmp(result.TokenAmountIn.Amount))
@@ -623,99 +656,99 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	}
 }
 
-var limitExpandTight, _ = new(big.Int).SetString("711907234052361388866", 10)
+var limitExpandTight = big256.New("711907234052361388866")
 
 func limitsTight() DexLimits {
 	return DexLimits{
 		WithdrawableToken0: TokenLimit{
-			Available:      big.NewInt(456740438880263),
-			ExpandsTo:      new(big.Int).Set(limitExpandTight),
-			ExpandDuration: big.NewInt(600),
+			Available:      uint256.NewInt(456740438880263),
+			ExpandsTo:      new(uint256.Int).Set(limitExpandTight),
+			ExpandDuration: uint256.NewInt(600),
 		},
 		WithdrawableToken1: TokenLimit{
-			Available:      big.NewInt(825179383432029),
-			ExpandsTo:      new(big.Int).Set(limitExpandTight),
-			ExpandDuration: big.NewInt(600),
+			Available:      uint256.NewInt(825179383432029),
+			ExpandsTo:      new(uint256.Int).Set(limitExpandTight),
+			ExpandDuration: uint256.NewInt(600),
 		},
 		BorrowableToken0: TokenLimit{
-			Available:      big.NewInt(941825058374170),
-			ExpandsTo:      new(big.Int).Set(limitExpandTight),
-			ExpandDuration: big.NewInt(600),
+			Available:      uint256.NewInt(941825058374170),
+			ExpandsTo:      new(uint256.Int).Set(limitExpandTight),
+			ExpandDuration: uint256.NewInt(600),
 		},
 		BorrowableToken1: TokenLimit{
-			Available:      big.NewInt(941825058374170),
-			ExpandsTo:      new(big.Int).Set(limitExpandTight),
-			ExpandDuration: big.NewInt(600),
+			Available:      uint256.NewInt(941825058374170),
+			ExpandsTo:      new(uint256.Int).Set(limitExpandTight),
+			ExpandDuration: uint256.NewInt(600),
 		},
 	}
 }
 
-var limitWide, _ = new(big.Int).SetString("34242332879776515083099999", 10)
+var limitWide = big256.New("34242332879776515083099999")
 
 func limitsWide() DexLimits {
 	return DexLimits{
 		WithdrawableToken0: TokenLimit{
-			Available:      new(big.Int).Set(limitWide),
-			ExpandsTo:      new(big.Int).Set(limitWide),
-			ExpandDuration: bignumber.ZeroBI,
+			Available:      new(uint256.Int).Set(limitWide),
+			ExpandsTo:      new(uint256.Int).Set(limitWide),
+			ExpandDuration: new(uint256.Int),
 		},
 		WithdrawableToken1: TokenLimit{
-			Available:      new(big.Int).Set(limitWide),
-			ExpandsTo:      new(big.Int).Set(limitWide),
-			ExpandDuration: big.NewInt(22),
+			Available:      new(uint256.Int).Set(limitWide),
+			ExpandsTo:      new(uint256.Int).Set(limitWide),
+			ExpandDuration: uint256.NewInt(22),
 		},
 		BorrowableToken0: TokenLimit{
-			Available:      new(big.Int).Set(limitWide),
-			ExpandsTo:      new(big.Int).Set(limitWide),
-			ExpandDuration: bignumber.ZeroBI,
+			Available:      new(uint256.Int).Set(limitWide),
+			ExpandsTo:      new(uint256.Int).Set(limitWide),
+			ExpandDuration: new(uint256.Int),
 		},
 		BorrowableToken1: TokenLimit{
-			Available:      new(big.Int).Set(limitWide),
-			ExpandsTo:      new(big.Int).Set(limitWide),
-			ExpandDuration: big.NewInt(308),
+			Available:      new(uint256.Int).Set(limitWide),
+			ExpandsTo:      new(uint256.Int).Set(limitWide),
+			ExpandDuration: uint256.NewInt(308),
 		},
 	}
 }
 
 func NewColReservesOne() CollateralReserves {
 	return CollateralReserves{
-		Token0RealReserves:      big.NewInt(20000000006000000),
-		Token1RealReserves:      big.NewInt(20000000000500000),
-		Token0ImaginaryReserves: big.NewInt(389736659726997981),
-		Token1ImaginaryReserves: big.NewInt(389736659619871949),
+		Token0RealReserves:      uint256.NewInt(20000000006000000),
+		Token1RealReserves:      uint256.NewInt(20000000000500000),
+		Token0ImaginaryReserves: uint256.NewInt(389736659726997981),
+		Token1ImaginaryReserves: uint256.NewInt(389736659619871949),
 	}
 }
 
 func NewColReservesEmpty() CollateralReserves {
 	return CollateralReserves{
-		Token0RealReserves:      new(big.Int),
-		Token1RealReserves:      new(big.Int),
-		Token0ImaginaryReserves: new(big.Int),
-		Token1ImaginaryReserves: new(big.Int),
+		Token0RealReserves:      new(uint256.Int),
+		Token1RealReserves:      new(uint256.Int),
+		Token0ImaginaryReserves: new(uint256.Int),
+		Token1ImaginaryReserves: new(uint256.Int),
 	}
 }
 
 func NewDebtReservesEmpty() DebtReserves {
 	return DebtReserves{
-		Token0RealReserves:      new(big.Int),
-		Token1RealReserves:      new(big.Int),
-		Token0ImaginaryReserves: new(big.Int),
-		Token1ImaginaryReserves: new(big.Int),
+		Token0RealReserves:      new(uint256.Int),
+		Token1RealReserves:      new(uint256.Int),
+		Token0ImaginaryReserves: new(uint256.Int),
+		Token1ImaginaryReserves: new(uint256.Int),
 	}
 }
 
 func NewDebtReservesOne() DebtReserves {
 	return DebtReserves{
-		Token0RealReserves:      big.NewInt(9486832995556050),
-		Token1RealReserves:      big.NewInt(9486832993079885),
-		Token0ImaginaryReserves: big.NewInt(184868330099560759),
-		Token1ImaginaryReserves: big.NewInt(184868330048879109),
+		Token0RealReserves:      uint256.NewInt(9486832995556050),
+		Token1RealReserves:      uint256.NewInt(9486832993079885),
+		Token0ImaginaryReserves: uint256.NewInt(184868330099560759),
+		Token1ImaginaryReserves: uint256.NewInt(184868330048879109),
 	}
 }
 
 func assertSwapInResult(t *testing.T, swap0To1 bool, amountIn *big.Int, colReserves CollateralReserves, debtReserves DebtReserves, expectedAmountIn string, expectedAmountOut string, inDecimals, outDecimals int64, limits DexLimits, syncTime int64) {
 	price, _ := getApproxCenterPriceIn(amountIn, swap0To1, colReserves, debtReserves)
-	outAmt, _ := swapInLegacy(swap0To1, toAdjustedAmount(amountIn, inDecimals), colReserves, debtReserves, inDecimals, outDecimals, limits, price, syncTime)
+	outAmt, _ := swapInLegacy(swap0To1, adjustedBig(amountIn, inDecimals), colReserves, debtReserves, inDecimals, outDecimals, limits, price, syncTime)
 
 	require.Equal(t, expectedAmountIn, amountIn.String())
 	require.Equal(t, expectedAmountOut, outAmt.String())
@@ -723,9 +756,9 @@ func assertSwapInResult(t *testing.T, swap0To1 bool, amountIn *big.Int, colReser
 
 func assertSwapOutResult(t *testing.T, swap0To1 bool, amountOut *big.Int, colReserves CollateralReserves, debtReserves DebtReserves, expectedAmountIn string, expectedAmountOut string, inDecimals, outDecimals int64, limits DexLimits, syncTime int64) {
 	price, _ := getApproxCenterPriceOut(amountOut, swap0To1, colReserves, debtReserves)
-	inAmt, _ := swapOutAdjusted(swap0To1, toAdjustedAmount(amountOut, outDecimals), colReserves, debtReserves, inDecimals, outDecimals, limits, price, syncTime)
+	inAmt, _ := swapOutBig(swap0To1, adjustedBig(amountOut, outDecimals), colReserves, debtReserves, inDecimals, outDecimals, limits, price, syncTime)
 
-	require.Equal(t, expectedAmountIn, fromAdjustedAmount(inAmt, inDecimals).String())
+	require.Equal(t, expectedAmountIn, unadjustedBig(inAmt, inDecimals).String())
 	require.Equal(t, expectedAmountOut, amountOut.String())
 }
 
@@ -776,18 +809,18 @@ func TestPoolSimulator_swapInLegacy(t *testing.T) {
 		expectedAmountOut := "1180035404724000000"
 
 		colReserves := CollateralReserves{
-			Token0RealReserves:      big.NewInt(2169934539358),
-			Token1RealReserves:      big.NewInt(19563846299171),
-			Token0ImaginaryReserves: big.NewInt(62490032619260838),
-			Token1ImaginaryReserves: big.NewInt(73741038977020279),
+			Token0RealReserves:      uint256.NewInt(2169934539358),
+			Token1RealReserves:      uint256.NewInt(19563846299171),
+			Token0ImaginaryReserves: uint256.NewInt(62490032619260838),
+			Token1ImaginaryReserves: uint256.NewInt(73741038977020279),
 		}
 		debtReserves := DebtReserves{
-			Token0Debt:              big.NewInt(16590678644536),
-			Token1Debt:              big.NewInt(2559733858855),
-			Token0RealReserves:      big.NewInt(2169108220421),
-			Token1RealReserves:      big.NewInt(19572550738602),
-			Token0ImaginaryReserves: big.NewInt(62511862774117387),
-			Token1ImaginaryReserves: big.NewInt(73766803277429176),
+			Token0Debt:              uint256.NewInt(16590678644536),
+			Token1Debt:              uint256.NewInt(2559733858855),
+			Token0RealReserves:      uint256.NewInt(2169108220421),
+			Token1RealReserves:      uint256.NewInt(19572550738602),
+			Token0ImaginaryReserves: uint256.NewInt(62511862774117387),
+			Token1ImaginaryReserves: uint256.NewInt(73766803277429176),
 		}
 
 		amountIn := big.NewInt(1e12)
@@ -815,24 +848,24 @@ func TestPoolSimulator_SwapOutLimits(t *testing.T) {
 	t.Run("TestPoolSimulator_SwapInLimits", func(t *testing.T) {
 		// when limits hit
 		price, _ := getApproxCenterPriceOut(big.NewInt(1e15), true, NewColReservesOne(), NewDebtReservesOne())
-		outAmt, err := swapOutAdjusted(true, big.NewInt(1e15), NewColReservesOne(), NewDebtReservesOne(), 12, 18, limitsTight(), price, time.Now().Unix()-10)
+		outAmt, err := swapOutBig(true, big.NewInt(1e15), NewColReservesOne(), NewDebtReservesOne(), 12, 18, limitsTight(), price, time.Now().Unix()-10)
 		require.Nil(t, outAmt)
 		require.EqualError(t, err, ErrInsufficientBorrowable.Error())
 
 		// when expanded
 		price, _ = getApproxCenterPriceOut(big.NewInt(1e15), true, NewColReservesOne(), NewDebtReservesOne())
-		outAmt, _ = swapOutAdjusted(true, big.NewInt(1e15), NewColReservesOne(), NewDebtReservesOne(), 12, 18, limitsTight(), price, time.Now().Unix()-6000)
+		outAmt, _ = swapOutBig(true, big.NewInt(1e15), NewColReservesOne(), NewDebtReservesOne(), 12, 18, limitsTight(), price, time.Now().Unix()-6000)
 		require.Equal(t, "1001743360284199", outAmt.String())
 
 		// when price diff hit
 		price, _ = getApproxCenterPriceOut(big.NewInt(2e16), true, NewColReservesOne(), NewDebtReservesOne())
-		outAmt, err = swapOutAdjusted(true, big.NewInt(2e16), NewColReservesOne(), NewDebtReservesOne(), 12, 18, limitsWide(), price, time.Now().Unix()-10)
+		outAmt, err = swapOutBig(true, big.NewInt(2e16), NewColReservesOne(), NewDebtReservesOne(), 12, 18, limitsWide(), price, time.Now().Unix()-10)
 		require.Nil(t, outAmt)
 		require.EqualError(t, err, ErrInsufficientMaxPrice.Error())
 
 		// when reserves limt is hit
 		price, _ = getApproxCenterPriceOut(big.NewInt(3e16), true, NewColReservesOne(), NewDebtReservesOne())
-		outAmt, err = swapOutAdjusted(true, big.NewInt(3e16), NewColReservesOne(), NewDebtReservesOne(), 12, 18, limitsWide(), price, time.Now().Unix()-10)
+		outAmt, err = swapOutBig(true, big.NewInt(3e16), NewColReservesOne(), NewDebtReservesOne(), 12, 18, limitsWide(), price, time.Now().Unix()-10)
 		require.Nil(t, outAmt)
 		require.EqualError(t, err, ErrInsufficientReserve.Error())
 	})
@@ -880,18 +913,18 @@ func TestPoolSimulator_SwapInOutColEmpty(t *testing.T) {
 
 func NewVerifyRatioColReserves() CollateralReserves {
 	return CollateralReserves{
-		Token0RealReserves:      big.NewInt(2_000_000 * 1e6 * 1e6), // e.g. 2M USDC
-		Token1RealReserves:      big.NewInt(15_000 * 1e6 * 1e6),    // e.g. 15 USDT
-		Token0ImaginaryReserves: new(big.Int),
-		Token1ImaginaryReserves: new(big.Int),
+		Token0RealReserves:      uint256.NewInt(2_000_000 * 1e6 * 1e6), // e.g. 2M USDC
+		Token1RealReserves:      uint256.NewInt(15_000 * 1e6 * 1e6),    // e.g. 15 USDT
+		Token0ImaginaryReserves: new(uint256.Int),
+		Token1ImaginaryReserves: new(uint256.Int),
 	}
 }
 func NewVerifyRatioDebtReserves() DebtReserves {
 	return DebtReserves{
-		Token0RealReserves:      big.NewInt(2_000_000 * 1e6 * 1e6), // e.g. 2M USDC
-		Token1RealReserves:      big.NewInt(15_000 * 1e6 * 1e6),    // e.g. 15 USDT
-		Token0ImaginaryReserves: new(big.Int),
-		Token1ImaginaryReserves: new(big.Int),
+		Token0RealReserves:      uint256.NewInt(2_000_000 * 1e6 * 1e6), // e.g. 2M USDC
+		Token1RealReserves:      uint256.NewInt(15_000 * 1e6 * 1e6),    // e.g. 15 USDT
+		Token0ImaginaryReserves: new(uint256.Int),
+		Token1ImaginaryReserves: new(uint256.Int),
 	}
 }
 func TestSwapInVerifyReservesInRange(t *testing.T) {
@@ -908,19 +941,19 @@ func TestSwapInVerifyReservesInRange(t *testing.T) {
 		reserveXOutside, reserveYOutside := testCalcReservesOutsideRange(
 			bI1e27,
 			price,
-			colReserves.Token0RealReserves,
-			colReserves.Token1RealReserves,
+			colReserves.Token0RealReserves.ToBig(),
+			colReserves.Token1RealReserves.ToBig(),
 		)
-		colReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves)
-		colReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves)
+		colReserves.Token0ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves.ToBig()))
+		colReserves.Token1ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves.ToBig()))
 		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
-			debtReserves.Token0RealReserves,
-			debtReserves.Token1RealReserves,
+			debtReserves.Token0RealReserves.ToBig(),
+			debtReserves.Token1RealReserves.ToBig(),
 		)
-		debtReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, debtReserves.Token0RealReserves)
-		debtReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, debtReserves.Token1RealReserves)
+		debtReserves.Token0ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveXOutside, debtReserves.Token0RealReserves.ToBig()))
+		debtReserves.Token1ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveYOutside, debtReserves.Token1RealReserves.ToBig()))
 
 		// expected required ratio:
 		// token1Reserves must be > (token0Reserves * price) / (1e27 * MIN_SWAP_LIQUIDITY)
@@ -941,19 +974,19 @@ func TestSwapInVerifyReservesInRange(t *testing.T) {
 		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
-			colReserves.Token0RealReserves,
-			colReserves.Token1RealReserves,
+			colReserves.Token0RealReserves.ToBig(),
+			colReserves.Token1RealReserves.ToBig(),
 		)
-		colReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves)
-		colReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves)
+		colReserves.Token0ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves.ToBig()))
+		colReserves.Token1ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves.ToBig()))
 		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
-			debtReserves.Token0RealReserves,
-			debtReserves.Token1RealReserves,
+			debtReserves.Token0RealReserves.ToBig(),
+			debtReserves.Token1RealReserves.ToBig(),
 		)
-		debtReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, debtReserves.Token0RealReserves)
-		debtReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, debtReserves.Token1RealReserves)
+		debtReserves.Token0ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveXOutside, debtReserves.Token0RealReserves.ToBig()))
+		debtReserves.Token1ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveYOutside, debtReserves.Token1RealReserves.ToBig()))
 
 		// Test for swap amount 14_895, revert should NOT hit
 		swapAmount = big.NewInt(14_895 * 1e6 * 1e6)
@@ -970,18 +1003,18 @@ func TestSwapInVerifyReservesInRange(t *testing.T) {
 
 func NewVerifyRatioColReservesSwapOut() CollateralReserves {
 	return CollateralReserves{
-		Token0RealReserves:      big.NewInt(15_000 * 1e6 * 1e6),    // e.g. 15 USDT
-		Token1RealReserves:      big.NewInt(2_000_000 * 1e6 * 1e6), // e.g. 2M USDC
-		Token0ImaginaryReserves: new(big.Int),
-		Token1ImaginaryReserves: new(big.Int),
+		Token0RealReserves:      uint256.NewInt(15_000 * 1e6 * 1e6),    // e.g. 15 USDT
+		Token1RealReserves:      uint256.NewInt(2_000_000 * 1e6 * 1e6), // e.g. 2M USDC
+		Token0ImaginaryReserves: new(uint256.Int),
+		Token1ImaginaryReserves: new(uint256.Int),
 	}
 }
 func NewVerifyRatioDebtReservesSwapOut() DebtReserves {
 	return DebtReserves{
-		Token0RealReserves:      big.NewInt(15_000 * 1e6 * 1e6),    // e.g. 15 USDT
-		Token1RealReserves:      big.NewInt(2_000_000 * 1e6 * 1e6), // e.g. 2M USDC
-		Token0ImaginaryReserves: new(big.Int),
-		Token1ImaginaryReserves: new(big.Int),
+		Token0RealReserves:      uint256.NewInt(15_000 * 1e6 * 1e6),    // e.g. 15 USDT
+		Token1RealReserves:      uint256.NewInt(2_000_000 * 1e6 * 1e6), // e.g. 2M USDC
+		Token0ImaginaryReserves: new(uint256.Int),
+		Token1ImaginaryReserves: new(uint256.Int),
 	}
 }
 
@@ -999,19 +1032,19 @@ func TestSwapOutVerifyReservesInRange(t *testing.T) {
 		reserveXOutside, reserveYOutside := testCalcReservesOutsideRange(
 			bI1e27,
 			price,
-			colReserves.Token0RealReserves,
-			colReserves.Token1RealReserves,
+			colReserves.Token0RealReserves.ToBig(),
+			colReserves.Token1RealReserves.ToBig(),
 		)
-		colReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves)
-		colReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves)
+		colReserves.Token0ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves.ToBig()))
+		colReserves.Token1ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves.ToBig()))
 		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
-			debtReserves.Token0RealReserves,
-			debtReserves.Token1RealReserves,
+			debtReserves.Token0RealReserves.ToBig(),
+			debtReserves.Token1RealReserves.ToBig(),
 		)
-		debtReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, debtReserves.Token0RealReserves)
-		debtReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, debtReserves.Token1RealReserves)
+		debtReserves.Token0ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveXOutside, debtReserves.Token0RealReserves.ToBig()))
+		debtReserves.Token1ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveYOutside, debtReserves.Token1RealReserves.ToBig()))
 
 		// expected required ratio:
 		// token0Reserves >= (token1Reserves * 1e27) / (price * MIN_SWAP_LIQUIDITY)
@@ -1020,10 +1053,10 @@ func TestSwapOutVerifyReservesInRange(t *testing.T) {
 		// Test for swap amount 14_766, revert should hit
 		swapAmount := big.NewInt(14_766 * 1e6 * 1e6)
 		price, _ = getApproxCenterPriceOut(swapAmount, false, colReserves, NewDebtReservesEmpty())
-		result, _ := swapOutAdjusted(false, swapAmount, colReserves, NewDebtReservesEmpty(), decimals, decimals, limitsWide(), price, time.Now().Unix()-10)
+		result, _ := swapOutBig(false, swapAmount, colReserves, NewDebtReservesEmpty(), decimals, decimals, limitsWide(), price, time.Now().Unix()-10)
 		require.Nil(t, result, "FAIL: reserves ratio verification revert NOT hit for col reserves when swap amount %d", 14_766)
 		price, _ = getApproxCenterPriceOut(swapAmount, false, NewColReservesEmpty(), debtReserves)
-		result, _ = swapOutAdjusted(false, swapAmount, NewColReservesEmpty(), debtReserves, decimals, decimals, limitsWide(), price, time.Now().Unix()-10)
+		result, _ = swapOutBig(false, swapAmount, NewColReservesEmpty(), debtReserves, decimals, decimals, limitsWide(), price, time.Now().Unix()-10)
 		require.Nil(t, result, "FAIL: reserves ratio verification revert NOT hit for debt reserves when swap amount %d", 14_766)
 
 		// refresh reserves
@@ -1032,29 +1065,29 @@ func TestSwapOutVerifyReservesInRange(t *testing.T) {
 		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
-			colReserves.Token0RealReserves,
-			colReserves.Token1RealReserves,
+			colReserves.Token0RealReserves.ToBig(),
+			colReserves.Token1RealReserves.ToBig(),
 		)
-		colReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves)
-		colReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves)
+		colReserves.Token0ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveXOutside, colReserves.Token0RealReserves.ToBig()))
+		colReserves.Token1ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveYOutside, colReserves.Token1RealReserves.ToBig()))
 		reserveXOutside, reserveYOutside = testCalcReservesOutsideRange(
 			bI1e27,
 			price,
-			debtReserves.Token0RealReserves,
-			debtReserves.Token1RealReserves,
+			debtReserves.Token0RealReserves.ToBig(),
+			debtReserves.Token1RealReserves.ToBig(),
 		)
-		debtReserves.Token0ImaginaryReserves = new(big.Int).Add(reserveXOutside, debtReserves.Token0RealReserves)
-		debtReserves.Token1ImaginaryReserves = new(big.Int).Add(reserveYOutside, debtReserves.Token1RealReserves)
+		debtReserves.Token0ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveXOutside, debtReserves.Token0RealReserves.ToBig()))
+		debtReserves.Token1ImaginaryReserves = big256.FromBig(new(big.Int).Add(reserveYOutside, debtReserves.Token1RealReserves.ToBig()))
 
 		// Test for swap amount 14_762, revert should NOT hit
 		swapAmount = big.NewInt(14_762 * 1e6 * 1e6)
 		err := error(nil)
 		price, _ = getApproxCenterPriceOut(swapAmount, false, colReserves, NewDebtReservesEmpty())
-		result, err = swapOutAdjusted(false, swapAmount, colReserves, NewDebtReservesEmpty(), decimals, decimals, limitsWide(), price, time.Now().Unix()-10)
+		result, err = swapOutBig(false, swapAmount, colReserves, NewDebtReservesEmpty(), decimals, decimals, limitsWide(), price, time.Now().Unix()-10)
 		require.NoError(t, err, "Error during swapOutAdjusted for col reserves")
 		require.NotNil(t, result, "FAIL: reserves ratio verification revert hit for col reserves when swap amount %d", 14_762)
 		price, _ = getApproxCenterPriceOut(swapAmount, false, NewColReservesEmpty(), debtReserves)
-		result, _ = swapOutAdjusted(false, swapAmount, NewColReservesEmpty(), debtReserves, decimals, decimals, limitsWide(), price, time.Now().Unix()-10)
+		result, _ = swapOutBig(false, swapAmount, NewColReservesEmpty(), debtReserves, decimals, decimals, limitsWide(), price, time.Now().Unix()-10)
 		require.NotNil(t, result, "FAIL: reserves ratio verification revert hit for debt reserves when swap amount %d", 14_762)
 	})
 }
@@ -1079,7 +1112,7 @@ func TestCloneState(t *testing.T) {
 	p, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, p, poolpkg.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "0x4c9edd5852cd905f086c759e8383e09bff1e68b3",
 			Amount: new(big.Int).Mul(big.NewInt(1000), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)),
@@ -1091,30 +1124,30 @@ func TestCloneState(t *testing.T) {
 // wstETH/ETH pool with both the collateral and the debt pool enabled, so a swap is split over the two.
 func newSplitRoutingPool() *PoolSimulator {
 	return &PoolSimulator{
-		Info: poolpkg.PoolInfo{
+		Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 			Address:  "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7",
 			Exchange: "fluid-dex-t1",
 			Type:     "fluid-dex-t1",
 			Tokens:   []string{"0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"},
-			Reserves: []*big.Int{bignumber.NewBig("5264013433389911488"), bignumber.NewBig("2569095126840549696")},
-			SwapFee:  bignumber.NewBig("100"),
-		},
+			Reserves: []uint256.Int{*big256.New("5264013433389911488"), *big256.New("2569095126840549696")},
+		}},
+		SwapFee: *big256.New("100"),
 		CollateralReserves: CollateralReserves{
-			Token0RealReserves:      bignumber.NewBig("2169934539358"),
-			Token1RealReserves:      bignumber.NewBig("19563846299171"),
-			Token0ImaginaryReserves: bignumber.NewBig("62490032619260838"),
-			Token1ImaginaryReserves: bignumber.NewBig("73741038977020279"),
+			Token0RealReserves:      big256.New("2169934539358"),
+			Token1RealReserves:      big256.New("19563846299171"),
+			Token0ImaginaryReserves: big256.New("62490032619260838"),
+			Token1ImaginaryReserves: big256.New("73741038977020279"),
 		},
 		DebtReserves: DebtReserves{
-			Token0Debt:              bignumber.NewBig("16590678644536"),
-			Token1Debt:              bignumber.NewBig("2559733858855"),
-			Token0RealReserves:      bignumber.NewBig("2169108220421"),
-			Token1RealReserves:      bignumber.NewBig("19572550738602"),
-			Token0ImaginaryReserves: bignumber.NewBig("62511862774117387"),
-			Token1ImaginaryReserves: bignumber.NewBig("73766803277429176"),
+			Token0Debt:              big256.New("16590678644536"),
+			Token1Debt:              big256.New("2559733858855"),
+			Token0RealReserves:      big256.New("2169108220421"),
+			Token1RealReserves:      big256.New("19572550738602"),
+			Token0ImaginaryReserves: big256.New("62511862774117387"),
+			Token1ImaginaryReserves: big256.New("73766803277429176"),
 		},
 		DexLimits:      limitsWide(),
-		CenterPrice:    big.NewInt(1),
+		CenterPrice:    uint256.NewInt(1),
 		SyncTimestamp:  time.Now().Unix() - 10,
 		Token0Decimals: 18,
 		Token1Decimals: 18,
@@ -1124,9 +1157,9 @@ func newSplitRoutingPool() *PoolSimulator {
 func swapAndUpdate(t *testing.T, p *PoolSimulator, tokenIn, tokenOut, amount string) *big.Int {
 	t.Helper()
 	in := poolpkg.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(amount)}
-	res, err := p.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokenOut})
+	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokenOut})
 	require.NoError(t, err)
-	p.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 	return res.TokenAmountOut.Amount
 }
 
@@ -1136,12 +1169,12 @@ func TestPoolSimulator_SwapInSplitOverBothPools(t *testing.T) {
 	t.Parallel()
 	p := newSplitRoutingPool()
 	tokenIn, tokenOut := p.Info.Tokens[0], p.Info.Tokens[1]
-	col0 := new(big.Int).Set(p.CollateralReserves.Token0RealReserves)
-	debt0 := new(big.Int).Set(p.DebtReserves.Token0RealReserves)
+	col0 := p.CollateralReserves.Token0RealReserves.ToBig()
+	debt0 := p.DebtReserves.Token0RealReserves.ToBig()
 
 	first := swapAndUpdate(t, p, tokenIn, tokenOut, "500000000000000000")
-	colIn := new(big.Int).Sub(p.CollateralReserves.Token0RealReserves, col0)
-	debtIn := new(big.Int).Sub(p.DebtReserves.Token0RealReserves, debt0)
+	colIn := new(big.Int).Sub(p.CollateralReserves.Token0RealReserves.ToBig(), col0)
+	debtIn := new(big.Int).Sub(p.DebtReserves.Token0RealReserves.ToBig(), debt0)
 	require.Positive(t, colIn.Sign(), "routed through the collateral pool")
 	require.Positive(t, debtIn.Sign(), "routed through the debt pool")
 	// 0.5 wstETH routed input in the 1e12 scale of the reserves: the two pools share it, not each get all of it.
@@ -1285,7 +1318,7 @@ func TestChainState_WeiExactVsChain(t *testing.T) {
 				}
 				amt, ok := new(big.Int).SetString(st.inWei, 10)
 				require.True(t, ok)
-				res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 					TokenAmountIn: poolpkg.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut})
 				if st.chainRevert {
 					require.Error(t, err, "step %d must revert like the chain", i+1)
@@ -1293,7 +1326,7 @@ func TestChainState_WeiExactVsChain(t *testing.T) {
 				}
 				require.NoError(t, err, "step %d", i+1)
 				require.Equal(t, st.chainOut, res.TokenAmountOut.Amount.String(), "step %d wei-exact", i+1)
-				sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
 					TokenAmountIn:  poolpkg.TokenAmount{Token: tIn, Amount: amt},
 					TokenAmountOut: *res.TokenAmountOut,
 					SwapInfo:       res.SwapInfo,
@@ -1305,7 +1338,7 @@ func TestChainState_WeiExactVsChain(t *testing.T) {
 					tIn, tOut = sim.Info.Tokens[0], sim.Info.Tokens[1]
 				}
 				amt, _ := new(big.Int).SetString(sc.maxOkWei, 10)
-				res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 					TokenAmountIn: poolpkg.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut})
 				require.NoError(t, err, "boundary maxOk")
 				require.Equal(t, sc.maxOkOut, res.TokenAmountOut.Amount.String(), "boundary maxOk wei-exact")
@@ -1344,7 +1377,7 @@ func TestNewModuleUnrewrittenDecimals_Reverts11026(t *testing.T) {
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 	require.False(t, sim.ChainState.OldModule, "simulator must trust the persisted probe flag")
-	_, err = sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: sim.Info.Tokens[1], Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      sim.Info.Tokens[0]})
 	require.ErrorIs(t, err, ErrTokenDecimalsOutOfRange)
@@ -1356,31 +1389,31 @@ func TestNewModuleUnrewrittenDecimals_Reverts11026(t *testing.T) {
 func newArbWstEthWethSim(t *testing.T) *PoolSimulator {
 	t.Helper()
 	flat := func(v string) TokenLimit {
-		return TokenLimit{Available: bignumber.NewBig(v), ExpandsTo: bignumber.NewBig(v), ExpandDuration: big.NewInt(0)}
+		return TokenLimit{Available: big256.New(v), ExpandsTo: big256.New(v), ExpandDuration: uint256.NewInt(0)}
 	}
 	return &PoolSimulator{
-		Info: poolpkg.PoolInfo{
+		Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 			Address:     "0x0b1a513ee24972daef112bc777a5610d4325c9e7",
 			Exchange:    DexType,
 			Type:        DexType,
 			Tokens:      []string{"0x5979d7b546e38e414f7e9822514be443a4800529", "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"},
-			Reserves:    []*big.Int{bignumber.NewBig("524903660343485000000"), bignumber.NewBig("217561206816736000000")},
+			Reserves:    []uint256.Int{*big256.New("524903660343485000000"), *big256.New("217561206816736000000")},
 			BlockNumber: 531633749,
-			SwapFee:     big.NewInt(500),
-		},
+		}},
+		SwapFee: *uint256.NewInt(500),
 		CollateralReserves: CollateralReserves{
-			Token0RealReserves:      bignumber.NewBig("273107574969880"),
-			Token1RealReserves:      bignumber.NewBig("113200401344918"),
-			Token0ImaginaryReserves: bignumber.NewBig("363271411124563591"),
-			Token1ImaginaryReserves: bignumber.NewBig("453914354183220170"),
+			Token0RealReserves:      big256.New("273107574969880"),
+			Token1RealReserves:      big256.New("113200401344918"),
+			Token0ImaginaryReserves: big256.New("363271411124563591"),
+			Token1ImaginaryReserves: big256.New("453914354183220170"),
 		},
 		DebtReserves: DebtReserves{
-			Token0Debt:              bignumber.NewBig("83541650732259"),
-			Token1Debt:              bignumber.NewBig("314860579486124"),
-			Token0RealReserves:      bignumber.NewBig("251796085373605"),
-			Token1RealReserves:      bignumber.NewBig("104360805471818"),
-			Token0ImaginaryReserves: bignumber.NewBig("334919191556659999"),
-			Token1ImaginaryReserves: bignumber.NewBig("418487721589682220"),
+			Token0Debt:              big256.New("83541650732259"),
+			Token1Debt:              big256.New("314860579486124"),
+			Token0RealReserves:      big256.New("251796085373605"),
+			Token1RealReserves:      big256.New("104360805471818"),
+			Token0ImaginaryReserves: big256.New("334919191556659999"),
+			Token1ImaginaryReserves: big256.New("418487721589682220"),
 		},
 		DexLimits: DexLimits{
 			WithdrawableToken0: flat("273107574969880177349"),
@@ -1388,7 +1421,7 @@ func newArbWstEthWethSim(t *testing.T) *PoolSimulator {
 			BorrowableToken0:   flat("419409565847217172145"),
 			BorrowableToken1:   flat("319222747670085964708"),
 		},
-		CenterPrice:    bignumber.NewBig("1251398161379955310000000000"),
+		CenterPrice:    big256.New("1251398161379955310000000000"),
 		Token0Decimals: 18,
 		Token1Decimals: 18,
 		SyncTimestamp:  time.Now().Unix(),
@@ -1398,14 +1431,14 @@ func newArbWstEthWethSim(t *testing.T) *PoolSimulator {
 
 // quoteAndApply runs CalcAmountOut then UpdateBalance, mirroring one use of the pool in a route.
 func quoteAndApply(s *PoolSimulator, tokenIn string, amountIn *big.Int) (*big.Int, error) {
-	res, err := s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      lo.Ternary(tokenIn == s.Info.Tokens[0], s.Info.Tokens[1], s.Info.Tokens[0]),
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(poolpkg.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -1515,13 +1548,13 @@ func TestDebtOffReuse_NoPanicPinnedOutputs(t *testing.T) {
 			if !dir {
 				in, out = out, in
 			}
-			res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: amts[i]},
 				TokenOut:      out,
 			})
 			require.NoError(t, err, "step %d", i)
 			require.Equal(t, tc.want[i], res.TokenAmountOut.Amount.String(), "step %d", i)
-			sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
 				TokenAmountIn:  poolpkg.TokenAmount{Token: in, Amount: amts[i]},
 				TokenAmountOut: poolpkg.TokenAmount{Token: out, Amount: res.TokenAmountOut.Amount},
 				SwapInfo:       res.SwapInfo,
@@ -1529,7 +1562,7 @@ func TestDebtOffReuse_NoPanicPinnedOutputs(t *testing.T) {
 		}
 		// a further quote on the evolved state must return a result or an error, never panic
 		require.NotPanics(t, func() {
-			_, _ = sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			_, _ = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: ep.Tokens[0].Address, Amount: big.NewInt(1e15)},
 				TokenOut:      ep.Tokens[1].Address,
 			})
@@ -1546,7 +1579,7 @@ func fullStateJSON(t *testing.T, s *PoolSimulator) string {
 		Col  CollateralReserves
 		Debt DebtReserves
 		Lim  DexLimits
-		Res  []*big.Int
+		Res  []uint256.Int
 	}{s.ChainState, s.CollateralReserves, s.DebtReserves, s.DexLimits, s.Info.Reserves})
 	require.NoError(t, err)
 	return string(b)
@@ -1565,9 +1598,9 @@ func applyReuseSeq(t *testing.T, s *PoolSimulator, swaps []reuseSwap) {
 			out = s.Info.Tokens[0]
 		}
 		in := poolpkg.TokenAmount{Token: sw.tok, Amount: sw.amt}
-		r, err := s.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out})
+		r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out})
 		require.NoError(t, err)
-		s.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *r.TokenAmountOut, SwapInfo: r.SwapInfo})
+		testutil.LegacySim{IPoolSim: s}.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *r.TokenAmountOut, SwapInfo: r.SwapInfo})
 	}
 }
 
@@ -1604,7 +1637,7 @@ func TestPoolSimulator_CalcAmountInRoundTrip(t *testing.T) {
 	t.Parallel()
 	p := fixtureSim(t)
 	p.ChainState.ColEnabled, p.ChainState.DebtEnabled = true, true
-	testutil.TestCalcAmountIn(t, p, 16)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: p}, 16)
 }
 
 // CalcAmountIn leaves no NewChainState; UpdateBalance must drop the stale ChainState so the rest of
@@ -1615,33 +1648,33 @@ func TestCalcAmountIn_UpdateBalance_LegacyContinuation(t *testing.T) {
 	outAmt := bignumber.NewBig("1000000000000000000")
 
 	withCS := fixtureSim(t)
-	resIn, err := withCS.CalcAmountIn(poolpkg.CalcAmountInParams{
+	resIn, err := testutil.LegacySim{IPoolSim: withCS}.CalcAmountIn(poolpkg.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{Token: withCS.Info.Tokens[1], Amount: outAmt},
 		TokenIn:        withCS.Info.Tokens[0]})
 	require.NoError(t, err)
-	withCS.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: withCS}.UpdateBalance(poolpkg.UpdateBalanceParams{
 		TokenAmountIn:  *resIn.TokenAmountIn,
 		TokenAmountOut: poolpkg.TokenAmount{Token: withCS.Info.Tokens[1], Amount: outAmt},
 		SwapInfo:       resIn.SwapInfo,
 	})
 	require.Nil(t, withCS.ChainState, "stale ChainState must be cleared after a legacy (exact-out) update")
-	gotNew, err := withCS.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	gotNew, err := testutil.LegacySim{IPoolSim: withCS}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: withCS.Info.Tokens[0], Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      withCS.Info.Tokens[1]})
 	require.NoError(t, err)
 
 	legacy := fixtureSim(t)
 	legacy.ChainState = nil
-	resInL, err := legacy.CalcAmountIn(poolpkg.CalcAmountInParams{
+	resInL, err := testutil.LegacySim{IPoolSim: legacy}.CalcAmountIn(poolpkg.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{Token: legacy.Info.Tokens[1], Amount: outAmt},
 		TokenIn:        legacy.Info.Tokens[0]})
 	require.NoError(t, err)
-	legacy.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: legacy}.UpdateBalance(poolpkg.UpdateBalanceParams{
 		TokenAmountIn:  *resInL.TokenAmountIn,
 		TokenAmountOut: poolpkg.TokenAmount{Token: legacy.Info.Tokens[1], Amount: outAmt},
 		SwapInfo:       resInL.SwapInfo,
 	})
-	gotLegacy, err := legacy.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	gotLegacy, err := testutil.LegacySim{IPoolSim: legacy}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: legacy.Info.Tokens[0], Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      legacy.Info.Tokens[1]})
 	require.NoError(t, err)
@@ -1656,7 +1689,7 @@ func TestDeriveReserves_FailClosed(t *testing.T) {
 	tIn, tOut := sim.Info.Tokens[1], sim.Info.Tokens[0]
 	one := big.NewInt(1e18)
 
-	res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tIn, Amount: one}, TokenOut: tOut})
 	require.NoError(t, err)
 
@@ -1665,20 +1698,20 @@ func TestDeriveReserves_FailClosed(t *testing.T) {
 	bad := res.SwapInfo.(SwapInfo)
 	bad.NewChainState = sim.ChainState.clone()
 	bad.NewChainState.DebtEnabled = true
-	bad.NewChainState.RawBorrow0 = new(big.Int)
-	bad.NewChainState.RawBorrow1 = new(big.Int)
+	bad.NewChainState.RawBorrow0 = new(uint256.Int)
+	bad.NewChainState.RawBorrow1 = new(uint256.Int)
 	res.SwapInfo = bad
-	sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: tIn, Amount: one},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
 	})
 	require.Error(t, sim.deriveErr)
 
-	_, err = sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tIn, Amount: one}, TokenOut: tOut})
 	require.ErrorIs(t, err, sim.deriveErr, "later exact-in quotes must fail closed")
-	_, err = sim.CalcAmountIn(poolpkg.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(poolpkg.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{Token: tOut, Amount: one}, TokenIn: tIn})
 	require.ErrorIs(t, err, sim.deriveErr, "later exact-out quotes must fail closed")
 }
@@ -1694,11 +1727,11 @@ func equivalencePools() []*PoolSimulator {
 		p.SyncTimestamp = time.Now().Unix()
 		switch mode {
 		case 1:
-			p.DebtReserves = DebtReserves{Token0Debt: new(big.Int), Token1Debt: new(big.Int), Token0RealReserves: new(big.Int),
-				Token1RealReserves: new(big.Int), Token0ImaginaryReserves: new(big.Int), Token1ImaginaryReserves: new(big.Int)}
+			p.DebtReserves = DebtReserves{Token0Debt: new(uint256.Int), Token1Debt: new(uint256.Int), Token0RealReserves: new(uint256.Int),
+				Token1RealReserves: new(uint256.Int), Token0ImaginaryReserves: new(uint256.Int), Token1ImaginaryReserves: new(uint256.Int)}
 		case 2:
-			p.CollateralReserves = CollateralReserves{Token0RealReserves: new(big.Int), Token1RealReserves: new(big.Int),
-				Token0ImaginaryReserves: new(big.Int), Token1ImaginaryReserves: new(big.Int)}
+			p.CollateralReserves = CollateralReserves{Token0RealReserves: new(uint256.Int), Token1RealReserves: new(uint256.Int),
+				Token0ImaginaryReserves: new(uint256.Int), Token1ImaginaryReserves: new(uint256.Int)}
 		}
 		pools = append(pools, p)
 	}
@@ -1709,27 +1742,29 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	h := sha256.New()
 	for _, p := range equivalencePools() {
-		before := fmt.Sprint(p.CollateralReserves, p.DebtReserves, p.DexLimits, p.Info.Reserves)
+		before := fmt.Sprint(p.CollateralReserves, p.DebtReserves, p.DexLimits, testutil.LegacySim{IPoolSim: p}.GetReserves())
 		for i := range 400 {
 			in, out := p.Info.Tokens[i%2], p.Info.Tokens[1-i%2]
 			amt := new(big.Int).Rand(rng, new(big.Int).Lsh(big.NewInt(1), uint(40+rng.Intn(18))))
 			tin := poolpkg.TokenAmount{Token: in, Amount: amt}
-			res, err := p.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
+			res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 			if err != nil {
 				_, _ = fmt.Fprintln(h, "err", err)
 				continue
 			}
-			_, _ = fmt.Fprintln(h, res.TokenAmountOut.Amount, res.Fee.Amount, res.Gas, res.SwapInfo)
+			// the digest predates the removal of CalcAmountOutResult.Fee: no ChainState here, so fee = in*SwapFee/1e6
+			fee := new(big.Int).Div(new(big.Int).Mul(amt, p.SwapFee.ToBig()), big.NewInt(1e6))
+			_, _ = fmt.Fprintln(h, res.TokenAmountOut.Amount, fee, res.Gas, res.SwapInfo)
 			if i%3 == 0 {
-				p.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: tin, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+				testutil.LegacySim{IPoolSim: p}.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: tin, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 			}
 			// a quote must not touch the state: a clone taken now must still match after a later quote
 			c := p.CloneState().(*PoolSimulator)
 			snap := fmt.Sprint(c.CollateralReserves, c.DebtReserves, c.DexLimits)
-			_, _ = p.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
+			_, _ = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 			require.Equal(t, snap, fmt.Sprint(p.CollateralReserves, p.DebtReserves, p.DexLimits))
 		}
-		_, _ = fmt.Fprintln(h, before, p.CollateralReserves, p.DebtReserves, p.DexLimits, p.Info.Reserves)
+		_, _ = fmt.Fprintln(h, before, p.CollateralReserves, p.DebtReserves, p.DexLimits, testutil.LegacySim{IPoolSim: p}.GetReserves())
 	}
 	got := fmt.Sprintf("%x", h.Sum(nil))
 	require.Equal(t, goldenDigest, got)
@@ -1748,8 +1783,8 @@ func TestCalcAmountOutResultOneBackingAllocation(t *testing.T) {
 		TokenAmountIn: poolpkg.TokenAmount{Token: sim.Info.Tokens[1], Amount: big.NewInt(1_000_000_000_000_000_000)},
 		TokenOut:      sim.Info.Tokens[0],
 	}
-	_, err = sim.CalcAmountOut(param)
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(param)
 	require.NoError(t, err)
-	allocs := testing.AllocsPerRun(200, func() { _, _ = sim.CalcAmountOut(param) })
+	allocs := testing.AllocsPerRun(200, func() { _, _ = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(param) })
 	require.LessOrEqual(t, allocs, float64(52))
 }

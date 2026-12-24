@@ -10,6 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -178,10 +182,10 @@ func TestTrackerLaddersEveryRoutedDirectionAtOneBlockFromTheTaker(t *testing.T) 
 	require.Len(t, a.asks, 2)
 	for _, ask := range a.asks {
 		require.Equal(t, common.HexToAddress(hookA), ask.Hook)
-		require.Equal(t, int64(maxProbesPerDirection), ask.MaxProbes.Int64())
+		require.Equal(t, int64(maxProbesPerDirection), int64(ask.MaxProbes.Uint64()))
 		require.Len(t, ask.Seeds, firstRefreshSeeds)
-		require.Equal(t, leverageRow()[0], ask.TierA, "the row's spreads, so the request is read on a tier label")
-		require.Equal(t, leverageRow()[1], ask.TierB)
+		require.Equal(t, leverageRow()[0], ask.TierA.ToBig(), "the row's spreads, so the request is read on a tier label")
+		require.Equal(t, leverageRow()[1], ask.TierB.ToBig())
 	}
 	var probes int
 	for _, c := range n.seen()[before:] {
@@ -272,7 +276,7 @@ func TestTrackerNextRefreshSizesFromTheLastLadder(t *testing.T) {
 		l, ok := last[d]
 		require.True(t, ok)
 		x0, top := l.Points[0][0].ToBig(), l.Points[len(l.Points)-1][0].ToBig()
-		seeds := a.Seeds
+		seeds := toBs(a.Seeds)
 		if under := maxBig(new(big.Int).Rsh(x0, 3), bignumber.TenPowInt(int(fp.tokens[d[0]].Decimals)-3)); under.Cmp(x0) < 0 {
 			require.Equal(t, under, seeds[0], "direction %v: one size an eighth of the last first point", d)
 			seeds, below = seeds[1:], below+1
@@ -349,7 +353,7 @@ func TestSimulatorOfTheTrackedPoolNeverQuotesMoreThanThePool(t *testing.T) {
 					if a.Cmp(first) < 0 {
 						continue
 					}
-					res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+					res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: p.Tokens[l.In].Address, Amount: a},
 						TokenOut:      p.Tokens[l.Out].Address})
 					if a.Cmp(top) > 0 && !l.Capped {
@@ -383,7 +387,7 @@ func TestSimulatorOfTheTrackedPoolNeverQuotesMoreThanThePool(t *testing.T) {
 					require.Less(t, worst, 3.0, "direction %d -> %d: at most 3 bp under the pool", l.In, l.Out)
 				}
 				for _, dust := range []*big.Int{big.NewInt(1), new(big.Int).Rsh(first, 1), new(big.Int).Sub(first, big.NewInt(1))} {
-					_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+					_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: p.Tokens[l.In].Address, Amount: dust},
 						TokenOut:      p.Tokens[l.Out].Address})
 					require.ErrorIs(t, err, ladder.ErrNoQuote, "direction %d -> %d at %s", l.In, l.Out, dust)
@@ -527,7 +531,7 @@ func TestTrackerPairHookPricesTheNamedPairs(t *testing.T) {
 func TestTrackerRespectsTheNotionalCap(t *testing.T) {
 	w, cfg := testWorld(), testConfig()
 	fp := w.pools[common.HexToAddress(poolX)]
-	fp.tokens[0].MaxSwapNotional = big.NewInt(300_000_000) // 3 cbBTC
+	fp.tokens[0].MaxSwapNotional = uint256.NewInt(300_000_000) // 3 cbBTC
 	n, pools := listed(t, w, cfg)
 	p, err := track(t, n, cfg, pools[0])
 	require.NoError(t, err)
@@ -542,7 +546,7 @@ func TestTrackerRespectsTheNotionalCap(t *testing.T) {
 	for _, c := range n.seen() {
 		if m, args, ok := decode(poolABI, c.data); ok && m.Name == "previewSwap" &&
 			args[0].(common.Address) == common.HexToAddress(cbBTC) {
-			require.LessOrEqual(t, args[2].(*big.Int).Cmp(fp.tokens[0].MaxSwapNotional), 0)
+			require.LessOrEqual(t, args[2].(*big.Int).Cmp(fp.tokens[0].MaxSwapNotional.ToBig()), 0)
 		}
 	}
 	l, _ := lo.Find(extraOf(t, p).Ladders, func(l Ladder) bool { return l.In == 0 })
@@ -897,13 +901,13 @@ func settlesALeverageRouteUnderItsCurve(t *testing.T, disable bool) {
 	require.NoError(t, err)
 	sale := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbBTC, Amount: big.NewInt(1_000_000)},
 		TokenOut: usdc}
-	res, err := s.CalcAmountOut(sale)
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(sale)
 	require.NoError(t, err)
-	s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: sale.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
-		Fee: *res.Fee, SwapInfo: res.SwapInfo})
-	_, err = s.CalcAmountOut(sale)
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: sale.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
+		SwapInfo: res.SwapInfo})
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(sale)
 	require.ErrorIs(t, err, ladder.ErrNoQuote, "a direction with a flat span takes one fill")
-	_, err = s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000_000)}, TokenOut: cbBTC})
 	require.NoError(t, err, "the other direction's first fill")
 }
@@ -934,7 +938,7 @@ func TestTrackerCutsTheTierPointsItCannotVouchFor(t *testing.T) {
 		"a third token": {edit: func(_ *world, fp *fakePool, _ *fakeHook) {
 			fp.tokens = append(fp.tokens, tokenCfg(usdt, 6))
 			fp.legs = append(fp.legs, fp.legs[1])
-			fp.usd = append(fp.usd, wad)
+			fp.usd = append(fp.usd, bwad)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -982,7 +986,7 @@ func probesAboveATierTop(t *testing.T, disable bool) {
 	for name, curveAbove := range map[string]bool{"the curve above": true, "a refusal above": false} {
 		t.Run(name, func(t *testing.T) {
 			w, fp := tierWorld()
-			fp.tokens[0].MaxSwapNotional = big.NewInt(top) // the walk ends on the tier top
+			fp.tokens[0].MaxSwapNotional = uint256.NewInt(top) // the walk ends on the tier top
 			if !curveAbove {
 				quote := fp.quote
 				fp.quote = func(from common.Address, i, j int, a *big.Int) (*big.Int, *big.Int, bool) {

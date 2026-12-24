@@ -2,7 +2,6 @@ package everlongflamm
 
 import (
 	"math"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -208,28 +207,22 @@ func (l *Ladder) readLegs(w pairWords, repayOk bool, heldIn *heldRepay) {
 	if !legsRead(w) {
 		return
 	}
-	freed := new(big.Int).Add(w.legs[4], w.legs[5])
-	freed.Add(freed, w.legs[6])
-	if f, overflow := uint256.FromBig(freed); !overflow {
-		l.Freed = f
+	freed, over0 := new(uint256.Int).AddOverflow(w.legs[4], w.legs[5])
+	freed, over1 := freed.AddOverflow(freed, w.legs[6])
+	if !over0 && !over1 {
+		l.Freed = freed
 	}
 	l.OwedOut, l.OwedIn = owedOf(w.legs[7]), owedOf(w.legs[3])
-	l.PostedIn = w.legs[2].Sign() > 0
+	l.PostedIn = !w.legs[2].IsZero()
 	l.Repay = l.OwedIn == owedSome && repayOk
 	if l.Repay && heldIn != nil {
-		owed, overflowO := uint256.FromBig(w.legs[3])
-		var floor *uint256.Int
-		overflowF := true
-		if heldIn.floor != nil {
-			floor, overflowF = uint256.FromBig(heldIn.floor)
-		}
-		l.Repay = heldIn.sole && !overflowO && !overflowF && heldRepayOk(owed, floor)
+		l.Repay = heldIn.sole && heldIn.floor != nil && heldRepayOk(w.legs[3], heldIn.floor)
 	}
 }
 
 // legsRead: the request's words read, its band word not zero.
 func legsRead(w pairWords) bool {
-	if w.band == nil || w.band.Sign() == 0 {
+	if w.band == nil || w.band.IsZero() {
 		return false
 	}
 	return !slices.Contains(w.legs[:], nil)
@@ -244,8 +237,8 @@ func swapLegs(w pairWords) pairWords {
 	return s
 }
 
-func owedOf(owed *big.Int) uint8 {
-	if owed.Sign() == 0 {
+func owedOf(owed *uint256.Int) uint8 {
+	if owed.IsZero() {
 		return owedNone
 	}
 	return owedSome
