@@ -50,7 +50,7 @@ func TestCalcAmountOut(t *testing.T) {
 		require.Nil(t, err)
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -79,7 +79,7 @@ func TestCalcAmountOut(t *testing.T) {
 		require.Nil(t, err)
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -106,7 +106,7 @@ func TestCalcAmountOut(t *testing.T) {
 		require.Nil(t, err)
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -133,7 +133,7 @@ func TestCalcAmountOut(t *testing.T) {
 		require.Nil(t, err)
 
 		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -154,7 +154,7 @@ func TestCalcAmountIn(t *testing.T) {
 	poolSim, err := NewPoolSimulator(pool)
 	require.Nil(t, err)
 
-	testutil.TestCalcAmountIn(t, poolSim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim})
 }
 
 func TestSwapEdgeCases(t *testing.T) {
@@ -241,7 +241,7 @@ func TestSwapEdgeCases(t *testing.T) {
 			tokenOut := "0xdac17f958d2ee523a2206206994597c13d831ec7"
 
 			result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return poolSim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 					TokenAmountIn: tokenAmountIn,
 					TokenOut:      tokenOut,
 				})
@@ -295,7 +295,7 @@ func TestReverseSwap(t *testing.T) {
 
 			// Forward swap
 			forwardResult, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 					TokenAmountIn: tokenAmountIn,
 					TokenOut:      pool.Tokens[1].Address,
 				})
@@ -306,7 +306,7 @@ func TestReverseSwap(t *testing.T) {
 
 			// Reverse swap
 			reverseResult, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 					TokenAmountIn: *forwardResult.TokenAmountOut,
 					TokenOut:      pool.Tokens[0].Address,
 				})
@@ -370,7 +370,7 @@ func TestMergeSwaps(t *testing.T) {
 			tokenOutAddr := pool.Tokens[tokenOut].Address
 
 			singleResult, singleErr := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return singlePool.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: singlePool}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 					TokenAmountIn: tokenAmountIn,
 					TokenOut:      tokenOutAddr,
 				})
@@ -391,7 +391,7 @@ func TestMergeSwaps(t *testing.T) {
 				}
 
 				chunkResult, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-					return chunkedPool.CalcAmountOut(poolpkg.CalcAmountOutParams{
+					return testutil.LegacySim{IPoolSim: chunkedPool}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 						TokenAmountIn: chunkTokenAmountIn,
 						TokenOut:      tokenOutAddr,
 					})
@@ -402,7 +402,7 @@ func TestMergeSwaps(t *testing.T) {
 					break
 				}
 
-				chunkedPool.UpdateBalance(poolpkg.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: chunkedPool}.UpdateBalance(poolpkg.UpdateBalanceParams{
 					SwapInfo:       chunkResult.SwapInfo,
 					TokenAmountIn:  chunkTokenAmountIn,
 					TokenAmountOut: *chunkResult.TokenAmountOut,
@@ -445,7 +445,6 @@ func TestMergeSwaps(t *testing.T) {
 // USDT of collateral (LTV 0.895) against 51.07 USDC of debt, just short of its borrowing limit, so the chain executes
 // a swap only if it leaves the account healthy: a USDC repayment of 3 or more, or a 100 USDT deposit. The expected
 // amounts are the chain's computeQuote, which those swaps received.
-//
 func TestAccountLiquidityMatchesChain(t *testing.T) {
 	const (
 		usdt = "0x55d398326f99059ff775485246999027b3197955"
@@ -484,7 +483,7 @@ func TestAccountLiquidityMatchesChain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			amount, _ := new(big.Int).SetString(tc.amount, 10)
-			res, err := sim.CloneState().(*PoolSimulator).CalcAmountOut(poolpkg.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim.CloneState()}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: tc.in, Amount: amount}, TokenOut: tc.out})
 			if tc.want == "" {
 				require.ErrorIs(t, err, shared.ErrInsolvency)
@@ -523,7 +522,7 @@ func bscPool(t *testing.T, raw string) *PoolSimulator {
 
 func calc(s *PoolSimulator, tokenIn, tokenOut, amount string) error {
 	amt, _ := new(big.Int).SetString(amount, 10)
-	_, err := s.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: amt},
 		TokenOut:      tokenOut,
 	})
