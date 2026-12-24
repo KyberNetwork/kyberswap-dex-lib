@@ -1,9 +1,10 @@
 package deli
 
 import (
-	"math/big"
 	"slices"
 	"sort"
+
+	"github.com/KyberNetwork/int256"
 
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 	"github.com/holiman/uint256"
@@ -15,16 +16,16 @@ import (
 // liquidity below zero reverts the swap with SafeCastOverflow, so the simulator replays the move.
 
 type gaugeTick struct {
-	Index int      `json:"i"`
-	Net   *big.Int `json:"n"`
+	Index int         `json:"i"`
+	Net   *int256.Int `json:"n"`
 }
 
 // gaugeState is one gauge's RangePool.State for the pool. Ticks is ascending and never changes in a swap, so
 // clones share it; Liquidity is replaced, never written in place.
 type gaugeState struct {
-	Liquidity *big.Int    `json:"l"`
-	Tick      int         `json:"t"`
-	Ticks     []gaugeTick `json:"k,omitempty"`
+	Liquidity *uint256.Int `json:"l"`
+	Tick      int          `json:"t"`
+	Ticks     []gaugeTick  `json:"k,omitempty"`
 	// Fresh is lastUpdated == 0: the next poke only sets Tick.
 	Fresh bool `json:"f,omitempty"`
 	// Lo and Hi bound the ticks read when that is not the whole range: all ticks in [Lo, Hi) are known.
@@ -78,15 +79,16 @@ func (g gaugeState) poke(p gaugePrice) (gaugeState, error) {
 	liquidity := g.Liquidity
 	for i := start; i < len(g.Ticks) && g.Ticks[i].Index < to; i++ {
 		if liquidity == g.Liquidity {
-			liquidity = new(big.Int).Set(liquidity)
+			liquidity = liquidity.Clone()
 		}
 		if left {
-			liquidity.Sub(liquidity, g.Ticks[i].Net)
+			liquidity.Sub(liquidity, (*uint256.Int)(g.Ticks[i].Net))
 		} else {
-			liquidity.Add(liquidity, g.Ticks[i].Net)
+			liquidity.Add(liquidity, (*uint256.Int)(g.Ticks[i].Net))
 		}
 	}
-	if liquidity.Sign() < 0 || liquidity.BitLen() > 128 {
+	// A negative sum wraps to more than 128 bits.
+	if liquidity.BitLen() > 128 {
 		return g, ErrGaugeLiquidity
 	}
 	g.Liquidity, g.Tick = liquidity, p.tick

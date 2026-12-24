@@ -3,9 +3,10 @@ package deli
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"math/bits"
 	"slices"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -151,9 +152,9 @@ func readGauge(ctx context.Context, param *uniswapv4.HookParam, gauge common.Add
 	}
 
 	res := &gaugeState{
-		Liquidity: new(big.Int).SetBytes(words[0][16:]),
-		Tick:      int(signed(words[0], 128, 24).Int64()),
-		Fresh:     new(big.Int).SetBytes(words[0][5:13]).Sign() == 0,
+		Liquidity: new(uint256.Int).SetBytes(words[0][16:]),
+		Tick:      int(int64((*uint256.Int)(signed(words[0], 128, 24)).Uint64())),
+		Fresh:     new(uint256.Int).SetBytes(words[0][5:13]).IsZero(),
 	}
 	if lo > firstWord {
 		res.Lo = new((lo << 8) * tickSpacing)
@@ -222,13 +223,10 @@ func intKey(v int) common.Hash {
 }
 
 // signed reads size bits of a word from bit shift up as a two's complement number.
-func signed(word common.Hash, shift, size uint) *big.Int {
-	v := new(big.Int).Rsh(word.Big(), shift)
-	v.And(v, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), size), big.NewInt(1)))
-	if v.Bit(int(size)-1) == 1 {
-		v.Sub(v, new(big.Int).Lsh(big.NewInt(1), size))
-	}
-	return v
+func signed(word common.Hash, shift, size uint) *int256.Int {
+	v := new(uint256.Int).SetBytes32(word[:])
+	v.ExtendSign(v.Rsh(v, shift), uint256.NewInt(uint64(size/8-1)))
+	return (*int256.Int)(v)
 }
 
 func floorDiv(a, b int) int {
