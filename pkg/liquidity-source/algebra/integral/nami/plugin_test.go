@@ -1,8 +1,10 @@
 package nami
 
 import (
-	"math/big"
 	"testing"
+
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
 
 	"github.com/stretchr/testify/require"
 )
@@ -42,20 +44,20 @@ func TestNamiABIOutputs(t *testing.T) {
 	var decoded struct{ Bounds namiFeeBounds }
 	require.NoError(t, namiPluginABI.UnpackIntoInterface(&decoded, "feeBounds", encoded))
 	require.Equal(t, bounds, decoded.Bounds)
-	original := namiFeeOverride{Fee0For1: 120, Fee1For0: 230, ExpiresAt: big.NewInt(123456789)}
-	encoded, err = namiPluginABI.Methods["feeOverride"].Outputs.Pack(original)
+	original := namiFeeOverride{Fee0For1: 120, Fee1For0: 230, ExpiresAt: 123456789}
+	encoded, err = ethrpcabi.PackArgs(namiPluginABI.Methods["feeOverride"].Outputs, original)
 	require.NoError(t, err)
 	var override struct{ OverrideState namiFeeOverride }
-	require.NoError(t, namiPluginABI.UnpackIntoInterface(&override, "feeOverride", encoded))
+	require.NoError(t, ethrpcabi.UnpackIntoInterface(&namiPluginABI, &override, "feeOverride", encoded))
 	require.Equal(t, original, override.OverrideState)
 }
 
 func TestMevxGasConfig(t *testing.T) {
-	u := func(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
+	u := uint256.NewInt
 	for _, tc := range []struct {
 		name               string
 		enabled            bool
-		minGasLeft, budget *big.Int
+		minGasLeft, budget *uint256.Int
 		gas                uint64
 		unsupported        string
 		wantErr            bool

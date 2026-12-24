@@ -1,7 +1,7 @@
 package ambient
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/blockchain-toolkit/time/durationjson"
 
@@ -18,7 +18,7 @@ type Config struct {
 	SwapDex    string `json:"swapDex"`
 	Multicall3 string `json:"multicall3"`
 
-	PoolIdx *big.Int `json:"poolIdx"`
+	PoolIdx *uint256.Int `json:"poolIdx"`
 
 	// TickRange limits the number of ticks fetched around the current price.
 	// 0 means fetch all ticks (full int24 range). A positive value N fetches

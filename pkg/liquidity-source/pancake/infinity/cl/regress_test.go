@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samber/lo"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -96,7 +98,14 @@ func regressCLOutputs(t *testing.T) map[string]string {
 		require.NoError(t, err)
 		var e struct{ Ticks []Tick }
 		require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-		out[fmt.Sprintf("fetchTicks/%d", bn)] = fmt.Sprintf("%+v blocks=%v", e.Ticks, rpc.Blocks())
+		// int256.Int has no Format, so print the ticks' numbers as big.Int did
+		ticks := lo.Map(e.Ticks, func(tk Tick, _ int) any {
+			return struct {
+				Index                        int
+				LiquidityGross, LiquidityNet *big.Int
+			}{tk.Index, tk.LiquidityGross.ToBig(), tk.LiquidityNet.ToBig()}
+		})
+		out[fmt.Sprintf("fetchTicks/%d", bn)] = fmt.Sprintf("%+v blocks=%v", ticks, rpc.Blocks())
 	}
 
 	// Bootstrap in subgraph mode (every dex but squadswap-cl): ticks from the subgraph, block untouched.

@@ -40,8 +40,8 @@ func (t *PoolTracker) snapshot(ctx context.Context, poolID string, block *big.In
 	if err := p.Check(); err != nil {
 		return nil, fmt.Errorf("lens snapshot of %s at block %d: %w", poolID, p.Block, err)
 	}
-	s := lensSnapshot{block: p.Block, tickSpacing: p.TickSpacing.Uint64(),
-		tick: p.Tick, liquidity: p.Liquidity, ticks: make([]Tick, len(p.Ticks))}
+	s := lensSnapshot{block: p.Block, tickSpacing: uint64(p.TickSpacing),
+		tick: p.Tick, liquidity: p.Liquidity.ToBig(), ticks: make([]Tick, len(p.Ticks))}
 	for i, tk := range p.Ticks {
 		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}
 	}

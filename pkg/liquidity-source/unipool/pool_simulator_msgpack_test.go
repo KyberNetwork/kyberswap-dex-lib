@@ -46,12 +46,12 @@ func TestMsgpackRoundTrip(t *testing.T) {
 				return pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amount)}, TokenOut: tokenOut}
 			}
-			roundTrip := func(sim pool.IPoolSimulator) pool.IPoolSimulator {
-				enc, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"p": sim})
+			roundTrip := func(sim any) testutil.LegacySim {
+				enc, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"p": sim.(*unipool.PoolSimulator)})
 				require.NoError(t, err)
-				dec, err := msgpack.DecodePoolSimulatorsMap(enc)
+				dec, err := msgpack.DecodePoolSimsMap(enc)
 				require.NoError(t, err)
-				return dec["p"]
+				return testutil.LegacySim{IPoolSim: dec["p"]}
 			}
 			res, err := sim.CalcAmountOut(params(tc.tokenIn, tc.tokenOut, tc.chunk))
 			require.NoError(t, err)
@@ -65,7 +65,7 @@ func TestMsgpackRoundTrip(t *testing.T) {
 			sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params(tc.tokenIn, tc.tokenOut, tc.chunk).TokenAmountIn,
 				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 			decoded := roundTrip(sim)
-			assert.Equal(t, sim.GetReserves(), decoded.GetReserves())
+			assert.Equal(t, testutil.LegacySim{IPoolSim: sim}.GetReserves(), decoded.GetReserves())
 			for _, q := range []pool.CalcAmountOutParams{
 				params(tc.tokenIn, tc.tokenOut, tc.chunk), params(tc.tokenIn, tc.tokenOut, 10*tc.chunk),
 				params(tc.tokenOut, tc.tokenIn, 1_000_000_000_000),

@@ -29,7 +29,8 @@ func TestPoolSimulatorCalcAmountOutAndUpdateBalance(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 	cloned := sim.CloneState().(*PoolSimulator)
 
-	limit := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit())))
+	inventory := swaplimit.NewInventory(DexType, sim.CalcLimit())
+	limit := pool.AsSwapLimitBig(inventory)
 
 	require.NotNil(t, limit.GetLimit(testNative))
 	require.NotNil(t, limit.GetLimit(testUSDC))
@@ -43,23 +44,22 @@ func TestPoolSimulatorCalcAmountOutAndUpdateBalance(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Positive(t, res.TokenAmountOut.Amount.Sign())
-	require.Zero(t, cloned.Info.Reserves[0].Cmp(sim.Info.Reserves[0]), "CalcAmountOut must not mutate state")
+	require.Zero(t, cloned.Info.Reserves[0].Cmp(&sim.Info.Reserves[0]), "CalcAmountOut must not mutate state")
 
-	beforeIn := new(big.Int).Set(sim.Info.Reserves[0])
-	beforeOut := new(big.Int).Set(sim.Info.Reserves[1])
+	beforeIn := sim.Info.Reserves[0].ToBig()
+	beforeOut := sim.Info.Reserves[1].ToBig()
 	quoteBudgetBefore := new(big.Int).Set(limit.GetLimit(testUSDC))
 	nativeBudgetBefore := new(big.Int).Set(limit.GetLimit(testNative))
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: amountIn},
-		TokenAmountOut: *res.TokenAmountOut,
-		Fee:            *res.Fee,
+	sim.UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: testWETH, Amount: *uint256.MustFromBig(amountIn)},
+		TokenAmountOut: pool.TokenAmt{Token: testUSDC, Amount: *uint256.MustFromBig(res.TokenAmountOut.Amount)},
 		SwapInfo:       res.SwapInfo,
-		SwapLimitBig:   limit,
+		SwapLimit:      inventory,
 	})
 
-	require.Equal(t, new(big.Int).Add(beforeIn, amountIn), sim.Info.Reserves[0])
-	require.Equal(t, new(big.Int).Sub(beforeOut, res.TokenAmountOut.Amount), sim.Info.Reserves[1])
+	require.Equal(t, new(big.Int).Add(beforeIn, amountIn), sim.Info.Reserves[0].ToBig())
+	require.Equal(t, new(big.Int).Sub(beforeOut, res.TokenAmountOut.Amount), sim.Info.Reserves[1].ToBig())
 	require.Equal(t, new(big.Int).Sub(quoteBudgetBefore, res.TokenAmountOut.Amount), limit.GetLimit(testUSDC))
 	require.Equal(t, new(big.Int).Add(nativeBudgetBefore, amountIn), limit.GetLimit(testNative))
 

@@ -2,7 +2,6 @@ package v3
 
 import (
 	"context"
-	"math/big"
 	"testing"
 	"time"
 
@@ -13,6 +12,8 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
@@ -77,8 +78,8 @@ func TestWithStateAddsUnderlyingTokensOnce(t *testing.T) {
 		UnderlyingTokens: []common.Address{weth, usdc},
 		Vaults:           [2]Vault{{ExchangeRate: uint256.NewInt(1)}, {ExchangeRate: uint256.NewInt(1)}},
 	}
-	ticks := []Tick{{Index: -10, LiquidityGross: big.NewInt(9), LiquidityNet: big.NewInt(9)},
-		{Index: 10, LiquidityGross: big.NewInt(9), LiquidityNet: big.NewInt(-9)}}
+	ticks := []Tick{{Index: -10, LiquidityGross: uint256.NewInt(9), LiquidityNet: int256.NewInt(9)},
+		{Index: 10, LiquidityGross: uint256.NewInt(9), LiquidityNet: int256.NewInt(-9)}}
 
 	got, err := withState(p, rpcState, StaticExtra{TickSpacing: 10}, ticks)
 	require.NoError(t, err)

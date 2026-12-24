@@ -9,8 +9,10 @@ import (
 	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/algebra"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
@@ -30,7 +32,7 @@ type pluginWalk struct {
 	FromHead       bool
 	Start          uint16
 	Cutoff         uint32
-	MaxCount       *big.Int
+	MaxCount       int
 	HasKnown       bool
 	KnownIndex     uint16
 	KnownTimestamp uint32
@@ -52,7 +54,7 @@ type pluginSnapshot struct {
 	First       uint16
 	Next        uint16
 	Done        bool
-	Count       *big.Int
+	Count       *uint256.Int
 	Timepoints  []byte
 	Extras      []byte
 }
@@ -126,7 +128,7 @@ func newPluginLensRead(ctx context.Context, d *PoolTracker, plugin common.Addres
 func (r *pluginLensRead) settings(req *ethrpc.Request, cache map[uint16]Timepoint) (*ethrpc.Response, error) {
 	calls := make([][]byte, len(req.Calls))
 	for i, c := range req.Calls {
-		data, err := c.ABI.Pack(c.Method, c.Params...)
+		data, err := ethrpcabi.Pack(&c.ABI, c.Method, c.Params...)
 		if err != nil {
 			return nil, err
 		}
@@ -134,7 +136,7 @@ func (r *pluginLensRead) settings(req *ethrpc.Request, cache map[uint16]Timepoin
 	}
 
 	walk := pluginWalk{FromHead: true, Cutoff: r.yesterday,
-		MaxCount: big.NewInt(int64(algebra.MaxTimepointReads))}
+		MaxCount: algebra.MaxTimepointReads}
 	// The newest timepoint cached, while its slot still holds it, is where the cache takes over:
 	// ReadTimepoints asks for none it holds, and a refresh reads only what was written since.
 	for idx, tp := range cache {
@@ -156,7 +158,7 @@ func (r *pluginLensRead) settings(req *ethrpc.Request, cache map[uint16]Timepoin
 			continue
 		}
 		for j, unpackABI := range c.UnpackABI {
-			if unpackABI.UnpackIntoInterface(c.Output[j], c.Method, snap.Reads[i].ReturnData) == nil {
+			if ethrpcabi.UnpackIntoInterface(&unpackABI, c.Output[j], c.Method, snap.Reads[i].ReturnData) == nil {
 				break
 			}
 		}
@@ -197,17 +199,16 @@ func (r *pluginLensRead) fetch(indices []uint16, page []TimepointRPC) error {
 		tp, ok := r.slots[idx]
 		if !ok && int(r.head-idx) > r.tooOld {
 			r.faked = append(r.faked, idx)
-			page[i] = TimepointRPC{TickCumulative: new(big.Int), VolatilityCumulative: new(big.Int),
-				Tick: new(big.Int), AverageTick: new(big.Int)}
+			page[i] = TimepointRPC{VolatilityCumulative: new(uint256.Int)}
 			continue
 		}
 		if !ok {
 			snap, err := r.d.pluginLensCall(r.ctx, r.block, r.plugin, nil,
-				pluginWalk{Start: idx, Cutoff: r.yesterday, MaxCount: big.NewInt(int64(algebra.MaxTimepointReads))})
+				pluginWalk{Start: idx, Cutoff: r.yesterday, MaxCount: algebra.MaxTimepointReads})
 			if err != nil {
 				return err
 			}
-			if snap.First != idx || snap.Count.Sign() == 0 {
+			if snap.First != idx || snap.Count.IsZero() {
 				return fmt.Errorf("%w: a walk from slot %d read nothing", errPluginLensMismatch, idx)
 			}
 			if err := r.keep(snap); err != nil {
@@ -248,7 +249,8 @@ func (r *pluginLensRead) keep(snap pluginSnapshot) error {
 // keepSlot decodes slot idx's reply as ethrpc decodes it.
 func (r *pluginLensRead) keepSlot(idx uint16, data []byte) error {
 	var tp TimepointRPC
-	if err := basePluginV2ABI.UnpackIntoInterface(&tp, votalityOraclePluginTimepointsMethod, data); err != nil {
+	if err := ethrpcabi.UnpackIntoInterface(&basePluginV2ABI, &tp, votalityOraclePluginTimepointsMethod,
+		data); err != nil {
 		return err
 	}
 	r.slots[idx] = tp

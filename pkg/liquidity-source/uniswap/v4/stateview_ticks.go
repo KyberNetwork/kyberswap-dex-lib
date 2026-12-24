@@ -165,7 +165,7 @@ func storedTickResps(stored []Tick) []ticklens.TickResp {
 		ticks = append(ticks, ticklens.TickResp{
 			TickIdx:        strconv.Itoa(t.Index),
 			LiquidityGross: t.LiquidityGross.String(),
-			LiquidityNet:   t.LiquidityNet.String(),
+			LiquidityNet:   t.LiquidityNet.Dec(),
 		})
 	}
 	slices.SortStableFunc(ticks, func(a, b ticklens.TickResp) int {

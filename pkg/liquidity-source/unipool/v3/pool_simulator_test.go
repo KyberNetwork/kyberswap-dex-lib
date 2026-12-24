@@ -239,7 +239,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	for _, c := range chainCases(t)[:3] { // the three live pairs
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
-			testutil.TestCalcAmountIn(t, c.simulator(t))
+			testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: c.simulator(t)})
 		})
 	}
 }
@@ -266,7 +266,7 @@ func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, out%d", c.Name, out), func(t *testing.T) {
 				t.Parallel()
 				sim := c.simulator(t)
-				tokenIn, tokenOut, held := sim.Info.Tokens[1-out], sim.Info.Tokens[out], sim.GetReserves()[out]
+				tokenIn, tokenOut, held := sim.Info.Tokens[1-out], sim.Info.Tokens[out], testutil.LegacySim{IPoolSim: sim}.GetReserves()[out]
 				asks := []*big.Int{held,
 					new(big.Int).Div(new(big.Int).Mul(held, big.NewInt(1_414_213_563)), big.NewInt(1_000_000_000)),
 					new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))}
@@ -356,7 +356,7 @@ func TestPoolSimulator_SwapInfoDirection(t *testing.T) {
 func TestPoolSimulator_CloneIsolation(t *testing.T) {
 	t.Parallel()
 	sim := chainCases(t)[0].simulator(t)
-	testutil.TestCloneIsolation(t, sim, map[string]testutil.CloneOp{
+	testutil.TestCloneIsolation(t, testutil.LegacySim{IPoolSim: sim}, map[string]testutil.CloneOp{
 		"swaps": testutil.SwapOp(amountOutParams(sim, true, "1000000"), amountOutParams(sim, false, "1000000")),
 	})
 }

@@ -142,20 +142,20 @@ func TestCalcAmountOut(t *testing.T) {
 		{
 			name: "valid swap - token 0 to token 1",
 			simulator: &PoolSimulator{
-				Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:  "0x3b4d8548aa8dccd0ae7643a84049687bf16d1851",
 					Exchange: "scribe",
 					Type:     DexType,
-					Reserves: []*big.Int{
-						big.NewInt(817408052),
-						big.NewInt(1425700551),
+					Reserves: []uint256.Int{
+						*uint256.NewInt(817408052),
+						*uint256.NewInt(1425700551),
 					},
 					Tokens: []string{
 						"0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4", // USDC
 						"0xf55bec9cafdbe8730f096aa55dad6d22d44099df", // USDT
 					},
 					BlockNumber: 11587102,
-				},
+				}},
 				globalState: GlobalState{
 					Price:        uint256.MustFromBig(mockPrice),
 					Tick:         mockTick,
@@ -215,20 +215,20 @@ func TestCalcAmountOut(t *testing.T) {
 		{
 			name: "valid swap - token 1 to token 0",
 			simulator: &PoolSimulator{
-				Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:  "0x3b4d8548aa8dccd0ae7643a84049687bf16d1851",
 					Exchange: "scribe",
 					Type:     DexType,
-					Reserves: []*big.Int{
-						big.NewInt(817408052),
-						big.NewInt(1425700551),
+					Reserves: []uint256.Int{
+						*uint256.NewInt(817408052),
+						*uint256.NewInt(1425700551),
 					},
 					Tokens: []string{
 						"0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4", // USDC
 						"0xf55bec9cafdbe8730f096aa55dad6d22d44099df", // USDT
 					},
 					BlockNumber: 11587102,
-				},
+				}},
 				globalState: GlobalState{
 					Price:        uint256.MustFromBig(mockPrice),
 					Tick:         mockTick,
@@ -288,20 +288,20 @@ func TestCalcAmountOut(t *testing.T) {
 		{
 			name: "swap token 0 to token 1 with large amount in",
 			simulator: &PoolSimulator{
-				Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:  "0x3b4d8548aa8dccd0ae7643a84049687bf16d1851",
 					Exchange: "scribe",
 					Type:     DexType,
-					Reserves: []*big.Int{
-						big.NewInt(817408052),
-						big.NewInt(1425700551),
+					Reserves: []uint256.Int{
+						*uint256.NewInt(817408052),
+						*uint256.NewInt(1425700551),
 					},
 					Tokens: []string{
 						"0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4", // USDC
 						"0xf55bec9cafdbe8730f096aa55dad6d22d44099df", // USDT
 					},
 					BlockNumber: 11587102,
-				},
+				}},
 				globalState: GlobalState{
 					Price:        uint256.MustFromBig(mockPrice),
 					Tick:         mockTick,
@@ -361,20 +361,20 @@ func TestCalcAmountOut(t *testing.T) {
 		{
 			name: "swap token 1 to token 0 with large amount in",
 			simulator: &PoolSimulator{
-				Info: pool.PoolInfo{
+				Sim: pool.Sim{Info: pool.SimInfo{
 					Address:  "0x3b4d8548aa8dccd0ae7643a84049687bf16d1851",
 					Exchange: "scribe",
 					Type:     DexType,
-					Reserves: []*big.Int{
-						big.NewInt(817408052),
-						big.NewInt(1425700551),
+					Reserves: []uint256.Int{
+						*uint256.NewInt(817408052),
+						*uint256.NewInt(1425700551),
 					},
 					Tokens: []string{
 						"0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4", // USDC
 						"0xf55bec9cafdbe8730f096aa55dad6d22d44099df", // USDT
 					},
 					BlockNumber: 11587102,
-				},
+				}},
 				globalState: GlobalState{
 					Price:        uint256.MustFromBig(mockPrice),
 					Tick:         mockTick,
@@ -511,7 +511,7 @@ func TestCalcAmountOut_Ver_1_2(t *testing.T) {
 
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, ps)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: ps})
 }
 
 // cloneTestPool is mockPool (a dynamic fee pool with a volatility oracle) with the clock at now.
@@ -526,12 +526,12 @@ func cloneTestPool(t *testing.T, now uint32) entity.Pool {
 
 func setClock(ts uint32) { blockTimestamp = func() uint32 { return ts } }
 
-func quoteOn(t *testing.T, sim pool.IPoolSimulator, ep entity.Pool, zeroForOne bool, amount *big.Int) *pool.CalcAmountOutResult {
+func quoteOn(t *testing.T, sim pool.IPoolSim, ep entity.Pool, zeroForOne bool, amount *big.Int) *pool.CalcAmountOutResult {
 	in, out := ep.Tokens[0].Address, ep.Tokens[1].Address
 	if !zeroForOne {
 		in, out = out, in
 	}
-	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: in, Amount: amount}, out, nil)
+	res, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: in, Amount: amount}, out, nil)
 	require.NoError(t, err)
 	return res
 }
@@ -552,8 +552,7 @@ func TestCloneQuotesLeaveTheOriginalsTimepoints(t *testing.T) {
 	// another request: a clone takes a large swap, and a second later a clone of that clone is quoted
 	c := sim.CloneState()
 	res := quoteOn(t, c, ep, true, large)
-	c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[0].Address,
-		Amount: large}, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+	c.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 	setClock(now + 1)
 	quoteOn(t, c.CloneState(), ep, false, small)
 
@@ -686,7 +685,7 @@ func TestQuoteLeavesTheReceiverUnchanged(t *testing.T) {
 			t0, t1 := ep.Tokens[0].Address, ep.Tokens[1].Address
 			for _, dir := range [][2]string{{t0, t1}, {t1, t0}} {
 				for _, amount := range []*big.Int{big.NewInt(1e6), big.NewInt(1e12), big.NewInt(1e15)} {
-					_, _ = testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: dir[0], Amount: amount}, dir[1], nil)
+					_, _ = testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: dir[0], Amount: amount}, dir[1], nil)
 					_, _ = sim.CalcAmountIn(pool.CalcAmountInParams{
 						TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: amount}, TokenIn: dir[0]})
 				}
@@ -760,7 +759,7 @@ func TestNamiBaseSwapReceipts(t *testing.T) {
 			sim.dynamicFee = &DynamicFeeConfig{BaseFee: 1000}
 			sim.namiFee = &nami.Config{}
 			tokens := sim.GetTokens()
-			result, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokens[tc.direction], Amount: big.NewInt(tc.input)}, tokens[1-tc.direction], nil)
+			result, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: tokens[tc.direction], Amount: big.NewInt(tc.input)}, tokens[1-tc.direction], nil)
 			require.NoError(t, err)
 			require.Equal(t, big.NewInt(tc.output), result.TokenAmountOut.Amount)
 		})
@@ -803,7 +802,7 @@ func TestNamiUnsupportedStateCannotQuote(t *testing.T) {
 	sim := ps.CloneState().(*PoolSimulator)
 	sim.namiFee = &nami.Config{Unsupported: "Nami external fee source is not supported"}
 	tokens := sim.GetTokens()
-	_, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1000000)}, tokens[1], nil)
+	_, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1000000)}, tokens[1], nil)
 	require.ErrorContains(t, err, "Nami external fee source")
 }
 
@@ -818,7 +817,7 @@ func TestNamiSwapInfoDoesNotAliasUpdatedState(t *testing.T) {
 	sim.dynamicFee = &DynamicFeeConfig{BaseFee: 300}
 	sim.namiFee = &nami.Config{}
 	tokens := sim.GetTokens()
-	result, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, tokens[1], nil)
+	result, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, tokens[1], nil)
 	require.NoError(t, err)
 	update := result.SwapInfo.(StateUpdate)
 	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: update})
@@ -841,7 +840,7 @@ func TestNamiSwapSkipsThePendingWrite(t *testing.T) {
 	sim := p.CloneState().(*PoolSimulator)
 	sim.namiFee = &nami.Config{Floor: 100, Cap: 1000, Premium0For1: 100, Premium1For0: 200}
 	tokens := sim.GetTokens()
-	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1e14)}, tokens[1], nil)
+	res, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1e14)}, tokens[1], nil)
 	require.NoError(t, err)
 	si := res.SwapInfo.(StateUpdate)
 	require.Nil(t, si.write)

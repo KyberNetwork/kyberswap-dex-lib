@@ -2,12 +2,11 @@ package algebrav1
 
 import (
 	"fmt"
-	"math/big"
 	"strconv"
 
+	"github.com/KyberNetwork/int256"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
-	v3EntitiesBigInt "github.com/daoleno/uniswapv3-sdk/entities"
 	"github.com/holiman/uint256"
 
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
@@ -18,8 +17,8 @@ type int24 = int32
 type int56 = int64
 
 type Metadata struct {
-	LastCreatedAtTimestamp *big.Int `json:"lastCreatedAtTimestamp"`
-	LastPoolIds            []string `json:"lastPoolIds"` // pools that share lastCreatedAtTimestamp
+	LastCreatedAtTimestamp *uint256.Int `json:"lastCreatedAtTimestamp"`
+	LastPoolIds            []string     `json:"lastPoolIds"` // pools that share lastCreatedAtTimestamp
 }
 
 type Token struct {
@@ -44,12 +43,12 @@ type TickResp struct {
 }
 
 type Tick struct {
-	LiquidityTotal           *big.Int
-	LiquidityDelta           *big.Int
-	OuterFeeGrowth0Token     *big.Int
-	OuterFeeGrowth1Token     *big.Int
-	OuterTickCumulative      *big.Int
-	OuterSecondsPerLiquidity *big.Int
+	LiquidityTotal           *uint256.Int
+	LiquidityDelta           *int256.Int
+	OuterFeeGrowth0Token     *uint256.Int
+	OuterFeeGrowth1Token     *uint256.Int
+	OuterTickCumulative      int64
+	OuterSecondsPerLiquidity *uint256.Int
 	OuterSecondsSpent        uint32
 	Initialized              bool
 }
@@ -61,8 +60,8 @@ type SubgraphPoolTicks struct {
 
 // for algebra v1 with single fee for both direction
 type rpcGlobalStateSingleFee struct {
-	Price              *big.Int
-	Tick               *big.Int
+	Price              *uint256.Int
+	Tick               int
 	Fee                uint16
 	TimepointIndex     uint16
 	CommunityFeeToken0 uint16
@@ -72,8 +71,8 @@ type rpcGlobalStateSingleFee struct {
 
 // rpcGlobalStateDirFee for algebra v1 camelot and similar (directional fee)
 type rpcGlobalStateDirFee struct {
-	Price              *big.Int
-	Tick               *big.Int
+	Price              *uint256.Int
+	Tick               int
 	FeeZto             uint16
 	FeeOtz             uint16
 	TimepointIndex     uint16
@@ -94,17 +93,7 @@ type GlobalStateUint256 struct {
 	Unlocked           bool             `json:"unlocked"`
 }
 
-// GlobalState contains unified data for simulation
-type GlobalState struct {
-	Price              *big.Int `json:"price"`
-	Tick               *big.Int `json:"tick"`
-	FeeZto             uint16   `json:"feeZto"`
-	FeeOtz             uint16   `json:"feeOtz"`
-	TimepointIndex     uint16   `json:"timepoint_index"`
-	CommunityFeeToken0 uint16   `json:"community_fee_token0"`
-	CommunityFeeToken1 uint16   `json:"community_fee_token1"`
-	Unlocked           bool     `json:"unlocked"`
-}
+type GlobalState = GlobalStateUint256
 
 type FeeConfiguration struct {
 	Alpha1      uint16 `json:"alpha1"`      // max value of the first sigmoid
@@ -119,24 +108,15 @@ type FeeConfiguration struct {
 }
 
 type FetchRPCResult struct {
-	Liquidity   *big.Int    `json:"liquidity"`
-	State       GlobalState `json:"state"`
-	TickSpacing *big.Int    `json:"tickSpacing"`
-	Reserve0    *big.Int    `json:"reserve0"`
-	Reserve1    *big.Int    `json:"reserve1"`
-	BlockNumber uint64      `json:"-"`
+	Liquidity   *uint256.Int `json:"liquidity"`
+	State       GlobalState  `json:"state"`
+	TickSpacing int          `json:"tickSpacing"`
+	Reserve0    uint256.Int  `json:"reserve0"`
+	Reserve1    uint256.Int  `json:"reserve1"`
+	BlockNumber uint64       `json:"-"`
 }
 
-type TicksResp struct {
-	LiquidityTotal           *big.Int
-	LiquidityDelta           *big.Int
-	OuterFeeGrowth0Token     *big.Int
-	OuterFeeGrowth1Token     *big.Int
-	OuterTickCumulative      *big.Int
-	OuterSecondsPerLiquidity *big.Int
-	OuterSecondsSpent        uint32
-	Initialized              bool
-}
+type TicksResp = Tick
 
 type TimepointUint256 struct {
 	Initialized                   bool         `json:"initialized"`                   // whether or not the timepoint is initialized
@@ -149,13 +129,13 @@ type TimepointUint256 struct {
 }
 
 type Timepoint struct {
-	Initialized                   bool     `json:"initialized"`                   // whether or not the timepoint is initialized
-	BlockTimestamp                uint32   `json:"blockTimestamp"`                // the block timestamp of the timepoint
-	TickCumulative                int56    `json:"tickCumulative"`                // the tick accumulator, i.e. tick * time elapsed since the pool was first initialized
-	SecondsPerLiquidityCumulative *big.Int `json:"secondsPerLiquidityCumulative"` // the seconds per liquidity since the pool was first initialized
-	VolatilityCumulative          *big.Int `json:"volatilityCumulative"`          // the volatility accumulator; overflow after ~34800 years is desired :)
-	AverageTick                   int24    `json:"averageTick"`                   // average tick at this blockTimestamp
-	VolumePerLiquidityCumulative  *big.Int `json:"volumePerLiquidityCumulative"`  // the gmean(volumes)/liquidity accumulator
+	Initialized                   bool         `json:"initialized"`                   // whether or not the timepoint is initialized
+	BlockTimestamp                uint32       `json:"blockTimestamp"`                // the block timestamp of the timepoint
+	TickCumulative                int56        `json:"tickCumulative"`                // the tick accumulator, i.e. tick * time elapsed since the pool was first initialized
+	SecondsPerLiquidityCumulative *uint256.Int `json:"secondsPerLiquidityCumulative"` // the seconds per liquidity since the pool was first initialized
+	VolatilityCumulative          *uint256.Int `json:"volatilityCumulative"`          // the volatility accumulator; overflow after ~34800 years is desired :)
+	AverageTick                   int24        `json:"averageTick"`                   // average tick at this blockTimestamp
+	VolumePerLiquidityCumulative  *uint256.Int `json:"volumePerLiquidityCumulative"`  // the gmean(volumes)/liquidity accumulator
 }
 
 func (t Timepoint) GetInitialized() bool {
@@ -175,26 +155,18 @@ func (tp TimepointRPC) GetBlockTimestamp() uint32 {
 }
 
 func (tp TimepointRPC) ToTimepoint() Timepoint {
-	return Timepoint{
-		Initialized:                   tp.Initialized,
-		BlockTimestamp:                tp.BlockTimestamp,
-		TickCumulative:                tp.TickCumulative.Int64(),
-		SecondsPerLiquidityCumulative: tp.SecondsPerLiquidityCumulative,
-		VolatilityCumulative:          tp.VolatilityCumulative,
-		AverageTick:                   int24(tp.AverageTick.Int64()),
-		VolumePerLiquidityCumulative:  tp.VolumePerLiquidityCumulative,
-	}
+	return Timepoint(tp)
 }
 
-// TimepointRPC is same as Timepoint but with bigInt for correct deserialization
+// TimepointRPC is Timepoint as the ABI decodes it.
 type TimepointRPC struct {
 	Initialized                   bool
 	BlockTimestamp                uint32
-	TickCumulative                *big.Int
-	SecondsPerLiquidityCumulative *big.Int
-	VolatilityCumulative          *big.Int
-	AverageTick                   *big.Int
-	VolumePerLiquidityCumulative  *big.Int
+	TickCumulative                int56
+	SecondsPerLiquidityCumulative *uint256.Int
+	VolatilityCumulative          *uint256.Int
+	AverageTick                   int24
+	VolumePerLiquidityCumulative  *uint256.Int
 }
 
 type ExtraUint256 struct {
@@ -203,18 +175,11 @@ type ExtraUint256 struct {
 	Ticks       []v3Entities.Tick  `json:"ticks"`
 	TickSpacing int24              `json:"tickSpacing"`
 
-	tickspkg.TicksBasedStateBlock
-}
-
-type Extra struct {
-	Liquidity   *big.Int                `json:"liquidity"`
-	GlobalState GlobalState             `json:"globalState"`
-	Ticks       []v3EntitiesBigInt.Tick `json:"ticks"`
-	TickSpacing int24                   `json:"tickSpacing"`
-
 	// sB: the block of the tracker's read of the pool state, see tickspkg.TicksBasedStateBlock.
 	tickspkg.TicksBasedStateBlock
 }
+
+type Extra = ExtraUint256
 
 // StateUpdate should be returned instead since we won't update the state when calculating amountOut
 type StateUpdate struct {
@@ -222,33 +187,27 @@ type StateUpdate struct {
 	GlobalState GlobalStateUint256
 }
 
-// StateUpdateBigInt should be returned instead since we won't update the state when calculating amountOut
-type StateUpdateBigInt struct {
-	Liquidity   *big.Int
-	GlobalState GlobalState
-}
-
 type PoolMeta = uniswapv3.PoolMeta
 
-func transformTickRespToTickBigInt(tickResp TickResp) (v3EntitiesBigInt.Tick, error) {
-	liquidityGross, ok := new(big.Int).SetString(tickResp.LiquidityGross, 10)
-	if !ok {
-		return v3EntitiesBigInt.Tick{}, fmt.Errorf("can not convert liquidityGross string to bigInt, tick: %v",
+func transformTickRespToTick(tickResp TickResp) (v3Entities.Tick, error) {
+	liquidityGross, err := uint256.FromDecimal(tickResp.LiquidityGross)
+	if err != nil {
+		return v3Entities.Tick{}, fmt.Errorf("can not convert liquidityGross string to uint256, tick: %v",
 			tickResp.TickIdx)
 	}
 
-	liquidityNet, ok := new(big.Int).SetString(tickResp.LiquidityNet, 10)
-	if !ok {
-		return v3EntitiesBigInt.Tick{}, fmt.Errorf("can not convert liquidityNet string to bigInt, tick: %v",
+	liquidityNet, err := int256.FromDec(tickResp.LiquidityNet)
+	if err != nil {
+		return v3Entities.Tick{}, fmt.Errorf("can not convert liquidityNet string to int256, tick: %v",
 			tickResp.TickIdx)
 	}
 
 	tickIdx, err := strconv.Atoi(tickResp.TickIdx)
 	if err != nil {
-		return v3EntitiesBigInt.Tick{}, fmt.Errorf("can not convert tickIdx string to int, tick: %v", tickResp.TickIdx)
+		return v3Entities.Tick{}, fmt.Errorf("can not convert tickIdx string to int, tick: %v", tickResp.TickIdx)
 	}
 
-	return v3EntitiesBigInt.Tick{
+	return v3Entities.Tick{
 		Index:          tickIdx,
 		LiquidityGross: liquidityGross,
 		LiquidityNet:   liquidityNet,

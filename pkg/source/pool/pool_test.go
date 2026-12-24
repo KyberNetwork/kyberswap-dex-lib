@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
@@ -59,7 +61,7 @@ func TestPool_CanSwapTo(t *testing.T) {
 var (
 	entityPool entity.Pool
 	_          = json.Unmarshal([]byte(`{"address":"0x609a6465ca0381f9b86993d3173800fd84b87b41","exchange":"gliquid","type":"algebra-integral","timestamp":1755071435,"reserves":["12232465359877777688120","226611325142682450417"],"tokens":[{"address":"0x02c6a2fa58cc01a18b8d9e00ea48d65e4df26c70","symbol":"feUSD","decimals":18,"swappable":true},{"address":"0x5555555555555555555555555555555555555555","symbol":"WHYPE","decimals":18,"swappable":true}],"extra":"{\"liq\":\"32804011787156563075259\",\"gS\":{\"price\":\"11933882232131808749502101104\",\"tick\":-37861,\"lF\":500,\"pC\":193,\"cF\":130,\"un\":true},\"ticks\":[{\"Index\":-38100,\"LiquidityGross\":\"5665794774058427323925\",\"LiquidityNet\":\"5665794774058427323925\"},{\"Index\":-37620,\"LiquidityGross\":\"5665794774058427323925\",\"LiquidityNet\":\"-5665794774058427323925\"}],\"tS\":60,\"tP\":{\"0\":{\"init\":true,\"ts\":1752857520,\"vo\":\"0\",\"tick\":-37844,\"avgT\":-37844},\"19834\":{\"init\":true,\"ts\":1755071433,\"cum\":-82989691247,\"vo\":\"116495786956\",\"tick\":-37855,\"avgT\":-37901,\"wsI\":19179},\"19835\":{\"vo\":\"0\"}},\"vo\":{\"init\":true,\"tpIdx\":19834,\"lastTs\":1755071433},\"dF\":{\"b1\":360,\"b2\":60000,\"g1\":59,\"g2\":8500,\"bF\":2400}}","staticExtra":"{\"poolId\":\"0x609a6465ca0381f9b86993d3173800fd84b87b41\"}","blockNumber":11000154}`), &entityPool)
-	poolSim    = lo.Must(integral.NewPoolSimulator(entityPool))
+	poolSim    = testutil.LegacySim{IPoolSim: lo.Must(integral.NewPoolSimulator(entityPool))}
 )
 
 func Test_CalcAmountOut(t *testing.T) {

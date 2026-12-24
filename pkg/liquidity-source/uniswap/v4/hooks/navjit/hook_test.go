@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/int256"
+	"github.com/samber/lo"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -265,10 +268,10 @@ func newTestPool(tb testing.TB) entity.Pool {
 	staticExtra, _ := json.Marshal(uniswapv4.StaticExtra{Fee: 0, TickSpacing: 1, HooksAddress: HookAddresses[0]})
 	sqrt, _ := new(big.Int).SetString("79438280045202668386950967478741068", 10) // tick 276377, ~1 LOT = $1.00
 	extra, _ := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{
-		Liquidity: big.NewInt(4_917_000_000_000_000), SqrtPriceX96: sqrt, TickSpacing: 1, Tick: big.NewInt(276377),
+		Liquidity: uint256.NewInt(4_917_000_000_000_000), SqrtPriceX96: uint256.MustFromBig(sqrt), TickSpacing: 1, Tick: lo.ToPtr(276377),
 		Ticks: []uniswapv3.Tick{
-			{Index: 276277, LiquidityGross: big.NewInt(4_917_000_000_000_000), LiquidityNet: big.NewInt(4_917_000_000_000_000)},
-			{Index: 276477, LiquidityGross: big.NewInt(4_917_000_000_000_000), LiquidityNet: big.NewInt(-4_917_000_000_000_000)},
+			{Index: 276277, LiquidityGross: uint256.NewInt(4_917_000_000_000_000), LiquidityNet: int256.NewInt(4_917_000_000_000_000)},
+			{Index: 276477, LiquidityGross: uint256.NewInt(4_917_000_000_000_000), LiquidityNet: int256.NewInt(-4_917_000_000_000_000)},
 		}}, HookExtra: hookExtra})
 	ep := entity.Pool{
 		Address:     "0x8327ac000f8b77d690b8315290ba7dcb4834b12b377b0367234b3d6661f20056",

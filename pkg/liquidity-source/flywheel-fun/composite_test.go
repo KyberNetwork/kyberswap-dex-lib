@@ -12,6 +12,8 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/int256"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	v4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
@@ -189,7 +191,8 @@ func syntheticBase(t *testing.T, quote string, kind uint8, block uint64, forgedI
 	key := poolKey{Currency1: common.HexToAddress(quote), Fee: big.NewInt(3000), TickSpacing: big.NewInt(60)}
 	id, err := keyID(key)
 	require.NoError(t, err)
-	extra := v3.Extra{Liquidity: liq, SqrtPriceX96: new(big.Int).Lsh(big.NewInt(1), 96), Tick: big.NewInt(0), TickSpacing: 60, Ticks: []v3.Tick{{Index: -60000, LiquidityGross: liq, LiquidityNet: liq}, {Index: 60000, LiquidityGross: liq, LiquidityNet: new(big.Int).Neg(liq)}}}
+	gross, net := uint256.MustFromBig(liq), int256.MustFromBig(liq)
+	extra := v3.Extra{Liquidity: gross, SqrtPriceX96: new(uint256.Int).Lsh(uint256.NewInt(1), 96), Tick: new(int), TickSpacing: 60, Ticks: []v3.Tick{{Index: -60000, LiquidityGross: gross, LiquidityNet: net}, {Index: 60000, LiquidityGross: gross, LiquidityNet: new(int256.Int).Neg(net)}}}
 	if forgedID != "" {
 		id = forgedID
 	}

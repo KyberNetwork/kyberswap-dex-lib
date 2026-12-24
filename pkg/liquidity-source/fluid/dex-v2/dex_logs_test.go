@@ -68,7 +68,7 @@ func TestTicksFromDexLogs(t *testing.T) {
 	var got []Tick
 	for _, tick := range ticks {
 		if tick.LiquidityGross.Sign() != 0 {
-			got = append(got, Tick{Index: tick.TickIdx, LiquidityGross: tick.LiquidityGross, LiquidityNet: tick.LiquidityNet})
+			got = append(got, Tick{Index: tick.TickIdx, LiquidityGross: tick.LiquidityGross.ToBig(), LiquidityNet: tick.LiquidityNet.ToBig()})
 		}
 	}
 	slices.SortFunc(got, func(a, b Tick) int { return cmp.Compare(a.Index, b.Index) })

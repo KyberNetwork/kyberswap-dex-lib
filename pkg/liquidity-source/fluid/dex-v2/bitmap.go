@@ -60,7 +60,7 @@ func (t *PoolTracker) fetchPoolTicksFromBitmap(ctx context.Context, p entity.Poo
 	ticks := make([]Tick, 0, len(raw))
 	for _, tick := range raw {
 		if tick.LiquidityGross.Sign() > 0 {
-			ticks = append(ticks, Tick{Index: tick.TickIdx, LiquidityGross: tick.LiquidityGross, LiquidityNet: tick.LiquidityNet})
+			ticks = append(ticks, Tick{Index: tick.TickIdx, LiquidityGross: tick.LiquidityGross.ToBig(), LiquidityNet: tick.LiquidityNet.ToBig()})
 		}
 	}
 	return ticks, nil

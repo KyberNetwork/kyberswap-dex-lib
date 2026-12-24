@@ -3,11 +3,11 @@ package ticklens
 import (
 	"context"
 	"errors"
-	"math/big"
 	"sort"
 	"strconv"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
 	"github.com/daoleno/uniswapv3-sdk/utils"
@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -27,17 +28,17 @@ type TickResp struct {
 }
 
 type PopulatedTick struct {
-	Tick           *big.Int
-	LiquidityNet   *big.Int
-	LiquidityGross *big.Int
+	Tick           int
+	LiquidityNet   *int256.Int
+	LiquidityGross *uint256.Int
 }
 
 type commonExtra struct {
 	TickSpacing int
 	Ticks       []struct {
-		Index          int      `json:"index"`
-		LiquidityGross *big.Int `json:"liquidityGross"`
-		LiquidityNet   *big.Int `json:"liquidityNet"`
+		Index          int          `json:"index"`
+		LiquidityGross *uint256.Int `json:"liquidityGross"`
+		LiquidityNet   *int256.Int  `json:"liquidityNet"`
 	} `json:"ticks"`
 }
 
@@ -121,9 +122,9 @@ func GetPoolTicksFromSC(
 
 			for _, pt := range populatedTicks[j] {
 				resTicks = append(resTicks, TickResp{
-					TickIdx:        pt.Tick.String(),
+					TickIdx:        strconv.Itoa(pt.Tick),
 					LiquidityGross: pt.LiquidityGross.String(),
-					LiquidityNet:   pt.LiquidityNet.String(),
+					LiquidityNet:   pt.LiquidityNet.Dec(),
 				})
 			}
 		}
@@ -159,7 +160,7 @@ func GetPoolTicksFromSC(
 				combined = append(combined, TickResp{
 					TickIdx:        strconv.Itoa(t.Index),
 					LiquidityGross: t.LiquidityGross.String(),
-					LiquidityNet:   t.LiquidityNet.String(),
+					LiquidityNet:   t.LiquidityNet.Dec(),
 				})
 			}
 		}

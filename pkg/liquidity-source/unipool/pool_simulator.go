@@ -2,7 +2,7 @@ package unipool
 
 import (
 	"errors"
-	"math/big"
+	"slices"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -11,7 +11,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var bpsDivisorU = uint256.NewInt(bpsDivisor)
@@ -27,7 +26,7 @@ var nowUnix = func() int64 { return time.Now().Unix() }
 // UniPoolPairSwap.swap does before pricing: State.updateState (virtual reserves, interest multipliers and vault
 // yield accumulators projected to now) and Liquidate.liquidateUntilStable.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	reserve0 *uint256.Int
 	reserve1 *uint256.Int
@@ -81,35 +80,35 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	reserve0, err := fromBig(extra.Reserve0)
+	reserve0, err := u128(extra.Reserve0)
 	if err != nil {
 		return nil, err
 	}
-	reserve1, err := fromBig(extra.Reserve1)
+	reserve1, err := u128(extra.Reserve1)
 	if err != nil {
 		return nil, err
 	}
-	vr0In, err := fromBig(extra.VirtualReserve0In)
+	vr0In, err := u128(extra.VirtualReserve0In)
 	if err != nil {
 		return nil, err
 	}
-	vr0Out, err := fromBig(extra.VirtualReserve0Out)
+	vr0Out, err := u128(extra.VirtualReserve0Out)
 	if err != nil {
 		return nil, err
 	}
-	vr1In, err := fromBig(extra.VirtualReserve1In)
+	vr1In, err := u128(extra.VirtualReserve1In)
 	if err != nil {
 		return nil, err
 	}
-	vr1Out, err := fromBig(extra.VirtualReserve1Out)
+	vr1Out, err := u128(extra.VirtualReserve1Out)
 	if err != nil {
 		return nil, err
 	}
-	tb0, err := fromBig(extra.TotalBorrowed0)
+	tb0, err := u128(extra.TotalBorrowed0)
 	if err != nil {
 		return nil, err
 	}
-	tb1, err := fromBig(extra.TotalBorrowed1)
+	tb1, err := u128(extra.TotalBorrowed1)
 	if err != nil {
 		return nil, err
 	}
@@ -121,19 +120,17 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+	base, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 	paused := extra.Lending.VaultPaused
-	reserves := []*big.Int{swappableReserve(reserve0, tb0, paused), swappableReserve(reserve1, tb1, paused)}
+	// token casing as given, reserves as swappable
+	base.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+	base.Info.Reserves = []uint256.Int{swappableReserve(reserve0, tb0, paused), swappableReserve(reserve1, tb1, paused)}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                   base,
 		reserve0:              reserve0,
 		reserve1:              reserve1,
 		vr0In:                 vr0In,
@@ -158,23 +155,24 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 // swappableReserve is the reserve of a token as Kyber reads it, the most a swap can take out: the pair's reserve
 // less the tokens lent out of it (UniPoolPairSwap.swap requires amountOut < reserveOut - totalBorrowedOut), and
 // nothing while the vault reverts every swap. The simulator prices on the reserve itself.
-func swappableReserve(reserve, totalBorrowed *uint256.Int, vaultPaused bool) *big.Int {
+func swappableReserve(reserve, totalBorrowed *uint256.Int, vaultPaused bool) (res uint256.Int) {
 	if vaultPaused || !reserve.Gt(totalBorrowed) {
-		return big.NewInt(0)
+		return res
 	}
-	return new(uint256.Int).Sub(reserve, totalBorrowed).ToBig()
+	res.Sub(reserve, totalBorrowed)
+	return res
 }
 
-// fromBig reads a value the pair stores as a uint128 (TokenStorage.reserve, virtualReserveIn, virtualReserveOut,
+// u128 reads a value the pair stores as a uint128 (TokenStorage.reserve, virtualReserveIn, virtualReserveOut,
 // totalBorrowed), nil being 0. The simulator's math relies on that bound.
-func fromBig(v *big.Int) (*uint256.Int, error) {
+func u128(v *uint256.Int) (*uint256.Int, error) {
 	if v == nil {
 		return new(uint256.Int), nil
 	}
-	if v.Sign() < 0 || v.BitLen() > 128 {
+	if v.BitLen() > 128 {
 		return nil, ErrInvalidReserve
 	}
-	return uint256.MustFromBig(v), nil
+	return v, nil
 }
 
 // u256 reads an optional Extra value, nil being 0.
@@ -185,20 +183,9 @@ func u256(v *uint256.Int) uint256.Int {
 	return *v
 }
 
-// swapAmount reads into z a swap amount as UniPoolPairSwap.SwapParams holds it: a uint128 above 0.
-func swapAmount(z *uint256.Int, v *big.Int) bool {
-	if v == nil || v.Sign() <= 0 || v.BitLen() > 128 {
-		return false
-	}
-	z.SetFromBig(v)
-	return true
-}
-
-// swapFee writes to z the part of amountIn the curve does not price: getAmountOut prices amountIn * (BPS - fee),
-// so the fee is amountIn * (feeLpBps + feePoolBps) / BPS, of which floor(amountIn * feePoolBps / BPS) goes to the
-// pair's pool fee accumulator. amountIn is a uint128 and the fee below BPS: the product fits.
-func swapFee(z, amountIn, totalFee *uint256.Int) *uint256.Int {
-	return z.Mul(amountIn, totalFee).Div(z, bpsDivisorU)
+// swapAmount reports whether v is a swap amount as UniPoolPairSwap.SwapParams holds it: a uint128 above 0.
+func swapAmount(v *uint256.Int) bool {
+	return !v.IsZero() && v.BitLen() <= 128
 }
 
 // lendingFromExtra checks the loan book the tracker read against what the pair can hold: populated ticks within
@@ -262,15 +249,16 @@ func (s *PoolSimulator) now() uint64 {
 	return max(now, s.lastUpdateTimestamp, s.vault[0].AaveUpdatedAt, s.vault[1].AaveUpdatedAt)
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
 
-	var amountIn, totalFee uint256.Int
-	if !swapAmount(&amountIn, tokenAmountIn.Amount) {
+	amountIn := tokenAmountIn.Amount
+	var totalFee uint256.Int
+	if !swapAmount(&amountIn) {
 		return nil, ErrInvalidAmountIn
 	}
 	if totalFee.Add(s.feeLpBps, s.feePoolBps).Cmp(bpsDivisorU) >= 0 {
@@ -294,26 +282,20 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	var fee uint256.Int
-	b := &calcAmountOutBacking{state: exec}
+	b := &calcAmtOutBacking{state: exec}
 	b.info = SwapInfo{state: &b.state, now: now, isToken0Out: isToken0Out, amountIn: amountIn, amountOut: amountOut}
-	b.out = pool.TokenAmount{Token: s.Info.Tokens[indexOut],
-		Amount: big256.ToBigBacked(&b.outBI, &b.outWords, &amountOut)}
-	b.fee = pool.TokenAmount{Token: s.Info.Tokens[indexIn],
-		Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, swapFee(&fee, &amountIn, &totalFee))}
-	b.res = pool.CalcAmountOutResult{TokenAmountOut: &b.out, Fee: &b.fee, Gas: s.swapGas(&exec), SwapInfo: &b.info}
+	b.out = pool.TokenAmt{Token: s.Info.Tokens[indexOut], Amount: amountOut}
+	b.res = pool.CalcAmtOutResult{TokenAmountOut: &b.out, Gas: s.swapGas(&exec), SwapInfo: &b.info}
 	return &b.res, nil
 }
 
-// calcAmountOutBacking is a CalcAmountOut result and all it points to, the swap info and the state it carries
+// calcAmtOutBacking is a CalcAmtOut result and all it points to, the swap info and the state it carries
 // included, so that a quote allocates once, and only once it succeeds.
-type calcAmountOutBacking struct {
-	res                pool.CalcAmountOutResult
-	out, fee           pool.TokenAmount
-	outBI, feeBI       big.Int
-	outWords, feeWords [4]big.Word
-	info               SwapInfo
-	state              pairState
+type calcAmtOutBacking struct {
+	res   pool.CalcAmtOutResult
+	out   pool.TokenAmt
+	info  SwapInfo
+	state pairState
 }
 
 // liquidations writes to exec the state pair.swap checks the swap on at now (updateState, then
@@ -482,19 +464,20 @@ func poolFeeNetIn(z, amountIn, feePoolBps *uint256.Int) *uint256.Int {
 	return z.Sub(amountIn, &poolFee)
 }
 
-// CalcAmountIn is the exact-out counterpart of CalcAmountOut: given a desired amountOut, it returns the
+// CalcAmtIn is the exact-out counterpart of CalcAmtOut: given a desired amountOut, it returns the
 // minimum amountIn whose CalcAmountOut covers it. amountIn is UniPoolPairSwap.getAmountIn on the effective
 // reserves the executor prices on, which rounds the division UP. The swap then executed is the exact-in swap
 // of that amountIn, so it must pass the same checks as CalcAmountOut, the spread and K checks included.
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
 
-	var amountOut, totalFee uint256.Int
-	if !swapAmount(&amountOut, tokenAmountOut.Amount) {
+	amountOut := tokenAmountOut.Amount
+	var totalFee uint256.Int
+	if !swapAmount(&amountOut) {
 		return nil, ErrInvalidAmountOut
 	}
 	if totalFee.Add(s.feeLpBps, s.feePoolBps).Cmp(bpsDivisorU) >= 0 {
@@ -514,24 +497,19 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, err
 	}
 
-	var fee uint256.Int
-	b := &calcAmountInBacking{state: exec}
+	b := &calcAmtInBacking{state: exec}
 	b.info = SwapInfo{state: &b.state, now: now, isToken0Out: isToken0Out, amountIn: amountIn, amountOut: executorOut}
-	b.in = pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: big256.ToBigBacked(&b.inBI, &b.inWords, &amountIn)}
-	b.fee = pool.TokenAmount{Token: s.Info.Tokens[indexIn],
-		Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, swapFee(&fee, &amountIn, &totalFee))}
-	b.res = pool.CalcAmountInResult{TokenAmountIn: &b.in, Fee: &b.fee, Gas: s.swapGas(&exec), SwapInfo: &b.info}
+	b.in = pool.TokenAmt{Token: s.Info.Tokens[indexIn], Amount: amountIn}
+	b.res = pool.CalcAmtInResult{TokenAmountIn: &b.in, Gas: s.swapGas(&exec), SwapInfo: &b.info}
 	return &b.res, nil
 }
 
-// calcAmountInBacking is calcAmountOutBacking for CalcAmountIn.
-type calcAmountInBacking struct {
-	res               pool.CalcAmountInResult
-	in, fee           pool.TokenAmount
-	inBI, feeBI       big.Int
-	inWords, feeWords [4]big.Word
-	info              SwapInfo
-	state             pairState
+// calcAmtInBacking is calcAmtOutBacking for CalcAmtIn.
+type calcAmtInBacking struct {
+	res   pool.CalcAmtInResult
+	in    pool.TokenAmt
+	info  SwapInfo
+	state pairState
 }
 
 // maxAmountInSearch bounds the steps of executorAmountIn. Each step raises a strict lower bound of the answer,
@@ -600,7 +578,7 @@ func getAmountInRoundUp(z, amountOut, reserveIn, reserveOut, totalFee *uint256.I
 	return z
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.reserve0 = new(uint256.Int).Set(s.reserve0)
 	cloned.reserve1 = new(uint256.Int).Set(s.reserve1)
@@ -613,30 +591,18 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	// side and vault hold values, copied with the struct. The tick lists are shared (copy-on-write): no tick is
 	// written in place, a liquidation re-slices the list and UpdateBalance assigns it whole.
 
-	// Deep-copy the embedded pool.Pool.Info.Reserves slice — `cloned := *s`
-	// only shallow-copies the slice header, so the backing array would
-	// otherwise be shared and UpdateBalance on the clone would mutate the
-	// original.
-	if s.Info.Reserves != nil {
-		clonedReserves := make([]*big.Int, len(s.Info.Reserves))
-		for i, r := range s.Info.Reserves {
-			if r != nil {
-				clonedReserves[i] = new(big.Int).Set(r)
-			}
-		}
-		cloned.Info.Reserves = clonedReserves
-	}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 
-// UpdateBalance applies the swap of SwapInfo so that the next quotes on the same simulator (the next chunks of a
+// UpdateState applies the swap of SwapInfo so that the next quotes on the same simulator (the next chunks of a
 // split route, in the same block) see the pair's storage after that swap. The state in SwapInfo is the pair
 // after State.updateState and Liquidate.liquidateUntilStable (virtual reserves, interest multipliers and
 // lastUpdateTimestamp; reserves, totalBorrowed, loan counts, ticks and lowest ticks of the liquidations; the
 // vault and Aave balances their withdrawals moved). On it, the storage update of UniPoolPairSwap.swap:
 // reserveIn += netAmountIn, reserveOut -= amountOut, VRin = effIn + netAmountIn only if effIn != reserveIn, and
 // VRout = effOut - amountOut only if effOut != reserveOut, compared with the PRE-swap reserves.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(*SwapInfo)
 	if !ok || info == nil || info.state == nil {
 		return

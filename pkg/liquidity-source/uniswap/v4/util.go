@@ -45,7 +45,7 @@ func EstimateReservesFromTicks(sqrtPriceX96 *big.Int, ticks []Tick) (amt0, amt1 
 	upper := math.Pow(TickBase, float64(ticks[0].Index)/2)
 	for i := 1; i < len(ticks); i++ {
 		tickLower, tickUpper := ticks[i-1], ticks[i]
-		liqNet, _ := tickLower.LiquidityNet.Float64()
+		liqNet, _ := tickLower.LiquidityNet.ToBig().Float64()
 		L += liqNet
 
 		lower := upper

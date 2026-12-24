@@ -142,7 +142,7 @@ func fingerprint(p pool.IPoolSim) string {
 	if e != nil {
 		return ""
 	}
-	return fmt.Sprintf("%s/%s/%s/%d/%s/%s", p.GetAddress(), c.V3Pool.SqrtRatioX96.Dec(), c.V3Pool.Liquidity.Dec(), c.V3Pool.TickCurrent, c.Info.Reserves[0], c.Info.Reserves[1])
+	return fmt.Sprintf("%s/%s/%s/%d/%s/%s", p.GetAddress(), c.V3Pool.SqrtRatioX96.Dec(), c.V3Pool.Liquidity.Dec(), c.V3Pool.TickCurrent, c.Info.Reserves[0].Dec(), c.Info.Reserves[1].Dec())
 }
 func cloneBases(bases []pool.IPoolSim) []pool.IPoolSim {
 	out := make([]pool.IPoolSim, len(bases))

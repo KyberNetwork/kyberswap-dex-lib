@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -229,6 +231,6 @@ func TestTrackerLive_TickHash(t *testing.T) {
 		_, err := client.NewRequest().AddCall(&ethrpc.Call{ABI: checkABI, Target: arbVault, Method: "calcTickHash",
 			Params: []any{tc.tick, big.NewInt(tc.version), asset, pair}}, []any{&want}).Call()
 		require.NoError(t, err)
-		require.Equal(t, common.Hash(want), tickHash(tc.tick, big.NewInt(tc.version), asset, pair), "tick %d", tc.tick)
+		require.Equal(t, common.Hash(want), tickHash(tc.tick, uint256.NewInt(uint64(tc.version)), asset, pair), "tick %d", tc.tick)
 	}
 }

@@ -24,17 +24,17 @@ type ChainBitmapView struct {
 
 func (v *ChainBitmapView) Err() error { return v.err }
 
-func (v *ChainBitmapView) readSlot(slot common.Hash) *big.Int {
+func (v *ChainBitmapView) readSlot(slot common.Hash) *uint256.Int {
 	if v.err != nil {
-		return new(big.Int)
+		return new(uint256.Int)
 	}
 	f := &TickFetcher{Client: v.Client, DexAddr: v.DexAddr}
 	val, err := f.readSlot(v.ctx(), slot, v.Block)
 	if err != nil {
 		v.err = err
-		return new(big.Int)
+		return new(uint256.Int)
 	}
-	return val
+	return &val
 }
 
 func (v *ChainBitmapView) ctx() context.Context {
@@ -57,7 +57,7 @@ func (v *ChainBitmapView) PinBitmap(isBuy bool, startTick int32) (int32, bool) {
 	return WeldMezzTerm(tickMezz, nextTerm), false
 }
 
-func doesSpillBit(isBuy bool, spillTrunc bool, termBitmap *big.Int) bool {
+func doesSpillBit(isBuy bool, spillTrunc bool, termBitmap *uint256.Int) bool {
 	if isBuy {
 		return spillTrunc
 	}
@@ -154,13 +154,9 @@ func weldLobbyPosMezzTerm(lobbyWord, mezzBit, termBit uint8) int32 {
 // QueryLevel reads (bidLots, askLots) from levels_[poolHash, tick].
 func (v *ChainBitmapView) QueryLevel(tick int32) (bidLots, askLots uint256.Int) {
 	val := v.readSlot(LevelSlot(v.PoolHash, tick))
-	var valU uint256.Int
-	var buf [32]byte
-	val.FillBytes(buf[:])
-	valU.SetBytes(buf[:])
-	bidLots.And(&valU, maskU96)
+	bidLots.And(val, maskU96)
 	var tmp uint256.Int
-	tmp.Rsh(&valU, 96)
+	tmp.Rsh(val, 96)
 	askLots.And(&tmp, maskU96)
 	return
 }

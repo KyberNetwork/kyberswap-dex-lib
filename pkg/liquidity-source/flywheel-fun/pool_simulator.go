@@ -305,9 +305,7 @@ func (s *PoolSimulator) syncReserves() error {
 	var quote, tokens uint256.Int
 	if s.MarketPool != nil {
 		ix := s.MarketPool.GetTokenIndex(s.Static.Quote)
-		if quote.SetFromBig(s.MarketPool.Info.Reserves[ix]) || tokens.SetFromBig(s.MarketPool.Info.Reserves[1-ix]) {
-			return ErrState
-		}
+		quote, tokens = s.MarketPool.Info.Reserves[ix], s.MarketPool.Info.Reserves[1-ix]
 	} else if s.Curve.Graduated {
 		s.Info.Reserves = []*big.Int{new(big.Int), new(big.Int)}
 		return nil

@@ -1,7 +1,6 @@
 package ambient
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
@@ -16,7 +15,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	gas     Gas
 	swapDex string
@@ -50,8 +49,15 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, ErrNoTrackedPairs
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	// token casing as stored
+	sim.Info.Tokens = lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Pool:    pool.FromEntity(ep),
+		Sim:     sim,
 		gas:     defaultGas,
 		swapDex: staticExtra.SwapDex,
 		base:    staticExtra.Base,
@@ -66,7 +72,6 @@ func (p *PoolSimulator) ambientToken(tokenIndex int) string {
 	return lo.Ternary(tokenIndex == 0, p.base, p.quote)
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. It shares quote with the legacy method.
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	q, err := p.quoteSwap(params.TokenAmountIn.Token, params.TokenOut, &params.TokenAmountIn.Amount)
 	if err != nil {
@@ -142,11 +147,7 @@ func (p *PoolSimulator) quoteSwap(tokenIn, tokenOut string, amountIn *uint256.In
 	if !inBaseQty {
 		q.tokenOutIndex = 0
 	}
-	reserve, overflow := uint256.FromBig(p.Info.Reserves[q.tokenOutIndex])
-	if overflow {
-		return nil, ErrOverflow
-	}
-	if q.amountOut.Gt(reserve) {
+	if q.amountOut.Gt(&p.Info.Reserves[q.tokenOutIndex]) {
 		return nil, ErrInsufficientFund
 	}
 
@@ -163,11 +164,11 @@ func (p *PoolSimulator) estimateGas(accum *SwapAccum) int64 {
 		p.gas.KnockoutCrossGas*int64(accum.KnockoutCrossLoops)
 }
 
-func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	reserves := p.GetReserves()
-	return map[string]*big.Int{
-		p.ambientToken(0): new(big.Int).Set(reserves[0]),
-		p.ambientToken(1): new(big.Int).Set(reserves[1]),
+	return map[string]*uint256.Int{
+		p.ambientToken(0): reserves[0].Clone(),
+		p.ambientToken(1): reserves[1].Clone(),
 	}
 }
 
@@ -180,7 +181,7 @@ func (p *PoolSimulator) matchDirection(tokenIn, tokenOut string) (inBaseQty, ok 
 	return iIn == 0, true
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	clonedState := *p.state
@@ -189,7 +190,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok || swapInfo.nextCurve.PriceRoot.IsZero() {
 		return
@@ -198,13 +199,18 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	indexIn := p.GetTokenIndex(strings.ToLower(params.TokenAmountIn.Token))
 	indexOut := p.GetTokenIndex(strings.ToLower(params.TokenAmountOut.Token))
 
-	p.Info.Reserves[indexIn] = new(big.Int).Add(p.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	p.Info.Reserves[indexOut] = new(big.Int).Sub(p.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
+	in, out := &p.Info.Reserves[indexIn], &p.Info.Reserves[indexOut]
+	in.Add(in, amountIn)
+	// an output above the reserve is not one of this pool's quotes: empty the reserve
+	if _, underflow := out.SubOverflow(out, amountOut); underflow {
+		out.Clear()
+	}
 	p.state.Curve = swapInfo.nextCurve
 
-	if limit := params.SwapLimitBig; limit != nil {
+	if limit := params.SwapLimit; limit != nil {
 		if _, _, err := limit.UpdateLimit(p.ambientToken(indexOut), p.ambientToken(indexIn),
-			params.TokenAmountOut.Amount, params.TokenAmountIn.Amount); err != nil {
+			amountOut, amountIn); err != nil {
 			logger.Errorf("unable to update ambient limit, error: %v", err)
 		}
 	}
@@ -216,7 +222,7 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn, _ string) any {
 		SwapDex:     p.swapDex,
 		Base:        lo.Ternary(tokenInIndex == 0, p.base, p.quote),
 		Quote:       lo.Ternary(tokenInIndex == 0, p.quote, p.base),
-		PoolIdx:     new(big.Int).SetUint64(p.poolIdx),
+		PoolIdx:     p.poolIdx,
 		BlockNumber: p.Info.BlockNumber,
 	}
 }

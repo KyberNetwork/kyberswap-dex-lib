@@ -145,8 +145,8 @@ func TestLiveLens(t *testing.T) {
 			stored, err := tracker.readTicks(ctx, p.Address, indexes, extra.LensBlock)
 			require.NoError(t, err)
 			for i, tk := range extra.Ticks {
-				assert.Zero(t, tk.LiquidityGross.Cmp(stored[i].LiquidityGross), "gross of %d", tk.Index)
-				assert.Zero(t, tk.LiquidityNet.Cmp(stored[i].LiquidityNet), "net of %d", tk.Index)
+				assert.Zero(t, tk.LiquidityGross.Cmp(stored[i].LiquidityGross.ToBig()), "gross of %d", tk.Index)
+				assert.Zero(t, tk.LiquidityNet.Cmp(stored[i].LiquidityNet.ToBig()), "net of %d", tk.Index)
 			}
 
 			// Pages under a gas cap put back the same set.

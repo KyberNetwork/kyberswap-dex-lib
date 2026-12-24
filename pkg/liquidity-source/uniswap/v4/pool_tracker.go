@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -724,7 +727,7 @@ func (t *PoolTracker) getPoolTicksFromStateView(
 			combined = append(combined, ticklens.TickResp{
 				TickIdx:        strconv.Itoa(t.Index),
 				LiquidityGross: t.LiquidityGross.String(),
-				LiquidityNet:   t.LiquidityNet.String(),
+				LiquidityNet:   t.LiquidityNet.Dec(),
 			})
 		}
 	}
@@ -755,13 +758,13 @@ func (t *PoolTracker) getPoolTicksFromStateView(
 }
 
 func transformTickRespToTick(tickResp ticklens.TickResp) (Tick, error) {
-	liquidityGross, ok := new(big.Int).SetString(tickResp.LiquidityGross, 10)
-	if !ok {
+	liquidityGross, err := uint256.FromDecimal(tickResp.LiquidityGross)
+	if err != nil {
 		return Tick{}, fmt.Errorf("can not convert liquidityGross string to bigInt, tick: %v", tickResp.TickIdx)
 	}
 
-	liquidityNet, ok := new(big.Int).SetString(tickResp.LiquidityNet, 10)
-	if !ok {
+	liquidityNet, err := int256.FromDec(tickResp.LiquidityNet)
+	if err != nil {
 		return Tick{}, fmt.Errorf("can not convert liquidityNet string to bigInt, tick: %v", tickResp.TickIdx)
 	}
 
@@ -1116,8 +1119,8 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 	for id, tickResponse := range tickResponses {
 		result[id] = tickspkg.Tick{
 			TickIdx:        ticks[id],
-			LiquidityGross: tickResponse.LiquidityGross,
-			LiquidityNet:   tickResponse.LiquidityNet,
+			LiquidityGross: uint256.MustFromBig(tickResponse.LiquidityGross),
+			LiquidityNet:   int256.MustFromBig(tickResponse.LiquidityNet),
 		}
 	}
 

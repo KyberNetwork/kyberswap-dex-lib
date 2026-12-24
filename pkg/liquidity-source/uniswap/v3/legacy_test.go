@@ -28,7 +28,7 @@ func (p *PoolSimulator) CalcAmountOutWithPriceLimit(param pool.CalcAmountOutPara
 		return nil, ErrInvalidToken
 	} else if p.isBuyRestricted(tokenOut) {
 		return nil, ErrBuyRestricted
-	} else if p.exceedsMaxTx(tokenIn, tokenAmountIn.Amount) {
+	} else if p.exceedsMaxTx(tokenIn, uint256.MustFromBig(tokenAmountIn.Amount)) {
 		// tokenIn is the launched token here (a sell): it moves user -> pool, the same leg
 		// OdysToken._move caps by maxTx.
 		return nil, ErrMaxTxExceeded
@@ -47,9 +47,9 @@ func (p *PoolSimulator) CalcAmountOutWithPriceLimit(param pool.CalcAmountOutPara
 	}
 	b := &calcAmountOutBacking{remainingIn: result.RemainingAmountIn, sqrtPrice: result.SqrtRatioX96}
 	amountOutBI := big256.ToBigBacked(&b.outBI, &b.outWords, &result.AmountCalculated)
-	if amountOutBI.Cmp(p.Info.Reserves[tokenOutIndex]) > 0 {
+	if result.AmountCalculated.Gt(&p.Info.Reserves[tokenOutIndex]) {
 		return nil, ErrInsufficientBalance
-	} else if p.exceedsMaxTx(tokenOut, amountOutBI) {
+	} else if p.exceedsMaxTx(tokenOut, &result.AmountCalculated) {
 		// tokenOut is the launched token here (a buy): it moves pool -> user, the same leg
 		// OdysToken._move caps by maxTx.
 		return nil, ErrMaxTxExceeded
@@ -101,9 +101,9 @@ func (p *PoolSimulator) CalcAmountInWithPriceLimit(param pool.CalcAmountInParams
 		return nil, ErrInvalidToken
 	} else if p.isBuyRestricted(tokenOut) {
 		return nil, ErrBuyRestricted
-	} else if tokenAmountOut.Amount.Cmp(p.Info.Reserves[tokenOutIndex]) > 0 {
+	} else if tokenAmountOut.Amount.Cmp(p.Info.Reserves[tokenOutIndex].ToBig()) > 0 {
 		return nil, ErrInsufficientBalance
-	} else if p.exceedsMaxTx(tokenOut, tokenAmountOut.Amount) {
+	} else if p.exceedsMaxTx(tokenOut, uint256.MustFromBig(tokenAmountOut.Amount)) {
 		// tokenAmountOut is the launched token here (a buy): it moves pool -> user, the same
 		// leg OdysToken._move caps by maxTx.
 		return nil, ErrMaxTxExceeded
@@ -137,7 +137,7 @@ func (p *PoolSimulator) CalcAmountInWithPriceLimit(param pool.CalcAmountInParams
 		b.remaining.Amount = big256.ToBigBacked(&b.remainingBI, &b.remainingWords, &owed)
 	}
 	amountInBI := big256.ToBigBacked(&b.inBI, &b.inWords, &result.AmountCalculated)
-	if p.exceedsMaxTx(tokenIn, amountInBI) {
+	if p.exceedsMaxTx(tokenIn, &result.AmountCalculated) {
 		// tokenIn is the launched token here (a sell): it moves user -> pool, the same leg
 		// OdysToken._move caps by maxTx.
 		return nil, ErrMaxTxExceeded

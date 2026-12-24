@@ -9,8 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
@@ -52,12 +55,13 @@ func (f *stateBlockFixture) setChain(liquidity int64, buyTaxBps uint16) {
 }
 
 func (f *stateBlockFixture) pool() entity.Pool {
-	liquidity := big.NewInt(1e18)
+	liquidity := uint256.NewInt(1e18)
+	net := int256.NewInt(1e18)
 	extra := Extra{Extra: uniswapv3.Extra{
-		SqrtPriceX96: new(big.Int).Lsh(big.NewInt(1), 96), Tick: big.NewInt(0), Liquidity: liquidity, TickSpacing: 60,
+		SqrtPriceX96: new(uint256.Int).Lsh(uint256.NewInt(1), 96), Tick: new(int), Liquidity: liquidity, TickSpacing: 60,
 		Ticks: []uniswapv3.Tick{
-			{Index: -1980, LiquidityGross: liquidity, LiquidityNet: liquidity},
-			{Index: 1980, LiquidityGross: liquidity, LiquidityNet: new(big.Int).Neg(liquidity)},
+			{Index: -1980, LiquidityGross: liquidity, LiquidityNet: net},
+			{Index: 1980, LiquidityGross: liquidity, LiquidityNet: new(int256.Int).Neg(net)},
 		},
 	}}
 	extraBytes, err := json.Marshal(extra)
@@ -148,7 +152,7 @@ func TestMachimaStateBlock_FetchPoolTicksKeepsIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra))
 	assert.Contains(t, got.Extra, `"buyTaxBps":100`)
-	assert.Contains(t, got.Extra, `"liquidityGross":4000`)
+	assert.Contains(t, got.Extra, `"liquidityGross":"4000"`)
 }
 
 func TestMachimaStateBlock_MetaInfo(t *testing.T) {
@@ -172,7 +176,7 @@ func TestUnmarshalExtraKeepsStateBlock(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint64(500), got.StateBlock)
 	assert.Equal(t, uint64(60), got.TickSpacing)
-	assert.Equal(t, big.NewInt(1000), got.Liquidity)
+	assert.Equal(t, uint256.NewInt(1000), got.Liquidity)
 	assert.Equal(t, uint16(100), got.BuyTaxBps)
 	assert.Equal(t, uint16(200), got.SellTaxBps)
 	assert.True(t, got.HasTax)
@@ -187,6 +191,12 @@ const oldExtra = `{"liquidity":1000000000000000000,"sqrtPriceX96":79228162514264
 	`{"index":1980,"liquidityGross":1000000000000000000,"liquidityNet":-1000000000000000000}],` +
 	`"buyTaxBps":100,"sellTaxBps":100,"hasTax":true,"poolDeploymentTime":1000}`
 
+// newExtra is oldExtra with its big numbers as strings, as uint256 writes them.
+const newExtra = `{"liquidity":"1000000000000000000","sqrtPriceX96":"79228162514264337593543950336","tickSpacing":60,"tick":0,` +
+	`"ticks":[{"index":-1980,"liquidityGross":"1000000000000000000","liquidityNet":"1000000000000000000"},` +
+	`{"index":1980,"liquidityGross":"1000000000000000000","liquidityNet":"-1000000000000000000"}],` +
+	`"buyTaxBps":100,"sellTaxBps":100,"hasTax":true,"poolDeploymentTime":1000}`
+
 // The Extra of an unchanged pool is the one the release before wrote, byte for byte, except the sB
 // key, and so are its swap fee and reserves.
 func TestMachimaStateBlock_UnchangedStateIdenticalToOldExtraExceptStateBlock(t *testing.T) {
@@ -194,13 +204,13 @@ func TestMachimaStateBlock_UnchangedStateIdenticalToOldExtraExceptStateBlock(t *
 
 	got := f.interval(f.pool())
 	// sB sits where the embedded UniV3 Extra ends, before the machima fields
-	assert.Equal(t, strings.Replace(oldExtra, `,"buyTaxBps"`, `,"sB":500,"buyTaxBps"`, 1), got.Extra,
+	assert.Equal(t, strings.Replace(newExtra, `,"buyTaxBps"`, `,"sB":500,"buyTaxBps"`, 1), got.Extra,
 		"the old Extra and the sB key, no other change")
 
 	old := f.pool()
 	old.Extra, old.Reserves = oldExtra, entity.PoolReserves{"1000000000000000000", "1000000000000000000"}
 	for name, got := range map[string]entity.Pool{"interval": f.interval(old), "event": f.event(old, 500)} {
-		assert.Equal(t, old.Extra, stripStateBlock(got.Extra), name)
+		assert.Equal(t, newExtra, stripStateBlock(got.Extra), name)
 		assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra), name)
 		assert.Equal(t, old.SwapFee, got.SwapFee, name)
 		assert.Equal(t, old.Reserves, got.Reserves, name)

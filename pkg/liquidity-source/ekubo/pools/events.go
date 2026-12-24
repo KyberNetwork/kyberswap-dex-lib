@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/binary"
-	"errors"
 	"fmt"
-	"math/big"
 	"slices"
+
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
@@ -16,7 +16,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/abis"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/math"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type Event int
@@ -59,14 +58,22 @@ func parseSwappedEventIfMatching(data []byte, poolKey *PoolKey) (*swappedEvent, 
 }
 
 func parsePositionUpdatedEventIfMatching(data []byte, poolKey *PoolKey) (*positionUpdatedEvent, error) {
-	values, err := abis.PositionUpdatedEvent.Inputs.Unpack(data)
-	if err != nil {
-		return nil, fmt.Errorf("unpacking event data: %w", err)
+	var values struct {
+		Locker common.Address
+		PoolId [32]byte
+		Params struct {
+			Salt   [32]byte
+			Bounds struct {
+				Lower int32
+				Upper int32
+			}
+			LiquidityDelta *int256.Int
+		}
+		Delta0 *int256.Int
+		Delta1 *int256.Int
 	}
-
-	poolId, ok := values[1].([32]byte)
-	if !ok {
-		return nil, errors.New("failed to parse poolId")
+	if err := ethrpcabi.UnpackArgs(abis.PositionUpdatedEvent.Inputs, &values, data); err != nil {
+		return nil, fmt.Errorf("unpacking event data: %w", err)
 	}
 
 	expectedPoolId, err := poolKey.NumId()
@@ -74,31 +81,43 @@ func parsePositionUpdatedEventIfMatching(data []byte, poolKey *PoolKey) (*positi
 		return nil, fmt.Errorf("computing expected pool id: %w", err)
 	}
 
-	if !bytes.Equal(expectedPoolId, poolId[:]) {
+	if !bytes.Equal(expectedPoolId, values.PoolId[:]) {
 		return nil, nil
 	}
 
-	params, ok := values[2].(struct {
-		Salt   [32]uint8 `json:"salt"`
-		Bounds struct {
-			Lower int32 `json:"lower"`
-			Upper int32 `json:"upper"`
-		} `json:"bounds"`
-		LiquidityDelta *big.Int `json:"liquidityDelta"`
-	})
-	if !ok {
-		return nil, errors.New("failed to parse params")
-	}
-
-	if params.LiquidityDelta.Sign() == 0 {
+	params := &values.Params
+	if params.LiquidityDelta.IsZero() {
 		return nil, nil
 	}
 
 	return &positionUpdatedEvent{
-		liquidityDelta: int256.MustFromBig(params.LiquidityDelta),
+		liquidityDelta: params.LiquidityDelta,
 		lower:          params.Bounds.Lower,
 		upper:          params.Bounds.Upper,
 	}, nil
+}
+
+// OrderUpdated is the data of a TWAMM OrderUpdated event.
+type OrderUpdated struct {
+	Owner    common.Address
+	Salt     [32]byte
+	OrderKey struct {
+		SellToken common.Address
+		BuyToken  common.Address
+		Fee       uint64
+		StartTime *uint256.Int
+		EndTime   *uint256.Int
+	}
+	SaleRateDelta *int256.Int
+}
+
+// UnpackOrderUpdated decodes the data of a TWAMM OrderUpdated event.
+func UnpackOrderUpdated(data []byte) (*OrderUpdated, error) {
+	var values OrderUpdated
+	if err := ethrpcabi.UnpackArgs(abis.OrderUpdatedEvent.Inputs, &values, data); err != nil {
+		return nil, fmt.Errorf("unpacking event data: %w", err)
+	}
+	return &values, nil
 }
 
 func (p *BasePool) ApplyEvent(event Event, data []byte, _ uint64) error {
@@ -177,21 +196,11 @@ func (p *TwammPool) ApplyEvent(event Event, data []byte, blockTimestamp uint64) 
 		p.token0SaleRate.SetBytes(data[32:46])
 		p.token1SaleRate.SetBytes(data[46:60])
 	case EventOrderUpdated:
-		values, err := abis.OrderUpdatedEvent.Inputs.Unpack(data)
+		values, err := UnpackOrderUpdated(data)
 		if err != nil {
-			return fmt.Errorf("unpacking event data: %w", err)
+			return err
 		}
-
-		orderKey, ok := values[2].(struct {
-			SellToken common.Address `json:"sellToken"`
-			BuyToken  common.Address `json:"buyToken"`
-			Fee       uint64         `json:"fee"`
-			StartTime *big.Int       `json:"startTime"`
-			EndTime   *big.Int       `json:"endTime"`
-		})
-		if !ok {
-			return errors.New("failed to parse orderKey")
-		}
+		orderKey := &values.OrderKey
 
 		var token0, token1 common.Address
 		if orderKey.BuyToken.Cmp(orderKey.SellToken) > 0 {
@@ -205,15 +214,10 @@ func (p *TwammPool) ApplyEvent(event Event, data []byte, blockTimestamp uint64) 
 			return nil
 		}
 
-		saleRateDelta, ok := values[3].(*big.Int)
-		if !ok {
-			return errors.New("failed to parse saleRateDelta")
-		}
-
 		startIdx := 0
 		sellsToken1 := orderKey.SellToken == token1
 		affectedSaleRate := lo.Ternary(sellsToken1, p.token1SaleRate, p.token0SaleRate)
-		uSaleRateDelta := big256.SFromBig(saleRateDelta)
+		uSaleRateDelta := values.SaleRateDelta
 		orderBoundaries := [2]struct {
 			time          uint64
 			saleRateDelta *int256.Int

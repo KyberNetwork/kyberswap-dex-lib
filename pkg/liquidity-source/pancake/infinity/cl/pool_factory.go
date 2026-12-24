@@ -4,6 +4,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -60,9 +63,9 @@ func (f *PoolFactory) newPool(p *abi.PancakeInfinityPoolManagerInitialize, block
 
 	extraBytes, _ := json.Marshal(Extra{
 		Extra: &uniswapv3.Extra{
-			SqrtPriceX96: p.SqrtPriceX96,
+			SqrtPriceX96: uint256.MustFromBig(p.SqrtPriceX96),
 			TickSpacing:  tickSpacing,
-			Tick:         p.Tick,
+			Tick:         lo.ToPtr(int(p.Tick.Int64())),
 		},
 	})
 	staticExtra := StaticExtra{

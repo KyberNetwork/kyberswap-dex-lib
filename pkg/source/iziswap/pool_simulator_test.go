@@ -49,7 +49,7 @@ func TestCalcAmountOut(t *testing.T) {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			tokenAmountIn := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
 			tokenOut := tc.out
-			poolSim := poolSim.CloneState()
+			poolSim := testutil.LegacySim{IPoolSim: poolSim.CloneState()}
 			cloned := poolSim.CloneState()
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
 				return pool.DefaultCalcAmtOut(context.Background(), poolSim, tokenAmountIn, tokenOut, nil)
@@ -330,5 +330,5 @@ func TestCalcAmountIn(t *testing.T) {
 		})
 	}
 
-	testutil.TestCalcAmountIn(t, poolSim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim})
 }

@@ -3,6 +3,8 @@ package uniswapv4
 import (
 	"math/big"
 
+	"github.com/samber/lo"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -118,10 +120,7 @@ type FetchRPCResult struct {
 func (r *FetchRPCResult) ToExtra(ticks []Tick) Extra {
 	extra := Extra{
 		Extra: &uniswapv3.Extra{
-			Liquidity:            r.Liquidity,
 			TickSpacing:          uint64(r.TickSpacing),
-			SqrtPriceX96:         r.Slot0.SqrtPriceX96,
-			Tick:                 r.Slot0.Tick,
 			Ticks:                ticks,
 			LensBlock:            r.LensBlock,
 			TicksBasedStateBlock: r.TicksBasedStateBlock,
@@ -130,6 +129,15 @@ func (r *FetchRPCResult) ToExtra(ticks []Tick) Extra {
 		TrackedAt:   r.TrackedAt,
 		FewReserves: r.FewReserves,
 		TaxInfo:     r.TaxInfo,
+	}
+	if r.Liquidity != nil {
+		extra.Liquidity = uint256.MustFromBig(r.Liquidity)
+	}
+	if r.Slot0.SqrtPriceX96 != nil {
+		extra.SqrtPriceX96 = uint256.MustFromBig(r.Slot0.SqrtPriceX96)
+	}
+	if r.Slot0.Tick != nil {
+		extra.Tick = lo.ToPtr(int(r.Slot0.Tick.Int64()))
 	}
 	if r.Slot0.ProtocolFee != 0 {
 		extra.Fees = uint64(r.Slot0.LpFee)<<24 | uint64(r.Slot0.ProtocolFee)

@@ -2,11 +2,12 @@ package algebrav1
 
 import (
 	"errors"
-	"math/big"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // port https://github.com/cryptoalgebra/AlgebraV1/blob/dfebf532a27803dafcbf2ba49724740bd6220505/src/core/contracts/libraries/DataStorage.sol
@@ -31,10 +32,10 @@ func (s *TimepointStorage) Get(index uint16) Timepoint {
 		Initialized:                   false,
 		BlockTimestamp:                0,
 		TickCumulative:                0,
-		SecondsPerLiquidityCumulative: new(big.Int),
-		VolatilityCumulative:          new(big.Int),
+		SecondsPerLiquidityCumulative: new(uint256.Int),
+		VolatilityCumulative:          new(uint256.Int),
 		AverageTick:                   0,
-		VolumePerLiquidityCumulative:  new(big.Int),
+		VolumePerLiquidityCumulative:  new(uint256.Int),
 	}
 }
 func (s *TimepointStorage) Set(index uint16, v Timepoint) {
@@ -49,13 +50,7 @@ func (s *TimepointStorage) Set(index uint16, v Timepoint) {
 // / @param avgTick1 The average tick at the right timepoint, must be within int24 range
 // / @return volatility The volatility between two sequential timepoints
 // / If the requirements for the parameters are met, it always fits 88 bits
-func _volatilityOnRange(
-	dt *big.Int,
-	tick0 *big.Int,
-	tick1 *big.Int,
-	avgTick0 *big.Int,
-	avgTick1 *big.Int,
-) (volatility *big.Int) {
+func _volatilityOnRange(dt, tick0, tick1, avgTick0, avgTick1 int64) *uint256.Int {
 	// On the time interval from the previous timepoint to the current
 	// we can represent tick and average tick change as two straight lines:
 	// tick = k*t + b, where k and b are some constants
@@ -66,28 +61,30 @@ func _volatilityOnRange(
 	// sum(t) for t from 1 to dt = dt*(dt + 1)/2 = sumOfSequence
 	// sum(t^2) for t from 1 to dt = dt*(dt+1)*(2dt + 1)/6 = sumOfSquares
 	// so result will be: (k-p)^2 * sumOfSquares + 2(k-p)(b-q)*sumOfSequence + dt*(b-q)^2
-	K := new(big.Int).Sub(new(big.Int).Sub(tick1, tick0), new(big.Int).Sub(avgTick1, avgTick0)) // (k - p)*dt
+	// signed terms in two's complement: the sum of squares is non-negative and < 2^255, so it wraps back to exact
+	k := (*uint256.Int)(int256.NewInt((tick1 - tick0) - (avgTick1 - avgTick0))) // (k - p)*dt
+	bb := (*uint256.Int)(int256.NewInt((tick0 - avgTick0) * dt))                // (b - q)*dt
+	var d, sumOfSquares, sumOfSequence, tmp, num, den uint256.Int
+	d.SetUint64(uint64(dt))
+	sumOfSquares.AddUint64(&d, 1)
+	sumOfSquares.Mul(&d, &sumOfSquares)
+	tmp.Lsh(&d, 1)
+	tmp.AddUint64(&tmp, 1)
+	sumOfSquares.Mul(&sumOfSquares, &tmp) // sumOfSquares * 6
+	sumOfSequence.AddUint64(&d, 1)
+	sumOfSequence.Mul(&d, &sumOfSequence) // sumOfSequence * 2
 
-	B := new(big.Int).Mul(new(big.Int).Sub(tick0, avgTick0), dt) // (b - q)*dt
-	sumOfSquares := new(big.Int).Mul(
-		dt,
-		new(big.Int).Mul(
-			new(big.Int).Add(dt, bignumber.One),
-			new(big.Int).Add(new(big.Int).Mul(bignumber.Two, dt), bignumber.One),
-		),
-	) // sumOfSquares * 6
-	sumOfSequence := new(big.Int).Mul(dt, new(big.Int).Add(dt, bignumber.One)) // sumOfSequence * 2
-	volatility = new(big.Int).Div(
-		new(big.Int).Add(
-			new(big.Int).Mul(new(big.Int).Mul(K, K), sumOfSquares),
-			new(big.Int).Add(
-				new(big.Int).Mul(new(big.Int).Mul(bignumber.Six, B), new(big.Int).Mul(K, sumOfSequence)),
-				new(big.Int).Mul(new(big.Int).Mul(bignumber.Six, dt), new(big.Int).Mul(B, B)),
-			),
-		),
-		new(big.Int).Mul(bignumber.Six, new(big.Int).Mul(dt, dt)),
-	)
-	return
+	num.Mul(k, k)
+	num.Mul(&num, &sumOfSquares)
+	tmp.Mul(big256.U6, bb)
+	den.Mul(k, &sumOfSequence)
+	num.Add(&num, tmp.Mul(&tmp, &den))
+	tmp.Mul(big256.U6, &d)
+	den.Mul(bb, bb)
+	num.Add(&num, tmp.Mul(&tmp, &den))
+	den.Mul(&d, &d)
+	den.Mul(big256.U6, &den)
+	return new(uint256.Int).Div(&num, &den)
 }
 
 // / @notice Transforms a previous timepoint into a new timepoint, given the passage of time and the current tick and liquidity values
@@ -105,9 +102,9 @@ func createNewTimepoint(
 	blockTimestamp uint32,
 	tick int24,
 	prevTick int24,
-	liquidity *big.Int,
+	liquidity *uint256.Int,
 	averageTick int24,
-	volumePerLiquidity *big.Int,
+	volumePerLiquidity *uint256.Int,
 ) Timepoint {
 	delta := blockTimestamp - last.BlockTimestamp
 
@@ -115,21 +112,21 @@ func createNewTimepoint(
 	last.BlockTimestamp = blockTimestamp
 	last.TickCumulative += int56(tick) * int64(delta)
 
-	if liquidity.Cmp(bignumber.ZeroBI) <= 0 {
-		liquidity = new(big.Int).Set(bignumber.One)
+	if liquidity.IsZero() {
+		liquidity = big256.U1
 	}
 	// just timedelta if liquidity == 0
-	last.SecondsPerLiquidityCumulative = new(big.Int).Add(
-		last.SecondsPerLiquidityCumulative,
-		new(big.Int).Div(new(big.Int).Lsh(big.NewInt(int64(delta)), 128), liquidity),
-	)
+	var spl uint256.Int
+	spl.SetUint64(uint64(delta))
+	spl.Div(spl.Lsh(&spl, 128), liquidity)
+	last.SecondsPerLiquidityCumulative = new(uint256.Int).Add(last.SecondsPerLiquidityCumulative, &spl)
 	// always fits 88 bits
-	last.VolatilityCumulative = new(big.Int).Add(
+	last.VolatilityCumulative = new(uint256.Int).Add(
 		last.VolatilityCumulative,
-		_volatilityOnRange(big.NewInt(int64(delta)), big.NewInt(int64(prevTick)), big.NewInt(int64(tick)), big.NewInt(int64(last.AverageTick)), big.NewInt(int64(averageTick))),
+		_volatilityOnRange(int64(delta), int64(prevTick), int64(tick), int64(last.AverageTick), int64(averageTick)),
 	)
 	last.AverageTick = averageTick
-	last.VolumePerLiquidityCumulative = new(big.Int).Add(last.VolumePerLiquidityCumulative, volumePerLiquidity)
+	last.VolumePerLiquidityCumulative = new(uint256.Int).Add(last.VolumePerLiquidityCumulative, volumePerLiquidity)
 
 	return last
 }
@@ -161,7 +158,7 @@ func (s *TimepointStorage) _getAverageTick(
 	oldestIndex uint16,
 	lastTimestamp uint32,
 	lastTickCumulative int56,
-) (*big.Int, error) {
+) (int24, error) {
 	oldest := s.Get(oldestIndex)
 	oldestTimestamp := oldest.BlockTimestamp
 	oldestTickCumulative := oldest.TickCumulative
@@ -178,9 +175,9 @@ func (s *TimepointStorage) _getAverageTick(
 				avgTick = int64(tick)
 			}
 		} else {
-			startOfWindow, err := s.getSingleTimepoint(time, WINDOW, tick, index, oldestIndex, bignumber.ZeroBI)
+			startOfWindow, err := s.getSingleTimepoint(time, WINDOW, tick, index, oldestIndex, big256.U0)
 			if err != nil {
-				return nil, err
+				return 0, err
 			}
 
 			//    current-WINDOW  last   current
@@ -196,7 +193,7 @@ func (s *TimepointStorage) _getAverageTick(
 		}
 	}
 
-	return big.NewInt(avgTick), nil
+	return int24(avgTick), nil
 }
 
 // / @notice Fetches the timepoints beforeOrAt and atOrAfter a target, i.e. where [beforeOrAt, atOrAfter] is satisfied.
@@ -276,7 +273,7 @@ func (s *TimepointStorage) getSingleTimepoint(
 	tick int24,
 	index uint16,
 	oldestIndex uint16,
-	liquidity *big.Int,
+	liquidity *uint256.Int,
 ) (Timepoint, error) {
 	target := time - secondsAgo
 
@@ -288,11 +285,10 @@ func (s *TimepointStorage) getSingleTimepoint(
 			return last, nil
 		} else {
 			// otherwise, we need to add new timepoint
-			avgTickBI, err := s._getAverageTick(time, tick, index, oldestIndex, last.BlockTimestamp, last.TickCumulative)
+			avgTick, err := s._getAverageTick(time, tick, index, oldestIndex, last.BlockTimestamp, last.TickCumulative)
 			if err != nil {
 				return Timepoint{}, err
 			}
-			avgTick := int24(avgTickBI.Int64())
 			prevTick := tick
 			{
 				if index != oldestIndex {
@@ -303,7 +299,7 @@ func (s *TimepointStorage) getSingleTimepoint(
 					prevTick = int24((last.TickCumulative - prevLast.TickCumulative) / int64(last.BlockTimestamp-prevLast.BlockTimestamp))
 				}
 			}
-			return createNewTimepoint(last, target, tick, prevTick, liquidity, avgTick, bignumber.ZeroBI), nil
+			return createNewTimepoint(last, target, tick, prevTick, liquidity, avgTick, big256.U0), nil
 		}
 	}
 
@@ -326,33 +322,19 @@ func (s *TimepointStorage) getSingleTimepoint(
 
 		// For gas savings the resulting point is written to beforeAt
 		beforeOrAt.TickCumulative += ((atOrAfter.TickCumulative - beforeOrAt.TickCumulative) / int64(timepointTimeDelta)) * int64(targetDelta)
-		beforeOrAt.SecondsPerLiquidityCumulative = new(big.Int).Add(beforeOrAt.SecondsPerLiquidityCumulative,
-			new(big.Int).Div(
-				new(big.Int).Mul(
-					new(big.Int).Sub(atOrAfter.SecondsPerLiquidityCumulative, beforeOrAt.SecondsPerLiquidityCumulative),
-					big.NewInt(int64(targetDelta)),
-				),
-				big.NewInt(int64(timepointTimeDelta)),
-			),
-		)
-		beforeOrAt.VolatilityCumulative = new(big.Int).Add(beforeOrAt.VolatilityCumulative,
-			new(big.Int).Mul(
-				new(big.Int).Div(
-					new(big.Int).Sub(atOrAfter.VolatilityCumulative, beforeOrAt.VolatilityCumulative),
-					big.NewInt(int64(timepointTimeDelta)),
-				),
-				big.NewInt(int64(targetDelta)),
-			),
-		)
-		beforeOrAt.VolumePerLiquidityCumulative = new(big.Int).Add(beforeOrAt.VolumePerLiquidityCumulative,
-			new(big.Int).Mul(
-				new(big.Int).Div(
-					new(big.Int).Sub(atOrAfter.VolumePerLiquidityCumulative, beforeOrAt.VolumePerLiquidityCumulative),
-					big.NewInt(int64(timepointTimeDelta)),
-				),
-				big.NewInt(int64(targetDelta)),
-			),
-		)
+		var dt, td uint256.Int
+		dt.SetUint64(uint64(targetDelta))
+		td.SetUint64(uint64(timepointTimeDelta))
+		// cumulatives only grow, so atOrAfter - beforeOrAt does not wrap
+		spl := new(uint256.Int).Sub(atOrAfter.SecondsPerLiquidityCumulative, beforeOrAt.SecondsPerLiquidityCumulative)
+		spl.Div(spl.Mul(spl, &dt), &td)
+		beforeOrAt.SecondsPerLiquidityCumulative = spl.Add(beforeOrAt.SecondsPerLiquidityCumulative, spl)
+		vol := new(uint256.Int).Sub(atOrAfter.VolatilityCumulative, beforeOrAt.VolatilityCumulative)
+		vol.Mul(vol.Div(vol, &td), &dt)
+		beforeOrAt.VolatilityCumulative = vol.Add(beforeOrAt.VolatilityCumulative, vol)
+		vpl := new(uint256.Int).Sub(atOrAfter.VolumePerLiquidityCumulative, beforeOrAt.VolumePerLiquidityCumulative)
+		vpl.Mul(vpl.Div(vpl, &td), &dt)
+		beforeOrAt.VolumePerLiquidityCumulative = vpl.Add(beforeOrAt.VolumePerLiquidityCumulative, vpl)
 	}
 
 	// we're at the left boundary or at the middle
@@ -371,8 +353,8 @@ func (s *TimepointStorage) getAverages(
 	time uint32,
 	tick int24,
 	index uint16,
-	liquidity *big.Int,
-) (*big.Int, *big.Int, error) {
+	liquidity *uint256.Int,
+) (*uint256.Int, *uint256.Int, error) {
 	var oldestIndex uint16
 	oldest := s.Get(0)
 	nextIndex := index + 1 // considering overflow
@@ -395,23 +377,27 @@ func (s *TimepointStorage) getAverages(
 			return nil, nil, err
 		}
 		logger.Debugf("startW %v", startOfWindow.BlockTimestamp)
-		return new(big.Int).Div(new(big.Int).Sub(endOfWindow.VolatilityCumulative, startOfWindow.VolatilityCumulative), big.NewInt(WINDOW)),
-			new(big.Int).Rsh(new(big.Int).Sub(endOfWindow.VolumePerLiquidityCumulative, startOfWindow.VolumePerLiquidityCumulative), 57),
-			nil
+		return averages(&endOfWindow, startOfWindow.VolatilityCumulative, startOfWindow.VolumePerLiquidityCumulative,
+			WINDOW)
 
 	} else if time != oldestTimestamp {
 		_oldestVolatilityCumulative := oldest.VolatilityCumulative
 		_oldestVolumePerLiquidityCumulative := oldest.VolumePerLiquidityCumulative
 		logger.Debugf("startW oldestTimestamp %v", oldestTimestamp)
-		return new(big.Int).Div(
-				new(big.Int).Sub(endOfWindow.VolatilityCumulative, _oldestVolatilityCumulative),
-				big.NewInt(int64(time-oldestTimestamp)),
-			),
-			new(big.Int).Rsh(new(big.Int).Sub(endOfWindow.VolumePerLiquidityCumulative, _oldestVolumePerLiquidityCumulative), 57),
-			nil
-
+		return averages(&endOfWindow, _oldestVolatilityCumulative, _oldestVolumePerLiquidityCumulative,
+			time-oldestTimestamp)
 	}
-	return bignumber.ZeroBI, bignumber.ZeroBI, nil
+	return big256.U0, big256.U0, nil
+}
+
+// averages is the volatility per second and the volume per liquidity between start and end.
+func averages(end *Timepoint, startVolatility, startVolumePerLiquidity *uint256.Int,
+	period uint32) (*uint256.Int, *uint256.Int, error) {
+	var p uint256.Int
+	p.SetUint64(uint64(period))
+	volatility := new(uint256.Int).Sub(end.VolatilityCumulative, startVolatility)
+	volumePerLiquidity := new(uint256.Int).Sub(end.VolumePerLiquidityCumulative, startVolumePerLiquidity)
+	return volatility.Div(volatility, &p), volumePerLiquidity.Rsh(volumePerLiquidity, 57), nil
 }
 
 // / @notice Writes an dataStorage timepoint to the array
@@ -427,8 +413,8 @@ func (s *TimepointStorage) write(
 	index uint16,
 	blockTimestamp uint32,
 	tick int24,
-	liquidity *big.Int,
-	volumePerLiquidity *big.Int,
+	liquidity *uint256.Int,
+	volumePerLiquidity *uint256.Int,
 ) (indexUpdated uint16, err error) {
 	_last := s.Get(index)
 	// early return if we've already written an timepoint this block
@@ -446,11 +432,10 @@ func (s *TimepointStorage) write(
 		oldestIndex = indexUpdated
 	}
 
-	avgTickBI, err := s._getAverageTick(blockTimestamp, tick, index, oldestIndex, last.BlockTimestamp, last.TickCumulative)
+	avgTick, err := s._getAverageTick(blockTimestamp, tick, index, oldestIndex, last.BlockTimestamp, last.TickCumulative)
 	if err != nil {
 		return 0, err
 	}
-	avgTick := int24(avgTickBI.Int64())
 	prevTick := tick
 	if index != oldestIndex {
 		_prevLast := s.Get(index - 1) // considering index underflow
@@ -468,15 +453,16 @@ func (s *TimepointStorage) _getNewFee(
 	_time uint32,
 	_tick int24,
 	_index uint16,
-	_liquidity *big.Int,
+	_liquidity *uint256.Int,
 	_feeConf *FeeConfiguration,
 ) (uint16, error) {
 	volatilityAverage, volumePerLiqAverage, err := s.getAverages(_time, _tick, _index, _liquidity)
 	if err != nil {
 		return 0, err
 	}
+	var volatility uint256.Int
 	return getFee(
-		new(big.Int).Div(volatilityAverage, big.NewInt(15)),
+		volatility.Div(volatilityAverage, volatility.SetUint64(15)),
 		volumePerLiqAverage,
 		_feeConf,
 	), nil

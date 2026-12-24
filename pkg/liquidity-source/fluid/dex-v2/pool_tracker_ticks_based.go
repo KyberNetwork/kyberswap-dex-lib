@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -88,8 +90,8 @@ func (t *PoolTracker) refetchTicks(ctx context.Context, p entity.Pool) (entity.P
 
 		entityPoolTicks = append(entityPoolTicks, Tick{
 			Index:          tick.TickIdx,
-			LiquidityGross: tick.LiquidityGross,
-			LiquidityNet:   tick.LiquidityNet,
+			LiquidityGross: tick.LiquidityGross.ToBig(),
+			LiquidityNet:   tick.LiquidityNet.ToBig(),
 		})
 	}
 
@@ -391,8 +393,8 @@ func (t *PoolTracker) refetchAllTicks(ctx context.Context, p *tickspkg.TicksBase
 			for _, tick := range snap.ticks {
 				p.Ticks[tick.Index] = tickspkg.Tick{
 					TickIdx:        tick.Index,
-					LiquidityGross: tick.LiquidityGross,
-					LiquidityNet:   tick.LiquidityNet,
+					LiquidityGross: uint256.MustFromBig(tick.LiquidityGross),
+					LiquidityNet:   int256.MustFromBig(tick.LiquidityNet),
 				}
 			}
 			p.LensBlock = max(p.LensBlock, snap.block)
@@ -492,13 +494,14 @@ func (t *PoolTracker) applyLiquidityChange(
 	if !exists {
 		tick = tickspkg.Tick{
 			TickIdx:        tickIdx,
-			LiquidityGross: big.NewInt(0),
-			LiquidityNet:   big.NewInt(0),
+			LiquidityGross: new(uint256.Int),
+			LiquidityNet:   new(int256.Int),
 		}
 	}
 
-	var newLiquidityGross big.Int
-	newLiquidityGross.Add(tick.LiquidityGross, liquidityDelta)
+	delta := int256.MustFromBig(liquidityDelta)
+	var newLiquidityGross uint256.Int // uint128 plus a signed delta: bit 255 is the sign
+	newLiquidityGross.Add(tick.LiquidityGross, (*uint256.Int)(delta))
 
 	// exception: liquidityGross should never be negative
 	if newLiquidityGross.Sign() < 0 {
@@ -508,9 +511,9 @@ func (t *PoolTracker) applyLiquidityChange(
 	tick.LiquidityGross.Set(&newLiquidityGross)
 
 	if isLower {
-		tick.LiquidityNet.Add(tick.LiquidityNet, liquidityDelta)
+		tick.LiquidityNet.Add(tick.LiquidityNet, delta)
 	} else {
-		tick.LiquidityNet.Sub(tick.LiquidityNet, liquidityDelta)
+		tick.LiquidityNet.Sub(tick.LiquidityNet, delta)
 	}
 
 	ticks[tickIdx] = tick
@@ -567,8 +570,8 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 
 		entityPoolTicks = append(entityPoolTicks, Tick{
 			Index:          tick.TickIdx,
-			LiquidityGross: tick.LiquidityGross,
-			LiquidityNet:   tick.LiquidityNet,
+			LiquidityGross: tick.LiquidityGross.ToBig(),
+			LiquidityNet:   tick.LiquidityNet.ToBig(),
 		})
 	}
 
@@ -674,8 +677,8 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 
 		result[id] = tickspkg.Tick{
 			TickIdx:        ticks[id],
-			LiquidityGross: liquidityGross[id],
-			LiquidityNet:   curLiquidityNet,
+			LiquidityGross: uint256.MustFromBig(liquidityGross[id]),
+			LiquidityNet:   int256.MustFromBig(curLiquidityNet),
 		}
 	}
 

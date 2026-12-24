@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/int256"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
@@ -56,9 +58,10 @@ func newProtocolFeeTestPool(t *testing.T, slot0 Slot0Data, staticFee uint32, hoo
 	hookExtra json.RawMessage) *PoolSimulator {
 	t.Helper()
 	L := bignumber.NewBig10("1000000000000000000000000")
+	l, net := uint256.MustFromBig(L), int256.MustFromBig(L)
 	ticks := []Tick{
-		{Index: -887220, LiquidityGross: new(big.Int).Set(L), LiquidityNet: new(big.Int).Set(L)},
-		{Index: 887220, LiquidityGross: new(big.Int).Set(L), LiquidityNet: new(big.Int).Neg(L)},
+		{Index: -887220, LiquidityGross: l, LiquidityNet: net},
+		{Index: 887220, LiquidityGross: l, LiquidityNet: new(int256.Int).Neg(net)},
 	}
 	slot0.SqrtPriceX96, slot0.Tick = new(big.Int).Lsh(big.NewInt(1), 96), big.NewInt(0)
 	res := FetchRPCResult{Liquidity: L, Slot0: slot0, TickSpacing: 60, HookExtra: hookExtra}
@@ -174,13 +177,13 @@ func TestPoolSimulator_ExtraWithoutProtocolFeeKeepsSwapFee(t *testing.T) {
 	t.Parallel()
 	// An Extra written before pF existed: SwapFee is used for both directions, as before.
 	extra, err := json.Marshal(Extra{Extra: &uniswapv3.Extra{
-		Liquidity:    bignumber.NewBig10("1000000000000000000000000"),
-		SqrtPriceX96: new(big.Int).Lsh(big.NewInt(1), 96),
+		Liquidity:    uint256.MustFromDecimal("1000000000000000000000000"),
+		SqrtPriceX96: new(uint256.Int).Lsh(uint256.NewInt(1), 96),
 		TickSpacing:  60,
-		Tick:         big.NewInt(0),
+		Tick:         new(int),
 		Ticks: []Tick{
-			{Index: -887220, LiquidityGross: bignumber.NewBig10("1000000000000000000000000"), LiquidityNet: bignumber.NewBig10("1000000000000000000000000")},
-			{Index: 887220, LiquidityGross: bignumber.NewBig10("1000000000000000000000000"), LiquidityNet: bignumber.NewBig10("-1000000000000000000000000")},
+			{Index: -887220, LiquidityGross: uint256.MustFromDecimal("1000000000000000000000000"), LiquidityNet: int256.MustFromDec("1000000000000000000000000")},
+			{Index: 887220, LiquidityGross: uint256.MustFromDecimal("1000000000000000000000000"), LiquidityNet: int256.MustFromDec("-1000000000000000000000000")},
 		},
 	}})
 	require.NoError(t, err)

@@ -418,7 +418,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountIn() {
 		}
 
 		ts.T().Run(p, func(t *testing.T) {
-			testutil.TestCalcAmountIn(t, sim)
+			testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim})
 		})
 	}
 }
@@ -516,7 +516,7 @@ func TestConcentratedPool(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tokenAmountIn.Amount, resExactIn.TokenAmountIn.Amount)
 
-	cloned := poolSim.CloneState()
+	cloned := testutil.LegacySim{IPoolSim: poolSim.CloneState()}
 	poolSim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *resExactOut.TokenAmountOut,
@@ -579,7 +579,7 @@ func TestOraclePool(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tokenAmountIn.Amount, resExactIn.TokenAmountIn.Amount)
 
-	cloned := poolSim.CloneState()
+	cloned := testutil.LegacySim{IPoolSim: poolSim.CloneState()}
 	poolSim.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *resExactOut.TokenAmountOut,
