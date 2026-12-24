@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // realPool is the USDC/WHYPE pool as tracked on HyperEVM block ~47845700.
@@ -49,17 +50,17 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	sim := realSim(b)
 	q := realQuote(sim)
 	for b.Loop() {
-		_, _ = sim.CalcAmountOut(q)
+		_, _ = testutil.LegacySim{sim}.CalcAmountOut(q)
 	}
 }
 
 func BenchmarkCloneUpdateBalance(b *testing.B) {
 	sim := realSim(b)
 	q := realQuote(sim)
-	res, err := sim.CalcAmountOut(q)
+	res, err := testutil.LegacySim{sim}.CalcAmountOut(q)
 	require.NoError(b, err)
 	params := pool.UpdateBalanceParams{TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee}
 	for b.Loop() {
-		sim.CloneState().(*PoolSimulator).UpdateBalance(params)
+		testutil.LegacySim{sim}.CloneState().UpdateBalance(params)
 	}
 }

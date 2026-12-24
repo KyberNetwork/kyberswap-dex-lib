@@ -1,7 +1,6 @@
 package uscoreprop_test
 
 import (
-	"context"
 	"math/big"
 	"testing"
 	"time"
@@ -13,11 +12,12 @@ import (
 	uscoreprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uscore-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestFactoryAndSerialization(t *testing.T) {
 	require.Equal(t, "uscore-prop", uscoreprop.DexType)
-	factory := pool.Factory(uscoreprop.DexType)
+	factory := pool.FactoryPoolSim(uscoreprop.DexType)
 	require.NotNil(t, factory)
 	p := entity.Pool{
 		Address:  "0x1111111111111111111111111111111111111111",
@@ -36,20 +36,20 @@ func TestFactoryAndSerialization(t *testing.T) {
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(25)},
 		TokenOut:      p.Tokens[1].Address,
 	}
-	first, err := pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
+	first, err := testutil.QuoteOut(sim, q)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{sim}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee,
 	})
-	expected, err := pool.DefaultCalcAmtOut(context.Background(), sim, q.TokenAmountIn, q.TokenOut, nil)
+	expected, err := testutil.QuoteOut(sim, q)
 	require.NoError(t, err)
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{p.Address: sim})
 	require.NoError(t, err)
-	restored, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	restored, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
 	decoded := restored[p.Address]
 	require.IsType(t, &uscoreprop.PoolSimulator{}, decoded)
-	actual, err := pool.DefaultCalcAmtOut(context.Background(), decoded, q.TokenAmountIn, q.TokenOut, nil)
+	actual, err := testutil.QuoteOut(decoded, q)
 	require.NoError(t, err)
 	require.Equal(t, expected, actual)
 	require.Equal(t, sim.GetReserves(), decoded.GetReserves())
