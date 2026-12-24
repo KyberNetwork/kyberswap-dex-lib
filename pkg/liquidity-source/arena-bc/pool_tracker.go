@@ -196,7 +196,7 @@ func calculateReserves(e *Extra) entity.PoolReserves {
 	)
 
 	return entity.PoolReserves{
-		maxReward.Sub(maxReward, fee).String(),
+		maxReward.Sub(maxReward, fee).String(), // fee is a few percent of maxReward
 		e.MaxTokensForSale.String(),
 	}
 }

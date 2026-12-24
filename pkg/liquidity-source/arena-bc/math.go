@@ -21,7 +21,7 @@ func integralCeil(upperBound, lowerBound, a, b, curveScaler *uint256.Int) *uint2
 	temp.Mul(curveScaler, u256.U6)
 
 	// ((upperSum - lowerSum) + (params.curveScaler * 6 - 1)) / (params.curveScaler * 6)
-	return upperSum.Sub(&upperSum, &lowerSum).Add(&upperSum, &temp).Sub(&upperSum, u256.U1).Div(&upperSum, &temp)
+	return upperSum.Sub(&upperSum, &lowerSum).Add(&upperSum, &temp).Sub(&upperSum, u256.U1).Div(&upperSum, &temp) // upper bound integral >= lower, curveScaler > 0
 }
 
 func integralFloor(upperBound, lowerBound, a, b, curveScaler *uint256.Int) *uint256.Int {
@@ -39,7 +39,7 @@ func integralFloor(upperBound, lowerBound, a, b, curveScaler *uint256.Int) *uint
 	temp.Mul(curveScaler, u256.U6)
 
 	// (upperSum - lowerSum) / (curveScaler * 6)
-	return upperSum.Sub(&upperSum, &lowerSum).Div(&upperSum, &temp)
+	return upperSum.Sub(&upperSum, &lowerSum).Div(&upperSum, &temp) // upper bound integral >= lower bound
 }
 
 func getFee(costs, protocolFeeBasisPoint, creatorFeeBasisPoints, referralFeeBasisPoint *uint256.Int) *uint256.Int {
@@ -68,7 +68,7 @@ func getMaxTokensForSale(allowedTotalSupply, salePercentage *uint256.Int) *uint2
 func getBuyLimit(totalSupply, allowedTotalSupply, salePercentage *uint256.Int) *uint256.Int {
 	buyLimit, _ := new(uint256.Int).MulDivOverflow(allowedTotalSupply, salePercentage, u256.U100)
 	if !buyLimit.Lt(totalSupply) {
-		buyLimit.Sub(buyLimit, totalSupply)
+		buyLimit.Sub(buyLimit, totalSupply) // buyLimit >= totalSupply, checked above
 	}
 
 	return buyLimit
@@ -87,5 +87,5 @@ func getSellLimit(totalSupply, a, b, curveScaler, protocolFeeBasisPoint, creator
 		referralFeeBasisPoint,
 	)
 
-	return sellLimit.Sub(sellLimit, fee)
+	return sellLimit.Sub(sellLimit, fee) // fee is a few percent of sellLimit
 }

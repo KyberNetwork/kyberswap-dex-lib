@@ -146,7 +146,7 @@ func (s *PoolSimulator) calcBuy(tokenOut string, deskIn *uint256.Int) (*pool.Cal
 	if deskIn.Gt(result.DeskUsed) {
 		remainingIn = &pool.TokenAmt{
 			Token:  s.Info.Tokens[indexDesk],
-			Amount: *new(uint256.Int).Sub(deskIn, result.DeskUsed),
+			Amount: *new(uint256.Int).Sub(deskIn, result.DeskUsed), // deskIn > DeskUsed, checked above
 		}
 	}
 
@@ -154,7 +154,7 @@ func (s *PoolSimulator) calcBuy(tokenOut string, deskIn *uint256.Int) (*pool.Cal
 	net.Sub(result.DeskUsed, result.Fee) // Fee is the part of DeskUsed above net
 	next.DeskRaised.Add(next.DeskRaised, net)
 	next.VirtualDesk.Set(&nextDesk)
-	next.VirtualMeme.Sub(next.VirtualMeme, result.MemeOut)
+	next.VirtualMeme.Sub(next.VirtualMeme, result.MemeOut) // MemeOut <= remaining supply, below VirtualMeme
 	next.MemeSold.Add(next.MemeSold, result.MemeOut)
 	gas := int64(buyGas)
 	if next.DeskRaised.Eq(s.graduationDesk) {
@@ -191,10 +191,10 @@ func (s *PoolSimulator) calcSell(tokenOut string, memeIn *uint256.Int) (*pool.Ca
 	}
 
 	next := s.stateCopy()
-	next.MemeSold.Sub(next.MemeSold, memeIn)
+	next.MemeSold.Sub(next.MemeSold, memeIn) // memeIn <= MemeSold, checked in CalcAmtOut
 	next.VirtualMeme.Set(&nextMeme)
-	next.VirtualDesk.Sub(next.VirtualDesk, gross)
-	next.DeskRaised.Sub(next.DeskRaised, gross)
+	next.VirtualDesk.Sub(next.VirtualDesk, gross) // gross <= VirtualDesk - nextDesk
+	next.DeskRaised.Sub(next.DeskRaised, gross)   // gross <= DeskRaised, checked above
 	return &pool.CalcAmtOutResult{
 		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *result.DeskOut},
 		Gas:            sellGas,
@@ -209,7 +209,7 @@ func validState(e Extra, target *uint256.Int) bool {
 		e.VirtualMeme != nil && !e.VirtualMeme.IsZero() && e.VirtualDesk != nil && !e.VirtualDesk.IsZero() &&
 		e.MemeSold != nil && e.MemeSold.Cmp(uSaleSupply) <= 0 && e.DeskRaised != nil && e.DeskRaised.Cmp(target) <= 0 &&
 		e.VirtualDesk.Cmp(e.DeskRaised) >= 0 &&
-		e.VirtualMeme.Cmp(new(uint256.Int).Sub(uSaleSupply, e.MemeSold)) >= 0
+		e.VirtualMeme.Cmp(new(uint256.Int).Sub(uSaleSupply, e.MemeSold)) >= 0 // MemeSold <= saleSupply, checked on the line above
 }
 
 func (s *PoolSimulator) stateCopy() Extra {

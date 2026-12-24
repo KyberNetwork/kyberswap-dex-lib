@@ -138,7 +138,7 @@ func (s *PoolSimulator) launchOut(amountIn *uint256.Int, zeroForOne bool) (uint2
 		return uint256.Int{}, Extra{}, ErrOverflow
 	}
 	fee.Div(&fee, bpsDenomU256)
-	eff.Sub(amountIn, &fee)
+	eff.Sub(amountIn, &fee) // BaseFeeBps <= 10000 on chain
 	sqrtP.Set(&s.sqrtP)
 	liquidity.Set(&s.liquidity)
 	// Only the net amount stays in the reserve: the base fee and the whole swap fee leave it.
@@ -171,13 +171,13 @@ func getAmountOut(
 		return out, ErrOverflow
 	}
 	fee.Div(&fee, bpsDenomU256)
-	effective.Sub(amountIn, &fee)
+	effective.Sub(amountIn, &fee) // BaseFeeBps <= 10000 on chain
 
 	if _, overflow := fee.MulOverflow(&effective, &lpBps); overflow {
 		return out, ErrOverflow
 	}
 	fee.Div(&fee, bpsDenomU256)
-	effective.Sub(&effective, &fee)
+	effective.Sub(&effective, &fee) // LpFeeBps <= 10000 on chain
 
 	if effective.IsZero() {
 		return out, ErrInsufficientOutput
@@ -205,7 +205,7 @@ func (s *PoolSimulator) spotReserveInDelta(amountIn *uint256.Int) *uint256.Int {
 		t.Mul(&t, uint256.NewInt(uint64(s.extra.FeeShareBps)))
 		t.Div(&t, bpsDenomU256) // protocol share of it
 	}
-	return delta.Sub(delta, &t)
+	return delta.Sub(delta, &t) // LP fee is a fraction of delta
 }
 
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
@@ -226,7 +226,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	}
 	s.reserves[indexIn].Add(s.reserves[indexIn], amountIn)
 	if amountOut.Lt(s.reserves[indexOut]) {
-		s.reserves[indexOut].Sub(s.reserves[indexOut], amountOut)
+		s.reserves[indexOut].Sub(s.reserves[indexOut], amountOut) // amountOut < reserve, checked above
 	} else {
 		s.reserves[indexOut].Clear()
 	}

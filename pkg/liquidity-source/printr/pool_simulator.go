@@ -256,7 +256,7 @@ func calcSellAmountIn(
 		return nil, nil, nil
 	}
 	tokenReserve := new(uint256.Int).Div(curveConstant, vPlusR)
-	issuedSupply := new(uint256.Int).Sub(initialTokenReserve, tokenReserve)
+	issuedSupply := new(uint256.Int).Sub(initialTokenReserve, tokenReserve) // tokenReserve <= initialTokenReserve
 
 	if issuedSupply.IsZero() {
 		return nil, nil, nil

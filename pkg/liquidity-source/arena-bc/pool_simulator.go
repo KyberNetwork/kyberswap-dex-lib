@@ -187,7 +187,7 @@ func (s *PoolSimulator) sell(tokenAmount *uint256.Int) (*uint256.Int, *SwapInfo,
 		TokenManager:  s.tokenManager,
 		IsBuy:         false,
 		TokenId:       s.tokenId,
-		SwapAmount:    new(uint256.Int).Sub(tokenAmount, remaining),
+		SwapAmount:    new(uint256.Int).Sub(tokenAmount, remaining), // remaining <= tokenAmount
 		totalSupply:   &currentTotalSupply,
 		nativeBalance: &currentNativeBalance,
 		remainingTokenIn: &pool.TokenAmt{
@@ -217,10 +217,10 @@ func (s *PoolSimulator) buyAndCreateLpIfPossible(nativeAmount *uint256.Int) (*ui
 	}
 
 	tokenAmountTolerance, _ := new(uint256.Int).MulDivOverflow(tokenAmount, swapAmountTolerancePercentage, u256.U100)
-	minTokenAmountOut := new(uint256.Int).Sub(tokenAmount, tokenAmountTolerance)
+	minTokenAmountOut := new(uint256.Int).Sub(tokenAmount, tokenAmountTolerance) // tolerance is a percentage <= 100 of tokenAmount
 	maxTokenAmountOut := new(uint256.Int).Add(tokenAmount, tokenAmountTolerance)
 
-	gas := s.estimateCalculateCostWithFeesGas(tokenAmountTolerance.Sub(maxTokenAmountOut, minTokenAmountOut)) + buyGas
+	gas := s.estimateCalculateCostWithFeesGas(tokenAmountTolerance.Sub(maxTokenAmountOut, minTokenAmountOut)) + buyGas // max >= min
 
 	if s.isLpTokenThresholdReached(&currentTotalSupply) {
 		if !s.canDeployLp {
@@ -291,7 +291,7 @@ func (s *PoolSimulator) calculatePurchaseAmount(nativeAmount *uint256.Int) *uint
 		} else if cost.Lt(nativeAmount) {
 			low.Set(&mid)
 		} else {
-			high.Sub(&mid, u256.U1)
+			high.Sub(&mid, u256.U1) // mid > low >= 0, so mid >= 1
 		}
 
 		maxIterations--
@@ -396,10 +396,10 @@ func (s *PoolSimulator) buyAndCreateLpIfPossibleWithAmountOut(tokenAmount *uint2
 	}
 
 	tokenAmountTolerance, _ := new(uint256.Int).MulDivOverflow(tokenAmount, swapAmountTolerancePercentage, u256.U100)
-	minTokenAmountOut := new(uint256.Int).Sub(tokenAmount, tokenAmountTolerance)
+	minTokenAmountOut := new(uint256.Int).Sub(tokenAmount, tokenAmountTolerance) // tolerance is a percentage <= 100 of tokenAmount
 	maxTokenAmountOut := new(uint256.Int).Add(tokenAmount, tokenAmountTolerance)
 
-	gas := s.estimateCalculateCostWithFeesGas(tokenAmountTolerance.Sub(maxTokenAmountOut, minTokenAmountOut)) + buyGas
+	gas := s.estimateCalculateCostWithFeesGas(tokenAmountTolerance.Sub(maxTokenAmountOut, minTokenAmountOut)) + buyGas // max >= min
 
 	if s.isLpTokenThresholdReached(&currentTotalSupply) {
 		if !s.canDeployLp {
@@ -480,7 +480,7 @@ func (s *PoolSimulator) calculateSellAmount(nativeAmount *uint256.Int) (*uint256
 			low.Add(&mid, u256.U1)
 		} else {
 			result.Set(&mid)
-			high.Sub(&mid, u256.U1)
+			high.Sub(&mid, u256.U1) // mid >= low >= 0; mid = 0 wraps as before
 		}
 
 		maxIterations--
@@ -501,10 +501,10 @@ func (s *PoolSimulator) calculateRewardWithFees(amount *uint256.Int) (*uint256.I
 		return nil, ErrUnderflow
 	}
 
-	reward := integralFloor(scaledTotalSupply, new(uint256.Int).Sub(scaledTotalSupply, scaledAmount), s.a, s.b, s.curveScaler)
+	reward := integralFloor(scaledTotalSupply, new(uint256.Int).Sub(scaledTotalSupply, scaledAmount), s.a, s.b, s.curveScaler) // scaledAmount <= scaledTotalSupply, checked above
 	fee := getFee(reward, s.protocolFeeBasisPoint, s.creatorFeeBasisPoints, s.referralFeeBasisPoint)
 
-	return reward.Sub(reward, fee), nil
+	return reward.Sub(reward, fee), nil // fee is a few percent of reward
 }
 
 func (s *PoolSimulator) calculateReward(scaledTokenAmount *uint256.Int) (*uint256.Int, error) {
@@ -517,5 +517,5 @@ func (s *PoolSimulator) calculateReward(scaledTokenAmount *uint256.Int) (*uint25
 		return nil, ErrUnderflow
 	}
 
-	return integralFloor(scaledTotalSupply, new(uint256.Int).Sub(scaledTotalSupply, scaledTokenAmount), s.a, s.b, s.curveScaler), nil
+	return integralFloor(scaledTotalSupply, new(uint256.Int).Sub(scaledTotalSupply, scaledTokenAmount), s.a, s.b, s.curveScaler), nil // scaledTokenAmount <= scaledTotalSupply, checked above
 }

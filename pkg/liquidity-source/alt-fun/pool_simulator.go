@@ -237,20 +237,20 @@ func (s *PoolSimulator) calcBuyOut(
 	// Router._computeBuy
 	newReserveAsset := new(uint256.Int).Add(s.reserveAsset, ltMinted)
 	newReserveToken := new(uint256.Int).Div(s.k, newReserveAsset)
-	tokensOut := new(uint256.Int).Sub(s.reserveToken, newReserveToken)
+	tokensOut := new(uint256.Int).Sub(s.reserveToken, newReserveToken) // newReserveToken = k/(asset+minted) <= reserveToken
 	amountInUsed := ltMinted.Clone()
 
 	// Cap at actual token balance.
 	if tokensOut.Gt(s.tokenBalance) {
 		tokensOut.Set(s.tokenBalance)
-		cappedReserveToken := new(uint256.Int).Sub(s.reserveToken, tokensOut)
+		cappedReserveToken := new(uint256.Int).Sub(s.reserveToken, tokensOut) // tokensOut was capped at tokenBalance, below the old tokensOut
 		if cappedReserveToken.IsZero() {
 			return nil, nil, nil, nil, nil, ErrInsufficientLiquidity
 		}
 		cappedReserveAsset := new(uint256.Int).Add(s.k, cappedReserveToken)
-		cappedReserveAsset.Sub(cappedReserveAsset, big256.U1)
+		cappedReserveAsset.Sub(cappedReserveAsset, big256.U1) // k + capped >= 1, capped is non-zero
 		cappedReserveAsset.Div(cappedReserveAsset, cappedReserveToken)
-		amountInUsed.Sub(cappedReserveAsset, s.reserveAsset)
+		amountInUsed.Sub(cappedReserveAsset, s.reserveAsset) // capped reserve is above reserveAsset: fewer tokens out than at ltMinted
 	}
 
 	// Pro-rate fee.
@@ -263,11 +263,11 @@ func (s *PoolSimulator) calcBuyOut(
 
 	feeRefund := new(uint256.Int)
 	if feeOnGross.Gt(actualFee) {
-		feeRefund.Sub(feeOnGross, actualFee)
+		feeRefund.Sub(feeOnGross, actualFee) // feeOnGross > actualFee, checked above
 	}
 	usdcLeft := new(uint256.Int)
 	if netUsdc.Gt(baseToConvert) {
-		usdcLeft.Sub(netUsdc, baseToConvert)
+		usdcLeft.Sub(netUsdc, baseToConvert) // netUsdc > baseToConvert, checked above
 	}
 	refund := new(uint256.Int).Add(usdcLeft, feeRefund)
 
@@ -286,7 +286,7 @@ func (s *PoolSimulator) calcSellOut(tokenIn *uint256.Int) (*uint256.Int, *uint25
 	if newReserveToken.Gt(s.reserveAsset) {
 		return nil, nil, ErrInsufficientLiquidity
 	}
-	ltOut := new(uint256.Int).Sub(s.reserveAsset, newReserveToken)
+	ltOut := new(uint256.Int).Sub(s.reserveAsset, newReserveToken) // newReserveToken <= reserveAsset, checked above
 	if ltOut.IsZero() {
 		return nil, nil, ErrZeroAmount
 	}
@@ -316,7 +316,7 @@ func (s *PoolSimulator) calcSellOut(tokenIn *uint256.Int) (*uint256.Int, *uint25
 	// Zap sell fee on grossUsdc (= what redeem() returns, i.e. after btFee).
 	zapFee := new(uint256.Int).Mul(grossUsdc, s.sellFeeBps)
 	zapFee.Div(zapFee, bpsDenomU)
-	usdcOut := new(uint256.Int).Sub(grossUsdc, zapFee)
+	usdcOut := new(uint256.Int).Sub(grossUsdc, zapFee) // zapFee is sellFeeBps/10000 of grossUsdc
 
 	totalFee := new(uint256.Int).Add(btFee, zapFee)
 	return usdcOut, totalFee, nil
@@ -342,18 +342,18 @@ func (s *PoolSimulator) computeLtUntilGrad() *uint256.Int {
 	if s.reserveAsset.Lt(launchVirtual) {
 		return new(uint256.Int)
 	}
-	realLtRaised := new(uint256.Int).Sub(s.reserveAsset, launchVirtual)
+	realLtRaised := new(uint256.Int).Sub(s.reserveAsset, launchVirtual) // reserveAsset >= launchVirtual, checked above
 
 	// thresholdRealLt = ceil(graduationThresholdUsd * 1e18 / exchangeRate)
 	thresholdRealLt := new(uint256.Int).Mul(s.graduationThresholdUsd, precision)
 	thresholdRealLt.Add(thresholdRealLt, exchangeRate)
-	thresholdRealLt.Sub(thresholdRealLt, big256.U1)
+	thresholdRealLt.Sub(thresholdRealLt, big256.U1) // thresholdUsd*precision + exchangeRate >= 1
 	thresholdRealLt.Div(thresholdRealLt, exchangeRate)
 
 	if realLtRaised.Cmp(thresholdRealLt) >= 0 {
 		return new(uint256.Int)
 	}
-	thresholdRealLt.Sub(thresholdRealLt, realLtRaised)
+	thresholdRealLt.Sub(thresholdRealLt, realLtRaised) // realLtRaised < thresholdRealLt, checked above
 	return thresholdRealLt
 }
 
@@ -406,7 +406,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			// Fallback: approximate ltIn from amountIn (no graduation pre-sizing).
 			fee := new(uint256.Int).Mul(amountIn, s.buyFeeBps)
 			fee.Div(fee, bpsDenomU)
-			netUsdc := new(uint256.Int).Sub(amountIn, fee)
+			netUsdc := new(uint256.Int).Sub(amountIn, fee) // fee is buyFeeBps/10000 of amountIn
 			er := s.btExchangeRate()
 			if er != nil && !er.IsZero() {
 				scaled := new(uint256.Int).Mul(netUsdc, scaleUp)
@@ -421,7 +421,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		s.reserveAsset.Add(s.reserveAsset, ltIn)
 		s.reserveToken.Div(s.k, s.reserveAsset)
 		if amountOut.Lt(s.tokenBalance) {
-			s.tokenBalance.Sub(s.tokenBalance, amountOut)
+			s.tokenBalance.Sub(s.tokenBalance, amountOut) // amountOut < tokenBalance, checked above
 		} else {
 			s.tokenBalance.Clear()
 		}

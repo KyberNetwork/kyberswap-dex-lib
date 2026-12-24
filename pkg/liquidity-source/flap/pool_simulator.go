@@ -226,8 +226,8 @@ func (s *PoolSimulator) calcSell(amountIn *uint256.Int) (*pool.CalcAmtOutResult,
 	if s.taxOnBondingCurveEnabled {
 		taxAmount = floorFeeAmount(grossOut, s.sellTaxBps)
 	}
-	amountOut := new(uint256.Int).Sub(grossOut, protocolFeeAmount)
-	amountOut.Sub(amountOut, taxAmount) // sellFeeBps+sellTaxBps < 100%, checked at construction
+	amountOut := new(uint256.Int).Sub(grossOut, protocolFeeAmount) // protocolFee is a fraction of grossOut
+	amountOut.Sub(amountOut, taxAmount)                            // sellFeeBps+sellTaxBps < 100%, checked at construction
 	if amountOut.IsZero() {
 		return nil, ErrZeroAmountOut
 	}
@@ -310,7 +310,7 @@ func (s *PoolSimulator) calcAmountInForBuy(tokensOut *uint256.Int) (*uint256.Int
 	if requiredReserve.Lt(currentReserve) {
 		return nil, ErrCurveUnderflow
 	}
-	netAmountIn := new(uint256.Int).Sub(requiredReserve, currentReserve)
+	netAmountIn := new(uint256.Int).Sub(requiredReserve, currentReserve) // requiredReserve >= currentReserve, checked above
 
 	return growForFeeUp(netAmountIn, s.buySideDeductionBps()), nil
 }
@@ -325,7 +325,7 @@ func (s *PoolSimulator) calcAmountInForSell(quoteAmountOut *uint256.Int) (*uint2
 	if grossOut.Gt(currentReserve) {
 		return nil, ErrCurveUnderflow
 	}
-	requiredReserve := new(uint256.Int).Sub(currentReserve, grossOut)
+	requiredReserve := new(uint256.Int).Sub(currentReserve, grossOut) // grossOut <= currentReserve, checked above
 
 	newSupply, err := estimateSupplyV2(s.curve, requiredReserve, s.quoteDecimals)
 	if err != nil {
@@ -334,7 +334,7 @@ func (s *PoolSimulator) calcAmountInForSell(quoteAmountOut *uint256.Int) (*uint2
 	if newSupply.Gt(s.circulatingSupply) {
 		return nil, ErrCurveUnderflow
 	}
-	return new(uint256.Int).Sub(s.circulatingSupply, newSupply), nil
+	return new(uint256.Int).Sub(s.circulatingSupply, newSupply), nil // newSupply <= circulatingSupply, checked above
 }
 
 // newStatusAfterBuy reports TokenStatusDEX once a buy fills the curve up to dexSupplyThresh. This

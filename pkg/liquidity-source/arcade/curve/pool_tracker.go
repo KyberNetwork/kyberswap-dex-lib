@@ -75,7 +75,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	// Reserves: the real USDC collected and the tokens the curve can still sell.
 	remaining := new(uint256.Int)
 	if extra.TokensSold.Cmp(curveSupply) < 0 {
-		remaining.Sub(curveSupply, extra.TokensSold)
+		remaining.Sub(curveSupply, extra.TokensSold) // TokensSold < curveSupply, checked above
 	}
 	p.Reserves = entity.PoolReserves{extra.RealUsdcReserve.Dec(), remaining.Dec()}
 

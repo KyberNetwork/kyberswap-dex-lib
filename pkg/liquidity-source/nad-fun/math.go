@@ -12,10 +12,10 @@ func getAmountOut(amountIn, reserveIn, reserveOut, k *uint256.Int) (*uint256.Int
 
 	var tmp uint256.Int
 	tmp.Add(k, &newReserveIn)
-	tmp.Sub(&tmp, big256.U1)
+	tmp.Sub(&tmp, big256.U1) // newReserveIn >= 1 as k + newReserveIn > 0
 	newReserveOut := tmp.Div(&tmp, &newReserveIn)
 
-	amountOut := newReserveOut.Sub(reserveOut, newReserveOut)
+	amountOut := newReserveOut.Sub(reserveOut, newReserveOut) // k <= reserveIn*reserveOut, else wraps as before
 	if amountOut.IsZero() {
 		return nil, ErrInsufficientLiquidity
 	}
@@ -25,17 +25,17 @@ func getAmountOut(amountIn, reserveIn, reserveOut, k *uint256.Int) (*uint256.Int
 
 func getAmountIn(amountOut, reserveIn, reserveOut, k *uint256.Int) (*uint256.Int, error) {
 	var newReserveOut uint256.Int
-	newReserveOut.Sub(reserveOut, amountOut)
+	newReserveOut.Sub(reserveOut, amountOut) // unchecked as before: wraps if amountOut > reserveOut, see buyExactOut
 	if newReserveOut.IsZero() {
 		return nil, ErrInsufficientLiquidity
 	}
 
 	var tmp uint256.Int
 	tmp.Add(k, &newReserveOut)
-	tmp.Sub(&tmp, big256.U1)
+	tmp.Sub(&tmp, big256.U1) // k + newReserveOut >= 1, non-zero above
 	newReserveIn := tmp.Div(&tmp, &newReserveOut)
 
-	amountIn := newReserveIn.Sub(newReserveIn, reserveIn)
+	amountIn := newReserveIn.Sub(newReserveIn, reserveIn) // newReserveOut < reserveOut, so newReserveIn >= reserveIn
 
 	return amountIn, nil
 }
