@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // PoolSimulator quotes one listing door from the ladders its tracker sampled at one block (curve).
@@ -50,9 +51,14 @@ type PoolSimulator struct {
 	validUntilMs uint64
 	allowanceMs  uint64
 	staleCheck   bool
+	// staleMs is the state's age past staleLeniency as the simulator was built, which cuts every quote; zero without
+	// staleCheck and on a front read at the head
+	staleMs uint64
 	// feeDoor, where set, is the listing's verified PropAMMFeeDoor (lowercase hex); empty routes directly to the front.
 	feeDoor string
 }
+
+var uStaleCutDiv = uint256.NewInt(staleCutDiv)
 
 var (
 	_ = pool.RegisterFactory(DexType, NewPoolSimulator)
@@ -120,6 +126,10 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		allowanceMs:  extra.AllowanceMs,
 		staleCheck:   params.Opts.StaleCheck,
 		feeDoor:      feeDoor,
+	}
+	if params.Opts.StaleCheck && extra.ValidUntilMs != 0 {
+		age := time.Now().UnixMilli() - int64(extra.ValidUntilMs) - staleLeniency.Milliseconds()
+		s.staleMs = uint64(max(age, 0))
 	}
 	if g := extra.Gas; g != nil {
 		s.gas = *g
@@ -207,6 +217,16 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		if l := limit.GetLimit(s.limitKey(out)); l != nil && grossBig.Cmp(l) > 0 {
 			return nil, pool.ErrNotEnoughInventory
 		}
+	}
+
+	// cut after the custody and limit checks: the chain still pays the door's full answer
+	if s.staleMs != 0 {
+		var cut, age uint256.Int
+		grossOut.Sub(&grossOut, big256.MulDivUp(&cut, &grossOut, age.SetUint64(s.staleMs), uStaleCutDiv))
+		if grossOut.IsZero() {
+			return nil, ladder.ErrNoQuote
+		}
+		grossBig = grossOut.ToBig()
 	}
 
 	// On a fee-door route the partner quotes GROSS output (identical to the front route); the router applies its own
