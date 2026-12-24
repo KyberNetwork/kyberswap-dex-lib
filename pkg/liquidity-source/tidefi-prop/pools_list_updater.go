@@ -3,7 +3,6 @@ package tidefiprop
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"net/http"
 	"sort"
 	"strings"
@@ -14,9 +13,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/gorilla/websocket"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // PoolsListUpdater discovers pools from the Taker API's tidefi_markets
@@ -370,13 +371,13 @@ func (u *PoolsListUpdater) callQuotesRPC(ctx context.Context, calls []quoteCall)
 	results := make([]quoteResult, len(calls))
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	for i, c := range calls {
-		amount := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(c.dec)), nil)
+		amount := big256.TenPow(c.dec)
 		req.AddCall(&ethrpc.Call{
 			ABI:    swapperABI,
 			Target: u.cfg.Address,
 			Method: "quote",
 			Params: []any{common.HexToAddress(c.in), common.HexToAddress(c.out),
-				amount, noLimitPrice, big.NewInt(swapFeePpm)},
+				amount, noLimitPrice, uint256.NewInt(swapFeePpm)},
 		}, []any{&results[i]})
 	}
 	if _, err := req.TryAggregate(); err != nil {

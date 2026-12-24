@@ -17,18 +17,18 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // noLimitPrice is passed as TideFi's limitPrice cap when sampling: the docs
 // specify type(uint256).max as "no limit", which lets the sampled ladder
 // reflect the engine's own pricing/inventory caps rather than an arbitrary
 // probe-time price ceiling.
-var noLimitPrice = bignumber.MaxUint256
+var noLimitPrice = big256.UMax
 
 type quoteResult struct {
-	AmountIn  *big.Int `abi:"amountIn"`
-	AmountOut *big.Int `abi:"amountOut"`
+	AmountIn  *uint256.Int `abi:"amountIn"`
+	AmountOut *uint256.Int `abi:"amountOut"`
 }
 
 type PoolTracker struct {
@@ -41,7 +41,7 @@ type PoolTracker struct {
 
 // readEngineFn reads, in one multicall, tidefi.getEngine() and holder's balance of each token.
 type readEngineFn func(ctx context.Context, tidefi string, holder common.Address,
-	tokens []*entity.PoolToken) (common.Address, []*big.Int, *big.Int, error)
+	tokens []*entity.PoolToken) (common.Address, []*uint256.Int, *big.Int, error)
 
 var _ = pooltrack.RegisterFactoryCE0(DexType, NewPoolTracker)
 
@@ -69,10 +69,9 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 
-	points := [2][]*big.Int{
-		ladder.SamplePoints(p, 0, balances[0], balances[1]),
-		ladder.SamplePoints(p, 1, balances[1], balances[0]),
-	}
+	var points [2][]*uint256.Int
+	points[0], _ = ladder.SamplePointsU256(p, 0, balances[0], balances[1])
+	points[1], _ = ladder.SamplePointsU256(p, 1, balances[1], balances[0])
 
 	results, err := t.fetchQuotes(ctx, p, staticExtra.Address, points, blockNumber)
 	if err != nil {
@@ -87,7 +86,7 @@ func (t *PoolTracker) GetNewPoolState(
 		collectLadder(results[1]),
 	}
 
-	r0, r1 := uint256.MustFromBig(balances[0]), uint256.MustFromBig(balances[1])
+	r0, r1 := balances[0], balances[1]
 	return t.persist(p, ladder.Extra{Ladders: ladders}, r0, r1, blockNumber), nil
 }
 
@@ -96,7 +95,7 @@ func (t *PoolTracker) GetNewPoolState(
 // balance multicall, so balances are re-read only when the engine has moved.
 func (t *PoolTracker) fetchBalances(
 	ctx context.Context, tidefi string, tokens []*entity.PoolToken,
-) ([]*big.Int, *big.Int, error) {
+) ([]*uint256.Int, *big.Int, error) {
 	holder, _ := t.engine.Load().(common.Address)
 	for range 2 {
 		engine, balances, blockNumber, err := t.readEngine(ctx, tidefi, holder, tokens)
@@ -117,13 +116,13 @@ func (t *PoolTracker) fetchBalances(
 
 func (t *PoolTracker) readEngineRPC(
 	ctx context.Context, tidefi string, holder common.Address, tokens []*entity.PoolToken,
-) (common.Address, []*big.Int, *big.Int, error) {
+) (common.Address, []*uint256.Int, *big.Int, error) {
 	var engine common.Address
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{ABI: swapperABI, Target: tidefi, Method: "getEngine"}, []any{&engine})
-	balances := make([]*big.Int, len(tokens))
+	balances := make([]*uint256.Int, len(tokens))
 	for i, tok := range tokens {
-		balances[i] = new(big.Int)
+		balances[i] = new(uint256.Int)
 		req.AddCall(&ethrpc.Call{
 			ABI:    erc20ABI,
 			Target: tok.Address,
@@ -162,7 +161,7 @@ func (t *PoolTracker) fetchQuotes(
 	ctx context.Context,
 	p entity.Pool,
 	swapperAddr string,
-	points [2][]*big.Int,
+	points [2][]*uint256.Int,
 	blockNumber *big.Int,
 ) ([2][]quoteResult, error) {
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
@@ -181,7 +180,7 @@ func (t *PoolTracker) fetchQuotes(
 				ABI:    swapperABI,
 				Target: swapperAddr,
 				Method: "quote",
-				Params: []any{tokenIn, tokenOut, pt, noLimitPrice, big.NewInt(swapFeePpm)},
+				Params: []any{tokenIn, tokenOut, pt, noLimitPrice, uint256.NewInt(swapFeePpm)},
 			}, []any{&results[dir][i]})
 			callCount++
 		}
@@ -201,14 +200,13 @@ func (t *PoolTracker) applyBuffer(results [2][]quoteResult) {
 	if t.cfg.Buffer <= 0 {
 		return
 	}
-	buf := big.NewInt(t.cfg.Buffer)
+	buf := uint256.NewInt(uint64(t.cfg.Buffer))
 	for dir := range results {
 		for _, r := range results[dir] {
 			if r.AmountOut == nil {
 				continue
 			}
-			r.AmountOut.Mul(r.AmountOut, buf)
-			r.AmountOut.Div(r.AmountOut, bignumber.BasisPoint)
+			big256.MulDivDown(r.AmountOut, r.AmountOut, buf, big256.UBasisPoint)
 		}
 	}
 }
@@ -223,7 +221,7 @@ func (t *PoolTracker) warnGapInQuotes(p entity.Pool, results [2][]quoteResult) {
 			if out == nil {
 				continue
 			}
-			if out.Sign() > 0 {
+			if !out.IsZero() {
 				if zeroRunStart >= 0 {
 					logger.WithFields(logger.Fields{
 						"pool":     p.Address,
@@ -256,18 +254,16 @@ func (t *PoolTracker) warnGapInQuotes(p entity.Pool, results [2][]quoteResult) {
 // point verbatim -- a zero-width segment that makes the spline's secant 0/0.
 func collectLadder(results []quoteResult) []ladder.Point {
 	pts := make([]ladder.Point, 0, len(results))
-	var lastIn *big.Int
+	var lastIn *uint256.Int
 	for _, r := range results {
-		if r.AmountIn == nil || r.AmountOut == nil || r.AmountIn.Sign() <= 0 || r.AmountOut.Sign() <= 0 {
+		if r.AmountIn == nil || r.AmountOut == nil || r.AmountIn.IsZero() || r.AmountOut.IsZero() {
 			continue
 		}
-		if lastIn != nil && r.AmountIn.Cmp(lastIn) <= 0 {
+		if lastIn != nil && !r.AmountIn.Gt(lastIn) {
 			continue
 		}
 		lastIn = r.AmountIn
-		inF, _ := r.AmountIn.Float64()
-		outF, _ := r.AmountOut.Float64()
-		pts = append(pts, ladder.Point{inF, outF})
+		pts = append(pts, ladder.Point{ladder.ToFloat(r.AmountIn), ladder.ToFloat(r.AmountOut)})
 	}
 	return pts
 }
