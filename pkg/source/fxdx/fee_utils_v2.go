@@ -1,29 +1,29 @@
 package fxdx
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type FeeUtilsV2 struct {
 	Address string `json:"address"`
 
-	IsInitialized           bool     `json:"isInitialized"`
-	IsActive                bool     `json:"isActive"`
-	FeeMultiplierIfInactive *big.Int `json:"feeMultiplierIfInactive"`
-	HasDynamicFees          bool     `json:"hasDynamicFees"`
+	IsInitialized           bool         `json:"isInitialized"`
+	IsActive                bool         `json:"isActive"`
+	FeeMultiplierIfInactive *uint256.Int `json:"feeMultiplierIfInactive"`
+	HasDynamicFees          bool         `json:"hasDynamicFees"`
 
-	TaxBasisPoints     map[string]*big.Int `json:"taxBasisPoints"`
-	SwapFeeBasisPoints map[string]*big.Int `json:"swapFeeBasisPoints"`
+	TaxBasisPoints     map[string]*uint256.Int `json:"taxBasisPoints"`
+	SwapFeeBasisPoints map[string]*uint256.Int `json:"swapFeeBasisPoints"`
 
 	Vault *Vault `json:"-" msgpack:"-"`
 }
 
 func NewFeeUtilsV2() *FeeUtilsV2 {
 	return &FeeUtilsV2{
-		TaxBasisPoints:     make(map[string]*big.Int),
-		SwapFeeBasisPoints: make(map[string]*big.Int),
+		TaxBasisPoints:     make(map[string]*uint256.Int),
+		SwapFeeBasisPoints: make(map[string]*uint256.Int),
 	}
 }
 
@@ -35,8 +35,8 @@ const (
 func (f *FeeUtilsV2) GetSwapFeeBasisPoints(
 	tokenIn string,
 	tokenOut string,
-	usdfAmount *big.Int,
-) (*big.Int, error) {
+	usdfAmount *uint256.Int,
+) (*uint256.Int, error) {
 	if !f.IsInitialized {
 		return nil, ErrFeeUtilsV2IsNotInitialized
 	}
@@ -44,7 +44,7 @@ func (f *FeeUtilsV2) GetSwapFeeBasisPoints(
 	feesBasisPoints0 := f.getFeeBasisPoints(tokenIn, usdfAmount, f.SwapFeeBasisPoints[tokenIn], f.TaxBasisPoints[tokenIn], true)
 	feesBasisPoints1 := f.getFeeBasisPoints(tokenOut, usdfAmount, f.SwapFeeBasisPoints[tokenOut], f.TaxBasisPoints[tokenOut], false)
 
-	if feesBasisPoints0.Cmp(feesBasisPoints1) > 0 {
+	if feesBasisPoints0.Gt(feesBasisPoints1) {
 		return feesBasisPoints0, nil
 	}
 
@@ -53,14 +53,14 @@ func (f *FeeUtilsV2) GetSwapFeeBasisPoints(
 
 func (f *FeeUtilsV2) getFeeBasisPoints(
 	token string,
-	usdfDelta *big.Int,
-	feeBasisPoints *big.Int,
-	taxBasisPoints *big.Int,
+	usdfDelta *uint256.Int,
+	feeBasisPoints *uint256.Int,
+	taxBasisPoints *uint256.Int,
 	increment bool,
-) *big.Int {
+) *uint256.Int {
 	feeBps := feeBasisPoints
 	if !f.IsActive {
-		feeBps = new(big.Int).Mul(feeBasisPoints, f.FeeMultiplierIfInactive)
+		feeBps = new(uint256.Int).Mul(feeBasisPoints, f.FeeMultiplierIfInactive)
 	}
 
 	if !f.HasDynamicFees {
@@ -68,35 +68,47 @@ func (f *FeeUtilsV2) getFeeBasisPoints(
 	}
 
 	initialAmount := f.Vault.USDFAmounts[token]
-	nextAmount := new(big.Int).Add(initialAmount, usdfDelta)
+	nextAmount := new(uint256.Int).Add(initialAmount, usdfDelta)
 	if !increment {
-		if usdfDelta.Cmp(initialAmount) > 0 {
-			nextAmount = integer.Zero()
+		if usdfDelta.Gt(initialAmount) {
+			nextAmount = big256.U0
 		} else {
-			nextAmount = new(big.Int).Sub(initialAmount, usdfDelta)
+			nextAmount = new(uint256.Int).Sub(initialAmount, usdfDelta)
 		}
 	}
 
 	targetAmount := f.Vault.GetTargetUSDFAmount(token)
-	if targetAmount.Cmp(integer.Zero()) == 0 {
+	if targetAmount.IsZero() {
 		return feeBps
 	}
 
-	initialDiff := new(big.Int).Abs(new(big.Int).Sub(initialAmount, targetAmount))
-	nextDiff := new(big.Int).Abs(new(big.Int).Sub(nextAmount, targetAmount))
+	var initialDiff, nextDiff uint256.Int
+	absDiff(&initialDiff, initialAmount, targetAmount)
+	absDiff(&nextDiff, nextAmount, targetAmount)
 
-	if nextDiff.Cmp(initialDiff) < 0 {
-		rebateBps := new(big.Int).Div(new(big.Int).Mul(taxBasisPoints, initialDiff), targetAmount)
-		if rebateBps.Cmp(feeBps) > 0 {
-			return integer.Zero()
+	if nextDiff.Lt(&initialDiff) {
+		rebateBps := new(uint256.Int).Mul(taxBasisPoints, &initialDiff)
+		rebateBps.Div(rebateBps, targetAmount)
+		if rebateBps.Gt(feeBps) {
+			return big256.U0
 		}
-		return new(big.Int).Sub(feeBps, rebateBps)
+		return rebateBps.Sub(feeBps, rebateBps)
 	}
 
-	averageDiff := new(big.Int).Div(new(big.Int).Add(initialDiff, nextDiff), integer.Two())
-	if averageDiff.Cmp(targetAmount) > 0 {
+	averageDiff := new(uint256.Int).Add(&initialDiff, &nextDiff)
+	averageDiff.Rsh(averageDiff, 1)
+	if averageDiff.Gt(targetAmount) {
 		averageDiff = targetAmount
 	}
-	taxBps := new(big.Int).Div(new(big.Int).Mul(taxBasisPoints, averageDiff), targetAmount)
-	return new(big.Int).Add(feeBps, taxBps)
+	taxBps := new(uint256.Int).Mul(taxBasisPoints, averageDiff)
+	taxBps.Div(taxBps, targetAmount)
+	return taxBps.Add(feeBps, taxBps)
+}
+
+func absDiff(z, x, y *uint256.Int) {
+	if x.Gt(y) {
+		z.Sub(x, y)
+	} else {
+		z.Sub(y, x)
+	}
 }

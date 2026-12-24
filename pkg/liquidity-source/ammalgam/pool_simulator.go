@@ -2,7 +2,7 @@ package ammalgam
 
 import (
 	"fmt"
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -14,7 +14,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	reserves [2]uint256.Int
 	extra    Extra
 	gas      int64
@@ -46,10 +46,10 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		gas = defaultGas
 	}
 	s := &PoolSimulator{extra: extra, gas: gas}
-	s.Info = pool.PoolInfo{
+	s.Info = pool.SimInfo{
 		Address: strings.ToLower(ep.Address), Exchange: ep.Exchange, Type: ep.Type,
 		Tokens:   []string{strings.ToLower(ep.Tokens[0].Address), strings.ToLower(ep.Tokens[1].Address)},
-		Reserves: make([]*big.Int, 2), BlockNumber: ep.BlockNumber,
+		Reserves: make([]uint256.Int, 2), BlockNumber: ep.BlockNumber,
 	}
 	for i, raw := range ep.Reserves {
 		r, err := uint256.FromDecimal(raw)
@@ -61,25 +61,13 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 			return nil, ErrInvalidPool
 		}
 		s.reserves[i] = *r
-		s.Info.Reserves[i] = r.ToBig()
+		s.Info.Reserves[i] = *r
 	}
 	return s, nil
 }
 
 func validPairAddress(address string) bool {
 	return common.IsHexAddress(address) && !valueobject.IsNative(address) && !valueobject.IsZero(address)
-}
-
-func validAmount(amount *big.Int) (uint256.Int, error) {
-	var zero uint256.Int
-	if amount == nil || amount.Sign() <= 0 {
-		return zero, ErrInvalidAmount
-	}
-	u, overflow := uint256.FromBig(amount)
-	if overflow {
-		return zero, ErrInvalidAmount
-	}
-	return *u, nil
 }
 
 func (s *PoolSimulator) tokenIndices(tokenIn, tokenOut string) (int, int, error) {
@@ -91,16 +79,16 @@ func (s *PoolSimulator) tokenIndices(tokenIn, tokenOut string) (int, int, error)
 	return i, j, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	i, j, err := s.tokenIndices(params.TokenAmountIn.Token, params.TokenOut)
 	if err != nil {
 		return nil, err
 	}
-	amountIn, err := validAmount(params.TokenAmountIn.Amount)
-	if err != nil {
-		return nil, err
+	amountIn := params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
+		return nil, ErrInvalidAmount
 	}
-	amountOut, fee, err := quoteExactInWithFee(&amountIn, &s.reserves[i], &s.extra.ReferenceReserves[i],
+	amountOut, _, err := quoteExactInWithFee(&amountIn, &s.reserves[i], &s.extra.ReferenceReserves[i],
 		&s.reserves[j], &s.extra.MissingAssets[i], &s.extra.MissingAssets[j])
 	if err != nil {
 		return nil, err
@@ -109,23 +97,22 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[j], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[i], Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[j], Amount: amountOut},
 		Gas:            s.gas, SwapInfo: info,
 	}, nil
 }
 
 // CalcAmountIn quotes the minimum input for a requested output. The on-chain
 // pair.swap call still executes as exact-input with that input sent to the pair.
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	i, j, err := s.tokenIndices(params.TokenIn, params.TokenAmountOut.Token)
 	if err != nil {
 		return nil, err
 	}
-	amountOut, err := validAmount(params.TokenAmountOut.Amount)
-	if err != nil {
-		return nil, err
+	amountOut := params.TokenAmountOut.Amount
+	if amountOut.IsZero() {
+		return nil, ErrInvalidAmount
 	}
 	amountIn, err := quoteExactOut(&amountOut, &s.reserves[i], &s.extra.ReferenceReserves[i],
 		&s.reserves[j], &s.extra.MissingAssets[i], &s.extra.MissingAssets[j])
@@ -138,7 +125,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	// The adapter executes exact-input with the resolved amountIn. Its actual
 	// output can exceed the requested exact-out target because of integer
 	// granularity, so state must use the forward quote that executes on-chain.
-	executedAmountOut, fee, err := quoteExactInWithFee(&amountIn, &s.reserves[i], &s.extra.ReferenceReserves[i],
+	executedAmountOut, _, err := quoteExactInWithFee(&amountIn, &s.reserves[i], &s.extra.ReferenceReserves[i],
 		&s.reserves[j], &s.extra.MissingAssets[i], &s.extra.MissingAssets[j])
 	if err != nil {
 		return nil, err
@@ -150,9 +137,8 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[i], Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[i], Amount: fee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: s.Info.Tokens[i], Amount: amountIn},
 		Gas:           s.gas, SwapInfo: info,
 	}, nil
 }
@@ -180,31 +166,27 @@ func (s *PoolSimulator) postSwap(inputIndex int, amountIn, amountOut *uint256.In
 	return info, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok || !strings.EqualFold(info.PoolAddress, s.Info.Address) || info.InputIndex < 0 || info.InputIndex > 1 ||
 		!info.PreReserves[0].Eq(&s.reserves[0]) || !info.PreReserves[1].Eq(&s.reserves[1]) {
 		return
 	}
 	i, j, err := s.tokenIndices(params.TokenAmountIn.Token, params.TokenAmountOut.Token)
-	if err != nil || i != info.InputIndex || j != 1-i || params.TokenAmountIn.Amount == nil ||
-		params.TokenAmountOut.Amount == nil || info.AmountIn.ToBig().Cmp(params.TokenAmountIn.Amount) != 0 ||
-		params.TokenAmountOut.Amount.Sign() <= 0 || info.AmountOut.ToBig().Cmp(params.TokenAmountOut.Amount) < 0 {
+	if err != nil || i != info.InputIndex || j != 1-i || !info.AmountIn.Eq(&params.TokenAmountIn.Amount) ||
+		params.TokenAmountOut.Amount.IsZero() || info.AmountOut.Lt(&params.TokenAmountOut.Amount) {
 		return
 	}
 	s.reserves = info.Reserves
 	for k := range 2 {
-		s.Info.Reserves[k] = info.Reserves[k].ToBig()
+		s.Info.Reserves[k] = info.Reserves[k]
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	clone := *s
-	clone.Info.Tokens = append([]string(nil), s.Info.Tokens...)
-	clone.Info.Reserves = []*big.Int{new(big.Int).Set(s.Info.Reserves[0]), new(big.Int).Set(s.Info.Reserves[1])}
-	if s.Info.SwapFee != nil {
-		clone.Info.SwapFee = new(big.Int).Set(s.Info.SwapFee)
-	}
+	clone.Info.Tokens = slices.Clone(s.Info.Tokens)
+	clone.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &clone
 }
 

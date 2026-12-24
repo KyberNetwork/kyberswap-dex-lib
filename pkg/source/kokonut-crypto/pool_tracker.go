@@ -2,13 +2,13 @@ package kokonutcrypto
 
 import (
 	"context"
-	"math/big"
 	"strconv"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -36,12 +36,12 @@ func (d *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	logger.Infof("[kokonut] Start getting new state of pool %v with type %v", p.Address, p.Type)
 
 	var (
-		a, dExtra, gamma, feeGamma, midFee, outFee                                                            *big.Int
-		lastPriceTimestamp, lpSupply, xcpProfit, virtualPrice, allowedExtraProfit, adjustmentStep, maHalfTime *big.Int
-		priceScale, priceOracle, lastPrices, minRemainingPostRebalanceRatio                                   *big.Int
+		a, dExtra, gamma, feeGamma, midFee, outFee                                                            *uint256.Int
+		lastPriceTimestamp, lpSupply, xcpProfit, virtualPrice, allowedExtraProfit, adjustmentStep, maHalfTime *uint256.Int
+		priceScale, priceOracle, lastPrices, minRemainingPostRebalanceRatio                                   *uint256.Int
 		futureAGammaTime, initialAGammaTime, futureA, initialA                                                uint32
 		futureGamma, initialGamma                                                                             uint64
-		balances                                                                                              = make([]*big.Int, len(p.Tokens))
+		balances                                                                                              = make([]*uint256.Int, len(p.Tokens))
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -215,7 +215,7 @@ func (d *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 			ABI:    cryptoSwap2PoolABI,
 			Target: p.Address,
 			Method: poolMethodBalances,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balances[i]})
 	}
 
@@ -236,33 +236,37 @@ func (d *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		reserves = make(entity.PoolReserves, len(balances))
 	)
 	for i := range p.Tokens {
-		reserves[i] = balances[i].String()
+		reserves[i] = balances[i].Dec()
+	}
+
+	if lpSupply == nil {
+		return entity.Pool{}, ErrMissingState
 	}
 
 	var extra = Extra{
-		A:                              a.String(),
-		D:                              dExtra.String(),
-		Gamma:                          gamma.String(),
-		FeeGamma:                       feeGamma.String(),
-		MidFee:                         midFee.String(),
-		OutFee:                         outFee.String(),
+		A:                              a.Dec(),
+		D:                              dExtra.Dec(),
+		Gamma:                          gamma.Dec(),
+		FeeGamma:                       feeGamma.Dec(),
+		MidFee:                         midFee.Dec(),
+		OutFee:                         outFee.Dec(),
 		FutureAGammaTime:               int64(futureAGammaTime),
 		FutureA:                        strconv.FormatUint(uint64(futureA), 10),
 		FutureGamma:                    strconv.FormatUint(futureGamma, 10),
 		InitialAGammaTime:              int64(initialAGammaTime),
 		InitialA:                       strconv.FormatUint(uint64(initialA), 10),
 		InitialGamma:                   strconv.FormatUint(initialGamma, 10),
-		PriceScale:                     priceScale.String(),
-		LastPrices:                     lastPrices.String(),
-		PriceOracle:                    priceOracle.String(),
-		LpSupply:                       lpSupply.String(),
-		XcpProfit:                      xcpProfit.String(),
-		VirtualPrice:                   virtualPrice.String(),
-		AllowedExtraProfit:             allowedExtraProfit.String(),
-		AdjustmentStep:                 adjustmentStep.String(),
-		MaHalfTime:                     maHalfTime.String(),
-		LastPricesTimestamp:            lastPriceTimestamp.Int64(),
-		MinRemainingPostRebalanceRatio: minRemainingPostRebalanceRatio.String(),
+		PriceScale:                     priceScale.Dec(),
+		LastPrices:                     lastPrices.Dec(),
+		PriceOracle:                    priceOracle.Dec(),
+		LpSupply:                       lpSupply.Dec(),
+		XcpProfit:                      xcpProfit.Dec(),
+		VirtualPrice:                   virtualPrice.Dec(),
+		AllowedExtraProfit:             allowedExtraProfit.Dec(),
+		AdjustmentStep:                 adjustmentStep.Dec(),
+		MaHalfTime:                     maHalfTime.Dec(),
+		LastPricesTimestamp:            int64(lastPriceTimestamp.Uint64()),
+		MinRemainingPostRebalanceRatio: minRemainingPostRebalanceRatio.Dec(),
 	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {

@@ -33,7 +33,7 @@ func TestCloneState(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, p, poolpkg.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, poolpkg.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "0x55d398326f99059ff775485246999027b3197955",
 			Amount: new(big.Int).Mul(big.NewInt(1000), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)),
@@ -110,7 +110,7 @@ var (
 // on-chain: get_dy(0,1,1e18)=999899  get_dy(1,0,1e6)=999898024016224198
 func TestPoolSimulator_CalcAmountOut_USD1USDT(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolUSD1USDT, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolUSD1USDT}, map[int]map[int]map[string]string{
 		0: {1: {"1000000000000000000": "999898"}},
 		1: {0: {"1000000": "999898024016224198"}},
 	})
@@ -121,7 +121,7 @@ func TestPoolSimulator_CalcAmountOut_USD1USDT(t *testing.T) {
 // on-chain: get_dy(0,1,100e6)=100025525  get_dy(1,0,100e6)=99972414 (simulator rounds to 99972413)
 func TestPoolSimulator_CalcAmountOut_USDCUSDT(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolUSDCUSDT, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolUSDCUSDT}, map[int]map[int]map[string]string{
 		0: {1: {"100000000": "100025525"}},
 		1: {0: {"100000000": "99972413"}},
 	})
@@ -131,7 +131,7 @@ func TestPoolSimulator_CalcAmountOut_USDCUSDT(t *testing.T) {
 // The $100 test trade (≈157k sat) exceeds pool balance (≈122k sat), so any swap errors.
 func TestPoolSimulator_CalcAmountOut_WBTCcbBTC(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolWBTCcbBTC, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolWBTCcbBTC}, map[int]map[int]map[string]string{
 		0: {1: {"1000": ErrPriceDiffToken0.Error()}},
 		1: {0: {"1000": ErrPriceDiffToken0.Error()}},
 	})

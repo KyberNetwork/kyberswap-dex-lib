@@ -1,13 +1,11 @@
 package gmxglp
 
 import (
-	"math/big"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/holiman/uint256"
 )
 
-func (p *PoolSimulator) UnstakeAndRedeemGlp(swapInfo *gmxGlpSwapInfo, tokenOut string, glpAmount *big.Int) (*big.Int, error) {
-	if glpAmount.Cmp(bignumber.ZeroBI) <= 0 {
+func (p *PoolSimulator) UnstakeAndRedeemGlp(swapInfo *gmxGlpSwapInfo, tokenOut string, glpAmount *uint256.Int) (*uint256.Int, error) {
+	if glpAmount.IsZero() {
 		return nil, ErrRewardRouterInvalidGlpAmount
 	}
 
@@ -19,13 +17,13 @@ func (p *PoolSimulator) UnstakeAndRedeemGlp(swapInfo *gmxGlpSwapInfo, tokenOut s
 	return amountOut, nil
 }
 
-func (p *PoolSimulator) removeLiquidityForAccount(swapInfo *gmxGlpSwapInfo, tokenOut string, glpAmount *big.Int) (*big.Int, error) {
-	if glpAmount.Cmp(bignumber.ZeroBI) <= 0 {
+func (p *PoolSimulator) removeLiquidityForAccount(swapInfo *gmxGlpSwapInfo, tokenOut string, glpAmount *uint256.Int) (*uint256.Int, error) {
+	if glpAmount.IsZero() {
 		return nil, ErrGlpManagerInvalidAmount
 	}
 
-	aumInUsdg := new(big.Int).Set(p.glpManager.NotMaximiseAumInUsdg)
-	glpSupply := new(big.Int).Set(p.glpManager.GlpTotalSupply)
+	aumInUsdg := new(uint256.Int).Set(p.glpManager.NotMaximiseAumInUsdg)
+	glpSupply := new(uint256.Int).Set(p.glpManager.GlpTotalSupply)
 
 	usdgAmount, err := mul(glpAmount, aumInUsdg)
 	if err != nil {
@@ -51,11 +49,11 @@ func (p *PoolSimulator) removeLiquidityForAccount(swapInfo *gmxGlpSwapInfo, toke
 	return amountOut, nil
 }
 
-func (p *PoolSimulator) SellUSDG(swapInfo *gmxGlpSwapInfo, token string, usdgAmount *big.Int) (*big.Int, error) {
+func (p *PoolSimulator) SellUSDG(swapInfo *gmxGlpSwapInfo, token string, usdgAmount *uint256.Int) (*uint256.Int, error) {
 	//_validate(whitelistedTokens[_token], 19);  // handled at canSwapTo
 	useSwapPricing := true
 
-	if usdgAmount.Cmp(bignumber.ZeroBI) <= 0 {
+	if usdgAmount.IsZero() {
 		return nil, ErrVaultNegativeUsdgAmount
 	}
 
@@ -63,12 +61,12 @@ func (p *PoolSimulator) SellUSDG(swapInfo *gmxGlpSwapInfo, token string, usdgAmo
 	if err != nil {
 		return nil, err
 	}
-	if redemptionAmount.Cmp(bignumber.ZeroBI) <= 0 {
+	if redemptionAmount.IsZero() {
 		return nil, ErrVaultNegativeRedemptionAmount
 	}
 
-	swapInfo.usdgAmount = new(big.Int).Set(usdgAmount)
-	swapInfo.redemptionAmount = new(big.Int).Set(redemptionAmount)
+	swapInfo.usdgAmount = new(uint256.Int).Set(usdgAmount)
+	swapInfo.redemptionAmount = new(uint256.Int).Set(redemptionAmount)
 	//p.vault.DecreaseUSDGAmount(token, usdgAmount)
 	//p.vault.DecreasePoolAmount(token, redemptionAmount)
 	if err = p.validateMinPoolAmount(token, redemptionAmount); err != nil {
@@ -81,14 +79,14 @@ func (p *PoolSimulator) SellUSDG(swapInfo *gmxGlpSwapInfo, token string, usdgAmo
 	if err != nil {
 		return nil, err
 	}
-	if amountOut.Cmp(bignumber.ZeroBI) <= 0 {
+	if amountOut.IsZero() {
 		return nil, ErrVaultNegativeAmountOut
 	}
 
 	return amountOut, nil
 }
 
-func (p *PoolSimulator) getRedemptionAmount(token string, usdgAmount *big.Int, useSwapPricing bool) (*big.Int, error) {
+func (p *PoolSimulator) getRedemptionAmount(token string, usdgAmount *uint256.Int, useSwapPricing bool) (*uint256.Int, error) {
 	price, err := p.vault.GetMaxPrice(token, useSwapPricing)
 	if err != nil {
 		return nil, err

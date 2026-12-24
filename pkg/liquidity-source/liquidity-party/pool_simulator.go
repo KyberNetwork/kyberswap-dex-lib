@@ -1,17 +1,15 @@
 package liquidityparty
 
 import (
-	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	abdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abdkmath64x64"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator prices Liquidity Party (LMSR) swaps purely in-memory, reproducing the on-chain swap
@@ -20,7 +18,7 @@ import (
 // effectiveSigmaQ, qInternal); b = κ·effectiveSigmaQ is block-frozen so effectiveSigmaQ stays
 // constant across every quote/update within a routing pass.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	kappa           *int256.Int   // κ, Q64.64 (immutable within a block)
 	effectiveSigmaQ *int256.Int   // effectiveSigmaQ, Q64.64 (block-frozen)
@@ -51,53 +49,27 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, ErrInvalidExtra
 	}
 
-	kappa, err := int256.FromBig(extra.Kappa)
-	if err != nil {
-		return nil, err
-	}
-	effectiveSigmaQ, err := int256.FromBig(extra.EffectiveSigmaQ)
-	if err != nil {
-		return nil, err
-	}
-
 	qInternal := make([]*int256.Int, n)
 	bases := make([]*uint256.Int, n)
 	for i := range n {
 		if extra.QInternal[i] == nil || extra.Bases[i] == nil {
 			return nil, ErrInvalidExtra
 		}
-		q, err := int256.FromBig(extra.QInternal[i])
-		if err != nil {
-			return nil, err
-		}
-		base, overflow := uint256.FromBig(extra.Bases[i])
-		if overflow {
-			return nil, ErrOverflow
-		}
-		qInternal[i] = q
-		bases[i] = base
+		qInternal[i], bases[i] = extra.QInternal[i], extra.Bases[i]
 	}
 
-	reserves := make([]*big.Int, len(entityPool.Reserves))
-	for i, r := range entityPool.Reserves {
-		reserves[i] = bignumber.NewBig(r)
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	feesPpm := make([]uint64, n)
 	copy(feesPpm, extra.FeesPpm)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
-		kappa:           kappa,
-		effectiveSigmaQ: effectiveSigmaQ,
+		Sim:             sim,
+		kappa:           extra.Kappa,
+		effectiveSigmaQ: extra.EffectiveSigmaQ,
 		qInternal:       qInternal,
 		bases:           bases,
 		feesPpm:         feesPpm,
@@ -105,9 +77,9 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmountOut reproduces PartyInfo.swapAmounts (exact-in) to the wei, plus the on-chain
+// CalcAmtOut reproduces PartyInfo.swapAmounts (exact-in) to the wei, plus the on-chain
 // applySwap "pool drained" feasibility guard so a returned quote can actually execute.
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if p.killed {
 		return nil, ErrPoolKilled
 	}
@@ -121,19 +93,15 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrSameToken
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountIn := params.TokenAmountIn.Amount
 
-	amountOut, outFee, swapInfo, err := p.quoteExactIn(indexIn, indexOut, amountIn)
+	amountOut, _, swapInfo, err := p.quoteExactIn(indexIn, indexOut, &amountIn)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: p.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: p.Info.Tokens[indexOut], Amount: outFee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: p.Info.Tokens[indexOut], Amount: amountOut},
 		Gas:            p.estimateGas(),
 		SwapInfo:       swapInfo,
 	}, nil
@@ -142,7 +110,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 // CalcAmountIn reproduces PartyInfo.swapAmountsForExactOutput to the wei. The SwapInfo it emits
 // mirrors the actual exact-in swap of the resolved amountIn (the path the adapter executes), so
 // UpdateBalance evolves state identically to an on-chain swap().
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if p.killed {
 		return nil, ErrPoolKilled
 	}
@@ -156,22 +124,18 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrSameToken
 	}
 
-	amountOut, overflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountOut := params.TokenAmountOut.Amount
 	if amountOut.IsZero() {
 		return nil, ErrInvalidAmount
 	}
 
-	amountIn, outFee, swapInfo, err := p.quoteExactOut(indexIn, indexOut, amountOut)
+	amountIn, _, swapInfo, err := p.quoteExactOut(indexIn, indexOut, &amountOut)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: p.Info.Tokens[indexOut], Amount: outFee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: p.Info.Tokens[indexIn], Amount: amountIn},
 		Gas:           p.estimateGas(),
 		SwapInfo:      swapInfo,
 	}, nil
@@ -222,8 +186,8 @@ func (p *PoolSimulator) quoteExactIn(i, j int, amountIn *uint256.Int) (amountOut
 	swapInfo = SwapInfo{
 		TokenInIndex:  i,
 		TokenOutIndex: j,
-		DeltaInternal: deltaInternalI.ToBig(),
-		GrossInternal: amountOutInternal.ToBig(),
+		DeltaInternal: deltaInternalI.Clone(),
+		GrossInternal: amountOutInternal.Clone(),
 	}
 	return
 }
@@ -302,8 +266,8 @@ func (p *PoolSimulator) quoteExactOut(i, j int, amountOut *uint256.Int) (amountI
 	swapInfo = SwapInfo{
 		TokenInIndex:  i,
 		TokenOutIndex: j,
-		DeltaInternal: deltaInternalI.ToBig(),
-		GrossInternal: fwdOutInternal.ToBig(),
+		DeltaInternal: deltaInternalI.Clone(),
+		GrossInternal: fwdOutInternal.Clone(),
 	}
 	return
 }
@@ -323,7 +287,7 @@ func (p *PoolSimulator) checkDrained(j int, amountOutInternal *int256.Int) error
 // -= amountOutInternal (GROSS kernel output — the withheld fee stays in the pool). Reserves track
 // the net user-facing token flow (+amountIn, −amountOut); pricing depends only on qInternal, so the
 // protocol-fee sliver excluded from reserves does not affect quotes.
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -334,42 +298,34 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		return
 	}
 
-	delta, err := int256.FromBig(swapInfo.DeltaInternal)
-	if err != nil {
-		return
-	}
-	gross, err := int256.FromBig(swapInfo.GrossInternal)
-	if err != nil {
+	if swapInfo.DeltaInternal == nil || swapInfo.GrossInternal == nil {
 		return
 	}
 
-	p.qInternal[i].Add(p.qInternal[i], delta)
-	p.qInternal[j].Sub(p.qInternal[j], gross)
+	p.qInternal[i].Add(p.qInternal[i], swapInfo.DeltaInternal)
+	p.qInternal[j].Sub(p.qInternal[j], swapInfo.GrossInternal)
 
-	if i < len(p.Info.Reserves) && p.Info.Reserves[i] != nil && params.TokenAmountIn.Amount != nil {
-		p.Info.Reserves[i].Add(p.Info.Reserves[i], params.TokenAmountIn.Amount)
+	if i < len(p.Info.Reserves) {
+		p.Info.Reserves[i].Add(&p.Info.Reserves[i], &params.TokenAmountIn.Amount)
 	}
-	if j < len(p.Info.Reserves) && p.Info.Reserves[j] != nil && params.TokenAmountOut.Amount != nil {
-		p.Info.Reserves[j].Sub(p.Info.Reserves[j], params.TokenAmountOut.Amount)
+	// reserves are informational (quotes use qInternal), so floor at zero instead of wrapping
+	if j < len(p.Info.Reserves) {
+		if _, under := p.Info.Reserves[j].SubOverflow(&p.Info.Reserves[j], &params.TokenAmountOut.Amount); under {
+			p.Info.Reserves[j].Clear()
+		}
 	}
 }
 
-// CloneState deep-copies the mutable state UpdateBalance writes in place (qInternal + Reserves).
+// CloneState deep-copies the mutable state UpdateState writes in place (qInternal + Reserves).
 // kappa/effectiveSigmaQ/bases/feesPpm are block-immutable and safely shared (copy-on-write).
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 
 	cloned.qInternal = make([]*int256.Int, len(p.qInternal))
 	for i, q := range p.qInternal {
 		cloned.qInternal[i] = q.Clone()
 	}
-
-	cloned.Info.Reserves = make([]*big.Int, len(p.Info.Reserves))
-	for i, r := range p.Info.Reserves {
-		if r != nil {
-			cloned.Info.Reserves[i] = new(big.Int).Set(r)
-		}
-	}
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 
 	return &cloned
 }

@@ -258,7 +258,7 @@ func TestUpdateBalance(t *testing.T) {
 					SwapLimitBig:   nil,
 				})
 			})
-			fmt.Println("balances", p.Reserves[0].Dec(), p.Reserves[1].Dec(), p.Reserves[2].Dec())
+			fmt.Println("balances", p.Info.Reserves[0].Dec(), p.Info.Reserves[1].Dec(), p.Info.Reserves[2].Dec())
 			fmt.Println("PriceOracle", p.Extra.PriceOracle[0].Dec(), p.Extra.PriceOracle[1].Dec())
 			fmt.Println("PriceScale", p.Extra.PriceScale[0].Dec(), p.Extra.PriceScale[1].Dec())
 			fmt.Println("LastPrices", p.Extra.LastPrices[0].Dec(), p.Extra.LastPrices[1].Dec())
@@ -462,6 +462,6 @@ func TestMaTimeFromRebalancingParams(t *testing.T) {
 	packed := new(big.Int).Lsh(allowedExtraProfit, 128)
 	packed.Or(packed, new(big.Int).Lsh(adjustmentStep, 64))
 	packed.Or(packed, big.NewInt(866))
-	assert.Equal(t, uint64(866), MaTimeFromRebalancingParams(packed).Uint64())
-	assert.True(t, MaTimeFromRebalancingParams(new(big.Int)).IsZero())
+	assert.Equal(t, uint64(866), MaTimeFromRebalancingParams(uint256.MustFromBig(packed)).Uint64())
+	assert.True(t, MaTimeFromRebalancingParams(new(uint256.Int)).IsZero())
 }

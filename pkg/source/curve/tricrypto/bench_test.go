@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -30,7 +32,7 @@ func benchImpls(b *testing.B) []struct {
 	return []struct {
 		name string
 		p    pool.IPoolSimulator
-	}{{"legacy", old}, {"uint256", nw}}
+	}{{"legacy", old}, {"uint256", testutil.LegacySim{IPoolSim: nw}}}
 }
 
 func BenchmarkCalcAmountOut(b *testing.B) {

@@ -1,10 +1,10 @@
 package v2
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type Extra struct {
-	ExchangeRateStored *big.Int `json:"exchangeRateStored,omitempty"`
-	IsMintPaused       bool     `json:"isMintPaused,omitempty"`
+	ExchangeRateStored *uint256.Int `json:"exchangeRateStored,omitempty"`
+	IsMintPaused       bool         `json:"isMintPaused,omitempty"`
 }
 
 type PoolMeta struct {

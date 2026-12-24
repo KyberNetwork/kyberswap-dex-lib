@@ -2,7 +2,6 @@ package v1
 
 import (
 	"context"
-	"math/big"
 	"slices"
 	"time"
 
@@ -142,8 +141,8 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 func (u *PoolsListUpdater) listPoolAddresses(ctx context.Context, offset, batchSize int) ([]common.Address, error) {
 	result := []common.Address{}
 
-	startIdx := big.NewInt(int64(offset))
-	endIdx := big.NewInt(int64(offset + batchSize))
+	startIdx := uint256.NewInt(uint64(offset))
+	endIdx := uint256.NewInt(uint64(offset + batchSize))
 
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
@@ -261,14 +260,14 @@ func getPoolStaticData(
 		Vault0:               params.Data.Vault0.Hex(),
 		Vault1:               params.Data.Vault1.Hex(),
 		EulerAccount:         params.Data.EulerAccount.Hex(),
-		EquilibriumReserve0:  uint256.MustFromBig(params.Data.EquilibriumReserve0),
-		EquilibriumReserve1:  uint256.MustFromBig(params.Data.EquilibriumReserve1),
-		PriceX:               uint256.MustFromBig(params.Data.PriceX),
-		PriceY:               uint256.MustFromBig(params.Data.PriceY),
-		Fee:                  uint256.MustFromBig(params.Data.Fee),
-		ProtocolFee:          uint256.MustFromBig(params.Data.ProtocolFee),
-		ConcentrationX:       uint256.MustFromBig(params.Data.ConcentrationX),
-		ConcentrationY:       uint256.MustFromBig(params.Data.ConcentrationY),
+		EquilibriumReserve0:  params.Data.EquilibriumReserve0,
+		EquilibriumReserve1:  params.Data.EquilibriumReserve1,
+		PriceX:               params.Data.PriceX,
+		PriceY:               params.Data.PriceY,
+		Fee:                  params.Data.Fee,
+		ProtocolFee:          params.Data.ProtocolFee,
+		ConcentrationX:       params.Data.ConcentrationX,
+		ConcentrationY:       params.Data.ConcentrationY,
 		ProtocolFeeRecipient: params.Data.ProtocolFeeRecipient,
 		EVC:                  evc.Hex(),
 	}
@@ -277,7 +276,7 @@ func getPoolStaticData(
 }
 
 func (u *PoolsListUpdater) getAllPoolsLength(ctx context.Context) (int, error) {
-	var allPoolsLength *big.Int
+	var allPoolsLength *uint256.Int
 
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 
@@ -291,7 +290,7 @@ func (u *PoolsListUpdater) getAllPoolsLength(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	return int(allPoolsLength.Int64()), nil
+	return int(allPoolsLength.Uint64()), nil
 }
 
 func (u *PoolsListUpdater) newMetadata(metadata PoolsListUpdaterMetadata) ([]byte, error) {

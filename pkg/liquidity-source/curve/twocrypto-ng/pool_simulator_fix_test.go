@@ -223,8 +223,8 @@ func TestMaTimeFromRebalancingParams(t *testing.T) {
 	packed := new(big.Int).Lsh(allowedExtraProfit, 128)
 	packed.Or(packed, new(big.Int).Lsh(adjustmentStep, 64))
 	packed.Or(packed, big.NewInt(866))
-	assert.Equal(t, uint64(866), MaTimeFromRebalancingParams(packed).Uint64())
-	assert.True(t, MaTimeFromRebalancingParams(new(big.Int)).IsZero())
+	assert.Equal(t, uint64(866), MaTimeFromRebalancingParams(uint256.MustFromBig(packed)).Uint64())
+	assert.True(t, MaTimeFromRebalancingParams(new(uint256.Int)).IsZero())
 }
 
 // crvUSD/WETH 0x6e5492f8, version v2.1.0d (MATH v0.1.0), as the pool tracker stored it at block 26306565. Nothing
@@ -448,8 +448,8 @@ func TestPoolV3_PostTradeMatchesChain(t *testing.T) {
 			e := &sim.Extra
 			require.NotNil(t, e.TwocryptoPolicy)
 			for name, got := range map[string]string{
-				"balances0":                sim.Reserves[0].Dec(),
-				"balances1":                sim.Reserves[1].Dec(),
+				"balances0":                sim.Info.Reserves[0].Dec(),
+				"balances1":                sim.Info.Reserves[1].Dec(),
 				"D":                        e.D.Dec(),
 				"price_scale":              e.PriceScale[0].Dec(),
 				"last_prices":              e.LastPrices[0].Dec(),
@@ -591,7 +591,7 @@ func TestPoolV3_UnbalancedTradeRefused(t *testing.T) {
 	require.True(t, sim.v3PostTradeTracked())
 	nowUnix = func() int64 { return c.Now }
 	for dir, mult := range []int64{10, 20} {
-		in := new(big.Int).Mul(sim.Info.Reserves[dir], big.NewInt(mult))
+		in := new(big.Int).Mul(sim.Info.Reserves[dir].ToBig(), big.NewInt(mult))
 		_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: c.Pool.Tokens[dir].Address, Amount: in},
 			TokenOut:      c.Pool.Tokens[1-dir].Address})

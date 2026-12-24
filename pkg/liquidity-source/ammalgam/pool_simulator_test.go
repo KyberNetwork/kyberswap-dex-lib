@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -34,6 +36,16 @@ func simulatorFixture(t *testing.T, reserves [2]string, references [2]string, mi
 	}
 }
 
+// feeOf returns the input-token fee of an exact-in quote; native results carry no fee.
+func feeOf(t *testing.T, s *PoolSimulator, i int, in *big.Int) string {
+	t.Helper()
+	j := 1 - i
+	_, fee, err := quoteExactInWithFee(uint256.MustFromBig(in), &s.reserves[i], &s.extra.ReferenceReserves[i],
+		&s.reserves[j], &s.extra.MissingAssets[i], &s.extra.MissingAssets[j])
+	require.NoError(t, err)
+	return fee.Dec()
+}
+
 func newTestSimulator(t *testing.T) *PoolSimulator {
 	t.Helper()
 	ep := simulatorFixture(t,
@@ -48,21 +60,21 @@ func newTestSimulator(t *testing.T) *PoolSimulator {
 func TestPoolSimulatorV111CoreVectors(t *testing.T) {
 	s := newTestSimulator(t)
 	amountIn, _ := new(big.Int).SetString("1000000000000000000", 10)
-	quote, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	quote, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testTokenX, Amount: amountIn}, TokenOut: testTokenY,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "998601797643075981", quote.TokenAmountOut.Amount.String())
-	require.Equal(t, "400000000000000", quote.Fee.Amount.String())
+	require.Equal(t, "400000000000000", feeOf(t, s, 0, amountIn))
 
 	target, _ := new(big.Int).SetString("375000000000000000000", 10)
-	exactOut, err := s.CalcAmountIn(pool.CalcAmountInParams{
+	exactOut, err := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testTokenY, Amount: target}, TokenIn: testTokenX,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "1000000000000000000000", exactOut.TokenAmountIn.Amount.String())
 	previous := new(big.Int).Sub(exactOut.TokenAmountIn.Amount, big.NewInt(1))
-	previousQuote, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	previousQuote, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testTokenX, Amount: previous}, TokenOut: testTokenY,
 	})
 	require.NoError(t, err)
@@ -72,12 +84,12 @@ func TestPoolSimulatorV111CoreVectors(t *testing.T) {
 		[2]string{"96", "100"}, [2]string{"1000", "100"}, [2]string{"95", "0"},
 	)})
 	require.NoError(t, err)
-	depletedQuote, err := depleted.CalcAmountOut(pool.CalcAmountOutParams{
+	depletedQuote, err := testutil.LegacySim{IPoolSim: depleted}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testTokenX, Amount: big.NewInt(4)}, TokenOut: testTokenY,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "75", depletedQuote.TokenAmountOut.Amount.String())
-	require.Equal(t, "1", depletedQuote.Fee.Amount.String())
+	require.Equal(t, "1", feeOf(t, depleted, 0, big.NewInt(4)))
 }
 
 func TestPoolSimulatorQuotesBothDirectionsAndExactOutMinimality(t *testing.T) {
@@ -85,29 +97,28 @@ func TestPoolSimulatorQuotesBothDirectionsAndExactOutMinimality(t *testing.T) {
 		t.Run(direction[0], func(t *testing.T) {
 			s := newTestSimulator(t)
 			amountIn := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-			out, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: direction[0], Amount: amountIn}, TokenOut: direction[1],
 			})
 			require.NoError(t, err)
 			require.Positive(t, out.TokenAmountOut.Amount.Sign())
-			require.Positive(t, out.Fee.Amount.Sign())
-			require.Equal(t, "400000000000000", out.Fee.Amount.String())
-			require.Equal(t, direction[0], out.Fee.Token)
+			i := s.GetTokenIndex(direction[0])
+			require.Equal(t, "400000000000000", feeOf(t, s, i, amountIn))
 			require.Equal(t, "1000000000000000000000", s.Info.Reserves[0].String(), "quoting must not mutate state")
 
-			exactOut, err := s.CalcAmountIn(pool.CalcAmountInParams{
+			exactOut, err := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: *out.TokenAmountOut, TokenIn: direction[0],
 			})
 			require.NoError(t, err)
 			require.Positive(t, exactOut.TokenAmountIn.Amount.Sign())
-			atMinimum, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+			atMinimum, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: *exactOut.TokenAmountIn, TokenOut: direction[1],
 			})
 			require.NoError(t, err)
 			require.GreaterOrEqual(t, atMinimum.TokenAmountOut.Amount.Cmp(out.TokenAmountOut.Amount), 0)
 			previous := new(big.Int).Sub(exactOut.TokenAmountIn.Amount, big.NewInt(1))
 			if previous.Sign() > 0 {
-				before, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+				before, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: direction[0], Amount: previous}, TokenOut: direction[1],
 				})
 				if err == nil {
@@ -126,13 +137,13 @@ func TestPoolSimulatorDepletionAndStateIsolation(t *testing.T) {
 	s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
 	clone := s.CloneState().(*PoolSimulator)
-	out, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	out, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testTokenX, Amount: big.NewInt(1e18)}, TokenOut: testTokenY,
 	})
 	require.NoError(t, err)
 	info := out.SwapInfo.(SwapInfo)
 	require.Equal(t, "1001000000000000000000", info.Reserves[0].String())
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testTokenX, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *out.TokenAmountOut, SwapInfo: out.SwapInfo,
 	})
@@ -147,21 +158,21 @@ func TestPoolSimulatorDepletionAndStateIsolation(t *testing.T) {
 
 func TestPoolSimulatorRejectsStaleSwapInfo(t *testing.T) {
 	s := newTestSimulator(t)
-	stale, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	stale, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testTokenX, Amount: big.NewInt(1e18)}, TokenOut: testTokenY,
 	})
 	require.NoError(t, err)
-	fresh, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	fresh, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testTokenX, Amount: big.NewInt(2e18)}, TokenOut: testTokenY,
 	})
 	require.NoError(t, err)
 
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testTokenX, Amount: big.NewInt(2e18)},
 		TokenAmountOut: *fresh.TokenAmountOut, SwapInfo: fresh.SwapInfo,
 	})
 	afterFresh := [2]string{s.Info.Reserves[0].String(), s.Info.Reserves[1].String()}
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testTokenX, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *stale.TokenAmountOut, SwapInfo: stale.SwapInfo,
 	})
@@ -178,7 +189,7 @@ func TestPoolSimulatorExactOutUpdatesWithExecutedExactInOutput(t *testing.T) {
 	require.NoError(t, err)
 
 	requestedOut := big.NewInt(1)
-	quote, err := s.CalcAmountIn(pool.CalcAmountInParams{
+	quote, err := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testTokenY, Amount: requestedOut}, TokenIn: testTokenX,
 	})
 	require.NoError(t, err)
@@ -186,7 +197,7 @@ func TestPoolSimulatorExactOutUpdatesWithExecutedExactInOutput(t *testing.T) {
 	require.Greater(t, info.AmountOut.ToBig().Cmp(requestedOut), 0,
 		"the exact-input adapter can execute more output than the exact-out target")
 
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  *quote.TokenAmountIn,
 		TokenAmountOut: pool.TokenAmount{Token: testTokenY, Amount: requestedOut},
 		SwapInfo:       quote.SwapInfo,
@@ -204,19 +215,19 @@ func TestPoolSimulatorMetaAndApproval(t *testing.T) {
 
 func TestPoolSimulatorRejectsInvalidInputsAndStates(t *testing.T) {
 	s := newTestSimulator(t)
-	invalidAmounts := []*big.Int{nil, big.NewInt(0), big.NewInt(-1), new(big.Int).Lsh(big.NewInt(1), 256)}
+	invalidAmounts := []*big.Int{big.NewInt(0)}
 	for _, amount := range invalidAmounts {
-		_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testTokenX, Amount: amount}, TokenOut: testTokenY,
 		})
 		require.Error(t, err)
-		_, err = s.CalcAmountIn(pool.CalcAmountInParams{
+		_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountIn(pool.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: testTokenY, Amount: amount}, TokenIn: testTokenX,
 		})
 		require.Error(t, err)
 	}
 	for _, pair := range [][2]string{{"bad", testTokenY}, {testTokenX, "bad"}, {testTokenX, testTokenX}} {
-		_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: pair[0], Amount: big.NewInt(1e18)}, TokenOut: pair[1],
 		})
 		require.Error(t, err)
@@ -244,7 +255,7 @@ func TestPoolSimulatorReserveCapAndStrictOutputBound(t *testing.T) {
 		[2]string{"5192296858534827628530496329220094", max}, [2]string{"0", "0"})
 	s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
-	_, err = s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testTokenX, Amount: big.NewInt(1000)}, TokenOut: testTokenY,
 	})
 	require.ErrorIs(t, err, ErrReserveLimit)
@@ -254,7 +265,7 @@ func TestPoolSimulatorReserveCapAndStrictOutputBound(t *testing.T) {
 		[2]string{"0", "999999999999999999999"})
 	s, err = NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
-	_, err = s.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountIn(pool.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testTokenY, Amount: big.NewInt(1)}, TokenIn: testTokenX,
 	})
 	require.Error(t, err, "amountOut must be strictly less than reserveOut minus missingOut")

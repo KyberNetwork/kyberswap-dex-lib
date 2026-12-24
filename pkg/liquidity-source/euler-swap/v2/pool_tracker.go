@@ -271,8 +271,8 @@ func (d *PoolTracker) getPoolData(
 
 	var (
 		controllerAsset     common.Address
-		collatTotalAssets   = make([]*big.Int, len(collaterals))
-		collatTotalSupplies = make([]*big.Int, len(collaterals))
+		collatTotalAssets   = make([]*uint256.Int, len(collaterals))
+		collatTotalSupplies = make([]*uint256.Int, len(collaterals))
 		collateralAssets    = make([]common.Address, len(collaterals))
 	)
 
@@ -317,7 +317,7 @@ func (d *PoolTracker) getPoolData(
 			if _, err = exec(req, 1); err != nil {
 				return nil, 0, err
 			}
-			vaults[idx].EulerAccountBalance = big.NewInt(0)
+			vaults[idx].EulerAccountBalance = new(uint256.Int)
 		}
 	}
 
@@ -325,7 +325,7 @@ func (d *PoolTracker) getPoolData(
 	data.Vaults = vaults
 
 	data.Collaterals = collaterals
-	data.CollatAmounts = make([]*big.Int, len(collaterals))
+	data.CollatAmounts = make([]*uint256.Int, len(collaterals))
 	fullVaultList := lo.Map(uniqueVaultAddresses, func(addr string, _ int) shared.VaultInfo {
 		if v, ok := lo.Find(vaultList, func(v shared.VaultInfo) bool {
 			return strings.EqualFold(v.VaultAddress, addr)
@@ -382,15 +382,15 @@ func (d *PoolTracker) getPoolData(
 	req = d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 	// One entry per vault, controller included, whether or not the vault has an oracle: the
 	// post-processing below visits every vault.
-	data.CollatPrices = lo.Times(len(collaterals), func(_ int) [][2]*big.Int {
-		return make([][2]*big.Int, len(uniqueVaultAddresses))
+	data.CollatPrices = lo.Times(len(collaterals), func(_ int) [][2]*uint256.Int {
+		return make([][2]*uint256.Int, len(uniqueVaultAddresses))
 	})
 	data.CollatLtvs = lo.Times(len(collaterals), func(_ int) []uint16 {
 		return make([]uint16, len(uniqueVaultAddresses))
 	})
 
-	data.VaultPrices = lo.Times(len(fullVaultList), func(_ int) [][2]*big.Int {
-		return make([][2]*big.Int, len(uniqueVaultAddresses))
+	data.VaultPrices = lo.Times(len(fullVaultList), func(_ int) [][2]*uint256.Int {
+		return make([][2]*uint256.Int, len(uniqueVaultAddresses))
 	})
 	data.VaultLtvs = lo.Times(len(fullVaultList), func(_ int) []uint16 {
 		return make([]uint16, len(uniqueVaultAddresses))
@@ -501,23 +501,23 @@ func (d *PoolTracker) updatePool(
 	for idx, v := range data.Vaults {
 		addr := strings.ToLower(data.UniqueVaultAddresses[idx])
 		state := &shared.VaultState{
-			Cash:                uint256.MustFromBig(v.Cash),
-			Debt:                uint256.MustFromBig(v.Debt),
-			MaxDeposit:          uint256.MustFromBig(v.MaxDeposit),
+			Cash:                v.Cash,
+			Debt:                v.Debt,
+			MaxDeposit:          v.MaxDeposit,
 			BorrowCap:           shared.DecodeCap(uint256.NewInt(uint64(v.Caps[1]))),
-			TotalBorrows:        uint256.MustFromBig(v.TotalBorrows),
-			EulerAccountAssets:  uint256.MustFromBig(v.EulerAccountBalance),
+			TotalBorrows:        v.TotalBorrows,
+			EulerAccountAssets:  v.EulerAccountBalance,
 			IsControllerEnabled: v.IsControllerEnabled,
 		}
 
 		if idx < len(data.VaultPrices) {
-			state.DebtPrice = uint256.MustFromBig(data.VaultPrices[idx][idx][1])
-			state.ValuePrices = lo.Map(data.CollatPrices, func(p [][2]*big.Int, _ int) *uint256.Int {
-				return uint256.MustFromBig(p[idx][0])
+			state.DebtPrice = data.VaultPrices[idx][idx][1]
+			state.ValuePrices = lo.Map(data.CollatPrices, func(p [][2]*uint256.Int, _ int) *uint256.Int {
+				return p[idx][0]
 			})
 			state.VaultValuePrices = [2]*uint256.Int{
-				uint256.MustFromBig(data.VaultPrices[idx0][idx][0]),
-				uint256.MustFromBig(data.VaultPrices[idx1][idx][0]),
+				data.VaultPrices[idx0][idx][0],
+				data.VaultPrices[idx1][idx][0],
 			}
 			state.LTVs = lo.Map(data.CollatLtvs, func(l []uint16, _ int) uint64 { return uint64(l[idx]) })
 			// The debt vault counts a supply vault only when the account enabled it as collateral: a deposit
@@ -531,8 +531,11 @@ func (d *PoolTracker) updatePool(
 		vaultMap[addr] = state
 	}
 
-	reserve0 := data.Reserves.Reserve0.String()
-	reserve1 := data.Reserves.Reserve1.String()
+	if data.Reserves.Reserve0 == nil || data.Reserves.Reserve1 == nil {
+		return entity.Pool{}, errors.New("failed to get reserves")
+	}
+	reserve0 := data.Reserves.Reserve0.Dec()
+	reserve1 := data.Reserves.Reserve1.Dec()
 	status := data.Reserves.Status
 	if !data.IsOperatorAuthorized {
 		reserve0 = "0"
@@ -542,17 +545,17 @@ func (d *PoolTracker) updatePool(
 	pool.Reserves = entity.PoolReserves{reserve0, reserve1}
 
 	dParams := DynamicParams{
-		EquilibriumReserve0: uint256.MustFromBig(data.DynamicParams.Data.EquilibriumReserve0),
-		EquilibriumReserve1: uint256.MustFromBig(data.DynamicParams.Data.EquilibriumReserve1),
-		MinReserve0:         uint256.MustFromBig(data.DynamicParams.Data.MinReserve0),
-		MinReserve1:         uint256.MustFromBig(data.DynamicParams.Data.MinReserve1),
-		PriceX:              uint256.MustFromBig(data.DynamicParams.Data.PriceX),
-		PriceY:              uint256.MustFromBig(data.DynamicParams.Data.PriceY),
+		EquilibriumReserve0: data.DynamicParams.Data.EquilibriumReserve0,
+		EquilibriumReserve1: data.DynamicParams.Data.EquilibriumReserve1,
+		MinReserve0:         data.DynamicParams.Data.MinReserve0,
+		MinReserve1:         data.DynamicParams.Data.MinReserve1,
+		PriceX:              data.DynamicParams.Data.PriceX,
+		PriceY:              data.DynamicParams.Data.PriceY,
 		ConcentrationX:      uint256.NewInt(data.DynamicParams.Data.ConcentrationX),
 		ConcentrationY:      uint256.NewInt(data.DynamicParams.Data.ConcentrationY),
 		Fee0:                uint256.NewInt(data.DynamicParams.Data.Fee0),
 		Fee1:                uint256.NewInt(data.DynamicParams.Data.Fee1),
-		Expiration:          data.DynamicParams.Data.Expiration.Uint64(),
+		Expiration:          data.DynamicParams.Data.Expiration,
 		SwapHookedOps:       data.DynamicParams.Data.SwapHookedOperations,
 		SwapHook:            hexutil.Encode(data.DynamicParams.Data.SwapHook[:]),
 	}
@@ -583,11 +586,9 @@ func (d *PoolTracker) updatePool(
 		SupplyVault:     [2]*shared.VaultState{vaultMap[strings.ToLower(staticExtra.SupplyVault0)], vaultMap[strings.ToLower(staticExtra.SupplyVault1)]},
 		BorrowVault:     [3]*shared.VaultState{vaultMap[strings.ToLower(staticExtra.BorrowVault0)], vaultMap[strings.ToLower(staticExtra.BorrowVault1)], vaultMap[strings.ToLower(data.Controller)]},
 		ControllerVault: data.Controller,
-		Collaterals: lo.Map(data.CollatAmounts, func(v *big.Int, _ int) *uint256.Int {
-			return uint256.MustFromBig(v)
-		}),
-		DynamicParams: dParams,
-		HookExtra:     hookExtra,
+		Collaterals:     data.CollatAmounts,
+		DynamicParams:   dParams,
+		HookExtra:       hookExtra,
 	})
 	if err != nil {
 		return entity.Pool{}, err

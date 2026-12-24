@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	gethabi "github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -183,7 +185,7 @@ func TestPoolTracker_UsddPsmEthereumLive(t *testing.T) {
 				if tokenIn == tc.gem {
 					tokenOut = ethUsdd
 				}
-				return p.CalcAmountOut(sourcePool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(sourcePool.CalcAmountOutParams{
 					TokenAmountIn: sourcePool.TokenAmount{Token: tokenIn, Amount: amount},
 					TokenOut:      tokenOut,
 				})

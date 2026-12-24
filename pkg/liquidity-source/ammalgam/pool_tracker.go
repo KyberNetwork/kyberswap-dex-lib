@@ -39,19 +39,19 @@ type PoolTracker struct {
 }
 
 type getReservesRPC struct {
-	ReserveX             *big.Int
-	ReserveY             *big.Int
+	ReserveX             *uint256.Int
+	ReserveY             *uint256.Int
 	LastLendingTimestamp uint32
 }
 
 type referenceReservesRPC struct {
-	ReferenceReserveX *big.Int
-	ReferenceReserveY *big.Int
+	ReferenceReserveX *uint256.Int
+	ReferenceReserveY *uint256.Int
 }
 
 type totalAssetsAndSharesRPC struct {
-	AllAssets [6]*big.Int
-	AllShares [6]*big.Int
+	AllAssets [6]*uint256.Int
+	AllShares [6]*uint256.Int
 }
 
 type trackerSnapshot struct {
@@ -102,7 +102,7 @@ func (t *PoolTracker) GetNewPoolState(
 
 	blockNumber := new(big.Int).Set(beaconResponse.BlockNumber)
 	snapshot := trackerSnapshot{BlockNumber: blockNumber.Uint64(), Beacon: beacon}
-	var blockTimestamp *big.Int
+	var blockTimestamp *uint256.Int
 	stateRequest := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber).
 		AddCall(&ethrpc.Call{
 			ABI: pairABI, Target: p.Address, Method: "getReserves",
@@ -168,8 +168,8 @@ func isZeroLog(log ethtypes.Log) bool {
 		log.TxHash == (common.Hash{}) && len(log.Topics) == 0 && len(log.Data) == 0
 }
 
-func resolveSwapState(snapshot trackerSnapshot) ([2]*big.Int, totalAssetsAndSharesRPC, error) {
-	reserves := [2]*big.Int{snapshot.Reserves.ReserveX, snapshot.Reserves.ReserveY}
+func resolveSwapState(snapshot trackerSnapshot) ([2]*uint256.Int, totalAssetsAndSharesRPC, error) {
+	reserves := [2]*uint256.Int{snapshot.Reserves.ReserveX, snapshot.Reserves.ReserveY}
 	if reserves[0] == nil || reserves[1] == nil {
 		return reserves, totalAssetsAndSharesRPC{}, ErrInvalidPool
 	}
@@ -251,7 +251,7 @@ func updatePoolFromSnapshot(
 	if err != nil {
 		return p, err
 	}
-	values := []*big.Int{
+	values := []*uint256.Int{
 		reserves[0],
 		reserves[1],
 		snapshot.References.ReferenceReserveX,
@@ -266,14 +266,14 @@ func updatePoolFromSnapshot(
 			return p, ErrReserveLimit
 		}
 	}
-	if snapshot.References.ReferenceReserveX.Sign() == 0 ||
-		snapshot.References.ReferenceReserveY.Sign() == 0 {
+	if snapshot.References.ReferenceReserveX.IsZero() ||
+		snapshot.References.ReferenceReserveY.IsZero() {
 		return p, ErrInvalidPool
 	}
 
 	missingX := positiveDifference(totals.AllAssets[borrowXIndex], totals.AllAssets[depositXIndex])
 	missingY := positiveDifference(totals.AllAssets[borrowYIndex], totals.AllAssets[depositYIndex])
-	if missingX.Cmp(reserves[0]) >= 0 || missingY.Cmp(reserves[1]) >= 0 {
+	if !missingX.Lt(reserves[0]) || !missingY.Lt(reserves[1]) {
 		return p, ErrInvalidPool
 	}
 
@@ -281,10 +281,10 @@ func updatePoolFromSnapshot(
 		LastLendingTimestamp: snapshot.Reserves.LastLendingTimestamp,
 		LastRefreshTimestamp: now,
 	}
-	extra.ReferenceReserves[0] = *uint256.MustFromBig(snapshot.References.ReferenceReserveX)
-	extra.ReferenceReserves[1] = *uint256.MustFromBig(snapshot.References.ReferenceReserveY)
-	extra.MissingAssets[0] = *uint256.MustFromBig(missingX)
-	extra.MissingAssets[1] = *uint256.MustFromBig(missingY)
+	extra.ReferenceReserves[0] = *snapshot.References.ReferenceReserveX
+	extra.ReferenceReserves[1] = *snapshot.References.ReferenceReserveY
+	extra.MissingAssets[0] = missingX
+	extra.MissingAssets[1] = missingY
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
 		return p, fmt.Errorf("marshal Ammalgam extra: %w", err)
@@ -294,7 +294,7 @@ func updatePoolFromSnapshot(
 		return p, fmt.Errorf("marshal Ammalgam static extra: %w", err)
 	}
 
-	p.Reserves = entity.PoolReserves{reserves[0].String(), reserves[1].String()}
+	p.Reserves = entity.PoolReserves{reserves[0].Dec(), reserves[1].Dec()}
 	p.Extra = string(extraBytes)
 	p.StaticExtra = string(staticExtraBytes)
 	p.BlockNumber = snapshot.BlockNumber
@@ -302,13 +302,13 @@ func updatePoolFromSnapshot(
 	return p, nil
 }
 
-func isUint112(value *big.Int) bool {
-	return value != nil && value.Sign() >= 0 && value.BitLen() <= 112
+func isUint112(value *uint256.Int) bool {
+	return value != nil && value.BitLen() <= 112
 }
 
-func positiveDifference(x, y *big.Int) *big.Int {
-	if x.Cmp(y) <= 0 {
-		return new(big.Int)
+func positiveDifference(x, y *uint256.Int) (d uint256.Int) {
+	if x.Gt(y) {
+		d.Sub(x, y)
 	}
-	return new(big.Int).Sub(x, y)
+	return d
 }

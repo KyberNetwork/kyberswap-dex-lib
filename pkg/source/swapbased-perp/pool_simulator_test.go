@@ -367,7 +367,7 @@ func TestPool_CalcAmountOut(t *testing.T) {
 			pool, _ := NewPoolSimulator(tc.entityPool)
 
 			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-				return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: pool}.CalcAmountOut(poolPkg.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -377,7 +377,9 @@ func TestPool_CalcAmountOut(t *testing.T) {
 			assert.Equal(t, tc.expectedErr, err)
 			if err == nil {
 				assert.Equal(t, tc.expectedAmountOut, calcAmountOutResult.TokenAmountOut)
-				assert.Equal(t, tc.expectedFee, calcAmountOutResult.Fee)
+				assert.Equal(t, tc.expectedFee.Token, calcAmountOutResult.TokenAmountOut.Token)
+				fee := calcAmountOutResult.SwapInfo.(SwapInfo).Fee
+				assert.Equal(t, tc.expectedFee.Amount.String(), fee.Dec())
 				assert.Equal(t, tc.expectedGas, calcAmountOutResult.Gas)
 			}
 		})
@@ -490,9 +492,12 @@ func TestPool_UpdateBalance(t *testing.T) {
 				},
 				SwapInfo: nil,
 			}
-			pool.UpdateBalance(params)
+			testutil.LegacySim{IPoolSim: pool}.UpdateBalance(params)
 
-			assert.Equal(t, tc.expectedUSDBAmounts, pool.vault.USDBAmounts)
+			assert.Len(t, pool.vault.USDBAmounts, len(tc.expectedUSDBAmounts))
+			for token, amount := range tc.expectedUSDBAmounts {
+				assert.Equal(t, amount.String(), pool.vault.USDBAmounts[token].String(), token)
+			}
 		})
 	}
 }

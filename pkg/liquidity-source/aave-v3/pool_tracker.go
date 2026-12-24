@@ -2,7 +2,7 @@ package aavev3
 
 import (
 	"context"
-	"math/big"
+	"strings"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,18 +10,22 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
 	config       *Config
 	ethrpcClient *ethrpc.Client
 }
+
+// NoCapReserve is the supply-side reserve of a reserve without supply cap: 10^1000.
+var NoCapReserve = "1" + strings.Repeat("0", 1000)
 
 var _ = pooltrack.RegisterBackupFactoryCE(DexType, NewPoolTracker)
 
@@ -94,10 +98,9 @@ func (d *PoolTracker) getPoolData(
 	aTokenAddress,
 	assetToken string,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) (RPCConfiguration, *big.Int, *big.Int, error) {
+) (RPCConfiguration, *uint256.Int, *uint256.Int, error) {
 	var rpcData RPCConfiguration
-	var liquidity *big.Int
-	var totalSupply *big.Int
+	var liquidity, totalSupply *uint256.Int
 
 	req := d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).AddCall(&ethrpc.Call{
 		ABI:    PoolABI,
@@ -125,7 +128,7 @@ func (d *PoolTracker) getPoolData(
 	return rpcData, liquidity, totalSupply, nil
 }
 
-func (d *PoolTracker) updatePool(pool entity.Pool, data RPCConfiguration, liquidity, totalSupply *big.Int) (entity.Pool,
+func (d *PoolTracker) updatePool(pool entity.Pool, data RPCConfiguration, liquidity, totalSupply *uint256.Int) (entity.Pool,
 	error) {
 	extra := ParseConfiguration(data.Configuration.Data.Data)
 	extraBytes, err := json.Marshal(&extra)
@@ -143,45 +146,46 @@ func (d *PoolTracker) updatePool(pool entity.Pool, data RPCConfiguration, liquid
 	return pool, nil
 }
 
-func (d *PoolTracker) calculateReserves(extra Extra, configuration, liquidity, totalSupply *big.Int,
+func (d *PoolTracker) calculateReserves(extra Extra, configuration, liquidity, totalSupply *uint256.Int,
 	decimals uint8) entity.PoolReserves {
 	supplyCap := ParseSupplyCap(configuration)
 
 	// Calculate reserve[0] (aToken): supply cap - totalSupply
 	// Supply cap is in whole tokens, need to scale by decimals
-	var reserve0 *big.Int
+	var reserve0 string
 	if supplyCap > 0 {
-		// Scale supply cap by decimals
-		scaledSupplyCap := new(big.Int).SetUint64(supplyCap)
-		scaledSupplyCap.Mul(scaledSupplyCap, bignumber.TenPowInt(decimals))
+		// Scale supply cap by decimals. supplyCap < 2^36, so the product fits for any real decimals.
+		var scaled uint256.Int
+		scaled.Mul(scaled.SetUint64(supplyCap), big256.TenPow(decimals))
 
 		// Available supply = supply cap - total supply
-		reserve0 = scaledSupplyCap.Sub(scaledSupplyCap, totalSupply)
-		if reserve0.Sign() < 0 {
-			reserve0 = bignumber.ZeroBI
+		if scaled.Gt(totalSupply) {
+			reserve0 = scaled.Sub(&scaled, totalSupply).Dec()
+		} else {
+			reserve0 = "0"
 		}
 	} else {
 		// No cap, use large default value
-		reserve0 = bignumber.TenPowInt(1000)
+		reserve0 = NoCapReserve
 	}
 
 	// Handle Frozen vs Paused logic
 	// Frozen: stops new supplies and borrows but allows withdrawals and repayments
 	// Paused: more restrictive, blocks almost all interactions including withdrawals
-	var reserve1 *big.Int
+	var reserve1 string
 	if !extra.IsActive || extra.IsPaused {
 		// Not active or paused: block all interactions
-		reserve0 = bignumber.ZeroBI
-		reserve1 = bignumber.ZeroBI
+		reserve0 = "0"
+		reserve1 = "0"
 	} else if extra.IsFrozen {
 		// Frozen: can withdraw (token[0] -> token[1]), cannot supply (token[1] -> token[0])
 		// So reserve[0] (aToken) = 0 (cannot supply)
-		reserve0 = bignumber.ZeroBI
-		reserve1 = liquidity
+		reserve0 = "0"
+		reserve1 = liquidity.Dec()
 	} else {
 		// Active and not frozen: allow both supply and withdraw
-		reserve1 = liquidity
+		reserve1 = liquidity.Dec()
 	}
 
-	return entity.PoolReserves{reserve0.String(), reserve1.String()}
+	return entity.PoolReserves{reserve0, reserve1}
 }

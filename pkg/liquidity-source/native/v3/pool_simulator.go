@@ -2,7 +2,6 @@ package v3
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/logger"
@@ -19,12 +18,11 @@ import (
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	V3Pool *v3Entities.Pool
 
@@ -74,15 +72,11 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		"",
 	)
 
-	swapFee := big.NewInt(int64(entityPool.SwapFee))
-	tokens := make([]string, len(entityPool.Tokens))
-	reserves := make([]*big.Int, len(entityPool.Tokens))
-	if len(entityPool.Reserves) >= 2 && len(entityPool.Tokens) >= 2 {
-		for i := range entityPool.Tokens {
-			tokens[i] = entityPool.Tokens[i].Address
-			reserves[i] = bignumber.NewBig(entityPool.Reserves[i])
-		}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(entityPool.Address)
 
 	// Ticks are sorted from the pool service, so we don't have to do it again here
 	// Purpose: to improve the latency
@@ -136,18 +130,8 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 	tickMin := v3Ticks[0].Index
 	tickMax := v3Ticks[len(v3Ticks)-1].Index
 
-	var info = pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		SwapFee:     swapFee,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
-	}
-
 	return &PoolSimulator{
-		Info:     info,
+		Sim:      sim,
 		V3Pool:   v3Pool,
 		Gas:      defaultGas,
 		unlocked: extra.Unlocked,
@@ -169,7 +153,7 @@ func (p *PoolSimulator) GetSqrtPriceLimit(zeroForOne bool, result *v3Utils.Uint1
 	return nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if !p.unlocked {
 		return nil, ErrPoolLocked
 	}
@@ -197,7 +181,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 
 	var (
 		totalGas      = p.Gas.BaseGas
-		amountOutU256 = uint256.MustFromBig(tokenAmountOut.Amount)
+		amountOutU256 = &tokenAmountOut.Amount
 		err           error
 	)
 
@@ -254,13 +238,10 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		totalGas += WrapGasCost
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{
 			Token:  tokenIn,
-			Amount: amountInU256.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenIn,
+			Amount: *amountInU256,
 		},
 		Gas: totalGas,
 		SwapInfo: SwapInfo{
@@ -271,7 +252,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !p.unlocked {
 		return nil, ErrPoolLocked
 	}
@@ -290,7 +271,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	var (
 		gasCost      = p.Gas.BaseGas
-		amountInU256 = uint256.MustFromBig(tokenAmountIn.Amount)
+		amountInU256 = &tokenAmountIn.Amount
 		err          error
 	)
 
@@ -332,15 +313,12 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, fmt.Errorf("can not GetOutputAmount, err: %+v", err)
 	}
 
-	remainingTokenAmountIn := &pool.TokenAmount{
-		Token:  tokenIn,
-		Amount: bignumber.ZeroBI,
-	}
+	remainingTokenAmountIn := &pool.TokenAmt{Token: tokenIn}
 	if result.RemainingAmountIn != nil {
 		if result.RemainingAmountIn.Sign() == 0 {
 			result.RemainingAmountIn = nil
-		} else {
-			remainingTokenAmountIn.Amount = result.RemainingAmountIn.ToBig()
+		} else if err = v3Utils.ToUInt256(result.RemainingAmountIn, &remainingTokenAmountIn.Amount); err != nil {
+			return nil, err
 		}
 	}
 
@@ -383,16 +361,13 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	// Add cross tick gas cost
 	gasCost += p.Gas.CrossInitTickGas * int64(result.CrossInitTickLoops)
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
+			Amount: amountOut,
 		},
 		RemainingTokenAmountIn: remainingTokenAmountIn,
-		Fee: &pool.TokenAmount{
-			Token: tokenIn,
-		},
-		Gas: gasCost,
+		Gas:                    gasCost,
 		SwapInfo: SwapInfo{
 			LpTokenIn:             lpTokenIn,
 			LpTokenOut:            lpTokenOut,
@@ -404,17 +379,17 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	v3Pool := *p.V3Pool
 	cloned.V3Pool = &v3Pool
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for native-v3 pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for native-v3 pool, wrong swapInfo type")
 		return
 	}
 	p.V3Pool.SqrtRatioX96 = si.NextStateSqrtRatioX96
@@ -448,7 +423,7 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 	_ = p.GetSqrtPriceLimit(zeroForOne, &priceLimit)
 
 	return PoolMeta{
-		SwapFee:         uint32(p.Info.SwapFee.Int64()),
+		SwapFee:         uint32(p.V3Pool.Fee),
 		PriceLimit:      &priceLimit,
 		BlockNumber:     p.Info.BlockNumber,
 		ApprovalAddress: p.GetApprovalAddress(tokenIn, tokenOut),

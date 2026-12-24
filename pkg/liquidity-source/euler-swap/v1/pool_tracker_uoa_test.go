@@ -19,7 +19,6 @@ import (
 // vault in USD (0x348), the EUL vault in EUL. The tracker asked each oracle for the other vault's unit, so the WETH
 // vault's oracle quoted EUL in EUL, returned the amount itself (1e18), and the tracker stored it as EUL's value in
 // USD. That oracle cannot price EUL in USD (PriceOracle_NotSupported), so the price must stay 0.
-//
 func TestPricesUseTheVaultsUnitOfAccount(t *testing.T) {
 	srv := rpcreplay.New(t, "testdata/ethereum-26375800-0xce8d8fd2.json")
 	ctx := context.Background()

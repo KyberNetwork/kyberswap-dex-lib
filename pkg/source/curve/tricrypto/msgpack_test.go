@@ -1,9 +1,9 @@
 package tricrypto_test
 
 import (
-	"context"
 	"math/big"
 	"testing"
+
 
 	"github.com/stretchr/testify/require"
 
@@ -34,9 +34,9 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.GetAddress(): p})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{p.GetAddress(): p})
 	require.NoError(t, err)
-	decoded, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	decoded, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
 	q := decoded[p.GetAddress()]
 	require.IsType(t, &tricrypto.PoolSimulator{}, q)
@@ -46,7 +46,7 @@ func TestMsgpackRoundTrip(t *testing.T) {
 		TokenAmountIn: pool.TokenAmount{Token: "weth", Amount: big.NewInt(4e18)}, TokenOut: "usdt"}
 	want, err := p.CalcAmountOut(params)
 	require.NoError(t, err)
-	got, err := pool.DefaultCalcAmtOut(context.Background(), q, params.TokenAmountIn, params.TokenOut, nil)
+	got, err := q.(*tricrypto.PoolSimulator).CalcAmountOut(params)
 	require.NoError(t, err)
 	require.Equal(t, want.TokenAmountOut.Amount.String(), got.TokenAmountOut.Amount.String())
 	require.Equal(t, want.Fee.Amount.String(), got.Fee.Amount.String())

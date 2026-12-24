@@ -3,8 +3,10 @@ package oneswap
 import (
 	"context"
 	"fmt"
-	"math/big"
+	"slices"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -36,7 +38,7 @@ func (d *PoolTracker) GetNewPoolState(
 
 	var (
 		swapStorage SwapStorage
-		balances    = make([]*big.Int, len(p.Tokens))
+		balances    = make([]*uint256.Int, len(p.Tokens))
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -64,11 +66,15 @@ func (d *PoolTracker) GetNewPoolState(
 		return entity.Pool{}, err
 	}
 
+	if swapStorage.InitialA == nil || slices.Contains(balances, nil) {
+		return entity.Pool{}, fmt.Errorf("failed to get pool state of %s", p.Address)
+	}
+
 	var extra = Extra{
 		InitialA:           swapStorage.InitialA.String(),
 		FutureA:            swapStorage.FutureA.String(),
-		InitialATime:       swapStorage.InitialATime.Int64(),
-		FutureATime:        swapStorage.FutureATime.Int64(),
+		InitialATime:       int64(swapStorage.InitialATime.Uint64()),
+		FutureATime:        int64(swapStorage.FutureATime.Uint64()),
 		SwapFee:            swapStorage.SwapFee.String(),
 		AdminFee:           swapStorage.AdminFee.String(),
 		DefaultWithdrawFee: swapStorage.DefaultWithdrawFee.String(),
@@ -92,7 +98,7 @@ func (d *PoolTracker) GetNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	var totalSupply *big.Int
+	var totalSupply *uint256.Int
 	calls = d.ethrpcClient.NewRequest().SetContext(ctx)
 
 	calls.AddCall(&ethrpc.Call{
@@ -108,6 +114,9 @@ func (d *PoolTracker) GetNewPoolState(
 			"error":       err,
 		}).Errorf("failed to aggregate pool total supply")
 		return entity.Pool{}, err
+	}
+	if totalSupply == nil {
+		return entity.Pool{}, fmt.Errorf("failed to get total supply of %s", lpToken)
 	}
 	p.BlockNumber = resp.BlockNumber.Uint64()
 

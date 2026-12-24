@@ -25,7 +25,7 @@ var (
 
 func TestPoolSimulator(t *testing.T) {
 	t.Run("TestCalcAmountOut", func(t *testing.T) {
-		testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+		testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[int]map[int]map[string]string{
 			0: {
 				1: {
 					"1000000": "999909",
@@ -42,7 +42,7 @@ func TestPoolSimulator(t *testing.T) {
 	})
 
 	t.Run("TestCalcAmountIn", func(t *testing.T) {
-		testutil.TestCalcAmountIn(t, poolSim)
+		testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim})
 	})
 
 	t.Run("TestUnpackDexVariables", func(t *testing.T) {
@@ -100,7 +100,7 @@ func TestPoolSimulatorEdgeCases(t *testing.T) {
 		require.NoError(t, err)
 
 		// Should fail with zero amount
-		_, err = poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xA0b86a33E6441c0c37Fc0C16b6C7Da2A0edD0bB336F8eb2f",
 				Amount: big.NewInt(0),

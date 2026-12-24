@@ -2,11 +2,11 @@ package plain
 
 import (
 	"context"
-	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -17,7 +17,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/shared"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -76,16 +76,17 @@ func (t *PoolTracker) getNewPoolState(
 	defer func() { lg.Info("Finish updating state.") }()
 
 	var (
-		initialA, futureA, initialATime, futureATime, swapFee, adminFee, lpSupply, oracleRate *big.Int
+		initialA, futureA, initialATime, futureATime, swapFee, adminFee, lpSupply *uint256.Int
+		oracleRate                                                                *int256.Int
 
 		numTokens = len(p.Tokens)
 
-		balances   = make([]*big.Int, numTokens)
-		balancesV1 = make([]*big.Int, numTokens)
+		balances   = make([]*uint256.Int, numTokens)
+		balancesV1 = make([]*uint256.Int, numTokens)
 
 		// for pools that have non-standard rate multipliers
-		storedRates   [shared.MaxTokenCount]*big.Int
-		registryRates [shared.MaxTokenCount]*big.Int
+		storedRates   [shared.MaxTokenCount]*uint256.Int
+		registryRates [shared.MaxTokenCount]*uint256.Int
 	)
 
 	/*
@@ -166,12 +167,12 @@ func (t *PoolTracker) getNewPoolState(
 			ABI:    CurvePlainABI,
 			Target: p.Address,
 			Method: PoolMethodBalances,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balances[i]}).AddCall(&ethrpc.Call{
 			ABI:    GetBalances128ABI,
 			Target: p.Address,
 			Method: PoolMethodBalances,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balancesV1[i]})
 	}
 
@@ -183,39 +184,37 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	var extra = Extra{
-		InitialA:     number.SetFromBig(initialA),
-		FutureA:      number.SetFromBig(futureA),
-		InitialATime: initialATime.Int64(),
-		FutureATime:  futureATime.Int64(),
-		SwapFee:      number.SetFromBig(swapFee),
-		AdminFee:     number.SetFromBig(adminFee),
+		InitialA:     initialA,
+		FutureA:      futureA,
+		InitialATime: int64(initialATime.Uint64()),
+		FutureATime:  int64(futureATime.Uint64()),
+		SwapFee:      swapFee,
+		AdminFee:     adminFee,
 	}
 
 	// first check `stored_rates`
 	if checkValidCustomRates(&p, storedRates) {
 		lg.Infof("use custom stored rate %v", storedRates)
-		if err := t.updateRateMultipliers(lg, &extra, numTokens, storedRates[:numTokens]); err != nil {
-			return entity.Pool{}, err
-		}
+		t.updateRateMultipliers(lg, &extra, numTokens, storedRates[:numTokens])
 	} else if oracleRate != nil && oracleRate.Sign() != 0 && numTokens == 2 {
 		// then check if there is valid answer from oracle (only valid for 2 coins pool)
 		lg.Infof("use custom oracle rate %v", oracleRate)
-		if err := t.updateRateMultipliers(lg, &extra, 2, []*big.Int{bignumber.TenPowInt(18), oracleRate}); err != nil {
-			return entity.Pool{}, err
-		}
+		t.updateRateMultipliers(lg, &extra, 2, []*uint256.Int{big256.TenPow(18), i256.UnsafeToUInt256(oracleRate)})
 	} else {
 		// check rates from main registry
 		// `rates` from registry need to be multiplied with Precision first
 		for i, token := range p.Tokens {
-			if registryRates[i] != nil {
-				registryRates[i].Mul(registryRates[i], bignumber.TenPowInt(18-token.Decimals))
+			if registryRates[i] != nil && !registryRates[i].IsZero() {
+				_, overflow := registryRates[i].MulOverflow(registryRates[i], big256.TenPow(18-token.Decimals))
+				if overflow || token.Decimals > 18 {
+					lg.WithFields(logger.Fields{"registryRates": registryRates}).Error("invalid stored rates")
+					return entity.Pool{}, ErrInvalidStoredRates
+				}
 			}
 		}
 		if checkValidCustomRates(&p, registryRates) {
 			lg.Infof("use custom registry rate %v", registryRates)
-			if err := t.updateRateMultipliers(lg, &extra, numTokens, registryRates[:numTokens]); err != nil {
-				return entity.Pool{}, err
-			}
+			t.updateRateMultipliers(lg, &extra, numTokens, registryRates[:numTokens])
 		}
 	}
 
@@ -228,14 +227,17 @@ func (t *PoolTracker) getNewPoolState(
 	var reserves = make(entity.PoolReserves, 0, len(balances)+1)
 	for i := range balances {
 		if balances[i] != nil {
-			reserves = append(reserves, balances[i].String())
+			reserves = append(reserves, balances[i].Dec())
 		} else if balancesV1[i] != nil {
-			reserves = append(reserves, balancesV1[i].String())
+			reserves = append(reserves, balancesV1[i].Dec())
 		} else {
 			reserves = append(reserves, "0")
 		}
 	}
-	reserves = append(reserves, lpSupply.String())
+	if lpSupply == nil {
+		return entity.Pool{}, ErrInvalidReserve
+	}
+	reserves = append(reserves, lpSupply.Dec())
 
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
@@ -245,25 +247,21 @@ func (t *PoolTracker) getNewPoolState(
 }
 
 func (t *PoolTracker) updateRateMultipliers(lg logger.Logger, extra *Extra, numTokens int,
-	customRates []*big.Int) error {
+	customRates []*uint256.Int) {
 	extra.RateMultipliers = make([]uint256.Int, numTokens)
 	lg.Debugf("pool use stored rate %v", customRates)
 
 	for i := range numTokens {
-		if overflow := extra.RateMultipliers[i].SetFromBig(customRates[i]); overflow {
-			lg.WithFields(logger.Fields{"storedRates": customRates}).Error("invalid stored rates")
-			return ErrInvalidStoredRates
-		}
+		extra.RateMultipliers[i].Set(customRates[i])
 	}
-	return nil
 }
 
-func checkValidCustomRates(p *entity.Pool, customRates [8]*big.Int) bool {
+func checkValidCustomRates(p *entity.Pool, customRates [8]*uint256.Int) bool {
 	for i := range p.Tokens {
-		standardRate := bignumber.TenPowInt(36 - p.Tokens[i].Decimals)
+		standardRate := big256.TenPow(36 - p.Tokens[i].Decimals)
 
 		// only compare if stored_rate from rpc is valid (not nil and not zero)
-		if customRates[i] != nil && customRates[i].Sign() != 0 && customRates[i].Cmp(standardRate) != 0 {
+		if customRates[i] != nil && !customRates[i].IsZero() && !customRates[i].Eq(standardRate) {
 			return true
 		}
 	}

@@ -1,62 +1,76 @@
 package makerpsm
 
 import (
-	"math/big"
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
 )
 
 // PSM implements DssPsm contract
 // https://github.com/makerdao/dss-psm/blob/master/src/psm.sol
 
 func (psm *PSM) sellGem(
-	gemAmt *big.Int,
-) (*big.Int, *big.Int, error) {
+	gemAmt *uint256.Int,
+) (*uint256.Int, error) {
 	// gemAmt18 = amount * to18ConversionFactor
-	gemAmt18 := new(big.Int).Mul(gemAmt, psm.To18ConversionFactor)
+	var gemAmt18, fee uint256.Int
+	if _, overflow := gemAmt18.MulOverflow(gemAmt, psm.To18ConversionFactor); overflow {
+		return nil, number.ErrOverflow
+	}
 	// fee = gemAmt18 * tin / WAD
-	fee := new(big.Int).Div(new(big.Int).Mul(gemAmt18, psm.TIn), WAD)
+	if _, overflow := fee.MulDivOverflow(&gemAmt18, psm.TIn, WAD); overflow {
+		return nil, number.ErrOverflow
+	}
 	// daiAmt = gemAmt18 - fee
-	daiAmt := new(big.Int).Sub(gemAmt18, fee)
-
-	if err := psm.Vat.validateSellingGem(gemAmt18); err != nil {
-		return nil, nil, err
+	daiAmt, underflow := new(uint256.Int).SubOverflow(&gemAmt18, &fee)
+	if underflow {
+		return nil, number.ErrUnderflow
 	}
 
-	return daiAmt, fee, nil
+	if err := psm.Vat.validateSellingGem(&gemAmt18); err != nil {
+		return nil, err
+	}
+
+	return daiAmt, nil
 }
 
 func (psm *PSM) buyGem(
-	daiAmt *big.Int,
-) (*big.Int, *big.Int, error) {
-	gemAmt18 := new(big.Int).Div(
-		new(big.Int).Mul(daiAmt, WAD),
-		new(big.Int).Add(psm.TOut, WAD),
-	)
-
-	if err := psm.Vat.validateBuyingGem(gemAmt18); err != nil {
-		return nil, nil, err
+	daiAmt *uint256.Int,
+) (*uint256.Int, error) {
+	gemAmt18, err := psm.gemAmt18Out(daiAmt)
+	if err != nil {
+		return nil, err
 	}
 
-	fee := new(big.Int).Sub(
-		daiAmt,
-		gemAmt18,
-	)
+	if err := psm.Vat.validateBuyingGem(&gemAmt18); err != nil {
+		return nil, err
+	}
 
-	gemAmt := new(big.Int).Div(gemAmt18, psm.To18ConversionFactor)
-
-	return gemAmt, fee, nil
+	return new(uint256.Int).Div(&gemAmt18, psm.To18ConversionFactor), nil
 }
 
-func (psm *PSM) updateBalanceSellingGem(gemAmt *big.Int) {
-	gemAmt18 := new(big.Int).Mul(gemAmt, psm.To18ConversionFactor)
+// gemAmt18Out = daiAmt * WAD / (WAD + tout)
+func (psm *PSM) gemAmt18Out(daiAmt *uint256.Int) (gemAmt18 uint256.Int, err error) {
+	var denominator uint256.Int
+	if _, overflow := denominator.AddOverflow(psm.TOut, WAD); overflow {
+		return gemAmt18, number.ErrOverflow
+	}
+	if _, overflow := gemAmt18.MulDivOverflow(daiAmt, WAD, &denominator); overflow {
+		return gemAmt18, number.ErrOverflow
+	}
+	return gemAmt18, nil
+}
+
+func (psm *PSM) updateBalanceSellingGem(gemAmt *uint256.Int) {
+	gemAmt18 := new(uint256.Int).Mul(gemAmt, psm.To18ConversionFactor)
 
 	psm.Vat.updateBalanceSellingGem(gemAmt18)
 }
 
-func (psm *PSM) updateBalanceBuyingGem(daiAmt *big.Int) {
-	gemAmt18 := new(big.Int).Div(
-		new(big.Int).Mul(daiAmt, WAD),
-		new(big.Int).Add(psm.TOut, WAD),
-	)
+func (psm *PSM) updateBalanceBuyingGem(daiAmt *uint256.Int) {
+	gemAmt18, err := psm.gemAmt18Out(daiAmt)
+	if err != nil {
+		return
+	}
 
-	psm.Vat.updateBalanceBuyingGem(gemAmt18)
+	psm.Vat.updateBalanceBuyingGem(&gemAmt18)
 }

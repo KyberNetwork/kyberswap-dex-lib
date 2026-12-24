@@ -1,7 +1,10 @@
 package sweth
 
 import (
-	"math/big"
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
@@ -9,17 +12,16 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/swell/common"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // PoolSimulator only support deposits ETH and get eETH
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused bool
 
-	swETHToETHRate *big.Int
+	swETHToETHRate *uint256.Int
 
 	gas Gas
 }
@@ -31,23 +33,21 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address })
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:            sim,
 		paused:         extra.Paused,
 		swETHToETHRate: extra.SWETHToETHRate,
 		gas:            defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	// NOTE: only support tokenIn is WETH and tokenOut is swETH
 	if param.TokenAmountIn.Token != s.Info.Tokens[0] || param.TokenOut != s.Info.Tokens[1] {
 		return nil, ErrUnsupportedSwap
@@ -57,19 +57,23 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrPaused
 	}
 
-	amountOut := new(big.Int).Div(
-		new(big.Int).Mul(param.TokenAmountIn.Amount, bignumber.BONE),
-		s.swETHToETHRate,
-	)
+	if s.swETHToETHRate.IsZero() {
+		return nil, number.ErrDivByZero
+	}
+	var amountOut uint256.Int
+	if _, overflow := amountOut.MulDivOverflow(&param.TokenAmountIn.Amount, big256.BONE, s.swETHToETHRate); overflow {
+		return nil, number.ErrOverflow
+	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[1], Amount: amountOut},
 		Gas:            s.gas.Deposit,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(param pool.UpdateBalanceParams) {}
+func (s *PoolSimulator) UpdateState(pool.UpdateStateParams) {}
+
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return PoolMeta{

@@ -278,7 +278,7 @@ func (t *PoolSimulator) Exchange(i int, j int, dx *uint256.Int) (*uint256.Int, e
 	dyAdminFee.MulDivOverflow(dyAdminFee, Precision, rates[j])
 	t.Reserves[j] = x.Sub(x.Sub(oldBalances[j], &dy), dyAdminFee)
 	t.Reserves[i] = dyAdminFee.Add(oldBalances[i], dx)
-	t.Info.Reserves[i], t.Info.Reserves[j] = t.Reserves[i].ToBig(), t.Reserves[j].ToBig()
+	t.Info.Reserves[i], t.Info.Reserves[j] = *t.Reserves[i], *t.Reserves[j]
 	return &dy, nil
 }
 
@@ -345,7 +345,7 @@ func (t *PoolSimulator) ExchangeUnderlying(i int, j int, dx *uint256.Int) (*uint
 		dyAdminFee.MulDivOverflow(dyAdminFee, Precision, rates[metaJ])
 		t.Reserves[metaJ] = x.Sub(x.Sub(oldBalances[metaJ], &dy), dyAdminFee)
 		t.Reserves[metaI] = dyAdminFee.Add(oldBalances[metaI], dx)
-		t.Info.Reserves[metaI], t.Info.Reserves[metaJ] = t.Reserves[metaI].ToBig(), t.Reserves[metaJ].ToBig()
+		t.Info.Reserves[metaI], t.Info.Reserves[metaJ] = *t.Reserves[metaI], *t.Reserves[metaJ]
 
 		if baseJ >= 0 {
 			bDy, err := t.basePool.RemoveLiquidityOneCoin(&dy, baseJ)

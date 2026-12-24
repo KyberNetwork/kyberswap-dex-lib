@@ -1,7 +1,6 @@
 package gmx
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -373,7 +372,7 @@ func TestPool_CalcAmountOut(t *testing.T) {
 			cloned := poolSim.CloneState()
 
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 				})
@@ -383,23 +382,25 @@ func TestPool_CalcAmountOut(t *testing.T) {
 
 			if err == nil {
 				assert.Equal(t, tc.expectedAmountOut, result.TokenAmountOut)
-				assert.Equal(t, tc.expectedFee, result.Fee)
+				assert.Equal(t, tc.expectedFee.Token, result.TokenAmountOut.Token)
+				fee := result.SwapInfo.(SwapInfo).Fee
+				assert.Equal(t, tc.expectedFee.Amount.String(), fee.Dec())
 				assert.Equal(t, tc.expectedGas, result.Gas)
 				go cloned.CloneState() // data race check
-				poolSim.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(pool.UpdateBalanceParams{
 					TokenAmountIn:  tc.tokenAmountIn,
 					TokenAmountOut: *result.TokenAmountOut,
-					Fee:            *result.Fee,
 					SwapInfo:       result.SwapInfo,
 				})
 			}
 
-			clonedResult, err := pool.DefaultCalcAmtOut(context.Background(), cloned, tc.tokenAmountIn, tc.tokenOut, nil)
+			clonedResult, err := testutil.LegacySim{IPoolSim: cloned}.CalcAmountOut(
+				pool.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
 			assert.Equal(t, tc.expectedErr, err)
 
 			if err == nil {
 				assert.Equal(t, result.TokenAmountOut.Amount, clonedResult.TokenAmountOut.Amount)
-				assert.Equal(t, result.Fee.Amount, clonedResult.Fee.Amount)
+				assert.Equal(t, result.SwapInfo, clonedResult.SwapInfo)
 			}
 		})
 	}
@@ -511,9 +512,12 @@ func TestPool_UpdateBalance(t *testing.T) {
 				},
 				SwapInfo: nil,
 			}
-			poolSim.UpdateBalance(params)
+			testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(params)
 
-			assert.Equal(t, tc.expectedUSDGAmounts, poolSim.vault.USDGAmounts)
+			assert.Len(t, poolSim.vault.USDGAmounts, len(tc.expectedUSDGAmounts))
+			for token, amount := range tc.expectedUSDGAmounts {
+				assert.Equal(t, amount.String(), poolSim.vault.USDGAmounts[token].String(), token)
+			}
 		})
 	}
 }

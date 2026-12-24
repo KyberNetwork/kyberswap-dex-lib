@@ -1,38 +1,36 @@
 package gmxglp
 
-import (
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
-	"math/big"
-)
+import "github.com/holiman/uint256"
 
-func (p *PoolSimulator) validateMaxUsdgExceed(token string, amount *big.Int) error {
+func (p *PoolSimulator) validateMaxUsdgExceed(token string, amount *uint256.Int) error {
 	currentUsdgAmount := p.vault.USDGAmounts[token]
-	newUsdgAmount := new(big.Int).Add(currentUsdgAmount, amount)
+	newUsdgAmount, overflow := new(uint256.Int).AddOverflow(currentUsdgAmount, amount)
 
 	maxUsdgAmount := p.vault.MaxUSDGAmounts[token]
 
-	if maxUsdgAmount.Cmp(bignumber.ZeroBI) == 0 {
+	if maxUsdgAmount.IsZero() {
 		return nil
 	}
 
-	if newUsdgAmount.Cmp(maxUsdgAmount) < 0 {
+	if !overflow && newUsdgAmount.Lt(maxUsdgAmount) {
 		return nil
 	}
 
 	return ErrVaultMaxUsdgExceeded
 }
 
-func (p *PoolSimulator) validateMinPoolAmount(token string, amount *big.Int) error {
+func (p *PoolSimulator) validateMinPoolAmount(token string, amount *uint256.Int) error {
 	currentPoolAmount := p.vault.PoolAmounts[token]
 
-	if currentPoolAmount.Cmp(amount) < 0 {
+	if currentPoolAmount.Lt(amount) {
 		return ErrVaultPoolAmountExceeded
 	}
 
-	newPoolAmount := new(big.Int).Sub(currentPoolAmount, amount)
+	var newPoolAmount uint256.Int
+	newPoolAmount.Sub(currentPoolAmount, amount)
 	reservedAmount := p.vault.ReservedAmounts[token]
 
-	if reservedAmount.Cmp(newPoolAmount) > 0 {
+	if reservedAmount.Gt(&newPoolAmount) {
 		return ErrVaultReserveExceedsPool
 	}
 

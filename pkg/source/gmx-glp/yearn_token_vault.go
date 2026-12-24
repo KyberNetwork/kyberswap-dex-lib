@@ -2,39 +2,40 @@ package gmxglp
 
 import (
 	"fmt"
-	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var (
-	MaxUint256             = bignumber.NewBig10("115792089237316195423570985008687907853269984665640564039457584007913129639935")
-	DegradationCoefficient = bignumber.TenPowInt(18)
-	MaxLoss                = big.NewInt(1)
+	MaxUint256             = big256.UMax
+	DegradationCoefficient = big256.TenPow(18)
+	MaxLoss                = big256.U1
 )
 
 type YearnStrategy struct {
-	TotalDebt            *big.Int `json:"TotalDebt"`
-	EstimatedTotalAssets *big.Int `json:"estimatedTotalAssets"`
+	TotalDebt            *uint256.Int `json:"TotalDebt"`
+	EstimatedTotalAssets *uint256.Int `json:"estimatedTotalAssets"`
 }
 
 func (y *YearnStrategy) Clone() *YearnStrategy {
 	return &YearnStrategy{
-		TotalDebt:            new(big.Int).Set(y.TotalDebt),
-		EstimatedTotalAssets: new(big.Int).Set(y.EstimatedTotalAssets),
+		TotalDebt:            new(uint256.Int).Set(y.TotalDebt),
+		EstimatedTotalAssets: new(uint256.Int).Set(y.EstimatedTotalAssets),
 	}
 }
 
 type YearnTokenVault struct {
 	Address                 string                    `json:"address"`
-	TotalSupply             *big.Int                  `json:"totalSupply"`
-	TotalAsset              *big.Int                  `json:"totalAsset"`
-	LastReport              *big.Int                  `json:"lastReport"`
-	LockedProfitDegradation *big.Int                  `json:"lockedProfitDegradation"`
-	LockedProfit            *big.Int                  `json:"lockedProfit"`
-	DepositLimit            *big.Int                  `json:"depositLimit"`
-	TotalIdle               *big.Int                  `json:"totalIdle"`
+	TotalSupply             *uint256.Int              `json:"totalSupply"`
+	TotalAsset              *uint256.Int              `json:"totalAsset"`
+	LastReport              *uint256.Int              `json:"lastReport"`
+	LockedProfitDegradation *uint256.Int              `json:"lockedProfitDegradation"`
+	LockedProfit            *uint256.Int              `json:"lockedProfit"`
+	DepositLimit            *uint256.Int              `json:"depositLimit"`
+	TotalIdle               *uint256.Int              `json:"totalIdle"`
 	YearnStrategyMap        map[string]*YearnStrategy `json:"yearnStrategyMap"`
 	WithdrawalQueue         []string                  `json:"withdrawalQueue"`
 }
@@ -58,37 +59,41 @@ func (y *YearnTokenVault) GetStrategy(address string) (IStrategy, error) {
 	return nil, fmt.Errorf("not found strategy %v", address)
 }
 
-func (y *YearnTokenVault) Deposit(amount *big.Int) (*big.Int, error) {
-	if new(big.Int).Add(y.TotalAsset, amount).Cmp(y.DepositLimit) > 0 {
+func (y *YearnTokenVault) Deposit(amount *uint256.Int) (*uint256.Int, error) {
+	total, overflow := new(uint256.Int).AddOverflow(y.TotalAsset, amount)
+	if overflow || total.Gt(y.DepositLimit) {
 		return nil, ErrYearnTokenVaultDepositNotRespected
 	}
-	if amount.Cmp(bignumber.ZeroBI) <= 0 {
+	if amount.IsZero() {
 		return nil, ErrYearnTokenVaultDepositNothing
+	}
+	if !y.TotalSupply.IsZero() && y.freeFund().IsZero() {
+		return nil, ErrSafeMathDivZero
 	}
 
 	return y.issueSharesForAmount(amount), nil
 }
 
-func (y *YearnTokenVault) Withdraw(maxShares *big.Int, yModified *YearnTokenVault) (*big.Int, error) {
-	shares := new(big.Int).Set(maxShares)
-	if shares.Cmp(bignumber.ZeroBI) <= 0 {
+func (y *YearnTokenVault) Withdraw(maxShares *uint256.Int, yModified *YearnTokenVault) (*uint256.Int, error) {
+	shares := new(uint256.Int).Set(maxShares)
+	if shares.IsZero() {
 		return nil, ErrYearnTokenVaultWithdrawNothing
 	}
 
 	value := y.shareValue(shares)
-	var vaultBalance *big.Int
+	var vaultBalance *uint256.Int
 	if yModified.TotalIdle != nil {
-		vaultBalance = new(big.Int).Set(yModified.TotalIdle)
+		vaultBalance = new(uint256.Int).Set(yModified.TotalIdle)
 	} else {
-		vaultBalance = new(big.Int).Set(y.TotalIdle)
+		vaultBalance = new(uint256.Int).Set(y.TotalIdle)
 	}
 
-	if value.Cmp(vaultBalance) > 0 {
+	if value.Gt(vaultBalance) {
 		for _, strategy := range y.WithdrawalQueue {
-			if value.Cmp(vaultBalance) <= 0 {
+			if !value.Gt(vaultBalance) {
 				break
 			}
-			amountNeeded := new(big.Int).Sub(value, vaultBalance)
+			amountNeeded := new(uint256.Int).Sub(value, vaultBalance)
 			var yStrategy *YearnStrategy
 			if s, ok := yModified.YearnStrategyMap[strategy]; ok {
 				yStrategy = s
@@ -99,10 +104,10 @@ func (y *YearnTokenVault) Withdraw(maxShares *big.Int, yModified *YearnTokenVaul
 				}
 				yModified.YearnStrategyMap[strategy] = yStrategy
 			}
-			if amountNeeded.Cmp(yStrategy.TotalDebt) < 0 {
-				amountNeeded = new(big.Int).Set(yStrategy.TotalDebt)
+			if amountNeeded.Lt(yStrategy.TotalDebt) {
+				amountNeeded = new(uint256.Int).Set(yStrategy.TotalDebt)
 			}
-			if amountNeeded.Cmp(bignumber.ZeroBI) == 0 {
+			if amountNeeded.IsZero() {
 				continue
 			}
 
@@ -114,58 +119,68 @@ func (y *YearnTokenVault) Withdraw(maxShares *big.Int, yModified *YearnTokenVaul
 			amountFreed, loss := withdrawalStrategy.Withdraw(amountNeeded)
 
 			// withdrawn: uint256 = self.token.balanceOf(self) - preBalance
-			withdrawn := new(big.Int).Set(amountFreed)
-			vaultBalance = new(big.Int).Add(vaultBalance, withdrawn)
+			withdrawn := new(uint256.Int).Set(amountFreed)
+			vaultBalance = new(uint256.Int).Add(vaultBalance, withdrawn)
 
-			if loss.Cmp(bignumber.ZeroBI) > 0 {
-				value = new(big.Int).Set(loss)
+			if !loss.IsZero() {
+				value = new(uint256.Int).Set(loss)
 			}
-			yStrategy.TotalDebt = new(big.Int).Sub(yStrategy.TotalDebt, withdrawn)
+			// the strategy frees at least TotalDebt: floor at 0, which caps nothing on the next withdraw either
+			totalDebt, underflow := new(uint256.Int).SubOverflow(yStrategy.TotalDebt, withdrawn)
+			if underflow {
+				totalDebt.Clear()
+			}
+			yStrategy.TotalDebt = totalDebt
 		}
 
-		yModified.TotalIdle = new(big.Int).Set(vaultBalance)
-		if value.Cmp(vaultBalance) > 0 {
-			value = new(big.Int).Set(vaultBalance)
+		yModified.TotalIdle = new(uint256.Int).Set(vaultBalance)
+		if value.Gt(vaultBalance) {
+			value = new(uint256.Int).Set(vaultBalance)
 		}
 	}
 
 	return value, nil
 }
 
-func (y *YearnTokenVault) issueSharesForAmount(amount *big.Int) *big.Int {
-	if y.TotalSupply.Cmp(bignumber.ZeroBI) > 0 {
-		return new(big.Int).Div(new(big.Int).Mul(amount, y.TotalSupply), y.freeFund())
+func (y *YearnTokenVault) issueSharesForAmount(amount *uint256.Int) *uint256.Int {
+	if !y.TotalSupply.IsZero() {
+		return big256.MulDivDown(new(uint256.Int), amount, y.TotalSupply, y.freeFund())
 	}
 
-	return new(big.Int).Set(amount)
+	return new(uint256.Int).Set(amount)
 }
 
-func (y *YearnTokenVault) freeFund() *big.Int {
-	lockedProfit := y.calculateLockedProfit()
-	return new(big.Int).Sub(y.TotalAsset, lockedProfit)
+func (y *YearnTokenVault) freeFund() *uint256.Int {
+	free, underflow := new(uint256.Int).SubOverflow(y.TotalAsset, y.calculateLockedProfit())
+	if underflow {
+		free.Clear()
+	}
+	return free
 }
 
-func (y *YearnTokenVault) calculateLockedProfit() *big.Int {
-	blockTimestamp := big.NewInt(time.Now().Unix())
-	lockedFundsRatio := new(big.Int).Mul(
-		new(big.Int).Sub(blockTimestamp, y.LastReport),
-		y.LockedProfitDegradation,
-	)
+func (y *YearnTokenVault) calculateLockedProfit() *uint256.Int {
+	blockTimestamp := uint256.NewInt(uint64(time.Now().Unix()))
+	var elapsed, lockedFundsRatio uint256.Int
+	_, beforeReport := elapsed.SubOverflow(blockTimestamp, y.LastReport)
+	if beforeReport { // local clock behind the report: the locked part grows, rounded up
+		lockedFundsRatio.Mul(elapsed.Neg(&elapsed), y.LockedProfitDegradation)
+		extra := big256.MulDivUp(new(uint256.Int), &lockedFundsRatio, y.LockedProfit, DegradationCoefficient)
+		return extra.Add(y.LockedProfit, extra)
+	}
+	lockedFundsRatio.Mul(&elapsed, y.LockedProfitDegradation)
 
-	if lockedFundsRatio.Cmp(DegradationCoefficient) < 0 {
-		return new(big.Int).Sub(
-			y.LockedProfit,
-			new(big.Int).Div(new(big.Int).Mul(lockedFundsRatio, y.LockedProfit), DegradationCoefficient),
-		)
+	if lockedFundsRatio.Lt(DegradationCoefficient) {
+		released := big256.MulDivDown(new(uint256.Int), &lockedFundsRatio, y.LockedProfit, DegradationCoefficient)
+		return released.Sub(y.LockedProfit, released)
 	}
 
-	return big.NewInt(0)
+	return new(uint256.Int)
 }
 
-func (y *YearnTokenVault) shareValue(shares *big.Int) *big.Int {
-	if y.TotalSupply.Cmp(bignumber.ZeroBI) == 0 {
+func (y *YearnTokenVault) shareValue(shares *uint256.Int) *uint256.Int {
+	if y.TotalSupply.IsZero() {
 		return shares
 	}
 
-	return new(big.Int).Div(new(big.Int).Mul(shares, y.freeFund()), y.TotalSupply)
+	return big256.MulDivDown(new(uint256.Int), shares, y.freeFund(), y.TotalSupply)
 }

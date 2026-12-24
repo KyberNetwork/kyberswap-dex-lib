@@ -1,10 +1,10 @@
 package fxdx
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type PancakePair struct {
-	Reserves      []*big.Int `json:"reserves"`
-	TimestampLast uint32     `json:"timestampLast"`
+	Reserves      []*uint256.Int `json:"reserves"`
+	TimestampLast uint32         `json:"timestampLast"`
 }
 
 func NewPancakePair() *PancakePair {
@@ -15,6 +15,6 @@ const (
 	pancakePairMethodGetReserves = "getReserves"
 )
 
-func (p *PancakePair) GetReserves() (*big.Int, *big.Int, uint32) {
+func (p *PancakePair) GetReserves() (*uint256.Int, *uint256.Int, uint32) {
 	return p.Reserves[0], p.Reserves[1], p.TimestampLast
 }

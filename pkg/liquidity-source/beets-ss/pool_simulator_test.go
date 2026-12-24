@@ -5,6 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -25,13 +30,11 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "Swap from wS to stS successfully",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
-						Address:  Beets_Staked_Sonic_Address,
-						Tokens:   []string{Beets_Staked_Sonic_Address, strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDSonic])},
-						Reserves: []*big.Int{bignumber.NewBig(defaultReserve), bignumber.NewBig(defaultReserve)},
-					},
-				},
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
+					Address:  Beets_Staked_Sonic_Address,
+					Tokens:   []string{Beets_Staked_Sonic_Address, strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDSonic])},
+					Reserves: []uint256.Int{*big256.New(defaultReserve), *big256.New(defaultReserve)},
+				}},
 				totalSupply: bignumber.NewUint256("55239936004195121896978015"),
 				totalAssets: bignumber.NewUint256("55319744731539794782367353"),
 			},
@@ -46,13 +49,11 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "Swap from wS to stS with zero assets",
 			poolSimulator: PoolSimulator{
-				Pool: poolpkg.Pool{
-					Info: poolpkg.PoolInfo{
-						Address:  Beets_Staked_Sonic_Address,
-						Tokens:   []string{Beets_Staked_Sonic_Address, strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDSonic])},
-						Reserves: []*big.Int{bignumber.NewBig(defaultReserve), bignumber.NewBig(defaultReserve)},
-					},
-				},
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
+					Address:  Beets_Staked_Sonic_Address,
+					Tokens:   []string{Beets_Staked_Sonic_Address, strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDSonic])},
+					Reserves: []uint256.Int{*big256.New(defaultReserve), *big256.New(defaultReserve)},
+				}},
 				totalSupply: bignumber.NewUint256("0"),
 				totalAssets: bignumber.NewUint256("0"),
 			},
@@ -71,7 +72,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			assert.Equal(t, tc.poolSimulator.CanSwapFrom(tc.tokenAmountIn.Token), []string{Beets_Staked_Sonic_Address})
 			assert.Equal(t, tc.poolSimulator.CanSwapFrom(tc.tokenOut), []string{})
 
-			result, err := tc.poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 				TokenAmountIn: tc.tokenAmountIn,
 				TokenOut:      tc.tokenOut,
 				Limit:         nil,

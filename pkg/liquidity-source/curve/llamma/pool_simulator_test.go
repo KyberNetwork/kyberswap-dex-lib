@@ -225,7 +225,7 @@ func TestStatefullCalcAmountOut(t *testing.T) {
 				tokenIn, tokenOut = tokenOut, tokenIn
 			}
 
-			got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(tc.amountIn)},
 				TokenOut:      tokenOut,
 			})
@@ -237,7 +237,7 @@ func TestStatefullCalcAmountOut(t *testing.T) {
 					tc.expectedAmountOut == got.TokenAmountOut.Amount.String(),
 					"expected: %s, got: %s", tc.expectedAmountOut, got.TokenAmountOut.Amount.String())
 
-				sim.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
 					TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(tc.amountIn)},
 					TokenAmountOut: *got.TokenAmountOut,
 					SwapInfo:       got.SwapInfo,
@@ -916,7 +916,7 @@ func TestCalcAmountIn(t *testing.T) {
 				inIdx, outIdx = outIdx, inIdx
 			}
 
-			got, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: sim.GetTokens()[outIdx], Amount: bignumber.NewBig(tc.amountOut)},
 				TokenIn:        sim.GetTokens()[inIdx],
 			})
@@ -1686,7 +1686,7 @@ func TestCalcAmountOut(t *testing.T) {
 				inIdx, outIdx = outIdx, inIdx
 			}
 
-			got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: sim.GetTokens()[inIdx], Amount: bignumber.NewBig(tc.amountIn)},
 				TokenOut:      sim.GetTokens()[outIdx],
 			})
@@ -1717,7 +1717,7 @@ func TestCloneState(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, p, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xf939e0a03fb07f59a73314e73794be0e57ac1b4e",
 			Amount: new(big.Int).Mul(big.NewInt(1000), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)),

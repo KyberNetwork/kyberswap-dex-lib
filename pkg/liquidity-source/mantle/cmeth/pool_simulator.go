@@ -1,20 +1,19 @@
 package cmeth
 
 import (
-	"math/big"
 	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	tokenDecimals map[string]uint8
 
 	isTellerPaused  bool
@@ -42,23 +41,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	tokenDecimals := make(map[string]uint8)
-	tokens := make([]string, 0, len(entityPool.Tokens))
-	reserves := make([]*big.Int, 0, len(entityPool.Reserves))
-	for i, token := range entityPool.Tokens {
+	for _, token := range entityPool.Tokens {
 		tokenDecimals[token.Address] = token.Decimals
-		tokens = append(tokens, token.Address)
-		reserves = append(reserves, bignumber.NewBig(entityPool.Reserves[i]))
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:           sim,
 		tokenDecimals: tokenDecimals,
 
 		isTellerPaused:  extra.IsTellerPaused,
@@ -73,22 +67,21 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	tokenIn, amountIn := params.TokenAmountIn.Token, uint256.MustFromBig(params.TokenAmountIn.Amount)
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	tokenIn, amountIn := params.TokenAmountIn.Token, params.TokenAmountIn.Amount
 
 	asset, err := p.beforeDeposit(tokenIn)
 	if err != nil {
 		return nil, err
 	}
 
-	shares, err := p.erc20Deposit(tokenIn, amountIn, big256.U0, asset)
+	shares, err := p.erc20Deposit(tokenIn, &amountIn, big256.U0, asset)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: shares.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenIn, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *shares},
 		Gas:            p.gas.Deposit,
 	}, nil
 }
@@ -137,12 +130,12 @@ func (p *PoolSimulator) getRateInQuoteSafe(quote string) (rateInQuote *uint256.I
 	}
 
 	if strings.EqualFold(quote, p.base) {
-		return uint256.MustFromBig(p.accountantState.ExchangeRate), nil
+		return p.accountantState.ExchangeRate.Clone(), nil
 	}
 
 	data := p.rateProviders[quote]
 	quoteDecimals := p.tokenDecimals[quote]
-	exchangeRateInQuoteDecimals := p.changeDecimals(uint256.MustFromBig(p.accountantState.ExchangeRate), p.decimals, quoteDecimals)
+	exchangeRateInQuoteDecimals := p.changeDecimals(p.accountantState.ExchangeRate.Clone(), p.decimals, quoteDecimals)
 	if !data.IsPeggedToBase {
 		return nil, ErrTellerAssetNotSupported
 	}
@@ -160,7 +153,9 @@ func (p *PoolSimulator) changeDecimals(amount *uint256.Int, fromDecimals, toDeci
 	return amount.Div(amount, big256.TenPow(fromDecimals-toDecimals))
 }
 
-func (p *PoolSimulator) UpdateBalance(_ pool.UpdateBalanceParams) {}
+func (p *PoolSimulator) UpdateState(pool.UpdateStateParams) {}
+
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	return PoolMeta{

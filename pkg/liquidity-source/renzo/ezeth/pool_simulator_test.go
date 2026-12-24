@@ -1,8 +1,12 @@
 package ezeth
 
 import (
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -43,7 +47,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			TokenOut: "0xbf5495efe5db9ce00f80364c8b423567e58d2110",
 		}
 
-		result, err := poolSimulator.CalcAmountOut(params)
+		result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(params)
 
 		require.NoError(t, err)
 		assert.Equal(t, bignumber.NewBig("944981911348085675"), result.TokenAmountOut.Amount)
@@ -60,7 +64,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			TokenOut: "0xbf5495efe5db9ce00f80364c8b423567e58d2110",
 		}
 
-		result, err := poolSimulator.CalcAmountOut(params)
+		result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(params)
 
 		require.NoError(t, err)
 		assert.Equal(t, bignumber.NewBig("944981911348085675"), result.TokenAmountOut.Amount)
@@ -72,10 +76,10 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 	t.Run("deposit adds the collateral value to totalTVL and the minted ezETH to totalSupply", func(t *testing.T) {
 		poolSimulator := initPoolSim()
-		tvlBefore := new(big.Int).Set(poolSimulator.totalTVL)
-		supplyBefore := new(big.Int).Set(poolSimulator.totalSupply)
+		tvlBefore := poolSimulator.totalTVL.Clone()
+		supplyBefore := poolSimulator.totalSupply.Clone()
 
-		result, err := poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
 				Amount: bignumber.NewBig("1000000000000000000"),
@@ -84,25 +88,25 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		poolSimulator.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: poolSimulator}.UpdateBalance(poolpkg.UpdateBalanceParams{
 			TokenAmountIn:  poolpkg.TokenAmount{Token: "0xae7ab96520de3a18e5e111b5eaab095312d7fe84", Amount: bignumber.NewBig("1000000000000000000")},
 			TokenAmountOut: *result.TokenAmountOut,
 			SwapInfo:       result.SwapInfo,
 		})
 
-		assert.Equal(t, new(big.Int).Add(tvlBefore, bignumber.NewBig("1000000000000000000")), poolSimulator.totalTVL)
-		assert.Equal(t, new(big.Int).Add(supplyBefore, result.TokenAmountOut.Amount), poolSimulator.totalSupply)
+		assert.Equal(t, new(uint256.Int).Add(tvlBefore, big256.TenPow(18)), poolSimulator.totalTVL)
+		assert.Equal(t, new(uint256.Int).Add(supplyBefore, uint256.MustFromBig(result.TokenAmountOut.Amount)), poolSimulator.totalSupply)
 	})
 
 	t.Run("CloneState is isolated from later UpdateBalance calls", func(t *testing.T) {
 		poolSimulator := initPoolSim()
-		tvlBefore := new(big.Int).Set(poolSimulator.totalTVL)
-		supplyBefore := new(big.Int).Set(poolSimulator.totalSupply)
+		tvlBefore := poolSimulator.totalTVL.Clone()
+		supplyBefore := poolSimulator.totalSupply.Clone()
 
 		cloned := poolSimulator.CloneState().(*PoolSimulator)
-		cloned.UpdateBalance(poolpkg.UpdateBalanceParams{
-			TokenAmountOut: poolpkg.TokenAmount{Amount: bignumber.NewBig("1000")},
-			SwapInfo:       SwapInfo{TVLAdded: bignumber.NewBig("2000")},
+		cloned.UpdateState(poolpkg.UpdateStateParams{
+			TokenAmountOut: poolpkg.TokenAmt{Amount: *big256.New("1000")},
+			SwapInfo:       SwapInfo{TVLAdded: big256.New("2000")},
 		})
 
 		assert.Equal(t, tvlBefore, poolSimulator.totalTVL)

@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
@@ -52,38 +51,38 @@ type PolicyState struct {
 var policyClockSec = func() uint64 { return uint64(time.Now().Unix()) + policyAgeMarginSec }
 
 type policyConfig struct {
-	BaseFee     *big.Int `abi:"base_fee"`
-	Capture     *big.Int `abi:"capture"`
-	FallbackFee *big.Int `abi:"fallback_fee"`
-	RelaxTime   *big.Int `abi:"relax_time"`
-	FastHL      *big.Int `abi:"fast_half_life"`
-	SlowHL      *big.Int `abi:"slow_half_life"`
-	TrendGate   *big.Int `abi:"trend_gate"`
-	StepCap     *big.Int `abi:"step_cap"`
-	ReportLife  *big.Int `abi:"report_lifetime"`
+	BaseFee     *uint256.Int `abi:"base_fee"`
+	Capture     *uint256.Int `abi:"capture"`
+	FallbackFee *uint256.Int `abi:"fallback_fee"`
+	RelaxTime   *uint256.Int `abi:"relax_time"`
+	FastHL      *uint256.Int `abi:"fast_half_life"`
+	SlowHL      *uint256.Int `abi:"slow_half_life"`
+	TrendGate   *uint256.Int `abi:"trend_gate"`
+	StepCap     *uint256.Int `abi:"step_cap"`
+	ReportLife  *uint256.Int `abi:"report_lifetime"`
 }
 
 type policyReport struct {
-	AssetPrice    *big.Int `abi:"asset_price"`
-	ObservationUs *big.Int `abi:"observation_us"`
+	AssetPrice    *uint256.Int `abi:"asset_price"`
+	ObservationUs *uint256.Int `abi:"observation_us"`
 }
 
 // policyBankReport is get_report() of a bank policy: coin1 in USD, coin1 in coin0 at the current
 // crvUSD rate (0 when absent, killed or the rate is out of bounds), and the observation time.
 type policyBankReport struct {
-	AssetPrice    *big.Int `abi:"asset_price"`
-	Coin0Price    *big.Int `abi:"coin0_price"`
-	ObservationUs *big.Int `abi:"observation_us"`
+	AssetPrice    *uint256.Int `abi:"asset_price"`
+	Coin0Price    *uint256.Int `abi:"coin0_price"`
+	ObservationUs *uint256.Int `abi:"observation_us"`
 }
 
 type policySnapshot struct {
-	LastUpdateTs *big.Int    `abi:"last_update_ts"`
-	FastEma      *big.Int    `abi:"fast_ema"`
-	SlowEma      *big.Int    `abi:"slow_ema"`
-	PriceScale   *big.Int    `abi:"price_scale"`
-	Xp           [2]*big.Int `abi:"xp"`
-	D            *big.Int    `abi:"D"`
-	LastPrices   *big.Int    `abi:"last_prices"`
+	LastUpdateTs *uint256.Int    `abi:"last_update_ts"`
+	FastEma      *uint256.Int    `abi:"fast_ema"`
+	SlowEma      *uint256.Int    `abi:"slow_ema"`
+	PriceScale   *uint256.Int    `abi:"price_scale"`
+	Xp           [2]*uint256.Int `abi:"xp"`
+	D            *uint256.Int    `abi:"D"`
+	LastPrices   *uint256.Int    `abi:"last_prices"`
 }
 
 // YBTwocryptoPolicy (verified): get_fee returns 0, so the pool keeps its native fee. The only
@@ -122,7 +121,7 @@ func FetchPolicy(
 		rep    policyReport
 		bank   policyBankReport
 		snap   policySnapshot
-		cached *big.Int
+		cached *uint256.Int
 		killed bool
 	)
 	var fetchErr error
@@ -171,7 +170,7 @@ func FetchPolicy(
 		if killed {
 			return nil, nil
 		}
-		fee = number.SetFromBig(cfg.FallbackFee)
+		fee = cfg.FallbackFee
 	}
 	if _, warned := warnedPolicies.LoadOrStore(policy, struct{}{}); !warned {
 		logger.WithFields(logger.Fields{"policy": hexutil.Encode(policy[:]), "error": fetchErr,
@@ -188,12 +187,12 @@ func FetchPolicy(
 // cannot lower the fallback fee.
 func configSane(cfg *policyConfig) bool {
 	return cfg.BaseFee != nil && cfg.FallbackFee != nil && cfg.Capture != nil && cfg.RelaxTime != nil &&
-		cfg.BaseFee.Cmp(cfg.FallbackFee) <= 0 && cfg.FallbackFee.Cmp(policyFeeCap.ToBig()) <= 0 &&
-		cfg.FallbackFee.Sign() > 0 && cfg.Capture.Cmp(big.NewInt(1e18)) <= 0 &&
-		cfg.RelaxTime.Sign() > 0 && cfg.RelaxTime.Cmp(big.NewInt(3600)) <= 0
+		cfg.BaseFee.Cmp(cfg.FallbackFee) <= 0 && cfg.FallbackFee.Cmp(policyFeeCap) <= 0 &&
+		!cfg.FallbackFee.IsZero() && !cfg.Capture.Gt(U_1e18) &&
+		!cfg.RelaxTime.IsZero() && cfg.RelaxTime.CmpUint64(3600) <= 0
 }
 
-func buildPolicyState(cfg *policyConfig, rep *policyReport, snap *policySnapshot, cached *big.Int,
+func buildPolicyState(cfg *policyConfig, rep *policyReport, snap *policySnapshot, cached *uint256.Int,
 	killed bool) (*PolicyState, error) {
 	if cfg.BaseFee == nil || cfg.Capture == nil || cfg.FallbackFee == nil || cfg.RelaxTime == nil ||
 		rep.AssetPrice == nil || rep.ObservationUs == nil || snap.D == nil || snap.PriceScale == nil ||
@@ -205,18 +204,18 @@ func buildPolicyState(cfg *policyConfig, rep *policyReport, snap *policySnapshot
 	}
 
 	state := &PolicyState{
-		BaseFee:      number.SetFromBig(cfg.BaseFee),
-		Capture:      number.SetFromBig(cfg.Capture),
-		FallbackFee:  number.SetFromBig(cfg.FallbackFee),
+		BaseFee:      cfg.BaseFee,
+		Capture:      cfg.Capture,
+		FallbackFee:  cfg.FallbackFee,
 		RelaxTime:    cfg.RelaxTime.Uint64(),
-		ReportPrice:  number.SetFromBig(rep.AssetPrice),
+		ReportPrice:  rep.AssetPrice,
 		ReportObsUs:  rep.ObservationUs.Uint64(),
-		CachedA:      number.SetFromBig(cached),
-		SnapD:        number.SetFromBig(snap.D),
-		SnapPriceScl: number.SetFromBig(snap.PriceScale),
+		CachedA:      cached,
+		SnapD:        snap.D,
+		SnapPriceScl: snap.PriceScale,
 	}
 	for i := range NumTokens {
-		state.SnapXp[i].SetFromBig(snap.Xp[i])
+		state.SnapXp[i].Set(snap.Xp[i])
 	}
 	return state, nil
 }

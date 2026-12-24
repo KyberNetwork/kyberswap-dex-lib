@@ -1,20 +1,23 @@
 package ezeth
 
 import (
-	"math/big"
 	"time"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused bool
 
@@ -25,23 +28,23 @@ type PoolSimulator struct {
 	collateralTokenIndex map[string]int
 
 	// RestakeManager.calculateTVLs
-	operatorDelegatorTokenTVLs [][]*big.Int
-	operatorDelegatorTVLs      []*big.Int
-	totalTVL                   *big.Int
+	operatorDelegatorTokenTVLs [][]*uint256.Int
+	operatorDelegatorTVLs      []*uint256.Int
+	totalTVL                   *uint256.Int
 
 	// RestakeManager.chooseOperatorDelegatorForDeposit
-	operatorDelegatorAllocations []*big.Int
+	operatorDelegatorAllocations []*uint256.Int
 
 	// OperatorDelegator.tokenStrategyMapping
 	tokenStrategyMapping []map[string]bool
 
 	// ezETH.totalSupply
-	totalSupply *big.Int
+	totalSupply *uint256.Int
 
 	// renzoOracle.tokenOracleLookup
 	tokenOracleLookup map[string]Oracle
 
-	collateralTokenTvlLimits map[string]*big.Int
+	collateralTokenTvlLimits map[string]*uint256.Int
 
 	// quoteAt is the indexing clock (snapshot time); 0 means the wall clock.
 	quoteAt int64
@@ -64,15 +67,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                          sim,
 		paused:                       extra.Paused,
 		strategyManagerPaused:        extra.StrategyManagerPaused,
 		collateralTokenIndex:         extra.CollateralTokenIndex,
@@ -95,7 +97,7 @@ func (s *PoolSimulator) now() int64 {
 	return time.Now().Unix()
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.paused {
 		return nil, ErrPoolPaused
 	}
@@ -106,25 +108,25 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	var (
-		amountOut *big.Int
-		tvlAdded  *big.Int
+		amountOut *uint256.Int
+		tvlAdded  *uint256.Int
 		err       error
 	)
 
+	amountIn := param.TokenAmountIn.Amount
 	if param.TokenAmountIn.Token == WETH {
-		tvlAdded = param.TokenAmountIn.Amount
+		tvlAdded = &amountIn
 		amountOut, err = s.depositETH(tvlAdded)
 	} else {
-		amountOut, tvlAdded, err = s.deposit(param.TokenAmountIn.Token, param.TokenAmountIn.Amount)
+		amountOut, tvlAdded, err = s.deposit(param.TokenAmountIn.Token, &amountIn)
 	}
 
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: *amountOut},
 		SwapInfo:       SwapInfo{TVLAdded: tvlAdded},
 	}, nil
 }
@@ -153,20 +155,20 @@ func (s *PoolSimulator) CanSwapFrom(address string) []string {
 	return []string{s.Info.Tokens[0]}
 }
 
-func (s *PoolSimulator) UpdateBalance(param pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(param pool.UpdateStateParams) {
 	info, ok := param.SwapInfo.(SwapInfo)
 	if !ok {
 		return
 	}
 
 	s.totalTVL.Add(s.totalTVL, info.TVLAdded)
-	s.totalSupply.Add(s.totalSupply, param.TokenAmountOut.Amount)
+	s.totalSupply.Add(s.totalSupply, &param.TokenAmountOut.Amount)
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.totalTVL = new(big.Int).Set(s.totalTVL)
-	cloned.totalSupply = new(big.Int).Set(s.totalSupply)
+	cloned.totalTVL = new(uint256.Int).Set(s.totalTVL)
+	cloned.totalSupply = new(uint256.Int).Set(s.totalSupply)
 	return &cloned
 }
 
@@ -186,12 +188,12 @@ func (s *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, chainId valueobj
 	return valueobject.IsWrappedNative(tokenOut, chainId)
 }
 
-func (s *PoolSimulator) depositETH(amountIn *big.Int) (*big.Int, error) {
+func (s *PoolSimulator) depositETH(amountIn *uint256.Int) (*uint256.Int, error) {
 	return s.calculateMintAmount(s.totalTVL, amountIn, s.totalSupply)
 }
 
 // deposit returns the ezETH minted and the collateral value added to totalTVL.
-func (s *PoolSimulator) deposit(collateralToken string, amount *big.Int) (*big.Int, *big.Int, error) {
+func (s *PoolSimulator) deposit(collateralToken string, amount *uint256.Int) (*uint256.Int, *uint256.Int, error) {
 	tokenIndex, ok := s.collateralTokenIndex[collateralToken]
 	if !ok {
 		return nil, nil, ErrInvalidCollateral
@@ -202,10 +204,10 @@ func (s *PoolSimulator) deposit(collateralToken string, amount *big.Int) (*big.I
 		return nil, nil, err
 	}
 
-	if s.collateralTokenTvlLimits[collateralToken].Sign() != 0 {
+	if !s.collateralTokenTvlLimits[collateralToken].IsZero() {
 		odLength := len(s.operatorDelegatorTVLs)
 
-		var currentTokenTVL big.Int
+		var currentTokenTVL uint256.Int
 		for i := range odLength {
 			currentTokenTVL.Add(&currentTokenTVL, s.operatorDelegatorTokenTVLs[i][tokenIndex])
 		}
@@ -233,19 +235,20 @@ func (s *PoolSimulator) deposit(collateralToken string, amount *big.Int) (*big.I
 
 // calculateMintAmount: renzoOracle.calculateMintAmount
 func (s *PoolSimulator) calculateMintAmount(
-	currentValueInProtocol *big.Int,
-	newValueAdded *big.Int,
-	existingEzETHSupply *big.Int,
-) (*big.Int, error) {
-	if currentValueInProtocol.Sign() == 0 || existingEzETHSupply.Sign() == 0 {
+	currentValueInProtocol *uint256.Int,
+	newValueAdded *uint256.Int,
+	existingEzETHSupply *uint256.Int,
+) (*uint256.Int, error) {
+	if currentValueInProtocol.IsZero() || existingEzETHSupply.IsZero() {
 		return newValueAdded, nil
 	}
 
-	var mintAmount big.Int
-	mintAmount.Mul(existingEzETHSupply, newValueAdded)
-	mintAmount.Div(&mintAmount, currentValueInProtocol)
+	var mintAmount uint256.Int
+	if _, overflow := mintAmount.MulDivOverflow(existingEzETHSupply, newValueAdded, currentValueInProtocol); overflow {
+		return nil, number.ErrOverflow
+	}
 
-	if mintAmount.Sign() == 0 {
+	if mintAmount.IsZero() {
 		return nil, ErrInvalidTokenAmount
 	}
 
@@ -255,8 +258,8 @@ func (s *PoolSimulator) calculateMintAmount(
 // lookupTokenValue: renzoOracle.lookupTokenValue
 func (s *PoolSimulator) lookupTokenValue(
 	token string,
-	value *big.Int,
-) (*big.Int, error) {
+	value *uint256.Int,
+) (*uint256.Int, error) {
 	oracle, ok := s.tokenOracleLookup[token]
 	if !ok {
 		return nil, ErrOracleNotFound
@@ -264,7 +267,7 @@ func (s *PoolSimulator) lookupTokenValue(
 
 	price, timestamp := oracle.LatestRoundData()
 
-	if timestamp.Int64() < s.now()-MAX_TIME_WINDOW {
+	if int64(timestamp.Uint64()) < s.now()-MAX_TIME_WINDOW {
 		return nil, ErrOracleExpired
 	}
 
@@ -272,14 +275,15 @@ func (s *PoolSimulator) lookupTokenValue(
 		return nil, ErrInvalidOraclePrice
 	}
 
-	var result big.Int
-	result.Mul(value, price)
-	result.Div(&result, SCALE_FACTOR)
+	var result uint256.Int
+	if _, overflow := result.MulDivOverflow(value, (*uint256.Int)(price), SCALE_FACTOR); overflow {
+		return nil, number.ErrOverflow
+	}
 
 	return &result, nil
 }
 
-func (s *PoolSimulator) checkAbleToDeposit(collateralToken string, amount *big.Int) error {
+func (s *PoolSimulator) checkAbleToDeposit(collateralToken string, amount *uint256.Int) error {
 	if s.strategyManagerPaused {
 		return ErrStrategyManagerPaused
 	}
@@ -297,7 +301,7 @@ func (s *PoolSimulator) checkAbleToDeposit(collateralToken string, amount *big.I
 	if _, exist := tokenStrategyMapping[collateralToken]; !exist {
 		return ErrRevertInvalidZeroInput
 	}
-	if amount.Sign() == 0 {
+	if amount.IsZero() {
 		return ErrRevertInvalidZeroInput
 	}
 
@@ -314,18 +318,17 @@ func (s *PoolSimulator) chooseOperatorDelegatorForDeposit() (int, error) {
 		return 0, nil
 	}
 
-	var operatorDelegatorAllocationValue big.Int
+	var operatorDelegatorAllocationValue uint256.Int
 	for i := 0; i < len(s.operatorDelegatorTVLs); i++ {
-		operatorDelegatorAllocationValue.Mul(
+		if _, overflow := operatorDelegatorAllocationValue.MulDivOverflow(
 			s.operatorDelegatorAllocations[i],
 			s.totalTVL,
-		)
-		operatorDelegatorAllocationValue.Div(
-			&operatorDelegatorAllocationValue,
-			bignumber.BasisPoint,
-		)
+			big256.UBasisPoint,
+		); overflow {
+			return 0, number.ErrOverflow
+		}
 
-		if s.operatorDelegatorTVLs[i].Cmp(&operatorDelegatorAllocationValue) < 0 {
+		if s.operatorDelegatorTVLs[i].Lt(&operatorDelegatorAllocationValue) {
 			return i, nil
 		}
 	}

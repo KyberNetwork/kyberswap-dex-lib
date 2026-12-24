@@ -1,31 +1,32 @@
 package swapbasedperp
 
 import (
-	"math/big"
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type VaultPriceFeed struct {
-	BNB                        string   `json:"bnb"`
-	BTC                        string   `json:"btc"`
-	ETH                        string   `json:"eth"`
-	FavorPrimaryPrice          bool     `json:"favorPrimaryPrice"`
-	IsAmmEnabled               bool     `json:"isAmmEnabled"`
-	IsSecondaryPriceEnabled    bool     `json:"isSecondaryPriceEnabled"`
-	MaxStrictPriceDeviation    *big.Int `json:"maxStrictPriceDeviation"`
-	PriceSampleSpace           *big.Int `json:"priceSampleSpace"`
-	SpreadThresholdBasisPoints *big.Int `json:"spreadThresholdBasisPoints"`
-	UseV2Pricing               bool     `json:"useV2Pricing"`
+	BNB                        string       `json:"bnb"`
+	BTC                        string       `json:"btc"`
+	ETH                        string       `json:"eth"`
+	FavorPrimaryPrice          bool         `json:"favorPrimaryPrice"`
+	IsAmmEnabled               bool         `json:"isAmmEnabled"`
+	IsSecondaryPriceEnabled    bool         `json:"isSecondaryPriceEnabled"`
+	MaxStrictPriceDeviation    *uint256.Int `json:"maxStrictPriceDeviation"`
+	PriceSampleSpace           *uint256.Int `json:"priceSampleSpace"`
+	SpreadThresholdBasisPoints *uint256.Int `json:"spreadThresholdBasisPoints"`
+	UseV2Pricing               bool         `json:"useV2Pricing"`
 
-	PriceDecimals         map[string]*big.Int `json:"priceDecimals"`
-	SpreadBasisPoints     map[string]*big.Int `json:"spreadBasisPoints"`
-	AdjustmentBasisPoints map[string]*big.Int `json:"adjustmentBasisPoints"`
-	StrictStableTokens    map[string]bool     `json:"strictStableTokens"`
-	IsAdjustmentAdditive  map[string]bool     `json:"isAdjustmentAdditive"`
+	PriceDecimals         map[string]*uint256.Int `json:"priceDecimals"`
+	SpreadBasisPoints     map[string]*uint256.Int `json:"spreadBasisPoints"`
+	AdjustmentBasisPoints map[string]*uint256.Int `json:"adjustmentBasisPoints"`
+	StrictStableTokens    map[string]bool         `json:"strictStableTokens"`
+	IsAdjustmentAdditive  map[string]bool         `json:"isAdjustmentAdditive"`
 
 	BNBBUSDAddress common.Address `json:"-"`
 	BNBBUSD        *PancakePair   `json:"bnbBusd,omitempty"`
@@ -49,9 +50,9 @@ type VaultPriceFeed struct {
 
 func NewVaultPriceFeed() *VaultPriceFeed {
 	return &VaultPriceFeed{
-		PriceDecimals:         make(map[string]*big.Int),
-		SpreadBasisPoints:     make(map[string]*big.Int),
-		AdjustmentBasisPoints: make(map[string]*big.Int),
+		PriceDecimals:         make(map[string]*uint256.Int),
+		SpreadBasisPoints:     make(map[string]*uint256.Int),
+		AdjustmentBasisPoints: make(map[string]*uint256.Int),
 		StrictStableTokens:    make(map[string]bool),
 		IsAdjustmentAdditive:  make(map[string]bool),
 		PriceFeedsAddresses:   make(map[string]common.Address),
@@ -77,27 +78,27 @@ const (
 
 func (pf *VaultPriceFeed) UnmarshalJSON(bytes []byte) error {
 	var priceFeed struct {
-		BNB                        string                `json:"bnb"`
-		BTC                        string                `json:"btc"`
-		ETH                        string                `json:"eth"`
-		FavorPrimaryPrice          bool                  `json:"favorPrimaryPrice"`
-		IsAmmEnabled               bool                  `json:"isAmmEnabled"`
-		IsSecondaryPriceEnabled    bool                  `json:"isSecondaryPriceEnabled"`
-		MaxStrictPriceDeviation    *big.Int              `json:"maxStrictPriceDeviation"`
-		PriceSampleSpace           *big.Int              `json:"priceSampleSpace"`
-		SpreadThresholdBasisPoints *big.Int              `json:"spreadThresholdBasisPoints"`
-		UseV2Pricing               bool                  `json:"useV2Pricing"`
-		PriceDecimals              map[string]*big.Int   `json:"priceDecimals"`
-		SpreadBasisPoints          map[string]*big.Int   `json:"spreadBasisPoints"`
-		AdjustmentBasisPoints      map[string]*big.Int   `json:"adjustmentBasisPoints"`
-		StrictStableTokens         map[string]bool       `json:"strictStableTokens"`
-		IsAdjustmentAdditive       map[string]bool       `json:"isAdjustmentAdditive"`
-		BNBBUSD                    *PancakePair          `json:"bnbBusd,omitempty"`
-		BTCBNB                     *PancakePair          `json:"btcBnb,omitempty"`
-		ETHBNB                     *PancakePair          `json:"ethBnb,omitempty"`
-		ChainlinkFlags             *ChainlinkFlags       `json:"chainlinkFlags,omitempty"`
-		SecondaryPriceFeedVersion  int                   `json:"secondaryPriceFeedVersion"`
-		PriceFeeds                 map[string]*PriceFeed `json:"priceFeeds"`
+		BNB                        string                  `json:"bnb"`
+		BTC                        string                  `json:"btc"`
+		ETH                        string                  `json:"eth"`
+		FavorPrimaryPrice          bool                    `json:"favorPrimaryPrice"`
+		IsAmmEnabled               bool                    `json:"isAmmEnabled"`
+		IsSecondaryPriceEnabled    bool                    `json:"isSecondaryPriceEnabled"`
+		MaxStrictPriceDeviation    *uint256.Int            `json:"maxStrictPriceDeviation"`
+		PriceSampleSpace           *uint256.Int            `json:"priceSampleSpace"`
+		SpreadThresholdBasisPoints *uint256.Int            `json:"spreadThresholdBasisPoints"`
+		UseV2Pricing               bool                    `json:"useV2Pricing"`
+		PriceDecimals              map[string]*uint256.Int `json:"priceDecimals"`
+		SpreadBasisPoints          map[string]*uint256.Int `json:"spreadBasisPoints"`
+		AdjustmentBasisPoints      map[string]*uint256.Int `json:"adjustmentBasisPoints"`
+		StrictStableTokens         map[string]bool         `json:"strictStableTokens"`
+		IsAdjustmentAdditive       map[string]bool         `json:"isAdjustmentAdditive"`
+		BNBBUSD                    *PancakePair            `json:"bnbBusd,omitempty"`
+		BTCBNB                     *PancakePair            `json:"btcBnb,omitempty"`
+		ETHBNB                     *PancakePair            `json:"ethBnb,omitempty"`
+		ChainlinkFlags             *ChainlinkFlags         `json:"chainlinkFlags,omitempty"`
+		SecondaryPriceFeedVersion  int                     `json:"secondaryPriceFeedVersion"`
+		PriceFeeds                 map[string]*PriceFeed   `json:"priceFeeds"`
 	}
 
 	if err := json.Unmarshal(bytes, &priceFeed); err != nil {
@@ -162,8 +163,8 @@ func (pf *VaultPriceFeed) UnmarshalJSONSecondaryPriceFeed(bytes []byte) error {
 	return nil
 }
 
-func (pf *VaultPriceFeed) GetPrice(token string, maximise bool, includeAmmPrice bool, _ bool) (*big.Int, error) {
-	var price *big.Int
+func (pf *VaultPriceFeed) GetPrice(token string, maximise bool, includeAmmPrice bool, _ bool) (*uint256.Int, error) {
+	var price *uint256.Int
 	var err error
 
 	if pf.UseV2Pricing {
@@ -180,32 +181,22 @@ func (pf *VaultPriceFeed) GetPrice(token string, maximise bool, includeAmmPrice 
 
 	adjustmentBps := pf.AdjustmentBasisPoints[token]
 
-	if adjustmentBps.Cmp(bignumber.ZeroBI) > 0 {
+	if !adjustmentBps.IsZero() {
 		isAdditive := pf.IsAdjustmentAdditive[token]
 
+		factor := subBps(adjustmentBps)
 		if isAdditive {
-			price = new(big.Int).Div(
-				new(big.Int).Mul(
-					price,
-					new(big.Int).Add(BasisPointsDivisor, adjustmentBps),
-				),
-				BasisPointsDivisor,
-			)
-		} else {
-			price = new(big.Int).Div(
-				new(big.Int).Mul(
-					price,
-					new(big.Int).Sub(BasisPointsDivisor, adjustmentBps),
-				),
-				BasisPointsDivisor,
-			)
+			factor.Add(BasisPointsDivisor, adjustmentBps)
+		}
+		if price, err = mulBps(price, factor); err != nil {
+			return nil, err
 		}
 	}
 
 	return price, nil
 }
 
-func (pf *VaultPriceFeed) getPriceV1(token string, maximise bool, includeAmmPrice bool) (*big.Int, error) {
+func (pf *VaultPriceFeed) getPriceV1(token string, maximise bool, includeAmmPrice bool) (*uint256.Int, error) {
 	price, err := pf.getPrimaryPrice(token, maximise)
 	if err != nil {
 		return nil, err
@@ -213,11 +204,11 @@ func (pf *VaultPriceFeed) getPriceV1(token string, maximise bool, includeAmmPric
 
 	if includeAmmPrice && pf.IsAmmEnabled {
 		ammPrice := pf.getAmmPrice(token)
-		if ammPrice.Cmp(bignumber.ZeroBI) > 0 {
-			if maximise && ammPrice.Cmp(price) > 0 {
+		if !ammPrice.IsZero() {
+			if maximise == ammPrice.Gt(price) {
 				price = ammPrice
 			}
-			if !maximise && ammPrice.Cmp(price) < 0 {
+			if !maximise && ammPrice.Lt(price) {
 				price = ammPrice
 			}
 		}
@@ -228,22 +219,16 @@ func (pf *VaultPriceFeed) getPriceV1(token string, maximise bool, includeAmmPric
 	}
 
 	if pf.StrictStableTokens[token] {
-		var delta *big.Int
-		if price.Cmp(OneUSD) > 0 {
-			delta = new(big.Int).Sub(price, OneUSD)
-		} else {
-			delta = new(big.Int).Sub(OneUSD, price)
-		}
-
-		if delta.Cmp(pf.MaxStrictPriceDeviation) <= 0 {
+		var delta uint256.Int
+		if absDiff(&delta, price, OneUSD); !delta.Gt(pf.MaxStrictPriceDeviation) {
 			return OneUSD, nil
 		}
 
-		if maximise && price.Cmp(OneUSD) > 0 {
+		if maximise && price.Gt(OneUSD) {
 			return price, nil
 		}
 
-		if !maximise && price.Cmp(OneUSD) < 0 {
+		if !maximise && price.Lt(OneUSD) {
 			return price, nil
 		}
 
@@ -253,25 +238,20 @@ func (pf *VaultPriceFeed) getPriceV1(token string, maximise bool, includeAmmPric
 	spreadBasisPoint := pf.SpreadBasisPoints[token]
 
 	if maximise {
-		return new(big.Int).Div(
-			new(big.Int).Mul(
-				price,
-				new(big.Int).Add(BasisPointsDivisor, spreadBasisPoint),
-			),
-			BasisPointsDivisor,
-		), nil
-	}
-
-	return new(big.Int).Div(
-		new(big.Int).Mul(
+		price = new(uint256.Int).Mul(
 			price,
-			new(big.Int).Sub(BasisPointsDivisor, spreadBasisPoint),
-		),
-		BasisPointsDivisor,
-	), nil
+			new(uint256.Int).Add(BasisPointsDivisor, spreadBasisPoint),
+		)
+	} else {
+		price = new(uint256.Int).Mul(
+			price,
+			new(uint256.Int).Sub(BasisPointsDivisor, spreadBasisPoint),
+		)
+	}
+	return price.Div(price, BasisPointsDivisor), nil
 }
 
-func (pf *VaultPriceFeed) getPriceV2(token string, maximise bool, includeAmmPrice bool) (*big.Int, error) {
+func (pf *VaultPriceFeed) getPriceV2(token string, maximise bool, includeAmmPrice bool) (*uint256.Int, error) {
 	price, err := pf.getPrimaryPrice(token, maximise)
 	if err != nil {
 		return nil, err
@@ -286,22 +266,16 @@ func (pf *VaultPriceFeed) getPriceV2(token string, maximise bool, includeAmmPric
 	}
 
 	if pf.StrictStableTokens[token] {
-		var delta *big.Int
-		if price.Cmp(OneUSD) > 0 {
-			delta = new(big.Int).Sub(price, OneUSD)
-		} else {
-			delta = new(big.Int).Sub(OneUSD, price)
-		}
-
-		if delta.Cmp(pf.MaxStrictPriceDeviation) <= 0 {
+		var delta uint256.Int
+		if absDiff(&delta, price, OneUSD); !delta.Gt(pf.MaxStrictPriceDeviation) {
 			return OneUSD, nil
 		}
 
-		if maximise && price.Cmp(OneUSD) > 0 {
+		if maximise && price.Gt(OneUSD) {
 			return price, nil
 		}
 
-		if !maximise && price.Cmp(OneUSD) < 0 {
+		if !maximise && price.Lt(OneUSD) {
 			return price, nil
 		}
 
@@ -311,25 +285,20 @@ func (pf *VaultPriceFeed) getPriceV2(token string, maximise bool, includeAmmPric
 	spreadBasisPoint := pf.SpreadBasisPoints[token]
 
 	if maximise {
-		return new(big.Int).Div(
-			new(big.Int).Mul(
-				price,
-				new(big.Int).Add(BasisPointsDivisor, spreadBasisPoint),
-			),
-			BasisPointsDivisor,
-		), nil
-	}
-
-	return new(big.Int).Div(
-		new(big.Int).Mul(
+		price = new(uint256.Int).Mul(
 			price,
-			new(big.Int).Sub(BasisPointsDivisor, spreadBasisPoint),
-		),
-		BasisPointsDivisor,
-	), nil
+			new(uint256.Int).Add(BasisPointsDivisor, spreadBasisPoint),
+		)
+	} else {
+		price = new(uint256.Int).Mul(
+			price,
+			new(uint256.Int).Sub(BasisPointsDivisor, spreadBasisPoint),
+		)
+	}
+	return price.Div(price, BasisPointsDivisor), nil
 }
 
-func (pf *VaultPriceFeed) getPrimaryPrice(token string, maximise bool) (*big.Int, error) {
+func (pf *VaultPriceFeed) getPrimaryPrice(token string, maximise bool) (*uint256.Int, error) {
 	priceFeed, ok := pf.PriceFeeds[token]
 	if !ok {
 		return nil, ErrVaultPriceFeedInvalidPriceFeed
@@ -343,52 +312,49 @@ func (pf *VaultPriceFeed) getPrimaryPrice(token string, maximise bool) (*big.Int
 		}
 	}
 
-	price := bignumber.ZeroBI
+	var price *int256.Int
 	roundID := priceFeed.LatestRound()
 
-	for i := big.NewInt(0); i.Cmp(pf.PriceSampleSpace) < 0; i = new(big.Int).Add(i, big.NewInt(1)) {
-		if roundID.Cmp(i) <= 0 {
+	for i := uint64(0); pf.PriceSampleSpace.GtUint64(i); i++ {
+		if !roundID.GtUint64(i) {
 			break
 		}
 
-		var p *big.Int
-		if i.Cmp(bignumber.ZeroBI) == 0 {
+		var p *int256.Int
+		if i == 0 {
 			p = priceFeed.LatestAnswer()
-
-			if p.Cmp(bignumber.ZeroBI) <= 0 {
-				return nil, ErrVaultPriceFeedInvalidPrice
-			}
 		} else {
-			_, p, _, _, _ = priceFeed.GetRoundData(new(big.Int).Sub(roundID, bignumber.One))
-
-			if p.Cmp(bignumber.ZeroBI) <= 0 {
-				return nil, ErrVaultPriceFeedInvalidPrice
-			}
+			var id uint256.Int
+			_, p, _, _, _ = priceFeed.GetRoundData(id.SubUint64(roundID, 1))
 		}
 
-		if price.Cmp(bignumber.ZeroBI) == 0 {
+		if p.Sign() <= 0 {
+			return nil, ErrVaultPriceFeedInvalidPrice
+		}
+
+		if price == nil {
 			price = p
 			continue
 		}
 
-		if !maximise && p.Cmp(price) < 0 {
+		if !maximise && p.Lt(price) {
 			price = p
 		}
 	}
 
-	if price.Cmp(bignumber.ZeroBI) <= 0 {
+	if price == nil {
 		return nil, ErrVaultPriceFeedCouldNotFetchPrice
 	}
 
 	priceDecimal := pf.PriceDecimals[token]
-
-	return new(big.Int).Div(
-		new(big.Int).Mul(price, PricePrecision),
-		new(big.Int).Exp(big.NewInt(10), priceDecimal, nil),
-	), nil
+	res, overflow := new(uint256.Int).MulOverflow((*uint256.Int)(price), PricePrecision)
+	if overflow {
+		return nil, ErrVaultPriceFeedInvalidPrice
+	}
+	return res.Div(res, big256.TenPow(priceDecimal.Uint64())), nil
 }
 
-func (pf *VaultPriceFeed) getSecondaryPrice(token string, referencePrice *big.Int, maximise bool) *big.Int {
+func (pf *VaultPriceFeed) getSecondaryPrice(token string, referencePrice *uint256.Int, maximise bool) *uint256.Int {
 	if pf.SecondaryPriceFeed == nil {
 		return referencePrice
 	}
@@ -396,7 +362,7 @@ func (pf *VaultPriceFeed) getSecondaryPrice(token string, referencePrice *big.In
 	return pf.SecondaryPriceFeed.GetPrice(token, referencePrice, maximise)
 }
 
-func (pf *VaultPriceFeed) getAmmPrice(token string) *big.Int {
+func (pf *VaultPriceFeed) getAmmPrice(token string) *uint256.Int {
 	if token == pf.BNB {
 		return pf.getPairPrice(pf.BNBBUSD, true)
 	}
@@ -405,64 +371,65 @@ func (pf *VaultPriceFeed) getAmmPrice(token string) *big.Int {
 		price0 := pf.getPairPrice(pf.BNBBUSD, true)
 		price1 := pf.getPairPrice(pf.ETHBNB, true)
 
-		return new(big.Int).Div(new(big.Int).Mul(price0, price1), PricePrecision)
+		return big256.MulDivDown(new(uint256.Int), price0, price1, PricePrecision)
 	}
 
 	if token == pf.BTC {
 		price0 := pf.getPairPrice(pf.BNBBUSD, true)
 		price1 := pf.getPairPrice(pf.BTCBNB, true)
 
-		return new(big.Int).Div(new(big.Int).Mul(price0, price1), PricePrecision)
+		return big256.MulDivDown(new(uint256.Int), price0, price1, PricePrecision)
 	}
 
-	return bignumber.ZeroBI
+	return big256.U0
 }
 
-func (pf *VaultPriceFeed) getAmmPriceV2(token string, maximise bool, primaryPrice *big.Int) *big.Int {
+func (pf *VaultPriceFeed) getAmmPriceV2(token string, maximise bool, primaryPrice *uint256.Int) *uint256.Int {
 	ammPrice := pf.getAmmPrice(token)
-	if ammPrice.Cmp(bignumber.ZeroBI) == 0 {
+	if ammPrice.IsZero() {
 		return primaryPrice
 	}
 
-	var diff *big.Int
-	if ammPrice.Cmp(primaryPrice) > 0 {
-		diff = new(big.Int).Sub(ammPrice, primaryPrice)
-	} else {
-		diff = new(big.Int).Sub(primaryPrice, ammPrice)
-	}
-
-	if new(big.Int).Mul(diff, BasisPointsDivisor).Cmp(new(big.Int).Mul(primaryPrice, pf.SpreadThresholdBasisPoints)) < 0 {
+	diff := new(uint256.Int).Sub(ammPrice, primaryPrice)
+	if diff.Mul(diff.Abs(diff), BasisPointsDivisor).Cmp(
+		new(uint256.Int).Mul(primaryPrice, pf.SpreadThresholdBasisPoints)) < 0 {
 		if pf.FavorPrimaryPrice {
 			return primaryPrice
 		}
 		return ammPrice
 	}
 
-	if maximise && ammPrice.Cmp(primaryPrice) > 0 {
+	if maximise && ammPrice.Gt(primaryPrice) {
 		return ammPrice
 	}
 
-	if !maximise && ammPrice.Cmp(primaryPrice) < 0 {
+	if !maximise && ammPrice.Lt(primaryPrice) {
 		return ammPrice
 	}
 
 	return primaryPrice
 }
 
-func (pf *VaultPriceFeed) getPairPrice(pair *PancakePair, divByReserve0 bool) *big.Int {
+func (pf *VaultPriceFeed) getPairPrice(pair *PancakePair, divByReserve0 bool) *uint256.Int {
 	reserve0, reserve1, _ := pair.GetReserves()
 
-	if divByReserve0 {
-		if reserve0.Cmp(bignumber.ZeroBI) == 0 {
-			return bignumber.ZeroBI
-		}
-
-		return new(big.Int).Div(new(big.Int).Mul(reserve1, PricePrecision), reserve0)
+	if !divByReserve0 {
+		reserve0, reserve1 = reserve1, reserve0
 	}
 
-	if reserve1.Cmp(bignumber.ZeroBI) == 0 {
-		return bignumber.ZeroBI
+	if reserve0.IsZero() {
+		return big256.U0
 	}
 
-	return new(big.Int).Div(new(big.Int).Mul(reserve0, PricePrecision), reserve1)
+	price := new(uint256.Int).Mul(reserve1, PricePrecision)
+	return price.Div(price, reserve0)
+}
+
+// mulBps returns price * factor / BasisPointsDivisor, failing where the contract's checked mul reverts.
+func mulBps(price, factor *uint256.Int) (*uint256.Int, error) {
+	res, overflow := new(uint256.Int).MulOverflow(price, factor)
+	if overflow {
+		return nil, ErrVaultPriceFeedInvalidPrice
+	}
+	return res.Div(res, BasisPointsDivisor), nil
 }

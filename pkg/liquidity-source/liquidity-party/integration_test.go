@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -94,7 +98,7 @@ func TestIntegration_PoolTracker(t *testing.T) {
 	require.Len(t, extra.FeesPpm, 3)
 
 	t.Logf("block=%d killed=%v kappa=%s effSigmaQ=%s", updated.BlockNumber, extra.Killed,
-		extra.Kappa.String(), extra.EffectiveSigmaQ.String())
+		extra.Kappa.Dec(), extra.EffectiveSigmaQ.Dec())
 	t.Logf("reserves=%v", updated.Reserves)
 	t.Logf("qInternal=%v bases=%v feesPpm=%v", extra.QInternal, extra.Bases, extra.FeesPpm)
 }
@@ -130,7 +134,7 @@ func buildSimulatorFromChain(t *testing.T, client *ethrpc.Client) (*PoolSimulato
 	reserves := make(entity.PoolReserves, n)
 	for i := range n {
 		tokens[i] = &entity.PoolToken{Address: fmt.Sprintf("0x%040x", i+1), Swappable: true}
-		reserves[i] = snapshot.CachedBalances[i].String()
+		reserves[i] = snapshot.CachedBalances[i].Dec()
 	}
 
 	sim, err := NewPoolSimulator(entity.Pool{
@@ -207,7 +211,7 @@ func TestIntegration_Simulator_ExactIn_WeiExact(t *testing.T) {
 
 	checked := 0
 	for i := range n {
-		reserveI := snapshot.CachedBalances[i]
+		reserveI := snapshot.CachedBalances[i].ToBig()
 		for j := range n {
 			if i == j {
 				continue
@@ -220,7 +224,7 @@ func TestIntegration_Simulator_ExactIn_WeiExact(t *testing.T) {
 
 				rpcOut, rpcFee, revert := rpcSwapAmounts(t, client, block, i, j, amountIn)
 
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[i], Amount: amountIn},
 					TokenOut:      sim.Info.Tokens[j],
 				})
@@ -238,7 +242,7 @@ func TestIntegration_Simulator_ExactIn_WeiExact(t *testing.T) {
 					// divergence, and only at capacity (view output exceeds half the output reserve).
 					require.ErrorIs(t, err, ErrTooLarge,
 						"pair (%d->%d) amt=%s: unexpected simulator rejection of a feasible swap", i, j, amountIn)
-					half := new(big.Int).Div(snapshot.CachedBalances[j], big.NewInt(2))
+					half := new(big.Int).Div(snapshot.CachedBalances[j].ToBig(), big.NewInt(2))
 					require.Positive(t, rpcOut.Cmp(half),
 						"pair (%d->%d) amt=%s: simulator rejected a non-drain swap (view out=%s, half reserve=%s)",
 						i, j, amountIn, rpcOut, half)
@@ -246,9 +250,9 @@ func TestIntegration_Simulator_ExactIn_WeiExact(t *testing.T) {
 					require.Equal(t, 0, res.TokenAmountOut.Amount.Cmp(rpcOut),
 						"amountOut mismatch pair (%d->%d) amt=%s: sim=%s chain=%s",
 						i, j, amountIn, res.TokenAmountOut.Amount, rpcOut)
-					require.Equal(t, 0, res.Fee.Amount.Cmp(rpcFee),
-						"outFee mismatch pair (%d->%d) amt=%s: sim=%s chain=%s",
-						i, j, amountIn, res.Fee.Amount, rpcFee)
+					_, fee, _, err := sim.quoteExactIn(i, j, uint256.MustFromBig(amountIn))
+					require.NoError(t, err)
+					require.Equal(t, rpcFee.String(), fee.Dec(), "outFee mismatch pair (%d->%d) amt=%s", i, j, amountIn)
 					checked++
 				}
 			}
@@ -273,7 +277,7 @@ func TestIntegration_Simulator_ExactOut_WeiExact(t *testing.T) {
 			if i == j {
 				continue
 			}
-			reserveJ := snapshot.CachedBalances[j]
+			reserveJ := snapshot.CachedBalances[j].ToBig()
 			for _, fr := range fracsPpm {
 				amountOut := new(big.Int).Div(new(big.Int).Mul(reserveJ, big.NewInt(fr)), big.NewInt(1_000_000))
 				if amountOut.Sign() == 0 {
@@ -282,7 +286,7 @@ func TestIntegration_Simulator_ExactOut_WeiExact(t *testing.T) {
 
 				rpcIn, rpcFee, revert := rpcSwapAmountsForExactOutput(t, client, block, i, j, amountOut)
 
-				res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: sim.Info.Tokens[j], Amount: amountOut},
 					TokenIn:        sim.Info.Tokens[i],
 				})
@@ -295,9 +299,9 @@ func TestIntegration_Simulator_ExactOut_WeiExact(t *testing.T) {
 				require.Equal(t, 0, res.TokenAmountIn.Amount.Cmp(rpcIn),
 					"amountIn mismatch pair (%d->%d) out=%s: sim=%s chain=%s",
 					i, j, amountOut, res.TokenAmountIn.Amount, rpcIn)
-				require.Equal(t, 0, res.Fee.Amount.Cmp(rpcFee),
-					"outFee mismatch pair (%d->%d) out=%s: sim=%s chain=%s",
-					i, j, amountOut, res.Fee.Amount, rpcFee)
+				_, fee, _, err := sim.quoteExactOut(i, j, uint256.MustFromBig(amountOut))
+				require.NoError(t, err)
+				require.Equal(t, rpcFee.String(), fee.Dec(), "outFee mismatch pair (%d->%d) out=%s", i, j, amountOut)
 				checked++
 			}
 		}

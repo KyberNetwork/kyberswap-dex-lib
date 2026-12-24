@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum"
 	gethabi "github.com/ethereum/go-ethereum/accounts/abi"
@@ -134,7 +136,7 @@ func TestPoolTracker_UsddPsmLive(t *testing.T) {
 		if tokenIn == usdt {
 			tokenOut = usdd
 		}
-		res, err := p.CalcAmountOut(sourcePool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(sourcePool.CalcAmountOutParams{
 			TokenAmountIn: sourcePool.TokenAmount{Token: tokenIn, Amount: amount},
 			TokenOut:      tokenOut,
 		})
@@ -208,7 +210,7 @@ func TestPoolTracker_UsddPsmLive(t *testing.T) {
 		modified.Extra = string(b)
 		p2, err := NewPoolSimulator(modified)
 		require.NoError(t, err)
-		_, err = p2.CalcAmountOut(sourcePool.CalcAmountOutParams{
+		_, err = testutil.LegacySim{IPoolSim: p2}.CalcAmountOut(sourcePool.CalcAmountOutParams{
 			TokenAmountIn: sourcePool.TokenAmount{Token: usdt, Amount: oneGem}, TokenOut: usdd,
 		})
 		return err
@@ -219,7 +221,7 @@ func TestPoolTracker_UsddPsmLive(t *testing.T) {
 
 	// (b) a buy above vat.usdd(usddJoin) / RAY fails on both sides, one less passes
 	aboveCap := new(big.Int).Add(new(big.Int).Div(vatState.JoinBal.ToBig(), big256.TenPow(27).ToBig()), one)
-	_, err = p.CalcAmountOut(sourcePool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(sourcePool.CalcAmountOutParams{
 		TokenAmountIn: sourcePool.TokenAmount{Token: usdd, Amount: aboveCap},
 		TokenOut:      usdt,
 	})

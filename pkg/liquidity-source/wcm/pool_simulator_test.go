@@ -6,10 +6,15 @@ import (
 	"os"
 	"testing"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 func TestSimulation(t *testing.T) {
@@ -72,29 +77,29 @@ func TestSimulation(t *testing.T) {
 			}
 
 			for _, dir := range directions {
-				var capacityBasePD *big.Int
+				var capacityBasePD *uint256.Int
 				if dir.isBuy {
-					capacityBasePD = new(big.Int)
+					capacityBasePD = new(uint256.Int)
 					for _, l := range ps.Extra.OrderBook.Asks {
 						capacityBasePD.Add(capacityBasePD, l.Quantity)
 					}
 				} else {
-					capacityBasePD = new(big.Int)
+					capacityBasePD = new(uint256.Int)
 					for _, l := range ps.Extra.OrderBook.Bids {
 						capacityBasePD.Add(capacityBasePD, l.Quantity)
 					}
 				}
 
-				if capacityBasePD.Sign() <= 0 {
+				if capacityBasePD.IsZero() {
 					continue
 				}
 
-				targetBasePD := new(big.Int).Div(capacityBasePD, big.NewInt(10))
-				if targetBasePD.Sign() <= 0 {
-					targetBasePD.SetInt64(1)
+				targetBasePD := new(uint256.Int).Div(capacityBasePD, uint256.NewInt(10))
+				if targetBasePD.IsZero() {
+					targetBasePD.SetOne()
 				}
 
-				var totalAmountIn *big.Int
+				var totalAmountIn *uint256.Int
 				if dir.isBuy {
 					tempSim := ps.CloneState().(*PoolSimulator)
 					totalGrossQuotePD, _, err := tempSim.executeAskOrders(targetBasePD)
@@ -106,14 +111,15 @@ func TestSimulation(t *testing.T) {
 					totalAmountIn = scaleAmountDecimals(targetBasePD, ps.StaticExtra.BuyTokenPositionDecimals, ps.buyTokenDecs)
 				}
 
-				N := new(big.Int).Div(totalAmountIn, big.NewInt(20))
-				if N.Sign() <= 0 {
+				nU := new(uint256.Int).Div(totalAmountIn, uint256.NewInt(20))
+				if nU.IsZero() {
 					continue
 				}
-				totalAmountIn.Mul(N, big.NewInt(20))
+				totalAmountIn.Mul(nU, uint256.NewInt(20))
+				N := nU.ToBig()
 
-				sim1 := ps.CloneState().(*PoolSimulator)
-				sim2 := ps.CloneState().(*PoolSimulator)
+				sim1 := testutil.LegacySim{IPoolSim: ps.CloneState()}
+				sim2 := testutil.LegacySim{IPoolSim: ps.CloneState()}
 
 				totalAmountOut1 := new(big.Int)
 				var lastErr1 error
@@ -135,7 +141,7 @@ func TestSimulation(t *testing.T) {
 				}
 
 				res2, err2 := sim2.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: dir.tokenIn, Amount: totalAmountIn},
+					TokenAmountIn: pool.TokenAmount{Token: dir.tokenIn, Amount: totalAmountIn.ToBig()},
 					TokenOut:      dir.tokenOut,
 				})
 

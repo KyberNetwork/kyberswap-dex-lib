@@ -23,7 +23,7 @@ var (
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[int]map[int]map[string]string{
 		0: {
 			1: {"100000000000": ""},
 			2: {"100000000000": ""},
@@ -66,7 +66,7 @@ func TestNewPoolSimulator_DoesNotShareEntityTokens(t *testing.T) {
 
 	uniBTC := entityPool.Tokens[3].Address
 	assert.Equal(t, []string{uniBTC}, sim.CanSwapFrom(entityPool.Tokens[0].Address))
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: entityPool.Tokens[0].Address, Amount: big.NewInt(100000000000)},
 		TokenOut:      uniBTC,
 	})

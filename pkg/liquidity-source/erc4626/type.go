@@ -1,8 +1,6 @@
 package erc4626
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -54,25 +52,25 @@ type (
 	}
 
 	PoolState struct {
-		MaxDeposit  *big.Int
-		MaxRedeem   *big.Int
-		MinDeposit  *big.Int
-		TotalAssets *big.Int
-		TotalSupply *big.Int
+		MaxDeposit  *uint256.Int
+		MaxRedeem   *uint256.Int
+		MinDeposit  *uint256.Int
+		TotalAssets *uint256.Int
+		TotalSupply *uint256.Int
 		// Raw limit reads, see AddLimitCalls. Paused is 0/1, nil if the read failed or is not configured.
-		RawPaused, MaxSupply *big.Int
+		RawPaused, MaxSupply *uint256.Int
 		// Morpho VaultV2 permissions of AddrDummy, 0/1, nil if the vault has no such view.
-		CanReceiveShares, CanSendShares, CanSendAssets *big.Int
+		CanReceiveShares, CanSendShares, CanSendAssets *uint256.Int
 		// Resolved by ResolveLimits.
 		Paused       bool
-		MintHeadroom *big.Int
-		DepositRates []*big.Int
-		RedeemRates  []*big.Int
+		MintHeadroom *uint256.Int
+		DepositRates []*uint256.Int
+		RedeemRates  []*uint256.Int
 
 		BlockNumber uint64
 
 		// Cap probe, see probe.go. BalanceOf is the balanceOf(AddrDummy) read-back, nil without a probe.
-		BalanceOf *big.Int
+		BalanceOf *uint256.Int
 		// CapKnown: the marker read back, so MaxRedeem is the real cap. Slot is the probe outcome to persist
 		// when SlotChanged.
 		CapKnown, SlotChanged bool

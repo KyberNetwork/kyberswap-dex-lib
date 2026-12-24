@@ -241,7 +241,7 @@ func TestEquivalence_CalcAmountOut(t *testing.T) {
 				if i == j {
 					continue
 				}
-				reserve := nw.Info.Reserves[i]
+				reserve := nw.Info.Reserves[i].ToBig()
 				amounts := []*big.Int{big.NewInt(1), big.NewInt(2), big.NewInt(10), big.NewInt(1000)}
 				for _, f := range fracs {
 					a, _ := new(big.Float).Mul(new(big.Float).SetInt(reserve), big.NewFloat(f)).Int(nil)
@@ -290,7 +290,7 @@ func TestEquivalence_SwapSequences(t *testing.T) {
 
 			i := rng.IntN(nCoins)
 			j := (i + 1 + rng.IntN(nCoins-1)) % nCoins
-			amt := randomAmount(rng, nw.Info.Reserves[i], 0.3)
+			amt := randomAmount(rng, nw.Info.Reserves[i].ToBig(), 0.3)
 			msg := fmt.Sprintf("seed %d step %d %d->%d dx=%s", seed, step, i, j, amt)
 			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amt},
 				TokenOut: tokens[j]}
@@ -349,7 +349,7 @@ func TestEquivalence_AGammaRamp(t *testing.T) {
 			now += 12
 			i := rng.IntN(nCoins)
 			j := (i + 1 + rng.IntN(nCoins-1)) % nCoins
-			amt := randomAmount(rng, nw.Info.Reserves[i], 0.1)
+			amt := randomAmount(rng, nw.Info.Reserves[i].ToBig(), 0.1)
 			msg := fmt.Sprintf("ramp seed %d step %d %d->%d dx=%s", seed, step, i, j, amt)
 			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amt},
 				TokenOut: tokens[j]}

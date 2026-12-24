@@ -1,6 +1,6 @@
 package stable
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type StaticExtra struct {
 	LpToken              string   `json:"lpToken"`
@@ -11,14 +11,14 @@ type StaticExtra struct {
 }
 
 type Extra struct {
-	InitialA           string      `json:"initialA"`
-	FutureA            string      `json:"futureA"`
-	InitialATime       int64       `json:"initialATime"`
-	FutureATime        int64       `json:"futureATime"`
-	SwapFee            string      `json:"swapFee"`
-	AdminFee           string      `json:"adminFee"`
-	OraclePrices       [2]*big.Int `json:"oraclePrices"`
-	PriceDiffThreshold [2]*big.Int `json:"priceDiffThreshold"`
+	InitialA           string          `json:"initialA"`
+	FutureA            string          `json:"futureA"`
+	InitialATime       int64           `json:"initialATime"`
+	FutureATime        int64           `json:"futureATime"`
+	SwapFee            string          `json:"swapFee"`
+	AdminFee           string          `json:"adminFee"`
+	OraclePrices       [2]*uint256.Int `json:"oraclePrices"`
+	PriceDiffThreshold [2]*uint256.Int `json:"priceDiffThreshold"`
 }
 
 type Meta struct {

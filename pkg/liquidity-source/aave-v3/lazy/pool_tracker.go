@@ -10,13 +10,14 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	aavev3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/aave-v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -82,15 +83,12 @@ func (d *PoolTracker) getNewPoolState(
 
 type rpcData struct {
 	configuration aavev3.RPCConfiguration
-	liquidity     *big.Int
-	totalSupply   *big.Int
+	liquidity     uint256.Int
+	totalSupply   uint256.Int
 }
 
 func newRPCData() *rpcData {
-	return &rpcData{
-		liquidity:   new(big.Int),
-		totalSupply: new(big.Int),
-	}
+	return &rpcData{}
 }
 
 func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress, aTokenAddress, assetToken string, d *rpcData) {
@@ -120,7 +118,7 @@ func buildPoolState(p entity.Pool, d *rpcData, blockNumber *big.Int) (entity.Poo
 		return entity.Pool{}, err
 	}
 
-	p.Reserves = calculateReserves(extra, d.configuration.Configuration.Data.Data, d.liquidity, d.totalSupply,
+	p.Reserves = calculateReserves(extra, d.configuration.Configuration.Data.Data, &d.liquidity, &d.totalSupply,
 		p.Tokens[1].Decimals)
 	if blockNumber != nil {
 		p.BlockNumber = blockNumber.Uint64()
@@ -131,31 +129,38 @@ func buildPoolState(p entity.Pool, d *rpcData, blockNumber *big.Int) (entity.Poo
 	return p, nil
 }
 
-func calculateReserves(extra aavev3.Extra, configuration, liquidity, totalSupply *big.Int, decimals uint8) entity.PoolReserves {
+func calculateReserves(extra aavev3.Extra, configuration, liquidity, totalSupply *uint256.Int, decimals uint8) entity.PoolReserves {
 	supplyCap := aavev3.ParseSupplyCap(configuration)
 
-	var reserve0 *big.Int
+	// Calculate reserve[0] (aToken): supply cap - totalSupply
+	// Supply cap is in whole tokens, need to scale by decimals
+	var reserve0 string
 	if supplyCap > 0 {
-		scaledSupplyCap := new(big.Int).SetUint64(supplyCap)
-		scaledSupplyCap.Mul(scaledSupplyCap, bignumber.TenPowInt(decimals))
-		reserve0 = scaledSupplyCap.Sub(scaledSupplyCap, totalSupply)
-		if reserve0.Sign() < 0 {
-			reserve0 = bignumber.ZeroBI
+		// Scale supply cap by decimals. supplyCap < 2^36, so the product fits for any real decimals.
+		var scaled uint256.Int
+		scaled.Mul(scaled.SetUint64(supplyCap), big256.TenPow(decimals))
+
+		// Available supply = supply cap - total supply
+		if scaled.Gt(totalSupply) {
+			reserve0 = scaled.Sub(&scaled, totalSupply).Dec()
+		} else {
+			reserve0 = "0"
 		}
 	} else {
-		reserve0 = bignumber.TenPowInt(1000)
+		// No cap, use large default value
+		reserve0 = aavev3.NoCapReserve
 	}
 
-	var reserve1 *big.Int
+	var reserve1 string
 	if !extra.IsActive || extra.IsPaused {
-		reserve0 = bignumber.ZeroBI
-		reserve1 = bignumber.ZeroBI
+		reserve0 = "0"
+		reserve1 = "0"
 	} else if extra.IsFrozen {
-		reserve0 = bignumber.ZeroBI
-		reserve1 = liquidity
+		reserve0 = "0"
+		reserve1 = liquidity.Dec()
 	} else {
-		reserve1 = liquidity
+		reserve1 = liquidity.Dec()
 	}
 
-	return entity.PoolReserves{reserve0.String(), reserve1.String()}
+	return entity.PoolReserves{reserve0, reserve1}
 }
