@@ -93,8 +93,9 @@ func TestGetAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			pool, err := NewPoolSimulator(tc.entityPool)
+			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
+			pool := testutil.LegacySim{IPoolSim: poolSim}
 			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
 				return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
@@ -190,8 +191,9 @@ func TestGetAmountIn(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			pool, err := NewPoolSimulator(tc.entityPool)
+			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
+			pool := testutil.LegacySim{IPoolSim: poolSim}
 			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountInResult, error) {
 				return pool.CalcAmountIn(poolPkg.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
@@ -220,8 +222,9 @@ func TestGetAmountOutWithUpdateBalance(t *testing.T) {
 		Extra: "{\"swapFee0To1\":300,\"swapFee1To0\":300}",
 	}
 
-	pool, err := NewPoolSimulator(entityPool)
+	poolSim, err := NewPoolSimulator(entityPool)
 	assert.NoError(t, err)
+	pool := testutil.LegacySim{IPoolSim: poolSim}
 	res, err := pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{
 			Token:  "0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4",

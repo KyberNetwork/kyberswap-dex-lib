@@ -7,6 +7,10 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,7 +60,7 @@ func newBalanceTestSimulatorOn(t testing.TB, exchange string, tp balanceTestPool
 	t.Helper()
 	extra := PoolExtra{Fee: tp.feeNum}
 	if balances != nil {
-		extra.Balance0, extra.Balance1 = balances[0], balances[1]
+		extra.Balance0, extra.Balance1 = big256.FromBig(balances[0]), big256.FromBig(balances[1])
 	}
 	extraBytes, err := json.Marshal(extra)
 	require.NoError(t, err)
@@ -482,12 +486,12 @@ func TestPoolSimulator_Balances_Unknown(t *testing.T) {
 	}
 
 	// Extra with balances round-trips through JSON
-	b, err := json.Marshal(PoolExtra{Fee: 5, Balance0: big.NewInt(0), Balance1: big.NewInt(9)})
+	b, err := json.Marshal(PoolExtra{Fee: 5, Balance0: uint256.NewInt(0), Balance1: uint256.NewInt(9)})
 	require.NoError(t, err)
 	var back PoolExtra
 	require.NoError(t, json.Unmarshal(b, &back))
-	assert.Equal(t, 0, back.Balance0.Sign())
-	assert.Equal(t, big.NewInt(9), back.Balance1)
+	assert.True(t, back.Balance0.IsZero())
+	assert.Equal(t, uint256.NewInt(9), back.Balance1)
 	assert.NotContains(t, string(mustJSON(t, PoolExtra{Fee: 5})), "balance")
 	_ = errors.New
 }

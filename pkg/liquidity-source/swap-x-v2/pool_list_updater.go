@@ -2,7 +2,6 @@ package swapxv2
 
 import (
 	"context"
-	"errors"
 	"math/big"
 	"time"
 
@@ -72,7 +71,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			Warn("getOffset failed")
 	}
 
-	batchSize := u.getBatchSize(int(poolFactoryData.AllPairsLength.Int64()), u.config.NewPoolLimit, offset)
+	batchSize := u.getBatchSize(int(poolFactoryData.AllPairsLength.Uint64()), u.config.NewPoolLimit, offset)
 
 	poolAddresses, err := u.listPoolAddresses(ctx, offset, batchSize)
 	if err != nil {
@@ -317,20 +316,10 @@ func (u *PoolsListUpdater) newExtra(isPaused bool, fee *uint256.Int) ([]byte, er
 }
 
 func (u *PoolsListUpdater) newStaticExtra(poolMetadata velodromev2.PoolMetadata) ([]byte, error) {
-	decimal0, overflow := uint256.FromBig(poolMetadata.Dec0)
-	if overflow {
-		return nil, errors.New("dec0 overflow")
-	}
-
-	decimal1, overflow := uint256.FromBig(poolMetadata.Dec1)
-	if overflow {
-		return nil, errors.New("dec1 overflow")
-	}
-
 	staticExtra := velodromev2.PoolStaticExtra{
 		FeePrecision: u.config.FeePrecision,
-		Decimal0:     decimal0,
-		Decimal1:     decimal1,
+		Decimal0:     poolMetadata.Dec0,
+		Decimal1:     poolMetadata.Dec1,
 		Stable:       poolMetadata.St,
 	}
 

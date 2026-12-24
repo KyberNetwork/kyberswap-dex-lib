@@ -1,7 +1,6 @@
 package velodromev1
 
 import (
-	"math/big"
 	"slices"
 
 	"github.com/goccy/go-json"
@@ -11,11 +10,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	isPaused     bool
 	stable       bool
@@ -42,14 +40,10 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := make([]string, len(entityPool.Tokens))
-	bigReserves := make([]*big.Int, len(entityPool.Reserves))
 	reserves := make([]*uint256.Int, len(entityPool.Reserves))
 	decimals := make([]*uint256.Int, len(entityPool.Tokens))
 	for i, reserveStr := range entityPool.Reserves {
 		token := entityPool.Tokens[i]
-		tokens[i] = token.Address
-		bigReserves[i] = bignumber.NewBig10(reserveStr)
 		var err error
 		if reserves[i], err = big256.NewUint256(reserveStr); err != nil {
 			return nil, ErrInvalidReserve
@@ -59,22 +53,16 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 	var balances []*uint256.Int
 	if extra.Balance0 != nil && extra.Balance1 != nil && len(reserves) == 2 {
-		balance0, overflow0 := uint256.FromBig(extra.Balance0)
-		balance1, overflow1 := uint256.FromBig(extra.Balance1)
-		if !overflow0 && !overflow1 { // a balance that does not fit 256 bits is treated as unknown
-			balances = []*uint256.Int{balance0, balance1}
-		}
+		balances = []*uint256.Int{extra.Balance0, extra.Balance1}
+	}
+
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    bigReserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:          sim,
 		isPaused:     extra.IsPaused,
 		stable:       staticExtra.Stable,
 		fee:          uint256.NewInt(extra.Fee),
@@ -86,7 +74,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if p.isPaused {
 		return nil, ErrPoolIsPaused
 	}
@@ -96,10 +84,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &tokenAmountIn.Amount
 
 	// The executor quotes from the amount the pair credits (balanceIn + sent - reserveIn), not from the amount sent;
 	// so does this when the balances are known. The reported fee is taken on that credited amount, as getAmountOut does.
@@ -125,21 +110,19 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInsufficientLiquidity
 	}
 
-	fee := &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: feeAmount.ToBig()}
-	swapInfo, err := p.checkSwap(indexIn, indexOut, amountIn, amountOut, fee)
+	swapInfo, err := p.checkSwap(indexIn, indexOut, amountIn, amountOut, &feeAmount)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            fee,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		Gas:            p.gas,
 		SwapInfo:       swapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if p.isPaused {
 		return nil, ErrPoolIsPaused
 	}
@@ -149,10 +132,8 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrInvalidToken
 	}
 
-	amountOut, overflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountOut
-	} else if !amountOut.Lt(p.reserves[indexOut]) {
+	amountOut := &tokenAmountOut.Amount
+	if !amountOut.Lt(p.reserves[indexOut]) {
 		return nil, ErrInsufficientLiquidity
 	}
 
@@ -170,35 +151,33 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		}
 	}
 
-	// NOTE: we don't use fee to update balance so that we don't need to calculate it. I put it number.Zero to avoid null pointer exception
-	fee := &pool.TokenAmount{Token: params.TokenAmountOut.Token, Amount: bignumber.ZeroBI}
-	swapInfo, err := p.checkSwap(indexIn, indexOut, amountIn, amountOut, fee)
+	// UpdateState needs no fee for an exact-out swap, so it is zero
+	swapInfo, err := p.checkSwap(indexIn, indexOut, amountIn, amountOut, new(uint256.Int))
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
-		Fee:           fee,
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
 		Gas:           p.gas,
 		SwapInfo:      swapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.reserves = slices.Clone(p.reserves)
 	cloned.balances = slices.Clone(p.balances)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn := p.GetTokenIndex(params.TokenAmountIn.Token)
 	indexOut := p.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
-	amtIn, amtOut := uint256.MustFromBig(params.TokenAmountIn.Amount), uint256.MustFromBig(params.TokenAmountOut.Amount)
+	amtIn, amtOut := params.TokenAmountIn.Amount.Clone(), params.TokenAmountOut.Amount.Clone()
 	if p.balances != nil {
 		// the pair syncs its reserves to the balances at the end of swap
 		if info, ok := params.SwapInfo.(SwapInfo); ok {
@@ -212,7 +191,11 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		}
 		p.balances = nil // not a swap the pair accepts: stop trusting the balances and update as without them
 	}
-	p.reserves[indexIn] = amtIn.Add(p.reserves[indexIn], amtIn.Sub(amtIn, uint256.MustFromBig(pool.SwapInfoFee(params.SwapInfo).Amount)))
+	if info, ok := params.SwapInfo.(FeeSwapInfo); ok {
+		amtIn.Sub(amtIn, &info.Fee) // cannot wrap: the fee is a fraction of the input
+	}
+	p.reserves[indexIn] = amtIn.Add(p.reserves[indexIn], amtIn)
+	// cannot wrap for a quoted swap: the quote refuses an amountOut not below the reserve
 	p.reserves[indexOut] = amtOut.Sub(p.reserves[indexOut], amtOut)
 }
 
@@ -281,15 +264,15 @@ func (p *PoolSimulator) sendFor(amount *uint256.Int, indexIn int) error {
 
 // checkSwap runs swap when the balances are known and returns the SwapInfo UpdateBalance needs. When the balances are
 // unknown UpdateBalance needs the fee instead, so it returns a pool.FeeSwapInfo.
-func (p *PoolSimulator) checkSwap(indexIn, indexOut int, amountIn, amountOut *uint256.Int, fee *pool.TokenAmount) (any, error) {
+func (p *PoolSimulator) checkSwap(indexIn, indexOut int, amountIn, amountOut *uint256.Int, fee *uint256.Int) (any, error) {
 	if p.balances == nil {
-		return pool.FeeSwapInfo{Fee: fee}, nil
+		return FeeSwapInfo{Fee: *fee}, nil
 	}
 	post, err := p.swap(indexIn, indexOut, amountIn, amountOut)
 	if err != nil {
 		return nil, err
 	}
-	return SwapInfo{NewBalance0: post[0], NewBalance1: post[1]}, nil
+	return SwapInfo{NewBalance0: post[0], NewBalance1: post[1], fee: *fee}, nil
 }
 
 // swap mirrors the checks of DystPair.swap after the quote: the pair pays amountOut out of its balance, then takes

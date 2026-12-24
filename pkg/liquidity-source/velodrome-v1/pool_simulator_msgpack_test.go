@@ -5,6 +5,9 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
@@ -18,8 +21,12 @@ import (
 // a decoded simulator has to quote, reject and update like the original, with and without balances.
 func TestMsgpackRoundTrip(t *testing.T) {
 	const a, b = "0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000b2"
-	newSim := func(t *testing.T, balance0, balance1 *big.Int) *velodromev1.PoolSimulator {
-		extra, err := json.Marshal(velodromev1.PoolExtra{Fee: 5, Balance0: balance0, Balance1: balance1})
+	newSim := func(t *testing.T, balance0, balance1 *big.Int) pool.IPoolSimulator {
+		poolExtra := velodromev1.PoolExtra{Fee: 5}
+		if balance0 != nil {
+			poolExtra.Balance0, poolExtra.Balance1 = big256.FromBig(balance0), big256.FromBig(balance1)
+		}
+		extra, err := json.Marshal(poolExtra)
 		require.NoError(t, err)
 		sim, err := velodromev1.NewPoolSimulator(entity.Pool{
 			Address: "0xpair", Exchange: "velodrome", Type: velodromev1.DexType,
@@ -31,17 +38,17 @@ func TestMsgpackRoundTrip(t *testing.T) {
 			StaticExtra: `{"feePrecision":10000}`,
 		})
 		require.NoError(t, err)
-		return sim
+		return testutil.LegacySim{IPoolSim: sim}
 	}
 	quote := func(sim pool.IPoolSimulator, in, out string, amount int64) (*pool.CalcAmountOutResult, error) {
 		return pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, out, nil)
 	}
 	roundTrip := func(t *testing.T, sim pool.IPoolSimulator) pool.IPoolSimulator {
-		enc, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"p": sim})
+		enc, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"p": sim.(testutil.LegacySim).IPoolSim})
 		require.NoError(t, err)
-		dec, err := msgpack.DecodePoolSimulatorsMap(enc)
+		dec, err := msgpack.DecodePoolSimsMap(enc)
 		require.NoError(t, err)
-		return dec["p"]
+		return testutil.LegacySim{IPoolSim: dec["p"]}
 	}
 
 	t.Run("with balances", func(t *testing.T) {

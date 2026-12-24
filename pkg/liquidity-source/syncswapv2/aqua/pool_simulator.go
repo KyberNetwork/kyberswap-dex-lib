@@ -2,8 +2,6 @@ package syncswapv2aqua
 
 import (
 	"fmt"
-	"math/big"
-	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -12,7 +10,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/syncswap"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
@@ -21,7 +18,7 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	vaultAddress     string
 	swapFeesMin      []*uint256.Int
 	swapFeesMax      []*uint256.Int
@@ -59,24 +56,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
 	}
-	numTokens := len(entityPool.Tokens)
-	tokens := make([]string, numTokens)
-	reserves := make([]*big.Int, numTokens)
-
-	for i := range numTokens {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			SwapFee:     bignumber.ZeroBI,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                 sim,
 		vaultAddress:        extra.VaultAddress,
 		swapFeesMin:         []*uint256.Int{extra.SwapFee0To1Min, extra.SwapFee1To0Min},
 		swapFeesMax:         []*uint256.Int{extra.SwapFee0To1Max, extra.SwapFee1To0Max},
@@ -106,65 +92,40 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	// swap from token to token
-	var tokenIndexFrom = t.Info.GetTokenIndex(tokenAmountIn.Token)
-	var tokenIndexTo = t.Info.GetTokenIndex(tokenOut)
-	amountOut, fee, err := t.GetDy(
+	var tokenIndexFrom = t.GetTokenIndex(tokenAmountIn.Token)
+	var tokenIndexTo = t.GetTokenIndex(tokenOut)
+	amountOut, _, err := t.GetDy(
 		tokenIndexFrom,
 		tokenIndexTo,
-		uint256.MustFromBig(tokenAmountIn.Amount),
+		&tokenAmountIn.Amount,
 	)
 	if err != nil {
 		return nil, err
 	}
-	if amountOut.Cmp(big256.U0) > 0 {
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: amountOut.ToBig(),
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: fee.ToBig(),
-			},
-			Gas: t.gas.Swap,
+	if !amountOut.IsZero() {
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+			Gas:            t.gas.Swap,
 		}, nil
-
 	}
-	return &pool.CalcAmountOutResult{}, fmt.Errorf(
+	return nil, fmt.Errorf(
 		"tokenIndexFrom %v or tokenIndexTo %v is not correct", tokenIndexFrom, tokenIndexTo,
 	)
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	input, output := params.TokenAmountIn, params.TokenAmountOut
-	_, _, _, _ = t.Swap(input, output.Token)
+	_, _ = t.Exchange(t.GetTokenIndex(input.Token), t.GetTokenIndex(output.Token), &input.Amount)
 }
 
-func (t *PoolSimulator) Swap(
-	tokenAmountIn pool.TokenAmount,
-	tokenOut string,
-) (*pool.TokenAmount, *pool.TokenAmount, int64, error) {
-	var inputAmount = tokenAmountIn.Amount
-	var inputIndex = t.GetTokenIndex(tokenAmountIn.Token)
-	var outputIndex = t.GetTokenIndex(tokenOut)
-	amountOut, err := t.Exchange(inputIndex, outputIndex, uint256.MustFromBig(inputAmount))
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	return &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		}, &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: bignumber.ZeroBI,
-		}, t.gas.Swap, nil
-}
+// CloneState is not supported.
+func (t *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
-func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
+func (p *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return syncswap.Meta{
 		VaultAddress: addressZero,
 		BlockNumber:  p.Info.BlockNumber,

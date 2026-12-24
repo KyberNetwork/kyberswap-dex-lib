@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -72,7 +74,7 @@ func (d *PoolTracker) GetNewPoolState(
 	reserveData := d.getReserves(req, p.Address, &params)
 
 	// balanceOf(pair) of both tokens, in the same multicall (same block) as the reserves
-	var balances [2]*big.Int
+	var balances [2]*uint256.Int
 	d.addBalanceCalls(req, p, balances[:])
 
 	fee := d.config.Fee
@@ -89,7 +91,7 @@ func (d *PoolTracker) GetNewPoolState(
 		// the multicall succeeded but a balanceOf did not: the pool is stored without balances, so it is not
 		// checked against them
 		logger.WithFields(logger.Fields{"pool_id": p.Address}).Debug("pool token balances could not be read")
-		balances = [2]*big.Int{}
+		balances = [2]*uint256.Int{}
 	}
 
 	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil {
@@ -100,7 +102,7 @@ func (d *PoolTracker) GetNewPoolState(
 }
 
 // addBalanceCalls appends a balanceOf(pair) call per pool token to req, filling bals after the aggregate.
-func (d *PoolTracker) addBalanceCalls(req *ethrpc.Request, p entity.Pool, bals []*big.Int) {
+func (d *PoolTracker) addBalanceCalls(req *ethrpc.Request, p entity.Pool, bals []*uint256.Int) {
 	if len(p.Tokens) != len(bals) {
 		return
 	}
@@ -131,7 +133,7 @@ func (d *PoolTracker) updatePool(
 	isPaused bool,
 	fee uint64,
 	blockNumber *big.Int,
-	balances [2]*big.Int,
+	balances [2]*uint256.Int,
 ) (entity.Pool, error) {
 	if p.BlockNumber > blockNumber.Uint64() {
 		return p, nil
