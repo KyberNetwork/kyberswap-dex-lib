@@ -1,20 +1,20 @@
 package prop
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 )
 
-func bigs(vals ...int64) []*big.Int {
-	out := make([]*big.Int, len(vals))
+func bigs(vals ...int64) []*uint256.Int {
+	out := make([]*uint256.Int, len(vals))
 	for i, v := range vals {
-		out[i] = big.NewInt(v)
+		out[i] = uint256.NewInt(uint64(v))
 	}
 	return out
 }
@@ -25,13 +25,13 @@ func bigs(vals ...int64) []*big.Int {
 func TestTrimAtWalletCap(t *testing.T) {
 	points := bigs(1, 2, 3, 4)
 	outs := bigs(10, 20, 25, 25)
-	trimAtWalletCap(outs, big.NewInt(25))
+	trimAtWalletCap(outs, uint256.NewInt(25))
 
-	assert.Equal(t, []ladder.Point{{1, 10}, {2, 20}, {3, 25}}, ladder.CollectLadder(points, outs),
+	assert.Equal(t, []ladder.Point{{1, 10}, {2, 20}, {3, 25}}, ladder.CollectLadderU256(points, outs),
 		"keeps the first capped probe, drops the plateau behind it")
 
 	untouched := bigs(10, 20)
-	trimAtWalletCap(untouched, big.NewInt(0))
+	trimAtWalletCap(untouched, new(uint256.Int))
 	assert.Equal(t, bigs(10, 20), untouched, "an empty wallet reading is no cap")
 }
 
@@ -52,8 +52,8 @@ func TestSamplePoints_OneSidedNoQuote(t *testing.T) {
 
 	assert.Equal(t, entity.PoolReserves{"0", "9000000"}, p.Reserves)
 	assert.Equal(t, before[0], after[0], "live 0->1 grid ignores the zeroed token0 reserve")
-	assert.NotEqual(t, ladder.BuildDecimalsSweep(6), after[0], "live grid stays guided by its ladder")
-	assert.Equal(t, ladder.BuildDecimalsSweep(18), after[1], "unquoted 1->0 falls back to the decimals sweep")
+	assert.NotEqual(t, ladder.BuildDecimalsSweepU256(6), after[0], "live grid stays guided by its ladder")
+	assert.Equal(t, ladder.BuildDecimalsSweepU256(18), after[1], "unquoted 1->0 falls back to the decimals sweep")
 }
 
 func TestApplyBuffer(t *testing.T) {

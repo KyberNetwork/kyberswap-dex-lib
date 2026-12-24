@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestTesseraIntegration(t *testing.T) {
@@ -76,7 +77,7 @@ func TestTesseraIntegration(t *testing.T) {
 					quoterOut := callQuoter(rpcClient, cfg.TesseraSwap, dir.tokenIn, dir.tokenOut, amt, p.BlockNumber)
 
 					sim, _ := NewPoolSimulator(p)
-					simRes, simErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+					simRes, simErr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: dir.tokenIn.Hex(), Amount: amt},
 						TokenOut:      dir.tokenOut.Hex(),
 					})

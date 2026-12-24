@@ -2,20 +2,16 @@ package capricornpamm
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	staticExtra StaticExtra
 	extra       Extra
@@ -23,8 +19,6 @@ type PoolSimulator struct {
 	reserve0, reserve1 *uint256.Int
 	decimals0          uint8
 	decimals1          uint8
-
-	feeBpsU *uint256.Int
 
 	consumedIn  [2]uint256.Int
 	consumedOut [2]uint256.Int
@@ -54,26 +48,23 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(s string, _ int) *big.Int { return bignum.NewBig(s) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:         sim,
 		staticExtra: staticExtra,
 		extra:       extra,
 		reserve0:    r0,
 		reserve1:    r1,
 		decimals0:   ep.Tokens[0].Decimals,
 		decimals1:   ep.Tokens[1].Decimals,
-		feeBpsU:     uint256.NewInt(extra.FeeBps),
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.extra.Paused {
 		return nil, ErrPaused
 	}
@@ -89,10 +80,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn == nil {
-		return nil, ErrZeroAmount
-	}
+	amountIn := &params.TokenAmountIn.Amount
 
 	ladder := s.extra.Ladder0
 	reserveOut := s.reserve1
@@ -115,20 +103,18 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		// consumedOut[dir] == QuoteAmountOut(consumedIn[dir]) by invariant.
 		return nil, ErrNoQuote
 	}
-	amountOut := new(uint256.Int).Sub(totalOut, &s.consumedOut[dir])
+	var amountOut uint256.Int
+	amountOut.Sub(totalOut, &s.consumedOut[dir]) // no wrap: totalOut >= consumedOut, checked above
 	if amountOut.IsZero() {
 		return nil, ErrNoQuote
 	}
 
-	if amountOut.Cmp(reserveOut) > 0 {
+	if amountOut.Gt(reserveOut) {
 		return nil, ErrPoolUnavailable
 	}
 
-	feeAmount := big256.MulDiv(amountIn, s.feeBpsU, feeDenominatorU256)
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenIn, Amount: feeAmount.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
 		Gas:            defaultGas,
 		SwapInfo: SwapInfo{
 			Reserve0: new(uint256.Int).Set(s.reserve0),
@@ -137,16 +123,12 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	if indexIn < 0 || indexIn > 1 {
 		return
 	}
-	inU, inOverflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	outU, outOverflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if inOverflow || outOverflow || inU == nil || outU == nil {
-		return
-	}
+	inU, outU := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 	s.consumedIn[indexIn].Add(&s.consumedIn[indexIn], inU)
 	s.consumedOut[indexIn].Add(&s.consumedOut[indexIn], outU)
 
@@ -167,7 +149,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.reserve0 = new(uint256.Int).Set(s.reserve0)
 	cloned.reserve1 = new(uint256.Int).Set(s.reserve1)

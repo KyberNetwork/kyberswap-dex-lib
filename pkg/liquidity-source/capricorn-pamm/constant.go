@@ -3,8 +3,6 @@ package capricornpamm
 import (
 	"errors"
 
-	"github.com/holiman/uint256"
-
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -36,8 +34,6 @@ const (
 )
 
 var (
-	feeDenominatorU256 = uint256.NewInt(feeDenominator)
-
 	ErrInvalidToken     = errors.New("invalid token")
 	ErrZeroAmount       = errors.New("zero amount in")
 	ErrPaused           = errors.New("pool paused")

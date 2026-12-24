@@ -30,8 +30,8 @@ func staleSim(t *testing.T, age time.Duration, staleCheck bool) *PoolSimulator {
 
 func staleOut(t *testing.T, sim *PoolSimulator) *big.Int {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: big.NewInt(1e16)}, TokenOut: sim.Info.Tokens[1]})
+	res, err := quoteBig(sim, pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: big.NewInt(1e16)}, TokenOut: sim.Info.Tokens[1]}, nil)
 	require.NoError(t, err)
 	return res.TokenAmountOut.Amount
 }
@@ -48,5 +48,5 @@ func TestStaleCut(t *testing.T) {
 	bps := func(x float64) float64 { f, _ := full.Float64(); return f * x / 1e4 }
 	got, _ := cut.Float64()
 	assert.InDelta(t, bps(3), got, bps(0.1))
-	testutil.TestCalcAmountIn(t, sim, 16)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim}, 16)
 }

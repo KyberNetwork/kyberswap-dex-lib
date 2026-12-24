@@ -202,7 +202,7 @@ func (f *evmFixture) fuzzSwap(t *testing.T, sim *PoolSimulator, buy bool, amount
 		require.NoError(t, err)
 		require.Equal(t, values[0].(*big.Int).String(), got.TokenAmountOut.Amount.String())
 		require.Zero(t, values[1].(*big.Int).Sign())
-		sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: got.SwapInfo})
+		sim.UpdateState(pool.UpdateStateParams{SwapInfo: got.SwapInfo})
 	}
 	onChain := f.simulator(t, a.WethUsdc, a.Weth, a.Usdc)
 	require.Equal(t, onChain.Extra.Pool.Position, sim.Extra.Pool.Position)

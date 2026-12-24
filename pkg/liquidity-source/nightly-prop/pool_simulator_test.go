@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nightly-prop/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const simRouter = "0xede7b21238ab8d2bc7c5e62d7e6d141caba5cba2"
@@ -86,7 +87,7 @@ func newSim(tb testing.TB, extra Extra, staleCheck bool) *PoolSimulator {
 }
 
 func quote(sim *PoolSimulator, tokenIn string, amountIn *uint256.Int, tokenOut string) (*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig()},
 		TokenOut:      tokenOut,
 	})
@@ -110,8 +111,6 @@ func TestCalcAmountOut_Buy(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, arbitrumWeth, result.TokenAmountOut.Token)
 	require.Equal(t, "3499387714231273582", result.TokenAmountOut.Amount.String())
-	require.Equal(t, arbitrumUsdc, result.Fee.Token)
-	require.Zero(t, result.Fee.Amount.Sign())
 	require.Equal(t, int64(255_333), result.Gas)
 	swap, ok := result.SwapInfo.(*math.Swap)
 	require.True(t, ok)
@@ -150,7 +149,6 @@ func TestCalcAmountOut_Error(t *testing.T) {
 	}{
 		{"unknown token", nil, "0x0000000000000000000000000000000000000001", arbitrumWeth, big.NewInt(1), ErrInvalidToken},
 		{"same token", nil, arbitrumUsdc, arbitrumUsdc, big.NewInt(1), ErrInvalidToken},
-		{"negative amount", nil, arbitrumUsdc, arbitrumWeth, big.NewInt(-1), ErrInvalidAmount},
 		{"zero amount", nil, arbitrumUsdc, arbitrumWeth, big.NewInt(0), math.ErrZeroSwapAmount},
 		{"not routed", func(e *Extra) { e.Routed = false }, arbitrumUsdc, arbitrumWeth, big.NewInt(1), ErrNoRoute},
 		{"router paused", func(e *Extra) { e.RouterPaused = true }, arbitrumUsdc, arbitrumWeth, big.NewInt(1), ErrPaused},
@@ -168,7 +166,7 @@ func TestCalcAmountOut_Error(t *testing.T) {
 			if c.change != nil {
 				c.change(&extra)
 			}
-			_, err := newSim(t, extra, true).CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.LegacySim{IPoolSim: newSim(t, extra, true)}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: c.tokenIn, Amount: c.amountIn},
 				TokenOut:      c.tokenOut,
 			})
@@ -203,7 +201,7 @@ func TestUpdateBalance(t *testing.T) {
 	sim := newSim(t, extra, true)
 	result, err := quote(sim, arbitrumUsdc, usdcUnits(t, 25_000), arbitrumWeth)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: result.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: result.SwapInfo})
 
 	swap := result.SwapInfo.(*math.Swap)
 	expected := extra.Pool
@@ -226,8 +224,8 @@ func TestUpdateBalance(t *testing.T) {
 func TestUpdateBalance_OtherSwapInfo(t *testing.T) {
 	sim := newSim(t, simExtra(t, nowMs()), true)
 	before := sim.Extra
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: nil})
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: math.Swap{}})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: nil})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: math.Swap{}})
 	require.Equal(t, before, sim.Extra)
 }
 
@@ -240,7 +238,7 @@ func TestCloneState(t *testing.T) {
 
 	result, err := quote(sim, arbitrumUsdc, usdcUnits(t, 25_000), arbitrumWeth)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: result.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: result.SwapInfo})
 
 	after, err := quote(clone, arbitrumUsdc, usdcUnits(t, 7_000), arbitrumWeth)
 	require.NoError(t, err)
@@ -255,7 +253,7 @@ func TestPoolSimulator_Msgpack(t *testing.T) {
 	sim := newSim(t, simExtra(t, nowMs()), true)
 	result, err := quote(sim, arbitrumUsdc, usdcUnits(t, 7_000), arbitrumWeth)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: result.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: result.SwapInfo})
 
 	var buffer bytes.Buffer
 	encoder := msgpack.NewEncoder(&buffer)

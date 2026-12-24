@@ -85,7 +85,7 @@ func (t *PoolTracker) GetNewPoolState(
 }
 
 func newExtra(state rpcPoolStateV1) (Extra, error) {
-	fraction, err := math.FractionFromRaw(uint256.MustFromBig(state.PositionFraction))
+	fraction, err := math.FractionFromRaw(state.PositionFraction)
 	if err != nil {
 		return Extra{}, fmt.Errorf("nightly-prop: position fraction: %w", err)
 	}
@@ -99,8 +99,8 @@ func newExtra(state rpcPoolStateV1) (Extra, error) {
 				AskExtraSpread: math.Spread(level.AskExtraSpread),
 			},
 			Liquidity: math.Liquidity{
-				BaseAmount:  *uint256.MustFromBig(level.BaseAmount),
-				QuoteAmount: *uint256.MustFromBig(level.QuoteAmount),
+				BaseAmount:  *level.BaseAmount,
+				QuoteAmount: *level.QuoteAmount,
 			},
 		}
 	}

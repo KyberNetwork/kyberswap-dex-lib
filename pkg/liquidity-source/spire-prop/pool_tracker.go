@@ -3,10 +3,11 @@ package spireprop
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -18,11 +19,11 @@ import (
 
 type rpcPairConfig struct {
 	QuoteStore             common.Address
-	RefSqrtX96             *big.Int
+	RefSqrtX96             *uint256.Int
 	RefEpoch               uint8
 	BandPpm                uint32
 	OffsetStepPpb          uint32
-	Lot                    *big.Int
+	Lot                    *uint256.Int
 	AgeStepPips            uint16
 	AgeSlopePipsPerBlock   uint16
 	ProtocolFeePips        uint16
@@ -30,7 +31,7 @@ type rpcPairConfig struct {
 	OracleKind             uint8
 	OracleMaxAge           uint32
 	B20Registry            common.Address
-	CachedMultiplier       *big.Int
+	CachedMultiplier       *uint256.Int
 	BaseDecimals           uint8
 	QuoteDecimals          uint8
 	Listed                 bool
@@ -42,28 +43,28 @@ type rpcPairConfig struct {
 	PriorityCapPips        uint16
 	PendingProtocolFeePips uint16
 	HasPendingProtocolFee  bool
-	LastRefUpdateTs        *big.Int
+	LastRefUpdateTs        *uint256.Int
 	Pricer                 common.Address
 	PricerVersion          uint16
 }
 
 type rpcTokenState struct {
-	CumAtoms         *big.Int
-	ProtocolFeesOwed *big.Int
-	BucketAvail      *big.Int
-	BucketCap        *big.Int
+	CumAtoms         *int256.Int
+	ProtocolFeesOwed *uint256.Int
+	BucketAvail      *uint256.Int
+	BucketCap        *uint256.Int
 	RefillRatePerSec uint64
-	LastRefillTs     *big.Int
+	LastRefillTs     *uint256.Int
 }
 
 type rpcPairState struct {
 	Config           rpcPairConfig
 	BaseState        rpcTokenState
 	QuoteState       rpcTokenState
-	Word             *big.Int
-	NetAtoms         *big.Int
-	FreeBaseBalance  *big.Int
-	FreeQuoteBalance *big.Int
+	Word             *uint256.Int
+	NetAtoms         *int256.Int
+	FreeBaseBalance  *uint256.Int
+	FreeQuoteBalance *uint256.Int
 	B20Paused        bool
 	QuoteData        []byte
 }
@@ -88,13 +89,13 @@ func NewPoolTracker(config *Config, client *ethrpc.Client) (*PoolTracker, error)
 	return &PoolTracker{config: *config, client: client}, nil
 }
 
-func bigToU256(dst *uint256.Int, src *big.Int) bool {
-	return src != nil && src.Sign() >= 0 && !dst.SetFromBig(src)
-}
-
-// bigToI256 stores a signed value in two's complement.
-func bigToI256(dst *uint256.Int, src *big.Int) bool {
-	return src != nil && !dst.SetFromBig(src)
+// set copies src into dst and reports whether the call returned a value.
+func set(dst, src *uint256.Int) bool {
+	if src == nil {
+		return false
+	}
+	dst.Set(src)
+	return true
 }
 
 func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool.GetNewPoolStateParams) (entity.Pool, error) {
@@ -159,16 +160,17 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		Paused:               cfg.Paused || !cfg.Listed || cfg.Pricer != defaultPricer || !approved,
 		B20Paused:            state.B20Paused,
 	}
-	if !bigToU256(&extra.Word, state.Word) ||
-		!bigToU256(&extra.RefSqrtX96, cfg.RefSqrtX96) ||
-		!bigToU256(&extra.Lot, cfg.Lot) ||
-		!bigToI256(&extra.CumAtoms, state.BaseState.CumAtoms) ||
-		!bigToU256(&extra.FreeBaseBalance, state.FreeBaseBalance) ||
-		!bigToU256(&extra.FreeQuoteBalance, state.FreeQuoteBalance) ||
-		!bigToU256(&extra.BaseBucketAvail, state.BaseState.BucketAvail) ||
-		!bigToU256(&extra.QuoteBucketAvail, state.QuoteState.BucketAvail) {
+	if state.BaseState.CumAtoms == nil ||
+		!set(&extra.Word, state.Word) ||
+		!set(&extra.RefSqrtX96, cfg.RefSqrtX96) ||
+		!set(&extra.Lot, cfg.Lot) ||
+		!set(&extra.FreeBaseBalance, state.FreeBaseBalance) ||
+		!set(&extra.FreeQuoteBalance, state.FreeQuoteBalance) ||
+		!set(&extra.BaseBucketAvail, state.BaseState.BucketAvail) ||
+		!set(&extra.QuoteBucketAvail, state.QuoteState.BucketAvail) {
 		return p, ErrInvalidState
 	}
+	extra.CumAtoms = *i256.UnsafeToUInt256(state.BaseState.CumAtoms) // two's complement
 	if err = extra.validate(); err != nil {
 		return p, err
 	}
@@ -178,6 +180,6 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	}
 	reserves := extra.reserves()
 	p.Extra, p.BlockNumber, p.Timestamp = string(encoded), header.Number.Uint64(), time.Now().Unix()
-	p.Reserves = entity.PoolReserves{reserves[0].String(), reserves[1].String()}
+	p.Reserves = entity.PoolReserves{reserves[0].Dec(), reserves[1].Dec()}
 	return p, nil
 }

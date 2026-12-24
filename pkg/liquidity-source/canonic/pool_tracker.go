@@ -9,11 +9,11 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolTracker struct {
@@ -66,22 +66,22 @@ func (t *PoolTracker) getPoolState(ctx context.Context, p entity.Pool, blockNumb
 
 	var (
 		midPriceRes struct {
-			Price     *big.Int
-			Precision *big.Int
-			UpdatedAt *big.Int
+			Price     *uint256.Int
+			Precision *uint256.Int
+			UpdatedAt *uint256.Int
 		}
-		takerFeeBI   *big.Int
-		feeDenom     *big.Int
-		minQuoteTkr  *big.Int
-		mktStateBI   *big.Int
-		stateExpiry  *big.Int
-		rungDenom    *big.Int
-		priceSigfigs *big.Int
+		takerFeeBI   *uint256.Int
+		feeDenom     *uint256.Int
+		minQuoteTkr  *uint256.Int
+		mktStateBI   *uint256.Int
+		stateExpiry  *uint256.Int
+		rungDenom    *uint256.Int
+		priceSigfigs *uint256.Int
 		depth        struct {
 			AskRungs   []uint16
-			AskVolumes []*big.Int
+			AskVolumes []*uint256.Int
 			BidRungs   []uint16
-			BidVolumes []*big.Int
+			BidVolumes []*uint256.Int
 		}
 	)
 
@@ -151,20 +151,20 @@ func (t *PoolTracker) getPoolState(ctx context.Context, p entity.Pool, blockNumb
 		p.BlockNumber = resp.BlockNumber.Uint64()
 	}
 
-	askVolStrs := bignumber.ToStrings(depth.AskVolumes)
-	bidVolStrs := bignumber.ToStrings(depth.BidVolumes)
+	askVolStrs, totalBase := volumes(depth.AskVolumes)
+	bidVolStrs, totalQuote := volumes(depth.BidVolumes)
 
 	extra := Extra{
-		MidPrice:       midPriceRes.Price.String(),
-		MidPrecision:   midPriceRes.Precision.String(),
+		MidPrice:       midPriceRes.Price.Dec(),
+		MidPrecision:   midPriceRes.Precision.Dec(),
 		OracleUpdAt:    midPriceRes.UpdatedAt.Uint64(),
 		TakerFee:       uint32(takerFeeBI.Uint64()),
-		FeeDenom:       feeDenom.String(),
-		MinQuoteTaker:  minQuoteTkr.String(),
+		FeeDenom:       feeDenom.Dec(),
+		MinQuoteTaker:  minQuoteTkr.Dec(),
 		MarketState:    uint8(mktStateBI.Uint64()),
 		StateExpiresAt: stateExpiry.Uint64(),
-		RungDenom:      rungDenom.String(),
-		PriceSigfigs:   priceSigfigs.String(),
+		RungDenom:      rungDenom.Dec(),
+		PriceSigfigs:   priceSigfigs.Dec(),
 		AskRungs:       depth.AskRungs,
 		AskVolumes:     askVolStrs,
 		BidRungs:       depth.BidRungs,
@@ -176,12 +176,19 @@ func (t *PoolTracker) getPoolState(ctx context.Context, p entity.Pool, blockNumb
 		return p, err
 	}
 
-	totalBase := bignumber.Sum(depth.AskVolumes)
-	totalQuote := bignumber.Sum(depth.BidVolumes)
-
 	p.Extra = string(extraBytes)
-	p.Reserves = entity.PoolReserves{totalBase.String(), totalQuote.String()}
+	p.Reserves = entity.PoolReserves{totalBase.Dec(), totalQuote.Dec()}
 	p.Timestamp = time.Now().Unix()
 
 	return p, nil
+}
+
+// volumes returns each volume in decimal and their sum.
+func volumes(vols []*uint256.Int) ([]string, *uint256.Int) {
+	strs, sum := make([]string, len(vols)), new(uint256.Int)
+	for i, v := range vols {
+		strs[i] = v.Dec()
+		sum.Add(sum, v)
+	}
+	return strs, sum
 }

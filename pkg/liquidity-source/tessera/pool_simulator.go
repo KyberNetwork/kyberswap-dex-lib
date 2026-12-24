@@ -1,7 +1,7 @@
 package tessera
 
 import (
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -14,7 +14,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra Extra
 
 	tesseraSwap string
@@ -34,31 +34,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := make([]string, len(entityPool.Tokens))
-	for i, t := range entityPool.Tokens {
-		tokens[i] = strings.ToLower(t.Address)
-	}
-
-	reserves := make([]*big.Int, len(entityPool.Reserves))
-	for i, r := range entityPool.Reserves {
-		reserves[i], _ = new(big.Int).SetString(r, 10)
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         sim,
 		extra:       extra,
 		tesseraSwap: staticExtra.TesseraSwap,
 	}, nil
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. It shares quote and returns the same fields and errors.
 func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenOut := strings.ToLower(params.TokenOut)
 	amountOut, err := s.quote(params.TokenAmountIn.Token, tokenOut, &params.TokenAmountIn.Amount)
@@ -118,13 +105,10 @@ func (s *PoolSimulator) quote(tokenIn, tokenOut string, amountIn *uint256.Int) (
 	return GetClosestRate(amountIn, prefetches)
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 
-	cloned.Info.Reserves = make([]*big.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
-	}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 
 	cloned.extra.BaseToQuotePrefetches = make([]PrefetchRate, len(s.extra.BaseToQuotePrefetches))
 	for i, p := range s.extra.BaseToQuotePrefetches {
@@ -152,7 +136,7 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenIn := params.TokenAmountIn.Token
 	tokenOut := params.TokenAmountOut.Token
 
@@ -160,48 +144,42 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	amtOut := params.TokenAmountOut.Amount
 
 	if strings.EqualFold(tokenIn, s.Info.Tokens[0]) {
-		s.Info.Reserves[0] = new(big.Int).Add(
-			s.Info.Reserves[0],
-			amtIn,
-		)
-		s.Info.Reserves[1] = new(big.Int).Sub(
-			s.Info.Reserves[1],
-			amtOut,
-		)
-
-		s.extra.BaseToQuotePrefetches = s.updatePrefetches(s.extra.BaseToQuotePrefetches, uint256.MustFromBig(amtIn), uint256.MustFromBig(amtOut))
+		s.addReserves(0, &amtIn, &amtOut)
+		s.extra.BaseToQuotePrefetches = s.updatePrefetches(s.extra.BaseToQuotePrefetches, &amtIn, &amtOut)
 		if s.extra.MaxBaseToQuoteAmount != nil {
-			s.extra.MaxBaseToQuoteAmount = subTill0U(s.extra.MaxBaseToQuoteAmount, uint256.MustFromBig(amtIn))
+			s.extra.MaxBaseToQuoteAmount = subTill0U(s.extra.MaxBaseToQuoteAmount, &amtIn)
 		}
 	} else {
-		s.Info.Reserves[1] = new(big.Int).Add(
-			s.Info.Reserves[1],
-			amtIn,
-		)
-		s.Info.Reserves[0] = new(big.Int).Sub(
-			s.Info.Reserves[0],
-			amtOut,
-		)
-
-		s.extra.QuoteToBasePrefetches = s.updatePrefetches(s.extra.QuoteToBasePrefetches, uint256.MustFromBig(amtIn), uint256.MustFromBig(amtOut))
+		s.addReserves(1, &amtIn, &amtOut)
+		s.extra.QuoteToBasePrefetches = s.updatePrefetches(s.extra.QuoteToBasePrefetches, &amtIn, &amtOut)
 		if s.extra.MaxQuoteToBaseAmount != nil {
-			s.extra.MaxQuoteToBaseAmount = subTill0U(s.extra.MaxQuoteToBaseAmount, uint256.MustFromBig(amtIn))
+			s.extra.MaxQuoteToBaseAmount = subTill0U(s.extra.MaxQuoteToBaseAmount, &amtIn)
 		}
 	}
 
-	if limit := params.SwapLimitBig; limit != nil {
-		_, _, err := limit.UpdateLimit(tokenOut, tokenIn, amtOut, amtIn)
+	if limit := params.SwapLimit; limit != nil {
+		_, _, err := limit.UpdateLimit(tokenOut, tokenIn, &amtOut, &amtIn)
 		if err != nil {
-			log.Err(err).Msg("tessera.UpdateBalance failed")
+			log.Err(err).Msg("tessera.UpdateState failed")
 		}
 	}
 }
 
-func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
+// addReserves adds amtIn to reserve in and takes amtOut from the other one. A quote without a limit may exceed
+// the reserve: it floors at 0, which refuses every later limited quote as a negative reserve did.
+func (s *PoolSimulator) addReserves(in int, amtIn, amtOut *uint256.Int) {
+	rIn, rOut := &s.Info.Reserves[in], &s.Info.Reserves[1-in]
+	rIn.Add(rIn, amtIn)
+	if _, underflow := rOut.SubOverflow(rOut, amtOut); underflow {
+		rOut.Clear()
+	}
+}
+
+func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	tokens, reserves := s.GetTokens(), s.GetReserves()
-	inventory := make(map[string]*big.Int, len(tokens))
+	inventory := make(map[string]*uint256.Int, len(tokens))
 	for i, token := range tokens {
-		inventory[token] = reserves[i]
+		inventory[token] = reserves[i].Clone()
 	}
 	return inventory
 }

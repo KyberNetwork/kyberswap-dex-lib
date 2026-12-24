@@ -3,7 +3,6 @@ package btrprop
 import (
 	"errors"
 	"math"
-	"math/big"
 	"time"
 
 	"github.com/holiman/uint256"
@@ -96,7 +95,7 @@ type Extra struct {
 }
 
 // setRecall records, per leg with usable recall, its liquid-only room and recall gas.
-func (e *Extra) setRecall(n int, recalls []recall, liquids []*big.Int, assets []*rpcAssetResult) {
+func (e *Extra) setRecall(n int, recalls []recall, liquids []*uint256.Int, assets []*rpcAssetResult) {
 	for i, r := range recalls {
 		if r.Gas == 0 || r.Room.IsZero() || assets[i] == nil {
 			continue

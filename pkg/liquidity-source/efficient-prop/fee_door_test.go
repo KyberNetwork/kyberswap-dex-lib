@@ -285,12 +285,9 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	}
 
 	// CalcAmountIn passes testutil.TestCalcAmountIn on the fee-door pool.
-	testutil.TestCalcAmountIn(t, doorSim, 16)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: doorSim}, 16)
 	wstETH, weth := frontSim.Info.Tokens[0], frontSim.Info.Tokens[1]
-	inRes, err := doorSim.CalcAmountIn(pool.CalcAmountInParams{
-		TokenAmountOut: pool.TokenAmount{Token: weth, Amount: bi("312468744624537600")},
-		TokenIn:        wstETH,
-	})
+	inRes, err := quoteInBig(doorSim, wstETH, pool.TokenAmount{Token: weth, Amount: bi("312468744624537600")}, nil)
 	require.NoError(t, err)
 	fExactOut, err := calc(frontWithLimit, wstETH, weth, bi("250000000000000000"), nil)
 	require.NoError(t, err)

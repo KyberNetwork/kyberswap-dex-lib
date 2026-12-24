@@ -2,7 +2,6 @@ package uscoreprop
 
 import (
 	"context"
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -56,46 +55,45 @@ func (t *PoolTracker) track(ctx context.Context, p entity.Pool, overrides stateO
 	if err != nil {
 		return p, err
 	}
-	if !s.Timestamp.IsInt64() || s.Timestamp.Sign() <= 0 || !s.BlockNumber.IsUint64() || s.BlockNumber.Sign() <= 0 {
+	if !s.Timestamp.IsUint64() || int64(s.Timestamp.Uint64()) <= 0 || !s.BlockNumber.IsUint64() || s.BlockNumber.IsZero() {
 		return p, ErrInvalidState
 	}
 	var ladders [2][]Point
 	for i, q := range [2]struct {
-		points, outs []*big.Int
+		points, outs []*uint256.Int
 		status       uint8
 	}{{s.Points0, s.Outs0, s.Status0}, {s.Points1, s.Outs1, s.Status1}} {
-		points := big256.MustFromBigs(q.points)
-		quote, err := toLadderQuote(points, q.outs, q.status)
+		quote, err := toLadderQuote(q.points, q.outs, q.status)
 		if err != nil {
 			return p, err
 		}
-		ladders[i] = collectQuotes(points, quote)
+		ladders[i] = collectQuotes(q.points, quote)
 	}
 	extra, err := json.Marshal(Extra{Ladders: ladders})
 	if err != nil {
 		return p, err
 	}
 	p.Extra = string(extra)
-	p.Reserves = entity.PoolReserves{s.ReserveQuote.String(), s.ReserveBase.String()}
+	p.Reserves = entity.PoolReserves{s.ReserveQuote.Dec(), s.ReserveBase.Dec()}
 	for dir := range ladders {
 		if len(ladders[dir]) == 0 { // nothing obtainable: don't report it as liquidity
 			p.Reserves[1-dir] = "0"
 		}
 	}
 	p.BlockNumber = s.BlockNumber.Uint64()
-	p.Timestamp = s.Timestamp.Int64()
+	p.Timestamp = int64(s.Timestamp.Uint64())
 	return p, nil
 }
 
 // toLadderQuote validates a quoteLadder result against the sampled inputs.
-func toLadderQuote(points []*uint256.Int, outs []*big.Int, status uint8) (ladderQuote, error) {
+func toLadderQuote(points []*uint256.Int, outs []*uint256.Int, status uint8) (ladderQuote, error) {
 	if len(points) == 0 {
 		return ladderQuote{}, nil
 	}
 	if status > maxStatus || len(outs) != len(points) || slices.Contains(outs, nil) {
 		return ladderQuote{}, ErrInvalidState
 	}
-	return ladderQuote{outs: big256.MustFromBigs(outs), status: status}, nil
+	return ladderQuote{outs: outs, status: status}, nil
 }
 
 // collectQuotes keeps the quotable prefix: it stops at the first zero, decreasing or oversized output.

@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func testEntity() entity.Pool {
@@ -50,17 +51,17 @@ func TestSamplerMatchesReference(t *testing.T) {
 			require.EqualValues(t, 1, rpc.calls.Load())
 			ref := referenceSample(mockQuoter{m}, testUnits)
 			require.Equal(t, uint64(evmBlock), s.BlockNumber.Uint64())
-			require.Equal(t, int64(evmTimestamp), s.Timestamp.Int64())
-			require.Equal(t, ref.reserves[0].ToBig(), s.ReserveQuote)
-			require.Equal(t, ref.reserves[1].ToBig(), s.ReserveBase)
+			require.Equal(t, int64(evmTimestamp), int64(s.Timestamp.Uint64()))
+			require.Equal(t, ref.reserves[0].Dec(), s.ReserveQuote.Dec())
+			require.Equal(t, ref.reserves[1].Dec(), s.ReserveBase.Dec())
 			require.Equal(t, ref.rounds, int(s.Rounds))
 			for i, got := range [2]struct {
-				points, outs []*big.Int
+				points, outs []*uint256.Int
 				status       uint8
 			}{{s.Points0, s.Outs0, s.Status0}, {s.Points1, s.Outs1, s.Status1}} {
-				require.Equal(t, ref.points[i], big256.MustFromBigs(got.points), "points dir %d", i)
+				require.Equal(t, ref.points[i], got.points, "points dir %d", i)
 				require.Equal(t, ref.quotes[i].status, got.status, "status dir %d", i)
-				require.Equal(t, ref.quotes[i].outs, big256.MustFromBigs(got.outs), "outs dir %d", i)
+				require.Equal(t, ref.quotes[i].outs, got.outs, "outs dir %d", i)
 			}
 			t.Logf("rounds=%d points=%d/%d gas=%d", s.Rounds, len(s.Points0), len(s.Points1), rpc.gasUsed.Load())
 		})
@@ -87,7 +88,7 @@ func TestTrackerOneCallLadder(t *testing.T) {
 		for _, pt := range points {
 			want, status := m.quote(dir, &pt[0])
 			require.Equal(t, statusOK, int(status))
-			got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tokens[dir], Amount: pt[0].ToBig()}, TokenOut: tokens[1-dir]})
 			require.NoError(t, err)
 			require.Equal(t, want.ToBig(), got.TokenAmountOut.Amount)
@@ -117,7 +118,7 @@ func TestTrackerUnquotableDirections(t *testing.T) {
 			require.Equal(t, name == "paused", len(l[0]) == 0)
 			sim, err := NewPoolSimulatorWith(p, math.MaxInt64)
 			require.NoError(t, err)
-			_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: testBase, Amount: big.NewInt(1e18)}, TokenOut: testQuote})
 			require.ErrorIs(t, err, ladder.ErrNoQuote)
 		})
@@ -157,7 +158,7 @@ func TestDecodeSnapshotRejectsOtherReverts(t *testing.T) {
 	}
 	_, err := toLadderQuote(testAmounts(1), nil, 0)
 	require.ErrorIs(t, err, ErrInvalidState)
-	_, err = toLadderQuote(testAmounts(1), []*big.Int{big.NewInt(1)}, maxStatus+1)
+	_, err = toLadderQuote(testAmounts(1), []*uint256.Int{uint256.NewInt(1)}, maxStatus+1)
 	require.ErrorIs(t, err, ErrInvalidState)
 }
 

@@ -35,7 +35,7 @@ func TestEstimateNearCapacityAmount_Found(t *testing.T) {
 	currentReserve1 := big.NewInt(0)
 	currentReserve1.SetString("183804153372913102996", 10)
 
-	got := EstimateNearCapacityAmount(liquidcoreUSDCkHYPELadder, prevReserve1, currentReserve1)
+	got := EstimateNearCapacityAmountU256(liquidcoreUSDCkHYPELadder, u(prevReserve1), u(currentReserve1))
 	if assert.NotNil(t, got) {
 		// previous near-cap point was liquidcoreUSDCkHYPELadder's amountIn
 		// at 17615352630 (the first point where DepletionAmountIn sees the
@@ -43,7 +43,7 @@ func TestEstimateNearCapacityAmount_Found(t *testing.T) {
 		// scaled by currentReserve1/prevReserve1 (~0.7054).
 		wantRatio := 183804153372913102996.0 / 260569475582118373524.0
 		wantAmount := 17615352630.0 * wantRatio
-		gotF, _ := got.Float64()
+		gotF := got.Float64()
 		assert.InEpsilonf(t, wantAmount, gotF, 1e-6, "got %v want ~%v", got, wantAmount)
 	}
 }
@@ -63,16 +63,16 @@ func TestEstimateNearCapacityAmount_NotFound(t *testing.T) {
 	prevReserve1 := big.NewInt(1_000_000)
 	currentReserve1 := big.NewInt(900_000)
 
-	got := EstimateNearCapacityAmount(farFromDepleted, prevReserve1, currentReserve1)
+	got := EstimateNearCapacityAmountU256(farFromDepleted, u(prevReserve1), u(currentReserve1))
 	assert.Nil(t, got)
 }
 
 func TestEstimateNearCapacityAmount_NilInputs(t *testing.T) {
 	t.Parallel()
 
-	assert.Nil(t, EstimateNearCapacityAmount(liquidcoreUSDCkHYPELadder, nil, big.NewInt(1)))
-	assert.Nil(t, EstimateNearCapacityAmount(liquidcoreUSDCkHYPELadder, big.NewInt(1), nil))
-	assert.Nil(t, EstimateNearCapacityAmount(liquidcoreUSDCkHYPELadder, big.NewInt(0), big.NewInt(1)))
+	assert.Nil(t, EstimateNearCapacityAmountU256(liquidcoreUSDCkHYPELadder, nil, uint256.NewInt(1)))
+	assert.Nil(t, EstimateNearCapacityAmountU256(liquidcoreUSDCkHYPELadder, uint256.NewInt(1), nil))
+	assert.Nil(t, EstimateNearCapacityAmountU256(liquidcoreUSDCkHYPELadder, uint256.NewInt(0), uint256.NewInt(1)))
 }
 
 // TestEstimateFarthestProbedAmount checks that it projects the previous
@@ -85,14 +85,14 @@ func TestEstimateFarthestProbedAmount(t *testing.T) {
 	currentReserve1 := big.NewInt(1000) // 10x growth
 
 	prevLadder := []Point{{100, 20}, {200, 38}, {5000, 97}}
-	got := EstimateFarthestProbedAmount(prevLadder, prevReserve1, currentReserve1)
+	got := EstimateFarthestProbedAmountU256(prevLadder, u(prevReserve1), u(currentReserve1))
 	if assert.NotNil(t, got) {
 		// last point's amountIn (5000) scaled by the 10x reserve ratio.
-		assert.Equal(t, int64(50_000), got.Int64())
+		assert.Equal(t, uint64(50_000), got.Uint64())
 	}
 
-	assert.Nil(t, EstimateFarthestProbedAmount(nil, prevReserve1, currentReserve1))
-	assert.Nil(t, EstimateFarthestProbedAmount(prevLadder, nil, currentReserve1))
+	assert.Nil(t, EstimateFarthestProbedAmountU256(nil, u(prevReserve1), u(currentReserve1)))
+	assert.Nil(t, EstimateFarthestProbedAmountU256(prevLadder, nil, u(currentReserve1)))
 }
 
 // TestBuildSamplePointsFrom checks that the grid it produces is anchored so
@@ -102,16 +102,19 @@ func TestBuildSamplePointsFrom(t *testing.T) {
 	t.Parallel()
 
 	nearCap := big.NewInt(20_000_000_000)
-	got := BuildSamplePointsFrom(nearCap, SampleSize)
+	got, err := BuildSamplePointsFromU256(u(nearCap), SampleSize)
+	require.NoError(t, err)
 	if assert.NotEmpty(t, got) {
 		last := got[len(got)-1]
 		// last point should be very close to nearCap itself (bps=9900 is
 		// the final, exact-pinned entry in dgeoBps).
-		assert.InEpsilon(t, 20_000_000_000.0, float64(last.Int64()), 1e-6)
+		assert.InEpsilon(t, 20_000_000_000.0, float64(last.Uint64()), 1e-6)
 	}
 
-	assert.Nil(t, BuildSamplePointsFrom(nil, SampleSize))
-	assert.Nil(t, BuildSamplePointsFrom(big.NewInt(0), SampleSize))
+	for _, in := range []*uint256.Int{nil, new(uint256.Int)} {
+		got, _ := BuildSamplePointsFromU256(in, SampleSize)
+		assert.Nil(t, got)
+	}
 }
 
 // TestSamplePoints_GuidedByPreviousLadder checks that SamplePoints prefers
@@ -145,7 +148,7 @@ func TestSamplePoints_GuidedByPreviousLadder(t *testing.T) {
 		assert.NotEmpty(t, points)
 		// grid is anchored on token0's decimals (6), not the input reserve
 		// (1_000_000) or the tiny prevLadder scale.
-		want := BuildDecimalsSweep(6)
+		want := toBigs(BuildDecimalsSweepU256(6))
 		assert.Equal(t, want, points)
 	})
 
@@ -156,7 +159,7 @@ func TestSamplePoints_GuidedByPreviousLadder(t *testing.T) {
 		}
 		points := SamplePoints(p, 0, big.NewInt(0), big.NewInt(1000))
 		assert.NotEmpty(t, points)
-		assert.Equal(t, BuildDecimalsSweep(18), points)
+		assert.Equal(t, toBigs(BuildDecimalsSweepU256(18)), points)
 	})
 
 	t.Run("subsequent probe: guided by previous ladder, scaled by reserve1 change", func(t *testing.T) {
@@ -250,7 +253,7 @@ func refreshNoKnee(t *testing.T, n int, quote func(in *big.Int) *big.Int) []floa
 		Tokens:   []*entity.PoolToken{{Decimals: 18}, {Decimals: 6}},
 		Reserves: entity.PoolReserves{"0", "1"},
 	}
-	maxProbes := len(BuildDecimalsSweep(18)) + 3
+	maxProbes := len(toBigs(BuildDecimalsSweepU256(18))) + 3
 	tops := make([]float64, 0, n)
 	for range n {
 		// A small input reserve must not cap a sell's growth.

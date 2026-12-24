@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -97,12 +98,12 @@ func TestKipseliDebug_QuoteVsSim(t *testing.T) {
 
 	for _, dir := range directions {
 		snap, err := fetchSnapshot(context.Background(), rpcClient, common.HexToAddress(testRouterAddr),
-			tracker.cfg.dest(), []common.Address{dir.tokenIn, dir.tokenOut}, [][]*big.Int{amounts}, titan.State{})
+			tracker.cfg.dest(), []common.Address{dir.tokenIn, dir.tokenOut}, [][]*uint256.Int{lo.Map(amounts, func(a *big.Int, _ int) *uint256.Int { return uint256.MustFromBig(a) })}, titan.State{})
 		require.NoError(t, err)
 
 		for i, amt := range amounts {
 			t.Run(fmt.Sprintf("%s_%s", dir.label, amt.String()), func(t *testing.T) {
-				quoterOut := snap.AmountsOut[0][i]
+				quoterOut := snap.AmountsOut[0][i].ToBig()
 
 				simRes, simErr := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: dir.tokenIn.Hex(), Amount: amt}, dir.tokenOut.Hex(), limit)
 

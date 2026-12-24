@@ -17,7 +17,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -49,10 +49,9 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 
-	points := [2][]*big.Int{
-		ladder.SamplePoints(p, 0, balances[0], balances[1]),
-		ladder.SamplePoints(p, 1, balances[1], balances[0]),
-	}
+	var points [2][]*uint256.Int
+	points[0], _ = ladder.SamplePointsU256(p, 0, balances[0], balances[1])
+	points[1], _ = ladder.SamplePointsU256(p, 1, balances[1], balances[0])
 
 	outputs, err := t.fetchQuotes(ctx, p, staticExtra.RouterAddress, points, blockNumber)
 	if err != nil {
@@ -63,17 +62,17 @@ func (t *PoolTracker) GetNewPoolState(
 	t.applyBuffer(outputs)
 
 	ladders := [2][]ladder.Point{
-		ladder.CollectLadder(points[0], outputs[0]),
-		ladder.CollectLadder(points[1], outputs[1]),
+		ladder.CollectLadderU256(points[0], outputs[0]),
+		ladder.CollectLadderU256(points[1], outputs[1]),
 	}
 
-	r0, r1 := uint256.MustFromBig(balances[0]), uint256.MustFromBig(balances[1])
+	r0, r1 := balances[0], balances[1]
 	return t.persist(p, ladder.Extra{Ladders: ladders}, r0, r1, blockNumber), nil
 }
 
 // fetchBalances calls getAssetReserves on the router and returns the two balances
 // that correspond to the pool's token pair, in pool token order.
-func (t *PoolTracker) fetchBalances(ctx context.Context, routerAddr string, tokens []*entity.PoolToken) ([]*big.Int, *big.Int, error) {
+func (t *PoolTracker) fetchBalances(ctx context.Context, routerAddr string, tokens []*entity.PoolToken) ([]*uint256.Int, *big.Int, error) {
 	var assetReserves AssetReserves
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
@@ -88,14 +87,14 @@ func (t *PoolTracker) fetchBalances(ctx context.Context, routerAddr string, toke
 		return nil, nil, err
 	}
 
-	balanceByAddr := make(map[string]*big.Int, len(assetReserves.Tokens))
+	balanceByAddr := make(map[string]*uint256.Int, len(assetReserves.Tokens))
 	for i, addr := range assetReserves.Tokens {
 		if i < len(assetReserves.Balances) {
 			balanceByAddr[strings.ToLower(hexutil.Encode(addr[:]))] = assetReserves.Balances[i]
 		}
 	}
 
-	balances := make([]*big.Int, len(tokens))
+	balances := make([]*uint256.Int, len(tokens))
 	for i, tok := range tokens {
 		bal := balanceByAddr[strings.ToLower(tok.Address)]
 		if bal == nil {
@@ -114,9 +113,9 @@ func (t *PoolTracker) fetchQuotes(
 	ctx context.Context,
 	p entity.Pool,
 	routerAddr string,
-	points [2][]*big.Int,
+	points [2][]*uint256.Int,
 	blockNumber *big.Int,
-) ([2][]*big.Int, error) {
+) ([2][]*uint256.Int, error) {
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
 	account := common.Address{}
 	tokenAddr := [2]common.Address{
@@ -124,13 +123,13 @@ func (t *PoolTracker) fetchQuotes(
 		common.HexToAddress(p.Tokens[1].Address),
 	}
 
-	var outputs [2][]*big.Int
+	var outputs [2][]*uint256.Int
 	callCount := 0
 	for dir := range points {
 		tokenIn, tokenOut := tokenAddr[dir], tokenAddr[1-dir]
-		outputs[dir] = make([]*big.Int, len(points[dir]))
+		outputs[dir] = make([]*uint256.Int, len(points[dir]))
 		for i, pt := range points[dir] {
-			outputs[dir][i] = new(big.Int)
+			outputs[dir][i] = new(uint256.Int)
 			req.AddCall(&ethrpc.Call{
 				ABI:    routerABI,
 				Target: routerAddr,
@@ -145,29 +144,28 @@ func (t *PoolTracker) fetchQuotes(
 	}
 
 	if _, err := req.TryAggregate(); err != nil {
-		return [2][]*big.Int{}, err
+		return [2][]*uint256.Int{}, err
 	}
 
 	return outputs, nil
 }
 
-func (t *PoolTracker) applyBuffer(outputs [2][]*big.Int) {
+func (t *PoolTracker) applyBuffer(outputs [2][]*uint256.Int) {
 	if t.cfg.Buffer <= 0 {
 		return
 	}
-	buf := big.NewInt(t.cfg.Buffer)
+	buf := uint256.NewInt(uint64(t.cfg.Buffer))
 	for dir := range outputs {
 		for _, out := range outputs[dir] {
 			if out == nil {
 				continue
 			}
-			out.Mul(out, buf)
-			out.Div(out, bignumber.BasisPoint)
+			big256.MulDivDown(out, out, buf, big256.UBasisPoint)
 		}
 	}
 }
 
-func (t *PoolTracker) warnGapInQuotes(p entity.Pool, points, outputs [2][]*big.Int) {
+func (t *PoolTracker) warnGapInQuotes(p entity.Pool, points, outputs [2][]*uint256.Int) {
 	for dir := range outputs {
 		pts, outs := points[dir], outputs[dir]
 		seenPositive := false
@@ -177,7 +175,7 @@ func (t *PoolTracker) warnGapInQuotes(p entity.Pool, points, outputs [2][]*big.I
 			if out == nil {
 				continue
 			}
-			if out.Sign() > 0 {
+			if !out.IsZero() {
 				if zeroRunStart >= 0 {
 					logger.WithFields(logger.Fields{
 						"pool":           p.Address,

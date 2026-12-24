@@ -568,11 +568,7 @@ func TestWindowReadsNoAge(t *testing.T) {
 
 // applied is the simulator after the fill of amountIn it quoted res for.
 func applied(sim *PoolSimulator, in string, amountIn *big.Int, res *pool.CalcAmountOutResult) {
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: in, Amount: amountIn},
-		TokenAmountOut: *res.TokenAmountOut,
-		SwapInfo:       res.SwapInfo,
-	})
+	updateBig(sim, pool.TokenAmount{Token: in, Amount: amountIn}, *res.TokenAmountOut, res.SwapInfo, nil)
 }
 
 // qhSim is a simulator of the test pool (WETH token 0, the base; USDC token 1) on state e, fresh.

@@ -3,7 +3,6 @@ package liquidfiprop
 import (
 	"context"
 	"math"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -71,8 +70,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	}
 
 	var maxInput, cum uintPair
-	var balances [2]*big.Int
-	pairID := new(big.Int).SetUint64(static.PairID)
+	var balances [2]*uint256.Int
+	pairID := uint256.NewInt(static.PairID)
 	req := t.client.NewRequest().SetContext(ctx).SetBlockHash(blockHash)
 	req.AddCall(&ethrpc.Call{ABI: pricingABI, Target: static.Pricing, Method: methodPaused}, []any{&extra.Paused})
 	req.AddCall(&ethrpc.Call{ABI: pricingABI, Target: static.Pricing, Method: methodGetPairGlobalCfg, Params: []any{pairID}},
@@ -93,10 +92,10 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 
 	for d := range 2 {
 		if maxInput.at(d) == nil || cum.at(d) == nil || balances[d] == nil ||
-			extra.MaxInput[d].SetFromBig(maxInput.at(d)) || extra.Cum[d].SetFromBig(cum.at(d)) ||
-			extra.MaxInput[d].BitLen() > 128 || extra.Cum[d].BitLen() > 128 {
+			maxInput.at(d).BitLen() > 128 || cum.at(d).BitLen() > 128 {
 			return p, ErrInvalidState
 		}
+		extra.MaxInput[d], extra.Cum[d] = *maxInput.at(d), *cum.at(d)
 	}
 
 	// Expiry is a block number; the price is valid through block `expiry`. Convert it to wall
@@ -113,7 +112,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		return p, err
 	}
 	p.Extra = string(extraBytes)
-	p.Reserves = entity.PoolReserves{balances[0].String(), balances[1].String()}
+	p.Reserves = entity.PoolReserves{balances[0].Dec(), balances[1].Dec()}
 	p.BlockNumber = header.Number.Uint64()
 	p.Timestamp = time.Now().Unix()
 	return p, nil
@@ -127,11 +126,11 @@ func (t *PoolTracker) supported(impl common.Address) bool {
 
 // uintPair unpacks a two-output (uint256, uint256) view; ethrpc needs a struct for 2+ outputs.
 type uintPair struct {
-	V0 *big.Int `abi:"v0"`
-	V1 *big.Int `abi:"v1"`
+	V0 *uint256.Int `abi:"v0"`
+	V1 *uint256.Int `abi:"v1"`
 }
 
-func (p *uintPair) at(i int) *big.Int {
+func (p *uintPair) at(i int) *uint256.Int {
 	if i == 0 {
 		return p.V0
 	}

@@ -61,19 +61,19 @@ func NewPoolTracker(cfg *Config, client *ethrpc.Client) *PoolTracker {
 // rpcSwapQuote mirrors IPool.SwapQuote field for field so ethrpc unpacks the
 // tuple. Only AmountOut is consumed.
 type rpcSwapQuote struct {
-	AmountOut  *big.Int         `abi:"amountOut"`
-	AmountIn   *big.Int         `abi:"amountIn"`
+	AmountOut  *uint256.Int     `abi:"amountOut"`
+	AmountIn   *uint256.Int     `abi:"amountIn"`
 	SpreadPbps uint16           `abi:"spreadPbps"`
-	ProtoFee   *big.Int         `abi:"protoFee"`
-	LpFee      *big.Int         `abi:"lpFee"`
+	ProtoFee   *uint256.Int     `abi:"protoFee"`
+	LpFee      *uint256.Int     `abi:"lpFee"`
 	SkewIn     int8             `abi:"skewIn"`
 	SkewOut    int8             `abi:"skewOut"`
-	MarkPrice  *big.Int         `abi:"markPrice"`
-	MidPrice   *big.Int         `abi:"midPrice"`
-	CovToll    *big.Int         `abi:"covToll"`
+	MarkPrice  *uint256.Int     `abi:"markPrice"`
+	MidPrice   *uint256.Int     `abi:"midPrice"`
+	CovToll    *uint256.Int     `abi:"covToll"`
 	RouteHops  []common.Address `abi:"routeHops"`
-	HopAmounts []*big.Int       `abi:"hopAmounts"`
-	HopPrices  []*big.Int       `abi:"hopPrices"`
+	HopAmounts []*uint256.Int   `abi:"hopAmounts"`
+	HopPrices  []*uint256.Int   `abi:"hopPrices"`
 }
 
 // rpcSwapQuoteResult wraps the single unnamed tuple output: go-ethereum copies
@@ -86,11 +86,11 @@ type rpcSwapQuoteResult struct {
 // rpcAsset mirrors the IPool.Asset tuple returned by getAsset, in ABI order. The tracker reads
 // Reserves, Liabilities, Flags, CovBits and KneeBits: they size the coverage caps.
 type rpcAsset struct {
-	Reserves          *big.Int       `abi:"reserves"`
-	Liabilities       *big.Int       `abi:"liabilities"`
+	Reserves          *uint256.Int   `abi:"reserves"`
+	Liabilities       *uint256.Int   `abi:"liabilities"`
 	Anchor            common.Address `abi:"anchor"`
-	MinLiquidity      *big.Int       `abi:"minLiquidity"`
-	LiquidityIndexWad *big.Int       `abi:"liquidityIndexWad"`
+	MinLiquidity      *uint256.Int   `abi:"minLiquidity"`
+	LiquidityIndexWad *uint256.Int   `abi:"liquidityIndexWad"`
 	MinDispersionPbps uint32         `abi:"minDispersionPbps"`
 	CurveID           uint16         `abi:"curveId"`
 	MinFeePbps        uint16         `abi:"minFeePbps"`
@@ -159,12 +159,12 @@ func (t *PoolTracker) GetNewPoolState(
 	bn := new(big.Int).SetUint64(blockNumber)
 	var batch batchReads
 	flags := make([]uint16, n)
-	balances := make([]*big.Int, n)
+	balances := make([]*uint256.Int, n)
 	assets := make([]*rpcAssetResult, n)
 	flagOK, balOK, assetOK := make([]bool, n), make([]bool, n), make([]bool, n)
 	markOK, liquidOK := make([]bool, n), make([]bool, n)
 	marks := make([]*rpcLegMark, n)
-	liquids := make([]*big.Int, n)
+	liquids := make([]*uint256.Int, n)
 	hooks := make([]*hookReads, n)
 	for i := range addrs {
 		hooks[i] = new(hookReads)
@@ -263,10 +263,7 @@ func (t *PoolTracker) GetNewPoolState(
 		if balances[pp.to] == nil {
 			continue
 		}
-		var balOut uint256.Int
-		if balOut.SetFromBig(balances[pp.to]) {
-			continue
-		}
+		balOut := *balances[pp.to]
 		// The grid base is the pool's holdings plus what its hook recalls inside the swap; settle
 		// pays only that above minLiquidity: size the grid inside that room.
 		balOut.Add(&balOut, &recalls[pp.to].Room)
@@ -346,7 +343,7 @@ func (t *PoolTracker) GetNewPoolState(
 		p.Reserves[i] = "0"
 		// A leg the swap would revert on keeps its ladders but pays out nothing: zero reserve.
 		if bal != nil && !gd.legClosed(i) {
-			p.Reserves[i] = new(big.Int).Add(bal, recalls[i].Room.ToBig()).String()
+			p.Reserves[i] = new(uint256.Int).Add(bal, &recalls[i].Room).Dec()
 		}
 	}
 	p.BlockNumber = blockNumber
@@ -361,7 +358,7 @@ func (pp *pairProbe) addQuoteCalls(b *batchReads, poolAddr string, tokenIn, toke
 	for k := range pp.ins {
 		pp.res[k] = new(rpcSwapQuoteResult)
 		b.add(poolABI, poolAddr, "getSwapQuote",
-			[]any{tokenIn, tokenOut, pp.ins[k].ToBig()}, pp.res[k], &pp.ok[k])
+			[]any{tokenIn, tokenOut, &pp.ins[k]}, pp.res[k], &pp.ok[k])
 	}
 }
 
@@ -392,10 +389,10 @@ func (pp *pairProbe) maxIn(balOut *uint256.Int) uint256.Int {
 	best := -1
 	var bestOut uint256.Int
 	for k := range pp.ins {
-		var out uint256.Int
-		if !pp.ok[k] || pp.res[k].Quote.AmountOut == nil || out.SetFromBig(pp.res[k].Quote.AmountOut) || out.IsZero() {
+		if !pp.ok[k] || pp.res[k].Quote.AmountOut == nil || pp.res[k].Quote.AmountOut.IsZero() {
 			continue
 		}
+		out := *pp.res[k].Quote.AmountOut
 		// Compare out/in by cross-multiplication. Both factors are far below
 		// 2^128 (a probe size and a token amount), so the products fit.
 		var l, r uint256.Int
@@ -444,11 +441,12 @@ func (pp *pairProbe) ladder() []Point {
 			pp.stop = k
 			break
 		}
-		var out uint256.Int
-		if q := pp.res[k].Quote.AmountOut; q == nil || out.SetFromBig(q) {
+		q := pp.res[k].Quote.AmountOut
+		if q == nil {
 			pp.stop = k
 			break
 		}
+		out := *q
 		if out.IsZero() && len(pts) == 0 {
 			continue // too small to fill: the simulator scales from the first sample
 		}
@@ -472,7 +470,7 @@ func (pp *pairProbe) bisectAmounts(pts []Point) []uint256.Int {
 	}
 	lo, hi := &pp.ins[k-1], &pp.ins[k]
 	var gap, step, off uint256.Int
-	gap.Sub(hi, lo)
+	gap.Sub(hi, lo) // no wrap: the grid is strictly increasing
 	var res []uint256.Int
 	for q := uint64(1); q <= 3; q++ {
 		// gap is a token amount far below 2^192, so gap*q fits.
@@ -489,11 +487,10 @@ func (pp *pairProbe) bisectAmounts(pts []Point) []uint256.Int {
 // like ladder().
 func (pp *pairProbe) extend(pts []Point) []Point {
 	for k := range pp.ins {
-		var out uint256.Int
-		if !pp.ok[k] || pp.res[k].Quote.AmountOut == nil || out.SetFromBig(pp.res[k].Quote.AmountOut) || !out.Gt(&pts[len(pts)-1].Out) {
+		if !pp.ok[k] || pp.res[k].Quote.AmountOut == nil || !pp.res[k].Quote.AmountOut.Gt(&pts[len(pts)-1].Out) {
 			break
 		}
-		pts = append(pts, Point{In: pp.ins[k], Out: out})
+		pts = append(pts, Point{In: pp.ins[k], Out: *pp.res[k].Quote.AmountOut})
 	}
 	return pts
 }
@@ -510,13 +507,14 @@ func (pp *pairProbe) mergeInto(pts []Point) []Point {
 	last := pts[len(pts)-1].In // by value: slices.Insert may shift pts in place
 	for k := range pp.ins {
 		in := &pp.ins[k]
-		var out uint256.Int
 		if !pp.ok[k] || !in.Lt(&last) {
 			continue
 		}
-		if q := pp.res[k].Quote.AmountOut; q == nil || out.SetFromBig(q) || out.IsZero() {
+		q := pp.res[k].Quote.AmountOut
+		if q == nil || q.IsZero() {
 			continue
 		}
+		out := *q
 		i, found := slices.BinarySearchFunc(pts, in, func(p Point, x *uint256.Int) int { return p.In.Cmp(x) })
 		if found || (i > 0 && !out.Gt(&pts[i-1].Out)) || !out.Lt(&pts[i].Out) {
 			continue
