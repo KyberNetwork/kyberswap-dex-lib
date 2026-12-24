@@ -38,7 +38,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	// token[0] = WETH (18-dec), token[1] = USDC (6-dec)
 	// Ladder[0] (WETH→USDC): first entry {in:1000000000020, out:1495}
 	// Ladder[1] (USDC→WETH): first entry {in:10, out:6654830265}
-	testutil.TestCalcAmountOut(t, poolSimWETHUSDC, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{poolSimWETHUSDC}, map[int]map[int]map[string]string{
 		0: {
 			1: {
 				// 0.0000005 WETH → USDC; below first ladder entry → spline toward origin
@@ -77,7 +77,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	// Two sequential USDC→WETH swaps on a fresh clone; second quote reflects consumed amounts.
 	// swap1: 10 USDC → 6654830265 WETH-wei  (exact first ladder entry)
 	// swap2: 10 USDC → 6654830263 WETH-wei  (totalIn=20 spline-interpolated minus swap1's output)
-	testutil.TestCalcAmountOutWithUpdateBalance(t, poolSimWETHUSDC, map[int]map[int][][][2]string{
+	testutil.TestCalcAmountOutWithUpdateBalance(t, testutil.LegacySim{poolSimWETHUSDC}, map[int]map[int][][][2]string{
 		1: {
 			0: {
 				{
@@ -91,7 +91,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 func TestPoolSimulator_CloneState(t *testing.T) {
 	t.Parallel()
-	testutil.TestCloneState(t, poolSimWETHUSDC, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{poolSimWETHUSDC}, pool.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
 			Amount: bignumber.NewBig10("100"),

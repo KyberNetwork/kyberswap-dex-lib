@@ -52,7 +52,7 @@ func mustSim(t *testing.T, ladders [2][]ladder.Point, bal0, bal1 *big.Int) *Pool
 
 func calcOut(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) (*big.Int, error) {
 	t.Helper()
-	limit := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit()))
+	limit := swaplimit.NewInventory(DexType, sim.CalcLimit())
 	res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: *uint256.MustFromBig(amountIn)},
 		TokenOut:      tokenOut,
@@ -107,7 +107,7 @@ func TestPoolSimulator_GasByChain(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.wantGas, sim.Gas)
 
-			limit := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit()))
+			limit := swaplimit.NewInventory(DexType, sim.CalcLimit())
 			res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
 				TokenAmountIn: pool.TokenAmt{Token: testWETH, Amount: *uint256.NewInt(1e18)},
 				TokenOut:      testUSDC,
@@ -142,14 +142,14 @@ func TestPoolSimulator_UpdateBalanceConsumesLadder(t *testing.T) {
 	}
 	sim := mustSim(t, ladders, big.NewInt(9e18), big.NewInt(30000e6))
 
-	limit := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit()))
+	limit := swaplimit.NewInventory(DexType, sim.CalcLimit())
 	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1e18)}, testUSDC, limit)
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1e18)},
-		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimitBig:   pool.AsSwapLimitBig(limit),
+	sim.UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: testWETH, Amount: *uint256.MustFromBig(big.NewInt(1e18))},
+		TokenAmountOut: pool.TokenAmt{Token: res.TokenAmountOut.Token, Amount: *uint256.MustFromBig(res.TokenAmountOut.Amount)},
+		SwapLimit:      limit,
 	})
 
 	// a second 1e18 swap now needs the ladder's second knot (2e18 total consumed)
@@ -166,13 +166,13 @@ func TestPoolSimulator_CloneStateIsolatesReserves(t *testing.T) {
 	sim := mustSim(t, ladders, big.NewInt(9e18), big.NewInt(30000e6))
 
 	cloned := sim.CloneState().(*PoolSimulator)
-	limit := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit()))
+	limit := swaplimit.NewInventory(DexType, sim.CalcLimit())
 	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1e18)}, testUSDC, limit)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1e18)},
-		TokenAmountOut: *res.TokenAmountOut,
-		SwapLimitBig:   pool.AsSwapLimitBig(limit),
+	sim.UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: testWETH, Amount: *uint256.MustFromBig(big.NewInt(1e18))},
+		TokenAmountOut: pool.TokenAmt{Token: res.TokenAmountOut.Token, Amount: *uint256.MustFromBig(res.TokenAmountOut.Amount)},
+		SwapLimit:      limit,
 	})
 
 	require.NotEqual(t, sim.GetReserves()[0].String(), cloned.GetReserves()[0].String())
