@@ -1,6 +1,9 @@
 package dexv2
 
 import (
+	"math/big"
+
+	"github.com/KyberNetwork/logger"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -38,4 +41,39 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		Gas:            res.Gas,
 		SwapInfo:       res.SwapInfo,
 	}, nil
+}
+
+func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
+	limits := p.CalcLimit()
+	if limits == nil {
+		return nil
+	}
+	result := make(map[string]*big.Int, len(limits))
+	for key, value := range limits {
+		result[key] = value.ToBig()
+	}
+	return result
+}
+
+// updateLimitBig is updateLimit for the legacy big.Int limit used by UpdateBalance.
+func updateLimitBig(limit pool.SwapLimitBig) limitUpdater {
+	if limit == nil {
+		return nil
+	}
+	return func(key string, amount *uint256.Int, increase bool) {
+		var zero big.Int
+		var err error
+		if increase {
+			_, _, err = limit.UpdateLimit(key, key, &zero, amount.ToBig())
+		} else {
+			_, _, err = limit.UpdateLimit(key, key, amount.ToBig(), &zero)
+		}
+		if err != nil {
+			logger.Warnf("failed to update Fluid liquidity limit: %v", err)
+		}
+	}
+}
+
+func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+	p.update(params.SwapInfo, params.TokenAmountIn.Token, params.TokenAmountOut.Token, updateLimitBig(params.SwapLimitBig))
 }

@@ -2,12 +2,13 @@ package dexv2
 
 import (
 	"fmt"
-	"math/big"
 	"strconv"
 	"strings"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 )
 
 func encodeFluidDexV2PoolAddress(dexId string, dexType uint32) string {
@@ -24,8 +25,7 @@ func parseFluidDexV2PoolAddress(address string) (string, uint32) {
 func calculateMappingStorageSlot(slot uint64, key common.Address) common.Hash {
 	paddedKey := common.LeftPadBytes(key.Bytes(), 32)
 
-	slotBig := new(big.Int).SetUint64(slot)
-	paddedSlot := common.LeftPadBytes(slotBig.Bytes(), 32)
+	paddedSlot := word(slot)
 
 	input := append(paddedKey, paddedSlot...)
 
@@ -33,11 +33,9 @@ func calculateMappingStorageSlot(slot uint64, key common.Address) common.Hash {
 }
 
 func calculateDoubleMappingStorageSlot(slot uint64, dexType uint32, dexId common.Hash) common.Hash {
-	slotBig := new(big.Int).SetUint64(slot)
-	paddedSlot := common.LeftPadBytes(slotBig.Bytes(), 32)
+	paddedSlot := word(slot)
 
-	dexTypeBI := new(big.Int).SetInt64(int64(dexType))
-	key1 := common.LeftPadBytes(dexTypeBI.Bytes(), 32)
+	key1 := word(uint64(dexType))
 	key2 := common.LeftPadBytes(dexId.Bytes(), 32)
 
 	intermediateSlot := crypto.Keccak256(append(key1, paddedSlot...))
@@ -47,21 +45,21 @@ func calculateDoubleMappingStorageSlot(slot uint64, dexType uint32, dexId common
 func calculateTripleMappingStorageSlot(
 	slot uint64, dexType uint32, dexId common.Hash, tickIdx int,
 ) common.Hash {
-	slotBig := new(big.Int).SetUint64(slot)
-	paddedSlot := common.LeftPadBytes(slotBig.Bytes(), 32)
+	paddedSlot := word(slot)
 
-	dexTypeBI := new(big.Int).SetInt64(int64(dexType))
-	key1 := common.LeftPadBytes(dexTypeBI.Bytes(), 32)
+	key1 := word(uint64(dexType))
 
 	key2 := common.LeftPadBytes(dexId.Bytes(), 32)
 
-	tickIdxBI := new(big.Int).SetInt64(int64(tickIdx))
-	if tickIdxBI.Sign() < 0 {
-		tickIdxBI.Add(tickIdxBI, two256)
-	}
-	key3 := common.LeftPadBytes(tickIdxBI.Bytes(), 32)
+	var tick int256.Int // two's complement, as abi.encode(int)
+	key3 := (*uint256.Int)(tick.SetInt64(int64(tickIdx))).Bytes32()
 
 	intermediateSlot1 := crypto.Keccak256(append(key1, paddedSlot...))
 	intermediateSlot2 := crypto.Keccak256(append(key2, intermediateSlot1...))
-	return crypto.Keccak256Hash(append(key3, intermediateSlot2...))
+	return crypto.Keccak256Hash(append(key3[:], intermediateSlot2...))
+}
+
+func word(v uint64) []byte {
+	b := uint256.NewInt(v).Bytes32()
+	return b[:]
 }

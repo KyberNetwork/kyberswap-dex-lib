@@ -1,40 +1,39 @@
 package dexv2
 
 import (
-	"math/big"
-
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
 
 type StructsOverallTokenData struct {
-	BorrowRate             *big.Int
-	SupplyRate             *big.Int
-	Fee                    *big.Int
+	BorrowRate             *uint256.Int
+	SupplyRate             *uint256.Int
+	Fee                    *uint256.Int
 	IsSupplyPaused         bool
 	IsWithdrawPaused       bool
 	IsBorrowPaused         bool
 	IsPaybackPaused        bool
 	IsPaused               bool
-	LastStoredUtilization  *big.Int
-	StorageUpdateThreshold *big.Int
-	LastUpdateTimestamp    *big.Int
-	SupplyExchangePrice    *big.Int
-	BorrowExchangePrice    *big.Int
-	SupplyRawInterest      *big.Int
-	SupplyInterestFree     *big.Int
-	BorrowRawInterest      *big.Int
-	BorrowInterestFree     *big.Int
-	TotalSupply            *big.Int
-	TotalBorrow            *big.Int
-	Revenue                *big.Int
-	MaxUtilization         *big.Int
+	LastStoredUtilization  *uint256.Int
+	StorageUpdateThreshold *uint256.Int
+	LastUpdateTimestamp    *uint256.Int
+	SupplyExchangePrice    *uint256.Int
+	BorrowExchangePrice    *uint256.Int
+	SupplyRawInterest      *uint256.Int
+	SupplyInterestFree     *uint256.Int
+	BorrowRawInterest      *uint256.Int
+	BorrowInterestFree     *uint256.Int
+	TotalSupply            *uint256.Int
+	TotalBorrow            *uint256.Int
+	Revenue                *uint256.Int
+	MaxUtilization         *uint256.Int
 	RateData               StructsRateData
 }
 
 // StructsRateData is an auto generated low-level Go binding around an user-defined struct.
 type StructsRateData struct {
-	Version    *big.Int
+	Version    *uint256.Int
 	RateDataV1 StructsRateDataV1Params
 	RateDataV2 StructsRateDataV2Params
 }
@@ -42,21 +41,21 @@ type StructsRateData struct {
 // StructsRateDataV1Params is an auto generated low-level Go binding around an user-defined struct.
 type StructsRateDataV1Params struct {
 	Token                 common.Address
-	Kink                  *big.Int
-	RateAtUtilizationZero *big.Int
-	RateAtUtilizationKink *big.Int
-	RateAtUtilizationMax  *big.Int
+	Kink                  *uint256.Int
+	RateAtUtilizationZero *uint256.Int
+	RateAtUtilizationKink *uint256.Int
+	RateAtUtilizationMax  *uint256.Int
 }
 
 // StructsRateDataV2Params is an auto generated low-level Go binding around an user-defined struct.
 type StructsRateDataV2Params struct {
 	Token                  common.Address
-	Kink1                  *big.Int
-	Kink2                  *big.Int
-	RateAtUtilizationZero  *big.Int
-	RateAtUtilizationKink1 *big.Int
-	RateAtUtilizationKink2 *big.Int
-	RateAtUtilizationMax   *big.Int
+	Kink1                  *uint256.Int
+	Kink2                  *uint256.Int
+	RateAtUtilizationZero  *uint256.Int
+	RateAtUtilizationKink1 *uint256.Int
+	RateAtUtilizationKink2 *uint256.Int
+	RateAtUtilizationMax   *uint256.Int
 }
 
 // StructsUserBorrowData is an auto generated low-level Go binding around an user-defined struct.
@@ -65,16 +64,16 @@ type StructsUserBorrowData struct {
 	IsBorrowPaused         bool
 	IsPaybackPaused        bool
 	IsPaused               bool
-	Borrow                 *big.Int
-	BorrowLimit            *big.Int
-	LastUpdateTimestamp    *big.Int
-	ExpandPercent          *big.Int
-	ExpandDuration         *big.Int
-	BaseBorrowLimit        *big.Int
-	MaxBorrowLimit         *big.Int
-	BorrowableUntilLimit   *big.Int
-	Borrowable             *big.Int
-	BorrowLimitUtilization *big.Int
+	Borrow                 *uint256.Int
+	BorrowLimit            *uint256.Int
+	LastUpdateTimestamp    *uint256.Int
+	ExpandPercent          *uint256.Int
+	ExpandDuration         *uint256.Int
+	BaseBorrowLimit        *uint256.Int
+	MaxBorrowLimit         *uint256.Int
+	BorrowableUntilLimit   *uint256.Int
+	Borrowable             *uint256.Int
+	BorrowLimitUtilization *uint256.Int
 }
 
 // StructsUserSupplyData is an auto generated low-level Go binding around an user-defined struct.
@@ -83,29 +82,29 @@ type StructsUserSupplyData struct {
 	IsSupplyPaused         bool
 	IsWithdrawPaused       bool
 	IsPaused               bool
-	Supply                 *big.Int
-	WithdrawalLimit        *big.Int
-	LastUpdateTimestamp    *big.Int
-	ExpandPercent          *big.Int
-	ExpandDuration         *big.Int
-	BaseWithdrawalLimit    *big.Int
-	WithdrawableUntilLimit *big.Int
-	Withdrawable           *big.Int
-	DecayEndTimestamp      *big.Int
-	DecayAmount            *big.Int
+	Supply                 *uint256.Int
+	WithdrawalLimit        *uint256.Int
+	LastUpdateTimestamp    *uint256.Int
+	ExpandPercent          *uint256.Int
+	ExpandDuration         *uint256.Int
+	BaseWithdrawalLimit    *uint256.Int
+	WithdrawableUntilLimit *uint256.Int
+	Withdrawable           *uint256.Int
+	DecayEndTimestamp      *uint256.Int
+	DecayAmount            *uint256.Int
 }
 
 // TokenBaseState is an auto generated low-level Go binding around an user-defined struct.
 type TokenBaseState struct {
-	FloatBalance                *big.Int
-	MaxCap                      *big.Int
-	UnaccountedBorrow           *big.Int
+	FloatBalance                *uint256.Int
+	MaxCap                      *uint256.Int
+	UnaccountedBorrow           *int256.Int
 	DexSupplyAtLiquidity        StructsUserSupplyData
 	DexBorrowAtLiquidity        StructsUserBorrowData
 	LiquidityTokenData          StructsOverallTokenData
-	AvailableForSwapOut         *big.Int
-	AvailableForSwapOutWithdraw *big.Int
-	AvailableForSwapOutBorrow   *big.Int
+	AvailableForSwapOut         *uint256.Int
+	AvailableForSwapOutWithdraw *uint256.Int
+	AvailableForSwapOutBorrow   *uint256.Int
 }
 
 func liquidityLimitsFromRPC(b TokenBaseState, allowed [4]bool) (*LiquidityLimits, error) {
@@ -115,12 +114,13 @@ func liquidityLimitsFromRPC(b TokenBaseState, allowed [4]bool) (*LiquidityLimits
 	}
 	s.DepositSafe = b.DexSupplyAtLiquidity.WithdrawalLimit.Sign() > 0
 	for _, entry := range []struct {
-		src *big.Int
+		src *uint256.Int
 		dst *uint256.Int
 	}{{b.FloatBalance, &s.Float}, {b.DexSupplyAtLiquidity.Withdrawable, &s.Withdraw}, {b.DexBorrowAtLiquidity.Borrowable, &s.Borrow}, {b.DexBorrowAtLiquidity.Borrow, &s.Debt}} {
-		if entry.src == nil || entry.src.Sign() < 0 || entry.dst.SetFromBig(entry.src) {
+		if entry.src == nil {
 			return nil, ErrUnsupportedLiquidityState
 		}
+		entry.dst.Set(entry.src)
 	}
 	s.Cash = s.Withdraw
 	if s.Borrow.Gt(&s.Cash) {
@@ -130,9 +130,10 @@ func liquidityLimitsFromRPC(b TokenBaseState, allowed [4]bool) (*LiquidityLimits
 	if b.LiquidityTokenData.TotalSupply == nil || b.LiquidityTokenData.TotalBorrow == nil || b.LiquidityTokenData.SupplyExchangePrice == nil || b.LiquidityTokenData.BorrowExchangePrice == nil {
 		return nil, ErrUnsupportedLiquidityState
 	}
-	if supply.SetFromBig(b.LiquidityTokenData.TotalSupply) || borrow.SetFromBig(b.LiquidityTokenData.TotalBorrow) || price.SetFromBig(b.LiquidityTokenData.SupplyExchangePrice) || other.SetFromBig(b.LiquidityTokenData.BorrowExchangePrice) {
-		return nil, ErrOverflow
-	}
+	supply.Set(b.LiquidityTokenData.TotalSupply)
+	borrow.Set(b.LiquidityTokenData.TotalBorrow)
+	price.Set(b.LiquidityTokenData.SupplyExchangePrice)
+	other.Set(b.LiquidityTokenData.BorrowExchangePrice)
 	precision.SetUint64(1000000000000)
 	if price.Lt(&precision) || other.Lt(&precision) || price.BitLen() > 64 || other.BitLen() > 64 {
 		return nil, ErrUnsupportedLiquidityState
@@ -167,9 +168,11 @@ func liquidityLimitsFromRPC(b TokenBaseState, allowed [4]bool) (*LiquidityLimits
 	}
 	if !s.DepositSafe {
 		var base, current uint256.Int
-		if b.DexSupplyAtLiquidity.BaseWithdrawalLimit == nil || b.DexSupplyAtLiquidity.Supply == nil || base.SetFromBig(b.DexSupplyAtLiquidity.BaseWithdrawalLimit) || current.SetFromBig(b.DexSupplyAtLiquidity.Supply) {
+		if b.DexSupplyAtLiquidity.BaseWithdrawalLimit == nil || b.DexSupplyAtLiquidity.Supply == nil {
 			return nil, ErrUnsupportedLiquidityState
 		}
+		base.Set(b.DexSupplyAtLiquidity.BaseWithdrawalLimit)
+		current.Set(b.DexSupplyAtLiquidity.Supply)
 		if base.Gt(&current) {
 			s.DepositHeadroom.Sub(&base, &current)
 			if s.DepositHeadroom.Gt(&s.RoundingBuffer) {
@@ -184,13 +187,13 @@ func liquidityLimitsFromRPC(b TokenBaseState, allowed [4]bool) (*LiquidityLimits
 
 // The deployed Ethereum user module uses bit 255 as a blanket pause. The
 // newer resolver's per-operation pause flags alone do not capture that rule.
-func liquidityPermissions(b TokenBaseState, supply, borrow, config, status *big.Int, timestamp uint64) ([4]bool, error) {
+func liquidityPermissions(b TokenBaseState, supply, borrow, config, status *uint256.Int, timestamp uint64) ([4]bool, error) {
 	if supply == nil || borrow == nil || config == nil || status == nil {
 		return [4]bool{}, ErrUnsupportedLiquidityState
 	}
-	tokenAllowed := config.Bit(255) == 0 && status.Cmp(big.NewInt(2)) != 0
-	supplyAllowed := supply.Sign() != 0 && supply.Bit(255) == 0
-	borrowAllowed := borrow.Sign() != 0 && borrow.Bit(255) == 0
+	tokenAllowed := config[3]>>63 == 0 && (!status.IsUint64() || status.Uint64() != 2)
+	supplyAllowed := !supply.IsZero() && supply[3]>>63 == 0
+	borrowAllowed := !borrow.IsZero() && borrow[3]>>63 == 0
 
 	s, r, t := b.DexSupplyAtLiquidity, b.DexBorrowAtLiquidity, b.LiquidityTokenData
 	return [4]bool{

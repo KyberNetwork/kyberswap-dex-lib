@@ -23,9 +23,7 @@ func dynamicSnapshot(t *testing.T, factor uint64) (*PoolSimulator, entity.Pool) 
 		t.Fatal(err)
 	}
 	var packed uint256.Int
-	if packed.SetFromBig(e.DexVariables2) {
-		t.Fatal("invalid packed state")
-	}
+	packed.Set(e.DexVariables2)
 	putPackedBits(&packed, 152, 4, 1)
 	putPackedBits(&packed, 156, 12, 600)
 	putPackedBits(&packed, 168, 8, factor)
@@ -35,7 +33,7 @@ func dynamicSnapshot(t *testing.T, factor uint64) (*PoolSimulator, entity.Pool) 
 	putPackedBits(&packed, 209, 20, 0)
 	putPackedBits(&packed, 229, 15, e.SnapshotTimestamp&32767)
 	putPackedBits(&packed, 244, 12, 0)
-	e.DexVariables2 = packed.ToBig()
+	e.DexVariables2 = packed.Clone()
 	b, err := json.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +249,7 @@ func TestDynamicD4OracleFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adjusted := amountToAdjusted(big.NewInt(100_000_000), c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0BorrowExchangePrice)
+	adjusted := amountToAdjusted(big.NewInt(100_000_000), c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0BorrowExchangePrice.ToBig())
 	var normalized uint256.Int
 	if normalized.SetFromBig(adjusted) {
 		t.Fatal("input overflow")
@@ -269,7 +267,7 @@ func TestDynamicD4OracleFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lpFee := adjustedToAmount(result.lpFeeOut.ToBig(), c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1BorrowExchangePrice)
+	lpFee := adjustedToAmount(result.lpFeeOut.ToBig(), c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1BorrowExchangePrice.ToBig())
 	if lpFee.Cmp(big.NewInt(1010)) != 0 || !result.protocolFeeOut.IsZero() {
 		t.Fatalf("fee legs: LP %s protocol %s", lpFee, &result.protocolFeeOut)
 	}
@@ -304,12 +302,10 @@ func TestD4ProtocolCutOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var packed uint256.Int
-	if packed.SetFromBig(f.Extra.DexVariables2) {
-		t.Fatal("packed state overflow")
-	}
+	packed.Set(f.Extra.DexVariables2)
 	putPackedBits(&packed, 24, 6, 63)
 	putPackedBits(&packed, 0, 12, 123)
-	f.Extra.DexVariables2 = packed.ToBig()
+	f.Extra.DexVariables2 = packed.Clone()
 	extra, err := json.Marshal(f.Extra)
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +323,7 @@ func TestD4ProtocolCutOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adjusted := amountToAdjusted(big.NewInt(100_000_000), c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0BorrowExchangePrice)
+	adjusted := amountToAdjusted(big.NewInt(100_000_000), c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0BorrowExchangePrice.ToBig())
 	var amount uint256.Int
 	if amount.SetFromBig(adjusted) {
 		t.Fatal("input overflow")
@@ -349,7 +345,7 @@ func TestD4ProtocolCutOracle(t *testing.T) {
 		amount *uint256.Int
 		want   int64
 	}{{&r.protocolFeeOut, 12933}, {&r.lpFeeOut, 373}} {
-		got := adjustedToAmount(leg.amount.ToBig(), c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1BorrowExchangePrice)
+		got := adjustedToAmount(leg.amount.ToBig(), c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1BorrowExchangePrice.ToBig())
 		if got.Cmp(big.NewInt(leg.want)) != 0 {
 			t.Fatalf("fee %s want %d", got, leg.want)
 		}
