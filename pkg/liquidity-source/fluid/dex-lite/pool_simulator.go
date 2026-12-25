@@ -106,6 +106,14 @@ func (s *PoolSimulator) CloneState() pool.IPoolSim {
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	// Update the PoolState (source of truth for FluidDexLite calculations)
 	if swapInfo, ok := params.SwapInfo.(SwapInfo); ok {
+		// The contract stamps the interaction time, which restarts rebalancing and center price shifts.
+		if cps := s.PoolState.CenterPriceShift; cps != nil &&
+			(s.DexVars.RebalancingStatus > 0 || s.DexVars.CenterPriceShiftActive) {
+			var ts uint256.Int
+			stamped := new(uint256.Int).Rsh(cps, BitPosCenterPriceShiftShiftingTime)
+			stamped.Lsh(stamped, BitPosCenterPriceShiftShiftingTime)
+			s.PoolState.CenterPriceShift = stamped.Or(stamped, ts.SetUint64(s.BlockTimestamp))
+		}
 		s.DexVars = swapInfo.NewDexVars
 		token0TotalSupplyAdjusted := s.DexVars.Token0TotalSupplyAdjusted
 		token1TotalSupplyAdjusted := s.DexVars.Token1TotalSupplyAdjusted
@@ -381,7 +389,12 @@ func (s *PoolSimulator) getPricesAndReservesWithState(dexVars *UnpackedDexVariab
 	var centerPrice *uint256.Int
 	if dexVars.CenterPriceShiftActive {
 		centerPrice = s.calcCenterPrice(&s.PoolState, dexVars, blockTimestamp)
-	} else { // Extract center price with exponential encoding (static price only)
+	} else if !dexVars.CenterPriceContractAddress.IsZero() { // external center price source
+		if s.PoolState.NewCenterPrice == nil || s.PoolState.NewCenterPrice.IsZero() {
+			return nil, [2]*uint256.Int{}, ErrPoolNotInitialized
+		}
+		centerPrice = new(uint256.Int).Set(s.PoolState.NewCenterPrice) // rebalancing writes into it
+	} else {
 		centerPrice = expandCenterPrice(dexVars.CenterPrice)
 	}
 

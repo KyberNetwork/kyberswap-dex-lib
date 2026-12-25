@@ -181,7 +181,7 @@ func TestRealOnChainPoolState(t *testing.T) {
 		logger.Debugf("   Salt %d: %s -> DexId: %x", i, common.BytesToHash(testDexKey.Salt[:]).Hex(), testDexId)
 
 		// Try to read this pool state
-		testPoolState, _, err := poolTracker.getPoolStateByDexId(context.Background(), testDexId, nil)
+		testPoolState, _, err := poolTracker.getPoolStateByDexId(context.Background(), testDexId, nil, DexKey{})
 		if err != nil {
 			logger.Debugf("     ❌ Error reading pool state: %v", err)
 		} else if testPoolState.DexVariables.Sign() != 0 {
@@ -198,7 +198,7 @@ func TestRealOnChainPoolState(t *testing.T) {
 	logger.Debugf("\n🔬 DIRECT POOL STATE READING:")
 	ctx := context.Background()
 
-	poolState, blockNumber, err := poolTracker.getPoolStateByDexId(ctx, dexId, nil)
+	poolState, blockNumber, err := poolTracker.getPoolStateByDexId(ctx, dexId, nil, DexKey{})
 	if err != nil {
 		logger.Debugf("❌ Failed to read pool state directly: %v", err)
 	} else {
