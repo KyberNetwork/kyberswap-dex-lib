@@ -73,6 +73,7 @@ import (
 	pkg_liquiditysource_efficientprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/efficient-prop"
 	pkg_liquiditysource_efraprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/efra-prop"
 	pkg_liquiditysource_ekubo "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo"
+	pkg_liquiditysource_ekuboob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo-ob"
 	pkg_liquiditysource_ekubo_v3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3"
 	pkg_liquiditysource_elfomofi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/elfomofi"
 	pkg_liquiditysource_erc4626 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/erc4626"
@@ -403,6 +404,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_efficientprop.PoolSimulator{},
 	&pkg_liquiditysource_efraprop.PoolSimulator{},
 	&pkg_liquiditysource_ekubo.PoolSimulator{},
+	&pkg_liquiditysource_ekuboob.PoolSimulator{},
 	&pkg_liquiditysource_ekubo_v3.PoolSimulator{},
 	&pkg_liquiditysource_elfomofi.PoolSimulator{},
 	&pkg_liquiditysource_erc4626.PoolSimulator{},
