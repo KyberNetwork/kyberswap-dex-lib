@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	velodromev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -37,4 +38,31 @@ func TestCalcAmtOut_HugeInputErrors(t *testing.T) {
 		})
 		assert.Error(t, err, "%s %s 2^%d", c.static, c.tokenIn, c.bits)
 	}
+}
+
+// The pair requires amountOut < reserve, on the stable curve too, and moves the fee of the input out.
+func TestCalcAmtIn_PairChecks(t *testing.T) {
+	t.Parallel()
+	sim, err := NewPoolSimulator(entity.Pool{
+		Reserves:    []string{"1000000000000000000000", "1000000000"},
+		Tokens:      []*entity.PoolToken{{Address: "a", Decimals: 18}, {Address: "b", Decimals: 6}},
+		Extra:       `{"fee":30}`,
+		StaticExtra: `{"stable":true,"feePrecision":10000,"decimal0":"1000000000000000000","decimal1":"1000000"}`,
+	})
+	require.NoError(t, err)
+
+	_, err = sim.CalcAmtIn(pool.CalcAmtInParams{
+		TokenIn:        "a",
+		TokenAmountOut: pool.TokenAmt{Token: "b", Amount: *uint256.NewInt(1000000000)},
+	})
+	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
+
+	res, err := sim.CalcAmtIn(pool.CalcAmtInParams{
+		TokenIn:        "a",
+		TokenAmountOut: pool.TokenAmt{Token: "b", Amount: *uint256.NewInt(5000000)},
+	})
+	require.NoError(t, err)
+	var fee uint256.Int
+	fee.Div(fee.Mul(&res.TokenAmountIn.Amount, uint256.NewInt(30)), uint256.NewInt(10000))
+	assert.Equal(t, velodromev2.SwapInfo{Fee: fee}, res.SwapInfo)
 }
