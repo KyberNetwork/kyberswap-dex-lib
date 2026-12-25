@@ -185,7 +185,7 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 			tokenAmountOut:   poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("33762029")},
 			tokenIn:          "0x9560e827af36c94d2ac33a39bce1fe78631088db",
 			expectedAmountIn: bignumber.NewBig10("671980897831826369735"),
-			expectedFee:      bignumber.NewBig10("0"),
+			expectedFee:      bignumber.NewBig10("6719808978318263697"),
 		},
 		{
 			name: "[volatile][0to1] it should return correct amount",
@@ -208,7 +208,7 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 			tokenAmountOut:   poolpkg.TokenAmount{Token: "0x9560e827af36c94d2ac33a39bce1fe78631088db", Amount: bignumber.NewBig10("4843761042147587964077")},
 			tokenIn:          "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 			expectedAmountIn: bignumber.NewBig10("248331921"),
-			expectedFee:      bignumber.NewBig10("0"),
+			expectedFee:      bignumber.NewBig10("2483319"),
 		},
 	}
 

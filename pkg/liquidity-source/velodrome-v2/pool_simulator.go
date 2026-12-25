@@ -131,10 +131,13 @@ func (p *PoolSimulator) calcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 		return nil, err
 	}
 
+	var fee uint256.Int
+	fee.MulDivOverflow(amountIn, p.fee, p.feePrecision)
+
 	return &pool.CalcAmtInResult{
 		TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
-		// the fee stays zero: UpdateState does not take it out of an exact-out swap
-		SwapInfo: SwapInfo{},
+		// the pair moves the fee of the input out, so UpdateState does too
+		SwapInfo: SwapInfo{Fee: fee},
 		Gas:      p.gas.Swap,
 	}, nil
 }
@@ -265,24 +268,33 @@ func (p *PoolSimulator) _getAmountOut(
 		return y, nil
 	}
 
-	var amountOut, newReserve uint256.Int
-	if tokenIn == p.Info.Tokens[0] {
-		return amountOut.Div(amountOut.Mul(amountIn, _reserve1), newReserve.Add(_reserve0, amountIn)), nil
+	if tokenIn != p.Info.Tokens[0] {
+		_reserve0, _reserve1 = _reserve1, _reserve0
 	}
-	return amountOut.Div(amountOut.Mul(amountIn, _reserve0), newReserve.Add(_reserve1, amountIn)), nil
+	var amountOut, newReserve uint256.Int
+	// the pool's checked amountIn*reserveOut reverts for a huge input, where this would wrap
+	if _, overflow := amountOut.MulOverflow(amountIn, _reserve1); overflow {
+		return nil, ErrInvalidAmountIn
+	}
+	return amountOut.Div(&amountOut, newReserve.Add(_reserve0, amountIn)), nil
 }
 
+// getAmountIn returns an amount in the pair accepts for amountOut: it needs amountOut below the reserve, and the
+// curve not to decrease once the fee of the input has left the pair.
 func (p *PoolSimulator) getAmountIn(
 	amountOut *uint256.Int,
 	tokenOut string,
 ) (*uint256.Int, error) {
 	reserve0, reserve1 := &p.Info.Reserves[0], &p.Info.Reserves[1]
-
-	if tokenOut == p.Info.Tokens[0] && !amountOut.Lt(reserve0) {
-		return nil, ErrInsufficientLiquidity
+	indexIn, indexOut, reserveOut := 1, 0, reserve0
+	if tokenOut == p.Info.Tokens[1] {
+		indexIn, indexOut, reserveOut = 0, 1, reserve1
 	}
 
-	if tokenOut == p.Info.Tokens[1] && !amountOut.Lt(reserve1) {
+	if amountOut.IsZero() {
+		return nil, ErrInsufficientOutputAmount
+	}
+	if !amountOut.Lt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
 	}
 
@@ -291,35 +303,39 @@ func (p *PoolSimulator) getAmountIn(
 		return nil, err
 	}
 
-	if amountIn.Sign() <= 0 {
-		return nil, ErrInsufficientInputAmount
-	}
-
-	var balance0, balance1 *uint256.Int
-	if tokenOut == p.Info.Tokens[0] {
-		balance0 = new(uint256.Int).Sub(reserve0, amountOut)
-		balance1 = new(uint256.Int).Add(reserve1, amountIn)
-	} else {
-		balance0 = new(uint256.Int).Add(reserve0, amountIn)
-		balance1 = new(uint256.Int).Sub(reserve1, amountOut)
-	}
-
-	// Skip K invariant check for stable pools since the invariant is different
-	if !p.stable {
-		kAfter, err := p._k(balance0, balance1)
-		if err != nil {
-			return nil, err
+	err = CoverAmountIn(amountIn, func(amountIn *uint256.Int) bool {
+		var fee, net uint256.Int
+		if _, overflow := fee.MulOverflow(amountIn, p.fee); overflow {
+			return false
 		}
-		kBefore, err := p._k(reserve0, reserve1)
-		if err != nil {
-			return nil, err
+		net.Sub(amountIn, fee.Div(&fee, p.feePrecision))
+		out, err := p.getAmountOut(&net, p.Info.Tokens[indexIn])
+		if err == nil {
+			return !out.Lt(amountOut)
 		}
-		if kAfter.Cmp(kBefore) < 0 {
-			return nil, ErrK
-		}
+		// where the forward quote cannot price it, the pair only checks the curve
+		return !errors.Is(err, ErrInvalidAmountIn) && p.keepsK(&net, amountOut, indexIn, indexOut)
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return amountIn, nil
+}
+
+// keepsK is the pair's K check for a swap adding netIn (the input less its fee) and taking amountOut.
+func (p *PoolSimulator) keepsK(netIn, amountOut *uint256.Int, indexIn, indexOut int) bool {
+	var balances [2]uint256.Int
+	if _, overflow := balances[indexIn].AddOverflow(&p.Info.Reserves[indexIn], netIn); overflow {
+		return false
+	}
+	balances[indexOut].Sub(&p.Info.Reserves[indexOut], amountOut)
+	kAfter, err := p._k(&balances[0], &balances[1])
+	if err != nil {
+		return false
+	}
+	kBefore, err := p._k(&p.Info.Reserves[0], &p.Info.Reserves[1])
+	return err == nil && !kAfter.Lt(kBefore)
 }
 
 func (p *PoolSimulator) _getAmountIn(
