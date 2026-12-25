@@ -18,14 +18,8 @@ func keyFromAssetsUnchecked(asset0, asset1 common.Address) []byte {
 		common.LeftPadBytes(asset1[:], 32),
 	)
 
-	// Bytes 5..31 of (hash << 40) with leading zero bytes dropped.
-	var buf [37]byte
-	z := 0
-	for z < len(hash) && hash[z] == 0 {
-		z++
-	}
-	copy(buf[:], hash[z:])
-	return buf[5:32]
+	// bytes27(hash << 40) is always hash[5:32], leading zero bytes included.
+	return hash[5:32]
 }
 
 func calculateUnlockedFeeSlot(key []byte, baseSlot common.Hash) common.Hash {
