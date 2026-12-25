@@ -36,16 +36,20 @@ func prepareCurve(s Snapshot) (curve, error) {
 	if err := s.validate(); err != nil {
 		return curve{}, err
 	}
+	return buildCurve(s), nil
+}
+
+func buildCurve(s Snapshot) curve {
 	c := curve{snapshot: s}
 	// A disabled pool is a valid observation. Leave both output reserves zero.
 	if s.Oracle.PriceE6 == 0 || s.Oracle.SpreadPPM > 10_000 || s.Fees.TotalUnits.IsZero() {
-		return c, nil
+		return c
 	}
 	a, b := s.weights()
 	c.inv = newInvariant(s.Parameters, s.Oracle.SpreadPPM)
 	c.forward = newPair(&c.inv, s.Reserve0, s.Reserve1, a, b)
 	c.reverse = newPair(&c.inv, s.Reserve1, s.Reserve0, b, a)
-	return c, nil
+	return c
 }
 
 // One token atom has a value of at most 80 bits, after cancelling powers of ten.

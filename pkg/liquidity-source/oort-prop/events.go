@@ -134,7 +134,7 @@ func (e *Extra) allocated(events []event) (int, error) {
 		if err := s.allocateEvent(fee, next); err != nil {
 			return 0, err
 		}
-		return 3, e.changePosition(op, false)
+		return 3, e.changePosition(op, true)
 	case op.name == "VirtualSwap" && next.name == "Withdrawn" && op.indexed[0] == next.indexed[0]:
 		if err := e.changePosition(next, true); err != nil {
 			return 0, err
@@ -184,7 +184,7 @@ func (e *Extra) transaction(events []event) error {
 			}
 			err = s.reserves(ev.data[1], ev.data[2], burn, burn)
 		case "Withdrawn", "Deposited":
-			err = e.changePosition(ev, ev.name == "Withdrawn")
+			err = e.changePosition(ev, false)
 		case "FeesAllocated":
 			n, err = e.allocated(events)
 		case "Swap", "VirtualSwap":

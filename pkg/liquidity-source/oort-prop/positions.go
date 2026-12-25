@@ -49,12 +49,14 @@ func (e *Extra) totals() (FeeState, error) {
 	return f, nil
 }
 
-func (e *Extra) changePosition(ev event, burn bool) error {
+func (e *Extra) changePosition(ev event, virtual bool) error {
+	s := &e.Snapshot
 	id := ev.indexed[0].Uint64()
-	shares := ev.data[0]
-	if !ev.indexed[0].IsUint64() || id == 0 || shares.IsZero() {
+	shares, a, b := ev.data[0], ev.data[1], ev.data[2]
+	if !ev.indexed[0].IsUint64() || id == 0 || shares.IsZero() || (a.IsZero() && b.IsZero()) {
 		return errInvalidFees
 	}
+	burn := ev.name == "Withdrawn"
 	if burn {
 		p := e.Positions[id]
 		if p == nil || shares.Gt(&p.Shares) {
@@ -68,13 +70,27 @@ func (e *Extra) changePosition(ev event, burn bool) error {
 		if id != e.PositionCount+1 || !ev.indexed[1].IsUint64() {
 			return errInvalidFees
 		}
+		// Matched deposits round up on every funded side. A missing
+		// conversion must not turn a single-token payment into a normal mint.
+		if !virtual && !s.Fees.TotalUnits.IsZero() && (a.IsZero() != s.Reserve0.IsZero() || b.IsZero() != s.Reserve1.IsZero()) {
+			return errInvalidFees
+		}
 		e.PositionCount = id
-		e.Positions[id] = &position{ev.indexed[1].Uint64(), shares, e.Snapshot.Fees.FeeGrowth}
+		e.Positions[id] = &position{ev.indexed[1].Uint64(), shares, s.Fees.FeeGrowth}
 	}
 	f, err := e.totals()
 	if err != nil {
 		return err
 	}
-	e.Snapshot.Fees = f
-	return e.Snapshot.reserves(ev.data[1], ev.data[2], burn, burn)
+	if burn && !virtual {
+		// The burned units are the supply difference at unchanged growth.
+		// ExecutionFacet._payout floors both claims, including dust.
+		supply := s.Fees.TotalUnits
+		units := sub(supply, f.TotalUnits)
+		if a != mulDiv(s.Reserve0, units, supply) || b != mulDiv(s.Reserve1, units, supply) {
+			return errInvalidFees
+		}
+	}
+	s.Fees = f
+	return s.reserves(a, b, burn, burn)
 }

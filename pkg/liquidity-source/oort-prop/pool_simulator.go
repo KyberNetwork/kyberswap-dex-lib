@@ -170,9 +170,9 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	if !ok {
 		return
 	}
-	if next, err := prepareCurve(q.Next); err == nil {
-		s.curve = next
-	}
+	// quote already checked reserve capacity, liquidity and fee accounting.
+	// Applying its private result must always advance this route.
+	s.curve = buildCurve(q.Next)
 }
 
 func (s *PoolSimulator) GetReserves() []uint256.Int {

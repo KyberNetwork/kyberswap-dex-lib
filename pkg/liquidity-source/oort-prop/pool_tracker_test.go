@@ -251,6 +251,7 @@ func TestRefresh(t *testing.T) {
 	for _, logs := range [][]types.Log{
 		nil, {removed}, {fork}, {malformed}, split, splitIndex, wrong,
 		f.logs[103][1:2], f.logs[103][2:4],
+		f.logs[104], // Skipping 103 leaves both legs of the next withdrawal inconsistent.
 	} {
 		before := f.headers
 		fresh, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
@@ -304,6 +305,49 @@ func TestReplayFromEmptyPool(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, calls, f.calls)
 	require.Equal(t, want, got)
+}
+
+func TestMissingVirtualSwapAndAllocation(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	empty := emptyPool(t, p)
+	f.height = 105
+	want := f.bootstrap(t)
+	for _, tc := range []struct {
+		name  string
+		start entity.Pool
+		logs  []types.Log
+	}{
+		{"deposit", empty, slices.Concat(f.logs[100], f.logs[101], f.logs[102][:5], f.logs[102][6:7])},
+		{"withdrawal", p, slices.Concat(f.logs[103][:1], f.logs[103][3:])},
+		{"isolated withdrawal", p, f.logs[103][3:4]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := f.headers
+			got, err := f.tracker.GetNewPoolState(t.Context(), tc.start, pool.GetNewPoolStateParams{Logs: tc.logs})
+			require.NoError(t, err)
+			require.Equal(t, before+1, f.headers)
+			require.Equal(t, want, got)
+		})
+	}
+}
+
+func TestConversionFreePositions(t *testing.T) {
+	f := newFixture(t)
+	p := emptyPool(t, f.bootstrap(t))
+	for _, second := range []uint64{0, 1} {
+		e := readExtra(t, p)
+		e.Rates = []uint16{0}
+		// Initial deposit and a matched deposit. The second reserve may be empty.
+		require.NoError(t, e.transaction([]event{
+			{name: "Deposited", indexed: words{{1}, {1}}, data: words{{10}, {10}, {second}}},
+			{name: "Deposited", indexed: words{{2}, {1}}, data: words{{10}, {10}, {second}}},
+			// A single share pays zero of token1 even when both reserves are funded.
+			{name: "Withdrawn", indexed: words{{1}}, data: words{{1}, {1}, {0}}},
+		}))
+		require.Equal(t, uint256.Int{19}, e.Snapshot.Reserve0)
+		require.Equal(t, uint256.Int{2 * second}, e.Snapshot.Reserve1)
+	}
 }
 
 func TestOracleReplacement(t *testing.T) {
@@ -372,8 +416,8 @@ func TestReconciliationRepairsMissingOperation(t *testing.T) {
 	f := newFixture(t)
 	p := f.bootstrap(t)
 	f.height = 105
-	// Complete omission of a withdrawal is undetectable in later deltas.
-	stale, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: f.logs[104]})
+	// DirectionPaused carries no balances that could reveal the missing exits.
+	stale, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: f.logs[104][3:]})
 	require.NoError(t, err)
 	require.Equal(t, 1, f.headers)
 	fixed, err := f.tracker.GetNewPoolState(t.Context(), stale, pool.GetNewPoolStateParams{})
@@ -381,6 +425,58 @@ func TestReconciliationRepairsMissingOperation(t *testing.T) {
 	require.NotEqual(t, stale.Reserves, fixed.Reserves)
 	require.Equal(t, entity.PoolReserves{"19472557164", "1889436282310"}, fixed.Reserves)
 	require.Len(t, readExtra(t, fixed).Positions, 1)
+}
+
+// Exercise omitted and explicit null fields without rounding 64-bit coefficients.
+func incompletePools(t *testing.T, p entity.Pool, path string) []entity.Pool {
+	t.Helper()
+	var extra map[string]any
+	decoder := json.NewDecoder(strings.NewReader(p.Extra))
+	decoder.UseNumber()
+	require.NoError(t, decoder.Decode(&extra))
+	fields := extra
+	parts := strings.Split(path, ".")
+	for _, section := range parts[:len(parts)-1] {
+		fields = fields[section].(map[string]any)
+	}
+	key := parts[len(parts)-1]
+	require.Contains(t, fields, key)
+	delete(fields, key)
+	pools := []entity.Pool{p, p}
+	for i := range pools {
+		raw, err := json.Marshal(extra)
+		require.NoError(t, err)
+		pools[i].Extra = string(raw)
+		fields[key] = nil
+	}
+	return pools
+}
+
+func TestIncompleteStaleOracle(t *testing.T) {
+	f := newFixture(t)
+	f.height = 105
+	p := f.bootstrap(t)
+	require.Zero(t, readExtra(t, p).Snapshot.Oracle)
+	params := pool.GetNewPoolStateParams{Logs: slices.Concat(f.logs[106], f.logs[107])}
+	calls := f.calls
+	fresh, err := f.tracker.GetNewPoolState(t.Context(), p, params)
+	require.NoError(t, err)
+	require.Equal(t, calls, f.calls)
+	require.Equal(t, uint16(4712), readExtra(t, fresh).Snapshot.Oracle.SpreadPPM)
+
+	for _, key := range []string{"spreadFactor", "reader", "price", "sequence", "updatedBlock", "movementX8",
+		"decayFactor", "targetBlockMargin", "blockDelay", "address"} {
+		t.Run(key, func(t *testing.T) {
+			for _, incomplete := range incompletePools(t, p, "oracle."+key) {
+				// The node is still at 105, so reconciliation must fail atomically.
+				before := f.headers
+				got, err := f.tracker.GetNewPoolState(t.Context(), incomplete, params)
+				require.Error(t, err)
+				require.Equal(t, before+1, f.headers)
+				require.Equal(t, incomplete, got)
+			}
+		})
+	}
 }
 
 func TestBootstrapValidation(t *testing.T) {
@@ -426,25 +522,7 @@ func TestIncompletePricingFields(t *testing.T) {
 		"oracle.spreadPpm", "fees.feeGrowth",
 	} {
 		t.Run(key, func(t *testing.T) {
-			var extra map[string]any
-			decoder := json.NewDecoder(strings.NewReader(p.Extra))
-			decoder.UseNumber()
-			require.NoError(t, decoder.Decode(&extra))
-			snapshot := extra["snapshot"].(map[string]any)
-			fields := snapshot
-			if section, name, ok := strings.Cut(key, "."); ok {
-				fields = snapshot[section].(map[string]any)
-				key = name
-			}
-			for _, null := range []bool{false, true} {
-				delete(fields, key)
-				if null {
-					fields[key] = nil
-				}
-				raw, err := json.Marshal(extra)
-				require.NoError(t, err)
-				incomplete := p
-				incomplete.Extra = string(raw)
+			for _, incomplete := range incompletePools(t, p, "snapshot."+key) {
 				before := f.headers
 				got, err := f.tracker.GetNewPoolState(t.Context(), incomplete, pool.GetNewPoolStateParams{Logs: f.logs[103]})
 				require.NoError(t, err)
@@ -453,7 +531,7 @@ func TestIncompletePricingFields(t *testing.T) {
 				var projection struct {
 					Snapshot Snapshot `json:"snapshot"`
 				}
-				require.ErrorIs(t, json.Unmarshal(raw, &projection), errInvalidSnapshot)
+				require.ErrorIs(t, json.Unmarshal([]byte(incomplete.Extra), &projection), errInvalidSnapshot)
 			}
 		})
 	}

@@ -1,6 +1,8 @@
 package oortprop
 
 import (
+	"encoding/json"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -16,6 +18,34 @@ type oracleState struct {
 	Delay        uint64         `json:"blockDelay"`
 	Margin       uint8          `json:"targetBlockMargin"`
 	Reader       bool           `json:"reader"`
+}
+
+// A stale quote is zero regardless of spread or reader access. Require the
+// stored fields explicitly since a later Update only replaces the packed slot.
+func (o *oracleState) UnmarshalJSON(data []byte) error {
+	var w struct {
+		Address                       *common.Address
+		Price, Sequence, UpdatedBlock *uint64
+		MovementX8                    *uint32
+		DecayFactor, SpreadFactor     *uint8
+		BlockDelay                    *uint64
+		TargetBlockMargin             *uint8
+		Reader                        *bool
+	}
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	if w.Address == nil || w.Price == nil || w.Sequence == nil || w.UpdatedBlock == nil ||
+		w.MovementX8 == nil || w.DecayFactor == nil || w.SpreadFactor == nil ||
+		w.BlockDelay == nil || w.TargetBlockMargin == nil || w.Reader == nil {
+		return errInvalidSnapshot
+	}
+	*o = oracleState{
+		Address: *w.Address, Price: *w.Price, Sequence: *w.Sequence, UpdatedBlock: *w.UpdatedBlock,
+		Movement: *w.MovementX8, DecayFactor: *w.DecayFactor, SpreadFactor: *w.SpreadFactor,
+		Delay: *w.BlockDelay, Margin: *w.TargetBlockMargin, Reader: *w.Reader,
+	}
+	return nil
 }
 
 func (o *oracleState) valid(height uint64) bool {
