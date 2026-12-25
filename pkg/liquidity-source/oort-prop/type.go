@@ -62,6 +62,53 @@ func (s Snapshot) MarshalJSON() ([]byte, error) {
 	return json.Marshal((*wire)(&s))
 }
 
+// Zero decimals, false pause flags and zero accounting fields are valid.
+// Require explicit values so partial JSON cannot silently enable a route.
+func (s *Snapshot) UnmarshalJSON(data []byte) error {
+	var w struct {
+		Reserve0, Reserve1   *uint256.Int
+		Decimals0, Decimals1 *uint8
+		Parameters           struct {
+			LinearCoefficientX60, Lambda1X58, AlphaX60, Lambda2X58 *uint64
+		}
+		Oracle struct {
+			PriceE6   *uint64
+			SpreadPPM *uint16
+		}
+		Fees struct {
+			TotalUnits, TotalShares, ProtocolWeight, ProtocolUnits *uint256.Int
+			FeeGrowth, HighestFloor                                *int256.Int
+			HasFloor                                               *bool
+		}
+		Pauses struct {
+			Paused, ZeroForOne, OneForZero *bool
+		}
+	}
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	c, o, f, p := w.Parameters, w.Oracle, w.Fees, w.Pauses
+	if w.Reserve0 == nil || w.Reserve1 == nil || w.Decimals0 == nil || w.Decimals1 == nil ||
+		c.LinearCoefficientX60 == nil || c.Lambda1X58 == nil || c.AlphaX60 == nil || c.Lambda2X58 == nil ||
+		o.PriceE6 == nil || o.SpreadPPM == nil ||
+		f.TotalUnits == nil || f.TotalShares == nil || f.ProtocolWeight == nil || f.ProtocolUnits == nil ||
+		f.FeeGrowth == nil || f.HighestFloor == nil || f.HasFloor == nil ||
+		p.Paused == nil || p.ZeroForOne == nil || p.OneForZero == nil {
+		return errInvalidSnapshot
+	}
+	*s = Snapshot{
+		Reserve0: *w.Reserve0, Reserve1: *w.Reserve1, Decimals0: *w.Decimals0, Decimals1: *w.Decimals1,
+		Parameters: CurveParameters{*c.LinearCoefficientX60, *c.Lambda1X58, *c.AlphaX60, *c.Lambda2X58},
+		Oracle:     OracleQuote{*o.PriceE6, *o.SpreadPPM},
+		Fees: FeeState{
+			TotalUnits: *f.TotalUnits, TotalShares: *f.TotalShares, ProtocolWeight: *f.ProtocolWeight,
+			ProtocolUnits: *f.ProtocolUnits, FeeGrowth: *f.FeeGrowth, HighestFloor: *f.HighestFloor, HasFloor: *f.HasFloor,
+		},
+		Pauses: Pauses{*p.Paused, *p.ZeroForOne, *p.OneForZero},
+	}
+	return nil
+}
+
 func (f FeeState) MarshalJSON() ([]byte, error) {
 	type wire FeeState
 	return json.Marshal((*wire)(&f))

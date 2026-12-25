@@ -65,6 +65,20 @@ func (s *Snapshot) reserves(a, b uint256.Int, sub0, sub1 bool) error {
 // The signed fee lives on the swap. FeesAllocated carries unsigned unit
 // magnitudes even for rebates. Verify the split against the surviving LPs.
 func (s *Snapshot) allocateEvent(fee, swap event) error {
+	// PairQuoteMath.getSwapFee uses the already rounded amounts and the
+	// price in this receipt. Each product is below 2^192.
+	in, out, price := swap.data[0], swap.data[1], swap.data[2]
+	if in.IsZero() || out.IsZero() || price.IsZero() {
+		return errInvalidFees
+	}
+	win, wout := s.weightsAt(price.Uint64())
+	if swap.indexed[1].IsZero() {
+		win, wout = wout, win
+	}
+	if sub(mul(in, win), mul(out, wout)) != swap.data[3] {
+		return errInvalidFees
+	}
+
 	a := Allocation{
 		FeeValue: int256.Int(swap.data[3]), GrowthDelta: int256.Int(fee.data[0]),
 		LPUnitsDelta: fee.data[1], ProtocolUnitsDelta: fee.data[2],

@@ -275,12 +275,8 @@ func TestRefresh(t *testing.T) {
 	}
 }
 
-// Replay funding, the negative allocation, curve change, swap and one-sided
-// deposit from the recorded receipts. They must reproduce every RPC field.
-func TestReplayFromEmptyPool(t *testing.T) {
-	f := newFixture(t)
-	want := f.bootstrap(t)
-	calls := f.calls
+func emptyPool(t *testing.T, want entity.Pool) entity.Pool {
+	t.Helper()
 	e := readExtra(t, want)
 	e.Snapshot.Fees = FeeState{}
 	e.Snapshot.Reserve0, e.Snapshot.Reserve1 = uint256.Int{}, uint256.Int{}
@@ -293,6 +289,16 @@ func TestReplayFromEmptyPool(t *testing.T) {
 	e.BlockHash = common.HexToHash("0x63")
 	p := entity.Pool{Address: pairAddress, BlockNumber: 99, Reserves: entity.PoolReserves{"0", "0"}}
 	require.NoError(t, e.store(&p))
+	return p
+}
+
+// Replay funding, the negative allocation, curve change, swap and one-sided
+// deposit from the recorded receipts. They must reproduce every RPC field.
+func TestReplayFromEmptyPool(t *testing.T) {
+	f := newFixture(t)
+	want := f.bootstrap(t)
+	calls := f.calls
+	p := emptyPool(t, want)
 	logs := slices.Concat(f.logs[102], f.logs[100], f.logs[101])
 	got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
 	require.NoError(t, err)
@@ -409,4 +415,88 @@ func TestHeaderForkAndIncompleteState(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(105), got.BlockNumber)
 	require.Len(t, readExtra(t, got).Positions, 1)
+}
+
+func TestIncompletePricingFields(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	f.height = 105
+	for _, key := range []string{
+		"pauses", "decimals0", "decimals1", "pauses.paused", "pauses.zeroForOne", "pauses.oneForZero",
+		"oracle.spreadPpm", "fees.feeGrowth",
+	} {
+		t.Run(key, func(t *testing.T) {
+			var extra map[string]any
+			decoder := json.NewDecoder(strings.NewReader(p.Extra))
+			decoder.UseNumber()
+			require.NoError(t, decoder.Decode(&extra))
+			snapshot := extra["snapshot"].(map[string]any)
+			fields := snapshot
+			if section, name, ok := strings.Cut(key, "."); ok {
+				fields = snapshot[section].(map[string]any)
+				key = name
+			}
+			for _, null := range []bool{false, true} {
+				delete(fields, key)
+				if null {
+					fields[key] = nil
+				}
+				raw, err := json.Marshal(extra)
+				require.NoError(t, err)
+				incomplete := p
+				incomplete.Extra = string(raw)
+				before := f.headers
+				got, err := f.tracker.GetNewPoolState(t.Context(), incomplete, pool.GetNewPoolStateParams{Logs: f.logs[103]})
+				require.NoError(t, err)
+				require.Equal(t, before+1, f.headers)
+				require.Equal(t, uint64(105), got.BlockNumber)
+				var projection struct {
+					Snapshot Snapshot `json:"snapshot"`
+				}
+				require.ErrorIs(t, json.Unmarshal(raw, &projection), errInvalidSnapshot)
+			}
+		})
+	}
+}
+
+func TestMalformedSwapReconciles(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	f.height = 105
+	calls := f.calls
+	beforeSwap, err := f.tracker.GetNewPoolState(t.Context(), emptyPool(t, p), pool.GetNewPoolStateParams{
+		Logs: slices.Concat(f.logs[100], f.logs[101]),
+	})
+	require.NoError(t, err)
+	require.Equal(t, calls, f.calls)
+	for _, tc := range []struct {
+		name  string
+		start entity.Pool
+		group []types.Log
+	}{
+		{"swap", beforeSwap, f.logs[102][2:4]},
+		{"virtual", p, f.logs[103][1:4]},
+	} {
+		// A valid swap uses its emitted price even when the cached oracle differs.
+		calls := f.calls
+		_, err := f.tracker.GetNewPoolState(t.Context(), tc.start, pool.GetNewPoolStateParams{Logs: tc.group})
+		require.NoError(t, err)
+		require.Equal(t, calls, f.calls)
+		for i, field := range []string{"amountIn", "amountOut", "price", "fee"} {
+			t.Run(tc.name+"/"+field, func(t *testing.T) {
+				logs := slices.Clone(tc.group)
+				logs[1].Data = slices.Clone(logs[1].Data)
+				if field == "fee" {
+					logs[1].Data[127] ^= 1
+				} else {
+					clear(logs[1].Data[32*i : 32*(i+1)])
+				}
+				before := f.headers
+				got, err := f.tracker.GetNewPoolState(t.Context(), tc.start, pool.GetNewPoolStateParams{Logs: logs})
+				require.NoError(t, err)
+				require.Equal(t, before+1, f.headers)
+				require.Equal(t, uint64(105), got.BlockNumber)
+			})
+		}
+	}
 }

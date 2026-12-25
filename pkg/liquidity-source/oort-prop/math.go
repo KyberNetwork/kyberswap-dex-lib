@@ -50,7 +50,11 @@ func prepareCurve(s Snapshot) (curve, error) {
 
 // One token atom has a value of at most 80 bits, after cancelling powers of ten.
 func (s *Snapshot) weights() (uint256.Int, uint256.Int) {
-	price := uint256.Int{s.Oracle.PriceE6}
+	return s.weightsAt(s.Oracle.PriceE6)
+}
+
+func (s *Snapshot) weightsAt(priceE6 uint64) (uint256.Int, uint256.Int) {
+	price := uint256.Int{priceE6}
 	if 6+s.Decimals0 >= s.Decimals1 {
 		return price, *big256.TenPow(6 + s.Decimals0 - s.Decimals1)
 	}
