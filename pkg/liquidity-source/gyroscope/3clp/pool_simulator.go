@@ -26,7 +26,6 @@ type PoolSimulator struct {
 	scalingFactors    []*uint256.Int
 	swapFeePercentage *uint256.Int
 	root3Alpha        *uint256.Int
-	poolTokenInfos    []PoolTokenInfo
 
 	vault  string
 	poolID string
@@ -62,7 +61,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		scalingFactors:    staticExtra.ScalingFactors,
 		swapFeePercentage: extra.SwapFeePercentage,
 		root3Alpha:        staticExtra.Root3Alpha,
-		poolTokenInfos:    extra.PoolTokenInfos,
 		vault:             staticExtra.Vault,
 		poolID:            staticExtra.PoolID,
 		poolType:          staticExtra.PoolType,
@@ -144,7 +142,8 @@ func (s *PoolSimulator) _calculateVirtualOffset(indexIn, indexOut int, balanceTo
 		return nil, err
 	}
 
-	balances[2], err = s._getScaledTokenBalance(indexToken3, scalingFactor3)
+	// Info.Reserves is the vault balance (cash + managed), and UpdateState moves it
+	balances[2], err = s._upscale(&s.Info.Reserves[indexToken3], scalingFactor3)
 	if err != nil {
 		return nil, err
 	}
@@ -159,20 +158,6 @@ func (s *PoolSimulator) _calculateVirtualOffset_2(balances []*uint256.Int) (*uin
 	}
 
 	return math.GyroFixedPoint.MulDown(invariant, s.root3Alpha)
-}
-
-func (s *PoolSimulator) _getScaledTokenBalance(idx int, scalingFactor *uint256.Int) (*uint256.Int, error) {
-	balance := new(uint256.Int).Add(
-		s.poolTokenInfos[idx].Cash,
-		s.poolTokenInfos[idx].Managed,
-	)
-
-	balance, err := math.GyroFixedPoint.MulDown(balance, scalingFactor)
-	if err != nil {
-		return nil, err
-	}
-
-	return balance, nil
 }
 
 func (s *PoolSimulator) _getThirdToken(indexIn, indexOut int) (int, *uint256.Int, error) {
