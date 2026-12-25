@@ -26,6 +26,7 @@ const (
 	testCore        = "0x00000000000014aa86c5d3c41765bb24e11bd701"
 	testLimitOrders = "0x4595274bb18aaa81fefcf9e4dbcb018dd0d4b05a"
 	testDataFetcher = "0xbd22604f2714a24646a583aff3b2ffc88d15e6d6"
+	testRouter      = "0xafd6ebc00c04c5162e86ab0a7ef3ca3e7cb08aa6"
 	testZero        = "0x0000000000000000000000000000000000000000"
 	testUSDC        = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 	testWETH        = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
@@ -50,6 +51,7 @@ func makeEntityPool(
 		Core:        testCore,
 		LimitOrders: testLimitOrders,
 		DataFetcher: testDataFetcher,
+		Router:      testRouter,
 		Token0:      hexutil.Encode(t0[:]),
 		Token1:      hexutil.Encode(t1[:]),
 		MaxAgeSec:   maxAgeSec,
@@ -856,7 +858,7 @@ func BenchmarkPoolSimulator_CalcAmtOutAndCloneState(b *testing.B) {
 			{Address: testTokenA, Swappable: true},
 			{Address: testTokenB, Swappable: true},
 		},
-		StaticExtra: `{"core":"` + testCore + `","limitOrders":"` + testLimitOrders + `","dataFetcher":"` + testDataFetcher + `","token0":"` + testTokenA + `","token1":"` + testTokenB + `"}`,
+		StaticExtra: `{"core":"` + testCore + `","limitOrders":"` + testLimitOrders + `","dataFetcher":"` + testDataFetcher + `","router":"` + testRouter + `","token0":"` + testTokenA + `","token1":"` + testTokenB + `"}`,
 		Extra:       `{"tracked":true,"asks":[{"l":-200,"d":"1000000"},{"l":0,"d":"2000000"},{"l":300,"d":"3000000"}]}`,
 	}
 	sim, err := ekuboob.NewPoolSimulator(pool.FactoryParams{EntityPool: ep})

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
@@ -30,6 +31,7 @@ type PoolSimulator struct {
 
 	Core        common.Address
 	LimitOrders common.Address
+	Router      common.Address
 	Token0      common.Address
 	Token1      common.Address
 	Tracked     bool
@@ -112,6 +114,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		Pool:        pool.FromEntity(ep),
 		Core:        common.HexToAddress(staticExtra.Core),
 		LimitOrders: common.HexToAddress(staticExtra.LimitOrders),
+		Router:      common.HexToAddress(staticExtra.Router),
 		Token0:      token0,
 		Token1:      token1,
 		Tracked:     extra.Tracked,
@@ -538,12 +541,14 @@ func (p *PoolSimulator) CanSwapTo(address string) []string {
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn, _ string) any {
 	return PoolMeta{
-		Core:        p.Core,
-		LimitOrders: p.LimitOrders,
-		Token0:      p.Token0,
-		Token1:      p.Token1,
-		IsToken1:    p.resolveTokenIndex(tokenIn) == 1,
-		BlockNumber: p.Info.BlockNumber,
+		ApprovalInfo: pool.ApprovalInfo{ApprovalAddress: hexutil.Encode(p.Router[:])},
+		Core:         p.Core,
+		LimitOrders:  p.LimitOrders,
+		Router:       p.Router,
+		Token0:       p.Token0,
+		Token1:       p.Token1,
+		IsToken1:     p.resolveTokenIndex(tokenIn) == 1,
+		BlockNumber:  p.Info.BlockNumber,
 	}
 }
 

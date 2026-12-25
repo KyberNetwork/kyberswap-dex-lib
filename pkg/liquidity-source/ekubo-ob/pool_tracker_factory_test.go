@@ -38,6 +38,7 @@ func validMainnetConfig() Config {
 		Core:        mainnetCoreAddr,
 		LimitOrders: mainnetLimitOrdersAddr,
 		DataFetcher: mainnetDataFetcherAddr,
+		Router:      mainnetRouterAddr,
 	}
 }
 
@@ -56,6 +57,10 @@ func TestConfigValidation(t *testing.T) {
 	missingCfg := validMainnetConfig()
 	missingCfg.DataFetcher = ""
 	require.ErrorIs(t, missingCfg.validate(), ErrInvalidConfig)
+
+	missingRouterCfg := validMainnetConfig()
+	missingRouterCfg.Router = ""
+	require.ErrorIs(t, missingRouterCfg.validate(), ErrInvalidConfig)
 
 	// Duplicate contract addresses.
 	dupCfg := validMainnetConfig()

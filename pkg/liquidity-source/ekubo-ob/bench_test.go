@@ -23,7 +23,7 @@ func benchBook(b *testing.B, n int) pool.FactoryParams {
 	raw, err := json.Marshal(extra)
 	require.NoError(b, err)
 	t0, t1 := strings.ToLower(mainnetWETHAddr), strings.ToLower(mainnetUSDCAddr)
-	static, err := json.Marshal(StaticExtra{Core: cfg.Core, LimitOrders: cfg.LimitOrders, DataFetcher: cfg.DataFetcher,
+	static, err := json.Marshal(StaticExtra{Core: cfg.Core, LimitOrders: cfg.LimitOrders, DataFetcher: cfg.DataFetcher, Router: cfg.Router,
 		Token0: "0x0000000000000000000000000000000000000000", Token1: t1})
 	require.NoError(b, err)
 	return pool.FactoryParams{ChainID: cfg.ChainID, EntityPool: entity.Pool{

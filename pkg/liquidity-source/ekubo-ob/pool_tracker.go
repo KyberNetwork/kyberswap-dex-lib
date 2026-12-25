@@ -424,6 +424,7 @@ func parseStaticExtra(raw string) (StaticExtra, common.Address, common.Address, 
 	if !common.IsHexAddress(staticExtra.Core) || common.HexToAddress(staticExtra.Core) == (common.Address{}) ||
 		!common.IsHexAddress(staticExtra.LimitOrders) || common.HexToAddress(staticExtra.LimitOrders) == (common.Address{}) ||
 		!common.IsHexAddress(staticExtra.DataFetcher) || common.HexToAddress(staticExtra.DataFetcher) == (common.Address{}) ||
+		!common.IsHexAddress(staticExtra.Router) || common.HexToAddress(staticExtra.Router) == (common.Address{}) ||
 		!common.IsHexAddress(staticExtra.Token0) || !common.IsHexAddress(staticExtra.Token1) {
 		return StaticExtra{}, common.Address{}, common.Address{}, ErrInvalidPool
 	}

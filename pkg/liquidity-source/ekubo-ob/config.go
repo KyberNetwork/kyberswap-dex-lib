@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/samber/lo"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -51,6 +52,7 @@ type Config struct {
 	Core             string              `json:"core"`
 	LimitOrders      string              `json:"limitOrders"`
 	DataFetcher      string              `json:"dataFetcher"`
+	Router           string              `json:"router"` // Ekubo YulRouter, which executes the swaps
 	Pairs            []PairConfig        `json:"pairs,omitempty"`
 	MaxLevelsPerSide uint64              `json:"maxLevelsPerSide,omitempty"`
 	MaxAgeSec        int64               `json:"maxAgeSec,omitempty"`
@@ -70,6 +72,7 @@ func (c *Config) validate() error {
 		{"core", &c.Core},
 		{"limitOrders", &c.LimitOrders},
 		{"dataFetcher", &c.DataFetcher},
+		{"router", &c.Router},
 	} {
 		addr := common.HexToAddress(*field.ptr)
 		if !common.IsHexAddress(*field.ptr) || addr == (common.Address{}) {
@@ -77,7 +80,7 @@ func (c *Config) validate() error {
 		}
 		*field.ptr = hexutil.Encode(addr[:])
 	}
-	if c.Core == c.LimitOrders || c.LimitOrders == c.DataFetcher || c.Core == c.DataFetcher {
+	if len(lo.Uniq([]string{c.Core, c.LimitOrders, c.DataFetcher, c.Router})) != 4 {
 		return fmt.Errorf("%w: contract addresses must be distinct", ErrInvalidConfig)
 	}
 	// Each depth query asks for one extra row to detect truncation. Bound the
