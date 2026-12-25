@@ -185,5 +185,5 @@ func within1(a, b *uint256.Int) bool {
 		return new(uint256.Int).Sub(a, b).Cmp(big256.U1) <= 0
 	}
 
-	return new(uint256.Int).Sub(b, a).Cmp(big256.U1) < 0
+	return new(uint256.Int).Sub(b, a).Cmp(big256.U1) <= 0
 }
