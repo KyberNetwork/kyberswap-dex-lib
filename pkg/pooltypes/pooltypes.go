@@ -92,6 +92,7 @@ import (
 	eulerswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/v2"
 	everlongflamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/everlong/flamm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/feltir"
+	firstintentprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/firstintent-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/flap"
 	flowstatec1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/flowstate-c1"
 	fluidDexLite "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/dex-lite"
@@ -569,6 +570,7 @@ type Types struct {
 	KuruOBV2                   string
 	NightlyProp                string
 	QuartzBackstop             string
+	FirstIntentProp            string
 }
 
 var (
@@ -858,5 +860,6 @@ var (
 		KuruOBV2:                   kuruobv2.DexType,
 		NightlyProp:                nightlyprop.DexType,
 		QuartzBackstop:             quartzbackstop.DexType,
+		FirstIntentProp:            firstintentprop.DexType,
 	}
 )

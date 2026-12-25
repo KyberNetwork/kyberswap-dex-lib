@@ -87,6 +87,7 @@ import (
 	pkg_liquiditysource_eulerswap_v2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/v2"
 	pkg_liquiditysource_everlong_flamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/everlong/flamm"
 	pkg_liquiditysource_feltir "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/feltir"
+	pkg_liquiditysource_firstintentprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/firstintent-prop"
 	pkg_liquiditysource_flap "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/flap"
 	pkg_liquiditysource_flowstatec1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/flowstate-c1"
 	pkg_liquiditysource_fluid_atokenswap "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/atoken-swap"
@@ -417,6 +418,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_eulerswap_v2.PoolSimulator{},
 	&pkg_liquiditysource_everlong_flamm.PoolSimulator{},
 	&pkg_liquiditysource_feltir.PoolSimulator{},
+	&pkg_liquiditysource_firstintentprop.PoolSimulator{},
 	&pkg_liquiditysource_flap.PoolSimulator{},
 	&pkg_liquiditysource_flowstatec1.PoolSimulator{},
 	&pkg_liquiditysource_fluid_atokenswap.PoolSimulator{},
