@@ -22,6 +22,7 @@ const (
 
 var (
 	ErrNoBalances      = errors.New("caliber-prop: getPoolBalances returned no balances")
+	ErrNoQuotes        = errors.New("caliber-prop: batchQuote returned no results")
 	maxFetchPairCount  = uint256.NewInt(4)
 	pairConfigBaseSlot = common.HexToHash("6")
 )
