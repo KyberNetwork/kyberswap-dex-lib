@@ -113,7 +113,7 @@ func (t *PoolTracker) getNewPoolState(
 
 	if res.IsPoolDisabled || extra.IsRisky || !shared.IsHookSupported(staticExtra.HookType) || staticExtra.HasUnreviewedRateProvider {
 		// set all reserves to 0 to disable pool
-		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
+		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(_ *big.Int, _ int) string { return "0" })
 	} else {
 		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *big.Int, _ int) string { return v.String() })
 	}
