@@ -130,6 +130,9 @@ func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInRe
 	if err != nil {
 		return nil, err
 	}
+	if uniswapv2.CheckUint112Overflow(s.reserves[indexIn], amountIn) {
+		return nil, uniswapv2.ErrUint112Overflow
+	}
 
 	return &pool.CalcAmtInResult{
 		TokenAmountIn: &pool.TokenAmt{Token: s.Info.Tokens[indexIn], Amount: *amountIn},
