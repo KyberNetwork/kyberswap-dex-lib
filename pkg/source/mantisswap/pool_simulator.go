@@ -32,8 +32,8 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	return &PoolSimulator{
 		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     entityPool.Address,
-			Exchange:    entityPool.Type,
-			Type:        entityPool.Exchange,
+			Exchange:    entityPool.Exchange,
+			Type:        entityPool.Type,
 			Tokens:      tokens,
 			BlockNumber: entityPool.BlockNumber,
 		}},
