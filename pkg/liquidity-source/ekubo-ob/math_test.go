@@ -71,17 +71,22 @@ func TestEstimateTakeGas_MatchesContractSnapshots(t *testing.T) {
 
 	baseline := BaseGasCost + ColdLimitOrdersAccessGas
 
-	partial := EstimateTakeGas(0, 0) - baseline
+	partial := EstimateTakeGas(1, 0, 0) - baseline
 	assert.Equal(t, int64(22_547), partial)
 
-	oneExhausted := EstimateTakeGas(1, 0) - baseline
+	oneExhausted := EstimateTakeGas(1, 1, 0) - baseline
 	assert.Equal(t, int64(25_368), oneExhausted)
 
-	tenExhausted := EstimateTakeGas(10, 0) - baseline
+	tenExhausted := EstimateTakeGas(10, 1, 0) - baseline
 	assert.InDelta(t, 87_966, tenExhausted, 5)
 
-	tenWords := EstimateTakeGas(0, 10) - EstimateTakeGas(0, 0)
+	tenWords := EstimateTakeGas(1, 0, 10) - EstimateTakeGas(1, 0, 0)
 	assert.Equal(t, int64(10*2_431), tenWords)
+
+	// Measured on the compiled contract, as the snapshots have no take that ends part way through a second level.
+	assert.InEpsilon(t, 32_405, EstimateTakeGas(2, 1, 0)-baseline, 0.03, "1 level and part of the next")
+	assert.InEpsilon(t, 34_963, EstimateTakeGas(2, 1, 1)-baseline, 0.03, "the next in another word")
+	assert.InEpsilon(t, 138_945, EstimateTakeGas(10, 9, 10)-baseline, 0.03, "9 levels and part of a 10th, 300 levels apart")
 
 	assert.Equal(t, uint32(0), BitmapWordsSpanned(-204_355, -204_355))
 	assert.Equal(t, BitmapWordsSpanned(-500, 500), BitmapWordsSpanned(500, -500))

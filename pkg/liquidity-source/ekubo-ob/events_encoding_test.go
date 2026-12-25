@@ -168,8 +168,8 @@ func TestExecutionEncoding_MatchesMainnetCalldataAndTakeParameters(t *testing.T)
 		LimitLevel:     -204_355,
 		AllowPartial:   false,
 		ConsumeAll:     true,
-		ConsumedAmount: *uint256.NewInt(1_538_098),
-		NetCostAmount:  *uint256.NewInt(1_538_098),
+		ConsumedAmount: uint256.NewInt(1_538_098),
+		NetCostAmount:  uint256.NewInt(1_538_098),
 	}
 
 	hopBytes, err := EncodeYulRouterHop(info)

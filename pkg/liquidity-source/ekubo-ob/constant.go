@@ -21,18 +21,22 @@ const (
 
 	DefaultMaxLevelsPerSide uint64 = 512
 
+	// LimitLevelBuffer is how many levels, of 1 bp each, a take may run past the last level its quote fills, so
+	// that a maker trimming an order after the quote does not leave input unspent. It adds at most one bitmap word.
+	LimitLevelBuffer int32 = 100
+
 	// Gas constants calibrated against evm-contracts/snapshots/LimitOrdersGasTest.json
 	// on top of Ekubo's route/settlement baseline (BaseGasCost = 56,502 in ekubo-v3)
 	// plus cold LimitOrders contract access (2,500):
 	//   - 1 partial level Core.forward(limitOrders): 22,547
-	//   - 1 exhausted level Core.forward(limitOrders): 25,368 (+2,821)
-	//   - 10 exhausted levels Core.forward(limitOrders): 87,966 (+6,955 per extra exhausted level)
+	//   - 1 exhausted level Core.forward(limitOrders): 25,368 (+2,821 to write the bitmap word it is cleared from)
+	//   - 10 exhausted levels Core.forward(limitOrders): 87,966 (+6,955 per extra level, exhausted or not)
 	//   - each extra 256-level bitmap word spanned: +2,431
 	BaseGasCost              int64 = 56_502
 	ColdLimitOrdersAccessGas int64 = 2_500
 	BaseTakeForwardGas       int64 = 22_547
-	FirstExhaustedLevelGas   int64 = 2_821
-	ExtraExhaustedLevelGas   int64 = 6_955
+	ClearedBitmapWordGas     int64 = 2_821
+	ExtraLevelGas            int64 = 6_955
 	ExtraBitmapWordGas       int64 = 2_431
 
 	takeLogBytes           = 104

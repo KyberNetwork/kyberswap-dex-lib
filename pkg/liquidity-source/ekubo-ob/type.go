@@ -56,7 +56,8 @@ type PoolMeta struct {
 
 // SwapInfo carries both the execution parameters required to build an Ekubo YulRouter v0.9.0
 // LimitOrdersHop (hop type 0x03) or a direct Core.forward(limitOrders, ...) TakeParameters payload,
-// and the internal post-swap cursor consumed by PoolSimulator.UpdateState.
+// and the internal post-swap cursor consumed by PoolSimulator.UpdateState. Its amounts are pointers because
+// a uint256.Int held by value encodes to JSON as an array that cannot be decoded.
 type SwapInfo struct {
 	Forwardee      common.Address `json:"forwardee"`
 	Token0         common.Address `json:"token0"`
@@ -67,8 +68,8 @@ type SwapInfo struct {
 	LimitLevel     int32          `json:"limitLevel"`
 	AllowPartial   bool           `json:"allowPartial,omitempty"`
 	ConsumeAll     bool           `json:"consumeAll"`
-	ConsumedAmount uint256.Int    `json:"consumedAmount"`
-	NetCostAmount  uint256.Int    `json:"netCostAmount"`
+	ConsumedAmount *uint256.Int   `json:"consumedAmount"`
+	NetCostAmount  *uint256.Int   `json:"netCostAmount"`
 
 	bookSideIsToken1 bool
 	nextIndex        int

@@ -30,6 +30,7 @@ var (
 	_ pool.IPoolTrackerWithOverrides = (*PoolTracker)(nil)
 	_ pool.IPoolTrackerWithReset     = (*PoolTracker)(nil)
 	_ pool.IPoolTrackerWithSchedule  = (*PoolTracker)(nil)
+	_ pool.IPoolTrackerWithBootstrap = (*PoolTracker)(nil)
 )
 
 type PoolTracker struct {
@@ -79,8 +80,25 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 	if len(p.Reserves) != 2 || (p.Reserves[0] == "0" && p.Reserves[1] == "0") {
 		return 0
 	}
-	age := maxAgeSeconds(t.cfg.MaxAgeSec)
+	// The simulator goes by the max age stored when the book was discovered, which a later config does not change.
+	var static struct {
+		MaxAgeSec int64 `json:"maxAgeSec"`
+	}
+	_ = json.Unmarshal([]byte(p.StaticExtra), &static)
+	age := min(maxAgeSeconds(static.MaxAgeSec), maxAgeSeconds(t.cfg.MaxAgeSec))
 	return p.Timestamp + age - age/4
+}
+
+// NextBootstrapAt is now for a book still without its state: its first read failed, or a reset dropped it.
+// Such a book may see no log for a long time. 0 for a tracked book, empty or not.
+func (t *PoolTracker) NextBootstrapAt(p entity.Pool) int64 {
+	var state struct {
+		Tracked bool `json:"tracked"`
+	}
+	if json.Unmarshal([]byte(p.Extra), &state) == nil && state.Tracked {
+		return 0
+	}
+	return time.Now().Unix()
 }
 
 // ResetPoolState preserves the height the replacement snapshot must reach,

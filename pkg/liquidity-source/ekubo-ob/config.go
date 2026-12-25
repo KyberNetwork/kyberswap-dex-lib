@@ -15,9 +15,9 @@ import (
 
 // verifiedLimitOrderChains lists the chains in pkg/valueobject with verified Ekubo EVM LimitOrders,
 // LimitOrdersManager and LimitOrdersDataFetcher deployments (commit 47a26ec6572faa1336947ced5850e745fd3c6b84).
-// A YulRouter v0.9.0 deployment alone does not imply a usable book and depth lens (notably MegaETH 4326 is
-// intentionally excluded). Chains 100 (Gnosis), 480 (World Chain) and 57073 (Ink) also have verified Ekubo
-// deployments on-chain, and can be added here once defined in pkg/valueobject.
+// A YulRouter v0.9.0 deployment alone does not imply a usable book and depth lens. The same contracts are also deployed
+// on MegaETH (4326), Gnosis (100), World Chain (480) and Ink (57073), whose books had no order as of 2026-12-23. A chain
+// also needs its constant and wrapped native token in pkg/valueobject to be added here.
 var verifiedLimitOrderChains = map[valueobject.ChainID]bool{
 	valueobject.ChainIDEthereum:    true,
 	valueobject.ChainIDOptimism:    true,

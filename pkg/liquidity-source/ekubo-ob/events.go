@@ -265,8 +265,8 @@ func parseSetOperation(opBytes []byte) (ParsedSetOperation, error) {
 }
 
 // ApplyParsedLog mutates extra's resting level depths to reflect a LimitOrders event on (token0, token1).
-// Any drift (missing level depth, unconsumed take fill, or change affecting a truncated book tail) returns an
-// error so PoolTracker can immediately fall back to a full pinned RPC snapshot.
+// Changes past the tail of a truncated side are skipped. Any drift (missing level depth, unconsumed take fill, or a
+// truncated side left without levels) returns an error so PoolTracker can immediately fall back to a full pinned RPC snapshot.
 func ApplyParsedLog(extra *Extra, token0, token1 common.Address, parsed *ParsedLog) error {
 	if extra == nil || !extra.Tracked {
 		return ErrUntrackedState
@@ -303,8 +303,11 @@ func ApplyParsedLog(extra *Extra, token0, token1 common.Address, parsed *ParsedL
 func addLevelDepth(extra *Extra, isToken1 bool, level int32, delta *uint256.Int) error {
 	levels, truncated := sideRef(extra, isToken1)
 	if *truncated {
-		if len(*levels) == 0 || beyondTruncatedTail(isToken1, level, (*levels)[len(*levels)-1].Level) {
+		if len(*levels) == 0 {
 			return ErrTruncatedBook
+		}
+		if beyondTruncatedTail(isToken1, level, (*levels)[len(*levels)-1].Level) {
+			return nil // The tracked levels stay the best ones of the book.
 		}
 	}
 
@@ -334,8 +337,13 @@ func addLevelDepth(extra *Extra, isToken1 bool, level int32, delta *uint256.Int)
 
 func subLevelDepth(extra *Extra, isToken1 bool, level int32, delta *uint256.Int) error {
 	levels, truncated := sideRef(extra, isToken1)
-	if *truncated && (len(*levels) == 0 || beyondTruncatedTail(isToken1, level, (*levels)[len(*levels)-1].Level)) {
-		return ErrTruncatedBook
+	if *truncated {
+		if len(*levels) == 0 {
+			return ErrTruncatedBook
+		}
+		if beyondTruncatedTail(isToken1, level, (*levels)[len(*levels)-1].Level) {
+			return nil // The tracked levels stay the best ones of the book.
+		}
 	}
 
 	idx, found := findLevelIndex(*levels, isToken1, level)

@@ -81,10 +81,12 @@ func MinCostForOne(priceX128 *uint256.Int) uint256.Int {
 	return res
 }
 
+// bitmapWord is the index of the bitmap word holding level, never negative.
+func bitmapWord(level int32) int32 { return (level + LevelIndexOffset) >> 8 }
+
 // BitmapWordsSpanned counts the extra 256-level bitmap words spanned between startLevel and limitLevel.
 func BitmapWordsSpanned(startLevel, limitLevel int32) uint32 {
-	startWord := (startLevel + LevelIndexOffset) >> 8
-	limitWord := (limitLevel + LevelIndexOffset) >> 8
+	startWord, limitWord := bitmapWord(startLevel), bitmapWord(limitLevel)
 	if startWord >= limitWord {
 		return uint32(startWord - limitWord)
 	}
@@ -93,11 +95,14 @@ func BitmapWordsSpanned(startLevel, limitLevel int32) uint32 {
 
 // EstimateTakeGas computes the gas cost of a single LimitOrders take hop, combining Ekubo's route
 // base cost, cold LimitOrders contract access, and the LimitOrdersGasTest.json forward execution model.
-func EstimateTakeGas(exhaustedLevels, extraBitmapWords uint32) int64 {
+// filledLevels counts every level filled, the last one included when it is left with depth, and clearedWords the
+// bitmap words that lose at least one level.
+func EstimateTakeGas(filledLevels, clearedWords, extraBitmapWords uint32) int64 {
 	gas := BaseGasCost + ColdLimitOrdersAccessGas + BaseTakeForwardGas
-	if exhaustedLevels > 0 {
-		gas += FirstExhaustedLevelGas + int64(exhaustedLevels-1)*ExtraExhaustedLevelGas
+	if filledLevels > 1 {
+		gas += int64(filledLevels-1) * ExtraLevelGas
 	}
+	gas += int64(clearedWords) * ClearedBitmapWordGas
 	gas += int64(extraBitmapWords) * ExtraBitmapWordGas
 	return gas
 }
