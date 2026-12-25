@@ -1,7 +1,6 @@
 package metricpropamm
 
 import (
-	"math/big"
 	"os"
 	"sync"
 	"testing"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -275,7 +275,7 @@ func TestFactoryStaleCheck(t *testing.T) {
 
 func convertPoolState(d PairData, c *Config) (Extra, []string, error) {
 	return Extra{
-		InitBid: bignumber.NewBig(d.Bid), InitAsk: bignumber.NewBig(d.Ask), QuoteAvailable: d.QuoteAvailable,
+		InitBid: big256.New(d.Bid), InitAsk: big256.New(d.Ask), QuoteAvailable: d.QuoteAvailable,
 		MaxAge: c.MaxAge, IsV2: c.IsV2, Bids: ConvertBins(d.Depth.Bids), Asks: ConvertBins(d.Depth.Asks),
 	}, []string{d.TotalToken0Available, d.TotalToken1Available}, nil
 }
@@ -300,10 +300,10 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 			}
 		} else {
 			for i := range extra.Bids {
-				extra.Bids[i].CumulativeInput = big.NewInt(int64(i+1) * 5e17)
+				extra.Bids[i].CumulativeInput = uint256.NewInt(uint64(i+1) * 5e17)
 			}
 			for i := range extra.Asks {
-				extra.Asks[i].CumulativeInput = big.NewInt(int64(i+1) * 1e9)
+				extra.Asks[i].CumulativeInput = uint256.NewInt(uint64(i+1) * 1e9)
 			}
 		}
 		return &PoolSimulator{
@@ -388,10 +388,10 @@ func BenchmarkCloneState(b *testing.B) {
 	extra, reserves, err := convertPoolState(pairData, &Config{MaxAge: 3600, IsV2: true})
 	require.NoError(b, err)
 	for i := range extra.Bids {
-		extra.Bids[i].CumulativeInput = big.NewInt(int64(i+1) * 5e17)
+		extra.Bids[i].CumulativeInput = uint256.NewInt(uint64(i+1) * 5e17)
 	}
 	for i := range extra.Asks {
-		extra.Asks[i].CumulativeInput = big.NewInt(int64(i+1) * 1e9)
+		extra.Asks[i].CumulativeInput = uint256.NewInt(uint64(i+1) * 1e9)
 	}
 	p := &PoolSimulator{
 		Sim: pool.Sim{Info: pool.SimInfo{

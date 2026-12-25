@@ -2,6 +2,7 @@ package metricpropamm
 
 import (
 	"math/big"
+	"math/rand"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ func depthSim(diff int, bids, asks []PairBin) *PoolSimulator {
 	huge := uint256.MustFromDecimal("1" + "000000000000000000000000000000000000000")
 	return &PoolSimulator{
 		Sim: pool.Sim{Info: pool.SimInfo{Tokens: []string{"a", "b"}, Reserves: []uint256.Int{*huge, *huge}}},
-		extra: Extra{QuoteAvailable: true, InitBid: big.NewInt(1), InitAsk: big.NewInt(1), MaxAge: 1 << 40,
+		extra: Extra{QuoteAvailable: true, InitBid: uint256.NewInt(1), InitAsk: uint256.NewInt(1), MaxAge: 1 << 40,
 			Bids: ConvertBins(bids), Asks: ConvertBins(asks)},
 		poolTimestamp: time.Now().Unix(),
 		decimalsDiff:  diff,
@@ -152,4 +153,30 @@ func TestUpdateBalanceInsideABinKeepsCumulativeInput(t *testing.T) {
 	// the rest of the first bin, taken whole, pays out what the first bin had left
 	left := new(big.Int).Sub(bignumber.NewBig("7430706558"), bignumber.NewBig(out))
 	require.Equal(t, left.String(), quote(t, s, "a", "b", "1744786401520641763"))
+}
+
+// The asks root must round up exactly: one low and the estimate pays above the pool.
+func TestCeilSqrtSum(t *testing.T) {
+	rnd := rand.New(rand.NewSource(1))
+	random := func() *uint256.Int {
+		x := &uint256.Int{rnd.Uint64(), rnd.Uint64(), rnd.Uint64(), rnd.Uint64()}
+		return x.Rsh(x, uint(64+rnd.Intn(192)))
+	}
+	check := func(a, b, c *uint256.Int) {
+		sum := new(big.Int).Mul(a.ToBig(), a.ToBig())
+		sum.Add(sum, new(big.Int).Mul(b.ToBig(), c.ToBig()))
+		want := new(big.Int).Sqrt(sum)
+		if new(big.Int).Mul(want, want).Cmp(sum) < 0 {
+			want.Add(want, big.NewInt(1))
+		}
+		require.Equal(t, want.String(), ceilSqrtSum(a, b, c).Dec(), "%s %s %s", a, b, c)
+	}
+	zero, one := new(uint256.Int), uint256.NewInt(1)
+	check(zero, zero, zero)
+	for range 20000 {
+		a := random()
+		check(a, random(), random())
+		check(a, zero, zero) // a perfect square
+		check(a, one, one)   // just above one
+	}
 }

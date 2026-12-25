@@ -136,7 +136,7 @@ func TestUpdateBalanceThroughEveryBin(t *testing.T) {
 	last := s.extra.Bids[len(s.extra.Bids)-1].CumulativeVolume
 	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1)},
-		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: new(big.Int).Set(last)},
+		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: last.ToBig()},
 	})
 	require.Empty(t, s.extra.Bids)
 	_, err := quoteResult(t, s, testWETH, testUSDC, "1000000000000000")

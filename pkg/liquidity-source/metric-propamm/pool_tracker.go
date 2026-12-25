@@ -17,7 +17,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // poolABI exposes the Uniswap-V4-style external storage read used to check the
@@ -168,8 +168,8 @@ func (t *PoolTracker) buildPool(
 	}
 
 	extra, err := json.Marshal(Extra{
-		InitBid:        bignumber.NewBig(ba.Bid),
-		InitAsk:        bignumber.NewBig(ba.Ask),
+		InitBid:        big256.New(ba.Bid),
+		InitAsk:        big256.New(ba.Ask),
 		QuoteAvailable: true,
 		MaxAge:         t.config.MaxAge,
 		IsV2:           true,
