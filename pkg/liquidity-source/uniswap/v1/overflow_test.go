@@ -36,3 +36,20 @@ func TestCalcAmtOut_HugeInputErrors(t *testing.T) {
 		assert.Error(t, err, "%s %s 2^%d", c.static, c.tokenIn, c.bits)
 	}
 }
+
+// reserveIn*amountOut*1000 reverts on chain; it used to wrap into a small amount in.
+func TestCalcAmtIn_HugeReservesError(t *testing.T) {
+	t.Parallel()
+	reserve := new(uint256.Int).Lsh(uint256.NewInt(1), 130).Dec()
+	sim, err := NewPoolSimulator(entity.Pool{
+		Reserves: []string{reserve, reserve},
+		Tokens:   []*entity.PoolToken{{Address: "a"}, {Address: "b"}},
+		Extra:    `{"fee":3,"feePrecision":1000}`,
+	})
+	require.NoError(t, err)
+	_, err = sim.CalcAmtIn(pool.CalcAmtInParams{
+		TokenIn:        "a",
+		TokenAmountOut: pool.TokenAmt{Token: "b", Amount: *new(uint256.Int).Lsh(uint256.NewInt(1), 129)},
+	})
+	assert.ErrorIs(t, err, ErrInvalidAmountOut)
+}

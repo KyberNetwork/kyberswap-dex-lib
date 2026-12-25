@@ -154,8 +154,12 @@ func (s *PoolSimulator) getInputPrice(inputAmount, inputReserve, outputReserve *
 func (s *PoolSimulator) getOutputPrice(outputAmount, inputReserve, outputReserve *uint256.Int) (*uint256.Int, error) {
 	var numerator, denominator uint256.Int
 
-	numerator.Mul(inputReserve, outputAmount)
-	numerator.Mul(&numerator, U1000)
+	// the Vyper math reverts on overflow
+	_, of1 := numerator.MulOverflow(inputReserve, outputAmount)
+	_, of2 := numerator.MulOverflow(&numerator, U1000)
+	if of1 || of2 {
+		return nil, ErrInvalidAmountOut
+	}
 
 	denominator.Sub(outputReserve, outputAmount)
 	denominator.Mul(&denominator, U997)
