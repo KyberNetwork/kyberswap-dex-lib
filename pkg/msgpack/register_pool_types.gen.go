@@ -160,6 +160,7 @@ import (
 	pkg_liquiditysource_nomiswap_nomiswapstable "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nomiswap/nomiswapstable"
 	pkg_liquiditysource_obric "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/obric"
 	pkg_liquiditysource_ondousdy "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ondo-usdy"
+	pkg_liquiditysource_oortprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/oort-prop"
 	pkg_liquiditysource_orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	pkg_liquiditysource_overnightusdp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/overnight-usdp"
 	pkg_liquiditysource_pancake_infinity_bin "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/bin"
@@ -490,6 +491,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_nomiswap_nomiswapstable.PoolSimulator{},
 	&pkg_liquiditysource_obric.PoolSimulator{},
 	&pkg_liquiditysource_ondousdy.PoolSimulator{},
+	&pkg_liquiditysource_oortprop.PoolSimulator{},
 	&pkg_liquiditysource_orderbook.PoolSimulator{},
 	&pkg_liquiditysource_overnightusdp.PoolSimulator{},
 	&pkg_liquiditysource_pancake_infinity_bin.PoolSimulator{},
