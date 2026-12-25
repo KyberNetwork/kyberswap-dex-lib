@@ -110,21 +110,9 @@ func (s *PoolSimulator) CloneState() pool.IPoolSim {
 
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 
-	cloned.extra.BaseToQuotePrefetches = make([]PrefetchRate, len(s.extra.BaseToQuotePrefetches))
-	for i, p := range s.extra.BaseToQuotePrefetches {
-		cloned.extra.BaseToQuotePrefetches[i] = PrefetchRate{
-			AmountIn: p.AmountIn.Clone(),
-			Rate:     p.Rate.Clone(),
-		}
-	}
-
-	cloned.extra.QuoteToBasePrefetches = make([]PrefetchRate, len(s.extra.QuoteToBasePrefetches))
-	for i, p := range s.extra.QuoteToBasePrefetches {
-		cloned.extra.QuoteToBasePrefetches[i] = PrefetchRate{
-			AmountIn: p.AmountIn.Clone(),
-			Rate:     p.Rate.Clone(),
-		}
-	}
+	// UpdateState replaces the amounts and rates, it does not write to them.
+	cloned.extra.BaseToQuotePrefetches = slices.Clone(s.extra.BaseToQuotePrefetches)
+	cloned.extra.QuoteToBasePrefetches = slices.Clone(s.extra.QuoteToBasePrefetches)
 
 	if s.extra.MaxBaseToQuoteAmount != nil {
 		cloned.extra.MaxBaseToQuoteAmount = s.extra.MaxBaseToQuoteAmount.Clone()

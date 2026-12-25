@@ -68,6 +68,9 @@ func (d *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 
+	if rpcResult.PoolOffset0 == nil || rpcResult.PoolOffset1 == nil {
+		return p, ErrPoolStateFailed
+	}
 	poolOffset0, poolOffset1 := rpcResult.PoolOffset0, rpcResult.PoolOffset1
 	tradingEnabled := rpcResult.TradingEnabled
 
