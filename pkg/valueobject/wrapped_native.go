@@ -3,6 +3,8 @@ package valueobject
 import (
 	"math/big"
 	"strings"
+
+	"github.com/holiman/uint256"
 )
 
 var (
@@ -111,7 +113,10 @@ func IsNativeOrZero(address string) bool {
 // arcNativeDecimalsScale is the decimals gap between Arc's native token (18 decimals) and its
 // wrapped-native entry (the ERC-20 USDC interface, 6 decimals) - they share one balance rather
 // than being separate 1:1 contracts like every other chain's wrapped-native token.
-var arcNativeDecimalsScale = big.NewInt(1e12)
+var (
+	arcNativeDecimalsScale     = big.NewInt(1e12)
+	arcNativeDecimalsScaleU256 = uint256.NewInt(1e12)
+)
 
 // WrapNativeAmount converts a native-scale amount to the wrapped-native address's decimals.
 // A no-op on every chain except Arc, where native and its wrapped-native entry share a balance
@@ -122,6 +127,14 @@ func WrapNativeAmount(chainID ChainID, amount *big.Int) *big.Int {
 		return amount
 	}
 	return new(big.Int).Quo(amount, arcNativeDecimalsScale)
+}
+
+// WrapNativeAmt is WrapNativeAmount for uint256: it rescales amount in place.
+func WrapNativeAmt(chainID ChainID, amount *uint256.Int) *uint256.Int {
+	if chainID != ChainIDArc || amount == nil {
+		return amount
+	}
+	return amount.Div(amount, arcNativeDecimalsScaleU256)
 }
 
 // UnwrapNativeAmount converts a wrapped-native-scale amount back to native's decimals.
