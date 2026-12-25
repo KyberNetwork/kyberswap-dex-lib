@@ -61,12 +61,12 @@ func toBaseAssetInfos(baseAssets []PoolStateBaseAsset) []BaseAssetInfo {
 func buildTokensAndReserves(poolState *PoolState, armCfg ArmCfg) ([]*entity.PoolToken, entity.PoolReserves) {
 	if armCfg.ArmType != Pricable4626 {
 		return []*entity.PoolToken{
-				{Address: hexutil.Encode(poolState.Token0[:]), Swappable: true},
-				{Address: hexutil.Encode(poolState.Token1[:]), Swappable: true},
-			}, entity.PoolReserves{
-				poolState.Reserve0.String(),
-				poolState.Reserve1.String(),
-			}
+			{Address: hexutil.Encode(poolState.Token0[:]), Swappable: true},
+			{Address: hexutil.Encode(poolState.Token1[:]), Swappable: true},
+		}, entity.PoolReserves{
+			poolState.Reserve0.String(),
+			poolState.Reserve1.String(),
+		}
 	}
 
 	tokens := make([]*entity.PoolToken, 0, len(poolState.BaseAssets)+1)

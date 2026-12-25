@@ -1189,12 +1189,12 @@ const (
 
 func staleQuoteParams() (mint, burn testutil.CalcAmountOutParams) {
 	return testutil.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: staleScUSD, Amount: uint256.NewInt(1e6).ToBig()},
-			TokenOut:      staleUSDp,
-		}, testutil.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: staleUSDp, Amount: uint256.NewInt(1e18).ToBig()},
-			TokenOut:      staleScUSD,
-		}
+		TokenAmountIn: pool.TokenAmount{Token: staleScUSD, Amount: uint256.NewInt(1e6).ToBig()},
+		TokenOut:      staleUSDp,
+	}, testutil.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: staleUSDp, Amount: uint256.NewInt(1e18).ToBig()},
+		TokenOut:      staleScUSD,
+	}
 }
 
 // LibOracle.readChainlinkFeed reverts when block.timestamp - updatedAt > stalePeriod (strictly
