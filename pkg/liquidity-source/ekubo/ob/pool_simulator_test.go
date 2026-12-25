@@ -12,10 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	ekuboob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo-ob"
+	ekuboob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/ob"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -25,6 +26,7 @@ const (
 	testCore        = "0x00000000000014aa86c5d3c41765bb24e11bd701"
 	testLimitOrders = "0x4595274bb18aaa81fefcf9e4dbcb018dd0d4b05a"
 	testDataFetcher = "0xbd22604f2714a24646a583aff3b2ffc88d15e6d6"
+	testRouter      = "0xafd6ebc00c04c5162e86ab0a7ef3ca3e7cb08aa6"
 	testZero        = "0x0000000000000000000000000000000000000000"
 	testUSDC        = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 	testWETH        = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
@@ -49,6 +51,7 @@ func makeEntityPool(
 		Core:        testCore,
 		LimitOrders: testLimitOrders,
 		DataFetcher: testDataFetcher,
+		Router:      testRouter,
 		Token0:      hexutil.Encode(t0[:]),
 		Token1:      hexutil.Encode(t1[:]),
 		MaxAgeSec:   maxAgeSec,
@@ -144,14 +147,20 @@ func TestPoolSimulator_MainnetETHUSDCExample(t *testing.T) {
 
 	info := res.SwapInfo.(ekuboob.SwapInfo)
 	require.Equal(t, int32(-204_355), info.StartLevel)
-	require.Equal(t, int32(-204_355), info.LimitLevel)
+	require.Equal(t, -204_355+ekuboob.LimitLevelBuffer, info.LimitLevel)
+
+	// The encoder receives SwapInfo through JSON.
+	decoded, err := util.AnyToStruct[ekuboob.SwapInfo](res.SwapInfo)
+	require.NoError(t, err)
+	require.Equal(t, "1538098", decoded.ConsumedAmount.Dec())
+	require.Equal(t, info.LimitLevel, decoded.LimitLevel)
 	require.False(t, info.AllowPartial)
 	require.True(t, info.ConsumeAll)
 
 	hop, err := ekuboob.EncodeYulRouterHop(info)
 	require.NoError(t, err)
 	require.Equal(t,
-		"0x034595274bb18aaa81fefcf9e4dbcb018dd0d4b05a0000000000000000000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48fce1bdfce1bd00",
+		"0x034595274bb18aaa81fefcf9e4dbcb018dd0d4b05a0000000000000000000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48fce1bdfce22100",
 		hexutil.Encode(hop[:]),
 	)
 
@@ -175,21 +184,26 @@ func TestPoolSimulator_MainnetETHUSDCExample(t *testing.T) {
 	require.Equal(t, "346534910324616", reserves[0].Dec())
 	require.Equal(t, "0", reserves[1].Dec())
 
-	// Asking for 1,000,000 micro USDC against the remaining 346,534,910,324,616 wei ETH partially fills
-	// (exact cost ceil(346534910324616 * priceX128 / 2^128) = 462,090 micro USDC) and reports RemainingTokenAmountIn = 537,910.
+	// Asking for 1,000,000 micro USDC against the remaining 346,534,910,324,616 wei ETH is more than
+	// the book can take (exact cost ceil(346534910324616 * priceX128 / 2^128) = 462,090 micro USDC), so it is refused.
 	pAsk, err := ekuboob.LevelToPriceX128(-204_355)
 	require.NoError(t, err)
 	remCost := ekuboob.MulPriceX128Up(uint256.NewInt(346_534_910_324_616), &pAsk)
 	require.Equal(t, "462090", remCost.Dec())
 
+	for _, over := range []*uint256.Int{uint256.NewInt(1_000_000), uint256.NewInt(462_091)} {
+		_, err = sim.CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: testUSDC, Amount: *over}, TokenOut: testWETH,
+		})
+		require.ErrorIs(t, err, ekuboob.ErrInsufficientDepth)
+	}
 	res2, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
-		TokenAmountIn: pool.TokenAmt{Token: testUSDC, Amount: *uint256.NewInt(1_000_000)},
+		TokenAmountIn: pool.TokenAmt{Token: testUSDC, Amount: remCost},
 		TokenOut:      testWETH,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "346534910324616", res2.TokenAmountOut.Amount.Dec())
-	require.NotNil(t, res2.RemainingTokenAmountIn)
-	require.Equal(t, "537910", res2.RemainingTokenAmountIn.Amount.Dec())
+	require.Nil(t, res2.RemainingTokenAmountIn)
 
 	// Draining the remainder empties the book and disables CanSwapFrom(USDC).
 	sim.UpdateState(pool.UpdateStateParams{
@@ -275,12 +289,18 @@ func TestPoolSimulator_MultiLevelAllFourModesAndRoundTrip(t *testing.T) {
 		1: {0: {
 			"0":                "",
 			wantTokenBIn.Dec(): "2500000",
-			"50000000":         "6000000", // partial fill capped at total ask depth
+			"6071563":          "6000000",
+			"6071564":          "6000000", // the contract keeps an input too small to buy 1 more unit
+			"6071565":          "", // more than the whole side takes
+			"50000000":         "",
 		}},
 		0: {1: {
 			"0":                "",
 			wantTokenAIn.Dec(): "3000000",
-			"50000000":         "7500000", // partial fill capped at total bid depth
+			"7682753":          "7500000",
+			"7682754":          "7500000", // the contract keeps an input too small to buy 1 more unit
+			"7682755":          "", // more than the whole side takes
+			"50000000":         "",
 		}},
 	})
 
@@ -580,7 +600,7 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 	sim, err := ekuboob.NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
 
-	baseTakeGas := ekuboob.EstimateTakeGas(0, 0)
+	baseTakeGas := ekuboob.EstimateTakeGas(1, 0, 0)
 
 	type sepoliaCase struct {
 		name               string
@@ -603,7 +623,7 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTEST,
 			otherToken:         sepoliaTUSD,
 			expectedStartLevel: 269_429,
-			expectedLimitLevel: 269_429,
+			expectedLimitLevel: 269_529,
 			expectedPartial:    false,
 			expectedConsumed:   "200000000000000000000",
 			expectedCalculated: "397999979",
@@ -615,11 +635,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTEST,
 			otherToken:         sepoliaTUSD,
 			expectedStartLevel: 269_429,
-			expectedLimitLevel: 269_454,
+			expectedLimitLevel: 269_554,
 			expectedPartial:    false,
 			expectedConsumed:   "480000000000000000000",
 			expectedCalculated: "954814932",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas,
+			expectedGasDelta:   ekuboob.ClearedBitmapWordGas + ekuboob.ExtraLevelGas,
 		},
 		{
 			name:               "ask_exact_in_3l_sweep",
@@ -627,11 +647,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTEST,
 			otherToken:         sepoliaTUSD,
 			expectedStartLevel: 269_429,
-			expectedLimitLevel: 269_479,
+			expectedLimitLevel: 269_579,
 			expectedPartial:    false,
 			expectedConsumed:   "1150000000000000000000",
 			expectedCalculated: "2281705168",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas + ekuboob.ExtraExhaustedLevelGas,
+			expectedGasDelta:   ekuboob.ClearedBitmapWordGas + 2*ekuboob.ExtraLevelGas,
 		},
 		{
 			name:               "ask_exact_in_partial_fill",
@@ -639,11 +659,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTEST,
 			otherToken:         sepoliaTUSD,
 			expectedStartLevel: 269_429,
-			expectedLimitLevel: 269_479,
+			expectedLimitLevel: 269_579,
 			expectedPartial:    true,
 			expectedConsumed:   "1286002362594789466156",
 			expectedCalculated: "2551000011",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas + 2*ekuboob.ExtraExhaustedLevelGas,
+			expectedGasDelta:   ekuboob.ClearedBitmapWordGas + 2*ekuboob.ExtraLevelGas,
 		},
 		{
 			name:               "ask_exact_out_1l_partial",
@@ -652,7 +672,7 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTUSD,
 			otherToken:         sepoliaTEST,
 			expectedStartLevel: 269_429,
-			expectedLimitLevel: 269_429,
+			expectedLimitLevel: 269_529,
 			expectedPartial:    false,
 			expectedConsumed:   "250000000",
 			expectedCalculated: "125628147156637575172",
@@ -665,11 +685,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTUSD,
 			otherToken:         sepoliaTEST,
 			expectedStartLevel: 269_429,
-			expectedLimitLevel: 269_454,
+			expectedLimitLevel: 269_554,
 			expectedPartial:    false,
 			expectedConsumed:   "1000000000",
 			expectedCalculated: "502762901260838392178",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas,
+			expectedGasDelta:   ekuboob.ClearedBitmapWordGas + ekuboob.ExtraLevelGas,
 		},
 		{
 			name:               "ask_exact_out_3l_sweep",
@@ -678,11 +698,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTUSD,
 			otherToken:         sepoliaTEST,
 			expectedStartLevel: 269_429,
-			expectedLimitLevel: 269_479,
+			expectedLimitLevel: 269_579,
 			expectedPartial:    false,
 			expectedConsumed:   "1800000000",
 			expectedCalculated: "906723743949815969042",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas + ekuboob.ExtraExhaustedLevelGas,
+			expectedGasDelta:   ekuboob.ClearedBitmapWordGas + 2*ekuboob.ExtraLevelGas,
 		},
 		{
 			name:               "ask_exact_out_full_book_exhaustion",
@@ -691,11 +711,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTUSD,
 			otherToken:         sepoliaTEST,
 			expectedStartLevel: 269_429,
-			expectedLimitLevel: 269_479,
+			expectedLimitLevel: 269_579,
 			expectedPartial:    false,
 			expectedConsumed:   "2551000011",
 			expectedCalculated: "1286002362594789466156",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas + 2*ekuboob.ExtraExhaustedLevelGas,
+			expectedGasDelta:   ekuboob.ClearedBitmapWordGas + 2*ekuboob.ExtraLevelGas,
 		},
 		{
 			name:               "bid_exact_in_head_only",
@@ -703,7 +723,7 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTUSD,
 			otherToken:         sepoliaTEST,
 			expectedStartLevel: 269_379,
-			expectedLimitLevel: 269_379,
+			expectedLimitLevel: 269_279,
 			expectedPartial:    false,
 			expectedConsumed:   "50000000",
 			expectedCalculated: "25000314894242560888",
@@ -715,7 +735,7 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTUSD,
 			otherToken:         sepoliaTEST,
 			expectedStartLevel: 269_379,
-			expectedLimitLevel: 269_379,
+			expectedLimitLevel: 269_279,
 			expectedPartial:    false,
 			expectedConsumed:   "600000000",
 			expectedCalculated: "300003778730910730665",
@@ -727,11 +747,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTUSD,
 			otherToken:         sepoliaTEST,
 			expectedStartLevel: 269_379,
-			expectedLimitLevel: 269_230,
+			expectedLimitLevel: 269_130,
 			expectedPartial:    false,
 			expectedConsumed:   "3800000000",
 			expectedCalculated: "1894101329653592832791",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas + ekuboob.ExtraExhaustedLevelGas + ekuboob.ExtraBitmapWordGas,
+			expectedGasDelta:   ekuboob.ClearedBitmapWordGas + 2*ekuboob.ExtraLevelGas + ekuboob.ExtraBitmapWordGas,
 		},
 		{
 			name:               "bid_exact_in_partial_fill",
@@ -739,11 +759,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTUSD,
 			otherToken:         sepoliaTEST,
 			expectedStartLevel: 269_379,
-			expectedLimitLevel: 269_230,
+			expectedLimitLevel: 269_130,
 			expectedPartial:    true,
 			expectedConsumed:   "4522469588",
 			expectedCalculated: "2249998110634544634667",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas + 2*ekuboob.ExtraExhaustedLevelGas + ekuboob.ExtraBitmapWordGas,
+			expectedGasDelta:   2*ekuboob.ClearedBitmapWordGas + 2*ekuboob.ExtraLevelGas + ekuboob.ExtraBitmapWordGas,
 		},
 		{
 			name:               "bid_exact_out_queued_promo",
@@ -752,7 +772,7 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTEST,
 			otherToken:         sepoliaTUSD,
 			expectedStartLevel: 269_379,
-			expectedLimitLevel: 269_379,
+			expectedLimitLevel: 269_279,
 			expectedPartial:    false,
 			expectedConsumed:   "600000000000000000000",
 			expectedCalculated: "1199984886",
@@ -765,11 +785,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTEST,
 			otherToken:         sepoliaTUSD,
 			expectedStartLevel: 269_379,
-			expectedLimitLevel: 269_230,
+			expectedLimitLevel: 269_130,
 			expectedPartial:    false,
 			expectedConsumed:   "2000000000000000000000",
 			expectedCalculated: "4014974040",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas + ekuboob.ExtraExhaustedLevelGas + ekuboob.ExtraBitmapWordGas,
+			expectedGasDelta:   ekuboob.ClearedBitmapWordGas + 2*ekuboob.ExtraLevelGas + ekuboob.ExtraBitmapWordGas,
 		},
 		{
 			name:               "bid_exact_out_full_book_exhaustion",
@@ -778,11 +798,11 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 			specifiedToken:     sepoliaTEST,
 			otherToken:         sepoliaTUSD,
 			expectedStartLevel: 269_379,
-			expectedLimitLevel: 269_230,
+			expectedLimitLevel: 269_130,
 			expectedPartial:    false,
 			expectedConsumed:   "2249998110634544634667",
 			expectedCalculated: "4522469588",
-			expectedGasDelta:   ekuboob.FirstExhaustedLevelGas + 2*ekuboob.ExtraExhaustedLevelGas + ekuboob.ExtraBitmapWordGas,
+			expectedGasDelta:   2*ekuboob.ClearedBitmapWordGas + 2*ekuboob.ExtraLevelGas + ekuboob.ExtraBitmapWordGas,
 		},
 	}
 
@@ -808,6 +828,15 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, ekuboob.YulRouterHopTypeLimitOrders, hop[0])
 			} else {
+				if tc.expectedPartial {
+					// The chain takes only a part. That part alone must quote what the chain paid for it.
+					_, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+						TokenAmountIn: pool.TokenAmt{Token: tc.specifiedToken, Amount: *reqAmt},
+						TokenOut:      tc.otherToken,
+					})
+					require.ErrorIs(t, err, ekuboob.ErrInsufficientDepth)
+					reqAmt = uint256.MustFromDecimal(tc.expectedConsumed)
+				}
 				res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
 					TokenAmountIn: pool.TokenAmt{Token: tc.specifiedToken, Amount: *reqAmt},
 					TokenOut:      tc.otherToken,
@@ -823,14 +852,7 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 				require.True(t, info.ConsumeAll)
 				require.Equal(t, tc.expectedConsumed, info.ConsumedAmount.Dec())
 
-				if tc.expectedPartial {
-					require.NotNil(t, res.RemainingTokenAmountIn)
-					var wantRem uint256.Int
-					wantRem.Sub(reqAmt, uint256.MustFromDecimal(tc.expectedConsumed))
-					require.Equal(t, wantRem.Dec(), res.RemainingTokenAmountIn.Amount.Dec())
-				} else {
-					require.Nil(t, res.RemainingTokenAmountIn)
-				}
+				require.Nil(t, res.RemainingTokenAmountIn)
 
 				hop, err := ekuboob.EncodeYulRouterHop(info)
 				require.NoError(t, err)
@@ -849,7 +871,7 @@ func BenchmarkPoolSimulator_CalcAmtOutAndCloneState(b *testing.B) {
 			{Address: testTokenA, Swappable: true},
 			{Address: testTokenB, Swappable: true},
 		},
-		StaticExtra: `{"core":"` + testCore + `","limitOrders":"` + testLimitOrders + `","dataFetcher":"` + testDataFetcher + `","token0":"` + testTokenA + `","token1":"` + testTokenB + `"}`,
+		StaticExtra: `{"core":"` + testCore + `","limitOrders":"` + testLimitOrders + `","dataFetcher":"` + testDataFetcher + `","router":"` + testRouter + `","token0":"` + testTokenA + `","token1":"` + testTokenB + `"}`,
 		Extra:       `{"tracked":true,"asks":[{"l":-200,"d":"1000000"},{"l":0,"d":"2000000"},{"l":300,"d":"3000000"}]}`,
 	}
 	sim, err := ekuboob.NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
@@ -921,11 +943,14 @@ func TestRemainderStaysOutsideStrictHop(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "14", inv.RemainingTokenAmountOut.Amount.Dec())
 	require.Equal(t, "10", inv.TokenAmountIn.Amount.Dec())
-	fwd, err := s.CalcAmtOut(pool.CalcAmtOutParams{
+	_, err = s.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: pool.TokenAmt{Token: testTokenB, Amount: *uint256.NewInt(24)}, TokenOut: testTokenA,
 	})
+	require.ErrorIs(t, err, ekuboob.ErrInsufficientDepth)
+	fwd, err := s.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: testTokenB, Amount: *uint256.NewInt(20)}, TokenOut: testTokenA,
+	})
 	require.NoError(t, err)
-	require.Equal(t, "4", fwd.RemainingTokenAmountIn.Amount.Dec())
 	for _, v := range []any{inv.SwapInfo, fwd.SwapInfo} {
 		info := v.(ekuboob.SwapInfo)
 		require.False(t, info.AllowPartial)
@@ -948,4 +973,34 @@ func TestDefaultBookFreshnessAndTokenMapping(t *testing.T) {
 	params.EntityPool.Tokens[0].Address = testTokenB
 	_, err = ekuboob.NewPoolSimulator(params)
 	require.ErrorIs(t, err, ekuboob.ErrInvalidPool)
+}
+
+func TestPoolSimulator_LimitLevelStaysValid(t *testing.T) {
+	t.Parallel()
+	depth := uint256.NewInt(1_000_000)
+	sim, err := ekuboob.NewPoolSimulator(pool.FactoryParams{EntityPool: makeEntityPool(t, testTokenA, testTokenB,
+		ekuboob.Extra{
+			Tracked: true,
+			Asks:    []ekuboob.Level{{Level: 5, Depth: depth}, {Level: ekuboob.MaxLevel - 1, Depth: depth}},
+			Bids:    []ekuboob.Level{{Level: -5, Depth: depth}, {Level: ekuboob.MinLevel + 1, Depth: depth}},
+		}, 1, 0, 1)})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		tokenIn, tokenOut string
+		near, far         int32
+	}{
+		{testTokenB, testTokenA, 5 + ekuboob.LimitLevelBuffer, ekuboob.MaxLevel},
+		{testTokenA, testTokenB, -5 - ekuboob.LimitLevelBuffer, ekuboob.MinLevel},
+	} {
+		// The window reaches past the last level filled, on the side of worse prices, and stays in the valid range.
+		for amount, limit := range map[string]int32{"1000": tc.near, big256.UMaxU112.Dec(): tc.far} {
+			res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: tc.tokenIn, Amount: *uint256.MustFromDecimal(amount)},
+				TokenOut:      tc.tokenOut,
+			})
+			require.NoError(t, err)
+			require.Equal(t, limit, res.SwapInfo.(ekuboob.SwapInfo).LimitLevel)
+		}
+	}
 }

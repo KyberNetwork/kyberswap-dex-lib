@@ -75,7 +75,7 @@ import (
 	doppleramm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/doppler-amm"
 	efraprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/efra-prop"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo"
-	ekuboob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo-ob"
+	ekuboob "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/ob"
 	ekubov3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/elfomofi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/erc4626"

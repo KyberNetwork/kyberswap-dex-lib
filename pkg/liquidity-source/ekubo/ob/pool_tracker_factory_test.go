@@ -5,10 +5,12 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/kutils/klog"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -23,6 +25,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
+// klog creates its default logger on first use without a lock, which parallel tests would race on.
+func TestMain(m *testing.M) {
+	klog.Log()
+	os.Exit(m.Run())
+}
+
 func validMainnetConfig() Config {
 	return Config{
 		DexID:       DexType,
@@ -30,6 +38,7 @@ func validMainnetConfig() Config {
 		Core:        mainnetCoreAddr,
 		LimitOrders: mainnetLimitOrdersAddr,
 		DataFetcher: mainnetDataFetcherAddr,
+		Router:      mainnetRouterAddr,
 	}
 }
 
@@ -39,7 +48,7 @@ func TestConfigValidation(t *testing.T) {
 	cfg := validMainnetConfig()
 	require.NoError(t, cfg.validate())
 
-	// MegaETH (4326) has a YulRouter deployment but no verified LimitOrders book + lens deployment.
+	// MegaETH (4326) is not in the supported list.
 	megaCfg := validMainnetConfig()
 	megaCfg.ChainID = valueobject.ChainIDMegaETH
 	require.ErrorIs(t, megaCfg.validate(), ErrUnsupportedChain)
@@ -48,6 +57,10 @@ func TestConfigValidation(t *testing.T) {
 	missingCfg := validMainnetConfig()
 	missingCfg.DataFetcher = ""
 	require.ErrorIs(t, missingCfg.validate(), ErrInvalidConfig)
+
+	missingRouterCfg := validMainnetConfig()
+	missingRouterCfg.Router = ""
+	require.ErrorIs(t, missingRouterCfg.validate(), ErrInvalidConfig)
 
 	// Duplicate contract addresses.
 	dupCfg := validMainnetConfig()
@@ -251,6 +264,16 @@ func TestPoolTracker_PinnedSnapshotLogsReorgAndTruncation(t *testing.T) {
 	require.Equal(t, "0", tracked.Reserves[1])
 	require.Equal(t, int32(6), rpcCalls.Load())
 
+	// A scheduled refresh arrives as an empty log. It must read the book again and renew its timestamp.
+	rpcCalls.Store(0)
+	aged := tracked
+	aged.Timestamp -= 50
+	refreshed, err := tracker.GetNewPoolState(t.Context(), aged, pool.GetNewPoolStateParams{Logs: []types.Log{{}}})
+	require.NoError(t, err)
+	require.Equal(t, int32(6), rpcCalls.Load())
+	require.Greater(t, refreshed.Timestamp, aged.Timestamp)
+	require.Equal(t, tracked.Extra, refreshed.Extra)
+
 	// 2. Incremental Take log at block 26,674,533 updates state without any RPC call, and ignores duplicate <=26674532 logs.
 	rpcCalls.Store(0)
 	afterFill, err := tracker.GetNewPoolState(t.Context(), tracked, pool.GetNewPoolStateParams{
@@ -408,6 +431,52 @@ func TestTrackerAdvancesOnlyOnMatchingNewLogs(t *testing.T) {
 	require.Len(t, after.Asks, 1)
 	require.Equal(t, int32(-204356), after.Asks[0].Level)
 	require.Equal(t, "1500000000000000", capped.Reserves[0])
+
+	// Past the tail of a truncated side, a placement and its cancel change no tracked level. The tracker has no RPC
+	// client here, so a snapshot would fail.
+	placedPastTail := place
+	placedPastTail.BlockNumber = 103
+	canceledPastTail := place
+	canceledPastTail.BlockNumber = 104
+	canceledPastTail.Data = bytes.Clone(place.Data)
+	params, result := canceledPastTail.Data[92:124], canceledPastTail.Data[124:156]
+	clear(result)
+	copy(result[1:4], params[15:18])  // previousLevel
+	copy(result[4:18], params[18:32]) // removed
+	clear(params[18:32])              // size
+	for _, lg := range []types.Log{placedPastTail, canceledPastTail} {
+		next, err := tr.GetNewPoolState(t.Context(), capped, pool.GetNewPoolStateParams{Logs: []types.Log{lg}})
+		require.NoError(t, err)
+		require.Equal(t, capped.Extra, next.Extra)
+		require.Equal(t, lg.BlockNumber, next.BlockNumber)
+		capped = next
+	}
+}
+
+func TestTrackerSchedulesUntrackedAndQuietBooks(t *testing.T) {
+	t.Parallel()
+	cfg := validMainnetConfig()
+	tr, err := NewPoolTracker(&cfg, nil)
+	require.NoError(t, err)
+	book, err := buildBookEntityPool(&cfg, common.HexToAddress(cfg.LimitOrders), common.Address{},
+		common.HexToAddress(mainnetUSDCAddr), 1_000)
+	require.NoError(t, err)
+
+	// A new book, and one that a reset cleared, keep asking for their first read until it succeeds.
+	require.NotZero(t, tr.NextBootstrapAt(*book))
+	reset, ok := tr.ResetPoolState(*book, 100)
+	require.True(t, ok)
+	require.NotZero(t, tr.NextBootstrapAt(reset))
+	book.Extra = `{"tracked":true}`
+	require.Zero(t, tr.NextBootstrapAt(*book))
+
+	// The refresh comes before the age at which the simulator rejects the book, which was stored at discovery.
+	book.Reserves = entity.PoolReserves{"1", "0"}
+	require.Equal(t, int64(1_045), tr.NextUpdateAt(*book))
+	tr.cfg.MaxAgeSec = 600
+	require.Equal(t, int64(1_045), tr.NextUpdateAt(*book))
+	tr.cfg.MaxAgeSec = 20
+	require.Equal(t, int64(1_015), tr.NextUpdateAt(*book))
 }
 
 func TestConfigAndFactoryRejectUnrouteableBooks(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/samber/lo"
 
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -15,9 +16,9 @@ import (
 
 // verifiedLimitOrderChains lists the chains in pkg/valueobject with verified Ekubo EVM LimitOrders,
 // LimitOrdersManager and LimitOrdersDataFetcher deployments (commit 47a26ec6572faa1336947ced5850e745fd3c6b84).
-// A YulRouter v0.9.0 deployment alone does not imply a usable book and depth lens (notably MegaETH 4326 is
-// intentionally excluded). Chains 100 (Gnosis), 480 (World Chain) and 57073 (Ink) also have verified Ekubo
-// deployments on-chain, and can be added here once defined in pkg/valueobject.
+// A YulRouter v0.9.0 deployment alone does not imply a usable book and depth lens. The same contracts are also deployed
+// on MegaETH (4326), Gnosis (100), World Chain (480) and Ink (57073), whose books had no order as of 2026-12-23. A chain
+// also needs its constant and wrapped native token in pkg/valueobject to be added here.
 var verifiedLimitOrderChains = map[valueobject.ChainID]bool{
 	valueobject.ChainIDEthereum:    true,
 	valueobject.ChainIDOptimism:    true,
@@ -51,6 +52,7 @@ type Config struct {
 	Core             string              `json:"core"`
 	LimitOrders      string              `json:"limitOrders"`
 	DataFetcher      string              `json:"dataFetcher"`
+	Router           string              `json:"router"` // Ekubo YulRouter, which executes the swaps
 	Pairs            []PairConfig        `json:"pairs,omitempty"`
 	MaxLevelsPerSide uint64              `json:"maxLevelsPerSide,omitempty"`
 	MaxAgeSec        int64               `json:"maxAgeSec,omitempty"`
@@ -70,6 +72,7 @@ func (c *Config) validate() error {
 		{"core", &c.Core},
 		{"limitOrders", &c.LimitOrders},
 		{"dataFetcher", &c.DataFetcher},
+		{"router", &c.Router},
 	} {
 		addr := common.HexToAddress(*field.ptr)
 		if !common.IsHexAddress(*field.ptr) || addr == (common.Address{}) {
@@ -77,7 +80,7 @@ func (c *Config) validate() error {
 		}
 		*field.ptr = hexutil.Encode(addr[:])
 	}
-	if c.Core == c.LimitOrders || c.LimitOrders == c.DataFetcher || c.Core == c.DataFetcher {
+	if len(lo.Uniq([]string{c.Core, c.LimitOrders, c.DataFetcher, c.Router})) != 4 {
 		return fmt.Errorf("%w: contract addresses must be distinct", ErrInvalidConfig)
 	}
 	// Each depth query asks for one extra row to detect truncation. Bound the

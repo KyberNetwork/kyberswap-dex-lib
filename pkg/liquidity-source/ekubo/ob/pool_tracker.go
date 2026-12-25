@@ -30,6 +30,7 @@ var (
 	_ pool.IPoolTrackerWithOverrides = (*PoolTracker)(nil)
 	_ pool.IPoolTrackerWithReset     = (*PoolTracker)(nil)
 	_ pool.IPoolTrackerWithSchedule  = (*PoolTracker)(nil)
+	_ pool.IPoolTrackerWithBootstrap = (*PoolTracker)(nil)
 )
 
 type PoolTracker struct {
@@ -79,8 +80,25 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 	if len(p.Reserves) != 2 || (p.Reserves[0] == "0" && p.Reserves[1] == "0") {
 		return 0
 	}
-	age := maxAgeSeconds(t.cfg.MaxAgeSec)
+	// The simulator goes by the max age stored when the book was discovered, which a later config does not change.
+	var static struct {
+		MaxAgeSec int64 `json:"maxAgeSec"`
+	}
+	_ = json.Unmarshal([]byte(p.StaticExtra), &static)
+	age := min(maxAgeSeconds(static.MaxAgeSec), maxAgeSeconds(t.cfg.MaxAgeSec))
 	return p.Timestamp + age - age/4
+}
+
+// NextBootstrapAt is now for a book still without its state: its first read failed, or a reset dropped it.
+// Such a book may see no log for a long time. 0 for a tracked book, empty or not.
+func (t *PoolTracker) NextBootstrapAt(p entity.Pool) int64 {
+	var state struct {
+		Tracked bool `json:"tracked"`
+	}
+	if json.Unmarshal([]byte(p.Extra), &state) == nil && state.Tracked {
+		return 0
+	}
+	return time.Now().Unix()
 }
 
 // ResetPoolState preserves the height the replacement snapshot must reach,
@@ -134,7 +152,9 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	blockNumber := p.BlockNumber
-	needRPC := !extra.Tracked || len(params.Logs) == 0 || overrides != nil
+	// A scheduled or manual refresh comes as a log without an address.
+	needRPC := !extra.Tracked || len(params.Logs) == 0 || overrides != nil ||
+		slices.ContainsFunc(params.Logs, func(l types.Log) bool { return l.Address == (common.Address{}) })
 	if !needRPC {
 		newBlock, err := t.applyLogs(params.Logs, &extra, blockNumber, token0, token1)
 		if err != nil {
@@ -406,6 +426,7 @@ func parseStaticExtra(raw string) (StaticExtra, common.Address, common.Address, 
 	if !common.IsHexAddress(staticExtra.Core) || common.HexToAddress(staticExtra.Core) == (common.Address{}) ||
 		!common.IsHexAddress(staticExtra.LimitOrders) || common.HexToAddress(staticExtra.LimitOrders) == (common.Address{}) ||
 		!common.IsHexAddress(staticExtra.DataFetcher) || common.HexToAddress(staticExtra.DataFetcher) == (common.Address{}) ||
+		!common.IsHexAddress(staticExtra.Router) || common.HexToAddress(staticExtra.Router) == (common.Address{}) ||
 		!common.IsHexAddress(staticExtra.Token0) || !common.IsHexAddress(staticExtra.Token1) {
 		return StaticExtra{}, common.Address{}, common.Address{}, ErrInvalidPool
 	}

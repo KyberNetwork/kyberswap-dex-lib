@@ -128,11 +128,12 @@ func EncodeYulRouterHop(info SwapInfo) ([68]byte, error) {
 		return hop, ErrInvalidLevel
 	}
 
-	if info.AllowPartial && info.ConsumedAmount.IsZero() {
+	noInput := info.ConsumedAmount == nil || info.ConsumedAmount.IsZero()
+	if info.AllowPartial && noInput {
 		return hop, ErrZeroAmount
 	}
 	increasing := info.IsExactOut != info.IsToken1
-	if !info.ConsumedAmount.IsZero() {
+	if !noInput {
 		if (increasing && info.StartLevel > info.LimitLevel) || (!increasing && info.StartLevel < info.LimitLevel) {
 			return hop, fmt.Errorf("%w: empty window [%d, %d]", ErrInvalidLevel, info.StartLevel, info.LimitLevel)
 		}

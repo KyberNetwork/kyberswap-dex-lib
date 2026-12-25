@@ -14,6 +14,7 @@ const (
 	mainnetLimitOrdersAddr = "0x4595274bb18aaa81fefcf9e4dbcb018dd0d4b05a"
 	mainnetManagerAddr     = "0xdd44796a7334fac01130da54eb436f840f40ec25"
 	mainnetDataFetcherAddr = "0xbd22604f2714a24646a583aff3b2ffc88d15e6d6"
+	mainnetRouterAddr      = "0xafd6ebc00c04c5162e86ab0a7ef3ca3e7cb08aa6"
 	mainnetUSDCAddr        = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 	mainnetWETHAddr        = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
 
@@ -168,8 +169,8 @@ func TestExecutionEncoding_MatchesMainnetCalldataAndTakeParameters(t *testing.T)
 		LimitLevel:     -204_355,
 		AllowPartial:   false,
 		ConsumeAll:     true,
-		ConsumedAmount: *uint256.NewInt(1_538_098),
-		NetCostAmount:  *uint256.NewInt(1_538_098),
+		ConsumedAmount: uint256.NewInt(1_538_098),
+		NetCostAmount:  uint256.NewInt(1_538_098),
 	}
 
 	hopBytes, err := EncodeYulRouterHop(info)

@@ -103,6 +103,7 @@ func buildBookEntityPool(
 		Core:        cfg.Core,
 		LimitOrders: cfg.LimitOrders,
 		DataFetcher: cfg.DataFetcher,
+		Router:      cfg.Router,
 		Token0:      raw0,
 		Token1:      raw1,
 		MaxAgeSec:   cfg.MaxAgeSec,
