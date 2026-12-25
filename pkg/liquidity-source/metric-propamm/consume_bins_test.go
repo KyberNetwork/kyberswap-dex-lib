@@ -4,20 +4,23 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // testBins are two bins at prices 110 and 120 holding 100 and 100 more of the maker token, starting at price 100.
 func testBins(withInput bool) []Bin {
 	bins := []Bin{
-		{BinIdx: 1, Price: big.NewInt(110), CumulativeVolume: big.NewInt(100)},
-		{BinIdx: 2, Price: big.NewInt(120), CumulativeVolume: big.NewInt(200)},
+		{BinIdx: 1, Price: uint256.NewInt(110), CumulativeVolume: uint256.NewInt(100)},
+		{BinIdx: 2, Price: uint256.NewInt(120), CumulativeVolume: uint256.NewInt(200)},
 	}
 	if withInput {
-		bins[0].CumulativeInput = big.NewInt(1000)
-		bins[1].CumulativeInput = big.NewInt(2100)
+		bins[0].CumulativeInput = uint256.NewInt(1000)
+		bins[1].CumulativeInput = uint256.NewInt(2100)
 	}
 	return bins
 }
@@ -62,13 +65,13 @@ func TestConsumeBins(t *testing.T) {
 			wantBins: [][3]string{{"110", "75", "750"}, {"120", "175", "1850"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bins, start := testBins(tc.withInput), big.NewInt(100)
+			bins, start := testBins(tc.withInput), uint256.NewInt(100)
 			before := binStrings(bins)
 
-			got, gotStart := consumeBins(bins, start, big.NewInt(tc.amountIn), big.NewInt(tc.out))
+			got, gotStart := consumeBins(bins, start, big256.NewI(tc.amountIn), big256.NewI(tc.out))
 
 			require.Equal(t, tc.wantBins, binStrings(got))
-			require.Equal(t, big.NewInt(tc.wantStart).String(), gotStart.String())
+			require.Equal(t, big256.NewI(tc.wantStart).String(), gotStart.String())
 			require.Equal(t, before, binStrings(bins), "consumeBins changed its bins argument")
 			require.Equal(t, "100", start.String(), "consumeBins changed its start argument")
 		})
@@ -76,7 +79,7 @@ func TestConsumeBins(t *testing.T) {
 }
 
 func TestConsumeBinsEmpty(t *testing.T) {
-	got, start := consumeBins(nil, big.NewInt(100), big.NewInt(1), big.NewInt(1))
+	got, start := consumeBins(nil, uint256.NewInt(100), uint256.NewInt(1), uint256.NewInt(1))
 	require.Empty(t, got)
 	require.Equal(t, "100", start.String())
 }
@@ -92,19 +95,19 @@ func TestUpdateBalanceMovesTheLegacyStartPrice(t *testing.T) {
 	for i := range s.extra.Asks {
 		s.extra.Asks[i].CumulativeInput = nil
 	}
-	initBid, initAsk := new(big.Int).Set(s.extra.InitBid), new(big.Int).Set(s.extra.InitAsk)
+	initBid, initAsk := s.extra.InitBid.ToBig(), s.extra.InitAsk.ToBig()
 	bids := binStrings(s.extra.Bids)
 
 	c := s.CloneState().(*PoolSimulator)
 	first := c.extra.Bids[0]
-	out := new(big.Int).Div(first.CumulativeVolume, big.NewInt(2))
-	c.UpdateBalance(pool.UpdateBalanceParams{
+	out := new(big.Int).Div(first.CumulativeVolume.ToBig(), big.NewInt(2))
+	testutil.LegacySim{IPoolSim: c}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1)},
 		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: out},
 	})
 
-	want := new(big.Int).Sub(first.Price, initBid)
-	want.Mul(want, out).Div(want, first.CumulativeVolume).Add(want, initBid) // floored, as getRateLegacy
+	want := new(big.Int).Sub(first.Price.ToBig(), initBid)
+	want.Mul(want, out).Div(want, first.CumulativeVolume.ToBig()).Add(want, initBid) // floored, as getRateLegacy
 	require.Equal(t, want.String(), c.extra.InitBid.String(), "the bid side starts where the fill ended")
 	require.NotEqual(t, initBid.String(), c.extra.InitBid.String())
 	require.Equal(t, initAsk.String(), c.extra.InitAsk.String(), "the other side is unchanged")
@@ -119,17 +122,17 @@ func TestUpdateBalanceMovesTheLegacyAskStartPrice(t *testing.T) {
 	for i := range s.extra.Asks {
 		s.extra.Asks[i].CumulativeInput = nil
 	}
-	initBid, initAsk := new(big.Int).Set(s.extra.InitBid), new(big.Int).Set(s.extra.InitAsk)
+	initBid, initAsk := s.extra.InitBid.ToBig(), s.extra.InitAsk.ToBig()
 
 	first := s.extra.Asks[0]
-	out := new(big.Int).Div(first.CumulativeVolume, big.NewInt(2))
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	out := new(big.Int).Div(first.CumulativeVolume.ToBig(), big.NewInt(2))
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testUSDC, Amount: big.NewInt(1)},
 		TokenAmountOut: pool.TokenAmount{Token: testWETH, Amount: out},
 	})
 
-	want := new(big.Int).Sub(first.Price, initAsk)
-	want.Mul(want, out).Quo(want, first.CumulativeVolume).Add(want, initAsk)
+	want := new(big.Int).Sub(first.Price.ToBig(), initAsk)
+	want.Mul(want, out).Quo(want, first.CumulativeVolume.ToBig()).Add(want, initAsk)
 	require.Equal(t, want.String(), s.extra.InitAsk.String(), "the ask side starts where the fill ended")
 	require.NotEqual(t, initAsk.String(), s.extra.InitAsk.String())
 	require.Equal(t, initBid.String(), s.extra.InitBid.String(), "the other side is unchanged")
@@ -138,7 +141,7 @@ func TestUpdateBalanceMovesTheLegacyAskStartPrice(t *testing.T) {
 // On the bid side prices fall, so the interpolation divides a negative difference. It floors, as getRateLegacy
 // does: 25 of 100 from 100 toward 90 is 97.5, so 97 (truncation would give 98, 1 wei above the walk).
 func TestConsumeBinsFloorsOnTheBidSide(t *testing.T) {
-	bins := []Bin{{BinIdx: 1, Price: big.NewInt(90), CumulativeVolume: big.NewInt(100)}}
-	_, start := consumeBins(bins, big.NewInt(100), big.NewInt(250), big.NewInt(25))
+	bins := []Bin{{BinIdx: 1, Price: uint256.NewInt(90), CumulativeVolume: uint256.NewInt(100)}}
+	_, start := consumeBins(bins, uint256.NewInt(100), uint256.NewInt(250), uint256.NewInt(25))
 	require.Equal(t, "97", start.String())
 }

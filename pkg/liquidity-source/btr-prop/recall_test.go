@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"testing"
 
+	kabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -11,24 +12,25 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 var someHook = common.HexToAddress("0x00000000000000000000000000000000000000aa")
 
 // hooked is a leg with a live pre-outflow hook holding inv, of which w is withdrawable now.
 func hooked(inv, w int64) *hookReads {
-	h := &hookReads{slotOK: true, investedOK: true, statusOK: true, invested: big.NewInt(inv)}
+	h := &hookReads{slotOK: true, investedOK: true, statusOK: true, invested: uint256.NewInt(uint64(inv))}
 	h.slot.Slot = rpcHookSlot{Target: someHook, Flags: HookPreOutflow}
-	h.status.WithdrawableNow = big.NewInt(w)
+	h.status.WithdrawableNow = uint256.NewInt(uint64(w))
 	return h
 }
 
 func TestRecallRoom(t *testing.T) {
-	a := &rpcAsset{MinLiquidity: big.NewInt(10)}
-	liquid := big.NewInt(100)
+	a := &rpcAsset{MinLiquidity: uint256.NewInt(10)}
+	liquid := uint256.NewInt(100)
 
 	// No hook: liquid only.
-	none := (&hookReads{slotOK: true, investedOK: true, invested: big.NewInt(500)}).recall()
+	none := (&hookReads{slotOK: true, investedOK: true, invested: uint256.NewInt(500)}).recall()
 	require.True(t, isZero(none))
 	require.Equal(t, "90", roomWithRecall(liquid, a, &none.Room).Dec())
 
@@ -49,7 +51,7 @@ func TestRecallRoom(t *testing.T) {
 
 	// Liquid under the floor still opens room through the recall.
 	r = hooked(500, 500).recall()
-	require.Equal(t, "495", roomWithRecall(big.NewInt(5), a, &r.Room).Dec())
+	require.Equal(t, "495", roomWithRecall(uint256.NewInt(5), a, &r.Room).Dec())
 
 	// Unreadable or distressed hook: not guessed.
 	h = hooked(500, 500)
@@ -74,16 +76,16 @@ func TestPendleLegLiquidOnly(t *testing.T) {
 	h.marketOK = true
 	r := h.recall()
 	require.True(t, isZero(r))
-	a := &rpcAsset{MinLiquidity: big.NewInt(10)}
-	room := roomWithRecall(big.NewInt(100), a, &r.Room)
+	a := &rpcAsset{MinLiquidity: uint256.NewInt(10)}
+	room := roomWithRecall(uint256.NewInt(100), a, &r.Room)
 	require.Equal(t, "90", room.Dec())
 	require.Len(t, cutAbove(pts(10, 9, 20, 80, 30, 200), room), 2)
 }
 
 func TestRecallRoomWidensLadder(t *testing.T) {
-	a := &rpcAsset{MinLiquidity: big.NewInt(10)}
+	a := &rpcAsset{MinLiquidity: uint256.NewInt(10)}
 	r := hooked(500, 200).recall()
-	room := roomWithRecall(big.NewInt(100), a, &r.Room)
+	room := roomWithRecall(uint256.NewInt(100), a, &r.Room)
 	require.Len(t, cutAbove(pts(10, 9, 20, 80, 30, 200, 40, 400), room), 3)
 }
 
@@ -91,19 +93,19 @@ func TestHookABI(t *testing.T) {
 	call, err := poolABI.Pack("getAssetHook", someHook)
 	require.NoError(t, err)
 	require.Len(t, call, 36)
-	raw, err := poolABI.Methods["getAssetHook"].Outputs.Pack(rpcHookSlot{Target: someHook, Flags: 1})
+	raw, err := kabi.PackArgs(poolABI.Methods["getAssetHook"].Outputs, rpcHookSlot{Target: someHook, Flags: 1})
 	require.NoError(t, err)
 	var out rpcHookSlotResult
-	require.NoError(t, poolABI.UnpackIntoInterface(&out, "getAssetHook", raw))
+	require.NoError(t, kabi.UnpackIntoInterface(&poolABI, &out, "getAssetHook", raw))
 	require.Equal(t, someHook, out.Slot.Target)
 	require.Equal(t, HookPreOutflow, out.Slot.Flags)
 
-	raw, err = hookABI.Methods["venueStatus"].Outputs.Pack(
-		big.NewInt(1), big.NewInt(2), big.NewInt(3), big.NewInt(4), big.NewInt(5), big.NewInt(6), true)
+	raw, err = kabi.PackArgs(hookABI.Methods["venueStatus"].Outputs,
+		uint256.NewInt(1), uint256.NewInt(2), uint256.NewInt(3), uint256.NewInt(4), uint256.NewInt(5), uint256.NewInt(6), true)
 	require.NoError(t, err)
 	var vs rpcVenueStatus
-	require.NoError(t, hookABI.UnpackIntoInterface(&vs, "venueStatus", raw))
-	require.Equal(t, int64(5), vs.WithdrawableNow.Int64())
+	require.NoError(t, kabi.UnpackIntoInterface(&hookABI, &vs, "venueStatus", raw))
+	require.Equal(t, uint64(5), vs.WithdrawableNow.Uint64())
 	require.True(t, vs.Distressed)
 }
 
@@ -135,7 +137,7 @@ func TestSimulatorAddsRecallGas(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	gas := func(in int64) int64 {
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(in)}, TokenOut: wmon,
 		})
 		require.NoError(t, err)

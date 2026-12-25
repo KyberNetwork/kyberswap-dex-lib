@@ -69,9 +69,9 @@ func NewPoolSimulatorAt(t testing.TB, hookAddress common.Address, hookExtra any,
 	return pSim
 }
 
-// RequireRoundTrip requires CalcAmountOut(CalcAmountIn(amountOut)) to give amountOut to within 1e-9, both ways,
+// RequireRoundTrip requires CalcAmtOut(CalcAmtIn(amountOut)) to give amountOut to within 1e-9, both ways,
 // for amountOut at 1e-6, 1e-3 and 1e-1 of the output reserve, tight enough to catch a wrong exact-out fee rule.
-// ErrInsufficientBalance from CalcAmountIn is a pool limit: it asserts that error, then exact-in must quote with no error.
+// ErrInsufficientBalance from CalcAmtIn is a pool limit: it asserts that error, then exact-in must quote with no error.
 func RequireRoundTrip(t testing.TB, pSim *uniswapv4.PoolSimulator) {
 	t.Helper()
 	tokens, reserves := pSim.GetTokens(), pSim.GetReserves()

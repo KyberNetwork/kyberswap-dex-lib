@@ -40,7 +40,7 @@ type StaticExtra struct {
 	GraduationThresholdUsd *uint256.Int `json:"graduationThresholdUsd"`
 }
 
-// SwapInfo carries per-swap data for executor calldata and UpdateBalance.
+// SwapInfo carries per-swap data for executor calldata and UpdateState.
 type SwapInfo struct {
 	Pool     string `json:"pool"`
 	IsSell   bool   `json:"isSell"`

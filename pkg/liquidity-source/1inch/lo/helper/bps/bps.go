@@ -1,25 +1,35 @@
 package bps
 
-import "math/big"
+import "github.com/holiman/uint256"
 
-func FromFraction(val int, base *big.Int) uint16 {
-	bps := new(big.Int).SetInt64(int64(val) * 10_000)
-	return uint16(bps.Div(bps, base).Int64())
+// quo is val*scale/base rounded as big.Int.Div does (Euclidean), for a positive base.
+func quo(val, scale int, base *uint256.Int) int64 {
+	x, b := int64(val)*int64(scale), int64(base.Uint64())
+	q := x / b
+	if x%b < 0 {
+		q--
+	}
+	return q
 }
 
-func FromPercent(val int, base *big.Int) uint16 {
-	bps := new(big.Int).SetInt64(int64(val) * 100)
-	return uint16(bps.Div(bps, base).Int64())
+func FromFraction(val int, base *uint256.Int) uint16 {
+	return uint16(quo(val, 10_000, base))
 }
 
-func ToFraction(val int, base *big.Int) *big.Int {
-	tmp := new(big.Int).SetInt64(int64(val))
+func FromPercent(val int, base *uint256.Int) uint16 {
+	return uint16(quo(val, 100, base))
+}
+
+// ToFraction takes a non-negative val.
+func ToFraction(val int, base *uint256.Int) *uint256.Int {
+	tmp := uint256.NewInt(uint64(val))
 	tmp.Mul(tmp, base)
-	return tmp.Div(tmp, big.NewInt(10_000))
+	return tmp.Div(tmp, uint256.NewInt(10_000))
 }
 
-func ToPercent(val int, base *big.Int) *big.Int {
-	tmp := new(big.Int).SetInt64(int64(val))
+// ToPercent takes a non-negative val.
+func ToPercent(val int, base *uint256.Int) *uint256.Int {
+	tmp := uint256.NewInt(uint64(val))
 	tmp.Mul(tmp, base)
-	return tmp.Div(tmp, big.NewInt(100))
+	return tmp.Div(tmp, uint256.NewInt(100))
 }

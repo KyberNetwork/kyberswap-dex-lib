@@ -8,9 +8,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -18,12 +20,12 @@ import (
 func uncached(s *PoolSimulator) *PoolSimulator {
 	c := *s
 	c.Info.Reserves = slices.Clone(s.Info.Reserves)
-	c.swapInLimits = [2]*big.Int{}
+	c.swapInLimits = [2]*uint256.Int{}
 	return &c
 }
 
-func quoteLB(s *PoolSimulator, tokenIn, tokenOut string, amount *big.Int) (*pool.CalcAmountOutResult, error) {
-	return s.CalcAmountOut(pool.CalcAmountOutParams{
+func quoteLB(s *PoolSimulator, tokenIn, tokenOut string, amount *big.Int) (*testutil.CalcAmountOutResult, error) {
+	return newFeeSim(s).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: new(big.Int).Set(amount)},
 		TokenOut:      tokenOut,
 	})
@@ -33,7 +35,6 @@ func quoteLB(s *PoolSimulator, tokenIn, tokenOut string, amount *big.Int) (*pool
 // non-empty bin's full amount and its fee, with the fee parameters moving as they do in a swap.
 func fullSwapIn(t *testing.T, s *PoolSimulator, swapForY bool) *big.Int {
 	t.Helper()
-	unbounded := new(big.Int).Lsh(big.NewInt(1), 512)
 	fp := s.feeParams
 	fp.updateVariableFeeParameters(s.blockTimestamp, s.activeBinID)
 	total := new(big.Int)
@@ -41,9 +42,9 @@ func fullSwapIn(t *testing.T, s *PoolSimulator, swapForY bool) *big.Int {
 		idx, err := s.findBinArrIndex(id)
 		require.NoError(t, err)
 		if bin := s.bins[idx]; !bin.isEmptyForSwap(!swapForY) {
-			in, _, fee, _, err := bin.getAmounts(&fp, id, swapForY, unbounded)
+			in, _, fee, _, err := bin.getAmounts(&fp, id, swapForY, big256.UMax)
 			require.NoError(t, err)
-			total.Add(total, in).Add(total, fee)
+			total.Add(total, in.ToBig()).Add(total, fee.ToBig())
 		}
 		next, err := s.getNextNonEmptyBin(swapForY, id)
 		if err != nil {
@@ -53,7 +54,7 @@ func fullSwapIn(t *testing.T, s *PoolSimulator, swapForY bool) *big.Int {
 	}
 }
 
-func requireSameQuote(t *testing.T, want, got *pool.CalcAmountOutResult, wantErr, gotErr error, msg string) {
+func requireSameQuote(t *testing.T, want, got *testutil.CalcAmountOutResult, wantErr, gotErr error, msg string) {
 	t.Helper()
 	require.Equal(t, wantErr, gotErr, msg)
 	if wantErr != nil {
@@ -78,11 +79,11 @@ func TestSwapInLimitQuotesMatchTheWalk(t *testing.T) {
 	huge := new(big.Int).Lsh(big.NewInt(1), 200)
 
 	for swap := range 30 {
-		sim.swapInLimits = [2]*big.Int{sim.swapInLimit(false), sim.swapInLimit(true)}
+		sim.swapInLimits = [2]*uint256.Int{sim.swapInLimit(false), sim.swapInLimit(true)}
 		for in := range 2 {
 			tokenIn, tokenOut, swapForY := tokens[in], tokens[1-in], in == 0
 			limit := fullSwapIn(t, sim, swapForY)
-			require.Zero(t, limit.Cmp(sim.swapInLimits[b2i(swapForY)]), "swap %d, in %d", swap, in)
+			require.Zero(t, limit.Cmp(sim.swapInLimits[b2i(swapForY)].ToBig()), "swap %d, in %d", swap, in)
 			amounts := []*big.Int{huge, big.NewInt(1), new(big.Int).Div(limit, big.NewInt(3)),
 				new(big.Int).Sub(limit, big.NewInt(1)), limit, new(big.Int).Add(limit, big.NewInt(1)),
 				new(big.Int).Add(new(big.Int).Lsh(limit, 1), big.NewInt(7))}
@@ -110,12 +111,12 @@ func TestSwapInLimitQuotesMatchTheWalk(t *testing.T) {
 		for _, s := range []*PoolSimulator{sim, ref} {
 			res, err := quoteLB(s, tokens[in], tokens[1-in], amount)
 			require.NoError(t, err)
-			s.UpdateBalance(pool.UpdateBalanceParams{
+			newFeeSim(s).UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  pool.TokenAmount{Token: tokens[in], Amount: amount},
 				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo,
 			})
 		}
-		require.Equal(t, [2]*big.Int{}, sim.swapInLimits)
+		require.Equal(t, [2]*uint256.Int{}, sim.swapInLimits)
 	}
 }
 
@@ -136,7 +137,7 @@ func TestSwapInLimitIsUsed(t *testing.T) {
 	_, err := quoteLB(sim, tokenIn, tokenOut, amount)
 	require.NoError(t, err)
 
-	sim.swapInLimits[1] = new(big.Int).Sub(amount, big.NewInt(1))
+	sim.swapInLimits[1] = uint256.MustFromBig(new(big.Int).Sub(amount, big.NewInt(1)))
 	_, err = quoteLB(sim, tokenIn, tokenOut, amount)
 	require.ErrorIs(t, err, ErrNotFoundBinID)
 }
@@ -146,13 +147,13 @@ func TestSwapInLimitIsUsed(t *testing.T) {
 func TestSwapInLimitClearedByUpdateBalance(t *testing.T) {
 	sim := initPoolSimulator()
 	x, y := sim.Info.Tokens[0], sim.Info.Tokens[1]
-	oldLimit := sim.swapInLimits[0]
-	require.NotNil(t, oldLimit)
+	require.NotNil(t, sim.swapInLimits[0])
+	oldLimit := sim.swapInLimits[0].ToBig()
 
 	amount := new(big.Int).Div(fullSwapIn(t, sim, true), big.NewInt(2))
 	res, err := quoteLB(sim, x, y, amount)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
+	newFeeSim(sim).UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 
 	newLimit := fullSwapIn(t, sim, false)
@@ -172,7 +173,7 @@ func TestQuotesDoNotWriteToTheSimulator(t *testing.T) {
 	x, y := sim.Info.Tokens[0], sim.Info.Tokens[1]
 	huge := new(big.Int).Lsh(big.NewInt(1), 200)
 	quoteAll := func() {
-		_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+		_, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 			for _, s := range []*PoolSimulator{sim, sim.CloneState().(*PoolSimulator)} {
 				for _, pair := range [][2]string{{x, y}, {y, x}} {
 					if _, err := quoteLB(s, pair[0], pair[1], huge); !errors.Is(err, ErrNotFoundBinID) {
@@ -192,7 +193,7 @@ func TestQuotesDoNotWriteToTheSimulator(t *testing.T) {
 	for _, s := range []*PoolSimulator{sim, fresh} {
 		res, err := quoteLB(s, x, y, amount)
 		require.NoError(t, err)
-		s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
+		newFeeSim(s).UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
 			TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 	}
 	quoteAll()
@@ -234,4 +235,26 @@ func TestBinPriceCacheMatchesCalcPriceFromID(t *testing.T) {
 		require.NoError(t, err)
 		require.Zero(t, want.Cmp(got), "bin %d", bin.ID)
 	}
+}
+
+// feeSim is LegacySim plus the fee, which native results do not carry.
+type feeSim struct {
+	testutil.LegacySim
+	sim *PoolSimulator
+}
+
+func newFeeSim(sim *PoolSimulator) feeSim { return feeSim{testutil.LegacySim{IPoolSim: sim}, sim} }
+
+func (s feeSim) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
+	res, err := s.LegacySim.CalcAmountOut(params)
+	if err != nil {
+		return nil, err
+	}
+	swap, err := s.sim.getSwapOut(uint256.MustFromBig(params.TokenAmountIn.Amount),
+		params.TokenAmountIn.Token == s.sim.Info.Tokens[0])
+	if err != nil {
+		return nil, err
+	}
+	res.Fee.Amount = swap.Fee.ToBig()
+	return res, nil
 }

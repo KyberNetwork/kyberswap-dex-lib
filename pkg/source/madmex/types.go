@@ -1,5 +1,7 @@
 package madmex
 
+import "github.com/holiman/uint256"
+
 type VaultAddress struct {
 	Vault string `json:"vault"`
 }
@@ -19,3 +21,8 @@ const (
 	SecondaryPriceFeedVersion2       SecondaryPriceFeedVersion = 2
 	DefaultSecondaryPriceFeedVersion                           = SecondaryPriceFeedVersion2
 )
+
+// SwapInfo carries the fee from CalcAmtOut to UpdateState.
+type SwapInfo struct {
+	Fee uint256.Int `json:"-"`
+}

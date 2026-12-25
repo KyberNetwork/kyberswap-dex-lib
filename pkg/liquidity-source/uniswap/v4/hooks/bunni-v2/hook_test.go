@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -355,8 +356,8 @@ func Test_Quoter(t *testing.T) {
 	poolKey := uniswapv4.PoolKey{
 		Currency0:   common.HexToAddress(token0),
 		Currency1:   common.HexToAddress(token1),
-		Fee:         big.NewInt(0),
-		TickSpacing: big.NewInt(5),
+		Fee:         0,
+		TickSpacing: 5,
 		Hooks:       common.HexToAddress("0x000052423c1db6b7ff8641b85a7eefc7b2791888"),
 	}
 	blockNumber := new(big.Int).SetUint64(p.BlockNumber)
@@ -364,10 +365,10 @@ func Test_Quoter(t *testing.T) {
 	for _, tc := range []struct {
 		zeroForOne bool
 		in, out    string
-		limit      *big.Int
+		limit      *uint256.Int
 	}{
-		{true, token0, token1, minPriceLimit},
-		{false, token1, token0, maxPriceLimit},
+		{true, token0, token1, uint256.MustFromBig(minPriceLimit)},
+		{false, token1, token0, uint256.MustFromBig(maxPriceLimit)},
 	} {
 		var swapResult SwapResult
 		_, err := rpcClient.R().SetBlockNumber(blockNumber).AddCall(&ethrpc.Call{
@@ -376,7 +377,7 @@ func Test_Quoter(t *testing.T) {
 			Method: "quoteSwap",
 			Params: []any{sender, poolKey, SwapParams{
 				ZeroForOne:        tc.zeroForOne,
-				AmountSpecified:   big.NewInt(-1e18),
+				AmountSpecified:   int256.NewInt(-1e18),
 				SqrtPriceLimitX96: tc.limit,
 			}},
 		}, []any{&swapResult}).Call()

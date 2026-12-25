@@ -1,8 +1,6 @@
 package kalos
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 )
 
@@ -22,63 +20,63 @@ type poolConfigRaw struct {
 type feeParamsResult struct{ Params feeParamsRaw }
 
 type feeParamsRaw struct {
-	MinFeeZeroForOne         *big.Int
-	MaxFeeZeroForOne         *big.Int
-	MinFeeOneForZero         *big.Int
-	MaxFeeOneForZero         *big.Int
+	MinFeeZeroForOne         uint32
+	MaxFeeZeroForOne         uint32
+	MinFeeOneForZero         uint32
+	MaxFeeOneForZero         uint32
 	Dynamic                  bool
 	Directional              bool
 	FilterPeriod             uint16
 	DecayPeriod              uint16
 	ReductionFactor          uint16
-	VariableFeeControl       *big.Int
-	MaxVolatilityAccumulator *big.Int
+	VariableFeeControl       uint32
+	MaxVolatilityAccumulator uint32
 	ResetPeriod              uint16
-	ResetTickFilter          *big.Int
+	ResetTickFilter          uint32
 	SameMomentSeconds        uint8
 }
 
 type feeStateResult struct{ State feeStateRaw }
 
 type feeStateRaw struct {
-	ReferenceTick       *big.Int
-	LastTick            *big.Int
-	Peak                *big.Int
-	VolatilityReference *big.Int
-	LastSwap            *big.Int
-	ResetTime           *big.Int
-	MoveTime            *big.Int
-	PeakTime            *big.Int
+	ReferenceTick       int32
+	LastTick            int32
+	Peak                int32
+	VolatilityReference uint32
+	LastSwap            uint64
+	ResetTime           uint64
+	MoveTime            uint64
+	PeakTime            uint64
 }
 
 func (r *feeParamsRaw) params() FeeParams {
 	return FeeParams{
-		MinFeeZeroForOne:         uint32(r.MinFeeZeroForOne.Uint64()),
-		MaxFeeZeroForOne:         uint32(r.MaxFeeZeroForOne.Uint64()),
-		MinFeeOneForZero:         uint32(r.MinFeeOneForZero.Uint64()),
-		MaxFeeOneForZero:         uint32(r.MaxFeeOneForZero.Uint64()),
+		MinFeeZeroForOne:         r.MinFeeZeroForOne,
+		MaxFeeZeroForOne:         r.MaxFeeZeroForOne,
+		MinFeeOneForZero:         r.MinFeeOneForZero,
+		MaxFeeOneForZero:         r.MaxFeeOneForZero,
 		Dynamic:                  r.Dynamic,
 		Directional:              r.Directional,
 		FilterPeriod:             uint64(r.FilterPeriod),
 		DecayPeriod:              uint64(r.DecayPeriod),
 		ReductionFactor:          uint64(r.ReductionFactor),
-		VariableFeeControl:       r.VariableFeeControl.Uint64(),
-		MaxVolatilityAccumulator: r.MaxVolatilityAccumulator.Uint64(),
+		VariableFeeControl:       uint64(r.VariableFeeControl),
+		MaxVolatilityAccumulator: uint64(r.MaxVolatilityAccumulator),
 		ResetPeriod:              uint64(r.ResetPeriod),
-		ResetTickFilter:          r.ResetTickFilter.Uint64(),
+		ResetTickFilter:          uint64(r.ResetTickFilter),
 		SameMomentSeconds:        uint64(r.SameMomentSeconds),
 	}
 }
 
 func (r *feeStateRaw) state() FeeState {
 	return FeeState{
-		ReferenceTick:       int32(r.ReferenceTick.Int64()),
-		LastTick:            int32(r.LastTick.Int64()),
-		Peak:                int32(r.Peak.Int64()),
-		VolatilityReference: r.VolatilityReference.Uint64(),
-		LastSwap:            r.LastSwap.Uint64(),
-		ResetTime:           r.ResetTime.Uint64(),
-		MoveTime:            r.MoveTime.Uint64(),
-		PeakTime:            r.PeakTime.Uint64(),
+		ReferenceTick:       r.ReferenceTick,
+		LastTick:            r.LastTick,
+		Peak:                r.Peak,
+		VolatilityReference: uint64(r.VolatilityReference),
+		LastSwap:            r.LastSwap,
+		ResetTime:           r.ResetTime,
+		MoveTime:            r.MoveTime,
+		PeakTime:            r.PeakTime,
 	}
 }

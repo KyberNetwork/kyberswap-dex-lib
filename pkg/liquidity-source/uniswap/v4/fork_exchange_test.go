@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -51,7 +52,7 @@ func TestForkExchange_UnhookedPoolKeepsDexID(t *testing.T) {
 		tr := &PoolTracker{}
 		hp := &HookParam{Cfg: &Config{ChainID: 1, DexID: dexID}, Pool: &tp}
 		require.NoError(t, tr.resolveHookState(context.Background(), &BaseHook{Exchange: DexType}, hp,
-			&FetchRPCResult{Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1 << 62), Tick: big.NewInt(0)}}, nil))
+			&FetchRPCResult{Slot0: Slot0Data{SqrtPriceX96: uint256.NewInt(1 << 62), Tick: new(int32)}}, nil))
 		assert.Equal(t, "elyspump-v4", tp.Exchange)
 	}
 }

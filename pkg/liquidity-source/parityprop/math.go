@@ -40,7 +40,7 @@ type QuoteParams struct {
 	OutReserveFloor *uint256.Int
 }
 
-// QuoteResult is what CalcAmountOut needs to build pool.CalcAmountOutResult
+// QuoteResult is what CalcAmtOut needs to build pool.CalcAmtOutResult
 // and SwapInfo.
 type QuoteResult struct {
 	AmountOut *uint256.Int

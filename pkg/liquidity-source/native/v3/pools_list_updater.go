@@ -7,13 +7,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -42,7 +42,7 @@ func NewPoolsListUpdater(
 	}
 }
 
-func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAtTimestamp *big.Int, first, skip int) ([]SubgraphPool, error) {
+func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAtTimestamp *uint256.Int, first, skip int) ([]SubgraphPool, error) {
 	allowSubgraphError := d.config.IsAllowSubgraphError()
 
 	req := graphqlpkg.NewRequest(getPoolsListQuery(allowSubgraphError, lastCreatedAtTimestamp, first, skip))
@@ -150,7 +150,7 @@ func (d *PoolsListUpdater) processPool(p SubgraphPool, staticData StaticData) en
 
 func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
 	metadata := Metadata{
-		LastCreatedAtTimestamp: integer.Zero(),
+		LastCreatedAtTimestamp: new(uint256.Int),
 	}
 	if len(metadataBytes) != 0 {
 		if err := json.Unmarshal(metadataBytes, &metadata); err != nil {
@@ -192,7 +192,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			return nil, metadataBytes, fmt.Errorf("invalid CreatedAtTimestamp: %v, pool: %v",
 				subgraphPools[lastSubgraphPoolIndex].CreatedAtTimestamp, subgraphPools[lastSubgraphPoolIndex].ID)
 		}
-		lastCreatedAtTimestamp = ts
+		lastCreatedAtTimestamp = uint256.MustFromBig(ts)
 	}
 
 	newMetadataBytes, err := json.Marshal(Metadata{
@@ -217,7 +217,7 @@ func (d *PoolsListUpdater) FetchStaticData(
 		endIndex := min(i+rpcChunkSize, len(pools))
 		chunk := pools[i:endIndex]
 
-		tickSpacings := make([]*big.Int, len(chunk))
+		tickSpacings := make([]int32, len(chunk))
 		underlyingTokens0 := make([]common.Address, len(chunk))
 		underlyingTokens1 := make([]common.Address, len(chunk))
 
@@ -258,7 +258,7 @@ func (d *PoolsListUpdater) FetchStaticData(
 		for j := range chunk {
 			poolAddress := pools[i+j].ID
 			result[poolAddress] = StaticData{
-				TickSpacing: tickSpacings[j].Uint64(),
+				TickSpacing: uint64(tickSpacings[j]),
 				UnderlyingTokens: []string{
 					hexutil.Encode(underlyingTokens0[j][:]),
 					hexutil.Encode(underlyingTokens1[j][:]),

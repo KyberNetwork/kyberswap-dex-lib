@@ -45,7 +45,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	return &PoolSimulator{PoolSimulator: poolSim, routerAddress: staticExtra.RouterAddress}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.PoolSimulator = p.PoolSimulator.CloneState().(*orderbook.PoolSimulator)
 	return &cloned

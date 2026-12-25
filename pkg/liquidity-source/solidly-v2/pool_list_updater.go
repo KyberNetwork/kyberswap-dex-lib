@@ -2,8 +2,6 @@ package solidlyv2
 
 import (
 	"context"
-	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -67,7 +65,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			Warn("getOffset failed")
 	}
 
-	batchSize := u.getBatchSize(int(poolFactoryData.AllPairsLength.Int64()), u.config.NewPoolLimit, offset)
+	batchSize := u.getBatchSize(int(poolFactoryData.AllPairsLength.Uint64()), u.config.NewPoolLimit, offset)
 
 	poolAddresses, err := u.listPoolAddresses(ctx, offset, batchSize)
 	if err != nil {
@@ -150,7 +148,7 @@ func (u *PoolsListUpdater) listPoolAddresses(ctx context.Context, offset int, ba
 
 	listPoolAddressesRequest := u.ethrpcClient.NewRequest().SetContext(ctx)
 	for i := range batchSize {
-		index := big.NewInt(int64(offset + i))
+		index := uint256.NewInt(uint64(offset + i))
 
 		listPoolAddressesRequest.AddCall(&ethrpc.Call{
 			ABI:    factoryABI,
@@ -199,8 +197,8 @@ func (u *PoolsListUpdater) listStandardPools(
 	poolFactoryData velodromev2.PoolFactoryData,
 ) ([]entity.Pool, error) {
 	var (
-		stableFee   = ZERO
-		volatileFee = ZERO
+		stableFee   = new(uint256.Int)
+		volatileFee = new(uint256.Int)
 
 		poolMetadataList = make([]PoolMetadata, len(poolAddresses))
 	)
@@ -357,7 +355,7 @@ func (u *PoolsListUpdater) listShadowLegacyPools(
 	poolAddresses []common.Address,
 ) ([]entity.Pool, error) {
 	var (
-		fees = make([]*big.Int, len(poolAddresses))
+		fees = make([]*uint256.Int, len(poolAddresses))
 
 		poolMetadataList = make([]ShadowLegacyMetadata, len(poolAddresses))
 	)
@@ -394,15 +392,7 @@ func (u *PoolsListUpdater) listShadowLegacyPools(
 			continue
 		}
 
-		decimal0, overflow := uint256.FromBig(poolMetadataList[i].Dec0)
-		if overflow {
-			return nil, errors.New("dec0 overflow")
-		}
-
-		decimal1, overflow := uint256.FromBig(poolMetadataList[i].Dec1)
-		if overflow {
-			return nil, errors.New("dec1 overflow")
-		}
+		decimal0, decimal1 := poolMetadataList[i].Dec0, poolMetadataList[i].Dec1
 
 		staticExtra := velodromev2.PoolStaticExtra{
 			FeePrecision: u.config.FeePrecision,
@@ -450,7 +440,7 @@ func (u *PoolsListUpdater) listShadowLegacyPools(
 	return pools, nil
 }
 
-func (u *PoolsListUpdater) newExtra(isPaused bool, fee *big.Int) ([]byte, error) {
+func (u *PoolsListUpdater) newExtra(isPaused bool, fee *uint256.Int) ([]byte, error) {
 	extra := velodromev2.PoolExtra{
 		IsPaused: isPaused,
 		Fee:      fee.Uint64(),
@@ -460,20 +450,10 @@ func (u *PoolsListUpdater) newExtra(isPaused bool, fee *big.Int) ([]byte, error)
 }
 
 func (u *PoolsListUpdater) newStaticExtra(poolMetadata PoolMetadata) ([]byte, error) {
-	decimal0, overflow := uint256.FromBig(poolMetadata.Dec0)
-	if overflow {
-		return nil, errors.New("dec0 overflow")
-	}
-
-	decimal1, overflow := uint256.FromBig(poolMetadata.Dec1)
-	if overflow {
-		return nil, errors.New("dec1 overflow")
-	}
-
 	staticExtra := velodromev2.PoolStaticExtra{
 		FeePrecision: u.config.FeePrecision,
-		Decimal0:     decimal0,
-		Decimal1:     decimal1,
+		Decimal0:     poolMetadata.Dec0,
+		Decimal1:     poolMetadata.Dec1,
 		Stable:       poolMetadata.St,
 	}
 

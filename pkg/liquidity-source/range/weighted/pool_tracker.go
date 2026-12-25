@@ -2,7 +2,6 @@ package weighted
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -82,11 +81,11 @@ func (t *PoolTracker) GetNewPoolState(
 func (t *PoolTracker) fetchState(
 	ctx context.Context,
 	poolAddress string,
-) (*RangePoolDynamicDataABI, *PoolConfigABI, *big.Int, uint64, error) {
+) (*RangePoolDynamicDataABI, *PoolConfigABI, *uint256.Int, uint64, error) {
 	var (
 		dyn      RangePoolDynamicDataResult
 		cfg      PoolConfigResult
-		minTrade *big.Int
+		minTrade *uint256.Int
 	)
 
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
@@ -124,7 +123,7 @@ func AddRPCCalls(
 	poolAddress string,
 	dyn *RangePoolDynamicDataResult,
 	cfg *PoolConfigResult,
-	minTrade **big.Int,
+	minTrade **uint256.Int,
 ) {
 	addFn(&ethrpc.Call{
 		ABI:    rangePoolABI,
@@ -151,19 +150,19 @@ func BuildPoolState(
 	staticExtra *StaticExtra,
 	dyn *RangePoolDynamicDataABI,
 	cfg *PoolConfigABI,
-	minTrade *big.Int,
+	minTrade *uint256.Int,
 	blockNumber uint64,
 ) (entity.Pool, error) {
 	extra := Extra{
 		Extra: &shared.Extra{
-			StaticSwapFeePercentage:    uint256.MustFromBig(dyn.StaticSwapFeePercentage),
-			AggregateSwapFeePercentage: uint256.MustFromBig(cfg.AggregateSwapFeePercentage),
-			BalancesLiveScaled18:       shared.FromBigs(dyn.BalancesLiveScaled18),
+			StaticSwapFeePercentage:    dyn.StaticSwapFeePercentage,
+			AggregateSwapFeePercentage: cfg.AggregateSwapFeePercentage,
+			BalancesLiveScaled18:       dyn.BalancesLiveScaled18,
 			DecimalScalingFactors:      staticExtra.DecimalScalingFactors,
-			TokenRates:                 shared.FromBigs(dyn.TokenRates),
+			TokenRates:                 dyn.TokenRates,
 		},
-		VirtualBalances:      shared.FromBigs(dyn.VirtualBalances),
-		MinimumTradeAmount:   uint256.MustFromBig(minTrade),
+		VirtualBalances:      dyn.VirtualBalances,
+		MinimumTradeAmount:   minTrade,
 		IsPoolRegistered:     dyn.IsPoolRegistered,
 		IsPoolInitialized:    dyn.IsPoolInitialized,
 		IsPoolPaused:         dyn.IsPoolPaused,
@@ -178,16 +177,16 @@ func BuildPoolState(
 	}
 
 	// Liveness gate: an unsafe pool is disabled by zeroing its reserves, which makes
-	// base.PoolSimulator mark it paused (CalcAmountOut returns ErrPoolIsPaused).
+	// base.PoolSimulator mark it paused (CalcAmtOut returns ErrPoolIsPaused).
 	if extra.isLive() {
-		p.Reserves = lo.Map(dyn.BalancesRaw, func(v *big.Int, _ int) string { return v.String() })
+		p.Reserves = lo.Map(dyn.BalancesRaw, func(v *uint256.Int, _ int) string { return v.Dec() })
 	} else {
 		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	}
 
 	p.Extra = string(extraBytes)
 	p.BlockNumber = blockNumber
-	p.TotalSupply = dyn.TotalSupply.String()
+	p.TotalSupply = dyn.TotalSupply.Dec()
 	p.Timestamp = time.Now().Unix()
 
 	return p, nil

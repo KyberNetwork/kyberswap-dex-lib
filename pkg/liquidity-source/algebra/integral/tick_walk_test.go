@@ -1,7 +1,6 @@
 package integral
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // quoteGrid quotes every amount 10^0..10^30 both ways through both fixture pools, exact-in and
@@ -29,7 +29,7 @@ func quoteGrid(t testing.TB) []string {
 			tokenIn, tokenOut := tokens[dir], tokens[1-dir]
 			for k := range 31 {
 				amount := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(k)), nil)
-				out, err := pool.DefaultCalcAmtOut(context.Background(), sim.CloneState(), pool.TokenAmount{Token: tokenIn, Amount: amount}, tokenOut, nil)
+				out, err := sim.CloneState().(*PoolSimulator).CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amount}, TokenOut: tokenOut})
 				if err != nil {
 					lines = append(lines, fmt.Sprintf("out %s %d %d: %v", sim.GetAddress(), dir, k, err))
 				} else {
@@ -38,7 +38,7 @@ func quoteGrid(t testing.TB) []string {
 						tokenAmount(out.TokenAmountOut), tokenAmount(out.Fee), tokenAmount(out.RemainingTokenAmountIn),
 						out.Gas, su.Liquidity.Dec(), su.Price.Dec(), su.Tick))
 				}
-				in, err := sim.CloneState().(*PoolSimulator).CalcAmountIn(pool.CalcAmountInParams{
+				in, err := sim.CloneState().(*PoolSimulator).CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amount}, TokenIn: tokenIn})
 				if err != nil {
 					lines = append(lines, fmt.Sprintf("in %s %d %d: %v", sim.GetAddress(), dir, k, err))
@@ -67,7 +67,7 @@ func TestQuoteGridUnchanged(t *testing.T) {
 func benchmarkCalcAmountOut(b *testing.B, sim *PoolSimulator, dir int, amount string) {
 	tokens := sim.GetTokens()
 	a, _ := new(big.Int).SetString(amount, 10)
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[dir], Amount: a},
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[dir], Amount: a},
 		TokenOut: tokens[1-dir]}
 	if _, err := sim.CalcAmountOut(params); err != nil {
 		b.Fatal(err)
@@ -100,7 +100,7 @@ func BenchmarkCalcAmountOutThenaLarge(b *testing.B) {
 func TestQuotesDoNotShareState(t *testing.T) {
 	sim := thenaPS.CloneState().(*PoolSimulator)
 	tokens := sim.GetTokens()
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(3e18)}, TokenOut: tokens[0]}
 	priceBefore, liquidityBefore := sim.globalState.Price.Clone(), sim.liquidity.Clone()
 
@@ -109,7 +109,7 @@ func TestQuotesDoNotShareState(t *testing.T) {
 	require.Equal(t, priceBefore, sim.globalState.Price, "a quote must not move pool state")
 	require.Equal(t, liquidityBefore, sim.liquidity)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: first.SwapInfo})
+	sim.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: first.SwapInfo})
 	su := first.SwapInfo.(StateUpdate)
 	adopted, adoptedLiquidity := su.Price.Clone(), su.Liquidity.Clone()
 	_, err = sim.CalcAmountOut(params)

@@ -2,19 +2,17 @@ package dai_usds
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
-	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
-	// Unused: CalcAmountOut picks the gas by direction. Kept because a simulator is msgpack-encoded as a
+	pool.Sim
+	// Unused: CalcAmtOut picks the gas by direction. Kept because a simulator is msgpack-encoded as a
 	// positional array, so removing a field breaks snapshots written by another version.
 	gas int64
 }
@@ -31,27 +29,20 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, fmt.Errorf("invalid pool reserves %v, %v", entityPool, numTokens)
 	}
 
-	var tokens = make([]string, numTokens)
-	var reserves = make([]*big.Int, numTokens)
-	for i := range numTokens {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(entityPool.Address)
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim: sim,
 		gas: DefaultGas,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 
@@ -59,7 +50,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	var tokenOutIndex = p.GetTokenIndex(tokenOut)
 
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("tokenInIndex: %v or tokenOutIndex: %v is not correct", tokenInIndex, tokenOutIndex)
+		return &pool.CalcAmtOutResult{}, fmt.Errorf("tokenInIndex: %v or tokenOutIndex: %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
 	totalGas := GasUsdsToDai
@@ -67,21 +58,18 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		totalGas = GasDaiToUsds
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: uint256.MustFromBig(tokenAmountIn.Amount).ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: bignumber.ZeroBI,
+			Amount: tokenAmountIn.Amount,
 		},
 		Gas: totalGas,
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-}
+func (p *PoolSimulator) UpdateState(pool.UpdateStateParams) {}
+
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
 	// can only swap from ETH to stETH

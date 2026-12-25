@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // getPoolJSON is the hyETH pool entity used by the simulator tests.
@@ -31,8 +32,8 @@ func TestPoolSimulator_issue(t *testing.T) {
 	// revert of getRequiredComponentIssuanceUnits
 	p := getPool()
 	assert.Equal(t, uint256.NewInt(1e18), p.getRequiredAmountSetToken(uint256.NewInt(1255394901774434543)))
-	amountOut, err := p.CalcAmountOut(
-		pool.CalcAmountOutParams{
+	amountOut, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
+		testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 				Amount: big.NewInt(1e18),
@@ -50,8 +51,8 @@ func TestPoolSimulator_redeem(t *testing.T) {
 	// getRequiredComponentRedemptionUnits
 	p := getPool()
 	assert.Equal(t, uint256.NewInt(1255394901774434537), p.getRequiredComponentRedemptionUnits(uint256.NewInt(1e18)))
-	amountOut, err := p.CalcAmountOut(
-		pool.CalcAmountOutParams{
+	amountOut, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
+		testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xc4506022fb8090774e8a628d5084eed61d9b99ee",
 				Amount: big.NewInt(1e18),
@@ -83,8 +84,8 @@ func newPoolWithEpru(t *testing.T, epru ...string) *PoolSimulator {
 	return p
 }
 
-func quote(p *PoolSimulator, in, out string, amt *big.Int) (*pool.CalcAmountOutResult, error) {
-	return p.CalcAmountOut(pool.CalcAmountOutParams{
+func quote(p *PoolSimulator, in, out string, amt *big.Int) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
 		TokenOut:      out,
 	})

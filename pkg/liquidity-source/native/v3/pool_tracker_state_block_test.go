@@ -29,6 +29,11 @@ const sbOldExtra = `{"unlocked":true,"liquidity":1000,"sqrtPriceX96":79228162514
 	`"ticks":[{"index":-60,"liquidityGross":1000,"liquidityNet":1000},{"index":60,"liquidityGross":1000,"liquidityNet":-1000}],` +
 	`"vaults":[` + sbVault + `,` + sbVault + `]}`
 
+// sbNewExtra is sbOldExtra with its ticks' big numbers as strings, as uint256 writes them.
+const sbNewExtra = `{"unlocked":true,"liquidity":"1000","sqrtPriceX96":"79228162514264337593543950336","tick":0,` +
+	`"ticks":[{"index":-60,"liquidityGross":"1000","liquidityNet":"1000"},{"index":60,"liquidityGross":"1000","liquidityNet":"-1000"}],` +
+	`"vaults":[` + sbVault + `,` + sbVault + `]}`
+
 // sbOldPool is a pool as the release before the StateBlock stored it.
 func sbOldPool() entity.Pool {
 	p := stateBlockPool(100, sbOldExtra)
@@ -41,7 +46,7 @@ func TestStateBlock_StoredOnRefresh(t *testing.T) {
 	f := newStateBlockFixture(t)
 
 	p := f.update(stateBlockPool(100, sbSeedExtra))
-	assert.Equal(t, sbOldExtra[:len(sbOldExtra)-1]+`,"sB":500}`, p.Extra, "the old Extra and the StateBlock, no other change")
+	assert.Equal(t, sbNewExtra[:len(sbNewExtra)-1]+`,"sB":500}`, p.Extra, "the old Extra and the StateBlock, no other change")
 	assert.Equal(t, uint64(100), p.BlockNumber)
 
 	f.stub.At(520, 1)
@@ -57,7 +62,7 @@ func TestStateBlock_UnchangedStateIdenticalToOldExtraExceptStateBlock(t *testing
 
 	got := f.update(sbOldPool())
 	want := sbOldPool()
-	assert.Equal(t, want.Extra, stripStateBlock(got.Extra))
+	assert.Equal(t, sbNewExtra, stripStateBlock(got.Extra))
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra))
 	assert.Equal(t, want.SwapFee, got.SwapFee)
 	assert.Equal(t, want.Reserves, got.Reserves)
@@ -90,7 +95,7 @@ func TestStateBlock_FetchPoolTicksKeepsIt(t *testing.T) {
 	got, err := f.tracker.FetchPoolTicks(t.Context(), p)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra))
-	assert.Contains(t, got.Extra, `"liquidityGross":4000`, "the ticks were read again")
+	assert.Contains(t, got.Extra, `"liquidityGross":"4000"`, "the ticks were read again")
 }
 
 // The meta of a pool built from the stored Extra has the key sB: max(StateBlock, BlockNumber).

@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Kyber's conventions on the arbitrum WETH/USD₮0 pair as stored from block 528886340 to block 528889170: its
@@ -23,7 +24,7 @@ func TestPoolSimulator_IndexingQuotesAtTheSnapshot(t *testing.T) {
 	pinNow(t, arbTsBlock528889170)
 	ep := makeEntityPool(t, arbWETHAddr, arbUSDTAddr, arbWethUsdt0ExtraAt528889170())
 	ep.Timestamp = arbTsBlock528886340
-	factory := pool.Factory(DexType)
+	factory := pool.FactoryPoolSim(DexType)
 	amountIn := big.NewInt(14_183_857_102_859_208)
 	for _, tc := range []struct {
 		staleCheck bool
@@ -77,12 +78,12 @@ func TestPoolSimulator_SwapAmounts(t *testing.T) {
 func TestPoolSimulator_Fee(t *testing.T) {
 	pinNow(t, arbTsBlock528889170)
 	sim := arbWethUsdt0At528889170(t)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: arbWETHAddr, Amount: big.NewInt(1e15)}, TokenOut: arbUSDTAddr})
 	require.NoError(t, err)
 	assert.Equal(t, pool.TokenAmount{Token: arbWETHAddr, Amount: big.NewInt(5e11)}, *res.Fee)
 
-	in, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	in, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: arbWETHAddr, Amount: big.NewInt(1e15)}, TokenIn: arbUSDTAddr})
 	require.NoError(t, err)
 	fee := new(big.Int).Div(new(big.Int).Mul(in.TokenAmountIn.Amount, big.NewInt(5)), big.NewInt(bpsDivisor))
@@ -95,7 +96,7 @@ func TestPoolSimulator_UpdateBalanceWithoutSwapInfo(t *testing.T) {
 	pinNow(t, arbTsBlock528889170)
 	sim := arbWethUsdt0At528889170(t)
 	before := pairStorage(sim)
-	for _, params := range []pool.UpdateBalanceParams{
+	for _, params := range []testutil.UpdateBalanceParams{
 		{TokenAmountIn: pool.TokenAmount{Token: arbWETHAddr}, TokenAmountOut: pool.TokenAmount{Token: arbUSDTAddr}},
 		{TokenAmountIn: pool.TokenAmount{Token: arbWETHAddr}, TokenAmountOut: pool.TokenAmount{Token: arbUSDTAddr},
 			SwapInfo: (*SwapInfo)(nil)},
@@ -176,14 +177,14 @@ func TestNewPoolSimulator_StorageIsUint128(t *testing.T) {
 	_, err := NewPoolSimulator(makeEntityPool(t, tokenA, tokenB, makeExtra(u128, u128)))
 	require.NoError(t, err)
 	for name, set := range map[string]func(*Extra, *big.Int){
-		"reserve0":       func(e *Extra, v *big.Int) { e.Reserve0 = v },
-		"reserve1":       func(e *Extra, v *big.Int) { e.Reserve1 = v },
-		"vr0In":          func(e *Extra, v *big.Int) { e.VirtualReserve0In = v },
-		"vr0Out":         func(e *Extra, v *big.Int) { e.VirtualReserve0Out = v },
-		"vr1In":          func(e *Extra, v *big.Int) { e.VirtualReserve1In = v },
-		"vr1Out":         func(e *Extra, v *big.Int) { e.VirtualReserve1Out = v },
-		"totalBorrowed0": func(e *Extra, v *big.Int) { e.TotalBorrowed0 = v },
-		"totalBorrowed1": func(e *Extra, v *big.Int) { e.TotalBorrowed1 = v },
+		"reserve0":       func(e *Extra, v *big.Int) { e.Reserve0 = uint256.MustFromBig(v) },
+		"reserve1":       func(e *Extra, v *big.Int) { e.Reserve1 = uint256.MustFromBig(v) },
+		"vr0In":          func(e *Extra, v *big.Int) { e.VirtualReserve0In = uint256.MustFromBig(v) },
+		"vr0Out":         func(e *Extra, v *big.Int) { e.VirtualReserve0Out = uint256.MustFromBig(v) },
+		"vr1In":          func(e *Extra, v *big.Int) { e.VirtualReserve1In = uint256.MustFromBig(v) },
+		"vr1Out":         func(e *Extra, v *big.Int) { e.VirtualReserve1Out = uint256.MustFromBig(v) },
+		"totalBorrowed0": func(e *Extra, v *big.Int) { e.TotalBorrowed0 = uint256.MustFromBig(v) },
+		"totalBorrowed1": func(e *Extra, v *big.Int) { e.TotalBorrowed1 = uint256.MustFromBig(v) },
 	} {
 		for _, v := range []*big.Int{new(big.Int).Add(u128, big.NewInt(1)), big.NewInt(-1)} {
 			extra := makeExtra(u128, u128)

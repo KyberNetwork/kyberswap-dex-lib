@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -72,7 +73,7 @@ func goldenTrace(t *testing.T) string {
 		sim, p := s.mk()
 		for dir := range 2 {
 			for _, a := range amounts {
-				q, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				q, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: p.Tokens[dir].Address, Amount: big.NewInt(a)},
 					TokenOut:      p.Tokens[1-dir].Address})
 				if err != nil {
@@ -84,18 +85,18 @@ func goldenTrace(t *testing.T) string {
 		}
 		// Sequential chains share one inventory and mutate the simulator.
 		chain := sim.CloneState().(*PoolSimulator)
-		limit := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(chain.CalculateLimit())))
+		limit := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(chain.CalculateLimit()))
 		for i, step := range []struct {
 			dir    int
 			amount int64
 		}{{0, 100_000_000}, {0, 100_000_000}, {1, 30_000_000}, {0, 7_777_777}, {1, 250_000_000}} {
 			in := pool.TokenAmount{Token: p.Tokens[step.dir].Address, Amount: big.NewInt(step.amount)}
-			q, err := chain.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: p.Tokens[1-step.dir].Address, Limit: limit})
+			q, err := chain.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: p.Tokens[1-step.dir].Address, Limit: limit})
 			if err != nil {
 				fmt.Fprintf(&sb, "%s chain[%d] dir=%d in=%d err=%v\n", s.name, i, step.dir, step.amount, err)
 				continue
 			}
-			chain.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *q.TokenAmountOut, SwapInfo: q.SwapInfo, SwapLimitBig: limit})
+			chain.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *q.TokenAmountOut, SwapInfo: q.SwapInfo, SwapLimit: limit})
 			fmt.Fprintf(&sb, "%s chain[%d] dir=%d in=%d out=%s gas=%d reserves=%s,%s tick=%d sqrt=%s liq=%s dyn=%s limits=%s\n",
 				s.name, i, step.dir, step.amount, q.TokenAmountOut.Amount, q.Gas,
 				chain.tokenReserves[0].Dec(), chain.tokenReserves[1].Dec(), chain.V3Pool.TickCurrent, chain.V3Pool.SqrtRatioX96, chain.V3Pool.Liquidity,

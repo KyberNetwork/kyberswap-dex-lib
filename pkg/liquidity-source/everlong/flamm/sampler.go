@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -20,40 +22,40 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
 // probesPerBatch bounds one JSON-RPC batch of the plain path's calls.
 const probesPerBatch = 50
 
-var maxAsk = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), maxPointBits), big.NewInt(1))
+var maxAsk = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(uint256.NewInt(1), maxPointBits), 1)
 
 // sampleAsk, sampleLimits, sampleProbe and sampleWalk are FlammSampler's Ask, Limits, Probe and Walk, and
 // sampleAnswer what its `sample` returns, their fields in the ABI's order.
 type (
 	sampleAsk struct {
 		TokenIn, TokenOut, Hook common.Address
-		TierA, TierB, MaxProbes *big.Int
-		Seeds                   []*big.Int
+		TierA, TierB, MaxProbes *uint256.Int
+		Seeds                   []*uint256.Int
 	}
-	sampleLimits struct{ ProbeGas, ReserveGas, FlipShift, EdgeProbes, GapPpm *big.Int }
+	sampleLimits struct{ ProbeGas, ReserveGas, FlipShift, EdgeProbes, GapPpm *uint256.Int }
 	sampleProbe  struct {
-		Ask, Used, Out, FeeWad, GasUsed, Status *big.Int
+		Ask, Used, Out, FeeWad, GasUsed, Status *uint256.Int
 		Reason                                  [4]byte
 	}
 	sampleWalk struct {
 		Probes        []sampleProbe
-		CurveFeeWad   *big.Int
+		CurveFeeWad   *uint256.Int
 		BandWad       uint64
-		UsdIn, UsdOut *big.Int
-		Legs          [8]*big.Int
-		BidWad        *big.Int
+		UsdIn, UsdOut *uint256.Int
+		Legs          [8]*uint256.Int
+		BidWad        *uint256.Int
 		Truncated     bool
 	}
 	sampleAnswer struct {
 		Tag         [4]byte
-		BlockNumber *big.Int
+		BlockNumber *uint256.Int
 		Walks       []sampleWalk
 	}
 )
@@ -63,7 +65,7 @@ type (
 type walk struct {
 	probes   []sampled
 	words    pairWords
-	curveFee *big.Int
+	curveFee *uint256.Int
 }
 
 var (
@@ -143,11 +145,11 @@ func (t *PoolTracker) readHeldLegs(ctx context.Context, poolAddr string, st *poo
 		if d.heldOut == nil || legsRead(walks[k].words) || reverseRead(dirs, walks, k) >= 0 {
 			continue
 		}
-		at := slices.IndexFunc(walks[k].probes, func(p sampled) bool { return live(p) && p.out.Cmp(dust) >= 0 })
+		at := slices.IndexFunc(walks[k].probes, func(p sampled) bool { return live(p) && !p.out.Lt(dust) })
 		if at < 0 {
 			continue
 		}
-		data, err := poolABI.Pack("pairRequest", st.tokens[d.in].Config.Token, st.tokens[d.out].Config.Token,
+		data, err := abi.Pack(&poolABI, "pairRequest", st.tokens[d.in].Config.Token, st.tokens[d.out].Config.Token,
 			walks[k].probes[at].ask)
 		if err != nil {
 			return nil, err
@@ -221,7 +223,7 @@ func (t *PoolTracker) sample(ctx context.Context, poolAddr string, st *poolState
 			return nil, err
 		}
 		t.samplerFailures.Store(0)
-		if a.BlockNumber.Cmp(st.block) < 0 {
+		if a.BlockNumber.LtUint64(st.block.Uint64()) {
 			return nil, fmt.Errorf("%w: the sampler read block %s, before the refresh's %s", ErrRead, a.BlockNumber,
 				st.block)
 		}
@@ -236,8 +238,8 @@ func (t *PoolTracker) asks(st *poolState, dirs []direction, last map[[2]uint8]La
 	asks := make([]sampleAsk, len(dirs))
 	for k, d := range dirs {
 		in, out := st.tokens[d.in].Config, st.tokens[d.out].Config
-		a := sampleAsk{TokenIn: in.Token, TokenOut: out.Token, Hook: d.hook, TierA: new(big.Int), TierB: new(big.Int),
-			MaxProbes: big.NewInt(int64(budget)), Seeds: seedsOf(int(in.Decimals), capOf(in), lastOf(last, d),
+		a := sampleAsk{TokenIn: in.Token, TokenOut: out.Token, Hook: d.hook, TierA: new(uint256.Int), TierB: new(uint256.Int),
+			MaxProbes: uint256.NewInt(uint64(budget)), Seeds: seedsOf(int(in.Decimals), capOf(in), lastOf(last, d),
 				min(firstRefreshSeeds, budget), min(t.cfg.rungs(), budget-1))}
 		if tiers := d.row.tiers(); d.rule == ruleEverlong && len(tiers) != 0 {
 			a.TierA, a.TierB = tiers[0], tiers[1]
@@ -250,7 +252,7 @@ func (t *PoolTracker) asks(st *poolState, dirs []direction, last map[[2]uint8]La
 // askSampler runs the sampler once with every probe capped at capGas, and decodes its answer.
 func (t *PoolTracker) askSampler(ctx context.Context, pl common.Address, asks []sampleAsk, capGas uint64,
 	block *big.Int, overrides map[common.Address]gethclient.OverrideAccount) (*sampleAnswer, error) {
-	data, err := samplerABI.Pack("sample", pl, asks, samplerLimits(capGas))
+	data, err := abi.Pack(&samplerABI, "sample", pl, asks, samplerLimits(capGas))
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +264,7 @@ func (t *PoolTracker) askSampler(ctx context.Context, pl common.Address, asks []
 		return nil, fmt.Errorf("%w: an empty answer", errNotSampled)
 	}
 	var a sampleAnswer
-	if err := samplerABI.UnpackIntoInterface(&a, "sample", ret); err != nil {
+	if err := abi.UnpackIntoInterface(&samplerABI, &a, "sample", ret); err != nil {
 		return nil, fmt.Errorf("%w: %w", errNotSampled, err)
 	}
 	if a.Tag != samplerTag || len(a.Walks) != len(asks) {
@@ -324,7 +326,7 @@ func (t *PoolTracker) walksOf(poolAddr string, capGas, base uint64, a *sampleAns
 	var starved, firstStarved bool
 	cool := true
 	for k, sw := range a.Walks {
-		w := walk{curveFee: sw.CurveFeeWad, words: pairWords{band: new(big.Int).SetUint64(sw.BandWad),
+		w := walk{curveFee: sw.CurveFeeWad, words: pairWords{band: uint256.NewInt(sw.BandWad),
 			usdIn: sw.UsdIn, usdOut: sw.UsdOut, legs: sw.Legs, bid: sw.BidWad}}
 		first := true
 		for _, sp := range sw.Probes {
@@ -375,15 +377,24 @@ func statusOf(p sampleProbe) probeStatus {
 // fillStatus is a previewSwap answer's status, read as the sampler does: nothing used or paid, more used than asked,
 // or either at or past 2^maxPointBits, malformed; less used than asked by more than 1 part in 10,000, clipped; else
 // priced.
-func fillStatus(ask, used, out *big.Int) probeStatus {
+func fillStatus(ask, used, out *uint256.Int) probeStatus {
+	// used is below 2^maxPointBits by the first case; an ask past 256 bits once scaled clips it
+	var scaledUsed, scaledAsk uint256.Int
 	switch {
-	case used.Sign() <= 0 || out.Sign() <= 0 || used.Cmp(ask) > 0 || used.BitLen() > maxPointBits ||
+	case used.IsZero() || out.IsZero() || used.Gt(ask) || used.BitLen() > maxPointBits ||
 		out.BitLen() > maxPointBits:
 		return statusMalformed
-	case new(big.Int).Mul(used, big.NewInt(10_000)).Cmp(new(big.Int).Mul(ask, big.NewInt(9_999))) < 0:
+	case overflows(&scaledAsk, ask, uint256.NewInt(9_999)) ||
+		scaledUsed.Mul(used, big256.UBasisPoint).Lt(&scaledAsk):
 		return statusClipped
 	}
 	return statusPriced
+}
+
+// overflows sets z to x*y and reports whether it is past 256 bits.
+func overflows(z, x, y *uint256.Int) bool {
+	_, overflow := z.MulOverflow(x, y)
+	return overflow
 }
 
 // defaultCap is the cap on each probe a pool's sampler call starts at; maxCap the most it is raised to, within what
@@ -416,9 +427,9 @@ func (t *PoolTracker) setCap(poolAddr string, c uint64) {
 
 // samplerLimits are the sampler's settings at a cap of capGas on each probe.
 func samplerLimits(capGas uint64) sampleLimits {
-	return sampleLimits{ProbeGas: new(big.Int).SetUint64(capGas),
-		ReserveGas: new(big.Int).SetUint64(samplerReserveGas), FlipShift: big.NewInt(samplerFlipShift),
-		EdgeProbes: big.NewInt(samplerEdgeProbes), GapPpm: big.NewInt(samplerGapPpm)}
+	return sampleLimits{ProbeGas: uint256.NewInt(capGas),
+		ReserveGas: uint256.NewInt(samplerReserveGas), FlipShift: uint256.NewInt(samplerFlipShift),
+		EdgeProbes: uint256.NewInt(samplerEdgeProbes), GapPpm: uint256.NewInt(samplerGapPpm)}
 }
 
 // seedsOf is a direction's sizes, ascending, none past the input's notional cap or maxAsk. With no last ladder, or
@@ -426,27 +437,28 @@ func samplerLimits(capGas uint64) sampleLimits {
 // base unit under three decimals) to a billion units. Otherwise one size at an eighth of the last ladder's first
 // point, so a first point a refresh raised can fall again, then `rungs` sizes from that point to eight times the
 // last top, at least twice the first point.
-func seedsOf(decimals int, capIn *big.Int, last *Ladder, fresh, rungs int) []*big.Int {
+func seedsOf(decimals int, capIn *uint256.Int, last *Ladder, fresh, rungs int) []*uint256.Int {
 	ceil := maxAsk
 	if capIn != nil {
-		ceil = bignumber.Min(capIn, maxAsk)
+		ceil = big256.Min(capIn, maxAsk)
 	}
-	floor := new(big.Int).Set(bignumber.Min(bignumber.TenPowInt(max(decimals-3, 0)), ceil)) // not the shared power
-	from, to, n := floor, bignumber.Min(bignumber.TenPowInt(decimals+9), ceil), fresh
-	var below *big.Int
+	floor := new(uint256.Int).Set(big256.Min(big256.TenPow(max(decimals-3, 0)), ceil)) // not the shared power
+	from, to, n := floor, big256.Min(big256.TenPow(decimals+9), ceil), fresh
+	var below *uint256.Int
 	if last != nil && len(last.Points) != 0 {
 		x0, top := last.Points[0][0], last.Points[len(last.Points)-1]
-		if x0 != nil && top[0] != nil && top[1] != nil && top[1].CmpUint64(dustOut) >= 0 {
-			first, end := x0.ToBig(), top[0].ToBig()
-			below = maxBig(new(big.Int).Rsh(first, 3), floor)
-			from = bignumber.Min(first, ceil)
-			to = bignumber.Min(maxBig(new(big.Int).Lsh(end, 3), new(big.Int).Lsh(first, 1)), ceil)
+		if x0 != nil && top[0] != nil && top[1] != nil && !top[1].LtUint64(dustOut) {
+			// a published point is below 2^maxPointBits, so neither shift leaves 256 bits
+			first, end := x0, top[0]
+			below = big256.Max(new(uint256.Int).Rsh(first, 3), floor)
+			from = big256.Min(first, ceil)
+			to = big256.Min(big256.Max(new(uint256.Int).Lsh(end, 3), new(uint256.Int).Lsh(first, 1)), ceil)
 			n = rungs
 		}
 	}
 	sizes := geometric(from, to, n)
-	if below != nil && below.Cmp(sizes[0]) < 0 {
-		sizes = append([]*big.Int{below}, sizes...)
+	if below != nil && below.Lt(sizes[0]) {
+		sizes = append([]*uint256.Int{below}, sizes...)
 	}
 	return sizes
 }
@@ -460,8 +472,8 @@ func lastOf(last map[[2]uint8]Ladder, d direction) *Ladder {
 }
 
 // capOf is a token's swap notional cap; nil: none.
-func capOf(c tokenConfig) *big.Int {
-	if c.MaxSwapNotional != nil && c.MaxSwapNotional.Sign() > 0 {
+func capOf(c tokenConfig) *uint256.Int {
+	if c.MaxSwapNotional != nil && !c.MaxSwapNotional.IsZero() {
 		return c.MaxSwapNotional
 	}
 	return nil
@@ -478,7 +490,7 @@ func build(d direction, st *poolState, w walk, legs pairWords) (Ladder, bool) {
 		trusted: d.trusted, curveFee: w.curveFee}
 	s := settle(in)
 	if d.heldOut != nil {
-		var read *[8]*big.Int
+		var read *[8]*uint256.Int
 		if legsRead(legs) {
 			read = &legs.legs
 		}
@@ -488,18 +500,14 @@ func build(d direction, st *poolState, w walk, legs pairWords) (Ladder, bool) {
 	l := Ladder{In: uint8(d.in), Out: uint8(d.out), Capped: s.capped, Cells: d.cells, Second: d.second,
 		FirstOwing: d.firstOwing}
 	if h := st.tokens[d.out].Config.Held; h != nil {
-		if held, overflow := uint256.FromBig(h); !overflow {
-			l.Held = held
-		}
+		l.Held = new(uint256.Int).Set(h)
 	}
 	l.readLegs(legs, d.repayOk, d.heldIn)
 	if len(s.x) > maxLadderPoints {
 		s.x, s.y, s.flat, l.Capped = s.x[:maxLadderPoints], s.y[:maxLadderPoints], s.flat[:maxLadderPoints], false
 	}
 	for k := range s.x {
-		x, _ := uint256.FromBig(s.x[k]) // under 2^maxPointBits: a probe past it is malformed
-		y, _ := uint256.FromBig(s.y[k])
-		l.Points = append(l.Points, Point{x, y})
+		l.Points = append(l.Points, Point{new(uint256.Int).Set(s.x[k]), new(uint256.Int).Set(s.y[k])})
 		if s.flat[k] {
 			l.Flat |= 1 << k
 		}
@@ -614,12 +622,12 @@ func (t *PoolTracker) plainWalks(ctx context.Context, poolAddr string, st *poolS
 	walks := make([]walk, len(dirs))
 	var calls []eth.BatchCall
 	var of []int // each call's direction
-	var asks []*big.Int
+	var asks []*uint256.Int
 	for k, d := range dirs {
 		in, out := st.tokens[d.in].Config, st.tokens[d.out].Config
 		for _, a := range seedsOf(int(in.Decimals), capOf(in), lastOf(last, d), plainSeedsPerDirection,
 			plainSeedsPerDirection-1) {
-			data, err := poolABI.Pack("previewSwap", in.Token, out.Token, a)
+			data, err := abi.Pack(&poolABI, "previewSwap", in.Token, out.Token, a)
 			if err != nil {
 				return nil, err
 			}
@@ -647,8 +655,8 @@ func (t *PoolTracker) plainWalks(ctx context.Context, poolAddr string, st *poolS
 
 // previewOf is a plain-path probe: a previewSwap's answer read as the sampler reads it, but for the gas it spent,
 // which a node does not report.
-func previewOf(ask *big.Int, a callAnswer) sampled {
-	p := sampled{ask: ask, used: new(big.Int), out: new(big.Int), fee: new(big.Int)}
+func previewOf(ask *uint256.Int, a callAnswer) sampled {
+	p := sampled{ask: ask, used: new(uint256.Int), out: new(uint256.Int), fee: new(uint256.Int)}
 	switch {
 	case a.starved:
 		p.status = statusStarved
@@ -684,14 +692,14 @@ func (t *PoolTracker) readRequests(ctx context.Context, poolAddr string, st *poo
 		if d.rule != ruleEverlong || len(tiers) == 0 {
 			continue
 		}
-		isTier := func(f *big.Int) bool {
-			return slices.ContainsFunc(tiers, func(t *big.Int) bool { return f.Cmp(t) == 0 })
+		isTier := func(f *uint256.Int) bool {
+			return slices.ContainsFunc(tiers, func(t *uint256.Int) bool { return f.Cmp(t) == 0 })
 		}
 		w := &walks[k]
 		var first, top *sampled
 		for i := range w.probes {
 			p := &w.probes[i]
-			if !live(*p) || p.out.Cmp(dust) < 0 {
+			if !live(*p) || p.out.Lt(dust) {
 				continue
 			}
 			if first == nil && isTier(p.fee) {
@@ -703,7 +711,7 @@ func (t *PoolTracker) readRequests(ctx context.Context, poolAddr string, st *poo
 		}
 		in, out := st.tokens[d.in].Config.Token, st.tokens[d.out].Config.Token
 		if first != nil {
-			data, err := poolABI.Pack("pairRequest", in, out, first.ask)
+			data, err := abi.Pack(&poolABI, "pairRequest", in, out, first.ask)
 			if err != nil {
 				return err
 			}
@@ -717,12 +725,12 @@ func (t *PoolTracker) readRequests(ctx context.Context, poolAddr string, st *poo
 		if top == nil || !isTier(top.fee) {
 			continue
 		}
-		ask := new(big.Int).Rsh(top.used, aboveShift)
+		ask := new(uint256.Int).Rsh(top.used, aboveShift) // top is priced: used is below 2^maxPointBits
 		ask.Add(ask, top.used).Add(ask, one)
-		if ask.Cmp(maxAsk) > 0 || slices.ContainsFunc(w.probes, func(p sampled) bool { return p.ask.Cmp(ask) == 0 }) {
+		if ask.Gt(maxAsk) || slices.ContainsFunc(w.probes, func(p sampled) bool { return p.ask.Eq(ask) }) {
 			continue
 		}
-		data, err := poolABI.Pack("previewSwap", in, out, ask)
+		data, err := abi.Pack(&poolABI, "previewSwap", in, out, ask)
 		if err != nil {
 			return err
 		}
@@ -738,7 +746,7 @@ func (t *PoolTracker) readRequests(ctx context.Context, poolAddr string, st *poo
 
 	batch, keep = batch[:0], keep[:0]
 	for k, d := range dirs {
-		if requests[k] == nil || word(requests[k], 3).Cmp(one) != 0 { // the input's index: 1 on a buy
+		if requests[k] == nil || !word(requests[k], 3).Eq(one) { // the input's index: 1 on a buy
 			continue
 		}
 		batch = append(batch, eth.BatchCall{To: hexutil.Encode(d.hook[:]),
@@ -776,7 +784,7 @@ func requestOf(ret []byte) pairWords {
 }
 
 // word is an answer's k-th 32-byte word.
-func word(ret []byte, k int) *big.Int { return new(big.Int).SetBytes(ret[32*k : 32*(k+1)]) }
+func word(ret []byte, k int) *uint256.Int { return new(uint256.Int).SetBytes32(ret[32*k : 32*(k+1)]) }
 
 // callAnswer is one eth_call's of the plain path: what came back, or refused where the callee reverted, or starved
 // where it reverted ReadStarved() or GasShort(), or the node ran it out of gas.
@@ -824,29 +832,24 @@ func starvedRevert(err error) bool {
 }
 
 // geometric is n sizes from lo to hi, both included, at a constant ratio, ascending and distinct.
-func geometric(lo, hi *big.Int, n int) []*big.Int {
-	if hi.Cmp(lo) <= 0 || n < 2 {
-		return []*big.Int{new(big.Int).Set(lo)}
+func geometric(lo, hi *uint256.Int, n int) []*uint256.Int {
+	if !hi.Gt(lo) || n < 2 {
+		return []*uint256.Int{new(uint256.Int).Set(lo)}
 	}
-	lf, _ := lo.Float64()
-	hf, _ := hi.Float64()
+	// through big.Float: uint256's Float64 truncates where big.Int's rounds to nearest
+	lf, _ := lo.ToBig().Float64()
+	hf, _ := hi.ToBig().Float64()
 	step := math.Log(hf/lf) / float64(n-1)
-	out := []*big.Int{new(big.Int).Set(lo)}
+	out := []*uint256.Int{new(uint256.Int).Set(lo)}
 	for k := 1; k < n; k++ {
-		v := new(big.Int).Set(hi)
+		v := new(uint256.Int).Set(hi)
 		if k < n-1 {
-			v, _ = new(big.Float).SetFloat64(math.Round(lf * math.Exp(step*float64(k)))).Int(nil)
+			bi, _ := new(big.Float).SetFloat64(math.Round(lf * math.Exp(step*float64(k)))).Int(nil)
+			v = uint256.MustFromBig(bi)
 		}
-		if v.Cmp(out[len(out)-1]) > 0 && v.Cmp(hi) <= 0 {
+		if v.Gt(out[len(out)-1]) && !v.Gt(hi) {
 			out = append(out, v)
 		}
 	}
 	return out
-}
-
-func maxBig(a, b *big.Int) *big.Int {
-	if a.Cmp(b) >= 0 {
-		return a
-	}
-	return b
 }

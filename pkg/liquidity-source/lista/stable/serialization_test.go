@@ -1,7 +1,6 @@
 package stable_test
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lista/stable"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // A decoded simulator, after a swap and two msgpack round trips, quotes like the original: USDC/USDT
@@ -22,25 +22,26 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	sim, err := stable.NewPoolSimulator(p)
 	require.NoError(t, err)
 	usdc, usdt := sim.Info.Tokens[0], sim.Info.Tokens[1]
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(5_000e6)}, TokenOut: usdt}
-	res, err := sim.CalcAmountOut(in)
+	in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(5_000e6)}, TokenOut: usdt}
+	legacy := testutil.LegacySim{IPoolSim: sim}
+	res, err := legacy.CalcAmountOut(in)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee})
+	legacy.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut})
 
-	sims := map[string]pool.IPoolSimulator{p.Address: sim}
+	sims := map[string]pool.IPoolSim{p.Address: sim}
 	for range 2 {
-		encoded, err := msgpack.EncodePoolSimulatorsMap(sims)
+		encoded, err := msgpack.EncodePoolSimsMap(sims)
 		require.NoError(t, err)
-		sims, err = msgpack.DecodePoolSimulatorsMap(encoded)
+		sims, err = msgpack.DecodePoolSimsMap(encoded)
 		require.NoError(t, err)
 	}
-	for _, q := range []pool.CalcAmountOutParams{
+	for _, q := range []testutil.CalcAmountOutParams{
 		{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(100e6)}, TokenOut: usdt},
 		{TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: big.NewInt(100e6)}, TokenOut: usdc},
 	} {
-		want, err := sim.CalcAmountOut(q)
+		want, err := legacy.CalcAmountOut(q)
 		require.NoError(t, err)
-		got, err := pool.DefaultCalcAmtOut(context.Background(), sims[p.Address], q.TokenAmountIn, q.TokenOut, nil)
+		got, err := testutil.LegacySim{IPoolSim: sims[p.Address]}.CalcAmountOut(q)
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	}

@@ -1,8 +1,6 @@
 package velodromev1
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
@@ -22,8 +20,8 @@ type PoolExtra struct {
 	// Balance0 and Balance1 are balanceOf(pair) of the pool tokens, read at the block of the reserves. They differ
 	// from the reserves when the pair was donated to (above) or lost tokens (below). Both nil (an extra saved before
 	// these fields existed, or a balanceOf that failed) means unknown: the swap is then not checked against them.
-	Balance0 *big.Int `json:"balance0,omitempty"`
-	Balance1 *big.Int `json:"balance1,omitempty"`
+	Balance0 *uint256.Int `json:"balance0,omitempty"`
+	Balance1 *uint256.Int `json:"balance1,omitempty"`
 }
 
 type PoolMeta struct {
@@ -34,20 +32,27 @@ type PoolMeta struct {
 	BlockNumber     uint64 `json:"blockNumber"`
 }
 
-// SwapInfo is what CalcAmountOut/CalcAmountIn hand to UpdateBalance when the balances of the pair are known: the
-// balances after the swap, which the pair stores as its new reserves, indexed as the pool tokens. UpdateBalance
+// FeeSwapInfo is what CalcAmtOut/CalcAmtIn hand to UpdateState when the balances are unknown: the fee stays
+// out of the reserves.
+type FeeSwapInfo struct {
+	Fee uint256.Int `json:"-"`
+}
+
+// SwapInfo is what CalcAmtOut/CalcAmtIn hand to UpdateState when the balances of the pair are known: the
+// balances after the swap, which the pair stores as its new reserves, indexed as the pool tokens. UpdateState
 // applies them as they are and does not run the swap again. The fields are internal state, so they are not part of
 // the swap extra in the route response.
 type SwapInfo struct {
 	NewBalance0 uint256.Int `json:"-"`
 	NewBalance1 uint256.Int `json:"-"`
+	fee         uint256.Int
 }
 
 type PairMetadata struct {
-	Dec0 *big.Int
-	Dec1 *big.Int
-	R0   *big.Int
-	R1   *big.Int
+	Dec0 *uint256.Int
+	Dec1 *uint256.Int
+	R0   *uint256.Int
+	R1   *uint256.Int
 	St   bool
 	T0   common.Address
 	T1   common.Address

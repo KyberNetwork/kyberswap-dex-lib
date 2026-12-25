@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -304,7 +306,7 @@ func (t *PoolTracker) computeTicksFromLogs(
 			continue
 		}
 
-		if liquidityDelta.Sign() == 0 {
+		if liquidityDelta.IsZero() {
 			continue
 		}
 
@@ -432,7 +434,7 @@ func (t *PoolTracker) getAffectedTickIdsFromLogs(logs []ethtypes.Log) ([]int, er
 			return nil, err
 		}
 
-		if liquidityDelta.Sign() == 0 {
+		if liquidityDelta.IsZero() {
 			continue
 		}
 
@@ -443,9 +445,9 @@ func (t *PoolTracker) getAffectedTickIdsFromLogs(logs []ethtypes.Log) ([]int, er
 	return lo.Keys(affectedTickIds), nil
 }
 
-func (t *PoolTracker) extractEventData(event ethtypes.Log) (int, int, *big.Int, error) {
+func (t *PoolTracker) extractEventData(event ethtypes.Log) (int, int, *int256.Int, error) {
 	if len(event.Topics) == 0 || eth.IsZeroAddress(event.Address) {
-		return 0, 0, big.NewInt(0), nil
+		return 0, 0, new(int256.Int), nil
 	}
 
 	switch event.Topics[0] {
@@ -454,51 +456,51 @@ func (t *PoolTracker) extractEventData(event ethtypes.Log) (int, int, *big.Int, 
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		return int(deposit.TickLower.Int64()), int(deposit.TickUpper.Int64()), deposit.LiquidityIncreaseRaw, nil
+		return int(deposit.TickLower.Int64()), int(deposit.TickUpper.Int64()), int256.MustFromBig(deposit.LiquidityIncreaseRaw), nil
 
 	case abis.DexV2ABI.Events["LogWithdraw"].ID:
 		withdraw, err := abis.DexV2PoolFilterer.ParseLogWithdraw(event)
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		return int(withdraw.TickLower.Int64()), int(withdraw.TickUpper.Int64()), new(big.Int).Neg(withdraw.LiquidityDecreaseRaw), nil
+		return int(withdraw.TickLower.Int64()), int(withdraw.TickUpper.Int64()), new(int256.Int).Neg(int256.MustFromBig(withdraw.LiquidityDecreaseRaw)), nil
 
 	case abis.DexV2ABI.Events["LogBorrow"].ID:
 		borrow, err := abis.DexV2PoolFilterer.ParseLogBorrow(event)
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		return int(borrow.TickLower.Int64()), int(borrow.TickUpper.Int64()), borrow.LiquidityIncreaseRaw, nil
+		return int(borrow.TickLower.Int64()), int(borrow.TickUpper.Int64()), int256.MustFromBig(borrow.LiquidityIncreaseRaw), nil
 
 	case abis.DexV2ABI.Events["LogPayback"].ID:
 		payback, err := abis.DexV2PoolFilterer.ParseLogPayback(event)
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		return int(payback.TickLower.Int64()), int(payback.TickUpper.Int64()), new(big.Int).Neg(payback.LiquidityDecreaseRaw), nil
+		return int(payback.TickLower.Int64()), int(payback.TickUpper.Int64()), new(int256.Int).Neg(int256.MustFromBig(payback.LiquidityDecreaseRaw)), nil
 
 	default:
-		return 0, 0, big.NewInt(0), nil
+		return 0, 0, new(int256.Int), nil
 	}
 }
 
 func (t *PoolTracker) applyLiquidityChange(
 	ticks map[int]tickspkg.Tick,
 	tickIdx int,
-	liquidityDelta *big.Int,
+	delta *int256.Int,
 	isLower bool,
 ) (isValid bool) {
 	tick, exists := ticks[tickIdx]
 	if !exists {
 		tick = tickspkg.Tick{
 			TickIdx:        tickIdx,
-			LiquidityGross: big.NewInt(0),
-			LiquidityNet:   big.NewInt(0),
+			LiquidityGross: new(uint256.Int),
+			LiquidityNet:   new(int256.Int),
 		}
 	}
 
-	var newLiquidityGross big.Int
-	newLiquidityGross.Add(tick.LiquidityGross, liquidityDelta)
+	var newLiquidityGross uint256.Int // uint128 plus a signed delta: bit 255 is the sign
+	newLiquidityGross.Add(tick.LiquidityGross, (*uint256.Int)(delta))
 
 	// exception: liquidityGross should never be negative
 	if newLiquidityGross.Sign() < 0 {
@@ -508,9 +510,9 @@ func (t *PoolTracker) applyLiquidityChange(
 	tick.LiquidityGross.Set(&newLiquidityGross)
 
 	if isLower {
-		tick.LiquidityNet.Add(tick.LiquidityNet, liquidityDelta)
+		tick.LiquidityNet.Add(tick.LiquidityNet, delta)
 	} else {
-		tick.LiquidityNet.Sub(tick.LiquidityNet, liquidityDelta)
+		tick.LiquidityNet.Sub(tick.LiquidityNet, delta)
 	}
 
 	ticks[tickIdx] = tick
@@ -603,8 +605,8 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 ) ([]tickspkg.Tick, error) {
 	dexID, dexType := parseFluidDexV2PoolAddress(addr)
 
-	liquidityNet := make([]*big.Int, len(ticks))
-	liquidityGross := make([]*big.Int, len(ticks))
+	liquidityNet := make([]*uint256.Int, len(ticks))
+	liquidityGross := make([]*uint256.Int, len(ticks))
 
 	ticksRequest := t.ethrpcClient.NewRequest()
 	ticksRequest.SetContext(ctx)
@@ -667,15 +669,10 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 
 	result := make([]tickspkg.Tick, len(ticks))
 	for id := range len(liquidityGross) {
-		curLiquidityNet := liquidityNet[id]
-		if curLiquidityNet.Cmp(two255) > 0 {
-			curLiquidityNet.Sub(curLiquidityNet, two256)
-		}
-
 		result[id] = tickspkg.Tick{
 			TickIdx:        ticks[id],
-			LiquidityGross: liquidityGross[id],
-			LiquidityNet:   curLiquidityNet,
+			LiquidityGross: liquidityGross[id].Clone(),
+			LiquidityNet:   (*int256.Int)(liquidityNet[id].Clone()), // stored two's complement
 		}
 	}
 

@@ -30,7 +30,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testcases := []struct {
 		name    string
 		args    args
-		want    *pool.CalcAmountOutResult
+		want    *testutil.CalcAmountOutResult
 		wantErr error
 	}{
 		{
@@ -39,9 +39,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				tokenAmountIn: pool.TokenAmount{Token: "a", Amount: big.NewInt(20)},
 				tokenOut:      "b",
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{Token: "b", Amount: big.NewInt(9)},
-				Fee:            &pool.TokenAmount{Token: "a", Amount: big.NewInt(1), AmountUsd: 0},
 				Gas:            113276,
 			},
 			wantErr: nil,
@@ -61,9 +60,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				tokenAmountIn: pool.TokenAmount{Token: "a", Amount: big.NewInt(9999999999)},
 				tokenOut:      "b",
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{Token: "b", Amount: big.NewInt(19)},
-				Fee:            &pool.TokenAmount{Token: "a", Amount: big.NewInt(3000000), AmountUsd: 0},
 				Gas:            113276,
 			},
 			wantErr: nil,
@@ -80,9 +78,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			})
 			require.Nil(t, err)
 
-			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(
-					pool.CalcAmountOutParams{
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
+					testutil.CalcAmountOutParams{
 						TokenAmountIn: tt.args.tokenAmountIn,
 						TokenOut:      tt.args.tokenOut,
 						Limit:         nil,
@@ -94,7 +92,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				assert.Equal(t, tt.want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 				assert.Equal(t, tt.want.TokenAmountOut.Token, got.TokenAmountOut.Token)
 				assert.Equal(t, tt.want.TokenAmountOut.AmountUsd, got.TokenAmountOut.AmountUsd)
-				assert.Equal(t, tt.want.Fee.Amount, got.Fee.Amount)
 				assert.Equal(t, tt.want.Gas, got.Gas)
 			}
 		})

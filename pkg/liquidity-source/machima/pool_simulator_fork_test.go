@@ -22,6 +22,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -178,7 +179,7 @@ func TestPoolSimulatorParityWithQuoter(t *testing.T) {
 				t.Helper()
 				time.Sleep(time.Second) // public RPC rate limits
 
-				got, simErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				got, simErr := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 					TokenOut:      tokenOut,
 				})

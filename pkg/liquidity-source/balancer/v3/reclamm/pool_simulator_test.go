@@ -2,6 +2,7 @@ package reclamm
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -57,11 +58,11 @@ func TestCalcAmountOutInRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(poolSimInRange, pool.TokenAmount{
-					Token:  entityPoolInRange.Tokens[tc.tokenInIdx].Address,
+					Token:  strings.ToLower(entityPoolInRange.Tokens[tc.tokenInIdx].Address),
 					Amount: tc.amountIn,
-				}, entityPoolInRange.Tokens[tc.tokenOutIdx].Address, nil)
+				}, strings.ToLower(entityPoolInRange.Tokens[tc.tokenOutIdx].Address), nil)
 			})
 			tc.expectedError(t, err)
 			if err == nil {
@@ -100,11 +101,11 @@ func TestCalcAmountOutOutOfRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(poolSimOutOfRange, pool.TokenAmount{
-					Token:  entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address,
+					Token:  strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address),
 					Amount: tc.amountIn,
-				}, entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address, nil)
+				}, strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address), nil)
 			})
 			tc.expectedError(t, err)
 			if err == nil {
@@ -143,13 +144,13 @@ func TestCalcAmountInInRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return poolSimInRange.CalcAmountIn(pool.CalcAmountInParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return testutil.CalcAmountInNative(poolSimInRange, testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
-						Token:  entityPoolInRange.Tokens[tc.tokenOutIdx].Address,
+						Token:  strings.ToLower(entityPoolInRange.Tokens[tc.tokenOutIdx].Address),
 						Amount: tc.amountOut,
 					},
-					TokenIn: entityPoolInRange.Tokens[tc.tokenInIdx].Address,
+					TokenIn: strings.ToLower(entityPoolInRange.Tokens[tc.tokenInIdx].Address),
 				})
 			})
 			tc.expectedError(t, err)
@@ -189,13 +190,13 @@ func TestCalcAmountInOutOfRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return poolSimOutOfRange.CalcAmountIn(pool.CalcAmountInParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return testutil.CalcAmountInNative(poolSimOutOfRange, testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
-						Token:  entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address,
+						Token:  strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address),
 						Amount: tc.amountOut,
 					},
-					TokenIn: entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address,
+					TokenIn: strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address),
 				})
 			})
 			tc.expectedError(t, err)
@@ -208,5 +209,5 @@ func TestCalcAmountInOutOfRange(t *testing.T) {
 
 func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, poolSimInRange)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSimInRange})
 }

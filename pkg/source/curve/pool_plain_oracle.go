@@ -2,9 +2,11 @@ package curve
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -14,7 +16,6 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 func (d *PoolsListUpdater) getNewPoolsTypePlainOracle(
@@ -23,9 +24,9 @@ func (d *PoolsListUpdater) getNewPoolsTypePlainOracle(
 ) ([]entity.Pool, error) {
 	var (
 		coins        = make([][8]common.Address, len(poolAndRegistries))
-		decimals     = make([][8]*big.Int, len(poolAndRegistries))
-		aList        = make([]*big.Int, len(poolAndRegistries))
-		aPreciseList = make([]*big.Int, len(poolAndRegistries))
+		decimals     = make([][8]*uint256.Int, len(poolAndRegistries))
+		aList        = make([]*uint256.Int, len(poolAndRegistries))
+		aPreciseList = make([]*uint256.Int, len(poolAndRegistries))
 		plainOracles = make([]common.Address, len(poolAndRegistries))
 		lpAddresses  = make([]common.Address, len(poolAndRegistries))
 	)
@@ -95,7 +96,7 @@ func (d *PoolsListUpdater) getNewPoolsTypePlainOracle(
 			if strings.EqualFold(coinAddress, addressZero) {
 				break
 			}
-			precision := new(big.Int).Exp(big.NewInt(10), new(big.Int).Sub(big.NewInt(18), decimals[i][j]), nil)
+			precision := precisionMultiplier(18, decimals[i][j])
 			staticExtra.PrecisionMultipliers = append(staticExtra.PrecisionMultipliers, precision.String())
 			reserves = append(reserves, zeroString)
 			tokens = append(tokens, &entity.PoolToken{
@@ -133,10 +134,11 @@ func (d *PoolTracker) getNewPoolStateTypePlainOracle(
 	logger.Infof("[Curve] Start getting new state of pool %v with type %v", p.Address, p.Type)
 
 	var (
-		plainOraclePoolPrecision                                                                      = bignumber.TenPowInt(18)
-		staticExtra                                                                                   PoolPlainOracleStaticExtra
-		initialA, futureA, initialATime, futureATime, swapFee, adminFee, oracleLatestAnswer, lpSupply *big.Int
-		balances                                                                                      = make([]*big.Int, len(p.Tokens))
+		plainOraclePoolPrecision                                                  = int256.NewInt(1e18)
+		staticExtra                                                               PoolPlainOracleStaticExtra
+		initialA, futureA, initialATime, futureATime, swapFee, adminFee, lpSupply *uint256.Int
+		oracleLatestAnswer                                                        *int256.Int
+		balances                                                                  = make([]*uint256.Int, len(p.Tokens))
 	)
 
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
@@ -191,7 +193,7 @@ func (d *PoolTracker) getNewPoolStateTypePlainOracle(
 			ABI:    baseABI,
 			Target: p.Address,
 			Method: poolMethodBalances,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balances[i]})
 	}
 
@@ -209,13 +211,13 @@ func (d *PoolTracker) getNewPoolStateTypePlainOracle(
 	}
 
 	var extra = PoolPlainOracleExtra{
-		InitialA:     safeCastBigIntToString(initialA),
-		FutureA:      safeCastBigIntToString(futureA),
-		InitialATime: safeCastBigIntToInt64(initialATime),
-		FutureATime:  safeCastBigIntToInt64(futureATime),
-		SwapFee:      safeCastBigIntToString(swapFee),
-		AdminFee:     safeCastBigIntToString(adminFee),
-		Rates: []*big.Int{
+		InitialA:     safeCastUintToString(initialA),
+		FutureA:      safeCastUintToString(futureA),
+		InitialATime: safeCastUintToInt64(initialATime),
+		FutureATime:  safeCastUintToInt64(futureATime),
+		SwapFee:      safeCastUintToString(swapFee),
+		AdminFee:     safeCastUintToString(adminFee),
+		Rates: []*int256.Int{
 			plainOraclePoolPrecision,
 			oracleLatestAnswer,
 		},
@@ -232,9 +234,9 @@ func (d *PoolTracker) getNewPoolStateTypePlainOracle(
 
 	var reserves = make(entity.PoolReserves, 0, len(balances)+1)
 	for i := range balances {
-		reserves = append(reserves, safeCastBigIntToReserve(balances[i]))
+		reserves = append(reserves, safeCastUintToReserve(balances[i]))
 	}
-	reserves = append(reserves, safeCastBigIntToReserve(lpSupply))
+	reserves = append(reserves, safeCastUintToReserve(lpSupply))
 
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()

@@ -73,15 +73,27 @@ func TestLivenessInterval(t *testing.T) {
 	assert.Less(t, uint64((&Hook{}).LivenessInterval()/time.Second), uint64(3600), "well inside the fresh threshold")
 }
 
+// levelAbi and ladderAbi are LevelRPC and LadderRPC as geth packs them: uint256 needs *big.Int.
+type levelAbi struct{ Price, Amplitude *big.Int }
+
+type ladderAbi struct {
+	Bids       [maxLevels]levelAbi
+	Asks       [maxLevels]levelAbi
+	Sequence   uint64
+	Expiration uint32
+	BidLen     uint8
+	AskLen     uint8
+}
+
 // Track writes no clock: two Tracks of the same chain state at different times, starting from a
 // legacy hX that still carries "t", give byte-identical output without it.
 func TestTrackWritesNoClock(t *testing.T) {
-	var ladder LadderRPC
+	var ladder ladderAbi
 	for i := range ladder.Bids {
-		ladder.Bids[i] = LevelRPC{Price: big.NewInt(0), Amplitude: big.NewInt(0)}
-		ladder.Asks[i] = LevelRPC{Price: big.NewInt(0), Amplitude: big.NewInt(0)}
+		ladder.Bids[i] = levelAbi{Price: big.NewInt(0), Amplitude: big.NewInt(0)}
+		ladder.Asks[i] = levelAbi{Price: big.NewInt(0), Amplitude: big.NewInt(0)}
 	}
-	ladder.Bids[0] = LevelRPC{Price: big.NewInt(1e18), Amplitude: big.NewInt(1e18)}
+	ladder.Bids[0] = levelAbi{Price: big.NewInt(1e18), Amplitude: big.NewInt(1e18)}
 	ladder.Asks[0] = ladder.Bids[0]
 	ladder.BidLen, ladder.AskLen, ladder.Expiration = 1, 1, 4_000_000_000
 	ladderOut, err := aegisPropHookABI.Methods["ladder"].Outputs.Pack(ladder)

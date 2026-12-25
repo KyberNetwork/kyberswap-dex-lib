@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // ABI decode targets of the live checks.
@@ -121,7 +122,7 @@ func compareLiveQuotes(t *testing.T, client *ethrpc.Client, p entity.Pool) {
 	var extra Extra
 	for dir := range 2 {
 		points := big256.MustFromBigs(samples[dir])
-		q, err := toLadderQuote(points, sampled[dir].Outs, sampled[dir].Status)
+		q, err := toLadderQuote(points, big256.MustFromBigs(sampled[dir].Outs), sampled[dir].Status)
 		require.NoError(t, err)
 		extra.Ladders[dir] = collectQuotes(points, q)
 	}
@@ -137,7 +138,7 @@ func compareLiveQuotes(t *testing.T, client *ethrpc.Client, p entity.Pool) {
 		maxErrorBeyondRoundingBps := 0.0
 		compared := 0
 		check := func(amount, actual *big.Int, status uint8) {
-			q, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[dir].Address, Amount: amount}, TokenOut: p.Tokens[1-dir].Address})
+			q, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[dir].Address, Amount: amount}, TokenOut: p.Tokens[1-dir].Address})
 			if status != 0 || actual.Sign() == 0 {
 				require.Error(t, err)
 				return

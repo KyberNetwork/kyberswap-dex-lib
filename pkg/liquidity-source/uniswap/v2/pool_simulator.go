@@ -2,7 +2,6 @@ package uniswapv2
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -13,14 +12,14 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	StaticExtra
-	reserves     []*uint256.Int
+	// reserves are what quotes read and UpdateState moves. Info.Reserves keeps the pool's published ones.
+	reserves     []uint256.Int
 	fee          *uint256.Int
 	feePrecision *uint256.Int
 	taxHandler   tokentax.Handler
@@ -50,35 +49,22 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
-	reserves := make([]*uint256.Int, len(entityPool.Reserves))
-	for i, reserveStr := range entityPool.Reserves {
-		reserve, err := uint256.FromDecimal(reserveStr)
-		if err != nil {
-			return nil, ErrInvalidReserve
-		}
-		reserves[i] = reserve
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil || slices.Contains(entityPool.Reserves, "") {
+		return nil, ErrInvalidReserve
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:          sim,
 		StaticExtra:  staticExtra,
-		reserves:     reserves,
+		reserves:     slices.Clone(sim.Info.Reserves),
 		fee:          uint256.NewInt(extra.Fee),
 		feePrecision: uint256.NewInt(extra.FeePrecision),
 		taxHandler:   tokentax.NewHandler(extra.TaxInfo),
 	}, nil
 }
 
-// CalcAmountOut prices a swap with the tokens' transfer tax (tokentax.CalcAmountOut): the pair is
+// CalcAmtOut prices a swap with the tokens' transfer tax (tokentax.CalcAmtOut): the pair is
 // paid the input less its sell tax, and pays out the output the swapper gets before its buy tax.
 // The reserves move by those pair-side amounts, carried in SwapInfo.
 func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
@@ -90,9 +76,9 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	return res, nil
 }
 
-// CalcAmountIn is the inverse of CalcAmountOut (tokentax.CalcAmountIn).
-func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	res, taxed, err := tokentax.CalcAmountIn(s.taxHandler, param, s.calcAmountIn)
+// CalcAmtIn is the inverse of CalcAmtOut (tokentax.CalcAmtIn).
+func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	res, taxed, err := tokentax.CalcAmtIn(s.taxHandler, param, s.calcAmtIn)
 	if err != nil || taxed.EffectiveAmountIn == nil {
 		return res, err
 	}
@@ -100,7 +86,7 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	return res, nil
 }
 
-// calcAmountOut is the pair's own exact-in quote, untaxed.
+// calcAmtOut is the pair's own exact-in quote, untaxed.
 func (s *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
@@ -113,8 +99,8 @@ func (s *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 		return nil, ErrInvalidAmountIn
 	}
 
-	reserveIn := s.reserves[indexIn]
-	reserveOut := s.reserves[indexOut]
+	reserveIn := &s.reserves[indexIn]
+	reserveOut := &s.reserves[indexOut]
 
 	effectiveAmountIn := &amountIn
 	if CheckUint112Overflow(reserveIn, effectiveAmountIn) {
@@ -135,17 +121,17 @@ func (s *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	return result, nil
 }
 
-// calcAmountIn is the pair's own exact-out quote, untaxed.
-func (s *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// calcAmtIn is the pair's own exact-out quote, untaxed.
+func (s *PoolSimulator) calcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := param.TokenAmountOut, param.TokenIn
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
-	reserveIn, reserveOut := s.reserves[indexIn], s.reserves[indexOut]
+	reserveIn, reserveOut := &s.reserves[indexIn], &s.reserves[indexOut]
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow || amountOut.Sign() <= 0 {
+	amountOut := &tokenAmountOut.Amount
+	if amountOut.IsZero() {
 		return nil, ErrInvalidAmountOut
 	}
 	if !amountOut.Lt(reserveOut) {
@@ -165,20 +151,19 @@ func (s *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, ErrUint112Overflow
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: s.Info.Tokens[indexIn], Amount: *amountIn},
 		Gas:           lo.CoalesceOrEmpty(s.Gas, defaultGas+extraGasByExchange[s.GetExchange()]),
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.reserves = slices.Clone(s.reserves)
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
@@ -187,8 +172,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	// Reserves move by the pair-side amounts, which differ from user-side amounts when a token taxes:
 	//   - sell tax: pair receives effectiveAmountIn (< amountIn); the tax stays at the token contract.
 	//   - buy tax:  pair sends grossAmountOut (> user's net out); the tax stays at the token contract.
-	amountIn := params.TokenAmountIn.Amount
-	grossOut := params.TokenAmountOut.Amount
+	amountIn, grossOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 	if swapInfo, ok := params.SwapInfo.(SwapInfo); ok {
 		if swapInfo.EffectiveAmountIn != nil {
 			amountIn = swapInfo.EffectiveAmountIn
@@ -198,10 +182,9 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		}
 	}
 
-	amtIn := uint256.MustFromBig(amountIn)
-	s.reserves[indexIn] = amtIn.Add(s.reserves[indexIn], amtIn)
-	amtOut := uint256.MustFromBig(grossOut)
-	s.reserves[indexOut] = amtOut.Sub(s.reserves[indexOut], amtOut)
+	s.reserves[indexIn].Add(&s.reserves[indexIn], amountIn)
+	// grossOut < reserveOut: the quote refuses any output that is not.
+	s.reserves[indexOut].Sub(&s.reserves[indexOut], grossOut)
 }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, tokenOut string) any {

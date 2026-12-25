@@ -7,9 +7,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
-	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -135,7 +133,7 @@ func TestStateBlock_FetchPoolTicksKeepsIt(t *testing.T) {
 	got, err := f.tracker.FetchPoolTicks(t.Context(), p)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra))
-	assert.Contains(t, got.Extra, `"liquidityGross":4000`, "the ticks were read again")
+	assert.Contains(t, got.Extra, `"liquidityGross":"4000"`, "the ticks were read again")
 }
 
 // The GetMetaInfo of a pool built from the stored Extra exposes the key sB: max(StateBlock, BlockNumber).
@@ -167,27 +165,6 @@ func TestStateBlock_MetaInfo(t *testing.T) {
 	assert.NotContains(t, out, "sB", "omitted when unknown")
 }
 
-// Extra converted from the tolerant uint256 shape keeps the StateBlock, and the fields next to it.
-func TestExtraTickU256ToExtraKeepsStateBlock(t *testing.T) {
-	src := ExtraTickU256{
-		Liquidity:            uint256.NewInt(1000),
-		SqrtPriceX96:         uint256.NewInt(79228),
-		TickSpacing:          60,
-		Tick:                 new(int),
-		Ticks:                []TickU256{{Index: 60, LiquidityGross: uint256.NewInt(5), LiquidityNet: int256.NewInt(-5)}},
-		TicksBasedStateBlock: tickspkg.TicksBasedStateBlock{StateBlock: 500},
-	}
-
-	out := src.ToExtra()
-	assert.Equal(t, uint64(500), out.StateBlock)
-	assert.Equal(t, uint64(60), out.TickSpacing)
-	assert.Equal(t, big.NewInt(1000), out.Liquidity)
-	assert.Equal(t, big.NewInt(79228), out.SqrtPriceX96)
-	require.Len(t, out.Ticks, 1)
-	assert.Equal(t, 60, out.Ticks[0].Index)
-	assert.Equal(t, big.NewInt(-5), out.Ticks[0].LiquidityNet)
-}
-
 // A failed call inside the multicall (here currentFee, which most pools lack) must not fail the
 // fetch: the multicall answers per call, with its block.
 func TestStateBlock_FailedCallInsideMulticallDoesNotFailFetch(t *testing.T) {
@@ -195,7 +172,7 @@ func TestStateBlock_FailedCallInsideMulticallDoesNotFailFetch(t *testing.T) {
 	before := len(f.stub.Targets())
 	p := f.update(stateBlockPool(100, seedExtra))
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(p.Extra))
-	assert.Contains(t, p.Extra, `"liquidity":1000`)
+	assert.Contains(t, p.Extra, `"liquidity":"1000"`)
 	assert.Len(t, f.stub.Targets()[before:], 1, "one multicall")
 }
 
@@ -211,7 +188,7 @@ func TestStateBlock_SlipstreamSlot0StillDecodes(t *testing.T) {
 	p := f.update(stateBlockPool(100, seedExtra))
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(p.Extra))
 	assert.Contains(t, p.Extra, `"tick":7`)
-	assert.Contains(t, p.Extra, `"sqrtPriceX96":237684487542793012780631851008`)
+	assert.Contains(t, p.Extra, `"sqrtPriceX96":"237684487542793012780631851008"`)
 }
 
 // oldExtra is the Extra the tracker of the release before the StateBlock wrote for seedExtra and the
@@ -220,30 +197,29 @@ func TestStateBlock_SlipstreamSlot0StillDecodes(t *testing.T) {
 const oldExtra = `{"liquidity":1000,"sqrtPriceX96":79228162514264337593543950336,"tickSpacing":60,"tick":0,` +
 	`"ticks":[{"index":-60,"liquidityGross":1000,"liquidityNet":1000},{"index":60,"liquidityGross":1000,"liquidityNet":-1000}]}`
 
-// The Extra of an unchanged pool is the one the release before wrote, byte for byte, except the
-// sB key, and so are its swap fee and reserves.
+// The Extra of an unchanged pool is the one the release before wrote, except the sB key and the
+// big numbers now being strings (seedExtra is oldExtra so), and so are its swap fee and reserves.
 func TestStateBlock_UnchangedStateIdenticalToOldExtraExceptStateBlock(t *testing.T) {
 	f := newStateBlockFixture(t)
 
 	got := f.update(stateBlockPool(100, seedExtra))
-	assert.Equal(t, oldExtra[:len(oldExtra)-1]+`,"sB":500}`, got.Extra, "the old Extra and the sB key, no other change")
+	assert.Equal(t, seedExtra[:len(seedExtra)-1]+`,"sB":500}`, got.Extra, "the old Extra and the sB key, no other change")
 
 	old := stateBlockPool(100, oldExtra)
 	old.SwapFee = 3000
 	old.Reserves = entity.PoolReserves{"1000000000000000000", "1000000000000000000"}
 	got = f.update(old)
-	assert.Equal(t, oldExtra, stripStateBlock(got.Extra), "the old Extra except the sB key")
+	assert.Equal(t, seedExtra, stripStateBlock(got.Extra), "the old Extra except the sB key")
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra))
 	assert.Equal(t, old.SwapFee, got.SwapFee)
 	assert.Equal(t, old.Reserves, got.Reserves)
 }
 
-// A refetch of the ticks goes through ExtraTickU256.ToExtra, which replaced a hand-written copy: an
-// Extra of the release before comes out byte for byte.
-func TestExtraTickU256ToExtraKeepsOldBytes(t *testing.T) {
-	var u ExtraTickU256
+// An Extra of the release before, numbers, reads and is written back with the same values as strings.
+func TestExtraReadsOldNumbers(t *testing.T) {
+	var u Extra
 	require.NoError(t, json.Unmarshal([]byte(oldExtra), &u))
-	out, err := json.Marshal(u.ToExtra())
+	out, err := json.Marshal(u)
 	require.NoError(t, err)
-	assert.Equal(t, oldExtra, string(out))
+	assert.Equal(t, seedExtra, string(out))
 }

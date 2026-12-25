@@ -1,15 +1,11 @@
 package classical
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/shared"
@@ -17,7 +13,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Storage
 	Meta Meta
 	gas  Gas
@@ -44,18 +40,12 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	// swapFee isn't used to calculate the amountOut, poolState.mtFeeRate and poolState.lpFeeRate are used instead
-	swapFee := number.Add(extra.LpFeeRate, extra.MtFeeRate).ToBig()
-
-	info := pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		SwapFee:     swapFee,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      lo.Map(entityPool.Tokens, func(e *entity.PoolToken, index int) string { return e.Address }),
-		Reserves:    []*big.Int{extra.B.ToBig(), extra.Q.ToBig()},
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(entityPool.Address)
+	sim.Info.Reserves = []uint256.Int{*extra.B, *extra.Q}
 
 	poolState := Storage{
 		B:              extra.B,
@@ -81,32 +71,32 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info:    info,
+		Sim:     sim,
 		Storage: poolState,
 		Meta:    meta,
 		gas:     DefaultGas,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !p.TradeAllowed {
-		return &pool.CalcAmountOutResult{}, ErrTradeNotAllowed
+		return nil, ErrTradeNotAllowed
 	}
 
 	if !p.SellingAllowed {
-		return &pool.CalcAmountOutResult{}, ErrSellingNotAllowed
+		return nil, ErrSellingNotAllowed
 	}
 
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 
 	for i := range p.Info.Tokens {
-		if p.Info.Reserves[i].Sign() <= 0 {
-			return &pool.CalcAmountOutResult{}, ErrReserveDepleted
+		if p.Info.Reserves[i].IsZero() {
+			return nil, ErrReserveDepleted
 		}
 	}
 
-	amountIn := number.SetFromBig(tokenAmountIn.Amount)
+	amountIn := &tokenAmountIn.Amount
 
 	switch tokenAmountIn.Token {
 	case p.Info.Tokens[0]: // sell base
@@ -117,24 +107,11 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 		fee := new(uint256.Int).Add(lpFeeQuote, mtFeeQuote)
 
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: receiveQuote.ToBig(),
-			},
-			RemainingTokenAmountIn: &pool.TokenAmount{
-				Token:  tokenAmountIn.Token,
-				Amount: integer.Zero(),
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenAmountIn.Token,
-				Amount: fee.ToBig(),
-			},
-			SwapInfo: pool.FeeSwapInfo{Fee: &pool.TokenAmount{
-				Token:  tokenAmountIn.Token,
-				Amount: fee.ToBig(),
-			}},
-			Gas: p.gas.SellBase,
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: *receiveQuote},
+			RemainingTokenAmountIn: &pool.TokenAmt{Token: tokenAmountIn.Token},
+			SwapInfo:               SwapInfo{fee: *fee},
+			Gas:                    p.gas.SellBase,
 		}, nil
 	case p.Info.Tokens[1]: // sell quote
 		// https://github.com/KyberNetwork/ks-dex-aggregator-sc/blob/dbf02abd4489dfb499b3f97118d4db1570932303/src/contracts/executor-helpers/ExecutorHelper2.sol#L346-L351
@@ -149,58 +126,45 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		}
 
 		if spentQuoteAmount.Cmp(amountIn) > 0 {
-			return &pool.CalcAmountOutResult{}, ErrPaidAmountTooLarge
+			return nil, ErrPaidAmountTooLarge
 		}
 
 		fee := new(uint256.Int).Add(lpFeeBase, mtFeeBase)
 
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: canBuyBaseAmount.ToBig(),
-			},
-			RemainingTokenAmountIn: &pool.TokenAmount{
-				Token:  tokenAmountIn.Token,
-				Amount: integer.Zero(),
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: fee.ToBig(),
-			},
-			SwapInfo: pool.FeeSwapInfo{Fee: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: fee.ToBig(),
-			}},
-			Gas: p.gas.SellQuote,
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: *canBuyBaseAmount},
+			RemainingTokenAmountIn: &pool.TokenAmt{Token: tokenAmountIn.Token},
+			SwapInfo:               SwapInfo{fee: *fee},
+			Gas:                    p.gas.SellQuote,
 		}, nil
 	default:
-		return &pool.CalcAmountOutResult{}, shared.ErrInvalidToken
+		return nil, shared.ErrInvalidToken
 	}
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if !p.TradeAllowed {
-		return &pool.CalcAmountInResult{}, ErrTradeNotAllowed
+		return nil, ErrTradeNotAllowed
 	}
 
 	if !p.BuyingAllowed {
-		return &pool.CalcAmountInResult{}, ErrBuyingNotAllowed
+		return nil, ErrBuyingNotAllowed
 	}
 
 	tokenIn := param.TokenIn
 	tokenAmountOut := param.TokenAmountOut
 
 	for i := range p.Info.Tokens {
-		if p.Info.Reserves[i].Sign() <= 0 {
-			return &pool.CalcAmountInResult{}, ErrReserveDepleted
+		if p.Info.Reserves[i].IsZero() {
+			return nil, ErrReserveDepleted
 		}
 	}
 
 	if tokenAmountOut.Token != p.Info.Tokens[0] {
-		return &pool.CalcAmountInResult{}, ErrOnlySupportBuyBase
+		return nil, ErrOnlySupportBuyBase
 	}
 
-	amountOut := number.SetFromBig(tokenAmountOut.Amount)
+	amountOut := &tokenAmountOut.Amount
 
 	payQuote, lpFeeBase, mtFeeBase, _, _, _, err := p._queryBuyBaseToken(amountOut)
 	if err != nil {
@@ -209,61 +173,44 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 
 	fee := new(uint256.Int).Add(lpFeeBase, mtFeeBase)
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: payQuote.ToBig(),
-		},
-		RemainingTokenAmountOut: &pool.TokenAmount{
-			Token:  tokenAmountOut.Token,
-			Amount: integer.Zero(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: fee.ToBig(),
-		},
-		SwapInfo: pool.FeeSwapInfo{Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: fee.ToBig(),
-		}},
-		Gas: p.gas.BuyBase,
+	return &pool.CalcAmtInResult{
+		TokenAmountIn:           &pool.TokenAmt{Token: tokenIn, Amount: *payQuote},
+		RemainingTokenAmountOut: &pool.TokenAmt{Token: tokenAmountOut.Token},
+		SwapInfo:                SwapInfo{fee: *fee},
+		Gas:                     p.gas.BuyBase,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	input, output := params.TokenAmountIn, params.TokenAmountOut
-	var isSellBase bool
-	if input.Token == p.Info.Tokens[0] {
-		isSellBase = true
-	} else {
-		isSellBase = false
+	isSellBase := input.Token == p.Info.Tokens[0]
+	inputAmount := &input.Amount
+	// output.Amount was already fee-deducted in CalcAmtOut above, need to add back to update balances
+	swapInfo, _ := params.SwapInfo.(SwapInfo)
+	outputAmount := new(uint256.Int).Add(&output.Amount, &swapInfo.fee)
+
+	in, out := 0, 1
+	if !isSellBase {
+		in, out = 1, 0
 	}
-	inputAmount := input.Amount
-	// output.Amount was already fee-deducted in CalcAmountOut above, need to add back to update balances
-	outputAmount := new(big.Int).Add(output.Amount, pool.SwapInfoFee(params.SwapInfo).Amount)
+	p.Info.Reserves[in].Add(&p.Info.Reserves[in], inputAmount)
+	// an overdrawn reserve becomes zero, which quotes reject as depleted
+	if outputAmount.Gt(&p.Info.Reserves[out]) {
+		p.Info.Reserves[out].Clear()
+	} else {
+		p.Info.Reserves[out].Sub(&p.Info.Reserves[out], outputAmount)
+	}
 
 	if isSellBase {
-		// p.Info.Reserves[0] = p.Info.Reserves[0] + inputAmount
-		// p.Info.Reserves[1] = p.Info.Reserves[1] - outputAmount - mtFee
-		p.Info.Reserves[0] = new(big.Int).Add(p.Info.Reserves[0], inputAmount)
-		p.Info.Reserves[1] = new(big.Int).Sub(p.Info.Reserves[1], outputAmount)
-
-		// Update p.Storage
-		p.UpdateStateSellBase(number.SetFromBig(inputAmount), number.SetFromBig(outputAmount))
+		p.UpdateStateSellBase(inputAmount, outputAmount)
 	} else {
-		// p.Info.Reserves[0] = p.Info.Reserves[0] - outputAmount - mtFee
-		// p.Info.Reserves[1] = p.Info.Reserves[1] + inputAmount
-		p.Info.Reserves[0] = new(big.Int).Sub(p.Info.Reserves[0], outputAmount)
-		p.Info.Reserves[1] = new(big.Int).Add(p.Info.Reserves[1], inputAmount)
-
-		// Update p.Storage
-		p.UpdateStateBuyBase(number.SetFromBig(inputAmount), number.SetFromBig(outputAmount))
+		p.UpdateStateBuyBase(inputAmount, outputAmount)
 	}
 }
 

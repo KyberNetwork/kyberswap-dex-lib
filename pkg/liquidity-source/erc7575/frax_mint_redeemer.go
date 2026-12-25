@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -58,35 +59,33 @@ func fraxPoolRequest(ctx context.Context, client *ethrpc.Client, p entity.Pool, 
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (*pool.LazyRequest, func(*big.Int) (entity.Pool, error)) {
 	req := &pool.LazyRequest{Request: client.R().SetContext(ctx).SetOverrides(overrides)}
-	var assetPrice, sharePrice, fee *big.Int
+	var assetPrice, sharePrice *int256.Int
+	var fee *uint256.Int
 	req.AddCall(&ethrpc.Call{ABI: fraxMintRedeemerABI, Target: p.Address, Method: "getLatestUnderlyingPriceE18"}, []any{&assetPrice})
 	req.AddCall(&ethrpc.Call{ABI: fraxMintRedeemerABI, Target: p.Address, Method: "getLatestVaultTknPriceE18"}, []any{&sharePrice})
 	req.AddCall(&ethrpc.Call{ABI: fraxMintRedeemerABI, Target: p.Address, Method: "fee"}, []any{&fee})
-	var reserves [2]*big.Int
+	var reserves [2]*uint256.Int
 	for i, token := range p.Tokens {
 		req.AddCall(&ethrpc.Call{ABI: abi.Erc20ABI, Target: token.Address, Method: abi.Erc20BalanceOfMethod,
 			Params: []any{common.HexToAddress(p.Address)}}, []any{&reserves[i]})
 	}
 	return req, func(block *big.Int) (entity.Pool, error) {
-		asset, assetOverflow := uint256.FromBig(assetPrice)
-		share, shareOverflow := uint256.FromBig(sharePrice)
-		f, feeOverflow := uint256.FromBig(fee)
-		if asset == nil || share == nil || f == nil || assetPrice.Sign() <= 0 || sharePrice.Sign() <= 0 ||
-			assetOverflow || shareOverflow || feeOverflow || !f.Lt(big256.BONE) ||
-			reserves[0] == nil || reserves[1] == nil || block == nil {
+		if assetPrice == nil || sharePrice == nil || fee == nil || assetPrice.Sign() <= 0 || sharePrice.Sign() <= 0 ||
+			!fee.Lt(big256.BONE) || reserves[0] == nil || reserves[1] == nil || block == nil {
 			return p, fmt.Errorf("invalid tracked state for Frax vault %s", p.Address)
 		}
-		f.Sub(big256.BONE, f)
+		var f uint256.Int
+		f.Sub(big256.BONE, fee)
 		extra, err := json.Marshal(erc4626.Extra{
 			Gas: erc4626.Gas(cfg.Gas), MaxAge: cfg.MaxAge,
-			FraxConversion: &erc4626.FraxConversion{AssetPrice: *asset, SharePrice: *share, FeeFactor: *f},
+			FraxConversion: &erc4626.FraxConversion{AssetPrice: uint256.Int(*assetPrice), SharePrice: uint256.Int(*sharePrice), FeeFactor: f},
 		})
 		if err != nil {
 			return p, err
 		}
 		p.BlockNumber, p.Timestamp = block.Uint64(), time.Now().Unix()
 		p.Extra = string(extra)
-		p.Reserves = []string{reserves[0].String(), reserves[1].String()}
+		p.Reserves = []string{reserves[0].Dec(), reserves[1].Dec()}
 		return p, nil
 	}
 }

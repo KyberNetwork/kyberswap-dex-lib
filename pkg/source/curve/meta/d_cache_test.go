@@ -1,7 +1,6 @@
 package meta
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math/big"
@@ -17,6 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/plain"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve/base"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const dCacheBaseAddr = "0xbebc44782c7db0a1a60cb6fe97d0b483032ff1c7"
@@ -73,7 +73,7 @@ func uncached(p *PoolSimulator) *PoolSimulator {
 	return c
 }
 
-func outcome(res *pool.CalcAmountOutResult, err error) string {
+func outcome(res *testutil.CalcAmountOutResult, err error) string {
 	if err != nil {
 		return "err:" + err.Error()
 	}
@@ -88,7 +88,7 @@ func quoteAll(p *PoolSimulator, rng *rand.Rand) []string {
 		for _, pair := range dCachePairs {
 			in, to := pair[0], pair[1]
 			amount := new(big.Int).Lsh(big.NewInt(1+rng.Int64N(1_000_000)), uint(rng.IntN(55)))
-			out = append(out, outcome(pool.CalcAmountOut(context.Background(), p,
+			out = append(out, outcome(testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: p},
 				pool.TokenAmount{Token: in, Amount: amount}, to, nil)))
 		}
 	}
@@ -100,11 +100,11 @@ func swap(p *PoolSimulator, rng *rand.Rand) {
 	pair := dCachePairs[rng.IntN(len(dCachePairs))]
 	in, to := pair[0], pair[1]
 	amount := new(big.Int).Lsh(big.NewInt(1+rng.Int64N(1_000_000)), uint(10+rng.IntN(50)))
-	res, err := pool.CalcAmountOut(context.Background(), p, pool.TokenAmount{Token: in, Amount: amount}, to, nil)
+	res, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: p}, pool.TokenAmount{Token: in, Amount: amount}, to, nil)
 	if err != nil {
 		return
 	}
-	p.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
+	p.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 }
 
@@ -166,10 +166,10 @@ func TestDCacheWarmAfterEveryWriter(t *testing.T) {
 	for _, pair := range [][2]string{{"Am", "Bm"}, {"Bm", "Am"}, {"Am", "B"}, {"C", "Am"}, {"A", "Am"}} {
 		c := p.CloneState().(*PoolSimulator)
 		amount := big.NewInt(1e18)
-		res, err := c.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: pair[0],
+		res, err := c.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: pair[0],
 			Amount: amount}, TokenOut: pair[1]})
 		require.NoError(t, err)
-		c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: pair[0], Amount: amount},
+		c.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: pair[0], Amount: amount},
 			TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee})
 		requireWarm(t, c, pair[0]+"→"+pair[1])
 	}
@@ -186,7 +186,7 @@ func TestDCacheWarmAfterEveryWriter(t *testing.T) {
 func TestDCacheIsUsed(t *testing.T) {
 	t.Parallel()
 	p := newDCachePools(t, false, 1000)
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "Am", Amount: big.NewInt(1e18)},
+	in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "Am", Amount: big.NewInt(1e18)},
 		TokenOut: "Bm"}
 	want, err := p.CalcAmountOut(in)
 	require.NoError(t, err)
@@ -213,7 +213,7 @@ func TestDCacheIgnoredAfterStateChangeWithoutWriter(t *testing.T) {
 
 	q := newDCachePools(t, false, 1000)
 	q.Reserves[0] = new(uint256.Int).Mul(q.Reserves[0], uint256.NewInt(2))
-	q.Info.Reserves[0] = q.Reserves[0].ToBig()
+	q.Info.Reserves[0] = *q.Reserves[0]
 	require.Equal(t, quoteAll(uncached(q), rand.New(rand.NewPCG(2, 2))), quoteAll(q, rand.New(rand.NewPCG(2, 2))))
 }
 
@@ -238,7 +238,7 @@ func TestDCacheKeepsDFailure(t *testing.T) {
 	t.Parallel()
 	p := newDCachePools(t, false, 1000)
 	p.Reserves[0] = new(uint256.Int)
-	p.Info.Reserves[0] = new(big.Int)
+	p.Info.Reserves[0] = uint256.Int{}
 	p.cacheD()
 	require.True(t, p.dCache.ok)
 	require.ErrorIs(t, p.dCache.err, ErrDenominatorZero)
@@ -271,7 +271,7 @@ func TestDCacheConcurrent(t *testing.T) {
 func BenchmarkCalcAmountOutDCache(b *testing.B) {
 	p := newDCachePools(b, true, 1000)
 	for _, pair := range [][2]string{{"Am", "Bm"}, {"Am", "B"}} {
-		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: pair[0], Amount: big.NewInt(1e18)},
+		in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: pair[0], Amount: big.NewInt(1e18)},
 			TokenOut: pair[1]}
 		for _, c := range []struct {
 			name string

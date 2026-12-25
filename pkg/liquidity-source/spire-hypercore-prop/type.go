@@ -1,6 +1,6 @@
 package spirehypercoreprop
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type StaticExtra struct {
 	PxDen     string `json:"pxDen"`
@@ -24,13 +24,13 @@ type PoolMeta struct {
 }
 
 type bboRes struct {
-	Bid *big.Int
-	Ask *big.Int
+	Bid *uint256.Int
+	Ask *uint256.Int
 }
 
 type reservesRes struct {
-	Reserve0 *big.Int
-	Reserve1 *big.Int
+	Reserve0 *uint256.Int
+	Reserve1 *uint256.Int
 }
 
 type paramsRes struct {

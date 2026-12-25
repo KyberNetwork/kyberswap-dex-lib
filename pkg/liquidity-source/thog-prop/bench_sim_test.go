@@ -6,11 +6,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // benchSim returns a simulator on the first execution fixture and one successful
 // quote request on it (with and without an xStock leg).
-func benchSim(b *testing.B, xStock bool) (*PoolSimulator, pool.CalcAmountOutParams) {
+func benchSim(b *testing.B, xStock bool) (*PoolSimulator, testutil.CalcAmountOutParams) {
 	b.Helper()
 	f := fixture(b, "execution-model3.json.gz")
 	s := stateFrom(b, f.Snapshots[0])
@@ -25,13 +26,13 @@ func benchSim(b *testing.B, xStock bool) (*PoolSimulator, pool.CalcAmountOutPara
 			continue
 		}
 		amount := number(b, c.Amount)
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount.ToBig()}, TokenOut: out}
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount.ToBig()}, TokenOut: out}
 		if _, err := sim.quoteAtCapture(params); err == nil {
 			return sim, params
 		}
 	}
 	b.Fatal("no successful case")
-	return nil, pool.CalcAmountOutParams{}
+	return nil, testutil.CalcAmountOutParams{}
 }
 
 func BenchmarkCalcAmountOut(b *testing.B) {
@@ -53,9 +54,9 @@ func BenchmarkCloneAndUpdateBalance(b *testing.B) {
 	sim, params := benchSim(b, true)
 	r, err := sim.quoteAtCapture(params)
 	require.NoError(b, err)
-	update := pool.UpdateBalanceParams{SwapInfo: r.SwapInfo}
+	update := pool.UpdateStateParams{SwapInfo: r.SwapInfo}
 	b.ReportAllocs()
 	for b.Loop() {
-		sim.CloneState().(*PoolSimulator).UpdateBalance(update)
+		sim.CloneState().(*PoolSimulator).UpdateState(update)
 	}
 }

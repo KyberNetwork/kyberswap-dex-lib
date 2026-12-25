@@ -1,74 +1,67 @@
 package syncswapclassic
 
 import (
-	"math/big"
+	"errors"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-func getAmountOut(
-	amountIn *big.Int,
-	reserveIn *big.Int,
-	reserveOut *big.Int,
-	swapFee *big.Int,
-) *big.Int {
-	amountOut, _ := getExactQuote(swapFee, amountIn, reserveIn, reserveOut)
+// ErrMath is where the contract's checked math reverts.
+var ErrMath = errors.New("math overflow, underflow or division by zero")
 
-	return amountOut
-}
-
-func getExactQuote(
-	swapFee *big.Int,
-	amountIn *big.Int,
-	reserveIn *big.Int,
-	reserveOut *big.Int,
-) (*big.Int, *big.Int) {
-	var amountOut, amountInWithFee, feeIn *big.Int
-	amountOut = big.NewInt(0)
-	fee := big.NewInt(0)
-
-	if amountIn.Cmp(bignumber.ZeroBI) <= 0 {
-		return amountOut, fee
+// getAmountOut sets amountOut = (amountIn * (MaxFee-swapFee) * reserveOut) / (reserveIn * MaxFee + amountInWithFee).
+func getAmountOut(amountOut, amountIn, reserveIn, reserveOut, swapFee *uint256.Int) error {
+	if amountIn.IsZero() {
+		amountOut.Clear()
+		return nil
 	}
 
-	amountInWithFee = calAmountAfterFee(amountIn, swapFee)
-	feeIn = new(big.Int).Mul(amountIn, new(big.Int).Div(swapFee, MaxFee))
-
-	// amountOut = (amountInWithFee * reserveOut) / (reserveIn * MAX_FEE + amountInWithFee);
-	amountOut = new(big.Int).Div(
-		new(big.Int).Mul(amountInWithFee, reserveOut),
-		new(big.Int).Add(new(big.Int).Mul(reserveIn, MaxFee), amountInWithFee))
-
-	return amountOut, feeIn
+	var amountInWithFee, num, den uint256.Int
+	if err := calAmountAfterFee(&amountInWithFee, amountIn, swapFee); err != nil {
+		return err
+	}
+	_, of1 := num.MulOverflow(&amountInWithFee, reserveOut)
+	_, of2 := den.MulOverflow(reserveIn, MaxFee)
+	_, of3 := den.AddOverflow(&den, &amountInWithFee)
+	if of1 || of2 || of3 || den.IsZero() {
+		return ErrMath
+	}
+	amountOut.Div(&num, &den)
+	return nil
 }
 
-func calAmountAfterFee(amountIn, swapFee *big.Int) *big.Int {
-	// amountIn * (MaxFee - swapFee)
-	return new(big.Int).Mul(amountIn, new(big.Int).Sub(MaxFee, swapFee))
+// calAmountAfterFee sets res = amountIn * (MaxFee - swapFee).
+func calAmountAfterFee(res, amountIn, swapFee *uint256.Int) error {
+	var feeLeft uint256.Int
+	if _, underflow := feeLeft.SubOverflow(MaxFee, swapFee); underflow {
+		return ErrMath
+	}
+	if _, overflow := res.MulOverflow(amountIn, &feeLeft); overflow {
+		return ErrMath
+	}
+	return nil
 }
 
 // https://github.com/syncswap/core-contracts/blob/5285a3a7b2b00ca8b7ffc5ae5ce6f6c6195e4aa7/contracts/pool/classic/SyncSwapClassicPool.sol#L506
-func _getAmountIn(swapFee *big.Int, amountOut *big.Int, reserveIn *big.Int, reserveOut *big.Int) *big.Int {
-	if amountOut.Cmp(bignumber.ZeroBI) <= 0 {
-		return integer.Zero()
+// _getAmountIn requires amountOut <= reserveOut.
+func _getAmountIn(amountIn, swapFee, amountOut, reserveIn, reserveOut *uint256.Int) error {
+	if amountOut.IsZero() {
+		amountIn.Clear()
+		return nil
 	}
 
 	// amountIn = reserveIn * amountOut * MAX_FEE / ((reserveOut - amountOut) * (MAX_FEE - swapFee)) + 1
-	amountIn := new(big.Int).Add(
-		new(big.Int).Div(
-			new(big.Int).Mul(
-				new(big.Int).Mul(reserveIn, amountOut),
-				MaxFee,
-			),
-			new(big.Int).Mul(
-				new(big.Int).Sub(reserveOut, amountOut),
-				new(big.Int).Sub(MaxFee, swapFee),
-			),
-		),
-		integer.One(),
-	)
-
-	return amountIn
+	var num, den, left, feeLeft uint256.Int
+	_, of1 := num.MulOverflow(reserveIn, amountOut)
+	_, of2 := num.MulOverflow(&num, MaxFee)
+	_, of3 := left.SubOverflow(reserveOut, amountOut)
+	_, of4 := feeLeft.SubOverflow(MaxFee, swapFee)
+	_, of5 := den.MulOverflow(&left, &feeLeft)
+	if of1 || of2 || of3 || of4 || of5 || den.IsZero() {
+		return ErrMath
+	}
+	amountIn.Add(amountIn.Div(&num, &den), big256.U1)
+	return nil
 }

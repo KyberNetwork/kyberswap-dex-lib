@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestCalcAmountOut(t *testing.T) {
@@ -21,7 +22,7 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 
 		amountIn, _ := new(big.Int).SetString("1488841728", 10)
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x2791bca1f2de4661ed88a30c99a7a9449aa84174",
 				Amount: amountIn,
@@ -36,7 +37,7 @@ func TestCalcAmountOut(t *testing.T) {
 		expectedAmountOut := "1488513423284045013413"
 
 		// actual
-		actual, err := s.CalcAmountOut(params)
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 		assert.Nil(t, err)
 
 		// assert
@@ -51,7 +52,7 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 
 		amountIn, _ := new(big.Int).SetString("21841512988282624073636", 10)
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x8f3cf7ad23cd3cadbd9735aff958023239c6a063",
 				Amount: amountIn,
@@ -66,7 +67,7 @@ func TestCalcAmountOut(t *testing.T) {
 		expectedAmountOut := "21807468855"
 
 		// actual
-		actual, err := s.CalcAmountOut(params)
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 		assert.Nil(t, err)
 
 		// assert
@@ -81,7 +82,7 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 
 		amountIn, _ := new(big.Int).SetString("2001", 10)
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x2791bca1f2de4661ed88a30c99a7a9449aa84174",
 				Amount: amountIn,
@@ -96,7 +97,7 @@ func TestCalcAmountOut(t *testing.T) {
 		expectedAmountOut := "1999600120046494"
 
 		// actual
-		actual, err := s.CalcAmountOut(params)
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 		assert.Nil(t, err)
 
 		// assert
@@ -111,7 +112,7 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 
 		amountIn, _ := new(big.Int).SetString("3996253122268084", 10)
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x37b8e1152fb90a867f3dcca6e8d537681b04705e",
 				Amount: amountIn,
@@ -126,7 +127,7 @@ func TestCalcAmountOut(t *testing.T) {
 		expectedAmountOut := "3993"
 
 		// actual
-		actual, err := s.CalcAmountOut(params)
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 		assert.Nil(t, err)
 
 		// assert
@@ -141,7 +142,7 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 
 		amountIn, _ := new(big.Int).SetString("39962531222", 10)
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x37b8e1152fb90a867f3dcca6e8d537681b04705e",
 				Amount: amountIn,
@@ -156,7 +157,7 @@ func TestCalcAmountOut(t *testing.T) {
 		expectedAmountOut := "0"
 
 		// actual
-		actual, err := s.CalcAmountOut(params)
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 		assert.Nil(t, err)
 
 		// assert
@@ -171,7 +172,7 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 
 		amountIn, _ := new(big.Int).SetString("28721432574291", 10)
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x37b8e1152fb90a867f3dcca6e8d537681b04705e",
 				Amount: amountIn,
@@ -186,7 +187,7 @@ func TestCalcAmountOut(t *testing.T) {
 		expectedAmountOut := "28"
 
 		// actual
-		actual, err := s.CalcAmountOut(params)
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 		assert.Nil(t, err)
 
 		// assert
@@ -201,7 +202,7 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 
 		amountIn, _ := new(big.Int).SetString("41841512988282624073636", 10)
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x8f3cf7ad23cd3cadbd9735aff958023239c6a063",
 				Amount: amountIn,
@@ -212,7 +213,7 @@ func TestCalcAmountOut(t *testing.T) {
 		s, err := NewPoolSimulator(pool)
 		assert.Nil(t, err)
 
-		_, err = s.CalcAmountOut(params)
+		_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 		assert.Equal(t, ErrAssetBoundsExceeded, err)
 	})
 }

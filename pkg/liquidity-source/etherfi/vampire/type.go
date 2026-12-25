@@ -1,21 +1,21 @@
 package etherfivampire
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 )
 
 type PoolExtra struct {
 	StETH struct {
-		TotalPooledEther *big.Int
-		TotalShares      *big.Int
+		TotalPooledEther *uint256.Int
+		TotalShares      *uint256.Int
 	}
 
 	StETHTokenInfo struct {
-		DiscountInBasisPoints      *big.Int
-		TotalDepositedThisPeriod   *big.Int
-		TotalDeposited             *big.Int
+		DiscountInBasisPoints      *uint256.Int
+		TotalDepositedThisPeriod   *uint256.Int
+		TotalDeposited             *uint256.Int
 		TimeBoundCapClockStartTime uint32
 		TimeBoundCapInEther        uint32
 		TotalCapInEther            uint32
@@ -27,11 +27,11 @@ type PoolExtra struct {
 	}
 
 	LiquidityPool struct {
-		TotalPooledEther *big.Int
+		TotalPooledEther *uint256.Int
 	}
 
 	EETH struct {
-		TotalShares *big.Int
+		TotalShares *uint256.Int
 	}
 
 	CurveStETHToETH CurvePoolInfo
@@ -44,29 +44,29 @@ type CurvePoolInfo struct {
 }
 
 type CurvePlainExtra struct {
-	InitialA     *big.Int
-	FutureA      *big.Int
-	InitialATime *big.Int
-	FutureATime  *big.Int
-	SwapFee      *big.Int
-	AdminFee     *big.Int
+	InitialA     *uint256.Int
+	FutureA      *uint256.Int
+	InitialATime int64
+	FutureATime  int64
+	SwapFee      *uint256.Int
+	AdminFee     *uint256.Int
 }
 
 type VampireTokenInfo struct {
-	StrategyShare                  *big.Int
-	EthAmountPendingForWithdrawals *big.Int
+	StrategyShare                  *uint256.Int
+	EthAmountPendingForWithdrawals *uint256.Int
 	Strategy                       common.Address
 	IsWhitelisted                  bool
 	DiscountInBasisPoints          uint16
 	TimeBoundCapClockStartTime     uint32
 	TimeBoundCapInEther            uint32
 	TotalCapInEther                uint32
-	TotalDepositedThisPeriod       *big.Int
-	TotalDeposited                 *big.Int
+	TotalDepositedThisPeriod       *uint256.Int
+	TotalDeposited                 *uint256.Int
 	IsL2Eth                        bool
 }
 
 type SwapInfo struct {
-	dx    *big.Int
-	share *big.Int
+	dx    *uint256.Int
+	share *uint256.Int
 }

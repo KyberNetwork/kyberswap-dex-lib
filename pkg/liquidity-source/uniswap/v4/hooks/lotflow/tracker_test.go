@@ -3,11 +3,11 @@ package lotflow
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,7 +24,7 @@ func (f *fixtureLoader) constituent(stock string) (*Constituent, int) {
 	return nil, -1
 }
 
-func (f *fixtureLoader) Constituents(_ context.Context, lot string) ([]string, []*big.Int, error) {
+func (f *fixtureLoader) Constituents(_ context.Context, lot string) ([]string, []*uint256.Int, error) {
 	var s []string
 	for _, k := range f.c.Pre.Constituents {
 		s = append(s, k.Stock)
@@ -69,7 +69,7 @@ func (f *fixtureLoader) Pool(_ context.Context, stock string, src Source) (*LegP
 	return nil, fmt.Errorf("no candidate %s", src.ID)
 }
 
-func (f *fixtureLoader) PoolManagerLotBalance(context.Context, string) (*big.Int, error) {
+func (f *fixtureLoader) PoolManagerLotBalance(context.Context, string) (*uint256.Int, error) {
 	return f.c.Pre.PM.LotBalance.Copy(), nil
 }
 

@@ -1,28 +1,29 @@
 package liquiditybookv20
 
 import (
-	"math/big"
 	"sync"
 	"sync/atomic"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/holiman/uint256"
+
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // binPrices keeps calcPriceFromID's prices by bin step and id: a bin's price depends on nothing else, and every
 // quote prices each bin it crosses with a 128.128 power. Callers never write to a price (pow already returns the
 // shared scale for the bin at 2^23). Prices are never removed: it stops taking new ones at maxBinPrices, about
-// 7 MB at some 220 bytes a price, and computes the rest as before.
+// 4 MB at some 130 bytes a price, and computes the rest as before.
 var (
-	binPrices     sync.Map // uint64(binStep)<<32 | uint64(id) -> *big.Int
+	binPrices     sync.Map // uint64(binStep)<<32 | uint64(id) -> *uint256.Int
 	binPriceCount atomic.Int64
 )
 
 const maxBinPrices = 1 << 15
 
-func getPriceFromID(id uint32, binStep uint16) (*big.Int, error) {
+func getPriceFromID(id uint32, binStep uint16) (*uint256.Int, error) {
 	key := uint64(binStep)<<32 | uint64(id)
 	if price, ok := binPrices.Load(key); ok {
-		return price.(*big.Int), nil
+		return price.(*uint256.Int), nil
 	}
 	price, err := calcPriceFromID(id, binStep)
 	if err != nil {
@@ -36,54 +37,46 @@ func getPriceFromID(id uint32, binStep uint16) (*big.Int, error) {
 	return price, nil
 }
 
-func calcPriceFromID(id uint32, binStep uint16) (*big.Int, error) {
-	var base, exponent big.Int
+func calcPriceFromID(id uint32, binStep uint16) (*uint256.Int, error) {
+	var base, exponent uint256.Int
 	getBase(binStep, &base)
 	getExponent(id, &exponent)
 	return pow(&base, &exponent)
 }
 
-func getBase(binStep uint16, base *big.Int) *big.Int {
-	u := new(big.Int).Lsh(big.NewInt(int64(binStep)), scaleOffset)
-	return base.Add(scale, new(big.Int).Div(u, big.NewInt(basisPointMax)))
+func getBase(binStep uint16, base *uint256.Int) *uint256.Int {
+	var u uint256.Int
+	u.Lsh(u.SetUint64(uint64(binStep)), scaleOffset)
+	return base.Add(scale, u.Div(&u, uBasisPointMax))
 }
 
-func getExponent(id uint32, exponent *big.Int) *big.Int {
-	return exponent.SetInt64(int64(id) - realIDShift)
+// getExponent writes id - 2^23 into exponent, in two's complement.
+func getExponent(id uint32, exponent *uint256.Int) *uint256.Int {
+	return exponent.SubUint64(exponent.SetUint64(uint64(id)), realIDShift)
 }
 
-func pow(x *big.Int, y *big.Int) (*big.Int, error) {
-	var (
-		invert  bool
-		absY    big.Int
-		result  big.Int
-		squared big.Int
-		tmp     big.Int
-		and     big.Int
-	)
-
-	if y.Sign() == 0 {
+func pow(x, y *uint256.Int) (*uint256.Int, error) {
+	if y.IsZero() {
 		return scale, nil
 	}
 
+	var absY, squared, tmp uint256.Int
 	absY.Abs(y)
-	if y.Sign() < 0 {
-		invert = !invert
-	}
+	invert := y.Sign() < 0
 
-	if absY.Cmp(u) < 0 {
+	result := new(uint256.Int)
+	if absY.Lt(powU) {
 		result.Set(scale)
 		squared.Set(x)
 
-		if x.Cmp(bignumber.MaxUint128) > 0 {
-			squared.Div(bignumber.MaxUint256, &squared)
+		if x.Cmp(big256.UMaxU128) > 0 {
+			squared.Div(big256.UMax, &squared)
 			invert = !invert
 		}
 
 		for i := 0x1; i <= 0x80000; i <<= 1 {
-			and.And(&absY, big.NewInt(int64(i)))
-			if and.Sign() != 0 {
-				result.Rsh(tmp.Mul(&result, &squared), 128)
+			if absY[0]&uint64(i) != 0 {
+				result.Rsh(tmp.Mul(result, &squared), 128)
 			}
 			if i < 0x80000 {
 				squared.Rsh(tmp.Mul(&squared, &squared), 128)
@@ -91,160 +84,58 @@ func pow(x *big.Int, y *big.Int) (*big.Int, error) {
 		}
 	}
 
-	if result.Sign() == 0 {
+	if result.IsZero() {
 		return nil, ErrPowUnderflow
 	}
 
 	if invert {
-		result.Div(bignumber.MaxUint256, &result)
-	}
-
-	return &result, nil
-}
-
-func shiftDivRoundUp(x *big.Int, offset uint8, denominator *big.Int) (*big.Int, error) {
-	result, err := shiftDivRoundDown(x, offset, denominator)
-	if err != nil {
-		return nil, err
-	}
-
-	if denominator.Sign() == 0 {
-		return new(big.Int), nil
-	}
-	v := new(big.Int).Mod(
-		new(big.Int).Mul(x, new(big.Int).Lsh(bignumber.One, uint(offset))),
-		denominator,
-	)
-	if v.Sign() != 0 {
-		result.Add(result, bignumber.One)
+		result.Div(big256.UMax, tmp.Set(result))
 	}
 
 	return result, nil
 }
 
-func shiftDivRoundDown(x *big.Int, offset uint8, denominator *big.Int) (*big.Int, error) {
-	var (
-		prod0, prod1 *big.Int
-	)
+// The helpers below write their result into z, which must not be one of their inputs.
 
-	prod0 = new(big.Int).Lsh(x, uint(offset))
-	prod1 = new(big.Int).Rsh(x, uint(256-int(offset)))
+func shiftDivRoundUp(z, x *uint256.Int, offset uint8, denominator *uint256.Int) error {
+	if err := shiftDivRoundDown(z, x, offset, denominator); err != nil {
+		return err
+	}
 
-	y := new(big.Int).Lsh(bignumber.One, uint(offset))
+	var v uint256.Int
+	if !denominator.IsZero() && !v.Mod(v.Lsh(x, uint(offset)), denominator).IsZero() {
+		z.AddUint64(z, 1)
+	}
 
-	return getEndOfDivRoundDown(x, y, denominator, prod0, prod1)
+	return nil
 }
 
-func getEndOfDivRoundDown(
-	x *big.Int,
-	y *big.Int,
-	denominator *big.Int,
-	prod0 *big.Int,
-	prod1 *big.Int,
-) (*big.Int, error) {
-	if prod1.Sign() == 0 {
-		return new(big.Int).Div(prod0, denominator), nil
+// shiftDivRoundDown rejects a shifted x over 256 bits: the pair's 512-bit path is not ported here.
+func shiftDivRoundDown(z, x *uint256.Int, offset uint8, denominator *uint256.Int) error {
+	if x.BitLen()+int(offset) > 256 {
+		return ErrMulDivOverflow
 	}
-
-	if prod1.Cmp(denominator) >= 0 {
-		return nil, ErrMulDivOverflow
-	}
-
-	var remainder big.Int
-	if denominator.Sign() != 0 {
-	} else {
-		remainder.Mod(new(big.Int).Mul(x, y), denominator)
-	}
-
-	prod1 = new(big.Int).Sub(prod1, gt(&remainder, prod0))
-	prod0 = new(big.Int).Sub(prod0, &remainder)
-
-	// bitwiseNotDenominator = ~denominator, denominator has type uint256
-	lpotdod := new(big.Int).And(denominator, new(big.Int).Add(bitwiseNotUint256(denominator), bignumber.One))
-
-	denominator = new(big.Int).Div(denominator, lpotdod)
-
-	prod0 = new(big.Int).Div(prod0, lpotdod)
-
-	lpotdod = new(big.Int).Add(
-		new(big.Int).Div(new(big.Int).Sub(bignumber.ZeroBI, lpotdod), lpotdod),
-		bignumber.One,
-	)
-
-	prod0 = new(big.Int).Or(prod0, new(big.Int).Mul(prod1, lpotdod))
-
-	inverse := new(big.Int).Mul(new(big.Int).Mul(denominator, denominator), big.NewInt(9))
-
-	for range 6 {
-		inverse.Mul(
-			inverse,
-			new(big.Int).Sub(bignumber.Two, new(big.Int).Mul(denominator, inverse)),
-		)
-	}
-
-	result := new(big.Int).Mul(prod0, inverse)
-	return result, nil
+	z.Div(z.Lsh(x, uint(offset)), denominator)
+	return nil
 }
 
-func gt(x *big.Int, y *big.Int) *big.Int {
-	if x.Cmp(y) > 0 {
-		return bignumber.One
+func mulShiftRoundUp(z, x, y *uint256.Int, offset uint8) error {
+	if err := mulShiftRoundDown(z, x, y, offset); err != nil {
+		return err
 	}
-	return bignumber.ZeroBI
+	var v, mask uint256.Int
+	mask.SubUint64(mask.Lsh(big256.U1, uint(offset)), 1)
+	if !v.And(v.Mul(x, y), &mask).IsZero() {
+		z.AddUint64(z, 1)
+	}
+	return nil
 }
 
-func mulShiftRoundUp(x *big.Int, y *big.Int, offset uint8) (*big.Int, error) {
-	result, err := mulShiftRoundDown(x, y, offset)
-	if err != nil {
-		return nil, err
+// mulShiftRoundDown rejects a product over 256 bits: the pair's 512-bit path is not ported here.
+func mulShiftRoundDown(z, x, y *uint256.Int, offset uint8) error {
+	if _, overflow := z.MulOverflow(x, y); overflow {
+		return ErrMulShiftOverflow
 	}
-	v := new(big.Int).Mod(
-		new(big.Int).Mul(x, y),
-		new(big.Int).Lsh(bignumber.One, uint(offset)),
-	)
-	if v.Sign() != 0 {
-		result.Add(result, bignumber.One)
-	}
-	return result, nil
-}
-
-func mulShiftRoundDown(x *big.Int, y *big.Int, offset uint8) (*big.Int, error) {
-	prod0, prod1 := new(big.Int), new(big.Int)
-	getMulProds(x, y, prod0, prod1)
-	result := new(big.Int)
-	if prod0.Sign() != 0 {
-		result.Rsh(prod0, uint(offset))
-	}
-	if prod1.Sign() != 0 {
-		if prod1.Cmp(new(big.Int).Lsh(bignumber.One, uint(offset))) >= 0 {
-			return nil, ErrMulShiftOverflow
-		}
-		result.Add(
-			result,
-			new(big.Int).Lsh(prod1, uint(256-int(offset))),
-		)
-	}
-
-	return result, nil
-}
-
-func getMulProds(x *big.Int, y *big.Int, prod0, prod1 *big.Int) (*big.Int, *big.Int) {
-	mm := new(big.Int).Mod(new(big.Int).Mul(x, y), bignumber.MaxUint256)
-	prod0.Mul(x, y)
-	prod1.Sub(
-		new(big.Int).Sub(mm, prod0),
-		lt(mm, prod0),
-	)
-	return prod0, prod1
-}
-
-func lt(x *big.Int, y *big.Int) *big.Int {
-	if x.Cmp(y) < 0 {
-		return bignumber.One
-	}
-	return bignumber.ZeroBI
-}
-
-func bitwiseNotUint256(x *big.Int) *big.Int {
-	return new(big.Int).Xor(x, bignumber.MaxUint256)
+	z.Rsh(z, uint(offset))
+	return nil
 }

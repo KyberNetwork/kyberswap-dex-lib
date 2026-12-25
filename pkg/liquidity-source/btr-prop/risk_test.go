@@ -5,13 +5,14 @@ import (
 	"testing"
 	"time"
 
+	kabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
 // word packs a leg word. mark is in 1e18 WAD; its lane float keeps 25 bits.
-func word(obs, sigma, ttl uint64, mark uint64, halted, internal bool, depegCode uint64) *big.Int {
+func word(obs, sigma, ttl uint64, mark uint64, halted, internal bool, depegCode uint64) *uint256.Int {
 	m := new(big.Int).Lsh(new(big.Int).SetUint64(mark), 16)
 	e := uint(0)
 	if bl := m.BitLen(); bl > 25 {
@@ -31,14 +32,14 @@ func word(obs, sigma, ttl uint64, mark uint64, halted, internal bool, depegCode 
 		put(1, 232)
 	}
 	put(depegCode, 234)
-	return w
+	return uint256.MustFromBig(w)
 }
 
 const wad = 1_000_000_000_000_000_000
 
 // The live WMON leg word of 2026-11-15 (getLegMark on Monad) decodes to its feed fields.
 func TestDecodeMarkLiveWord(t *testing.T) {
-	w, _ := new(big.Int).SetString("627424820714972079307831745652209381336", 10)
+	w := uint256.MustFromDecimal("627424820714972079307831745652209381336")
 	l, ok := decodeMark(w)
 	require.True(t, ok)
 	require.Equal(t, uint64(1794759928), l.obs)
@@ -46,7 +47,7 @@ func TestDecodeMarkLiveWord(t *testing.T) {
 	require.Equal(t, uint64(180), l.ttl)
 	require.False(t, l.halted || l.internal)
 	require.Equal(t, "15426126662860800", l.mark.Dec())
-	_, ok = decodeMark(new(big.Int))
+	_, ok = decodeMark(new(uint256.Int))
 	require.False(t, ok, "an empty word is an unreadable leg")
 }
 
@@ -54,7 +55,7 @@ func TestTradableAt(t *testing.T) {
 	const obs, ttl = 1000, 60
 	for _, c := range []struct {
 		name     string
-		word     *big.Int
+		word     *uint256.Int
 		base     bool
 		at       uint64
 		tradable bool
@@ -81,12 +82,12 @@ func TestTradableAt(t *testing.T) {
 }
 
 func TestLiquidRoom(t *testing.T) {
-	a := func(minLiq int64) *rpcAsset { return &rpcAsset{MinLiquidity: big.NewInt(minLiq)} }
-	require.Equal(t, "90", liquidRoom(big.NewInt(100), a(10)).Dec())
-	require.True(t, liquidRoom(big.NewInt(10), a(10)).IsZero(), "liquid at the floor leaves no room")
-	require.True(t, liquidRoom(big.NewInt(5), a(10)).IsZero())
+	a := func(minLiq uint64) *rpcAsset { return &rpcAsset{MinLiquidity: uint256.NewInt(minLiq)} }
+	require.Equal(t, "90", liquidRoom(uint256.NewInt(100), a(10)).Dec())
+	require.True(t, liquidRoom(uint256.NewInt(10), a(10)).IsZero(), "liquid at the floor leaves no room")
+	require.True(t, liquidRoom(uint256.NewInt(5), a(10)).IsZero())
 	require.Nil(t, liquidRoom(nil, a(10)), "an unreadable liquid read is unknown, not zero")
-	require.Nil(t, liquidRoom(big.NewInt(5), nil))
+	require.Nil(t, liquidRoom(uint256.NewInt(5), nil))
 }
 
 func TestCutAbove(t *testing.T) {
@@ -144,10 +145,10 @@ func TestGuardRefine(t *testing.T) {
 // An INTERNAL (or any) leg whose mark confidence interval exceeds the limit is refused.
 func TestTradableAtConfidence(t *testing.T) {
 	w := word(1000, 100, 60, wad, false, true, 0)
-	w.Or(w, new(big.Int).Lsh(big.NewInt(1000), 91))
+	w.Or(w, new(uint256.Int).Lsh(uint256.NewInt(1000), 91))
 	l, _ := decodeMark(w)
 	require.True(t, l.tradableAt(1000))
-	w.Or(w, new(big.Int).Lsh(big.NewInt(1), 91)) // conf 1001
+	w.Or(w, new(uint256.Int).Lsh(uint256.NewInt(1), 91)) // conf 1001
 	l, _ = decodeMark(w)
 	require.Equal(t, uint64(1001), l.conf)
 	require.False(t, l.tradableAt(1000))
@@ -337,25 +338,25 @@ func TestStaleTermFormula(t *testing.T) {
 // getLegMark's three outputs, baseToken and getLiquidReserves must decode into the tracker's
 // targets, or every leg reads as unreadable and every pair is refused.
 func TestLegReadsUnpack(t *testing.T) {
-	w, _ := new(big.Int).SetString("627424820714972079307831745652209381336", 10)
-	raw, err := poolABI.Methods["getLegMark"].Outputs.Pack(w, true, big.NewInt(15426126662860800))
+	w := uint256.MustFromDecimal("627424820714972079307831745652209381336")
+	raw, err := kabi.PackArgs(poolABI.Methods["getLegMark"].Outputs, w, true, uint256.NewInt(15426126662860800))
 	require.NoError(t, err)
 	var lm rpcLegMark
-	require.NoError(t, poolABI.UnpackIntoInterface(&lm, "getLegMark", raw))
+	require.NoError(t, kabi.UnpackIntoInterface(&poolABI, &lm, "getLegMark", raw))
 	require.Zero(t, lm.Word.Cmp(w))
 	require.True(t, lm.Priced)
 
-	raw, err = poolABI.Methods["baseToken"].Outputs.Pack(common.HexToAddress(usdc))
+	raw, err = kabi.PackArgs(poolABI.Methods["baseToken"].Outputs, common.HexToAddress(usdc))
 	require.NoError(t, err)
 	var base common.Address
-	require.NoError(t, poolABI.UnpackIntoInterface(&base, "baseToken", raw))
+	require.NoError(t, kabi.UnpackIntoInterface(&poolABI, &base, "baseToken", raw))
 	require.Equal(t, common.HexToAddress(usdc), base)
 
-	raw, err = poolABI.Methods["getLiquidReserves"].Outputs.Pack(big.NewInt(7))
+	raw, err = kabi.PackArgs(poolABI.Methods["getLiquidReserves"].Outputs, uint256.NewInt(7))
 	require.NoError(t, err)
-	var liq *big.Int
-	require.NoError(t, poolABI.UnpackIntoInterface(&liq, "getLiquidReserves", raw))
-	require.Equal(t, int64(7), liq.Int64())
+	var liq *uint256.Int
+	require.NoError(t, kabi.UnpackIntoInterface(&poolABI, &liq, "getLiquidReserves", raw))
+	require.Equal(t, uint64(7), liq.Uint64())
 }
 
 // The haircut can never raise a quote: over extreme spreads, sigmas, ages and TTLs every refined

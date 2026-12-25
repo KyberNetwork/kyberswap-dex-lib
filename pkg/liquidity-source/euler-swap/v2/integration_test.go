@@ -17,6 +17,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/v2/hooks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestIntegration_V2_ComputeQuote(t *testing.T) {
@@ -58,7 +59,7 @@ func TestIntegration_V2_ComputeQuote(t *testing.T) {
 			// Such pools must fail quoting here and cannot be validated
 			// against computeQuote.
 			if _, gated := simulator.hook.(*hooks.WhitelistHook); gated {
-				_, simErr := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+				_, simErr := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  updatedPool.Tokens[0].Address,
 						Amount: bignumber.TenPowInt(6),
@@ -91,7 +92,7 @@ func TestIntegration_V2_ComputeQuote(t *testing.T) {
 					tokenOut := updatedPool.Tokens[j].Address
 
 					for _, amountIn := range amounts {
-						res, simErr := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+						res, simErr := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 							TokenAmountIn: pool.TokenAmount{
 								Token:  tokenIn,
 								Amount: amountIn,

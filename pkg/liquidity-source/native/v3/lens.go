@@ -22,7 +22,7 @@ func (t *PoolTracker) snapshot(ctx context.Context, address string, block *big.I
 	if err != nil {
 		return nil, err
 	}
-	s := lensSnapshot{block: p.Block, tick: p.Tick, liquidity: p.Liquidity, ticks: make([]Tick, len(p.Ticks))}
+	s := lensSnapshot{block: p.Block, tick: p.Tick, liquidity: p.Liquidity.ToBig(), ticks: make([]Tick, len(p.Ticks))}
 	for i, tk := range p.Ticks {
 		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}
 	}

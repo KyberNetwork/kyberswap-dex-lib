@@ -2,10 +2,8 @@ package stableng
 
 import (
 	"context"
-	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -70,13 +68,13 @@ func (t *PoolTracker) getNewPoolState(
 	defer func() { lg.Info("Finish updating state.") }()
 
 	var (
-		initialA, futureA, initialATime, futureATime, swapFee, adminFee, lpSupply, offpegFeeMultiplier *big.Int
+		initialA, futureA, initialATime, futureATime, swapFee, adminFee, lpSupply, offpegFeeMultiplier *uint256.Int
 
 		numTokens = len(p.Tokens)
 
-		balances = make([]*big.Int, numTokens)
+		balances = make([]*uint256.Int, numTokens)
 
-		storedRates [shared.MaxTokenCount]*big.Int
+		storedRates [shared.MaxTokenCount]*uint256.Int
 	)
 
 	var staticExtra StaticExtra
@@ -136,13 +134,13 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	var extra = Extra{
-		InitialA:            number.SetFromBig(initialA),
-		FutureA:             number.SetFromBig(futureA),
-		InitialATime:        initialATime.Int64(),
-		FutureATime:         futureATime.Int64(),
-		SwapFee:             number.SetFromBig(swapFee),
-		AdminFee:            number.SetFromBig(adminFee),
-		OffpegFeeMultiplier: number.SetFromBig(offpegFeeMultiplier),
+		InitialA:            initialA,
+		FutureA:             futureA,
+		InitialATime:        int64(initialATime.Uint64()),
+		FutureATime:         int64(futureATime.Uint64()),
+		SwapFee:             swapFee,
+		AdminFee:            adminFee,
+		OffpegFeeMultiplier: offpegFeeMultiplier,
 	}
 
 	if err := updateRateMultipliers(lg, &extra, numTokens, storedRates[:numTokens]); err != nil {
@@ -162,10 +160,16 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	var reserves = make(entity.PoolReserves, 0, len(balances)+1)
-	for i := range balances {
-		reserves = append(reserves, balances[i].String())
+	for _, b := range balances {
+		if b == nil {
+			return entity.Pool{}, ErrInvalidReserve
+		}
+		reserves = append(reserves, b.Dec())
 	}
-	reserves = append(reserves, lpSupply.String())
+	if lpSupply == nil {
+		return entity.Pool{}, ErrInvalidReserve
+	}
+	reserves = append(reserves, lpSupply.Dec())
 
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
@@ -174,7 +178,7 @@ func (t *PoolTracker) getNewPoolState(
 	return p, nil
 }
 
-func updateRateMultipliers(lg logger.Logger, extra *Extra, numTokens int, customRates []*big.Int) error {
+func updateRateMultipliers(lg logger.Logger, extra *Extra, numTokens int, customRates []*uint256.Int) error {
 	extra.RateMultipliers = make([]uint256.Int, numTokens)
 	lg.Debugf("pool use stored rate %v", customRates)
 
@@ -182,10 +186,7 @@ func updateRateMultipliers(lg logger.Logger, extra *Extra, numTokens int, custom
 		if customRates[i] == nil {
 			return ErrInvalidStoredRates
 		}
-		if overflow := extra.RateMultipliers[i].SetFromBig(customRates[i]); overflow {
-			lg.WithFields(logger.Fields{"storedRates": customRates}).Error("invalid stored rates")
-			return ErrInvalidStoredRates
-		}
+		extra.RateMultipliers[i].Set(customRates[i])
 	}
 	return nil
 }

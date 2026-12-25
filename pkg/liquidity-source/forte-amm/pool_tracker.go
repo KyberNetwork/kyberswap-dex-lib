@@ -2,7 +2,6 @@ package forteamm
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -30,12 +29,12 @@ func (t *PoolTracker) GetNewPoolState(
 	ctx context.Context, p entity.Pool, _ pool.GetNewPoolStateParams,
 ) (entity.Pool, error) {
 	var (
-		x      *big.Int
+		x      *uint256.Int
 		tbc    tbcResult
 		fees   feeInfoResult
 		paused bool
-		xBal   *big.Int
-		yBal   *big.Int
+		xBal   *uint256.Int
+		yBal   *uint256.Int
 	)
 	pAddr := common.HexToAddress(p.Address)
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
@@ -56,13 +55,13 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, ErrInvalidState
 	}
 	extraBytes, err := json.Marshal(Extra{
-		X:           uint256.MustFromBig(x),
-		B:           uint256.MustFromBig(tbc.B),
-		C:           uint256.MustFromBig(tbc.Cc),
-		BigC:        uint256.MustFromBig(tbc.BigC),
-		V:           uint256.MustFromBig(tbc.V),
-		XMin:        uint256.MustFromBig(tbc.XMin),
-		XMax:        uint256.MustFromBig(tbc.XMax),
+		X:           x,
+		B:           tbc.B,
+		C:           tbc.Cc,
+		BigC:        tbc.BigC,
+		V:           tbc.V,
+		XMin:        tbc.XMin,
+		XMax:        tbc.XMax,
 		LpFee:       fees.LpFee,
 		ProtocolFee: fees.ProtocolFee,
 		Paused:      paused,

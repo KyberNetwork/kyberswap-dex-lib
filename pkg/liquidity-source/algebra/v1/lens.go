@@ -7,6 +7,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
@@ -34,7 +35,7 @@ type lensSnapshot struct {
 	block       uint64
 	tickSpacing int
 	tick        int
-	liquidity   *big.Int
+	liquidity   *uint256.Int
 	ticks       []tickspkg.Tick
 }
 
@@ -122,7 +123,7 @@ func (t *PoolTracker) readLensPages(ctx context.Context, address string, block *
 	if err != nil {
 		return nil, err
 	}
-	s := lensSnapshot{block: p.Block, tickSpacing: int(p.TickSpacing.Int64()), tick: p.Tick, liquidity: p.Liquidity,
+	s := lensSnapshot{block: p.Block, tickSpacing: p.TickSpacing, tick: p.Tick, liquidity: p.Liquidity,
 		ticks: make([]tickspkg.Tick, len(p.Ticks))}
 	for i, tk := range p.Ticks {
 		s.ticks[i] = tickspkg.Tick{TickIdx: tk.Index, LiquidityGross: tk.LiquidityGross, LiquidityNet: tk.LiquidityNet}

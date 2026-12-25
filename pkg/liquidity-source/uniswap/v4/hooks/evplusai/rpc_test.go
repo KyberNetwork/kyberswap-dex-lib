@@ -13,6 +13,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -72,7 +74,7 @@ func compareQuote(t *testing.T, f fixture, q quoteCase) {
 			require.NoError(t, err)
 			require.Equal(t, q.Expected, result.TokenAmountOut.Amount.String(), q.Name)
 		} else {
-			result, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: output, Amount: amount}, TokenIn: input})
+			result, err := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: output, Amount: amount}, TokenIn: input})
 			require.NoError(t, err)
 			require.Equal(t, q.Expected, result.TokenAmountIn.Amount.String(), q.Name)
 		}
@@ -135,7 +137,7 @@ func TestRPCQuotes(t *testing.T) {
 	}
 	_, err = req.Aggregate()
 	require.NoError(t, err)
-	ext, err := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{Liquidity: liquidity, SqrtPriceX96: slot.SqrtPriceX96, Tick: slot.Tick, TickSpacing: 10, Ticks: ticks}})
+	ext, err := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{Liquidity: uint256.MustFromBig(liquidity), SqrtPriceX96: slot.SqrtPriceX96, Tick: lo.ToPtr(int(slot.Tick)), TickSpacing: 10, Ticks: ticks}})
 	require.NoError(t, err)
 	static, err := json.Marshal(uniswapv4.StaticExtra{IsNative: [2]bool{true, false}, Fee: 8388608, TickSpacing: 10, HooksAddress: HookAddress})
 	require.NoError(t, err)

@@ -16,7 +16,7 @@ import (
 
 // The router stores simulators through msgpack; the pool address in the meta must survive it.
 func TestFactoryAndSerialization(t *testing.T) {
-	factory := pool.Factory(boltprop.DexType)
+	factory := pool.FactoryPoolSim(boltprop.DexType)
 	require.NotNil(t, factory)
 	p := entity.Pool{
 		Address:  "bolt-prop_0x1111111111111111111111111111111111111111_0x2222222222222222222222222222222222222222",
@@ -31,16 +31,16 @@ func TestFactoryAndSerialization(t *testing.T) {
 	}
 	sim, err := factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	q := pool.CalcAmountOutParams{
+	q := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(150)},
 		TokenOut:      p.Tokens[1].Address,
 	}
 	want, err := testutil.QuoteOut(sim, q)
 	require.NoError(t, err)
 
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{p.Address: sim})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{p.Address: sim})
 	require.NoError(t, err)
-	restored, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	restored, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
 	got, err := testutil.QuoteOut(restored[p.Address], q)
 	require.NoError(t, err)

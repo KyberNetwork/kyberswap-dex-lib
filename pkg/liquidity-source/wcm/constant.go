@@ -1,9 +1,9 @@
 package wcm
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -19,19 +19,19 @@ var (
 		Base: defaultBaseGas,
 	}
 
-	Zero = bignumber.ZeroBI
-	One  = bignumber.One
-	Ten  = bignumber.Ten
+	Zero = big256.U0
+	One  = big256.U1
+	Ten  = big256.U10
 
-	FeeDivisor = big.NewInt(100000)
+	FeeDivisor = uint256.NewInt(100000)
 
-	PricePrecisionMultiplier = bignumber.TenPowInt(18)
+	PricePrecisionMultiplier = big256.TenPow(18)
 
-	Mask8   = big.NewInt(0xFF)
-	Mask16  = big.NewInt(0xFFFF)
-	Mask32  = big.NewInt(0xFFFFFFFF)
-	Mask64  = new(big.Int).SetUint64(^uint64(0))
-	Mask160 = new(big.Int).Sub(new(big.Int).Lsh(One, 160), One)
+	Mask8   = uint256.NewInt(0xFF)
+	Mask16  = uint256.NewInt(0xFFFF)
+	Mask32  = uint256.NewInt(0xFFFFFFFF)
+	Mask64  = uint256.NewInt(^uint64(0))
+	Mask160 = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(One, 160), 1)
 
 	VaultTokenIdShift          = 200
 	VaultErc20DecimalsShift    = 184

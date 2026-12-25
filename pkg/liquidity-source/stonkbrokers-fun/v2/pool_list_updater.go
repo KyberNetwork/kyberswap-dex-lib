@@ -2,10 +2,11 @@ package stonkbrokersfunv2
 
 import (
 	"context"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -49,11 +50,11 @@ type launchRaw struct {
 	Graduated          bool
 	Bonded             bool
 	Aborted            bool
-	LoadedSupply       *big.Int
-	VQuote             *big.Int
-	VToken             *big.Int
-	RealQuote          *big.Int
-	BuyCount           *big.Int
+	LoadedSupply       *uint256.Int
+	VQuote             *uint256.Int
+	VToken             *uint256.Int
+	RealQuote          *uint256.Int
+	BuyCount           *uint256.Int
 }
 
 // modesRaw mirrors StonkSafeLaunchpadV2.LaunchModes.
@@ -93,8 +94,8 @@ type padStatic struct {
 	twapPool       common.Address
 	twapWindowSecs uint32
 	ethUsdFeed     common.Address
-	bufferTaxBps   *big.Int
-	launchCount    *big.Int
+	bufferTaxBps   *uint256.Int
+	launchCount    *uint256.Int
 }
 
 func PoolAddress(pad string, launchID uint64) string {
@@ -177,7 +178,7 @@ func (l *PoolsListUpdater) fetchLaunches(
 
 	req := l.ethrpcClient.NewRequest().SetContext(ctx)
 	for i := range n {
-		id := new(big.Int).SetUint64(fromID + uint64(i))
+		id := uint256.NewInt(fromID + uint64(i))
 		req.AddCall(&ethrpc.Call{ABI: PadABI, Target: pad, Method: methodGetLaunch, Params: []any{id}}, []any{&launches[i]})
 		req.AddCall(&ethrpc.Call{ABI: PadABI, Target: pad, Method: methodModesOf, Params: []any{id}}, []any{&modes[i]})
 		req.AddCall(&ethrpc.Call{ABI: PadABI, Target: pad, Method: methodBufferSecsOf, Params: []any{id}}, []any{&bufferSecs[i]})
@@ -226,7 +227,7 @@ func (l *PoolsListUpdater) fetchLaunches(
 			PostTaxBps:        mr.PostTaxBps,
 			MaxBuyPpm:         mr.MaxBuyPpm,
 			GradMcapUsd8:      lr.GradMcapUsd8,
-			LoadedSupply:      lr.LoadedSupply.String(),
+			LoadedSupply:      lr.LoadedSupply.Dec(),
 			QuoteIsToken0:     ps.quoteIsToken0,
 		}
 		if (ps.quoteUsdFeed != common.Address{}) {

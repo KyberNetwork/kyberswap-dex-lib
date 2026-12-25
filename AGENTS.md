@@ -13,7 +13,7 @@ exchanges.
 │   ├── liquidity-source/       # New DEX integrations; prefer this for new work
 │   │   └── <dex>/              # constant/config/type, lister, tracker, simulator, ABI, tests
 │   ├── source/                 # Legacy integrations and shared pool/list/tracker interfaces
-│   │   └── pool/               # IPoolSimulator interfaces and simulator factory registry
+│   │   └── pool/               # IPoolSim interface and simulator factory registry
 │   ├── entity/                 # Persisted wire models such as entity.Pool
 │   ├── pooltypes/              # Aggregates DEX imports so init() registration runs
 │   ├── msgpack/                # Simulator serialization registration and generated bindings
@@ -35,7 +35,7 @@ pkg/liquidity-source/<dex>/
 ├── abi/                        # Minimal ABI JSON used by the package
 ├── pool_list_updater.go        # Pool discovery and metadata cursor handling
 ├── pool_tracker.go             # Full/event-driven state refresh into entity.Pool
-├── pool_simulator.go           # Pure in-memory pricing and UpdateBalance
+├── pool_simulator.go           # Pure in-memory pricing and UpdateState
 ├── math.go                     # On-chain math port when complex enough to isolate
 └── *_test.go                   # Math, simulator, tracker, lister, and verification tests
 ```
@@ -58,7 +58,7 @@ pkg/liquidity-source/<dex>/
 Name a new source `<protocol>-<family>`. Use that same string for the directory under
 `pkg/liquidity-source/`, for `DexType`, and for the `pkg/valueobject` exchange constant.
 
-- For protocols with multiple generations, prefer nested packages (brownfi/v2, brownfi/v3).
+- For protocols with multiple generations, prefer nested packages (unipool/v3, brownfi/v3).
 - Sources outside these families keep a plain name: `carbon`, `pendle`. Existing names stay.
 
 Suffixes:
@@ -92,7 +92,7 @@ Suffixes:
 - Batch independent reads via multicall when the chain and ABI support it.
 - Pin all multicalls to the same block when a refresh needs multiple multicalls to keep pool state consistent.
 - Store mutable state in `Extra`, immutable state in `StaticExtra`.
-- Track all pool state required by the simulator for `CalcAmountOut`, `CalcAmountIn`, and `UpdateBalance`, including every flag/check used by the on-chain swap path (e.g. paused, swapEnabled, caps/limits), so the simulator can reject swaps that would revert on-chain.
+- Track all pool state required by the simulator for `CalcAmtOut`, `CalcAmtIn`, and `UpdateState`, including every flag/check used by the on-chain swap path (e.g. paused, swapEnabled, caps/limits), so the simulator can reject swaps that would revert on-chain.
 - For a stateful on-chain DEX, propagate a valid refresh snapshot block to `entity.Pool.BlockNumber` and return it directly from `GetMetaInfo` with `json:"blockNumber"`.
 - Use the block from `Aggregate`, `TryBlockAndAggregate`, an existing `GetBlockNumber`, or established event-log state. Pin dependent reads to that block.
 - Do not change `Call`/`TryAggregate` merely to get a block number. Verify revert tolerance, `msg.sender`, overrides, pinning, and protocol behavior first; use pool-service/RPC fixtures and targeted tests when uncertain.
@@ -100,52 +100,52 @@ Suffixes:
 
 **Optional: batch RPC** — implement `IBatchRPCPoolTracker` (`pkg/source/pool/batch_rpc.go`) to enable cross-pool RPC batching by pool-service. `LazyNewPoolState` returns an `ILazyRequest` (call descriptors) and an `applyResult` closure (builds `entity.Pool` after results arrive). For sources already using the ethrpc library, use `LazyRequest.AddCall` which converts each `ethrpc.Call` into a raw `ethereum.CallMsg` so pool-service can dispatch via `go-ethereum`'s `BatchCallContext`; sources using other RPC patterns must populate `ILazyRequest` directly. In `applyResult`, validate required fields are non-nil — individual calls can revert independently — and return an error rather than producing corrupt state.
 
-### Pool Simulator - IPoolSimulator
+### Pool Simulator - IPoolSim
 
-- `CalcAmountOut` must be pure and must not mutate state on success or failure.
-- `UpdateBalance` must consume the `SwapInfo` returned by `CalcAmountOut`; never recompute swap results.
-- `CloneState()` must deep-copy every slice/map/pointer `UpdateBalance` writes by index or in place; shallow already covers value arrays and fields reassigned wholesale (copy-on-write).
+- `CalcAmtOut` must be pure and must not mutate state on success or failure.
+- `UpdateState` must consume the `SwapInfo` returned by `CalcAmtOut`; never recompute swap results.
+- `CloneState()` must deep-copy every slice/map/pointer `UpdateState` writes by index or in place; shallow already covers value arrays and fields reassigned wholesale (copy-on-write).
 - Repeated quoting and repeated state updates must behave deterministically.
 - Mirror on-chain integer math exactly to the wei.
 - Always perform overflow checks and ensure state and swap results do not share mutable integer pointers.
 - Successful quotes must return positive output amounts; zero-output swap should return an error.
 - If a swap does not consume the full input amount, the remaining amount must be returned.
 - Gas estimation should reflect the actual swap execution cost.
-- Use `uint256.Int`/`int256.Int` for all simulator math and pool state. New `big.Int` code there is not accepted: the router calls `CalcAmountOut` thousands of times per route, and `big.Int` is 100x+ slower with far more allocations. `big.Int` is fine only at the edges (ABI/RPC decoding in trackers); convert before storing. Reuse helpers in `pkg/util` (`big256`, `int256`, ...) instead of reimplementing.
+- Use `uint256.Int`/`int256.Int` for all simulator math and pool state. New `big.Int` code there is not accepted: the router calls `CalcAmtOut` thousands of times per route, and `big.Int` is 100x+ slower with far more allocations. `big.Int` is fine only at the edges (ABI/RPC decoding in trackers); convert before storing. Reuse helpers in `pkg/util` (`big256`, `int256`, ...) instead of reimplementing.
 
 **Optional capabilities**:
-- Implement `CalculateLimit()` and support `pool.SwapLimit` when the protocol has shared inventory/vault behavior.
+- Implement `CalcLimit()` and support `pool.SwapLimit` when the protocol has shared inventory/vault behavior.
 - Implement `SupportsNativeSwap()` when the protocol supports native token.
 
 **Required for PROP and ORDER BOOK sources**: every proprietary AMM (`-prop`, pmm/RFQ-style) and every order book (`-ob`, clob) source must honour `pool.FactoryParams.Opts.StaleCheck` (`pkg/source/pool/factory.go`) in its factory. When true, reject pools whose data is older than the source's max age; when false, never reject on age. Route finding sets it true, but the liquidity indexer runs with `StaleCheck=false`, so every stale gate (pool age, quote expiry, timestamp) must be skipped when it is false. Reference: `pkg/liquidity-source/kuru-ob/pool_simulator.go` (`lo.Ternary(params.Opts.StaleCheck, orderbook.MaxAge, math.MaxInt64)`).
 
-#### Exact-Out Quotes - CalcAmountIn
+#### Exact-Out Quotes - CalcAmtIn
 
-Implement `CalcAmountIn` (`pool.IPoolExactOutSimulator`) for every source. It must be the inverse
-of `CalcAmountOut`. Registering the simulator factory exposes it in `pool.CanCalcAmountIn` automatically.
+Implement `CalcAmtIn` (`pool.ICalcAmtIn`) for every source. It must be the inverse
+of `CalcAmtOut`. Registering the simulator factory exposes it in `pool.CanCalcAmountIn` automatically.
 
-- Given `TokenAmountOut`, return the minimal `TokenAmountIn` such that `CalcAmountOut` covers it, plus `Fee` and `Gas`. Exact-in fees and rounding apply; do not add an exact-out branch the chain does not have.
-- Keep it pure like `CalcAmountOut`: no state mutation on success or failure.
+- Given `TokenAmountOut`, return the minimal `TokenAmountIn` such that `CalcAmtOut` covers it, plus `Gas`. Exact-in fees and rounding apply; do not add an exact-out branch the chain does not have.
+- Keep it pure like `CalcAmtOut`: no state mutation on success or failure.
 - When liquidity or a limit caps the fill, return the unfilled part in `RemainingTokenAmountOut`; `nil` or zero means fully filled. Honour `Limit` when the pool uses swap limits.
 
 Every implementation must pass `testutil.TestCalcAmountIn`. Build a real `poolSim` from an
-`entity.Pool` fixture and call the helper, as in `pkg/liquidity-source/brownfi/v2/pool_simulator_test.go`:
+`entity.Pool` fixture and call the helper, as in `pkg/liquidity-source/brownfi/v3/pool_simulator_test.go`:
 
 ```go
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, poolSim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim})
 }
 ```
 
-The helper quotes every `CanSwapFrom` pair, derives amounts from `CalcAmountOut`, retries partial
+The helper quotes every `CanSwapFrom` pair, derives amounts from `CalcAmtOut`, retries partial
 fills, and asserts the round trip. Pass a smaller run count only for a slow simulator
-(`testutil.TestCalcAmountIn(t, poolSim, 16)`).
+(`testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim}, 16)`).
 
 ### Testing
 
 - Cover pricing, limits, and protocol constraints; port on-chain or documented math cases.
-- Pin exact-in values with `testutil.TestCalcAmountOut(t, poolSim, map[idxIn]map[idxOut]map[amtIn]expectedOut)`; an empty expected value means the call must error.
+- Pin exact-in values with `testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[idxIn]map[idxOut]map[amtIn]expectedOut)`; an empty expected value means the call must error.
 - Build test simulators from real `entity.Pool` fixtures. Keep fixtures small and current.
 
 #### Tombstone tests
@@ -218,7 +218,7 @@ Run against every changed `.go` file (diffed from `origin/main`, excluding delet
 
 This strips blank lines inside `import (...)` blocks, then runs `goimports -local` (using this module's path) to regroup/format imports on exactly the changed files — not the whole tree.
 
-If any changed file adds/removes a registered `IPoolSimulator` (new `DexType`, new pool type), also regenerate serialization bindings:
+If any changed file adds/removes a registered `IPoolSim` (new `DexType`, new pool type), also regenerate serialization bindings:
 
 ```sh
 go generate ./pkg/msgpack/...

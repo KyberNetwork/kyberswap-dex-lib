@@ -59,8 +59,8 @@ func refMinAmountIn(prog []Instruction, balIn, balOut, target *big.Int, inLt boo
 	return hi, failed, true
 }
 
-func inParams(s *PoolSimulator, in int, target *uint256.Int, limit pool.SwapLimitBig) pool.CalcAmountInParams {
-	return pool.CalcAmountInParams{
+func inParams(s *PoolSimulator, in int, target *uint256.Int, limit pool.SwapLimit) amountInParams {
+	return amountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: s.Info.Tokens[1-in], Amount: target.ToBig()},
 		TokenIn:        s.Info.Tokens[in], Limit: limit,
 	}
@@ -69,7 +69,7 @@ func inParams(s *PoolSimulator, in int, target *uint256.Int, limit pool.SwapLimi
 // verifyAmountIn runs CalcAmountIn and checks everything the contract says, against CalcAmountOut and against
 // the independent oracle: the result is the smallest amountIn, its quote is the CalcAmountOut quote of it,
 // nothing is mutated, and an error is only returned where the exact-in direction has no answer either.
-func verifyAmountIn(t testing.TB, s *PoolSimulator, in int, target *uint256.Int, limit pool.SwapLimitBig) (*pool.CalcAmountInResult, error) {
+func verifyAmountIn(t testing.TB, s *PoolSimulator, in int, target *uint256.Int, limit pool.SwapLimit) (*testutil.CalcAmountInResult, error) {
 	t.Helper()
 	before := snapOf(s)
 	res, err := s.CalcAmountIn(inParams(s, in, target, limit))
@@ -80,7 +80,7 @@ func verifyAmountIn(t testing.TB, s *PoolSimulator, in int, target *uint256.Int,
 
 	inLt := (in == 0) == s.token0Lt
 	want, viaError, found := refMinAmountIn(s.program, s.State.Raw[in].ToBig(), s.State.Raw[1-in].ToBig(), target.ToBig(), inLt)
-	var wantQuote *pool.CalcAmountOutResult
+	var wantQuote *testutil.CalcAmountOutResult
 	var wantErr error
 	if found && !viaError {
 		var w uint256.Int
@@ -218,7 +218,7 @@ func TestCalcAmountInTestutil(t *testing.T) {
 				if launch {
 					o.app = testLaunch
 				}
-				testutil.TestCalcAmountIn(t, newSim(t, o))
+				testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: newSim(t, o)})
 			})
 		}
 	}
@@ -372,17 +372,17 @@ func TestCalcAmountInInvalidInput(t *testing.T) {
 	t0, t1 := s.Info.Tokens[0], s.Info.Tokens[1]
 	huge := new(big.Int).Lsh(big.NewInt(1), 256)
 	for name, tc := range map[string]struct {
-		p    pool.CalcAmountInParams
+		p    amountInParams
 		want error
 	}{
-		"unknown token in":     {pool.CalcAmountInParams{TokenIn: "0xdead", TokenAmountOut: pool.TokenAmount{Token: t1, Amount: big.NewInt(1)}}, ErrInvalidToken},
-		"unknown token out":    {pool.CalcAmountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: "0xdead", Amount: big.NewInt(1)}}, ErrInvalidToken},
-		"empty token in":       {pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: t1, Amount: big.NewInt(1)}}, ErrInvalidToken},
-		"same token":           {pool.CalcAmountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t0, Amount: big.NewInt(1)}}, ErrInvalidToken},
-		"nil amount":           {pool.CalcAmountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1}}, ErrInvalidAmountOut},
-		"zero amount":          {pool.CalcAmountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1, Amount: big.NewInt(0)}}, ErrInvalidAmountOut},
-		"negative amount":      {pool.CalcAmountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1, Amount: big.NewInt(-5)}}, ErrInvalidAmountOut},
-		"amount above 2^256-1": {pool.CalcAmountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1, Amount: huge}}, ErrInvalidAmountOut},
+		"unknown token in":     {amountInParams{TokenIn: "0xdead", TokenAmountOut: pool.TokenAmount{Token: t1, Amount: big.NewInt(1)}}, ErrInvalidToken},
+		"unknown token out":    {amountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: "0xdead", Amount: big.NewInt(1)}}, ErrInvalidToken},
+		"empty token in":       {amountInParams{TokenAmountOut: pool.TokenAmount{Token: t1, Amount: big.NewInt(1)}}, ErrInvalidToken},
+		"same token":           {amountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t0, Amount: big.NewInt(1)}}, ErrInvalidToken},
+		"nil amount":           {amountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1}}, ErrInvalidAmountOut},
+		"zero amount":          {amountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1, Amount: big.NewInt(0)}}, ErrInvalidAmountOut},
+		"negative amount":      {amountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1, Amount: big.NewInt(-5)}}, ErrInvalidAmountOut},
+		"amount above 2^256-1": {amountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1, Amount: huge}}, ErrInvalidAmountOut},
 	} {
 		before := snapOf(s)
 		res, err := s.CalcAmountIn(tc.p)
@@ -391,7 +391,7 @@ func TestCalcAmountInInvalidInput(t *testing.T) {
 		require.Equal(t, before, snapOf(s), name)
 	}
 	// 2^256-1 is a valid uint256 and simply exceeds the strategy balance.
-	_, err := s.CalcAmountIn(pool.CalcAmountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1, Amount: new(big.Int).Sub(huge, big.NewInt(1))}})
+	_, err := s.CalcAmountIn(amountInParams{TokenIn: t0, TokenAmountOut: pool.TokenAmount{Token: t1, Amount: new(big.Int).Sub(huge, big.NewInt(1))}})
 	require.ErrorIs(t, err, ErrInsufficientRaw)
 }
 
@@ -520,12 +520,12 @@ func TestCalcAmountInCaps(t *testing.T) {
 	// Wallet, shared limit: the key replaces the snapshot; a missing key and a negative one hold nothing.
 	s := newSim(t, poolOpts{program: program, raw: raw})
 	key := s.limitKeys[1]
-	inv := func(v *big.Int) pool.SwapLimitBig {
+	inv := func(v *big.Int) pool.SwapLimit {
 		m := map[string]*big.Int{}
 		if v != nil {
 			m[key] = v
 		}
-		return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(m)))
+		return swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(m))
 	}
 	huge := new(big.Int).Lsh(big.NewInt(1), 300)
 	for name, tc := range map[string]struct {
@@ -555,7 +555,7 @@ func TestCalcAmountInCaps(t *testing.T) {
 	own := newSim(t, poolOpts{program: program, raw: raw, wallet: [2]*uint256.Int{nil, new(uint256.Int).SubUint64(x, 1)}})
 	_, err = own.CalcAmountIn(inParams(own, 0, x, nil))
 	require.ErrorIs(t, err, ErrInsufficientWallet)
-	_, err = own.CalcAmountIn(inParams(own, 0, x, pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{own.limitKeys[1]: e18(1000).ToBig()})))))
+	_, err = own.CalcAmountIn(inParams(own, 0, x, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{own.limitKeys[1]: e18(1000).ToBig()}))))
 	require.NoError(t, err)
 
 	// The smallest amountIn can pay out more than the target: the cap binds on what it pays, not on the
@@ -614,8 +614,8 @@ func TestCalcAmountInProtocolFee(t *testing.T) {
 
 	// Wallet short of the fee through the shared limit: the tokenIn key decides the fee, the tokenOut key the cap.
 	s := newSim(t, poolOpts{program: feeProgram})
-	inv := func(in, out *big.Int) pool.SwapLimitBig {
-		return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s.limitKeys[0]: in, s.limitKeys[1]: out})))
+	inv := func(in, out *big.Int) pool.SwapLimit {
+		return swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s.limitKeys[0]: in, s.limitKeys[1]: out}))
 	}
 	res, err = verifyAmountIn(t, s, 0, target, inv(big.NewInt(0), e18(1000).ToBig()))
 	require.NoError(t, err)
@@ -921,7 +921,7 @@ func TestCalcAmountInUpdateBalance(t *testing.T) {
 				o.app = testLaunch
 			}
 			byIn, byOut := newSim(t, o), newSim(t, o)
-			invA := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{byIn.limitKeys[0]: e18(900).ToBig(), byIn.limitKeys[1]: e18(900).ToBig()})))
+			invA := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{byIn.limitKeys[0]: e18(900).ToBig(), byIn.limitKeys[1]: e18(900).ToBig()}))
 			invB := invA.Clone()
 			for hop, step := range []struct {
 				in     int
@@ -934,11 +934,11 @@ func TestCalcAmountInUpdateBalance(t *testing.T) {
 				resOut, err := quoteOut(byOut, step.in, amountIn, invB)
 				require.NoError(t, err)
 				require.Equal(t, resOut.SwapInfo, resIn.SwapInfo)
-				byIn.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
+				byIn.UpdateBalance(updateParams{TokenAmountIn: *resIn.TokenAmountIn,
 					TokenAmountOut: pool.TokenAmount{Token: byIn.Info.Tokens[1-step.in], Amount: resOut.TokenAmountOut.Amount},
-					Fee:            *resIn.Fee, SwapInfo: resIn.SwapInfo, SwapLimitBig: invA})
-				byOut.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: byOut.Info.Tokens[step.in], Amount: amountIn.ToBig()},
-					TokenAmountOut: *resOut.TokenAmountOut, Fee: *resOut.Fee, SwapInfo: resOut.SwapInfo, SwapLimitBig: invB})
+					Fee:            *resIn.Fee, SwapInfo: resIn.SwapInfo, SwapLimit: invA})
+				byOut.UpdateBalance(updateParams{TokenAmountIn: pool.TokenAmount{Token: byOut.Info.Tokens[step.in], Amount: amountIn.ToBig()},
+					TokenAmountOut: *resOut.TokenAmountOut, Fee: *resOut.Fee, SwapInfo: resOut.SwapInfo, SwapLimit: invB})
 				require.Equal(t, snapOf(byOut), snapOf(byIn), "%s hop %d", ls.name, hop)
 				for _, k := range byIn.limitKeys {
 					require.Equal(t, invB.GetLimit(k), invA.GetLimit(k), "%s hop %d limit", ls.name, hop)
@@ -980,7 +980,7 @@ func TestCalcAmountInRegistered(t *testing.T) {
 	t.Parallel()
 	_, ok := pool.CanCalcAmountIn[DexType]
 	require.True(t, ok)
-	var _ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
+	var _ pool.ICalcAmtIn = (*PoolSimulator)(nil)
 }
 
 // ---- fuzz --------------------------------------------------------------------------------------------

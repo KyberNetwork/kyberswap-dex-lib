@@ -1,8 +1,6 @@
 package forteamm
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -21,7 +19,7 @@ type Extra struct {
 	Paused      bool         `json:"paused"`
 }
 
-// SwapInfo carries the curve state after the swap, so UpdateBalance never recomputes it.
+// SwapInfo carries the curve state after the swap, so UpdateState never recomputes it.
 type SwapInfo struct {
 	X *uint256.Int `json:"x"`
 	B *uint256.Int `json:"b"`
@@ -33,13 +31,13 @@ type PoolMeta struct {
 }
 
 type tbcResult struct {
-	B    *big.Int
-	Cc   *big.Int
-	BigC *big.Int
-	XMin *big.Int
-	XMax *big.Int
-	V    *big.Int
-	Zn   *big.Int
+	B    *uint256.Int
+	Cc   *uint256.Int
+	BigC *uint256.Int
+	XMin *uint256.Int
+	XMax *uint256.Int
+	V    *uint256.Int
+	Zn   *uint256.Int
 }
 
 type feeInfoResult struct {
@@ -47,5 +45,5 @@ type feeInfoResult struct {
 	ProtocolFee uint16
 	Collector   common.Address
 	Proposed    common.Address
-	Collected   *big.Int
+	Collected   *uint256.Int
 }

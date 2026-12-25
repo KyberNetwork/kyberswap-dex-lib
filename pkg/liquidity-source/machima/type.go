@@ -1,8 +1,6 @@
 package machima
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
@@ -15,9 +13,7 @@ import (
 //
 // The UniV3 half is the embedded uniswapv3.Extra verbatim rather than a re-declaration, because
 // the delegated UniV3 tracker reads this same Extra back (FetchPoolTicks unmarshals it into a
-// uniswapv3.Extra). Re-declaring the fields with uint256/int256 broke exactly that: uint256
-// marshals to a *quoted* decimal string and math/big refuses to unmarshal one. Embedding keeps the
-// shared half byte-identical in both directions.
+// uniswapv3.Extra). Embedding keeps the shared half identical in both directions.
 type Extra struct {
 	uniswapv3.Extra
 	ProtocolState
@@ -41,7 +37,7 @@ type ProtocolState struct {
 
 	// XmaSellSqrtPriceLimit is the launch-tick price floor the Machima swap adapter passes to the
 	// pool as sqrtPriceLimitX96 when XMA is the token being sold. Nil means no floor.
-	XmaSellSqrtPriceLimit *big.Int `json:"xmaSellSqrtPriceLimit,omitempty"`
+	XmaSellSqrtPriceLimit *uint256.Int `json:"xmaSellSqrtPriceLimit,omitempty"`
 }
 
 // StaticExtra holds immutable pool metadata written once at discovery time, by either
@@ -110,7 +106,7 @@ type PoolMeta struct {
 // re-scans from zero and the failure-retry rewind (bootstrap rewinds to the earliest pool that
 // failed) is ignored.
 type Metadata struct {
-	LastCreatedAtTimestamp *big.Int `json:"lastCreatedAtTimestamp"`
+	LastCreatedAtTimestamp *uint256.Int `json:"lastCreatedAtTimestamp"`
 }
 
 // SubgraphPool matches the Machima subgraph Pool entity. Token symbol and decimals are

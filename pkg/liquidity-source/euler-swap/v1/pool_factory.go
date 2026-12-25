@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -47,7 +49,7 @@ func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
 	var deployed struct {
 		Pool common.Address `abi:"pool"`
 	}
-	if err := factoryABI.UnpackIntoInterface(&deployed, "PoolDeployed", event.Data); err != nil {
+	if err := ethabi.UnpackIntoInterface(&factoryABI, &deployed, "PoolDeployed", event.Data); err != nil {
 		return nil, err
 	}
 

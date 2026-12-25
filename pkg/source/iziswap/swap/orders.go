@@ -1,27 +1,18 @@
 package swap
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/int256"
 	"github.com/holiman/uint256"
 )
 
-type LiquidityPoint struct {
-	LiqudityDelta *big.Int
-	Point         int
-}
+type LiquidityPoint = LiquidityPointU256
 
 type LiquidityPointU256 struct {
 	LiqudityDelta *int256.Int
 	Point         int
 }
 
-type LimitOrderPoint struct {
-	SellingX *big.Int
-	SellingY *big.Int
-	Point    int
-}
+type LimitOrderPoint = LimitOrderPointU256
 
 type LimitOrderPointU256 struct {
 	SellingX *uint256.Int

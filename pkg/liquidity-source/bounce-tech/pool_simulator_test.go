@@ -2,6 +2,7 @@ package bouncetech
 
 import (
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -120,7 +122,7 @@ func TestCloneStateIsIPoolSim(t *testing.T) {
 // TestCloneStateDeepCopies checks that UpdateState on the clone leaves the original reserves unchanged.
 func TestCloneStateDeepCopies(t *testing.T) {
 	s := newBounceTechTestSimulator(t, "1000000000")
-	origReserves := s.GetReserves()
+	origReserves := slices.Clone(s.GetReserves())
 
 	clone := s.CloneState().(*PoolSimulator)
 	clone.UpdateState(pool.UpdateStateParams{
@@ -133,7 +135,7 @@ func TestCloneStateDeepCopies(t *testing.T) {
 }
 
 // TestCalcAmountInCoversCalcAmtOut checks CalcAmountIn's amountIn yields at least the requested amountOut when
-// quoted forward. testutil.TestCalcAmountIn cannot run here: it takes IPoolSimulator, which this type no longer has.
+// quoted forward.
 func TestCalcAmountInCoversCalcAmtOut(t *testing.T) {
 	s := newBounceTechTestSimulator(t, "1000000000", "0")
 
@@ -141,7 +143,7 @@ func TestCalcAmountInCoversCalcAmtOut(t *testing.T) {
 		{testUSDC, testLT, "10000000000000000000"},
 		{testLT, testUSDC, "97000000"},
 	} {
-		in, err := s.CalcAmountIn(pool.CalcAmountInParams{
+		in, err := testutil.CalcAmountInNative(s, testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: tc.tokenOut, Amount: mustBig(tc.amountOut)},
 			TokenIn:        tc.tokenIn,
 		})
@@ -163,7 +165,7 @@ func TestCalcAmountInCoversCalcAmtOut(t *testing.T) {
 func TestCalcAmountInRedeemOnFixturePoolHitsInsufficientBalance(t *testing.T) {
 	s := newBounceTechFixtureSimulator(t)
 
-	_, err := s.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := testutil.CalcAmountInNative(s, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testFixtureUSDC, Amount: mustBig("10000000")},
 		TokenIn:        testFixtureLT,
 	})
@@ -173,7 +175,7 @@ func TestCalcAmountInRedeemOnFixturePoolHitsInsufficientBalance(t *testing.T) {
 func TestCalcAmountInMintRejectsBelowMinTransactionSize(t *testing.T) {
 	s := newBounceTechFixtureSimulator(t)
 
-	_, err := s.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := testutil.CalcAmountInNative(s, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testFixtureLT, Amount: big.NewInt(1)},
 		TokenIn:        testFixtureUSDC,
 	})

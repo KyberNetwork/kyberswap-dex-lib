@@ -2,7 +2,6 @@ package gyro3clp
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -10,7 +9,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/gyroscope/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
@@ -22,13 +20,12 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused            bool
 	scalingFactors    []*uint256.Int
 	swapFeePercentage *uint256.Int
 	root3Alpha        *uint256.Int
-	poolTokenInfos    []PoolTokenInfo
 
 	vault  string
 	poolID string
@@ -43,9 +40,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	var (
 		extra       Extra
 		staticExtra StaticExtra
-
-		tokens   = make([]string, len(entityPool.Tokens))
-		reserves = make([]*big.Int, len(entityPool.Tokens))
 	)
 
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
@@ -56,27 +50,17 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	for idx := 0; idx < len(entityPool.Tokens); idx++ {
-		tokens[idx] = entityPool.Tokens[idx].Address
-		reserves[idx] = bignumber.NewBig10(entityPool.Reserves[idx])
-	}
-
-	poolInfo := pool.PoolInfo{
-		Address:     entityPool.Address,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info:              poolInfo,
+		Sim:               sim,
 		paused:            extra.Paused,
 		scalingFactors:    staticExtra.ScalingFactors,
 		swapFeePercentage: extra.SwapFeePercentage,
 		root3Alpha:        staticExtra.Root3Alpha,
-		poolTokenInfos:    extra.PoolTokenInfos,
 		vault:             staticExtra.Vault,
 		poolID:            staticExtra.PoolID,
 		poolType:          staticExtra.PoolType,
@@ -84,7 +68,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.paused {
 		return nil, ErrPoolPaused
 	}
@@ -96,30 +80,17 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	scalingFactorTokenIn, scalingFactorTokenOut := s.scalingFactors[indexIn], s.scalingFactors[indexOut]
 
-	balanceTokenIn, overflow := uint256.FromBig(s.Info.Reserves[indexIn])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	balanceTokenOut, overflow := uint256.FromBig(s.Info.Reserves[indexOut])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	balanceTokenIn, err := s._upscale(balanceTokenIn, scalingFactorTokenIn)
+	balanceTokenIn, err := s._upscale(&s.Info.Reserves[indexIn], scalingFactorTokenIn)
 	if err != nil {
 		return nil, ErrInvalidReserve
 	}
 
-	balanceTokenOut, err = s._upscale(balanceTokenOut, scalingFactorTokenOut)
+	balanceTokenOut, err := s._upscale(&s.Info.Reserves[indexOut], scalingFactorTokenOut)
 	if err != nil {
 		return nil, ErrInvalidReserve
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &params.TokenAmountIn.Amount
 
 	feeAmount, err := math.GyroFixedPoint.MulUp(amountIn, s.swapFeePercentage)
 	if err != nil {
@@ -155,9 +126,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: feeAmount.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *amountOut},
 		Gas:            defaultGas.Swap,
 	}, nil
 }
@@ -172,7 +142,8 @@ func (s *PoolSimulator) _calculateVirtualOffset(indexIn, indexOut int, balanceTo
 		return nil, err
 	}
 
-	balances[2], err = s._getScaledTokenBalance(indexToken3, scalingFactor3)
+	// Info.Reserves is the vault balance (cash + managed), and UpdateState moves it
+	balances[2], err = s._upscale(&s.Info.Reserves[indexToken3], scalingFactor3)
 	if err != nil {
 		return nil, err
 	}
@@ -187,20 +158,6 @@ func (s *PoolSimulator) _calculateVirtualOffset_2(balances []*uint256.Int) (*uin
 	}
 
 	return math.GyroFixedPoint.MulDown(invariant, s.root3Alpha)
-}
-
-func (s *PoolSimulator) _getScaledTokenBalance(idx int, scalingFactor *uint256.Int) (*uint256.Int, error) {
-	balance := new(uint256.Int).Add(
-		s.poolTokenInfos[idx].Cash,
-		s.poolTokenInfos[idx].Managed,
-	)
-
-	balance, err := math.GyroFixedPoint.MulDown(balance, scalingFactor)
-	if err != nil {
-		return nil, err
-	}
-
-	return balance, nil
 }
 
 func (s *PoolSimulator) _getThirdToken(indexIn, indexOut int) (int, *uint256.Int, error) {
@@ -234,20 +191,18 @@ func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {
 	return s.vault
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	for idx, token := range s.Info.Tokens {
 		if token == params.TokenAmountIn.Token {
-			s.Info.Reserves[idx] = new(big.Int).Add(
-				s.Info.Reserves[idx],
-				params.TokenAmountIn.Amount,
-			)
+			s.Info.Reserves[idx].Add(&s.Info.Reserves[idx], &params.TokenAmountIn.Amount)
 		}
 
 		if token == params.TokenAmountOut.Token {
-			s.Info.Reserves[idx] = new(big.Int).Sub(
-				s.Info.Reserves[idx],
-				params.TokenAmountOut.Amount,
-			)
+			// amountOut is below the reserve: the pool math rejects anything larger
+			s.Info.Reserves[idx].Sub(&s.Info.Reserves[idx], &params.TokenAmountOut.Amount)
 		}
 	}
 }
+
+// CloneState returns nil: cloning is not supported.
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }

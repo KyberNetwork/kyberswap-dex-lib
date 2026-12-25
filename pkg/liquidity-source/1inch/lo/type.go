@@ -1,8 +1,6 @@
 package lo1inch
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -94,11 +92,11 @@ type FilledOrderInfo struct {
 	// Some extra fields compared to Order
 
 	// FilledMakingAmount is the amount of maker asset that has been filled
-	// But keep in mind that this is just the amount that has been filled after ONE CalcAmountOut call, not the total amount that has been filled in this order
+	// But keep in mind that this is just the amount that has been filled after ONE CalcAmtOut call, not the total amount that has been filled in this order
 	FilledMakingAmount *uint256.Int `json:"filledMakingAmount"`
 
 	// FilledTakingAmount is the amount of taker asset that has been filled
-	// But keep in mind that this is just the amount that has been filled after ONE CalcAmountOut call, not the total amount that has been filled in this order
+	// But keep in mind that this is just the amount that has been filled after ONE CalcAmtOut call, not the total amount that has been filled in this order
 	FilledTakingAmount *uint256.Int `json:"filledTakingAmount"`
 
 	IsBackup bool `json:"isBackup"`
@@ -118,32 +116,34 @@ func (o *Order) GetTakerAsset() string {
 	return o.TakerAsset
 }
 
-func (o *Order) GetMakingAmount() *big.Int {
-	return o.MakingAmount.ToBig()
+// The amount accessors serve order sorting and filtering in services outside this library. The getters return the
+// order's own integers: do not change them.
+func (o *Order) GetMakingAmount() *uint256.Int {
+	return o.MakingAmount
 }
 
-func (o *Order) GetTakingAmount() *big.Int {
-	return o.TakingAmount.ToBig()
+func (o *Order) GetTakingAmount() *uint256.Int {
+	return o.TakingAmount
 }
 
-func (o *Order) GetAvailableMakingAmount() *big.Int {
-	return o.RemainingMakerAmount.ToBig()
+func (o *Order) GetAvailableMakingAmount() *uint256.Int {
+	return o.RemainingMakerAmount
 }
 
-func (o *Order) SetAvailableMakingAmount(amount *big.Int) {
-	o.RemainingMakerAmount = uint256.MustFromBig(amount)
+func (o *Order) SetAvailableMakingAmount(amount *uint256.Int) {
+	o.RemainingMakerAmount = amount
 }
 
-func (o *Order) GetRemainingTakingAmount() *big.Int {
-	return o.RemainingTakerAmount.ToBig()
+func (o *Order) GetRemainingTakingAmount() *uint256.Int {
+	return o.RemainingTakerAmount
 }
 
-func (o *Order) SetRemainingTakingAmount(amount *big.Int) {
-	o.RemainingTakerAmount = uint256.MustFromBig(amount)
+func (o *Order) SetRemainingTakingAmount(amount *uint256.Int) {
+	o.RemainingTakerAmount = amount
 }
 
-func (o *Order) GetFilledMakingAmount() *big.Int {
-	return big.NewInt(0)
+func (o *Order) GetFilledMakingAmount() *uint256.Int {
+	return new(uint256.Int)
 }
 
 func (o *Order) GetRateWithGasFee() float64 {
@@ -185,12 +185,7 @@ func (o *Order) CalcTakingAmount(
 		return takingAmount, nil
 	}
 
-	return uint256.MustFromBig(
-		o.FeeTakerExtension.GetTakingAmount(
-			taker,
-			takingAmount.ToBig(),
-		),
-	), nil
+	return o.FeeTakerExtension.GetTakingAmount(taker, takingAmount), nil
 }
 
 func (o *Order) CalcMakingAmount(
@@ -217,12 +212,7 @@ func (o *Order) CalcMakingAmount(
 		return makingAmount, nil
 	}
 
-	return uint256.MustFromBig(
-		o.FeeTakerExtension.GetMakingAmount(
-			taker,
-			makingAmount.ToBig(),
-		),
-	), nil
+	return o.FeeTakerExtension.GetMakingAmount(taker, makingAmount), nil
 }
 
 func (o *Order) GetOrderHash() string {
@@ -233,12 +223,12 @@ func (o *Order) GetMaker() string {
 	return o.Maker
 }
 
-func (o *Order) SetRemainingMakerAmount(rpcValue *big.Int) {
-	o.RemainingMakerAmount = uint256.MustFromBig(lo.CoalesceOrEmpty(rpcValue, o.MakingAmount.ToBig()))
+func (o *Order) SetRemainingMakerAmount(rpcValue *uint256.Int) {
+	o.RemainingMakerAmount = lo.CoalesceOrEmpty(rpcValue, o.MakingAmount)
 }
 
-func (o *Order) SetMakerBalance(rpcValue *big.Int) {
-	o.MakerBalance = uint256.MustFromBig(lo.CoalesceOrEmpty(rpcValue, big.NewInt(0)))
+func (o *Order) SetMakerBalance(rpcValue *uint256.Int) {
+	o.MakerBalance = lo.CoalesceOrEmpty(rpcValue)
 }
 
 func (o *Order) IsValid() bool {

@@ -3,7 +3,6 @@ package dexT1
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"time"
 
@@ -14,18 +13,19 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	StaticExtra
+
+	SwapFee uint256.Int // 1e6 base
 
 	CollateralReserves CollateralReserves
 	DebtReserves       DebtReserves
 	DexLimits          DexLimits
-	CenterPrice        *big.Int
+	CenterPrice        *uint256.Int
 	ChainState         *ChainState
 	view               *chainView
 
@@ -35,7 +35,7 @@ type PoolSimulator struct {
 	SyncTimestamp            int64
 	IsSwapAndArbitragePaused bool
 
-	// deriveErr fails the simulator closed once UpdateBalance cannot derive reserves from the evolved
+	// deriveErr fails the simulator closed once UpdateState cannot derive reserves from the evolved
 	// ChainState (e.g. a swap paid back all debt of an enabled-debt token, so the resolver view divides
 	// by zero). Every later quote errors instead of mixing post-swap balances with pre-swap reserves.
 	deriveErr error
@@ -54,20 +54,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	fee := big.NewInt(int64(entityPool.SwapFee * FeePercentPrecision))
+	base, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	sim := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-			SwapFee:     fee,
-		},
+		Sim:                      base,
 		CollateralReserves:       extra.CollateralReserves,
 		DebtReserves:             extra.DebtReserves,
 		DexLimits:                extra.DexLimits,
@@ -79,11 +72,12 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		IsSwapAndArbitragePaused: extra.IsSwapAndArbitragePaused,
 		SyncTimestamp:            entityPool.Timestamp,
 	}
+	sim.SwapFee.SetUint64(uint64(int64(entityPool.SwapFee * FeePercentPrecision)))
 	sim.view = buildChainView(sim.ChainState)
 	return sim, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	cloned.ChainState = s.ChainState.clone()
@@ -96,7 +90,7 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.deriveErr != nil {
 		return nil, s.deriveErr
 	}
@@ -104,7 +98,7 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrSwapAndArbitragePaused
 	}
 
-	if param.TokenAmountIn.Amount.Sign() <= 0 {
+	if param.TokenAmountIn.Amount.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -128,34 +122,21 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	centerPrice := s.CenterPrice
 
 	b := &calcAmountOutBacking{}
-	amountOut, err := swapInChain(swap0To1, param.TokenAmountIn.Amount, &collateralReserves, &debtReserves,
+	var err error
+	b.out.Amount, err = swapInChain(swap0To1, &param.TokenAmountIn.Amount, &collateralReserves, &debtReserves,
 		&dexLimits, int64(tokenInDecimals), int64(tokenOutDecimals), centerPrice, syncTimestamp,
-		feeFactor, revenueCut, &chainState, s.view)
+		&feeFactor, revenueCut, &chainState, s.view)
 	if err != nil {
 		return nil, err
 	}
-	big256.ToBigBacked(&b.outBI, &b.outWords, &amountOut)
 
-	if err := s.validateAmountOut(swap0To1, &b.outBI); err != nil {
+	if err := s.validateAmountOut(swap0To1, &b.out.Amount); err != nil {
 		return nil, err
 	}
 
-	// fee reported on the input token: the per-leg (1-fee) reduction, summed in adjusted input units.
-	// Inputs are bounded by swapInChain's checks (amountIn <= 2^128, 0 <= feeFactor <= 1e6), so the
-	// product fits 256 bits and plain Mul/Div mirrors the checked Solidity math.
-	var amtInU, feeFactorU, feeU uint256.Int
-	amtInU.SetFromBig(param.TokenAmountIn.Amount)
-	feeFactorU.SetFromBig(feeFactor)
-	feeU.Sub(&fu1e6, &feeFactorU)
-	feeU.Mul(&feeU, &amtInU)
-	feeU.Div(&feeU, &fu1e6)
-	big256.ToBigBacked(&b.feeBI, &b.feeWords, &feeU)
-
-	b.out = pool.TokenAmount{Token: param.TokenOut, Amount: &b.outBI}
-	b.fee = pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: &b.feeBI}
-	b.res = pool.CalcAmountOutResult{
+	b.out.Token = param.TokenOut
+	b.res = pool.CalcAmtOutResult{
 		TokenAmountOut: &b.out,
-		Fee:            &b.fee,
 		Gas:            defaultGas,
 		SwapInfo: SwapInfo{
 			HasNative:             s.HasNative,
@@ -168,35 +149,36 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	return &b.res, nil
 }
 
-// calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one
+// calcAmountOutBacking holds everything a CalcAmtOut result points to, so a quote costs one
 // allocation for it plus the SwapInfo interface box.
 type calcAmountOutBacking struct {
-	res                pool.CalcAmountOutResult
-	out, fee           pool.TokenAmount
-	outBI, feeBI       big.Int
-	outWords, feeWords [4]big.Word
+	res pool.CalcAmtOutResult
+	out pool.TokenAmt
 }
 
 // feeAndRevenueCut returns the on-chain fee factor (1e6 - fee) and revenueCut (1e8 base). When the
 // raw chain state is tracked these come straight from dexVariables2; otherwise the fee is derived
 // from SwapFee and revenueCut defaults to no cut (1e8).
-func (s *PoolSimulator) feeAndRevenueCut() (feeFactor, revenueCut *big.Int) {
+func (s *PoolSimulator) feeAndRevenueCut() (feeFactor uint256.Int, revenueCut *uint256.Int) {
 	if s.ChainState != nil && s.ChainState.Fee != nil {
-		return new(big.Int).Sub(SixDecimals, s.ChainState.Fee), s.ChainState.RevenueCut
+		feeFactor.Sub(SixDecimals, s.ChainState.Fee)
+		return feeFactor, s.ChainState.RevenueCut
 	}
-	fee := new(big.Int).Set(s.Info.SwapFee)
-	return new(big.Int).Sub(SixDecimals, fee), EightDecimals
+	feeFactor.Sub(SixDecimals, &s.SwapFee)
+	return feeFactor, EightDecimals
 }
 
-func (s *PoolSimulator) validateAmountOut(swap0To1 bool, tokenAmountOut *big.Int) error {
-	if tokenAmountOut.Cmp(s.GetReserves()[lo.Ternary(swap0To1, 1, 0)]) > 0 {
+func (s *PoolSimulator) validateAmountOut(swap0To1 bool, tokenAmountOut *uint256.Int) error {
+	reserve := &s.Info.Reserves[lo.Ternary(swap0To1, 1, 0)]
+	// a reserve below zero (two's complement) covers nothing
+	if reserve.Sign() < 0 || tokenAmountOut.Gt(reserve) {
 		return ErrInsufficientReserve
 	}
 
 	return nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if s.deriveErr != nil {
 		return nil, s.deriveErr
 	}
@@ -204,13 +186,13 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, ErrSwapAndArbitragePaused
 	}
 
-	if param.TokenAmountOut.Amount.Sign() <= 0 {
+	if param.TokenAmountOut.Amount.IsZero() {
 		return nil, ErrInvalidAmountOut
 	}
 
 	swap0To1 := param.TokenAmountOut.Token == s.Info.Tokens[1]
 
-	if err := s.validateAmountOut(swap0To1, param.TokenAmountOut.Amount); err != nil {
+	if err := s.validateAmountOut(swap0To1, &param.TokenAmountOut.Amount); err != nil {
 		return nil, err
 	}
 
@@ -229,21 +211,21 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	syncTimestamp := s.SyncTimestamp
 	centerPrice := s.CenterPrice
 
-	tokenAmountIn, err := swapOut(swap0To1, param.TokenAmountOut.Amount, collateralReserves, debtReserves,
+	tokenAmountIn, err := swapOut(swap0To1, &param.TokenAmountOut.Amount, collateralReserves, debtReserves,
 		int64(tokenInDecimals), int64(tokenOutDecimals), dexLimits, centerPrice, syncTimestamp)
 	if err != nil {
 		return nil, err
 	}
 
 	// fee is applied on token in
-	fee := new(big.Int).Mul(tokenAmountIn, s.Info.SwapFee)
-	fee = fee.Div(fee, SixDecimals)
+	var fee uint256.Int
+	big256.MulDivDown(&fee, tokenAmountIn, &s.SwapFee, SixDecimals)
 
-	amountInAfterFee := new(big.Int).Add(tokenAmountIn, fee)
+	res := &pool.TokenAmt{Token: param.TokenIn}
+	res.Amount.Add(tokenAmountIn, &fee)
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: param.TokenIn, Amount: amountInAfterFee},
-		Fee:           &pool.TokenAmount{Token: param.TokenIn, Amount: fee},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: res,
 		Gas:           defaultGas,
 		SwapInfo: SwapInfo{
 			HasNative:             s.HasNative,
@@ -254,19 +236,18 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	input, output := params.TokenAmountIn, params.TokenAmountOut
-	inputAmount, outputAmount := input.Amount, output.Amount
 
 	for i := range s.Info.Tokens {
 		if s.Info.Tokens[i] == input.Token {
-			s.Info.Reserves[i] = new(big.Int).Add(s.Info.Reserves[i], inputAmount)
+			s.Info.Reserves[i].Add(&s.Info.Reserves[i], &input.Amount)
 		}
 		if s.Info.Tokens[i] == output.Token {
-			s.Info.Reserves[i] = new(big.Int).Sub(s.Info.Reserves[i], outputAmount)
+			// may go below zero; validateAmountOut reads it as two's complement
+			s.Info.Reserves[i].Sub(&s.Info.Reserves[i], &output.Amount)
 		}
 	}
-
 	if swapInfo, ok := params.SwapInfo.(SwapInfo); ok {
 		if swapInfo.NewChainState != nil {
 			// Wei-exact path: reserves/limits are derived here (not per quote) from the evolved
@@ -291,7 +272,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			// Erring on the cautious side with too tight limits to avoid potential reverts.
 			// See Comment Ref #4327563287
 			s.DexLimits = swapInfo.NewDexLimits
-			// An exact-out (CalcAmountIn) quote evolves reserves/limits but carries no NewChainState; drop
+			// An exact-out (CalcAmtIn) quote evolves reserves/limits but carries no NewChainState; drop
 			// the stale ChainState so the rest of the route uses the legacy path on the updated reserves
 			// instead of re-evolving from the pre-swap raw balances.
 			s.ChainState = nil
@@ -301,7 +282,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 }
 
 // deriveReservesSafe converts an arithmetic panic in the reserve/limit derivation into an error so
-// UpdateBalance can fail the simulator closed (deriveErr) instead of crashing the router or mixing
+// UpdateState can fail the simulator closed (deriveErr) instead of crashing the router or mixing
 // post-swap balances with pre-swap reserves.
 func deriveReservesSafe(cs *ChainState, dec0, dec1 int64) (col CollateralReserves, debt DebtReserves, limits DexLimits, err error) {
 	defer func() {
@@ -347,13 +328,11 @@ func (s *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, chainId valueobj
  * @param {number} iReserveOut - Imaginary token reserve of output amount.
  * @returns {number} - The input amount of the other asset.
  */
-func getAmountIn(amountOut *big.Int, iReserveIn *big.Int, iReserveOut *big.Int) *big.Int {
-	// Both numerator and denominator are scaled to 1e6 to factor in fee scaling.
-	numerator := new(big.Int).Mul(amountOut, iReserveIn)
-	denominator := new(big.Int).Sub(iReserveOut, amountOut)
-
-	// Using the swap formula: (AmountOut * iReserveX) / (iReserveY - AmountOut)
-	return numerator.Div(numerator, denominator)
+func getAmountIn(amountOut, iReserveIn, iReserveOut *uint256.Int) *uint256.Int {
+	// Using the swap formula: (AmountOut * iReserveX) / (iReserveY - AmountOut), callers bound amountOut < iReserveY
+	var den uint256.Int
+	den.Sub(iReserveOut, amountOut)
+	return big256.MulDivDown(new(uint256.Int), amountOut, iReserveIn, &den)
 }
 
 /**
@@ -368,54 +347,48 @@ func getAmountIn(amountOut *big.Int, iReserveIn *big.Int, iReserveOut *big.Int) 
  * @note If a > t then entire trade route through col pool and col pool arbitrage with debt pool.
  * @note If a > 0 & a < t then swap will route through both pools.
  */
-func swapRoutingOut(t *big.Int, x *big.Int, y *big.Int, x2 *big.Int, y2 *big.Int) *big.Int {
-	var xyRoot, x2y2Root big.Int
-	xyRoot.Mul(x, y).Mul(&xyRoot, bI1e18).Sqrt(&xyRoot)
-	x2y2Root.Mul(x2, y2).Mul(&x2y2Root, bI1e18).Sqrt(&x2y2Root)
+func swapRoutingOut(t, x, y, x2, y2 *uint256.Int) (*uint256.Int, bool) {
+	var xyRoot, x2y2Root uint256.Int
+	for _, r := range []struct{ root, a, b *uint256.Int }{{&xyRoot, x, y}, {&x2y2Root, x2, y2}} {
+		if _, o := r.root.MulOverflow(r.a, r.b); o {
+			return nil, false
+		}
+		if _, o := r.root.MulOverflow(r.root, u1e18); o {
+			return nil, false
+		}
+		r.root.Sqrt(r.root)
+	}
 
-	var tmp big.Int
-	numerator := new(big.Int)
-	numerator.Mul(t, &xyRoot).Add(numerator, tmp.Mul(y, &x2y2Root)).Sub(numerator, tmp.Mul(y2, &xyRoot))
-	denominator := tmp.Add(&xyRoot, &x2y2Root)
-	return numerator.Div(numerator, denominator)
+	var pos, tmp, neg, denominator uint256.Int
+	if _, o := pos.MulOverflow(t, &xyRoot); o {
+		return nil, false
+	} else if _, o = tmp.MulOverflow(y, &x2y2Root); o {
+		return nil, false
+	} else if _, o = pos.AddOverflow(&pos, &tmp); o {
+		return nil, false
+	} else if _, o = neg.MulOverflow(y2, &xyRoot); o {
+		return nil, false
+	}
+	if denominator.Add(&xyRoot, &x2y2Root).IsZero() {
+		return nil, false
+	}
+	// a <= 0 routes everything through the debt pool, so a negative numerator is reported as 0
+	if pos.Lt(&neg) {
+		return new(uint256.Int), true
+	}
+	pos.Sub(&pos, &neg)
+	return pos.Div(&pos, &denominator), true
 }
 
-/**
- * Checks if token0 reserves are sufficient compared to token1 reserves.
- * This helps prevent edge cases and ensures high precision in calculations.
- * @param {number} token0Reserves - The reserves of token0.
- * @param {number} token1Reserves - The reserves of token1.
- * @param {number} price - The current price used for calculation.
- * @returns {boolean} - Returns false if token0 reserves are too low, true otherwise.
- */
-func verifyToken0Reserves(token0Reserves *big.Int, token1Reserves *big.Int, price *big.Int) bool {
-	numerator := new(big.Int).Mul(token1Reserves, bI1e27)
-	denominator := new(big.Int).Mul(price, MinSwapLiquidity)
-	return token0Reserves.Cmp(numerator.Div(numerator, denominator)) >= 0
-}
-
-/**
- * Checks if token1 reserves are sufficient compared to token0 reserves.
- * This helps prevent edge cases and ensures high precision in calculations.
- * @param {number} token0Reserves - The reserves of token0.
- * @param {number} token1Reserves - The reserves of token1.
- * @param {number} price - The current price used for calculation.
- * @returns {boolean} - Returns false if token1 reserves are too low, true otherwise.
- */
-func verifyToken1Reserves(token0Reserves *big.Int, token1Reserves *big.Int, price *big.Int) bool {
-	numerator := new(big.Int).Mul(token0Reserves, price)
-	denominator := new(big.Int).Mul(bI1e27, MinSwapLiquidity)
-	return token1Reserves.Cmp(numerator.Div(numerator, denominator)) >= 0
-}
-
-func subLimit(l *TokenLimit, amount *big.Int) {
-	l.Available = new(big.Int).Sub(l.Available, amount)
-	l.ExpandsTo = new(big.Int).Sub(l.ExpandsTo, amount)
+func subLimit(l *TokenLimit, amount *uint256.Int) {
+	// may go below zero (two's complement), see getExpandedLimit
+	l.Available = new(uint256.Int).Sub(l.Available, amount)
+	l.ExpandsTo = new(uint256.Int).Sub(l.ExpandsTo, amount)
 }
 
 // applyLegacyDelta is the approximate reserve shift used when raw Liquidity balances are not tracked
 // (synthetic fixtures): imaginary reserves move by the same adjusted delta as the real reserves.
-func applyLegacyDelta(swap0To1 bool, deposit, payback, outCol, outDebt *big.Int, colRes *CollateralReserves, debtRes *DebtReserves) {
+func applyLegacyDelta(swap0To1 bool, deposit, payback, outCol, outDebt *uint256.Int, colRes *CollateralReserves, debtRes *DebtReserves) {
 	if swap0To1 {
 		colRes.Token0RealReserves.Add(colRes.Token0RealReserves, deposit)
 		colRes.Token0ImaginaryReserves.Add(colRes.Token0ImaginaryReserves, deposit)
@@ -488,18 +461,18 @@ func applyLegacyDelta(swap0To1 bool, deposit, payback, outCol, outDebt *big.Int,
  */
 func swapOutAdjusted(
 	swap0To1 bool,
-	amountOut *big.Int,
+	amountOut *uint256.Int,
 	colReserves CollateralReserves,
 	debtReserves DebtReserves,
 	inDecimals, outDecimals int64,
 	currentLimits DexLimits,
-	centerPrice *big.Int,
+	centerPrice *uint256.Int,
 	syncTime int64,
-) (*big.Int, error) {
+) (*uint256.Int, error) {
 	var (
-		colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut *big.Int
-		colReserveIn, colReserveOut, debtReserveIn, debtReserveOut     *big.Int
-		borrowable, withdrawable                                       *big.Int
+		colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut *uint256.Int
+		colReserveIn, colReserveOut, debtReserveIn, debtReserveOut     *uint256.Int
+		borrowable, withdrawable                                       *uint256.Int
 	)
 
 	if swap0To1 {
@@ -542,24 +515,27 @@ func swapOutAdjusted(
 		debtReserves.Token0ImaginaryReserves.Sign() > 0 &&
 		debtReserves.Token1ImaginaryReserves.Sign() > 0
 
-	var a *big.Int
+	var a *uint256.Int
 	if colPoolEnabled && debtPoolEnabled {
-		a = swapRoutingOut(amountOut, colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut)
+		var ok bool
+		if a, ok = swapRoutingOut(amountOut, colIReserveIn, colIReserveOut, debtIReserveIn, debtIReserveOut); !ok {
+			return nil, ErrReservesMathPanic
+		}
 	} else if debtPoolEnabled {
-		a = big.NewInt(-1) // Route from debt pool
+		a = new(uint256.Int) // Route from debt pool
 	} else if colPoolEnabled {
-		a = new(big.Int).Add(amountOut, bignumber.One) // Route from collateral pool
+		a = new(uint256.Int).AddUint64(amountOut, 1) // Route from collateral pool
 	} else {
 		return nil, errors.New("no pools are enabled")
 	}
 
-	amountInCollateral, amountOutCollateral := new(big.Int), new(big.Int)
-	amountInDebt, amountOutDebt := new(big.Int), new(big.Int)
+	amountInCollateral, amountOutCollateral := new(uint256.Int), new(uint256.Int)
+	amountInDebt, amountOutDebt := new(uint256.Int), new(uint256.Int)
 
 	triggerUpdateDebtReserves := false
 	triggerUpdateColReserves := false
 
-	if a.Sign() <= 0 {
+	if a.IsZero() {
 		// Entire trade routes through debt pool
 		amountOutDebt = amountOut
 		// getAmountIn divides by (imaginaryOut - amountOut); the chain reverts there, so bound first.
@@ -604,83 +580,51 @@ func swapOutAdjusted(
 	}
 
 	// Same payback-vs-debt bound as the exact-in path (Liquidity _borrowOrPayback underflow).
-	if amountInDebt.Sign() > 0 {
+	if !amountInDebt.IsZero() {
 		tokenInDebt := debtReserves.Token1Debt
 		if swap0To1 {
 			tokenInDebt = debtReserves.Token0Debt
 		}
-		if tokenInDebt != nil && amountInDebt.Cmp(tokenInDebt) > 0 {
+		if tokenInDebt != nil && (tokenInDebt.Sign() < 0 || amountInDebt.Gt(tokenInDebt)) {
 			return nil, ErrPaybackExceedsDebt
 		}
 	}
 
-	if amountOutDebt.Cmp(borrowable) > 0 {
+	// a limit below zero rejects every amount, zero included
+	if borrowable.Sign() < 0 || amountOutDebt.Gt(borrowable) {
 		return nil, ErrInsufficientBorrowable
 	}
 
-	if amountOutCollateral.Cmp(withdrawable) > 0 {
+	if withdrawable.Sign() < 0 || amountOutCollateral.Gt(withdrawable) {
 		return nil, ErrInsufficientWithdrawable
 	}
 
-	if amountInCollateral.Sign() > 0 {
-		reservesRatioValid := false
-		if swap0To1 {
-			reservesRatioValid = verifyToken1Reserves(new(big.Int).Add(colReserveIn, amountInCollateral),
-				new(big.Int).Sub(colReserveOut, amountOutCollateral), centerPrice)
-		} else {
-			reservesRatioValid = verifyToken0Reserves(new(big.Int).Sub(colReserveOut, amountOutCollateral),
-				new(big.Int).Add(colReserveIn, amountInCollateral), centerPrice)
-		}
-		if !reservesRatioValid {
-			return nil, ErrVerifyReservesRatiosInvalid
-		}
+	if !amountInCollateral.IsZero() &&
+		!verifyReservesU(swap0To1, colReserveIn, colReserveOut, amountInCollateral, amountOutCollateral, centerPrice) {
+		return nil, ErrVerifyReservesRatiosInvalid
 	}
-	if amountInDebt.Sign() > 0 {
-		reservesRatioValid := false
-		if swap0To1 {
-			reservesRatioValid = verifyToken1Reserves(new(big.Int).Add(debtReserveIn, amountInDebt),
-				new(big.Int).Sub(debtReserveOut, amountOutDebt), centerPrice)
-		} else {
-			reservesRatioValid = verifyToken0Reserves(new(big.Int).Sub(debtReserveOut, amountOutDebt),
-				new(big.Int).Add(debtReserveIn, amountInDebt), centerPrice)
-		}
-		if !reservesRatioValid {
-			return nil, ErrVerifyReservesRatiosInvalid
-		}
+	if !amountInDebt.IsZero() &&
+		!verifyReservesU(swap0To1, debtReserveIn, debtReserveOut, amountInDebt, amountOutDebt, centerPrice) {
+		return nil, ErrVerifyReservesRatiosInvalid
 	}
 
-	oldPrice, newPrice := new(big.Int), new(big.Int)
-	priceDiff, maxPriceDiff := new(big.Int), new(big.Int)
 	// from whatever pool higher amount of swap is routing we are taking that as final price,
 	// does not matter much because both pools final price should be same
-	if amountOutCollateral.Cmp(amountOutDebt) > 0 {
+	var oldPrice, newPrice uint256.Int
+	var ok bool
+	if amountOutCollateral.Gt(amountOutDebt) {
 		// new pool price from col pool
-		if swap0To1 {
-			oldPrice.Div(oldPrice.Mul(colIReserveOut, bI1e27), colIReserveIn)
-			newPrice.Div(newPrice.Mul(newPrice.Sub(colIReserveOut, amountOutCollateral), bI1e27),
-				new(big.Int).Add(colIReserveIn, amountInCollateral))
-		} else {
-			oldPrice.Div(oldPrice.Mul(colIReserveIn, bI1e27), colIReserveOut)
-			newPrice.Div(newPrice.Mul(newPrice.Add(colIReserveIn, amountInCollateral), bI1e27),
-				new(big.Int).Sub(colIReserveOut, amountOutCollateral))
-		}
+		oldPrice, newPrice, ok = poolNewPrice(swap0To1, colIReserveIn, colIReserveOut, amountInCollateral, amountOutCollateral)
 	} else {
 		// new pool price from debt pool
-		if swap0To1 {
-			oldPrice.Div(oldPrice.Mul(debtIReserveOut, bI1e27), debtIReserveIn)
-			newPrice.Div(newPrice.Mul(newPrice.Sub(debtIReserveOut, amountOutDebt), bI1e27),
-				new(big.Int).Add(debtIReserveIn, amountInDebt))
-		} else {
-			oldPrice.Div(oldPrice.Mul(debtIReserveIn, bI1e27), debtIReserveOut)
-			newPrice.Div(newPrice.Mul(newPrice.Add(debtIReserveIn, amountInDebt), bI1e27),
-				new(big.Int).Sub(debtIReserveOut, amountOutDebt))
-		}
+		oldPrice, newPrice, ok = poolNewPrice(swap0To1, debtIReserveIn, debtIReserveOut, amountInDebt, amountOutDebt)
 	}
-	priceDiff.Abs(priceDiff.Sub(oldPrice, newPrice))
-	maxPriceDiff.Div(maxPriceDiff.Mul(oldPrice, MaxPriceDiff), TwoDecimals)
-	if priceDiff.Cmp(maxPriceDiff) > 0 {
-		// if price diff is > 5% then swap would revert.
-		return nil, ErrInsufficientMaxPrice
+	if !ok {
+		return nil, ErrReservesMathPanic
+	}
+	// if price diff is > 5% then swap would revert.
+	if err := priceBoundCheck(&oldPrice, &newPrice); err != nil {
+		return nil, err
 	}
 
 	if triggerUpdateColReserves {
@@ -734,15 +678,15 @@ func swapOutAdjusted(
  */
 func swapOut(
 	swap0To1 bool,
-	amountOut *big.Int,
+	amountOut *uint256.Int,
 	colReserves CollateralReserves,
 	debtReserves DebtReserves,
 	inDecimals int64,
 	outDecimals int64,
 	currentLimits DexLimits,
-	centerPrice *big.Int,
+	centerPrice *uint256.Int,
 	syncTime int64,
-) (*big.Int, error) {
+) (*uint256.Int, error) {
 	amountIn, err := swapOutAdjusted(swap0To1, toAdjustedAmount(amountOut, outDecimals), colReserves, debtReserves,
 		inDecimals, outDecimals, currentLimits, centerPrice, syncTime)
 	if err != nil {
@@ -753,28 +697,38 @@ func swapOut(
 }
 
 // Calculates the currently available swappable amount for a token limit considering expansion since last syncTime.
-func getExpandedLimit(syncTime int64, limit TokenLimit) *big.Int {
+// Limits can go below zero after a swap (two's complement); the result keeps that sign.
+func getExpandedLimit(syncTime int64, limit TokenLimit) *uint256.Int {
 	currentTime := time.Now().Unix() // get current time in seconds
 	elapsedTime := currentTime - syncTime
 
-	expandedAmount := limit.Available
-
 	if elapsedTime < 10 {
 		// if almost no time has elapsed, return available amount
-		return expandedAmount
-	} else if elapsedTime >= limit.ExpandDuration.Int64() {
+		return limit.Available
+	} else if elapsedTime >= int64(limit.ExpandDuration.Uint64()) {
 		// if duration has passed, return max amount
 		return limit.ExpandsTo
 	}
 
-	expandedAmount = new(big.Int).Sub(limit.ExpandsTo, limit.Available)
-	expandedAmount.Mul(expandedAmount, big.NewInt(elapsedTime))
-	expandedAmount.Div(expandedAmount, limit.ExpandDuration)
-	expandedAmount.Add(expandedAmount, limit.Available)
-	return expandedAmount
+	// floor((expandsTo - available) * elapsed / duration) + available, signed
+	var delta, rem, elapsed uint256.Int
+	delta.Sub(limit.ExpandsTo, limit.Available)
+	negative := delta.Sign() < 0
+	if negative {
+		delta.Neg(&delta)
+	}
+	delta.Mul(&delta, elapsed.SetUint64(uint64(elapsedTime)))
+	delta.DivMod(&delta, limit.ExpandDuration, &rem)
+	if negative {
+		if !rem.IsZero() {
+			delta.AddUint64(&delta, 1)
+		}
+		delta.Neg(&delta)
+	}
+	return delta.Add(&delta, limit.Available)
 }
 
-func updateCollateralReservesAndLimits(swap0To1 bool, amountIn, amountOut *big.Int, colReserves CollateralReserves,
+func updateCollateralReservesAndLimits(swap0To1 bool, amountIn, amountOut *uint256.Int, colReserves CollateralReserves,
 	limits DexLimits, outDecimals int64) {
 	unadjustedAmountOut := fromAdjustedAmount(amountOut, outDecimals)
 	if swap0To1 {
@@ -796,7 +750,7 @@ func updateCollateralReservesAndLimits(swap0To1 bool, amountIn, amountOut *big.I
 	}
 }
 
-func updateDebtReservesAndLimits(swap0To1 bool, amountIn, amountOut *big.Int, debtReserves DebtReserves,
+func updateDebtReservesAndLimits(swap0To1 bool, amountIn, amountOut *uint256.Int, debtReserves DebtReserves,
 	limits DexLimits, outDecimals int64) {
 	unadjustedAmountOut := fromAdjustedAmount(amountOut, outDecimals)
 	if swap0To1 {
@@ -840,30 +794,17 @@ func updateDebtReservesAndLimits(swap0To1 bool, amountIn, amountOut *big.Int, de
 	}
 }
 
-func toAdjustedAmount(amount *big.Int, decimals int64) *big.Int {
-	diff := decimals - DexAmountsDecimals
-	result := new(big.Int)
-
-	switch {
-	case diff == 0:
-		return result.Set(amount)
-	case diff > 0:
-		return result.Div(amount, bignumber.TenPowInt(diff))
-	default:
-		return result.Mul(amount, bignumber.TenPowInt(-diff))
+// toAdjustedAmount scales to 1e12 decimals. A value below zero (a spent limit) is returned as is:
+// flooring it keeps it below zero, and only its sign is read.
+func toAdjustedAmount(amount *uint256.Int, decimals int64) *uint256.Int {
+	if amount.Sign() < 0 {
+		return new(uint256.Int).Set(amount)
 	}
+	r := toAdjustU(amount, decimals)
+	return &r
 }
 
-func fromAdjustedAmount(adjustedAmount *big.Int, decimals int64) *big.Int {
-	diff := decimals - DexAmountsDecimals
-	result := new(big.Int)
-
-	switch {
-	case diff == 0:
-		return result.Set(adjustedAmount)
-	case diff < 0:
-		return result.Div(adjustedAmount, bignumber.TenPowInt(-diff))
-	default:
-		return result.Mul(adjustedAmount, bignumber.TenPowInt(diff))
-	}
+func fromAdjustedAmount(adjustedAmount *uint256.Int, decimals int64) *uint256.Int {
+	r := fromAdjustU(adjustedAmount, decimals)
+	return &r
 }

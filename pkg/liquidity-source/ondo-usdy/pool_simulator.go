@@ -2,21 +2,18 @@ package ondo_usdy
 
 import (
 	"fmt"
-	"math/big"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ondo-usdy/common"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused      bool
 	totalShares *uint256.Int
@@ -32,16 +29,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         sim,
 		paused:      extra.Paused,
 		totalShares: extra.TotalShares,
 		oraclePrice: extra.OraclePrice,
@@ -49,7 +43,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.paused {
 		return nil, ErrPoolPaused
 	}
@@ -61,7 +55,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	var tokenOutIndex = s.GetTokenIndex(tokenOut)
 
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("invalid tokenIn or tokenOut: %v, %v", tokenAmountIn.Token, tokenOut)
+		return &pool.CalcAmtOutResult{}, fmt.Errorf("invalid tokenIn or tokenOut: %v, %v", tokenAmountIn.Token, tokenOut)
 	}
 
 	var (
@@ -70,10 +64,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	)
 
 	if s.GetAddress() == tokenOut {
-		amountOut = s.wrap(uint256.MustFromBig(tokenAmountIn.Amount))
+		amountOut = s.wrap(&tokenAmountIn.Amount)
 		gas = s.gas.Wrap
 	} else {
-		usdySharesAmount, err := s.unwrap(uint256.MustFromBig(tokenAmountIn.Amount))
+		usdySharesAmount, err := s.unwrap(&tokenAmountIn.Amount)
 		if err != nil {
 			return nil, err
 		}
@@ -81,19 +75,21 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		gas = s.gas.Unwrap
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *amountOut},
 		Gas:            gas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// CloneState returns nil: cloning is unsupported.
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	if s.GetAddress() == params.TokenAmountOut.Token {
-		shares := new(uint256.Int).Mul(uint256.MustFromBig(params.TokenAmountIn.Amount), common.BasisPoints)
+		shares := new(uint256.Int).Mul(&params.TokenAmountIn.Amount, common.BasisPoints)
 		s.totalShares.Add(s.totalShares, shares)
 	} else {
-		shares := s.getSharesByRUSDY(uint256.MustFromBig(params.TokenAmountIn.Amount))
+		shares := s.getSharesByRUSDY(&params.TokenAmountIn.Amount)
 		s.totalShares.Sub(s.totalShares, shares)
 	}
 }

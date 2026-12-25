@@ -31,7 +31,7 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 	return &PoolSimulator{PoolSimulator: base}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.PoolSimulator = s.PoolSimulator.CloneState().(*ladder.PoolSimulator)
 	return &cloned

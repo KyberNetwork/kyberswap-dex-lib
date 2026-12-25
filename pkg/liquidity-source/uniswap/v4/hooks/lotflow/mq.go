@@ -3,8 +3,10 @@ package lotflow
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
+
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
 )
 
 // The MQ path (A6): baskets that hold WETH-quoted tokens, on the second NavJitHookV17 whose legs
@@ -53,6 +55,8 @@ func mqErr(name, sig string, args ...any) *MqError {
 		switch v := a.(type) {
 		case string:
 			e.Args = append(e.Args, strings.ToLower(v))
+		case *int256.Int:
+			e.Args = append(e.Args, v.Dec())
 		default:
 			e.Args = append(e.Args, fmt.Sprint(v))
 		}
@@ -65,7 +69,7 @@ func mqErr(name, sig string, args ...any) *MqError {
 // Observation is one v3 observation-ring slot (only what tickCumulative needs).
 type Observation struct {
 	Timestamp      uint64
-	TickCumulative *big.Int // int56
+	TickCumulative *int256.Int // int56
 	Initialized    bool
 }
 
@@ -115,8 +119,8 @@ func lte(time, a, b uint64) bool {
 }
 
 func transform(last Observation, ts uint64, tick int) Observation {
-	d := new(big.Int).SetUint64((ts - last.Timestamp) % (1 << 32))
-	cum := new(big.Int).Add(last.TickCumulative, d.Mul(d, big.NewInt(int64(tick))))
+	cum := int256.NewInt(int64((ts - last.Timestamp) % (1 << 32)))
+	cum.Mul(cum, int256.NewInt(int64(tick))).Add(last.TickCumulative, cum)
 	return Observation{Timestamp: ts, TickCumulative: cum, Initialized: true}
 }
 
@@ -170,7 +174,7 @@ func (s *TwapState) binarySearch(time, target uint64) (Observation, Observation,
 }
 
 // Observe is Oracle.observeSingle: the tickCumulative `secondsAgo` before `time`.
-func (s *TwapState) Observe(time, secondsAgo uint64) (*big.Int, error) {
+func (s *TwapState) Observe(time, secondsAgo uint64) (*int256.Int, error) {
 	if s.Cardinality == 0 {
 		return nil, fmt.Errorf("lotflow: oracle cardinality 0")
 	}
@@ -213,10 +217,10 @@ func (s *TwapState) Observe(time, secondsAgo uint64) (*big.Int, error) {
 	case after.Timestamp:
 		return after.TickCumulative, nil
 	}
-	obsDelta := big.NewInt(int64(after.Timestamp - before.Timestamp))
-	targetDelta := big.NewInt(int64(target - before.Timestamp))
-	q := new(big.Int).Sub(after.TickCumulative, before.TickCumulative)
-	q.Quo(q, obsDelta) // Solidity int56 division truncates toward zero, as big.Int.Quo
+	obsDelta := int256.NewInt(int64(after.Timestamp - before.Timestamp))
+	targetDelta := int256.NewInt(int64(target - before.Timestamp))
+	q := new(int256.Int).Sub(after.TickCumulative, before.TickCumulative)
+	q.Quo(q, obsDelta) // Solidity int56 division truncates toward zero, as int256.Int.Quo
 	return q.Add(before.TickCumulative, q.Mul(q, targetDelta)), nil
 }
 
@@ -232,11 +236,11 @@ func (s *TwapState) TwapTick(time, window uint64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	delta := new(big.Int).Sub(c1, c0)
-	w := new(big.Int).SetUint64(window)
-	q, r := new(big.Int).QuoRem(delta, w, new(big.Int))
-	if delta.Sign() < 0 && r.Sign() != 0 {
-		q.Sub(q, big.NewInt(1))
+	delta := new(int256.Int).Sub(c1, c0)
+	w := new(int256.Int).SetUint64(window)
+	q := new(int256.Int).Quo(delta, w)
+	if delta.Sign() < 0 && !new(int256.Int).Rem(delta, w).IsZero() {
+		q.Sub(q, int256.NewInt(1))
 	}
 	if !q.IsInt64() || q.Int64() < -887272 || q.Int64() > 887272 {
 		return 0, fmt.Errorf("lotflow: BadTwapTick")
@@ -259,7 +263,7 @@ type MqMarket struct {
 	UsdgUsd      *FeedState
 	UsdgDecimals int
 	Usdg         string
-	PmWeth       *big.Int // the PoolManager's WETH balance (the buy hop takes WETH from it)
+	PmWeth       *uint256.Int // the PoolManager's WETH balance (the buy hop takes WETH from it)
 }
 
 // MqToken is one WETH-quoted constituent's route.
@@ -274,7 +278,7 @@ type MqToken struct {
 func (q *MqMarket) wethIs0() bool { return addrLess(q.Weth, q.Usdg) }
 
 // feed18 is MqPricing.feed18.
-func mqFeed18(addr string, f *FeedState, ts uint64) (*big.Int, error) {
+func mqFeed18(addr string, f *FeedState, ts uint64) (*uint256.Int, error) {
 	if f.Decimals > 18 {
 		return nil, mqErr("BadFeedDecimals", "BadFeedDecimals(address)", addr)
 	}
@@ -287,10 +291,10 @@ func mqFeed18(addr string, f *FeedState, ts uint64) (*big.Int, error) {
 	if ts-f.UpdatedAt > MqMaxFeedAge {
 		return nil, mqErr("StaleFeed", "StaleFeed(address,uint256)", addr, f.UpdatedAt)
 	}
-	return new(big.Int).Mul(f.Answer, pow10(18-f.Decimals)), nil
+	return mul(unsignedOf(f.Answer), pow10(18-f.Decimals)), nil
 }
 
-func mqPx18(pool string, s *TwapState, baseIs0 bool, baseDec, quoteDec int, ts uint64) (*big.Int, error) {
+func mqPx18(pool string, s *TwapState, baseIs0 bool, baseDec, quoteDec int, ts uint64) (*uint256.Int, error) {
 	tick, err := s.TwapTick(ts, MqTwapWindow)
 	if err != nil {
 		if err == errOld {
@@ -306,12 +310,12 @@ func mqPx18(pool string, s *TwapState, baseIs0 bool, baseDec, quoteDec int, ts u
 }
 
 // ConversionTwapUsdg18 is the conversion pool's TWAP price of 1 WETH in USDG (1e18), unchecked.
-func (q *MqMarket) ConversionTwapUsdg18(ts uint64) (*big.Int, error) {
+func (q *MqMarket) ConversionTwapUsdg18(ts uint64) (*uint256.Int, error) {
 	return mqPx18(q.ConvPool, q.ConvTwap, q.wethIs0(), mqWethDecimals, q.UsdgDecimals, ts)
 }
 
 // WethUsdg18 is MqPricing.wethUsdg18: the conversion TWAP checked against Chainlink.
-func (q *MqMarket) WethUsdg18(ts uint64) (*big.Int, error) {
+func (q *MqMarket) WethUsdg18(ts uint64) (*uint256.Int, error) {
 	px, err := q.ConversionTwapUsdg18(ts)
 	if err != nil {
 		return nil, err
@@ -325,16 +329,14 @@ func (q *MqMarket) WethUsdg18(ts uint64) (*big.Int, error) {
 		return nil, err
 	}
 	ref := mulDiv(eth, bigE18, usd)
-	gap := new(big.Int).Sub(px, ref)
-	gap.Abs(gap)
-	if new(big.Int).Mul(gap, bigBps).Cmp(new(big.Int).Mul(big.NewInt(MqCheckTolBps), ref)) > 0 {
+	if mul(absDiff(px, ref), bigBps).Gt(mul(uint256.NewInt(MqCheckTolBps), ref)) {
 		return nil, mqErr("PriceCheckFailed", "PriceCheckFailed(uint256,uint256)", px, ref)
 	}
 	return px, nil
 }
 
 // MqTokenUsdg18 is MqPricing.tokenUsdg18 (= MqFactory.spotUsd18 for a WETH token).
-func MqTokenUsdg18(q *MqMarket, t *MqToken, ts uint64) (*big.Int, error) {
+func MqTokenUsdg18(q *MqMarket, t *MqToken, ts uint64) (*uint256.Int, error) {
 	inWeth, err := mqPx18(t.Pool, t.Twap, t.TokenIs0, t.TokenDecimals, mqWethDecimals, ts)
 	if err != nil {
 		return nil, err
@@ -350,8 +352,8 @@ func MqTokenUsdg18(q *MqMarket, t *MqToken, ts uint64) (*big.Int, error) {
 
 func v3Admitted(cfg *Config, factory string, p *LegPool) bool {
 	return p != nil && sameAddr(factory, cfg.V3Factory) && p.SqrtPriceX96 != nil &&
-		p.SqrtPriceX96.Cmp(MinSqrtPrice) >= 0 && p.SqrtPriceX96.Cmp(MaxSqrtPrice) < 0 &&
-		p.Liquidity != nil && p.Liquidity.Sign() != 0
+		!p.SqrtPriceX96.Lt(MinSqrtPrice) && p.SqrtPriceX96.Lt(MaxSqrtPrice) &&
+		p.Liquidity != nil && !p.Liquidity.IsZero()
 }
 
 // mqSources is NavJitLegsMq._mqSources: the single kind-3 source of a WETH token, or none.
@@ -370,17 +372,17 @@ func mqSources(cfg *Config, stock, stable string, q *MqMarket, t *MqToken, pool,
 }
 
 // simulateLegW is NavJitLegsMq._legW. p.Conv is the conversion pool's state at this point of the swap.
-func simulateLegW(cfg *Config, s Source, p *LegPool, buy bool, amount *big.Int) *LegResult {
+func simulateLegW(cfg *Config, s Source, p *LegPool, buy bool, amount *uint256.Int) *LegResult {
 	conv := p.Conv
 	fail := func(err error) *LegResult {
-		return &LegResult{Paid: new(big.Int), Got: new(big.Int), Result: new(big.Int), Err: err}
+		return &LegResult{Paid: new(uint256.Int), Got: new(uint256.Int), Result: new(uint256.Int), Err: err}
 	}
 	if conv == nil {
 		return fail(fmt.Errorf("lotflow: kind-3 leg without conversion pool state"))
 	}
-	hop := func(pool *LegPool, zfo, exactOut bool, amt *big.Int) *LegResult {
+	hop := func(pool *LegPool, zfo, exactOut bool, amt *uint256.Int) *LegResult {
 		r := swapOnPool(pool.Fee, pool, zfo, exactOut, amt, cfg.LegLimit(pool.SqrtPriceX96, zfo))
-		if r.Err == nil && r.Paid.Sign() != 0 && r.Got.Sign() == 0 {
+		if r.Err == nil && !r.Paid.IsZero() && r.Got.IsZero() {
 			r.Fill = false // V3Leg ExtraLegNoFill
 		}
 		return r
@@ -393,14 +395,14 @@ func simulateLegW(cfg *Config, s Source, p *LegPool, buy bool, amount *big.Int) 
 			return fail(&LegShortError{Stock: s.Pool, Wanted: amount, Got: tok.Got, Underlying: tok.Err})
 		}
 		w := tok.Paid
-		if p.PmWeth != nil && p.PmWeth.Cmp(w) < 0 {
+		if p.PmWeth != nil && p.PmWeth.Lt(w) {
 			return fail(fmt.Errorf("lotflow: PoolManager WETH %s < %s needed by the token hop", p.PmWeth, w))
 		}
 		cv = hop(conv, !p.WethIs0, true, w) // USDG -> WETH, exact-out w
 		if cv.Err != nil || !cv.Fill {
 			return fail(&LegShortError{Stock: "weth", Wanted: w, Got: cv.Got, Underlying: cv.Err})
 		}
-		out.Paid, out.Got, out.Result = cv.Paid, new(big.Int).Set(amount), cv.Paid
+		out.Paid, out.Got, out.Result = cv.Paid, amount.Clone(), cv.Paid
 	} else {
 		tok = hop(p, s.StockIs0, false, amount) // token -> WETH, exact-in amount
 		if tok.Err != nil || !tok.Fill {
@@ -411,7 +413,7 @@ func simulateLegW(cfg *Config, s Source, p *LegPool, buy bool, amount *big.Int) 
 		if cv.Err != nil || !cv.Fill {
 			return fail(&LegShortError{Stock: "weth", Wanted: w, Got: cv.Paid, Underlying: cv.Err})
 		}
-		out.Paid, out.Got, out.Result = new(big.Int).Set(amount), cv.Got, cv.Got
+		out.Paid, out.Got, out.Result = amount.Clone(), cv.Got, cv.Got
 	}
 	out.Fill = true
 	out.SqrtPriceX96, out.Tick, out.Liquidity = tok.SqrtPriceX96, tok.Tick, tok.Liquidity
@@ -422,7 +424,7 @@ func simulateLegW(cfg *Config, s Source, p *LegPool, buy bool, amount *big.Int) 
 
 // PoolPost is a pool's slot0 and in-range liquidity after a hop.
 type PoolPost struct {
-	SqrtPriceX96 *big.Int
+	SqrtPriceX96 *uint256.Int
 	Tick         int
-	Liquidity    *big.Int
+	Liquidity    *uint256.Int
 }

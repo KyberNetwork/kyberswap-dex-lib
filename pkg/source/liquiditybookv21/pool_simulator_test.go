@@ -1,12 +1,12 @@
 package liquiditybookv21
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
 	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -37,8 +37,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			tokenOut = "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e"
 		)
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return newFeeSim(simulator).CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -60,8 +60,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			tokenOut = "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e"
 		)
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return newFeeSim(simulator).CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -83,8 +83,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			tokenOut = "0x6e84a6216ea6dacc71ee8e6b0a5b7322eebc0fdd"
 		)
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return newFeeSim(simulator).CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -118,8 +118,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			tokenOut = "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e"
 		)
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return newFeeSim(simulator).CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -129,20 +129,21 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		assert.Equal(t, "499700121", result.TokenAmountOut.Amount.String())
 		assert.Equal(t, "250639873378777", result.Fee.Amount.String())
 
-		simulator.UpdateBalance(pool.UpdateBalanceParams{
+		newFeeSim(simulator).UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  tokenAmountIn,
 			TokenAmountOut: *result.TokenAmountOut,
 			Fee:            *result.Fee,
 			SwapInfo:       result.SwapInfo,
 		})
 
-		clonedResult, err := pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, tokenOut, nil)
+		clonedResult, err := newFeeSim(cloned.(*PoolSimulator)).CalcAmountOut(testutil.CalcAmountOutParams{
+			TokenAmountIn: tokenAmountIn, TokenOut: tokenOut})
 		assert.Nil(t, err)
 
 		assert.Equal(t, result.TokenAmountOut.Amount, clonedResult.TokenAmountOut.Amount)
 		assert.Equal(t, result.Fee.Amount, clonedResult.Fee.Amount)
 
-		result, err = simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err = newFeeSim(simulator).CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      tokenOut,
 		})
@@ -195,8 +196,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	tests := []struct {
 		name    string
 		fields  fields
-		params  pool.CalcAmountInParams
-		want    *pool.CalcAmountInResult
+		params  testutil.CalcAmountInParams
+		want    *testutil.CalcAmountInResult
 		wantErr error
 	}{
 		{
@@ -204,7 +205,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			fields: fields{
 				poolStr: entityPoolStr,
 			},
-			params: pool.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{
 					Token:  "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
 					Amount: amountOutTest1,
@@ -212,7 +213,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				TokenIn: "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
 				Limit:   nil,
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:  "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
 					Amount: expectedAmountInTest1,
@@ -233,7 +234,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			fields: fields{
 				poolStr: entityPoolStr,
 			},
-			params: pool.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{
 					Token:  "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
 					Amount: amountOutTest2,
@@ -241,7 +242,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				TokenIn: "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
 				Limit:   nil,
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:  "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
 					Amount: expectedAmountInTest2,
@@ -262,7 +263,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			fields: fields{
 				poolStr: entityPoolStr,
 			},
-			params: pool.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{
 					Token:  "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
 					Amount: amountOutTest3,
@@ -270,7 +271,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				TokenIn: "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
 				Limit:   nil,
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:  "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
 					Amount: expectedAmountInTest3,
@@ -291,7 +292,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			fields: fields{
 				poolStr: entityPoolStr2,
 			},
-			params: pool.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{
 					Token:  "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
 					Amount: amountOutTest4,
@@ -299,7 +300,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				TokenIn: "0x49d5c2bdffac6ce2bfdb6640f4f80f226bc10bab",
 				Limit:   nil,
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:  "0x49d5c2bdffac6ce2bfdb6640f4f80f226bc10bab",
 					Amount: expectedAmountInTest4,
@@ -325,8 +326,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 
 			simulator, err := NewPoolSimulator(entityPool)
 			assert.Nil(t, err)
-			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return simulator.CalcAmountIn(tt.params)
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return newFeeSim(simulator).CalcAmountIn(tt.params)
 			})
 			if err != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
@@ -336,9 +337,44 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			assert.Equal(t, tt.want.TokenAmountIn.Token, got.TokenAmountIn.Token)
 			assert.Equal(t, tt.want.TokenAmountIn.Amount, got.TokenAmountIn.Amount)
 			assert.Equal(t, tt.want.Fee.Amount, got.Fee.Amount)
-			assert.Equal(t, tt.want.RemainingTokenAmountOut.Amount, got.RemainingTokenAmountOut.Amount)
+			assert.Equal(t, tt.want.RemainingTokenAmountOut.Amount.String(), got.RemainingTokenAmountOut.Amount.String())
 
-			testutil.TestCalcAmountIn(t, simulator)
+			testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: simulator})
 		})
 	}
+}
+
+// feeSim is LegacySim plus the fee, which native results do not carry.
+type feeSim struct {
+	testutil.LegacySim
+	sim *PoolSimulator
+}
+
+func newFeeSim(sim *PoolSimulator) feeSim { return feeSim{testutil.LegacySim{IPoolSim: sim}, sim} }
+
+func (s feeSim) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
+	res, err := s.LegacySim.CalcAmountOut(params)
+	if err != nil {
+		return nil, err
+	}
+	swap, err := s.sim.getSwapOut(uint256.MustFromBig(params.TokenAmountIn.Amount),
+		params.TokenAmountIn.Token == s.sim.Info.Tokens[0])
+	if err != nil {
+		return nil, err
+	}
+	res.Fee.Amount = swap.Fee.ToBig()
+	return res, nil
+}
+
+func (s feeSim) CalcAmountIn(params testutil.CalcAmountInParams) (*testutil.CalcAmountInResult, error) {
+	res, err := s.LegacySim.CalcAmountIn(params)
+	if err != nil {
+		return nil, err
+	}
+	swap, err := s.sim.getSwapIn(uint256.MustFromBig(params.TokenAmountOut.Amount), params.TokenIn == s.sim.Info.Tokens[0])
+	if err != nil {
+		return nil, err
+	}
+	res.Fee.Amount = swap.Fee.ToBig()
+	return res, nil
 }

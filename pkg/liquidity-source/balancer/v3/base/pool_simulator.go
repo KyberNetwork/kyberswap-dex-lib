@@ -2,7 +2,7 @@ package base
 
 import (
 	"fmt"
-	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -13,12 +13,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/vault"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	vault *vault.Vault
 	swapper
@@ -59,29 +58,23 @@ func NewPoolSimulator(params pool.FactoryParams, extra *shared.Extra, staticExtr
 		}
 	}
 
-	var (
-		paused   = true
-		tokens   = make([]string, len(extra.BalancesLiveScaled18))
-		reserves = make([]*big.Int, len(extra.BalancesLiveScaled18))
-	)
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	n := len(extra.BalancesLiveScaled18)
+	sim.Info.Tokens, sim.Info.Reserves = sim.Info.Tokens[:n:n], sim.Info.Reserves[:n:n]
 
-	for i := range extra.BalancesLiveScaled18 {
-		tokens[i] = entityPool.Tokens[i].Address
-		if reserves[i] = bignumber.NewBig10(entityPool.Reserves[i]); reserves[i].Sign() != 0 {
+	paused := true
+	for i := range sim.Info.Reserves {
+		if !sim.Info.Reserves[i].IsZero() {
 			paused = false // if any reserve is not 0, the pool is not paused
 		}
 	}
 
 	return &PoolSimulator{
 		chainID: params.ChainID,
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:     sim,
 
 		vault: vault.New(hook, extra.HooksConfig, extra.DecimalScalingFactors, extra.TokenRates,
 			extra.BalancesLiveScaled18, extra.StaticSwapFeePercentage, extra.AggregateSwapFeePercentage),
@@ -149,7 +142,6 @@ func (p *PoolSimulator) handleBufferConversion(
 	return convertedAmount, nil
 }
 
-// CalcAmtOut mirrors CalcAmountOut in uint256 with the same checks, order and rounding.
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 	tokenIn := tokenAmountIn.Token
@@ -181,7 +173,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 		return &pool.CalcAmtOutResult{
 			TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 			SwapInfo: shared.SwapInfo{
-				AggregateFee: bignumber.ZeroBI,
+				AggregateFee: new(uint256.Int),
 			},
 			Gas: bufferGas,
 		}, nil
@@ -210,7 +202,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 		return nil, err
 	}
 
-	amountOutBeforeConvert := amountOut.ToBig()
+	amountOutBeforeConvert := amountOut.Clone()
 
 	if isTokenOutUnderlying {
 		if indexOut >= len(p.buffers) || p.buffers[indexOut] == nil {
@@ -227,14 +219,14 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	return &pool.CalcAmtOutResult{
 		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		SwapInfo: shared.SwapInfo{
-			AggregateFee:           aggregateFee.ToBig(),
+			AggregateFee:           aggregateFee.Clone(),
 			AmountOutBeforeConvert: amountOutBeforeConvert,
 		},
 		Gas: gas,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 	tokenOut := tokenAmountOut.Token
 	if tokenIn == tokenOut {
@@ -249,10 +241,7 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, err
 	}
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, shared.ErrInvalidAmountOut
-	}
+	amountOut := tokenAmountOut.Amount.Clone()
 
 	// Check if this is a same-index underlying/wrapped token conversion
 	if p.isBufferSwap(indexIn, indexOut, isTokenInUnderlying, isTokenOutUnderlying) {
@@ -261,17 +250,10 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 			return nil, err
 		}
 
-		return &pool.CalcAmountInResult{
-			TokenAmountIn: &pool.TokenAmount{
-				Token:  tokenIn,
-				Amount: amountIn.ToBig(),
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenIn,
-				Amount: bignumber.ZeroBI, // No swap fee for direct conversions
-			},
+		return &pool.CalcAmtInResult{
+			TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
 			SwapInfo: shared.SwapInfo{
-				AggregateFee: bignumber.ZeroBI, // No aggregate fee for direct conversions
+				AggregateFee: new(uint256.Int), // No aggregate fee for direct conversions
 			},
 			Gas: bufferGas,
 		}, nil
@@ -290,7 +272,7 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		gas += bufferGas
 	}
 
-	amountIn, totalSwapFee, aggregateSwapFee, err := p.vault.Swap(shared.VaultSwapParams{
+	amountIn, _, aggregateSwapFee, err := p.vault.Swap(shared.VaultSwapParams{
 		Kind:           shared.ExactOut,
 		IndexIn:        indexIn,
 		IndexOut:       indexOut,
@@ -299,8 +281,7 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if err != nil {
 		return nil, err
 	}
-	var amountInBeforeConvert uint256.Int
-	amountInBeforeConvert.Set(amountIn)
+	amountInBeforeConvert := amountIn.Clone()
 
 	if isTokenInUnderlying {
 		if indexIn >= len(p.buffers) || p.buffers[indexIn] == nil {
@@ -314,34 +295,25 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		gas += bufferGas
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: totalSwapFee.ToBig(),
-		},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
 		SwapInfo: shared.SwapInfo{
-			AggregateFee:          aggregateSwapFee.ToBig(),
-			AmountInBeforeConvert: amountInBeforeConvert.ToBig(),
+			AggregateFee:          aggregateSwapFee.Clone(),
+			AmountInBeforeConvert: amountInBeforeConvert,
 		},
 		Gas: gas,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.vault = p.vault.CloneState()
-	cloned.Info.Reserves = lo.Map(p.Info.Reserves, func(v *big.Int, i int) *big.Int {
-		return new(big.Int).Set(v)
-	})
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, isTokenInUnderlying, _ := p.ResolveToken(params.TokenAmountIn.Token)
 	indexOut, isTokenOutUnderlying, _ := p.ResolveToken(params.TokenAmountOut.Token)
 	// Buffer swaps do not affect pool reserves as they interact with ERC4626 and buffer tokens directly
@@ -357,55 +329,52 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	// AmountInBeforeConvert is the vault's amount in, already in pool-token (wrapped) units
 	amountIn := swapInfo.AmountInBeforeConvert
 	if amountIn == nil {
-		amountIn = params.TokenAmountIn.Amount
+		amountIn = &params.TokenAmountIn.Amount
 		if isTokenInUnderlying {
 			// If token in is underlying we must use the converted shares amount for the balance update
-			convertedAmount, err := p.buffers[indexIn].ConvertToShares(uint256.MustFromBig(amountIn), false)
+			convertedAmount, err := p.buffers[indexIn].ConvertToShares(amountIn, false)
 			if err != nil {
-				logger.Warnf("[%s] failed to UpdateBalance for pool %s", p.GetExchange(), p.Info.Address)
+				logger.Warnf("[%s] failed to UpdateState for pool %s", p.GetExchange(), p.Info.Address)
 				return
 			}
-			amountIn = convertedAmount.ToBig()
+			amountIn = convertedAmount
 		}
 	}
 
 	// AmountOutBeforeConvert is the vault's amount out, already in pool-token (wrapped) units
 	amountOut := swapInfo.AmountOutBeforeConvert
 	if amountOut == nil {
-		amountOut = params.TokenAmountOut.Amount
+		amountOut = &params.TokenAmountOut.Amount
 		if isTokenOutUnderlying {
 			// If token out is underlying we must use the shares redeemed for it for the balance update
-			convertedAmount, err := p.buffers[indexOut].ConvertToAssets(uint256.MustFromBig(amountOut), true)
+			convertedAmount, err := p.buffers[indexOut].ConvertToAssets(amountOut, true)
 			if err != nil {
-				logger.Warnf("[%s] failed to UpdateBalance for pool %s", p.GetExchange(), p.Info.Address)
+				logger.Warnf("[%s] failed to UpdateState for pool %s", p.GetExchange(), p.Info.Address)
 				return
 			}
-			amountOut = convertedAmount.ToBig()
+			amountOut = convertedAmount
 		}
 	}
 
-	updatedRawBalanceIn := new(big.Int)
-	updatedRawBalanceIn.Add(p.Info.Reserves[indexIn], amountIn)
-	updatedRawBalanceIn.Sub(updatedRawBalanceIn, swapInfo.AggregateFee)
-	p.Info.Reserves[indexIn] = updatedRawBalanceIn
+	reserveIn := &p.Info.Reserves[indexIn]
+	// the aggregate fee is part of amountIn, so this cannot wrap
+	reserveIn.Sub(reserveIn.Add(reserveIn, amountIn), swapInfo.AggregateFee)
 
-	amountGivenRaw := uint256.MustFromBig(updatedRawBalanceIn)
-
-	_, err := p.vault.UpdateLiveBalance(indexIn, amountGivenRaw, shared.RoundDown)
+	amountGivenRaw := *reserveIn
+	_, err := p.vault.UpdateLiveBalance(indexIn, &amountGivenRaw, shared.RoundDown)
 	if err != nil {
-		logger.Warnf("[%s] failed to UpdateBalance for pool %s", p.GetExchange(), p.Info.Address)
+		logger.Warnf("[%s] failed to UpdateState for pool %s", p.GetExchange(), p.Info.Address)
 		return
 	}
 
-	updatedRawBalanceOut := new(big.Int)
-	updatedRawBalanceOut.Sub(p.Info.Reserves[indexOut], amountOut)
-	p.Info.Reserves[indexOut] = updatedRawBalanceOut
+	reserveOut := &p.Info.Reserves[indexOut]
+	// wraps like the vault's own math reads it if amountOut exceeds the balance, which a quote never does
+	reserveOut.Sub(reserveOut, amountOut)
 
-	amountGivenRaw.SetFromBig(updatedRawBalanceOut)
-
-	_, err = p.vault.UpdateLiveBalance(indexOut, amountGivenRaw, shared.RoundDown)
+	amountGivenRaw = *reserveOut
+	_, err = p.vault.UpdateLiveBalance(indexOut, &amountGivenRaw, shared.RoundDown)
 	if err != nil {
-		logger.Warnf("[%s] failed to UpdateBalance for pool %s", p.GetExchange(), p.Info.Address)
+		logger.Warnf("[%s] failed to UpdateState for pool %s", p.GetExchange(), p.Info.Address)
 		return
 	}
 }
@@ -435,7 +404,7 @@ func (p *PoolSimulator) GetTokens() []string {
 }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
-	// A paused pool lists no tokens: CalcAmountOut fails every swap with ErrPoolIsPaused, buffer swaps included.
+	// A paused pool lists no tokens: CalcAmtOut fails every swap with ErrPoolIsPaused, buffer swaps included.
 	if p.paused {
 		return nil
 	}

@@ -8,9 +8,12 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fluid/dex-v2/abis"
@@ -38,8 +41,8 @@ func mustExtra(t *testing.T, raw string) Extra {
 
 func testTicks() []Tick {
 	return []Tick{
-		{Index: -10, LiquidityGross: big.NewInt(1000), LiquidityNet: big.NewInt(1000)},
-		{Index: 20, LiquidityGross: big.NewInt(1000), LiquidityNet: big.NewInt(-1000)},
+		{Index: -10, LiquidityGross: uint256.NewInt(1000), LiquidityNet: int256.NewInt(1000)},
+		{Index: 20, LiquidityGross: uint256.NewInt(1000), LiquidityNet: int256.NewInt(-1000)},
 	}
 }
 
@@ -53,7 +56,7 @@ func triggerLog(block uint64) []ethtypes.Log {
 func TestUpdateStateTakesEveryFieldFromTheRead(t *testing.T) {
 	before, after := mustExtra(t, readsAround[0]), mustExtra(t, readsAround[1])
 	// A fee change, which the swap alone did not make.
-	before.DexVariables2 = new(big.Int).Xor(after.DexVariables2, new(big.Int).Lsh(big.NewInt(100^500),
+	before.DexVariables2 = new(uint256.Int).Xor(after.DexVariables2, new(uint256.Int).Lsh(uint256.NewInt(100^500),
 		BITS_DEX_V2_VARIABLES2_LP_FEE))
 	before.Ticks = testTicks()
 
@@ -120,7 +123,8 @@ func (c *pinnedTicks) read(_ context.Context, _ string, indexes []int, block uin
 	byIndex := lo.KeyBy(testTicks(), func(tk Tick) int { return tk.Index })
 	return lo.Map(indexes, func(i int, _ int) tickspkg.Tick {
 		tk := byIndex[i]
-		return tickspkg.Tick{TickIdx: i, LiquidityGross: tk.LiquidityGross, LiquidityNet: tk.LiquidityNet}
+		return tickspkg.Tick{TickIdx: i, LiquidityGross: tk.LiquidityGross.Clone(),
+			LiquidityNet: new(int256.Int).Add(tk.LiquidityNet, new(int256.Int))}
 	}), nil
 }
 
@@ -157,7 +161,7 @@ func TestLateLogsAreReadWhole(t *testing.T) {
 
 			got := mustExtra(t, p.Extra)
 			require.Len(t, got.Ticks, 2)
-			assert.Equal(t, tc.wantGross, got.Ticks[0].LiquidityGross.Int64())
+			assert.Equal(t, tc.wantGross, int64(got.Ticks[0].LiquidityGross.Uint64()))
 			assert.Equal(t, tc.wantReads, chain.reads)
 		})
 	}

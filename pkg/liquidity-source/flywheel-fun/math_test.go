@@ -114,7 +114,7 @@ func TestSimulatorPurityCloneAndStateUpdate(t *testing.T) {
 	s.UpdateState(pool.UpdateStateParams{SwapInfo: first.SwapInfo})
 	require.NotEqual(t, clone.Curve, s.Curve)
 	require.Equal(t, testCurve(), clone.Curve)
-	s.Info.Reserves[0].SetInt64(1)
+	s.Info.Reserves[0].SetUint64(1)
 	require.NotEqual(t, s.Info.Reserves, clone.Info.Reserves)
 	sell, err := s.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: *first.TokenAmountOut, TokenOut: WETH})
 	require.NoError(t, err)

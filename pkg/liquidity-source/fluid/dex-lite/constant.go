@@ -114,6 +114,5 @@ var (
 	ErrExcessiveSwapAmount       = errors.New("excessive swap amount")
 	ErrTokenReservesRatioTooHigh = errors.New("token reserves ratio too high")
 	ErrAdjustedSupplyOverflow    = errors.New("adjusted supply overflow")
-	ErrCenterPriceOverflow       = errors.New("center price overflow")
 	ErrInvalidFeeRate            = errors.New("invalid fee rate")
 )

@@ -2,8 +2,9 @@ package susde
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -60,8 +61,8 @@ func (t *PoolTracker) getNewPoolState(
 	}()
 
 	var (
-		totalAssets *big.Int
-		totalSupply *big.Int
+		totalAssets *uint256.Int
+		totalSupply *uint256.Int
 	)
 
 	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)

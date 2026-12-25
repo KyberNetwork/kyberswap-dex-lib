@@ -56,6 +56,7 @@ const (
 
 var (
 	ErrContractPaused   = errors.New("contract paused")
+	ErrOverflow         = errors.New("overflow")
 	ErrSwapNotSupported = errors.New("swap path not supported")
 
 	// redeem path

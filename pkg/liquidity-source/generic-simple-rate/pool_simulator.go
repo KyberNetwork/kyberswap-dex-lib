@@ -2,7 +2,6 @@ package generic_simple_rate
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -11,12 +10,11 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	paused          bool
 	gas             int64
 	rate            *uint256.Int
@@ -36,27 +34,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, fmt.Errorf("invalid pool reserves %v, %v", entityPool, numTokens)
 	}
 
-	var tokens = make([]string, numTokens)
-	var reserves = make([]*big.Int, numTokens)
-	for i := range numTokens {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
-	}
-
 	var poolExtra PoolExtra
 	if err := json.Unmarshal([]byte(entityPool.Extra), &poolExtra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:             sim,
 		paused:          poolExtra.Paused,
 		rate:            poolExtra.Rate,
 		rateUnit:        poolExtra.RateUnit,
@@ -92,7 +81,6 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	}, nil
 }
 
-var _ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
 var _ pool.ICalcAmtIn = (*PoolSimulator)(nil)
 
 // CalcAmtIn returns the minimal amountIn for which CalcAmtOut gives at least TokenAmountOut.
@@ -120,26 +108,6 @@ func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInRe
 	}, nil
 }
 
-// CalcAmountIn is the legacy big.Int form of CalcAmtIn.
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	var out uint256.Int
-	if param.TokenAmountOut.Amount == nil || param.TokenAmountOut.Amount.Sign() < 0 || out.SetFromBig(param.TokenAmountOut.Amount) {
-		return nil, ErrOverflow
-	}
-	res, err := p.CalcAmtIn(pool.CalcAmtInParams{
-		TokenAmountOut: pool.TokenAmt{Token: param.TokenAmountOut.Token, Amount: out},
-		TokenIn:        param.TokenIn,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: param.TokenIn, Amount: res.TokenAmountIn.Amount.ToBig()},
-		Fee:           &pool.TokenAmount{Token: param.TokenIn, Amount: bignumber.ZeroBI},
-		Gas:           res.Gas,
-	}, nil
-}
-
 func (p *PoolSimulator) UpdateState(_ pool.UpdateStateParams) {
 }
 
@@ -147,31 +115,6 @@ func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
-}
-
-func (p *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(p.Info.Reserves))
-	for i, r := range p.Info.Reserves {
-		out[i] = *reserveToU256(r)
-	}
-	return out
-}
-
-// CalcLimit returns nil: generic-simple-rate has no shared inventory limit.
-func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
-}
-
-// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
-func reserveToU256(b *big.Int) *uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return new(uint256.Int)
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return new(uint256.Int)
-	}
-	return u
 }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {

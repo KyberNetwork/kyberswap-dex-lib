@@ -29,8 +29,9 @@ const decimalsSweepSteps = 3
 // from 10^decimals.
 const decimalsSweepStepMultiplier = 32
 
-// BuildSamplePointsNU256 is BuildSamplePointsN on uint256. A nil or zero
-// reserve yields nil.
+// BuildSamplePointsNU256 returns a sorted, deduplicated grid of n probe
+// amounts, geometrically spaced between sampleBpsMin and sampleBpsMax and
+// scaled by reserve. A nil or zero reserve yields nil.
 func BuildSamplePointsNU256(reserve *uint256.Int, n int) []*uint256.Int {
 	return buildSamplePointsFromReserveU256(reserve, geometricBpsRange(sampleBpsMin, sampleBpsMax, n))
 }

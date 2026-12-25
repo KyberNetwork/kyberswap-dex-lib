@@ -92,7 +92,7 @@ func referenceInitialPoints(q quoter, units [2]*uint256.Int) [2][]*uint256.Int {
 		if basis.Gt(maxPoint) {
 			basis.Set(maxPoint)
 		}
-		points[i] = big256.MustFromBigs(ladder.BuildSamplePointsN(basis.ToBig(), ladder.SampleSize))
+		points[i] = ladder.BuildSamplePointsNU256(&basis, ladder.SampleSize)
 		if minimum != nil {
 			above := slices.DeleteFunc(points[i], func(x *uint256.Int) bool { return !x.Gt(minimum) })
 			points[i] = append([]*uint256.Int{minimum}, above...)

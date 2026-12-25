@@ -67,7 +67,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 		}
 		var rq, rb uint256.Int
 		if m.IsAMMEnabled {
-			extra.ReserveQ, extra.ReserveB = uint256.MustFromBig(m.ReserveQuote), uint256.MustFromBig(m.ReserveBase)
+			extra.ReserveQ, extra.ReserveB = m.ReserveQuote, m.ReserveBase
 			rq.Set(extra.ReserveQ)
 			rb.Set(extra.ReserveB)
 		}
@@ -116,17 +116,17 @@ func (t *PoolTracker) resolveOrders(ctx context.Context, market common.Address, 
 		totals[i].Set(word.And(&word, big256.UMaxU128))
 		levels[i] = Level{price}
 		req.AddCall(&ethrpc.Call{ABI: crystalABI, Target: t.config.RouterAddress, Method: "getPriceLevel",
-			Params: []any{market, price.ToBig()}}, []any{&heads[i]})
+			Params: []any{market, price}}, []any{&heads[i]})
 	}
 	if err = aggregatePinned(ctx, req); err != nil {
 		return nil, nil, err
 	}
 
 	// Walk the FIFO list from fillNext; most levels hold a single order (fillNext == latest).
-	next := make([]*big.Int, n)
+	next := make([]*uint256.Int, n)
 	var sum uint256.Int
 	for i := range n {
-		if heads[i].L.FillNext.Cmp(heads[i].L.Latest) == 0 {
+		if heads[i].L.FillNext.Eq(heads[i].L.Latest) {
 			levels[i] = append(levels[i], &totals[i])
 		} else {
 			next[i] = heads[i].L.FillNext
@@ -142,11 +142,11 @@ func (t *PoolTracker) resolveOrders(ctx context.Context, market common.Address, 
 			}
 			pending = append(pending, i)
 			call := &ethrpc.Call{ABI: crystalABI, Target: t.config.RouterAddress, Method: "getOrder",
-				Params: []any{market, levels[i][0].ToBig(), next[i]}}
-			if id := uint256.MustFromBig(next[i]); id.Gt(maskU41) { // cloid pointer: userId | cloid << 41
-				var userId uint256.Int
+				Params: []any{market, levels[i][0], next[i]}}
+			if id := next[i].Clone(); id.Gt(maskU41) { // cloid pointer: userId | cloid << 41
+				userId := new(uint256.Int)
 				call.Method = "getOrderByCloid"
-				call.Params = []any{userId.And(id, maskU41).ToBig(), id.Rsh(id, 41).ToBig()}
+				call.Params = []any{userId.And(id, maskU41), id.Rsh(id, 41)}
 			}
 			req.AddCall(call, []any{&orders[i]})
 		}
@@ -158,10 +158,10 @@ func (t *PoolTracker) resolveOrders(ctx context.Context, market common.Address, 
 		}
 		for _, i := range pending {
 			o := &orders[i].Order
-			if o.Size.Sign() > 0 {
-				levels[i] = append(levels[i], uint256.MustFromBig(o.Size))
+			if !o.Size.IsZero() {
+				levels[i] = append(levels[i], o.Size)
 			}
-			if next[i] = o.FillAfter; o.FillAfter.Sign() == 0 ||
+			if next[i] = o.FillAfter; o.FillAfter.IsZero() ||
 				sumSizes(sum.Clear(), levels[i:i+1]).Cmp(&totals[i]) >= 0 {
 				next[i] = nil
 			}

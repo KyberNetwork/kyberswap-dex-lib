@@ -1,10 +1,7 @@
 package metricpropamm
 
 import (
-	"math/big"
 	"time"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 const (
@@ -30,5 +27,3 @@ const (
 	// statusFeedDown is bid_ask.priceProviderStatus while Metric has no price feed (quotes are empty).
 	statusFeedDown = "feed_down"
 )
-
-var Q64BI = new(big.Int).Lsh(bignumber.One, 64)

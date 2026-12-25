@@ -146,7 +146,7 @@ func TestPoolSimulator_CalcAmountOut_ArcNativeOut(t *testing.T) {
 	pSim, err := NewPoolSimulator(poolEnt, chainID)
 	assert.NoError(t, err)
 
-	got, err := pSim.CalcAmountOut(pool.CalcAmountOutParams{
+	got, err := pSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x5851720cbc734f21486e5aa4bdd97a6ecc29d168",
 			Amount: bignumber.NewBig10("22054196276138829477314"),
@@ -205,7 +205,7 @@ func TestPoolSimulator_CalcAmountOut_AmountExceedsInt128(t *testing.T) {
 	t.Parallel()
 	pSim := newHugeSupplyPool(t)
 
-	got, err := nativeOut(pSim, pool.CalcAmountOutParams{
+	got, err := nativeOut(pSim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: hugeSupplyToken, Amount: bignumber.TenPowInt(25)},
 		TokenOut:      valuableToken,
 	})
@@ -214,9 +214,9 @@ func TestPoolSimulator_CalcAmountOut_AmountExceedsInt128(t *testing.T) {
 
 	// Control: an amount whose output fits int128 quotes exactly what the v3 math gives.
 	small := pool.TokenAmount{Token: hugeSupplyToken, Amount: bignumber.TenPowInt(20)}
-	got, err = nativeOut(pSim, pool.CalcAmountOutParams{TokenAmountIn: small, TokenOut: valuableToken})
+	got, err = nativeOut(pSim, testutil.CalcAmountOutParams{TokenAmountIn: small, TokenOut: valuableToken})
 	require.NoError(t, err)
-	want, err := testutil.QuoteOut(pSim.PoolSimulator, pool.CalcAmountOutParams{TokenAmountIn: small, TokenOut: valuableToken})
+	want, err := testutil.QuoteOut(pSim.PoolSimulator, testutil.CalcAmountOutParams{TokenAmountIn: small, TokenOut: valuableToken})
 	require.NoError(t, err)
 	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 	assert.Positive(t, got.TokenAmountOut.Amount.Sign())
@@ -228,14 +228,14 @@ func TestPoolSimulator_CalcAmountIn_AmountExceedsInt128(t *testing.T) {
 	pSim := newHugeSupplyPool(t)
 
 	// 1e39 valuableToken needs only ~1.6e25 hugeSupplyToken in, well inside the pool, yet reverts.
-	got, err := testutil.CalcAmountInNative(pSim, pool.CalcAmountInParams{
+	got, err := testutil.CalcAmountInNative(pSim, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: valuableToken, Amount: bignumber.TenPowInt(39)},
 		TokenIn:        hugeSupplyToken,
 	})
 	assert.ErrorIs(t, err, ErrAmountExceedsInt128)
 	assert.Nil(t, got)
 
-	got, err = testutil.CalcAmountInNative(pSim, pool.CalcAmountInParams{
+	got, err = testutil.CalcAmountInNative(pSim, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: valuableToken, Amount: bignumber.TenPowInt(20)},
 		TokenIn:        hugeSupplyToken,
 	})
@@ -252,6 +252,6 @@ func TestCheckInt128(t *testing.T) {
 	assert.ErrorIs(t, CheckInt128(over), ErrAmountExceedsInt128)
 }
 
-func nativeOut(sim *PoolSimulator, params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func nativeOut(sim *PoolSimulator, params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	return testutil.CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, nil)
 }

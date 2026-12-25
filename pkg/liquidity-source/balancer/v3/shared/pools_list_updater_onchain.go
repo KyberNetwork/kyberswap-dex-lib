@@ -3,13 +3,13 @@ package shared
 import (
 	"context"
 	"maps"
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -52,7 +52,7 @@ func (u *PoolsListUpdater) getNewPoolsOnchain(ctx context.Context, metadata Meta
 func ListFactoryPools(ctx context.Context, client *ethrpc.Client, factories []string, offsets map[string]int,
 	limit int) ([][]common.Address, map[string]int, error) {
 	keys := make([]string, len(factories))
-	counts := make([]*big.Int, len(factories))
+	counts := make([]*uint256.Int, len(factories))
 	req := client.R().SetContext(ctx)
 	for i, factory := range factories {
 		keys[i] = strings.ToLower(factory)
@@ -81,7 +81,7 @@ func ListFactoryPools(ctx context.Context, client *ethrpc.Client, factories []st
 		}
 		hasNew = true
 		req.AddCall(&ethrpc.Call{ABI: PoolFactoryABI, Target: factory, Method: "getPoolsInRange",
-			Params: []any{big.NewInt(int64(starts[i])), big.NewInt(int64(n))}}, []any{&factoryPools[i]})
+			Params: []any{uint256.NewInt(uint64(starts[i])), uint256.NewInt(uint64(n))}}, []any{&factoryPools[i]})
 	}
 	if !hasNew {
 		return factoryPools, newOffsets, nil
@@ -158,6 +158,6 @@ func (u *PoolsListUpdater) queryVault(ctx context.Context, addrs []common.Addres
 type poolTokenInfo struct {
 	Tokens                   []common.Address
 	TokenInfo                []TokenInfo
-	BalancesRaw              []*big.Int
-	LastBalancesLiveScaled18 []*big.Int
+	BalancesRaw              []*uint256.Int
+	LastBalancesLiveScaled18 []*uint256.Int
 }

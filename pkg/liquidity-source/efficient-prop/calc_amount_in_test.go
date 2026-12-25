@@ -3,9 +3,11 @@ package efficientprop
 import (
 	"math/big"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -15,20 +17,16 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-func calcIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int, limit pool.SwapLimitBig) (
-	*pool.CalcAmountInResult, error) {
-	return sim.CalcAmountIn(pool.CalcAmountInParams{
-		TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut},
-		TokenIn:        tokenIn,
-		Limit:          limit,
-	})
+func calcIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int, limit pool.SwapLimit) (
+	*testutil.CalcAmountInResult, error) {
+	return quoteInBig(sim, tokenIn, pool.TokenAmount{Token: tokenOut, Amount: amountOut}, limit)
 }
 
 // requirePartialLeavesRoom requires res, a partial fill of want selling WETH where top is the most the side takes, to
 // ask 100 parts per million under top and no less: a leg planned at it still fills where its share of the route is
 // rounded up by nearly that much.
-func requirePartialLeavesRoom(t *testing.T, sim *PoolSimulator, res *pool.CalcAmountInResult, want, top *big.Int,
-	limit pool.SwapLimitBig) {
+func requirePartialLeavesRoom(t *testing.T, sim *PoolSimulator, res *testutil.CalcAmountInResult, want, top *big.Int,
+	limit pool.SwapLimit) {
 	t.Helper()
 	in := res.TokenAmountIn.Amount
 	ppm := func(n int64) *big.Int {
@@ -70,7 +68,7 @@ func TestCanSwapDirectionsListsOnlyQuotableSides(t *testing.T) {
 	assert.Nil(t, oneSided.CanSwapTo("0x9999999999999999999999999999999999999999"))
 
 	// testutil.TestCalcAmountIn must pass cleanly on a one-sided listing.
-	testutil.TestCalcAmountIn(t, oneSided, 16)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: oneSided}, 16)
 
 	// Empty listing: neither side is quotable.
 	empty := mustSim(t, [2][]Point{})
@@ -83,11 +81,7 @@ func TestCanSwapDirectionsListsOnlyQuotableSides(t *testing.T) {
 	both := mustSim(t, simLadders())
 	res, err := calc(both, simWETH, simUSDC, big.NewInt(1e18), nil)
 	require.NoError(t, err)
-	both.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
-		TokenAmountOut: *res.TokenAmountOut,
-		SwapInfo:       res.SwapInfo,
-	})
+	updateBig(both, pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)}, *res.TokenAmountOut, res.SwapInfo, nil)
 	assert.Nil(t, both.CanSwapFrom(simWETH))
 	assert.Nil(t, both.CanSwapTo(simUSDC))
 	assert.Equal(t, []string{simWETH}, both.CanSwapFrom(simUSDC))
@@ -112,11 +106,7 @@ func TestCalcAmountInGatesMatchCalcAmountOut(t *testing.T) {
 	assert.ErrorIs(t, err, ladder.ErrInvalidToken)
 	_, err = calcIn(sim, simWETH, simWETH, big.NewInt(1e6), nil)
 	assert.ErrorIs(t, err, ladder.ErrInvalidToken)
-	_, err = calcIn(sim, simWETH, simUSDC, nil, nil)
-	assert.ErrorIs(t, err, ladder.ErrNoQuote)
 	_, err = calcIn(sim, simWETH, simUSDC, big.NewInt(0), nil)
-	assert.ErrorIs(t, err, ladder.ErrNoQuote)
-	_, err = calcIn(sim, simWETH, simUSDC, big.NewInt(-1), nil)
 	assert.ErrorIs(t, err, ladder.ErrNoQuote)
 
 	// Empty direction -> ErrNoQuote.
@@ -139,11 +129,7 @@ func TestCalcAmountInGatesMatchCalcAmountOut(t *testing.T) {
 	cloned := sim.CloneState().(*PoolSimulator)
 	res, err := calc(cloned, simWETH, simUSDC, big.NewInt(1e18), nil)
 	require.NoError(t, err)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)},
-		TokenAmountOut: *res.TokenAmountOut,
-		SwapInfo:       res.SwapInfo,
-	})
+	updateBig(cloned, pool.TokenAmount{Token: simWETH, Amount: big.NewInt(1e18)}, *res.TokenAmountOut, res.SwapInfo, nil)
 	_, err = calcIn(cloned, simWETH, simUSDC, big.NewInt(300e6), nil)
 	assert.ErrorIs(t, err, ErrSecondFill)
 	// Opposite direction remains quotable on a non-credit listing.
@@ -183,8 +169,8 @@ func TestCalcAmountInExactPointsChordsPartialsAndPlateaus(t *testing.T) {
 	require.NoError(t, err)
 	requirePartialLeavesRoom(t, sim, res, big.NewInt(10000e6), big.NewInt(3e18), nil)
 
-	// Huge amountOut (> 2^256) -> still partial fill cleanly without overflow.
-	huge := new(big.Int).Lsh(big.NewInt(1), 260)
+	// Huge amountOut (2^256-1) -> still partial fill cleanly without overflow.
+	huge := new(uint256.Int).SetAllOne().ToBig()
 	res, err = calcIn(sim, simWETH, simUSDC, huge, nil)
 	require.NoError(t, err)
 	requirePartialLeavesRoom(t, sim, res, huge, big.NewInt(3e18), nil)
@@ -213,7 +199,7 @@ func TestCalcAmountInExactPointsChordsPartialsAndPlateaus(t *testing.T) {
 	res, err = calcIn(convex, simWETH, simUSDC, big.NewInt(191), nil)
 	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(300), res.TokenAmountIn.Amount, "flat span jumps to x[2]")
-	testutil.TestCalcAmountIn(t, convex, 16)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: convex}, 16)
 
 	// Plateau at top: minimal input is the first point achieving the plateau, not the end.
 	plateau := mustSim(t, [2][]Point{{pt(1000, 1000), pt(2000, 1900), pt(3000, 1900)}, nil})
@@ -246,7 +232,7 @@ func TestCalcAmountInExactPointsChordsPartialsAndPlateaus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, res2.RemainingTokenAmountOut)
 	assert.Equal(t, res.TokenAmountIn.Amount, res2.TokenAmountIn.Amount)
-	testutil.TestCalcAmountIn(t, capped, 16)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: capped}, 16)
 }
 
 // TestCalcAmountInCreditListingAndSharedLimit tests mixed custody + routed credit listings:
@@ -312,7 +298,7 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	assert.Equal(t, SwapInfo{Routed: true}, res.SwapInfo)
 
 	// Full testutil round-trip on the mixed credit listing.
-	testutil.TestCalcAmountIn(t, sim, 16)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim}, 16)
 }
 
 // TestCalcAmountInNeverUnderAsksFrontLadder verifies against an exact port of PropAMMFront._ladder
@@ -440,7 +426,7 @@ func TestCalcAmountInNeverUnderAsksFrontLadder(t *testing.T) {
 func TestCalcAmountInIsPure(t *testing.T) {
 	sim := newFixtureSim(t, false)
 	before := *sim
-	beforeRes := []*big.Int{new(big.Int).Set(sim.Info.Reserves[0]), new(big.Int).Set(sim.Info.Reserves[1])}
+	beforeRes := slices.Clone(sim.Info.Reserves)
 
 	_, err := calcIn(sim, sim.Info.Tokens[0], sim.Info.Tokens[1], bi("312468744624537600"), nil)
 	require.NoError(t, err)

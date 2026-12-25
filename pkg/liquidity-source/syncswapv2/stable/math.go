@@ -2,9 +2,7 @@ package syncswapv2stable
 
 import (
 	"errors"
-	"math/big"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/holiman/uint256"
 
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
@@ -23,10 +21,10 @@ func getAmountOut(
 	tokenInPrecisionMultiplier *uint256.Int,
 	tokenOutPrecisionMultiplier *uint256.Int,
 	A *uint256.Int,
-) (*big.Int, *big.Int) {
+) (*uint256.Int, *uint256.Int) {
 	amountOut, feeDeductedAmountIn := getExactQuote(swapFee, amountIn, reserveIn, reserveOut, tokenInPrecisionMultiplier, tokenOutPrecisionMultiplier, A)
 
-	return amountOut.ToBig(), feeDeductedAmountIn.ToBig()
+	return amountOut, feeDeductedAmountIn
 }
 
 // https://github.com/syncswap/core-contracts/blob/5285a3a7b2b00ca8b7ffc5ae5ce6f6c6195e4aa7/contracts/pool/stable/SyncSwapStablePool.sol#L525
@@ -38,9 +36,9 @@ func _getAmountIn(
 	tokenInPrecisionMultiplier *uint256.Int,
 	tokenOutPrecisionMultiplier *uint256.Int,
 	A *uint256.Int,
-) *big.Int {
+) *uint256.Int {
 	if amountOut.Cmp(big256.U0) <= 0 {
-		return integer.Zero()
+		return uint256.NewInt(0)
 	}
 
 	var adjustedReserveIn = new(uint256.Int).Mul(reserveIn, tokenInPrecisionMultiplier)
@@ -49,7 +47,7 @@ func _getAmountIn(
 
 	y := new(uint256.Int).Sub(adjustedReserveOut, new(uint256.Int).Mul(amountOut, tokenOutPrecisionMultiplier))
 	if y.Cmp(big256.U1) <= 0 {
-		return integer.One()
+		return uint256.NewInt(1)
 	}
 
 	x := getY(y, d, A)
@@ -62,7 +60,7 @@ func _getAmountIn(
 		new(uint256.Int).Sub(MaxFee, swapFee),
 	).Add(amountIn, big256.U1).Div(amountIn, tokenInPrecisionMultiplier)
 
-	return amountIn.ToBig()
+	return amountIn
 }
 
 func getExactQuote(
@@ -187,5 +185,5 @@ func within1(a, b *uint256.Int) bool {
 		return new(uint256.Int).Sub(a, b).Cmp(big256.U1) <= 0
 	}
 
-	return new(uint256.Int).Sub(b, a).Cmp(big256.U1) < 0
+	return new(uint256.Int).Sub(b, a).Cmp(big256.U1) <= 0
 }

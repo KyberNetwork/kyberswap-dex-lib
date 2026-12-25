@@ -1,21 +1,21 @@
 package metricpropamm
 
 import (
-	"math/big"
 	"slices"
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	poolTimestamp int64
 	noStaleCheck  bool // set by the factory when Opts.StaleCheck is false (indexing)
 	extra         Extra
@@ -50,17 +50,23 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	reserves := make([]uint256.Int, len(entityPool.Reserves))
+	for i, r := range entityPool.Reserves {
+		if err := reserves[i].SetFromDecimal(r); err != nil {
+			return nil, err
+		}
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  entityPool.Address,
 			Exchange: entityPool.Exchange,
 			Type:     entityPool.Type,
 			Tokens: lo.Map(entityPool.Tokens,
 				func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, _ int) *big.Int { return bignumber.NewBig(item) }),
+			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		poolTimestamp: entityPool.Timestamp,
 		extra:         extra,
 		staticExtra:   staticExtra,
@@ -68,7 +74,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !s.extra.QuoteAvailable {
 		return nil, ErrUnavailableQuote
 	}
@@ -79,7 +85,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	zeroToOne := params.TokenAmountIn.Token == s.Info.Tokens[0]
 
-	amountOut, err := s.getRate(zeroToOne, params.TokenAmountIn.Amount)
+	amountOut, err := s.getRate(zeroToOne, &params.TokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
@@ -89,35 +95,35 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	if amountOut.Cmp(s.Info.Reserves[indexOut]) > 0 {
+	if amountOut.Gt(&s.Info.Reserves[indexOut]) {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  params.TokenOut,
-			Amount: amountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  params.TokenOut,
-			Amount: bignumber.ZeroBI,
+			Amount: *amountOut,
 		},
 		Gas: baseGas + int64(s.extra.Extensions)*gasPerExtension,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn == -1 || indexOut == -1 {
 		return
 	}
-	s.Info.Reserves[indexIn] = new(big.Int).Add(s.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	s.Info.Reserves[indexOut] = new(big.Int).Sub(s.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
+	reserveIn, reserveOut := &s.Info.Reserves[indexIn], &s.Info.Reserves[indexOut]
+	reserveIn.Add(reserveIn, &params.TokenAmountIn.Amount)
+	if _, underflow := reserveOut.SubOverflow(reserveOut, &params.TokenAmountOut.Amount); underflow {
+		reserveOut.Clear()
+	}
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 
 	if indexIn == 0 {
-		s.extra.Bids, s.extra.InitBid = consumeBins(s.extra.Bids, s.extra.InitBid, params.TokenAmountIn.Amount, params.TokenAmountOut.Amount)
+		s.extra.Bids, s.extra.InitBid = consumeBins(s.extra.Bids, s.extra.InitBid, amountIn, amountOut)
 	} else {
-		s.extra.Asks, s.extra.InitAsk = consumeBins(s.extra.Asks, s.extra.InitAsk, params.TokenAmountIn.Amount, params.TokenAmountOut.Amount)
+		s.extra.Asks, s.extra.InitAsk = consumeBins(s.extra.Asks, s.extra.InitAsk, amountIn, amountOut)
 	}
 }
 
@@ -132,30 +138,45 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 // side's start price and adds the crossed bins to it as liquidity. Left as it was, the other side quotes slightly
 // less than the chain does after the swap (0.06-2 bps on an Ethereum fork), never more. Consecutive swaps in the
 // same direction match the contract exactly.
-func consumeBins(bins []Bin, start, amountIn, amountOut *big.Int) ([]Bin, *big.Int) {
-	prevVolume, prevPrice := bignumber.ZeroBI, start
+func consumeBins(bins []Bin, start, amountIn, amountOut *uint256.Int) ([]Bin, *uint256.Int) {
+	prevVolume, prevPrice := big256.U0, start
 	for i, bin := range bins {
-		if bin.CumulativeVolume.Cmp(amountOut) <= 0 {
+		if !bin.CumulativeVolume.Gt(amountOut) {
 			prevVolume, prevPrice = bin.CumulativeVolume, bin.Price
 			continue
 		}
-		inBin := new(big.Int).Sub(bin.CumulativeVolume, prevVolume)
-		filled := new(big.Int).Sub(amountOut, prevVolume)
-		price := new(big.Int).Sub(bin.Price, prevPrice)
-		price.Mul(price, filled)
-		price.Div(price, inBin) // floor, as getRateLegacy
-		price.Add(price, prevPrice)
+		var inBin, filled uint256.Int
+		inBin.Sub(bin.CumulativeVolume, prevVolume)
+		filled.Sub(amountOut, prevVolume)
+		price := interpolate(prevPrice, bin.Price, &filled, &inBin)
 
 		left := make([]Bin, len(bins)-i)
 		for j, b := range bins[i:] {
-			left[j] = Bin{BinIdx: b.BinIdx, Price: b.Price, CumulativeVolume: new(big.Int).Sub(b.CumulativeVolume, amountOut)}
+			left[j] = Bin{BinIdx: b.BinIdx, Price: b.Price, CumulativeVolume: new(uint256.Int).Sub(b.CumulativeVolume, amountOut)}
 			if b.CumulativeInput != nil {
-				left[j].CumulativeInput = new(big.Int).Sub(b.CumulativeInput, amountIn)
+				// a bin whose input the swap has used up has none left; walkDepth skips it
+				left[j].CumulativeInput = new(uint256.Int)
+				if b.CumulativeInput.Gt(amountIn) {
+					left[j].CumulativeInput.Sub(b.CumulativeInput, amountIn)
+				}
 			}
 		}
 		return left, price
 	}
 	return []Bin{}, prevPrice
+}
+
+// interpolate returns floor(from + (to-from)*num/den); den = 0 gives from.
+func interpolate(from, to, num, den *uint256.Int) *uint256.Int {
+	var res uint256.Int
+	if den.IsZero() {
+		return res.Set(from)
+	}
+	if to.Lt(from) {
+		return res.Sub(from, big256.MulDivUp(&res, res.Sub(from, to), num, den))
+	}
+	res.MulDivOverflow(res.Sub(to, from), num, den)
+	return res.Add(from, &res)
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
@@ -166,10 +187,10 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	}
 }
 
-// CloneState shallow-copies Asks and Bids because UpdateBalance replaces the
-// consumed side via consumeBins (which allocates a new slice and new big.Ints)
-// and never mutates existing Bin slices or their big.Int fields in place.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+// CloneState shallow-copies Asks and Bids because UpdateState replaces the
+// consumed side via consumeBins (which allocates a new slice and new integers)
+// and never mutates existing Bin slices or their integers in place.
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
@@ -177,117 +198,73 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 
 // getRate walks the depth per Metric's "Estimate a fill from depth". Pools stored without
 // cumulative input (before it was tracked) use the legacy price-averaging estimate.
-func (s *PoolSimulator) getRate(zeroToOne bool, amountIn *big.Int) (*big.Int, error) {
+func (s *PoolSimulator) getRate(zeroToOne bool, amountIn *uint256.Int) (*uint256.Int, error) {
 	if bins := lo.Ternary(zeroToOne, s.extra.Bids, s.extra.Asks); len(bins) > 0 && bins[0].CumulativeInput != nil {
 		return s.walkDepth(!zeroToOne, bins, amountIn)
 	}
 	return s.getRateLegacy(zeroToOne, amountIn)
 }
 
-func (s *PoolSimulator) getRateLegacy(zeroToOne bool, amountIn *big.Int) (*big.Int, error) {
-	var currentPrice big.Int
-	currentPrice.Set(lo.Ternary(zeroToOne, s.extra.InitBid, s.extra.InitAsk))
+func (s *PoolSimulator) getRateLegacy(zeroToOne bool, amountIn *uint256.Int) (*uint256.Int, error) {
+	currentPrice, prevVolume := lo.Ternary(zeroToOne, s.extra.InitBid, s.extra.InitAsk), big256.U0
+	remaining := *amountIn
 
-	var remainingVolume big.Int
-	remainingVolume.Set(amountIn)
+	var weightedPrice, filled uint256.Int // sums over the fills of price*volume and volume
 
-	var finalFillPriceNumerator, finalFillPriceDenominator, tmp big.Int
-
-	bins := lo.Ternary(zeroToOne, s.extra.Bids, s.extra.Asks)
-
-	var enoughLiquidity bool
-
-	for i, bin := range bins {
-		var volumeInThisBin big.Int
-
-		if i == 0 {
-			volumeInThisBin.Set(bin.CumulativeVolume)
-		} else {
-			prevBin := bins[i-1]
-			volumeInThisBin.Sub(bin.CumulativeVolume, prevBin.CumulativeVolume)
+	for _, bin := range lo.Ternary(zeroToOne, s.extra.Bids, s.extra.Asks) {
+		// Convert the bin's maker volume to taker volume at the bin's price, to compare with remaining.
+		var volume, binIn uint256.Int
+		if _, underflow := volume.SubOverflow(bin.CumulativeVolume, prevVolume); underflow ||
+			s.calculateAmountFromPrice(&binIn, !zeroToOne, &volume, bin.Price) {
+			return nil, ErrUnavailableQuote
 		}
 
-		var convertedVolume big.Int
-		// We convert back maker token amount to taker token amount
-		// using the price of the current bin, to compare with remainingVolume.
-		// So pass !zeroToOne to calculateAmountFromPrice.
-		convertedVolume.Set(s.calculateAmountFromPrice(!zeroToOne, &volumeInThisBin, bin.Price))
+		last := !remaining.Gt(&binIn)
+		exitPrice, taken := bin.Price, &binIn
+		if last {
+			exitPrice, taken = interpolate(currentPrice, bin.Price, &remaining, &binIn), &remaining
+		}
 
-		if remainingVolume.Cmp(&convertedVolume) <= 0 {
-			var exitPrice, fillPrice big.Int
-			exitPrice.Sub(bin.Price, &currentPrice)
-			exitPrice.Mul(&exitPrice, &remainingVolume)
-			exitPrice.Div(&exitPrice, &convertedVolume)
-			exitPrice.Add(&exitPrice, &currentPrice)
-
-			fillPrice.Add(&currentPrice, &exitPrice)
-			fillPrice.Div(&fillPrice, bignumber.Two)
-
-			finalFillPriceNumerator.Add(
-				&finalFillPriceNumerator,
-				tmp.Mul(&fillPrice, &remainingVolume),
-			)
-			finalFillPriceDenominator.Add(
-				&finalFillPriceDenominator,
-				&remainingVolume,
-			)
-			enoughLiquidity = true
+		var fillPrice uint256.Int
+		fillPrice.Rsh(fillPrice.Add(currentPrice, exitPrice), 1)
+		_, of1 := fillPrice.MulOverflow(&fillPrice, taken)
+		_, of2 := weightedPrice.AddOverflow(&weightedPrice, &fillPrice)
+		if of1 || of2 {
+			return nil, ErrUnavailableQuote
+		}
+		filled.Add(&filled, taken)
+		remaining.Sub(&remaining, taken)
+		if last {
 			break
-		} else {
-			var fillPrice big.Int
-			fillPrice.Add(&currentPrice, bin.Price)
-			fillPrice.Div(&fillPrice, bignumber.Two)
-
-			finalFillPriceNumerator.Add(
-				&finalFillPriceNumerator,
-				tmp.Mul(&fillPrice, &convertedVolume),
-			)
-			finalFillPriceDenominator.Add(
-				&finalFillPriceDenominator,
-				&convertedVolume,
-			)
-
-			remainingVolume.Sub(&remainingVolume, &convertedVolume)
-			currentPrice.Set(bin.Price)
 		}
+		currentPrice, prevVolume = bin.Price, bin.CumulativeVolume
 	}
 
-	if !enoughLiquidity && remainingVolume.Sign() > 0 {
+	if !remaining.IsZero() {
 		return nil, ErrInsufficientLiquidity
 	}
-
-	var fillPrice big.Int
-	if finalFillPriceDenominator.Sign() == 0 {
+	if filled.IsZero() {
 		// Should not possible, just safety check to avoid division by zero.
 		return nil, ErrUnavailableQuote
 	}
 
-	fillPrice.Div(&finalFillPriceNumerator, &finalFillPriceDenominator)
-
-	amountOut := s.calculateAmountFromPrice(zeroToOne, amountIn, &fillPrice)
-
-	return amountOut, nil
+	var amountOut uint256.Int
+	if s.calculateAmountFromPrice(&amountOut, zeroToOne, amountIn, weightedPrice.Div(&weightedPrice, &filled)) {
+		return nil, ErrUnavailableQuote
+	}
+	return &amountOut, nil
 }
 
-func (s *PoolSimulator) calculateAmountFromPrice(zeroToOne bool, amountIn *big.Int, price *big.Int) *big.Int {
-	var amountOut big.Int
-	if zeroToOne {
-		amountOut.Mul(amountIn, price)
-		amountOut.Div(&amountOut, Q64BI)
-		if s.decimalsDiff > 0 {
-			amountOut.Div(&amountOut, bignumber.TenPowInt(s.decimalsDiff))
-		} else {
-			amountOut.Mul(&amountOut, bignumber.TenPowInt(-s.decimalsDiff))
-		}
-	} else {
-		amountOut.Mul(amountIn, Q64BI)
-		if s.decimalsDiff > 0 {
-			amountOut.Mul(&amountOut, bignumber.TenPowInt(s.decimalsDiff))
-		} else {
-			amountOut.Div(&amountOut, bignumber.TenPowInt(-s.decimalsDiff))
-		}
-		amountOut.Div(&amountOut, price)
+// calculateAmountFromPrice sets res to amountIn converted at price, and reports an overflow.
+func (s *PoolSimulator) calculateAmountFromPrice(res *uint256.Int, zeroToOne bool, amountIn, price *uint256.Int) (overflow bool) {
+	if !zeroToOne {
+		return mulDivScaled(res, amountIn, big256.U2Pow64, price, s.decimalsDiff)
 	}
-
-	return &amountOut
+	if s.decimalsDiff >= 0 {
+		return mulDivScaled(res, amountIn, price, big256.U2Pow64, -s.decimalsDiff)
+	}
+	// floor before scaling up, as the estimate always has
+	_, of1 := res.MulDivOverflow(amountIn, price, big256.U2Pow64)
+	_, of2 := res.MulOverflow(res, big256.TenPow(-s.decimalsDiff))
+	return of1 || of2
 }

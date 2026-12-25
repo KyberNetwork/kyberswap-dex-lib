@@ -20,6 +20,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	sourcePool "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // ethereum USDD psms: both vat-based, sharing usddJoin and vat. The gems (USDT, USDC) have 6 decimals, so the
@@ -177,13 +178,13 @@ func TestPoolTracker_UsddPsmEthereumLive(t *testing.T) {
 				t.Logf("%s %s(%s): %v", tc.name, method, gemAmt, err)
 				return err == nil
 			}
-			quote := func(tokenIn string, amount *big.Int) (*sourcePool.CalcAmountOutResult, error) {
+			quote := func(tokenIn string, amount *big.Int) (*testutil.CalcAmountOutResult, error) {
 				t.Helper()
 				tokenOut := tc.gem
 				if tokenIn == tc.gem {
 					tokenOut = ethUsdd
 				}
-				return p.CalcAmountOut(sourcePool.CalcAmountOutParams{
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: sourcePool.TokenAmount{Token: tokenIn, Amount: amount},
 					TokenOut:      tokenOut,
 				})

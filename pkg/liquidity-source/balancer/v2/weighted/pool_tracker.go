@@ -3,7 +3,6 @@ package weighted
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -17,7 +16,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/shared"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var ErrReserveNotFound = errors.New("reserve not found")
@@ -111,7 +109,7 @@ func (t *PoolTracker) initReserves(
 	p entity.Pool,
 	poolTokens PoolTokens,
 ) ([]string, error) {
-	reserveByToken := make(map[string]*big.Int)
+	reserveByToken := make(map[string]*uint256.Int)
 	for idx, token := range poolTokens.Tokens {
 		addr := hexutil.Encode(token[:])
 		reserveByToken[addr] = poolTokens.Balances[idx]
@@ -145,11 +143,11 @@ func (t *PoolTracker) queryRPC(
 ) (*RPCRes, error) {
 	var (
 		poolTokens                PoolTokens
-		swapFeePercentage         *big.Int
-		protocolSwapFeePercentage = bignumber.ZeroBI
+		swapFeePercentage         *uint256.Int
+		protocolSwapFeePercentage = new(uint256.Int)
 		pausedState               PausedState
-		lastInvariant             = bignumber.ZeroBI
-		totalSupply               *big.Int
+		lastInvariant             = new(uint256.Int)
+		totalSupply               *uint256.Int
 	)
 
 	req := t.ethrpcClient.R().SetContext(ctx)
@@ -214,15 +212,15 @@ func (t *PoolTracker) queryRPC(
 
 	return &RPCRes{
 		PoolTokens:                poolTokens,
-		SwapFeePercentage:         uint256.MustFromBig(swapFeePercentage),
-		ProtocolSwapFeePercentage: uint256.MustFromBig(protocolSwapFeePercentage),
+		SwapFeePercentage:         swapFeePercentage,
+		ProtocolSwapFeePercentage: protocolSwapFeePercentage,
 		PausedState:               pausedState,
-		LastInvariant:             uint256.MustFromBig(lastInvariant),
-		TotalSupply:               uint256.MustFromBig(totalSupply),
+		LastInvariant:             lastInvariant,
+		TotalSupply:               totalSupply,
 		BlockNumber:               res.BlockNumber.Uint64(),
 	}, nil
 }
 
 func isNotPaused(pausedState PausedState) bool {
-	return time.Now().Unix() > pausedState.BufferPeriodEndTime.Int64() || !pausedState.Paused
+	return time.Now().Unix() > int64(pausedState.BufferPeriodEndTime.Uint64()) || !pausedState.Paused
 }

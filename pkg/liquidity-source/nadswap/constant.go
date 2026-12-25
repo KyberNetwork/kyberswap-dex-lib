@@ -33,6 +33,7 @@ var (
 	ErrInsufficientLiquidity = errors.New("insufficient liquidity")
 	ErrInvalidFeeRate        = errors.New("invalid fee rate")
 	ErrOverflow              = errors.New("overflow")
+	ErrReservesUnread        = errors.New("failed to read reserves")
 
 	uBPS       = uint256.NewInt(BPS)
 	uLpFeeRate = uint256.NewInt(LpFeeRate)

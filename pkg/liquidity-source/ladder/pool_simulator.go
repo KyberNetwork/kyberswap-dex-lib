@@ -1,4 +1,4 @@
-// Package ladder provides a reusable IPoolSimulator base for pool types that
+// Package ladder provides a reusable IPoolSim base for pool types that
 // price swaps against a small set of on-chain-probed (amountIn, amountOut)
 // points rather than a closed-form formula (e.g. RFQ-style prop AMMs
 // wrapping a private/opaque pricing engine). Embed *ladder.PoolSimulator and
@@ -8,16 +8,14 @@ package ladder
 
 import (
 	"math"
-	"math/big"
+	"slices"
 	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // MaxAge is the default staleness bound for embedders without a
@@ -25,7 +23,7 @@ import (
 const MaxAge = time.Minute
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	Extra Extra
 	Gas   int64
@@ -77,15 +75,13 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(s string, _ int) *big.Int { return bignum.NewBig(s) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:      sim,
 		Extra:    extra,
 		Reserve0: r0,
 		Reserve1: r1,
@@ -93,8 +89,6 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 	}, nil
 }
 
-// CalcAmtOut is the native uint256 quote. It shares quote with CalcAmountOut and
-// differs only in reading the swap limit as uint256.
 func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	amountOut, err := s.quote(params.TokenAmountIn.Token, params.TokenOut, u256ToFloat(&params.TokenAmountIn.Amount))
 	if err != nil {
@@ -114,7 +108,7 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 }
 
 // quote returns the ladder amount out for amountInF of tokenIn, net of the amount already consumed in that
-// direction. It does not check the swap limit; the callers do.
+// direction. It does not check the swap limit; the caller does.
 func (s *PoolSimulator) quote(tokenIn, tokenOut string, amountInF float64) (*uint256.Int, error) {
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
@@ -190,7 +184,7 @@ func u256ToFloat(x *uint256.Int) float64 {
 	return math.Ldexp(float64(hi), int(shift))
 }
 
-// UpdateState is UpdateBalance with uint256 amounts. It moves the same float counters and reserves.
+// UpdateState moves the float counters and reserves.
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	if indexIn < 0 || indexIn > 1 {
@@ -208,24 +202,24 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		s.Reserve1 = new(uint256.Int).Add(s.Reserve1, &inU)
 		s.Reserve0 = new(uint256.Int).Sub(s.Reserve0, &outU)
 	}
-	s.Info.Reserves[0] = s.Reserve0.ToBig()
-	s.Info.Reserves[1] = s.Reserve1.ToBig()
+	s.Info.Reserves[0] = *s.Reserve0
+	s.Info.Reserves[1] = *s.Reserve1
 
 	if limit := params.SwapLimit; limit != nil {
 		_, _, _ = limit.UpdateLimit(params.TokenAmountOut.Token, params.TokenAmountIn.Token, &outU, &inU)
 	}
 }
 
-// QuoteAmountIn is the exact-out inverse of CalcAmountOut. It is not named
-// CalcAmountIn on purpose: a promoted CalcAmountIn would enable exact-out for
-// every embedder, including ones that override CalcAmountOut. Embedders opt in
-// by defining CalcAmountIn themselves.
-func (s *PoolSimulator) QuoteAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// QuoteAmountIn is the exact-out inverse of CalcAmtOut. It is not named
+// CalcAmtIn on purpose: a promoted CalcAmtIn would enable exact-out for
+// every embedder, including ones that override CalcAmtOut. Embedders opt in
+// by defining CalcAmtIn themselves.
+func (s *PoolSimulator) QuoteAmountIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	amountOut := params.TokenAmountOut.Amount
 	indexIn, indexOut := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
-	} else if amountOut == nil || amountOut.Sign() <= 0 {
+	} else if amountOut.IsZero() {
 		return nil, ErrNoQuote
 	}
 
@@ -233,15 +227,17 @@ func (s *PoolSimulator) QuoteAmountIn(params pool.CalcAmountInParams) (*pool.Cal
 	if indexIn == 1 {
 		spline, reserveOut = s.splines[1], s.Reserve0
 	}
-	if reserveOut != nil && reserveOut.CmpBig(amountOut) < 0 {
+	if reserveOut != nil && reserveOut.Lt(&amountOut) {
 		return nil, ErrInsufficientLiquidity
-	} else if limit := params.Limit; limit != nil && amountOut.Cmp(limit.GetLimit(params.TokenAmountOut.Token)) > 0 {
-		return nil, pool.ErrNotEnoughInventory
+	} else if limit := params.Limit; limit != nil {
+		if l := limit.GetLimit(params.TokenAmountOut.Token); l == nil || amountOut.Gt(l) {
+			return nil, pool.ErrNotEnoughInventory
+		}
 	}
 
 	// Round the target up so reaching it in float means reaching amountOut in wei.
-	amountOutF, acc := amountOut.Float64()
-	if acc == big.Below {
+	amountOutF := u256ToFloat(&amountOut)
+	if rounded, ok := u256FromFloat(amountOutF); ok && rounded.Lt(&amountOut) {
 		amountOutF = math.Nextafter(amountOutF, math.Inf(1))
 	}
 	consumedIn, consumedOut := s.consumedIn[indexIn], s.consumedOut[indexIn]
@@ -253,7 +249,7 @@ func (s *PoolSimulator) QuoteAmountIn(params pool.CalcAmountInParams) (*pool.Cal
 	if amountInF <= 0 {
 		return nil, ErrNoQuote
 	}
-	// Float rounding and CalcAmountOut's truncation can leave the forward quote
+	// Float rounding and CalcAmtOut's truncation can leave the forward quote
 	// a wei short: nudge amountIn up, bounded, until the forward path reaches it.
 	for i, step := 0, max(1, amountInF*1e-15); ; i, step = i+1, step*4 {
 		totalOut, err := spline.QuoteAmountOut(consumedIn + amountInF)
@@ -266,54 +262,20 @@ func (s *PoolSimulator) QuoteAmountIn(params pool.CalcAmountInParams) (*pool.Cal
 		}
 		amountInF = math.Ceil(amountInF + step)
 	}
-	amountIn, _ := big.NewFloat(amountInF).Int(nil)
+	amountIn, ok := u256FromFloat(amountInF)
+	if !ok {
+		return nil, ErrInsufficientLiquidity
+	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn},
-		Fee:           &pool.TokenAmount{Token: params.TokenIn, Amount: bignum.ZeroBI},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
 		Gas:           s.Gas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
-	if indexIn < 0 || indexIn > 1 {
-		return
-	}
-	inU, inOverflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	outU, outOverflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if inOverflow || outOverflow || inU == nil || outU == nil {
-		return
-	}
-
-	inF, _ := params.TokenAmountIn.Amount.Float64()
-	outF, _ := params.TokenAmountOut.Amount.Float64()
-	s.consumedIn[indexIn] += inF
-	s.consumedOut[indexIn] += outF
-
-	if indexIn == 0 {
-		s.Reserve0 = new(uint256.Int).Add(s.Reserve0, inU)
-		s.Reserve1 = new(uint256.Int).Sub(s.Reserve1, outU)
-	} else {
-		s.Reserve1 = new(uint256.Int).Add(s.Reserve1, inU)
-		s.Reserve0 = new(uint256.Int).Sub(s.Reserve0, outU)
-	}
-	s.Info.Reserves[0] = s.Reserve0.ToBig()
-	s.Info.Reserves[1] = s.Reserve1.ToBig()
-
-	if limit := params.SwapLimitBig; limit != nil {
-		_, _, _ = limit.UpdateLimit(
-			params.TokenAmountOut.Token,
-			params.TokenAmountIn.Token,
-			params.TokenAmountOut.Amount,
-			params.TokenAmountIn.Amount,
-		)
-	}
-}
-
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.Info.Reserves = []*big.Int{new(big.Int).Set(s.Info.Reserves[0]), new(big.Int).Set(s.Info.Reserves[1])}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 
@@ -321,13 +283,13 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return PoolMeta{BlockNumber: s.Info.BlockNumber}
 }
 
-// CalculateLimit reports each token's remaining ladder-side reserve. Callers
+// CalcLimit reports each token's remaining ladder-side reserve. Callers
 // that share inventory across multiple pools (e.g. one vault backing many
 // pairs) should also call pool.RegisterUseSwapLimit for their DexType.
-func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	tokens := s.GetTokens()
-	return map[string]*big.Int{
-		tokens[0]: s.Reserve0.ToBig(),
-		tokens[1]: s.Reserve1.ToBig(),
+	return map[string]*uint256.Int{
+		tokens[0]: s.Reserve0.Clone(),
+		tokens[1]: s.Reserve1.Clone(),
 	}
 }

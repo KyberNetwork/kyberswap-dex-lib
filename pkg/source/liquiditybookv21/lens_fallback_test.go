@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -119,10 +120,10 @@ func TestBootstrapWithoutTheLensReadsTheBinsAgain(t *testing.T) {
 
 	got, err = tracker.FetchPoolTicks(t.Context(), got)
 	require.NoError(t, err)
-	e18 := big.NewInt(1e18)
+	e18 := uint256.NewInt(1e18)
 	assertSameBins(t, []Bin{
-		{ID: active - 1, ReserveX: new(big.Int), ReserveY: e18},
-		{ID: active, ReserveX: new(big.Int), ReserveY: new(big.Int)},
-		{ID: active + 1, ReserveX: e18, ReserveY: new(big.Int)},
+		{ID: active - 1, ReserveX: new(uint256.Int), ReserveY: e18},
+		{ID: active, ReserveX: new(uint256.Int), ReserveY: new(uint256.Int)},
+		{ID: active + 1, ReserveX: e18, ReserveY: new(uint256.Int)},
 	}, storedBins(t, got), "bins read again at the state's block")
 }

@@ -13,7 +13,6 @@ package apefun
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -24,7 +23,6 @@ import (
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -38,9 +36,7 @@ var NowFn = func() int64 { return time.Now().Unix() }
 
 var uBps = uint256.NewInt(bps)
 
-var maxInt128 = new(big.Int).Sub(new(big.Int).Lsh(bignumber.One, 127), bignumber.One)
-
-var uMaxInt128 = uint256.MustFromBig(maxInt128)
+var uMaxInt128 = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(u256.U1, 127), 1)
 
 // Extra is the hook state kept per pool, all written once at launch.
 type Extra struct {
@@ -144,10 +140,10 @@ func (e *Extra) snipeRate(now int64) int64 {
 	return min(snipeBps[elapsed], maxTakeBps-e.TaxBps)
 }
 
-// feesU256 mirrors LaunchFeeProtectionHook._fees: snipe, base fee and tax each floored separately on gross (the
-// input of a buy, the pool's quote output of a sell). It returns fee + tax, what the hook keeps. gross is an int128
-// amount, so gross * rate (rate <= 10000) fits 256 bits and a plain Mul then Div on the stack is exact.
-func (e *Extra) feesU256(gross *uint256.Int, buy bool, now int64) (total uint256.Int) {
+// fees mirrors LaunchFeeProtectionHook._fees: snipe, base fee and tax each floored separately on gross (the
+// input of a buy, the pool's quote output of a sell). It returns fee + tax, what the hook keeps. Rates are
+// <= 10000 bps, so each term is <= gross; the 512-bit mulDiv covers grossFor's search past int128.
+func (e *Extra) fees(gross *uint256.Int, buy bool, now int64) (total uint256.Int) {
 	var part uint256.Int
 	rates := [3]uint64{baseFeeBps, uint64(e.TaxBps), 0}
 	if buy {
@@ -155,31 +151,24 @@ func (e *Extra) feesU256(gross *uint256.Int, buy bool, now int64) (total uint256
 	}
 	for _, rate := range rates {
 		if rate > 0 {
-			part.Mul(gross, part.SetUint64(rate))
-			total.Add(&total, part.Div(&part, uBps))
+			part.MulDivOverflow(gross, part.SetUint64(rate), uBps)
+			total.Add(&total, &part)
 		}
 	}
 	return total
 }
 
-// fees is feesU256 on big.Int, for the hook interface.
-func (e *Extra) fees(gross *big.Int, buy bool, now int64) *big.Int {
-	var g uint256.Int
-	g.SetFromBig(gross)
-	total := e.feesU256(&g, buy, now)
-	return total.ToBig()
-}
-
 // grossFor returns the smallest gross with gross - fees(gross) >= net. Each floor rounds a fee down, so the
-// unfloored gross-up bounds it from above. It walks MinAmountIn in big.Int, the shared helper's type.
-func (e *Extra) grossFor(net *big.Int, buy bool, now int64) (*big.Int, error) {
+// unfloored gross-up bounds it from above.
+func (e *Extra) grossFor(net *uint256.Int, buy bool, now int64) (*uint256.Int, error) {
 	takeBps := baseFeeBps + e.TaxBps
 	if buy {
 		takeBps += e.snipeRate(now)
 	}
-	guess := uniswapv4.GrossBeforeFee(net, big.NewInt(takeBps), bignumber.BasisPoint)
-	return uniswapv4.MinAmountIn(net, guess, func(gross *big.Int) (*big.Int, error) {
-		return new(big.Int).Sub(gross, e.fees(gross, buy, now)), nil
+	guess := uniswapv4.GrossBeforeFee(net, uint256.NewInt(uint64(takeBps)), uBps)
+	return uniswapv4.MinAmountIn(net, guess, func(gross *uint256.Int) (*uint256.Int, error) {
+		total := e.fees(gross, buy, now)
+		return total.Sub(gross, &total), nil
 	})
 }
 
@@ -215,15 +204,15 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 			return nil, ErrAmountTooLarge
 		}
 		if buy {
-			total := h.feesU256(params.AmountSpecified, true, NowFn())
+			total := h.fees(params.AmountSpecified, true, NowFn())
 			res.DeltaSpecified = &total
 		}
 	} else if !buy {
-		gross, err := h.grossFor(u256.ToBig(params.AmountSpecified), false, NowFn())
+		gross, err := h.grossFor(params.AmountSpecified, false, NowFn())
 		if err != nil {
 			return nil, err
 		}
-		res.DeltaSpecified = u256.FromBig(gross.Sub(gross, u256.ToBig(params.AmountSpecified)))
+		res.DeltaSpecified = gross.Sub(gross, params.AmountSpecified)
 	}
 	return res, nil
 }
@@ -243,14 +232,14 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 		res.Gas += gasObservation
 	}
 	if params.CalcOut && !buy {
-		total := h.feesU256(params.AmountOut, false, NowFn())
+		total := h.fees(params.AmountOut, false, NowFn())
 		res.HookFee = &total
 	} else if !params.CalcOut && buy {
-		gross, err := h.grossFor(u256.ToBig(params.AmountIn), true, NowFn())
+		gross, err := h.grossFor(params.AmountIn, true, NowFn())
 		if err != nil {
 			return nil, err
 		}
-		res.HookFee = u256.FromBig(gross.Sub(gross, u256.ToBig(params.AmountIn)))
+		res.HookFee = gross.Sub(gross, params.AmountIn)
 	}
 	return res, nil
 }

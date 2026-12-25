@@ -4,6 +4,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -77,9 +80,9 @@ func (f *PoolFactory) newPool(p *abis.UniswapV4PoolManagerInitialize, blockNbr u
 	swapFee, _ := p.Fee.Float64()
 	extraBytes, _ := json.Marshal(Extra{
 		Extra: &uniswapv3.Extra{
-			SqrtPriceX96: p.SqrtPriceX96,
+			SqrtPriceX96: uint256.MustFromBig(p.SqrtPriceX96),
 			TickSpacing:  p.TickSpacing.Uint64(),
-			Tick:         p.Tick,
+			Tick:         lo.ToPtr(int(p.Tick.Int64())),
 		},
 	})
 	staticExtra := StaticExtra{

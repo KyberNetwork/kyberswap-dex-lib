@@ -4,11 +4,14 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -18,15 +21,15 @@ const (
 
 func newTestPoolSimulator() *PoolSimulator {
 	return &PoolSimulator{
-		Info: poolpkg.PoolInfo{
+		Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 			Tokens: []string{testRsETH, testETHx},
-		},
+		}},
 
-		minAmountToDeposit:  bignumber.NewBig("100000000000000"),
-		totalDepositByAsset: map[string]*big.Int{testETHx: bignumber.NewBig("802460400000000000000")},
-		depositLimitByAsset: map[string]*big.Int{testETHx: bignumber.NewBig("4197539600000000000000")},
-		priceByAsset:        map[string]*big.Int{testETHx: bignumber.NewBig("1015786347348446492")},
-		rsETHPrice:          bignumber.NewBig("1000000000000000000"),
+		minAmountToDeposit:  big256.New("100000000000000"),
+		totalDepositByAsset: map[string]*uint256.Int{testETHx: big256.New("802460400000000000000")},
+		depositLimitByAsset: map[string]*uint256.Int{testETHx: big256.New("4197539600000000000000")},
+		priceByAsset:        map[string]*uint256.Int{testETHx: big256.New("1015786347348446492")},
+		rsETHPrice:          big256.New("1000000000000000000"),
 	}
 }
 
@@ -35,7 +38,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testCases := []struct {
 		name              string
 		poolSimulator     *PoolSimulator
-		param             poolpkg.CalcAmountOutParams
+		param             testutil.CalcAmountOutParams
 		expectedAmountOut *big.Int
 		expectedError     error
 	}{
@@ -43,7 +46,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			// tx: 0x1509967c8aa688eb70d1c8d73a8cb71221e4f6b0a0648c7f2a7fd22062548236
 			name:          "it should return correct amount",
 			poolSimulator: newTestPoolSimulator(),
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("2756400000000000000"),
 					Token:  testETHx,
@@ -56,7 +59,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 
 			if tc.expectedError != nil {
 				assert.ErrorIs(t, err, tc.expectedError)
@@ -79,7 +82,7 @@ func TestPoolSimulator_CalcAmountOut_InvalidTokenIn(t *testing.T) {
 		t.Helper()
 		var err error
 		require.NotPanics(t, func() {
-			_, err = sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Amount: amountIn, Token: tokenIn},
 				TokenOut:      testRsETH,
 			})

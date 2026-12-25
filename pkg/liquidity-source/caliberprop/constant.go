@@ -1,9 +1,10 @@
 package caliberprop
 
 import (
-	"math/big"
+	"errors"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -20,6 +21,8 @@ const (
 )
 
 var (
-	maxFetchPairCount  = big.NewInt(4)
+	ErrNoBalances      = errors.New("caliber-prop: getPoolBalances returned no balances")
+	ErrNoQuotes        = errors.New("caliber-prop: batchQuote returned no results")
+	maxFetchPairCount  = uint256.NewInt(4)
 	pairConfigBaseSlot = common.HexToHash("6")
 )

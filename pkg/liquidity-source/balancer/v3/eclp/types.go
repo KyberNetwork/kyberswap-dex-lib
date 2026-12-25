@@ -1,13 +1,16 @@
 package eclp
 
 import (
-	"math/big"
+	"errors"
 
 	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/shared"
 )
+
+// ErrECLPParamsNotRead: the getECLPParams read failed.
+var ErrECLPParamsNotRead = errors.New("eclp params not read")
 
 type Extra struct {
 	*shared.Extra
@@ -26,52 +29,52 @@ type RpcResult struct {
 
 type ECLPParamsRpc struct {
 	Params struct {
-		Alpha  *big.Int
-		Beta   *big.Int
-		C      *big.Int
-		S      *big.Int
-		Lambda *big.Int
+		Alpha  *int256.Int
+		Beta   *int256.Int
+		C      *int256.Int
+		S      *int256.Int
+		Lambda *int256.Int
 	}
 
 	D struct {
 		TauAlpha struct {
-			X *big.Int
-			Y *big.Int
+			X *int256.Int
+			Y *int256.Int
 		}
 		TauBeta struct {
-			X *big.Int
-			Y *big.Int
+			X *int256.Int
+			Y *int256.Int
 		}
-		U   *big.Int
-		V   *big.Int
-		W   *big.Int
-		Z   *big.Int
-		DSq *big.Int
+		U   *int256.Int
+		V   *int256.Int
+		W   *int256.Int
+		Z   *int256.Int
+		DSq *int256.Int
 	}
 }
 
 func (p *ECLPParamsRpc) ToInt256() *ECLPParams {
 	var result ECLPParams
 
-	result.Params.Alpha = int256.MustFromBig(p.Params.Alpha)
-	result.Params.Beta = int256.MustFromBig(p.Params.Beta)
-	result.Params.C = int256.MustFromBig(p.Params.C)
-	result.Params.S = int256.MustFromBig(p.Params.S)
-	result.Params.Lambda = int256.MustFromBig(p.Params.Lambda)
+	result.Params.Alpha = p.Params.Alpha
+	result.Params.Beta = p.Params.Beta
+	result.Params.C = p.Params.C
+	result.Params.S = p.Params.S
+	result.Params.Lambda = p.Params.Lambda
 
 	result.D.TauAlpha = &math.Vector2{
-		X: int256.MustFromBig(p.D.TauAlpha.X),
-		Y: int256.MustFromBig(p.D.TauAlpha.Y),
+		X: p.D.TauAlpha.X,
+		Y: p.D.TauAlpha.Y,
 	}
 	result.D.TauBeta = &math.Vector2{
-		X: int256.MustFromBig(p.D.TauBeta.X),
-		Y: int256.MustFromBig(p.D.TauBeta.Y),
+		X: p.D.TauBeta.X,
+		Y: p.D.TauBeta.Y,
 	}
-	result.D.U = int256.MustFromBig(p.D.U)
-	result.D.V = int256.MustFromBig(p.D.V)
-	result.D.W = int256.MustFromBig(p.D.W)
-	result.D.Z = int256.MustFromBig(p.D.Z)
-	result.D.DSq = int256.MustFromBig(p.D.DSq)
+	result.D.U = p.D.U
+	result.D.V = p.D.V
+	result.D.W = p.D.W
+	result.D.Z = p.D.Z
+	result.D.DSq = p.D.DSq
 
 	return &result
 }

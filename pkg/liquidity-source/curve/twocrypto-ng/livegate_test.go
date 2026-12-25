@@ -32,6 +32,7 @@ import (
 	twocryptong "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/twocrypto-ng"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/twocrypto-ng/lazy"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const lgMcABI = `[{"name":"tryBlockAndAggregate","type":"function","stateMutability":"payable",
@@ -195,7 +196,7 @@ func quotes(p entity.Pool, ts int64) map[string]string {
 				out[key] = "err: " + err.Error()
 				continue
 			}
-			r, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			r, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: p.Tokens[i].Address, Amount: amt},
 				TokenOut:      p.Tokens[1-i].Address})
 			if err != nil {

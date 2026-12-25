@@ -2,7 +2,6 @@ package dexv2
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/int256"
@@ -19,13 +18,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
 	V3Pool *UniV3FluidV2Pool
-	pool.Pool
+	pool.Sim
 	Gas     Gas
 	tickMin int
 	tickMax int
@@ -71,10 +69,9 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		SqrtPriceX96: new(uint256.Int),
 		TickSpacing:  uint64(staticExtra.TickSpacing),
 	}
-	if extraTickU256.Liquidity.SetFromBig(extra.Liquidity) || extraTickU256.SqrtPriceX96.SetFromBig(extra.SqrtPriceX96) {
-		return nil, ErrOverflow
-	}
-	currentTick := int(extra.Tick.Int64())
+	extraTickU256.Liquidity.Set(extra.Liquidity)
+	extraTickU256.SqrtPriceX96.Set(extra.SqrtPriceX96)
+	currentTick := *extra.Tick
 	extraTickU256.Tick = &currentTick
 
 	token0 := coreEntities.NewToken(uint(chainID), common.HexToAddress(entityPool.Tokens[0].Address),
@@ -87,18 +84,18 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 	// Ticks are sorted from the pool service, so we don't have to do it again here
 	// Purpose: to improve the latency
 	for _, t := range extra.Ticks {
-		liquidityGross := new(uint256.Int)
-		liquidityGross.SetFromBig(t.LiquidityGross)
 		// LiquidityGross = 0 means that the tick is uninitialized
-		if liquidityGross.IsZero() {
+		if t.LiquidityGross == nil || t.LiquidityGross.IsZero() {
 			continue
 		}
 		liquidityNet := new(int256.Int)
-		liquidityNet.SetFromBig(t.LiquidityNet)
+		if t.LiquidityNet != nil {
+			*liquidityNet = *t.LiquidityNet
+		}
 
 		v3Ticks = append(v3Ticks, v3Entities.Tick{
 			Index:          t.Index,
-			LiquidityGross: liquidityGross,
+			LiquidityGross: new(uint256.Int).Set(t.LiquidityGross),
 			LiquidityNet:   liquidityNet,
 		})
 	}
@@ -135,43 +132,29 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		tickMax = v3Ticks[len(v3Ticks)-1].Index
 	}
 
-	var poolAccounting big.Int
-	poolAccounting.Set(extra.DexVariables2).
-		Rsh(&poolAccounting, BITS_DEX_V2_VARIABLES2_POOL_ACCOUNTING_FLAG).
-		And(&poolAccounting, bignumber.One)
-
 	token0Reserves, token1Reserves := extractTokenReserves(extra.TokenReserves)
-	var reserves256 [2]uint256.Int
-	if reserves256[0].SetFromBig(token0Reserves) || reserves256[1].SetFromBig(token1Reserves) {
-		return nil, ErrOverflow
-	}
-	// Conversion factors only depend on the snapshot, so derive them once with the
-	// verified big.Int formulas; quotes then use fixed-width integers.
+	reserves256 := [2]uint256.Int{*token0Reserves, *token1Reserves}
+	// Conversion factors only depend on the snapshot, so derive them once.
 	calc, err := _calculateVars(extra.DexVariables2, extra.Token0ExchangePricesAndConfig, extra.Token1ExchangePricesAndConfig, extra.SnapshotTimestamp)
 	if err != nil {
 		return nil, err
 	}
-	var vars [2]tokenVars
-	var overflow0, overflow1 bool
-	vars[0], overflow0 = newTokenVars(calc.Token0NumeratorPrecision, calc.Token0DenominatorPrecision, calc.Token0SupplyExchangePrice, calc.Token0BorrowExchangePrice)
-	vars[1], overflow1 = newTokenVars(calc.Token1NumeratorPrecision, calc.Token1DenominatorPrecision, calc.Token1SupplyExchangePrice, calc.Token1BorrowExchangePrice)
-	if overflow0 || overflow1 {
-		return nil, ErrOverflow
+	vars := [2]tokenVars{
+		newTokenVars(calc.Token0NumeratorPrecision, calc.Token0DenominatorPrecision, calc.Token0SupplyExchangePrice, calc.Token0BorrowExchangePrice),
+		newTokenVars(calc.Token1NumeratorPrecision, calc.Token1DenominatorPrecision, calc.Token1SupplyExchangePrice, calc.Token1BorrowExchangePrice),
 	}
 
-	swapFee := big.NewInt(int64(entityPool.SwapFee))
 	tokens := make([]string, 2)
-	reserves := make([]*big.Int, 2)
-	if len(entityPool.Reserves) == 2 && len(entityPool.Tokens) == 2 {
-		tokens[0] = entityPool.Tokens[0].Address
-		reserves[0] = bignumber.NewBig10(entityPool.Reserves[0])
-		tokens[1] = entityPool.Tokens[1].Address
-		reserves[1] = bignumber.NewBig10(entityPool.Reserves[1])
+	reserves := make([]uint256.Int, 2)
+	for i := range 2 {
+		tokens[i] = entityPool.Tokens[i].Address
+		if err := reserves[i].SetFromDecimal(entityPool.Reserves[i]); err != nil {
+			return nil, fmt.Errorf("invalid reserve %q: %w", entityPool.Reserves[i], err)
+		}
 	}
 
-	var info = pool.PoolInfo{
+	var info = pool.SimInfo{
 		Address:     strings.ToLower(entityPool.Address),
-		SwapFee:     swapFee,
 		Exchange:    entityPool.Exchange,
 		Type:        entityPool.Type,
 		Tokens:      tokens,
@@ -179,29 +162,26 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		BlockNumber: entityPool.BlockNumber,
 	}
 
-	var feeVersion big.Int
-	feeVersion.Rsh(extra.DexVariables2, 152).And(&feeVersion, X4)
+	feeVersion := bitField(extra.DexVariables2, 152, 4)
 	simulator := &PoolSimulator{
-		Info:    info,
+		Sim:     pool.Sim{Info: info},
 		V3Pool:  v3Pool,
 		Gas:     defaultGas,
 		tickMin: tickMin,
 		tickMax: tickMax,
 
-		poolAccountingFlag:    poolAccounting.Cmp(bignumber.ZeroBI) == 0,
+		poolAccountingFlag:    bitField(extra.DexVariables2, BITS_DEX_V2_VARIABLES2_POOL_ACCOUNTING_FLAG, 1) == 0,
 		tokenReserves:         reserves256,
 		vars:                  vars,
 		extra:                 extra,
 		staticExtra:           staticExtra,
-		unsupportedDynamicFee: feeVersion.Uint64() > 1 || extra.DexVariables2.Bit(141) != 0 || (feeVersion.Sign() == 0 && staticExtra.Fee == 0xffffff),
+		unsupportedDynamicFee: feeVersion > 1 || bitField(extra.DexVariables2, 141, 1) != 0 || (feeVersion == 0 && staticExtra.Fee == 0xffffff),
 	}
 
-	if feeVersion.Uint64() == 1 {
+	if feeVersion == 1 {
 		simulator.V3Pool.dynamicVersion = true
 		simulator.V3Pool.snapshotTimestamp = extra.SnapshotTimestamp
-		if simulator.V3Pool.dynamicPacked.SetFromBig(extra.DexVariables2) {
-			return nil, ErrOverflow
-		}
+		simulator.V3Pool.dynamicPacked.Set(extra.DexVariables2)
 	}
 	if !staticExtra.TrackLiquidityLimits {
 		return simulator, nil
@@ -384,10 +364,6 @@ func (p *PoolSimulator) GetReserves() []uint256.Int {
 	return []uint256.Int{p.tokenReserves[0], p.tokenReserves[1]}
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	p.update(params.SwapInfo, params.TokenAmountIn.Token, params.TokenAmountOut.Token, updateLimitBig(params.SwapLimitBig))
-}
-
 func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	p.update(params.SwapInfo, params.TokenAmountIn.Token, params.TokenAmountOut.Token, updateLimit(params.SwapLimit))
 }
@@ -395,7 +371,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 func (p *PoolSimulator) update(swapInfo any, tokenIn, tokenOut string, limit limitUpdater) {
 	si, ok := swapInfo.(SwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for FluidDexV2 pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for FluidDexV2 pool, wrong swapInfo type")
 		return
 	}
 	p.V3Pool.SqrtRatioX96 = new(uint256.Int)

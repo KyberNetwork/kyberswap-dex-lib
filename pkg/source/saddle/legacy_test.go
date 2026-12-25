@@ -16,6 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 /**
@@ -733,7 +734,7 @@ func legacyGetDyUnderlying(
 }
 
 type legacyPoolSimulator struct {
-	pool.Pool
+	testutil.LegacyPool
 	Multipliers []*big.Int
 	// extra fields
 	InitialA           *big.Int
@@ -778,7 +779,7 @@ func newLegacyPoolSimulator(entityPool entity.Pool) (*legacyPoolSimulator, error
 	}
 
 	return &legacyPoolSimulator{
-		Info: pool.PoolInfo{
+		LegacyPool: testutil.LegacyPool{Info: testutil.LegacyPoolInfo{
 			Address:     strings.ToLower(entityPool.Address),
 			SwapFee:     swapFee,
 			Exchange:    entityPool.Exchange,
@@ -786,7 +787,7 @@ func newLegacyPoolSimulator(entityPool entity.Pool) (*legacyPoolSimulator, error
 			Tokens:      tokens,
 			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		Multipliers:        multipliers,
 		InitialA:           bignumber.NewBig10(extra.InitialA),
 		FutureA:            bignumber.NewBig10(extra.FutureA),
@@ -801,7 +802,7 @@ func newLegacyPoolSimulator(entityPool entity.Pool) (*legacyPoolSimulator, error
 	}, nil
 }
 
-func (t *legacyPoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *legacyPoolSimulator) CalcAmountOut(param testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	if t.Paused {
 		return nil, ErrPoolPaused
 	}
@@ -831,7 +832,7 @@ func (t *legacyPoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*po
 				return nil, err
 			}
 			if amountOut.Cmp(bignumber.ZeroBI) > 0 {
-				return &pool.CalcAmountOutResult{
+				return &testutil.CalcAmountOutResult{
 					TokenAmountOut: &pool.TokenAmount{
 						Token:  tokenOut,
 						Amount: amountOut,
@@ -864,7 +865,7 @@ func (t *legacyPoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*po
 				return nil, err
 			}
 			if amountOut.Cmp(bignumber.ZeroBI) > 0 {
-				return &pool.CalcAmountOutResult{
+				return &testutil.CalcAmountOutResult{
 					TokenAmountOut: &pool.TokenAmount{
 						Token:  tokenOut,
 						Amount: amountOut,
@@ -898,7 +899,7 @@ func (t *legacyPoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*po
 				return nil, err
 			}
 			if amountOut.Cmp(bignumber.ZeroBI) > 0 {
-				return &pool.CalcAmountOutResult{
+				return &testutil.CalcAmountOutResult{
 					TokenAmountOut: &pool.TokenAmount{
 						Token:  tokenOut,
 						Amount: amountOut,
@@ -915,7 +916,7 @@ func (t *legacyPoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*po
 	return nil, errors.New("i'm dead here")
 }
 
-func (t *legacyPoolSimulator) CloneState() pool.IPoolSimulator {
+func (t *legacyPoolSimulator) CloneState() testutil.LegacyPoolSim {
 	cloned := *t
 	cloned.LpSupply = new(big.Int).Set(t.LpSupply)
 	cloned.Info.Reserves = lo.Map(t.Info.Reserves, func(v *big.Int, i int) *big.Int {
@@ -924,7 +925,7 @@ func (t *legacyPoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (t *legacyPoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *legacyPoolSimulator) UpdateBalance(params testutil.UpdateBalanceParams) {
 	input, output, fee := params.TokenAmountIn, params.TokenAmountOut, params.Fee
 	var inputAmount = input.Amount
 	var outputAmount = output.Amount

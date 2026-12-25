@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -64,21 +65,21 @@ func usdtIn(amount int64) pool.TokenAmount {
 func TestFewUnwrap_RejectsAboveUnderlyingBalance(t *testing.T) {
 	p := newFewTestPool(t, `[132281398554,500000000000]`)
 
-	_, err := p.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: usdtIn(300_000e6), TokenOut: fewTestUSDC})
+	_, err := p.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: usdtIn(300_000e6), TokenOut: fewTestUSDC})
 	assert.ErrorIs(t, err, ErrFewUnwrapExceeded)
 
 	// Keeping fwUSDC skips the unwrap, so only pool depth applies.
-	res, err := p.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: usdtIn(300_000e6), TokenOut: fewTestFwUSDC})
+	res, err := p.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: usdtIn(300_000e6), TokenOut: fewTestFwUSDC})
 	require.NoError(t, err)
 	assert.Greater(t, res.TokenAmountOut.Amount.Int64(), int64(fewTestFwUSDCReserve))
 
 	// Exact-out unwraps exactly the requested amount.
-	_, err = p.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = p.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: fewTestUSDC, Amount: big.NewInt(fewTestFwUSDCReserve + 1)},
 		TokenIn:        fewTestUSDT,
 	})
 	assert.ErrorIs(t, err, ErrFewUnwrapExceeded)
-	_, err = p.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = p.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: fewTestUSDC, Amount: big.NewInt(fewTestFwUSDCReserve)},
 		TokenIn:        fewTestUSDT,
 	})
@@ -92,7 +93,7 @@ func TestFewUnwrap_UpdateBalanceSpendsBalance(t *testing.T) {
 	clone := p.CloneState()
 
 	// 100k USDT unwraps ~99.7k fwUSDC, within the balance.
-	res, err := p.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: usdtIn(100_000e6), TokenOut: fewTestUSDC})
+	res, err := p.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: usdtIn(100_000e6), TokenOut: fewTestUSDC})
 	require.NoError(t, err)
 	p.UpdateState(pool.UpdateStateParams{
 		TokenAmountIn:  pool.TokenAmt{Token: fewTestUSDT, Amount: *uint256.NewInt(100_000e6)},
@@ -100,7 +101,7 @@ func TestFewUnwrap_UpdateBalanceSpendsBalance(t *testing.T) {
 		SwapInfo:       res.SwapInfo,
 	})
 
-	_, err = p.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: usdtIn(100_000e6), TokenOut: fewTestUSDC})
+	_, err = p.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: usdtIn(100_000e6), TokenOut: fewTestUSDC})
 	assert.ErrorIs(t, err, ErrFewUnwrapExceeded, "only ~32.5k USDC is left to unwrap")
 
 	_, err = clone.CalcAmtOut(pool.CalcAmtOutParams{
@@ -115,6 +116,6 @@ func TestFewUnwrap_UpdateBalanceSpendsBalance(t *testing.T) {
 func TestFewUnwrap_UntrackedPoolUnchanged(t *testing.T) {
 	p := newFewTestPool(t, "")
 
-	_, err := p.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: usdtIn(300_000e6), TokenOut: fewTestUSDC})
+	_, err := p.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: usdtIn(300_000e6), TokenOut: fewTestUSDC})
 	assert.NoError(t, err)
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
 )
 
 // ethrpcChain binds chainReader to ethrpc multicalls.
@@ -22,37 +23,37 @@ type lensPoolState struct {
 	TokenY         common.Address
 	DecimalsX      uint8
 	DecimalsY      uint8
-	BinStepBps     *big.Int
-	SwapFeeBps     *big.Int
-	ActiveId       *big.Int
-	ActivePriceX18 *big.Int
-	TotalFeeRate   *big.Int
-	BaseFeeRate    *big.Int
-	ReserveX       *big.Int
-	ReserveY       *big.Int
-	ScannedFrom    *big.Int
-	ScannedTo      *big.Int
-	PopulatedBins  *big.Int
+	BinStepBps     uint32
+	SwapFeeBps     uint32
+	ActiveId       int32
+	ActivePriceX18 *uint256.Int
+	TotalFeeRate   *uint256.Int
+	BaseFeeRate    *uint256.Int
+	ReserveX       *uint256.Int
+	ReserveY       *uint256.Int
+	ScannedFrom    int32
+	ScannedTo      int32
+	PopulatedBins  *uint256.Int
 	MarketGuard    common.Address
 	TransferPolicy common.Address
 	Owner          common.Address
 }
 
 type poolFeeConfig struct {
-	BaseFactor               *big.Int
+	BaseFactor               uint32
 	FilterPeriod             uint16
 	DecayPeriod              uint16
 	ReductionFactor          uint16
-	VariableFeeControl       *big.Int
-	MaxVolatilityAccumulator *big.Int
+	VariableFeeControl       uint32
+	MaxVolatilityAccumulator uint32
 	ProtocolShareBps         uint16
 }
 
 type poolFeeState struct {
-	VolatilityAccumulator *big.Int
-	VolatilityReference   *big.Int
-	IdReference           *big.Int
-	TimeLastUpdate        *big.Int
+	VolatilityAccumulator uint32
+	VolatilityReference   uint32
+	IdReference           int32
+	TimeLastUpdate        uint64
 }
 
 func (c *ethrpcChain) req(ctx context.Context, blockNumber uint64) *ethrpc.Request {
@@ -71,7 +72,7 @@ func (c *ethrpcChain) PoolState(ctx context.Context, poolAddr string) (RawPoolSt
 	)
 	req := c.req(ctx, 0)
 	req.AddCall(&ethrpc.Call{ABI: lensABI, Target: c.lens, Method: "getPoolState",
-		Params: []any{common.HexToAddress(poolAddr), big.NewInt(0)}}, []any{&res})
+		Params: []any{common.HexToAddress(poolAddr), uint32(0)}}, []any{&res})
 	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: poolAddr, Method: "feeConfig"}, []any{&fc})
 	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: poolAddr, Method: "feeState"}, []any{&fs})
 	resp, err := req.Aggregate()
@@ -85,22 +86,22 @@ func (c *ethrpcChain) PoolState(ctx context.Context, poolAddr string) (RawPoolSt
 
 	st := &res.State
 	return RawPoolState{
-		BinStepBps:   uint32(st.BinStepBps.Uint64()),
+		BinStepBps:   st.BinStepBps,
 		DecimalsX:    st.DecimalsX,
 		DecimalsY:    st.DecimalsY,
-		ActiveID:     int32(st.ActiveId.Int64()),
+		ActiveID:     st.ActiveId,
 		TotalFeeRate: st.TotalFeeRate.Uint64(),
 		Fee: FeeParams{
-			BaseFactor:               uint32(fc.BaseFactor.Uint64()),
+			BaseFactor:               fc.BaseFactor,
 			FilterPeriod:             fc.FilterPeriod,
 			DecayPeriod:              fc.DecayPeriod,
 			ReductionFactor:          fc.ReductionFactor,
-			VariableFeeControl:       uint32(fc.VariableFeeControl.Uint64()),
-			MaxVolatilityAccumulator: uint32(fc.MaxVolatilityAccumulator.Uint64()),
-			VolatilityAccumulator:    uint32(fs.VolatilityAccumulator.Uint64()),
-			VolatilityReference:      uint32(fs.VolatilityReference.Uint64()),
-			IDReference:              int32(fs.IdReference.Int64()),
-			TimeLastUpdate:           fs.TimeLastUpdate.Uint64(),
+			VariableFeeControl:       fc.VariableFeeControl,
+			MaxVolatilityAccumulator: fc.MaxVolatilityAccumulator,
+			VolatilityAccumulator:    fs.VolatilityAccumulator,
+			VolatilityReference:      fs.VolatilityReference,
+			IDReference:              fs.IdReference,
+			TimeLastUpdate:           fs.TimeLastUpdate,
 		},
 		MarketGuard:    st.MarketGuard,
 		BlockNumber:    resp.BlockNumber.Uint64(),
@@ -109,27 +110,27 @@ func (c *ethrpcChain) PoolState(ctx context.Context, poolAddr string) (RawPoolSt
 }
 
 func (c *ethrpcChain) ScanBitmap(ctx context.Context, poolAddr string, blockNumber uint64, words []int32,
-	probes []binProbe) ([]*big.Int, []binProbeResult, error) {
-	bits := make([]*big.Int, len(words))
+	probes []binProbe) ([]*uint256.Int, []binProbeResult, error) {
+	bits := make([]*uint256.Int, len(words))
 	next := make([]struct {
 		Found bool
-		Id    *big.Int
+		Id    int32
 	}, len(probes))
 	req := c.req(ctx, blockNumber)
 	for i, w := range words {
 		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: poolAddr, Method: "getBitmapWord",
-			Params: []any{big.NewInt(int64(w))}}, []any{&bits[i]})
+			Params: []any{w}}, []any{&bits[i]})
 	}
 	for i, p := range probes {
 		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: poolAddr, Method: "nextNonEmptyBin",
-			Params: []any{big.NewInt(int64(p.From)), p.XForY}}, []any{&next[i]})
+			Params: []any{p.From, p.XForY}}, []any{&next[i]})
 	}
 	if _, err := req.Aggregate(); err != nil {
 		return nil, nil, err
 	}
 	out := make([]binProbeResult, len(next))
 	for i, n := range next {
-		out[i] = binProbeResult{Found: n.Found, ID: int32(n.Id.Int64())}
+		out[i] = binProbeResult{Found: n.Found, ID: n.Id}
 	}
 	return bits, out, nil
 }
@@ -137,7 +138,7 @@ func (c *ethrpcChain) ScanBitmap(ctx context.Context, poolAddr string, blockNumb
 func (c *ethrpcChain) BinReserves(ctx context.Context, poolAddr string, blockNumber uint64,
 	ids []int32) ([]RawBin, error) {
 	res := make([]struct {
-		ReservesX, ReservesY, TotalShares []*big.Int
+		ReservesX, ReservesY, TotalShares []*uint256.Int
 	}, (len(ids)+binReservesChunk-1)/binReservesChunk)
 	if len(res) == 0 {
 		return nil, nil
@@ -145,12 +146,8 @@ func (c *ethrpcChain) BinReserves(ctx context.Context, poolAddr string, blockNum
 	req := c.req(ctx, blockNumber)
 	for i := range res {
 		chunk := ids[i*binReservesChunk : min((i+1)*binReservesChunk, len(ids))]
-		params := make([]*big.Int, len(chunk))
-		for j, id := range chunk {
-			params[j] = big.NewInt(int64(id))
-		}
 		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: poolAddr, Method: "getBinReserves",
-			Params: []any{params}}, []any{&res[i]})
+			Params: []any{chunk}}, []any{&res[i]})
 	}
 	if _, err := req.Aggregate(); err != nil {
 		return nil, err
@@ -171,8 +168,8 @@ func (c *ethrpcChain) GuardState(ctx context.Context, guard, poolAddr string, ac
 		paused                 bool
 		freezeStart, freezeEnd uint64
 		none                   struct{}
-		pool, id               = common.HexToAddress(poolAddr), big.NewInt(int64(activeID))
-		one                    = big.NewInt(1)
+		pool, id               = common.HexToAddress(poolAddr), activeID
+		one                    = uint256.NewInt(1)
 	)
 	req := c.req(ctx, blockNumber)
 	req.AddCall(&ethrpc.Call{ABI: guardABI, Target: guard, Method: "swapsPaused"}, []any{&paused})
@@ -194,12 +191,12 @@ func (c *ethrpcChain) GuardState(ctx context.Context, guard, poolAddr string, ac
 }
 
 func (c *ethrpcChain) FactoryPools(ctx context.Context, factory string, offset, limit int) ([]FactoryPool, int, error) {
-	var length *big.Int
+	var length *uint256.Int
 	if _, err := c.req(ctx, 0).AddCall(&ethrpc.Call{ABI: factoryABI, Target: factory,
 		Method: "allPoolsLength"}, []any{&length}).Call(); err != nil {
 		return nil, 0, err
 	}
-	total := int(length.Int64())
+	total := int(length.Uint64())
 	if offset >= total {
 		return nil, total, nil
 	}
@@ -208,7 +205,7 @@ func (c *ethrpcChain) FactoryPools(ctx context.Context, factory string, offset, 
 	req := c.req(ctx, 0)
 	for i := range addrs {
 		req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: factory, Method: "allPools",
-			Params: []any{big.NewInt(int64(offset + i))}}, []any{&addrs[i]})
+			Params: []any{uint256.NewInt(uint64(offset + i))}}, []any{&addrs[i]})
 	}
 	if _, err := req.Aggregate(); err != nil {
 		return nil, total, err

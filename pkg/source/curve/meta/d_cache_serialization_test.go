@@ -38,9 +38,9 @@ func TestDCacheAfterMsgpackRoundTrip(t *testing.T) {
 					`"aPrecision":"100","underlyingTokens":["0x1","0x2","0x3","0x4"],"precisionMultipliers":["1","1"],"rates":["",""]}`,
 			}, map[string]pool.IPoolSim{"0xbase": basePool})
 			require.NoError(t, err)
-			encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"0xmeta": sim})
+			encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"0xmeta": sim})
 			require.NoError(t, err)
-			sims, err := msgpack.DecodePoolSimulatorsMap(encoded)
+			sims, err := msgpack.DecodePoolSimsMap(encoded)
 			require.NoError(t, err)
 			decoded := sims["0xmeta"]
 

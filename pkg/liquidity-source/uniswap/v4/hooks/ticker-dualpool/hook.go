@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -182,7 +181,7 @@ func (h *Hook) BeforeSwap(p *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 		}
 		isInput := (side == 0) == p.ZeroForOne
 		// Exact-input hook fees are taken as tokens before the router settles.
-		// CalcAmountIn also executes exact-input; only its search is reversed.
+		// CalcAmtIn also executes exact-input; only its search is reversed.
 		if !isInput {
 			fees, err := addChecked(q.HookFee, q.CreatorTax)
 			if err != nil {
@@ -211,7 +210,7 @@ func (h *Hook) BeforeSwap(p *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 		result.DeltaSpecified = new(uint256.Int).Set(q.Swap.AmountIn)
 		result.DeltaUnspecified = new(uint256.Int).Neg(q.NetOutput)
 	} else {
-		// CalcAmountIn reverses exact-in: add the output needed before fees.
+		// CalcAmtIn reverses exact-in: add the output needed before fees.
 		// DualPool still supplies the input price for its temporary liquidity.
 		result.DeltaSpecified = new(uint256.Int).Sub(q.Swap.AmountOut, p.AmountSpecified)
 		result.DeltaUnspecified = new(uint256.Int).Set(q.Swap.AmountIn)
@@ -320,7 +319,7 @@ func (h *Hook) trackBase(ctx context.Context, p *uniswapv4.HookParam) (json.RawM
 	if config.HooksAddress != h.address {
 		return nil, ErrInvalidState
 	}
-	key := uniswapv4.PoolKey{Fee: big.NewInt(int64(config.Fee)), TickSpacing: big.NewInt(int64(config.TickSpacing)), Hooks: h.address}
+	key := uniswapv4.PoolKey{Fee: config.Fee, TickSpacing: config.TickSpacing, Hooks: h.address}
 	currencies := [2]common.Address{common.HexToAddress(p.Pool.Tokens[0].Address), common.HexToAddress(p.Pool.Tokens[1].Address)}
 	for i, native := range config.IsNative {
 		if native {
@@ -339,7 +338,7 @@ func (h *Hook) trackBase(ctx context.Context, p *uniswapv4.HookParam) (json.RawM
 	if err = json.Unmarshal(raw, &next.Pool); err != nil {
 		return nil, err
 	}
-	var total struct{ Amount0, Amount1 *big.Int }
+	var total struct{ Amount0, Amount1 *uint256.Int }
 	var launch launchResponse
 	req := p.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(p.BlockNumber).SetOverrides(p.Overrides)
 	target := hexutil.Encode(h.address[:])
@@ -354,8 +353,7 @@ func (h *Hook) trackBase(ctx context.Context, p *uniswapv4.HookParam) (json.RawM
 	if total.Amount0 == nil || total.Amount1 == nil {
 		return nil, ErrInvalidState
 	}
-	next.Total0 = uint256.MustFromBig(total.Amount0)
-	next.Total1 = uint256.MustFromBig(total.Amount1)
+	next.Total0, next.Total1 = total.Amount0, total.Amount1
 	next.TickSpacing = int(config.TickSpacing)
 	next.Registered = launch.Registered
 	next.HookFeeBps = launch.HookFeeBps
@@ -370,5 +368,5 @@ func (h *Hook) trackBase(ctx context.Context, p *uniswapv4.HookParam) (json.RawM
 // JIT positions are removed after every swap. Publish the hook's exact backing
 // and price to the parent simulator instead of its generic reserve deltas.
 func (h *Hook) PoolState() uniswapv4.HookPoolState {
-	return uniswapv4.HookPoolState{Reserves: [2]*big.Int{h.Total0.ToBig(), h.Total1.ToBig()}, SqrtPriceX96: *h.Pool.SqrtPriceX96, Tick: int(h.Pool.Tick)}
+	return uniswapv4.HookPoolState{Reserves: [2]uint256.Int{*h.Total0, *h.Total1}, SqrtPriceX96: *h.Pool.SqrtPriceX96, Tick: int(h.Pool.Tick)}
 }

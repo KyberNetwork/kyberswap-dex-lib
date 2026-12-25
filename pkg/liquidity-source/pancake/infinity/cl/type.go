@@ -1,14 +1,11 @@
 package cl
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	factory "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
@@ -55,14 +52,14 @@ type Extra struct {
 }
 
 type Slot0Data struct {
-	SqrtPriceX96 *big.Int `json:"sqrtPriceX96"`
-	Tick         *big.Int `json:"tick"`
-	ProtocolFee  uint32   `json:"protocolFee"`
-	LpFee        uint32   `json:"lpFee"`
+	SqrtPriceX96 *uint256.Int `json:"sqrtPriceX96"`
+	Tick         int32        `json:"tick"`
+	ProtocolFee  uint32       `json:"protocolFee"`
+	LpFee        uint32       `json:"lpFee"`
 }
 
 type FetchRPCResult struct {
-	Liquidity   *big.Int            `json:"liquidity"`
+	Liquidity   *uint256.Int        `json:"liquidity"`
 	Slot0       Slot0Data           `json:"slot0"`
 	TickSpacing uint64              `json:"tickSpacing"`
 	Reserves    entity.PoolReserves `json:"reserves,omitempty"`
@@ -72,10 +69,6 @@ type FetchRPCResult struct {
 	// StateBlock is the block R of the multicall that read the slot0 and liquidity, 0 if unknown. The hook
 	// reads are pinned at it. The tracker copies it to the Extra.
 	tickspkg.TicksBasedStateBlock
-}
-
-type TicksResp struct {
-	Data factory.TickInfo
 }
 
 type Tick = uniswapv3.Tick

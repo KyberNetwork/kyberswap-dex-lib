@@ -9,11 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // wbits extracts n bits of w starting at shift.
-func wbits(w *big.Int, shift, n uint) *big.Int {
+func wbits(word *uint256.Int, shift, n uint) *big.Int {
+	w := word.ToBig()
 	mask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), n), big.NewInt(1))
 	return new(big.Int).And(new(big.Int).Rsh(w, shift), mask)
 }
@@ -32,7 +35,7 @@ func TestChainState_EvolveZeroWords(t *testing.T) {
 	var word uint256.Int
 	word.Lsh(&packed, 200)
 	cs := sim.ChainState.clone()
-	cs.UserBorrowWord0 = word.ToBig()
+	cs.UserBorrowWord0 = word.Clone()
 	tok, ok := decodeFastToken(cs, 0)
 	require.True(t, ok)
 	lim, ok := fBorrowBefore(&tok, new(uint256.Int), 100)
@@ -41,7 +44,7 @@ func TestChainState_EvolveZeroWords(t *testing.T) {
 
 	// fully-zero (unconfigured / smart-debt-off) borrow word has expandDuration 0: must not divide by
 	// zero, and yields a 0 limit (chain never expands an unconfigured borrow side).
-	cs.UserBorrowWord0 = new(big.Int)
+	cs.UserBorrowWord0 = new(uint256.Int)
 	tok, ok = decodeFastToken(cs, 0)
 	require.True(t, ok)
 	lim, ok = fBorrowBefore(&tok, new(uint256.Int), 100)
@@ -51,7 +54,7 @@ func TestChainState_EvolveZeroWords(t *testing.T) {
 	// non-zero operate on an all-zero word reverts UserNotDefined on-chain
 	_, _, err := fBorrowWord(&tok, uint256.NewInt(1), true, 100)
 	require.ErrorIs(t, err, ErrUserNotDefined)
-	cs.UserSupplyWord0 = new(big.Int)
+	cs.UserSupplyWord0 = new(uint256.Int)
 	tok, ok = decodeFastToken(cs, 0)
 	require.True(t, ok)
 	_, _, err = fSupplyWord(&tok, uint256.NewInt(1), false, 100)
@@ -60,8 +63,8 @@ func TestChainState_EvolveZeroWords(t *testing.T) {
 	// operate skips zero-amount legs on-chain: a zero borrow word with zero payback must be left
 	// untouched, not evolved or rejected.
 	cs = sim.ChainState.clone()
-	cs.UserBorrowWord0 = new(big.Int)
-	_, err = cs.evolveFast(true, big.NewInt(1e18), big.NewInt(1e18), new(big.Int), new(big.Int), big.NewInt(1e18))
+	cs.UserBorrowWord0 = new(uint256.Int)
+	_, err = cs.evolveFast(true, uint256.NewInt(1e18), uint256.NewInt(1e18), new(uint256.Int), new(uint256.Int), uint256.NewInt(1e18))
 	require.NoError(t, err)
 }
 
@@ -73,7 +76,7 @@ func TestEvolve_BscOldModule_QuoteSucceeds(t *testing.T) {
 		ep := bscSetPauseMode(t, bscPool(t, fx), 0)
 		sim, err := NewPoolSimulator(ep)
 		require.NoError(t, err)
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[0].Address, Amount: big.NewInt(1e15)},
 			TokenOut:      ep.Tokens[1].Address,
 		})
@@ -93,7 +96,7 @@ func TestEvolve_UserPaused(t *testing.T) {
 			sim, err := NewPoolSimulator(ep)
 			require.NoError(t, err)
 			for _, dir := range []int{0, 1} {
-				_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[dir].Address, Amount: big.NewInt(1e15)},
 					TokenOut:      ep.Tokens[1-dir].Address,
 				})
@@ -281,9 +284,9 @@ func TestUtilizationVerify_StoredAboveLimit(t *testing.T) {
 	// threshold), so the stored util persists above the limit -> 51011, exactly the on-chain comment
 	// "can go slightly above the utilization limit if no update is written to storage".
 	storedUtil := wbits(cs.ConfigWord1, 30, 14)
-	cs.MaxUtilDex1 = new(big.Int).Sub(storedUtil, big.NewInt(1))
+	cs.MaxUtilDex1 = big256.FromBig(new(big.Int).Sub(storedUtil, big.NewInt(1)))
 	sim.ChainState = cs
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: bignumber.NewBig("1000000000000000")},
 		TokenOut:      sim.Info.Tokens[1]})
 	require.ErrorIs(t, err, ErrUtilizationCapReached)
@@ -297,9 +300,9 @@ func TestUtilizationVerify_PushedOverLimit(t *testing.T) {
 	cs := sim.ChainState.clone()
 	storedUtil := wbits(cs.ConfigWord1, 30, 14)
 	// limit equal to the current stored utilization: at rest it passes, a borrow that raises util rejects.
-	cs.MaxUtilDex1 = new(big.Int).Set(storedUtil)
+	cs.MaxUtilDex1 = big256.FromBig(storedUtil)
 	sim.ChainState = cs
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: bignumber.NewBig("10000000000000000000")},
 		TokenOut:      sim.Info.Tokens[1]})
 	require.ErrorIs(t, err, ErrUtilizationCapReached)
@@ -314,7 +317,7 @@ func TestMinOperateAmount_DecimalsOutOfRange(t *testing.T) {
 	// token0 decimals bits 44-48 = 10 (invalid)
 	cs.ConfigWord0 = testSetBits(cs.ConfigWord0, new(big.Int).Not(new(big.Int).Lsh(big.NewInt(31), 44)), big.NewInt(10), 44)
 	sim.ChainState = cs
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      sim.Info.Tokens[0]})
 	require.ErrorIs(t, err, ErrTokenDecimalsOutOfRange)
@@ -331,10 +334,10 @@ func TestEvolve_MinOperateAmountPerLeg(t *testing.T) {
 	require.True(t, ok)
 	require.False(t, tIn.minOp.IsZero())
 	require.False(t, tOut.minOp.IsZero())
-	zero := new(big.Int)
-	_, err := cs.evolveFast(true, big.NewInt(1e18), big.NewInt(1), zero, tOut.minOp.ToBig(), zero)
+	zero := new(uint256.Int)
+	_, err := cs.evolveFast(true, uint256.NewInt(1e18), uint256.NewInt(1), zero, &tOut.minOp, zero)
 	require.ErrorIs(t, err, ErrOperateAmountTooSmall, "tiny input leg, output leg at minimum")
-	_, err = cs.evolveFast(true, big.NewInt(1e18), tIn.minOp.ToBig(), zero, big.NewInt(1), zero)
+	_, err = cs.evolveFast(true, uint256.NewInt(1e18), &tIn.minOp, zero, uint256.NewInt(1), zero)
 	require.ErrorIs(t, err, ErrOperateAmountTooSmall, "tiny output leg, input leg at minimum")
 }
 
@@ -347,7 +350,7 @@ func TestEvolve_WithdrawAboveSupply(t *testing.T) {
 	tOut, ok := decodeFastToken(cs, 1)
 	require.True(t, ok)
 	require.False(t, tOut.supply.IsZero())
-	_, err := cs.evolveFast(true, big.NewInt(1e18), new(big.Int), new(big.Int), u2pow(200).ToBig(), new(big.Int))
+	_, err := cs.evolveFast(true, uint256.NewInt(1e18), new(uint256.Int), new(uint256.Int), u2pow(200), new(uint256.Int))
 	require.ErrorIs(t, err, ErrInsufficientReserve)
 }
 

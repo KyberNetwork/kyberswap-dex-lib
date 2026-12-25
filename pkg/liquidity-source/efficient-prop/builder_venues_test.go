@@ -527,7 +527,7 @@ func TestAHeadPastSixtyFourBitsHasNoNextBlock(t *testing.T) {
 		head    *big.Int
 		covered bool
 	}{{low, true}, {new(big.Int).Add(low, new(big.Int).Lsh(big.NewInt(1), 64)), false}} {
-		facts := &builderFacts{atOK: true, block: c.head, headTime: big.NewInt(headTime), slots: l, slotted: true}
+		facts := &builderFacts{atOK: true, block: c.head, headTime: u256(big.NewInt(headTime)), slots: l, slotted: true}
 		facts.at.View.Desk, facts.at.View.Scopes = 7, 2 // WORD
 		hp := planHead(testFront, StaticExtra{Listing: 1}, facts, answers, rule, builderClock{beacon: true})
 		assert.Equal(t, c.covered, hp.ahead, "head %s", c.head)

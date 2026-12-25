@@ -1,7 +1,6 @@
 package deli
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -141,9 +140,9 @@ func TestHook_StateWithoutGauges(t *testing.T) {
 // A clone's swaps move its own gauges only, and a quote alone moves none.
 func TestHook_CloneOwnsItsGauges(t *testing.T) {
 	t.Parallel()
-	hook := &Hook{gauges: gauges{{Liquidity: big.NewInt(5), Tick: 1}}}
+	hook := &Hook{gauges: gauges{{Liquidity: uint256.NewInt(5), Tick: 1}}}
 	cloned := hook.CloneState().(*Hook)
-	cloned.UpdateBalance(&swapInfo{gauges: gauges{{Liquidity: big.NewInt(7), Tick: 2}}})
+	cloned.UpdateBalance(&swapInfo{gauges: gauges{{Liquidity: uint256.NewInt(7), Tick: 2}}})
 	assert.Equal(t, 2, cloned.gauges[0].Tick)
 	assert.Equal(t, 1, hook.gauges[0].Tick)
 	for _, info := range []any{nil, &swapInfo{}, 1} {

@@ -8,11 +8,13 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // fakeChain answers bitmap, probe and reserve reads from book, the pool's full bin set,
@@ -30,22 +32,22 @@ type fakeChain struct {
 func (f *fakeChain) PoolState(context.Context, string) (RawPoolState, error) { return f.state, nil }
 
 func (f *fakeChain) ScanBitmap(_ context.Context, _ string, _ uint64, words []int32,
-	probes []binProbe) ([]*big.Int, []binProbeResult, error) {
-	bits := make([]*big.Int, len(words))
+	probes []binProbe) ([]*uint256.Int, []binProbeResult, error) {
+	bits := make([]*uint256.Int, len(words))
 	for i, w := range words {
-		bits[i] = new(big.Int)
+		bits[i] = new(uint256.Int)
 		for _, b := range f.book {
 			if b.ID>>8 == w {
-				bits[i].SetBit(bits[i], int(b.ID&0xff), 1)
+				bits[i].Or(bits[i], new(uint256.Int).Lsh(uint256.NewInt(1), uint(b.ID&0xff)))
 			}
 		}
 	}
 	next := make([]binProbeResult, len(probes))
 	for i, p := range probes {
 		for _, b := range f.book {
-			if p.XForY && b.ID <= p.From && b.ReserveY.Sign() > 0 {
+			if p.XForY && b.ID <= p.From && !b.ReserveY.IsZero() {
 				next[i] = binProbeResult{Found: true, ID: b.ID} // keeps the highest
-			} else if !p.XForY && b.ID >= p.From && b.ReserveX.Sign() > 0 && !next[i].Found {
+			} else if !p.XForY && b.ID >= p.From && !b.ReserveX.IsZero() && !next[i].Found {
 				next[i] = binProbeResult{Found: true, ID: b.ID}
 			}
 		}
@@ -87,8 +89,8 @@ func newFakeChain() *fakeChain {
 			BlockNumber: 43307616, BlockTimestamp: 1_700_000_000,
 		},
 		book: []RawBin{
-			{ID: 7795, ReserveX: big.NewInt(0), ReserveY: big.NewInt(500_000_000)},
-			{ID: 7796, ReserveX: big.NewInt(1e18), ReserveY: big.NewInt(500_000_000)},
+			{ID: 7795, ReserveX: uint256.NewInt(0), ReserveY: uint256.NewInt(500_000_000)},
+			{ID: 7796, ReserveX: uint256.NewInt(1e18), ReserveY: uint256.NewInt(500_000_000)},
 		},
 	}
 }
@@ -111,8 +113,8 @@ func refresh(t *testing.T, c *fakeChain, p entity.Pool) (entity.Pool, Extra, err
 func TestTrackerLoadsTheWholeBook(t *testing.T) {
 	c := newFakeChain()
 	c.book = nil
-	add := func(id int32, x, y int64) {
-		c.book = append(c.book, RawBin{ID: id, ReserveX: big.NewInt(x), ReserveY: big.NewInt(y)})
+	add := func(id int32, x, y uint64) {
+		c.book = append(c.book, RawBin{ID: id, ReserveX: uint256.NewInt(x), ReserveY: uint256.NewInt(y)})
 	}
 	add(7796-5000, 0, 1_000_000_000)
 	for id := int32(7796 - 200); id < 7796; id++ {
@@ -131,11 +133,11 @@ func TestTrackerLoadsTheWholeBook(t *testing.T) {
 	s, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 	// Sells X through all 201 near bins and on into the isolated one.
-	_, err = s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokX, Amount: big.NewInt(3e17)}, TokenOut: tokY})
 	require.NoError(t, err)
 	// Buys X across ~190 upper bins.
-	_, err = s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokY, Amount: big.NewInt(500_000_000)}, TokenOut: tokX})
 	require.NoError(t, err)
 }

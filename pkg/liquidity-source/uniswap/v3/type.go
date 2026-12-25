@@ -2,7 +2,6 @@ package uniswapv3
 
 import (
 	"fmt"
-	"math/big"
 	"strconv"
 
 	"github.com/KyberNetwork/int256"
@@ -31,7 +30,7 @@ type SwapInfo struct {
 }
 
 type Metadata struct {
-	LastCreatedAtTimestamp *big.Int `json:"lastCreatedAtTimestamp"`
+	LastCreatedAtTimestamp *uint256.Int `json:"lastCreatedAtTimestamp"`
 }
 
 type Token struct {
@@ -52,23 +51,19 @@ type SubgraphPool struct {
 type TickResp = ticklens.TickResp
 
 type Tick struct {
-	Index          int      `json:"index"`
-	LiquidityGross *big.Int `json:"liquidityGross"`
-	LiquidityNet   *big.Int `json:"liquidityNet"`
-}
-
-type TickU256 struct {
 	Index          int          `json:"index"`
 	LiquidityGross *uint256.Int `json:"liquidityGross"`
 	LiquidityNet   *int256.Int  `json:"liquidityNet"`
 }
 
+type TickU256 = Tick
+
 type Extra struct {
-	Liquidity    *big.Int `json:"liquidity"`
-	SqrtPriceX96 *big.Int `json:"sqrtPriceX96"`
-	TickSpacing  uint64   `json:"tickSpacing"`
-	Tick         *big.Int `json:"tick"`
-	Ticks        []Tick   `json:"ticks"`
+	Liquidity    *uint256.Int `json:"liquidity"`
+	SqrtPriceX96 *uint256.Int `json:"sqrtPriceX96"`
+	TickSpacing  uint64       `json:"tickSpacing"`
+	Tick         *int         `json:"tick"`
+	Ticks        []Tick       `json:"ticks"`
 	// LensBlock is the block the ticks were last read whole at through the lens, 0 if never.
 	LensBlock uint64 `json:"lensBlock,omitempty"`
 
@@ -76,61 +71,14 @@ type Extra struct {
 
 	// for odys-fun: the launched token and its current per-tx cap, only set while that
 	// token's launch guard window is active (see forks/odys-fun.Guard)
-	MaxTxToken  string   `json:"maxTxToken,omitempty"`
-	MaxTxAmount *big.Int `json:"maxTxAmount,omitempty"`
+	MaxTxToken  string       `json:"maxTxToken,omitempty"`
+	MaxTxAmount *uint256.Int `json:"maxTxAmount,omitempty"`
 
 	// sB: the block of the tracker's read of the scalar state, see tickspkg.TicksBasedStateBlock.
 	tickspkg.TicksBasedStateBlock
 }
 
-type ExtraTickU256 struct {
-	Liquidity    *uint256.Int `json:"liquidity"`
-	SqrtPriceX96 *uint256.Int `json:"sqrtPriceX96"`
-	TickSpacing  uint64       `json:"tickSpacing"`
-	Tick         *int         `json:"tick"`
-	Ticks        []TickU256   `json:"ticks"`
-	LensBlock    uint64       `json:"lensBlock,omitempty"`
-
-	BuyRestrictedToken string   `json:"buyRestrictedToken,omitempty"`
-	MaxTxToken         string   `json:"maxTxToken,omitempty"`
-	MaxTxAmount        *big.Int `json:"maxTxAmount,omitempty"`
-
-	tickspkg.TicksBasedStateBlock
-}
-
-// ToExtra converts a tolerant uint256 read of an Extra (it accepts quoted and plain numbers) to the
-// big.Int Extra the trackers write. Every field is carried: set a field here when ExtraTickU256 or
-// Extra gains one.
-func (u ExtraTickU256) ToExtra() Extra {
-	out := Extra{
-		TickSpacing:          u.TickSpacing,
-		LensBlock:            u.LensBlock,
-		BuyRestrictedToken:   u.BuyRestrictedToken,
-		MaxTxToken:           u.MaxTxToken,
-		MaxTxAmount:          u.MaxTxAmount,
-		TicksBasedStateBlock: u.TicksBasedStateBlock,
-	}
-	if u.Liquidity != nil {
-		out.Liquidity = u.Liquidity.ToBig()
-	}
-	if u.SqrtPriceX96 != nil {
-		out.SqrtPriceX96 = u.SqrtPriceX96.ToBig()
-	}
-	if u.Tick != nil {
-		out.Tick = big.NewInt(int64(*u.Tick))
-	}
-	if len(u.Ticks) > 0 {
-		out.Ticks = make([]Tick, len(u.Ticks))
-		for i, tick := range u.Ticks {
-			out.Ticks[i] = Tick{
-				Index:          tick.Index,
-				LiquidityGross: tick.LiquidityGross.ToBig(),
-				LiquidityNet:   tick.LiquidityNet.ToBig(),
-			}
-		}
-	}
-	return out
-}
+type ExtraTickU256 = Extra
 
 // SimulatorConfig holds construction-time options for NewPoolSimulatorWithExtra.
 // It is not stored in the pool simulator struct.
@@ -141,12 +89,12 @@ type SimulatorConfig struct {
 // Slot0 is the resolved slot0() result, after trying the standard/slipstream/solidly raw
 // shapes (see slot0RawStandard/slot0RawSlipstream/slot0RawSolidly and FetchRPCData).
 type Slot0 struct {
-	SqrtPriceX96 *big.Int
-	Tick         *big.Int
+	SqrtPriceX96 *uint256.Int
+	Tick         *int
 	Unlocked     bool
 	// Fee is only non-nil when the pool's slot0() embeds its own fee (solidly-v3 shape);
 	// for every other shape the fee comes from fee()/currentFee() instead (see FetchRPCData).
-	Fee *big.Int
+	Fee *uint64
 }
 
 // slot0RawStandard/slot0RawSlipstream/slot0RawSolidly are the raw ethrpc.Call.UnpackABI
@@ -155,8 +103,8 @@ type Slot0 struct {
 // poolCreatedEventIDWithFee in constant.go for why the order matters: a shorter shape can
 // silently misdecode a longer pool's trailing fields instead of erroring.
 type slot0RawStandard struct {
-	SqrtPriceX96               *big.Int
-	Tick                       *big.Int
+	SqrtPriceX96               *uint256.Int
+	Tick                       *int
 	ObservationIndex           uint16
 	ObservationCardinality     uint16
 	ObservationCardinalityNext uint16
@@ -165,8 +113,8 @@ type slot0RawStandard struct {
 }
 
 type slot0RawSlipstream struct {
-	SqrtPriceX96               *big.Int
-	Tick                       *big.Int
+	SqrtPriceX96               *uint256.Int
+	Tick                       *int
 	ObservationIndex           uint16
 	ObservationCardinality     uint16
 	ObservationCardinalityNext uint16
@@ -174,20 +122,20 @@ type slot0RawSlipstream struct {
 }
 
 type slot0RawSolidly struct {
-	SqrtPriceX96 *big.Int
-	Tick         *big.Int
-	Fee          *big.Int
+	SqrtPriceX96 *uint256.Int
+	Tick         *int
+	Fee          *uint64
 	Unlocked     bool
 }
 
 type slot0RawKatana struct {
-	SqrtPriceX96               *big.Int
-	Tick                       *big.Int
+	SqrtPriceX96               *uint256.Int
+	Tick                       *int
 	ObservationIndex           uint16
 	ObservationCardinality     uint16
 	ObservationCardinalityNext uint16
 	FeeProtocol                uint32
-	Extra                      *big.Int
+	Extra                      *uint256.Int
 	Unlocked                   bool
 }
 
@@ -196,24 +144,24 @@ type preGenesisPool struct {
 }
 
 type FetchRPCResult struct {
-	Liquidity   *big.Int `json:"liquidity"`
-	Slot0       Slot0    `json:"slot0"`
-	TickSpacing *big.Int `json:"tickSpacing"`
+	Liquidity   *uint256.Int `json:"liquidity"`
+	Slot0       Slot0        `json:"slot0"`
+	TickSpacing *int         `json:"tickSpacing"`
 	// Fee is the resolved swap fee: currentFee() if present (dynamic-fee pools such as
 	// ramses-v2's dynamic flavor and nuri-v2 additionally expose a stale fee() that must
 	// not be used), else fee() (static pools, and dynamic pools like slipstream that only
 	// expose a single always-current fee() method), else Slot0.Fee (solidly-v3, which has
 	// neither method and embeds fee in slot0()).
-	Fee      *big.Int `json:"fee"`
-	Reserve0 *big.Int `json:"reserve0"`
-	Reserve1 *big.Int `json:"reserve1"`
+	Fee      uint64       `json:"fee"`
+	Reserve0 *uint256.Int `json:"reserve0"`
+	Reserve1 *uint256.Int `json:"reserve1"`
 
 	// pons-fun on robinhood check
 	BuyRestrictedToken string `json:"buyRestrictedToken,omitempty"`
 
 	// odys-fun launch guard (see forks/odys-fun.Guard)
-	MaxTxToken  string   `json:"maxTxToken,omitempty"`
-	MaxTxAmount *big.Int `json:"maxTxAmount,omitempty"`
+	MaxTxToken  string       `json:"maxTxToken,omitempty"`
+	MaxTxAmount *uint256.Int `json:"maxTxAmount,omitempty"`
 
 	// StateBlock is the block R of the multicall that read the scalar state, 0 if unknown. buildExtra
 	// copies it to the Extra.
@@ -221,8 +169,8 @@ type FetchRPCResult struct {
 }
 
 type TicksResp struct {
-	LiquidityGross *big.Int
-	LiquidityNet   *big.Int
+	LiquidityGross *uint256.Int
+	LiquidityNet   *int256.Int
 }
 
 type PoolMeta struct {
@@ -234,13 +182,13 @@ type PoolMeta struct {
 }
 
 func transformTickRespToTick(tickResp TickResp) (Tick, error) {
-	liquidityGross, ok := new(big.Int).SetString(tickResp.LiquidityGross, 10)
-	if !ok {
+	liquidityGross, err := uint256.FromDecimal(tickResp.LiquidityGross)
+	if err != nil {
 		return Tick{}, fmt.Errorf("can not convert liquidityGross string to bigInt, tick: %v", tickResp.TickIdx)
 	}
 
-	liquidityNet, ok := new(big.Int).SetString(tickResp.LiquidityNet, 10)
-	if !ok {
+	liquidityNet, err := int256.FromDec(tickResp.LiquidityNet)
+	if err != nil {
 		return Tick{}, fmt.Errorf("can not convert liquidityNet string to bigInt, tick: %v", tickResp.TickIdx)
 	}
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -55,8 +56,8 @@ func cfSimulator(t *testing.T, p entity.Pool) *PoolSimulator {
 	}
 	return s
 }
-func cfCalc(s *PoolSimulator, side int, in *big.Int) (*pool.CalcAmountOutResult, error) {
-	return s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.GetTokens()[side], Amount: in}, TokenOut: s.GetTokens()[1-side]})
+func cfCalc(s *PoolSimulator, side int, in *big.Int) (*testutil.CalcAmountOutResult, error) {
+	return CalcOut(s, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.GetTokens()[side], Amount: in}, TokenOut: s.GetTokens()[1-side]})
 }
 func cfFingerprint(s *PoolSimulator) string {
 	b, _ := json.Marshal(struct {
@@ -66,7 +67,7 @@ func cfFingerprint(s *PoolSimulator) string {
 	}{s.Extra, []string{s.reserves[0].Dec(), s.reserves[1].Dec()}, s.GetMetaInfo(s.GetTokens()[0], s.GetTokens()[1])})
 	return string(b)
 }
-func cfQuote(r *pool.CalcAmountOutResult, e error) string {
+func cfQuote(r *testutil.CalcAmountOutResult, e error) string {
 	if e != nil {
 		return "error:" + e.Error()
 	}
@@ -179,12 +180,12 @@ func TestCounterfactualQuotePurityCloneAndSequence(t *testing.T) {
 				if a.TokenAmountOut.Amount.Sign() <= 0 || a.TokenAmountOut.Amount.Cmp(s.reserves[1-side].ToBig()) > 0 {
 					t.Fatalf("output outside reserve %d/%d", scenario, step)
 				}
-				params := pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: s.GetTokens()[side], Amount: in}, TokenAmountOut: *a.TokenAmountOut, Fee: *a.Fee, SwapInfo: a.SwapInfo}
-				clone.UpdateBalance(params)
+				params := testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: s.GetTokens()[side], Amount: in}, TokenAmountOut: *a.TokenAmountOut, Fee: *a.Fee, SwapInfo: a.SwapInfo}
+				UpdateBal(clone, params)
 				if before != cfFingerprint(s) {
 					t.Fatalf("clone update leaked %d/%d", scenario, step)
 				}
-				s.UpdateBalance(params)
+				UpdateBal(s, params)
 				if cfFingerprint(s) != cfFingerprint(clone) {
 					t.Fatalf("same sequence differs %d/%d", scenario, step)
 				}

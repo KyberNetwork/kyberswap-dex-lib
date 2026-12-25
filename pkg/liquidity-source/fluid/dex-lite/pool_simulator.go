@@ -1,21 +1,18 @@
 package dexLite
 
 import (
-	"math/big"
 	"slices"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	StaticExtra
 	TokenDecimals [2]uint8
 
@@ -37,22 +34,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	// Use the correctly calculated fee and reserves from entity.Pool for efficiency
-	// These are extracted from PoolState.dexVariables in PoolListUpdater/PoolTracker
-	fee := big.NewInt(int64(entityPool.SwapFee * FeePercentPrecision))
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-			SwapFee:     fee,
-		},
+		Sim:            sim,
 		StaticExtra:    staticExtra,
 		TokenDecimals:  [2]uint8{entityPool.Tokens[0].Decimals, entityPool.Tokens[1].Decimals},
 		PoolState:      extra.PoolState,
@@ -61,9 +49,9 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	amountIn, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	amountIn := &param.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -73,25 +61,21 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	// Simulate the swap and get the complete new state and fee
-	amountOut, fee, newPoolState, err := s.calculateSwapInWithState(idxIn, idxOut, amountIn, s.DexVars)
+	amountOut, _, newPoolState, err := s.calculateSwapInWithState(idxIn, idxOut, amountIn, s.DexVars)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: *amountOut},
 		Gas:            defaultGas,
 		SwapInfo:       SwapInfo{NewDexVars: newPoolState},
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	if param.TokenAmountOut.Amount.Sign() <= 0 {
-		return nil, ErrInvalidAmountOut
-	}
-	amountOut, overflow := uint256.FromBig(param.TokenAmountOut.Amount)
-	if overflow {
+func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	amountOut := &param.TokenAmountOut.Amount
+	if amountOut.IsZero() {
 		return nil, ErrInvalidAmountOut
 	}
 
@@ -101,33 +85,40 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}
 
 	// Simulate the swap and get the complete new state and fee
-	amountIn, fee, newPoolState, err := s.calculateSwapOutWithState(idxIn, idxOut, amountOut, s.DexVars)
+	amountIn, _, newPoolState, err := s.calculateSwapOutWithState(idxIn, idxOut, amountOut, s.DexVars)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: param.TokenIn, Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: param.TokenIn, Amount: fee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: param.TokenIn, Amount: *amountIn},
 		Gas:           defaultGas,
 		SwapInfo:      SwapInfo{NewDexVars: newPoolState},
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	// Update the PoolState (source of truth for FluidDexLite calculations)
 	if swapInfo, ok := params.SwapInfo.(SwapInfo); ok {
+		// The contract stamps the interaction time, which restarts rebalancing and center price shifts.
+		if cps := s.PoolState.CenterPriceShift; cps != nil &&
+			(s.DexVars.RebalancingStatus > 0 || s.DexVars.CenterPriceShiftActive) {
+			var ts uint256.Int
+			stamped := new(uint256.Int).Rsh(cps, BitPosCenterPriceShiftShiftingTime)
+			stamped.Lsh(stamped, BitPosCenterPriceShiftShiftingTime)
+			s.PoolState.CenterPriceShift = stamped.Or(stamped, ts.SetUint64(s.BlockTimestamp))
+		}
 		s.DexVars = swapInfo.NewDexVars
 		token0TotalSupplyAdjusted := s.DexVars.Token0TotalSupplyAdjusted
 		token1TotalSupplyAdjusted := s.DexVars.Token1TotalSupplyAdjusted
-		s.Info.Reserves[0] = s.adjustFromInternalDecimals(token0TotalSupplyAdjusted, 0).ToBig()
-		s.Info.Reserves[1] = s.adjustFromInternalDecimals(token1TotalSupplyAdjusted, 1).ToBig()
+		s.Info.Reserves[0] = *s.adjustFromInternalDecimals(token0TotalSupplyAdjusted, 0)
+		s.Info.Reserves[1] = *s.adjustFromInternalDecimals(token1TotalSupplyAdjusted, 1)
 	}
 }
 
@@ -398,7 +389,12 @@ func (s *PoolSimulator) getPricesAndReservesWithState(dexVars *UnpackedDexVariab
 	var centerPrice *uint256.Int
 	if dexVars.CenterPriceShiftActive {
 		centerPrice = s.calcCenterPrice(&s.PoolState, dexVars, blockTimestamp)
-	} else { // Extract center price with exponential encoding (static price only)
+	} else if !dexVars.CenterPriceContractAddress.IsZero() { // external center price source
+		if s.PoolState.NewCenterPrice == nil || s.PoolState.NewCenterPrice.IsZero() {
+			return nil, [2]*uint256.Int{}, ErrPoolNotInitialized
+		}
+		centerPrice = new(uint256.Int).Set(s.PoolState.NewCenterPrice) // rebalancing writes into it
+	} else {
 		centerPrice = expandCenterPrice(dexVars.CenterPrice)
 	}
 

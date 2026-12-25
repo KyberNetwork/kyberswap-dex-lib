@@ -22,10 +22,10 @@ func TestValidatePoolTicks(t *testing.T) {
 		}
 		return uniswapv3.TickU256{Index: i, LiquidityGross: uint256.NewInt(uint64(g)), LiquidityNet: int256.NewInt(net)}
 	}
-	at := func(i int) *big.Int { s, err := SqrtPriceAtTick(i); require.NoError(t, err); return s }
+	at := func(i int) *uint256.Int { s, err := SqrtPriceAtTick(i); require.NoError(t, err); return s }
 	good := func() *LegPool {
-		return &LegPool{Kind: KindV3, SqrtPriceX96: new(big.Int).Add(at(100), big.NewInt(1)), Tick: 100,
-			Liquidity: big.NewInt(1000), TickSpacing: 60,
+		return &LegPool{Kind: KindV3, SqrtPriceX96: new(uint256.Int).AddUint64(at(100), 1), Tick: 100,
+			Liquidity: uint256.NewInt(1000), TickSpacing: 60,
 			Ticks: []uniswapv3.TickU256{tick(-120, 400), tick(60, 600), tick(120, -600), tick(240, -400)}}
 	}
 	require.NoError(t, validatePool(good()))

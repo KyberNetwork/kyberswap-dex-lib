@@ -1,8 +1,6 @@
 package carbon
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/rs/zerolog/log"
@@ -11,14 +9,13 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
 }
@@ -46,21 +43,20 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	// keep the entity's token casing
+	sim.Info.Tokens = lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, _ int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:         sim,
 		Extra:       extra,
 		StaticExtra: staticExtra,
 	}, nil
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts, with the same checks, errors and fields.
 func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn := params.TokenAmountIn.Token
 	tokenOut := params.TokenOut
@@ -241,7 +237,7 @@ func (s *PoolSimulator) processMatchActions(actions []*MatchAction, strategyIdxM
 	}
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -261,7 +257,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Strategies = make([]Strategy, len(s.Strategies))
 	for i := range s.Strategies {

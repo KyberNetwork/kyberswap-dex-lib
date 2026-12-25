@@ -13,10 +13,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	orderbook "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/order-book"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func levels(prices []uint32, sizes ...int64) []Level {
-	return toLevels(prices, lo.Map(sizes, func(x int64, _ int) *big.Int { return big.NewInt(x) }))
+	return toLevels(prices, lo.Map(sizes, func(x int64, _ int) *uint256.Int { return uint256.NewInt(uint64(x)) }))
 }
 
 type testMarket struct {
@@ -87,9 +88,9 @@ func newTestSim(t *testing.T, m testMarket) *PoolSimulator {
 	return sim
 }
 
-func calc(sim *PoolSimulator, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, TokenOut: tokenOut})
+func calc(sim *PoolSimulator, tokenIn, tokenOut string, amountIn int64) (*testutil.CalcAmountOutResult, error) {
+	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut,
+		nil)
 }
 
 // Quotes must equal the on-chain estimateSwap to the wei, or minAmountOut at zero slippage reverts.
@@ -131,7 +132,7 @@ func TestUpdateBalance(t *testing.T) {
 	clone := sim.CloneState().(*PoolSimulator)
 	res, err := calc(sim, "base", "quote", 10e6) // fills level 0 (8225374) and part of level 1
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "base", Amount: big.NewInt(10e6)},
 		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 
@@ -150,7 +151,7 @@ func TestUpdateBalance_BuySideSequential(t *testing.T) {
 	clone := sim.CloneState().(*PoolSimulator)
 	first, err := calc(sim, "quote", "base", 10e6) // fills ask 0 (7986357) and part of ask 1
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "quote", Amount: big.NewInt(10e6)},
 		TokenAmountOut: *first.TokenAmountOut, SwapInfo: first.SwapInfo})
 
@@ -198,15 +199,15 @@ func TestCalcAmountOut_Rejects(t *testing.T) {
 func BenchmarkCalcAmountOut(b *testing.B) {
 	for _, dir := range []struct {
 		name, in, out string
-		amt           int64
+		amt           uint64
 	}{{"sell", "base", "quote", 30e6}, {"buy", "quote", "base", 30e6}} {
 		b.Run(dir.name, func(b *testing.B) {
 			sim := newTestSim(&testing.T{}, testMarkets[1])
-			params := pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: dir.in, Amount: big.NewInt(dir.amt)}, TokenOut: dir.out}
+			params := pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: dir.in, Amount: *uint256.NewInt(dir.amt)}, TokenOut: dir.out}
 			b.ReportAllocs()
 			for b.Loop() {
-				_, _ = sim.CalcAmountOut(params)
+				_, _ = sim.CalcAmtOut(params)
 			}
 		})
 	}
@@ -215,11 +216,11 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 func BenchmarkCloneAndUpdate(b *testing.B) {
 	sim := newTestSim(&testing.T{}, testMarkets[1])
 	res, _ := calc(sim, "base", "quote", 10e6)
-	params := pool.UpdateBalanceParams{
-		TokenAmountIn: pool.TokenAmount{Token: "base", Amount: big.NewInt(10e6)}, SwapInfo: res.SwapInfo}
+	params := pool.UpdateStateParams{
+		TokenAmountIn: pool.TokenAmt{Token: "base", Amount: *uint256.NewInt(10e6)}, SwapInfo: res.SwapInfo}
 	b.ReportAllocs()
 	for b.Loop() {
-		sim.CloneState().UpdateBalance(params)
+		sim.CloneState().UpdateState(params)
 	}
 }
 

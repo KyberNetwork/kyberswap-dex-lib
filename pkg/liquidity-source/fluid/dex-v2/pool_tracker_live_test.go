@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,7 +43,7 @@ func liveTracker(t *testing.T, cfg Config) (*PoolTracker, []entity.Pool) {
 	tracker := NewPoolTracker(&cfg, client, nil)
 
 	var configs []struct {
-		DexType    *big.Int
+		DexType    *uint256.Int
 		DexKey     DexKey
 		DexId      [32]byte
 		DexAssetId [32]byte
@@ -59,13 +60,13 @@ func liveTracker(t *testing.T, cfg Config) (*PoolTracker, []entity.Pool) {
 	pools := make([]entity.Pool, 0, len(configs))
 	for _, c := range configs {
 		p, err := factory.newPool(&abis.FluidDexV2LogInitialize{
-			DexType: c.DexType,
+			DexType: c.DexType.ToBig(),
 			DexId:   c.DexId,
 			DexKey: abis.DexKey{
 				Token0:      c.DexKey.Token0,
 				Token1:      c.DexKey.Token1,
-				Fee:         c.DexKey.Fee,
-				TickSpacing: c.DexKey.TickSpacing,
+				Fee:         c.DexKey.Fee.ToBig(),
+				TickSpacing: c.DexKey.TickSpacing.ToBig(),
 				Controller:  c.DexKey.Controller,
 			},
 		}, 0)
@@ -145,8 +146,8 @@ func TestLiveLens(t *testing.T) {
 			stored, err := tracker.readTicks(ctx, p.Address, indexes, extra.LensBlock)
 			require.NoError(t, err)
 			for i, tk := range extra.Ticks {
-				assert.Zero(t, tk.LiquidityGross.Cmp(stored[i].LiquidityGross), "gross of %d", tk.Index)
-				assert.Zero(t, tk.LiquidityNet.Cmp(stored[i].LiquidityNet), "net of %d", tk.Index)
+				assert.Equal(t, tk.LiquidityGross.Dec(), stored[i].LiquidityGross.Dec(), "gross of %d", tk.Index)
+				assert.Equal(t, tk.LiquidityNet.Dec(), stored[i].LiquidityNet.Dec(), "net of %d", tk.Index)
 			}
 
 			// Pages under a gas cap put back the same set.

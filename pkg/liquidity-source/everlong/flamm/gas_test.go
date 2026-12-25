@@ -22,6 +22,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -493,8 +494,8 @@ func TestASecondFillIsChargedAtMostItsMeasuredGas(t *testing.T) {
 		"EverlongHook on Lista Moolah": {78_914, 69_557},
 	}
 	require.Len(t, fx.Pools, len(least))
-	at := func(p entity.Pool, l Ladder) pool.CalcAmountOutParams {
-		return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[l.In].Address,
+	at := func(p entity.Pool, l Ladder) testutil.CalcAmountOutParams {
+		return testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[l.In].Address,
 			Amount: l.Points[0][0].ToBig()}, TokenOut: p.Tokens[l.Out].Address}
 	}
 	checked := 0
@@ -507,11 +508,11 @@ func TestASecondFillIsChargedAtMostItsMeasuredGas(t *testing.T) {
 			for _, next := range ladders {
 				s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 				require.NoError(t, err)
-				res, err := s.CalcAmountOut(at(p, first))
+				res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(at(p, first))
 				require.NoError(t, err)
-				s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: at(p, first).TokenAmountIn,
-					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
-				res, err = s.CalcAmountOut(at(p, next))
+				testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: at(p, first).TokenAmountIn,
+					TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+				res, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(at(p, next))
 				if first.In == next.In {
 					require.ErrorIs(t, err, ladder.ErrNoQuote, "a direction takes one fill per route")
 					continue

@@ -1,10 +1,10 @@
 package odysfun
 
 import (
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/holiman/uint256"
 )
 
 // Guard reproduces the per-tx cap OdysToken._move enforces during the first
@@ -23,13 +23,13 @@ import (
 // can be paired against WETH or ARB (see OdysFactoryQ) -- so the guard probes both sides and
 // keeps whichever one actually exposes launchTime().
 type Guard struct {
-	launchTime0         *big.Int
+	launchTime0         *uint256.Int
 	restrictionSeconds0 uint32
-	maxTx0              *big.Int
+	maxTx0              *uint256.Int
 
-	launchTime1         *big.Int
+	launchTime1         *uint256.Int
 	restrictionSeconds1 uint32
-	maxTx1              *big.Int
+	maxTx1              *uint256.Int
 
 	token0 string
 	token1 string
@@ -64,7 +64,7 @@ func (g *Guard) AddCalls(req *ethrpc.Request) {
 // MaxTxAmount returns the launched token's current per-tx cap, and the launched token's
 // address, if the guard window (launchTime..launchTime+restrictionSeconds) is still active.
 // Returns ("", nil) once the window has elapsed or the pool isn't an ODYS Classic launch.
-func (g *Guard) MaxTxAmount() (token string, maxTx *big.Int) {
+func (g *Guard) MaxTxAmount() (token string, maxTx *uint256.Int) {
 	if g == nil {
 		return "", nil
 	}
@@ -78,13 +78,14 @@ func (g *Guard) MaxTxAmount() (token string, maxTx *big.Int) {
 	return "", nil
 }
 
-func guardedAmount(launchTime *big.Int, restrictionSeconds uint32, maxTx *big.Int) (bool, *big.Int) {
-	if launchTime == nil || launchTime.Sign() == 0 || restrictionSeconds == 0 || maxTx == nil {
+func guardedAmount(launchTime *uint256.Int, restrictionSeconds uint32, maxTx *uint256.Int) (bool, *uint256.Int) {
+	if launchTime == nil || launchTime.IsZero() || restrictionSeconds == 0 || maxTx == nil {
 		return false, nil
 	}
 
-	restrictionEnd := new(big.Int).Add(launchTime, big.NewInt(int64(restrictionSeconds)))
-	if big.NewInt(time.Now().Unix()).Cmp(restrictionEnd) >= 0 {
+	var restrictionEnd uint256.Int
+	_, overflow := restrictionEnd.AddOverflow(launchTime, uint256.NewInt(uint64(restrictionSeconds)))
+	if !overflow && !restrictionEnd.GtUint64(uint64(time.Now().Unix())) {
 		return false, nil
 	}
 

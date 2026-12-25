@@ -1,9 +1,9 @@
 package gmxglp
 
 import (
-	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -81,8 +81,8 @@ func TestPoolSimulator_MintAndStakeGlp(t *testing.T) {
 			pool, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
 
-			_, err = testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-				return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+			_, err = testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: pool}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -98,17 +98,17 @@ func TestPoolSimulator_MintAndStakeGlp(t *testing.T) {
 func TestCloneDynamicFee(t *testing.T) {
 	const token = "asset"
 	v := &Vault{
-		HasDynamicFees: true, MintBurnFeeBasicPoints: big.NewInt(30), TaxBasisPoints: big.NewInt(20),
-		USDG: &USDG{TotalSupply: big.NewInt(100)}, TotalTokenWeights: big.NewInt(1),
-		TokenWeights: map[string]*big.Int{token: big.NewInt(1)},
-		USDGAmounts:  map[string]*big.Int{token: big.NewInt(50)},
+		HasDynamicFees: true, MintBurnFeeBasicPoints: uint256.NewInt(30), TaxBasisPoints: uint256.NewInt(20),
+		USDG: &USDG{TotalSupply: uint256.NewInt(100)}, TotalTokenWeights: uint256.NewInt(1),
+		TokenWeights: map[string]*uint256.Int{token: uint256.NewInt(1)},
+		USDGAmounts:  map[string]*uint256.Int{token: uint256.NewInt(50)},
 	}
 	orig := &PoolSimulator{vault: v, vaultUtils: NewVaultUtils(v),
-		yearnTokenVault: &YearnTokenVault{TotalIdle: new(big.Int)}}
+		yearnTokenVault: &YearnTokenVault{TotalIdle: new(uint256.Int)}}
 	clone := orig.CloneState().(*PoolSimulator)
-	clone.vault.IncreaseUSDGAmount(token, big.NewInt(50))
+	clone.vault.IncreaseUSDGAmount(token, uint256.NewInt(50))
 
 	// Only the original is below target and earns a rebate on the next mint.
-	assert.Equal(t, int64(31), clone.vaultUtils.GetBuyUsdgFeeBasisPoints(token, big.NewInt(10)).Int64())
-	assert.Equal(t, int64(20), orig.vaultUtils.GetBuyUsdgFeeBasisPoints(token, big.NewInt(10)).Int64())
+	assert.Equal(t, uint64(31), clone.vaultUtils.GetBuyUsdgFeeBasisPoints(token, uint256.NewInt(10)).Uint64())
+	assert.Equal(t, uint64(20), orig.vaultUtils.GetBuyUsdgFeeBasisPoints(token, uint256.NewInt(10)).Uint64())
 }

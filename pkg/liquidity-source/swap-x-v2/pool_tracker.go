@@ -2,14 +2,16 @@ package swapxv2
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	velodromev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v2"
@@ -91,7 +93,7 @@ func (d *PoolTracker) getPoolData(
 ) (velodromev2.ReserveData, bool, uint64, uint64, error) {
 	var (
 		isPaused          bool
-		fee               *big.Int
+		fee               *uint256.Int
 		getReservesResult velodromev2.GetReservesResult
 	)
 
@@ -142,6 +144,10 @@ func (d *PoolTracker) updatePool(
 	isPaused bool,
 	fee uint64,
 	blockNumber uint64) (entity.Pool, error) {
+	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil { // getReserves failed in the multicall
+		return pool, uniswapv2.ErrGetReservesUndecoded
+	}
+
 	if pool.BlockNumber > blockNumber {
 		return pool, nil
 	}

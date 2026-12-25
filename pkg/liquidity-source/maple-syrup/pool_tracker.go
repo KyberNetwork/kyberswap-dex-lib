@@ -3,6 +3,7 @@ package maplesyrup
 import (
 	"context"
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -69,7 +70,7 @@ func (t *PoolTracker) GetNewPoolState(
 
 	var (
 		active       bool
-		liquidityCap *big.Int
+		liquidityCap *uint256.Int
 	)
 	resp, err := t.ethrpcClient.NewRequest().
 		SetContext(ctx).
@@ -87,7 +88,10 @@ func (t *PoolTracker) GetNewPoolState(
 	if err != nil {
 		return p, err
 	}
-	if resp != nil && resp.BlockNumber != nil {
+	if slices.Contains(resp.Result, false) { // the simulator needs a non-nil liquidityCap
+		return p, ErrStateRead
+	}
+	if resp.BlockNumber != nil {
 		p.BlockNumber = resp.BlockNumber.Uint64()
 	}
 
@@ -96,7 +100,7 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 	extra.Active = active
-	extra.LiquidityCap = uint256.MustFromBig(liquidityCap)
+	extra.LiquidityCap = liquidityCap
 	extra.Router = t.cfg.Vaults[p.Address].Router
 
 	extraBytes, err := json.Marshal(extra)

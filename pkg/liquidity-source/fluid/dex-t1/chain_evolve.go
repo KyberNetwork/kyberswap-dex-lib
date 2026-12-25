@@ -1,42 +1,26 @@
 package dexT1
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // Constants shared by the uint256 operate path (chain_evolve_fast.go) and the reserve derivation
 // (chain_state.go).
 
-var (
-	bI1e4  = bignumber.TenPowInt(4)
-	bI1e31 = bignumber.TenPowInt(31)
-
-	secondsPerYear  = big.NewInt(365 * 86400)
-	spyTimes1e4     = new(big.Int).Mul(secondsPerYear, bI1e4)
-	spyTimes1e12    = new(big.Int).Mul(spyTimes1e4, bignumber.TenPowInt(8))
-	forceWriteAfter = int64(86400)
-
-	userSupplyKeepMask = bignumber.NewBig("0xC000000003FFFFFFFFFFFFFC0000000000000000000000000000000000000001")
-	userBorrowKeepMask = bignumber.NewBig("0xfffffffffffffffffffffffc0000000000000000000000000000000000000001")
-	configKeepMask     = bignumber.NewBig("0xfe000000000000000000000000000000000000000000000003fff0003fff0000")
-)
+var forceWriteAfter = int64(86400)
 
 // limits recomputes the resolver getDexLimits "available" amounts from the current chain state in
 // uint256, capped by the Liquidity-layer token balance exactly as the resolver caps expandsTo
 // (dexReserves/main.sol: balanceOf(LIQUIDITY), `if expandsTo > balanceLiquidity` -> set to it).
-// Only the legacy paths read these limits (CalcAmountIn, and CalcAmountOut after an exact-out leg
+// Only the legacy paths read these limits (CalcAmtIn, and CalcAmtOut after an exact-out leg
 // drops ChainState); the chain-state path enforces the limits itself in evolveDecoded/fFinish.
 // On the arbitrum fixture pool the withdrawable amounts equal the tracked resolver values and
 // borrowable is within 1e-12.
 func (cs *ChainState) limits() DexLimits {
 	mk := func(v *uint256.Int) TokenLimit {
-		b := v.ToBig()
-		return TokenLimit{Available: b, ExpandsTo: new(big.Int).Set(b), ExpandDuration: new(big.Int)}
+		return TokenLimit{Available: v.Clone(), ExpandsTo: v.Clone(), ExpandDuration: new(uint256.Int)}
 	}
 	t0, ok0 := decodeFastToken(cs, 0)
 	t1, ok1 := decodeFastToken(cs, 1)
@@ -93,12 +77,9 @@ func (cs *ChainState) limits() DexLimits {
 	}
 	w0, b0 := one(&t0, &sEx0, &bEx0)
 	w1, b1 := one(&t1, &sEx1, &bEx1)
-	capBalance := func(v uint256.Int, balance *big.Int) uint256.Int {
-		if balance != nil {
-			var bal uint256.Int
-			if balance.Sign() >= 0 && !bal.SetFromBig(balance) && v.Cmp(&bal) > 0 {
-				return bal
-			}
+	capBalance := func(v uint256.Int, balance *uint256.Int) uint256.Int {
+		if balance != nil && v.Gt(balance) {
+			return *balance
 		}
 		return v
 	}

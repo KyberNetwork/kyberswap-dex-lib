@@ -1,7 +1,6 @@
 package oneinchaqua
 
 import (
-	"context"
 	"encoding/json"
 	"math/big"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -115,25 +115,25 @@ func newSim(t testing.TB, o poolOpts) *PoolSimulator {
 	return s
 }
 
-func quoteOut(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimitBig) (*pool.CalcAmountOutResult, error) {
-	return s.CalcAmountOut(pool.CalcAmountOutParams{
+func quoteOut(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimit) (*testutil.CalcAmountOutResult, error) {
+	return s.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[in], Amount: amount.ToBig()},
 		TokenOut:      s.Info.Tokens[1-in],
 		Limit:         limit,
 	})
 }
 
-func swapOnce(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimitBig) (*pool.CalcAmountOutResult, error) {
+func swapOnce(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimit) (*testutil.CalcAmountOutResult, error) {
 	res, err := quoteOut(s, in, amount, limit)
 	if err != nil {
 		return nil, err
 	}
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	s.UpdateBalance(updateParams{
 		TokenAmountIn:  pool.TokenAmount{Token: s.Info.Tokens[in], Amount: amount.ToBig()},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
 		SwapInfo:       res.SwapInfo,
-		SwapLimitBig:   limit,
+		SwapLimit:      limit,
 	})
 	return res, nil
 }
@@ -229,7 +229,7 @@ func TestCalcAmountOutInvalidInput(t *testing.T) {
 	s := newSim(t, poolOpts{})
 	tok0, tok1 := s.Info.Tokens[0], s.Info.Tokens[1]
 	call := func(in, out string, amount *big.Int) error {
-		_, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
+		_, err := s.CalcAmountOut(amountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
 		return err
 	}
 	require.ErrorIs(t, call("0xunknown", tok1, big.NewInt(1)), ErrInvalidToken)
@@ -329,17 +329,17 @@ func TestCalcAmountOutCaps(t *testing.T) {
 
 	// A shared limit replaces the own snapshot: a missing key means no balance.
 	key := s.limitKeys[1]
-	inv := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: new(big.Int).Set(out.ToBig())})))
+	inv := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: new(big.Int).Set(out.ToBig())}))
 	_, err = quoteOut(s, 0, e18(1), inv)
 	require.NoError(t, err)
-	_, err = quoteOut(s, 0, e18(1), pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: new(big.Int).Sub(out.ToBig(), big.NewInt(1))}))))
+	_, err = quoteOut(s, 0, e18(1), swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: new(big.Int).Sub(out.ToBig(), big.NewInt(1))})))
 	require.ErrorIs(t, err, ErrInsufficientWallet)
-	_, err = quoteOut(s, 0, e18(1), pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{}))))
+	_, err = quoteOut(s, 0, e18(1), swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{})))
 	require.ErrorIs(t, err, ErrInsufficientWallet)
-	_, err = quoteOut(s, 0, e18(1), pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: big.NewInt(-1)}))))
+	_, err = quoteOut(s, 0, e18(1), swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: big.NewInt(-1)})))
 	require.ErrorIs(t, err, ErrInsufficientWallet)
 	huge := new(big.Int).Lsh(big.NewInt(1), 300)
-	_, err = quoteOut(s, 0, e18(1), pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: huge}))))
+	_, err = quoteOut(s, 0, e18(1), swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: huge})))
 	require.NoError(t, err, "a limit above 2^256 is not a cap")
 }
 
@@ -394,8 +394,8 @@ func TestProtocolFee(t *testing.T) {
 	_, err = quoteOut(newSim(t, poolOpts{program: feeProgram, wallet: walletShort.wallet, app: testLaunch}), 0, amount, nil)
 	require.ErrorIs(t, err, ErrFeeShortfall)
 	cur := newSim(t, poolOpts{program: feeProgram})
-	res, err = quoteOut(cur, 0, amount, pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{
-		cur.limitKeys[0]: new(big.Int).Sub(fee.ToBig(), big.NewInt(1)), cur.limitKeys[1]: e18(1000).ToBig()}))))
+	res, err = quoteOut(cur, 0, amount, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{
+		cur.limitKeys[0]: new(big.Int).Sub(fee.ToBig(), big.NewInt(1)), cur.limitKeys[1]: e18(1000).ToBig()})))
 	require.NoError(t, err)
 	require.Equal(t, "0", res.Fee.Amount.String())
 
@@ -501,9 +501,9 @@ func TestUpdateBalance(t *testing.T) {
 
 	// Unknown swap info or tokens change nothing.
 	before := s.State
-	s.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: "x"})
-	s.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: info, TokenAmountIn: pool.TokenAmount{Token: "0xno"}, TokenAmountOut: pool.TokenAmount{Token: s.Info.Tokens[1]}})
-	s.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: info, TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[0]}, TokenAmountOut: pool.TokenAmount{Token: s.Info.Tokens[0]}})
+	s.UpdateBalance(updateParams{SwapInfo: "x"})
+	s.UpdateBalance(updateParams{SwapInfo: info, TokenAmountIn: pool.TokenAmount{Token: "0xno"}, TokenAmountOut: pool.TokenAmount{Token: s.Info.Tokens[1]}})
+	s.UpdateBalance(updateParams{SwapInfo: info, TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[0]}, TokenAmountOut: pool.TokenAmount{Token: s.Info.Tokens[0]}})
 	require.Equal(t, before, s.State)
 }
 
@@ -552,10 +552,10 @@ func TestSharedLimitTwoStrategies(t *testing.T) {
 	out1 := first.TokenAmountOut.Amount
 
 	// The wallet holds exactly that much token1: after hop one nothing is left for the second strategy.
-	inv := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{
+	inv := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{
 		one.limitKeys[0]: e18(10).ToBig(),
 		one.limitKeys[1]: new(big.Int).Set(out1),
-	})))
+	}))
 	_, err = swapOnce(one, 0, e18(100), inv)
 	require.NoError(t, err)
 	require.Equal(t, "0", inv.GetLimit(one.limitKeys[1]).String(), "tokenOut decreased by amountOut")
@@ -566,7 +566,7 @@ func TestSharedLimitTwoStrategies(t *testing.T) {
 
 	// With a finite allowance on tokenIn nothing is credited.
 	finite := newSim(t, poolOpts{strategyId: "3", program: prog(iFlat(10_000_000), iSwap()), allowance: [2]*uint256.Int{e18(50), nil}})
-	inv2 := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{finite.limitKeys[0]: e18(10).ToBig(), finite.limitKeys[1]: e18(900).ToBig()})))
+	inv2 := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{finite.limitKeys[0]: e18(10).ToBig(), finite.limitKeys[1]: e18(900).ToBig()}))
 	_, err = swapOnce(finite, 0, e18(100), inv2)
 	require.NoError(t, err)
 	require.Equal(t, e18(10).String(), inv2.GetLimit(finite.limitKeys[0]).String())
@@ -574,7 +574,7 @@ func TestSharedLimitTwoStrategies(t *testing.T) {
 	edge := new(uint256.Int).Lsh(uint256.NewInt(1), 128)
 	for allowance, credited := range map[string]bool{edge.Dec(): true, new(uint256.Int).SubUint64(edge, 1).Dec(): false} {
 		sim := newSim(t, poolOpts{strategyId: "4", program: prog(iSwap()), allowance: [2]*uint256.Int{u(allowance), nil}})
-		l := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{sim.limitKeys[0]: big.NewInt(0), sim.limitKeys[1]: e18(900).ToBig()})))
+		l := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{sim.limitKeys[0]: big.NewInt(0), sim.limitKeys[1]: e18(900).ToBig()}))
 		_, err = swapOnce(sim, 0, e18(100), l)
 		require.NoError(t, err)
 		require.Equal(t, credited, l.GetLimit(sim.limitKeys[0]).Sign() > 0, allowance)
@@ -590,7 +590,7 @@ func TestFeeDebitClamp(t *testing.T) {
 	fee := new(uint256.Int).Div(new(uint256.Int).Mul(e18(100), uint256.NewInt(10_000_000)), uBps) // 1e18
 
 	// The in key is below the fee: the pull is skipped by the quote, the debit clamps to the key.
-	inv := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s.limitKeys[0]: big.NewInt(1000), s.limitKeys[1]: e18(900).ToBig()})))
+	inv := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s.limitKeys[0]: big.NewInt(1000), s.limitKeys[1]: e18(900).ToBig()}))
 	res, err := swapOnce(s, 0, e18(100), inv)
 	require.NoError(t, err)
 	collected := res.SwapInfo.(*SwapInfo).FeeCollected
@@ -600,7 +600,7 @@ func TestFeeDebitClamp(t *testing.T) {
 
 	// Collected fee with a roomy key: the key ends at credit minus fee.
 	s2 := newSim(t, poolOpts{program: program})
-	inv2 := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s2.limitKeys[0]: e18(5).ToBig(), s2.limitKeys[1]: e18(900).ToBig()})))
+	inv2 := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s2.limitKeys[0]: e18(5).ToBig(), s2.limitKeys[1]: e18(900).ToBig()}))
 	_, err = swapOnce(s2, 0, e18(100), inv2)
 	require.NoError(t, err)
 	want := new(big.Int).Sub(new(big.Int).Add(e18(5).ToBig(), e18(100).ToBig()), fee.ToBig())
@@ -609,24 +609,24 @@ func TestFeeDebitClamp(t *testing.T) {
 	// A missing in key: the credit creates it, so the debit finds it; with no in key and no credit the
 	// debit is skipped without error.
 	s3 := newSim(t, poolOpts{program: program, allowance: [2]*uint256.Int{e18(1), nil}})
-	swap100 := func(limit pool.SwapLimitBig) {
-		s3.UpdateBalance(pool.UpdateBalanceParams{
+	swap100 := func(limit pool.SwapLimit) {
+		s3.UpdateBalance(updateParams{
 			TokenAmountIn:  pool.TokenAmount{Token: s3.Info.Tokens[0], Amount: e18(100).ToBig()},
 			TokenAmountOut: pool.TokenAmount{Token: s3.Info.Tokens[1], Amount: big.NewInt(1)},
 			SwapInfo:       &SwapInfo{AmountIn: *e18(100), AmountOut: *uint256.NewInt(1), FeeIn: *fee},
-			SwapLimitBig:   limit,
+			SwapLimit:      limit,
 		})
 	}
-	inv3 := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s3.limitKeys[1]: e18(900).ToBig()})))
+	inv3 := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s3.limitKeys[1]: e18(900).ToBig()}))
 	swap100(inv3)
 	require.NotNil(t, inv3.GetLimit(s3.limitKeys[0]))
 	require.Equal(t, "0", inv3.GetLimit(s3.limitKeys[0]).String())
 	// The out key missing makes UpdateLimit refuse and nothing else is touched.
-	inv4 := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{})))
+	inv4 := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{}))
 	swap100(inv4)
 	require.Nil(t, inv4.GetLimit(s3.limitKeys[0]))
 	// A key that the credit left at zero and a zero clamp skip the debit.
-	inv5 := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s3.limitKeys[0]: big.NewInt(0), s3.limitKeys[1]: e18(900).ToBig()})))
+	inv5 := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s3.limitKeys[0]: big.NewInt(0), s3.limitKeys[1]: e18(900).ToBig()}))
 	swap100(inv5)
 	require.Equal(t, "0", inv5.GetLimit(s3.limitKeys[0]).String())
 }
@@ -652,15 +652,15 @@ func TestMetaAndApproval(t *testing.T) {
 
 func decOf(z uint256.Int) string { return z.Dec() }
 
-// limitWithoutKeys is a SwapLimitBig that accepts every update and holds no key.
+// limitWithoutKeys is a SwapLimit that accepts every update and holds no key.
 type limitWithoutKeys struct{ updates int }
 
-func (l *limitWithoutKeys) Clone() pool.SwapLimitBig        { return l }
-func (l *limitWithoutKeys) GetExchange() string             { return DexType }
-func (l *limitWithoutKeys) GetLimit(string) *big.Int        { return nil }
-func (l *limitWithoutKeys) GetSwapped() map[string]*big.Int { return nil }
-func (l *limitWithoutKeys) GetAllowedSenders() string       { return "" }
-func (l *limitWithoutKeys) UpdateLimit(_, _ string, _, _ *big.Int) (*big.Int, *big.Int, error) {
+func (l *limitWithoutKeys) Clone() pool.SwapLimit               { return l }
+func (l *limitWithoutKeys) GetExchange() string                 { return DexType }
+func (l *limitWithoutKeys) GetLimit(string) *uint256.Int        { return nil }
+func (l *limitWithoutKeys) GetSwapped() map[string]*uint256.Int { return nil }
+func (l *limitWithoutKeys) GetAllowedSenders() string           { return "" }
+func (l *limitWithoutKeys) UpdateLimit(_, _ string, _, _ *uint256.Int) (*uint256.Int, *uint256.Int, error) {
 	l.updates++
 	return nil, nil, nil
 }
@@ -669,11 +669,11 @@ func TestUpdateBalanceLimitWithoutKey(t *testing.T) {
 	t.Parallel()
 	s := newSim(t, poolOpts{program: prog(iProtocol(10_000_000, testRecipient), iSwap())})
 	limit := &limitWithoutKeys{}
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	s.UpdateBalance(updateParams{
 		TokenAmountIn:  pool.TokenAmount{Token: s.Info.Tokens[0], Amount: big.NewInt(100)},
 		TokenAmountOut: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: big.NewInt(1)},
 		SwapInfo:       &SwapInfo{AmountIn: *uint256.NewInt(100), AmountOut: *uint256.NewInt(1), FeeIn: *uint256.NewInt(1)},
-		SwapLimitBig:   limit,
+		SwapLimit:      limit,
 	})
 	require.Equal(t, 1, limit.updates, "no debit when the limit holds no key for tokenIn")
 }
@@ -703,7 +703,7 @@ type q struct {
 	err error
 }
 
-func quoteAll(s *PoolSimulator, limit func() pool.SwapLimitBig) []q {
+func quoteAll(s *PoolSimulator, limit func() pool.SwapLimit) []q {
 	var r []q
 	for in := range 2 {
 		for _, a := range raceAmounts {
@@ -718,8 +718,8 @@ func quoteAll(s *PoolSimulator, limit func() pool.SwapLimitBig) []q {
 	return r
 }
 
-func newInv(s *PoolSimulator) pool.SwapLimitBig {
-	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s.limitKeys[0]: e18(3).ToBig(), s.limitKeys[1]: e18(400).ToBig()})))
+func newInv(s *PoolSimulator) pool.SwapLimit {
+	return swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s.limitKeys[0]: e18(3).ToBig(), s.limitKeys[1]: e18(400).ToBig()}))
 }
 
 // Concurrent quotes on one shared simulator (the router's pattern: one pool set, many goroutines), while
@@ -727,9 +727,9 @@ func newInv(s *PoolSimulator) pool.SwapLimitBig {
 func TestRaceCalcAmountOutCloneState(t *testing.T) {
 	for _, s := range raceSims(t) {
 		base := snapOf(s)
-		noLimit := func() pool.SwapLimitBig { return nil }
+		noLimit := func() pool.SwapLimit { return nil }
 		wantNil := quoteAll(s, noLimit)
-		wantInv := quoteAll(s, func() pool.SwapLimitBig { return newInv(s) })
+		wantInv := quoteAll(s, func() pool.SwapLimit { return newInv(s) })
 		var wg sync.WaitGroup
 		for g := range 16 {
 			wg.Go(func() {
@@ -738,7 +738,7 @@ func TestRaceCalcAmountOutCloneState(t *testing.T) {
 					case 0:
 						assert.Equal(t, wantNil, quoteAll(s, noLimit))
 					case 1:
-						assert.Equal(t, wantInv, quoteAll(s, func() pool.SwapLimitBig { return newInv(s) }))
+						assert.Equal(t, wantInv, quoteAll(s, func() pool.SwapLimit { return newInv(s) }))
 					case 2: // clone, swap the clone (and a clone of the clone) both ways
 						c := s.CloneState().(*PoolSimulator)
 						inv := newInv(s)
@@ -775,7 +775,7 @@ type qIn struct {
 }
 
 // quoteAllIn is quoteAll for CalcAmountIn: every direction and target.
-func quoteAllIn(s *PoolSimulator, limit func() pool.SwapLimitBig) []qIn {
+func quoteAllIn(s *PoolSimulator, limit func() pool.SwapLimit) []qIn {
 	var r []qIn
 	for in := range 2 {
 		for _, a := range raceAmounts {
@@ -795,9 +795,9 @@ func quoteAllIn(s *PoolSimulator, limit func() pool.SwapLimitBig) []qIn {
 func TestRaceCalcAmountIn(t *testing.T) {
 	for _, s := range raceSims(t) {
 		base := snapOf(s)
-		noLimit := func() pool.SwapLimitBig { return nil }
+		noLimit := func() pool.SwapLimit { return nil }
 		wantNil := quoteAllIn(s, noLimit)
-		wantInv := quoteAllIn(s, func() pool.SwapLimitBig { return newInv(s) })
+		wantInv := quoteAllIn(s, func() pool.SwapLimit { return newInv(s) })
 		wantOut := quoteAll(s, noLimit)
 		var wg sync.WaitGroup
 		for g := range 16 {
@@ -807,12 +807,12 @@ func TestRaceCalcAmountIn(t *testing.T) {
 					case 0:
 						assert.Equal(t, wantNil, quoteAllIn(s, noLimit))
 					case 1:
-						assert.Equal(t, wantInv, quoteAllIn(s, func() pool.SwapLimitBig { return newInv(s) }))
+						assert.Equal(t, wantInv, quoteAllIn(s, func() pool.SwapLimit { return newInv(s) }))
 					case 2:
 						assert.Equal(t, wantOut, quoteAll(s, noLimit))
 						c := s.CloneState().(*PoolSimulator)
 						if res, err := c.CalcAmountIn(inParams(c, 0, e18(7), nil)); err == nil {
-							c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: *res.TokenAmountIn,
+							c.UpdateBalance(updateParams{TokenAmountIn: *res.TokenAmountIn,
 								TokenAmountOut: pool.TokenAmount{Token: c.Info.Tokens[1], Amount: e18(7).ToBig()}, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 						}
 					case 3: // mutate everything a result hands out
@@ -839,7 +839,7 @@ func TestRaceCalcAmountIn(t *testing.T) {
 func TestCalcAmountOutErrorPathPure(t *testing.T) {
 	for _, s := range raceSims(t) {
 		base := snapOf(s)
-		zero := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s.limitKeys[0]: big.NewInt(0), s.limitKeys[1]: big.NewInt(0)})))
+		zero := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s.limitKeys[0]: big.NewInt(0), s.limitKeys[1]: big.NewInt(0)}))
 		for in := range 2 {
 			for _, a := range []*uint256.Int{e18(1), e18(1_000_000_000), new(uint256.Int).Lsh(uint256.NewInt(1), 250)} {
 				_, _ = quoteOut(s, in, a, zero)
@@ -854,7 +854,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	for _, ls := range liveShapes {
 		for _, dir := range []int{0, 1} {
 			sim := newSim(b, poolOpts{program: buildProgram(ls.wrappers, ls.salt)})
-			params := pool.CalcAmountOutParams{
+			params := amountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[dir], Amount: e18(10).ToBig()},
 				TokenOut:      sim.Info.Tokens[1-dir],
 			}
@@ -872,18 +872,18 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 
 func BenchmarkCalcAmountOutUpdateBalance(b *testing.B) {
 	sim := newSim(b, poolOpts{program: buildProgram("PCF", "trail")})
-	params := pool.CalcAmountOutParams{
+	params := amountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: e18(1).ToBig()},
 		TokenOut:      sim.Info.Tokens[1],
 	}
 	b.ReportAllocs()
 	for range b.N {
-		clone := sim.CloneState()
-		res, err := pool.DefaultCalcAmtOut(context.Background(), clone, params.TokenAmountIn, params.TokenOut, nil)
+		clone := sim.CloneState().(*PoolSimulator)
+		res, err := clone.CalcAmountOut(params)
 		if err != nil {
 			b.Fatal(err)
 		}
-		clone.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+		clone.UpdateBalance(updateParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 	}
 }
 
@@ -893,12 +893,12 @@ func BenchmarkCalcAmountIn(b *testing.B) {
 	for _, ls := range liveShapes {
 		for _, dir := range []int{0, 1} {
 			sim := newSim(b, poolOpts{program: buildProgram(ls.wrappers, ls.salt)})
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := sim.CalcAmountOut(amountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[dir], Amount: e18(10).ToBig()}, TokenOut: sim.Info.Tokens[1-dir]})
 			if err != nil {
 				b.Fatal(err)
 			}
-			params := pool.CalcAmountInParams{TokenAmountOut: *res.TokenAmountOut, TokenIn: sim.Info.Tokens[dir]}
+			params := amountInParams{TokenAmountOut: *res.TokenAmountOut, TokenIn: sim.Info.Tokens[dir]}
 			b.Run(ls.name+map[int]string{0: "/0to1", 1: "/1to0"}[dir], func(b *testing.B) {
 				b.ReportAllocs()
 				for range b.N {

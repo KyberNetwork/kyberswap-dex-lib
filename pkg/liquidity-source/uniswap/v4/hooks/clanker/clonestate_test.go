@@ -1,7 +1,6 @@
 package clanker
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -65,7 +64,7 @@ func TestCloneStateNilPoolFVars(t *testing.T) {
 	}).(*DynamicFeeHook)
 	require.True(t, ok)
 	require.Nil(t, src.PoolFVars)
-	src.ProtocolFee = big.NewInt(1000)
+	src.ProtocolFee = uint256.NewInt(1000)
 
 	require.NotPanics(t, func() { _ = src.CloneState() })
 }

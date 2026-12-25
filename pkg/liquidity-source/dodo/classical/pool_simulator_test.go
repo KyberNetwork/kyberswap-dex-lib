@@ -240,8 +240,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx+1), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			amountOut, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			amountOut, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  tc.tokenIn,
 						Amount: tc.amountIn,
@@ -259,7 +259,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			assert.Equalf(t, tc.tokenOut, amountOut.TokenAmountOut.Token, "expected token in %v, got %v", tc.tokenOut, amountOut.TokenAmountOut.Token)
 			assert.Equalf(t, tc.expectedAmountOut, amountOut.TokenAmountOut.Amount, "expected amount in %v, got %v", tc.expectedAmountOut.String(), amountOut.TokenAmountOut.Amount.String())
 			assert.Equalf(t, tc.expectedRemainingAmountIn.String(), amountOut.RemainingTokenAmountIn.Amount.String(), "expected remaining amount in %v, got %v", tc.expectedRemainingAmountIn.String(), amountOut.RemainingTokenAmountIn.Amount.String())
-			assert.Equalf(t, tc.expectedFee, amountOut.Fee.Amount, "expected fee %v, got %v", tc.expectedFee, amountOut.Fee.Amount)
 		})
 	}
 }
@@ -446,8 +445,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx+1), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			amountIn, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return p.CalcAmountIn(pool.CalcAmountInParams{
+			amountIn, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return p.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
 						Token:  tc.tokenOut,
 						Amount: tc.amountOut,
@@ -465,7 +464,6 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			assert.Equalf(t, tc.tokenIn, amountIn.TokenAmountIn.Token, "expected token in %v, got %v", tc.tokenIn, amountIn.TokenAmountIn.Token)
 			assert.Equalf(t, tc.expectedAmountIn, amountIn.TokenAmountIn.Amount, "expected amount in %v, got %v", tc.expectedAmountIn.String(), amountIn.TokenAmountIn.Amount.String())
 			assert.Equalf(t, tc.expectedRemainingAmountOut.String(), amountIn.RemainingTokenAmountOut.Amount.String(), "expected remaining amount in %v, got %v", tc.expectedRemainingAmountOut.String(), amountIn.RemainingTokenAmountOut.Amount.String())
-			assert.Equalf(t, tc.expectedFee, amountIn.Fee.Amount, "expected fee %v, got %v", tc.expectedFee, amountIn.Fee.Amount)
 		})
 	}
 }

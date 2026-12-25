@@ -73,9 +73,9 @@ func newSim(t *testing.T, ladders [2][]ladder.Point, ts int64) *PoolSimulator {
 	return sim
 }
 
-func quoteLive(t *testing.T, sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
+func quoteLive(t *testing.T, sim pool.IPoolSim, tokenIn, tokenOut string, amountIn int64) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
-	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit())))
+	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut, swaplimit.NewInventory(DexType, sim.CalcLimit()))
 }
 
 // TestLiveSnapshot_BothDirections pins the simulator to the vault's gross quotes at one block:
@@ -96,7 +96,7 @@ func TestLiveSnapshot_BothDirections(t *testing.T) {
 // TestCalcAmountIn_RoundTrip: exact-out must invert exact-in across the live ladders, both directions.
 func TestCalcAmountIn_RoundTrip(t *testing.T) {
 	sim := newSim(t, liveLadders(), time.Now().Unix())
-	testutil.TestCalcAmountIn(t, sim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim})
 }
 
 // TestLiveSnapshot_PausedHasNoLadder checks the tracker's pause handling: a paused asset has
@@ -113,7 +113,7 @@ func TestLiveSnapshot_PausedHasNoLadder(t *testing.T) {
 // the ladder must not extrapolate past its last probed point.
 func TestLiveSnapshot_BeyondLadderRejected(t *testing.T) {
 	sim := newSim(t, liveLadders(), time.Now().Unix())
-	_, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: liveNVDA, Amount: new(big.Int).Mul(big.NewInt(10), big.NewInt(liveSellSize))}, liveUSDG, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit())))
+	_, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: liveNVDA, Amount: new(big.Int).Mul(big.NewInt(10), big.NewInt(liveSellSize))}, liveUSDG, swaplimit.NewInventory(DexType, sim.CalcLimit()))
 	require.Error(t, err)
 }
 

@@ -1,9 +1,5 @@
 package ambient
 
-import (
-	"math/big"
-)
-
 type IndexerPoolsResponse struct {
 	Data []IndexerPool `json:"data"`
 }
@@ -28,11 +24,11 @@ type Extra struct {
 }
 
 type Meta struct {
-	SwapDex     string   `json:"sD"`
-	Base        string   `json:"b"`
-	Quote       string   `json:"q"`
-	PoolIdx     *big.Int `json:"pI"`
-	BlockNumber uint64   `json:"blockNumber"`
+	SwapDex     string `json:"sD"`
+	Base        string `json:"b"`
+	Quote       string `json:"q"`
+	PoolIdx     uint64 `json:"pI"`
+	BlockNumber uint64 `json:"blockNumber"`
 }
 
 type Gas struct {

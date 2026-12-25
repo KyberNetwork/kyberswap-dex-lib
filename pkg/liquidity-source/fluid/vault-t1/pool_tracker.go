@@ -70,7 +70,7 @@ func (t *PoolTracker) getNewPoolState(
 
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
-	p.Reserves = entity.PoolReserves{swapData.InAmt.String(), swapData.OutAmt.String()}
+	p.Reserves = entity.PoolReserves{swapData.InAmt.Dec(), swapData.OutAmt.Dec()}
 	p.BlockNumber = blockNumber
 
 	return p, nil

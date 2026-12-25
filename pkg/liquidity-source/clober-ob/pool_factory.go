@@ -7,6 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clober-ob/abi"
@@ -118,7 +119,7 @@ func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, log t
 			return nil, err
 		}
 
-		bookId, _ := cloberlib.DecodeOrderId(event.OrderId)
+		bookId, _ := cloberlib.DecodeOrderId(uint256.MustFromBig(event.OrderId))
 		return []string{bookId}, nil
 
 	case bookManagerABI.Events["Cancel"].ID:
@@ -127,7 +128,7 @@ func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, log t
 			return nil, err
 		}
 
-		bookId, _ := cloberlib.DecodeOrderId(event.OrderId)
+		bookId, _ := cloberlib.DecodeOrderId(uint256.MustFromBig(event.OrderId))
 		return []string{bookId}, nil
 	}
 

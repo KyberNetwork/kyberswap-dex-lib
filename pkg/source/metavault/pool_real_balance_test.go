@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -97,25 +98,29 @@ func newRealBalanceTestSimulator(t *testing.T, realBalances, tokenBalances strin
 	return p
 }
 
-func calcAmountOutOf(p *PoolSimulator, in, out string, amount *big.Int) (*pool.CalcAmountOutResult, error) {
-	return p.CalcAmountOut(pool.CalcAmountOutParams{
+func calcAmountOutOf(p *PoolSimulator, in, out string, amount *big.Int) (*testutil.CalcAmountOutResult, error) {
+	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
 		TokenOut:      out,
 	})
+	if err == nil { // a native result has no Fee: the simulator carries it in SwapInfo
+		info := res.SwapInfo.(SwapInfo)
+		res.Fee.Amount = info.Fee.ToBig()
+	}
+	return res, err
 }
 
-func calcAmountOut(p *PoolSimulator, in, out string) (*pool.CalcAmountOutResult, error) {
+func calcAmountOut(p *PoolSimulator, in, out string) (*testutil.CalcAmountOutResult, error) {
 	return calcAmountOutOf(p, in, out, big.NewInt(sent))
 }
 
-func swapAndUpdate(t *testing.T, p *PoolSimulator, in, out string, amount *big.Int) *pool.CalcAmountOutResult {
+func swapAndUpdate(t *testing.T, p *PoolSimulator, in, out string, amount *big.Int) *testutil.CalcAmountOutResult {
 	t.Helper()
 	res, err := calcAmountOutOf(p, in, out, amount)
 	require.NoError(t, err)
-	p.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: in, Amount: amount},
 		TokenAmountOut: *res.TokenAmountOut,
-		Fee:            *res.Fee,
 		SwapInfo:       res.SwapInfo,
 	})
 	return res
@@ -271,20 +276,20 @@ func TestPoolSimulator_UpdateBalanceChain(t *testing.T) {
 		a0, a2 := bigStr(poolA0), bigStr(poolA2)
 		wantA0 := new(big.Int).Add(a0, big.NewInt(sent))
 		wantA2 := new(big.Int).Sub(a2, res.TokenAmountOut.Amount)
-		assert.Equal(t, wantA0, p.vault.RealBalances["A0"])
-		assert.Equal(t, wantA0, p.vault.TokenBalances["A0"])
-		assert.Equal(t, wantA2, p.vault.RealBalances["A2"])
-		assert.Equal(t, wantA2, p.vault.TokenBalances["A2"])
-		assert.Equal(t, new(big.Int).Add(a0, big.NewInt(sent)), p.vault.PoolAmounts["A0"])
+		assert.Equal(t, uint256.MustFromBig(wantA0), p.vault.RealBalances["A0"])
+		assert.Equal(t, uint256.MustFromBig(wantA0), p.vault.TokenBalances["A0"])
+		assert.Equal(t, uint256.MustFromBig(wantA2), p.vault.RealBalances["A2"])
+		assert.Equal(t, uint256.MustFromBig(wantA2), p.vault.TokenBalances["A2"])
+		assert.Equal(t, uint256.MustFromBig(new(big.Int).Add(a0, big.NewInt(sent))), p.vault.PoolAmounts["A0"])
 		// the vault pays amountOut = amountOutAfterFees + fee out of the pool, only amountOutAfterFees leaves the vault
-		assert.Equal(t, new(big.Int).Sub(a2, new(big.Int).Add(res.TokenAmountOut.Amount, res.Fee.Amount)),
+		assert.Equal(t, uint256.MustFromBig(new(big.Int).Sub(a2, new(big.Int).Add(res.TokenAmountOut.Amount, res.Fee.Amount))),
 			p.vault.PoolAmounts["A2"])
 
 		// the clone did not move
-		assert.Equal(t, a0, cloned.vault.RealBalances["A0"])
-		assert.Equal(t, a0, cloned.vault.TokenBalances["A0"])
-		assert.Equal(t, a2, cloned.vault.RealBalances["A2"])
-		assert.Equal(t, a0, cloned.vault.PoolAmounts["A0"])
+		assert.Equal(t, uint256.MustFromBig(a0), cloned.vault.RealBalances["A0"])
+		assert.Equal(t, uint256.MustFromBig(a0), cloned.vault.TokenBalances["A0"])
+		assert.Equal(t, uint256.MustFromBig(a2), cloned.vault.RealBalances["A2"])
+		assert.Equal(t, uint256.MustFromBig(a0), cloned.vault.PoolAmounts["A0"])
 
 		// second hop out of the token just received, then back: still consistent and quotable
 		swapAndUpdate(t, p, "A2", "A0", big.NewInt(sent))
@@ -310,11 +315,11 @@ func TestPoolSimulator_UpdateBalanceChain(t *testing.T) {
 			assert.Equal(t, ref.vault.USDMAmounts, p.vault.USDMAmounts)
 			assert.Equal(t, ref.vault.RealBalances["A2"], p.vault.RealBalances["A2"])
 			// real A0 differs from the reference by the delta, and the accounting follows it
-			assert.Equal(t, new(big.Int).Add(bigStr(realA0), big.NewInt(sent)), p.vault.RealBalances["A0"])
+			assert.Equal(t, uint256.MustFromBig(new(big.Int).Add(bigStr(realA0), big.NewInt(sent))), p.vault.RealBalances["A0"])
 			assert.Equal(t, p.vault.RealBalances["A0"], p.vault.TokenBalances["A0"])
-			credited, err := p.vault.CreditedAmountIn("A0", big.NewInt(sent))
+			credited, err := p.vault.CreditedAmountIn("A0", uint256.NewInt(sent))
 			require.NoError(t, err)
-			assert.Equal(t, big.NewInt(sent), credited)
+			assert.Equal(t, uint256.NewInt(sent), credited)
 
 			// so the second hop quotes the same as the reference does, from the same pool and usdm amounts
 			got, err := calcAmountOut(p, "A0", "A10")
@@ -367,8 +372,8 @@ func TestVaultReader_ReadTokensData_Balances(t *testing.T) {
 	vault.WhitelistedTokens = tokens
 	require.NoError(t, NewVaultReader(stub.Client()).readTokensData(context.Background(), vaultAddr, vault))
 
-	assert.Equal(t, accounting[tokens[0]], vault.TokenBalances[tokens[0]])
-	assert.Equal(t, accounting[tokens[1]], vault.TokenBalances[tokens[1]])
+	assert.Equal(t, uint256.MustFromBig(accounting[tokens[0]]), vault.TokenBalances[tokens[0]])
+	assert.Equal(t, uint256.MustFromBig(accounting[tokens[1]]), vault.TokenBalances[tokens[1]])
 	require.NotNil(t, vault.RealBalances[tokens[0]])
 	assert.Zero(t, vault.RealBalances[tokens[0]].Sign())
 	assert.Nil(t, vault.RealBalances[tokens[1]]) // balanceOf failed: unknown, not 0
@@ -406,7 +411,7 @@ func TestVaultScanner_GetPriceFeeds(t *testing.T) {
 
 	t.Run("a feed that reverts is skipped, the other tokens are kept", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		got, err := newScanner(ctrl, ErrVaultPriceFeedLatestRoundDataReverted).getPriceFeeds(ctx, feeds, big.NewInt(1))
+		got, err := newScanner(ctrl, ErrVaultPriceFeedLatestRoundDataReverted).getPriceFeeds(ctx, feeds, uint256.NewInt(1))
 		require.NoError(t, err)
 		assert.Contains(t, got, "A")
 		assert.NotContains(t, got, "B")
@@ -414,7 +419,7 @@ func TestVaultScanner_GetPriceFeeds(t *testing.T) {
 
 	t.Run("any other error still fails the scan", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		_, err := newScanner(ctrl, errors.New("rpc down")).getPriceFeeds(ctx, feeds, big.NewInt(1))
+		_, err := newScanner(ctrl, errors.New("rpc down")).getPriceFeeds(ctx, feeds, uint256.NewInt(1))
 		assert.Error(t, err)
 	})
 }

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/big"
 	"strconv"
+
+	"github.com/holiman/uint256"
 )
 
 func transformSubgraphBins(
@@ -23,17 +25,25 @@ func transformSubgraphBins(
 			return nil, ErrInvalidReserve
 		}
 		reserveXInt, _ := new(big.Float).Mul(reserveX, unitX).Int(nil)
+		reserveXU, overflow := uint256.FromBig(reserveXInt)
+		if overflow || reserveXInt.Sign() < 0 {
+			return nil, ErrInvalidReserve
+		}
 
 		reserveY, ok := new(big.Float).SetString(b.ReserveY)
 		if !ok {
 			return nil, ErrInvalidReserve
 		}
 		reserveYInt, _ := new(big.Float).Mul(reserveY, unitY).Int(nil)
+		reserveYU, overflow := uint256.FromBig(reserveYInt)
+		if overflow || reserveYInt.Sign() < 0 {
+			return nil, ErrInvalidReserve
+		}
 
 		ret = append(ret, Bin{
 			ID:       uint32(id),
-			ReserveX: reserveXInt,
-			ReserveY: reserveYInt,
+			ReserveX: reserveXU,
+			ReserveY: reserveYU,
 		})
 	}
 

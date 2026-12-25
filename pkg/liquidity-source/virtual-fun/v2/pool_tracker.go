@@ -2,13 +2,15 @@ package v2
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -85,7 +87,13 @@ func (d *PoolTracker) getNewPoolState(
 	}
 
 	p.Extra = string(newExtra)
-	p.Reserves = lo.Map(reserves, func(r *big.Int, _ int) string { return r.String() })
+	p.Reserves = make(entity.PoolReserves, len(reserves))
+	for i, r := range reserves {
+		if r == nil {
+			return p, errors.New("failed to read token balance")
+		}
+		p.Reserves[i] = r.Dec()
+	}
 	p.BlockNumber = blockNumber.Uint64()
 	p.Timestamp = time.Now().Unix()
 
@@ -101,13 +109,13 @@ func (d *PoolTracker) getBondingData(
 	poolAddress string,
 	tokens []*entity.PoolToken,
 	bondingAddress string,
-) ([]*big.Int, [2]*big.Int, *big.Int, *BondingTokenInfo, bool, *big.Int, error) {
+) ([]*uint256.Int, [2]*uint256.Int, *uint256.Int, *BondingTokenInfo, bool, *big.Int, error) {
 	agentToken := common.HexToAddress(tokens[0].Address)
 	var (
-		tokenBalances      = make([]*big.Int, len(tokens))
-		reserves           [2]*big.Int
-		gradThreshold      *big.Int
-		tokenGradThreshold *big.Int
+		tokenBalances      = make([]*uint256.Int, len(tokens))
+		reserves           [2]*uint256.Int
+		gradThreshold      *uint256.Int
+		tokenGradThreshold *uint256.Int
 		tokenInfo          BondingTokenInfo
 		isXLaunch          bool
 	)
@@ -149,7 +157,7 @@ func (d *PoolTracker) getBondingData(
 
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
-		return nil, [2]*big.Int{}, nil, nil, false, nil, err
+		return nil, [2]*uint256.Int{}, nil, nil, false, nil, err
 	}
 
 	// v5 bonding contracts expose the threshold per-token instead of a single gradThreshold()
@@ -163,8 +171,8 @@ func (d *PoolTracker) getBondingData(
 func (d *PoolTracker) getTax(
 	ctx context.Context,
 	poolAddress string,
-) (*big.Int, *big.Int, *big.Int, *big.Int, *big.Int, *big.Int, error) {
-	var buyTax, sellTax, kLast, antiSniperBuyTaxStartValue, taxStartTime, startTime *big.Int
+) (*uint256.Int, *uint256.Int, *uint256.Int, *uint256.Int, *uint256.Int, *uint256.Int, error) {
+	var buyTax, sellTax, kLast, antiSniperBuyTaxStartValue, taxStartTime, startTime *uint256.Int
 
 	req := d.ethrpcClient.R().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
@@ -202,7 +210,7 @@ func (d *PoolTracker) getTax(
 		if startTime != nil {
 			taxStartTime = startTime
 		} else {
-			taxStartTime = new(big.Int)
+			taxStartTime = new(uint256.Int)
 		}
 	}
 

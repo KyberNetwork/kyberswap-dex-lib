@@ -2,7 +2,6 @@ package someswapv1
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -24,20 +23,20 @@ type (
 )
 
 type feeBase struct {
-	BaseFeeBps *big.Int `abi:"baseFeeBps"`
-	WToken0In  *big.Int `abi:"wToken0In"`
-	WToken1In  *big.Int `abi:"wToken1In"`
+	BaseFeeBps uint32       `abi:"baseFeeBps"`
+	WToken0In  *uint256.Int `abi:"wToken0In"`
+	WToken1In  *uint256.Int `abi:"wToken1In"`
 }
 
 type dynamicFee struct {
-	CurrentBps  *big.Int `abi:"currentBps"`
-	Initialized uint8    `abi:"initialized"`
+	CurrentBps  uint32 `abi:"currentBps"`
+	Initialized uint8  `abi:"initialized"`
 }
 
 type feeParams struct {
 	BaseFee          feeBase    `abi:"baseFee"`
 	DynamicFee       dynamicFee `abi:"dynamicFee"`
-	ProtocolShareBps *big.Int   `abi:"protocolShareBps"`
+	ProtocolShareBps uint32     `abi:"protocolShareBps"`
 }
 
 var _ = poollist.RegisterFactoryCE(DexType, NewPoolsListUpdater)
@@ -107,7 +106,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 }
 
 func (u *PoolsListUpdater) getAllPairsLength(ctx context.Context) (int, error) {
-	var allPairsLength *big.Int
+	var allPairsLength *uint256.Int
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
 		ABI:    factoryABI,
@@ -118,7 +117,7 @@ func (u *PoolsListUpdater) getAllPairsLength(ctx context.Context) (int, error) {
 	if _, err := req.Call(); err != nil {
 		return 0, err
 	}
-	return int(allPairsLength.Int64()), nil
+	return int(allPairsLength.Uint64()), nil
 }
 
 func (u *PoolsListUpdater) getOffset(metadataBytes []byte) (int, error) {
@@ -148,7 +147,7 @@ func (u *PoolsListUpdater) listPairAddresses(ctx context.Context, offset int, ba
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 
 	for i := range batchSize {
-		index := big.NewInt(int64(offset + i))
+		index := uint256.NewInt(uint64(offset + i))
 		req.AddCall(&ethrpc.Call{
 			ABI:    factoryABI,
 			Target: u.config.FactoryAddress,
@@ -180,12 +179,12 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, pairAddresses []common
 
 	pools := make([]entity.Pool, len(pairAddresses))
 	for i, pairAddress := range pairAddresses {
-		baseFeeBps, _ := fees[i].BaseFee.BaseFeeBps.Float64()
-		dynamicFeeBps, _ := fees[i].DynamicFee.CurrentBps.Float64()
+		baseFeeBps := float64(fees[i].BaseFee.BaseFeeBps)
+		dynamicFeeBps := float64(fees[i].DynamicFee.CurrentBps)
 		swapFee := min(maxFeeBps, baseFeeBps+dynamicFeeBps) / bps
 
 		staticExtraBytes, _ := json.Marshal(StaticExtra{
-			WTokens: [2]*uint256.Int{toU256(fees[i].BaseFee.WToken0In), toU256(fees[i].BaseFee.WToken1In)},
+			WTokens: [2]*uint256.Int{orZero(fees[i].BaseFee.WToken0In), orZero(fees[i].BaseFee.WToken1In)},
 		})
 
 		pools[i] = entity.Pool{
@@ -240,9 +239,9 @@ func (u *PoolsListUpdater) newMetadata(offset int) ([]byte, error) {
 	return json.Marshal(Metadata{Offset: offset})
 }
 
-func toU256(b *big.Int) *uint256.Int {
-	u, overflow := uint256.FromBig(b)
-	if u == nil || overflow {
+// orZero keeps an undecoded weight out of the JSON as null.
+func orZero(u *uint256.Int) *uint256.Int {
+	if u == nil {
 		return new(uint256.Int)
 	}
 	return u

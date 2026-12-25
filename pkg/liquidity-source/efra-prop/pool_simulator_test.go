@@ -58,9 +58,9 @@ func mustSim(t *testing.T, ladders [2][]ladder.Point, ts int64) *PoolSimulator {
 	return sim
 }
 
-func quote(t *testing.T, sim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
+func quote(t *testing.T, sim pool.IPoolSim, tokenIn, tokenOut string, amountIn int64) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
-	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit())))
+	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut, swaplimit.NewInventory(DexType, sim.CalcLimit()))
 }
 
 func TestCalcAmountOut_BothDirections(t *testing.T) {
@@ -123,7 +123,7 @@ func TestCloneState_IsolatesConsumption(t *testing.T) {
 	res, err := quote(t, sim, testNVDA, testUSDC, 1e8)
 	require.NoError(t, err)
 	cloned := sim.CloneState()
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testNVDA, Amount: big.NewInt(1e8)},
 		TokenAmountOut: *res.TokenAmountOut,
 	})

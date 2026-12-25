@@ -1,10 +1,6 @@
 package liquiditybookv21
 
-import (
-	"math/big"
-
-	"github.com/holiman/uint256"
-)
+import "github.com/holiman/uint256"
 
 type Metadata struct {
 	Offset int `json:"offset"`
@@ -17,15 +13,6 @@ type Extra struct {
 	ActiveBinID       uint32            `json:"activeBinId"`
 	BinStep           uint16            `json:"binStep"`
 	Bins              []Bin             `json:"bins"`
-}
-
-type ExtraU256 struct {
-	RpcBlockTimestamp uint64            `json:"rpcBlockTimestamp"`
-	StaticFeeParams   staticFeeParams   `json:"staticFeeParams"`
-	VariableFeeParams variableFeeParams `json:"variableFeeParams"`
-	ActiveBinID       uint32            `json:"activeBinId"`
-	BinStep           uint16            `json:"binStep"`
-	Bins              []BinU256         `json:"bins"`
 }
 
 type SwapInfo struct {
@@ -67,8 +54,8 @@ type variableFeeParams struct {
 }
 
 type reserves struct {
-	ReserveX *big.Int `json:"reserveX"`
-	ReserveY *big.Int `json:"reserveY"`
+	ReserveX *uint256.Int `json:"reserveX"`
+	ReserveY *uint256.Int `json:"reserveY"`
 }
 
 type swapResult struct {
@@ -107,19 +94,19 @@ type staticFeeParamsResp struct {
 	FilterPeriod             uint16
 	DecayPeriod              uint16
 	ReductionFactor          uint16
-	VariableFeeControl       *big.Int
+	VariableFeeControl       uint32
 	ProtocolShare            uint16
-	MaxVolatilityAccumulator *big.Int
+	MaxVolatilityAccumulator uint32
 }
 
 type variableFeeParamsResp struct {
-	VolatilityAccumulator *big.Int
-	VolatilityReference   *big.Int
-	IdReference           *big.Int
-	TimeOfLastUpdate      *big.Int
+	VolatilityAccumulator uint32
+	VolatilityReference   uint32
+	IdReference           uint32
+	TimeOfLastUpdate      uint64
 }
 
 type bin struct {
-	BinReserveX *big.Int
-	BinReserveY *big.Int
+	BinReserveX *uint256.Int
+	BinReserveY *uint256.Int
 }

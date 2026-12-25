@@ -17,7 +17,7 @@ type StaticExtra struct {
 	Gas            int64  `json:"g,omitempty"`
 }
 
-// SwapInfo carries the full post-swap pair reserves, so UpdateBalance does not
+// SwapInfo carries the full post-swap pair reserves, so UpdateState does not
 // need to repeat the quote or alter the snapshot's missing/reference assets.
 type SwapInfo struct {
 	PoolAddress string

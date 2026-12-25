@@ -1,8 +1,6 @@
 package lunarbase
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -13,7 +11,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	reserves []*uint256.Int
 	chainID  valueobject.ChainID
 	// Old serialized K=0/max=0 frames cannot identify the pricing model.
@@ -46,14 +44,12 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, ErrInvalidToken
 	}
 	reserves := make([]*uint256.Int, 2)
-	reserveInfo := make([]*big.Int, 2)
+	reserveInfo := make([]uint256.Int, 2)
 	for i, raw := range entityPool.Reserves {
-		value, ok := new(big.Int).SetString(raw, 10)
-		if !ok || value.Sign() < 0 || value.BitLen() > 112 {
+		if err := reserveInfo[i].SetFromDecimal(raw); err != nil || reserveInfo[i].BitLen() > 112 {
 			return nil, ErrInsufficientLiquidity
 		}
-		reserveInfo[i] = value
-		reserves[i] = uint256.MustFromBig(value)
+		reserves[i] = reserveInfo[i].Clone()
 	}
 	var extra Extra
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
@@ -68,7 +64,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  entityPool.Address,
 			Exchange: entityPool.Exchange,
 			Type:     entityPool.Type,
@@ -76,7 +72,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 				func(item *entity.PoolToken, _ int) string { return item.Address }),
 			Reserves:    reserveInfo,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		chainID:            chainID,
 		requiresRPCRefresh: !extra.SnapshotComplete && !extra.ConcentrationModel && extra.ConcentrationK == 0 && extra.MaxPunishmentX24 == 0 && extra.BlockHash == "",
 		reserves:           reserves,
@@ -85,7 +81,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.requiresRPCRefresh {
 		return nil, ErrStalePool
 	}
@@ -100,11 +96,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrZeroPrice
 	}
 
-	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
-		return nil, ErrInsufficientLiquidity
-	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := new(params.TokenAmountIn.Amount)
+	if amountIn.IsZero() {
 		return nil, ErrInsufficientLiquidity
 	}
 
@@ -132,7 +125,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	// Sync records net reserves: all output fees leave the tradable reserve
 	// through the partner and treasury buckets. Carry the complete post-state
-	// into UpdateBalance so it cannot depend on mutable caller-supplied fees.
+	// into UpdateState so it cannot depend on mutable caller-supplied fees.
 	var nextReserves [2]uint256.Int
 	if _, overflow := nextReserves[indexIn].AddOverflow(s.reserves[indexIn], amountIn); overflow || nextReserves[indexIn].BitLen() > 112 {
 		return nil, ErrInsufficientLiquidity
@@ -143,9 +136,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 	nextReserves[indexOut].Sub(s.reserves[indexOut], &grossOut)
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: result.AmountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: result.Fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *result.AmountOut},
 		Gas:            defaultGas,
 		SwapInfo: SwapInfo{
 			nextSqrtPriceX96: result.SqrtPriceNext,
@@ -159,14 +151,14 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Extra = new(*s.Extra)
 	cloned.StaticExtra = new(*s.StaticExtra)
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return
@@ -176,7 +168,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		return
 	}
 	s.reserves = []*uint256.Int{new(uint256.Int).Set(&swapInfo.nextReserves[0]), new(uint256.Int).Set(&swapInfo.nextReserves[1])}
-	s.Info.Reserves = []*big.Int{s.reserves[0].ToBig(), s.reserves[1].ToBig()}
+	s.Info.Reserves = []uint256.Int{swapInfo.nextReserves[0], swapInfo.nextReserves[1]}
 	// SqrtPriceX96 is operator-set on the fix/incident contract; swaps do not
 	// mutate it. The SwapInfo.nextSqrtPriceX96 field is kept for diagnostic
 	// continuity but intentionally not written back to state.

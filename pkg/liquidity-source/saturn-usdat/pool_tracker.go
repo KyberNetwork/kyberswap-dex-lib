@@ -2,7 +2,6 @@ package saturnusdat
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,11 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -90,10 +89,11 @@ func (t *PoolTracker) fetchExtra(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (Extra, uint64, error) {
 	var (
-		assetCap, assetBalance, assetDecimals, extDecimals *big.Int
-		allowed, usdatPaused, whitelistEnabled             bool
-		facilityPaused, extensionApproved                  bool
-		executorWhitelisted                                = true
+		assetCap, assetBalance                 *uint256.Int
+		assetDecimals, extDecimals             *uint256.Int
+		allowed, usdatPaused, whitelistEnabled bool
+		facilityPaused, extensionApproved      bool
+		executorWhitelisted                    = true
 	)
 	asset := common.HexToAddress(staticExtra.Asset)
 
@@ -128,8 +128,8 @@ func (t *PoolTracker) fetchExtra(
 	}
 
 	return Extra{
-		AssetCap:          big256.FromBig(assetCap),
-		AssetBalance:      big256.FromBig(assetBalance),
+		AssetCap:          assetCap,
+		AssetBalance:      assetBalance,
 		AssetDecimals:     uint8(assetDecimals.Uint64()),
 		ExtensionDecimals: uint8(extDecimals.Uint64()),
 		AssetAllowed:      allowed,

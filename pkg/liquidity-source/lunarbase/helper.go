@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	kabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -27,8 +28,8 @@ type rpcState struct {
 	hasNative   bool
 	tokenX      string
 	tokenY      string
-	reserveX    *big.Int
-	reserveY    *big.Int
+	reserveX    *uint256.Int
+	reserveY    *uint256.Int
 	extra       Extra
 }
 
@@ -113,11 +114,11 @@ func fetchSelectedRPCState(ctx context.Context, coreAddress string, chainID valu
 		blockDelay       uint64
 		concentrationK   uint32
 		maxPunishmentX24 uint32
-		anchorPrice      *big.Int
-		reserveX         *big.Int
-		reserveY         *big.Int
+		anchorPrice      *uint256.Int
+		reserveX         *uint256.Int
+		reserveY         *uint256.Int
 		state            struct {
-			AnchorPrice       *big.Int
+			AnchorPrice       *uint256.Int
 			FeeAskX24         uint32
 			FeeBidX24         uint32
 			LatestUpdateBlock uint64
@@ -225,7 +226,7 @@ func fetchSelectedRPCState(ctx context.Context, coreAddress string, chainID valu
 		if err != nil || !bytes.Equal(canonical, item.ReturnData) {
 			return nil, fmt.Errorf("lunarbase snapshot: getter %s has noncanonical output", call.Method)
 		}
-		if err := call.ABI.UnpackIntoInterface(call.Output[0], call.Method, item.ReturnData); err != nil {
+		if err := kabi.UnpackIntoInterface(&call.ABI, call.Output[0], call.Method, item.ReturnData); err != nil {
 			return nil, fmt.Errorf("lunarbase snapshot getter %s: %w", call.Method, err)
 		}
 	}
@@ -239,12 +240,12 @@ func fetchSelectedRPCState(ctx context.Context, coreAddress string, chainID valu
 		maxPunishmentX24 = 0
 	}
 	if tokenX == tokenY || blockDelay == 0 || blockDelay >= 1<<48 ||
-		state.AnchorPrice == nil || state.AnchorPrice.Sign() < 0 || state.AnchorPrice.BitLen() > 160 ||
+		state.AnchorPrice == nil || state.AnchorPrice.BitLen() > 160 ||
 		anchorPrice == nil || state.AnchorPrice.Cmp(anchorPrice) != 0 ||
 		state.FeeAskX24 >= 1<<24 || state.FeeBidX24 >= 1<<24 || maxPunishmentX24 >= 1<<24 ||
 		state.LatestUpdateBlock > blockNumber ||
-		reserveX == nil || reserveX.Sign() < 0 || reserveX.BitLen() > 112 ||
-		reserveY == nil || reserveY.Sign() < 0 || reserveY.BitLen() > 112 {
+		reserveX == nil || reserveX.BitLen() > 112 ||
+		reserveY == nil || reserveY.BitLen() > 112 {
 		return nil, fmt.Errorf("lunarbase snapshot: invalid or inconsistent getter values")
 	}
 	var hashText string
@@ -264,8 +265,6 @@ func fetchSelectedRPCState(ctx context.Context, coreAddress string, chainID valu
 		return nil, fmt.Errorf("lunarbase snapshot: tokens alias after native wrapping")
 	}
 
-	sqrtPriceX96 := uint256.MustFromBig(state.AnchorPrice)
-
 	return &rpcState{
 		blockNumber: blockNumber,
 		blockHash:   blockHash,
@@ -278,7 +277,7 @@ func fetchSelectedRPCState(ctx context.Context, coreAddress string, chainID valu
 			ConcentrationModel: aggregate.ReturnData[idxConcentrationK].Success,
 			BlockHash:          hashText,
 			SnapshotComplete:   ref == nil,
-			SqrtPriceX96:       sqrtPriceX96,
+			SqrtPriceX96:       state.AnchorPrice,
 			FeeAskX24:          state.FeeAskX24,
 			FeeBidX24:          state.FeeBidX24,
 			LatestUpdateBlock:  state.LatestUpdateBlock,
@@ -311,7 +310,7 @@ func buildEntityPool(p *entity.Pool, state *rpcState) (*entity.Pool, error) {
 	p.SwapFee = float64(maxFee) / fQ24
 	p.BlockNumber = state.blockNumber
 	p.Timestamp = time.Now().Unix()
-	p.Reserves = entity.PoolReserves{state.reserveX.String(), state.reserveY.String()}
+	p.Reserves = entity.PoolReserves{state.reserveX.Dec(), state.reserveY.Dec()}
 	p.Extra = string(extraBytes)
 	return p, nil
 }

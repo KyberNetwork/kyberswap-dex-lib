@@ -1,64 +1,79 @@
 package platypus
 
 import (
-	"math/big"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/holiman/uint256"
 )
+
+// The helpers below panic with ErrMathOverflow where the contract reverts; _quoteFrom recovers them.
+
+func add(x, y *uint256.Int) *uint256.Int {
+	z, overflow := new(uint256.Int).AddOverflow(x, y)
+	if overflow {
+		panic(ErrMathOverflow)
+	}
+	return z
+}
+
+func sub(x, y *uint256.Int) *uint256.Int {
+	z, underflow := new(uint256.Int).SubOverflow(x, y)
+	if underflow {
+		panic(ErrMathOverflow)
+	}
+	return z
+}
+
+func mul(x, y *uint256.Int) *uint256.Int {
+	z, overflow := new(uint256.Int).MulOverflow(x, y)
+	if overflow {
+		panic(ErrMathOverflow)
+	}
+	return z
+}
 
 // wmul
 // https://github.com/platypus-finance/core/blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/libraries/DSMath.sol#L25
 func wmul(
-	x *big.Int,
-	y *big.Int,
-) *big.Int {
-	return new(big.Int).Div(
-		new(big.Int).Add(
-			new(big.Int).Mul(x, y),
-			new(big.Int).Div(WAD, bignumber.Two),
-		),
-		WAD,
-	)
+	x *uint256.Int,
+	y *uint256.Int,
+) *uint256.Int {
+	z := add(mul(x, y), halfWAD)
+	return z.Div(z, WAD)
 }
 
 // wdiv
 // https://github.com/platypus-finance/core/blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/libraries/DSMath.sol#L30
 func wdiv(
-	x *big.Int,
-	y *big.Int,
-) (*big.Int, error) {
+	x *uint256.Int,
+	y *uint256.Int,
+) (*uint256.Int, error) {
 	// this check doesn't have in the original smart contract, but we need it here to avoid division by zero
-	if y == nil || y.Cmp(bignumber.ZeroBI) == 0 {
+	if y == nil || y.IsZero() {
 		return nil, ErrDivisionByZero
 	}
 
-	return new(big.Int).Div(
-		new(big.Int).Add(
-			new(big.Int).Mul(x, WAD),
-			new(big.Int).Div(y, bignumber.Two),
-		),
-		y,
-	), nil
+	z := add(mul(x, WAD), new(uint256.Int).Rsh(y, 1))
+	return z.Div(z, y), nil
 }
 
 // rpow exponentiation by squaring
 // https://github.com/platypus-finance/core/ blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/libraries/DSMath.sol#L53
 func rpow(
-	x *big.Int,
-	n *big.Int,
-) *big.Int {
-	var z *big.Int
+	x *uint256.Int,
+	n *uint256.Int,
+) *uint256.Int {
+	var z *uint256.Int
 
-	if new(big.Int).Mod(n, bignumber.Two).Cmp(bignumber.ZeroBI) != 0 {
+	e := *n
+	if e.Uint64()&1 != 0 {
 		z = x
 	} else {
 		z = RAY
 	}
 
-	for n = new(big.Int).Div(n, bignumber.Two); n.Cmp(bignumber.ZeroBI) != 0; n = new(big.Int).Div(n, bignumber.Two) {
+	for e.Rsh(&e, 1); !e.IsZero(); e.Rsh(&e, 1) {
 		x = rmul(x, x)
 
-		if new(big.Int).Mod(n, bignumber.Two).Cmp(bignumber.ZeroBI) != 0 {
+		if e.Uint64()&1 != 0 {
 			z = rmul(z, x)
 		}
 	}
@@ -69,14 +84,9 @@ func rpow(
 // rmul
 // https://github.com/platypus-finance/core/blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/libraries/DSMath.sol#L66
 func rmul(
-	x *big.Int,
-	y *big.Int,
-) *big.Int {
-	return new(big.Int).Div(
-		new(big.Int).Add(
-			new(big.Int).Mul(x, y),
-			new(big.Int).Div(RAY, bignumber.Two),
-		),
-		RAY,
-	)
+	x *uint256.Int,
+	y *uint256.Int,
+) *uint256.Int {
+	z := add(mul(x, y), halfRAY)
+	return z.Div(z, RAY)
 }

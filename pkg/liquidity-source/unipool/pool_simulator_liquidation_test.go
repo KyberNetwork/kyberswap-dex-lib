@@ -89,7 +89,7 @@ func TestLiquidation_KyberTx(t *testing.T) {
 	sim := loadFixture(t, kyberTxFixture)
 	ev, usdt0 := arbEVAddr, arbUSDTAddr
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: ev, Amount: bignumber.NewBig10("342465750000000000000000")},
 		TokenOut:      usdt0,
 	})
@@ -148,7 +148,7 @@ func TestLiquidation_KyberTx(t *testing.T) {
 		}
 	})
 	t.Run("testutil", func(t *testing.T) {
-		testutil.TestCalcAmountIn(t, sim)
+		testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim})
 	})
 }
 
@@ -204,7 +204,7 @@ func TestLiquidation_SplitRoute(t *testing.T) {
 			assert.Equal(t, tick3677.Shares.Dec(), paid.Dec())
 			assert.Equal(t, "15561228089822157204040530", paid.Sub(&base.vault[0].TotalBalance, &sim.vault[0].TotalBalance).Dec())
 
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn2, Amount: bignumber.NewBig10(tc.amountIn2)},
 				TokenOut:      tc.tokenOut2,
 			})
@@ -352,10 +352,10 @@ func TestLiquidation_CloneStateIsolation(t *testing.T) {
 	before := *sim
 	beforeTicks := [2][]loanTick{append([]loanTick(nil), sim.side[0].Ticks...), append([]loanTick(nil), sim.side[1].Ticks...)}
 	swap := func(tokenIn, tokenOut, amount string) testutil.CloneOp {
-		return testutil.SwapOp(pool.CalcAmountOutParams{
+		return testutil.SwapOp(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amount)}, TokenOut: tokenOut})
 	}
-	testutil.TestCloneIsolation(t, sim, map[string]testutil.CloneOp{
+	testutil.TestCloneIsolation(t, testutil.LegacySim{IPoolSim: sim}, map[string]testutil.CloneOp{
 		"EV in":    swap(arbEVAddr, arbUSDTAddr, "342465750000000000000000"),
 		"USD₮0 in": swap(arbUSDTAddr, arbEVAddr, "12923449388"),
 	})

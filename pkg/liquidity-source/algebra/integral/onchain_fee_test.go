@@ -13,6 +13,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestCalcAmountMatchesChain: each fixture holds a pool's state at one block, its plugin's sliding fee
@@ -88,14 +89,14 @@ func (f onchainFeeFixture) quote(sim *PoolSimulator, q onchainFeeQuote) (string,
 	}
 	amount, _ := new(big.Int).SetString(q.Amount, 10)
 	if q.Kind == "in" {
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
 		if err != nil {
 			return "", err
 		}
 		return res.TokenAmountOut.Amount.String(), nil
 	}
-	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: out, Amount: amount}, TokenIn: in})
 	if err != nil {
 		return "", err

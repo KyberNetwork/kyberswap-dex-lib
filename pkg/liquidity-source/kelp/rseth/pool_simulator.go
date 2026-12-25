@@ -3,14 +3,17 @@ package rseth
 import (
 	"errors"
 	"maps"
-	"math/big"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -22,22 +25,22 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	// minAmountToDeposit: minAmountToDeposit
-	minAmountToDeposit *big.Int
+	minAmountToDeposit *uint256.Int
 
 	// totalDepositByAsset: getTotalAssetDeposits
-	totalDepositByAsset map[string]*big.Int
+	totalDepositByAsset map[string]*uint256.Int
 
 	// depositLimitByAsset: lrtConfig.depositLimitByAsset
-	depositLimitByAsset map[string]*big.Int
+	depositLimitByAsset map[string]*uint256.Int
 
 	// priceByAsset: lrtOracle.getAssetPrice
-	priceByAsset map[string]*big.Int
+	priceByAsset map[string]*uint256.Int
 
 	// rsETHPrice: lrtOracle.rsETHPrice
-	rsETHPrice *big.Int
+	rsETHPrice *uint256.Int
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -48,15 +51,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                 sim,
 		minAmountToDeposit:  extra.MinAmountToDeposit,
 		totalDepositByAsset: extra.TotalDepositByAsset,
 		depositLimitByAsset: extra.DepositLimitByAsset,
@@ -65,7 +67,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	// Only deposit assets have an entry in these maps; rsETH (Tokens[0]) does not.
 	tokenIn := param.TokenAmountIn.Token
 	if s.totalDepositByAsset[tokenIn] == nil || s.depositLimitByAsset[tokenIn] == nil || s.priceByAsset[tokenIn] == nil {
@@ -76,27 +78,26 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidTokenOut
 	}
 
-	amountOut, err := s._beforeDeposit(param.TokenAmountIn.Token, param.TokenAmountIn.Amount)
+	amountOut, err := s._beforeDeposit(param.TokenAmountIn.Token, &param.TokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: *amountOut},
 		Gas:            defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.totalDepositByAsset = maps.Clone(s.totalDepositByAsset)
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(param pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(param pool.UpdateStateParams) {
 	tokenIn := param.TokenAmountIn.Token
-	s.totalDepositByAsset[tokenIn] = new(big.Int).Add(s.totalDepositByAsset[tokenIn], param.TokenAmountIn.Amount)
+	s.totalDepositByAsset[tokenIn] = new(uint256.Int).Add(s.totalDepositByAsset[tokenIn], &param.TokenAmountIn.Amount)
 }
 
 func (s *PoolSimulator) CanSwapTo(address string) []string {
@@ -129,31 +130,37 @@ func (s *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, chainId valueobj
 
 func (s *PoolSimulator) _beforeDeposit(
 	asset string,
-	depositAmount *big.Int,
-) (*big.Int, error) {
-	if depositAmount.Sign() == 0 || depositAmount.Cmp(s.minAmountToDeposit) < 0 {
+	depositAmount *uint256.Int,
+) (*uint256.Int, error) {
+	if depositAmount.IsZero() || depositAmount.Lt(s.minAmountToDeposit) {
 		return nil, ErrInvalidAmountToDeposit
 	}
 
-	if depositAmount.Cmp(s.getAssetCurrentLimit(asset)) > 0 {
+	if depositAmount.Gt(s.getAssetCurrentLimit(asset)) {
 		return nil, ErrMaximumDepositLimitReached
 	}
 
-	return s.getRsETHAmountToMint(asset, depositAmount), nil
+	return s.getRsETHAmountToMint(asset, depositAmount)
 }
 
-func (s *PoolSimulator) getAssetCurrentLimit(asset string) *big.Int {
+func (s *PoolSimulator) getAssetCurrentLimit(asset string) *uint256.Int {
 	totalDeposit := s.totalDepositByAsset[asset]
 	depositLimit := s.depositLimitByAsset[asset]
 
-	if totalDeposit.Cmp(depositLimit) > 0 {
-		return bignumber.ZeroBI
+	if totalDeposit.Gt(depositLimit) {
+		return big256.U0
 	}
 
-	return new(big.Int).Sub(depositLimit, totalDeposit)
+	return new(uint256.Int).Sub(depositLimit, totalDeposit)
 }
 
-func (s *PoolSimulator) getRsETHAmountToMint(asset string, amount *big.Int) *big.Int {
-	var mintAmount big.Int
-	return mintAmount.Div(mintAmount.Mul(amount, s.priceByAsset[asset]), s.rsETHPrice)
+func (s *PoolSimulator) getRsETHAmountToMint(asset string, amount *uint256.Int) (*uint256.Int, error) {
+	if s.rsETHPrice.IsZero() {
+		return nil, number.ErrDivByZero
+	}
+	mintAmount, overflow := new(uint256.Int).MulDivOverflow(amount, s.priceByAsset[asset], s.rsETHPrice)
+	if overflow {
+		return nil, number.ErrOverflow
+	}
+	return mintAmount, nil
 }

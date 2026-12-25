@@ -15,6 +15,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax/tokentaxtest"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -52,7 +53,7 @@ func TestTrackTokenTax(t *testing.T) {
 
 	t.Run("on by default: the pair, both tokens, at the block", func(t *testing.T) {
 		tracker, calls, args := taxProbeTracker(t, tokentax.Config{},
-			probedTax{0, big.NewInt(0), big.NewInt(0)}, probedTax{0, big.NewInt(0), big.NewInt(500)})
+			probedTax{0, uint256.NewInt(0), uint256.NewInt(0)}, probedTax{0, uint256.NewInt(0), uint256.NewInt(500)})
 		got := tracker.trackTokenTax(t.Context(), p, Extra{}, block, now)
 		assert.Equal(t, &tokentax.TaxInfo{Token: token1, BuyTaxBps: uint256.NewInt(0), SellTaxBps: uint256.NewInt(500),
 			NextCheckAt:   now + tokentax.MinCheckInterval,
@@ -115,7 +116,7 @@ func TestTrackTokenTax(t *testing.T) {
 
 	t.Run("a Flap bump stored, due, the same base tax: the wait doubles", func(t *testing.T) {
 		tracker, calls, _ := taxProbeTracker(t, tokentax.Config{},
-			probedTax{0, big.NewInt(0), big.NewInt(0)}, probedTax{0, big.NewInt(0), big.NewInt(300)})
+			probedTax{0, uint256.NewInt(0), uint256.NewInt(0)}, probedTax{0, uint256.NewInt(0), uint256.NewInt(300)})
 		got := tracker.trackTokenTax(t.Context(), p, Extra{TaxInfo: flapBumped(now)}, block, now)
 		assert.Equal(t, int32(1), calls.Load())
 		assert.Equal(t, uint64(300), got.SellTaxBps.Uint64())
@@ -149,8 +150,8 @@ func TestNoFOTExchangeQuotesTaxedSwaps(t *testing.T) {
 	t.Parallel()
 	sim := func(exchange string) *PoolSimulator {
 		return &PoolSimulator{
-			Pool:     pool.Pool{Info: pool.PoolInfo{Exchange: exchange, Tokens: []string{"0xa", "0xb"}}},
-			reserves: []*uint256.Int{uint256.NewInt(1e18), uint256.NewInt(1e18)},
+			Sim:      pool.Sim{Info: pool.SimInfo{Exchange: exchange, Tokens: []string{"0xa", "0xb"}}},
+			reserves: []uint256.Int{*uint256.NewInt(1e18), *uint256.NewInt(1e18)},
 			fee:      uint256.NewInt(3), feePrecision: uint256.NewInt(1000),
 			taxHandler: tokentax.NewHandler(&tokentax.TaxInfo{ProbeVersion: tokentax.CurrentProbeVersion, Token: "0xb", BuyTaxBps: uint256.NewInt(100),
 				SellTaxBps: uint256.NewInt(100)}),
@@ -158,16 +159,16 @@ func TestNoFOTExchangeQuotesTaxedSwaps(t *testing.T) {
 	}
 	mesh, uni := sim(valueobject.ExchangeMeshSwap), sim(valueobject.ExchangeUniSwap)
 	for _, dir := range [][2]string{{"0xa", "0xb"}, {"0xb", "0xa"}} {
-		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
-		got, err := mesh.CalcAmountOut(in)
+		in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
+		got, err := testutil.LegacySim{IPoolSim: mesh}.CalcAmountOut(in)
 		require.NoError(t, err)
-		want, err := uni.CalcAmountOut(in)
+		want, err := testutil.LegacySim{IPoolSim: uni}.CalcAmountOut(in)
 		require.NoError(t, err)
 		assert.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
-		out := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
-		gotIn, err := mesh.CalcAmountIn(out)
+		out := testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
+		gotIn, err := testutil.LegacySim{IPoolSim: mesh}.CalcAmountIn(out)
 		require.NoError(t, err)
-		wantIn, err := uni.CalcAmountIn(out)
+		wantIn, err := testutil.LegacySim{IPoolSim: uni}.CalcAmountIn(out)
 		require.NoError(t, err)
 		assert.Equal(t, wantIn.TokenAmountIn, gotIn.TokenAmountIn)
 	}

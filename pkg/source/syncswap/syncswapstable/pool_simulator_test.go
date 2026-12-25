@@ -91,10 +91,11 @@ func TestGetAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			pool, err := NewPoolSimulator(tc.entityPool)
+			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
-			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-				return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+			pool := testutil.LegacySim{IPoolSim: poolSim}
+			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return pool.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -187,10 +188,11 @@ func TestGetAmountIn(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			pool, err := NewPoolSimulator(tc.entityPool)
+			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
-			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountInResult, error) {
-				return pool.CalcAmountIn(poolPkg.CalcAmountInParams{
+			pool := testutil.LegacySim{IPoolSim: poolSim}
+			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return pool.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
 					TokenIn:        tc.tokenIn,
 					Limit:          nil,

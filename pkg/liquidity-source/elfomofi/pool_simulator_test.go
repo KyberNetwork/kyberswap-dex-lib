@@ -21,7 +21,7 @@ var (
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[int]map[int]map[string]string{
 		1: {
 			0: {
 				"3005810": "901873263122461",
@@ -52,7 +52,7 @@ func TestPoolSimulator_GreedyMatchesBatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		greedy.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: greedy}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: weth, Amount: chunk},
 			TokenAmountOut: *res.TokenAmountOut,
 		})

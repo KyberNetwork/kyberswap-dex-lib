@@ -1,8 +1,6 @@
 package weighted
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
@@ -77,18 +75,18 @@ func (e *Extra) isLive() bool {
 
 type rangePoolImmutableDataABI struct {
 	Tokens                []common.Address
-	DecimalScalingFactors []*big.Int
-	NormalizedWeights     []*big.Int
+	DecimalScalingFactors []*uint256.Int
+	NormalizedWeights     []*uint256.Int
 }
 
 type RangePoolDynamicDataABI struct {
-	BalancesRaw             []*big.Int
-	BalancesLiveScaled18    []*big.Int
-	VirtualBalances         []*big.Int
-	LeverageRatios          []*big.Int
-	TokenRates              []*big.Int
-	StaticSwapFeePercentage *big.Int
-	TotalSupply             *big.Int
+	BalancesRaw             []*uint256.Int
+	BalancesLiveScaled18    []*uint256.Int
+	VirtualBalances         []*uint256.Int
+	LeverageRatios          []*uint256.Int
+	TokenRates              []*uint256.Int
+	StaticSwapFeePercentage *uint256.Int
+	TotalSupply             *uint256.Int
 	IsPoolRegistered        bool
 	IsPoolInitialized       bool
 	IsPoolPaused            bool
@@ -104,10 +102,10 @@ type PoolConfigABI struct {
 		EnableRemoveLiquidityCustom bool
 		EnableDonation              bool
 	}
-	StaticSwapFeePercentage     *big.Int
-	AggregateSwapFeePercentage  *big.Int
-	AggregateYieldFeePercentage *big.Int
-	TokenDecimalDiffs           *big.Int
+	StaticSwapFeePercentage     *uint256.Int
+	AggregateSwapFeePercentage  *uint256.Int
+	AggregateYieldFeePercentage *uint256.Int
+	TokenDecimalDiffs           *uint256.Int
 	PauseWindowEndTime          uint32
 	IsPoolRegistered            bool
 	IsPoolInitialized           bool

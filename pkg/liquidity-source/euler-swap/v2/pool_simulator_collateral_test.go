@@ -38,9 +38,9 @@ func TestDepositIntoAVaultNotEnabledAsCollateral(t *testing.T) {
 		cbETH = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
 		weth  = "0x4200000000000000000000000000000000000006"
 	)
-	quote := func(in, out, amount string) (*pool.CalcAmountOutResult, error) {
+	quote := func(in, out, amount string) (*testutil.CalcAmountOutResult, error) {
 		amt, _ := new(big.Int).SetString(amount, 10)
-		return testutil.QuoteOut(sim.CloneState(), pool.CalcAmountOutParams{
+		return testutil.QuoteOut(testutil.LegacySim{IPoolSim: sim.CloneState()}, testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 	}
 

@@ -29,7 +29,7 @@ func TestLive(t *testing.T) {
 	if url == "" {
 		t.Skip("set SYNTROPIA_PROP_RPC to compare with the pool on chain")
 	}
-	cfg := &Config{DexID: DexType, Pool: testPool, Lens: testLens, }
+	cfg := &Config{DexID: DexType, Pool: testPool, Lens: testLens}
 	if v := os.Getenv("SYNTROPIA_PROP_POOL"); v != "" {
 		cfg.Pool = v
 	}
@@ -71,7 +71,7 @@ func TestLive(t *testing.T) {
 				depth += level.Size()
 			}
 			if depth == 0 {
-				_, err := testutil.QuoteOut(simulator, pool.CalcAmountOutParams{
+				_, err := testutil.QuoteOut(simulator, testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn.Address, Amount: big.NewInt(1_000_000)},
 					TokenOut:      tokenOut.Address,
 				})
@@ -90,7 +90,7 @@ func TestLive(t *testing.T) {
 						Params: []any{common.HexToAddress(tokenIn.Address), common.HexToAddress(tokenOut.Address), amountIn},
 					}, []any{&onChain}).Call()
 				require.NoError(t, err)
-				result, err := testutil.QuoteOut(simulator, pool.CalcAmountOutParams{
+				result, err := testutil.QuoteOut(simulator, testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn.Address, Amount: amountIn},
 					TokenOut:      tokenOut.Address,
 				})

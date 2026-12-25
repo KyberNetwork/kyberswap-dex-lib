@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
@@ -18,7 +19,7 @@ func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
 		PairFee: PairFee{
 			FeesLP:   feesLP,
 			FeesPool: feesPool,
-			FeesBase: uint256.MustFromBig(FEES_BASE),
+			FeesBase: FEES_BASE,
 		},
 		FictiveReserve: FictiveReserve{FictiveReserve0: resFicT0, FictiveReserve1: resFicT1},
 		PriceAverage: PriceAverage{
@@ -40,11 +41,11 @@ func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: "token0", Amount: amountInT0.ToBig()},
 		TokenOut:      "token1",
 	}
-	result, err := sim.CalcAmountOut(params)
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(params)
 	require.NoError(t, err)
 
 	origReserves := sim.GetReserves()
@@ -54,10 +55,9 @@ func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
 	origFee0 := sim.FeeToAmount.Fees0.String()
 
 	clone := sim.CloneState().(*PoolSimulator)
-	clone.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  params.TokenAmountIn,
 		TokenAmountOut: *result.TokenAmountOut,
-		Fee:            *result.Fee,
 		SwapInfo:       result.SwapInfo,
 	})
 

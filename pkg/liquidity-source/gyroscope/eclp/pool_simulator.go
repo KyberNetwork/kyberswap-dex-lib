@@ -1,8 +1,6 @@
 package gyroeclp
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
@@ -12,7 +10,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/gyroscope/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
@@ -23,7 +20,7 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused bool
 
@@ -55,9 +52,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	var (
 		extra       Extra
 		staticExtra StaticExtra
-
-		tokens   = make([]string, len(entityPool.Tokens))
-		reserves = make([]*big.Int, len(entityPool.Tokens))
 	)
 
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
@@ -68,24 +62,15 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	for idx := 0; idx < len(entityPool.Tokens); idx++ {
-		tokens[idx] = entityPool.Tokens[idx].Address
-		reserves[idx] = bignumber.NewBig10(entityPool.Reserves[idx])
-	}
-
 	scalingFactors := getScalingFactors(staticExtra.PoolTypeVer, staticExtra.TokenDecimals, extra.TokenRates)
 
-	poolInfo := pool.PoolInfo{
-		Address:     entityPool.Address,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info:              poolInfo,
+		Sim:               sim,
 		paused:            extra.Paused,
 		_paramsAlpha:      extra.ParamsAlpha,
 		_paramsBeta:       extra.ParamsBeta,
@@ -108,7 +93,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.paused {
 		return nil, ErrPoolPaused
 	}
@@ -126,20 +111,11 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	scalingFactorTokenIn := s._scalingFactor(tokenInIsToken0)
 	scalingFactorTokenOut := s._scalingFactor(!tokenInIsToken0)
 
-	balanceTokenIn, overflow := uint256.FromBig(s.Info.Reserves[indexIn])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-	balanceTokenOut, overflow := uint256.FromBig(s.Info.Reserves[indexOut])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	balanceTokenIn, err := _upscale(balanceTokenIn, scalingFactorTokenIn)
+	balanceTokenIn, err := _upscale(&s.Info.Reserves[indexIn], scalingFactorTokenIn)
 	if err != nil {
 		return nil, ErrInvalidReserve
 	}
-	balanceTokenOut, err = _upscale(balanceTokenOut, scalingFactorTokenOut)
+	balanceTokenOut, err := _upscale(&s.Info.Reserves[indexOut], scalingFactorTokenOut)
 	if err != nil {
 		return nil, ErrInvalidReserve
 	}
@@ -165,10 +141,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		invariant.Y = currentInvariant
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &params.TokenAmountIn.Amount
 	feeAmount, err := math.GyroFixedPoint.MulUp(amountIn, s.swapFeePercentage)
 	if err != nil {
 		return nil, err
@@ -194,9 +167,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: feeAmount.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *amountOut},
 		Gas:            defaultGas.Swap,
 	}, nil
 }
@@ -254,23 +226,21 @@ func (s *PoolSimulator) _scalingFactor(token0 bool) *uint256.Int {
 	return s.scalingFactors[1]
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	for idx, token := range s.Info.Tokens {
 		if token == params.TokenAmountIn.Token {
-			s.Info.Reserves[idx] = new(big.Int).Add(
-				s.Info.Reserves[idx],
-				params.TokenAmountIn.Amount,
-			)
+			s.Info.Reserves[idx].Add(&s.Info.Reserves[idx], &params.TokenAmountIn.Amount)
 		}
 
 		if token == params.TokenAmountOut.Token {
-			s.Info.Reserves[idx] = new(big.Int).Sub(
-				s.Info.Reserves[idx],
-				params.TokenAmountOut.Amount,
-			)
+			// amountOut is below the reserve: the pool math rejects anything larger
+			s.Info.Reserves[idx].Sub(&s.Info.Reserves[idx], &params.TokenAmountOut.Amount)
 		}
 	}
 }
+
+// CloneState returns nil: cloning is not supported.
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	return PoolMetaInfo{

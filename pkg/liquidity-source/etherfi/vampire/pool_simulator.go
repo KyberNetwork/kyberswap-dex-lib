@@ -1,8 +1,11 @@
 package etherfivampire
 
 import (
-	"math/big"
 	"time"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -12,11 +15,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/plain"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/common"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	PoolExtra
 	curveStETHToETHSimulator *plain.PoolSimulator
 }
@@ -43,15 +45,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                      sim,
 		PoolExtra:                extra,
 		curveStETHToETHSimulator: curveStETHToETHSimulator,
 	}, nil
@@ -73,7 +74,7 @@ func (s *PoolSimulator) CanSwapFrom(token string) []string {
 	return nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	// Only stETH/wstETH -> eETH/weETH is quoted (CanSwapFrom/CanSwapTo); other pairs would be priced as eETH.
 	if tIn := param.TokenAmountIn.Token; tIn != common.STETH && tIn != common.WSTETH ||
 		param.TokenOut != common.EETH && param.TokenOut != common.WEETH {
@@ -81,14 +82,16 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	gasUsed := int64(0)
-	amountIn := new(big.Int).Set(param.TokenAmountIn.Amount)
+	amountIn := param.TokenAmountIn.Amount
 
 	if param.TokenAmountIn.Token == common.WSTETH {
-		amountIn = s.wstETHUnwrap(amountIn)
+		if err := s.wstETHUnwrap(&amountIn); err != nil {
+			return nil, err
+		}
 		gasUsed += wstETHUnwrapGas
 	}
 
-	share, dx, err := s.vampireDepositWithERC20StETH(amountIn)
+	share, dx, err := s.vampireDepositWithERC20StETH(&amountIn)
 	if err != nil {
 		return nil, err
 	}
@@ -100,32 +103,33 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	// The executor reads amountForShare(share) after the deposit, so use post-deposit totals.
-	var pooledEther, totalShares big.Int
+	var pooledEther, totalShares uint256.Int
 	pooledEther.Add(s.LiquidityPool.TotalPooledEther, dx)
 	totalShares.Add(s.EETH.TotalShares, share)
-	amountOut := amountForShare(share, &pooledEther, &totalShares)
+	amountOut, err := amountForShare(share, &pooledEther, &totalShares)
+	if err != nil {
+		return nil, err
+	}
 
 	if param.TokenOut == common.WEETH {
 		// weETH.wrap mints LiquidityPool.sharesForAmount(eETH amount).
-		amountOut = sharesForAmount(amountOut, &pooledEther, &totalShares)
+		if amountOut, err = sharesForAmount(&amountOut, &pooledEther, &totalShares); err != nil {
+			return nil, err
+		}
 		gasUsed += wrapWeETHGas
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  param.TokenOut,
 			Amount: amountOut,
 		},
-		Gas: gasUsed,
-		Fee: &pool.TokenAmount{
-			Token:  param.TokenAmountIn.Token,
-			Amount: bignumber.ZeroBI,
-		},
+		Gas:      gasUsed,
 		SwapInfo: SwapInfo{dx: dx, share: share},
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(param pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(param pool.UpdateStateParams) {
 	swapInfo := param.SwapInfo.(SwapInfo)
 	s.StETHTokenInfo.TotalDepositedThisPeriod.Add(s.StETHTokenInfo.TotalDepositedThisPeriod, swapInfo.dx)
 	s.StETHTokenInfo.TotalDeposited.Add(s.StETHTokenInfo.TotalDeposited, swapInfo.dx)
@@ -133,64 +137,73 @@ func (s *PoolSimulator) UpdateBalance(param pool.UpdateBalanceParams) {
 	s.EETH.TotalShares.Add(s.EETH.TotalShares, swapInfo.share)
 }
 
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{BlockNumber: s.Info.BlockNumber}
 }
 
-func (s *PoolSimulator) wstETHUnwrap(amountIn *big.Int) *big.Int {
+func (s *PoolSimulator) wstETHUnwrap(amountIn *uint256.Int) error {
 	// Mutate the amountIn parameter.
-	return amountIn.
-		Mul(amountIn, s.StETH.TotalPooledEther).
-		Div(amountIn, s.StETH.TotalShares)
+	if s.StETH.TotalShares.IsZero() {
+		return number.ErrDivByZero
+	}
+	if _, overflow := amountIn.MulDivOverflow(amountIn, s.StETH.TotalPooledEther, s.StETH.TotalShares); overflow {
+		return number.ErrOverflow
+	}
+	return nil
 }
 
-func (s *PoolSimulator) vampireDepositWithERC20StETH(amountIn *big.Int) (*big.Int, *big.Int, error) {
+func (s *PoolSimulator) vampireDepositWithERC20StETH(amountIn *uint256.Int) (*uint256.Int, *uint256.Int, error) {
 	// Step 1: vampire.quoteByDiscountedValue
 	// Assume with StETH, `isWhitelisted` is always true & `isL2Eth` is always false.
 
 	// vampire.quoteByMarketValue
-	var amount big.Int
-	amount.Set(amountIn)
+	amount := *amountIn
 	if s.Vampire.QuoteStEthWithCurve {
-		var amountInU256 uint256.Int
-		amountInU256.SetFromBig(amountIn)
-		quoteWithCurve, _, _ := s.curveStETHToETHSimulator.GetDy(1, 0, &amountInU256, nil)
-		if quoteWithCurve != nil && quoteWithCurve.ToBig().Cmp(&amount) < 0 {
-			amount.Set(quoteWithCurve.ToBig())
+		quoteWithCurve, _, _ := s.curveStETHToETHSimulator.GetDy(1, 0, amountIn, nil)
+		if quoteWithCurve != nil && quoteWithCurve.Lt(&amount) {
+			amount = *quoteWithCurve
 		}
 	}
 
 	// We only need to apply `discountInBasisPoints`.
-	var dx big.Int
-	dx.
-		Sub(bignumber.BasisPoint, s.StETHTokenInfo.DiscountInBasisPoints).
-		Mul(&dx, &amount).
-		Div(&dx, bignumber.BasisPoint)
+	var discounted, dx uint256.Int
+	if _, underflow := discounted.SubOverflow(big256.UBasisPoint, s.StETHTokenInfo.DiscountInBasisPoints); underflow {
+		return nil, nil, ErrInvalidAmount
+	}
+	if _, overflow := dx.MulDivOverflow(&discounted, &amount, big256.UBasisPoint); overflow {
+		return nil, nil, number.ErrOverflow
+	}
 
 	// Step 2: check vampire.isDepositCapReached
 	info := s.StETHTokenInfo
-	var totalDepositedThisPeriod big.Int
-	totalDepositedThisPeriod.Set(info.TotalDepositedThisPeriod)
+	totalDepositedThisPeriod := *info.TotalDepositedThisPeriod
 	if time.Now().Unix() >= int64(info.TimeBoundCapClockStartTime)+int64(s.Vampire.TimeBoundCapRefreshInterval) {
-		totalDepositedThisPeriod.SetUint64(0)
+		totalDepositedThisPeriod.Clear()
 	}
 
-	var timeBoundCap, totalCap, tmp big.Int
-	timeBoundCap.Mul(big.NewInt(int64(info.TimeBoundCapInEther)), bignumber.BONE)
-	totalCap.Mul(big.NewInt(int64(info.TotalCapInEther)), bignumber.BONE)
+	var timeBoundCap, totalCap, tmp uint256.Int
+	timeBoundCap.Mul(tmp.SetUint64(uint64(info.TimeBoundCapInEther)), big256.BONE) // uint32 * 1e18 fits
+	totalCap.Mul(tmp.SetUint64(uint64(info.TotalCapInEther)), big256.BONE)
 
-	if tmp.Add(&totalDepositedThisPeriod, &dx).Cmp(&timeBoundCap) > 0 ||
-		tmp.Add(info.TotalDeposited, &dx).Cmp(&totalCap) > 0 {
+	if _, overflow := tmp.AddOverflow(&totalDepositedThisPeriod, &dx); overflow || tmp.Gt(&timeBoundCap) {
+		return nil, nil, ErrDepositCapReached
+	}
+	if _, overflow := tmp.AddOverflow(info.TotalDeposited, &dx); overflow || tmp.Gt(&totalCap) {
 		return nil, nil, ErrDepositCapReached
 	}
 
 	// Step 3: liquidityPool.depositToRecipient
-	var eEthShare big.Int
-	eEthShare.
-		Mul(&dx, s.EETH.TotalShares).
-		Div(&eEthShare, s.LiquidityPool.TotalPooledEther)
+	if s.LiquidityPool.TotalPooledEther.IsZero() {
+		return nil, nil, number.ErrDivByZero
+	}
+	var eEthShare uint256.Int
+	if _, overflow := eEthShare.MulDivOverflow(&dx, s.EETH.TotalShares, s.LiquidityPool.TotalPooledEther); overflow {
+		return nil, nil, number.ErrOverflow
+	}
 
-	if dx.Cmp(bignumber.MaxUint128) > 0 || dx.Sign() == 0 || eEthShare.Sign() == 0 {
+	if dx.Gt(big256.UMaxU128) || dx.IsZero() || eEthShare.IsZero() {
 		return nil, nil, ErrInvalidAmount
 	}
 
@@ -198,17 +211,23 @@ func (s *PoolSimulator) vampireDepositWithERC20StETH(amountIn *big.Int) (*big.In
 }
 
 // amountForShare mirrors LiquidityPool.amountForShare.
-func amountForShare(share, pooledEther, totalShares *big.Int) *big.Int {
-	if totalShares.Sign() == 0 {
-		return new(big.Int)
+func amountForShare(share, pooledEther, totalShares *uint256.Int) (amount uint256.Int, err error) {
+	if totalShares.IsZero() {
+		return amount, nil
 	}
-	return bignumber.MulDivDown(new(big.Int), share, pooledEther, totalShares)
+	if _, overflow := amount.MulDivOverflow(share, pooledEther, totalShares); overflow {
+		err = number.ErrOverflow
+	}
+	return amount, err
 }
 
 // sharesForAmount mirrors LiquidityPool.sharesForAmount.
-func sharesForAmount(amount, pooledEther, totalShares *big.Int) *big.Int {
-	if pooledEther.Sign() == 0 {
-		return new(big.Int)
+func sharesForAmount(amount, pooledEther, totalShares *uint256.Int) (share uint256.Int, err error) {
+	if pooledEther.IsZero() {
+		return share, nil
 	}
-	return bignumber.MulDivDown(new(big.Int), amount, totalShares, pooledEther)
+	if _, overflow := share.MulDivOverflow(amount, totalShares, pooledEther); overflow {
+		err = number.ErrOverflow
+	}
+	return share, err
 }

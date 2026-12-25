@@ -1,7 +1,7 @@
 package poolparty
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 )
 
 type MetaInfo struct {
@@ -15,22 +15,22 @@ type Metadata struct {
 }
 
 type Extra struct {
-	PoolStatus            string   `json:"poolStatus"`
-	IsVisible             bool     `json:"isVisible"`
-	BoostPriceBps         int      `json:"boostPriceBps"`
-	RateToETH             *big.Int `json:"rateToETH"` // Rate between 1 src token to ETH
-	PublicAmountAvailable *big.Int `json:"publicAmountAvailable"`
-	Exchange              string   `json:"exchange"`
+	PoolStatus            string       `json:"poolStatus"`
+	IsVisible             bool         `json:"isVisible"`
+	BoostPriceBps         int          `json:"boostPriceBps"`
+	RateToETH             *uint256.Int `json:"rateToETH"` // Rate between 1 src token to ETH
+	PublicAmountAvailable *uint256.Int `json:"publicAmountAvailable"`
+	Exchange              string       `json:"exchange"`
 }
 
 type SubgraphPool struct {
-	ID                    string   `json:"id"`
-	PoolAddress           string   `json:"poolAddress"`
-	TokenAddress          string   `json:"tokenAddress"`
-	TokenSymbol           string   `json:"tokenSymbol"`
-	TokenDecimals         int      `json:"tokenDecimals"`
-	IsVisible             bool     `json:"isVisible"`
-	PoolStatus            string   `json:"poolStatus"`
-	PublicAmountAvailable *big.Int `json:"publicAmountAvailable"`
-	CreatedAtTimestamp    *big.Int `json:"createdAtTimestamp"`
+	ID                    string       `json:"id"`
+	PoolAddress           string       `json:"poolAddress"`
+	TokenAddress          string       `json:"tokenAddress"`
+	TokenSymbol           string       `json:"tokenSymbol"`
+	TokenDecimals         int          `json:"tokenDecimals"`
+	IsVisible             bool         `json:"isVisible"`
+	PoolStatus            string       `json:"poolStatus"`
+	PublicAmountAvailable *uint256.Int `json:"publicAmountAvailable"`
+	CreatedAtTimestamp    *uint256.Int `json:"createdAtTimestamp"`
 }

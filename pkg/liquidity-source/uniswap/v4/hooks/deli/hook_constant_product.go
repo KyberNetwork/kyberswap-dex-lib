@@ -2,7 +2,6 @@ package deli
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -47,7 +46,7 @@ func (h *ConstantProductHook) AllowEmptyTicks() bool {
 
 func (h *ConstantProductHook) GetReserves(ctx context.Context, param *uniswapv4.HookParam) (entity.PoolReserves,
 	error) {
-	var reserves [2]*big.Int
+	var reserves [2]*uint256.Int
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    constantProductABI,
 		Target: hexutil.Encode(param.HookAddress[:]),

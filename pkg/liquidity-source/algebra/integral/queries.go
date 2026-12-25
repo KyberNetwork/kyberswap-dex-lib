@@ -3,14 +3,15 @@ package integral
 import (
 	"bytes"
 	"fmt"
-	"math/big"
 	"strings"
 	"text/template"
+
+	"github.com/holiman/uint256"
 )
 
 type PoolsListQueryParams struct {
 	AllowSubgraphError     bool
-	LastCreatedAtTimestamp *big.Int
+	LastCreatedAtTimestamp *uint256.Int
 	First                  int
 	Skip                   int
 	LastPoolIdsQuery       string
@@ -22,7 +23,7 @@ type PoolTicksQueryParams struct {
 	Skip               int
 }
 
-func getPoolsListQuery(allowSubgraphError bool, lastCreatedAtTimestamp *big.Int, lastPoolIds []string, first, skip int) string {
+func getPoolsListQuery(allowSubgraphError bool, lastCreatedAtTimestamp *uint256.Int, lastPoolIds []string, first, skip int) string {
 	var tpl bytes.Buffer
 	var lastPoolIdsQ string
 	if len(lastPoolIds) > 0 {

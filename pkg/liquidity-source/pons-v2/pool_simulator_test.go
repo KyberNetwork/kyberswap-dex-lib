@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // referencePoolJSON mirrors the real, verified on-chain state of curve
@@ -42,6 +43,21 @@ func mustNewSimulator(t *testing.T, poolJSON string) *PoolSimulator {
 	return sim
 }
 
+// totalFee reads the fee plus tax a quote takes off its reserve deltas; call it before UpdateState.
+func totalFee(sim *PoolSimulator, amountIn string, res *testutil.CalcAmountOutResult) string {
+	info := res.SwapInfo.(*SwapInfo)
+	if !info.IsBuy {
+		gross := new(big.Int).Sub(sim.quoteReserve.ToBig(), info.NewQuoteReserve.ToBig())
+		return gross.Sub(gross, res.TokenAmountOut.Amount).String()
+	}
+	spent := bigFromString(amountIn)
+	if res.RemainingTokenAmountIn != nil {
+		spent.Sub(spent, res.RemainingTokenAmountIn.Amount)
+	}
+	added := new(big.Int).Sub(info.NewQuoteReserve.ToBig(), sim.quoteReserve.ToBig())
+	return spent.Sub(spent, added).String()
+}
+
 // TestCalcAmountOut_Buy_NoClamp exercises a small buy, entirely below the
 // sellableTokens() ceiling, cross-checked against a from-scratch port of
 // PonsV2BondingCurve.buy() run in Python during discovery (see
@@ -49,7 +65,7 @@ func mustNewSimulator(t *testing.T, poolJSON string) *PoolSimulator {
 func TestCalcAmountOut_Buy_NoClamp(t *testing.T) {
 	sim := mustNewSimulator(t, referencePoolJSON)
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      launchedToken,
 	})
@@ -58,8 +74,7 @@ func TestCalcAmountOut_Buy_NoClamp(t *testing.T) {
 	require.Nil(t, result.RemainingTokenAmountIn)
 	// feeBps(100) + creatorTaxBps(1000) = 11% of the 1e18 quote input, always
 	// reported on the quote leg (Tokens[0]) regardless of swap direction.
-	require.Equal(t, quoteToken, result.Fee.Token)
-	require.Equal(t, "110000000000000000", result.Fee.Amount.String())
+	require.Equal(t, "110000000000000000", totalFee(sim, "1000000000000000000", result))
 
 	swapInfo, ok := result.SwapInfo.(*SwapInfo)
 	require.True(t, ok)
@@ -67,7 +82,7 @@ func TestCalcAmountOut_Buy_NoClamp(t *testing.T) {
 	require.Equal(t, "11292378355729293768", swapInfo.NewQuoteReserve.String())
 	require.Equal(t, "920975163281122505652670298", swapInfo.NewTokenReserve.String())
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: swapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: swapInfo})
 	require.Equal(t, "11292378355729293768", sim.quoteReserve.String())
 	require.Equal(t, "920975163281122505652670298", sim.tokenReserve.String())
 }
@@ -77,7 +92,7 @@ func TestCalcAmountOut_Buy_NoClamp(t *testing.T) {
 func TestCalcAmountOut_Sell(t *testing.T) {
 	sim := mustNewSimulator(t, referencePoolJSON)
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: launchedToken, Amount: bigFromString("1000000000000000000000")},
 		TokenOut:      quoteToken,
 	})
@@ -86,8 +101,7 @@ func TestCalcAmountOut_Sell(t *testing.T) {
 	require.Nil(t, result.RemainingTokenAmountIn)
 	// Fee/tax on a sell are deducted from the quote OUTPUT (grossQuoteOut),
 	// but still reported on the quote leg (Tokens[0]), same as a buy.
-	require.Equal(t, quoteToken, result.Fee.Token)
-	require.Equal(t, "1144522153305", result.Fee.Amount.String())
+	require.Equal(t, "1144522153305", totalFee(sim, "1000000000000000000000", result))
 
 	swapInfo, ok := result.SwapInfo.(*SwapInfo)
 	require.True(t, ok)
@@ -107,7 +121,7 @@ func TestCalcAmountOut_Buy_ClampedAndRefunded(t *testing.T) {
 	sellable := sim.sellableTokens()
 	require.Equal(t, "714057078521088032090343975", sellable.String())
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: bigFromString("30210810836259220523")},
 		TokenOut:      launchedToken,
 	})
@@ -120,8 +134,7 @@ func TestCalcAmountOut_Buy_ClampedAndRefunded(t *testing.T) {
 	// Fee is computed on the re-derived, grossed-up `spent` (not the
 	// originally offered `received`), since only `spent` is actually pulled
 	// by the curve once the buy clamps to sellableTokens().
-	require.Equal(t, quoteToken, result.Fee.Token)
-	require.Equal(t, "3213189191988514257", result.Fee.Amount.String())
+	require.Equal(t, "3213189191988514257", totalFee(sim, "30210810836259220523", result))
 
 	swapInfo, ok := result.SwapInfo.(*SwapInfo)
 	require.True(t, ok)
@@ -129,7 +142,7 @@ func TestCalcAmountOut_Buy_ClampedAndRefunded(t *testing.T) {
 	// tokenReserve is drawn down to exactly ReservedTokens once fully clamped.
 	require.Equal(t, "285714285714285714285714285", swapInfo.NewTokenReserve.String())
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: swapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: swapInfo})
 	require.True(t, sim.sellableTokens().IsZero())
 }
 
@@ -151,13 +164,13 @@ func TestCalcAmountOut_Graduated(t *testing.T) {
 	}`
 	sim := mustNewSimulator(t, graduatedPoolJSON)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      "0x91c4b7a5c655c2fcd7bc173c1e8e2469352695c2",
 	})
 	require.ErrorIs(t, err, ErrPoolGraduated)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x91c4b7a5c655c2fcd7bc173c1e8e2469352695c2", Amount: bigFromString("1000000000000000000")},
 		TokenOut:      quoteToken,
 	})
@@ -186,13 +199,13 @@ func TestCalcAmountOut_ReadyToGraduate_NotYetFlagged(t *testing.T) {
 	require.False(t, sim.graduated)
 	require.True(t, sim.sellableTokens().IsZero())
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: launchedToken, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      quoteToken,
 	})
 	require.ErrorIs(t, err, ErrPoolGraduated)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      launchedToken,
 	})
@@ -221,7 +234,7 @@ func TestCalcAmountOut_NativeQuote_IsNativeQuoteFlag(t *testing.T) {
 	sim := mustNewSimulator(t, nativeQuotePoolJSON)
 	wrappedNative := "0x0bd7d308f8e1639fab988df18a8011f41eacad73"
 
-	buyResult, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	buyResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wrappedNative, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      launchedToken,
 	})
@@ -230,7 +243,7 @@ func TestCalcAmountOut_NativeQuote_IsNativeQuoteFlag(t *testing.T) {
 	require.True(t, ok)
 	require.True(t, buySwapInfo.IsNativeQuote)
 
-	sellResult, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	sellResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: launchedToken, Amount: bigFromString("1000000000000000000000")},
 		TokenOut:      wrappedNative,
 	})
@@ -291,8 +304,8 @@ const (
 	trackedQuoteToken = "0x1c1dd94a0888e5448e50367c246158be2f05375a"
 )
 
-func calcSell(sim *PoolSimulator, amount string) (*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+func calcSell(sim *PoolSimulator, amount string) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedQuoteToken, Amount: bigFromString(amount)},
 		TokenOut:      trackedQuoteQuote,
 	})
@@ -341,7 +354,7 @@ func TestCalcAmountOut_Sell_BelowTrackedQuote_SameQuote(t *testing.T) {
 		b, err := calcSell(withoutField, amount)
 		require.NoError(t, err)
 		require.Equal(t, b.TokenAmountOut.Amount.String(), a.TokenAmountOut.Amount.String())
-		require.Equal(t, b.Fee.Amount.String(), a.Fee.Amount.String())
+		require.Equal(t, totalFee(withoutField, amount, b), totalFee(withField, amount, a))
 	}
 
 	result, err := calcSell(withField, "100000000000000000000000")
@@ -363,10 +376,10 @@ func TestCalcAmountOut_Sell_MissingTrackedQuote_KeepsOldBehaviour(t *testing.T) 
 	require.True(t, ok)
 	require.Nil(t, swapInfo.NewTrackedQuote)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: swapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: swapInfo})
 	require.Nil(t, sim.trackedQuote)
 
-	buy, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedQuoteQuote, Amount: bigFromString("500000000000000")},
 		TokenOut:      trackedQuoteToken,
 	})
@@ -393,7 +406,7 @@ func TestUpdateBalance_SellThenBuy_KeepsTrackedQuote(t *testing.T) {
 	require.Equal(t, "10656603454053682940", sellInfo.NewQuoteReserve.String())
 
 	// The next sell is checked against the lowered trackedQuote.
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: sellInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: sellInfo})
 	require.Equal(t, "1022018586976427", sim.trackedQuote.String())
 
 	result, err := calcSell(sim, "97862348108825848411468")
@@ -402,7 +415,7 @@ func TestUpdateBalance_SellThenBuy_KeepsTrackedQuote(t *testing.T) {
 	_, err = calcSell(sim, "97862348108825848411469")
 	require.ErrorIs(t, err, ErrInsufficientLiquidity)
 
-	buy, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedQuoteQuote, Amount: bigFromString("500000000000000")},
 		TokenOut:      trackedQuoteToken,
 	})
@@ -414,7 +427,7 @@ func TestUpdateBalance_SellThenBuy_KeepsTrackedQuote(t *testing.T) {
 	// QuoteReserve after the buy as read from the fork (0x93e59a086302aefc).
 	require.Equal(t, "10657093454053682940", buyInfo.NewQuoteReserve.String())
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: buyInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: buyInfo})
 	require.Equal(t, "1522018586976427", sim.trackedQuote.String())
 
 	require.Equal(t, "10657093454053682940", sim.quoteReserve.String())

@@ -53,7 +53,7 @@ type Extra struct {
 	Limits [2]TradingLimit `json:"limits"`
 }
 
-// SwapInfo carries the post-swap trading-limit state that UpdateBalance
+// SwapInfo carries the post-swap trading-limit state that UpdateState
 // applies, so it is never recomputed.
 type SwapInfo struct {
 	Limits [2]TradingLimit `json:"limits"`

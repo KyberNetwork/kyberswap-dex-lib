@@ -1,14 +1,14 @@
 package baseline
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
+
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-func (p *PoolSimulator) quoteAmountOut(isBuy bool, amountIn *big.Int) (*quoteResult, error) {
-	if p.extra.QuoteState == nil || p.extra.QuoteState.SnapshotCurveParams.BLV == nil {
-		return nil, ErrNoRate
+func (p *PoolSimulator) quoteAmountOut(isBuy bool, amountIn *uint256.Int) (*quoteResult, error) {
+	if err := p.checkState(); err != nil {
+		return nil, err
 	}
 
 	state := cloneQuoteState(p.extra.QuoteState)
@@ -18,9 +18,9 @@ func (p *PoolSimulator) quoteAmountOut(isBuy bool, amountIn *big.Int) (*quoteRes
 	return quoteSellExactIn(state, amountIn)
 }
 
-func (p *PoolSimulator) quoteAmountIn(isBuy bool, amountOut *big.Int) (*quoteResult, error) {
-	if p.extra.QuoteState == nil || p.extra.QuoteState.SnapshotCurveParams.BLV == nil {
-		return nil, ErrNoRate
+func (p *PoolSimulator) quoteAmountIn(isBuy bool, amountOut *uint256.Int) (*quoteResult, error) {
+	if err := p.checkState(); err != nil {
+		return nil, err
 	}
 
 	state := cloneQuoteState(p.extra.QuoteState)
@@ -30,8 +30,29 @@ func (p *PoolSimulator) quoteAmountIn(isBuy bool, amountOut *big.Int) (*quoteRes
 	return quoteSellExactOut(state, amountOut)
 }
 
-func quoteBuyExactIn(state *QuoteState, reservesIn *big.Int) (*quoteResult, error) {
-	if reservesIn.Sign() <= 0 {
+// checkState bounds the state to what the signed math relies on: values below 2^255, a swap fee
+// of at most 50% and token decimals that fit 10^n.
+func (p *PoolSimulator) checkState() error {
+	s := p.extra.QuoteState
+	if s == nil || s.SnapshotCurveParams.BLV == nil {
+		return ErrNoRate
+	}
+	c := s.SnapshotCurveParams
+	for _, x := range []*uint256.Int{c.BLV, c.Circ, c.Supply, c.SwapFee, c.Reserves, c.TotalSupply, c.ConvexityExp,
+		c.LastInvariant, s.QuoteBlockBuyDeltaCirc, s.QuoteBlockSellDeltaCirc, s.TotalSupply, s.TotalBTokens,
+		s.TotalReserves, s.LiquidityFeePct, s.PendingSurplus, s.MaxSellDelta} {
+		if val(x).Sign() < 0 {
+			return errInvalidCurveState
+		}
+	}
+	if val(c.SwapFee).Gt(halfWad) || s.ReserveDecimals > 77 {
+		return errInvalidCurveState
+	}
+	return nil
+}
+
+func quoteBuyExactIn(state *QuoteState, reservesIn *uint256.Int) (*quoteResult, error) {
+	if reservesIn.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -44,24 +65,28 @@ func quoteBuyExactIn(state *QuoteState, reservesIn *big.Int) (*quoteResult, erro
 	}
 
 	next := cloneQuoteState(state)
-	applyQuoteState(next, tokensOut, reserveDelta, accountingFee)
+	applyQuoteState(next, &tokensOut, &reserveDelta, &accountingFee)
 
 	return &quoteResult{
-		AmountOut:     biToU(tokensOut),
-		Fee:           biToU(accountingFee),
-		AccountingFee: biToU(accountingFee),
-		ReserveDelta:  reserveDelta,
+		AmountOut:     floor0(&tokensOut),
+		Fee:           floor0(&accountingFee),
+		AccountingFee: floor0(&accountingFee),
+		ReserveDelta:  &reserveDelta,
 		State:         next,
 	}, nil
 }
 
-func quoteSellExactIn(state *QuoteState, tokensIn *big.Int) (*quoteResult, error) {
-	if tokensIn.Sign() <= 0 {
+func quoteSellExactIn(state *QuoteState, tokensIn *uint256.Int) (*quoteResult, error) {
+	if tokensIn.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
+	if tokensIn.Sign() < 0 { // above 2^255, so above any sell capacity
+		return nil, errTradeExceedsLimit
+	}
 
-	deltaCirc := new(big.Int).Neg(tokensIn)
-	reserveDelta, fee, err := quoteSwap(state, deltaCirc)
+	var deltaCirc uint256.Int
+	deltaCirc.Neg(tokensIn)
+	reserveDelta, fee, err := quoteSwap(state, &deltaCirc)
 	if err != nil {
 		return nil, err
 	}
@@ -70,20 +95,23 @@ func quoteSellExactIn(state *QuoteState, tokensIn *big.Int) (*quoteResult, error
 	}
 
 	next := cloneQuoteState(state)
-	applyQuoteState(next, deltaCirc, reserveDelta, fee)
+	applyQuoteState(next, &deltaCirc, &reserveDelta, &fee)
 
 	return &quoteResult{
-		AmountOut:     biToU(reserveDelta),
-		Fee:           biToU(fee),
-		AccountingFee: biToU(fee),
-		ReserveDelta:  reserveDelta,
+		AmountOut:     floor0(&reserveDelta),
+		Fee:           floor0(&fee),
+		AccountingFee: floor0(&fee),
+		ReserveDelta:  &reserveDelta,
 		State:         next,
 	}, nil
 }
 
-func quoteBuyExactOut(state *QuoteState, tokensOut *big.Int) (*quoteResult, error) {
-	if tokensOut.Sign() <= 0 {
+func quoteBuyExactOut(state *QuoteState, tokensOut *uint256.Int) (*quoteResult, error) {
+	if tokensOut.IsZero() {
 		return nil, ErrInvalidAmountOut
+	}
+	if tokensOut.Sign() < 0 { // above 2^255, so above any supply
+		return nil, errTradeExceedsLimit
 	}
 
 	cost, fee, err := quoteBuyExactOutCost(state, tokensOut)
@@ -94,21 +122,22 @@ func quoteBuyExactOut(state *QuoteState, tokensOut *big.Int) (*quoteResult, erro
 		return nil, ErrNoRate
 	}
 
-	reserveDelta := new(big.Int).Neg(cost)
+	var reserveDelta uint256.Int
+	reserveDelta.Neg(&cost)
 	next := cloneQuoteState(state)
-	applyQuoteState(next, tokensOut, reserveDelta, fee)
+	applyQuoteState(next, tokensOut, &reserveDelta, &fee)
 
 	return &quoteResult{
-		AmountOut:     biToU(cost),
-		Fee:           biToU(fee),
-		AccountingFee: biToU(fee),
-		ReserveDelta:  reserveDelta,
+		AmountOut:     floor0(&cost),
+		Fee:           floor0(&fee),
+		AccountingFee: floor0(&fee),
+		ReserveDelta:  &reserveDelta,
 		State:         next,
 	}, nil
 }
 
-func quoteSellExactOut(state *QuoteState, reservesOut *big.Int) (*quoteResult, error) {
-	if reservesOut.Sign() <= 0 {
+func quoteSellExactOut(state *QuoteState, reservesOut *uint256.Int) (*quoteResult, error) {
+	if reservesOut.IsZero() {
 		return nil, ErrInvalidAmountOut
 	}
 
@@ -120,421 +149,504 @@ func quoteSellExactOut(state *QuoteState, reservesOut *big.Int) (*quoteResult, e
 		return nil, ErrNoRate
 	}
 
-	accountingQuote, err := quoteSellExactIn(cloneQuoteState(state), tokensIn)
+	accountingQuote, err := quoteSellExactIn(cloneQuoteState(state), &tokensIn)
 	if err != nil {
 		return nil, err
 	}
 
 	next := cloneQuoteState(state)
-	deltaCirc := new(big.Int).Neg(tokensIn)
-	applyQuoteState(next, deltaCirc, accountingQuote.ReserveDelta, accountingQuote.AccountingFee.ToBig())
+	var deltaCirc uint256.Int
+	deltaCirc.Neg(&tokensIn)
+	applyQuoteState(next, &deltaCirc, accountingQuote.ReserveDelta, accountingQuote.AccountingFee)
 
 	return &quoteResult{
-		AmountOut:     biToU(tokensIn),
-		Fee:           biToU(publicFee),
+		AmountOut:     floor0(&tokensIn),
+		Fee:           floor0(&publicFee),
 		AccountingFee: cloneU(accountingQuote.AccountingFee),
 		ReserveDelta:  accountingQuote.ReserveDelta,
 		State:         next,
 	}, nil
 }
 
-func solveBuy(state *QuoteState, target *big.Int) (delta, fee, accountingFee, reserveDelta *big.Int, err error) {
+// clampGuess bounds a binary search's first upper bound to [2, maxDelta].
+func clampGuess(guess, maxDelta *uint256.Int, overflow bool) uint256.Int {
+	hi := *guess
+	if hi.LtUint64(2) {
+		hi.SetUint64(2)
+	}
+	if overflow || hi.Gt(maxDelta) {
+		hi.Set(maxDelta)
+	}
+	return hi
+}
+
+func solveBuy(state *QuoteState, target *uint256.Int) (delta, fee, accountingFee, reserveDelta uint256.Int,
+	err error) {
 	p := state.SnapshotCurveParams
 	price, err := computeActivePrice(p)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return delta, fee, accountingFee, reserveDelta, err
 	}
 
-	priceWithFee := mulWad(price, addBI(wadBI, mulBI(uToBI(p.SwapFee), twoBI)))
-	if priceWithFee.Sign() == 0 {
-		return nil, nil, nil, nil, errInvalidCurveState
+	var ovf bool
+	var feeFactor uint256.Int
+	feeFactor.Add(wad, feeFactor.Lsh(val(p.SwapFee), 1))
+	priceWithFee := mulWad(&price, &feeFactor, &ovf)
+	if ovf || priceWithFee.IsZero() {
+		return delta, fee, accountingFee, reserveDelta, errInvalidCurveState
 	}
 
-	estimatedDeltaWad := mulBI(divWad(normalizeWadBI(target, state.ReserveDecimals), priceWithFee), twoBI)
-	estimatedDelta := denormalizeWadBI(estimatedDeltaWad, bTokenDecimals)
-	maxDelta := divBI(mulBI(uToBI(state.TotalBTokens), big.NewInt(99)), big.NewInt(100))
-	if maxDelta == nil || maxDelta.Sign() <= 0 {
-		return nil, nil, nil, nil, errSolverFailed
+	// an estimate too large for 256 bits is above maxDelta anyway
+	normalized := normalizeWad(target, state.ReserveDecimals, &ovf)
+	estimatedDeltaWad := divWad(&normalized, &priceWithFee, &ovf)
+	estimatedDeltaWad = add(&estimatedDeltaWad, &estimatedDeltaWad, &ovf)
+	estimatedDelta := denormalizeWad(&estimatedDeltaWad, bTokenDecimals, &ovf)
+	var maxDelta uint256.Int
+	maxDelta.MulDivOverflow(val(state.TotalBTokens), big256.U99, big256.U100)
+	if maxDelta.IsZero() {
+		return delta, fee, accountingFee, reserveDelta, errSolverFailed
 	}
 
-	hi := estimatedDelta
-	if hi.Cmp(big.NewInt(2)) < 0 {
-		hi = big.NewInt(2)
-	}
-	if hi.Cmp(maxDelta) > 0 {
-		hi = new(big.Int).Set(maxDelta)
-	}
-
-	for hi.Cmp(maxDelta) < 0 {
-		cost, _, quoteErr := quoteBuyExactOutCost(state, hi)
-		if quoteErr == nil && cost.Cmp(target) <= 0 {
-			hi.Mul(hi, twoBI)
-			if hi.Cmp(maxDelta) > 0 {
-				hi.Set(maxDelta)
+	hi := clampGuess(&estimatedDelta, &maxDelta, ovf)
+	for hi.Lt(&maxDelta) {
+		cost, _, quoteErr := quoteBuyExactOutCost(state, &hi)
+		if quoteErr == nil && !cost.Gt(target) {
+			hi.Lsh(&hi, 1)
+			if hi.Gt(&maxDelta) {
+				hi.Set(&maxDelta)
 			}
 			continue
 		}
 		break
 	}
 
-	lo := big.NewInt(1)
-	delta = new(big.Int).Set(lo)
-	for new(big.Int).Sub(hi, lo).Cmp(big.NewInt(1)) > 0 {
-		mid := divBI(addBI(lo, hi), twoBI)
-		cost, _, quoteErr := quoteBuyExactOutCost(state, mid)
-		if quoteErr == nil && cost.Cmp(target) <= 0 {
-			lo = mid
-			delta.Set(mid)
+	var lo, mid, gap uint256.Int
+	lo.SetOne()
+	delta.SetOne()
+	// lo < hi <= maxDelta throughout, so neither the gap nor the midpoint sum wraps
+	for hi.Gt(&lo) && gap.Sub(&hi, &lo).GtUint64(1) {
+		mid.Rsh(mid.Add(&lo, &hi), 1)
+		cost, _, quoteErr := quoteBuyExactOutCost(state, &mid)
+		if quoteErr == nil && !cost.Gt(target) {
+			lo.Set(&mid)
+			delta.Set(&mid)
 		} else {
-			hi = mid
+			hi.Set(&mid)
 		}
 	}
 
-	cost, quoteFee, err := quoteBuyExactOutCost(state, delta)
+	cost, quoteFee, err := quoteBuyExactOutCost(state, &delta)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return delta, fee, accountingFee, reserveDelta, err
 	}
-	if cost.Sign() == 0 || cost.Cmp(target) > 0 {
-		return nil, nil, nil, nil, errSolverFailed
+	if cost.IsZero() || cost.Gt(target) {
+		return delta, fee, accountingFee, reserveDelta, errSolverFailed
 	}
-	fee = addBI(quoteFee, subBI(target, cost))
-	return delta, fee, quoteFee, new(big.Int).Neg(cost), nil
+	fee.Add(&quoteFee, fee.Sub(target, &cost)) // cost <= target
+	reserveDelta.Neg(&cost)
+	return delta, fee, quoteFee, reserveDelta, nil
 }
 
-func quoteBuyExactOutCost(state *QuoteState, tokensOut *big.Int) (cost, fee *big.Int, err error) {
+func quoteBuyExactOutCost(state *QuoteState, tokensOut *uint256.Int) (cost, fee uint256.Int, err error) {
 	reserveDelta, fee, err := quoteSwap(state, tokensOut)
 	if err != nil {
-		return nil, nil, err
+		return cost, fee, err
 	}
-	return absBI(reserveDelta), fee, nil
+	cost.Abs(&reserveDelta)
+	return cost, fee, nil
 }
 
-func solveSellExactOut(state *QuoteState, targetReservesOut *big.Int) (tokensIn, fee *big.Int, err error) {
+func solveSellExactOut(state *QuoteState, targetReservesOut *uint256.Int) (tokensIn, fee uint256.Int, err error) {
 	p := state.SnapshotCurveParams
 	price, err := computeActivePrice(p)
 	if err != nil {
-		return nil, nil, err
+		return tokensIn, fee, err
 	}
 
-	priceWithFee := mulWad(price, subBI(wadBI, mulBI(uToBI(p.SwapFee), twoBI)))
-	if priceWithFee.Sign() == 0 {
-		return nil, nil, errInvalidCurveState
+	var ovf bool
+	var feeFactor uint256.Int
+	feeFactor.Sub(wad, feeFactor.Lsh(val(p.SwapFee), 1)) // checkState: 2*fee <= wad
+	priceWithFee := mulWad(&price, &feeFactor, &ovf)
+	if ovf || priceWithFee.IsZero() {
+		return tokensIn, fee, errInvalidCurveState
 	}
 
-	estimatedDeltaWad := mulBI(divWad(normalizeWadBI(targetReservesOut, state.ReserveDecimals), priceWithFee), twoBI)
-	estimatedDelta := denormalizeWadUpBI(estimatedDeltaWad, bTokenDecimals)
-	liveMaxDelta := divBI(mulBI(subBI(uToBI(state.TotalSupply), uToBI(state.TotalBTokens)), big.NewInt(99)), big.NewInt(100))
-	maxDelta := uToBI(state.MaxSellDelta)
-	if liveMaxDelta.Cmp(maxDelta) < 0 {
+	normalized := normalizeWad(targetReservesOut, state.ReserveDecimals, &ovf)
+	estimatedDeltaWad := divWad(&normalized, &priceWithFee, &ovf)
+	estimatedDeltaWad = add(&estimatedDeltaWad, &estimatedDeltaWad, &ovf)
+	estimatedDelta := denormalizeWadUp(&estimatedDeltaWad, bTokenDecimals, &ovf)
+	var liveMaxDelta uint256.Int
+	if _, underflow := liveMaxDelta.SubOverflow(val(state.TotalSupply), val(state.TotalBTokens)); underflow {
+		return tokensIn, fee, errSolverFailed
+	}
+	liveMaxDelta.MulDivOverflow(&liveMaxDelta, big256.U99, big256.U100)
+	maxDelta := *val(state.MaxSellDelta)
+	if liveMaxDelta.Lt(&maxDelta) {
 		maxDelta = liveMaxDelta
 	}
-	if maxDelta.Sign() <= 0 {
-		return nil, nil, errSolverFailed
+	if maxDelta.IsZero() {
+		return tokensIn, fee, errSolverFailed
 	}
 
-	hi := estimatedDelta
-	if hi.Cmp(big.NewInt(2)) < 0 {
-		hi = big.NewInt(2)
-	}
-	if hi.Cmp(maxDelta) > 0 {
-		hi = new(big.Int).Set(maxDelta)
-	}
-
-	for hi.Cmp(maxDelta) < 0 {
-		output := quoteSellOutput(state, hi)
-		if output.Cmp(targetReservesOut) < 0 {
-			hi.Mul(hi, twoBI)
-			if hi.Cmp(maxDelta) > 0 {
-				hi.Set(maxDelta)
+	hi := clampGuess(&estimatedDelta, &maxDelta, ovf)
+	for hi.Lt(&maxDelta) {
+		output := quoteSellOutput(state, &hi)
+		if output.Lt(targetReservesOut) {
+			hi.Lsh(&hi, 1)
+			if hi.Gt(&maxDelta) {
+				hi.Set(&maxDelta)
 			}
 			continue
 		}
 		break
 	}
 
-	if quoteSellOutput(state, hi).Cmp(targetReservesOut) < 0 {
-		return nil, nil, errSolverFailed
+	if quoteSellOutput(state, &hi).Lt(targetReservesOut) {
+		return tokensIn, fee, errSolverFailed
 	}
 
-	lo := big.NewInt(1)
-	for new(big.Int).Sub(hi, lo).Cmp(big.NewInt(1)) > 0 {
-		mid := divBI(addBI(lo, hi), twoBI)
-		midOutput := quoteSellOutput(state, mid)
-		if midOutput.Cmp(targetReservesOut) >= 0 {
+	var lo, gap uint256.Int
+	lo.SetOne()
+	// lo < hi <= maxDelta throughout, so neither the gap nor the midpoint sum wraps
+	for hi.Gt(&lo) && gap.Sub(&hi, &lo).GtUint64(1) {
+		var mid uint256.Int
+		mid.Rsh(mid.Add(&lo, &hi), 1)
+		if !quoteSellOutput(state, &mid).Lt(targetReservesOut) {
 			hi = mid
 		} else {
 			lo = mid
 		}
 	}
 
-	finalQuote, err := quoteSellExactIn(cloneQuoteState(state), hi)
+	finalQuote, err := quoteSellExactIn(cloneQuoteState(state), &hi)
 	if err != nil {
-		return nil, nil, err
+		return tokensIn, fee, err
 	}
-	if finalQuote.AmountOut.ToBig().Cmp(targetReservesOut) < 0 {
-		return nil, nil, errSolverFailed
+	if finalQuote.AmountOut.Lt(targetReservesOut) {
+		return tokensIn, fee, errSolverFailed
 	}
-	return hi, addBI(finalQuote.Fee.ToBig(), subBI(finalQuote.AmountOut.ToBig(), targetReservesOut)), nil
+	fee.Add(finalQuote.Fee, fee.Sub(finalQuote.AmountOut, targetReservesOut)) // checked above
+	return hi, fee, nil
 }
 
-func quoteSellOutput(state *QuoteState, deltaCirc *big.Int) *big.Int {
+func quoteSellOutput(state *QuoteState, deltaCirc *uint256.Int) *uint256.Int {
 	quote, err := quoteSellExactIn(cloneQuoteState(state), deltaCirc)
 	if err != nil {
-		return new(big.Int)
+		return new(uint256.Int)
 	}
-	return quote.AmountOut.ToBig()
+	return quote.AmountOut
 }
 
-func quoteSwap(state *QuoteState, deltaCircNative *big.Int) (deltaUserReservesNative, feesNative *big.Int, err error) {
-	if deltaCircNative.Sign() < 0 {
-		maxSell := maxSellDelta(state)
-		if absBI(deltaCircNative).Cmp(maxSell) > 0 {
-			return nil, nil, errTradeExceedsLimit
-		}
+// quoteSwap takes a signed circulating delta and returns signed native reserve delta and fees.
+func quoteSwap(state *QuoteState, deltaCircNative *uint256.Int) (deltaUserReserves, fees uint256.Int, err error) {
+	var absDelta, lower, upper uint256.Int
+	absDelta.Abs(deltaCircNative)
+	if deltaCircNative.Sign() < 0 && absDelta.Gt(maxSellDelta(state)) {
+		return deltaUserReserves, fees, errTradeExceedsLimit
 	}
 
-	var lower, upper *big.Int
+	var ovf bool
 	if deltaCircNative.Sign() > 0 {
-		lower = uToBI(state.QuoteBlockBuyDeltaCirc)
-		upper = addBI(lower, deltaCircNative)
+		lower.Set(val(state.QuoteBlockBuyDeltaCirc))
+		upper = add(&lower, deltaCircNative, &ovf)
 	} else {
-		lower = new(big.Int).Neg(uToBI(state.QuoteBlockSellDeltaCirc))
-		upper = new(big.Int).Neg(addBI(uToBI(state.QuoteBlockSellDeltaCirc), absBI(deltaCircNative)))
+		lower.Neg(val(state.QuoteBlockSellDeltaCirc))
+		upper = add(val(state.QuoteBlockSellDeltaCirc), &absDelta, &ovf)
+		upper.Neg(&upper)
+	}
+	if ovf {
+		return deltaUserReserves, fees, errTradeExceedsLimit
 	}
 
-	beforeUser, beforeInv, err := quoteCumulativeFromSnapshot(state, lower)
+	beforeUser, beforeInv, err := quoteCumulativeFromSnapshot(state, &lower)
 	if err != nil {
-		return nil, nil, err
+		return deltaUserReserves, fees, err
 	}
-	afterUser, afterInv, err := quoteCumulativeFromSnapshot(state, upper)
+	afterUser, afterInv, err := quoteCumulativeFromSnapshot(state, &upper)
 	if err != nil {
-		return nil, nil, err
+		return deltaUserReserves, fees, err
 	}
 
-	deltaUserWad := subBI(afterUser, beforeUser)
-	deltaInvariantWad := subBI(afterInv, beforeInv)
-	if deltaUserWad.Cmp(deltaInvariantWad) > 0 {
+	var deltaUserWad, deltaInvariantWad uint256.Int
+	deltaUserWad.Sub(&afterUser, &beforeUser)    // signed
+	deltaInvariantWad.Sub(&afterInv, &beforeInv) // signed
+	if deltaUserWad.Sgt(&deltaInvariantWad) {
 		deltaUserWad = deltaInvariantWad
 	}
 
 	if deltaUserWad.Sign() < 0 {
-		userPay := denormalizeWadUpBI(absBI(deltaUserWad), state.ReserveDecimals)
-		curveNeed := denormalizeWadUpBI(absBI(deltaInvariantWad), state.ReserveDecimals)
-		return new(big.Int).Neg(userPay), subBI(userPay, curveNeed), nil
+		var absUser, absInv uint256.Int
+		userPay := denormalizeWadUp(absUser.Abs(&deltaUserWad), state.ReserveDecimals, &ovf)
+		curveNeed := denormalizeWadUp(absInv.Abs(&deltaInvariantWad), state.ReserveDecimals, &ovf)
+		deltaUserReserves.Neg(&userPay)
+		fees.Sub(&userPay, &curveNeed) // signed
+	} else {
+		userReceive := denormalizeWad(&deltaUserWad, state.ReserveDecimals, &ovf)
+		curveRelease := denormalizeWad(&deltaInvariantWad, state.ReserveDecimals, &ovf)
+		deltaUserReserves = userReceive
+		fees.Sub(&curveRelease, &userReceive) // signed
 	}
-
-	userReceive := denormalizeWadBI(deltaUserWad, state.ReserveDecimals)
-	curveRelease := denormalizeWadBI(deltaInvariantWad, state.ReserveDecimals)
-	return userReceive, subBI(curveRelease, userReceive), nil
+	if ovf {
+		return deltaUserReserves, fees, errInvalidCurveState
+	}
+	return deltaUserReserves, fees, nil
 }
 
-func quoteCumulativeFromSnapshot(state *QuoteState, cumulativeDeltaCircNative *big.Int) (userDeltaWad, invariantDeltaWad *big.Int, err error) {
-	if cumulativeDeltaCircNative.Sign() == 0 {
-		return new(big.Int), new(big.Int), nil
+func quoteCumulativeFromSnapshot(state *QuoteState, cumulativeDeltaCircNative *uint256.Int) (
+	userDeltaWad, invariantDeltaWad uint256.Int, err error) {
+	if cumulativeDeltaCircNative.IsZero() {
+		return userDeltaWad, invariantDeltaWad, nil
 	}
-	deltaCircWad := toWadSignedBI(cumulativeDeltaCircNative, bTokenDecimals)
-	userDeltaWad, _, invariantDeltaWad, err = computeSwap(state.SnapshotCurveParams, deltaCircWad)
+	var ovf bool
+	deltaCircWad := toWadSigned(cumulativeDeltaCircNative, bTokenDecimals, &ovf)
+	if ovf {
+		return userDeltaWad, invariantDeltaWad, errTradeExceedsLimit
+	}
+	userDeltaWad, _, invariantDeltaWad, err = computeSwap(state.SnapshotCurveParams, &deltaCircWad)
 	return userDeltaWad, invariantDeltaWad, err
 }
 
-func computeSwap(params CurveParams, deltaCirc *big.Int) (userDelta, fee, invariantDelta *big.Int, err error) {
-	circ := uToBI(params.Circ)
-	if circ.Sign() == 0 {
+// computeSwap returns signed user, fee and invariant deltas for a signed circulating delta.
+func computeSwap(params CurveParams, deltaCirc *uint256.Int) (userDelta, fee, invariantDelta uint256.Int, err error) {
+	circ := val(params.Circ)
+	if circ.IsZero() {
 		return computeZeroCircSwap(params, deltaCirc)
 	}
 
-	c1 := addBI(circ, deltaCirc)
+	var c1, x1 uint256.Int
+	c1.Add(circ, deltaCirc) // signed
 	if c1.Sign() < 0 {
-		return nil, nil, nil, errTradeExceedsLimit
+		return userDelta, fee, invariantDelta, errTradeExceedsLimit
 	}
-	if c1.Sign() == 0 {
-		blvValue := mulWad(uToBI(params.BLV), circ)
-		receipt := mulWad(blvValue, subBI(wadBI, mulBI(uToBI(params.SwapFee), twoBI)))
-		return receipt, subBI(uToBI(params.Reserves), receipt), uToBI(params.Reserves), nil
+	var ovf bool
+	if c1.IsZero() {
+		var feeFactor uint256.Int
+		feeFactor.Sub(wad, feeFactor.Lsh(val(params.SwapFee), 1)) // checkState: 2*fee <= wad
+		blvValue := mulWad(val(params.BLV), circ, &ovf)
+		userDelta = mulWad(&blvValue, &feeFactor, &ovf)
+		fee.Sub(val(params.Reserves), &userDelta) // signed
+		if ovf {
+			return userDelta, fee, invariantDelta, errInvalidCurveState
+		}
+		return userDelta, fee, *val(params.Reserves), nil
 	}
 
-	x1 := subBI(uToBI(params.Supply), deltaCirc)
+	x1.Sub(val(params.Supply), deltaCirc) // signed
 	if x1.Sign() <= 0 {
-		return nil, nil, nil, errTradeExceedsLimit
+		return userDelta, fee, invariantDelta, errTradeExceedsLimit
 	}
 
-	var newBuffer *big.Int
-	if x1.Cmp(c1) >= 0 {
-		ratio := divWad(x1, c1)
-		if err := checkPowLimit(ratio, uToBI(params.ConvexityExp)); err != nil {
-			return nil, nil, nil, err
+	var newBuffer uint256.Int
+	if !x1.Lt(&c1) {
+		ratio := divWad(&x1, &c1, &ovf)
+		if err := checkPowLimit(&ratio, val(params.ConvexityExp)); err != nil {
+			return userDelta, fee, invariantDelta, err
 		}
-		ratioPowN, err := powWadBI(ratio, uToBI(params.ConvexityExp))
+		ratioPowN, err := powWad(&ratio, val(params.ConvexityExp))
 		if err != nil {
-			return nil, nil, nil, err
+			return userDelta, fee, invariantDelta, err
 		}
-		newBuffer = fullMulDivUp(uToBI(params.LastInvariant), wadBI, ratioPowN)
+		newBuffer = mulDivUp(val(params.LastInvariant), wad, &ratioPowN, &ovf)
 	} else {
-		var invRatio *big.Int
+		var invRatio uint256.Int
 		if deltaCirc.Sign() < 0 {
-			invRatio = divWad(c1, x1)
+			invRatio = divWad(&c1, &x1, &ovf)
 		} else {
-			invRatio = divWadUp(c1, x1)
+			invRatio = divWadUp(&c1, &x1, &ovf)
 		}
-		if err := checkPowLimit(invRatio, uToBI(params.ConvexityExp)); err != nil {
-			return nil, nil, nil, err
+		if err := checkPowLimit(&invRatio, val(params.ConvexityExp)); err != nil {
+			return userDelta, fee, invariantDelta, err
 		}
-		invRatioPowN, err := powWadBI(invRatio, uToBI(params.ConvexityExp))
+		invRatioPowN, err := powWad(&invRatio, val(params.ConvexityExp))
 		if err != nil {
-			return nil, nil, nil, err
+			return userDelta, fee, invariantDelta, err
 		}
-		newBuffer = fullMulDivUp(uToBI(params.LastInvariant), invRatioPowN, wadBI)
+		newBuffer = mulDivUp(val(params.LastInvariant), &invRatioPowN, wad, &ovf)
 	}
 
 	priceBefore, err := computeActivePrice(params)
 	if err != nil {
-		return nil, nil, nil, err
+		return userDelta, fee, invariantDelta, err
 	}
-	priceAfterDenominator := mulWad(x1, c1)
-	if priceAfterDenominator.Sign() == 0 {
-		return nil, nil, nil, errInvalidCurveState
+	priceAfterDenominator := mulWad(&x1, &c1, &ovf)
+	if priceAfterDenominator.IsZero() {
+		return userDelta, fee, invariantDelta, errInvalidCurveState
 	}
-	priceAfter := addBI(uToBI(params.BLV), fullMulDiv(
-		newBuffer,
-		mulWad(uToBI(params.ConvexityExp), uToBI(params.TotalSupply)),
-		priceAfterDenominator,
-	))
-	if priceAfter.Cmp(priceBefore) == 0 {
-		return nil, nil, nil, errPriceMustChange
+	convexSupply := mulWad(val(params.ConvexityExp), val(params.TotalSupply), &ovf)
+	premium := mulDiv(&newBuffer, &convexSupply, &priceAfterDenominator, &ovf)
+	priceAfter := add(val(params.BLV), &premium, &ovf)
+	if priceAfter.Eq(&priceBefore) {
+		return userDelta, fee, invariantDelta, errPriceMustChange
 	}
 
-	newReserves := addBI(newBuffer, mulWadUp(uToBI(params.BLV), c1))
-	invariantDelta = subBI(uToBI(params.Reserves), newReserves)
-	fee = computeFee(params, deltaCirc, newBuffer, invariantDelta)
-	userDelta = subBI(invariantDelta, fee)
+	floorValue := mulWadUp(val(params.BLV), &c1, &ovf)
+	newReserves := add(&newBuffer, &floorValue, &ovf)
+	invariantDelta.Sub(val(params.Reserves), &newReserves) // signed
+	fee = computeFee(params, deltaCirc, &newBuffer, &invariantDelta, &ovf)
+	userDelta.Sub(&invariantDelta, &fee) // signed
+	if ovf {
+		return userDelta, fee, invariantDelta, errInvalidCurveState
+	}
 	return userDelta, fee, invariantDelta, nil
 }
 
-func computeZeroCircSwap(params CurveParams, deltaCirc *big.Int) (userDelta, fee, invariantDelta *big.Int, err error) {
+func computeZeroCircSwap(params CurveParams, deltaCirc *uint256.Int) (userDelta, fee, invariantDelta uint256.Int,
+	err error) {
 	if deltaCirc.Sign() <= 0 {
-		return nil, nil, nil, errTradeExceedsLimit
+		return userDelta, fee, invariantDelta, errTradeExceedsLimit
 	}
 
-	x1 := subBI(uToBI(params.Supply), deltaCirc)
+	var x1 uint256.Int
+	x1.Sub(val(params.Supply), deltaCirc) // signed
 	if x1.Sign() <= 0 {
-		return nil, nil, nil, errTradeExceedsLimit
+		return userDelta, fee, invariantDelta, errTradeExceedsLimit
 	}
 
-	var newBuffer *big.Int
-	if deltaCirc.Cmp(x1) >= 0 {
-		ratio := divWadUp(deltaCirc, x1)
-		if err := checkPowLimit(ratio, uToBI(params.ConvexityExp)); err != nil {
-			return nil, nil, nil, err
+	var ovf bool
+	var newBuffer uint256.Int
+	if !deltaCirc.Lt(&x1) {
+		ratio := divWadUp(deltaCirc, &x1, &ovf)
+		if err := checkPowLimit(&ratio, val(params.ConvexityExp)); err != nil {
+			return userDelta, fee, invariantDelta, err
 		}
-		ratioPowN, err := powWadBI(ratio, uToBI(params.ConvexityExp))
+		ratioPowN, err := powWad(&ratio, val(params.ConvexityExp))
 		if err != nil {
-			return nil, nil, nil, err
+			return userDelta, fee, invariantDelta, err
 		}
-		newBuffer = fullMulDivUp(uToBI(params.LastInvariant), ratioPowN, wadBI)
+		newBuffer = mulDivUp(val(params.LastInvariant), &ratioPowN, wad, &ovf)
 	} else {
-		invRatio := divWad(x1, deltaCirc)
-		if err := checkPowLimit(invRatio, uToBI(params.ConvexityExp)); err != nil {
-			return nil, nil, nil, err
+		invRatio := divWad(&x1, deltaCirc, &ovf)
+		if err := checkPowLimit(&invRatio, val(params.ConvexityExp)); err != nil {
+			return userDelta, fee, invariantDelta, err
 		}
-		invRatioPowN, err := powWadBI(invRatio, uToBI(params.ConvexityExp))
+		invRatioPowN, err := powWad(&invRatio, val(params.ConvexityExp))
 		if err != nil {
-			return nil, nil, nil, err
+			return userDelta, fee, invariantDelta, err
 		}
-		newBuffer = fullMulDivUp(uToBI(params.LastInvariant), wadBI, invRatioPowN)
+		newBuffer = mulDivUp(val(params.LastInvariant), wad, &invRatioPowN, &ovf)
 	}
 
-	invariantDelta = subBI(uToBI(params.Reserves), addBI(newBuffer, mulWadUp(uToBI(params.BLV), deltaCirc)))
-	bufferReservesDenominator := mulWad(deltaCirc, x1)
-	if bufferReservesDenominator.Sign() == 0 {
-		return nil, nil, nil, errInvalidCurveState
+	floorValue := mulWadUp(val(params.BLV), deltaCirc, &ovf)
+	newReserves := add(&newBuffer, &floorValue, &ovf)
+	invariantDelta.Sub(val(params.Reserves), &newReserves) // signed
+	bufferReservesDenominator := mulWad(deltaCirc, &x1, &ovf)
+	if bufferReservesDenominator.IsZero() {
+		return userDelta, fee, invariantDelta, errInvalidCurveState
 	}
-	bufferReserves := fullMulDivUp(
-		newBuffer,
-		mulWadUp(uToBI(params.ConvexityExp), uToBI(params.TotalSupply)),
-		bufferReservesDenominator,
-	)
-	payment := mulWadUp(deltaCirc, addBI(mulWadUp(uToBI(params.BLV), addBI(wadBI, mulBI(uToBI(params.SwapFee), twoBI))), bufferReserves))
-	return new(big.Int).Neg(payment), addBI(invariantDelta, payment), invariantDelta, nil
+	convexSupply := mulWadUp(val(params.ConvexityExp), val(params.TotalSupply), &ovf)
+	bufferReserves := mulDivUp(&newBuffer, &convexSupply, &bufferReservesDenominator, &ovf)
+	var feeFactor uint256.Int
+	feeFactor.Add(wad, feeFactor.Lsh(val(params.SwapFee), 1))
+	unitPrice := mulWadUp(val(params.BLV), &feeFactor, &ovf)
+	unitPrice = add(&unitPrice, &bufferReserves, &ovf)
+	payment := mulWadUp(deltaCirc, &unitPrice, &ovf)
+	userDelta.Neg(&payment)
+	fee.Add(&invariantDelta, &payment) // signed
+	if ovf {
+		return userDelta, fee, invariantDelta, errInvalidCurveState
+	}
+	return userDelta, fee, invariantDelta, nil
 }
 
-func computeFee(params CurveParams, deltaCirc, newBuffer, invariantDelta *big.Int) *big.Int {
-	absDelta := absBI(deltaCirc)
-	c1 := addBI(uToBI(params.Circ), deltaCirc)
-	x1 := subBI(uToBI(params.Supply), deltaCirc)
+func computeFee(params CurveParams, deltaCirc, newBuffer, invariantDelta *uint256.Int, ovf *bool) (fee uint256.Int) {
+	var absDelta, c1, x1, feeFactor uint256.Int
+	absDelta.Abs(deltaCirc)
+	c1.Add(val(params.Circ), deltaCirc)   // signed, computeSwap: > 0
+	x1.Sub(val(params.Supply), deltaCirc) // signed, computeSwap: > 0
 
 	if deltaCirc.Sign() > 0 {
-		marginalPremium := fullMulDivUp(
-			newBuffer,
-			mulWadUp(uToBI(params.ConvexityExp), uToBI(params.TotalSupply)),
-			mulWad(c1, x1),
-		)
-		marginalCost := mulWadUp(absDelta, addBI(
-			mulWadUp(uToBI(params.BLV), addBI(wadBI, mulBI(uToBI(params.SwapFee), twoBI))),
-			marginalPremium,
-		))
-		return zeroFloorSubBI(marginalCost, absBI(invariantDelta))
+		convexSupply := mulWadUp(val(params.ConvexityExp), val(params.TotalSupply), ovf)
+		denominator := mulWad(&c1, &x1, ovf)
+		marginalPremium := mulDivUp(newBuffer, &convexSupply, &denominator, ovf)
+		feeFactor.Add(wad, feeFactor.Lsh(val(params.SwapFee), 1))
+		unitPrice := mulWadUp(val(params.BLV), &feeFactor, ovf)
+		unitPrice = add(&unitPrice, &marginalPremium, ovf)
+		marginalCost := mulWadUp(&absDelta, &unitPrice, ovf)
+		var absInvariant uint256.Int
+		if marginalCost.Gt(absInvariant.Abs(invariantDelta)) {
+			fee.Sub(&marginalCost, &absInvariant) // checked above
+		}
+		return fee
 	}
 
-	marginalPremium := fullMulDiv(
-		newBuffer,
-		mulWad(uToBI(params.ConvexityExp), uToBI(params.TotalSupply)),
-		mulWadUp(c1, x1),
-	)
-	marginalReceipt := mulWad(absDelta, addBI(
-		uToBI(params.BLV),
-		mulWad(marginalPremium, subBI(wadBI, mulBI(uToBI(params.SwapFee), twoBI))),
-	))
-	return zeroFloorSubBI(invariantDelta, marginalReceipt)
+	convexSupply := mulWad(val(params.ConvexityExp), val(params.TotalSupply), ovf)
+	denominator := mulWadUp(&c1, &x1, ovf)
+	marginalPremium := mulDiv(newBuffer, &convexSupply, &denominator, ovf)
+	feeFactor.Sub(wad, feeFactor.Lsh(val(params.SwapFee), 1)) // checkState: 2*fee <= wad
+	unitPrice := mulWad(&marginalPremium, &feeFactor, ovf)
+	unitPrice = add(val(params.BLV), &unitPrice, ovf)
+	marginalReceipt := mulWad(&absDelta, &unitPrice, ovf)
+	if invariantDelta.Sgt(&marginalReceipt) {
+		fee.Sub(invariantDelta, &marginalReceipt) // checked above
+	}
+	return fee
 }
 
-func computeActivePrice(params CurveParams) (*big.Int, error) {
-	if uToBI(params.Circ).Sign() == 0 {
-		return uToBI(params.BLV), nil
+func computeActivePrice(params CurveParams) (price uint256.Int, err error) {
+	circ := val(params.Circ)
+	if circ.IsZero() {
+		return *val(params.BLV), nil
 	}
-	buffer := subBI(uToBI(params.Reserves), mulWad(uToBI(params.BLV), uToBI(params.Circ)))
-	if buffer.Sign() < 0 {
-		return nil, errInvalidCurveState
+	var ovf bool
+	var buffer uint256.Int
+	floorValue := mulWad(val(params.BLV), circ, &ovf)
+	if _, underflow := buffer.SubOverflow(val(params.Reserves), &floorValue); underflow {
+		return price, errInvalidCurveState
 	}
-	premiumDenominator := mulWad(uToBI(params.Supply), uToBI(params.Circ))
-	if premiumDenominator.Sign() == 0 {
-		return nil, errInvalidCurveState
+	premiumDenominator := mulWad(val(params.Supply), circ, &ovf)
+	if premiumDenominator.IsZero() {
+		return price, errInvalidCurveState
 	}
-	premium := fullMulDiv(
-		buffer,
-		mulWad(uToBI(params.ConvexityExp), uToBI(params.TotalSupply)),
-		premiumDenominator,
-	)
-	return addBI(uToBI(params.BLV), premium), nil
+	convexSupply := mulWad(val(params.ConvexityExp), val(params.TotalSupply), &ovf)
+	premium := mulDiv(&buffer, &convexSupply, &premiumDenominator, &ovf)
+	price = add(val(params.BLV), &premium, &ovf)
+	if ovf {
+		return price, errInvalidCurveState
+	}
+	return price, nil
 }
 
-func maxSellDelta(state *QuoteState) *big.Int {
-	return uToBI(state.MaxSellDelta)
+func maxSellDelta(state *QuoteState) *uint256.Int {
+	return val(state.MaxSellDelta)
 }
 
-func applyQuoteState(state *QuoteState, deltaCirc, reserveDelta, fee *big.Int) {
+// applyQuoteState takes signed deltas; stored state fields never go below zero.
+func applyQuoteState(state *QuoteState, deltaCirc, reserveDelta, fee *uint256.Int) {
 	if state == nil {
 		return
 	}
 
 	settlePendingSurplus(state)
 
-	nextTotalBTokens := subBI(uToBI(state.TotalBTokens), deltaCirc)
+	var nextTotalBTokens, tmp, absDelta uint256.Int
+	nextTotalBTokens.Sub(val(state.TotalBTokens), deltaCirc) // signed
 	if state.TotalBTokens != nil {
-		state.TotalBTokens = biToU(nextTotalBTokens)
+		state.TotalBTokens = floor0(&nextTotalBTokens)
 	}
 	if state.TotalReserves != nil {
-		state.TotalReserves = biToU(subBI(subBI(uToBI(state.TotalReserves), reserveDelta), fee))
+		tmp.Sub(state.TotalReserves, reserveDelta) // signed
+		tmp.Sub(&tmp, fee)                         // signed
+		state.TotalReserves = floor0(&tmp)
 	}
-	recordPendingLiquidityFee(state, nextTotalBTokens, fee)
+	recordPendingLiquidityFee(state, &nextTotalBTokens, fee)
 
+	absDelta.Abs(deltaCirc)
 	if deltaCirc.Sign() > 0 {
-		state.QuoteBlockBuyDeltaCirc = biToU(addBI(uToBI(state.QuoteBlockBuyDeltaCirc), deltaCirc))
+		tmp.Add(val(state.QuoteBlockBuyDeltaCirc), &absDelta)
+		state.QuoteBlockBuyDeltaCirc = floor0(&tmp)
 	} else if deltaCirc.Sign() < 0 {
-		state.QuoteBlockSellDeltaCirc = biToU(addBI(uToBI(state.QuoteBlockSellDeltaCirc), absBI(deltaCirc)))
+		tmp.Add(val(state.QuoteBlockSellDeltaCirc), &absDelta)
+		state.QuoteBlockSellDeltaCirc = floor0(&tmp)
 	}
 	if state.MaxSellDelta != nil {
-		state.MaxSellDelta = biToU(subBI(uToBI(state.MaxSellDelta), absBI(deltaCirc)))
+		tmp.Sub(state.MaxSellDelta, &absDelta) // signed
+		state.MaxSellDelta = floor0(&tmp)
 	}
+}
+
+func surplusThreshold(state *QuoteState) (threshold uint256.Int) {
+	threshold.MulDivOverflow(val(state.TotalSupply), surplusThresholdPct, wad)
+	return threshold
 }
 
 func settlePendingSurplus(state *QuoteState) {
@@ -542,25 +654,26 @@ func settlePendingSurplus(state *QuoteState) {
 		state.SettlePendingSurplus = false
 		return
 	}
-	bufferThreshold := mulWad(uToBI(state.TotalSupply), mustBI("950000000000000000"))
-	if uToBI(state.TotalBTokens).Cmp(bufferThreshold) < 0 {
-		state.TotalReserves = biToU(addBI(uToBI(state.TotalReserves), uToBI(state.PendingSurplus)))
+	bufferThreshold := surplusThreshold(state)
+	if val(state.TotalBTokens).Lt(&bufferThreshold) {
+		state.TotalReserves = new(uint256.Int).Add(state.TotalReserves, state.PendingSurplus)
 	}
 	state.PendingSurplus = uint256.NewInt(0)
 	state.SettlePendingSurplus = false
 }
 
-func recordPendingLiquidityFee(state *QuoteState, nextTotalBTokens, fee *big.Int) {
+func recordPendingLiquidityFee(state *QuoteState, nextTotalBTokens, fee *uint256.Int) {
 	if fee.Sign() <= 0 || state.PendingSurplus == nil {
 		return
 	}
-	bufferThreshold := mulWad(uToBI(state.TotalSupply), mustBI("950000000000000000"))
-	if nextTotalBTokens.Cmp(bufferThreshold) >= 0 {
+	bufferThreshold := surplusThreshold(state)
+	if !nextTotalBTokens.Slt(&bufferThreshold) {
 		return
 	}
-	liquidityFee := mulWad(fee, uToBI(state.LiquidityFeePct))
-	if liquidityFee.Sign() > 0 {
-		state.PendingSurplus = biToU(addBI(uToBI(state.PendingSurplus), liquidityFee))
+	var liquidityFee uint256.Int
+	liquidityFee.MulDivOverflow(fee, val(state.LiquidityFeePct), wad)
+	if !liquidityFee.IsZero() {
+		state.PendingSurplus = liquidityFee.Add(state.PendingSurplus, &liquidityFee).Clone()
 	}
 }
 

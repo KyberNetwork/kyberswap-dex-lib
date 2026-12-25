@@ -1,7 +1,6 @@
 package lunarbase
 
 import (
-	"context"
 	"math/big"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -58,21 +58,21 @@ func TestCloneStateUpdateBalance(t *testing.T) {
 	}
 
 	cloned := sim.CloneState()
-	quote, err := pool.DefaultCalcAmtOut(context.Background(), cloned, pool.TokenAmount{Token: sim.GetTokens()[0], Amount: big.NewInt(10)}, sim.GetTokens()[1], nil)
+	quote, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: cloned}, pool.TokenAmount{Token: sim.GetTokens()[0], Amount: big.NewInt(10)}, sim.GetTokens()[1], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	UpdateBal(cloned, testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: sim.GetTokens()[0], Amount: big.NewInt(10)},
 		TokenAmountOut: *quote.TokenAmountOut,
 		Fee:            *quote.Fee,
 		SwapInfo:       quote.SwapInfo,
 	})
 
-	if sim.GetReserves()[0].Cmp(big.NewInt(100)) != 0 || sim.GetReserves()[1].Cmp(big.NewInt(200)) != 0 {
-		t.Fatalf("original reserves mutated: got %s/%s", sim.GetReserves()[0], sim.GetReserves()[1])
+	if ReservesBig(sim)[0].Cmp(big.NewInt(100)) != 0 || ReservesBig(sim)[1].Cmp(big.NewInt(200)) != 0 {
+		t.Fatalf("original reserves mutated: got %s/%s", ReservesBig(sim)[0], ReservesBig(sim)[1])
 	}
-	if cloned.GetReserves()[0].Cmp(big.NewInt(110)) != 0 || cloned.GetReserves()[1].Cmp(big.NewInt(190)) != 0 {
+	if ReservesBig(cloned)[0].Cmp(big.NewInt(110)) != 0 || ReservesBig(cloned)[1].Cmp(big.NewInt(190)) != 0 {
 		t.Fatal("clone did not apply the executable quote")
 	}
 	if !sim.SqrtPriceX96.Eq(q96) || !cloned.(*PoolSimulator).SqrtPriceX96.Eq(q96) {
@@ -182,7 +182,7 @@ func TestPunishmentModelPersistsFeeThroughUpdateBalance(t *testing.T) {
 	cloned := sim.CloneState().(*PoolSimulator)
 
 	dx := big.NewInt(0).SetInt64(1_000_000_000_000_000_000) // 1e18, matches TestPunishmentQuoteMatchesOnChain
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := CalcOut(sim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.GetTokens()[0], Amount: dx},
 		TokenOut:      sim.GetTokens()[1],
 	})
@@ -193,7 +193,7 @@ func TestPunishmentModelPersistsFeeThroughUpdateBalance(t *testing.T) {
 		t.Fatalf("first hop amountOut = %s, want %s", got, want)
 	}
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	UpdateBal(sim, testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: sim.GetTokens()[0], Amount: dx},
 		TokenAmountOut: pool.TokenAmount{Token: sim.GetTokens()[1], Amount: result.TokenAmountOut.Amount},
 		Fee:            *result.Fee,
@@ -213,7 +213,7 @@ func TestPunishmentModelPersistsFeeThroughUpdateBalance(t *testing.T) {
 
 	// A second hop through the same (now-mutated) pool must price against the
 	// ratcheted fee, not the original — this is what a router split relies on.
-	secondHop, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	secondHop, err := CalcOut(sim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.GetTokens()[0], Amount: dx},
 		TokenOut:      sim.GetTokens()[1],
 	})

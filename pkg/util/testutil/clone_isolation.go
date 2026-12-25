@@ -12,19 +12,19 @@ import (
 )
 
 // CloneOp changes the state of sim, a clone, as a swap or a liquidity operation of a router does.
-type CloneOp func(t testing.TB, sim pool.IPoolSimulator)
+type CloneOp func(t testing.TB, sim LegacyPoolSim)
 
 // SwapOp quotes each of params on sim in turn and applies each swap with UpdateBalance.
-func SwapOp(params ...pool.CalcAmountOutParams) CloneOp {
-	return func(t testing.TB, sim pool.IPoolSimulator) {
+func SwapOp(params ...CalcAmountOutParams) CloneOp {
+	return func(t testing.TB, sim LegacyPoolSim) {
 		for _, p := range params {
-			res, err := sim.(pool.ILegacyCalcAmountOut).CalcAmountOut(p)
+			res, err := sim.CalcAmountOut(p)
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
-				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo, SwapLimitBig: p.Limit})
+			sim.UpdateBalance(UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
+				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo, SwapLimit: p.Limit})
 		}
 	}
 }
@@ -34,10 +34,10 @@ func SwapOp(params ...pool.CalcAmountOutParams) CloneOp {
 //     pool orig shares with others, say) as they were;
 //   - ops on clones on 2 goroutines, while a third reads orig's reserves, share no writes: the reads see orig's
 //     reserves throughout, and -race reports nothing.
-func TestCloneIsolation(t *testing.T, orig pool.IPoolSimulator, ops map[string]CloneOp,
-	watched ...pool.IPoolSimulator) {
+func TestCloneIsolation(t *testing.T, orig LegacyPoolSim, ops map[string]CloneOp,
+	watched ...LegacyPoolSim) {
 	t.Helper()
-	testCloneIsolation(t, orig, ops, func(s pool.IPoolSimulator) []string { return reserveStrings(s.GetReserves()) }, watched...)
+	testCloneIsolation(t, orig, ops, func(s LegacyPoolSim) []string { return reserveStrings(s.GetReserves()) }, watched...)
 }
 
 type CloneOpU256 func(testing.TB, pool.IPoolSim)

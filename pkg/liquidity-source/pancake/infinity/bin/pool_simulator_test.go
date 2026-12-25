@@ -190,11 +190,11 @@ func TestPancakeInfinityBin(t *testing.T) {
 
 	numPoolsToTest := min(len(pools), 100)
 
-	var params pool.CalcAmountOutParams
+	var params testutil.CalcAmountOutParams
 	var poolMeta PoolMetaInfo
 	var quoteParams shared.QuoteExactSingleParams
 	var simulator *PoolSimulator
-	var simulateRes *pool.CalcAmountOutResult
+	var simulateRes *testutil.CalcAmountOutResult
 	var onchainRes shared.QuoteResult
 	var simulateErr, onchainErr error
 	var amountIn, tmp big.Int
@@ -241,7 +241,7 @@ func TestPancakeInfinityBin(t *testing.T) {
 				continue
 			}
 
-			params = pool.CalcAmountOutParams{
+			params = testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tokenIn,
 					Amount: &amountIn,
@@ -262,11 +262,11 @@ func TestPancakeInfinityBin(t *testing.T) {
 						valueobject.AddrZero, common.HexToAddress(p.Tokens[1].Address)),
 					Hooks:       poolMeta.HookAddress,
 					PoolManager: poolMeta.PoolManager,
-					Fee:         big.NewInt(int64(poolMeta.Fee)),
+					Fee:         poolMeta.Fee,
 					Parameters:  common.HexToHash(poolMeta.Parameters),
 				},
 				ZeroForOne:  i == 0,
-				ExactAmount: &amountIn,
+				ExactAmount: uint256.MustFromBig(&amountIn),
 				HookData:    poolMeta.HookData,
 			}
 
@@ -276,7 +276,7 @@ func TestPancakeInfinityBin(t *testing.T) {
 			require.Equal(t, simulateErr == nil, onchainErr == nil, fmt.Sprintf("%s : output mismatch", p.Address), quoteParams, p.BlockNumber, simulateErr, onchainErr)
 
 			if simulateRes != nil && onchainRes.AmountOut != nil {
-				require.True(t, checkAmountOutDiff(simulateRes.TokenAmountOut.Amount, onchainRes.AmountOut),
+				require.True(t, checkAmountOutDiff(simulateRes.TokenAmountOut.Amount, onchainRes.AmountOut.ToBig()),
 					fmt.Sprintf("[%s] expected amount out is %v but got %v", p.Address, simulateRes.TokenAmountOut.Amount, onchainRes.AmountOut))
 			}
 		}

@@ -1,8 +1,9 @@
 package dexT1
 
 import (
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/stretchr/testify/require"
 )
@@ -16,8 +17,8 @@ func TestDeriveReserves_ZeroDebtAndDisabledSides(t *testing.T) {
 
 	cs := sim.ChainState.clone()
 	cs.DebtEnabled = true
-	cs.RawBorrow0 = new(big.Int)
-	cs.RawBorrow1 = new(big.Int)
+	cs.RawBorrow0 = new(uint256.Int)
+	cs.RawBorrow1 = new(uint256.Int)
 	_, _, err := cs.deriveReserves(18, 18)
 	require.ErrorIs(t, err, ErrReservesMathPanic)
 
@@ -26,8 +27,8 @@ func TestDeriveReserves_ZeroDebtAndDisabledSides(t *testing.T) {
 	cs = sim.ChainState.clone()
 	cs.ColEnabled = true
 	cs.DebtEnabled = false
-	cs.RawBorrow0 = new(big.Int)
-	cs.RawBorrow1 = new(big.Int)
+	cs.RawBorrow0 = new(uint256.Int)
+	cs.RawBorrow1 = new(uint256.Int)
 	col, debt, err := cs.deriveReserves(18, 18)
 	require.NoError(t, err)
 	require.Zero(t, debt.Token0Debt.Sign())

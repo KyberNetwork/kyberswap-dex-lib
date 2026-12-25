@@ -29,8 +29,8 @@ func TestCalcAmtOutMatchesLegacy(t *testing.T) {
 	inv := swaplimit.NewInventory("", swaplimit.ToU256Balances(sim.CalculateLimit()))
 	for _, amount := range []string{"100", "1100", "2000", "2001"} {
 		amountIn := uint256.MustFromDecimal(amount)
-		legacy, lerr := sim.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: "A", Amount: amountIn.ToBig()}, TokenOut: "B", Limit: pool.AsSwapLimitBig(inv)})
+		legacy, lerr := sim.CalcAmountOut(amountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: "A", Amount: amountIn.ToBig()}, TokenOut: "B", Limit: inv})
 		native, nerr := sim.CalcAmtOut(pool.CalcAmtOutParams{
 			TokenAmountIn: pool.TokenAmt{Token: "A", Amount: *amountIn}, TokenOut: "B", Limit: inv})
 		require.Equal(t, lerr, nerr, "error amountIn=%s", amount)
@@ -54,8 +54,8 @@ func TestCalcAmtOutLimitBindsLikeLegacy(t *testing.T) {
 	})
 	empty := swaplimit.NewInventory("", swaplimit.ToU256Balances(map[string]*big.Int{}))
 	amountIn := uint256.MustFromDecimal("100")
-	_, lerr := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: amountIn.ToBig()}, TokenOut: "B", Limit: pool.AsSwapLimitBig(empty)})
+	_, lerr := sim.CalcAmountOut(amountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: amountIn.ToBig()}, TokenOut: "B", Limit: empty})
 	_, nerr := sim.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: pool.TokenAmt{Token: "A", Amount: *amountIn}, TokenOut: "B", Limit: empty})
 	require.Error(t, lerr)

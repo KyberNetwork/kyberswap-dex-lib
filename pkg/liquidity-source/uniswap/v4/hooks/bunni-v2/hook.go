@@ -20,7 +20,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/bunni-v2/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/bunni-v2/oracle"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -28,7 +27,7 @@ var _ = uniswapv4.RegisterHooksFactory(NewHook, lo.Keys(HookAddresses)...)
 
 // int128 bounds as two's complement, for signed comparisons on AmountSpecified.
 var (
-	uMaxInt128 = uint256.MustFromBig(bignumber.MaxInt128)
+	uMaxInt128 = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(u256.U1, 127), 1)
 	uMinInt128 = new(uint256.Int).Neg(new(uint256.Int).Lsh(u256.U1, 127))
 )
 

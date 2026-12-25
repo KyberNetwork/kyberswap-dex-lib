@@ -1,7 +1,6 @@
 package arberaden
 
 import (
-	"math/big"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -11,11 +10,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	decimals []uint8
 	Extra
 }
@@ -27,16 +25,13 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address }),
-			Reserves:    lo.Map(p.Reserves, func(e string, _ int) *big.Int { return bignum.NewBig(e) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:      sim,
 		decimals: lo.Map(p.Tokens, func(e *entity.PoolToken, _ int) uint8 { return e.Decimals }),
 		Extra:    extra,
 	}, nil
@@ -157,7 +152,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			Sub(newSupply, feeBurned)
 		// increase balance of token in
 		s.AssetSupplies[tokenIdx] = newAssetBalance.
-			Sub(s.AssetSupplies[tokenIdx], &params.TokenAmountIn.Amount)
+			Add(s.AssetSupplies[tokenIdx], &params.TokenAmountIn.Amount)
 	}
 }
 
@@ -166,31 +161,6 @@ func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned.Supply = new(uint256.Int).Set(s.Supply)
 	cloned.AssetSupplies = lo.Map(s.AssetSupplies, func(e *uint256.Int, _ int) *uint256.Int { return new(uint256.Int).Set(e) })
 	return &cloned
-}
-
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		out[i] = *reserveToU256(r)
-	}
-	return out
-}
-
-// CalcLimit returns nil: arbera-den has no shared inventory limit.
-func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
-}
-
-// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
-func reserveToU256(b *big.Int) *uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return new(uint256.Int)
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return new(uint256.Int)
-	}
-	return u
 }
 
 func (s *PoolSimulator) CanSwapFrom(address string) []string {

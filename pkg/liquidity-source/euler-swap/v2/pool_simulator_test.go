@@ -1,7 +1,6 @@
 package v2
 
 import (
-	"context"
 	"math/big"
 	"regexp"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/v2/hooks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_InsolvencyReproduction(t *testing.T) {
@@ -31,7 +31,7 @@ func TestPoolSimulator_InsolvencyReproduction(t *testing.T) {
 	tokenOut := entityPool.Tokens[0].Address
 	amountIn := big.NewInt(1000000)
 
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  tokenIn,
 			Amount: amountIn,
@@ -39,7 +39,7 @@ func TestPoolSimulator_InsolvencyReproduction(t *testing.T) {
 		TokenOut: tokenOut,
 	}
 
-	result, err := simulator.CalcAmountOut(params)
+	result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(params)
 
 	assert.Error(t, err, "Expected insolvency error")
 	if err == nil {
@@ -68,13 +68,13 @@ func newWhitelistedHookSimulator(t *testing.T) (*PoolSimulator, entity.Pool) {
 func TestPoolSimulator_WhitelistHookRejectsQuotes(t *testing.T) {
 	simulator, entityPool := newWhitelistedHookSimulator(t)
 
-	_, err := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: entityPool.Tokens[1].Address, Amount: big.NewInt(1_000_000)},
 		TokenOut:      entityPool.Tokens[0].Address,
 	})
 	assert.ErrorIs(t, err, hooks.ErrSwapperNotAuthorized)
 
-	_, err = simulator.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: simulator}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: entityPool.Tokens[0].Address, Amount: big.NewInt(10_000)},
 		TokenIn:        entityPool.Tokens[1].Address,
 	})
@@ -105,7 +105,7 @@ func TestPoolSimulator_WhitelistHookDisabledByTracker(t *testing.T) {
 	simulator, err := NewPoolSimulator(entityPool)
 	require.NoError(t, err)
 
-	_, err = simulator.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: entityPool.Tokens[1].Address, Amount: big.NewInt(1_000_000)},
 		TokenOut:      entityPool.Tokens[0].Address,
 	})
@@ -130,8 +130,8 @@ func TestBorrowWithoutDebtPrice(t *testing.T) {
 		require.NoError(t, err)
 		for i := range 2 {
 			in := pool.TokenAmount{Token: ep.Tokens[i].Address,
-				Amount: new(big.Int).Div(sim.GetReserves()[i], big.NewInt(10))}
-			_, err := pool.CalcAmountOut(context.Background(), sim, in, ep.Tokens[1-i].Address, nil)
+				Amount: new(big.Int).Div(testutil.LegacySim{IPoolSim: sim}.GetReserves()[i], big.NewInt(10))}
+			_, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, in, ep.Tokens[1-i].Address, nil)
 			if tc.err == nil {
 				require.NoError(t, err)
 			} else {

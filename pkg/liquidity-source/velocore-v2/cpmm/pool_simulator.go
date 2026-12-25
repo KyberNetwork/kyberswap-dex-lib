@@ -2,10 +2,9 @@ package cpmm
 
 import (
 	"errors"
-	"math/big"
+	"slices"
 	"strings"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -15,7 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velocore-v2/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velocore-v2/math/sd59x18"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -24,18 +23,21 @@ var (
 	ErrInvalidTokenGrowth   = errors.New("invalid token growth")
 	ErrInvalidR             = errors.New("invalid r")
 	ErrNonPositiveAmountOut = errors.New("non positive amount out")
+	ErrAmountInTooLarge     = errors.New("amount in too large")
+	ErrInsufficientReserve  = errors.New("insufficient reserve")
 )
 
+// PoolSimulator keeps signed quantities as two's complement: compare with Slt/Sgt/Sign, divide with SDiv.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	chainID         valueobject.ChainID
 	poolTokenNumber uint
-	weights         []*big.Int
-	sumWeight       *big.Int
+	weights         []*uint256.Int
+	sumWeight       *uint256.Int
 
 	fee1e9        uint32
-	feeMultiplier *big.Int
+	feeMultiplier *uint256.Int
 
 	isLastWithdrawInTheSameBlock bool
 
@@ -49,9 +51,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	var (
 		extra       Extra
 		staticExtra StaticExtra
-
-		tokens   []string
-		reserves []*big.Int
 	)
 
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
@@ -62,22 +61,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	for idx := 0; idx < len(entityPool.Tokens); idx++ {
-		tokens = append(tokens, entityPool.Tokens[idx].Address)
-		reserves = append(reserves, bignumber.NewBig10(entityPool.Reserves[idx]))
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
-
-	info := pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
-	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info:                         info,
+		Sim:                          sim,
 		chainID:                      extra.ChainID,
 		poolTokenNumber:              staticExtra.PoolTokenNumber,
 		weights:                      staticExtra.Weights,
@@ -90,61 +81,88 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 
-	tokens, r := p.newVelocoreExecuteParams(tokenAmountIn, tokenOut)
+	// keeps amount*1e18 inside int256
+	if tokenAmountIn.Amount.BitLen() > maxAmountBits {
+		return nil, ErrAmountInTooLarge
+	}
 
-	result, err := p.velocoreExecute(tokens, r)
+	tokens := []string{tokenAmountIn.Token, tokenOut}
+	result, err := p.velocoreExecute(tokens, []uint256.Int{tokenAmountIn.Amount, *unknownR})
 	if err != nil {
 		return nil, err
 	}
 
-	amountOut := integer.Zero()
+	var amountOut uint256.Int
 	for i, token := range tokens {
 		if token == tokenOut {
-			amountOut = new(big.Int).Neg(result.R[i])
+			amountOut.Neg(&result.R[i])
 			break
 		}
 	}
 
-	if amountOut.Cmp(integer.Zero()) <= 0 {
+	if amountOut.Sign() <= 0 {
 		return nil, ErrNonPositiveAmountOut
+	}
+	// the curve works on balance+1, so it can ask for one more than the pool has, where the vault reverts
+	if idx := p.GetTokenIndex(tokenOut); idx < 0 || amountOut.Sgt(&p.Info.Reserves[idx]) {
+		return nil, ErrInsufficientReserve
 	}
 
 	swapInfo := SwapInfo{
 		IsFeeMultiplierUpdated: result.IsFeeMultiplierUpdated,
-		FeeMultiplier:          result.FeeMultiplier.String(),
+		FeeMultiplier:          result.FeeMultiplier.Dec(),
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut,
-		},
-		Fee:      &pool.TokenAmount{},
-		Gas:      defaultGas.Swap,
-		SwapInfo: swapInfo,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+		Gas:            defaultGas.Swap,
+		SwapInfo:       swapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	for idx, token := range p.Info.Tokens {
 		if token == params.TokenAmountIn.Token {
-			p.Info.Reserves[idx] = new(big.Int).Add(p.Info.Reserves[idx], params.TokenAmountIn.Amount)
+			p.Info.Reserves[idx].Add(&p.Info.Reserves[idx], &params.TokenAmountIn.Amount)
 		}
 
 		if token == params.TokenAmountOut.Token {
-			p.Info.Reserves[idx] = new(big.Int).Sub(p.Info.Reserves[idx], params.TokenAmountOut.Amount)
+			// reserves are read as signed, so a negative one wraps the same way the math expects
+			p.Info.Reserves[idx].Sub(&p.Info.Reserves[idx], &params.TokenAmountOut.Amount)
 		}
 	}
 
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if ok && swapInfo.IsFeeMultiplierUpdated {
-		p.feeMultiplier, _ = new(big.Int).SetString(swapInfo.FeeMultiplier, 10)
+		feeMultiplier, err := big256.NewUint256(swapInfo.FeeMultiplier)
+		if err != nil {
+			return
+		}
+		p.feeMultiplier = feeMultiplier
 		p.isLastWithdrawInTheSameBlock = true
 	}
 }
+
+// GetReserves reports a reserve that UpdateState took below zero as zero.
+func (p *PoolSimulator) GetReserves() []uint256.Int {
+	negative := func(r uint256.Int) bool { return r.Sign() < 0 }
+	if !slices.ContainsFunc(p.Info.Reserves, negative) {
+		return p.Info.Reserves
+	}
+	reserves := slices.Clone(p.Info.Reserves)
+	for i := range reserves {
+		if negative(reserves[i]) {
+			reserves[i].Clear()
+		}
+	}
+	return reserves
+}
+
+// CloneState returns nil: cloning is not supported.
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 	return Meta{
@@ -160,7 +178,7 @@ func (p *PoolSimulator) GetApprovalAddress(tokenIn, _ string) string {
 }
 
 // https://github.com/velocore/velocore-contracts/blob/c29678e5acbe5e60fc018e08289b49e53e1492f3/src/pools/constant-product/ConstantProductPool.sol#L164
-func (p *PoolSimulator) velocoreExecute(tokens []string, r []*big.Int) (*velocoreExecuteResult, error) {
+func (p *PoolSimulator) velocoreExecute(tokens []string, r []uint256.Int) (*velocoreExecuteResult, error) {
 	effectiveFee1e9 := p.getEffectiveFee1e9()
 	iLp := unknownInt
 
@@ -171,23 +189,28 @@ func (p *PoolSimulator) velocoreExecute(tokens []string, r []*big.Int) (*velocor
 	}
 
 	// weights of "tokens"
-	weights := make([]*big.Int, len(tokens))
+	weights := make([]uint256.Int, len(tokens))
 	for i, token := range tokens {
 		if p.isLpToken(token) {
-			weights[i] = p.sumWeight // p.weights[0]
+			weights[i] = *p.sumWeight // p.weights[0]
 			iLp = i
 			continue
 		}
 
-		weights[i], _ = p.getTokenWeight(token)
-		a[i] = new(big.Int).Add(a[i], integer.One())
+		w, err := p.getTokenWeight(token)
+		if err != nil {
+			return nil, err
+		}
+		weights[i] = *w
+		a[i].AddUint64(&a[i], 1)
 	}
 
 	var (
-		invariantMin, invariantMax *big.Int
-		k                          = bignumber.BONE
+		invariantMin, invariantMax uint256.Int
+		k                          = *big256.BONE
 		lpInvolved                 = iLp != unknownInt
-		lpUnknown                  = lpInvolved && (r[iLp].Cmp(unknownBI) == 0)
+		lpUnknown                  = lpInvolved && r[iLp].Eq(unknownR)
+		tmp, tmp2                  uint256.Int
 	)
 
 	// calculate "k"
@@ -198,26 +221,23 @@ func (p *PoolSimulator) velocoreExecute(tokens []string, r []*big.Int) (*velocor
 			return nil, err
 		}
 		if lpUnknown {
-			kw := integer.Zero()
+			var kw uint256.Int
 			for i := range tokens {
-				if r[i].Cmp(unknownBI) == 0 {
+				if r[i].Eq(unknownR) {
 					if i != iLp {
-						kw = new(big.Int).Add(kw, weights[i])
+						kw.Add(&kw, &weights[i])
 					}
 					continue
 				}
-				balanceRatio := new(big.Int).Quo(
-					new(big.Int).Mul(new(big.Int).Add(a[i], r[i]), bignumber.BONE),
-					a[i],
-				)
-				k = new(big.Int).Add(k, new(big.Int).Mul(weights[i], balanceRatio))
+				balanceRatio := tmp.SDiv(tmp.Mul(tmp.Add(&a[i], &r[i]), big256.BONE), &a[i])
+				k.Add(&k, tmp2.Mul(&weights[i], balanceRatio))
 			}
-			k = new(big.Int).Quo(k, new(big.Int).Sub(p.sumWeight, kw))
+			k.SDiv(&k, tmp.Sub(p.sumWeight, &kw))
 		} else {
-			k = new(big.Int).Quo(
-				new(big.Int).Mul(bignumber.BONE, new(big.Int).Sub(invariantMax, r[iLp])),
-				invariantMax,
-			)
+			if invariantMax.IsZero() {
+				return nil, ErrInvalidTokenGrowth
+			}
+			k.SDiv(tmp.Mul(big256.BONE, tmp.Sub(&invariantMax, &r[iLp])), &invariantMax)
 		}
 	}
 
@@ -225,121 +245,93 @@ func (p *PoolSimulator) velocoreExecute(tokens []string, r []*big.Int) (*velocor
 	// which equals to:
 	// Pi[ ((b - fee(b - a)) / a) ^ w ]
 	var (
-		requestedGrowth1e18 = bignumber.BONE
-		sumUnknownWeight    = integer.Zero()
-		sumKnownWeight      = integer.Zero()
+		requestedGrowth1e18 = *big256.BONE
+		sumUnknownWeight    uint256.Int
+		sumKnownWeight      uint256.Int
 	)
 	for i := range tokens {
-		if r[i].Cmp(unknownBI) == 0 {
+		if r[i].Eq(unknownR) {
 			if i != iLp {
-				sumUnknownWeight = new(big.Int).Add(sumUnknownWeight, weights[i])
+				sumUnknownWeight.Add(&sumUnknownWeight, &weights[i])
 			}
 			continue
 		}
 
-		var tokenGrowth1e18 *big.Int
+		var tokenGrowth1e18 uint256.Int
 		if i == iLp {
-			newInvariant := new(big.Int).Sub(invariantMax, r[iLp])
-			tokenGrowth1e18 = new(big.Int).Quo(
-				new(big.Int).Mul(bignumber.BONE, invariantMin),
-				newInvariant,
-			)
+			newInvariant := tmp.Sub(&invariantMax, &r[iLp])
+			if newInvariant.IsZero() {
+				return nil, ErrInvalidTokenGrowth
+			}
+			tokenGrowth1e18.SDiv(tmp2.Mul(big256.BONE, &invariantMin), newInvariant)
 		} else {
-			sumKnownWeight = new(big.Int).Add(sumKnownWeight, weights[i])
-			b := new(big.Int).Add(a[i], r[i])
+			sumKnownWeight.Add(&sumKnownWeight, &weights[i])
+			var b, aPrime, bPrime, fee uint256.Int
+			b.Add(&a[i], &r[i])
 
-			var (
-				aPrime *big.Int
-				bPrime *big.Int
-				fee    = integer.Zero()
-			)
-			if k.Cmp(bignumber.BONE) > 0 {
+			if k.Sgt(big256.BONE) {
 				aPrime = a[i]
-				bPrime = new(big.Int).Quo(new(big.Int).Mul(b, bignumber.BONE), k)
+				bPrime.SDiv(tmp.Mul(&b, big256.BONE), &k)
 			} else {
-				aPrime = new(big.Int).Quo(new(big.Int).Mul(a[i], k), bignumber.BONE)
+				aPrime.SDiv(tmp.Mul(&a[i], &k), big256.BONE)
 				bPrime = b
 			}
 
-			if bPrime.Cmp(aPrime) > 0 {
-				fee = math.Common.CeilDivUnsafe(
-					uint256.MustFromBig(new(big.Int).Mul(new(big.Int).Sub(bPrime, aPrime), effectiveFee1e9)),
-					uint256.NewInt(1e9),
-				).ToBig()
+			if bPrime.Sgt(&aPrime) {
+				fee = *math.Common.CeilDivUnsafe(tmp.Mul(tmp.Sub(&bPrime, &aPrime), &effectiveFee1e9), u1e9)
 			}
 
-			tokenGrowth1e18 = new(big.Int).Quo(
-				new(big.Int).Mul(bignumber.BONE, new(big.Int).Sub(b, fee)),
-				a[i],
-			)
+			if a[i].IsZero() {
+				return nil, ErrInvalidTokenGrowth
+			}
+			tokenGrowth1e18.SDiv(tmp.Mul(big256.BONE, tmp.Sub(&b, &fee)), &a[i])
 		}
 
-		oneHundred := big.NewInt(100)
-		lo := new(big.Int).Quo(bignumber.BONE, oneHundred) // 0.01e18
-		hi := new(big.Int).Mul(bignumber.BONE, oneHundred) // 100e18
-		if tokenGrowth1e18.Cmp(lo) <= 0 || tokenGrowth1e18.Cmp(hi) >= 0 {
+		// outside (0.01e18, 100e18)
+		if !tokenGrowth1e18.Sgt(minGrowth) || !tokenGrowth1e18.Slt(maxGrowth) {
 			return p.velocoreExecuteFallback(tokens, r)
 		}
 
-		rpow, err := math.Common.RPow(
-			uint256.MustFromBig(tokenGrowth1e18),
-			uint256.MustFromBig(weights[i]),
-			number.Number_1e18,
-		)
+		rpow, err := math.Common.RPow(&tokenGrowth1e18, &weights[i], number.Number_1e18)
 		if err != nil {
 			return nil, err
 		}
-		requestedGrowth1e18 = new(big.Int).Quo(
-			new(big.Int).Mul(requestedGrowth1e18, rpow.ToBig()),
-			bignumber.BONE,
-		)
+		requestedGrowth1e18.SDiv(tmp.Mul(&requestedGrowth1e18, rpow), big256.BONE)
 
-		if requestedGrowth1e18.Cmp(integer.Zero()) <= 0 {
+		if requestedGrowth1e18.Sign() <= 0 {
 			return nil, ErrInvalidTokenGrowth
 		}
 	}
 
 	// requestedGrowth1e18
 	{
-		unaccountedFeeAsGrowth1e18 := bignumber.BONE
-		if k.Cmp(bignumber.BONE) < 0 {
-			x := new(big.Int).Sub(
-				bignumber.BONE,
-				new(big.Int).Quo(
-					new(big.Int).Mul(new(big.Int).Sub(bignumber.BONE, k), effectiveFee1e9),
-					bigint1e9,
-				),
-			)
-			n := new(big.Int).Sub(new(big.Int).Sub(p.sumWeight, sumUnknownWeight), sumKnownWeight)
-			u, err := math.Common.RPow(
-				uint256.MustFromBig(x),
-				uint256.MustFromBig(n),
-				number.Number_1e18,
-			)
+		unaccountedFeeAsGrowth1e18 := *big256.BONE
+		if k.Slt(big256.BONE) {
+			var x, n uint256.Int
+			x.Sub(big256.BONE, tmp2.SDiv(tmp.Mul(tmp.Sub(big256.BONE, &k), &effectiveFee1e9), u1e9))
+			n.Sub(n.Sub(p.sumWeight, &sumUnknownWeight), &sumKnownWeight)
+			u, err := math.Common.RPow(&x, &n, number.Number_1e18)
 			if err != nil {
 				return nil, err
 			}
-			unaccountedFeeAsGrowth1e18 = u.ToBig()
+			unaccountedFeeAsGrowth1e18 = *u
 		}
 
-		requestedGrowth1e18 = new(big.Int).Quo(
-			new(big.Int).Mul(requestedGrowth1e18, unaccountedFeeAsGrowth1e18),
-			bignumber.BONE,
-		)
+		requestedGrowth1e18.SDiv(tmp.Mul(&requestedGrowth1e18, &unaccountedFeeAsGrowth1e18), big256.BONE)
 	}
 
-	var g_, g *big.Int
+	var g_, g uint256.Int
 
 	{
 		w := sumUnknownWeight
 		if lpUnknown {
-			w = new(big.Int).Sub(w, p.sumWeight)
+			w.Sub(&w, p.sumWeight)
 		}
-		if w.Cmp(integer.Zero()) == 0 {
+		if w.IsZero() {
 			return nil, ErrInvalidR
 		}
 
-		g_, g, err = powReciprocal(requestedGrowth1e18, new(big.Int).Neg(w))
+		g_, g, err = powReciprocal(&requestedGrowth1e18, w.Neg(&w))
 		if err != nil {
 			return nil, err
 		}
@@ -347,76 +339,65 @@ func (p *PoolSimulator) velocoreExecute(tokens []string, r []*big.Int) (*velocor
 
 	// calculate unknown "r_i"
 	for i := range tokens {
-		if r[i].Cmp(unknownBI) != 0 {
+		if !r[i].Eq(unknownR) {
 			continue
 		}
 
 		if i != iLp {
-			bU256, err := math.Common.CeilDiv(
-				uint256.MustFromBig(new(big.Int).Mul(g, a[i])),
-				number.Number_1e18,
-			)
+			b, err := math.Common.CeilDiv(tmp.Mul(&g, &a[i]), number.Number_1e18)
 			if err != nil {
 				return nil, err
 			}
-			b := bU256.ToBig()
 
-			var (
-				fee            = integer.Zero()
-				aPrime, bPrime *big.Int
-			)
-			if k.Cmp(bignumber.BONE) > 0 {
+			var fee, aPrime, bPrime uint256.Int
+			if k.Sgt(big256.BONE) {
 				aPrime = a[i]
-				_bPrime, err := math.Common.CeilDiv(
-					uint256.MustFromBig(new(big.Int).Mul(b, bignumber.BONE)),
-					uint256.MustFromBig(k),
-				)
+				_bPrime, err := math.Common.CeilDiv(tmp.Mul(b, big256.BONE), &k)
 				if err != nil {
 					return nil, err
 				}
-				bPrime = _bPrime.ToBig()
+				bPrime = *_bPrime
 			} else {
-				aPrime = new(big.Int).Quo(new(big.Int).Mul(a[i], k), bignumber.BONE)
-				bPrime = b
+				aPrime.SDiv(tmp.Mul(&a[i], &k), big256.BONE)
+				bPrime = *b
 			}
 
-			if bPrime.Cmp(aPrime) > 0 {
-				bPrimeMinusAPrime := new(big.Int).Sub(bPrime, aPrime)
+			if bPrime.Sgt(&aPrime) {
+				var bPrimeMinusAPrime uint256.Int
+				bPrimeMinusAPrime.Sub(&bPrime, &aPrime)
 
-				v, err := math.Common.CeilDiv(
-					uint256.MustFromBig(new(big.Int).Mul(bPrimeMinusAPrime, bigint1e9)),
-					uint256.MustFromBig(new(big.Int).Sub(bigint1e9, effectiveFee1e9)),
-				)
+				v, err := math.Common.CeilDiv(tmp.Mul(&bPrimeMinusAPrime, u1e9), tmp2.Sub(u1e9, &effectiveFee1e9))
 				if err != nil {
 					return nil, err
 				}
-				fee = new(big.Int).Sub(v.ToBig(), bPrimeMinusAPrime)
+				fee.Sub(v, &bPrimeMinusAPrime)
 			}
 
-			r[i] = new(big.Int).Sub(new(big.Int).Add(b, fee), a[i])
+			r[i].Sub(tmp.Add(b, &fee), &a[i])
 
 			continue
 		}
 
 		// case unknown lp token "r"
 
-		b := new(big.Int).Quo(new(big.Int).Mul(g_, invariantMin), bignumber.BONE)
-		r[i] = new(big.Int).Neg(new(big.Int).Sub(b, invariantMax))
+		b := tmp.SDiv(tmp.Mul(&g_, &invariantMin), big256.BONE)
+		r[i].Neg(tmp.Sub(b, &invariantMax))
 	}
 
 	var (
 		isFeeMultiplierUpdated bool
-		newFeeMultiplier       = integer.Zero()
+		newFeeMultiplier       uint256.Int
 	)
-	if lpInvolved && r[iLp].Cmp(integer.Zero()) > 0 {
-		newFeeMultiplier = p.feeMultiplier
-		if !p.isLastWithdrawInTheSameBlock {
-			newFeeMultiplier = bigint1e9
+	if lpInvolved && r[iLp].Sign() > 0 {
+		multiplier := u1e9
+		if p.isLastWithdrawInTheSameBlock {
+			multiplier = p.feeMultiplier
 		}
-		newFeeMultiplier = new(big.Int).Quo(
-			new(big.Int).Mul(newFeeMultiplier, invariantMax),
-			new(big.Int).Sub(invariantMax, r[iLp]),
-		)
+		divisor := tmp.Sub(&invariantMax, &r[iLp])
+		if divisor.IsZero() {
+			return nil, ErrInvalidTokenGrowth
+		}
+		newFeeMultiplier.SDiv(tmp2.Mul(multiplier, &invariantMax), divisor)
 		isFeeMultiplierUpdated = true
 	}
 
@@ -429,28 +410,24 @@ func (p *PoolSimulator) velocoreExecute(tokens []string, r []*big.Int) (*velocor
 }
 
 // https://github.com/velocore/velocore-contracts/blob/c29678e5acbe5e60fc018e08289b49e53e1492f3/src/pools/constant-product/ConstantProductLibrary.sol#L25
-func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) (*velocoreExecuteResult, error) {
+func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []uint256.Int) (*velocoreExecuteResult, error) {
 	var (
-		t = p.Info.Tokens
-		// we have to clone p.Info.Reserves because we're going to assign its by index,
-		// shallow clone is enough since its elements are read-only in this method
-		a   = append(([]*big.Int)(nil), p.Info.Reserves...)
+		t   = p.Info.Tokens
+		a   = slices.Clone(p.Info.Reserves)
 		idx = make([]int, len(tokens))
 		w   = p.weights
 
 		err error
 	)
 
-	fee1e18 := new(big.Int).Mul(big.NewInt(int64(p.fee1e9)), bigint1e9)
+	var fee1e18, tmp, tmp2 uint256.Int
+	fee1e18.Mul(fee1e18.SetUint64(uint64(p.fee1e9)), u1e9)
 	if p.isLastWithdrawInTheSameBlock {
-		fee1e18 = new(big.Int).Quo(new(big.Int).Mul(fee1e18, p.feeMultiplier), bigint1e9)
+		fee1e18.SDiv(tmp.Mul(&fee1e18, p.feeMultiplier), u1e9)
 	}
-	additionalMultiplier := bigint1e9
+	additionalMultiplier := *u1e9
 
-	r := make([]*big.Int, len(t))
-	for i := range r {
-		r[i] = integer.Zero()
-	}
+	r := make([]uint256.Int, len(t))
 	for i, token := range tokens {
 		if tokens[i] == t[0] {
 			idx[i] = 0
@@ -470,7 +447,7 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 	}
 
 	for i := 1; i < len(w); i++ {
-		a[i] = new(big.Int).Add(a[i], integer.One())
+		a[i].AddUint64(&a[i], 1)
 	}
 
 	// pre convert
@@ -481,12 +458,12 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 	)
 	for i := 0; i < int(p.poolTokenNumber); i++ {
 		var err error
-		if r[i].Cmp(unknownBI) != 0 {
-			if r_SD59x18[i], err = sd59x18.ConvertSD59x18(r[i]); err != nil {
+		if !r[i].Eq(unknownR) {
+			if r_SD59x18[i], err = sd59x18.ConvertSD59x18(&r[i]); err != nil {
 				return nil, err
 			}
 		}
-		if a_SD59x18[i], err = sd59x18.ConvertSD59x18(a[i]); err != nil {
+		if a_SD59x18[i], err = sd59x18.ConvertSD59x18(&a[i]); err != nil {
 			return nil, err
 		}
 		if w_SD59x18[i], err = sd59x18.ConvertSD59x18(w[i]); err != nil {
@@ -519,15 +496,15 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 		logGrowth        = sd59x18.Zero
 		sumUnknownWeight = sd59x18.Zero
 	)
-	if r[0].Cmp(unknownBI) == 0 {
-		kw := integer.Zero()
+	if r[0].Eq(unknownR) {
+		var kw uint256.Int
 		for i := 1; i < len(w); i++ {
-			if r[i].Cmp(unknownBI) == 0 {
-				kw = new(big.Int).Add(kw, w[i])
+			if r[i].Eq(unknownR) {
+				kw.Add(&kw, w[i])
 				continue
 			}
 
-			ai_add_ri_sd59x18, err := sd59x18.ConvertSD59x18(new(big.Int).Add(a[i], r[i]))
+			ai_add_ri_sd59x18, err := sd59x18.ConvertSD59x18(tmp.Add(&a[i], &r[i]))
 			if err != nil {
 				return nil, err
 			}
@@ -542,7 +519,7 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 			}
 		}
 
-		w0_sub_kw_sd59x18, err := sd59x18.ConvertSD59x18(new(big.Int).Sub(w[0], kw))
+		w0_sub_kw_sd59x18, err := sd59x18.ConvertSD59x18(tmp.Sub(w[0], &kw))
 		if err != nil {
 			return nil, err
 		}
@@ -552,13 +529,13 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 		}
 		sumUnknownWeight = new(sd59x18.SD59x18).Sub(sumUnknownWeight, w_SD59x18[0])
 
-	} else if r[0].Cmp(integer.Zero()) != 0 {
+	} else if !r[0].IsZero() {
 		x, err := sd59x18.NewExpr(logInvariantMin).Exp2().Sub(r_SD59x18[0]).Result()
 		if err != nil {
 			return nil, err
 		}
 
-		one_sd59x18, err := sd59x18.ConvertSD59x18(integer.One())
+		one_sd59x18, err := sd59x18.ConvertSD59x18(big256.U1)
 		if err != nil {
 			return nil, err
 		}
@@ -580,7 +557,7 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 				return nil, err
 			}
 
-			additionalMultiplier = new(big.Int).Quo(sd59x18.IntoInt256(t), bigint1e9)
+			additionalMultiplier.SDiv(sd59x18.IntoInt256(t), u1e9)
 		}
 
 		logGrowth, err = sd59x18.NewExpr(logK).Neg().Mul(w_SD59x18[0]).Result()
@@ -595,12 +572,12 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 	}
 
 	for i := 1; i < len(w); i++ {
-		if r[i].Cmp(unknownBI) == 0 {
+		if r[i].Eq(unknownR) {
 			sumUnknownWeight = new(sd59x18.SD59x18).Add(sumUnknownWeight, w_SD59x18[i])
 			continue
 		}
 
-		b, err := sd59x18.ConvertSD59x18(new(big.Int).Add(a[i], r[i]))
+		b, err := sd59x18.ConvertSD59x18(tmp.Add(&a[i], &r[i]))
 		if err != nil {
 			return nil, err
 		}
@@ -611,7 +588,7 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 			a_SD59x18[i],
 			new(sd59x18.SD59x18).Ternary(
 				new(sd59x18.SD59x18).Gt(logK, sd59x18.Zero),
-				sd59x18.SD(bignumber.BONE),
+				sd59x18.SD(big256.BONE),
 				k,
 			),
 		)
@@ -624,7 +601,7 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 			new(sd59x18.SD59x18).Ternary(
 				new(sd59x18.SD59x18).Gt(logK, sd59x18.Zero),
 				k,
-				sd59x18.SD(bignumber.BONE),
+				sd59x18.SD(big256.BONE),
 			),
 		)
 		if err != nil {
@@ -632,7 +609,7 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 		}
 
 		if new(sd59x18.SD59x18).Gt(bPrime, aPrime) {
-			fee, err = sd59x18.NewExpr(bPrime).Sub(aPrime).Mul(sd59x18.SD(fee1e18)).Result()
+			fee, err = sd59x18.NewExpr(bPrime).Sub(aPrime).Mul(sd59x18.SD(&fee1e18)).Result()
 			if err != nil {
 				return nil, err
 			}
@@ -650,12 +627,12 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 	}
 
 	for i := range w {
-		if r[i].Cmp(unknownBI) != 0 {
+		if !r[i].Eq(unknownR) {
 			continue
 		}
 
 		if i != 0 {
-			logB, err := sd59x18.NewExpr(logG).Add(logA[i]).Add(sd59x18.SD(big.NewInt(100000))).Result()
+			logB, err := sd59x18.NewExpr(logG).Add(logA[i]).Add(sd59x18.SD(big256.U100000)).Result()
 			if err != nil {
 				return nil, err
 			}
@@ -669,7 +646,7 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 				a_SD59x18[i],
 				new(sd59x18.SD59x18).Ternary(
 					new(sd59x18.SD59x18).Gt(logK, sd59x18.Zero),
-					sd59x18.SD(bignumber.BONE),
+					sd59x18.SD(big256.BONE),
 					k,
 				),
 			)
@@ -682,7 +659,7 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 				new(sd59x18.SD59x18).Ternary(
 					new(sd59x18.SD59x18).Gt(logK, sd59x18.Zero),
 					k,
-					sd59x18.SD(bignumber.BONE),
+					sd59x18.SD(big256.BONE),
 				),
 			)
 			if err != nil {
@@ -691,14 +668,14 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 
 			if new(sd59x18.SD59x18).Gt(bPrime, aPrime) {
 				b, err = sd59x18.NewExpr(bPrime).Sub(aPrime).Div(
-					new(sd59x18.SD59x18).Sub(sd59x18.SD(bignumber.BONE), sd59x18.SD(fee1e18)),
+					new(sd59x18.SD59x18).Sub(sd59x18.SD(big256.BONE), sd59x18.SD(&fee1e18)),
 				).Add(b).Sub(new(sd59x18.SD59x18).Sub(bPrime, aPrime)).Result()
 				if err != nil {
 					return nil, err
 				}
 			}
 
-			r[i] = sd59x18.ConvertBI(new(sd59x18.SD59x18).Sub(b, a_SD59x18[i]))
+			r[i] = *sd59x18.ConvertBI(new(sd59x18.SD59x18).Sub(b, a_SD59x18[i]))
 
 			continue
 		}
@@ -710,31 +687,25 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 		if err != nil {
 			return nil, err
 		}
-		r[i] = new(big.Int).Neg(sd59x18.ConvertBI(t))
+		r[i].Neg(sd59x18.ConvertBI(t))
 
 		if new(sd59x18.SD59x18).Lt(logG, sd59x18.Zero) {
 			u, err := sd59x18.NewExpr(logG).Neg().Exp2().Result()
 			if err != nil {
 				return nil, err
 			}
-			additionalMultiplier = new(big.Int).Quo(
-				sd59x18.IntoInt256(u),
-				bigint1e9,
-			)
+			additionalMultiplier.SDiv(sd59x18.IntoInt256(u), u1e9)
 		}
 	}
 
 	var (
 		isFeeMultiplierUpdated bool
-		newFeeMultiplier       = integer.Zero()
+		newFeeMultiplier       uint256.Int
 	)
-	if additionalMultiplier.Cmp(bigint1e9) > 0 {
+	if additionalMultiplier.Sgt(u1e9) {
 		newFeeMultiplier = additionalMultiplier
 		if p.isLastWithdrawInTheSameBlock {
-			newFeeMultiplier = new(big.Int).Quo(
-				new(big.Int).Mul(additionalMultiplier, p.feeMultiplier),
-				bigint1e9,
-			)
+			newFeeMultiplier.SDiv(tmp2.Mul(&additionalMultiplier, p.feeMultiplier), u1e9)
 		}
 		isFeeMultiplierUpdated = true
 	}
@@ -750,48 +721,33 @@ func (p *PoolSimulator) velocoreExecuteFallback(tokens []string, r_ []*big.Int) 
 	}, nil
 }
 
-func (p *PoolSimulator) getEffectiveFee1e9() *big.Int {
-	effectiveFee1e9 := big.NewInt(int64(p.fee1e9))
-	if !p.isLastWithdrawInTheSameBlock {
-		return effectiveFee1e9
+func (p *PoolSimulator) getEffectiveFee1e9() uint256.Int {
+	var fee uint256.Int
+	fee.SetUint64(uint64(p.fee1e9))
+	if p.isLastWithdrawInTheSameBlock {
+		fee.SDiv(fee.Mul(&fee, p.feeMultiplier), u1e9)
 	}
-	effectiveFee1e9 = new(big.Int).Quo(
-		new(big.Int).Mul(effectiveFee1e9, p.feeMultiplier),
-		bigint1e9,
-	)
-	return effectiveFee1e9
+	return fee
 }
 
-func (p *PoolSimulator) getPoolBalances(tokens []string) ([]*big.Int, error) {
-	tokenToReserve := make(map[string]*big.Int)
-	for i, token := range p.Info.Tokens {
-		tokenToReserve[token] = p.Info.Reserves[i]
-	}
-	var balances []*big.Int
-	for _, token := range tokens {
-		balance, ok := tokenToReserve[token]
-		if !ok {
+// getPoolBalances returns copies of the reserves of tokens.
+func (p *PoolSimulator) getPoolBalances(tokens []string) ([]uint256.Int, error) {
+	balances := make([]uint256.Int, len(tokens))
+	for i, token := range tokens {
+		idx := p.GetTokenIndex(token)
+		if idx < 0 {
 			return nil, ErrInvalidToken
 		}
-		balances = append(balances, balance)
+		balances[i] = p.Info.Reserves[idx]
 	}
 	return balances, nil
-}
-
-func (p *PoolSimulator) newVelocoreExecuteParams(
-	tokenAmountIn pool.TokenAmount,
-	tokenOut string,
-) ([]string, []*big.Int) {
-	tokens := []string{tokenAmountIn.Token, tokenOut}
-	amounts := []*big.Int{tokenAmountIn.Amount, unknownBI}
-	return tokens, amounts
 }
 
 func (p *PoolSimulator) isLpToken(token string) bool {
 	return token == p.Info.Address
 }
 
-func (p *PoolSimulator) getTokenWeight(token string) (*big.Int, error) {
+func (p *PoolSimulator) getTokenWeight(token string) (*uint256.Int, error) {
 	for i, tok := range p.Info.Tokens {
 		if tok == token {
 			return p.weights[i], nil
@@ -800,7 +756,7 @@ func (p *PoolSimulator) getTokenWeight(token string) (*big.Int, error) {
 	return nil, ErrInvalidToken
 }
 
-func (p *PoolSimulator) getInvariant() (*big.Int, *big.Int, *big.Int, error) {
+func (p *PoolSimulator) getInvariant() (ret0, invariantMin, invariantMax uint256.Int, err error) {
 	/*
 		https://docs.velocore.xyz/technical-docs/pool-specifics/generalized-cpmm#calculating-unknown-dimensions-in-a-zero-fee-scenario
 
@@ -809,167 +765,142 @@ func (p *PoolSimulator) getInvariant() (*big.Int, *big.Int, *big.Int, error) {
 	*/
 
 	balances := p.Info.Reserves
-	if p.poolTokenNumber-lpTokenNumber == 2 && p.weights[1].Cmp(p.weights[2]) == 0 {
-		prod := new(big.Int).Mul(
-			new(big.Int).Add(balances[1], integer.One()),
-			new(big.Int).Add(balances[2], integer.One()),
-		)
-		inv := new(big.Int).Sqrt(prod)
-		ret0 := balances[0]
-		invariantMin := inv
-		invariantMax := inv
-		if new(big.Int).Mul(inv, inv).Cmp(prod) < 0 {
-			invariantMax = new(big.Int).Add(inv, integer.One())
+	var tmp, tmp2 uint256.Int
+	if p.poolTokenNumber-lpTokenNumber == 2 && p.weights[1].Eq(p.weights[2]) {
+		var prod uint256.Int
+		prod.Mul(tmp.AddUint64(&balances[1], 1), tmp2.AddUint64(&balances[2], 1))
+		invariantMin.Sqrt(&prod)
+		invariantMax = invariantMin
+		if tmp.Mul(&invariantMin, &invariantMin).Slt(&prod) {
+			invariantMax.AddUint64(&invariantMin, 1)
 		}
-		return ret0, invariantMin, invariantMax, nil
+		return balances[0], invariantMin, invariantMax, nil
 	}
 
 	logInvariant := sd59x18.Zero
 	for i := 1; i < len(p.weights); i++ {
-		b, err := sd59x18.ConvertSD59x18(new(big.Int).Add(balances[i], integer.One()))
+		b, err := sd59x18.ConvertSD59x18(tmp.AddUint64(&balances[i], 1))
 		if err != nil {
-			return nil, nil, nil, err
+			return ret0, invariantMin, invariantMax, err
 		}
 		g, err := new(sd59x18.SD59x18).Log2(b)
 		if err != nil {
-			return nil, nil, nil, err
+			return ret0, invariantMin, invariantMax, err
 		}
 
 		w, err := sd59x18.ConvertSD59x18(p.weights[i])
 		if err != nil {
-			return nil, nil, nil, err
+			return ret0, invariantMin, invariantMax, err
 		}
 
 		logInvariant, err = sd59x18.NewExpr(g).Mul(w).Add(logInvariant).Result()
 		if err != nil {
-			return nil, nil, nil, err
+			return ret0, invariantMin, invariantMax, err
 		}
 	}
 
 	sumW, err := sd59x18.ConvertSD59x18(p.sumWeight)
 	if err != nil {
-		return nil, nil, nil, err
+		return ret0, invariantMin, invariantMax, err
 	}
 
 	logInvariant, err = new(sd59x18.SD59x18).Div(logInvariant, sumW)
 	if err != nil {
-		return nil, nil, nil, err
+		return ret0, invariantMin, invariantMax, err
 	}
 
 	inv, err := new(sd59x18.SD59x18).Exp2(logInvariant)
 	if err != nil {
-		return nil, nil, nil, err
+		return ret0, invariantMin, invariantMax, err
 	}
 
-	invMin := sd59x18.ConvertBI(inv)
+	invariantMin = *sd59x18.ConvertBI(inv)
 
-	var invMax *big.Int
-	{
-		x, err := math.Common.CeilDiv(
-			new(uint256.Int).Mul(
-				uint256.MustFromBig(invMin),
-				uint256.NewInt(1e18+1e5),
-			),
-			number.Number_1e18,
-		)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-
-		invMax = new(big.Int).Add(x.ToBig(), integer.One())
+	x, err := math.Common.CeilDiv(tmp.Mul(&invariantMin, tmp2.SetUint64(1e18+1e5)), number.Number_1e18)
+	if err != nil {
+		return ret0, invariantMin, invariantMax, err
 	}
+	invariantMax.AddUint64(x, 1)
 
-	return integer.Zero(), invMin, invMax, nil
+	return ret0, invariantMin, invariantMax, nil
 }
 
-func powReciprocal(x1e18, n *big.Int) (*big.Int, *big.Int, error) {
-	if n.Cmp(integer.Zero()) == 0 || x1e18.Cmp(bignumber.BONE) == 0 {
-		return bignumber.BONE, bignumber.BONE, nil
+func powReciprocal(x1e18, n *uint256.Int) (lower, upper uint256.Int, err error) {
+	if n.IsZero() || x1e18.Eq(big256.BONE) {
+		return *big256.BONE, *big256.BONE, nil
 	}
 
-	if n.Cmp(integer.One()) == 0 {
-		return x1e18, x1e18, nil
+	if n.Eq(big256.U1) {
+		return *x1e18, *x1e18, nil
 	}
 
-	if n.Cmp(new(big.Int).Neg(integer.One())) == 0 {
-		bigint1e18Square := new(big.Int).Mul(bignumber.BONE, bignumber.BONE)
+	var minusTwo, tmp uint256.Int
+	minusTwo.SubUint64(big256.UMax, 1)
 
-		v := math.Common.CeilDivUnsafe(
-			uint256.MustFromBig(bigint1e18Square),
-			uint256.MustFromBig(x1e18),
-		)
-
-		return new(big.Int).Quo(bigint1e18Square, x1e18), v.ToBig(), nil
+	if x1e18.IsZero() && (n.Eq(big256.UMax) || n.Eq(&minusTwo)) {
+		return lower, upper, math.ErrDivideByZero
 	}
 
-	if n.Cmp(integer.Two()) == 0 {
-		x1e18Mul1e18 := new(big.Int).Mul(x1e18, bignumber.BONE)
-		s := new(big.Int).Sqrt(x1e18Mul1e18)
-		if new(big.Int).Mul(s, s).Cmp(x1e18Mul1e18) < 0 {
-			return s, new(big.Int).Add(s, integer.One()), nil
+	if n.Eq(big256.UMax) { // -1
+		square1e18 := big256.TenPow(36)
+		upper = *math.Common.CeilDivUnsafe(square1e18, x1e18)
+		lower.SDiv(square1e18, x1e18)
+		return lower, upper, nil
+	}
+
+	if n.Eq(big256.U2) {
+		var x1e18Mul1e18 uint256.Int
+		x1e18Mul1e18.Mul(x1e18, big256.BONE)
+		lower.Sqrt(&x1e18Mul1e18)
+		upper = lower
+		if tmp.Mul(&lower, &lower).Slt(&x1e18Mul1e18) {
+			upper.AddUint64(&lower, 1)
 		}
-		return s, s, nil
+		return lower, upper, nil
 	}
 
-	if n.Cmp(new(big.Int).Neg(integer.Two())) == 0 {
-		x1e18Mul1e18 := new(big.Int).Mul(x1e18, bignumber.BONE)
-		s := new(big.Int).Sqrt(x1e18Mul1e18)
-		ss := s
-		if new(big.Int).Mul(s, s).Cmp(x1e18Mul1e18) < 0 {
-			ss = new(big.Int).Add(s, integer.One())
+	if n.Eq(&minusTwo) {
+		var x1e18Mul1e18, s, ss uint256.Int
+		x1e18Mul1e18.Mul(x1e18, big256.BONE)
+		s.Sqrt(&x1e18Mul1e18)
+		ss = s
+		if tmp.Mul(&s, &s).Slt(&x1e18Mul1e18) {
+			ss.AddUint64(&s, 1)
 		}
-		square1e18 := new(big.Int).Mul(bignumber.BONE, bignumber.BONE)
+		square1e18 := big256.TenPow(36)
 
-		v, err := math.Common.CeilDiv(
-			uint256.MustFromBig(square1e18),
-			uint256.MustFromBig(s),
-		)
+		v, err := math.Common.CeilDiv(square1e18, &s)
 		if err != nil {
-			return nil, nil, err
+			return lower, upper, err
 		}
-
-		return new(big.Int).Quo(square1e18, ss), v.ToBig(), nil
+		lower.SDiv(square1e18, &ss)
+		return lower, *v, nil
 	}
 
-	var raw *big.Int
-	{
-		x := sd59x18.SD(x1e18)
-		n_sd59x18, err := sd59x18.ConvertSD59x18(n)
-		if err != nil {
-			return nil, nil, err
-		}
-		y, err := new(sd59x18.SD59x18).Div(sd59x18.SD(bignumber.BONE), n_sd59x18)
-		if err != nil {
-			return nil, nil, err
-		}
-		z, err := new(sd59x18.SD59x18).Pow(x, y)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		raw = sd59x18.IntoInt256(z)
+	nSD59x18, err := sd59x18.ConvertSD59x18(n)
+	if err != nil {
+		return lower, upper, err
 	}
-
-	var maxError *big.Int
-	{
-		v, err := math.Common.CeilDiv(
-			new(uint256.Int).Mul(
-				uint256.MustFromBig(raw),
-				uint256.NewInt(1e4),
-			),
-			number.Number_1e18,
-		)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		maxError = new(big.Int).Add(v.ToBig(), integer.One())
+	y, err := new(sd59x18.SD59x18).Div(sd59x18.SD(big256.BONE), nSD59x18)
+	if err != nil {
+		return lower, upper, err
 	}
-
-	ret0 := integer.Zero()
-	if raw.Cmp(maxError) >= 0 {
-		ret0 = new(big.Int).Sub(raw, maxError)
+	z, err := new(sd59x18.SD59x18).Pow(sd59x18.SD(x1e18), y)
+	if err != nil {
+		return lower, upper, err
 	}
-	ret1 := new(big.Int).Add(raw, maxError)
-	return ret0, ret1, nil
+	raw := sd59x18.IntoInt256(z)
+
+	v, err := math.Common.CeilDiv(tmp.Mul(raw, uint256.NewInt(1e4)), number.Number_1e18)
+	if err != nil {
+		return lower, upper, err
+	}
+	var maxError uint256.Int
+	maxError.AddUint64(v, 1)
+
+	if !raw.Slt(&maxError) {
+		lower.Sub(raw, &maxError)
+	}
+	upper.Add(raw, &maxError)
+	return lower, upper, nil
 }

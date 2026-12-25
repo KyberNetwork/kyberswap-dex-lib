@@ -1,7 +1,6 @@
 package baseline
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -40,7 +39,7 @@ func TestComputeZeroCircSwapReturnsInvalidCurveStateOnZeroBufferReservesDenomina
 
 	var err error
 	require.NotPanics(t, func() {
-		_, _, _, err = computeZeroCircSwap(params, big.NewInt(1))
+		_, _, _, err = computeZeroCircSwap(params, uint256.NewInt(1))
 	})
 	assert.ErrorIs(t, err, errInvalidCurveState)
 }

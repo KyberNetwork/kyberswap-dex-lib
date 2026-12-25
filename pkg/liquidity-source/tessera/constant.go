@@ -16,4 +16,5 @@ var (
 	ErrNotInitialised  = errors.New("pool not initialised")
 	ErrInvalidRate     = errors.New("invalid rate")
 	ErrSwapReverted    = errors.New("swap would revert")
+	ErrPoolStateFailed = errors.New("poolState call failed")
 )

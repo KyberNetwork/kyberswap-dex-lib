@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestSimulatorMsgpackPreservesSharesAndUpdatedInventory(t *testing.T) {
@@ -26,7 +27,7 @@ func TestSimulatorMsgpackPreservesSharesAndUpdatedInventory(t *testing.T) {
 			continue
 		}
 		amount := number(t, c.Amount)
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount.ToBig()}, TokenOut: s.Tokens[c.OutputIndex].Address}
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount.ToBig()}, TokenOut: s.Tokens[c.OutputIndex].Address}
 		expected, err := sim.quoteAtCapture(params)
 		if err != nil {
 			continue
@@ -45,8 +46,8 @@ func TestSimulatorMsgpackPreservesSharesAndUpdatedInventory(t *testing.T) {
 		actual, err := decoded.quoteAtCapture(params)
 		require.NoError(t, err)
 		require.Equal(t, expected, actual)
-		decoded.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: actual.SwapInfo})
-		sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: expected.SwapInfo})
+		decoded.UpdateState(pool.UpdateStateParams{SwapInfo: actual.SwapInfo})
+		sim.UpdateState(pool.UpdateStateParams{SwapInfo: expected.SwapInfo})
 		require.Equal(t, sim.state, decoded.state)
 		checked++
 		if checked == 3 {
@@ -60,7 +61,7 @@ func TestSimulatorMsgpackPreservesSharesAndUpdatedInventory(t *testing.T) {
 // layout verbatim, with no custom msgpack methods (so msgpack encodes it as a
 // positional 7-element array under SetForceAsArray(true) + IncludeUnexported(true)).
 type legacyPoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	staticExtra      StaticExtra
 	state            State
 	capturedAtMs     int64
@@ -97,7 +98,7 @@ func TestSimulatorMsgpackBidirectionalCrossVersionCompatibility(t *testing.T) {
 
 	// 1. Legacy 7-field positional array -> new PoolSimulator.
 	legacy := legacyPoolSimulator{
-		Pool:             sim.Pool,
+		Sim:              sim.Sim,
 		staticExtra:      sim.staticExtra,
 		state:            sim.state,
 		capturedAtMs:     sim.capturedAtMs,
@@ -113,7 +114,7 @@ func TestSimulatorMsgpackBidirectionalCrossVersionCompatibility(t *testing.T) {
 
 	var fromLegacy PoolSimulator
 	require.NoError(t, decodeForcedArray(legacyBytes, &fromLegacy))
-	require.Equal(t, legacy.Pool, fromLegacy.Pool)
+	require.Equal(t, legacy.Sim, fromLegacy.Sim)
 	require.Equal(t, legacy.staticExtra, fromLegacy.staticExtra)
 	require.Equal(t, legacy.state, fromLegacy.state)
 	require.Equal(t, legacy.capturedAtMs, fromLegacy.capturedAtMs)
@@ -123,7 +124,7 @@ func TestSimulatorMsgpackBidirectionalCrossVersionCompatibility(t *testing.T) {
 	require.Equal(t, defaultOutputBalanceBufferBps, fromLegacy.outputBalanceBufferBps)
 	require.Equal(t, legacy.state.Balances, fromLegacy.initialBalances)
 
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: s.Tokens[inIdx].Address, Amount: big.NewInt(1_000_000)},
 		TokenOut:      s.Tokens[outIdx].Address,
 	}
@@ -138,7 +139,7 @@ func TestSimulatorMsgpackBidirectionalCrossVersionCompatibility(t *testing.T) {
 	agedRes, err := sim.calcAmountOut(params, sim.capturedAtMs+6_000)
 	require.NoError(t, err)
 	postSwap := sim.CloneState().(*PoolSimulator)
-	postSwap.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: agedRes.SwapInfo})
+	postSwap.UpdateState(pool.UpdateStateParams{SwapInfo: agedRes.SwapInfo})
 	require.False(t, postSwap.extraFreshOutflow[outIdx].IsZero())
 
 	for _, tc := range []struct {
@@ -152,7 +153,7 @@ func TestSimulatorMsgpackBidirectionalCrossVersionCompatibility(t *testing.T) {
 			raw := encodeForcedArray(t, tc.src)
 			var dst legacyPoolSimulator
 			require.NoError(t, decodeForcedArray(raw, &dst))
-			require.Equal(t, tc.src.Pool, dst.Pool)
+			require.Equal(t, tc.src.Sim, dst.Sim)
 			require.Equal(t, tc.src.staticExtra, dst.staticExtra)
 			require.Equal(t, tc.src.state, dst.state)
 			require.Equal(t, tc.src.capturedAtMs, dst.capturedAtMs)

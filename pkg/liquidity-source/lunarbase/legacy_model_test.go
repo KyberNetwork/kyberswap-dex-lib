@@ -1,7 +1,6 @@
 package lunarbase
 
 import (
-	"context"
 	"errors"
 	"math/big"
 	"testing"
@@ -10,6 +9,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -33,8 +33,8 @@ func TestLegacyJSONUnknownZeroModelRequiresOnlyPoolRefresh(t *testing.T) {
 			if err != nil {
 				t.Fatal("legacy entity itself must remain readable:", err)
 			}
-			for _, sim := range []pool.IPoolSimulator{s, s.CloneState()} {
-				_, err = pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1)}, p.Tokens[1].Address, nil)
+			for _, sim := range []pool.IPoolSim{s, s.CloneState()} {
+				_, err = testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1)}, p.Tokens[1].Address, nil)
 				if kind == "unknown" {
 					if !errors.Is(err, ErrStalePool) {
 						t.Fatalf("ambiguous model quoted: %v", err)

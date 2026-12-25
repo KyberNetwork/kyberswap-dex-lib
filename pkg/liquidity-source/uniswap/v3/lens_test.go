@@ -12,18 +12,21 @@ package uniswapv3
 import (
 	"bytes"
 	"encoding/hex"
-	"math/big"
+
 	"strings"
 	"testing"
 
+	"github.com/KyberNetwork/int256"
+
+	"github.com/ethereum/go-ethereum/common"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-	"github.com/ethereum/go-ethereum/common"
 )
 
 func checkLensState(t *testing.T, r ephemeral.TickSnapshot) {
 	t.Helper()
-	if r.TickSpacing.Int64() != 10 || r.Tick.Int64() != 198408 || r.BlockNumber.Uint64() != 26224192 {
+	if r.TickSpacing != 10 || r.Tick != 198408 || r.BlockNumber.Uint64() != 26224192 {
 		t.Errorf("spacing %d, tick %d, block %s", r.TickSpacing, r.Tick, r.BlockNumber)
 	}
 	if got := r.SqrtPriceX96.String(); got != "1610793979119022655101904473140671" {
@@ -36,20 +39,20 @@ func checkLensState(t *testing.T, r ephemeral.TickSnapshot) {
 		t.Fatalf("%d ticks, want 24", len(r.Ticks))
 	}
 	first, last := r.Ticks[0], r.Ticks[23]
-	if first.Tick.Int64() != 179440 || first.LiquidityNet.String() != "60114662787448" ||
+	if first.Tick != 179440 || first.LiquidityNet.Dec() != "60114662787448" ||
 		first.LiquidityGross.String() != "60114662787448" {
 		t.Errorf("first tick %+v", first)
 	}
-	if last.Tick.Int64() != 186450 || last.LiquidityNet.String() != "249188824324359" ||
+	if last.Tick != 186450 || last.LiquidityNet.Dec() != "249188824324359" ||
 		last.LiquidityGross.String() != "249189419780545" {
 		t.Errorf("last tick %+v", last)
 	}
-	sum := new(big.Int)
+	var sum int256.Int
 	for _, tk := range r.Ticks {
-		sum.Add(sum, tk.LiquidityNet)
+		sum.Add(&sum, tk.LiquidityNet)
 	}
-	if sum.String() != "11026110364234256" {
-		t.Errorf("liquidityNet sums to %s", sum)
+	if sum.Dec() != "11026110364234256" {
+		t.Errorf("liquidityNet sums to %s", sum.Dec())
 	}
 }
 

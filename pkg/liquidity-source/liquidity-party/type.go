@@ -1,6 +1,9 @@
 package liquidityparty
 
-import "math/big"
+import (
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
+)
 
 // PoolStateSnapshotRPC decodes IPartyInfo.fetchPoolState's single tuple return.
 //
@@ -8,24 +11,24 @@ import "math/big"
 // the tuple components into that field's struct fields POSITIONALLY (see accounts/abi/reflect.go
 // setStruct). So (a) the fetch must pass a wrapper whose field 0 is this struct, and (b) the fields
 // below must stay in the exact order of the Solidity struct components (IPartyInfo.sol:59). int128
-// and uint256 both decode to *big.Int.
+// decodes to int256.Int and uint256 to uint256.Int.
 type PoolStateSnapshotRPC struct {
-	Kappa                    *big.Int
-	EffectiveSigmaQ          *big.Int
-	QInternal                []*big.Int
-	Bases                    []*big.Int
-	FeesPpm                  []*big.Int
-	CachedBalances           []*big.Int
-	LpSupply                 *big.Int
-	SigmaSwap                *big.Int
+	Kappa                    *int256.Int
+	EffectiveSigmaQ          *int256.Int
+	QInternal                []*int256.Int
+	Bases                    []*uint256.Int
+	FeesPpm                  []*uint256.Int
+	CachedBalances           []*uint256.Int
+	LpSupply                 *uint256.Int
+	SigmaSwap                *int256.Int
 	SigmaSwapLastUpdateBlock uint64
-	PrevBlockEndSigmaQ       *big.Int
-	GammaAccum               *big.Int
+	PrevBlockEndSigmaQ       *int256.Int
+	GammaAccum               *int256.Int
 	GammaAccumLastBlock      uint64
 	MaxGammaPerWindowPpm     uint32
 	MintDeviationPpm         uint32
 	EmaShiftBlocks           uint8
-	CurrentBlock             *big.Int
+	CurrentBlock             *uint256.Int
 }
 
 // fetchPoolStateResult is the ethrpc destination wrapper: field 0 receives the fetchPoolState tuple.
@@ -42,22 +45,22 @@ type fetchPoolStateResult struct {
 // wei-denominator units) except FeesPpm (per-asset parts-per-million). Reserves are stored on
 // entity.Pool (from CachedBalances), not here.
 type Extra struct {
-	Kappa           *big.Int   `json:"kappa"`
-	EffectiveSigmaQ *big.Int   `json:"eSigmaQ"`
-	QInternal       []*big.Int `json:"q"`
-	Bases           []*big.Int `json:"bases"`
-	FeesPpm         []uint64   `json:"fees"`
-	Killed          bool       `json:"killed,omitempty"`
+	Kappa           *int256.Int    `json:"kappa"`
+	EffectiveSigmaQ *int256.Int    `json:"eSigmaQ"`
+	QInternal       []*int256.Int  `json:"q"`
+	Bases           []*uint256.Int `json:"bases"`
+	FeesPpm         []uint64       `json:"fees"`
+	Killed          bool           `json:"killed,omitempty"`
 }
 
-// SwapInfo is emitted by CalcAmountOut/CalcAmountIn and consumed verbatim by UpdateBalance (never
+// SwapInfo is emitted by CalcAmtOut/CalcAmtIn and consumed verbatim by UpdateState (never
 // recomputed). It carries the gross kernel output and the internal input delta so the LMSR q-vector
-// update in UpdateBalance mirrors LMSRKernel.applySwap exactly.
+// update in UpdateState mirrors LMSRKernel.applySwap exactly.
 type SwapInfo struct {
-	TokenInIndex  int      `json:"i"`
-	TokenOutIndex int      `json:"j"`
-	DeltaInternal *big.Int `json:"dIn"`  // Q64.64: qInternal[i] += this
-	GrossInternal *big.Int `json:"gOut"` // Q64.64: qInternal[j] -= this (gross, pre-fee)
+	TokenInIndex  int         `json:"i"`
+	TokenOutIndex int         `json:"j"`
+	DeltaInternal *int256.Int `json:"dIn"`  // Q64.64: qInternal[i] += this
+	GrossInternal *int256.Int `json:"gOut"` // Q64.64: qInternal[j] -= this (gross, pre-fee)
 }
 
 // Meta is returned by GetMetaInfo so the aggregator can build the adapter calldata —

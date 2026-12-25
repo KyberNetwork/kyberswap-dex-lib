@@ -1,28 +1,29 @@
 package gmxglp
 
 import (
-	"math/big"
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PriceFeed struct {
-	RoundID *big.Int            `json:"roundId"`
-	Answer  *big.Int            `json:"answer"`
-	Answers map[string]*big.Int `json:"answers"`
+	RoundID *uint256.Int           `json:"roundId"`
+	Answer  *int256.Int            `json:"answer"`
+	Answers map[string]*int256.Int `json:"answers"`
 }
 
 type RoundData struct {
-	RoundId         *big.Int
-	Answer          *big.Int
-	StartedAt       *big.Int
-	UpdatedAt       *big.Int
-	AnsweredInRound *big.Int
+	RoundId         *uint256.Int
+	Answer          *int256.Int
+	StartedAt       *uint256.Int
+	UpdatedAt       *uint256.Int
+	AnsweredInRound *uint256.Int
 }
 
 func NewPriceFeed() *PriceFeed {
 	return &PriceFeed{
-		Answers: make(map[string]*big.Int),
+		Answers: make(map[string]*int256.Int),
 	}
 }
 
@@ -32,15 +33,16 @@ const (
 	minRoundCount                  = 2
 )
 
-func (pf *PriceFeed) LatestRound() *big.Int {
+func (pf *PriceFeed) LatestRound() *uint256.Int {
 	return pf.RoundID
 }
 
-func (pf *PriceFeed) LatestAnswer() *big.Int {
+func (pf *PriceFeed) LatestAnswer() *int256.Int {
 	return pf.Answer
 }
 
 // GetRoundData returns roundId, answer, startedAt, updatedAt, answeredInRound
-func (pf *PriceFeed) GetRoundData(roundID *big.Int) (*big.Int, *big.Int, *big.Int, *big.Int, *big.Int) {
-	return roundID, pf.Answers[roundID.String()], bignumber.ZeroBI, bignumber.ZeroBI, bignumber.ZeroBI
+func (pf *PriceFeed) GetRoundData(roundID *uint256.Int) (*uint256.Int, *int256.Int, *uint256.Int, *uint256.Int,
+	*uint256.Int) {
+	return roundID, pf.Answers[roundID.String()], big256.U0, big256.U0, big256.U0
 }

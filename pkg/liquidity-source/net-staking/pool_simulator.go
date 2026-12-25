@@ -1,19 +1,17 @@
 package netstaking
 
 import (
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
-// PoolSimulator implements pool.IPoolSimulator for staking/wrapping protocols shaped like
+// PoolSimulator implements pool.IPoolSim for staking/wrapping protocols shaped like
 // NET/sNET/wsNET. It has two modes, selected by whether the pool config has a wrap
 // contract:
 //
@@ -30,7 +28,7 @@ import (
 //   - wsNET -> sNET: wsToSNet(amount, index) = amount * index / 1e18
 //   - NET -> wsNET: composite, same math as chaining the two legs above
 //
-// Binding constraints (enforced per CalcAmountOut):
+// Binding constraints (enforced per CalcAmtOut):
 //   - NET->sNET:   amountIn <= SNETStakingReserve (staking must hold enough sNET to pay out)
 //   - sNET->NET:   amountIn <= NETReserve (staking must hold enough NET to pay out)
 //   - sNET->wsNET: no cap (wrap has no on-chain supply ceiling)
@@ -46,7 +44,7 @@ const (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	// hasWrap is true when the pool has a wrap contract (3 tokens: base/staked/wrapped),
 	// false when it only offers the base<->staked 1:1 leg (2 tokens).
@@ -56,7 +54,7 @@ type PoolSimulator struct {
 
 	// netReserve is NET.balanceOf(staking); sNetStakingReserve is sNET.balanceOf(staking);
 	// sNetWrapReserve is sNET.balanceOf(wrap). All are fetched by the tracker each refresh
-	// cycle and used to enforce binding liquidity caps in CalcAmountOut.
+	// cycle and used to enforce binding liquidity caps in CalcAmtOut.
 	netReserve         *uint256.Int
 	sNetStakingReserve *uint256.Int
 	sNetWrapReserve    *uint256.Int
@@ -98,16 +96,14 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 			sNetWrapReserve = extra.SNETWrapReserve
 		}
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(ep.Address),
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, _ int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:                sim,
 		hasWrap:            hasWrap,
 		index:              index,
 		netReserve:         netReserve,
@@ -116,18 +112,12 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn := strings.ToLower(params.TokenAmountIn.Token)
 	tokenOut := strings.ToLower(params.TokenOut)
-	// in and out are call-local: simulators are shared across concurrent
-	// requests, so CalcAmountOut must not write receiver fields.
-	var in, out uint256.Int
-	// SetFromBig returns true on overflow (amount > 2^256-1), which cannot occur for
-	// realistic token amounts; treat it the same as invalid input.
-	if overflow := in.SetFromBig(params.TokenAmountIn.Amount); overflow {
-		return nil, ErrInvalidTokenIn
-	}
-	amountIn := &in
+	// out is call-local: simulators are shared across concurrent requests.
+	var out uint256.Int
+	amountIn := &params.TokenAmountIn.Amount
 
 	if amountIn.IsZero() {
 		return nil, ErrZeroAmount
@@ -198,27 +188,19 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidTokenIn
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: out.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: out},
 		Gas:            gasEstimate,
 		SwapInfo:       SwapInfo{Action: action},
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
 	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return
-	}
-	amountOut, overflow := uint256.FromBig(params.TokenAmountOut.Amount)
-	if overflow {
-		return
-	}
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 
 	switch info.Action {
 	case ActionStake: // NET in, sNET out (1:1) — staking's inventory shifts.
@@ -245,7 +227,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	if s.index != nil {
 		cloned.index = new(uint256.Int).Set(s.index)
@@ -259,12 +241,7 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	if s.sNetWrapReserve != nil {
 		cloned.sNetWrapReserve = new(uint256.Int).Set(s.sNetWrapReserve)
 	}
-	if len(s.Info.Reserves) > 0 {
-		cloned.Info.Reserves = make([]*big.Int, len(s.Info.Reserves))
-		for i, r := range s.Info.Reserves {
-			cloned.Info.Reserves[i] = new(big.Int).Set(r)
-		}
-	}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 

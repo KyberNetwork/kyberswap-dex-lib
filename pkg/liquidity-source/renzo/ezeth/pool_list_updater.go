@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -16,7 +18,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -103,19 +104,18 @@ func getExtra(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (PoolExtra, uint64, error) {
 	var (
-		calculateTVLsResult [3]any
-		calculateTVLs       struct {
-			OperatorDelegatorTokenTVLs [][]*big.Int
-			OperatorDelegatorTVLs      []*big.Int
-			TotalTVL                   *big.Int
+		calculateTVLs struct {
+			OperatorDelegatorTokenTVLs [][]*uint256.Int
+			OperatorDelegatorTVLs      []*uint256.Int
+			TotalTVL                   *uint256.Int
 		}
-		collateralTokenLength *big.Int
-		totalSupply           *big.Int
+		collateralTokenLength *uint256.Int
+		totalSupply           *uint256.Int
 		paused                bool
-		strategyManagerPaused *big.Int
+		strategyManagerPaused *uint256.Int
 		renzoOracle           common.Address
 
-		operatorDelegatorsLength *big.Int
+		operatorDelegatorsLength *uint256.Int
 	)
 
 	getPoolStateRequest := ethrpcClient.NewRequest().SetContext(ctx)
@@ -128,7 +128,8 @@ func getExtra(
 		Target: RestakeManager,
 		Method: RestakeManagerMethodCalculateTVLs,
 		Params: []any{},
-	}, []any{&calculateTVLsResult})
+	}, []any{&[3]any{&calculateTVLs.OperatorDelegatorTokenTVLs,
+		&calculateTVLs.OperatorDelegatorTVLs, &calculateTVLs.TotalTVL}})
 	getPoolStateRequest.AddCall(&ethrpc.Call{
 		ABI:    RestakeManagerABI,
 		Target: RestakeManager,
@@ -170,11 +171,7 @@ func getExtra(
 	if err != nil {
 		return PoolExtra{}, 0, err
 	}
-	calculateTVLs.OperatorDelegatorTokenTVLs = calculateTVLsResult[0].([][]*big.Int)
-	calculateTVLs.OperatorDelegatorTVLs = calculateTVLsResult[1].([]*big.Int)
-	calculateTVLs.TotalTVL = calculateTVLsResult[2].(*big.Int)
-
-	collateralsLen := collateralTokenLength.Int64()
+	collateralsLen := collateralTokenLength.Uint64()
 
 	var (
 		collaterals = make([]common.Address, collateralsLen)
@@ -190,7 +187,7 @@ func getExtra(
 			ABI:    RestakeManagerABI,
 			Target: RestakeManager,
 			Method: RestakeManagerMethodCollateralTokens,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&collaterals[i]})
 	}
 	resp, err = getCollateralsRequest.TryBlockAndAggregate()
@@ -200,10 +197,10 @@ func getExtra(
 
 	// Get OperatorDelegators & Oracle addresses
 	var (
-		operatorDelegatorsLen    = operatorDelegatorsLength.Int64()
+		operatorDelegatorsLen    = operatorDelegatorsLength.Uint64()
 		operatorDelegators       = make([]common.Address, operatorDelegatorsLen)
 		tokenOracleAddresses     = make([]common.Address, len(collaterals))
-		collateralTokenTvlLimits = make([]*big.Int, len(collaterals))
+		collateralTokenTvlLimits = make([]*uint256.Int, len(collaterals))
 	)
 
 	operatorDelegatorsRequest := ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
@@ -216,7 +213,7 @@ func getExtra(
 			ABI:    RestakeManagerABI,
 			Target: RestakeManager,
 			Method: RestakeManagerMethodOperatorDelegators,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&operatorDelegators[i]})
 	}
 	for i := range collaterals {
@@ -241,7 +238,7 @@ func getExtra(
 	// 1. Get OperatorDelegatorAllocation & TokenStrategyMapping for each OperatorDelegator
 	// 2. Get TokenOracle.latestRoundData for each TokenOracleAddress
 	var (
-		operatorDelegatorAllocations = make([]*big.Int, operatorDelegatorsLen)
+		operatorDelegatorAllocations = make([]*uint256.Int, operatorDelegatorsLen)
 		tokenStrategies              = make([][]common.Address, operatorDelegatorsLen)
 		oracleInfo                   = make([]Oracle, len(tokenOracleAddresses))
 	)
@@ -299,7 +296,7 @@ func getExtra(
 	var (
 		collateralTokenIndex        = make(map[string]int, len(collaterals))
 		tokenOracleLookup           = make(map[string]Oracle, len(collaterals))
-		collateralTokenTvlLimitsMap = make(map[string]*big.Int, len(collaterals))
+		collateralTokenTvlLimitsMap = make(map[string]*uint256.Int, len(collaterals))
 	)
 	for i := range collaterals {
 		address := hexutil.Encode(collaterals[i][:])
@@ -310,7 +307,7 @@ func getExtra(
 
 	poolExtra := PoolExtra{
 		Paused:                       paused,
-		StrategyManagerPaused:        strategyManagerPaused.Cmp(bignumber.One) > 0,
+		StrategyManagerPaused:        strategyManagerPaused.GtUint64(1),
 		CollateralTokenIndex:         collateralTokenIndex,
 		OperatorDelegatorTokenTVLs:   calculateTVLs.OperatorDelegatorTokenTVLs,
 		OperatorDelegatorTVLs:        calculateTVLs.OperatorDelegatorTVLs,

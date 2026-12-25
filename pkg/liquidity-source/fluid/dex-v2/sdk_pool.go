@@ -1,8 +1,6 @@
 package dexv2
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/uniswapv3-sdk-uint256/constants"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
@@ -54,7 +52,7 @@ type StepComputations struct {
 func NewUniV3FluidV2Pool(
 	tokenA, tokenB *entities.Token, fee constants.FeeAmount, sqrtRatioX96 *utils.Uint160,
 	liquidity *utils.Uint128, tickCurrent int, ticks v3Entities.TickDataProvider,
-	tickSpacing uint32, dexVariables2 *big.Int,
+	tickSpacing uint32, dexVariables2 *uint256.Int,
 ) (*UniV3FluidV2Pool, error) {
 	v3Pool, err := v3Entities.NewPoolV2(
 		tokenA,
@@ -78,18 +76,10 @@ func NewUniV3FluidV2Pool(
 		constantLpFee:         new(utils.Uint128),
 	}
 
-	var tmp big.Int
-
-	tmp.Set(dexVariables2).Rsh(&tmp, BITS_DEX_V2_VARIABLES2_PROTOCOL_FEE_0_TO_1).And(&tmp, X12)
-	pool.protocolFeeZeroForOne.SetFromBig(&tmp)
-
-	tmp.Set(dexVariables2).Rsh(&tmp, BITS_DEX_V2_VARIABLES2_PROTOCOL_FEE_1_TO_0).And(&tmp, X12)
-	pool.protocolFeeOneForZero.SetFromBig(&tmp)
-
-	tmp.Set(dexVariables2).Rsh(&tmp, BITS_DEX_V2_VARIABLES2_LP_FEE).And(&tmp, X16)
-	pool.constantLpFee.SetFromBig(&tmp)
-	tmp.Set(dexVariables2).Rsh(&tmp, 24).And(&tmp, big.NewInt(63))
-	pool.protocolCutFee = tmp.Uint64()
+	pool.protocolFeeZeroForOne.Rsh(dexVariables2, BITS_DEX_V2_VARIABLES2_PROTOCOL_FEE_0_TO_1).And(pool.protocolFeeZeroForOne, X12)
+	pool.protocolFeeOneForZero.Rsh(dexVariables2, BITS_DEX_V2_VARIABLES2_PROTOCOL_FEE_1_TO_0).And(pool.protocolFeeOneForZero, X12)
+	pool.constantLpFee.Rsh(dexVariables2, BITS_DEX_V2_VARIABLES2_LP_FEE).And(pool.constantLpFee, X16)
+	pool.protocolCutFee = bitField(dexVariables2, 24, 6)
 
 	return pool, nil
 }

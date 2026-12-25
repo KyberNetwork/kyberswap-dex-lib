@@ -22,6 +22,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -428,7 +429,7 @@ func defaultSwapParityCases(wethAddr, usdcAddr common.Address) []swapParityCase 
 	}
 }
 
-func calcSimulatorResult(sim *PoolSimulator, tc swapParityCase) (*pool.CalcAmountOutResult, error) {
+func calcSimulatorResult(sim *PoolSimulator, tc swapParityCase) (*testutil.CalcAmountOutResult, error) {
 	return sim.CloneState().(*PoolSimulator).CalcAmountOut(calcParams(tc.tokenIn, tc.tokenOut, tc.amountIn))
 }
 
@@ -531,8 +532,8 @@ func buildSimulator(t *testing.T, state *TrackerExtra, wethAddr common.Address) 
 	return sim
 }
 
-func calcParams(tokenIn, tokenOut string, amountIn *big.Int) pool.CalcAmountOutParams {
-	return pool.CalcAmountOutParams{
+func calcParams(tokenIn, tokenOut string, amountIn *big.Int) testutil.CalcAmountOutParams {
+	return testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: new(big.Int).Set(amountIn)},
 		TokenOut:      tokenOut,
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -105,10 +106,10 @@ func (t *PoolTracker) GetNewPoolState(
 }
 
 type storedQuoteResult struct {
-	MaxFee     *big.Int
-	HalfAmount *big.Int
-	IssuedAt   *big.Int
-	Expiry     *big.Int
+	MaxFee     *uint256.Int
+	HalfAmount *uint256.Int
+	IssuedAt   *uint256.Int
+	Expiry     *uint256.Int
 }
 
 func (t *PoolTracker) fetchDirectionState(
@@ -123,10 +124,10 @@ func (t *PoolTracker) fetchDirectionState(
 	}
 
 	var (
-		immutableMaxFee     *big.Int
-		immutableHalfAmount *big.Int
+		immutableMaxFee     *uint256.Int
+		immutableHalfAmount *uint256.Int
 		standing            storedQuoteResult
-		reserve             *big.Int
+		reserve             *uint256.Int
 	)
 
 	targetRouterAddr := common.HexToAddress(se.TargetRouter)
@@ -176,9 +177,9 @@ func (t *PoolTracker) fetchDirectionState(
 	effectiveMaxFee := immutableMaxFee
 	effectiveHalfAmount := immutableHalfAmount
 
-	if standing.Expiry != nil && standing.Expiry.Sign() > 0 {
+	if standing.Expiry != nil && !standing.Expiry.IsZero() {
 		now := time.Now().Unix()
-		if standing.Expiry.Int64() > now {
+		if int64(standing.Expiry.Uint64()) > now {
 			effectiveMaxFee = standing.MaxFee
 			effectiveHalfAmount = standing.HalfAmount
 		}

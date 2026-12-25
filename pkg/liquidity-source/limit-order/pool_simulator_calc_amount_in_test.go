@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -31,7 +32,7 @@ func TestPool_CalcAmountIn(t *testing.T) {
 		name       string
 		poolEntity entity.Pool
 		args       args
-		want       *pool.CalcAmountInResult
+		want       *testutil.CalcAmountInResult
 		err        error
 	}{
 		{
@@ -48,7 +49,7 @@ func TestPool_CalcAmountIn(t *testing.T) {
 				},
 				tokenIn: tokenUSDC,
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:     tokenUSDC,
 					Amount:    parseBigInt("300"),
@@ -97,7 +98,7 @@ func TestPool_CalcAmountIn(t *testing.T) {
 				},
 				tokenIn: tokenUSDT,
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:     tokenUSDT,
 					Amount:    parseBigInt("1210000"),
@@ -146,7 +147,7 @@ func TestPool_CalcAmountIn(t *testing.T) {
 				},
 				tokenIn: tokenUSDC,
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:     tokenUSDC,
 					Amount:    parseBigInt("302"),
@@ -195,7 +196,7 @@ func TestPool_CalcAmountIn(t *testing.T) {
 				},
 				tokenIn: tokenUSDT,
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:     tokenUSDT,
 					Amount:    parseBigInt("700"),
@@ -256,10 +257,10 @@ func TestPool_CalcAmountIn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p, err := NewPoolSimulator(tt.poolEntity)
 			assert.Equal(t, nil, err)
-			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit())))
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit()))
 				return p.CalcAmountIn(
-					pool.CalcAmountInParams{
+					amountInParams{
 						TokenAmountOut: tt.args.tokenAmountOut,
 						TokenIn:        tt.args.tokenIn,
 						Limit:          limit,
@@ -351,10 +352,10 @@ func TestPool_CalcAmountOut_CalcAmountIn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p, err := NewPoolSimulator(tt.poolEntity)
 			assert.Equal(t, nil, err)
-			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit())))
+			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit()))
 				return p.CalcAmountOut(
-					pool.CalcAmountOutParams{
+					amountOutParams{
 						TokenAmountIn: pool.TokenAmount{
 							Token:  tt.args.tokenIn,
 							Amount: tt.args.amountIn,
@@ -367,10 +368,10 @@ func TestPool_CalcAmountOut_CalcAmountIn(t *testing.T) {
 
 			assert.Equal(t, tt.args.amountOut, calcAmountOutResult.TokenAmountOut.Amount)
 
-			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit())))
+			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit()))
 				return p.CalcAmountIn(
-					pool.CalcAmountInParams{
+					amountInParams{
 						TokenAmountOut: pool.TokenAmount{
 							Token:  tt.args.tokenOut,
 							Amount: tt.args.amountOut,
@@ -439,12 +440,12 @@ func newExampleOrder(
 		Receiver:             "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 		Maker:                "0xa246ec8bf7f2e54cc2f7bfdd869302ae4a08a590",
 		AllowedSenders:       "0x0000000000000000000000000000000000000000",
-		TakingAmount:         takingAmount,
-		MakingAmount:         makingAmount,
-		FeeConfig:            parseBigInt("100"),
+		TakingAmount:         uint256.MustFromBig(takingAmount),
+		MakingAmount:         uint256.MustFromBig(makingAmount),
+		FeeConfig:            uint256.MustFromDecimal("100"),
 		FeeRecipient:         "0x0000000000000000000000000000000000000000",
-		FilledMakingAmount:   filledMakingAmount,
-		FilledTakingAmount:   filledTakingAmount,
+		FilledMakingAmount:   uint256.MustFromBig(filledMakingAmount),
+		FilledTakingAmount:   uint256.MustFromBig(filledTakingAmount),
 		MakerTokenFeePercent: makerTokenFeePercent,
 		MakerAssetData:       "",
 		TakerAssetData:       "",
@@ -524,10 +525,10 @@ func TestPool_CalcAmountIn_MinimalInverseOfCalcAmountOut(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	const maxAmount = 300 // small amounts make rounding edges frequent
 	calcOut := func(p *PoolSimulator, amountIn *big.Int) (*big.Int, []int64, error) {
-		res, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := p.CalcAmountOut(amountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenUSDC, Amount: amountIn},
 			TokenOut:      tokenUSDT,
-			Limit:         pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit()))),
+			Limit:         swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit())),
 		})
 		if err != nil {
 			return nil, nil, err
@@ -554,21 +555,21 @@ func TestPool_CalcAmountIn_MinimalInverseOfCalcAmountOut(t *testing.T) {
 			if rng.IntN(2) == 0 { // maker balance shared across orders caps remaining amounts
 				o := orders[i]
 				o.Maker = makers[rng.IntN(len(makers))]
-				o.AvailableMakingAmount = new(big.Int).Set(making)
+				o.AvailableMakingAmount = uint256.MustFromBig(making)
 				if balances[o.Maker] == nil {
 					balances[o.Maker] = big.NewInt(1 + rng.Int64N(maxAmount))
 				}
-				o.MakerBalanceAllowance = balances[o.Maker]
+				o.MakerBalanceAllowance = uint256.MustFromBig(balances[o.Maker])
 			}
 		}
 		p, err := NewPoolSimulator(newExamplePool(t, nil, orders))
 		require.NoError(t, err)
 
 		amountOut := big.NewInt(1 + rng.Int64N(totalMaking))
-		res, err := p.CalcAmountIn(pool.CalcAmountInParams{
+		res, err := p.CalcAmountIn(amountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: tokenUSDT, Amount: amountOut},
 			TokenIn:        tokenUSDC,
-			Limit:          pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit()))),
+			Limit:          swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit())),
 		})
 		if err != nil {
 			require.ErrorIs(t, err, ErrCannotFulfillAmountOut)
@@ -629,7 +630,7 @@ func TestPool_CalcAmountIn_FeesReachAmountOut(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p, err := NewPoolSimulator(newExamplePool(t, nil, tt.orders))
 			require.NoError(t, err)
-			res, err := p.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := p.CalcAmountIn(amountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: tokenUSDT, Amount: big.NewInt(tt.amountOut)},
 				TokenIn:        tokenUSDC,
 			})
@@ -637,7 +638,7 @@ func TestPool_CalcAmountIn_FeesReachAmountOut(t *testing.T) {
 			assert.Equal(t, big.NewInt(tt.wantAmountIn), res.TokenAmountIn.Amount)
 
 			for amountIn, reached := range map[int64]bool{tt.wantAmountIn: true, tt.wantAmountIn - 1: false} {
-				out, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+				out, err := p.CalcAmountOut(amountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenUSDC, Amount: big.NewInt(amountIn)},
 					TokenOut:      tokenUSDT,
 				})
@@ -659,5 +660,5 @@ func TestPool_CalcAmountIn_Generic(t *testing.T) {
 		newExampleOrder(t, 5, tokenUSDT, big.NewInt(3_000_000_000), big.NewInt(0), tokenUSDC, big.NewInt(2_950_000_000), big.NewInt(0), 20, true),
 	}))
 	require.NoError(t, err)
-	testutil.TestCalcAmountIn(t, p)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: p})
 }

@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -17,6 +18,7 @@ import (
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -56,12 +58,13 @@ func newProtocolFeeTestPool(t *testing.T, slot0 Slot0Data, staticFee uint32, hoo
 	hookExtra json.RawMessage) *PoolSimulator {
 	t.Helper()
 	L := bignumber.NewBig10("1000000000000000000000000")
+	l, net := uint256.MustFromBig(L), int256.MustFromBig(L)
 	ticks := []Tick{
-		{Index: -887220, LiquidityGross: new(big.Int).Set(L), LiquidityNet: new(big.Int).Set(L)},
-		{Index: 887220, LiquidityGross: new(big.Int).Set(L), LiquidityNet: new(big.Int).Neg(L)},
+		{Index: -887220, LiquidityGross: l, LiquidityNet: net},
+		{Index: 887220, LiquidityGross: l, LiquidityNet: new(int256.Int).Neg(net)},
 	}
-	slot0.SqrtPriceX96, slot0.Tick = new(big.Int).Lsh(big.NewInt(1), 96), big.NewInt(0)
-	res := FetchRPCResult{Liquidity: L, Slot0: slot0, TickSpacing: 60, HookExtra: hookExtra}
+	slot0.SqrtPriceX96, slot0.Tick = new(uint256.Int).Lsh(uint256.NewInt(1), 96), new(int32)
+	res := FetchRPCResult{Liquidity: l, Slot0: slot0, TickSpacing: 60, HookExtra: hookExtra}
 	// same as fetchOnchainState
 	res.SwapFee = uint32(CalculateSwapFee(directionalProtocolFee(slot0.ProtocolFee, true), FeeAmount(slot0.LpFee)))
 
@@ -87,7 +90,7 @@ func newProtocolFeeTestPool(t *testing.T, slot0 Slot0Data, staticFee uint32, hoo
 
 func quoteExactIn(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string) string {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.TenPowInt(18)},
 		TokenOut:      tokenOut,
 	})
@@ -120,7 +123,7 @@ func TestPoolSimulator_ProtocolFeePerDirection(t *testing.T) {
 	t.Run("exact out uses the swap's direction", func(t *testing.T) {
 		sim := newProtocolFeeTestPool(t, Slot0Data{ProtocolFee: packProtocolFee(0, 1000), LpFee: 3000},
 			3000, common.Address{}, nil)
-		res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: pfToken0, Amount: bignumber.NewBig10(outFee3997)},
 			TokenIn:        pfToken1,
 		})
@@ -154,7 +157,7 @@ func TestPoolSimulator_HookLpFeeOverrideKeepsProtocolFee(t *testing.T) {
 
 func TestFetchRPCResult_ToExtra_ProtocolFee(t *testing.T) {
 	t.Parallel()
-	res := FetchRPCResult{Liquidity: big.NewInt(1), Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1), Tick: big.NewInt(0),
+	res := FetchRPCResult{Liquidity: uint256.NewInt(1), Slot0: Slot0Data{SqrtPriceX96: uint256.NewInt(1), Tick: new(int32),
 		LpFee: 3000}}
 
 	// protocol fee off: Extra is unchanged from before pF existed
@@ -174,13 +177,13 @@ func TestPoolSimulator_ExtraWithoutProtocolFeeKeepsSwapFee(t *testing.T) {
 	t.Parallel()
 	// An Extra written before pF existed: SwapFee is used for both directions, as before.
 	extra, err := json.Marshal(Extra{Extra: &uniswapv3.Extra{
-		Liquidity:    bignumber.NewBig10("1000000000000000000000000"),
-		SqrtPriceX96: new(big.Int).Lsh(big.NewInt(1), 96),
+		Liquidity:    uint256.MustFromDecimal("1000000000000000000000000"),
+		SqrtPriceX96: new(uint256.Int).Lsh(uint256.NewInt(1), 96),
 		TickSpacing:  60,
-		Tick:         big.NewInt(0),
+		Tick:         new(int),
 		Ticks: []Tick{
-			{Index: -887220, LiquidityGross: bignumber.NewBig10("1000000000000000000000000"), LiquidityNet: bignumber.NewBig10("1000000000000000000000000")},
-			{Index: 887220, LiquidityGross: bignumber.NewBig10("1000000000000000000000000"), LiquidityNet: bignumber.NewBig10("-1000000000000000000000000")},
+			{Index: -887220, LiquidityGross: uint256.MustFromDecimal("1000000000000000000000000"), LiquidityNet: int256.MustFromDec("1000000000000000000000000")},
+			{Index: 887220, LiquidityGross: uint256.MustFromDecimal("1000000000000000000000000"), LiquidityNet: int256.MustFromDec("-1000000000000000000000000")},
 		},
 	}})
 	require.NoError(t, err)

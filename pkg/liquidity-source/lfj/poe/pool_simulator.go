@@ -1,7 +1,6 @@
 package poe
 
 import (
-	"math/big"
 	"slices"
 	"time"
 
@@ -12,11 +11,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	reserveX *uint256.Int
 	reserveY *uint256.Int
@@ -46,17 +44,18 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	if len(ep.Reserves) != 2 {
+		return nil, ErrZeroReserve
+	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
-		reserveX: uint256.MustFromDecimal(ep.Reserves[0]),
-		reserveY: uint256.MustFromDecimal(ep.Reserves[1]),
+		Sim:      sim,
+		reserveX: new(uint256.Int).Set(&sim.Info.Reserves[0]),
+		reserveY: new(uint256.Int).Set(&sim.Info.Reserves[1]),
 		price:    extra.Price,
 		feeHbps:  extra.FeeHbps,
 		alpha:    extra.Alpha,
@@ -64,7 +63,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 
@@ -79,35 +78,26 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	isXtoY := indexIn == 0
 
-	q, err := getQuote(u256.ToBig(s.reserveX), u256.ToBig(s.reserveY), tokenAmountIn.Amount, isXtoY,
-		u256.ToBig(s.price), u256.ToBig(s.feeHbps), u256.ToBig(s.alpha))
+	q, err := getQuote(s.reserveX, s.reserveY, &tokenAmountIn.Amount, isXtoY, s.price, s.feeHbps, s.alpha)
 	if err != nil {
 		return nil, err
 	}
 
-	remaining := new(big.Int).Sub(tokenAmountIn.Amount, q.actualIn)
+	remaining := pool.TokenAmt{Token: tokenAmountIn.Token}
+	remaining.Amount.Sub(&tokenAmountIn.Amount, q.actualIn) // actualIn <= amountIn
 
-	fee := q.feeOut
-	if !isXtoY {
-		fee = q.feeIn
-	}
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: q.amountOut},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: fee},
-		RemainingTokenAmountIn: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: remaining,
-		},
-		Gas: defaultGas,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: *q.amountOut},
+		RemainingTokenAmountIn: &remaining,
+		Gas:                    defaultGas,
 	}, nil
 }
 
-// CalcAmountIn estimates the input required for a desired output. The
+// CalcAmtIn estimates the input required for a desired output. The
 // on-chain pool has no exact-out entrypoint (getQuote/swap only take
 // amountIn), so this binary-searches getQuote — which is monotonic in
 // amountIn — for the smallest input whose quoted output meets the target.
-func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut := param.TokenAmountOut
 	tokenIn := param.TokenIn
 
@@ -116,7 +106,7 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, ErrInvalidToken
 	}
 
-	if tokenAmountOut.Amount.Sign() <= 0 {
+	if tokenAmountOut.Amount.IsZero() {
 		return nil, ErrInvalidAmountOut
 	}
 
@@ -125,79 +115,72 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}
 
 	isXtoY := indexIn == 0
-	realReserveOut := u256.ToBig(lo.Ternary(isXtoY, s.reserveY, s.reserveX))
-	if tokenAmountOut.Amount.Cmp(realReserveOut) >= 0 {
+	realReserveOut := lo.Ternary(isXtoY, s.reserveY, s.reserveX)
+	amountOut := &tokenAmountOut.Amount
+	if amountOut.Cmp(realReserveOut) >= 0 {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	reserveX, reserveY := u256.ToBig(s.reserveX), u256.ToBig(s.reserveY)
-	price, fee, alpha := u256.ToBig(s.price), u256.ToBig(s.feeHbps), u256.ToBig(s.alpha)
-
-	quoteOut := func(amountIn *big.Int) *big.Int {
-		q, err := getQuote(reserveX, reserveY, amountIn, isXtoY, price, fee, alpha)
+	quoteOut := func(amountIn *uint256.Int) *uint256.Int {
+		q, err := getQuote(s.reserveX, s.reserveY, amountIn, isXtoY, s.price, s.feeHbps, s.alpha)
 		if err != nil {
-			return new(big.Int)
+			return u256.U0
 		}
 		return q.amountOut
 	}
 
-	loAmt, hiAmt := new(big.Int), big.NewInt(1)
-	for quoteOut(hiAmt).Cmp(tokenAmountOut.Amount) < 0 {
+	loAmt, hiAmt := new(uint256.Int), uint256.NewInt(1)
+	for quoteOut(hiAmt).Lt(amountOut) {
 		loAmt.Set(hiAmt)
-		hiAmt = new(big.Int).Lsh(hiAmt, 1)
+		hiAmt = new(uint256.Int).Lsh(hiAmt, 1)
 		if hiAmt.Cmp(realReserveOut) >= 0 {
-			hiAmt = new(big.Int).Set(realReserveOut)
+			hiAmt = new(uint256.Int).Set(realReserveOut)
 			break
 		}
 	}
 
-	if quoteOut(hiAmt).Cmp(tokenAmountOut.Amount) < 0 {
+	if quoteOut(hiAmt).Lt(amountOut) {
 		return nil, ErrInsufficientLiquidity
 	}
 
 	for range 256 {
-		diff := new(big.Int).Sub(hiAmt, loAmt)
-		if diff.Cmp(big.NewInt(1)) <= 0 {
+		var diff uint256.Int
+		// lo can pass hi, since mid below is hi/2, not the middle: a negative diff also ends the search.
+		if _, underflow := diff.SubOverflow(hiAmt, loAmt); underflow || !diff.Gt(u256.U1) {
 			break
 		}
-		mid := new(big.Int).Add(loAmt, diff)
+		mid := new(uint256.Int).Add(loAmt, &diff)
 		mid.Rsh(mid, 1)
 
-		if quoteOut(mid).Cmp(tokenAmountOut.Amount) >= 0 {
+		if quoteOut(mid).Cmp(amountOut) >= 0 {
 			hiAmt = mid
 		} else {
 			loAmt = mid
 		}
 	}
 
-	q, err := getQuote(reserveX, reserveY, hiAmt, isXtoY, price, fee, alpha)
+	q, err := getQuote(s.reserveX, s.reserveY, hiAmt, isXtoY, s.price, s.feeHbps, s.alpha)
 	if err != nil {
 		return nil, err
 	}
 
-	feeAmt := q.feeOut
-	if !isXtoY {
-		feeAmt = q.feeIn
-	}
-
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: q.actualIn},
-		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: feeAmt},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *q.actualIn},
 		Gas:           defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
 
-	s.Info.Reserves[indexIn] = new(big.Int).Add(s.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	s.Info.Reserves[indexOut] = new(big.Int).Sub(s.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
-
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
-	amountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
+	s.Info.Reserves[indexIn].Add(&s.Info.Reserves[indexIn], amountIn)
+	if _, underflow := s.Info.Reserves[indexOut].SubOverflow(&s.Info.Reserves[indexOut], amountOut); underflow {
+		s.Info.Reserves[indexOut].Clear()
+	}
 
 	isXtoY := indexIn == 0
 	if isXtoY {
@@ -209,9 +192,9 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.Info.Reserves = slices.Clone(s.Info.Reserves) // UpdateBalance assigns into its slots
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves) // UpdateState writes its slots
 	cloned.reserveX = new(uint256.Int).Set(s.reserveX)
 	cloned.reserveY = new(uint256.Int).Set(s.reserveY)
 

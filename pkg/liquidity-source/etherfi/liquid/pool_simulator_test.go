@@ -6,11 +6,14 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -23,8 +26,8 @@ const (
 )
 
 func newLHypeSim(t *testing.T, mutate func(*Extra)) *PoolSimulator {
-	rate, _ := new(big.Int).SetString(lhypeRate, 10)
-	extra := Extra{AssetData: []Asset{{AllowDeposits: true}}, RateInQuote: []*big.Int{rate}}
+	rate := big256.New(lhypeRate)
+	extra := Extra{AssetData: []Asset{{AllowDeposits: true}}, RateInQuote: []*uint256.Int{rate}}
 	if mutate != nil {
 		mutate(&extra)
 	}
@@ -49,9 +52,9 @@ func newLHypeSim(t *testing.T, mutate func(*Extra)) *PoolSimulator {
 	return sim
 }
 
-func calc(sim *PoolSimulator, amt string) (*pool.CalcAmountOutResult, error) {
+func calc(sim *PoolSimulator, amt string) (*testutil.CalcAmountOutResult, error) {
 	in, _ := new(big.Int).SetString(amt, 10)
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: whype, Amount: in},
 		TokenOut:      lhype,
 	})
@@ -93,7 +96,7 @@ func TestCalcAmountOut_ShareTokenInIsRejected(t *testing.T) {
 	for _, tokenOut := range []string{whype, lhype} {
 		t.Run(tokenOut, func(t *testing.T) {
 			require.NotPanics(t, func() {
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: lhype, Amount: bignumber.NewBig10("1000000000000000000")},
 					TokenOut:      tokenOut,
 				})
@@ -113,7 +116,7 @@ func TestCalcAmountOut_NonShareTokenOutIsRejected(t *testing.T) {
 	} {
 		t.Run(tokenOut, func(t *testing.T) {
 			require.NotPanics(t, func() {
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: whype, Amount: bignumber.NewBig10("1000000000000000000")},
 					TokenOut:      tokenOut,
 				})

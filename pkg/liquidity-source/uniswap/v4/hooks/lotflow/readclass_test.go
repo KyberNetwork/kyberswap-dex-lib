@@ -56,8 +56,8 @@ func TestClassifyRPC(t *testing.T) {
 // errorString is Solidity's Error(string) revert payload: 100 bytes, enough to decode as words.
 func errorString(msg string) []byte {
 	out := append([]byte{}, sel("Error(string)")...)
-	out = append(out, encWord(big.NewInt(32))...)
-	out = append(out, encWord(big.NewInt(int64(len(msg))))...)
+	out = append(out, encWord(uint256.NewInt(uint64(32)))...)
+	out = append(out, encWord(uint256.NewInt(uint64(len(msg))))...)
 	pad := make([]byte, (len(msg)+31)/32*32)
 	copy(pad, msg)
 	return append(out, pad...)
@@ -70,7 +70,7 @@ func TestRevertedSubCallIsNeverData(t *testing.T) {
 	bad, good := sel("latestRoundData()"), sel("decimals()")
 	tape := &rpcTape{Block: "0x1", Calls: map[string]tapeEntry{
 		mcKey(to, bad):  {OK: false, Ret: errorString("feed is down, not a price")},
-		mcKey(to, good): {OK: true, Ret: encWord(big.NewInt(8))},
+		mcKey(to, good): {OK: true, Ret: encWord(uint256.NewInt(uint64(8)))},
 	}}
 	srv := replayServer(t, tape, &rpcCounter{})
 	defer srv.Close()
@@ -83,7 +83,7 @@ func TestRevertedSubCallIsNeverData(t *testing.T) {
 	require.Nil(t, out)
 	out, err = m.get(ctx, to, good) // control: the successful sub-call of the same request is data
 	require.NoError(t, err)
-	require.Equal(t, encWord(big.NewInt(8)), out)
+	require.Equal(t, encWord(uint256.NewInt(uint64(8))), out)
 
 	l := &RPCLoader{c: rc.GetETHClient().Client(), Block: "0x1", mc: m}
 	_, err = l.word(ctx, to, "latestRoundData()")
@@ -95,7 +95,7 @@ func TestRevertedSubCallIsNeverData(t *testing.T) {
 func TestRateLimitedRequestsAreRetried(t *testing.T) {
 	to := "0x00000000000000000000000000000000000000AA"
 	data := sel("decimals()")
-	tape := &rpcTape{Block: "0x1", Calls: map[string]tapeEntry{mcKey(to, data): {OK: true, Ret: encWord(big.NewInt(6))}}}
+	tape := &rpcTape{Block: "0x1", Calls: map[string]tapeEntry{mcKey(to, data): {OK: true, Ret: encWord(uint256.NewInt(uint64(6)))}}}
 	for _, tc := range []struct {
 		name     string
 		limited  int  // the HTTP request answered 429
@@ -119,7 +119,7 @@ func TestRateLimitedRequestsAreRetried(t *testing.T) {
 		srv.Close()
 		require.Equal(t, int64(1), limited.Load(), "%s: the 429 was served", tc.name)
 		require.NoError(t, err, tc.name)
-		require.Equal(t, encWord(big.NewInt(6)), out, tc.name)
+		require.Equal(t, encWord(uint256.NewInt(uint64(6))), out, tc.name)
 	}
 }
 
@@ -368,8 +368,8 @@ func TestPrefetchTwapSmallRingOneRound(t *testing.T) {
 	tape := &rpcTape{Block: "0x1", Calls: map[string]tapeEntry{}}
 	for i := range card {
 		age := (newest - i + card) % card // 0 = newest
-		obs := concat([][]byte{encWord(big.NewInt(int64(10_000 - 100*age))), encWord(big.NewInt(0)),
-			encWord(big.NewInt(0)), encWord(big.NewInt(1))})
+		obs := concat([][]byte{encWord(uint256.NewInt(uint64(int64(10_000 - 100*age)))), encWord(uint256.NewInt(uint64(0))),
+			encWord(uint256.NewInt(uint64(0))), encWord(uint256.NewInt(uint64(1)))})
 		r := observationReq(pool, i)
 		tape.Calls[mcKey(r.to, r.data)] = tapeEntry{OK: true, Ret: obs}
 	}

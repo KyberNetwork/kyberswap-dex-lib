@@ -567,7 +567,7 @@ func (t *PoolTracker) queryRPCBinsByChunk(ctx context.Context, poolAddress strin
 			ABI:    shared.BinPoolManagerABI,
 			Target: t.config.BinPoolManagerAddress,
 			Method: methodGetBin,
-			Params: []any{common.HexToHash(poolAddress), big.NewInt(int64(binID))},
+			Params: []any{common.HexToHash(poolAddress), binID},
 		}, []any{&bins[idx]})
 	}
 
@@ -586,8 +586,8 @@ func (t *PoolTracker) queryRPCBinsByChunk(ctx context.Context, poolAddress strin
 	return lo.Map(bins, func(_ BinResp, idx int) Bin {
 		return Bin{
 			ID:       binIDs[idx],
-			ReserveX: uint256.MustFromBig(bins[idx].BinReserveX),
-			ReserveY: uint256.MustFromBig(bins[idx].BinReserveY),
+			ReserveX: bins[idx].BinReserveX,
+			ReserveY: bins[idx].BinReserveY,
 		}
 	}), nil
 }
@@ -711,10 +711,9 @@ func rescaleNativeReserves(chainID valueobject.ChainID, p *entity.Pool) entity.P
 		return reserves
 	}
 	for i, isNative := range staticExtra.IsNative {
-		if isNative && i < len(reserves) {
-			amount, ok := new(big.Int).SetString(reserves[i], 10)
-			if ok {
-				reserves[i] = valueobject.WrapNativeAmount(chainID, amount).String()
+		if isNative && i < len(reserves) && chainID == valueobject.ChainIDArc {
+			if amount, err := uint256.FromDecimal(reserves[i]); err == nil {
+				reserves[i] = amount.Div(amount, arcNativeScale).Dec()
 			}
 		}
 	}

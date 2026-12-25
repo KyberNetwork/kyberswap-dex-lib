@@ -1,21 +1,17 @@
 package upshiftvaultv2
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator models Tokenized Vault V2 deposit(asset, amount, receiver) of the reference
 // asset. Tokens are [asset, LP token]; deposit only.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 }
 
@@ -30,33 +26,25 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		len(entityPool.Tokens) != 2 {
 		return nil, ErrInvalidExtra
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, _ int) *big.Int { return bignumber.NewBig10(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:   sim,
 		Extra: extra,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
 	if tokenIn != s.Info.Tokens[0] || tokenOut != s.Info.Tokens[1] {
 		return nil, ErrInvalidSwapPath
 	}
-	if param.TokenAmountIn.Amount == nil || param.TokenAmountIn.Amount.Sign() <= 0 {
+	amount := &param.TokenAmountIn.Amount
+	if amount.IsZero() {
 		return nil, ErrZeroAmount
-	}
-	amount, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
 	}
 
 	var shares uint256.Int
@@ -64,32 +52,31 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: shares.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: shares},
 		Gas:            gasOf(s.Info.Address),
 		SwapInfo:       SwapInfo{Shares: &shares},
 	}, nil
 }
 
-// UpdateBalance mints the shares and adds the deposit to the valuation, as deposit() does.
+// UpdateState mints the shares and adds the deposit to the valuation, as deposit() does.
 // MaxDeposit is per call and does not move.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok || info.Shares == nil {
 		return
 	}
-	amount, _ := uint256.FromBig(params.TokenAmountIn.Amount)
+	amount := &params.TokenAmountIn.Amount
 	// Copy-on-write so clones sharing the old pointers are unaffected.
 	s.Supply = new(uint256.Int).Add(s.Supply, info.Shares)
 	s.Valuation = new(uint256.Int).Add(s.Valuation, amount)
 	s.TotalAssets = new(uint256.Int).Add(s.TotalAssets, amount)
 	a, l := s.Reserves()
-	s.Info.Reserves = []*big.Int{a.ToBig(), l.ToBig()}
+	s.Info.Reserves = []uint256.Int{a, l}
 }
 
-// CloneState is shallow: UpdateBalance replaces fields wholesale and never writes through pointers.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+// CloneState is shallow: UpdateState replaces fields wholesale and never writes through pointers.
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }

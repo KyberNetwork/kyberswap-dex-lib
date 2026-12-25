@@ -2,7 +2,6 @@ package limitorder
 
 import (
 	"fmt"
-	"math/big"
 
 	"github.com/holiman/uint256"
 
@@ -12,41 +11,31 @@ import (
 
 const basisPoint = 10000
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	return p.calcAmountIn(param.TokenAmountOut, param.TokenIn, swapLimitFromBig(param.Limit))
-}
-
-func (p *PoolSimulator) calcAmountIn(
-	tokenAmountOut pool.TokenAmount,
-	tokenIn string,
-	limit pool.SwapLimit,
-) (*pool.CalcAmountInResult, error) {
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow || tokenAmountOut.Amount.Sign() <= 0 {
+// CalcAmtIn returns the smallest amountIn that fills at least TokenAmountOut, quoted as CalcAmtOut quotes it.
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	amountOut := params.TokenAmountOut.Amount
+	if amountOut.IsZero() {
 		return nil, ErrCannotFulfillAmountOut
 	}
-	swapSide := p.getSwapSide(tokenIn, tokenAmountOut.Token)
-	amountIn, err := p.calcMinAmountIn(swapSide, amountOut, limit)
+	tokenIn, tokenOut := params.TokenIn, params.TokenAmountOut.Token
+	amountIn, err := p.calcMinAmountIn(p.getSwapSide(tokenIn, tokenOut), &amountOut, params.Limit)
 	if err != nil {
 		return nil, err
 	}
 
-	// Run the exact-in path so SwapInfo, Fee and fallback orders match CalcAmountOut(amountIn).
-	res, err := p.calcAmountOut(pool.TokenAmount{Token: tokenIn, Amount: amountIn}, tokenAmountOut.Token, limit)
+	// Run the exact-in path so SwapInfo and fallback orders match CalcAmtOut(amountIn).
+	res, err := p.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut, Limit: params.Limit})
 	if err != nil {
 		return nil, err
-	} else if res.TokenAmountOut.Amount.Cmp(tokenAmountOut.Amount) < 0 {
+	} else if res.TokenAmountOut.Amount.Lt(&amountOut) {
 		return nil, ErrCannotFulfillAmountOut
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn,
-		},
-		Fee:      res.Fee,
-		Gas:      res.Gas,
-		SwapInfo: res.SwapInfo,
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: amountIn},
+		Gas:           res.Gas,
+		SwapInfo:      res.SwapInfo,
 	}, nil
 }
 
@@ -55,7 +44,7 @@ func (p *PoolSimulator) calcAmountIn(
 // then partially fills a later order. So amountIn at a fully filled order i is
 // max(fullCost_i + amountIn_{i+1}, minFullFillAmountIn_i).
 func (p *PoolSimulator) calcMinAmountIn(swapSide SwapSide, amountOut *uint256.Int,
-	limit pool.SwapLimit) (*big.Int, error) {
+	limit pool.SwapLimit) (uint256.Int, error) {
 	orderIDs := p.getOrderIDsBySwapSide(swapSide)
 	if limit != nil {
 		orderIDs = p.filterOrdersByAllowedSenders(orderIDs, limit.GetAllowedSenders())
@@ -75,7 +64,7 @@ func (p *PoolSimulator) calcMinAmountIn(swapSide SwapSide, amountOut *uint256.In
 	for _, orderID := range orderIDs {
 		order, ok := p.ordersMapping[orderID]
 		if !ok {
-			return nil, fmt.Errorf("order %d is not existed in pool", orderID)
+			return uint256.Int{}, fmt.Errorf("order %d is not existed in pool", orderID)
 		}
 
 		if !order.remainingAmount(&terms, &ownMaking, &remainingMaking, &remainingTaking, limit, usedByMaker) {
@@ -111,7 +100,7 @@ func (p *PoolSimulator) calcMinAmountIn(swapSide SwapSide, amountOut *uint256.In
 		big256.MulDivUp(&f.minAmountIn, &f.minAmountIn, &takerFeeNum, big256.UBasisPoint)
 		fullFills = append(fullFills, f)
 
-		// as CalcAmountOut does: the order's whole capped making, not just its fill
+		// as CalcAmtOut does: the order's whole capped making, not just its fill
 		addUsedMaking(usedByMaker, order.Maker, &remainingMaking)
 		filledMaking.Sub(&filledMaking, terms.makerFee(&makerFee, &filledMaking))
 		if need.Gt(&filledMaking) {
@@ -121,7 +110,7 @@ func (p *PoolSimulator) calcMinAmountIn(swapSide SwapSide, amountOut *uint256.In
 		}
 	}
 	if !found {
-		return nil, ErrCannotFulfillAmountOut
+		return uint256.Int{}, ErrCannotFulfillAmountOut
 	}
 
 	for i := len(fullFills) - 1; i >= 0; i-- {
@@ -129,5 +118,5 @@ func (p *PoolSimulator) calcMinAmountIn(swapSide SwapSide, amountOut *uint256.In
 			amountIn.Set(&fullFills[i].minAmountIn)
 		}
 	}
-	return amountIn.ToBig(), nil
+	return amountIn, nil
 }

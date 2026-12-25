@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/KyberNetwork/ethrpc"
+	kabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 
@@ -30,7 +31,7 @@ type batchReads struct {
 
 // add queues one call. out receives the decoded result; ok reports whether the call succeeded.
 func (b *batchReads) add(a abi.ABI, target string, method string, params []any, out any, ok *bool) {
-	data, err := a.Pack(method, params...)
+	data, err := kabi.Pack(&a, method, params...)
 	if err != nil {
 		panic(err) // params are fixed types built in this package
 	}
@@ -82,7 +83,7 @@ func runChunk(ctx context.Context, client *ethrpc.Client, chunk []batchRead, bn 
 		if errs[i] != nil {
 			continue
 		}
-		if err := c.abi.UnpackIntoInterface(c.out, c.method, results[i]); err != nil {
+		if err := kabi.UnpackIntoInterface(&c.abi, c.out, c.method, results[i]); err != nil {
 			continue
 		}
 		*c.ok = true

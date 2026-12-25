@@ -47,7 +47,7 @@ func (t *PoolSimulator) GetDy(
 	D := t.Extra.D
 	if nowUnix() < t.Extra.FutureAGammaTime {
 		for k := range NumTokens {
-			xp[k].Set(&t.Reserves[k])
+			xp[k].Set(&t.Info.Reserves[k])
 		}
 		number.SafeMulZ(&xp[0], &t.precisionMultipliers[0], &xp[0])
 		for k := range NumTokens - 1 {
@@ -64,13 +64,13 @@ func (t *PoolSimulator) GetDy(
 		}
 	}
 
-	yOrg := number.Set(&t.Reserves[j])
+	yOrg := number.Set(&t.Info.Reserves[j])
 	for k := range NumTokens {
 		if k == i {
-			number.SafeAddZ(&t.Reserves[k], dx, &xp[k])
+			number.SafeAddZ(&t.Info.Reserves[k], dx, &xp[k])
 			continue
 		}
-		xp[k].Set(&t.Reserves[k])
+		xp[k].Set(&t.Info.Reserves[k])
 	}
 
 	number.SafeMulZ(&xp[0], &t.precisionMultipliers[0], &xp[0])
@@ -166,7 +166,7 @@ func (t *PoolSimulator) _getDxFee(
 	D := t.Extra.D
 	if nowUnix() < t.Extra.FutureAGammaTime {
 		for k := range NumTokens {
-			xp[k].Set(&t.Reserves[k])
+			xp[k].Set(&t.Info.Reserves[k])
 		}
 		number.SafeMulZ(&xp[0], &t.precisionMultipliers[0], &xp[0])
 		for k := range NumTokens - 1 {
@@ -184,10 +184,10 @@ func (t *PoolSimulator) _getDxFee(
 	}
 
 	for k := range NumTokens {
-		xp[k].Set(&t.Reserves[k])
+		xp[k].Set(&t.Info.Reserves[k])
 	}
 
-	xp[j].Sub(&t.Reserves[j], dy)
+	xp[j].Sub(&t.Info.Reserves[j], dy)
 
 	number.SafeMulZ(&xp[0], &t.precisionMultipliers[0], &xp[0])
 

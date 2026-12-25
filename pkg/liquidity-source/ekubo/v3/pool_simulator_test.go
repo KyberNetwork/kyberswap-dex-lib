@@ -1,7 +1,6 @@
 package ekubov3
 
 import (
-	"context"
 	"math/big"
 	"sync"
 	"testing"
@@ -386,7 +385,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 		ts.T().Run(tc.pool, func(t *testing.T) {
 			sim := ts.sims[tc.pool]
 
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tc.tokenIn,
 					Amount: bignum.NewBig(tc.amountIn),
@@ -418,7 +417,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountIn() {
 		}
 
 		ts.T().Run(p, func(t *testing.T) {
-			testutil.TestCalcAmountIn(t, sim)
+			testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim})
 		})
 	}
 }
@@ -495,8 +494,8 @@ func TestConcentratedPool(t *testing.T) {
 		Token:  token1.Hex(),
 		Amount: big.NewInt(999968),
 	}
-	resExactOut, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-		return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	resExactOut, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      token0.Hex(),
 		})
@@ -504,8 +503,8 @@ func TestConcentratedPool(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, expectedToken0Amount, resExactOut.TokenAmountOut.Amount)
 
-	resExactIn, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-		return poolSim.CalcAmountIn(pool.CalcAmountInParams{
+	resExactIn, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+		return poolSim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{
 				Token:  token0.Hex(),
 				Amount: resExactOut.TokenAmountOut.Amount,
@@ -516,21 +515,21 @@ func TestConcentratedPool(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tokenAmountIn.Amount, resExactIn.TokenAmountIn.Amount)
 
-	cloned := poolSim.CloneState()
-	poolSim.UpdateBalance(pool.UpdateBalanceParams{
+	cloned := testutil.LegacySim{IPoolSim: poolSim.CloneState()}
+	poolSim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *resExactOut.TokenAmountOut,
 		Fee:            *resExactOut.Fee,
 		SwapInfo:       resExactOut.SwapInfo,
 	})
-	resExactOutAfterUpdate, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	resExactOutAfterUpdate, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: tokenAmountIn,
 		TokenOut:      token0.Hex(),
 	})
 	require.NoError(t, err)
 	assert.NotEqual(t, expectedToken0Amount, resExactOutAfterUpdate.TokenAmountOut.Amount)
 
-	resExactOutCloned, err := pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, token0.Hex(), nil)
+	resExactOutCloned, err := testutil.CalcAmountOutNative(cloned, tokenAmountIn, token0.Hex(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, expectedToken0Amount, resExactOutCloned.TokenAmountOut.Amount)
 }
@@ -558,8 +557,8 @@ func TestOraclePool(t *testing.T) {
 		Token:  token1.Hex(),
 		Amount: big.NewInt(100909),
 	}
-	resExactOut, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-		return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	resExactOut, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      token0.Hex(),
 		})
@@ -567,8 +566,8 @@ func TestOraclePool(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, expectedToken0Amount, resExactOut.TokenAmountOut.Amount)
 
-	resExactIn, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-		return poolSim.CalcAmountIn(pool.CalcAmountInParams{
+	resExactIn, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+		return poolSim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{
 				Token:  token0.Hex(),
 				Amount: expectedToken0Amount,
@@ -579,21 +578,21 @@ func TestOraclePool(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tokenAmountIn.Amount, resExactIn.TokenAmountIn.Amount)
 
-	cloned := poolSim.CloneState()
-	poolSim.UpdateBalance(pool.UpdateBalanceParams{
+	cloned := testutil.LegacySim{IPoolSim: poolSim.CloneState()}
+	poolSim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *resExactOut.TokenAmountOut,
 		Fee:            *resExactOut.Fee,
 		SwapInfo:       resExactOut.SwapInfo,
 	})
-	resExactOutAfterUpdate, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	resExactOutAfterUpdate, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: tokenAmountIn,
 		TokenOut:      token0.Hex(),
 	})
 	require.NoError(t, err)
 	assert.NotEqual(t, expectedToken0Amount, resExactOutAfterUpdate.TokenAmountOut.Amount)
 
-	resExactOutCloned, err := pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, token0.Hex(), nil)
+	resExactOutCloned, err := testutil.CalcAmountOutNative(cloned, tokenAmountIn, token0.Hex(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, expectedToken0Amount, resExactOutCloned.TokenAmountOut.Amount)
 }

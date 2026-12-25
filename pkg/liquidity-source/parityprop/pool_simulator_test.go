@@ -6,6 +6,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -58,7 +59,7 @@ func TestNewPoolSimulator_CalcAmountOut_MatchesOnChainSwap(t *testing.T) {
 		t.Fatalf("NewPoolSimulator: %v", err)
 	}
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: weth, Amount: big.NewInt(100000000000000000)},
 		TokenOut:      usdg,
 	})
@@ -88,7 +89,7 @@ func TestPoolSimulator_CalcAmountOut_Paused(t *testing.T) {
 		t.Fatalf("NewPoolSimulator: %v", err)
 	}
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: weth, Amount: big.NewInt(1e9)},
 		TokenOut:      usdg,
 	})
@@ -132,7 +133,7 @@ func TestPoolSimulator_CalcAmountOut_InvalidToken(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: big.NewInt(1e9)},
 				TokenOut:      tc.tokenOut,
 			})
@@ -149,28 +150,12 @@ func TestPoolSimulator_CalcAmountOut_ZeroAmountIn(t *testing.T) {
 		t.Fatalf("NewPoolSimulator: %v", err)
 	}
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: weth, Amount: big.NewInt(0)},
 		TokenOut:      usdg,
 	})
 	if err != ErrZeroAmount {
 		t.Fatalf("want ErrZeroAmount, got %v", err)
-	}
-}
-
-func TestPoolSimulator_CalcAmountOut_AmountInOverflow(t *testing.T) {
-	sim, err := NewPoolSimulator(livePool(t))
-	if err != nil {
-		t.Fatalf("NewPoolSimulator: %v", err)
-	}
-
-	tooLarge := new(big.Int).Lsh(big.NewInt(1), 256) // 2**256, one past uint256.Int's max
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: weth, Amount: tooLarge},
-		TokenOut:      usdg,
-	})
-	if err != ErrOverflow {
-		t.Fatalf("want ErrOverflow, got %v", err)
 	}
 }
 
@@ -183,7 +168,7 @@ func TestPoolSimulator_CalcAmountOut_StaleOracle_PropagatesFromMath(t *testing.T
 		t.Fatalf("NewPoolSimulator: %v", err)
 	}
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: weth, Amount: big.NewInt(100000000000000000)},
 		TokenOut:      usdg,
 	})
@@ -199,13 +184,13 @@ func TestPoolSimulator_CloneState_IsIndependent(t *testing.T) {
 	}
 
 	cloned := sim.CloneState().(*PoolSimulator)
-	cloned.Info.Reserves[0].SetInt64(999)
+	cloned.Info.Reserves[0].SetUint64(999)
 
-	if sim.Info.Reserves[0].Cmp(big.NewInt(999)) == 0 {
+	if sim.Info.Reserves[0].Uint64() == 999 {
 		t.Fatalf("mutating the clone's reserves mutated the original")
 	}
-	if sim.Info.Reserves[0].Cmp(big.NewInt(250000000000000000)) != 0 {
-		t.Fatalf("original reserve[0] changed unexpectedly: %s", sim.Info.Reserves[0])
+	if sim.Info.Reserves[0].ToBig().Cmp(big.NewInt(250000000000000000)) != 0 {
+		t.Fatalf("original reserve[0] changed unexpectedly: %s", &sim.Info.Reserves[0])
 	}
 }
 
@@ -228,15 +213,15 @@ func TestPoolSimulator_CalcAmountOut_RepeatedCallsAreDeterministic(t *testing.T)
 		t.Fatalf("NewPoolSimulator: %v", err)
 	}
 
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: weth, Amount: big.NewInt(100000000000000000)},
 		TokenOut:      usdg,
 	}
-	res1, err := sim.CalcAmountOut(params)
+	res1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(params)
 	if err != nil {
 		t.Fatalf("call 1: %v", err)
 	}
-	res2, err := sim.CalcAmountOut(params)
+	res2, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(params)
 	if err != nil {
 		t.Fatalf("call 2: %v", err)
 	}
@@ -244,8 +229,8 @@ func TestPoolSimulator_CalcAmountOut_RepeatedCallsAreDeterministic(t *testing.T)
 		t.Fatalf("non-deterministic: %s vs %s", res1.TokenAmountOut.Amount, res2.TokenAmountOut.Amount)
 	}
 	// CalcAmountOut must be pure -- confirms neither call mutated reserves.
-	if sim.Info.Reserves[baseIdx].Cmp(big.NewInt(250000000000000000)) != 0 {
-		t.Fatalf("CalcAmountOut mutated reserves: %s", sim.Info.Reserves[baseIdx])
+	if sim.Info.Reserves[baseIdx].ToBig().Cmp(big.NewInt(250000000000000000)) != 0 {
+		t.Fatalf("CalcAmountOut mutated reserves: %s", &sim.Info.Reserves[baseIdx])
 	}
 }
 
@@ -263,7 +248,7 @@ func TestPoolSimulator_UpdateBalance_UpdatesReservesAndBlockAccounting(t *testin
 	}
 
 	amountIn := big.NewInt(100000000000000000)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: weth, Amount: amountIn},
 		TokenOut:      usdg,
 	})
@@ -271,19 +256,19 @@ func TestPoolSimulator_UpdateBalance_UpdatesReservesAndBlockAccounting(t *testin
 		t.Fatalf("CalcAmountOut: %v", err)
 	}
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: weth, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
 	})
 
 	wantBase := new(big.Int).Add(big.NewInt(250000000000000000), amountIn)
-	if sim.Info.Reserves[baseIdx].Cmp(wantBase) != 0 {
-		t.Fatalf("base reserve = %s, want %s", sim.Info.Reserves[baseIdx], wantBase)
+	if sim.Info.Reserves[baseIdx].ToBig().Cmp(wantBase) != 0 {
+		t.Fatalf("base reserve = %s, want %s", &sim.Info.Reserves[baseIdx], wantBase)
 	}
 	wantQuote := new(big.Int).Sub(big.NewInt(500000000), res.TokenAmountOut.Amount)
-	if sim.Info.Reserves[quoteIdx].Cmp(wantQuote) != 0 {
-		t.Fatalf("quote reserve = %s, want %s", sim.Info.Reserves[quoteIdx], wantQuote)
+	if sim.Info.Reserves[quoteIdx].ToBig().Cmp(wantQuote) != 0 {
+		t.Fatalf("quote reserve = %s, want %s", &sim.Info.Reserves[quoteIdx], wantQuote)
 	}
 
 	swapInfo, ok := res.SwapInfo.(SwapInfo)
@@ -318,8 +303,8 @@ func TestPoolSimulator_UpdateBalance_AccumulatesBlockNotionalAcrossChainedSwaps(
 	}
 
 	amountIn := big.NewInt(100000000000000000)
-	swap := func() (*pool.CalcAmountOutResult, error) {
-		return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	swap := func() (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: amountIn},
 			TokenOut:      usdg,
 		})
@@ -329,7 +314,7 @@ func TestPoolSimulator_UpdateBalance_AccumulatesBlockNotionalAcrossChainedSwaps(
 	if err != nil {
 		t.Fatalf("swap 1: unexpected error: %v", err)
 	}
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: weth, Amount: amountIn},
 		TokenAmountOut: *res1.TokenAmountOut,
 		SwapInfo:       res1.SwapInfo,
@@ -357,7 +342,7 @@ func TestPoolSimulator_CloneState_UpdateBalance_DoesNotMutateOriginal(t *testing
 	}
 
 	amountIn := big.NewInt(100000000000000000)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: weth, Amount: amountIn},
 		TokenOut:      usdg,
 	})
@@ -366,17 +351,17 @@ func TestPoolSimulator_CloneState_UpdateBalance_DoesNotMutateOriginal(t *testing
 	}
 
 	cloned := sim.CloneState().(*PoolSimulator)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: weth, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
 	})
 
-	if sim.Info.Reserves[baseIdx].Cmp(big.NewInt(250000000000000000)) != 0 {
-		t.Fatalf("original base reserve mutated by clone's UpdateBalance: %s", sim.Info.Reserves[baseIdx])
+	if sim.Info.Reserves[baseIdx].ToBig().Cmp(big.NewInt(250000000000000000)) != 0 {
+		t.Fatalf("original base reserve mutated by clone's UpdateBalance: %s", &sim.Info.Reserves[baseIdx])
 	}
-	if sim.Info.Reserves[quoteIdx].Cmp(big.NewInt(500000000)) != 0 {
-		t.Fatalf("original quote reserve mutated by clone's UpdateBalance: %s", sim.Info.Reserves[quoteIdx])
+	if sim.Info.Reserves[quoteIdx].ToBig().Cmp(big.NewInt(500000000)) != 0 {
+		t.Fatalf("original quote reserve mutated by clone's UpdateBalance: %s", &sim.Info.Reserves[quoteIdx])
 	}
 	if sim.extra.LastSwapBlock != 0 {
 		t.Fatalf("original LastSwapBlock mutated by clone's UpdateBalance: %d", sim.extra.LastSwapBlock)
@@ -386,8 +371,8 @@ func TestPoolSimulator_CloneState_UpdateBalance_DoesNotMutateOriginal(t *testing
 	}
 
 	wantClonedBase := new(big.Int).Add(big.NewInt(250000000000000000), amountIn)
-	if cloned.Info.Reserves[baseIdx].Cmp(wantClonedBase) != 0 {
-		t.Fatalf("cloned base reserve = %s, want %s", cloned.Info.Reserves[baseIdx], wantClonedBase)
+	if cloned.Info.Reserves[baseIdx].ToBig().Cmp(wantClonedBase) != 0 {
+		t.Fatalf("cloned base reserve = %s, want %s", &cloned.Info.Reserves[baseIdx], wantClonedBase)
 	}
 }
 

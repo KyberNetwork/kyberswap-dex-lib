@@ -1,7 +1,6 @@
 package midas
 
 import (
-	"context"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -147,16 +146,16 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 
 	for _, tc := range testCases {
 		ts.T().Run(tc.pool, func(t *testing.T) {
-			cloned := ts.sims[tc.pool].CloneState()
+			cloned := testutil.LegacySim{IPoolSim: ts.sims[tc.pool]}.CloneState()
 
-			res, err := pool.DefaultCalcAmtOut(context.Background(), cloned, pool.TokenAmount{
+			res, err := testutil.CalcAmountOutNative(cloned, pool.TokenAmount{
 				Token:  tc.tokenIn,
 				Amount: bignum.NewBig(tc.amountIn),
 			}, tc.tokenOut, nil)
 			if tc.expectedError == nil {
 				require.NotNil(t, res)
 				require.Equal(t, tc.expectedAmountOut, res.TokenAmountOut.Amount.String())
-				cloned.UpdateBalance(pool.UpdateBalanceParams{
+				cloned.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  tc.tokenIn,
 						Amount: bignum.NewBig(tc.amountIn),
@@ -186,7 +185,7 @@ func TestCalcAmountOutShouldNotPanic(t *testing.T) {
 	sim, err := NewPoolSimulator(entity)
 	assert.NoError(t, err)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x2fe058ccf29f123f9dd2aec0418aa66a877d8e50",
 			Amount: bignum.NewBig("4859754219688795000000"),
@@ -226,20 +225,20 @@ func (ts *PoolSimulatorTestSuite) TestCloneStateIsolatesSwaps() {
 			if orig.isDv {
 				tokenIn, tokenOut = tokenOut, tokenIn
 			}
-			params := pool.CalcAmountOutParams{
+			params := testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignum.NewBig(amounts[name])},
 				TokenOut:      tokenOut,
 			}
-			_, err = testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			_, err = testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				cloned := orig.CloneState()
 				res, err := testutil.QuoteOut(cloned, params)
 				if err != nil {
 					return nil, err
 				}
-				cloned.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 				assert.NotEqual(t, fresh, cloned, "the swap must move the clone")
-				return orig.CalcAmountOut(params)
+				return testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(params)
 			})
 			require.NoError(t, err)
 			require.Equal(t, fresh, orig, "a swap on a clone moved the original")

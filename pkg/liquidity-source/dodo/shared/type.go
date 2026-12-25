@@ -1,8 +1,6 @@
 package shared
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/libv2"
@@ -11,7 +9,7 @@ import (
 
 type (
 	Metadata struct {
-		LastCreatedAtTimestamp *big.Int `json:"lastCreatedAtTimestamp"`
+		LastCreatedAtTimestamp uint64 `json:"lastCreatedAtTimestamp"`
 	}
 
 	Token struct {
@@ -48,8 +46,8 @@ type (
 // V1 pool
 type (
 	V1TargetReserve struct {
-		BaseTarget  *big.Int `json:"baseTarget"`
-		QuoteTarget *big.Int `json:"quoteTarget"`
+		BaseTarget  *uint256.Int `json:"baseTarget"`
+		QuoteTarget *uint256.Int `json:"quoteTarget"`
 	}
 
 	V1Extra struct {
@@ -72,18 +70,18 @@ type (
 // V2 pool
 type (
 	V2PMMState struct {
-		I  *big.Int `json:"i"`
-		K  *big.Int `json:"K"`
-		B  *big.Int `json:"B"`
-		Q  *big.Int `json:"Q"`
-		B0 *big.Int `json:"B0"`
-		Q0 *big.Int `json:"Q0"`
-		R  *big.Int `json:"R"`
+		I  *uint256.Int `json:"i"`
+		K  *uint256.Int `json:"K"`
+		B  *uint256.Int `json:"B"`
+		Q  *uint256.Int `json:"Q"`
+		B0 *uint256.Int `json:"B0"`
+		Q0 *uint256.Int `json:"Q0"`
+		R  *uint256.Int `json:"R"`
 	}
 
 	V2FeeRate struct {
-		MtFeeRate *big.Int `json:"mtFeeRate"`
-		LpFeeRate *big.Int `json:"lpFeeRate"`
+		MtFeeRate *uint256.Int `json:"mtFeeRate"`
+		LpFeeRate *uint256.Int `json:"lpFeeRate"`
 	}
 
 	V2Extra struct {
@@ -118,7 +116,7 @@ type (
 		SellQuote int64
 	}
 
-	// V2SwapInfo is what a DODO V2 sellBase/sellQuote quote leaves for UpdateBalance besides the amounts.
+	// V2SwapInfo is what a DODO V2 sellBase/sellQuote quote leaves for UpdateState besides the amounts.
 	V2SwapInfo struct {
 		// PayAmount is the amount the contract swaps: balance - reserve, i.e. the user's amount plus the
 		// unsynced surplus of the token sold.

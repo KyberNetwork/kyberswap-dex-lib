@@ -2,7 +2,6 @@ package cl
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -27,6 +26,7 @@ type PoolSimulator struct {
 	staticExtra StaticExtra
 	hook        Hook
 	chainID     valueobject.ChainID
+	swapFee     uint64
 }
 
 var _ = pool.RegisterFactory1(DexType, NewPoolSimulator)
@@ -59,12 +59,15 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 	// it -- always operates in each currency's real on-chain decimals. entityPool.Reserves
 	// stores a native-flagged index at the wrapped-native address's decimals instead (only
 	// differs from native's own decimals on Arc); convert it back before building the v3
-	// simulator, matching the Unwrap/WrapNativeAmount pair CalcAmountOut applies below.
+	// simulator, matching the Unwrap/WrapNativeAmount pair CalcAmtOut applies below.
 	entityPool.Reserves = slices.Clone(entityPool.Reserves)
 	for i, isNative := range staticExtra.IsNative {
-		if isNative && i < len(entityPool.Reserves) {
-			if amount, ok := new(big.Int).SetString(entityPool.Reserves[i], 10); ok {
-				entityPool.Reserves[i] = valueobject.UnwrapNativeAmount(chainID, amount).String()
+		if isNative && i < len(entityPool.Reserves) && chainID == valueobject.ChainIDArc {
+			if amount, err := uint256.FromDecimal(entityPool.Reserves[i]); err == nil {
+				if _, overflow := amount.MulOverflow(amount, arcNativeScale); overflow {
+					return nil, uniswapv3.ErrOverflow
+				}
+				entityPool.Reserves[i] = amount.Dec()
 			}
 		}
 	}
@@ -81,10 +84,11 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		staticExtra:   staticExtra,
 		hook:          hook,
 		chainID:       chainID,
+		swapFee:       uint64(entityPool.SwapFee),
 	}, nil
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. It shadows the embedded v3 CalcAmtOut, which would skip
+// CalcAmtOut is CalcAmtOut with uint256 amounts. It shadows the embedded v3 CalcAmtOut, which would skip
 // this pool's hook logic.
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	originalTokenIn, originalTokenOut := params.TokenAmountIn.Token, params.TokenOut
@@ -394,7 +398,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	// p.PoolSimulator tracks reserves at each currency's real on-chain decimals (see
 	// NewPoolSimulator); TokenAmountIn/Out here are in the wrapped-native address's decimals
 	// for a native-flagged leg, so rescale before applying, mirroring the Unwrap/WrapNativeAmount
-	// pair CalcAmountOut applies around the same v3 math.
+	// pair CalcAmtOut applies around the same v3 math.
 	if idx := p.GetTokenIndex(params.TokenAmountIn.Token); idx >= 0 && p.staticExtra.IsNative[idx] {
 		p.unwrapNativeU256(&params.TokenAmountIn.Amount)
 	}
@@ -439,7 +443,7 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		HookAddress: p.staticExtra.HooksAddress,
 		HookData:    []byte{},
 		PriceLimit:  p.GetSqrtPriceLimit(tokenIn == p.GetTokens()[0]),
-		SwapFee:     p.Info.SwapFee.Uint64(),
+		SwapFee:     p.swapFee,
 
 		TicksBasedStateBlock: p.StateBlockMeta(),
 	}

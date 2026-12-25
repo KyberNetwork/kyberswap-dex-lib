@@ -11,8 +11,10 @@ import (
 	"sync"
 	"testing"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
@@ -114,16 +116,12 @@ func (c *fakeChain) reply(data []byte) (bool, []byte, error) {
 func (c *fakeChain) packTimepoint(idx uint16) ([]byte, error) {
 	ts := c.slots[idx]
 	// a distinct tick per timestamp makes any mix-up between cycles visible in the result
-	tp := TimepointRPC{Initialized: ts != 0, BlockTimestamp: ts, TickCumulative: big.NewInt(int64(ts)),
-		VolatilityCumulative: big.NewInt(int64(ts) + 1), Tick: big.NewInt(int64(ts % 100)),
-		AverageTick: big.NewInt(int64(ts % 100))}
+	tp := Timepoint{Initialized: ts != 0, BlockTimestamp: ts, TickCumulative: int64(ts),
+		VolatilityCumulative: uint256.NewInt(uint64(ts) + 1), Tick: int32(ts % 100), AverageTick: int32(ts % 100)}
 	if o, ok := c.override[idx]; ok {
-		tp = TimepointRPC{Initialized: o.Initialized, BlockTimestamp: o.BlockTimestamp,
-			TickCumulative: big.NewInt(o.TickCumulative), VolatilityCumulative: o.VolatilityCumulative.ToBig(),
-			Tick: big.NewInt(int64(o.Tick)), AverageTick: big.NewInt(int64(o.AverageTick)),
-			WindowStartIndex: o.WindowStartIndex}
+		tp = o
 	}
-	return basePluginV2ABI.Methods[votalityOraclePluginTimepointsMethod].Outputs.Pack(tp.Initialized,
+	return ethrpcabi.PackArgs(basePluginV2ABI.Methods[votalityOraclePluginTimepointsMethod].Outputs, tp.Initialized,
 		tp.BlockTimestamp, tp.TickCumulative, tp.VolatilityCumulative, tp.Tick, tp.AverageTick, tp.WindowStartIndex)
 }
 
@@ -257,7 +255,7 @@ func TestGetTimepoints_StaleCacheOverquote(t *testing.T) {
 		ep := ep
 		ep.Extra = string(lo.Must(json.Marshal(extra)))
 		sim := lo.Must(NewPoolSimulator(ep))
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[1].Address,
 				Amount: new(big.Int).Mul(big.NewInt(10000), bignumber.TenPowInt(18))},
 			TokenOut: ep.Tokens[0].Address,

@@ -2,9 +2,10 @@ package v2
 
 import (
 	"context"
-	"math/big"
 	"slices"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -101,7 +102,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 }
 
 func (u *PoolsListUpdater) getPoolsLength(ctx context.Context) (int, error) {
-	var length *big.Int
+	var length *uint256.Int
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
 		ABI:    registryABI,
@@ -113,7 +114,7 @@ func (u *PoolsListUpdater) getPoolsLength(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	return int(length.Int64()), nil
+	return int(length.Uint64()), nil
 }
 
 func (u *PoolsListUpdater) listPoolAddresses(ctx context.Context, offset, count int) ([]common.Address, error) {
@@ -123,7 +124,7 @@ func (u *PoolsListUpdater) listPoolAddresses(ctx context.Context, offset, count 
 		ABI:    registryABI,
 		Target: u.config.FactoryAddress,
 		Method: shared.FactoryMethodPoolsSlice,
-		Params: []any{big.NewInt(int64(offset)), big.NewInt(int64(offset + count))},
+		Params: []any{uint256.NewInt(uint64(offset)), uint256.NewInt(uint64(offset + count))},
 	}, []any{&poolAddresses})
 
 	if _, err := req.Call(); err != nil {

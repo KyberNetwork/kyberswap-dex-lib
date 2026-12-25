@@ -33,7 +33,7 @@ func (fp FeePolicy) CalculateFee(amount *uint256.Int, reverseRounding bool) *int
 	r := fp.Rate()
 
 	positive := r > 0
-	absRate := uint256.NewInt(uint64(r))
+	absRate := uint256.NewInt(uint64(max(r, -r)))
 
 	absFee := new(uint256.Int)
 	u256.MulDivRounding(absFee, amount, absRate, ratePrecision, lo.Ternary(reverseRounding, !positive, positive))
@@ -43,17 +43,14 @@ func (fp FeePolicy) CalculateFee(amount *uint256.Int, reverseRounding bool) *int
 
 func (fp FeePolicy) CalculateOriginalAmount(amount *uint256.Int, reverseFee bool) *uint256.Int {
 	r := fp.Rate()
+	positive := r > 0 // the contract rounds by the rate's own sign, not reverseFee
 	if reverseFee {
 		r = -r
 	}
 
-	var divider uint256.Int
-	if r <= 0 {
-		divider.Sub(ratePrecision, uint256.NewInt(uint64(r)))
-	} else {
-		divider.Add(ratePrecision, uint256.NewInt(uint64(r)))
-	}
+	// ratePrecision + r is positive for any rate within 50%
+	divider := uint256.NewInt(uint64(1_000_000 + int64(r)))
 
 	originalAmount := new(uint256.Int)
-	return u256.MulDivRounding(originalAmount, amount, ratePrecision, &divider, reverseFee)
+	return u256.MulDivRounding(originalAmount, amount, ratePrecision, divider, positive)
 }

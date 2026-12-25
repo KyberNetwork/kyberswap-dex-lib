@@ -275,7 +275,7 @@ func computeLeftSqrt(pseudoIn, priceIn, priceOut, reserveOut *uint256.Int) *uint
 	} else {
 		a.Sub(&b, &a)
 	}
-	return a.Mul(&a, &a)
+	return a.Mul(&a, &a) // can wrap, only downwards: raises the raw amountOut, which the inverse still bounds
 }
 
 // computeRightSqrt = (priceIn*priceOut*kappa/Q128) * (reserveOut*pseudoIn*2/Q64)
@@ -309,11 +309,14 @@ func getAmountOutWithoutCutoff(
 	if kappa.Eq(q64x2) {
 		// Uniswap-V2-like: mulDiv(reserveOut*pseudoIn, priceIn, priceOut*reserveOut + pseudoIn*priceIn)
 		var num, denom, tmp uint256.Int
-		num.Mul(parsedReserveOut, pseudoIn)
 		tmp.Mul(priceOut, parsedReserveOut)
 		denom.Mul(pseudoIn, priceIn)
 		denom.Add(&tmp, &denom)
-		_ = v3Utils.MulDivV2(&num, priceIn, &denom, &amountOut, nil)
+		if _, overflow := num.MulOverflow(parsedReserveOut, pseudoIn); overflow {
+			amountOut.Set(parsedReserveOut) // above the curve's value; calcAmountOut checks it against the inverse
+		} else {
+			_ = v3Utils.MulDivV2(&num, priceIn, &denom, &amountOut, nil)
+		}
 	} else {
 		leftNum := computeLeftNumerator(pseudoIn, priceIn, priceOut, parsedReserveOut)
 		leftSqrt := computeLeftSqrt(pseudoIn, priceIn, priceOut, parsedReserveOut)
@@ -380,7 +383,11 @@ func getAmountInWithoutCutoff(
 	//   BUY:  invariant values output (quote) at Q64 ($1)    → penalty is scaled*quoteOut only
 	var num uint256.Int
 	var penalty uint256.Int
-	big256.MulDivUp(&penalty, priceOut, penalty.Mul(&scaled, parsedAmountOut), q64)
+	// the pair's checked scaled*amountOut reverts for a deep enough draw, where this would wrap
+	if _, overflow := penalty.MulOverflow(&scaled, parsedAmountOut); overflow {
+		return nil, ErrInsufficientLiquidity
+	}
+	big256.MulDivUp(&penalty, priceOut, &penalty, q64)
 	num.Mul(priceOut, parsedAmountOut).Add(&num, &penalty)
 	pseudoIn := big256.DivUp(&num, priceIn)
 

@@ -3,9 +3,10 @@ package pools
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
-	"math/big"
+
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/holiman/uint256"
@@ -61,14 +62,16 @@ func parseSwappedEventIfMatching(data []byte, poolKey IPoolKey) (*swappedEvent, 
 }
 
 func parsePositionUpdatedEventIfMatching(data []byte, poolKey IPoolKey) (*positionUpdatedEvent, error) {
-	values, err := abis.PositionUpdatedEvent.Inputs.Unpack(data)
-	if err != nil {
-		return nil, fmt.Errorf("unpacking event data: %w", err)
+	var values struct {
+		Locker         common.Address
+		PoolId         [32]byte
+		PositionId     [32]byte
+		LiquidityDelta *int256.Int
+		BalanceUpdate  [32]byte
+		StateAfter     [32]byte
 	}
-
-	poolId, ok := values[1].([32]byte)
-	if !ok {
-		return nil, errors.New("failed to parse poolId")
+	if err := ethrpcabi.UnpackArgs(abis.PositionUpdatedEvent.Inputs, &values, data); err != nil {
+		return nil, fmt.Errorf("unpacking event data: %w", err)
 	}
 
 	expectedPoolId, err := poolKey.NumId()
@@ -76,26 +79,18 @@ func parsePositionUpdatedEventIfMatching(data []byte, poolKey IPoolKey) (*positi
 		return nil, fmt.Errorf("computing expected pool id: %w", err)
 	}
 
-	if !bytes.Equal(expectedPoolId, poolId[:]) {
+	if !bytes.Equal(expectedPoolId, values.PoolId[:]) {
 		return nil, nil
 	}
 
-	liquidityDelta, ok := values[3].(*big.Int)
-	if !ok {
-		return nil, errors.New("failed to parse liquidityDelta")
-	}
-
-	if liquidityDelta.Sign() == 0 {
+	if values.LiquidityDelta.IsZero() {
 		return nil, nil
 	}
 
-	params, ok := values[2].([32]byte)
-	if !ok {
-		return nil, errors.New("failed to parse positionId")
-	}
+	params := values.PositionId
 
 	return &positionUpdatedEvent{
-		liquidityDelta: int256.MustFromBig(liquidityDelta),
+		liquidityDelta: values.LiquidityDelta,
 		lower:          int32(binary.BigEndian.Uint32(params[24:28])),
 		upper:          int32(binary.BigEndian.Uint32(params[28:32])),
 	}, nil

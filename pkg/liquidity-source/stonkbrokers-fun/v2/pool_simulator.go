@@ -1,23 +1,20 @@
 package stonkbrokersfunv2
 
 import (
-	"math/big"
 	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator prices ONE (pad, launchId) Smart Launch V2 launch. Buy only
 // (quote -> project token) -- see constant.go's scope-decision comment and
 // ErrSellNotSupported for why sell is not implemented.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	staticExtra StaticExtra
 	extra       Extra
@@ -45,26 +42,24 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(s string, _ int) *big.Int { return bignum.NewBig(s) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:          sim,
 		staticExtra:  staticExtra,
 		extra:        extra,
 		loadedSupply: loadedSupply,
 	}, nil
 }
 
-// CalcAmountOut supports exactly one direction: token1 (quote) -> token0
+// CalcAmtOut supports exactly one direction: token1 (quote) -> token0
 // (project token). Every gate StonkSafeLaunchpadV2.buy()/_buy() would revert
 // on is checked here first, per AGENTS.md ("track every flag/check on the
 // swap path so the simulator can reject swaps that would revert on-chain").
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	indexOut := s.GetTokenIndex(params.TokenOut)
 	if indexIn != 1 || indexOut != 0 {
@@ -100,13 +95,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrEoaOnly
 	}
 
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn == nil {
-		return nil, ErrZeroTrade
-	}
+	amountIn := &params.TokenAmountIn.Amount
 
 	taxBps := CurrentTaxBps(now, s.staticExtra)
-	tokensOut, tax, newVQuote, newVToken, err := CalcBuyAmountOut(amountIn, s.extra.VQuote, s.extra.VToken, taxBps)
+	tokensOut, _, newVQuote, newVToken, err := CalcBuyAmountOut(amountIn, s.extra.VQuote, s.extra.VToken, taxBps)
 	if err != nil {
 		return nil, err
 	}
@@ -137,9 +129,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	mcap := McapUsd8FromReserves(newVQuote, newVToken, s.loadedSupply, quoteUsd8, s.staticExtra.QuoteDecimals)
 	graduates := mcap.Cmp(uint256.NewInt(s.staticExtra.GradMcapUsd8)) >= 0
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: tokensOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: tax.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *tokensOut},
 		Gas:            defaultGas,
 		SwapInfo: SwapInfo{
 			NewVQuote: newVQuote,
@@ -168,9 +159,9 @@ func (s *PoolSimulator) currentQuoteUsd8(now uint64) (uint64, error) {
 	return 0, ErrBadOracleAnswer
 }
 
-// UpdateBalance consumes the SwapInfo CalcAmountOut already computed --
+// UpdateState consumes the SwapInfo CalcAmtOut already computed --
 // never recomputes the swap (AGENTS.md).
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok || swapInfo.NewVQuote == nil || swapInfo.NewVToken == nil {
 		return
@@ -182,12 +173,12 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-// CloneState deep-copies every slice/pointer UpdateBalance writes in place
-// (AGENTS.md). VQuote/VToken are replaced wholesale by UpdateBalance
+// CloneState deep-copies every slice/pointer UpdateState writes in place
+// (AGENTS.md). VQuote/VToken are replaced wholesale by UpdateState
 // (pointer reassignment, not in-place mutation), but clone them anyway so a
 // clone and its source never alias the same *uint256.Int across a
-// subsequent UpdateBalance on either one.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+// subsequent UpdateState on either one.
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	if s.extra.VQuote != nil {
 		cloned.extra.VQuote = new(uint256.Int).Set(s.extra.VQuote)

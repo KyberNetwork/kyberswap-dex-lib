@@ -1,9 +1,9 @@
 package wasabiprop
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type Extra struct {
-	Samples [][][2]*big.Int `json:"samples"` // [tokenInIndex][]{amountIn, amountOut}
+	Samples [][][2]*uint256.Int `json:"samples"` // [tokenInIndex][]{amountIn, amountOut}
 }
 
 type StaticExtra struct {
@@ -16,6 +16,6 @@ type PoolMetaInfo struct {
 }
 
 type getReservesResult struct {
-	BaseTokenReserves  *big.Int `json:"baseTokenReserves"`
-	QuoteTokenReserves *big.Int `json:"quoteTokenReserves"`
+	BaseTokenReserves  *uint256.Int `json:"baseTokenReserves"`
+	QuoteTokenReserves *uint256.Int `json:"quoteTokenReserves"`
 }

@@ -13,6 +13,11 @@ type Meta struct {
 	BlockNumber      uint64 `json:"blockNumber"`
 }
 
+// SwapInfo carries the fee of a quote to UpdateState.
+type SwapInfo struct {
+	fee uint256.Int
+}
+
 type Gas struct {
 	SellBase  int64
 	SellQuote int64

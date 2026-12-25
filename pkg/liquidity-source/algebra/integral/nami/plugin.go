@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 )
 
 //go:embed abi.json
@@ -65,14 +66,14 @@ type namiFeeBounds struct {
 type namiAntiSniper struct {
 	FeeReceiver        common.Address
 	Period             uint32
-	StartingFee        *big.Int
+	StartingFee        uint32
 	DisabledPriorStart bool
 	EaseIn, EaseOut    uint16
 }
 
 type namiFeeOverride struct {
 	Fee0For1, Fee1For0 uint16
-	ExpiresAt          *big.Int
+	ExpiresAt          uint64
 }
 
 func Fetch(ctx context.Context, client *ethrpc.Client, plugin common.Address, block *big.Int, overrides map[common.Address]gethclient.OverrideAccount, now uint32) (*Config, error) {
@@ -89,7 +90,7 @@ func Fetch(ctx context.Context, client *ethrpc.Client, plugin common.Address, bl
 	var antiSniperOut struct{ Config namiAntiSniper }
 	var startTimestamp uint64
 	var mevxRouter common.Address
-	var minGasLeft, callGasBudget *big.Int
+	var minGasLeft, callGasBudget *uint256.Int
 	req := client.NewRequest().SetContext(ctx).SetBlockNumber(block).SetOverrides(overrides)
 	req.AddCall(&ethrpc.Call{ABI: namiPluginABI, Target: target, Method: "feeBounds"}, []any{&boundsOut})
 	req.AddCall(&ethrpc.Call{ABI: namiPluginABI, Target: target, Method: "feeOverride"}, []any{&overrideOut})
@@ -101,7 +102,7 @@ func Fetch(ctx context.Context, client *ethrpc.Client, plugin common.Address, bl
 		return nil, err
 	}
 	bounds, override := boundsOut.Bounds, overrideOut.OverrideState
-	if override.ExpiresAt == nil || minGasLeft == nil || callGasBudget == nil {
+	if minGasLeft == nil || callGasBudget == nil {
 		return nil, errors.New("failed to read Nami fee state")
 	}
 	var unsupported string
@@ -121,10 +122,7 @@ func Fetch(ctx context.Context, client *ethrpc.Client, plugin common.Address, bl
 	}
 	if resp.Result[0] {
 		antiSniper := antiSniperOut.Config
-		if antiSniper.StartingFee == nil {
-			return nil, errors.New("failed to decode Nami anti-sniper state")
-		}
-		if antiSniper.StartingFee.Sign() != 0 && (startTimestamp == 0 || uint64(now) < startTimestamp+uint64(antiSniper.Period)) {
+		if antiSniper.StartingFee != 0 && (startTimestamp == 0 || uint64(now) < startTimestamp+uint64(antiSniper.Period)) {
 			unsupported = "Nami anti-sniper launch window is active"
 		}
 	}
@@ -135,12 +133,12 @@ func Fetch(ctx context.Context, client *ethrpc.Client, plugin common.Address, bl
 	if unsupported == "" {
 		unsupported = mevxUnsupported
 	}
-	return &Config{Floor: bounds.Floor, Cap: bounds.Cap, Premium0For1: bounds.Premium0For1, Premium1For0: bounds.Premium1For0, DecayWindow: bounds.DecayWindow, MaxDiscountBps: bounds.MaxDiscountBps, Fee0For1: override.Fee0For1, Fee1For0: override.Fee1For0, ExpiresAt: override.ExpiresAt.Uint64(), MEVXGas: mevxGas, Unsupported: unsupported, MinGasLeft: minGasLeft.Uint64(), CallGasBudget: callGasBudget.Uint64()}, nil
+	return &Config{Floor: bounds.Floor, Cap: bounds.Cap, Premium0For1: bounds.Premium0For1, Premium1For0: bounds.Premium1For0, DecayWindow: bounds.DecayWindow, MaxDiscountBps: bounds.MaxDiscountBps, Fee0For1: override.Fee0For1, Fee1For0: override.Fee1For0, ExpiresAt: override.ExpiresAt, MEVXGas: mevxGas, Unsupported: unsupported, MinGasLeft: minGasLeft.Uint64(), CallGasBudget: callGasBudget.Uint64()}, nil
 }
 
 // mevxGasConfig returns the per-hop MEV-X hook gas for an enabled router, or an
 // unsupported reason when minGasLeft is too high to quote safely.
-func mevxGasConfig(enabled bool, minGasLeft, callGasBudget *big.Int) (gas uint64, unsupported string, err error) {
+func mevxGasConfig(enabled bool, minGasLeft, callGasBudget *uint256.Int) (gas uint64, unsupported string, err error) {
 	if !enabled {
 		return 0, "", nil
 	}

@@ -22,29 +22,30 @@ func TestCalcAmountOut(t *testing.T) {
 		out               string
 		expectedOutAmount string
 	}{
-		{"B", "100", "A", "40"},
-		{"A", "100000000000", "B", "243206804406"},
+		{"b", "100", "a", "40"},
+		{"a", "100000000000", "b", "243206804406"},
 	}
 
-	p, err := NewPoolSimulator(entity.Pool{
+	sim, err := NewPoolSimulator(entity.Pool{
 		Exchange:    "",
 		Type:        "",
 		SwapFee:     0.003, // from factory getFee https://ftmscan.com/address/0x472f3c3c9608fe0ae8d702f3f8a2d12c410c881a#readContract#F6
 		Reserves:    entity.PoolReserves{"257894248517799332584152", "629103671583531892529021"},
-		Tokens:      []*entity.PoolToken{{Address: "A", Decimals: 18}, {Address: "B", Decimals: 18}},
+		Tokens:      []*entity.PoolToken{{Address: "a", Decimals: 18}, {Address: "b", Decimals: 18}},
 		StaticExtra: "{\"stable\": false}",
 	})
 	require.Nil(t, err)
+	p := testutil.LegacySim{IPoolSim: sim}
 
-	assert.Equal(t, []string{"A"}, p.CanSwapTo("B"))
-	assert.Equal(t, []string{"B"}, p.CanSwapTo("A"))
+	assert.Equal(t, []string{"a"}, p.CanSwapTo("b"))
+	assert.Equal(t, []string{"b"}, p.CanSwapTo("a"))
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 
 			amountIn := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: amountIn,
 					TokenOut:      tc.out,
 				})

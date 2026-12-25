@@ -1,7 +1,6 @@
 package erc4626
 
 import (
-	"context"
 	"encoding/hex"
 	"math/big"
 	"testing"
@@ -58,23 +57,22 @@ func TestCalcAmountOut(t *testing.T) {
 		},
 	}
 
-	poolSim := poolSim.CloneState()
+	poolSim := testutil.LegacySim{IPoolSim: poolSim}.CloneState()
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tokenAmountIn := pool.TokenAmount{
 				Token:  tokens[tc.tokenInIdx].Address,
 				Amount: tc.amountIn,
 			}
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return pool.DefaultCalcAmtOut(context.Background(), poolSim, tokenAmountIn, tokens[tc.tokenOutIdx].Address, nil)
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokens[tc.tokenOutIdx].Address, nil)
 			})
 			tc.expectedError(t, err)
 			if err == nil {
 				assert.Equal(t, tc.expectedAmountOut, result.TokenAmountOut.Amount)
-				poolSim.UpdateBalance(pool.UpdateBalanceParams{
+				poolSim.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  tokenAmountIn,
 					TokenAmountOut: *result.TokenAmountOut,
-					Fee:            *result.Fee,
 					SwapInfo:       result.SwapInfo,
 				})
 			}
@@ -84,7 +82,7 @@ func TestCalcAmountOut(t *testing.T) {
 
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, poolSim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim})
 }
 
 // evaUSDT (0x501ebf66...) reverts deposits below minAmount() (2000 USDT); quoting them would make routes fail.
@@ -95,16 +93,16 @@ func TestMinDeposit(t *testing.T) {
 	sim := lo.Must(NewPoolSimulator(p))
 	share, usdt := p.Tokens[0].Address, p.Tokens[1].Address
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: big.NewInt(1999999999)}, TokenOut: share})
 	assert.ErrorIs(t, err, ErrERC4626DepositLessThanMin)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: big.NewInt(2000000000)}, TokenOut: share})
 	assert.NoError(t, err)
 	assert.Equal(t, big.NewInt(2000000000), res.TokenAmountOut.Amount)
 
-	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: share, Amount: big.NewInt(1000000000)}, TokenIn: usdt})
 	assert.ErrorIs(t, err, ErrERC4626DepositLessThanMin)
 }

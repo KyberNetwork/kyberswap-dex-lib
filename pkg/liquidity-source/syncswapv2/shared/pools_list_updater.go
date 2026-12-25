@@ -2,12 +2,12 @@ package syncswapv2shared
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/syncswapv2"
@@ -34,14 +34,14 @@ func (d *PoolsListUpdater) GetPools(ctx context.Context, metadataBytes []byte, p
 	}
 
 	calls := d.EthrpcClient.NewRequest().SetContext(ctx)
-	lengthBI := make([]*big.Int, len(d.Config.MasterAddress))
+	lengths := make([]uint256.Int, len(d.Config.MasterAddress))
 	for i, masterAddress := range d.Config.MasterAddress {
 		calls.AddCall(&ethrpc.Call{
 			ABI:    masterABI,
 			Target: masterAddress,
 			Method: poolMasterMethodPoolsLength,
 			Params: nil,
-		}, []any{&lengthBI[i]})
+		}, []any{&lengths[i]})
 	}
 	if _, err := calls.Aggregate(); err != nil {
 		logger.WithFields(logger.Fields{
@@ -54,7 +54,7 @@ func (d *PoolsListUpdater) GetPools(ctx context.Context, metadataBytes []byte, p
 	batchSizes := make([]int, len(d.Config.MasterAddress))
 	newPools := false
 	for i, masterAddress := range d.Config.MasterAddress {
-		totalNumberOfPools := int(lengthBI[i].Int64())
+		totalNumberOfPools := int(lengths[i].Uint64())
 		currentOffset := metadata.Offset[masterAddress]
 		if currentOffset >= totalNumberOfPools {
 			continue
@@ -88,7 +88,7 @@ func (d *PoolsListUpdater) GetPools(ctx context.Context, metadataBytes []byte, p
 				ABI:    masterABI,
 				Target: d.Config.MasterAddress[i],
 				Method: poolMasterMethodPools,
-				Params: []any{big.NewInt(int64(metadata.Offset[d.Config.MasterAddress[i]] + j))},
+				Params: []any{uint256.NewInt(uint64(metadata.Offset[d.Config.MasterAddress[i]] + j))},
 			}, []any{&poolAddresses[k]})
 			masterAddresses[k] = d.Config.MasterAddress[i]
 			k++

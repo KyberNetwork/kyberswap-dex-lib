@@ -1,8 +1,6 @@
 package composablestable
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v2/math"
@@ -10,7 +8,7 @@ import (
 )
 
 type regularSimulator struct {
-	poolpkg.Pool
+	poolpkg.Sim
 
 	bptIndex          int
 	scalingFactors    []*uint256.Int
@@ -109,7 +107,7 @@ func (s *regularSimulator) _swapGivenOut(
 		Amount: *feeAmount,
 	}
 
-	return amountIn, &fee, &SwapInfo{}, nil
+	return amountInAfterFee, &fee, &SwapInfo{}, nil
 }
 
 // https://etherscan.io/address/0x2ba7aa2213fa2c909cd9e46fed5a0059542b36b0#code#F1#L229
@@ -184,11 +182,12 @@ func (s *regularSimulator) _onRegularSwap(
 func (s *regularSimulator) updateState(params poolpkg.UpdateStateParams) {
 	for idx, token := range s.Info.Tokens {
 		if token == params.TokenAmountIn.Token {
-			s.Info.Reserves[idx] = new(big.Int).Add(s.Info.Reserves[idx], params.TokenAmountIn.Amount.ToBig())
+			s.Info.Reserves[idx].Add(&s.Info.Reserves[idx], &params.TokenAmountIn.Amount)
 		}
 
 		if token == params.TokenAmountOut.Token {
-			s.Info.Reserves[idx] = new(big.Int).Sub(s.Info.Reserves[idx], params.TokenAmountOut.Amount.ToBig())
+			// a BPT minted past its listed reserve wraps below zero; GetReserves reports it as 0
+			s.Info.Reserves[idx].Sub(&s.Info.Reserves[idx], &params.TokenAmountOut.Amount)
 		}
 	}
 }

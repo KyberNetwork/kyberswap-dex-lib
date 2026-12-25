@@ -2,20 +2,19 @@ package integral
 
 import (
 	"context"
-	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -62,8 +61,8 @@ func (u *PoolTracker) getNewPoolState(
 	var (
 		poolState PoolState
 
-		token0LimitMaxMultiplier *big.Int
-		token1LimitMaxMultiplier *big.Int
+		token0LimitMaxMultiplier *uint256.Int
+		token1LimitMaxMultiplier *uint256.Int
 
 		token0 = common.HexToAddress(p.Tokens[0].Address)
 		token1 = common.HexToAddress(p.Tokens[1].Address)
@@ -155,13 +154,13 @@ func (u *PoolTracker) getNewPoolState(
 	extra := Extra{
 		RelayerAddress:           u.config.RelayerAddress,
 		IsEnabled:                isPairEnabled,
-		SwapFee:                  number.SetFromBig(poolState.Fee),
-		Price:                    number.SetFromBig(pairInfo.Price),
-		InvertedPrice:            number.SetFromBig(invertedPairInfo.Price),
-		Token0LimitMin:           number.SetFromBig(poolState.LimitMin0),
-		Token1LimitMin:           number.SetFromBig(poolState.LimitMin1),
-		Token0LimitMaxMultiplier: number.SetFromBig(token0LimitMaxMultiplier),
-		Token1LimitMaxMultiplier: number.SetFromBig(token1LimitMaxMultiplier),
+		SwapFee:                  poolState.Fee,
+		Price:                    pairInfo.Price,
+		InvertedPrice:            invertedPairInfo.Price,
+		Token0LimitMin:           poolState.LimitMin0,
+		Token1LimitMin:           poolState.LimitMin1,
+		Token0LimitMaxMultiplier: token0LimitMaxMultiplier,
+		Token1LimitMaxMultiplier: token1LimitMaxMultiplier,
 	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
@@ -171,12 +170,8 @@ func (u *PoolTracker) getNewPoolState(
 
 	if poolState.LimitMax0 != nil && poolState.LimitMax1 != nil {
 		p.Reserves = []string{
-			poolState.LimitMax0.
-				Mul(poolState.LimitMax0, token0LimitMaxMultiplier).
-				Div(poolState.LimitMax0, bignumber.BONE).String(),
-			poolState.LimitMax1.
-				Mul(poolState.LimitMax1, token1LimitMaxMultiplier).
-				Div(poolState.LimitMax1, bignumber.BONE).String(),
+			big256.MulDivDown(new(uint256.Int), poolState.LimitMax0, token0LimitMaxMultiplier, big256.BONE).Dec(),
+			big256.MulDivDown(new(uint256.Int), poolState.LimitMax1, token1LimitMaxMultiplier, big256.BONE).Dec(),
 		}
 	} else {
 		p.Reserves = []string{"0", "0"}
@@ -185,7 +180,7 @@ func (u *PoolTracker) getNewPoolState(
 	p.Timestamp = time.Now().Unix()
 	p.Extra = string(extraBytes)
 
-	fee, _ := poolState.Fee.Float64()
+	fee := poolState.Fee.Float64()
 	p.SwapFee = fee / precision.Float64()
 
 	logger.Infof("%s: Pool state updated successfully (address: %s)", u.config.DexID, p.Address)

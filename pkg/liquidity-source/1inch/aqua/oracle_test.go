@@ -467,7 +467,7 @@ func TestSettlementVectors(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, r.AmountOut, res.TokenAmountOut.Amount.String(), "amountOut")
 			require.Equal(t, r.FeePaid, res.Fee.Amount.String(), "fee collected")
-			sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[c.In], Amount: c.Amount.ToBig()},
+			sim.UpdateBalance(updateParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[c.In], Amount: c.Amount.ToBig()},
 				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 			require.Equal(t, r.RawAfter[0], sim.State.Raw[0].Dec(), "raw balance of token0 after the swap")
 			require.Equal(t, r.RawAfter[1], sim.State.Raw[1].Dec(), "raw balance of token1 after the swap")

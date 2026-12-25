@@ -41,9 +41,9 @@ func newInvUSD(t *testing.T) *PoolSimulator {
 	return sim
 }
 
-func calc(sim *PoolSimulator, in, out, amt string) (*pool.CalcAmountOutResult, error) {
+func calc(sim *PoolSimulator, in, out, amt string) (*testutil.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amt, 10)
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: a}, TokenOut: out})
 }
 
@@ -95,20 +95,20 @@ func TestUpdateBalance(t *testing.T) {
 
 	res, err := calc(sim, invCoin, usds, "5000000000000000000000")
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 	assert.True(t, sim.FreePsmAssets.Lt(free0), "sell drains PSM assets")
 	assert.True(t, cloned.FreePsmAssets.Eq(free0), "clone is untouched")
 
 	res, err = calc(sim, usds, invCoin, "5000000000000000000000")
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 	// Sell debits the pre-rounding 5000e18, buy credits the vault-rounded 4999...999.
 	assert.Equal(t, free0.Sub(free0, uint256.NewInt(1)).Dec(), sim.FreePsmAssets.Dec())
 }
 
 func TestCalcAmountIn(t *testing.T) {
 	for name, sim := range map[string]func(*testing.T) *PoolSimulator{"susds": newInvUSD, "spark": newGoldUSD} {
-		t.Run(name, func(t *testing.T) { testutil.TestCalcAmountIn(t, sim(t)) })
+		t.Run(name, func(t *testing.T) { testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim(t)}) })
 	}
 }
 
@@ -116,14 +116,14 @@ func TestCalcAmountIn(t *testing.T) {
 func TestCalcAmountInPartialFill(t *testing.T) {
 	sim := newInvUSD(t)
 	want, _ := new(big.Int).SetString("1000000000000000000000000", 10)
-	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: usds, Amount: want}, TokenIn: invCoin})
 	require.NoError(t, err)
 	assert.Equal(t, sim.FreePsmAssets.Dec(), res.TokenAmountIn.Amount.String())
 	assert.Positive(t, res.RemainingTokenAmountOut.Amount.Sign())
 
 	sim.Deadline = forkNow
-	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: invCoin, Amount: want}, TokenIn: usds})
 	assert.ErrorIs(t, err, ErrDeadlinePassed, "the rejection reason survives the search")
 }
@@ -253,7 +253,7 @@ func TestSparkUpdateBalance(t *testing.T) {
 	dai0, pocket0 := sim.PsmDai.Clone(), sim.PsmPocket.Clone()
 	res, err := calc(sim, usdcAddr, goldCoin, "1000000000")
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 	assert.Equal(t, new(uint256.Int).Sub(dai0, u256.TenPow(21)).Dec(), sim.PsmDai.Dec())
 	assert.Equal(t, new(uint256.Int).Add(pocket0, uint256.NewInt(1_000_000_000)).Dec(), sim.PsmPocket.Dec())
 }

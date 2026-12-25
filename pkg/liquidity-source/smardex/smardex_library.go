@@ -65,9 +65,12 @@ func getAmountOut(param GetAmountParameters) (*GetAmountResult, error) {
 	feesTotalReversed.Sub(param.feesBase, param.feesLP).Sub(feesTotalReversed, param.feesPool)
 
 	amountInWithFees := new(uint256.Int)
-	amountInWithFees.Mul(param.amount, feesTotalReversed).Div(amountInWithFees, param.feesBase)
+	if _, overflow := amountInWithFees.MulOverflow(param.amount, feesTotalReversed); overflow {
+		return nil, ErrOverflow
+	}
+	amountInWithFees.Div(amountInWithFees, param.feesBase)
 
-	firstAmountIn := computeFirstTradeQtyIn(
+	firstAmountIn, err := computeFirstTradeQtyIn(
 		GetAmountParameters{
 			amount:            amountInWithFees,
 			reserveIn:         param.reserveIn,
@@ -80,6 +83,9 @@ func getAmountOut(param GetAmountParameters) (*GetAmountResult, error) {
 			feesPool:          param.feesPool,
 			feesBase:          param.feesBase,
 		})
+	if err != nil {
+		return nil, err
+	}
 
 	// if there is 2 trade: 1st trade mustn't re-compute fictive reserves, 2nd should
 	if firstAmountIn.Eq(amountInWithFees) && ratioApproxEq(
@@ -99,7 +105,6 @@ func getAmountOut(param GetAmountParameters) (*GetAmountResult, error) {
 		newReserveOut        *uint256.Int
 		newFictiveReserveIn  *uint256.Int
 		newFictiveReserveOut *uint256.Int
-		err                  error
 	)
 
 	amountOut, newReserveIn, newReserveOut, newFictiveReserveIn, newFictiveReserveOut, err = applyKConstRuleOut(
@@ -203,7 +208,7 @@ func computeFictiveReserves(
 
 }
 
-func computeFirstTradeQtyIn(param GetAmountParameters) *uint256.Int {
+func computeFirstTradeQtyIn(param GetAmountParameters) (*uint256.Int, error) {
 	// default value
 	firstAmountIn := param.amount
 
@@ -228,14 +233,19 @@ func computeFirstTradeQtyIn(param GetAmountParameters) *uint256.Int {
 			Add(inSqrt, tmp)
 
 		// reverse sqrt check to only compute sqrt if really needed
-		tmp.Mul(param.amount, toDiv).Add(tmp, toSub).Mul(tmp, tmp)
+		_, of1 := tmp.MulOverflow(param.amount, toDiv)
+		_, of2 := tmp.AddOverflow(tmp, toSub)
+		_, of3 := tmp.MulOverflow(tmp, tmp)
+		if of1 || of2 || of3 {
+			return nil, ErrOverflow
+		}
 		if inSqrt.Lt(tmp) {
 			firstAmountIn = new(uint256.Int).Sqrt(inSqrt)
 			firstAmountIn.Sub(firstAmountIn, toSub).Div(firstAmountIn, toDiv)
 		}
 	}
 
-	return firstAmountIn
+	return firstAmountIn, nil
 }
 
 /**
@@ -253,9 +263,13 @@ func applyKConstRuleOut(param GetAmountParameters) (amountOut *uint256.Int, newR
 	fee := new(uint256.Int).Sub(param.feesBase, param.feesLP)
 	fee.Sub(fee, param.feesPool)
 
-	amountInWithFee := new(uint256.Int).Mul(param.amount, fee)
+	amountInWithFee, of1 := new(uint256.Int).MulOverflow(param.amount, fee)
 
-	numerator := new(uint256.Int).Mul(amountInWithFee, param.fictiveReserveOut)
+	numerator, of2 := new(uint256.Int).MulOverflow(amountInWithFee, param.fictiveReserveOut)
+	if of1 || of2 {
+		err = ErrOverflow
+		return
+	}
 
 	denominator := new(uint256.Int).Mul(param.fictiveReserveIn, param.feesBase)
 	denominator.Add(denominator, amountInWithFee)

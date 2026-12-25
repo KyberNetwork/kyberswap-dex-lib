@@ -9,6 +9,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -71,7 +72,7 @@ func TestTrackVaultWithoutOracle(t *testing.T) {
 		{token, weth, "1000000000000000", "1053813200227429"},
 	} {
 		amount, _ := new(big.Int).SetString(tc.amount, 10)
-		res, err := testutil.QuoteOut(sim.CloneState(), pool.CalcAmountOutParams{
+		res, err := testutil.QuoteOut(testutil.LegacySim{IPoolSim: sim.CloneState()}, testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: amount}, TokenOut: tc.out})
 		if err != nil {
 			t.Errorf("%s -> %s %s: %v", tc.in, tc.out, tc.amount, err)
@@ -86,14 +87,14 @@ func TestTrackVaultWithoutOracle(t *testing.T) {
 // method, and each getQuotes call's inAmount.
 type fakeExec struct {
 	methods []string
-	amounts []*big.Int
+	amounts []*uint256.Int
 }
 
 func (f *fakeExec) exec(req *ethrpc.Request, round int) (*big.Int, error) {
 	for _, c := range req.Calls {
 		f.methods = append(f.methods, c.Method)
 		if c.Method == shared.RouterMethodGetQuotes {
-			f.amounts = append(f.amounts, c.Params[0].(*big.Int))
+			f.amounts = append(f.amounts, c.Params[0].(*uint256.Int))
 		}
 		switch out := c.Output[0].(type) {
 		case *common.Address:

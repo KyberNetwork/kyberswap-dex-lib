@@ -1,8 +1,9 @@
 package efficientprop
 
 import (
-	"math/big"
 	mbits "math/bits"
+
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/holiman/uint256"
 )
@@ -111,7 +112,7 @@ func highLeft(h uint64, bid bool, filled uint64) uint64 {
 // highCut is PropAMMWords.hCut: whether side `bid` of the quote of high half `h` and maker time `ts` (ms) is held at
 // zero on board `b` because the side's last named fill (tag at bits 4-51) lies less than `sightMs` before `ts` and was
 // paid by a quote of a strictly larger exponent (payerExp at bits 247-250 > side exponent at bits 9-12 or 22-25).
-func highCut(h uint64, bid bool, b *big.Int, ts, sightMs uint64) bool {
+func highCut(h uint64, bid bool, b *uint256.Int, ts, sightMs uint64) bool {
 	tag := bits(b, 4, 48)
 	end, carry := mbits.Add64(tag, sightMs, 0)
 	if carry == 0 && ts >= end {
@@ -257,14 +258,14 @@ func (k *ladderBook) walk(rate func(d uint64) uint256.Int, D *uint256.Int) (x, n
 // edges are the inputs at which the walk leaves each level it reaches from the side's place, ascending, at most 17: at
 // each, the walk ends exactly on a level's end, and one unit of input more buys at the next level's price. No bound but
 // the side's total is read (the bucket's room and the pool's caps are the door's to answer). Sizes, never prices.
-func (k *ladderBook) edges(rate func(d uint64) uint256.Int, D *uint256.Int) []*big.Int {
+func (k *ladderBook) edges(rate func(d uint64) uint256.Int, D *uint256.Int) []*uint256.Int {
 	pos := k.cursor
 	if !pos.Lt(&k.total) {
 		return nil
 	}
 	end, rung := k.levelEnds()
 	var cum uint256.Int
-	var out []*big.Int
+	var out []*uint256.Int
 	d := k.c
 	for j := uint64(0); ; j++ {
 		if j == k.rungs {
@@ -283,7 +284,7 @@ func (k *ladderBook) edges(rate func(d uint64) uint256.Int, D *uint256.Int) []*b
 			need.SubUint64(&need, 1)
 			need.Div(&need, &q)
 			cum.Add(&cum, &need)
-			out = append(out, cum.ToBig())
+			out = append(out, cum.Clone())
 			pos.Set(&end)
 		}
 		if j == k.rungs {
@@ -300,16 +301,16 @@ func validStepPpm(s uint8) bool {
 	return s == 10 || s == 5 || s == 2 || s == 1
 }
 
-// tenTo is 10^e.
-func tenTo(e uint64) *big.Int {
-	return new(big.Int).Exp(big.NewInt(10), new(big.Int).SetUint64(e), nil)
+// tenTo is 10^e, read-only.
+func tenTo(e uint64) *uint256.Int {
+	return big256.TenPow(e)
 }
 
 // ladderHigh is the quote's high half a view holds (depth[0], 64 bits), with its word 1 empty and a step base the
 // front answers; false on any other view.
 func ladderHigh(v DoorView) (uint64, bool) {
 	if v.StepPpm == 0 || !validStepPpm(v.StepPpm) || v.PairWord == nil || v.Depth[0] == nil ||
-		v.Depth[0].BitLen() > 64 || v.Depth[1] == nil || v.Depth[1].Sign() != 0 {
+		v.Depth[0].BitLen() > 64 || v.Depth[1] == nil || !v.Depth[1].IsZero() {
 		return 0, false
 	}
 	return v.Depth[0].Uint64(), true
@@ -324,7 +325,7 @@ func ladderHigh(v DoorView) (uint64, bool) {
 // cut inside the grace, that side matches doorView's 0 and stays held while the healthy opposite side keeps quoting.
 // ok is false where the view holds no high half (ladderHigh), r was not read, or any of it disagrees: the decode is
 // then not the chain's, and the listing is not quoted.
-func ladderLefts(v DoorView, r rungRead, sightMs uint64) (left [2]*big.Int, ok bool) {
+func ladderLefts(v DoorView, r rungRead, sightMs uint64) (left [2]*uint256.Int, ok bool) {
 	h, isLadder := ladderHigh(v)
 	if !isLadder || !r.ok {
 		return left, false
@@ -338,17 +339,17 @@ func ladderLefts(v DoorView, r rungRead, sightMs uint64) (left [2]*big.Int, ok b
 		}
 		exp, expOK := boardExp(v.PairWord, !bid)
 		if !expOK || want == nil || r.board[side] == nil {
-			return [2]*big.Int{}, false
+			return [2]*uint256.Int{}, false
 		}
-		var l *big.Int
+		var l *uint256.Int
 		if highCut(h, bid, r.board[side], ts, sightMs) {
-			l = new(big.Int)
+			l = new(uint256.Int)
 		} else {
-			l = new(big.Int).SetUint64(highLeft(h, bid, bits(r.board[side], 52, 40)))
-			l.Mul(l, tenTo(uint64(exp)))
+			l = uint256.NewInt(highLeft(h, bid, bits(r.board[side], 52, 40)))
+			l.Mul(l, tenTo(uint64(exp))) // under 2^39 x 10^16
 		}
-		if l.Cmp(want) != 0 {
-			return [2]*big.Int{}, false
+		if !l.Eq(want) {
+			return [2]*uint256.Int{}, false
 		}
 		left[dir] = l
 	}
@@ -361,7 +362,7 @@ func ladderLefts(v DoorView, r rungRead, sightMs uint64) (left [2]*big.Int, ok b
 // the fill's own walk on a listing that reads no price (WORD or NONE); on one that reads a print the fence may hold the
 // first levels to its price, and a size then lies near its level's end, not on it. Sizes to ask the door at, never
 // prices: none where the view holds no high half, the side has nothing left, or the anchor is one the front refuses.
-func ladderEdges(v DoorView, dir int, r rungRead) []*big.Int {
+func ladderEdges(v DoorView, dir int, r rungRead) []*uint256.Int {
 	h, isLadder := ladderHigh(v)
 	if !isLadder || !r.ok || v.Word == nil {
 		return nil
@@ -383,12 +384,12 @@ func ladderEdges(v DoorView, dir int, r rungRead) []*big.Int {
 	if u > 63 {
 		return nil
 	}
-	anchor := new(big.Int).Mul(new(big.Int).SetUint64(bits(v.Word, 8, 64)), tenTo(u))
-	if anchor.Sign() == 0 || anchor.BitLen() > ladderPriceBits {
+	var anchor uint256.Int
+	_, overflow := anchor.MulOverflow(uint256.NewInt(bits(v.Word, 8, 64)), tenTo(u))
+	if overflow || anchor.IsZero() || anchor.BitLen() > ladderPriceBits {
 		return nil
 	}
-	a, _ := uint256.FromBig(anchor)
-	unit, _ := uint256.FromBig(tenTo(uint64(exp)))
+	a, unit := &anchor, tenTo(uint64(exp))
 	var k ladderBook
 	k.total.Mul(uint256.NewInt(t), unit)
 	k.cursor.Mul(uint256.NewInt(paid), unit)

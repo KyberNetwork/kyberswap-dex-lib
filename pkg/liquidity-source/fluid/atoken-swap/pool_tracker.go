@@ -2,7 +2,6 @@ package atokenswap
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -17,7 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -71,7 +70,7 @@ func (t *PoolTracker) getNewPoolState(
 	reserves := make(entity.PoolReserves, len(extra.OutputStates)+1)
 	reserves[0] = "0" // Input token reserve (not tracked)
 	for i, state := range extra.OutputStates {
-		reserves[i+1] = state.AvailableLiquidity.String()
+		reserves[i+1] = state.AvailableLiquidity.Dec()
 	}
 
 	p.Reserves = reserves
@@ -89,10 +88,10 @@ func (t *PoolTracker) getPoolState(
 ) (Extra, uint64, error) {
 	// Prepare variables for all output tokens
 	var paused bool
-	var premium, oraclePrecision *big.Int
-	rateVars := make([]*big.Int, len(p.Tokens)-1)
-	liquidityVars := make([]*big.Int, len(p.Tokens)-1)
-	maxSwapVars := make([]*big.Int, len(p.Tokens)-1)
+	var premium, oraclePrecision *uint256.Int
+	rateVars := make([]uint256.Int, len(p.Tokens)-1)
+	liquidityVars := make([]uint256.Int, len(p.Tokens)-1)
+	maxSwapVars := make([]uint256.Int, len(p.Tokens)-1)
 
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).AddCall(&ethrpc.Call{
 		ABI:    aTokenSwapABI,
@@ -115,10 +114,6 @@ func (t *PoolTracker) getPoolState(
 		rateFunc := "get" + shortSymbol + "Rate"
 		liquidityFunc := "available" + shortSymbol + "Liquidity"
 		maxSwapFunc := "maxSwapTo" + shortSymbol
-
-		rateVars[i] = new(big.Int)
-		liquidityVars[i] = new(big.Int)
-		maxSwapVars[i] = new(big.Int)
 
 		req = req.AddCall(&ethrpc.Call{
 			ABI:    aTokenSwapABI,
@@ -145,17 +140,20 @@ func (t *PoolTracker) getPoolState(
 	}
 
 	// Build output states - map all tokens (zero values for unsupported ones)
-	var tmp big.Int
+	if premium == nil || !premium.Lt(PremiumPrecision) || (oraclePrecision != nil && oraclePrecision.IsZero()) {
+		return Extra{}, 0, ErrInvalidPremium
+	}
+	var tmp uint256.Int
 	tmp.Sub(PremiumPrecision, premium)
-	outputStates := lo.Map(rateVars, func(rate *big.Int, i int) OutputTokenState {
-		rate = bignumber.MulDivDown(rate, rate, PremiumPrecision, &tmp)
+	outputStates := lo.Map(rateVars, func(rate uint256.Int, i int) OutputTokenState {
+		big256.MulDivDown(&rate, &rate, PremiumPrecision, &tmp)
 		if oraclePrecision != nil {
-			rate = bignumber.MulDivDown(rate, rate, bignumber.BONE, oraclePrecision)
+			big256.MulDivDown(&rate, &rate, big256.BONE, oraclePrecision)
 		}
 		return OutputTokenState{
-			RateWithPremium:    uint256.MustFromBig(rate),
-			AvailableLiquidity: uint256.MustFromBig(liquidityVars[i]),
-			MaxSwap:            uint256.MustFromBig(maxSwapVars[i]),
+			RateWithPremium:    &rate,
+			AvailableLiquidity: &liquidityVars[i],
+			MaxSwap:            &maxSwapVars[i],
 		}
 	})
 

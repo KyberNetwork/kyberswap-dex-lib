@@ -225,7 +225,7 @@ func TestStatefullCalcAmountOut(t *testing.T) {
 				tokenIn, tokenOut = tokenOut, tokenIn
 			}
 
-			got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(tc.amountIn)},
 				TokenOut:      tokenOut,
 			})
@@ -237,11 +237,11 @@ func TestStatefullCalcAmountOut(t *testing.T) {
 					tc.expectedAmountOut == got.TokenAmountOut.Amount.String(),
 					"expected: %s, got: %s", tc.expectedAmountOut, got.TokenAmountOut.Amount.String())
 
-				sim.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(tc.amountIn)},
 					TokenAmountOut: *got.TokenAmountOut,
 					SwapInfo:       got.SwapInfo,
-					SwapLimitBig:   nil,
+					SwapLimit:      nil,
 				})
 			}
 		})
@@ -916,7 +916,7 @@ func TestCalcAmountIn(t *testing.T) {
 				inIdx, outIdx = outIdx, inIdx
 			}
 
-			got, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: sim.GetTokens()[outIdx], Amount: bignumber.NewBig(tc.amountOut)},
 				TokenIn:        sim.GetTokens()[inIdx],
 			})
@@ -1686,7 +1686,7 @@ func TestCalcAmountOut(t *testing.T) {
 				inIdx, outIdx = outIdx, inIdx
 			}
 
-			got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: sim.GetTokens()[inIdx], Amount: bignumber.NewBig(tc.amountIn)},
 				TokenOut:      sim.GetTokens()[outIdx],
 			})
@@ -1717,11 +1717,33 @@ func TestCloneState(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, p, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xf939e0a03fb07f59a73314e73794be0e57ac1b4e",
 			Amount: new(big.Int).Mul(big.NewInt(1000), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)),
 		},
 		TokenOut: "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
 	}, nil)
+}
+
+// The same SwapInfo may be applied to several clones; each must book the same admin fee.
+func TestUpdateState_KeepsSwapInfo(t *testing.T) {
+	t.Parallel()
+	sim := &PoolSimulator{
+		Sim:                 pool.Sim{Info: pool.SimInfo{Tokens: []string{"borrowed", "collateral"}}},
+		borrowedPrecision:   uint256.NewInt(1),
+		collateralPrecision: uint256.NewInt(1e10),
+		AdminFeesX:          new(uint256.Int),
+		AdminFeesY:          new(uint256.Int),
+		BandsX:              map[int64]*uint256.Int{},
+		BandsY:              map[int64]*uint256.Int{},
+	}
+	out := &DetailedTrade{AdminFee: *uint256.NewInt(5e10), TicksIn: []uint256.Int{{}}}
+	params := pool.UpdateStateParams{TokenAmountIn: pool.TokenAmt{Token: "collateral"}, SwapInfo: out}
+
+	for range 2 {
+		clone := sim.CloneState().(*PoolSimulator)
+		clone.UpdateState(params)
+		assert.Equal(t, uint256.NewInt(5), clone.AdminFeesY)
+	}
 }

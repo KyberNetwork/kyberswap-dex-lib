@@ -1,8 +1,6 @@
 package lglclob
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -56,8 +54,8 @@ type StaticExtra struct {
 }
 
 type LobConfig struct {
-	ScalingFactorTokenX           *big.Int
-	ScalingFactorTokenY           *big.Int
+	ScalingFactorTokenX           *uint256.Int
+	ScalingFactorTokenY           *uint256.Int
 	TokenX                        common.Address
 	TokenY                        common.Address
 	SupportsNativeEth             bool

@@ -1,22 +1,18 @@
 package fxsave
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator prices f(x) depositToFxSave: fxUSD/USDC -> fxBASE -> fxSAVE. Both legs are
 // mints with no cap, fee or pause; fxBASE only refuses deposits while USDC is depegged.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 }
 
@@ -31,39 +27,33 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		extra.BaseSupply == nil || extra.SaveSupply == nil || extra.SaveAssets == nil {
 		return nil, ErrNoState
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		}},
+		Sim:   sim,
 		Extra: extra,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	idxIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	if (idxIn != idxFxUSD && idxIn != idxUSDC) || s.GetTokenIndex(params.TokenOut) != idxFxSave {
 		return nil, ErrInvalidToken
 	}
 
-	var amountIn, out uint256.Int
-	if amountIn.SetFromBig(params.TokenAmountIn.Amount) {
-		return nil, ErrOverflow
-	}
+	var out uint256.Int
+	amountIn := &params.TokenAmountIn.Amount
 
 	swapInfo := SwapInfo{Shares: new(uint256.Int)}
-	if err := s.deposit(&out, swapInfo.Shares, idxIn, &amountIn); err != nil {
+	if err := s.deposit(&out, swapInfo.Shares, idxIn, amountIn); err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: out.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: out},
 		Gas:            gas(idxIn),
 		SwapInfo:       swapInfo,
 	}, nil
@@ -117,17 +107,15 @@ func (s *PoolSimulator) totalUSD() (uint256.Int, error) {
 	return total, nil
 }
 
-// CalcAmountIn inverts each floor with a ceil, which gives the exact minimal input.
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// CalcAmtIn inverts each floor with a ceil, which gives the exact minimal input.
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	idxIn := s.GetTokenIndex(params.TokenIn)
 	if (idxIn != idxFxUSD && idxIn != idxUSDC) || s.GetTokenIndex(params.TokenAmountOut.Token) != idxFxSave {
 		return nil, ErrInvalidToken
 	}
 
-	var amountIn, supply, assets uint256.Int
-	if amountIn.SetFromBig(params.TokenAmountOut.Amount) {
-		return nil, ErrOverflow
-	}
+	var supply, assets uint256.Int
+	amountIn := params.TokenAmountOut.Amount
 	if amountIn.IsZero() {
 		return nil, ErrZeroAmount
 	} else if s.StablePrice.IsZero() {
@@ -153,9 +141,8 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: params.TokenIn, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: amountIn},
 		Gas:           gas(idxIn),
 		SwapInfo:      swapInfo,
 	}, nil
@@ -168,28 +155,26 @@ func gas(idxIn int) int64 {
 	return gasDepositFxUSD
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
 	}
-	var amountIn, amountOut uint256.Int
-	amountIn.SetFromBig(params.TokenAmountIn.Amount)
-	amountOut.SetFromBig(params.TokenAmountOut.Amount)
+	amountIn, amountOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 
 	// copy-on-write: clones share these pointers
 	if s.GetTokenIndex(params.TokenAmountIn.Token) == idxUSDC {
-		s.StableBalance = new(uint256.Int).Add(s.StableBalance, &amountIn)
+		s.StableBalance = new(uint256.Int).Add(s.StableBalance, amountIn)
 	} else {
-		s.YieldBalance = new(uint256.Int).Add(s.YieldBalance, &amountIn)
+		s.YieldBalance = new(uint256.Int).Add(s.YieldBalance, amountIn)
 	}
 	s.BaseSupply = new(uint256.Int).Add(s.BaseSupply, swapInfo.Shares)
 	s.SaveAssets = new(uint256.Int).Add(s.SaveAssets, swapInfo.Shares)
-	s.SaveSupply = new(uint256.Int).Add(s.SaveSupply, &amountOut)
+	s.SaveSupply = new(uint256.Int).Add(s.SaveSupply, amountOut)
 }
 
-// CloneState is shallow: UpdateBalance replaces the pointers it changes.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+// CloneState is shallow: UpdateState replaces the pointers it changes.
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }

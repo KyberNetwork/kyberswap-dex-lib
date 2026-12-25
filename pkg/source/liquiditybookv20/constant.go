@@ -1,7 +1,9 @@
 package liquiditybookv20
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
+
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -35,8 +37,8 @@ const (
 )
 
 var (
-	scale    = new(big.Int).Lsh(big.NewInt(1), scaleOffset)
-	precison = big.NewInt(1e18)
-
-	u, _ = new(big.Int).SetString("100000", 16)
+	scale          = new(uint256.Int).Lsh(big256.U1, scaleOffset)
+	precison       = big256.BONE
+	uBasisPointMax = uint256.NewInt(basisPointMax)
+	powU           = uint256.NewInt(0x100000)
 )
