@@ -253,6 +253,7 @@ const (
 	ExchangeOndoUSDY                    = "ondo-usdy"
 	ExchangeOneInchAqua                 = "1inch-aqua"
 	ExchangeOneSwap                     = "oneswap"
+	ExchangeOortProp                    = "oort-prop"
 	ExchangeOvernightUsdp               = "overnight-usdp"
 	ExchangePancake                     = "pancake"
 	ExchangePancakeInfinityBin          = "pancake-infinity-bin"
@@ -556,6 +557,7 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeSyntropiaProp:      {},
 	ExchangeBoltProp:           {},
 	ExchangeEfficientProp:      {},
+	ExchangeOortProp:           {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {
