@@ -152,7 +152,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			Sub(newSupply, feeBurned)
 		// increase balance of token in
 		s.AssetSupplies[tokenIdx] = newAssetBalance.
-			Sub(s.AssetSupplies[tokenIdx], &params.TokenAmountIn.Amount)
+			Add(s.AssetSupplies[tokenIdx], &params.TokenAmountIn.Amount)
 	}
 }
 
