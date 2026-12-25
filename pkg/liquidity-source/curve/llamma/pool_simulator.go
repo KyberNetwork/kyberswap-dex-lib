@@ -621,11 +621,12 @@ func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenInIndex := t.GetTokenIndex(params.TokenAmountIn.Token)
 	inPrecision := t.getTokenPrecision(tokenInIndex)
 
-	out.AdminFee.Div(&out.AdminFee, inPrecision)
+	var adminFee uint256.Int
+	adminFee.Div(&out.AdminFee, inPrecision) // keep SwapInfo intact, it can be applied again
 	if tokenInIndex == 0 {
-		t.AdminFeesX.Add(t.AdminFeesX, &out.AdminFee)
+		t.AdminFeesX.Add(t.AdminFeesX, &adminFee)
 	} else {
-		t.AdminFeesY.Add(t.AdminFeesY, &out.AdminFee)
+		t.AdminFeesY.Add(t.AdminFeesY, &adminFee)
 	}
 
 	n := kutils.Min(out.N1, out.N2)

@@ -18,7 +18,7 @@ const (
 
 	LlammaMethodA            = "A"
 	llammaMethodGetBasePrice = "get_base_price"
-	llammaMethodFee          = "fee"
+	llammaMethodFee          = "dynamic_fee" // fee() floored by the oracle fee; the AMM never charges less
 	llammaMethodAdminFee     = "admin_fee"
 	llammaMethodAdminFeesX   = "admin_fees_x"
 	llammaMethodAdminFeesY   = "admin_fees_y"
