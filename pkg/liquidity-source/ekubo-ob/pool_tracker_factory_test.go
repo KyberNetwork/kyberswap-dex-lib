@@ -264,6 +264,16 @@ func TestPoolTracker_PinnedSnapshotLogsReorgAndTruncation(t *testing.T) {
 	require.Equal(t, "0", tracked.Reserves[1])
 	require.Equal(t, int32(6), rpcCalls.Load())
 
+	// A scheduled refresh arrives as an empty log. It must read the book again and renew its timestamp.
+	rpcCalls.Store(0)
+	aged := tracked
+	aged.Timestamp -= 50
+	refreshed, err := tracker.GetNewPoolState(t.Context(), aged, pool.GetNewPoolStateParams{Logs: []types.Log{{}}})
+	require.NoError(t, err)
+	require.Equal(t, int32(6), rpcCalls.Load())
+	require.Greater(t, refreshed.Timestamp, aged.Timestamp)
+	require.Equal(t, tracked.Extra, refreshed.Extra)
+
 	// 2. Incremental Take log at block 26,674,533 updates state without any RPC call, and ignores duplicate <=26674532 logs.
 	rpcCalls.Store(0)
 	afterFill, err := tracker.GetNewPoolState(t.Context(), tracked, pool.GetNewPoolStateParams{

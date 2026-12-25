@@ -184,21 +184,26 @@ func TestPoolSimulator_MainnetETHUSDCExample(t *testing.T) {
 	require.Equal(t, "346534910324616", reserves[0].Dec())
 	require.Equal(t, "0", reserves[1].Dec())
 
-	// Asking for 1,000,000 micro USDC against the remaining 346,534,910,324,616 wei ETH partially fills
-	// (exact cost ceil(346534910324616 * priceX128 / 2^128) = 462,090 micro USDC) and reports RemainingTokenAmountIn = 537,910.
+	// Asking for 1,000,000 micro USDC against the remaining 346,534,910,324,616 wei ETH is more than
+	// the book can take (exact cost ceil(346534910324616 * priceX128 / 2^128) = 462,090 micro USDC), so it is refused.
 	pAsk, err := ekuboob.LevelToPriceX128(-204_355)
 	require.NoError(t, err)
 	remCost := ekuboob.MulPriceX128Up(uint256.NewInt(346_534_910_324_616), &pAsk)
 	require.Equal(t, "462090", remCost.Dec())
 
+	for _, over := range []*uint256.Int{uint256.NewInt(1_000_000), uint256.NewInt(462_091)} {
+		_, err = sim.CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: testUSDC, Amount: *over}, TokenOut: testWETH,
+		})
+		require.ErrorIs(t, err, ekuboob.ErrInsufficientDepth)
+	}
 	res2, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
-		TokenAmountIn: pool.TokenAmt{Token: testUSDC, Amount: *uint256.NewInt(1_000_000)},
+		TokenAmountIn: pool.TokenAmt{Token: testUSDC, Amount: remCost},
 		TokenOut:      testWETH,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "346534910324616", res2.TokenAmountOut.Amount.Dec())
-	require.NotNil(t, res2.RemainingTokenAmountIn)
-	require.Equal(t, "537910", res2.RemainingTokenAmountIn.Amount.Dec())
+	require.Nil(t, res2.RemainingTokenAmountIn)
 
 	// Draining the remainder empties the book and disables CanSwapFrom(USDC).
 	sim.UpdateState(pool.UpdateStateParams{
@@ -284,12 +289,18 @@ func TestPoolSimulator_MultiLevelAllFourModesAndRoundTrip(t *testing.T) {
 		1: {0: {
 			"0":                "",
 			wantTokenBIn.Dec(): "2500000",
-			"50000000":         "6000000", // partial fill capped at total ask depth
+			"6071563":          "6000000",
+			"6071564":          "6000000", // the contract keeps an input too small to buy 1 more unit
+			"6071565":          "", // more than the whole side takes
+			"50000000":         "",
 		}},
 		0: {1: {
 			"0":                "",
 			wantTokenAIn.Dec(): "3000000",
-			"50000000":         "7500000", // partial fill capped at total bid depth
+			"7682753":          "7500000",
+			"7682754":          "7500000", // the contract keeps an input too small to buy 1 more unit
+			"7682755":          "", // more than the whole side takes
+			"50000000":         "",
 		}},
 	})
 
@@ -817,6 +828,15 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, ekuboob.YulRouterHopTypeLimitOrders, hop[0])
 			} else {
+				if tc.expectedPartial {
+					// The chain takes only a part. That part alone must quote what the chain paid for it.
+					_, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+						TokenAmountIn: pool.TokenAmt{Token: tc.specifiedToken, Amount: *reqAmt},
+						TokenOut:      tc.otherToken,
+					})
+					require.ErrorIs(t, err, ekuboob.ErrInsufficientDepth)
+					reqAmt = uint256.MustFromDecimal(tc.expectedConsumed)
+				}
 				res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
 					TokenAmountIn: pool.TokenAmt{Token: tc.specifiedToken, Amount: *reqAmt},
 					TokenOut:      tc.otherToken,
@@ -832,14 +852,7 @@ func TestPoolSimulator_PinnedSepoliaBlock12319690OnchainParity(t *testing.T) {
 				require.True(t, info.ConsumeAll)
 				require.Equal(t, tc.expectedConsumed, info.ConsumedAmount.Dec())
 
-				if tc.expectedPartial {
-					require.NotNil(t, res.RemainingTokenAmountIn)
-					var wantRem uint256.Int
-					wantRem.Sub(reqAmt, uint256.MustFromDecimal(tc.expectedConsumed))
-					require.Equal(t, wantRem.Dec(), res.RemainingTokenAmountIn.Amount.Dec())
-				} else {
-					require.Nil(t, res.RemainingTokenAmountIn)
-				}
+				require.Nil(t, res.RemainingTokenAmountIn)
 
 				hop, err := ekuboob.EncodeYulRouterHop(info)
 				require.NoError(t, err)
@@ -930,11 +943,14 @@ func TestRemainderStaysOutsideStrictHop(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "14", inv.RemainingTokenAmountOut.Amount.Dec())
 	require.Equal(t, "10", inv.TokenAmountIn.Amount.Dec())
-	fwd, err := s.CalcAmtOut(pool.CalcAmtOutParams{
+	_, err = s.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: pool.TokenAmt{Token: testTokenB, Amount: *uint256.NewInt(24)}, TokenOut: testTokenA,
 	})
+	require.ErrorIs(t, err, ekuboob.ErrInsufficientDepth)
+	fwd, err := s.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: testTokenB, Amount: *uint256.NewInt(20)}, TokenOut: testTokenA,
+	})
 	require.NoError(t, err)
-	require.Equal(t, "4", fwd.RemainingTokenAmountIn.Amount.Dec())
 	for _, v := range []any{inv.SwapInfo, fwd.SwapInfo} {
 		info := v.(ekuboob.SwapInfo)
 		require.False(t, info.AllowPartial)

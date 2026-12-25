@@ -81,6 +81,7 @@ var (
 	ErrUntrackedState    = errors.New("ekubo-ob: book state not tracked")
 	ErrStaleState        = fmt.Errorf("%w: ekubo-ob book snapshot is stale", pool.ErrUnsupported)
 	ErrEmptyBook         = errors.New("ekubo-ob: no liquidity on book side")
+	ErrInsufficientDepth = errors.New("ekubo-ob: amount in exceeds the depth of the book")
 	ErrInvalidToken      = errors.New("ekubo-ob: invalid token")
 	ErrZeroAmount        = errors.New("ekubo-ob: zero amount")
 	ErrAmountInTooSmall  = fmt.Errorf("%w: ekubo-ob input cannot buy one unit at best level", pool.ErrSwapAmountBelowMin)

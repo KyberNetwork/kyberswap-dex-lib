@@ -190,20 +190,15 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if err != nil {
 		return nil, err
 	}
+	// The route finder sends the whole input whatever part is reported as left over, and a strict hop
+	// reverts on a short fill.
+	if outcome.consumed.Lt(amountIn) {
+		return nil, ErrInsufficientDepth
+	}
 
 	if params.Limit != nil {
 		if limit := params.Limit.GetLimit(p.Info.Tokens[idxOut]); limit != nil && outcome.calculated.Gt(limit) {
 			return nil, ErrSwapLimitExceeded
-		}
-	}
-
-	var remainingIn *pool.TokenAmt
-	if outcome.consumed.Lt(amountIn) {
-		var rem uint256.Int
-		rem.Sub(amountIn, &outcome.consumed)
-		remainingIn = &pool.TokenAmt{
-			Token:  params.TokenAmountIn.Token,
-			Amount: rem,
 		}
 	}
 
@@ -212,8 +207,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 			Token:  params.TokenOut,
 			Amount: outcome.calculated,
 		},
-		RemainingTokenAmountIn: remainingIn,
-		Gas:                    EstimateTakeGas(outcome.filledLevels, outcome.clearedWords, outcome.extraBitmapWords),
+		Gas: EstimateTakeGas(outcome.filledLevels, outcome.clearedWords, outcome.extraBitmapWords),
 		SwapInfo: SwapInfo{
 			Forwardee:  p.LimitOrders,
 			Token0:     p.Token0,
@@ -222,8 +216,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 			IsExactOut: false,
 			StartLevel: outcome.startLevel,
 			LimitLevel: bufferedLimitLevel(bookSideIsToken1, outcome.limitLevel),
-			// Kyber splits the remainder off-chain. Execute only the allocated
-			// input and reject short fills, including in a multi-hop route.
+			// Reject short fills, including in a multi-hop route.
 			AllowPartial:     false,
 			ConsumeAll:       true,
 			ConsumedAmount:   outcome.consumed.Clone(),

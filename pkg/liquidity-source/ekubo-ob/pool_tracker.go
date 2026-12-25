@@ -152,7 +152,9 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	blockNumber := p.BlockNumber
-	needRPC := !extra.Tracked || len(params.Logs) == 0 || overrides != nil
+	// A scheduled or manual refresh comes as a log without an address.
+	needRPC := !extra.Tracked || len(params.Logs) == 0 || overrides != nil ||
+		slices.ContainsFunc(params.Logs, func(l types.Log) bool { return l.Address == (common.Address{}) })
 	if !needRPC {
 		newBlock, err := t.applyLogs(params.Logs, &extra, blockNumber, token0, token1)
 		if err != nil {
