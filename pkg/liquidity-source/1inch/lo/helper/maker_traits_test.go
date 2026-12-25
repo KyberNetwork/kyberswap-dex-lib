@@ -216,3 +216,11 @@ func TestMakerTraits_All(t *testing.T) {
 	expected := "5f800000000000ffffffffffffffffffffffffffffffffffffffffffffffffff"
 	assert.Equal(t, expected, traits.Build().Hex()[2:])
 }
+
+// A value wider than its field must not spill into the next one.
+func TestMakerTraits_SetMaskCutsValue(t *testing.T) {
+	t.Parallel()
+	traits := DefaultMakerTraits().WithNonce(new(uint256.Int).Lsh(uint256.NewInt(1), 40))
+
+	assert.True(t, traits.Build().IsZero())
+}

@@ -92,15 +92,9 @@ func (mt *MakerTraits) getMask(start, end uint) *uint256.Int {
 	return result.Rsh(result, start)
 }
 
-// setMask sets a value in a bit range. It does not cut val to the range.
+// setMask sets a value in a bit range, cutting val to the range.
 func (mt *MakerTraits) setMask(start, end uint, val *uint256.Int) *MakerTraits {
-	// Clear the bits in the range
-	clearMask := rangeMask(start, end)
-	mt.value.And(&mt.value, clearMask.Not(clearMask))
-
-	// Set the new value
-	var valShifted uint256.Int
-	mt.value.Or(&mt.value, valShifted.Lsh(val, start))
+	setMask(&mt.value, rangeMask(start, end), val)
 	return mt
 }
 

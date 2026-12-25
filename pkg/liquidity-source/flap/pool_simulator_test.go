@@ -392,3 +392,10 @@ func TestGasByDirection(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, sellGas, sellOut.Gas)
 }
+
+// The tracker persists only the status once a token leaves the curve.
+func TestPoolSimulator_CloneState_OffCurve(t *testing.T) {
+	t.Parallel()
+	sim := buildTestPoolWithExtra(t, Extra{Status: TokenStatusDEX})
+	assert.NotPanics(t, func() { sim.CloneState() })
+}

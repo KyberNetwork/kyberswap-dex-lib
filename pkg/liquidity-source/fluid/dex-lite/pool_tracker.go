@@ -60,7 +60,7 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
-	poolState, blockNumber, err := t.getPoolStateByDexId(ctx, staticExtra.DexId, overrides)
+	poolState, blockNumber, err := t.getPoolStateByDexId(ctx, staticExtra.DexId, overrides, staticExtra.DexKey)
 	if err != nil {
 		return p, err
 	}
@@ -161,6 +161,7 @@ func (t *PoolTracker) getPoolStateByDexId(
 	ctx context.Context,
 	dexId DexId,
 	overrides map[common.Address]gethclient.OverrideAccount,
+	dexKey DexKey,
 ) (*PoolState, uint64, error) {
 	var poolStateSlots [3]uint256.Int
 
@@ -197,9 +198,9 @@ func (t *PoolTracker) getPoolStateByDexId(
 
 	centerPriceContractAddress := rshAnd(poolState.DexVariables, BitPosCenterPriceContractAddress, X19)
 	if !centerPriceContractAddress.IsZero() {
-		centerPrice, err := t.getCenterPrice(ctx, centerPriceContractAddress.Uint64(), overrides)
+		centerPrice, err := t.getCenterPrice(ctx, centerPriceContractAddress.Uint64(), dexKey, overrides)
 		if err != nil {
-			return poolState, resp.BlockNumber.Uint64(), nil
+			return nil, 0, err
 		}
 		poolState.NewCenterPrice = centerPrice
 	}
@@ -207,7 +208,7 @@ func (t *PoolTracker) getPoolStateByDexId(
 	return poolState, resp.BlockNumber.Uint64(), nil
 }
 
-func (t *PoolTracker) getCenterPrice(ctx context.Context, centerPriceContractAddressNonce uint64,
+func (t *PoolTracker) getCenterPrice(ctx context.Context, centerPriceContractAddressNonce uint64, dexKey DexKey,
 	overrides map[common.Address]gethclient.OverrideAccount) (*uint256.Int, error) {
 	var expandedCenterPrice *uint256.Int
 	centerPriceSource := crypto.CreateAddress(t.config.DeployerAddress, centerPriceContractAddressNonce)
@@ -215,14 +216,13 @@ func (t *PoolTracker) getCenterPrice(ctx context.Context, centerPriceContractAdd
 		ABI:    centerPriceABI,
 		Target: hexutil.Encode(centerPriceSource[:]),
 		Method: CenterPriceMethodCenterPrice,
+		Params: []any{dexKey.Token0, dexKey.Token1},
 	}, []any{&expandedCenterPrice}).Call(); err != nil {
 		logger.WithFields(logger.Fields{"dexType": DexType, "error": err}).Error("failed to get center price")
 		return nil, err
 	}
 
-	// Behaviour kept from the big.Int version, which read FromBig's overflow flag as "ok": every successful read
-	// ends in this error, so the caller never stores the center price.
-	return nil, ErrCenterPriceOverflow
+	return expandedCenterPrice, nil
 }
 
 func calculatePoolStateSlot(dexId DexId, baseSlot common.Hash) common.Hash {

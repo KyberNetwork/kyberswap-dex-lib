@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -229,4 +230,44 @@ func TestCalcAmoutOut(t *testing.T) {
 		// assert
 		assert.Equal(t, expected, actual.TokenAmountOut.Amount.String())
 	})
+}
+
+// A swap must be seen by the next one even when the moved token is its third token.
+func TestUpdateState_ThirdToken(t *testing.T) {
+	t.Parallel()
+	const usdc, mid, usdt = "0x2791bca1f2de4661ed88a30c99a7a9449aa84174", "0x9c9e5fd8bbc25984b178fdce6117defa39d2db39",
+		"0xc2132d05d31c914a87c6611c10748aeb04b58e8f"
+	var ep entity.Pool
+	assert.NoError(t, json.Unmarshal([]byte(`{"reserves":["23020440114","1126110825231923552925","19544825382"],"tokens":[{"address":"0x2791bca1f2de4661ed88a30c99a7a9449aa84174"},{"address":"0x9c9e5fd8bbc25984b178fdce6117defa39d2db39"},{"address":"0xc2132d05d31c914a87c6611c10748aeb04b58e8f"}],"extra":"{\"poolTokenInfos\":[{\"cash\":\"0x55c200a32\",\"managed\":\"0x0\"},{\"cash\":\"0x3d0bed552856cc229d\",\"managed\":\"0x0\"},{\"cash\":\"0x48cf65e26\",\"managed\":\"0x0\"}],\"swapFeePercentage\":\"0x110d9316ec000\"}","staticExtra":"{\"scalingFactors\":[\"0xc9f2c9cd04674edea40000000\",\"0xde0b6b3a7640000\",\"0xc9f2c9cd04674edea40000000\"],\"root3Alpha\":\"0xddeeff45500c000\"}"}`), &ep))
+	sim, err := NewPoolSimulator(ep)
+	assert.NoError(t, err)
+
+	quote := func(s *PoolSimulator, in string, amount uint64, out string) *poolpkg.CalcAmtOutResult {
+		res, err := s.CalcAmtOut(poolpkg.CalcAmtOutParams{
+			TokenAmountIn: poolpkg.TokenAmt{Token: in, Amount: *uint256.NewInt(amount)}, TokenOut: out,
+		})
+		assert.NoError(t, err)
+		return res
+	}
+
+	first := quote(sim, usdc, 500_000_000, mid)
+	sim.UpdateState(poolpkg.UpdateStateParams{
+		TokenAmountIn:  poolpkg.TokenAmt{Token: usdc, Amount: *uint256.NewInt(500_000_000)},
+		TokenAmountOut: *first.TokenAmountOut,
+	})
+
+	// a tracker refresh after the first swap would publish these balances
+	var extra Extra
+	assert.NoError(t, json.Unmarshal([]byte(ep.Extra), &extra))
+	for i := range ep.Reserves {
+		ep.Reserves[i] = sim.Info.Reserves[i].Dec()
+		extra.PoolTokenInfos[i].Cash = &sim.Info.Reserves[i]
+	}
+	extraBytes, err := json.Marshal(extra)
+	assert.NoError(t, err)
+	ep.Extra = string(extraBytes)
+	refreshed, err := NewPoolSimulator(ep)
+	assert.NoError(t, err)
+
+	assert.Equal(t, quote(refreshed, mid, 1e19, usdt).TokenAmountOut, quote(sim, mid, 1e19, usdt).TokenAmountOut)
 }

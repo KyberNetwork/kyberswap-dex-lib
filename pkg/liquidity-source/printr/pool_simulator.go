@@ -194,6 +194,7 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	var (
 		amountIn     *uint256.Int
 		reserveDelta *uint256.Int
+		remainingOut *pool.TokenAmt
 		gas          int64
 	)
 
@@ -205,6 +206,13 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 			s.completionThreshold, s.tradingFee,
 			amountOut,
 		)
+		if result.AvailableAmount.IsZero() {
+			return nil, ErrInsufficientReserves
+		}
+		if amountOut.Gt(result.AvailableAmount) { // capped by completionThreshold
+			remainingOut = &pool.TokenAmt{Token: tokenAmountOut.Token}
+			remainingOut.Amount.Sub(amountOut, result.AvailableAmount)
+		}
 
 		amountIn = result.Cost
 		reserveDelta = new(uint256.Int).Sub(result.Cost, result.Fee) // Cost = curveCost + Fee
@@ -225,8 +233,9 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	}
 
 	return &pool.CalcAmtInResult{
-		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
-		Gas:           gas,
+		TokenAmountIn:           &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
+		RemainingTokenAmountOut: remainingOut,
+		Gas:                     gas,
 		SwapInfo: &SwapInfo{
 			IsSell:        isSell,
 			reserveDelta:  reserveDelta,

@@ -537,3 +537,18 @@ func TestCalcAmountOut_RealPool(t *testing.T) {
 	assert.True(t, result.TokenAmountOut.Amount.Sign() > 0, "should receive tokens")
 	assert.Equal(t, tokenAddr, result.TokenAmountOut.Token)
 }
+
+// A buy above the completion threshold fills only up to it and must report the rest.
+func TestPoolSimulator_CalcAmountIn_Buy_Capped(t *testing.T) {
+	t.Parallel()
+	threshold := mustFromDecimal("500000000000000000000000000")
+	sim := makeTestPool(t, uint256.NewInt(0), threshold, 100, false)
+	want := new(uint256.Int).Add(threshold, uint256.NewInt(7))
+
+	res, err := sim.CalcAmtIn(pool.CalcAmtInParams{
+		TokenAmountOut: pool.TokenAmt{Token: testToken, Amount: *want}, TokenIn: testBasePair,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res.RemainingTokenAmountOut)
+	assert.Equal(t, uint256.NewInt(7), &res.RemainingTokenAmountOut.Amount)
+}
