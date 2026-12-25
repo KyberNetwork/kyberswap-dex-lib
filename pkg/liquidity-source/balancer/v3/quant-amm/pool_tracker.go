@@ -2,6 +2,7 @@ package quantamm
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -100,16 +101,8 @@ func (t *PoolTracker) getNewPoolState(
 			p.StaticExtra = string(staticExtraBytes)
 		}
 	}
-	// Split weights and multipliers from the packed arrays (ww..mm..)
-	lenTokens := len(p.Tokens)
-	firstHalf := min(4, lenTokens)
-	weights := res.DynamicData.FirstFourWeightsAndMultipliers[:firstHalf]
-	multipliers := res.DynamicData.FirstFourWeightsAndMultipliers[firstHalf:]
-	if lenTokens > 4 {
-		secondHalf := lenTokens - 4
-		weights = append(weights, res.DynamicData.SecondFourWeightsAndMultipliers[:secondHalf]...)
-		multipliers = append(multipliers, res.DynamicData.SecondFourWeightsAndMultipliers[secondHalf:]...)
-	}
+	weights, multipliers := splitWeightsAndMultipliers(res.DynamicData.FirstFourWeightsAndMultipliers,
+		res.DynamicData.SecondFourWeightsAndMultipliers, len(p.Tokens))
 	extra.Weights = asUint256(weights)
 	extra.Multipliers = asUint256(multipliers)
 	extra.LastUpdateTime = res.DynamicData.LastUpdateTime
@@ -189,6 +182,17 @@ func (t *PoolTracker) queryRPCData(ctx context.Context, p *entity.Pool, staticEx
 	rpcRes.BlockNumber = res.BlockNumber.Uint64()
 
 	return &rpcRes, nil
+}
+
+// splitWeightsAndMultipliers splits the packed arrays (ww..mm..), each holding up to four tokens.
+func splitWeightsAndMultipliers(first, second []*int256.Int, lenTokens int) (weights, multipliers []*int256.Int) {
+	firstHalf := min(4, lenTokens)
+	weights, multipliers = slices.Clone(first[:firstHalf]), slices.Clone(first[firstHalf:])
+	if secondHalf := lenTokens - 4; secondHalf > 0 {
+		weights = append(weights, second[:secondHalf]...)
+		multipliers = append(multipliers, second[secondHalf:]...)
+	}
+	return weights, multipliers
 }
 
 // asUint256 keeps the two's-complement bits of each int256, which is what Extra stores.
