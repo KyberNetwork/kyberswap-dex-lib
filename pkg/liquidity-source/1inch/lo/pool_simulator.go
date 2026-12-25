@@ -348,13 +348,14 @@ func newFilledOrderInfo(
 	orderFilledMakingAmount *uint256.Int,
 	orderFilledTakingAmount *uint256.Int,
 ) *FilledOrderInfo {
-	// MakerBalance and MakerAllowance can wrap: either can be below RemainingMakerAmount without a limit.
+	// Without a limit, the balance and allowance can be below the fill, so they stop at zero. The making amount
+	// is capped at RemainingMakerAmount, so that one cannot wrap.
 	return &FilledOrderInfo{
 		Signature:            order.Signature,
 		OrderHash:            order.OrderHash,
 		RemainingMakerAmount: number.Sub(order.RemainingMakerAmount, orderFilledMakingAmount),
-		MakerBalance:         number.Sub(order.MakerBalance, orderFilledMakingAmount),
-		MakerAllowance:       number.Sub(order.MakerAllowance, orderFilledMakingAmount),
+		MakerBalance:         subSat(order.MakerBalance, orderFilledMakingAmount),
+		MakerAllowance:       subSat(order.MakerAllowance, orderFilledMakingAmount),
 		MakerAsset:           order.MakerAsset,
 		TakerAsset:           order.TakerAsset,
 		Salt:                 order.Salt,
@@ -371,6 +372,15 @@ func newFilledOrderInfo(
 		FilledMakingAmount: orderFilledMakingAmount,
 		FilledTakingAmount: orderFilledTakingAmount,
 	}
+}
+
+// subSat is x - y, or zero when y is above x.
+func subSat(x, y *uint256.Int) *uint256.Int {
+	z, underflow := new(uint256.Int).SubOverflow(x, y)
+	if underflow {
+		z.Clear()
+	}
+	return z
 }
 
 func addFilledMakingAmount(
@@ -405,7 +415,7 @@ func getMakerRemainingBalance(
 	}
 
 	if totalFilled := filledMakingAmountByMaker[maker]; totalFilled != nil {
-		return number.Sub(makerBalanceAllowance, totalFilled)
+		return subSat(makerBalanceAllowance, totalFilled)
 	} else {
 		return number.Set(makerBalanceAllowance)
 	}

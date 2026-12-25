@@ -30,9 +30,6 @@ const (
 	exchangeVelodromeV1 = "velodrome"
 
 	defaultGas = 227000
-
-	// maxAmountInRoundingUnits bounds the units added to the amount in of a stable pair (see getAmountIn)
-	maxAmountInRoundingUnits = 8
 )
 
 var (

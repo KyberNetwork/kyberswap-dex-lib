@@ -88,6 +88,10 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	if err != nil {
 		return nil, err
 	}
+	// The pair casts the price average and the fictive reserves to uint128 and reverts above it.
+	if priceAverageIn.BitLen() > 128 || priceAverageOut.BitLen() > 128 {
+		return nil, ErrOverflow
+	}
 
 	result, err := getAmountOut(
 		GetAmountParameters{
@@ -105,6 +109,9 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	if err != nil {
 		return nil, err
 	}
+	if result.newFictiveReserveIn.BitLen() > 128 || result.newFictiveReserveOut.BitLen() > 128 {
+		return nil, ErrOverflow
+	}
 
 	feeToAmount0, feeToAmount1 := new(uint256.Int).Set(p.FeeToAmount.Fees0), new(uint256.Int).Set(p.FeeToAmount.Fees1)
 	// The pool's reserves are its balances less feeToAmount (getReserves), so the input side moves by the input less
@@ -120,12 +127,15 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	newPriceAverageIn, newPriceAverageOut := priceAverageIn, priceAverageOut
 	newFictiveReserveIn, newFictiveReserveOut := result.newFictiveReserveIn, result.newFictiveReserveOut
 	newReserve0, newReserve1 := newReserveIn, result.newReserveOut
-	outToken := p.GetTokens()[1]
-	if zeroForOne {
-		feeToAmount0.Add(feeToAmount0, poolFee)
-	} else {
-		outToken = p.GetTokens()[0]
-		feeToAmount1.Add(feeToAmount1, poolFee)
+	outToken, feeToAmountIn := p.GetTokens()[1], feeToAmount0
+	if !zeroForOne {
+		outToken, feeToAmountIn = p.GetTokens()[0], feeToAmount1
+	}
+	// feeToAmount is uint104 on chain: the cast and the checked add revert above it.
+	if feeToAmountIn.Add(feeToAmountIn, poolFee).BitLen() > 104 {
+		return nil, ErrOverflow
+	}
+	if !zeroForOne {
 		newPriceAverageIn, newPriceAverageOut = priceAverageOut, priceAverageIn
 		newFictiveReserveIn, newFictiveReserveOut = result.newFictiveReserveOut, result.newFictiveReserveIn
 		newReserve0, newReserve1 = result.newReserveOut, newReserveIn

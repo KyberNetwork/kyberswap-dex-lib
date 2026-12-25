@@ -124,10 +124,13 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 		return nil, err
 	}
 
+	var fee uint256.Int
+	fee.MulDivOverflow(amountIn, s.fee, s.feePrecision)
+
 	return &pool.CalcAmtInResult{
 		TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
-		// the fee stays zero: UpdateState does not take it out of an exact-out swap
-		SwapInfo: velodromev2.SwapInfo{},
+		// the pair moves the fee of the input out, so UpdateState does too
+		SwapInfo: velodromev2.SwapInfo{Fee: fee},
 		Gas:      s.gas.Swap,
 	}, nil
 }
@@ -262,17 +265,22 @@ func stableX0(amountIn, decimals, reserveIn, reserveOut *uint256.Int) (*uint256.
 	return x0, nil
 }
 
+// getAmountIn returns an amount in the pair accepts for amountOut: it needs amountOut below the reserve, and the
+// curve not to decrease once the fee of the input has left the pair.
 func (s *PoolSimulator) getAmountIn(
 	amountOut *uint256.Int,
 	tokenOut string,
 ) (*uint256.Int, error) {
 	reserve0, reserve1 := &s.Info.Reserves[0], &s.Info.Reserves[1]
-
-	if tokenOut == s.Info.Tokens[0] && amountOut.Cmp(reserve0) > 0 {
-		return nil, ErrInsufficientLiquidity
+	indexIn, indexOut, reserveOut := 1, 0, reserve0
+	if tokenOut == s.Info.Tokens[1] {
+		indexIn, indexOut, reserveOut = 0, 1, reserve1
 	}
 
-	if tokenOut == s.Info.Tokens[1] && amountOut.Cmp(reserve1) > 0 {
+	if amountOut.IsZero() {
+		return nil, ErrInsufficientOutputAmount
+	}
+	if !amountOut.Lt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
 	}
 
@@ -281,27 +289,34 @@ func (s *PoolSimulator) getAmountIn(
 		return nil, err
 	}
 
-	if amountIn.Cmp(number.Zero) <= 0 {
-		return nil, ErrInsufficientInputAmount
-	}
-
-	var balance0, balance1 *uint256.Int
-	if tokenOut == s.Info.Tokens[0] {
-		balance0 = new(uint256.Int).Sub(reserve0, amountOut)
-		balance1 = new(uint256.Int).Add(reserve1, amountIn)
-	} else {
-		balance0 = new(uint256.Int).Add(reserve0, amountIn)
-		balance1 = new(uint256.Int).Sub(reserve1, amountOut)
-	}
-
-	// Skip K invariant check for stable pools since the invariant is different
-	if !s.stable {
-		if s._k(balance0, balance1).Cmp(s._k(reserve0, reserve1)) < 0 {
-			return nil, ErrK
+	err = velodromev2.CoverAmountIn(amountIn, func(amountIn *uint256.Int) bool {
+		var fee, net uint256.Int
+		if _, overflow := fee.MulOverflow(amountIn, s.fee); overflow {
+			return false
 		}
+		net.Sub(amountIn, fee.Div(&fee, s.feePrecision))
+		out, err := s.getAmountOut(&net, s.Info.Tokens[indexIn])
+		if err == nil {
+			return !out.Lt(amountOut)
+		}
+		// where the forward quote cannot price it, the pair only checks the curve
+		return !errors.Is(err, ErrInvalidAmountIn) && s.keepsK(&net, amountOut, indexIn, indexOut)
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return amountIn, nil
+}
+
+// keepsK is the pair's K check for a swap adding netIn (the input less its fee) and taking amountOut.
+func (s *PoolSimulator) keepsK(netIn, amountOut *uint256.Int, indexIn, indexOut int) bool {
+	var balances [2]uint256.Int
+	if _, overflow := balances[indexIn].AddOverflow(&s.Info.Reserves[indexIn], netIn); overflow {
+		return false
+	}
+	balances[indexOut].Sub(&s.Info.Reserves[indexOut], amountOut)
+	return !s._k(&balances[0], &balances[1]).Lt(s._k(&s.Info.Reserves[0], &s.Info.Reserves[1]))
 }
 
 func (s *PoolSimulator) _getAmountIn(
@@ -323,7 +338,11 @@ func (s *PoolSimulator) _getAmountIn(
 			if err != nil {
 				return nil, err
 			}
-			amountIn = x.Sub(x, _reserve1)
+			if amountIn = x; x.Lt(_reserve1) {
+				x.Clear()
+			} else {
+				x.Sub(x, _reserve1)
+			}
 			tmp.Sub(s.feePrecision, s.fee)
 			amountIn = big256.MulDivUp(&tmp, amountIn, s.feePrecision, &tmp)
 			return big256.MulWadUp(&tmp, amountIn, s.decimals1), nil
@@ -335,7 +354,11 @@ func (s *PoolSimulator) _getAmountIn(
 		if err != nil {
 			return nil, err
 		}
-		amountIn = x.Sub(x, _reserve0)
+		if amountIn = x; x.Lt(_reserve0) {
+			x.Clear()
+		} else {
+			x.Sub(x, _reserve0)
+		}
 		tmp.Sub(s.feePrecision, s.fee)
 		amountIn = big256.MulDivUp(&tmp, amountIn, s.feePrecision, &tmp)
 		return big256.MulWadUp(&tmp, amountIn, s.decimals0), nil
