@@ -347,26 +347,32 @@ func (p *PoolSimulator) fillSide(
 
 	for !specifiedRemaining.IsZero() && idx < len(levels) {
 		entry := &levels[idx]
-		var avail uint256.Int
 		if !entry.Depth.Gt(&spent) {
 			return sideFillOutcome{}, ErrBookStateDrift
 		}
-		avail.Sub(&entry.Depth, &spent)
 		limitLevel = entry.Level
 
-		var capAmt uint256.Int
+		// A level is exhausted when what remains covers all it has left. For an exact input that is
+		// floor(remaining * 2^128 / price) >= filled, the same as remaining >= ceil(filled * price / 2^128),
+		// so only the level a take ends in needs the division.
+		var filled uint256.Int
+		filled.Sub(&entry.Depth, &spent)
+		cost := MulPriceX128Up(&filled, &entry.PriceX128)
+		needed := &cost
 		if isExactOut {
-			capAmt.Set(&specifiedRemaining)
-		} else {
-			capAmt = DivPriceX128Down(&specifiedRemaining, &entry.PriceX128)
+			needed = &filled
+		}
+		exhausted := !specifiedRemaining.Lt(needed)
+		if !exhausted {
+			if isExactOut {
+				filled = specifiedRemaining
+			} else {
+				filled = DivPriceX128Down(&specifiedRemaining, &entry.PriceX128)
+			}
+			cost = MulPriceX128Up(&filled, &entry.PriceX128)
 		}
 
-		if !capAmt.IsZero() {
-			filled := avail
-			if capAmt.Lt(&avail) {
-				filled = capAmt
-			}
-			cost := MulPriceX128Up(&filled, &entry.PriceX128)
+		if !filled.IsZero() {
 			filledLevels++
 
 			if isExactOut {
@@ -375,13 +381,13 @@ func (p *PoolSimulator) fillSide(
 					return sideFillOutcome{}, ErrAmountOverflow
 				}
 			} else {
-				// filled <= cap = floor(specifiedRemaining * 2^128 / priceX128) guarantees cost <= specifiedRemaining.
+				// cost <= specifiedRemaining, as filled is at most floor(specifiedRemaining * 2^128 / priceX128).
 				specifiedRemaining.Sub(&specifiedRemaining, &cost)
 				netCost.Add(&netCost, &cost)
 				calculated.Add(&calculated, &filled)
 			}
 
-			if filled.Eq(&avail) {
+			if exhausted {
 				idx++
 				spent.Clear()
 				if word := bitmapWord(entry.Level); word != clearedWord {
@@ -565,7 +571,7 @@ func (p *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, _ valueobject.Ch
 
 func (p *PoolSimulator) resolveTokenIndex(token string) int {
 	for i, t := range p.Info.Tokens {
-		if strings.EqualFold(t, token) {
+		if t == token || strings.EqualFold(t, token) {
 			return i
 		}
 	}
