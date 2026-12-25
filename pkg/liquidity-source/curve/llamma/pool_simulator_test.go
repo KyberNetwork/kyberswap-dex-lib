@@ -1725,3 +1725,25 @@ func TestCloneState(t *testing.T) {
 		TokenOut: "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
 	}, nil)
 }
+
+// The same SwapInfo may be applied to several clones; each must book the same admin fee.
+func TestUpdateState_KeepsSwapInfo(t *testing.T) {
+	t.Parallel()
+	sim := &PoolSimulator{
+		Sim:                 pool.Sim{Info: pool.SimInfo{Tokens: []string{"borrowed", "collateral"}}},
+		borrowedPrecision:   uint256.NewInt(1),
+		collateralPrecision: uint256.NewInt(1e10),
+		AdminFeesX:          new(uint256.Int),
+		AdminFeesY:          new(uint256.Int),
+		BandsX:              map[int64]*uint256.Int{},
+		BandsY:              map[int64]*uint256.Int{},
+	}
+	out := &DetailedTrade{AdminFee: *uint256.NewInt(5e10), TicksIn: []uint256.Int{{}}}
+	params := pool.UpdateStateParams{TokenAmountIn: pool.TokenAmt{Token: "collateral"}, SwapInfo: out}
+
+	for range 2 {
+		clone := sim.CloneState().(*PoolSimulator)
+		clone.UpdateState(params)
+		assert.Equal(t, uint256.NewInt(5), clone.AdminFeesY)
+	}
+}
