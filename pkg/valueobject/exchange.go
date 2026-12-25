@@ -322,6 +322,7 @@ const (
 	ExchangeSomeSwapV2                  = "someswap-v2"
 	ExchangeSonicMarket                 = "sonic-market"
 	ExchangeSPendle                     = "spendle"
+	ExchangeLiquistateFun               = "liquistate-fun"
 	ExchangeSlyngFun                    = "slyng-fun"
 	ExchangeSpireProp                   = "spire-prop"
 	ExchangeSpookySwap                  = "spookyswap"

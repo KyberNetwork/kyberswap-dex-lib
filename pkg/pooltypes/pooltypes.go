@@ -134,6 +134,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquidcore"
 	liquidfiprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquidfi-prop"
 	liquidityparty "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquidity-party"
+	liquistatefun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquistate-fun"
 	listastake "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lista/stake"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/litepsm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lunarbase"
@@ -559,6 +560,7 @@ type Types struct {
 	StonkbrokersFunV2          string
 	Lunya                      string
 	LunyaFun                   string
+	LiquistateFun              string
 	SlyngFun                   string
 	NetStaking                 string
 	Gblin                      string
@@ -847,6 +849,7 @@ var (
 		StonkbrokersFunV2:          stonkbrokersfunv2.DexType,
 		Lunya:                      lunya.DexType,
 		LunyaFun:                   lunyafun.DexType,
+		LiquistateFun:              liquistatefun.DexType,
 		SlyngFun:                   slyngfun.DexType,
 		DeepstateOb:                deepstateob.DexType,
 		NetStaking:                 netstaking.DexType,

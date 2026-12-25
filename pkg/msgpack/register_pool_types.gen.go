@@ -127,6 +127,7 @@ import (
 	pkg_liquiditysource_liquidcore "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquidcore"
 	pkg_liquiditysource_liquidfiprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquidfi-prop"
 	pkg_liquiditysource_liquidityparty "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquidity-party"
+	pkg_liquiditysource_liquistatefun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/liquistate-fun"
 	pkg_liquiditysource_lista_stable "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lista/stable"
 	pkg_liquiditysource_lista_stake "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lista/stake"
 	pkg_liquiditysource_litepsm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/litepsm"
@@ -457,6 +458,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_liquidcore.PoolSimulator{},
 	&pkg_liquiditysource_liquidfiprop.PoolSimulator{},
 	&pkg_liquiditysource_liquidityparty.PoolSimulator{},
+	&pkg_liquiditysource_liquistatefun.PoolSimulator{},
 	&pkg_liquiditysource_lista_stable.PoolSimulator{},
 	&pkg_liquiditysource_lista_stake.PoolSimulator{},
 	&pkg_liquiditysource_litepsm.PoolSimulator{},
