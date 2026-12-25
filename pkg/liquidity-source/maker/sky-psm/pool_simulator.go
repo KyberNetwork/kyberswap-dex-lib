@@ -129,11 +129,15 @@ func (p *PoolSimulator) getSwapQuote(inIdx, outIdx int, amount *uint256.Int, cal
 		return nil, ErrInvalidToken
 	}
 
+	if err != nil {
+		return nil, err
+	}
+
 	if !calcAmtIn && p.balances[outIdx].Lt(quoteAmount) {
 		return nil, ErrInsufficientBalance
 	}
 
-	return quoteAmount, err
+	return quoteAmount, nil
 }
 
 func (p *PoolSimulator) convertOneToOne(
