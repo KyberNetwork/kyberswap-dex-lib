@@ -143,10 +143,10 @@ func (d *PoolsListUpdater) GetNewPoolsByType(
 			logger.WithFields(logger.Fields{
 				"createdAtTimestamp": lastSubgraphPool.CreatedAtTimestamp,
 				"poolID":             lastSubgraphPool.ID,
-				"error":              err,
+				"error":              parseErr,
 			}).Errorf("failed to set string createdAtTimestamp to uint64")
 
-			return nil, Metadata{}, err
+			return nil, Metadata{}, parseErr
 		}
 
 		lastCreatedAtTimestamp = ts
