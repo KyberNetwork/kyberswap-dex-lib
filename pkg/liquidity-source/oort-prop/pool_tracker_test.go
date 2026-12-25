@@ -189,7 +189,10 @@ func TestReplay(t *testing.T) {
 		if height != 102 && height != 105 {
 			logs := slices.Clone(f.logs[height])
 			slices.Reverse(logs)
-			p, err = f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: append(logs, logs[0]), BlockHeaders: map[uint64]entity.BlockHeader{106: {Timestamp: 1003}}})
+			p, err = f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{
+				Logs:         append(logs, logs[0], types.Log{}),
+				BlockHeaders: map[uint64]entity.BlockHeader{106: {Timestamp: 1003}},
+			})
 			require.NoError(t, err)
 			repeat, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
 			require.NoError(t, err)
@@ -249,7 +252,8 @@ func TestRefresh(t *testing.T) {
 	malformed := f.logs[103][6]
 	malformed.Data = []byte{1}
 	for _, logs := range [][]types.Log{
-		nil, {removed}, {fork}, {malformed}, split, splitIndex, wrong,
+		nil, {{}}, {{}, {}}, // No events, including service placeholders.
+		{removed}, {fork}, {malformed}, split, splitIndex, wrong,
 		f.logs[103][1:2], f.logs[103][2:4],
 		f.logs[104], // Skipping 103 leaves both legs of the next withdrawal inconsistent.
 	} {

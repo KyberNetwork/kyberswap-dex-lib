@@ -91,13 +91,19 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		return p, errInvalidSnapshot
 	}
 	var e Extra
-	reload := json.Unmarshal([]byte(p.Extra), &e) != nil || !e.complete(p) || len(params.Logs) == 0
+	reload := json.Unmarshal([]byte(p.Extra), &e) != nil || !e.complete(p)
 	minimum := p.BlockNumber
 	logs := make([]types.Log, 0, len(params.Logs))
+	hasEvent := false
 	for _, log := range params.Logs {
 		if log.Removed {
 			reload = true
 		}
+		// The service can send zero-value placeholders on a scheduled refresh.
+		if log.Address == (common.Address{}) && len(log.Topics) == 0 {
+			continue
+		}
+		hasEvent = true
 		if log.Address != pair && log.Address != e.Oracle.Address {
 			continue
 		}
@@ -118,6 +124,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 			logs = append(logs, log)
 		}
 	}
+	reload = reload || !hasEvent
 	if !reload && len(logs) == 0 {
 		return p, nil
 	}

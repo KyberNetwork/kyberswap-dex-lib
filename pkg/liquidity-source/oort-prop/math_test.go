@@ -21,7 +21,7 @@ func checkQuoteRows(t *testing.T, path string) {
 	t.Helper()
 	file, err := os.Open(path)
 	require.NoError(t, err)
-	defer file.Close()
+	defer func() { require.NoError(t, file.Close()) }()
 	rows := bufio.NewScanner(file)
 	count := 0
 	for rows.Scan() {

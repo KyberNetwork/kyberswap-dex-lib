@@ -18,10 +18,10 @@ for both `eth_call` and `eth_getStorageAt` (EIP-1898).
 
 ## Updates and recovery
 
-KyberSwap sets the refresh interval in `pool-service`. The adapter has no
-timer. When `GetNewPoolState` receives empty logs, it reads the full state
-via RPC at a single block, including paged LP positions when shares are
-outstanding.
+KyberSwap chooses how often to refresh the pool. The adapter has no timer.
+When `Logs` is empty or contains only zero-value placeholders,
+`GetNewPoolState` reads the full state via RPC at a single block, including
+paged LP positions when shares are outstanding.
 
 Between refreshes, deliver pool and oracle logs together for each block.
 The tracker orders them and applies complete operations in memory. Removed
