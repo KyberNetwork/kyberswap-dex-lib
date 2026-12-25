@@ -610,8 +610,9 @@ func (t *PoolSimulator) tweakPrice(mA, mGamma *uint256.Int, xp [2]uint256.Int) e
 		if err != nil {
 			return err
 		}
+		// price = max(min(lastPrices, 2*priceScale), priceScale/2)
 		tmp.Lsh(oldPriceScale, 1)
-		if tmp.Lt(t.LastPrices) {
+		if tmp.Gt(t.LastPrices) {
 			tmp.Set(t.LastPrices)
 		}
 		price.Rsh(oldPriceScale, 1)

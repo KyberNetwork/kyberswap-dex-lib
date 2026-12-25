@@ -358,7 +358,7 @@ func (pf *VaultPriceFeed) getPrimaryPrice(token string, maximise bool) (*uint256
 			_, p, _, _, _ = priceFeed.GetRoundData(id.SubUint64(roundID, i))
 		}
 
-		if p.Sign() <= 0 {
+		if p == nil || p.Sign() <= 0 { // nil: getRoundData failed
 			return nil, ErrVaultPriceFeedInvalidPrice
 		}
 

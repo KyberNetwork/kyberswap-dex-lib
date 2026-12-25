@@ -99,6 +99,9 @@ func (t *PoolTracker) probeQuotes(
 		return [2][]ladder.Point{}, err
 	}
 
+	if len(results) != len(requests) { // batchQuote itself reverted
+		return [2][]ladder.Point{}, ErrNoQuotes
+	}
 	ladder0, ladder1 := collectLadder(grid0, results), collectLadder(grid1, results[len(grid0):])
 	return [2][]ladder.Point{ladder0, ladder1}, nil
 }
