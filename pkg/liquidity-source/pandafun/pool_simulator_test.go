@@ -42,13 +42,24 @@ func TestCalcAmtOut(t *testing.T) {
 	_, err = quote(0, 1, "1")
 	assert.ErrorIs(t, err, ErrTradeBelowMin)
 
-	// A sell takes its panda amount from the base reserve, leaving it negative: further sells reject
-	// and the reported base reserve is zero.
+	// The gross base amount leaves the reserve and only the fee-free input enters it, so each quote after a swap
+	// starts from the reserves the pool really has.
+	reserves := func() []string {
+		return []string{sim.Info.Reserves[0].Dec(), sim.Info.Reserves[1].Dec()}
+	}
 	sim.UpdateState(pool.UpdateStateParams{
 		TokenAmountIn:  pool.TokenAmt{Token: "0xb", Amount: *uint256.MustFromDecimal("1000000000000000000000")},
-		TokenAmountOut: *sell.TokenAmountOut,
+		TokenAmountOut: *sell.TokenAmountOut, SwapInfo: sell.SwapInfo,
 	})
-	assert.True(t, sim.Info.Reserves[0].IsZero())
+	assert.Equal(t, []string{"9607843137254902000", "26000000000000000000000"}, reserves()) // - out/(1-2%)
+
+	buy, err = quote(0, 1, "1000000000000000000")
+	require.NoError(t, err)
+	sim.UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: "0xa", Amount: *uint256.MustFromDecimal("1000000000000000000")},
+		TokenAmountOut: *buy.TokenAmountOut, SwapInfo: buy.SwapInfo,
+	})
+	assert.Equal(t, "10597843137254902000", reserves()[0]) // + in*(1-1%)
 	_, err = quote(1, 0, "1000000000000000000000")
-	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
+	assert.NoError(t, err)
 }

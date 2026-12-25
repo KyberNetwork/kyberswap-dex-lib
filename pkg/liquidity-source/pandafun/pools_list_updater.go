@@ -114,13 +114,13 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []common.Address) ([]entity.Pool, error) {
 	var (
-		tokens = make([][2]common.Address, len(poolAddresses))
+		tokens    = make([][2]common.Address, len(poolAddresses))
+		graduated = make([]bool, len(poolAddresses))
 	)
 
 	poolABI, _ := PoolContractMetaData.GetAbi()
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
 
-	var graduated bool
 	for i := range poolAddresses {
 		calls.AddCall(&ethrpc.Call{
 			ABI:    *poolABI,
@@ -139,7 +139,7 @@ func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []com
 			Target: poolAddresses[i].Hex(),
 			Method: "graduated",
 			Params: nil,
-		}, []any{&graduated})
+		}, []any{&graduated[i]})
 	}
 
 	if _, err := calls.Aggregate(); err != nil {
@@ -152,7 +152,7 @@ func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []com
 
 	var pools = make([]entity.Pool, 0, len(poolAddresses))
 	for i := range poolAddresses {
-		if graduated {
+		if graduated[i] {
 			continue
 		}
 

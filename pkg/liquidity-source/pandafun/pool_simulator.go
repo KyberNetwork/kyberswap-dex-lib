@@ -11,12 +11,14 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-// Extra is nil-free unless the pool is graduated. UpdateState takes a sell's panda amount from the
-// base reserve, which can drive it below zero: baseReserve keeps that signed (two's complement)
-// value, Info.Reserves[0] shows it floored at zero.
+// Extra is nil-free unless the pool is graduated.
 type PoolSimulator struct {
 	pool.Sim
 	Extra
+}
+
+// SwapInfo carries the base reserve after the swap: the fee does not stay in it, so the amounts alone do not give it.
+type SwapInfo struct {
 	baseReserve uint256.Int
 }
 
@@ -48,7 +50,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	return &PoolSimulator{Sim: sim, Extra: extra, baseReserve: sim.Info.Reserves[0]}, nil
+	return &PoolSimulator{Sim: sim, Extra: extra}, nil
 }
 
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
@@ -84,7 +86,9 @@ func (p *PoolSimulator) getAmountOutBuy(params pool.CalcAmtOutParams) (*pool.Cal
 	if _, underflow := baseReserveNew.SubOverflow(amountIn, &fee); underflow {
 		return nil, ErrInsufficientLiquidity
 	}
-	baseReserveNew.Add(&p.baseReserve, &baseReserveNew) // signed
+	if _, overflow := baseReserveNew.AddOverflow(&p.Info.Reserves[0], &baseReserveNew); overflow {
+		return nil, ErrInsufficientLiquidity
+	}
 
 	pandaReserveNew, err := p.pandaReserveAt(&baseReserveNew)
 	if err != nil {
@@ -92,10 +96,7 @@ func (p *PoolSimulator) getAmountOutBuy(params pool.CalcAmtOutParams) (*pool.Cal
 	}
 
 	var amountOut uint256.Int
-	// a negative pandaReserveNew (see below) makes the output exceed the reserve
-	if pandaReserveNew.Sign() < 0 {
-		amountOut.Sub(&p.Info.Reserves[1], &pandaReserveNew) // signed
-	} else if _, underflow := amountOut.SubOverflow(&p.Info.Reserves[1], &pandaReserveNew); underflow {
+	if _, underflow := amountOut.SubOverflow(&p.Info.Reserves[1], &pandaReserveNew); underflow {
 		return nil, ErrInsufficientLiquidity
 	}
 
@@ -104,49 +105,22 @@ func (p *PoolSimulator) getAmountOutBuy(params pool.CalcAmtOutParams) (*pool.Cal
 			Token:  p.Info.Tokens[1],
 			Amount: amountOut,
 		},
-		Gas: defaultGas,
+		Gas:      defaultGas,
+		SwapInfo: SwapInfo{baseReserve: baseReserveNew},
 	}, nil
 }
 
-// pandaReserveAt returns the signed panda reserve at a signed base reserve. A negative base reserve
-// can push the price below zero, where the floor and ceiling of each step stay those of a signed
-// Euclidean division.
+// pandaReserveAt returns the panda reserve at a base reserve.
 func (p *PoolSimulator) pandaReserveAt(baseReserve *uint256.Int) (panda uint256.Int, err error) {
-	var abs, sqrtPNew uint256.Int
-	abs.Abs(baseReserve)
-	if baseReserve.Sign() < 0 {
-		var priceDrop uint256.Int
-		big256.MulDivUp(&priceDrop, &abs, priceScale, p.Liquidity)
-		sqrtPNew.Sub(p.SqrtPa, &priceDrop) // signed
-	} else {
-		_, overflow := sqrtPNew.MulDivOverflow(&abs, priceScale, p.Liquidity)
-		if _, addOverflow := sqrtPNew.AddOverflow(&sqrtPNew, p.SqrtPa); overflow || addOverflow || sqrtPNew.Gt(p.SqrtPb) {
-			sqrtPNew.Set(p.SqrtPb)
-		}
+	var sqrtPNew, denominator uint256.Int
+	_, overflow := sqrtPNew.MulDivOverflow(baseReserve, priceScale, p.Liquidity)
+	if _, addOverflow := sqrtPNew.AddOverflow(&sqrtPNew, p.SqrtPa); overflow || addOverflow || sqrtPNew.Gt(p.SqrtPb) {
+		sqrtPNew.Set(p.SqrtPb)
 	}
-
-	var diff, absPrice, denominator uint256.Int
-	diff.Sub(p.SqrtPb, &sqrtPNew) // signed difference, positive as sqrtPNew <= SqrtPb
-	if sqrtPNew.Sign() >= 0 {
-		if _, overflow := denominator.MulOverflow(&sqrtPNew, p.SqrtPb); overflow || denominator.IsZero() {
-			return panda, ErrInsufficientLiquidity
-		}
-		big256.MulDivUp(&panda, p.Liquidity, &diff, &denominator)
-		return panda, nil
-	}
-	if p.SqrtPb.IsZero() {
+	if _, overflow = denominator.MulOverflow(&sqrtPNew, p.SqrtPb); overflow || denominator.IsZero() {
 		return panda, ErrInsufficientLiquidity
 	}
-	// divide by |sqrtPNew| then by SqrtPb: same floor, and their product can exceed 256 bits
-	absPrice.Abs(&sqrtPNew)
-	var remainder, remainder2 uint256.Int
-	panda.MulDivOverflow(p.Liquidity, &diff, &absPrice)
-	remainder.MulMod(p.Liquidity, &diff, &absPrice)
-	panda.DivMod(&panda, p.SqrtPb, &remainder2)
-	panda.Neg(&panda)
-	if !remainder.IsZero() || !remainder2.IsZero() {
-		panda.AddUint64(&panda, 1)
-	}
+	big256.MulDivUp(&panda, p.Liquidity, sqrtPNew.Sub(p.SqrtPb, &sqrtPNew), &denominator)
 	return panda, nil
 }
 
@@ -174,12 +148,10 @@ func (p *PoolSimulator) getAmountOutSell(params pool.CalcAmtOutParams) (*pool.Ca
 	diff.Sub(&sqrtPNew, p.SqrtPa) // sqrtPNew is floored at SqrtPa
 	big256.MulDivUp(&baseReserveNew, p.Liquidity, &diff, priceScale)
 
-	if p.baseReserve.Sign() < 0 || p.baseReserve.Lt(&baseReserveNew) {
+	var deltaBaseReserve, tmp uint256.Int
+	if _, underflow := deltaBaseReserve.SubOverflow(&p.Info.Reserves[0], &baseReserveNew); underflow {
 		return nil, ErrInsufficientLiquidity
 	}
-
-	var deltaBaseReserve, tmp uint256.Int
-	deltaBaseReserve.Sub(&p.baseReserve, &baseReserveNew) // checked above
 	if _, overflow := tmp.AddOverflow(&deltaBaseReserve, oneGwei); !overflow && tmp.Lt(p.MinTradeSize) {
 		return nil, ErrTradeBelowMin
 	}
@@ -195,7 +167,8 @@ func (p *PoolSimulator) getAmountOutSell(params pool.CalcAmtOutParams) (*pool.Ca
 			Token:  p.Info.Tokens[0],
 			Amount: amountOut,
 		},
-		Gas: defaultGas,
+		Gas:      defaultGas,
+		SwapInfo: SwapInfo{baseReserve: baseReserveNew},
 	}, nil
 }
 
@@ -203,21 +176,16 @@ func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	// Since we don't need sqrtP in calculation, we only need to update new reserves
-	tokenIn := params.TokenAmountIn.Token
-	tokenOut := params.TokenAmountOut.Token
-	r0, r1 := &p.baseReserve, &p.Info.Reserves[1]
-
-	if tokenIn == p.Info.Tokens[0] && tokenOut == p.Info.Tokens[1] {
-		r0.Add(r0, &params.TokenAmountIn.Amount)
-		r1.Sub(r1, &params.TokenAmountOut.Amount) // amountOut was quoted from r1
-	} else if tokenIn == p.Info.Tokens[1] && tokenOut == p.Info.Tokens[0] {
-		r0.Sub(r0, &params.TokenAmountIn.Amount) // signed, may go negative
-		r1.Add(r1, &params.TokenAmountIn.Amount)
+	swapInfo, ok := params.SwapInfo.(SwapInfo)
+	if !ok {
+		return
 	}
-
-	p.Info.Reserves[0] = *r0
-	if r0.Sign() < 0 {
-		p.Info.Reserves[0].Clear()
+	p.Info.Reserves[0] = swapInfo.baseReserve
+	pandaReserve := &p.Info.Reserves[1]
+	if params.TokenAmountIn.Token == p.Info.Tokens[0] {
+		pandaReserve.Sub(pandaReserve, &params.TokenAmountOut.Amount) // amountOut was quoted from it
+	} else {
+		pandaReserve.Add(pandaReserve, &params.TokenAmountIn.Amount)
 	}
 }
 
