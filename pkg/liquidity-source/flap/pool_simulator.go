@@ -359,7 +359,9 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.circulatingSupply = new(uint256.Int).Set(s.circulatingSupply)
+	if s.circulatingSupply != nil { // unset off the curve
+		cloned.circulatingSupply = new(uint256.Int).Set(s.circulatingSupply)
+	}
 	return &cloned
 }
 
