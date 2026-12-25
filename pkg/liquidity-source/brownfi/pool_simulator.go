@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
@@ -66,8 +67,16 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 		return nil, ErrInsufficientLiquidity
 	}
 
+	// the pair's _update reverts above uint112
+	if uniswapv2.CheckUint112Overflow(reserveIn, amountIn) {
+		return nil, uniswapv2.ErrUint112Overflow
+	}
+
 	zeroForOne := lo.Ternary(indexIn == 0, true, false)
-	amountOut := getAmountOut(amountIn, reserveOut, s.kappa, s.oPrice, s.fee, s.feePrecision, zeroForOne)
+	amountOut, overflow := getAmountOut(amountIn, reserveOut, s.kappa, s.oPrice, s.fee, s.feePrecision, zeroForOne)
+	if overflow {
+		return nil, ErrInvalidAmountIn
+	}
 	if !amountOut.Lt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
 	}
