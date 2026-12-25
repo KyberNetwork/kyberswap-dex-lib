@@ -244,6 +244,11 @@ func (p *poolCollection) _performTrade(result *tradeIntermediateResult) (*poolLi
 		return nil, err
 	}
 
+	// the contract casts the new trading liquidity to uint128 and reverts above it
+	if result.SourceBalance.BitLen() > 128 || result.TargetBalance.BitLen() > 128 {
+		return nil, ErrInsufficientLiquidity
+	}
+
 	newLiquidity := poolLiquidity{
 		StakedBalance: result.StakedBalance,
 	}
