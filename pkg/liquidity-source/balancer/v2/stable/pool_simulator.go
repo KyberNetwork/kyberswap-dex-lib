@@ -586,8 +586,7 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	}
 
 	// Fees are added after scaling happens, to reduce the complexity of the rounding direction analysis.
-	// the fee is not part of TokenAmountIn; the call stays for its error
-	_, err = s._addSwapFeeAmount(amountIn)
+	amountIn, err = s._addSwapFeeAmount(amountIn)
 	if err != nil {
 		return nil, err
 	}

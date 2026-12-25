@@ -107,7 +107,7 @@ func (s *regularSimulator) _swapGivenOut(
 		Amount: *feeAmount,
 	}
 
-	return amountIn, &fee, &SwapInfo{}, nil
+	return amountInAfterFee, &fee, &SwapInfo{}, nil
 }
 
 // https://etherscan.io/address/0x2ba7aa2213fa2c909cd9e46fed5a0059542b36b0#code#F1#L229

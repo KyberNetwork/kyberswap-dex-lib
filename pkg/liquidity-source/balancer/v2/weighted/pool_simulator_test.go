@@ -367,10 +367,10 @@ func Test_CalcAmountOut(t *testing.T) {
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
 	amountOutTest1, _ := new(big.Int).SetString("1014934149732776116160723", 10)
-	expectedAmountInTest1, _ := new(big.Int).SetString("1979999999999513367997", 10)
+	expectedAmountInTest1, _ := new(big.Int).SetString("1999999999999508452523", 10)
 
 	amountOutTest2, _ := new(big.Int).SetString("49523009318781117474536", 10)
-	expectedAmountInTest2, _ := new(big.Int).SetString("76229999999999997187", 10)
+	expectedAmountInTest2, _ := new(big.Int).SetString("76999999999999997159", 10)
 
 	type fields struct {
 		p string
@@ -758,6 +758,13 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			}
 			assert.Equalf(t, tt.want.TokenAmountIn.Token, got.TokenAmountIn.Token, "tokenIn = %v, want %v", got.TokenAmountIn.Token, tt.want.TokenAmountIn.Token)
 			assert.Equalf(t, tt.want.TokenAmountIn.Amount, got.TokenAmountIn.Amount, "amountIn = %v, want %v", got.TokenAmountIn.Amount.String(), tt.want.TokenAmountIn.Amount.String())
+
+			// The input buys the wanted output back; without the swap fee it falls short by the fee.
+			back, err := testutil.CalcAmountOutNative(simulator, *got.TokenAmountIn, tt.params.TokenAmountOut.Token, nil)
+			assert.NoError(t, err)
+			wantOut, _ := tt.params.TokenAmountOut.Amount.Float64()
+			gotOut, _ := back.TokenAmountOut.Amount.Float64()
+			assert.InEpsilon(t, wantOut, gotOut, 1e-7)
 		})
 	}
 }

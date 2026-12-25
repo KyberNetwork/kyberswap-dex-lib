@@ -626,8 +626,7 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 		return nil, err
 	}
 
-	// the fee is not part of TokenAmountIn; the call stays for its error
-	_, err = s._addSwapFeeAmount(amountIn)
+	amountIn, err = s._addSwapFeeAmount(amountIn)
 	if err != nil {
 		return nil, err
 	}
