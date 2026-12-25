@@ -389,6 +389,7 @@ const (
 	ExchangeUniswapV4Inverse            = "uniswap-v4-inverse"
 	ExchangeUniswapV4Kalos              = "uniswap-v4-kalos"
 	ExchangeUniswapV4Kem                = "uniswap-v4-kem"
+	ExchangeUniswapV4LiquidityShield    = "uniswap-v4-liquidity-shield"
 	ExchangeUniswapV4Livo               = "uniswap-v4-livo"
 	ExchangeUniswapV4LotFlow            = "uniswap-v4-lotflow"
 	ExchangeUniswapV4Mofo               = "uniswap-v4-mofo"
