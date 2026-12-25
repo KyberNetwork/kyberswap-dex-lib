@@ -292,14 +292,19 @@ func (pf *VaultPriceFeed) getPrimaryPrice(token string, maximise bool) (*uint256
 			p = priceFeed.LatestAnswer()
 		} else {
 			var id uint256.Int
-			_, p, _, _, _ = priceFeed.GetRoundData(id.SubUint64(roundID, 1))
+			_, p, _, _, _ = priceFeed.GetRoundData(id.SubUint64(roundID, i))
 		}
 
-		if p.Sign() <= 0 {
+		if p == nil || p.Sign() <= 0 { // nil: getRoundData failed
 			return nil, ErrVaultPriceFeedInvalidPrice
 		}
 
 		if price == nil {
+			price = p
+			continue
+		}
+
+		if maximise && p.Gt(price) {
 			price = p
 			continue
 		}
