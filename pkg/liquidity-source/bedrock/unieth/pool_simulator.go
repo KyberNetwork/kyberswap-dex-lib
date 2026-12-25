@@ -51,7 +51,7 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}
 
 	// NOTE: only allow to mint uniETH from ETH, so tokenIn has to be WETH and tokenOut has to be uniETH
-	if params.TokenAmountIn.Token != s.Info.Tokens[0] && params.TokenOut != s.Info.Tokens[1] {
+	if params.TokenAmountIn.Token != s.Info.Tokens[0] || params.TokenOut != s.Info.Tokens[1] {
 		return nil, ErrUnsupportedSwap
 	}
 
