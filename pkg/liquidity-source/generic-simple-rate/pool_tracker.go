@@ -2,6 +2,7 @@ package generic_simple_rate
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -100,6 +101,9 @@ func (t *PoolTracker) getNewPoolState(
 	if err != nil {
 		logger.WithFields(logger.Fields{"dex_id": t.config.DexID, "pool_id": p.Address}).Error("Failed to get new pool state")
 		return p, nil
+	}
+	if slices.Contains(resp.Result, false) { // a failed call would store paused=false or a nil rate
+		return p, ErrStateRead
 	}
 
 	if t.config.PausedMethod != "" {
