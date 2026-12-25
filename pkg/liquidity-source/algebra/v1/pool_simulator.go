@@ -2,6 +2,7 @@ package algebrav1
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/KyberNetwork/logger"
@@ -165,6 +166,18 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	}
 	p.liquidity.Set(si.Liquidity)
 	p.globalState = si.GlobalState
+
+	inIdx, outIdx := p.GetTokenIndex(params.TokenAmountIn.Token), p.GetTokenIndex(params.TokenAmountOut.Token)
+	if inIdx < 0 || outIdx < 0 || max(inIdx, outIdx) >= len(p.Info.Reserves) {
+		return
+	}
+	// Copy on write: CloneState shares the reserves.
+	p.Info.Reserves = slices.Clone(p.Info.Reserves)
+	in, out := &p.Info.Reserves[inIdx], &p.Info.Reserves[outIdx]
+	in.Add(in, &params.TokenAmountIn.Amount)
+	if _, underflow := out.SubOverflow(out, &params.TokenAmountOut.Amount); underflow {
+		out.Clear()
+	}
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {

@@ -191,7 +191,7 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 		FeeOtz:             p.globalState.FeeOtz,
 		TimepointIndex:     p.globalState.TimepointIndex,
 		CommunityFeeToken0: p.globalState.CommunityFeeToken0,
-		CommunityFeeToken1: p.globalState.CommunityFeeToken0,
+		CommunityFeeToken1: p.globalState.CommunityFeeToken1,
 	}
 
 	nextState.Liquidity = currentLiquidity

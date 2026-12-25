@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -391,4 +392,29 @@ func TestMultiUse(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, expectedAmountOut, result.TokenAmountOut.Amount.String())
 	})
+}
+
+func TestPoolSimulator_UpdateState_ReservesAndFees(t *testing.T) {
+	t.Parallel()
+	p, err := NewPoolSimulator(entity.Pool{
+		Reserves: entity.PoolReserves{"723924", "36031866872048609640"},
+		Tokens:   []*entity.PoolToken{{Address: "A"}, {Address: "B"}},
+		Extra:    `{"liquidity":2822091172725,"globalState":{"price":93065132232889433968150957834858946,"tick":279543,"feeZto":2979,"feeOtz":2979,"timepoint_index":65,"community_fee_token0":10,"community_fee_token1":20,"unlocked":true},"ticks":[{"Index":-887220,"LiquidityGross":2822091172725,"LiquidityNet":2822091172725},{"Index":273540,"LiquidityGross":116315447200034,"LiquidityNet":116315447200034},{"Index":279120,"LiquidityGross":116315447200034,"LiquidityNet":-116315447200034},{"Index":285480,"LiquidityGross":2822091172725,"LiquidityNet":-2822091172725}],"tickSpacing":60}`,
+	})
+	require.NoError(t, err)
+
+	in := pool.TokenAmt{Token: "A", Amount: *uint256.NewInt(1000)}
+	out, err := p.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: "B"})
+	require.NoError(t, err)
+	clone := p.CloneState()
+	clone.UpdateState(pool.UpdateStateParams{TokenAmountIn: in, TokenAmountOut: *out.TokenAmountOut, SwapInfo: out.SwapInfo})
+
+	var wantB uint256.Int
+	wantB.Sub(&p.Info.Reserves[1], &out.TokenAmountOut.Amount)
+	assert.Equal(t, []uint256.Int{*uint256.NewInt(724924), wantB}, clone.GetReserves())
+	assert.Equal(t, "36031866872048609640", p.Info.Reserves[1].Dec(), "the original keeps its reserves")
+
+	// A swap does not change the community fees.
+	assert.Equal(t, p.globalState.CommunityFeeToken0, clone.(*PoolSimulator).globalState.CommunityFeeToken0)
+	assert.Equal(t, p.globalState.CommunityFeeToken1, clone.(*PoolSimulator).globalState.CommunityFeeToken1)
 }
