@@ -90,7 +90,8 @@ func (t *PoolTracker) GetNewPoolState(
 		extra.LevelsFrom[i] = book
 	}
 
-	if !vaultParams.VaultBidOrderSize.IsZero() && vaultParams.KuruAmmVault != valueobject.AddrZero {
+	// a failed getVaultParams leaves the fields nil: the book then has the manual orders only
+	if vaultParams.VaultBidOrderSize != nil && !vaultParams.VaultBidOrderSize.IsZero() && vaultParams.KuruAmmVault != valueobject.AddrZero {
 		spread := vaultParams.Spread.Uint64() / 10
 		currentSize := [2]*uint256.Int{vaultParams.VaultBidOrderSize, vaultParams.VaultAskOrderSize}
 		bidPartiallyFilledSize := vaultParams.BidPartiallyFilledSize
