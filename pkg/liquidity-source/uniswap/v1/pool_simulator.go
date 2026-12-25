@@ -37,7 +37,7 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	}
 
 	amountIn := &tokenAmountIn.Amount
-	if amountIn.Sign() <= 0 { // bit 255 included: amountIn*997 below would wrap
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -133,12 +133,14 @@ func (s *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, chainId valueobj
 func (s *PoolSimulator) getInputPrice(inputAmount, inputReserve, outputReserve *uint256.Int) (*uint256.Int, error) {
 	var inputAmountWithFee, numerator, denominator uint256.Int
 
-	inputAmountWithFee.Mul(inputAmount, U997)
-
-	numerator.Mul(&inputAmountWithFee, outputReserve)
-
+	// the Vyper math reverts on overflow
+	_, of1 := inputAmountWithFee.MulOverflow(inputAmount, U997)
+	_, of2 := numerator.MulOverflow(&inputAmountWithFee, outputReserve)
 	denominator.Mul(inputReserve, U1000)
-	denominator.Add(&denominator, &inputAmountWithFee)
+	_, of3 := denominator.AddOverflow(&denominator, &inputAmountWithFee)
+	if of1 || of2 || of3 {
+		return nil, ErrInvalidAmountIn
+	}
 
 	return numerator.Div(&numerator, &denominator), nil
 }
