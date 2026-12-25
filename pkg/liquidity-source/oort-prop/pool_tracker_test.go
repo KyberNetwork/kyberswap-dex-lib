@@ -1,0 +1,412 @@
+package oortprop
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/KyberNetwork/ethrpc"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
+	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+)
+
+const (
+	pairAddress   = "0x796f2974e3c1af763252512dd6d521e9e984726c"
+	oracleAddress = "0x756e0562323adcda4430d6cb456d9151f605290b"
+)
+
+type fixture struct {
+	tracker        *PoolTracker
+	client         *ethrpc.Client
+	state          map[string]map[string]map[string]string
+	logs           map[uint64][]types.Log
+	height         uint64
+	calls, headers int
+	ms             bool
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{height: 102, ms: true, logs: make(map[uint64][]types.Log)}
+	data, err := os.ReadFile("testdata/bootstrap.json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &f.state))
+	data, err = os.ReadFile("testdata/blocks.jsonl")
+	require.NoError(t, err)
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
+		var b struct {
+			Number hexutil.Uint64
+			Hash   common.Hash
+			Logs   []types.Log
+		}
+		require.NoError(t, json.Unmarshal(line, &b))
+		for i := range b.Logs {
+			b.Logs[i].BlockNumber = uint64(b.Number)
+			b.Logs[i].BlockHash = b.Hash
+		}
+		f.logs[uint64(b.Number)] = b.Logs
+	}
+	c, err := rpc.DialOptions(t.Context(), "http://fixture.invalid", rpc.WithHTTPClient(&http.Client{Transport: f}))
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	f.client = ethrpc.NewWithClient(ethclient.NewClient(c))
+	f.tracker = NewPoolTracker(f.client)
+	return f
+}
+
+// All methods except the latest header must be pinned, including slot 3 and every LP page.
+func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	batch := body[0] == '['
+	if !batch {
+		body = fmt.Appendf(nil, "[%s]", body)
+	}
+	var requests []struct {
+		ID     int
+		Method string
+		Params []json.RawMessage
+	}
+	if err := json.Unmarshal(body, &requests); err != nil {
+		return nil, err
+	}
+	if len(requests) > 32 {
+		return nil, fmt.Errorf("oversized page")
+	}
+	replies := []any{}
+	hash := common.HexToHash(hexutil.EncodeUint64(f.height))
+	height := hexutil.EncodeUint64(f.height)
+	for _, q := range requests {
+		f.calls++
+		var result any
+		if q.Method == "eth_getBlockByNumber" {
+			f.headers++
+			header := map[string]any{"number": height, "hash": hash, "timestamp": "0x3ea"}
+			if f.ms {
+				header["timestampMs"] = hexutil.EncodeUint64(1002600)
+			}
+			result = header
+		} else {
+			var pin rpc.BlockNumberOrHash
+			if json.Unmarshal(q.Params[len(q.Params)-1], &pin) != nil || !pin.RequireCanonical || pin.BlockHash == nil || *pin.BlockHash != hash {
+				return nil, fmt.Errorf("wrong pin %s", q.Params)
+			}
+			var call struct{ To, Data string }
+			switch q.Method {
+			case "eth_call":
+				if err := json.Unmarshal(q.Params[0], &call); err != nil {
+					return nil, err
+				}
+			case "eth_getStorageAt":
+				if err := json.Unmarshal(q.Params[0], &call.To); err != nil {
+					return nil, err
+				}
+				if err := json.Unmarshal(q.Params[1], &call.Data); err != nil {
+					return nil, err
+				}
+			default:
+				return nil, fmt.Errorf("unexpected method %s", q.Method)
+			}
+			result = f.state[height][strings.ToLower(call.To)][call.Data]
+		}
+		replies = append(replies, map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result})
+	}
+	slices.Reverse(replies)
+	var response any = replies
+	if !batch {
+		response = replies[0]
+	}
+	out, err := json.Marshal(response)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(out))}, nil
+}
+
+func (f *fixture) bootstrap(t *testing.T) entity.Pool {
+	t.Helper()
+	p, err := f.tracker.GetNewPoolState(t.Context(), entity.Pool{Address: pairAddress}, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	return p
+}
+
+func readExtra(t *testing.T, p entity.Pool) Extra {
+	t.Helper()
+	var e Extra
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
+	return e
+}
+
+func TestDiscovery(t *testing.T) {
+	f := newFixture(t)
+	for _, addresses := range [][]string{nil, {"bad"}, {common.Address{}.Hex()}, {pairAddress, common.HexToAddress(pairAddress).Hex()}} {
+		_, err := NewPoolsListUpdater(&Config{Pools: addresses}, f.client)
+		require.Error(t, err)
+	}
+	state := f.state["0x66"][pairAddress]
+	state["0x0dfe1681"] = fmt.Sprintf("0x%064x", 0xbeef)
+	state["0xd21220a7"] = fmt.Sprintf("0x%064x", 0xabcd)
+	l, err := NewPoolsListUpdater(&Config{DexID: "test", Pools: []string{common.HexToAddress(pairAddress).Hex()}}, f.client)
+	require.NoError(t, err)
+	ps, meta, err := l.GetNewPools(t.Context(), []byte("null"))
+	require.NoError(t, err)
+	require.Len(t, ps, 1)
+	require.Equal(t, pairAddress, ps[0].Address)
+	require.Equal(t, "test", ps[0].Exchange)
+	require.Equal(t, entity.PoolReserves{"0", "0"}, ps[0].Reserves)
+	require.Equal(t, []*entity.PoolToken{{Address: fmt.Sprintf("0x%040x", 0xbeef), Swappable: true}, {Address: fmt.Sprintf("0x%040x", 0xabcd), Swappable: true}}, ps[0].Tokens)
+	require.Equal(t, 2, f.calls-f.headers)
+	more, _, err := l.GetNewPools(t.Context(), meta)
+	require.NoError(t, err)
+	require.Empty(t, more)
+}
+
+func TestReplay(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	calls := f.calls
+	expected, err := os.ReadFile("testdata/expected.txt")
+	require.NoError(t, err)
+	for i, line := range strings.Split(strings.TrimSpace(string(expected)), "\n") {
+		height := uint64(i + 102)
+		if height != 102 && height != 105 {
+			logs := slices.Clone(f.logs[height])
+			slices.Reverse(logs)
+			p, err = f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: append(logs, logs[0]), BlockHeaders: map[uint64]entity.BlockHeader{106: {Timestamp: 1003}}})
+			require.NoError(t, err)
+			repeat, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
+			require.NoError(t, err)
+			require.Equal(t, p, repeat)
+		}
+		row := strings.Fields(line)
+		e := readExtra(t, p)
+		if height != 105 {
+			require.Equal(t, height, p.BlockNumber)
+		}
+		require.Equal(t, entity.PoolReserves(row[:2]), p.Reserves)
+		fees := e.Snapshot.Fees
+		require.Equal(t, row[2:7], []string{fees.TotalUnits.Dec(), fees.ProtocolUnits.Dec(), fees.TotalShares.Dec(), fees.ProtocolWeight.Dec(), fees.FeeGrowth.Dec()})
+		deadline := int64(1003000)
+		if height >= 106 {
+			deadline += 800
+		}
+		require.Equal(t, deadline, e.ExpiresAtMs)
+		c, err := prepareCurve(e.Snapshot)
+		require.NoError(t, err)
+		if height == 105 {
+			// No callback for this block. Only the stored routing deadline advances the check.
+			require.LessOrEqual(t, e.ExpiresAtMs, int64(1003200))
+			continue
+		}
+		for j, forward := range []bool{true, false} {
+			q, err := c.quoteExactIn(forward, uint256.Int{100000000})
+			if row[7+j*2] == "0" {
+				require.Error(t, err)
+				continue
+			}
+			require.NoError(t, err)
+			require.Equal(t, row[7+j*2], q.AmountOut.Dec())
+		}
+	}
+	require.Equal(t, calls, f.calls)
+}
+
+func TestRefresh(t *testing.T) {
+	f := newFixture(t)
+	f.ms = false
+	p := f.bootstrap(t)
+	require.Equal(t, int64(1002400), readExtra(t, p).ExpiresAtMs)
+	require.NoError(t, f.tracker.SetDependenciesStored(&p, true))
+	f.height = 105
+	removed := f.logs[102][0]
+	removed.Removed = true
+	split := slices.Clone(f.logs[103])
+	split[2].TxHash = common.Hash{1}
+	wrong := slices.Clone(f.logs[103])
+	wrong[2].Topics = slices.Clone(wrong[2].Topics)
+	wrong[2].Topics[1] = common.Hash{1}
+	splitIndex := slices.Clone(f.logs[103])
+	splitIndex[2].TxIndex++
+	fork := f.logs[102][0]
+	fork.BlockHash = common.Hash{1}
+	malformed := f.logs[103][6]
+	malformed.Data = []byte{1}
+	for _, logs := range [][]types.Log{
+		nil, {removed}, {fork}, {malformed}, split, splitIndex, wrong,
+		f.logs[103][1:2], f.logs[103][2:4],
+	} {
+		before := f.headers
+		fresh, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
+		require.NoError(t, err)
+		require.Equal(t, before+1, f.headers)
+		require.Equal(t, uint64(105), fresh.BlockNumber)
+		require.Zero(t, readExtra(t, fresh).Snapshot.Oracle)
+		deps, stored, err := f.tracker.GetDependencies(t.Context(), fresh)
+		require.NoError(t, err)
+		require.True(t, stored)
+		require.Equal(t, []string{oracleAddress}, deps)
+	}
+	// Never replace a newer pool with a lagging node, or return a partial snapshot.
+	for _, logs := range [][]types.Log{f.logs[106], nil} {
+		if logs == nil {
+			delete(f.state["0x69"][pairAddress], fmt.Sprintf("0x99fbab88%064x", 3))
+		}
+		old, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: append(logs, removed)})
+		require.Error(t, err)
+		require.Equal(t, p, old)
+		require.Equal(t, entity.PoolReserves{"31900000000", "2999101709989"}, old.Reserves)
+	}
+}
+
+// Replay funding, the negative allocation, curve change, swap and one-sided
+// deposit from the recorded receipts. They must reproduce every RPC field.
+func TestReplayFromEmptyPool(t *testing.T) {
+	f := newFixture(t)
+	want := f.bootstrap(t)
+	calls := f.calls
+	e := readExtra(t, want)
+	e.Snapshot.Fees = FeeState{}
+	e.Snapshot.Reserve0, e.Snapshot.Reserve1 = uint256.Int{}, uint256.Int{}
+	e.Snapshot.Oracle = OracleQuote{}
+	e.Oracle = oracleState{Address: e.Oracle.Address, Delay: e.Oracle.Delay, Margin: e.Oracle.Margin, SpreadFactor: e.Oracle.SpreadFactor}
+	e.Rates = []uint16{}
+	e.Positions = map[uint64]*position{}
+	e.AnchorMs = e.timeAt(99)
+	e.AnchorBlock, e.PositionCount, e.ExpiresAtMs = 99, 0, 0
+	e.BlockHash = common.HexToHash("0x63")
+	p := entity.Pool{Address: pairAddress, BlockNumber: 99, Reserves: entity.PoolReserves{"0", "0"}}
+	require.NoError(t, e.store(&p))
+	logs := slices.Concat(f.logs[102], f.logs[100], f.logs[101])
+	got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
+	require.NoError(t, err)
+	require.Equal(t, calls, f.calls)
+	require.Equal(t, want, got)
+}
+
+func TestOracleReplacement(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	require.NoError(t, f.tracker.SetDependenciesStored(&p, true))
+	f.height = 105
+	const next = "0x000000000000000000000000000000000000abcd"
+	state := f.state["0x69"]
+	state[next] = state[oracleAddress]
+	state[pairAddress]["0x7dc0d1d0"] = common.HexToHash(next).Hex()
+	delete(state, oracleAddress)
+	log := types.Log{BlockNumber: 103, Address: common.HexToAddress(pairAddress), Topics: []common.Hash{
+		pairABI.Events["OracleSet"].ID, common.HexToHash(oracleAddress), common.HexToHash(next),
+	}}
+	got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{log}})
+	require.NoError(t, err)
+	require.Equal(t, uint64(105), got.BlockNumber)
+	deps, stored, err := f.tracker.GetDependencies(t.Context(), got)
+	require.NoError(t, err)
+	require.False(t, stored)
+	require.Equal(t, []string{next}, deps)
+}
+
+func TestOracleControls(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	calls := f.calls
+	now := readExtra(t, p)
+	change := func(at uint64, name string, data ...any) types.Log {
+		event := oracleABI.Events[name]
+		raw, err := event.Inputs.NonIndexed().Pack(data...)
+		require.NoError(t, err)
+		return types.Log{BlockNumber: at, Address: common.HexToAddress(oracleAddress), Topics: []common.Hash{event.ID}, Data: raw}
+	}
+	apply := func(start entity.Pool, logs ...types.Log) entity.Pool {
+		for i := range logs {
+			logs[i].Index = uint(i)
+		}
+		next, err := f.tracker.GetNewPoolState(t.Context(), start, pool.GetNewPoolStateParams{Logs: logs})
+		require.NoError(t, err)
+		return next
+	}
+	denied := change(103, "ReaderSet", false)
+	denied.Topics = append(denied.Topics, common.HexToHash(pairAddress))
+	deniedPool := apply(p, denied)
+	require.Zero(t, readExtra(t, deniedPool).Snapshot.Oracle)
+	allowed := change(104, "ReaderSet", true)
+	allowed.Topics = denied.Topics
+	restored := readExtra(t, apply(deniedPool, allowed, change(104, "SpreadFactorSet", uint8(0))))
+	require.Equal(t, OracleQuote{PriceE6: now.Oracle.Price}, restored.Snapshot.Oracle)
+	require.Equal(t, now.ExpiresAtMs, restored.ExpiresAtMs)
+	stale := readExtra(t, apply(p, change(105, "DecayFactorSet", uint8(37))))
+	require.Zero(t, stale.Snapshot.Oracle)
+	require.Equal(t, now.ExpiresAtMs, stale.ExpiresAtMs)
+	limits := apply(p, change(103, "FreshnessLimitsSet", big.NewInt(5), now.Oracle.Margin))
+	require.Zero(t, readExtra(t, limits).Snapshot.Oracle)
+	update := f.logs[106][0]
+	fresh := readExtra(t, apply(limits, update))
+	require.NotZero(t, fresh.Snapshot.Oracle)
+	require.Equal(t, int64(1004200), fresh.ExpiresAtMs)
+	require.Equal(t, calls, f.calls)
+}
+
+func TestReconciliationRepairsMissingOperation(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	f.height = 105
+	// Complete omission of a withdrawal is undetectable in later deltas.
+	stale, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: f.logs[104]})
+	require.NoError(t, err)
+	require.Equal(t, 1, f.headers)
+	fixed, err := f.tracker.GetNewPoolState(t.Context(), stale, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	require.NotEqual(t, stale.Reserves, fixed.Reserves)
+	require.Equal(t, entity.PoolReserves{"19472557164", "1889436282310"}, fixed.Reserves)
+	require.Len(t, readExtra(t, fixed).Positions, 1)
+}
+
+func TestBootstrapValidation(t *testing.T) {
+	f := newFixture(t)
+	state := f.state["0x66"][pairAddress]
+	// Force two pages including retired IDs.
+	state["0xe7702d05"] = fmt.Sprintf("0x%064x", 33)
+	for id := 4; id <= 33; id++ {
+		state[fmt.Sprintf("0x99fbab88%064x", id)] = fmt.Sprintf("0x%0192x", 0)
+	}
+	p := f.bootstrap(t)
+	require.Equal(t, uint64(33), readExtra(t, p).PositionCount)
+	state["0xd7f0d678"] = fmt.Sprintf("0x%064x", 0)
+	old, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
+	require.ErrorIs(t, err, errInvalidFees)
+	require.Equal(t, p, old)
+}
+
+func TestHeaderForkAndIncompleteState(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	f.height = 105
+	event := f.logs[103][6]
+	h := entity.BlockHeader{Hash: common.HexToHash("0xcc").Hex()}
+	got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{event}, BlockHeaders: map[uint64]entity.BlockHeader{103: h}})
+	require.NoError(t, err)
+	require.Equal(t, uint64(105), got.BlockNumber)
+	e := readExtra(t, p)
+	e.Positions = nil
+	require.NoError(t, e.store(&p))
+	got, err = f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{event}})
+	require.NoError(t, err)
+	require.Equal(t, uint64(105), got.BlockNumber)
+	require.Len(t, readExtra(t, got).Positions, 1)
+}

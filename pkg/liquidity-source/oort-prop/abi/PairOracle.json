@@ -1,0 +1,13 @@
+[
+  {"type":"function","name":"blockDelay","inputs":[],"outputs":[{"name":"","type":"uint48"}]},
+  {"type":"function","name":"isReader","inputs":[{"name":"reader","type":"address"}],"outputs":[{"name":"allowed","type":"bool"}]},
+  {"type":"function","name":"spreadFactor","inputs":[],"outputs":[{"name":"","type":"uint8"}]},
+  {"type":"function","name":"targetBlockMargin","inputs":[],"outputs":[{"name":"","type":"uint8"}]},
+  {"type":"event","name":"DecayFactorSet","inputs":[{"name":"decayFactor","type":"uint8","indexed":false}]},
+  {"type":"event","name":"FreshnessLimitsSet","inputs":[{"name":"blockDelay","type":"uint48","indexed":false},{"name":"targetBlockMargin","type":"uint8","indexed":false}]},
+  {"type":"event","name":"OwnershipTransferStarted","inputs":[{"name":"previousOwner","type":"address","indexed":true},{"name":"newOwner","type":"address","indexed":true}]},
+  {"type":"event","name":"OwnershipTransferred","inputs":[{"name":"previousOwner","type":"address","indexed":true},{"name":"newOwner","type":"address","indexed":true}]},
+  {"type":"event","name":"ReaderSet","inputs":[{"name":"reader","type":"address","indexed":true},{"name":"allowed","type":"bool","indexed":false}]},
+  {"type":"event","name":"SpreadFactorSet","inputs":[{"name":"spreadFactor","type":"uint8","indexed":false}]},
+  {"type":"event","name":"Update","inputs":[{"name":"slot","type":"uint256","indexed":false}]}
+]
