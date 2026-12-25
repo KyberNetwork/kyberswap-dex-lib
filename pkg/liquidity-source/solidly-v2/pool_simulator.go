@@ -88,7 +88,12 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 
 	amountIn := &params.TokenAmountIn.Amount
 
-	feeAmount := new(uint256.Int).Div(new(uint256.Int).Mul(amountIn, s.fee), s.feePrecision)
+	// the pair's checked math reverts for a huge input, where these would wrap
+	feeAmount, overflow := new(uint256.Int).MulOverflow(amountIn, s.fee)
+	if overflow {
+		return nil, ErrInvalidAmountIn
+	}
+	feeAmount.Div(feeAmount, s.feePrecision)
 	amountInAfterFee := new(uint256.Int).Sub(amountIn, feeAmount)
 
 	amountOut, err := s.getAmountOut(
@@ -205,8 +210,11 @@ func (s *PoolSimulator) _getAmountOut(
 		_reserve1 = new(uint256.Int).Div(new(uint256.Int).Mul(_reserve1, number.Number_1e18), s.decimals1)
 
 		if tokenIn == s.Info.Tokens[0] {
-			amountIn = new(uint256.Int).Div(new(uint256.Int).Mul(amountIn, number.Number_1e18), s.decimals0)
-			y, err := s._get_y(new(uint256.Int).Add(amountIn, _reserve0), xy, _reserve1)
+			x0, err := stableX0(amountIn, s.decimals0, _reserve0, _reserve1)
+			if err != nil {
+				return nil, err
+			}
+			y, err := s._get_y(x0, xy, _reserve1)
 			if err != nil {
 				return nil, err
 			}
@@ -216,8 +224,11 @@ func (s *PoolSimulator) _getAmountOut(
 			return new(uint256.Int).Div(new(uint256.Int).Mul(y, s.decimals1), number.Number_1e18), nil
 		}
 
-		amountIn = new(uint256.Int).Div(new(uint256.Int).Mul(amountIn, number.Number_1e18), s.decimals1)
-		y, err := s._get_y(new(uint256.Int).Add(amountIn, _reserve1), xy, _reserve0)
+		x0, err := stableX0(amountIn, s.decimals1, _reserve1, _reserve0)
+		if err != nil {
+			return nil, err
+		}
+		y, err := s._get_y(x0, xy, _reserve0)
 		if err != nil {
 			return nil, err
 		}
@@ -226,11 +237,29 @@ func (s *PoolSimulator) _getAmountOut(
 		return new(uint256.Int).Div(new(uint256.Int).Mul(y, s.decimals0), number.Number_1e18), nil
 	}
 
-	if tokenIn == s.Info.Tokens[0] {
-		return new(uint256.Int).Div(new(uint256.Int).Mul(amountIn, _reserve1), new(uint256.Int).Add(_reserve0, amountIn)), nil
+	if tokenIn != s.Info.Tokens[0] {
+		_reserve0, _reserve1 = _reserve1, _reserve0
 	}
 
-	return new(uint256.Int).Div(new(uint256.Int).Mul(amountIn, _reserve0), new(uint256.Int).Add(_reserve1, amountIn)), nil
+	numerator, overflow := new(uint256.Int).MulOverflow(amountIn, _reserve1)
+	if overflow {
+		return nil, ErrInvalidAmountIn
+	}
+
+	return numerator.Div(numerator, new(uint256.Int).Add(_reserve0, amountIn)), nil
+}
+
+// stableX0 is amountIn scaled to 1e18 plus reserveIn, an error where the pair's checked curve math would revert.
+func stableX0(amountIn, decimals, reserveIn, reserveOut *uint256.Int) (*uint256.Int, error) {
+	x0, overflow := new(uint256.Int).MulOverflow(amountIn, number.Number_1e18)
+	if overflow {
+		return nil, ErrInvalidAmountIn
+	}
+	x0.Div(x0, decimals)
+	if _, overflow = x0.AddOverflow(x0, reserveIn); overflow || velodromev2.CurveOverflows(x0, reserveOut) {
+		return nil, ErrInvalidAmountIn
+	}
+	return x0, nil
 }
 
 func (s *PoolSimulator) getAmountIn(
