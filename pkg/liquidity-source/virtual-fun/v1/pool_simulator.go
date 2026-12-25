@@ -102,12 +102,13 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 		var amountOutBeforeFee *uint256.Int
 
 		amountOutBeforeFee, amountOut = s.sell(amountIn)
-		if amountOut.Cmp(balanceB) >= 0 {
+		// the pair pays the sell tax too, so the amount before the tax leaves its balance
+		if amountOutBeforeFee.Cmp(balanceB) > 0 {
 			return nil, ErrInsufficientOutputAmount
 		}
 
 		newBalanceA = new(uint256.Int).Add(balanceA, amountIn)
-		newBalanceB = new(uint256.Int).Sub(balanceA, amountOut) // kept old bug: balanceA for balanceB, can wrap
+		newBalanceB = new(uint256.Int).Sub(balanceB, amountOutBeforeFee) // checked above
 
 		newReserveA = new(uint256.Int).Add(s.reserveA, amountIn)
 		newReserveB = new(uint256.Int).Sub(s.reserveB, amountOutBeforeFee) // unchecked as before: the curve reserve tracks the balance
@@ -189,8 +190,12 @@ func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInRe
 			return nil, err
 		}
 
+		if amountOutBeforeFee.Cmp(balanceB) > 0 {
+			return nil, ErrInsufficientOutputAmount
+		}
+
 		newBalanceA = new(uint256.Int).Add(balanceA, amountInNeeded)
-		newBalanceB = new(uint256.Int).Sub(balanceB, amountOut) // kept old code: balanceB > amountOut, checked above
+		newBalanceB = new(uint256.Int).Sub(balanceB, amountOutBeforeFee) // checked above
 
 		newReserveA = new(uint256.Int).Add(s.reserveA, amountInNeeded)
 		newReserveB = new(uint256.Int).Sub(s.reserveB, amountOutBeforeFee) // unchecked as before: the curve reserve tracks the balance
@@ -205,10 +210,11 @@ func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInRe
 		}
 
 		newBalanceA = new(uint256.Int).Sub(balanceA, amountOut) // amountOut < balanceA, checked above
-		newBalanceB = new(uint256.Int).Add(balanceB, amountInNeeded)
+		amountInAfterFee := s.afterBuyTax(amountInNeeded)
+		newBalanceB = new(uint256.Int).Add(balanceB, amountInAfterFee)
 
 		newReserveA = new(uint256.Int).Sub(s.reserveA, amountOut) // unchecked as before: the curve reserve tracks the balance
-		newReserveB = new(uint256.Int).Add(s.reserveB, amountInNeeded)
+		newReserveB = new(uint256.Int).Add(s.reserveB, amountInAfterFee)
 
 		isBuy = true
 	}
@@ -261,15 +267,17 @@ func (s *PoolSimulator) sell(amountIn *uint256.Int) (*uint256.Int, *uint256.Int)
 	return amountOut, amountOutAfterFee
 }
 
-func (s *PoolSimulator) buy(amountIn *uint256.Int) (*uint256.Int, *uint256.Int) {
-	fee := s.buyTax
-
+// afterBuyTax returns the part of amountIn that reaches the pair.
+func (s *PoolSimulator) afterBuyTax(amountIn *uint256.Int) *uint256.Int {
 	txFee := new(uint256.Int).Div(
-		new(uint256.Int).Mul(fee, amountIn),
+		new(uint256.Int).Mul(s.buyTax, amountIn),
 		u256.U100,
 	)
+	return txFee.Sub(amountIn, txFee) // txFee is buyTax% of amountIn, buyTax <= 100
+}
 
-	amountInAfterFee := new(uint256.Int).Sub(amountIn, txFee) // txFee is buyTax% of amountIn, buyTax <= 100
+func (s *PoolSimulator) buy(amountIn *uint256.Int) (*uint256.Int, *uint256.Int) {
+	amountInAfterFee := s.afterBuyTax(amountIn)
 
 	amountOut := s.getAmountsOut(amountInAfterFee, true)
 

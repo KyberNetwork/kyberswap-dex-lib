@@ -244,3 +244,26 @@ func TestGetMetaInfo(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, uint64(0), poolMeta.BlockNumber)
 }
+
+// The pair's balance and curve reserve move by the same amount: a sell pays its tax out of the pair, a buy pays it
+// before the pair.
+func TestUpdateState_BalancesFollowTheCurveReserves(t *testing.T) {
+	t.Parallel()
+	for _, in := range []string{"tokena", "tokenb"} {
+		out := map[string]string{"tokena": "tokenb", "tokenb": "tokena"}[in]
+		amtIn := poolpkg.TokenAmt{Token: in, Amount: *uint256.NewInt(187)}
+		exactIn, err := createTestPoolSimulator().CalcAmtOut(poolpkg.CalcAmtOutParams{TokenAmountIn: amtIn, TokenOut: out})
+		require.NoError(t, err)
+		exactOut, err := createTestPoolSimulator().CalcAmtIn(poolpkg.CalcAmtInParams{
+			TokenAmountOut: *exactIn.TokenAmountOut, TokenIn: in})
+		require.NoError(t, err)
+
+		for name, swapInfo := range map[string]any{"exact in": exactIn.SwapInfo, "exact out": exactOut.SwapInfo} {
+			sim := createTestPoolSimulator() // reserves 1500/1000, balances 1000/1000
+			sim.UpdateState(poolpkg.UpdateStateParams{SwapInfo: swapInfo})
+			var a, b uint256.Int
+			assert.Equal(t, "500", a.Sub(sim.reserveA, &sim.Info.Reserves[0]).Dec(), "%s %s", name, in)
+			assert.Equal(t, "0", b.Sub(sim.reserveB, &sim.Info.Reserves[1]).Dec(), "%s %s", name, in)
+		}
+	}
+}
