@@ -130,6 +130,9 @@ func DecodeExtension(encodedExtension string) (Extension, error) {
 		start := prevLength
 		end := length
 
+		if end < start {
+			return Extension{}, fmt.Errorf("extension offset (%d) is less than previous (%d)", end, start)
+		}
 		if len(extensionData) < end {
 			return Extension{},
 				fmt.Errorf("extension data length (%d) is less than expected (%d)", len(extensionData), end)
