@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	velodromev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
@@ -336,9 +337,17 @@ func (p *PoolSimulator) getAmountOut(amountIn *uint256.Int, indexIn, indexOut in
 		_reserveIn.Div(_reserveIn.Mul(p.reserves[indexIn], big256.BONE), decimalsA)
 		_reserveOut.Div(_reserveOut.Mul(p.reserves[indexOut], big256.BONE), decimalsB)
 
-		amountIn = new(uint256.Int).Mul(amountIn, big256.BONE)
+		// the pair's checked math reverts for a huge input, where these would wrap
+		amountIn, overflow := new(uint256.Int).MulOverflow(amountIn, big256.BONE)
+		if overflow {
+			return nil, ErrInvalidAmountIn
+		}
 		amountIn.Div(amountIn, decimalsA)
-		y, err := p._get_y(_reserveIn.Add(amountIn, &_reserveIn), xy, &_reserveOut)
+		if _, overflow = _reserveIn.AddOverflow(amountIn, &_reserveIn); overflow ||
+			velodromev2.CurveOverflows(&_reserveIn, &_reserveOut) {
+			return nil, ErrInvalidAmountIn
+		}
+		y, err := p._get_y(&_reserveIn, xy, &_reserveOut)
 		if err != nil {
 			return nil, err
 		}

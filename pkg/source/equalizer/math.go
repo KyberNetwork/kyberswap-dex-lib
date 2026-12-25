@@ -5,10 +5,15 @@ import (
 
 	"github.com/holiman/uint256"
 
+	velodromev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-var errZeroDerivative = errors.New("zero derivative in _get_y")
+var (
+	errZeroDerivative = errors.New("zero derivative in _get_y")
+	// errOverflow is where the pair's checked math reverts.
+	errOverflow = errors.New("math overflow")
+)
 
 func getAmountOut(
 	amountIn *uint256.Int,
@@ -19,6 +24,9 @@ func getAmountOut(
 	swapFee *uint256.Int,
 	stable bool,
 ) (*uint256.Int, error) {
+	if _, overflow := new(uint256.Int).MulOverflow(swapFee, amountIn); overflow {
+		return nil, errOverflow
+	}
 	amountAfterFee := calAmountAfterFee(amountIn, swapFee)
 	if amountAfterFee.IsZero() {
 		return uint256.NewInt(0), nil
@@ -46,9 +54,15 @@ func getExactQuote(
 		_reserveOut.Div(_reserveOut.Mul(reserveOut, big256.BONE), decimalOut)
 
 		var _amountIn uint256.Int
-		_amountIn.Div(_amountIn.Mul(amountIn, big256.BONE), decimalIn)
+		if _, overflow := _amountIn.MulOverflow(amountIn, big256.BONE); overflow {
+			return nil, errOverflow
+		}
+		_amountIn.Div(&_amountIn, decimalIn)
 
-		_reserveIn.Add(&_amountIn, &_reserveIn)
+		if _, overflow := _reserveIn.AddOverflow(&_amountIn, &_reserveIn); overflow ||
+			velodromev2.CurveOverflows(&_reserveIn, &_reserveOut) {
+			return nil, errOverflow
+		}
 		y, err := _get_y(&_reserveIn, xy, &_reserveOut)
 		if err != nil {
 			return nil, err
@@ -70,7 +84,10 @@ func getExactQuote(
 	if denom.IsZero() {
 		return uint256.NewInt(0), nil
 	}
-	amountOut.Div(amountOut.Mul(amountIn, reserveOut), &denom)
+	if _, overflow := amountOut.MulOverflow(amountIn, reserveOut); overflow {
+		return nil, errOverflow
+	}
+	amountOut.Div(&amountOut, &denom)
 
 	if !validateAmountOutVolatile(amountIn, &amountOut, reserveIn, reserveOut) {
 		return uint256.NewInt(0), nil

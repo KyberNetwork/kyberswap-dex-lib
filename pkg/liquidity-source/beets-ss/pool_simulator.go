@@ -87,20 +87,21 @@ func (s *PoolSimulator) deposit(amountIn *uint256.Int) (*uint256.Int, error) {
 		return nil, ErrDepositPaused
 	}
 
-	sharesAmount := s.convertToShares(amountIn)
-
-	return sharesAmount, nil
+	return s.convertToShares(amountIn)
 }
 
-func (s *PoolSimulator) convertToShares(assetAmount *uint256.Int) *uint256.Int {
+// convertToShares reverts on overflow, like the contract's checked assetAmount * totalShares.
+func (s *PoolSimulator) convertToShares(assetAmount *uint256.Int) (*uint256.Int, error) {
 	if s.totalAssets.IsZero() || s.totalSupply.IsZero() {
-		return assetAmount
+		return assetAmount, nil
 	}
 
-	return new(uint256.Int).Div(
-		new(uint256.Int).Mul(assetAmount, s.totalSupply),
-		s.totalAssets,
-	)
+	shares, overflow := new(uint256.Int).MulOverflow(assetAmount, s.totalSupply)
+	if overflow {
+		return nil, ErrOverflow
+	}
+
+	return shares.Div(shares, s.totalAssets), nil
 }
 
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {

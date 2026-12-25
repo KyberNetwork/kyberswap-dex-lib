@@ -228,6 +228,15 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 				return nil, err
 			}
 
+			// The floor here can pass what the rounded-up taking amount covers. The contract caps it to the
+			// order's remaining amount; a maker balance below that cannot pay it.
+			if orderAmountOut.Gt(orderRemainingMakingAmount) {
+				if orderRemainingMakingAmount.Lt(order.RemainingMakerAmount) {
+					continue
+				}
+				orderAmountOut = orderRemainingMakingAmount
+			}
+
 			// order too small
 			if orderAmountOut.Sign() <= 0 {
 				isOrderMinNotMet = true
@@ -339,8 +348,7 @@ func newFilledOrderInfo(
 	orderFilledMakingAmount *uint256.Int,
 	orderFilledTakingAmount *uint256.Int,
 ) *FilledOrderInfo {
-	// These can wrap: a partial fill of a low-priced order rounds the making amount above what was left,
-	// and MakerBalance or MakerAllowance can be below RemainingMakerAmount.
+	// MakerBalance and MakerAllowance can wrap: either can be below RemainingMakerAmount without a limit.
 	return &FilledOrderInfo{
 		Signature:            order.Signature,
 		OrderHash:            order.OrderHash,
@@ -397,7 +405,6 @@ func getMakerRemainingBalance(
 	}
 
 	if totalFilled := filledMakingAmountByMaker[maker]; totalFilled != nil {
-		// Wraps when a rounded-up partial fill took the maker above the limit.
 		return number.Sub(makerBalanceAllowance, totalFilled)
 	} else {
 		return number.Set(makerBalanceAllowance)

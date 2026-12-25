@@ -214,12 +214,12 @@ func getY(y, x, d *uint256.Int) error {
 	return nil
 }
 
-// within1 is true when a - b <= 1 (a > b), or when a == b.
+// within1 is true when |a - b| <= 1, as the contract's Math.within1.
 func within1(a, b *uint256.Int) bool {
 	var diff uint256.Int
 	if a.Gt(b) {
 		return !diff.Sub(a, b).Gt(big256.U1)
 	}
 
-	return diff.Sub(b, a).IsZero()
+	return !diff.Sub(b, a).Gt(big256.U1)
 }

@@ -10,4 +10,5 @@ var (
 	ErrInsufficientLiquidity    = errors.New("insufficient liquidity")
 	ErrInsufficientPriceAverage = errors.New("insufficient price average")
 	ErrDivisionByZero           = errors.New("division by zero")
+	ErrOverflow                 = errors.New("math overflow")
 )

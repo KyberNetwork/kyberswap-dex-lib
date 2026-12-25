@@ -24,6 +24,7 @@ var (
 	ErrInvalidR             = errors.New("invalid r")
 	ErrNonPositiveAmountOut = errors.New("non positive amount out")
 	ErrAmountInTooLarge     = errors.New("amount in too large")
+	ErrInsufficientReserve  = errors.New("insufficient reserve")
 )
 
 // PoolSimulator keeps signed quantities as two's complement: compare with Slt/Sgt/Sign, divide with SDiv.
@@ -104,6 +105,10 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 
 	if amountOut.Sign() <= 0 {
 		return nil, ErrNonPositiveAmountOut
+	}
+	// the curve works on balance+1, so it can ask for one more than the pool has, where the vault reverts
+	if idx := p.GetTokenIndex(tokenOut); idx < 0 || amountOut.Sgt(&p.Info.Reserves[idx]) {
+		return nil, ErrInsufficientReserve
 	}
 
 	swapInfo := SwapInfo{

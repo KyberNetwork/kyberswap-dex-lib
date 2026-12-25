@@ -87,6 +87,11 @@ func (s *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, getLimit func(st
 		return nil, err
 	}
 
+	// the pair's _update reverts above uint112, and the math below would wrap for a huge input
+	if uniswapv2.CheckUint112Overflow(reserveIn, amountIn) {
+		return nil, uniswapv2.ErrUint112Overflow
+	}
+
 	amountOut := s.getAmountOut(amountIn, reserveIn, reserveOut)
 	if amountOut.Cmp(reserveOut) >= 0 {
 		return nil, uniswapv2.ErrInsufficientLiquidity

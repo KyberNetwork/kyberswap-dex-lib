@@ -8,6 +8,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
+	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
@@ -91,6 +92,11 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 		return nil, ErrInvalidAmountIn
 	}
 
+	// the pair's _update reverts above uint112, and the 18-dec math would wrap for a huge input
+	if uniswapv2.CheckUint112Overflow(s.reserves[indexIn], amountIn) {
+		return nil, uniswapv2.ErrUint112Overflow
+	}
+
 	amountOut, err := s.doCalc(indexIn, indexOut, amountIn, true)
 	if err != nil {
 		return nil, err
@@ -113,6 +119,11 @@ func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInRe
 	amountOut := &tokenAmountOut.Amount
 	if amountOut.Sign() <= 0 {
 		return nil, ErrInvalidAmountOut
+	}
+
+	// scaling a huge amountOut to 18 decimals would wrap past the reserve check
+	if !amountOut.Lt(s.reserves[indexOut]) {
+		return nil, ErrInsufficientLiquidity
 	}
 
 	amountIn, err := s.doCalc(indexIn, indexOut, amountOut, false)
