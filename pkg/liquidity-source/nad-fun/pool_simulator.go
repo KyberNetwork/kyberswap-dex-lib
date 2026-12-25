@@ -173,8 +173,8 @@ func (s *PoolSimulator) buy(amountIn *uint256.Int) (*uint256.Int, *SwapInfo, int
 		return nil, nil, 0, err
 	}
 
-	newRealTokenReserves := new(uint256.Int).Sub(s.realTokenReserves, amountOut) // unchecked as before: wraps if amountOut > realTokenReserves
-	if newRealTokenReserves.Lt(s.targetToken) {
+	newRealTokenReserves, underflow := new(uint256.Int).SubOverflow(s.realTokenReserves, amountOut)
+	if underflow || newRealTokenReserves.Lt(s.targetToken) {
 		return nil, nil, 0, ErrTargetExceeded
 	}
 
@@ -226,8 +226,8 @@ func (s *PoolSimulator) sell(amountIn *uint256.Int) (*uint256.Int, *SwapInfo, in
 }
 
 func (s *PoolSimulator) buyExactOut(amountOut *uint256.Int) (*uint256.Int, *SwapInfo, int64, error) {
-	newRealTokenReserves := new(uint256.Int).Sub(s.realTokenReserves, amountOut) // unchecked as before: wraps if amountOut > realTokenReserves
-	if newRealTokenReserves.Lt(s.targetToken) {
+	newRealTokenReserves, underflow := new(uint256.Int).SubOverflow(s.realTokenReserves, amountOut)
+	if underflow || newRealTokenReserves.Lt(s.targetToken) {
 		return nil, nil, 0, ErrTargetExceeded
 	}
 
