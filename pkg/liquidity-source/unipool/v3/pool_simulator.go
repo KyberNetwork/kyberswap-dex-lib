@@ -27,7 +27,7 @@ type PoolSimulator struct {
 	// applied once a route swapped here. 0 is now.
 	quoteAt uint64
 
-	// tx is what the swaps applied by UpdateBalance did in their transaction, for the gas of the next ones.
+	// tx is what the swaps applied by UpdateState did in their transaction, for the gas of the next ones.
 	tx txSeen
 
 	// gasSkew is the gas skew of the pair's two tokens, nil for none (Config.TokenGasSkew).

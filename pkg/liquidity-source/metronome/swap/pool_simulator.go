@@ -47,7 +47,7 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmountOut mirrors Pool.quoteSwapOut / Pool.swap: a pure oracle-rate conversion
+// CalcAmtOut mirrors Pool.quoteSwapOut / Pool.swap: a pure oracle-rate conversion
 // (MasterOracle.quote) minus a static per-ordered-pair fee taken from the gross output.
 // There is no bonding curve and no pooled reserves — the only capacity constraint is
 // syntheticTokenOut's maxTotalSupply headroom.
@@ -115,14 +115,14 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}, nil
 }
 
-// UpdateBalance mirrors the on-chain burn(tokenIn) / mint(feeCollector, fee) / mint(caller, net)
+// UpdateState mirrors the on-chain burn(tokenIn) / mint(feeCollector, fee) / mint(caller, net)
 // sequence and keeps Info.Reserves (used here as remaining mint headroom, not AMM reserves — see
 // dex-explorer's shared_vault notes) in sync for router-service consumers that read it directly.
 //
 // totalSupply(tokenOut) grows by the FULL gross amount (net+fee) — the fee portion is minted to
 // the fee collector, not burned or skipped, confirmed via two separate Transfer(0x0, ...) mint
 // events on a real vnet swap(). Using params.TokenAmountOut.Amount (net only) here would
-// under-count totalSupply and silently let CalcAmountOut over-quote against the mint cap on
+// under-count totalSupply and silently let CalcAmtOut over-quote against the mint cap on
 // subsequent swaps.
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenAmountOut.Token

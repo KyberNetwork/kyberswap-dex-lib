@@ -150,12 +150,16 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 		return nil, ErrInvalidAmountOut
 	}
 
-	feeToken := tokenOut
 	return &pool.CalcAmtOutResult{
 		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
-		SwapInfo:       pool.FeeSwapInfo{Fee: &pool.TokenAmount{Token: feeToken, Amount: fee.ToBig()}},
+		SwapInfo:       swapInfo{fee: *fee},
 		Gas:            defaultGas,
 	}, nil
+}
+
+// swapInfo carries the fee, which UpdateState takes from the rungs with the amount out.
+type swapInfo struct {
+	fee uint256.Int
 }
 
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
@@ -176,7 +180,8 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		}
 	}
 
-	fee := uint256.MustFromBig(pool.SwapInfoFee(params.SwapInfo).Amount)
+	si, _ := params.SwapInfo.(swapInfo)
+	fee := &si.fee
 	grossOut := new(uint256.Int).Add(amtOut, fee)
 
 	isBuyBase := tokenIn == s.quoteToken && tokenOut == s.baseToken

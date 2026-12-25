@@ -44,7 +44,7 @@ func mustNewSimulator(t *testing.T, poolJSON string) *PoolSimulator {
 }
 
 // totalFee reads the fee plus tax a quote takes off its reserve deltas; call it before UpdateState.
-func totalFee(sim *PoolSimulator, amountIn string, res *pool.CalcAmountOutResult) string {
+func totalFee(sim *PoolSimulator, amountIn string, res *testutil.CalcAmountOutResult) string {
 	info := res.SwapInfo.(*SwapInfo)
 	if !info.IsBuy {
 		gross := new(big.Int).Sub(sim.quoteReserve.ToBig(), info.NewQuoteReserve.ToBig())
@@ -65,7 +65,7 @@ func totalFee(sim *PoolSimulator, amountIn string, res *pool.CalcAmountOutResult
 func TestCalcAmountOut_Buy_NoClamp(t *testing.T) {
 	sim := mustNewSimulator(t, referencePoolJSON)
 
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      launchedToken,
 	})
@@ -92,7 +92,7 @@ func TestCalcAmountOut_Buy_NoClamp(t *testing.T) {
 func TestCalcAmountOut_Sell(t *testing.T) {
 	sim := mustNewSimulator(t, referencePoolJSON)
 
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: launchedToken, Amount: bigFromString("1000000000000000000000")},
 		TokenOut:      quoteToken,
 	})
@@ -121,7 +121,7 @@ func TestCalcAmountOut_Buy_ClampedAndRefunded(t *testing.T) {
 	sellable := sim.sellableTokens()
 	require.Equal(t, "714057078521088032090343975", sellable.String())
 
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: bigFromString("30210810836259220523")},
 		TokenOut:      launchedToken,
 	})
@@ -164,13 +164,13 @@ func TestCalcAmountOut_Graduated(t *testing.T) {
 	}`
 	sim := mustNewSimulator(t, graduatedPoolJSON)
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      "0x91c4b7a5c655c2fcd7bc173c1e8e2469352695c2",
 	})
 	require.ErrorIs(t, err, ErrPoolGraduated)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x91c4b7a5c655c2fcd7bc173c1e8e2469352695c2", Amount: bigFromString("1000000000000000000")},
 		TokenOut:      quoteToken,
 	})
@@ -199,13 +199,13 @@ func TestCalcAmountOut_ReadyToGraduate_NotYetFlagged(t *testing.T) {
 	require.False(t, sim.graduated)
 	require.True(t, sim.sellableTokens().IsZero())
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: launchedToken, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      quoteToken,
 	})
 	require.ErrorIs(t, err, ErrPoolGraduated)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      launchedToken,
 	})
@@ -234,7 +234,7 @@ func TestCalcAmountOut_NativeQuote_IsNativeQuoteFlag(t *testing.T) {
 	sim := mustNewSimulator(t, nativeQuotePoolJSON)
 	wrappedNative := "0x0bd7d308f8e1639fab988df18a8011f41eacad73"
 
-	buyResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	buyResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: wrappedNative, Amount: bigFromString("1000000000000000000")},
 		TokenOut:      launchedToken,
 	})
@@ -243,7 +243,7 @@ func TestCalcAmountOut_NativeQuote_IsNativeQuoteFlag(t *testing.T) {
 	require.True(t, ok)
 	require.True(t, buySwapInfo.IsNativeQuote)
 
-	sellResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	sellResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: launchedToken, Amount: bigFromString("1000000000000000000000")},
 		TokenOut:      wrappedNative,
 	})
@@ -304,8 +304,8 @@ const (
 	trackedQuoteToken = "0x1c1dd94a0888e5448e50367c246158be2f05375a"
 )
 
-func calcSell(sim *PoolSimulator, amount string) (*pool.CalcAmountOutResult, error) {
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+func calcSell(sim *PoolSimulator, amount string) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedQuoteToken, Amount: bigFromString(amount)},
 		TokenOut:      trackedQuoteQuote,
 	})
@@ -379,7 +379,7 @@ func TestCalcAmountOut_Sell_MissingTrackedQuote_KeepsOldBehaviour(t *testing.T) 
 	sim.UpdateState(pool.UpdateStateParams{SwapInfo: swapInfo})
 	require.Nil(t, sim.trackedQuote)
 
-	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedQuoteQuote, Amount: bigFromString("500000000000000")},
 		TokenOut:      trackedQuoteToken,
 	})
@@ -415,7 +415,7 @@ func TestUpdateBalance_SellThenBuy_KeepsTrackedQuote(t *testing.T) {
 	_, err = calcSell(sim, "97862348108825848411469")
 	require.ErrorIs(t, err, ErrInsufficientLiquidity)
 
-	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedQuoteQuote, Amount: bigFromString("500000000000000")},
 		TokenOut:      trackedQuoteToken,
 	})

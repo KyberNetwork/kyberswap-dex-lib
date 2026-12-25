@@ -47,7 +47,7 @@ func TestPoolFeeFollowsTheFactorysFeeTo(t *testing.T) {
 				Tokens:   []*entity.PoolToken{{Address: feeOffSDEX}, {Address: feeOffWETH}}, Extra: extra})
 			require.NoError(t, err)
 
-			res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: feeOffWETH, Amount: big.NewInt(1e18)}, TokenOut: feeOffSDEX})
 			require.NoError(t, err)
 			require.Equal(t, "2776892190115132227287221", res.TokenAmountOut.Amount.String())

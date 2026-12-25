@@ -26,7 +26,7 @@ func depthSim(diff int, bids, asks []PairBin) *PoolSimulator {
 
 func quote(t *testing.T, s *PoolSimulator, in, out, amt string) string {
 	t.Helper()
-	r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: bignumber.NewBig(amt)}, TokenOut: out})
 	require.NoError(t, err)
 	return r.TokenAmountOut.Amount.String()
@@ -80,12 +80,12 @@ func TestDepthInsufficientAndUpdateBalance(t *testing.T) {
 		{BinIdx: 1, Price: "36893488147419103232", CummlativeVolume: "3000", CumulativeInput: "1500"},
 	}
 	s := depthSim(0, bids, nil)
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "a", Amount: big.NewInt(1501)}, TokenOut: "b"})
 	require.ErrorIs(t, err, ErrInsufficientLiquidity)
 
 	// swap 500 in / 1000 out consumes bin 0; bin 1 restarts from zero
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "a", Amount: big.NewInt(500)},
 		TokenAmountOut: pool.TokenAmount{Token: "b", Amount: big.NewInt(1000)},
 	})
@@ -111,11 +111,11 @@ func TestCloneStateKeepsCumulativeInput(t *testing.T) {
 	require.Equal(t, "10000000000", c.extra.Asks[0].CumulativeInput.String())
 
 	// Mutating the clone via UpdateBalance on both sides must not alter the original's depth or quotes.
-	testutil.LegacySim{IPoolSim: c}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: c}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "a", Amount: bignumber.NewBig("1000000000000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: "b", Amount: bignumber.NewBig(origBidQuote)},
 	})
-	testutil.LegacySim{IPoolSim: c}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: c}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "b", Amount: bignumber.NewBig("5000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: "a", Amount: bignumber.NewBig(origAskQuote)},
 	})
@@ -142,7 +142,7 @@ func TestUpdateBalanceInsideABinKeepsCumulativeInput(t *testing.T) {
 	}
 	s := depthSim(12, bids, nil)
 	out := quote(t, s, "a", "b", "1000000000000000000")
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "a", Amount: bignumber.NewBig("1000000000000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: "b", Amount: bignumber.NewBig(out)},
 	})

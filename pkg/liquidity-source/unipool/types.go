@@ -103,7 +103,7 @@ type StaticExtra struct {
 	AavePool string `json:"aavePool,omitempty"`
 }
 
-// SwapInfo is the swap CalcAmountOut or CalcAmountIn priced, for UpdateBalance to apply.
+// SwapInfo is the swap CalcAmtOut or CalcAmtIn priced, for UpdateState to apply.
 type SwapInfo struct {
 	// state is the pair after updateState and liquidateUntilStable at now, before the swap
 	state       *pairState

@@ -49,7 +49,7 @@ type Extra struct {
 	Graduated bool `json:"graduated"`
 }
 
-// SwapInfo is what CalcAmountOut hands UpdateBalance, and what aggregator-encoding reads to build
+// SwapInfo is what CalcAmtOut hands UpdateState, and what aggregator-encoding reads to build
 // the call. IsBuy, IsNativeQuote, Launchpad and Token carry real json tags on purpose:
 // aggregator-encoding round-trips swap extra through json, and a "-" tag would decode to zero.
 type SwapInfo struct {

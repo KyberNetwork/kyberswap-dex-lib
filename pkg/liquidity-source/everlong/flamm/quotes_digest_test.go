@@ -72,7 +72,7 @@ func quotesDigest(t *testing.T, limit func() pool.SwapLimit) (string, int) {
 					if err != nil {
 						continue
 					}
-					testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
+					testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
 						SwapInfo: res.SwapInfo})
 					for _, l := range ladders {
 						for _, pt := range l.Points {

@@ -12,7 +12,7 @@ import (
 
 type PoolSimulator struct {
 	pool.Sim
-	// Unused: CalcAmountOut picks the gas by direction. Kept because a simulator is msgpack-encoded as a
+	// Unused: CalcAmtOut picks the gas by direction. Kept because a simulator is msgpack-encoded as a
 	// positional array, so removing a field breaks snapshots written by another version.
 	gas int64
 }

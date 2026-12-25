@@ -79,9 +79,9 @@ func referenceMint(e Extra, amountIn *big.Int) (out, feeShares, accrued *big.Int
 	return out, feeShares, accrued
 }
 
-func quote(t *testing.T, sim *PoolSimulator, amountIn *big.Int) (*pool.CalcAmountOutResult, error) {
+func quote(t *testing.T, sim *PoolSimulator, amountIn *big.Int) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWeth, Amount: amountIn},
 		TokenOut:      testVault,
 	})
@@ -142,7 +142,7 @@ func TestCalcAmountOut_Rejections(t *testing.T) {
 	assert.ErrorIs(t, err, ErrStateUnavailable)
 
 	sim := newTestSimulator(t, testExtra())
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testVault, Amount: amountIn},
 		TokenOut:      testWeth,
 	})
@@ -162,7 +162,7 @@ func TestUpdateBalance_AppliesMintOnce(t *testing.T) {
 	out, feeShares, accrued := referenceMint(e, amountIn)
 
 	cloned := sim.CloneState()
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWeth, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,

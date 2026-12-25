@@ -10,11 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // updateBalanceWithoutSwapInfo is what a caller that lost the SwapInfo does.
-func updateBalanceWithoutSwapInfo(sim *PoolSimulator, in int, amountIn *big.Int, res *poolpkg.CalcAmountOutResult) {
-	sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+func updateBalanceWithoutSwapInfo(sim *PoolSimulator, in int, amountIn *big.Int, res *testutil.CalcAmountOutResult) {
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: tokenOf(in), Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -129,7 +130,7 @@ func TestPoolSimulator_SwapInfo(t *testing.T) {
 		viaInfo := newBalanceTestSimulator(t, tp, reserves, reserves)
 		viaSwap := newBalanceTestSimulator(t, tp, reserves, reserves)
 		amountOut := big.NewInt(500_000_000)
-		params := poolpkg.CalcAmountInParams{
+		params := testutil.CalcAmountInParams{
 			TokenAmountOut: poolpkg.TokenAmount{Token: tokenB, Amount: amountOut},
 			TokenIn:        tokenA,
 		}
@@ -137,7 +138,7 @@ func TestPoolSimulator_SwapInfo(t *testing.T) {
 		require.NoError(t, err)
 		_, ok := res.SwapInfo.(SwapInfo)
 		require.True(t, ok)
-		updateParams := poolpkg.UpdateBalanceParams{
+		updateParams := testutil.UpdateBalanceParams{
 			TokenAmountIn:  *res.TokenAmountIn,
 			TokenAmountOut: params.TokenAmountOut,
 			Fee:            *res.Fee,
@@ -153,7 +154,7 @@ func TestPoolSimulator_SwapInfo(t *testing.T) {
 		res, err := quote(legacy, 0, amountIn)
 		require.NoError(t, err)
 		assert.IsType(t, FeeSwapInfo{}, res.SwapInfo)
-		resIn, err := legacy.CalcAmountIn(poolpkg.CalcAmountInParams{
+		resIn, err := legacy.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: poolpkg.TokenAmount{Token: tokenB, Amount: big.NewInt(500_000_000)}, TokenIn: tokenA})
 		require.NoError(t, err)
 		assert.IsType(t, FeeSwapInfo{}, resIn.SwapInfo)

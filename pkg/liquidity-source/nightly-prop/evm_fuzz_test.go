@@ -20,6 +20,7 @@ import (
 
 	poolmath "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nightly-prop/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 var fuzzABI = lo.Must(abi.JSON(strings.NewReader(`[
@@ -179,7 +180,7 @@ func (f *evmFixture) fuzzSwap(t *testing.T, sim *PoolSimulator, buy bool, amount
 	if buy {
 		in, out = out, in
 	}
-	var got *pool.CalcAmountOutResult
+	var got *testutil.CalcAmountOutResult
 	var simErr error
 	synctest.Test(t, func(t *testing.T) {
 		got, simErr = quote(sim, hexAddress(in), amount, hexAddress(out))

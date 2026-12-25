@@ -38,8 +38,8 @@ type FeeSwapInfo struct {
 	Fee uint256.Int `json:"-"`
 }
 
-// SwapInfo is what CalcAmountOut/CalcAmountIn hand to UpdateBalance when the balances of the pair are known: the
-// balances after the swap, which the pair stores as its new reserves, indexed as the pool tokens. UpdateBalance
+// SwapInfo is what CalcAmtOut/CalcAmtIn hand to UpdateState when the balances of the pair are known: the
+// balances after the swap, which the pair stores as its new reserves, indexed as the pool tokens. UpdateState
 // applies them as they are and does not run the swap again. The fields are internal state, so they are not part of
 // the swap extra in the route response.
 type SwapInfo struct {

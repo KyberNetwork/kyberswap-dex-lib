@@ -5,24 +5,22 @@ import (
 
 	"github.com/holiman/uint256"
 
-	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Legacy big.Int forms, kept for the tests.
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	if params.SwapLimitBig != nil {
-		panic("update with a swap limit through UpdateState")
-	}
+func (p *PoolSimulator) UpdateBalance(params testutil.UpdateBalanceParams) {
 	p.UpdateState(pool.UpdateStateParams{
 		TokenAmountIn: pool.TokenAmt{Token: params.TokenAmountIn.Token,
 			Amount: *uint256.MustFromBig(params.TokenAmountIn.Amount)},
 		TokenAmountOut: pool.TokenAmt{Token: params.TokenAmountOut.Token,
 			Amount: *uint256.MustFromBig(params.TokenAmountOut.Amount)},
-		SwapInfo: params.SwapInfo,
+		SwapInfo:  params.SwapInfo,
+		SwapLimit: params.SwapLimit,
 	})
 }
 
@@ -31,7 +29,7 @@ func FlowToBig(f uint256.Int) *big.Int {
 	return u256.ToBig(&f)
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
 		return nil, ErrZeroAmount
 	}
@@ -47,12 +45,12 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	if limit := params.Limit; limit != nil {
 		if inventoryLimit := limit.GetLimit(p.ambientToken(q.tokenOutIndex)); inventoryLimit != nil &&
-			q.amountOut.ToBig().Cmp(inventoryLimit) > 0 {
+			q.amountOut.Gt(inventoryLimit) {
 			return nil, pool.ErrNotEnoughInventory
 		}
 	}
 
-	return &pool.CalcAmountOutResult{
+	return &testutil.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{
 			Token:  params.TokenOut,
 			Amount: q.amountOut.ToBig(),

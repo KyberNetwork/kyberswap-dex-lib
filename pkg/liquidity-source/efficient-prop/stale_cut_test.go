@@ -30,7 +30,7 @@ func staleSim(t *testing.T, age time.Duration, staleCheck bool) *PoolSimulator {
 
 func staleOut(t *testing.T, sim *PoolSimulator) *big.Int {
 	t.Helper()
-	res, err := quoteBig(sim, pool.CalcAmountOutParams{
+	res, err := quoteBig(sim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: big.NewInt(1e16)}, TokenOut: sim.Info.Tokens[1]}, nil)
 	require.NoError(t, err)
 	return res.TokenAmountOut.Amount

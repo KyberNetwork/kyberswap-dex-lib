@@ -42,9 +42,9 @@ func newTestSimulator(t *testing.T) *PoolSimulator {
 	}
 }
 
-func quoteResult(t *testing.T, s pool.IPoolSim, tokenIn, tokenOut, amount string) (*pool.CalcAmountOutResult, error) {
+func quoteResult(t *testing.T, s pool.IPoolSim, tokenIn, tokenOut, amount string) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
-	return testutil.QuoteOut(testutil.LegacySim{IPoolSim: s}, pool.CalcAmountOutParams{
+	return testutil.QuoteOut(testutil.LegacySim{IPoolSim: s}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(amount)},
 		TokenOut:      tokenOut,
 	})
@@ -55,7 +55,7 @@ func swap(t *testing.T, s pool.IPoolSim, tokenIn, tokenOut, amount string) *big.
 	t.Helper()
 	res, err := quoteResult(t, s, tokenIn, tokenOut, amount)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(amount)},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -134,7 +134,7 @@ func TestUpdateBalanceLegacySplitEqualsWhole(t *testing.T) {
 func TestUpdateBalanceThroughEveryBin(t *testing.T) {
 	s := newTestSimulator(t)
 	last := s.extra.Bids[len(s.extra.Bids)-1].CumulativeVolume
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1)},
 		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: new(big.Int).Set(last)},
 	})

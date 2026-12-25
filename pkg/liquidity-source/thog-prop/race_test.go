@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type routeStep struct {
@@ -18,7 +19,7 @@ type routeStep struct {
 
 // replayRoute quotes every step on sim and applies each successful SwapInfo, the way
 // the router walks a multi-hop path on one cloned pool.
-func replayRoute(sim *PoolSimulator, steps []pool.CalcAmountOutParams) []routeStep {
+func replayRoute(sim *PoolSimulator, steps []testutil.CalcAmountOutParams) []routeStep {
 	got := make([]routeStep, len(steps))
 	for i, params := range steps {
 		r, err := sim.quoteAtCapture(params)
@@ -40,11 +41,11 @@ func TestCloneStateConcurrentRoutesAreIsolated(t *testing.T) {
 	base, err := NewPoolSimulator(entityFrom(t, s))
 	require.NoError(t, err)
 
-	var steps []pool.CalcAmountOutParams
+	var steps []testutil.CalcAmountOutParams
 	for _, c := range f.Snapshots[0].Cases {
 		if c.Method == "execution" && c.Success {
 			amount := number(t, c.Amount)
-			steps = append(steps, pool.CalcAmountOutParams{
+			steps = append(steps, testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount.ToBig()},
 				TokenOut:      s.Tokens[c.OutputIndex].Address,
 			})

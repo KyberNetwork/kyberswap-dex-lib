@@ -186,7 +186,7 @@ func (t *PoolTracker) getNewPoolState(
 	pairCallsBase := nTokens * callsPerToken
 	for k, pair := range pairs {
 		if !resp2.Result[pairCallsBase+k] {
-			continue // leave unset -> CalcAmountOut treats a missing pair as zero fee, matching FeeProvider's own mapping default
+			continue // leave unset -> CalcAmtOut treats a missing pair as zero fee, matching FeeProvider's own mapping default
 		}
 		tokenIn, tokenOut := p.Tokens[pair.i].Address, p.Tokens[pair.j].Address
 		extra.SwapFeesBps[tokenIn+"-"+tokenOut] = swapFeesBps[k]

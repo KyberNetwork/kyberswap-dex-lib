@@ -52,7 +52,7 @@ func TestCalcAmountOut(t *testing.T) {
 		simulator, err := NewPoolSimulator(pool)
 		assert.Nil(t, err)
 		amountIn, _ := new(big.Int).SetString("2237821990898965", 10)
-		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
 				Amount: amountIn,
@@ -103,7 +103,7 @@ func TestCalcAmountOut(t *testing.T) {
 		simulator, err := NewPoolSimulator(pool)
 		assert.Nil(t, err)
 		amountIn, _ := new(big.Int).SetString("2237821990898165", 10)
-		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
 				Amount: amountIn,
@@ -154,7 +154,7 @@ func TestCalcAmountOut(t *testing.T) {
 		simulator, err := NewPoolSimulator(pool)
 		assert.Nil(t, err)
 		amountIn, _ := new(big.Int).SetString("461505253532188956", 10)
-		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0xf939e0a03fb07f59a73314e73794be0e57ac1b4e",
 				Amount: amountIn,
@@ -204,7 +204,7 @@ func TestCalcAmountOut(t *testing.T) {
 		simulator, err := NewPoolSimulator(pool)
 		assert.Nil(t, err)
 		amountIn, _ := new(big.Int).SetString("199999999569018079", 10)
-		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x5f98805a4e8be255a32880fdec7f6728c6568ba0",
 				Amount: amountIn,
@@ -254,7 +254,7 @@ func TestCalcAmountOut(t *testing.T) {
 		simulator, err := NewPoolSimulator(pool)
 		assert.Nil(t, err)
 		amountIn, _ := new(big.Int).SetString("22252824081417471523809", 10)
-		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x83f20f44975d03b1b09e64809b757c47f942beea",
 				Amount: amountIn,
@@ -304,7 +304,7 @@ func TestCalcAmountOut(t *testing.T) {
 		simulator, err := NewPoolSimulator(pool)
 		assert.Nil(t, err)
 		amountIn, _ := new(big.Int).SetString("592570", 10)
-		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x2791bca1f2de4661ed88a30c99a7a9449aa84174",
 				Amount: amountIn,
@@ -354,7 +354,7 @@ func TestCalcAmountOut(t *testing.T) {
 		simulator, err := NewPoolSimulator(pool)
 		assert.Nil(t, err)
 		amountIn, _ := new(big.Int).SetString("1500209456667626880", 10)
-		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0x2e1ad108ff1d8c782fcbbb89aad783ac49586756",
 				Amount: amountIn,

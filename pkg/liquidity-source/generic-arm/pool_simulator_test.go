@@ -4,16 +4,15 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func getPool() *PoolSimulator {
@@ -28,7 +27,7 @@ func TestPoolSimulator01(t *testing.T) {
 	// https://etherscan.io/tx/0xa0656206651d095e2bf678225ad55a860481a3467fb61c59fe0d41f635f597ec
 	// r0 0x0000000000000000000000000000000000c097e26051d2821a7698803345cd5e
 	amountOut, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
-		pool.CalcAmountOutParams{
+		testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 				Amount: big.NewInt(1824827840682786465),
@@ -45,7 +44,7 @@ func TestPoolSimulator10(t *testing.T) {
 	// https://etherscan.io/tx/0x332289850d386bef8bc8a90fb6ec31519b6a64a0756e442f2546dc51db87fb32
 	// r1 0x0000000000000000000000000000000000c092cc726b59717c60bc6e06d26000
 	amountOut, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
-		pool.CalcAmountOutParams{
+		testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
 				Amount: big.NewInt(5019524698851081465),
@@ -82,7 +81,7 @@ func getEthenaARMPool() *PoolSimulator {
 func TestPoolSimulatorPricable4626_USDeToSUSDe(t *testing.T) {
 	p := getEthenaARMPool()
 	amountOut, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
-		pool.CalcAmountOutParams{
+		testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0x4c9edd5852cd905f086c759e8383e09bff1e68b3",
 				Amount: bignumber.NewBig("1000000000000000000000"),
@@ -97,7 +96,7 @@ func TestPoolSimulatorPricable4626_USDeToSUSDe(t *testing.T) {
 func TestPoolSimulatorPricable4626_SUSDeToUSDe(t *testing.T) {
 	p := getEthenaARMPool()
 	amountOut, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
-		pool.CalcAmountOutParams{
+		testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0x9d39a5de30e57443bff2a8307a4256c8797a3497",
 				Amount: bignumber.NewBig("1000000000000000000000"),
@@ -139,7 +138,7 @@ func TestPoolSimulatorPricable4626MultiAsset(t *testing.T) {
 	amountIn := bignumber.NewBig("100000000000000000000")
 
 	t.Run("WETH to stETH (pegged)", func(t *testing.T) {
-		amountOut, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(pool.CalcAmountOutParams{
+		amountOut, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: amountIn},
 			TokenOut:      steth,
 		})
@@ -148,7 +147,7 @@ func TestPoolSimulatorPricable4626MultiAsset(t *testing.T) {
 	})
 
 	t.Run("stETH to WETH (pegged)", func(t *testing.T) {
-		amountOut, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(pool.CalcAmountOutParams{
+		amountOut, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: steth, Amount: amountIn},
 			TokenOut:      weth,
 		})
@@ -157,7 +156,7 @@ func TestPoolSimulatorPricable4626MultiAsset(t *testing.T) {
 	})
 
 	t.Run("WETH to wstETH (adapter)", func(t *testing.T) {
-		amountOut, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(pool.CalcAmountOutParams{
+		amountOut, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: amountIn},
 			TokenOut:      wsteth,
 		})
@@ -166,7 +165,7 @@ func TestPoolSimulatorPricable4626MultiAsset(t *testing.T) {
 	})
 
 	t.Run("wstETH to WETH (adapter)", func(t *testing.T) {
-		amountOut, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(pool.CalcAmountOutParams{
+		amountOut, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: wsteth, Amount: amountIn},
 			TokenOut:      weth,
 		})
@@ -175,7 +174,7 @@ func TestPoolSimulatorPricable4626MultiAsset(t *testing.T) {
 	})
 
 	t.Run("stETH to wstETH rejected (base-to-base)", func(t *testing.T) {
-		_, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: getWethARMPool()}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: steth, Amount: amountIn},
 			TokenOut:      wsteth,
 		})
@@ -192,7 +191,7 @@ func TestPoolSimulatorErrInsufficientLiquidity(t *testing.T) {
 
 	amountIn := reserveOut.Mul(reserveOut, bignumber.NewBig("1000000000000000000000000000000000000")).Div(reserveOut, bignumber.NewBig("999898426597041524878150000000000000"))
 	_, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
-		pool.CalcAmountOutParams{
+		testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
 				Amount: amountIn,
@@ -202,7 +201,7 @@ func TestPoolSimulatorErrInsufficientLiquidity(t *testing.T) {
 	)
 	assert.Nil(t, err)
 	_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
-		pool.CalcAmountOutParams{
+		testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
 				Amount: amountIn.Add(amountIn, big.NewInt(2)),
@@ -249,7 +248,7 @@ func TestEthenaARMSequentialSwapsConsumeBuyCap(t *testing.T) {
 	p := getLiveEthenaARMPool(t)
 
 	swap1In := bignumber.NewBig("15000000000000000000000")
-	out1, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+	out1, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: susde, Amount: swap1In},
 		TokenOut:      usde,
 	})
@@ -258,7 +257,7 @@ func TestEthenaARMSequentialSwapsConsumeBuyCap(t *testing.T) {
 
 	// The second swap quotes fine on the untouched pool...
 	swap2In := bignumber.NewBig("10000000000000000000000")
-	freshOut2, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+	freshOut2, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: susde, Amount: swap2In},
 		TokenOut:      usde,
 	})
@@ -266,7 +265,7 @@ func TestEthenaARMSequentialSwapsConsumeBuyCap(t *testing.T) {
 	assert.Equal(t, "12512673682423067828415", freshOut2.TokenAmountOut.Amount.String())
 
 	// ...but after applying swap 1 the leftover cap (25000e18 - out1) no longer covers it.
-	testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: susde, Amount: swap1In},
 		TokenAmountOut: pool.TokenAmount{Token: usde, Amount: out1.TokenAmountOut.Amount},
 	})
@@ -274,7 +273,7 @@ func TestEthenaARMSequentialSwapsConsumeBuyCap(t *testing.T) {
 	assert.Equal(t, "26487170515118453255941", p.Info.Reserves[0].String())
 	assert.Equal(t, "15000000000000000000000", p.Info.Reserves[1].String())
 
-	_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: susde, Amount: swap2In},
 		TokenOut:      usde,
 	})
@@ -289,7 +288,7 @@ func TestEthenaARMSellSideConsumesSellCap(t *testing.T) {
 
 	p := getLiveEthenaARMPool(t)
 
-	_, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usde, Amount: bignumber.NewBig("10000000000000000000000")},
 		TokenOut:      susde,
 	})
@@ -299,14 +298,14 @@ func TestEthenaARMSellSideConsumesSellCap(t *testing.T) {
 	p.Info.Reserves[1] = *big256.New("50000000000000000000000")
 	p.BaseAssets[0].SellLiquidityRemaining = uint256.MustFromBig(bignumber.NewBig("30000000000000000000000"))
 
-	out, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+	out, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usde, Amount: bignumber.NewBig("10000000000000000000000")},
 		TokenOut:      susde,
 	})
 	assert.NoError(t, err)
 	assert.Equal(t, "7988820055329769020760", out.TokenAmountOut.Amount.String())
 
-	testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: usde, Amount: bignumber.NewBig("10000000000000000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: susde, Amount: out.TokenAmountOut.Amount},
 	})
@@ -324,7 +323,7 @@ func TestEthenaARMCloneIsolatesLiquidityCaps(t *testing.T) {
 	clone, ok := p.CloneState().(*PoolSimulator)
 	assert.True(t, ok)
 
-	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: susde, Amount: bignumber.NewBig("15000000000000000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: usde, Amount: bignumber.NewBig("18769010523634601742623")},
 	})

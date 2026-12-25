@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/holiman/uint256"
-
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -82,8 +81,8 @@ func TestPoolSimulator_MintAndStakeGlp(t *testing.T) {
 			pool, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
 
-			_, err = testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: pool}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+			_, err = testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: pool}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,

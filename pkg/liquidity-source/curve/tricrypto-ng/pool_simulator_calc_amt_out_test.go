@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // CalcAmtOut must match CalcAmountOut on every field the router reads.
@@ -42,7 +43,7 @@ func TestCalcAmtOutMatchesCalcAmountOut(t *testing.T) {
 				t.Run(fmt.Sprintf("%s->%s/%s", in[:8], out[:8], amt), func(t *testing.T) {
 					var amtIn uint256.Int
 					require.NoError(t, amtIn.SetFromDecimal(amt))
-					bigRes, bigErr := p.CalcAmountOut(pool.CalcAmountOutParams{
+					bigRes, bigErr := p.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: in, Amount: amtIn.ToBig()},
 						TokenOut:      out,
 					})

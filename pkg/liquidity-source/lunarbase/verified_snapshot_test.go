@@ -22,6 +22,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -314,7 +315,7 @@ func TestVerifiedSnapshotAllowsValidEdgeStates(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, err = CalcOut(sim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1000)}, TokenOut: p.Tokens[1].Address})
+				_, err = CalcOut(sim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1000)}, TokenOut: p.Tokens[1].Address})
 				if err == nil {
 					t.Fatal("disabled or empty snapshot yielded an executable quote")
 				}

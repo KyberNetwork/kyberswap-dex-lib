@@ -7,7 +7,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-// Reserve derivation the pool reads from the Liquidity layer, so UpdateBalance evolves reserves
+// Reserve derivation the pool reads from the Liquidity layer, so UpdateState evolves reserves
 // wei-for-wei. Sources: poolT1 coreModule/helpers/coreHelpers.sol (_getCollateralReserves,
 // _getDebtReserves, _calculateReservesOutsideRange, _calculateDebtReserves, _getLiquidityCollateral,
 // _getLiquidityDebt).

@@ -116,7 +116,7 @@ type (
 		SellQuote int64
 	}
 
-	// V2SwapInfo is what a DODO V2 sellBase/sellQuote quote leaves for UpdateBalance besides the amounts.
+	// V2SwapInfo is what a DODO V2 sellBase/sellQuote quote leaves for UpdateState besides the amounts.
 	V2SwapInfo struct {
 		// PayAmount is the amount the contract swaps: balance - reserve, i.e. the user's amount plus the
 		// unsynced surplus of the token sold.

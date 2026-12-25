@@ -159,13 +159,13 @@ func TestNoFOTExchangeQuotesTaxedSwaps(t *testing.T) {
 	}
 	mesh, uni := sim(valueobject.ExchangeMeshSwap), sim(valueobject.ExchangeUniSwap)
 	for _, dir := range [][2]string{{"0xa", "0xb"}, {"0xb", "0xa"}} {
-		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
+		in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
 		got, err := testutil.LegacySim{IPoolSim: mesh}.CalcAmountOut(in)
 		require.NoError(t, err)
 		want, err := testutil.LegacySim{IPoolSim: uni}.CalcAmountOut(in)
 		require.NoError(t, err)
 		assert.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
-		out := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
+		out := testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
 		gotIn, err := testutil.LegacySim{IPoolSim: mesh}.CalcAmountIn(out)
 		require.NoError(t, err)
 		wantIn, err := testutil.LegacySim{IPoolSim: uni}.CalcAmountIn(out)

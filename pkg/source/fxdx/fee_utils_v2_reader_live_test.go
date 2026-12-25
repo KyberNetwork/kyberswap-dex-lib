@@ -7,10 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum"
 	gethabi "github.com/ethereum/go-ethereum/accounts/abi"
@@ -19,11 +15,13 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // optimismVault is the fxDX vault whose FeeUtilsV2 whitelist has mixed relativePnlLists lengths [6,6,0,0,6,6].
@@ -102,7 +100,7 @@ func TestFeeUtilsV2ReaderLive(t *testing.T) {
 	usdt := common.HexToAddress("0x94b008aa00579c1307b0ef2c499ad98a8ce58e58")
 	weth := common.HexToAddress("0xd158b0f013230659098e58b66b602dff8f7ff120")
 	amountIn := big.NewInt(100_000_000) // 100 USDT (6 dec)
-	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: strings.ToLower(usdt.String()), Amount: amountIn},
 		TokenOut:      strings.ToLower(weth.String()),
 	})

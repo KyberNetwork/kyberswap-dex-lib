@@ -24,7 +24,7 @@ var (
 // CurrentTaxBps ports StonkSafeLaunchpadV2.currentTaxBps exactly (see
 // docs/source/stonksafelaunchpadv2-.../StonkSafeLaunchpadV2.sol lines
 // ~1008-1021). Callers must already have gated on armed/!graduated (matches
-// on-chain's early return of 0 in that case -- CalcAmountOut never reaches
+// on-chain's early return of 0 in that case -- CalcAmtOut never reaches
 // here for a non-tradeable pool since it returns a sentinel error first).
 func CurrentTaxBps(now uint64, se StaticExtra) uint16 {
 	if now <= se.StartTime {

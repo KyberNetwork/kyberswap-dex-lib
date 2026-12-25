@@ -8,11 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/holiman/uint256"
-
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -99,8 +98,8 @@ func newRealBalanceTestSimulator(t *testing.T, realBalances, tokenBalances strin
 	return p
 }
 
-func calcAmountOutOf(p *PoolSimulator, in, out string, amount *big.Int) (*pool.CalcAmountOutResult, error) {
-	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+func calcAmountOutOf(p *PoolSimulator, in, out string, amount *big.Int) (*testutil.CalcAmountOutResult, error) {
+	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
 		TokenOut:      out,
 	})
@@ -111,15 +110,15 @@ func calcAmountOutOf(p *PoolSimulator, in, out string, amount *big.Int) (*pool.C
 	return res, err
 }
 
-func calcAmountOut(p *PoolSimulator, in, out string) (*pool.CalcAmountOutResult, error) {
+func calcAmountOut(p *PoolSimulator, in, out string) (*testutil.CalcAmountOutResult, error) {
 	return calcAmountOutOf(p, in, out, big.NewInt(sent))
 }
 
-func swapAndUpdate(t *testing.T, p *PoolSimulator, in, out string, amount *big.Int) *pool.CalcAmountOutResult {
+func swapAndUpdate(t *testing.T, p *PoolSimulator, in, out string, amount *big.Int) *testutil.CalcAmountOutResult {
 	t.Helper()
 	res, err := calcAmountOutOf(p, in, out, amount)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: in, Amount: amount},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,

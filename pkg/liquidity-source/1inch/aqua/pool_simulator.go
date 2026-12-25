@@ -431,7 +431,7 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 		return nil, err
 	}
 	// refineAmountIn left the result of amountIn - 1 in q.run: run amountIn itself on the effective balances
-	// (no second square root) and settle it exactly like CalcAmountOut does.
+	// (no second square root) and settle it exactly like CalcAmtOut does.
 	if _, err := forwardOut(&q.quoteAlloc, s.program, &amountIn, &effIn, &effOut, tokenInLt); err != nil {
 		return nil, err
 	}

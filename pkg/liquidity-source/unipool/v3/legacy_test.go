@@ -7,6 +7,7 @@ import (
 
 	sdk "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/unipool/v3/internal/unipoolv3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The big.Int forms of the quotes, kept for the tests. Native results no longer report Fee: it is the fee of the
@@ -28,7 +29,7 @@ func (s *PoolSimulator) legacyFee(token string, tokenOut string, amountIn *uint2
 	return &pool.TokenAmount{Token: token, Amount: res.Fee.ToBig()}
 }
 
-func (s *PoolSimulator) CalcAmountOut(p pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmountOut(p testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	amountIn, ok := toU256(p.TokenAmountIn.Amount)
 	if !ok {
 		return nil, ErrInvalidAmountIn
@@ -41,7 +42,7 @@ func (s *PoolSimulator) CalcAmountOut(p pool.CalcAmountOutParams) (*pool.CalcAmo
 		return nil, err
 	}
 	out := res.TokenAmountOut
-	return &pool.CalcAmountOutResult{
+	return &testutil.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: out.Token, Amount: out.Amount.ToBig()},
 		Fee:            s.legacyFee(p.TokenAmountIn.Token, p.TokenOut, &amountIn, res.SwapInfo.(*SwapInfo).now),
 		Gas:            res.Gas,
@@ -49,7 +50,7 @@ func (s *PoolSimulator) CalcAmountOut(p pool.CalcAmountOutParams) (*pool.CalcAmo
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(p pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmountIn(p testutil.CalcAmountInParams) (*testutil.CalcAmountInResult, error) {
 	amountOut, ok := toU256(p.TokenAmountOut.Amount)
 	if !ok {
 		return nil, ErrInvalidAmountOut
@@ -62,7 +63,7 @@ func (s *PoolSimulator) CalcAmountIn(p pool.CalcAmountInParams) (*pool.CalcAmoun
 		return nil, err
 	}
 	in := res.TokenAmountIn
-	result := &pool.CalcAmountInResult{
+	result := &testutil.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: in.Token, Amount: in.Amount.ToBig()},
 		Fee:           s.legacyFee(p.TokenIn, p.TokenAmountOut.Token, &in.Amount, res.SwapInfo.(*SwapInfo).now),
 		Gas:           res.Gas,
@@ -74,6 +75,6 @@ func (s *PoolSimulator) CalcAmountIn(p pool.CalcAmountInParams) (*pool.CalcAmoun
 	return result, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(p pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateBalance(p testutil.UpdateBalanceParams) {
 	s.UpdateState(pool.UpdateStateParams{SwapInfo: p.SwapInfo})
 }

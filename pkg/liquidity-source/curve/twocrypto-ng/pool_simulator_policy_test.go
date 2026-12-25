@@ -9,12 +9,12 @@ import (
 	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Yield Basis WETH pool 0x656341Ef...b9f3 (YBOraclizedPolicy 0xAEa95d55...8A7d) at ethereum block
@@ -50,7 +50,7 @@ func ybPolicySim(t *testing.T, mutate func(*Extra)) *PoolSimulator {
 
 func ybPolicyQuote(t *testing.T, sim *PoolSimulator, dir int, amt string) string {
 	tokens := []string{ybCrvUSD, ybWETH}
-	res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tokens[dir], Amount: bigFrom(amt)}, TokenOut: tokens[1-dir],
 	})
 	require.NoError(t, err)
@@ -318,11 +318,11 @@ func TestYieldBasisPolicyKilled(t *testing.T) {
 func TestYieldBasisPolicyUpdateBalanceMovesSnapshot(t *testing.T) {
 	sim := ybPolicySim(t, func(*Extra) {})
 	before := sim.Extra.Policy.SnapXp
-	res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: ybCrvUSD, Amount: bigFrom("7234489014963216359320")}, TokenOut: ybWETH,
 	})
 	require.NoError(t, err)
-	sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: ybCrvUSD, Amount: bigFrom("7234489014963216359320")},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo,
 	})

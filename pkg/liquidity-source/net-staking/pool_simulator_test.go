@@ -5,8 +5,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // indexLive is the observed on-chain sNET.index() at chain 4663, block-time of writing.
@@ -72,7 +71,7 @@ func newSimulatorWithReserves(
 func TestCalcAmountOut_NETtoSNET(t *testing.T) {
 	s := newSimulator(t, indexLive)
 	amtIn := big.NewInt(1_000_000_000) // 1 NET
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testNETAddress, Amount: amtIn},
 		TokenOut:      testSNETAddress,
 	})
@@ -84,7 +83,7 @@ func TestCalcAmountOut_NETtoSNET(t *testing.T) {
 func TestCalcAmountOut_SNETtoNET(t *testing.T) {
 	s := newSimulator(t, indexLive)
 	amtIn := big.NewInt(500_000_000) // 0.5 sNET
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testSNETAddress, Amount: amtIn},
 		TokenOut:      testNETAddress,
 	})
@@ -98,7 +97,7 @@ func TestCalcAmountOut_SNETtoNET(t *testing.T) {
 func TestCalcAmountOut_SNETtoWSNET(t *testing.T) {
 	s := newSimulator(t, indexLive)
 	amtIn := big.NewInt(1_000_000_000) // 1 sNET (9 dec)
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testSNETAddress, Amount: amtIn},
 		TokenOut:      testWSNETAddress,
 	})
@@ -111,7 +110,7 @@ func TestCalcAmountOut_SNETtoWSNET(t *testing.T) {
 func TestCalcAmountOut_WSNETtoSNET(t *testing.T) {
 	s := newSimulator(t, indexLive)
 	amtIn := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil) // 1 wsNET (18 dec)
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWSNETAddress, Amount: amtIn},
 		TokenOut:      testSNETAddress,
 	})
@@ -126,7 +125,7 @@ func TestCalcAmountOut_WSNETtoSNET(t *testing.T) {
 func TestCalcAmountOut_NETtoWSNET_Composite(t *testing.T) {
 	s := newSimulator(t, indexLive)
 	amtIn := big.NewInt(1_000_000_000) // 1 NET
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testNETAddress, Amount: amtIn},
 		TokenOut:      testWSNETAddress,
 	})
@@ -139,7 +138,7 @@ func TestCalcAmountOut_NETtoWSNET_Composite(t *testing.T) {
 func TestCalcAmountOut_WSNETtoNET_Composite(t *testing.T) {
 	s := newSimulator(t, indexLive)
 	amtIn := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil) // 1 wsNET
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWSNETAddress, Amount: amtIn},
 		TokenOut:      testNETAddress,
 	})
@@ -154,7 +153,7 @@ func TestCalcAmountOut_WSNETtoNET_Composite(t *testing.T) {
 func TestCalcAmountOut_CapExceeded_NETtoSNET(t *testing.T) {
 	small := uint256.NewInt(1000)
 	s := newSimulatorWithReserves(t, indexLive, testNETReserve, small, testSNetWrapReserve)
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testNETAddress, Amount: big.NewInt(1001)},
 		TokenOut:      testSNETAddress,
 	})
@@ -165,7 +164,7 @@ func TestCalcAmountOut_CapExceeded_WSNETtoSNET(t *testing.T) {
 	small := uint256.NewInt(1000)
 	s := newSimulatorWithReserves(t, indexLive, testNETReserve, testSNetStakingReserve, small)
 	oneWSNET := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWSNETAddress, Amount: oneWSNET},
 		TokenOut:      testSNETAddress,
 	})
@@ -175,7 +174,7 @@ func TestCalcAmountOut_CapExceeded_WSNETtoSNET(t *testing.T) {
 func TestCalcAmountOut_NoCap_SNETtoWSNET(t *testing.T) {
 	zero := uint256.NewInt(0)
 	s := newSimulatorWithReserves(t, indexLive, zero, zero, zero)
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testSNETAddress, Amount: big.NewInt(1_000_000_000)},
 		TokenOut:      testWSNETAddress,
 	})
@@ -184,7 +183,7 @@ func TestCalcAmountOut_NoCap_SNETtoWSNET(t *testing.T) {
 
 func TestCalcAmountOut_ZeroAmount(t *testing.T) {
 	s := newSimulator(t, indexLive)
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testNETAddress, Amount: big.NewInt(0)},
 		TokenOut:      testSNETAddress,
 	})
@@ -193,7 +192,7 @@ func TestCalcAmountOut_ZeroAmount(t *testing.T) {
 
 func TestCalcAmountOut_InvalidToken(t *testing.T) {
 	s := newSimulator(t, indexLive)
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", Amount: big.NewInt(1)},
 		TokenOut:      testNETAddress,
 	})
@@ -216,7 +215,7 @@ func TestUpdateBalance_StakeAndWrap(t *testing.T) {
 	wantSNetStaking := new(big.Int).Sub(testSNetStakingReserve.ToBig(), amountIn)
 	wantSNetWrap := new(big.Int).Add(testSNetWrapReserve.ToBig(), amountIn)
 
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testNETAddress, Amount: amountIn},
 		TokenAmountOut: pool.TokenAmount{Token: testWSNETAddress, Amount: amountOut},
 		SwapInfo:       SwapInfo{Action: ActionStakeAndWrap},
@@ -241,7 +240,7 @@ func TestUpdateBalance_UnwrapAndUnstake(t *testing.T) {
 	wantSNetStaking := new(big.Int).Add(testSNetStakingReserve.ToBig(), amountOut)
 	wantSNetWrap := new(big.Int).Sub(testSNetWrapReserve.ToBig(), amountOut)
 
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWSNETAddress, Amount: amountIn},
 		TokenAmountOut: pool.TokenAmount{Token: testNETAddress, Amount: amountOut},
 		SwapInfo:       SwapInfo{Action: ActionUnwrapAndUnstake},
@@ -326,7 +325,7 @@ func newNoWrapSimulator(t *testing.T) *PoolSimulator {
 func TestNoWrap_CalcAmountOut_BaseToStaked(t *testing.T) {
 	s := newNoWrapSimulator(t)
 	amtIn := big.NewInt(1_000_000_000) // 1 NUKE
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testNukeAddress, Amount: amtIn},
 		TokenOut:      testSNukeAddress,
 	})
@@ -338,7 +337,7 @@ func TestNoWrap_CalcAmountOut_BaseToStaked(t *testing.T) {
 func TestNoWrap_CalcAmountOut_StakedToBase(t *testing.T) {
 	s := newNoWrapSimulator(t)
 	amtIn := big.NewInt(500_000_000) // 0.5 sNUKE
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testSNukeAddress, Amount: amtIn},
 		TokenOut:      testNukeAddress,
 	})
@@ -355,7 +354,7 @@ func TestNoWrap_CalcAmountOut_WrapDirection_NoPanic(t *testing.T) {
 	fakeWsToken := "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
 	assert.NotPanics(t, func() {
-		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testSNukeAddress, Amount: big.NewInt(1)},
 			TokenOut:      fakeWsToken,
 		})
@@ -363,7 +362,7 @@ func TestNoWrap_CalcAmountOut_WrapDirection_NoPanic(t *testing.T) {
 	})
 
 	assert.NotPanics(t, func() {
-		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: fakeWsToken, Amount: big.NewInt(1)},
 			TokenOut:      testSNukeAddress,
 		})
@@ -423,7 +422,7 @@ func TestNewPoolSimulator_NoWrap(t *testing.T) {
 	assert.False(t, s.hasWrap)
 	assert.Nil(t, s.index)
 
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testNukeAddress, Amount: big.NewInt(1_000_000_000)},
 		TokenOut:      testSNukeAddress,
 	})
@@ -453,7 +452,7 @@ func TestCalcAmountOut_ConcurrentSharedSimulator(t *testing.T) {
 	for i := range 64 {
 		p := pairs[i%len(pairs)]
 		amt := new(big.Int).Mul(big.NewInt(int64(1000+i*7919)), big.NewInt(1e6))
-		res, err := testutil.LegacySim{IPoolSim: newSimulator(t, indexLive)}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: newSimulator(t, indexLive)}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: p[0], Amount: amt},
 			TokenOut:      p[1],
 		})
@@ -469,7 +468,7 @@ func TestCalcAmountOut_ConcurrentSharedSimulator(t *testing.T) {
 			defer wg.Done()
 			for range 50 {
 				for _, j := range jobs {
-					res, err := testutil.LegacySim{IPoolSim: shared}.CalcAmountOut(pool.CalcAmountOutParams{
+					res, err := testutil.LegacySim{IPoolSim: shared}.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: j.in, Amount: j.amt},
 						TokenOut:      j.out,
 					})
@@ -507,7 +506,7 @@ func TestCalcAmountOut_MatchesWsOHMMath(t *testing.T) {
 		{testNETAddress, testSNETAddress, 555_555_555, func(a *big.Int) *big.Int { return a }},
 	} {
 		amount := big.NewInt(tc.amount)
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: amount},
 			TokenOut:      tc.out,
 		})

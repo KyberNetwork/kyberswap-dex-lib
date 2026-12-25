@@ -36,7 +36,7 @@ func TestCalcAmoutOut(t *testing.T) {
 		expected := "10429133523081407408"
 
 		// actual
-		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      tokenOut,
 		})
@@ -68,7 +68,7 @@ func TestCalcAmoutOut(t *testing.T) {
 		expected := "6112855"
 
 		// actual
-		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      tokenOut,
 		})
@@ -112,7 +112,7 @@ func TestCalcAmoutOut(t *testing.T) {
 		expected := "6670441571785677"
 
 		// actual
-		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      tokenOut,
 		})
@@ -156,7 +156,7 @@ func TestCalcAmoutOut(t *testing.T) {
 		expected := "64"
 
 		// actual
-		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      tokenOut,
 		})
@@ -188,7 +188,7 @@ func TestCalcAmoutOut(t *testing.T) {
 		expected := "36640"
 
 		// actual
-		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      tokenOut,
 		})
@@ -220,7 +220,7 @@ func TestCalcAmoutOut(t *testing.T) {
 		expected := "1665027336743831"
 
 		// actual
-		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		actual, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      tokenOut,
 		})

@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Kyber's conventions on the arbitrum WETH/USD₮0 pair as stored from block 528886340 to block 528889170: its
@@ -77,12 +78,12 @@ func TestPoolSimulator_SwapAmounts(t *testing.T) {
 func TestPoolSimulator_Fee(t *testing.T) {
 	pinNow(t, arbTsBlock528889170)
 	sim := arbWethUsdt0At528889170(t)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: arbWETHAddr, Amount: big.NewInt(1e15)}, TokenOut: arbUSDTAddr})
 	require.NoError(t, err)
 	assert.Equal(t, pool.TokenAmount{Token: arbWETHAddr, Amount: big.NewInt(5e11)}, *res.Fee)
 
-	in, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	in, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: arbWETHAddr, Amount: big.NewInt(1e15)}, TokenIn: arbUSDTAddr})
 	require.NoError(t, err)
 	fee := new(big.Int).Div(new(big.Int).Mul(in.TokenAmountIn.Amount, big.NewInt(5)), big.NewInt(bpsDivisor))
@@ -95,7 +96,7 @@ func TestPoolSimulator_UpdateBalanceWithoutSwapInfo(t *testing.T) {
 	pinNow(t, arbTsBlock528889170)
 	sim := arbWethUsdt0At528889170(t)
 	before := pairStorage(sim)
-	for _, params := range []pool.UpdateBalanceParams{
+	for _, params := range []testutil.UpdateBalanceParams{
 		{TokenAmountIn: pool.TokenAmount{Token: arbWETHAddr}, TokenAmountOut: pool.TokenAmount{Token: arbUSDTAddr}},
 		{TokenAmountIn: pool.TokenAmount{Token: arbWETHAddr}, TokenAmountOut: pool.TokenAmount{Token: arbUSDTAddr},
 			SwapInfo: (*SwapInfo)(nil)},

@@ -4,14 +4,13 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 var entityPoolStrData = "{\"address\":\"0x6ee3aaccf9f2321e49063c4f8da775ddbd407268\",\"exchange\":\"etherfi-ebtc\"," +
@@ -144,7 +143,7 @@ func TestPoolSimulator_GetAmountOut(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p, _ := NewPoolSimulator(entityPoolData)
 
-			params := pool.CalcAmountOutParams{
+			params := testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tt.tokenIn, Amount: tt.amountIn},
 				TokenOut:      tt.tokenOut,
 			}

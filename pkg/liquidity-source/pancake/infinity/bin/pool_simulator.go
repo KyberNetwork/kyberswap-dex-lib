@@ -218,7 +218,7 @@ func (p *PoolSimulator) gas() int64 {
 	return defaultGas
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts.
+// CalcAmtOut is CalcAmtOut with uint256 amounts.
 func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
@@ -264,7 +264,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 var arcNativeScale = uint256.NewInt(1e12)
 
 // CalcAmtIn is the exact-out quote. On Arc a native-flagged side trades at native's 18 decimals, so the amount out is
-// scaled up and the amount in scaled down (floor, as the legacy CalcAmountIn did).
+// scaled up and the amount in scaled down (floor, as the legacy CalcAmtIn did).
 func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenIn, tokenOut := params.TokenIn, params.TokenAmountOut.Token
 	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)

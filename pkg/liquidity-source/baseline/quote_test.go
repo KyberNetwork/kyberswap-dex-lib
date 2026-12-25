@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -45,7 +46,7 @@ func TestCalcAmountOut_BuyExactInReportsOptimizedExecutionFee(t *testing.T) {
 func TestCalcAmountOutRejectsSameTokenDirection(t *testing.T) {
 	sim := newBaselineQuoteTestSimulator(t, newBaselineQuoteTestState())
 
-	_, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testReserveToken, Amount: big.NewInt(1)},
 		TokenOut:      testReserveToken,
 	})
@@ -53,7 +54,7 @@ func TestCalcAmountOutRejectsSameTokenDirection(t *testing.T) {
 		t.Fatalf("expected ErrInvalidToken for reserve->reserve quote, got %v", err)
 	}
 
-	_, err = legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBToken, Amount: big.NewInt(1)},
 		TokenOut:      testBToken,
 	})
@@ -65,7 +66,7 @@ func TestCalcAmountOutRejectsSameTokenDirection(t *testing.T) {
 func TestCalcAmountInRejectsSameTokenDirection(t *testing.T) {
 	sim := newBaselineQuoteTestSimulator(t, newBaselineQuoteTestState())
 
-	_, err := legacy(sim).CalcAmountIn(pool.CalcAmountInParams{
+	_, err := legacy(sim).CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testReserveToken, Amount: big.NewInt(1)},
 		TokenIn:        testReserveToken,
 	})
@@ -73,7 +74,7 @@ func TestCalcAmountInRejectsSameTokenDirection(t *testing.T) {
 		t.Fatalf("expected ErrInvalidToken for reserve->reserve quote, got %v", err)
 	}
 
-	_, err = legacy(sim).CalcAmountIn(pool.CalcAmountInParams{
+	_, err = legacy(sim).CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testBToken, Amount: big.NewInt(1)},
 		TokenIn:        testBToken,
 	})
@@ -87,13 +88,13 @@ func quoteBuyExactInWithDust(
 	state *QuoteState,
 	sim *PoolSimulator,
 	amountInCandidates []*big.Int,
-) (*pool.CalcAmountOutResult, *quoteResult, *big.Int) {
+) (*testutil.CalcAmountOutResult, *quoteResult, *big.Int) {
 	t.Helper()
 
 	for _, baseAmountIn := range amountInCandidates {
 		for _, offset := range []int64{0, 1, 7, 13, 123, 997, 10_000, 1_000_000} {
 			amountIn := addBI(baseAmountIn, big.NewInt(offset))
-			result, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+			result, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: testReserveToken, Amount: amountIn},
 				TokenOut:      testBToken,
 			})
@@ -114,7 +115,7 @@ func quoteBuyExactInWithDust(
 
 	for offset := range int64(10_000) {
 		amountIn := addBI(amountInCandidates[len(amountInCandidates)-1], big.NewInt(offset))
-		result, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testReserveToken, Amount: amountIn},
 			TokenOut:      testBToken,
 		})

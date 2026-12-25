@@ -4,9 +4,8 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/holiman/uint256"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -77,7 +76,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSim {
 // https://github.com/gmx-io/gmx-contracts/blob/787d767e033c411f6d083f2725fb54b7fa956f7e/contracts/core/Vault.sol#L547-L548
 // usdmAmounts and poolAmounts move by the credited amount in (not the sent one) and, when the real balances are
 // known, tokenBalances and the real balances follow the transfers (_transferIn / _transferOut). The credited amount
-// the USDM amount and the fee come from the SwapInfo of CalcAmountOut, computed from the state before this update, as the
+// the USDM amount and the fee come from the SwapInfo of CalcAmtOut, computed from the state before this update, as the
 // quote was; without a usable SwapInfo they are computed from the current state, which is the same state when the
 // pool was not updated in between. feeReserves is not tracked: no swap pricing or validation reads it.
 func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
@@ -97,7 +96,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	p.vault.SyncBalancesAfterSwap(input.Token, &input.Amount, output.Token, &output.Amount)
 }
 
-// swapAmountsFrom reads the amounts from the SwapInfo of CalcAmountOut. ok is false when swapInfo is missing or is not
+// swapAmountsFrom reads the amounts from the SwapInfo of CalcAmtOut. ok is false when swapInfo is missing or is not
 // the SwapInfo of this pool. The returned values point into a copy, so the state does not share them with the SwapInfo.
 func (p *PoolSimulator) swapAmountsFrom(swapInfo any) (creditedIn, usdmAmount, fee *uint256.Int, ok bool) {
 	info, ok := swapInfo.(SwapInfo)

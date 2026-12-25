@@ -53,9 +53,9 @@ type Extra struct {
 	Killed          bool           `json:"killed,omitempty"`
 }
 
-// SwapInfo is emitted by CalcAmountOut/CalcAmountIn and consumed verbatim by UpdateBalance (never
+// SwapInfo is emitted by CalcAmtOut/CalcAmtIn and consumed verbatim by UpdateState (never
 // recomputed). It carries the gross kernel output and the internal input delta so the LMSR q-vector
-// update in UpdateBalance mirrors LMSRKernel.applySwap exactly.
+// update in UpdateState mirrors LMSRKernel.applySwap exactly.
 type SwapInfo struct {
 	TokenInIndex  int         `json:"i"`
 	TokenOutIndex int         `json:"j"`

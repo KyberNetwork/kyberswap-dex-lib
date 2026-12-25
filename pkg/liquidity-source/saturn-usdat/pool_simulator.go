@@ -87,7 +87,7 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	return res, nil
 }
 
-// UpdateBalance consumes capacity: assetBalance += USDC actually pulled.
+// UpdateState consumes capacity: assetBalance += USDC actually pulled.
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok || info.AssetAmount == nil {
@@ -98,7 +98,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	s.Info.Reserves = s.reserves()
 }
 
-// CloneState is shallow: UpdateBalance replaces AssetBalance and Info.Reserves wholesale
+// CloneState is shallow: UpdateState replaces AssetBalance and Info.Reserves wholesale
 // (copy-on-write) and never writes through the shared pointers.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s

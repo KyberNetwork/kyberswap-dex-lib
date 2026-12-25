@@ -47,7 +47,7 @@ type QuoteBuyResult struct {
 //	    nextVirtualMeme = ceil(virtualMeme * virtualDesk / (virtualDesk + net))
 //	    memeOut  = min(virtualMeme - nextVirtualMeme, saleSupply - memeSold)
 //
-// Caller (CalcAmountOut) is responsible for the phase/deskIn==0/deskRaised>=graduationDesk
+// Caller (CalcAmtOut) is responsible for the phase/deskIn==0/deskRaised>=graduationDesk
 // gating - this function assumes a Trading-phase pool with deskRaised < graduationDesk,
 // exactly like the Solidity's own quoteBuy does after MemeCurve.buy's earlier checks.
 func QuoteBuy(deskIn, virtualMeme, virtualDesk, memeSold, deskRaised, graduationDesk, saleSupply *uint256.Int) *QuoteBuyResult {
@@ -82,7 +82,7 @@ type QuoteSellResult struct {
 //	gross           = virtualDesk - nextVirtualDesk
 //	(caller must treat gross > deskRaised as insufficient liquidity - the Solidity
 //	 returns (0, 0) here; this package returns ErrInsufficientLiquidity instead, see
-//	 CalcAmountOut)
+//	 CalcAmtOut)
 //	fee     = ceil(gross * FEE_BPS / BPS)
 //	deskOut = gross - fee
 //

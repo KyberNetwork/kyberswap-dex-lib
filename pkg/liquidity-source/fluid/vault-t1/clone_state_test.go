@@ -4,13 +4,11 @@ import (
 	"testing"
 
 	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
@@ -30,7 +28,7 @@ func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
 		}},
 		Ratio: uint256.MustFromDecimal("1136183487651849280183370224"),
 	}
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Amount: bignumber.NewBig("10000000000000000"), Token: tokenIn},
 		TokenOut:      tokenOut,
 	}
@@ -41,7 +39,7 @@ func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
 	origRes1 := sim.GetReserves()[1].String()
 
 	clone := sim.CloneState().(*PoolSimulator)
-	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  params.TokenAmountIn,
 		TokenAmountOut: *result.TokenAmountOut,
 		SwapInfo:       result.SwapInfo,

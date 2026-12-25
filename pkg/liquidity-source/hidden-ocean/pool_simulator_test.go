@@ -63,7 +63,7 @@ func TestCalcAmountOut_ZeroForOne(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: big.NewInt(1000000), // small swap
@@ -88,7 +88,7 @@ func TestCalcAmountOut_OneForZero(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken1",
 			Amount: big.NewInt(1000000),
@@ -111,7 +111,7 @@ func TestCalcAmountOut_ZeroLiquidity(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: big.NewInt(1000000),
@@ -130,7 +130,7 @@ func TestCalcAmountOut_InvalidToken(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xinvalid",
 			Amount: big.NewInt(1000000),
@@ -148,7 +148,7 @@ func TestCalcAmountOut_PriceAtBoundary(t *testing.T) {
 
 	sim := newTestPool(t, sqrtPa, "1000000000000000000", sqrtPa, sqrtPb, 3000)
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: big.NewInt(1000000),
@@ -160,7 +160,7 @@ func TestCalcAmountOut_PriceAtBoundary(t *testing.T) {
 	assert.Error(t, err)
 
 	// But oneForZero should work
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken1",
 			Amount: big.NewInt(1000000),
@@ -182,7 +182,7 @@ func TestUpdateBalance(t *testing.T) {
 
 	originalPrice := new(uint256.Int).Set(sim.sqrtPriceX96)
 
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: big.NewInt(1000000),
@@ -191,7 +191,7 @@ func TestUpdateBalance(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: result.TokenAmountOut.Amount},
 		SwapInfo:       result.SwapInfo,
@@ -241,7 +241,7 @@ func TestCalcAmountOut_LargeSwap(t *testing.T) {
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
 	// Very large input — should be partially consumed with remainder
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtoken0",
 			Amount: new(big.Int).Exp(big.NewInt(10), big.NewInt(30), nil), // 10^30
@@ -334,7 +334,7 @@ func TestCalcAmountOut_NilLiquidity(t *testing.T) {
 		"74505858973476688699204988068", "84377791587915437410404619782", 3000)
 	sim.liquidity = nil
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
@@ -350,14 +350,14 @@ func TestCalcAmountOut_PriceBelowRange(t *testing.T) {
 	sim := newTestPool(t, belowPa, "1000000000000000000", sqrtPa, sqrtPb, 3000)
 
 	// After clamping to sqrtPa, zeroForOne fails (at lower bound)
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
 	assert.ErrorIs(t, err, ErrNoSwapLimit)
 
 	// oneForZero should work (clamped price == sqrtPa < sqrtPb)
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken0",
 	})
@@ -374,14 +374,14 @@ func TestCalcAmountOut_PriceAboveRange(t *testing.T) {
 	sim := newTestPool(t, abovePb, "1000000000000000000", sqrtPa, sqrtPb, 3000)
 
 	// After clamping to sqrtPb, oneForZero fails (at upper bound)
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken0",
 	})
 	assert.ErrorIs(t, err, ErrNoSwapLimit)
 
 	// zeroForOne should work (clamped price == sqrtPb > sqrtPa)
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
@@ -397,14 +397,14 @@ func TestCalcAmountOut_PriceAtUpperBoundary(t *testing.T) {
 	sim := newTestPool(t, sqrtPb, "1000000000000000000", sqrtPa, sqrtPb, 3000)
 
 	// oneForZero can't go higher
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken0",
 	})
 	assert.ErrorIs(t, err, ErrNoSwapLimit)
 
 	// zeroForOne should work
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
@@ -425,13 +425,13 @@ func TestUpdateBalance_OneForZero(t *testing.T) {
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 	originalPrice := new(uint256.Int).Set(sim.sqrtPriceX96)
 
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken0",
 	})
 	require.NoError(t, err)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken0", Amount: result.TokenAmountOut.Amount},
 		SwapInfo:       result.SwapInfo,
@@ -449,7 +449,7 @@ func TestUpdateBalance_PriceBelowRange(t *testing.T) {
 	// Manually move price below sqrtPa to trigger clamping in UpdateBalance
 	sim.sqrtPriceX96 = uint256.MustFromDecimal("70000000000000000000000000000")
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(900)},
 		SwapInfo:       SwapInfo{Fee: *uint256.NewInt(3)},
@@ -467,7 +467,7 @@ func TestUpdateBalance_PriceAboveRange(t *testing.T) {
 	// Manually move price above sqrtPb to trigger clamping in UpdateBalance
 	sim.sqrtPriceX96 = uint256.MustFromDecimal("90000000000000000000000000000")
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(900)},
 		SwapInfo:       SwapInfo{Fee: *uint256.NewInt(3)},
@@ -487,7 +487,7 @@ func TestUpdateBalance_ErrorFallback_ZeroForOne(t *testing.T) {
 	// Set liquidity to zero so GetNextSqrtPriceFromInput errors
 	sim.liquidity = uint256.NewInt(0)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(900)},
 		SwapInfo:       SwapInfo{Fee: *uint256.NewInt(3)},
@@ -506,7 +506,7 @@ func TestUpdateBalance_ErrorFallback_OneForZero(t *testing.T) {
 	// Set liquidity to zero so GetNextSqrtPriceFromInput errors
 	sim.liquidity = uint256.NewInt(0)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken1", Amount: big.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(900)},
 		SwapInfo:       SwapInfo{Fee: *uint256.NewInt(3)},
@@ -527,13 +527,13 @@ func TestUpdateBalance_ConsecutiveSwaps(t *testing.T) {
 	sim := newTestPool(t, sqrtPrice, liq, sqrtPa, sqrtPb, 3000)
 
 	// First swap: zeroForOne
-	r1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	r1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
 	require.NoError(t, err)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: r1.TokenAmountOut.Amount},
 		SwapInfo:       r1.SwapInfo,
@@ -542,14 +542,14 @@ func TestUpdateBalance_ConsecutiveSwaps(t *testing.T) {
 	priceAfterFirst := new(uint256.Int).Set(sim.sqrtPriceX96)
 
 	// Second swap: same direction, pool should still work
-	r2, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	r2, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtoken1",
 	})
 	require.NoError(t, err)
 	assert.True(t, r2.TokenAmountOut.Amount.Sign() > 0)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtoken0", Amount: big.NewInt(1000000)},
 		TokenAmountOut: pool.TokenAmount{Token: "0xtoken1", Amount: r2.TokenAmountOut.Amount},
 		SwapInfo:       r2.SwapInfo,

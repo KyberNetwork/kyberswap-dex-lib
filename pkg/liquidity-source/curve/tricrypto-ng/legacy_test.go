@@ -12,7 +12,7 @@ import (
 
 // Legacy big.Int methods, kept for parity tests until the golden data is removed.
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmountOut(param testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 
@@ -44,7 +44,7 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, errors.WithMessage(err, "tweak price")
 	}
 
-	return &pool.CalcAmountOutResult{
+	return &testutil.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{
 			Token:  tokenOut,
 			Amount: amountOut.ToBig(),
@@ -58,7 +58,7 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-func (t *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (t *PoolSimulator) CalcAmountIn(param testutil.CalcAmountInParams) (*testutil.CalcAmountInResult, error) {
 	tokenIn := param.TokenIn
 	tokenAmountOut := param.TokenAmountOut
 
@@ -95,7 +95,7 @@ func (t *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	// 	return nil, errors.WithMessage(err, "tweak price")
 	// }
 
-	return &pool.CalcAmountInResult{
+	return &testutil.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{
 			Token:  tokenIn,
 			Amount: amountIn.ToBig(),
@@ -109,6 +109,6 @@ func (t *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *PoolSimulator) UpdateBalance(params testutil.UpdateBalanceParams) {
 	testutil.LegacySim{IPoolSim: t}.UpdateBalance(params)
 }

@@ -4,13 +4,12 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
@@ -18,7 +17,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testCases := []struct {
 		name              string
 		poolSimulator     *PoolSimulator
-		param             poolpkg.CalcAmountOutParams
+		param             testutil.CalcAmountOutParams
 		expectedAmountOut *big.Int
 		expectedError     error
 	}{
@@ -33,7 +32,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalSupply:    big256.New("40654517980271452478787"),
 				currentReserve: big256.New("43102498463014375406128"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("106100000000000000"),
 					Token:  WETH,
@@ -71,7 +70,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			currentReserve: big256.New("43102498463014375406128"),
 		}
 
-		params := poolpkg.UpdateBalanceParams{
+		params := testutil.UpdateBalanceParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Amount: bignumber.NewBig("106100000000000000"),
 			},

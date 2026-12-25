@@ -55,19 +55,19 @@ func TestSwapInUpdatesBinsAsSwapOut(t *testing.T) {
 			"2500000000000000000", "4999999999999999999"} {
 			byOut, byIn := newSim(), newSim()
 			x, _ := new(big.Int).SetString(amountOut, 10)
-			resIn, err := testutil.LegacySim{IPoolSim: byOut}.CalcAmountIn(pool.CalcAmountInParams{
+			resIn, err := testutil.LegacySim{IPoolSim: byOut}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: x}, TokenIn: in})
 			require.NoError(t, err)
-			resOut, err := testutil.LegacySim{IPoolSim: byIn}.CalcAmountOut(pool.CalcAmountOutParams{
+			resOut, err := testutil.LegacySim{IPoolSim: byIn}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: *resIn.TokenAmountIn, TokenOut: out})
 			require.NoError(t, err)
 			if resOut.TokenAmountOut.Amount.Cmp(x) != 0 {
 				continue // rounding gave the exact-in swap a little more out
 			}
 			compared++
-			testutil.LegacySim{IPoolSim: byOut}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
+			testutil.LegacySim{IPoolSim: byOut}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: x}, SwapInfo: resIn.SwapInfo})
-			testutil.LegacySim{IPoolSim: byIn}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
+			testutil.LegacySim{IPoolSim: byIn}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: *resIn.TokenAmountIn,
 				TokenAmountOut: *resOut.TokenAmountOut, SwapInfo: resOut.SwapInfo})
 			assert.Equal(t, byIn.activeBinID, byOut.activeBinID, "%s out of %s", amountOut, out)
 			assert.Equal(t, byIn.bins, byOut.bins, "%s out of %s", amountOut, out)

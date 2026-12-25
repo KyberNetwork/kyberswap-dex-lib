@@ -77,7 +77,7 @@ func TestTesseraIntegration(t *testing.T) {
 					quoterOut := callQuoter(rpcClient, cfg.TesseraSwap, dir.tokenIn, dir.tokenOut, amt, p.BlockNumber)
 
 					sim, _ := NewPoolSimulator(p)
-					simRes, simErr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+					simRes, simErr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: dir.tokenIn.Hex(), Amount: amt},
 						TokenOut:      dir.tokenOut.Hex(),
 					})

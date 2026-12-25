@@ -198,8 +198,8 @@ func TestPoolSimulator(t *testing.T) {
 	tests := []struct {
 		name                string
 		fields              fields
-		calcAmountOutParams pool.CalcAmountOutParams
-		calcAmountInParams  pool.CalcAmountInParams
+		calcAmountOutParams testutil.CalcAmountOutParams
+		calcAmountInParams  testutil.CalcAmountInParams
 		expected            expected
 	}{
 		{
@@ -220,7 +220,7 @@ func TestPoolSimulator(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(1),
 				lastTradeBlockNumber:     21074172,
 			},
-			calcAmountOutParams: pool.CalcAmountOutParams{
+			calcAmountOutParams: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 					Amount: bignumber.NewBig10("2000"),
@@ -253,7 +253,7 @@ func TestPoolSimulator(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(1),
 				lastTradeBlockNumber:     21074172,
 			},
-			calcAmountOutParams: pool.CalcAmountOutParams{
+			calcAmountOutParams: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 					Amount: bignumber.NewBig10("1000000"),
@@ -286,7 +286,7 @@ func TestPoolSimulator(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(19281888),
 				lastTradeBlockNumber:     269352742,
 			},
-			calcAmountOutParams: pool.CalcAmountOutParams{
+			calcAmountOutParams: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 					Amount: bignumber.NewBig10("1000000"),
@@ -319,7 +319,7 @@ func TestPoolSimulator(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(19281888),
 				lastTradeBlockNumber:     21077999,
 			},
-			calcAmountOutParams: pool.CalcAmountOutParams{
+			calcAmountOutParams: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 					Amount: bignumber.NewBig10("10000000001"),
@@ -352,7 +352,7 @@ func TestPoolSimulator(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(40142329862594041),
 				lastTradeBlockNumber:     21079985,
 			},
-			calcAmountOutParams: pool.CalcAmountOutParams{
+			calcAmountOutParams: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x912ce59144191c1204e64559fe8253a0e49e6548",
 					Amount: big.NewInt(50000000),
@@ -385,7 +385,7 @@ func TestPoolSimulator(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(40142329862594041),
 				lastTradeBlockNumber:     21079951,
 			},
-			calcAmountOutParams: pool.CalcAmountOutParams{
+			calcAmountOutParams: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0xfc5a1a6eb076a2c7ad06ed22c90d7e710e35ad0a",
 					Amount: big.NewInt(1000000000000000000),
@@ -418,7 +418,7 @@ func TestPoolSimulator(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(484162813413),
 				lastTradeBlockNumber:     21081803,
 			},
-			calcAmountOutParams: pool.CalcAmountOutParams{
+			calcAmountOutParams: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
 					Amount: big.NewInt(200000),
@@ -450,7 +450,7 @@ func TestPoolSimulator(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(6479739510165),
 				lastTradeBlockNumber:     21049204,
 			},
-			calcAmountOutParams: pool.CalcAmountOutParams{
+			calcAmountOutParams: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x95146881b86b3ee99e63705ec87afe29fcc044d9",
 					Amount: big.NewInt(32),
@@ -498,14 +498,14 @@ func TestPoolSimulator(t *testing.T) {
 			assert.EqualValues(t, tt.expected.amountOut.String(), actualCalcAmountOutResult.TokenAmountOut.Amount.String())
 			assert.Zero(t, actualFee.Cmp(tt.expected.fee), "actual fee: %s, expected fee: %s", actualFee.String(), tt.expected.fee.String())
 
-			actualCalcAmountInResult, _ := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(pool.CalcAmountInParams{
+			actualCalcAmountInResult, _ := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: *actualCalcAmountOutResult.TokenAmountOut,
 				TokenIn:        tt.calcAmountOutParams.TokenAmountIn.Token,
 			})
 			assert.Nil(t, err)
 			assert.EqualValues(t, tt.expected.getAmountIn.String(), actualCalcAmountInResult.TokenAmountIn.Amount.String())
 
-			testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  tt.calcAmountOutParams.TokenAmountIn,
 				TokenAmountOut: *actualCalcAmountOutResult.TokenAmountOut,
 				SwapInfo:       actualCalcAmountOutResult.SwapInfo,
@@ -535,8 +535,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	tests := []struct {
 		name                 string
 		fields               fields
-		calcAmountOutParams1 pool.CalcAmountOutParams
-		calcAmountOutParams2 pool.CalcAmountOutParams
+		calcAmountOutParams1 testutil.CalcAmountOutParams
+		calcAmountOutParams2 testutil.CalcAmountOutParams
 		expected             expected
 	}{
 		{
@@ -558,7 +558,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(206882633397),
 				lastTradeBlockNumber:     21082998,
 			},
-			calcAmountOutParams1: pool.CalcAmountOutParams{
+			calcAmountOutParams1: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 					Amount: bignumber.NewBig10("900000000000000000000"),
@@ -590,14 +590,14 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				lastTradeLiquiditySum:    uint256.NewInt(10308880368769442),
 				lastTradeBlockNumber:     21082998,
 			},
-			calcAmountOutParams1: pool.CalcAmountOutParams{
+			calcAmountOutParams1: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 					Amount: bignumber.NewBig10("400000000000000000000"),
 				},
 				TokenOut: "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
 			},
-			calcAmountOutParams2: pool.CalcAmountOutParams{
+			calcAmountOutParams2: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 					Amount: bignumber.NewBig10("400000000000000000000"),
@@ -631,7 +631,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			actualCalcAmountOutResult1, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(tt.calcAmountOutParams1)
 			assert.Nil(t, err)
 
-			testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  tt.calcAmountOutParams1.TokenAmountIn,
 				TokenAmountOut: *actualCalcAmountOutResult1.TokenAmountOut,
 				SwapInfo:       actualCalcAmountOutResult1.SwapInfo,
@@ -639,14 +639,14 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 			assert.Equal(t, tt.expected.liquidityEMA.String(), s.liquidityEMA.String())
 
-			if tt.calcAmountOutParams2 == (pool.CalcAmountOutParams{}) {
+			if tt.calcAmountOutParams2 == (testutil.CalcAmountOutParams{}) {
 				return
 			}
 
 			actualCalcAmountOutResult2, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(tt.calcAmountOutParams2)
 			assert.Nil(t, err)
 
-			testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  tt.calcAmountOutParams2.TokenAmountIn,
 				TokenAmountOut: *actualCalcAmountOutResult2.TokenAmountOut,
 				SwapInfo:       actualCalcAmountOutResult2.SwapInfo,

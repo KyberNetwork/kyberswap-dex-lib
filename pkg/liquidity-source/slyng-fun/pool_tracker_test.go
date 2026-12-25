@@ -4,8 +4,6 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -17,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func mainnetClient() *ethrpc.Client {
@@ -112,7 +111,7 @@ func TestLive_SlyngOnMainnet(t *testing.T) {
 		"the curve moved between the two reads; run again")
 	require.Zero(t, surcharge.Sign(), "SLYNG's opening window closed on launch night")
 
-	bought, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	bought, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: amountIn},
 		TokenOut:      p.Tokens[1].Address,
 	})
@@ -120,7 +119,7 @@ func TestLive_SlyngOnMainnet(t *testing.T) {
 	assert.Equal(t, chainTokens.String(), bought.TokenAmountOut.Amount.String(),
 		"a 0.01 ETH buy, priced by the launchpad")
 
-	sold, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	sold, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: tokensIn},
 		TokenOut:      p.Tokens[0].Address,
 	})

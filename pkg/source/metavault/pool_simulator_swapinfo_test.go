@@ -4,18 +4,17 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-func updateBalanceOf(p *PoolSimulator, in string, amount *big.Int, res *pool.CalcAmountOutResult, swapInfo any) {
-	testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{
+func updateBalanceOf(p *PoolSimulator, in string, amount *big.Int, res *testutil.CalcAmountOutResult, swapInfo any) {
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: in, Amount: amount},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       swapInfo,

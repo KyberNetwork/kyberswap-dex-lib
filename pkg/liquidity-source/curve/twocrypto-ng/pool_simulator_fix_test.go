@@ -15,6 +15,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The three Ethereum YBTwocryptoPolicy contracts (WBTC 0x0436c064, cbBTC 0x038f549d, tBTC 0xe99ee179) at blocks
@@ -77,8 +78,8 @@ func quoteAfterTrade(t *testing.T, p entity.Pool, in, out int, probe, tiny strin
 	sim, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 	tokenIn, tokenOut := sim.Info.Tokens[in], sim.Info.Tokens[out]
-	quote := func(s *PoolSimulator, amount *big.Int) *pool.CalcAmountOutResult {
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	quote := func(s *PoolSimulator, amount *big.Int) *testutil.CalcAmountOutResult {
+		res, err := s.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amount},
 			TokenOut:      tokenOut,
 		})
@@ -91,7 +92,7 @@ func quoteAfterTrade(t *testing.T, p entity.Pool, in, out int, probe, tiny strin
 	pre = quote(sim, probeAmount).TokenAmountOut.Amount
 	clone := sim.CloneState().(*PoolSimulator)
 	trade := quote(clone, tinyAmount)
-	clone.UpdateBalance(pool.UpdateBalanceParams{
+	clone.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: tinyAmount},
 		TokenAmountOut: *trade.TokenAmountOut,
 		SwapInfo:       trade.SwapInfo,
@@ -305,13 +306,13 @@ func TestPoolV21d_RebalanceMatchesChain(t *testing.T) {
 				sim := v21dPoolAtAddress(t, address, tc.priceOracle, tc.swapAt)
 				tokenIn, tokenOut := sim.Info.Tokens[tc.in], sim.Info.Tokens[tc.out]
 				amount, _ := new(big.Int).SetString(tc.tiny, 10)
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amount},
 					TokenOut:      tokenOut,
 				})
 				require.NoError(t, err)
 				after := sim.CloneState().(*PoolSimulator)
-				after.UpdateBalance(pool.UpdateBalanceParams{
+				after.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: amount},
 					TokenAmountOut: *res.TokenAmountOut,
 					SwapInfo:       res.SwapInfo,
@@ -339,12 +340,12 @@ func TestPoolV21d_RebalancesOncePerBlock(t *testing.T) {
 	nowUnix = func() int64 { return swapAt }
 	sim := v21dPoolAt(t, "2236901533835545908094", swapAt)
 	weth, crvUSD := sim.Info.Tokens[1], sim.Info.Tokens[0]
-	trade := func(s *PoolSimulator, amount string) *pool.CalcAmountOutResult {
+	trade := func(s *PoolSimulator, amount string) *testutil.CalcAmountOutResult {
 		a, _ := new(big.Int).SetString(amount, 10)
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := s.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: a}, TokenOut: crvUSD})
 		require.NoError(t, err)
-		s.UpdateBalance(pool.UpdateBalanceParams{
+		s.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: a}, TokenAmountOut: *res.TokenAmountOut,
 			SwapInfo: res.SwapInfo})
 		return res
@@ -421,14 +422,14 @@ func bigOf(t *testing.T, s string) *big.Int {
 	return x
 }
 
-func (c *v3PostTradeCase) trade(t *testing.T, sim *PoolSimulator) *pool.CalcAmountOutResult {
+func (c *v3PostTradeCase) trade(t *testing.T, sim *PoolSimulator) *testutil.CalcAmountOutResult {
 	t.Helper()
 	nowUnix = func() int64 { return c.Now }
 	tokens := c.Pool.Tokens
 	in := pool.TokenAmount{Token: tokens[c.Dir].Address, Amount: bigOf(t, c.Dx)}
-	r, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokens[1-c.Dir].Address})
+	r, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokens[1-c.Dir].Address})
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *r.TokenAmountOut, SwapInfo: r.SwapInfo})
+	sim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *r.TokenAmountOut, SwapInfo: r.SwapInfo})
 	return r
 }
 
@@ -475,7 +476,7 @@ func TestPoolV3_PostTradeMatchesChain(t *testing.T) {
 			for _, q := range c.Quotes {
 				i, _ := strconv.Atoi(q[0])
 				j, _ := strconv.Atoi(q[1])
-				got, err := sim.CloneState().(*PoolSimulator).CalcAmountOut(pool.CalcAmountOutParams{
+				got, err := sim.CloneState().(*PoolSimulator).CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: c.Pool.Tokens[i].Address, Amount: bigOf(t, q[2])},
 					TokenOut:      c.Pool.Tokens[j].Address,
 				})
@@ -527,7 +528,7 @@ func TestPoolV3_PostTradeUnknownStateRefused(t *testing.T) {
 			edit(&sim.Extra)
 			r := c.trade(t, sim)
 			assert.Equal(t, c.Dy, r.TokenAmountOut.Amount.String())
-			_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err = sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: c.Pool.Tokens[0].Address, Amount: big.NewInt(1e18)},
 				TokenOut:      c.Pool.Tokens[1].Address,
 			})
@@ -592,7 +593,7 @@ func TestPoolV3_UnbalancedTradeRefused(t *testing.T) {
 	nowUnix = func() int64 { return c.Now }
 	for dir, mult := range []int64{10, 20} {
 		in := new(big.Int).Mul(sim.Info.Reserves[dir].ToBig(), big.NewInt(mult))
-		_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: c.Pool.Tokens[dir].Address, Amount: in},
 			TokenOut:      c.Pool.Tokens[1-dir].Address})
 		require.ErrorIs(t, err, ErrUnbalanced, "dir %d", dir)

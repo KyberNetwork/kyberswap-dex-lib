@@ -63,8 +63,8 @@ func TestCalcAmountOutConcurrentSafe(t *testing.T) {
 		require.NoError(t, err)
 		poolSim := testutil.LegacySim{IPoolSim: s}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tc.tokenIn,
 					Amount: bignumber.NewBig10(tc.amountIn),

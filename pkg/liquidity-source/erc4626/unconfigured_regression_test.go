@@ -13,11 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,6 +24,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/erc7575"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/frxusd"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // A vault without depositsPausedMethod/maxSupplyMethod must behave exactly as before they existed: same RPC
@@ -114,13 +112,13 @@ func simResults(t *testing.T, extra string) []string {
 		for _, as := range []string{"1", "1000000", "1000000000000", "3000000000000000", "1000000000000000000", "500000000000000000000", "1000000000000000000000000000000"} {
 			amt, _ := new(big.Int).SetString(as, 10)
 			for _, d := range [][2]string{{"0xasset", "0xvault"}, {"0xvault", "0xasset"}} {
-				o, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: d[0], Amount: amt}, TokenOut: d[1]})
+				o, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: d[0], Amount: amt}, TokenOut: d[1]})
 				if err != nil {
 					out = append(out, fmt.Sprintf("%s out %s>%s %v err=%v", tag, d[0], d[1], amt, err))
 				} else {
 					out = append(out, fmt.Sprintf("%s out %s>%s %v => %v gas=%d", tag, d[0], d[1], amt, o.TokenAmountOut.Amount, o.Gas))
 				}
-				in, err := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: d[1], Amount: amt}, TokenIn: d[0]})
+				in, err := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: d[1], Amount: amt}, TokenIn: d[0]})
 				if err != nil {
 					out = append(out, fmt.Sprintf("%s in %s>%s %v err=%v", tag, d[0], d[1], amt, err))
 				} else {
@@ -132,7 +130,7 @@ func simResults(t *testing.T, extra string) []string {
 	run(sim, "fresh")
 	cl := sim.CloneState().(*erc4626.PoolSimulator)
 	for _, d := range [][2]string{{"0xasset", "0xvault"}, {"0xvault", "0xasset"}} {
-		testutil.LegacySim{IPoolSim: cl}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: cl}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: d[0], Amount: big.NewInt(1e15)},
 			TokenAmountOut: pool.TokenAmount{Token: d[1], Amount: big.NewInt(1e15)},
 		})

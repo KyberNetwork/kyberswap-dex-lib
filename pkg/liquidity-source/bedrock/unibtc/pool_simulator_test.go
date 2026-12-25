@@ -66,7 +66,7 @@ func TestNewPoolSimulator_DoesNotShareEntityTokens(t *testing.T) {
 
 	uniBTC := entityPool.Tokens[3].Address
 	assert.Equal(t, []string{uniBTC}, sim.CanSwapFrom(entityPool.Tokens[0].Address))
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: entityPool.Tokens[0].Address, Amount: big.NewInt(100000000000)},
 		TokenOut:      uniBTC,
 	})

@@ -12,10 +12,9 @@ import (
 	"testing"
 
 	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
-	"github.com/holiman/uint256"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
@@ -256,7 +255,7 @@ func TestGetTimepoints_StaleCacheOverquote(t *testing.T) {
 		ep := ep
 		ep.Extra = string(lo.Must(json.Marshal(extra)))
 		sim := lo.Must(NewPoolSimulator(ep))
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[1].Address,
 				Amount: new(big.Int).Mul(big.NewInt(10000), bignumber.TenPowInt(18))},
 			TokenOut: ep.Tokens[0].Address,

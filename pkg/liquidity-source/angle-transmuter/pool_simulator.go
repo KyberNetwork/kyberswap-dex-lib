@@ -373,7 +373,7 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{BlockNumber: s.Info.BlockNumber}
 }
 
-// CloneState is shallow: UpdateBalance is copy-on-write (it never mutates a shared *uint256.Int
+// CloneState is shallow: UpdateState is copy-on-write (it never mutates a shared *uint256.Int
 // in place), so only the collateral map needs its own copy.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s

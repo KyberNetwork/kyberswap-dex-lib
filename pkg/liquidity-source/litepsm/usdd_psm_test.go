@@ -80,7 +80,7 @@ func usddPsmPool(t *testing.T, mutate func(*VatState)) *PoolSimulator {
 	return p
 }
 
-func usddPsmQuote(t *testing.T, p *PoolSimulator, tokenIn, amount string) (*poolpkg.CalcAmountOutResult, error) {
+func usddPsmQuote(t *testing.T, p *PoolSimulator, tokenIn, amount string) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
 	amountIn, ok := new(big.Int).SetString(amount, 10)
 	require.True(t, ok)
@@ -88,7 +88,7 @@ func usddPsmQuote(t *testing.T, p *PoolSimulator, tokenIn, amount string) (*pool
 	if tokenIn == usdd {
 		tokenOut = usdt
 	}
-	return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	})
@@ -176,7 +176,7 @@ func TestUsddPsmStateAfterSwap(t *testing.T) {
 		t.Helper()
 		res, err := usddPsmQuote(t, p, tokenIn, amount)
 		require.NoError(t, err)
-		testutil.LegacySim{IPoolSim: p}.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  poolpkg.TokenAmount{Token: tokenIn, Amount: amountBig(amount)},
 			TokenAmountOut: *res.TokenAmountOut,
 			SwapInfo:       res.SwapInfo,
@@ -212,7 +212,7 @@ func TestUsddPsmStateAfterSellFundsTheJoin(t *testing.T) {
 	p := usddPsmPool(t, nil)
 	res, err := usddPsmQuote(t, p, usdt, sold)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: p}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: usdt, Amount: amountBig(sold)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -234,7 +234,7 @@ func TestUsddPsmCloneState(t *testing.T) {
 		v.IlkLine = new(uint256.Int).Add(new(uint256.Int).Mul(v.IlkArt, v.Rate), uint256.MustFromDecimal("1500000000000000000000000000000000000000000000"))
 	})
 	amount := new(big.Int).SetUint64(1e18)
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, poolpkg.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: usdt, Amount: amount},
 		TokenOut:      usdd,
 	}, nil)

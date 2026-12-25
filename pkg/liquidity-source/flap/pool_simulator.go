@@ -239,10 +239,10 @@ func (s *PoolSimulator) calcSell(amountIn *uint256.Int) (*pool.CalcAmtOutResult,
 	}, nil
 }
 
-// CalcAmountIn is the exact inverse of CalcAmountOut, gross-up rounded so it clears the requested
-// TokenAmountOut after the same flooring CalcAmountOut applies. Backed by a small corrective loop
+// CalcAmtIn is the exact inverse of CalcAmtOut, gross-up rounded so it clears the requested
+// TokenAmountOut after the same flooring CalcAmtOut applies. Backed by a small corrective loop
 // (bounded, integer rounding rarely needs more than one correction) so
-// CalcAmountOut(CalcAmountIn(x).TokenAmountIn) >= x always holds.
+// CalcAmtOut(CalcAmtIn(x).TokenAmountIn) >= x always holds.
 func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if s.status != TokenStatusTradable {
 		return nil, ErrPoolNotTradable
@@ -271,7 +271,7 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 		return nil, err
 	}
 
-	// Corrective loop: CalcAmountOut floors at several points (fee/tax, LibCurve's own rounding), so
+	// Corrective loop: CalcAmtOut floors at several points (fee/tax, LibCurve's own rounding), so
 	// the direct inversion can occasionally undershoot by a wei-scale amount. Re-run the forward
 	// direction and nudge amountIn up until it clears the target, bounded to avoid any pathological loop.
 	const maxCorrections = 5

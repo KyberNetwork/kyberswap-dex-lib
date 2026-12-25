@@ -107,7 +107,7 @@ func (s *PoolSimulator) totalUSD() (uint256.Int, error) {
 	return total, nil
 }
 
-// CalcAmountIn inverts each floor with a ceil, which gives the exact minimal input.
+// CalcAmtIn inverts each floor with a ceil, which gives the exact minimal input.
 func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	idxIn := s.GetTokenIndex(params.TokenIn)
 	if (idxIn != idxFxUSD && idxIn != idxUSDC) || s.GetTokenIndex(params.TokenAmountOut.Token) != idxFxSave {
@@ -173,7 +173,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	s.SaveSupply = new(uint256.Int).Add(s.SaveSupply, amountOut)
 }
 
-// CloneState is shallow: UpdateBalance replaces the pointers it changes.
+// CloneState is shallow: UpdateState replaces the pointers it changes.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned

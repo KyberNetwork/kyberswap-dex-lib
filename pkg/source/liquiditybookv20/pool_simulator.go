@@ -5,10 +5,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/holiman/uint256"
-
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -24,7 +23,7 @@ type PoolSimulator struct {
 	bins           []Bin
 
 	// swapInLimits is swapInLimit per direction (index 1 when swapping X for Y): getSwapOut fails a larger amount at
-	// once. NewPoolSimulator sets it and quotes only read it. nil (after UpdateBalance or msgpack decoding) is unused.
+	// once. NewPoolSimulator sets it and quotes only read it. nil (after UpdateState or msgpack decoding) is unused.
 	swapInLimits [2]*uint256.Int `msgpack:"-"`
 }
 

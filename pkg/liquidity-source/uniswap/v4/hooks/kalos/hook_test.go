@@ -60,10 +60,10 @@ func unhooked(t *testing.T, p entity.Pool, fee uint32) *uniswapv4.PoolSimulator 
 	return sim
 }
 
-func quoteOut(sim pool.IPoolSim, p entity.Pool, zeroForOne bool, amountIn *big.Int) (*pool.CalcAmountOutResult,
+func quoteOut(sim pool.IPoolSim, p entity.Pool, zeroForOne bool, amountIn *big.Int) (*testutil.CalcAmountOutResult,
 	error) {
 	tokenIn, tokenOut := tokensOf(p, zeroForOne)
-	return testutil.QuoteOut(sim, pool.CalcAmountOutParams{
+	return testutil.QuoteOut(sim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut})
 }
 
@@ -164,7 +164,7 @@ func TestKinds_CalcAmountIn(t *testing.T) {
 			for _, q := range fp.Quotes[1:] {
 				tokenIn, tokenOut := tokensOf(fp.Pool, q.ZeroForOne)
 				target := out(t, sim, fp.Pool, q.ZeroForOne, bigOf(q.AmountIn))
-				resIn, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
+				resIn, err := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: target}, TokenIn: tokenIn})
 				require.NoError(t, err)
 				back := out(t, sim, fp.Pool, q.ZeroForOne, resIn.TokenAmountIn.Amount)
@@ -187,7 +187,7 @@ func TestFixture_RoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		for _, q := range fp.Quotes[1:] {
 			tokenIn, tokenOut := tokensOf(fp.Pool, q.ZeroForOne)
-			resIn, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
+			resIn, err := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: bigOf(q.AmountOut)}, TokenIn: tokenIn})
 			require.NoError(t, err)
 			require.LessOrEqual(t, resIn.TokenAmountIn.Amount.Cmp(bigOf(q.AmountIn)), 0, "%s zfo=%v", fp.Name,

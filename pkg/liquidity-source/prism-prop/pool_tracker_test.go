@@ -115,7 +115,7 @@ func TestToLevels_EmptySide(t *testing.T) {
 func BenchmarkCalcAmountOut(b *testing.B) {
 	sim := newSim(b)
 	in := big.NewInt(1_200_000_000_000_000_000)
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: in},
 		TokenOut:      usdc,
 	}

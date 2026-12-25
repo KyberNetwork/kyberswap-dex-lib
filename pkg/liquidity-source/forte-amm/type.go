@@ -19,7 +19,7 @@ type Extra struct {
 	Paused      bool         `json:"paused"`
 }
 
-// SwapInfo carries the curve state after the swap, so UpdateBalance never recomputes it.
+// SwapInfo carries the curve state after the swap, so UpdateState never recomputes it.
 type SwapInfo struct {
 	X *uint256.Int `json:"x"`
 	B *uint256.Int `json:"b"`

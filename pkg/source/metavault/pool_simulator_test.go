@@ -47,8 +47,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -100,8 +100,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			amountIn := pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)}
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: amountIn,
 					TokenOut:      tc.out,
 				})
@@ -109,7 +109,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			require.Nil(t, err)
 
 			fmt.Println(out.TokenAmountOut)
-			testutil.LegacySim{IPoolSim: p}.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  amountIn,
 				TokenAmountOut: *out.TokenAmountOut,
 				SwapInfo:       out.SwapInfo,

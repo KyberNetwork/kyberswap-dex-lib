@@ -95,7 +95,7 @@ func TestPoolTrackerReadsChainlinkStaleness(t *testing.T) {
 
 	simulator, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
-	mint := pool.CalcAmountOutParams{
+	mint := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedStable,
 	}
@@ -329,7 +329,7 @@ func TestTrackerUnquotableWhenReaderCallFails(t *testing.T) {
 	require.Empty(t, extra.Transmuter.Collaterals)
 	sim, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedStable,
 	})
@@ -473,7 +473,7 @@ func TestTrackerRejectsNonPositivePythPrice(t *testing.T) {
 	sim, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
 	sim.quoteAt = publishTime
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedStable,
 	})

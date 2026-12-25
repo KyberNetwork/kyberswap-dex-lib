@@ -17,6 +17,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func entityWithBuffer(t testing.TB, s State, bufferBps int64) entity.Pool {
@@ -31,15 +32,15 @@ func entityWithBuffer(t testing.TB, s State, bufferBps int64) entity.Pool {
 	return ep
 }
 
-func maxAcceptedInput(t *testing.T, sim *PoolSimulator, inIdx, outIdx int, nowMs int64, lo, hi *big.Int) (*big.Int, *pool.CalcAmountOutResult) {
+func maxAcceptedInput(t *testing.T, sim *PoolSimulator, inIdx, outIdx int, nowMs int64, lo, hi *big.Int) (*big.Int, *testutil.CalcAmountOutResult) {
 	t.Helper()
 	var bestIn *big.Int
-	var bestRes *pool.CalcAmountOutResult
+	var bestRes *testutil.CalcAmountOutResult
 	low, high := new(big.Int).Set(lo), new(big.Int).Set(hi)
 	for low.Cmp(high) <= 0 {
 		mid := new(big.Int).Add(low, high)
 		mid.Rsh(mid, 1)
-		res, err := sim.calcAmountOut(pool.CalcAmountOutParams{
+		res, err := sim.calcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: sim.state.Tokens[inIdx].Address, Amount: mid},
 			TokenOut:      sim.state.Tokens[outIdx].Address,
 		}, nowMs)
@@ -110,7 +111,7 @@ func TestOutputBalanceHeadroomCapsDrainAndPreservesContractParity(t *testing.T) 
 	require.NoError(t, err)
 	require.True(t, exactOver.AmountOut.Lt(&s.Balances[outIdx]))
 
-	res, err := sim.quoteAtCapture(pool.CalcAmountOutParams{
+	res, err := sim.quoteAtCapture(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: s.Tokens[inIdx].Address, Amount: overIn},
 		TokenOut:      s.Tokens[outIdx].Address,
 	})
@@ -156,7 +157,7 @@ func TestOutputBalanceHeadroomAbsorbsAgeWideningOnFreshPricePush(t *testing.T) {
 	require.GreaterOrEqual(t, remAged.Cmp(&floor), 0, "expected aged quote to sit above floor")
 	require.Less(t, remFresh.Cmp(&floor), 0, "expected zero-age quote to breach floor")
 
-	res, err := sim.calcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.calcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: s.Tokens[inIdx].Address, Amount: probeIn},
 		TokenOut:      s.Tokens[outIdx].Address,
 	}, nowMs)
@@ -176,7 +177,7 @@ func TestOutputBalanceHeadroomPersistsAcrossMultiLegUpdateBalance(t *testing.T) 
 	// Leg 1 consumes ~80% of the single-leg budget.
 	leg1In := new(big.Int).Mul(maxSingleIn, big.NewInt(80))
 	leg1In.Div(leg1In, big.NewInt(100))
-	leg1Res, err := sim.quoteAtCapture(pool.CalcAmountOutParams{
+	leg1Res, err := sim.quoteAtCapture(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: s.Tokens[inIdx].Address, Amount: leg1In},
 		TokenOut:      s.Tokens[outIdx].Address,
 	})
@@ -238,7 +239,7 @@ func TestOutputBalanceBufferConfigValidationAndOverride(t *testing.T) {
 	require.Positive(t, maxTightIn.Cmp(maxWideIn))
 
 	// Tighter buffer's max input must be rejected by the wider 5% buffer.
-	res, err := simWide.quoteAtCapture(pool.CalcAmountOutParams{
+	res, err := simWide.quoteAtCapture(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: s.Tokens[inIdx].Address, Amount: maxTightIn},
 		TokenOut:      s.Tokens[outIdx].Address,
 	})
@@ -367,7 +368,7 @@ func TestOutputBalanceHeadroomCarriesFreshOutflowAcrossTwoInputRoute(t *testing.
 			// Leg 1 consumes ~65% of the single-leg budget via USDC -> WMON.
 			leg1In := new(big.Int).Mul(maxLeg1In, big.NewInt(65))
 			leg1In.Div(leg1In, big.NewInt(100))
-			leg1Res, err := sim.calcAmountOut(pool.CalcAmountOutParams{
+			leg1Res, err := sim.calcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: s.Tokens[in1Idx].Address, Amount: leg1In},
 				TokenOut:      s.Tokens[outIdx].Address,
 			}, nowMs)
@@ -401,7 +402,7 @@ func TestOutputBalanceHeadroomCarriesFreshOutflowAcrossTwoInputRoute(t *testing.
 
 			// Probing past leg2In must be rejected by the carried fresh-outflow check.
 			overLeg2 := new(big.Int).Add(leg2In, big.NewInt(1_000_000))
-			overRes, err := decoded.calcAmountOut(pool.CalcAmountOutParams{
+			overRes, err := decoded.calcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: s.Tokens[in2Idx].Address, Amount: overLeg2},
 				TokenOut:      s.Tokens[outIdx].Address,
 			}, nowMs)

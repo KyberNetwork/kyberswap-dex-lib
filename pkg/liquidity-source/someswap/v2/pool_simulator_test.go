@@ -109,7 +109,7 @@ func TestHighPrecisionBPS(t *testing.T) {
 			assert.InDelta(t, tc.expectedFeePerc, actualFeePerc, 0.0001)
 
 			sim := createTestSimulator(t, tc.reserveIn, tc.reserveOut, tc.baseFee, tc.wToken0, tc.wToken1)
-			result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  sim.Info.Tokens[tc.tokenIn],
 					Amount: tc.amountIn.ToBig(),
@@ -189,13 +189,13 @@ func TestDynamicFeeFromExtra(t *testing.T) {
 	amountIn := uint256.NewInt(1_000_000_000)
 
 	// Swap token1 -> token0 (uses wToken1 = 100%)
-	resultNoDyn, err := testutil.LegacySim{IPoolSim: simNoDyn}.CalcAmountOut(pool.CalcAmountOutParams{
+	resultNoDyn, err := testutil.LegacySim{IPoolSim: simNoDyn}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: amountIn.ToBig()},
 		TokenOut:      "0xtoken0",
 	})
 	require.NoError(t, err)
 
-	resultWithDyn, err := testutil.LegacySim{IPoolSim: simWithDyn}.CalcAmountOut(pool.CalcAmountOutParams{
+	resultWithDyn, err := testutil.LegacySim{IPoolSim: simWithDyn}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtoken1", Amount: amountIn.ToBig()},
 		TokenOut:      "0xtoken0",
 	})

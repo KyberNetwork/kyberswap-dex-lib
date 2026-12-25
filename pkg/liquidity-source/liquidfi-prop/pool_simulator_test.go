@@ -53,9 +53,9 @@ func newSim(t testing.TB, mutate func(*Extra), staleCheck bool) *PoolSimulator {
 	return sim
 }
 
-func calc(sim *PoolSimulator, tokenIn, tokenOut, amount string) (*pool.CalcAmountOutResult, error) {
+func calc(sim *PoolSimulator, tokenIn, tokenOut, amount string) (*testutil.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: a}, TokenOut: tokenOut,
 	})
 }
@@ -130,7 +130,7 @@ func TestUpdateBalanceAdvancesEpochCumulative(t *testing.T) {
 
 	first, err := calc(sim, usdt, wbnb, usdtIn(1500))
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: decBig(usdtIn(1500))}, TokenAmountOut: *first.TokenAmountOut,
 		SwapInfo: first.SwapInfo,
 	})

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestSimulatorMsgpackPreservesSharesAndUpdatedInventory(t *testing.T) {
@@ -26,7 +27,7 @@ func TestSimulatorMsgpackPreservesSharesAndUpdatedInventory(t *testing.T) {
 			continue
 		}
 		amount := number(t, c.Amount)
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount.ToBig()}, TokenOut: s.Tokens[c.OutputIndex].Address}
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount.ToBig()}, TokenOut: s.Tokens[c.OutputIndex].Address}
 		expected, err := sim.quoteAtCapture(params)
 		if err != nil {
 			continue
@@ -123,7 +124,7 @@ func TestSimulatorMsgpackBidirectionalCrossVersionCompatibility(t *testing.T) {
 	require.Equal(t, defaultOutputBalanceBufferBps, fromLegacy.outputBalanceBufferBps)
 	require.Equal(t, legacy.state.Balances, fromLegacy.initialBalances)
 
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: s.Tokens[inIdx].Address, Amount: big.NewInt(1_000_000)},
 		TokenOut:      s.Tokens[outIdx].Address,
 	}

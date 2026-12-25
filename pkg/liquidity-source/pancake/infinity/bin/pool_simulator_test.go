@@ -190,11 +190,11 @@ func TestPancakeInfinityBin(t *testing.T) {
 
 	numPoolsToTest := min(len(pools), 100)
 
-	var params pool.CalcAmountOutParams
+	var params testutil.CalcAmountOutParams
 	var poolMeta PoolMetaInfo
 	var quoteParams shared.QuoteExactSingleParams
 	var simulator *PoolSimulator
-	var simulateRes *pool.CalcAmountOutResult
+	var simulateRes *testutil.CalcAmountOutResult
 	var onchainRes shared.QuoteResult
 	var simulateErr, onchainErr error
 	var amountIn, tmp big.Int
@@ -241,7 +241,7 @@ func TestPancakeInfinityBin(t *testing.T) {
 				continue
 			}
 
-			params = pool.CalcAmountOutParams{
+			params = testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tokenIn,
 					Amount: &amountIn,

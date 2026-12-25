@@ -27,7 +27,7 @@ import (
 // PoolManager float) and BeforeSwap runs the hook's swap on it (Quote). The quote is the CONSERVATIVE
 // one (QuoteConservative): a probe within the gas envelope of PROBE_GAS is taken at its worse outcome,
 // so the adapter never promises more than the chain delivers. Exact-input only (Kyber's v4 legs are
-// exact-input); CalcAmountIn is refused. Swaps are priced prefunded (Kyber's executor settles before
+// exact-input); CalcAmtIn is refused. Swaps are priced prefunded (Kyber's executor settles before
 // the swap, MEASURED P1-KX).
 
 // Exchange is the proposed dex-lib exchange id (uniswap-v4-lotflow). It must be registered in pkg/valueobject/exchange.go

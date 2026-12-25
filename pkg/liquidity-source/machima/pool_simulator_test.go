@@ -6,18 +6,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samber/lo"
-
 	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -167,7 +167,7 @@ func TestCalcAmountInIsTaxAware(t *testing.T) {
 			})
 
 			wantOut := big.NewInt(1e14)
-			in, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			in, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenIn:        tc.tokenIn,
 				TokenAmountOut: pool.TokenAmount{Token: tc.tokenOut, Amount: wantOut},
 			})
@@ -320,7 +320,7 @@ func TestAntiSniperWindow(t *testing.T) {
 		sim := newSim(t, func(e *Extra) {
 			e.PoolDeploymentTime = uint64(time.Now().Unix())
 		})
-		_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenIn:        wethAddr,
 			TokenAmountOut: pool.TokenAmount{Token: tokenAddr, Amount: big.NewInt(1e14)},
 		})

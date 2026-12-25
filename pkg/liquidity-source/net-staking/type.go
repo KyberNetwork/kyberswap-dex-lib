@@ -42,7 +42,7 @@ type PoolMeta struct {
 	ApprovalAddress string `json:"approvalAddress,omitempty"`
 }
 
-// SwapInfo is the per-swap data attached to CalcAmountOutResult.SwapInfo.
+// SwapInfo is the per-swap data attached to CalcAmtOutResult.SwapInfo.
 // Aggregator-encoding reads this from swap.Extra to build the executor payload
 // without re-deriving the action from (tokenIn, tokenOut).
 type SwapInfo struct {

@@ -6,14 +6,12 @@ import (
 	"testing"
 
 	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -72,7 +70,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			assert.Equal(t, tc.poolSimulator.CanSwapFrom(tc.tokenAmountIn.Token), []string{Beets_Staked_Sonic_Address})
 			assert.Equal(t, tc.poolSimulator.CanSwapFrom(tc.tokenOut), []string{})
 
-			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tc.tokenAmountIn,
 				TokenOut:      tc.tokenOut,
 				Limit:         nil,

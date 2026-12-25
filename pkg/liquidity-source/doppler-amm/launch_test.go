@@ -3,8 +3,6 @@ package doppleramm
 import (
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -12,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 var (
@@ -61,7 +60,7 @@ func quoteLaunch(t *testing.T, sim *PoolSimulator, xIn bool, in string) string {
 	if xIn {
 		tokenIn, tokenOut = tokenOut, tokenIn
 	}
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bi(in)}, TokenOut: tokenOut})
 	require.NoError(t, err, in)
 	return res.TokenAmountOut.Amount.String()
@@ -120,7 +119,7 @@ func TestLaunchSellAcrossLevelsMatchesDeployedQuoter(t *testing.T) {
 		require.Equal(t, tc[1], quoteLaunch(t, sim, false, tc[0]), "Y in %s", tc[0])
 	}
 	// More than the range holds: the chain reverts, so must the quote.
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: bi("600000000000000000000000000")},
 		TokenOut:      sim.Info.Tokens[1]})
 	require.Error(t, err)
@@ -133,13 +132,13 @@ func TestLaunchUpdateBalanceAdvancesPrice(t *testing.T) {
 	sim := newLaunchSimulator(t, "999958632605582091063890108", "101074615332646",
 		"3916473128391601941059829", "18812618797347724045334")
 	in := bi("3000000000000000000")
-	first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: in}, TokenOut: sim.Info.Tokens[0]})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: in},
 		TokenAmountOut: *first.TokenAmountOut, SwapInfo: first.SwapInfo})
-	second, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	second, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: in}, TokenOut: sim.Info.Tokens[0]})
 	require.NoError(t, err)
 	require.Equal(t, -1, second.TokenAmountOut.Amount.Cmp(first.TokenAmountOut.Amount), "price must have moved up")

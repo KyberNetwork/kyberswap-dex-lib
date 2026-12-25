@@ -3,7 +3,6 @@ package thogprop
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"io"
 	"math/big"
@@ -29,7 +28,7 @@ func TestLiveAgingMatchesCurveAtEveryModeledBlock(t *testing.T) {
 	sim, err := NewPoolSimulatorFromParams(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
 	amount := u(1_000_000)
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: amount.ToBig()}, TokenOut: s.Tokens[3].Address}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: amount.ToBig()}, TokenOut: s.Tokens[3].Address}
 	for elapsed := int64(0); elapsed <= 4500; elapsed += 100 {
 		block, age, contextErr := sim.quoteContext(sim.capturedAtMs + elapsed)
 		require.Equal(t, elapsed, age)
@@ -65,18 +64,18 @@ func TestFactoryRoutingExpiresSameInstanceAndIndexerSkipsAge(t *testing.T) {
 		data, err := json.Marshal(&extra)
 		require.NoError(t, err)
 		ep.Extra = string(data)
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1_000_000)}, TokenOut: s.Tokens[3].Address}
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1_000_000)}, TokenOut: s.Tokens[3].Address}
 		live, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: true}})
 		require.NoError(t, err)
 		indexer, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: false}})
 		require.NoError(t, err)
-		before, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: live}, params.TokenAmountIn, params.TokenOut, nil)
+		before, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: live}, params.TokenAmountIn, params.TokenOut, nil)
 		require.NoError(t, err)
 		require.True(t, before.IsValid())
 		time.Sleep(5 * time.Second)
-		_, err = pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: live}, params.TokenAmountIn, params.TokenOut, nil)
+		_, err = testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: live}, params.TokenAmountIn, params.TokenOut, nil)
 		require.ErrorIs(t, err, ErrStaleSnapshot)
-		_, err = pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: indexer}, params.TokenAmountIn, params.TokenOut, nil)
+		_, err = testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: indexer}, params.TokenAmountIn, params.TokenOut, nil)
 		require.NoError(t, err)
 		meta := live.GetMetaInfo("", "").(MetaInfo)
 		require.Equal(t, int64(5000), meta.SnapshotAgeMs)
@@ -155,7 +154,7 @@ func TestIndexerSkipsExpiredOnChainAgeWithoutChangingState(t *testing.T) {
 	sim, err := NewPoolSimulatorFromParams(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
 	before := sim.state
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1_000_000)}, TokenOut: s.Tokens[3].Address}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1_000_000)}, TokenOut: s.Tokens[3].Address}
 	_, err = sim.calcAmountOut(params, 1000000000)
 	require.NoError(t, err)
 	require.Equal(t, before, sim.state)
@@ -205,7 +204,7 @@ func TestAgingMatchesDeployedBytecodeThroughMaxAge15(t *testing.T) {
 	for _, c := range fixture.Cases {
 		amount, ok := new(big.Int).SetString(c.Amount, 10)
 		require.True(t, ok)
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount}, TokenOut: s.Tokens[c.OutputIndex].Address}
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount}, TokenOut: s.Tokens[c.OutputIndex].Address}
 		block, _, _ := sim.quoteContext(sim.capturedAtMs + c.ElapsedMs)
 		require.Equal(t, c.QuoteBlock, block)
 		result, err := sim.calcAmountOut(params, sim.capturedAtMs+c.ElapsedMs)

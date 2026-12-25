@@ -4,14 +4,13 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func BenchmarkCalcAmountOut(b *testing.B) {
 	sim := newTestPool(&testing.T{}, nil)
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: USDC, Amount: big.NewInt(1_000_000_000)},
 		TokenOut:      USDat,
 	}
@@ -25,7 +24,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 
 func BenchmarkUpdateBalance(b *testing.B) {
 	sim := newTestPool(&testing.T{}, nil)
-	res, _ := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, _ := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: USDC, Amount: big.NewInt(1)}, TokenOut: USDat})
 	b.ReportAllocs()
 	for b.Loop() {

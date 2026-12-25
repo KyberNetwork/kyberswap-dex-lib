@@ -90,7 +90,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		return
 	}
 
-	// Reserve deltas come from CalcAmountOut; fees exit reserves into accumulators, so reserveOut
+	// Reserve deltas come from CalcAmtOut; fees exit reserves into accumulators, so reserveOut
 	// drops by the full pre-fee output and reserveIn rises by the post-fee input (K stays constant).
 	inDelta := &params.TokenAmountIn.Amount
 	outDelta := &params.TokenAmountOut.Amount

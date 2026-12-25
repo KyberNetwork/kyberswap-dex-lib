@@ -57,7 +57,7 @@ func TestFactoryAndSerialization(t *testing.T) {
 	}
 	sim, err := factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	q := pool.CalcAmountOutParams{
+	q := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(125)},
 		TokenOut:      p.Tokens[1].Address,
 	}
@@ -71,14 +71,14 @@ func TestFactoryAndSerialization(t *testing.T) {
 	fresh, err := testutil.CalcAmountOutNative(restored[p.Address], q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
 	require.Equal(t, first, fresh, "the charge's reads survive the round trip")
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut,
 		SwapInfo: first.SwapInfo,
 	})
 	_, err = testutil.CalcAmountOutNative(sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.ErrorIs(t, err, ladder.ErrNoQuote, "a direction takes one fill per route")
 	// the other direction is quoted, at its second-fill charge
-	back := pool.CalcAmountOutParams{
+	back := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: big.NewInt(200)},
 		TokenOut:      p.Tokens[0].Address,
 	}
@@ -107,7 +107,7 @@ func TestFactoryAndSerialization(t *testing.T) {
 	require.NoError(t, err)
 	first, err = testutil.CalcAmountOutNative(sim, q.TokenAmountIn, q.TokenOut, nil)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut,
 		SwapInfo: first.SwapInfo,
 	})

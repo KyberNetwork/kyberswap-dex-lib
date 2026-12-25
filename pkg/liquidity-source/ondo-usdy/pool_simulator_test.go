@@ -4,13 +4,12 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
@@ -18,7 +17,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testCases := []struct {
 		name              string
 		poolSimulator     *PoolSimulator
-		param             poolpkg.CalcAmountOutParams
+		param             testutil.CalcAmountOutParams
 		expectedAmountOut *big.Int
 		expectedError     error
 	}{
@@ -27,7 +26,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			poolSimulator: &PoolSimulator{
 				paused: true,
 			},
-			param:         poolpkg.CalcAmountOutParams{TokenAmountIn: poolpkg.TokenAmount{Amount: big.NewInt(0)}},
+			param:         testutil.CalcAmountOutParams{TokenAmountIn: poolpkg.TokenAmount{Amount: big.NewInt(0)}},
 			expectedError: ErrPoolPaused,
 		},
 		{
@@ -41,7 +40,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalShares: uint256.MustFromDecimal("100000000000000000000000000000"),
 				oraclePrice: uint256.NewInt(1064060720000000000),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x5be26527e817998a7206475496fde1e68957c5a6",
 					Amount: big.NewInt(2),
@@ -61,7 +60,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalShares: uint256.MustFromDecimal("100000000000000000000000000000"),
 				oraclePrice: uint256.NewInt(1064060720000000000),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0xab575258d37eaa5c8956efabe71f4ee8f6397cf3",
 					Amount: big.NewInt(2),
@@ -81,7 +80,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalShares: uint256.MustFromDecimal("100000"),
 				oraclePrice: uint256.NewInt(1064060720000000000),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0xab575258d37eaa5c8956efabe71f4ee8f6397cf3",
 					Amount: big.NewInt(123232131321),

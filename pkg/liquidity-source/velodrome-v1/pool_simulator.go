@@ -184,7 +184,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			p.setBalances(&info.NewBalance0, &info.NewBalance1)
 			return
 		}
-		// no usable SwapInfo (a result that did not come from this pool's CalcAmountOut/CalcAmountIn): swap again
+		// no usable SwapInfo (a result that did not come from this pool's CalcAmtOut/CalcAmtIn): swap again
 		if post, err := p.swap(indexIn, indexOut, amtIn, amtOut); err == nil {
 			p.setBalances(&post[0], &post[1])
 			return
@@ -262,8 +262,8 @@ func (p *PoolSimulator) sendFor(amount *uint256.Int, indexIn int) error {
 	return nil
 }
 
-// checkSwap runs swap when the balances are known and returns the SwapInfo UpdateBalance needs. When the balances are
-// unknown UpdateBalance needs the fee instead, so it returns a pool.FeeSwapInfo.
+// checkSwap runs swap when the balances are known and returns the SwapInfo UpdateState needs. When the balances are
+// unknown UpdateState needs the fee instead, so it returns a FeeSwapInfo.
 func (p *PoolSimulator) checkSwap(indexIn, indexOut int, amountIn, amountOut *uint256.Int, fee *uint256.Int) (any, error) {
 	if p.balances == nil {
 		return FeeSwapInfo{Fee: *fee}, nil

@@ -126,7 +126,7 @@ func TestCalcAmountOut_USDC_to_WMON_GoldenPath(t *testing.T) {
 	sim, err := NewPoolSimulator(simpleFixture(t))
 	require.NoError(t, err)
 
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
@@ -142,7 +142,7 @@ func TestCalcAmountOut_WMON_to_USDC_GoldenPath(t *testing.T) {
 	sim, err := NewPoolSimulator(simpleFixture(t))
 	require.NoError(t, err)
 
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixWMON, Amount: mustU256("1000000000000000000").ToBig()},
 		TokenOut:      fixUSDC,
 	})
@@ -157,7 +157,7 @@ func TestCalcAmountOut_RejectsPaused(t *testing.T) {
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
@@ -170,13 +170,13 @@ func TestCalcAmountOut_RejectsUnquoteable(t *testing.T) {
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
 	assert.ErrorIs(t, err, ErrPoolUnavailable)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixWMON, Amount: mustU256("1000000000000000000").ToBig()},
 		TokenOut:      fixUSDC,
 	})
@@ -191,7 +191,7 @@ func TestCalcAmountOut_PausedTakesPrecedenceOverUnquoteable(t *testing.T) {
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
@@ -202,7 +202,7 @@ func TestCalcAmountOut_RejectsUnknownToken(t *testing.T) {
 	sim, err := NewPoolSimulator(simpleFixture(t))
 	require.NoError(t, err)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", Amount: big.NewInt(1)},
 		TokenOut:      fixWMON,
 	})
@@ -213,7 +213,7 @@ func TestCalcAmountOut_RejectsSameTokenInOut(t *testing.T) {
 	sim, err := NewPoolSimulator(simpleFixture(t))
 	require.NoError(t, err)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1)},
 		TokenOut:      fixUSDC,
 	})
@@ -237,7 +237,7 @@ func TestCalcAmountOut_RejectsWhenAmountOutExceedsReserve(t *testing.T) {
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
@@ -250,7 +250,7 @@ func TestCalcAmountOut_RejectsAmountInTooLargeForLadder(t *testing.T) {
 	require.NoError(t, err)
 
 	// simpleFixture's largest USDC ladder point is 1_000_000. Ask for 100×.
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(100_000_000)},
 		TokenOut:      fixWMON,
 	})
@@ -264,18 +264,18 @@ func TestUpdateBalance_SameDirection_Cumulative(t *testing.T) {
 	sim, err := NewPoolSimulator(directMatchFixture(t))
 	require.NoError(t, err)
 
-	first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
 	require.NoError(t, err)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: pool.TokenAmount{Token: fixWMON, Amount: first.TokenAmountOut.Amount},
 	})
 
-	second, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	second, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(2_981_072)},
 		TokenOut:      fixWMON,
 	})
@@ -293,12 +293,12 @@ func TestUpdateBalance_RejectsOnceLadderCapReached(t *testing.T) {
 
 	maxIn := big.NewInt(251_188_643)
 	maxOut := mustU256("9145417580492861513536").ToBig()
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: fixUSDC, Amount: maxIn},
 		TokenAmountOut: pool.TokenAmount{Token: fixWMON, Amount: maxOut},
 	})
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1)},
 		TokenOut:      fixWMON,
 	})
@@ -316,12 +316,12 @@ func TestUpdateBalance_CrossDirection_MirrorsReserves(t *testing.T) {
 	r0Before := sim.reserve0.Dec()
 	r1Before := sim.reserve1.Dec()
 
-	hop1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	hop1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: pool.TokenAmount{Token: fixWMON, Amount: hop1.TokenAmountOut.Amount},
 	})
@@ -334,7 +334,7 @@ func TestUpdateBalance_CrossDirection_MirrorsReserves(t *testing.T) {
 
 	// Hop 2 opposite direction: ladder1 is fresh (consumedIn[1] == 0), and the
 	// USDC reserveOut is now bigger — the guard must still pass.
-	hop2, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	hop2, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixWMON, Amount: mustU256("1000000000000000000").ToBig()},
 		TokenOut:      fixUSDC,
 	})
@@ -359,19 +359,19 @@ func TestUpdateBalance_ReserveGuard_TripsAfterDrain(t *testing.T) {
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 
-	first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: pool.TokenAmount{Token: fixWMON, Amount: first.TokenAmountOut.Amount},
 	})
 	// reserve1 mirror = 5 - 4 = 1 WMON. Next marginal slice = 0.5 WMON. Fits.
 	// Bump consumedIn to exactly the cap, then push a third hop and require
 	// the guard to fail because remaining WMON < marginal output.
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
@@ -380,7 +380,7 @@ func TestUpdateBalance_ReserveGuard_TripsAfterDrain(t *testing.T) {
 
 	// Drain reserve1 manually to simulate a pathological cross-direction effect.
 	sim.reserve1.Clear()
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	})
@@ -393,7 +393,7 @@ func TestUpdateBalance_UnknownTokenIsNoOp(t *testing.T) {
 	require.NoError(t, err)
 	before := sim.consumedIn[0].Clone()
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", Amount: big.NewInt(1)},
 		TokenAmountOut: pool.TokenAmount{Token: fixWMON, Amount: big.NewInt(1)},
 	})
@@ -407,7 +407,7 @@ func TestCloneState_IsIndependent(t *testing.T) {
 	clone := sim.CloneState().(*PoolSimulator)
 	assert.NotSame(t, sim, clone)
 
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      fixWMON,
 	}
@@ -417,7 +417,7 @@ func TestCloneState_IsIndependent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, orig.TokenAmountOut.Amount.String(), cloned.TokenAmountOut.Amount.String())
 
-	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: fixUSDC, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: pool.TokenAmount{Token: fixWMON, Amount: cloned.TokenAmountOut.Amount},
 	})
@@ -515,7 +515,7 @@ func TestDirectProtocolMatch(t *testing.T) {
 
 	for _, row := range directMatchRows {
 		t.Run(row.name, func(t *testing.T) {
-			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: row.tokenIn, Amount: row.amountIn},
 				TokenOut:      row.tokenOut,
 			})

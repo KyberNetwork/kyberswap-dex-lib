@@ -227,7 +227,7 @@ func (t *PoolSimulator) outputWouldGoNegative(tokenIndexOut int, amountOut *uint
 	return t.Info.Reserves[tokenIndexOut].Cmp(&need) < 0
 }
 
-// UpdateState mirrors the legacy UpdateBalance: the output also loses its admin share of the swap fee.
+// UpdateState moves the reserves; the output also loses its admin share of the swap fee.
 // A reserve that would go negative returns ErrNegativeResult before any write.
 func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	var outputAmount, adminShare uint256.Int

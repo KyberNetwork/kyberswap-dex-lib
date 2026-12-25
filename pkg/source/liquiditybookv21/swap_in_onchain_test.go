@@ -57,14 +57,14 @@ func TestSwapInUpdateMatchesChain(t *testing.T) {
 				in, out = out, in
 			}
 			amountOut, _ := new(big.Int).SetString(fixture.Swap.AmountOut, 10)
-			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: amountOut},
 				TokenIn:        in,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, fixture.Swap.AmountIn, res.TokenAmountIn.Amount.String(), "the amount in")
 
-			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  *res.TokenAmountIn,
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: amountOut},
 				SwapInfo:       res.SwapInfo,

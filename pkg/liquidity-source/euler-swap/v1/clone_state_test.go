@@ -1,17 +1,15 @@
 package v1
 
 import (
-	"context"
 	"math/big"
 	"testing"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Routers keep one simulator per pool and give each request a CloneState copy to swap on. A swap
@@ -27,7 +25,7 @@ func TestUpdateBalanceOnCloneLeavesOriginalQuotesUntouched(t *testing.T) {
 		require.NoError(t, err)
 
 		type quoteResult struct {
-			res *poolpkg.CalcAmountOutResult
+			res *testutil.CalcAmountOutResult
 			err error
 		}
 		tokenIns := [2]poolpkg.TokenAmount{}
@@ -35,8 +33,8 @@ func TestUpdateBalanceOnCloneLeavesOriginalQuotesUntouched(t *testing.T) {
 			tokenIns[i] = poolpkg.TokenAmount{Token: ep.Tokens[i].Address,
 				Amount: new(big.Int).Div(testutil.LegacySim{IPoolSim: original}.GetReserves()[i], big.NewInt(10))}
 		}
-		quote := func(sim poolpkg.IPoolSimulator, i int) quoteResult {
-			res, err := poolpkg.CalcAmountOut(context.Background(), sim, tokenIns[i], ep.Tokens[1-i].Address, nil)
+		quote := func(sim testutil.LegacyPoolSim, i int) quoteResult {
+			res, err := testutil.CalcAmountOutNative(sim, tokenIns[i], ep.Tokens[1-i].Address, nil)
 			return quoteResult{res, err}
 		}
 		before := [2]quoteResult{quote(testutil.LegacySim{IPoolSim: original}, 0), quote(testutil.LegacySim{IPoolSim: original}, 1)}
@@ -48,7 +46,7 @@ func TestUpdateBalanceOnCloneLeavesOriginalQuotesUntouched(t *testing.T) {
 			clone := testutil.LegacySim{IPoolSim: original}.CloneState()
 			q := quote(clone, i)
 			require.Equal(t, before[i], q, "pool %s: a fresh clone quotes differently from the original", ep.Address)
-			clone.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: tokenIns[i],
+			clone.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: tokenIns[i],
 				TokenAmountOut: *q.res.TokenAmountOut, SwapInfo: q.res.SwapInfo})
 			swaps++
 			for j := range 2 {

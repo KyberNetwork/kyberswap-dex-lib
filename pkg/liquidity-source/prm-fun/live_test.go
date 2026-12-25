@@ -9,13 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type quoteFixture struct {
@@ -117,7 +116,7 @@ func checkFixture(t *testing.T, f marketFixture) {
 		if q.Buy {
 			input, output = output, input
 		}
-		got, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input, Amount: amount}, TokenOut: output})
+		got, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input, Amount: amount}, TokenOut: output})
 		if q.Output == "0" {
 			require.Error(t, err)
 			continue

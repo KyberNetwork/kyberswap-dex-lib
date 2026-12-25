@@ -51,7 +51,7 @@ type oraclePrice struct {
 	UpdatedAt uint64
 }
 
-// GetNewPoolState refreshes every field PoolSimulator.CalcAmountOut needs to
+// GetNewPoolState refreshes every field PoolSimulator.CalcAmtOut needs to
 // replicate PmmPool._quote()'s guards -- reserves, params(), oracle(), the
 // oracle's own read() (oracle is never hardcoded: it can be rotated per pool
 // via setOracle()), paused(), lastSwapBlock(), blockNotional(). The oracle

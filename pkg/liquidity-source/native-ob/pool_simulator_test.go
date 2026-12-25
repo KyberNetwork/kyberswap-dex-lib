@@ -52,7 +52,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	sim := newSim(t)
 	tokens := sim.GetTokens()
-	quote := func(s pool.IPoolSim, amount int64) *pool.CalcAmountOutResult {
+	quote := func(s pool.IPoolSim, amount int64) *testutil.CalcAmountOutResult {
 		res, err := testutil.CalcAmountOutNative(s,
 			pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(amount)}, tokens[0], nil)
 		require.NoError(t, err)

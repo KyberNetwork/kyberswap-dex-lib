@@ -1005,7 +1005,7 @@ func (cs *ChainState) evolveDecoded(tIn, tOut *fastToken, swap0To1 bool, amtIn, 
 }
 
 // chainView caches the decoded storage words of one ChainState snapshot. Built only in
-// NewPoolSimulator / UpdateBalance (never inside a quote, which must stay pure). matches
+// NewPoolSimulator / UpdateState (never inside a quote, which must stay pure). matches
 // re-checks every input the decode depends on, so an in-place mutation or a replaced snapshot
 // falls back to a fresh stack decode instead of using stale fields.
 type chainView struct {

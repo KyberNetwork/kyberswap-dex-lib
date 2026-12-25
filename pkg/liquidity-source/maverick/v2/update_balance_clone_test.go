@@ -57,13 +57,13 @@ func TestUpdateBalanceMovingBinOnACloneKeepsTheOriginal(t *testing.T) {
 	before := stateDump(orig.state)
 
 	amountIn := new(big.Int).Mul(big.NewInt(1500), bignumber.TenPowInt(18))
-	res, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: cloneTokenA, Amount: amountIn}, TokenOut: cloneTokenB})
 	require.NoError(t, err)
 	require.Greater(t, res.SwapInfo.(maverickSwapInfo).activeTick, int32(0), "the swap must lift the active tick")
 
 	clone := orig.CloneState().(*PoolSimulator)
-	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: cloneTokenA, Amount: amountIn},
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: cloneTokenA, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 
 	require.NotEqual(t, before, stateDump(clone.state), "the movement bin did not move: the test shows nothing")
@@ -82,7 +82,7 @@ func TestQuotedTicksReachOnlyTheUpdatedClone(t *testing.T) {
 		cur, err := NewPoolSimulator(ep)
 		require.NoError(t, err)
 		startTick := cur.state.ActiveTick
-		params := pool.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: cur.Info.Tokens[in],
 				Amount: new(big.Int).Div(cur.Info.Reserves[in].ToBig(), big.NewInt(20))},
 			TokenOut: cur.Info.Tokens[1-in]}
@@ -91,7 +91,7 @@ func TestQuotedTicksReachOnlyTheUpdatedClone(t *testing.T) {
 			res, err := testutil.LegacySim{IPoolSim: cur}.CalcAmountOut(params)
 			require.NoError(t, err)
 			next := cur.CloneState().(*PoolSimulator)
-			testutil.LegacySim{IPoolSim: next}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+			testutil.LegacySim{IPoolSim: next}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 			require.Equal(t, before, stateDump(cur.state), "a quote or a clone's update changed the quoted pool")
 

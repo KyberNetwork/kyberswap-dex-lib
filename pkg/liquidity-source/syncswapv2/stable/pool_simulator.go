@@ -135,7 +135,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	var tokenOutIndex = p.GetTokenIndex(output.Token)
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warnf("failed to UpdateBalance for syncswapv2stable %v %v pool, wrong swapInfo type", p.Info.Address, p.Info.Exchange)
+		logger.Warnf("failed to UpdateState for syncswapv2stable %v %v pool, wrong swapInfo type", p.Info.Address, p.Info.Exchange)
 		return
 	}
 

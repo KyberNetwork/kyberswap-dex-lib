@@ -18,14 +18,14 @@ import (
 )
 
 func calcIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int, limit pool.SwapLimit) (
-	*pool.CalcAmountInResult, error) {
+	*testutil.CalcAmountInResult, error) {
 	return quoteInBig(sim, tokenIn, pool.TokenAmount{Token: tokenOut, Amount: amountOut}, limit)
 }
 
 // requirePartialLeavesRoom requires res, a partial fill of want selling WETH where top is the most the side takes, to
 // ask 100 parts per million under top and no less: a leg planned at it still fills where its share of the route is
 // rounded up by nearly that much.
-func requirePartialLeavesRoom(t *testing.T, sim *PoolSimulator, res *pool.CalcAmountInResult, want, top *big.Int,
+func requirePartialLeavesRoom(t *testing.T, sim *PoolSimulator, res *testutil.CalcAmountInResult, want, top *big.Int,
 	limit pool.SwapLimit) {
 	t.Helper()
 	in := res.TokenAmountIn.Amount

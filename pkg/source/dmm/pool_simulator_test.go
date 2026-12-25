@@ -24,7 +24,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		name    string
 		fields  fields
 		args    args
-		want    *pool.CalcAmountOutResult
+		want    *testutil.CalcAmountOutResult
 		wantErr error
 	}{
 		{
@@ -58,7 +58,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				},
 				tokenOut: "0xdd974d5c2e2928dea5f71b9825b8b646686bd200",
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:     "0xdd974d5c2e2928dea5f71b9825b8b646686bd200",
 					Amount:    big.NewInt(270144768388),
@@ -74,9 +74,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			p, err := NewPoolSimulator(tt.fields.entityPool)
 			assert.Nil(t1, err)
 
-			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
-					pool.CalcAmountOutParams{
+					testutil.CalcAmountOutParams{
 						TokenAmountIn: tt.args.tokenAmountIn,
 						TokenOut:      tt.args.tokenOut,
 						Limit:         nil,

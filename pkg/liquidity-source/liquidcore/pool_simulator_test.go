@@ -70,7 +70,7 @@ func TestPoolSimulator_Staleness(t *testing.T) {
 
 func TestPoolSimulator_CloneState(t *testing.T) {
 	t.Parallel()
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: poolSimUBTCUETH}, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: poolSimUBTCUETH}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x9fdbda0a5e284c32744d2f17ee5c74b284993463",
 			Amount: bignumber.NewBig10("1000000"),

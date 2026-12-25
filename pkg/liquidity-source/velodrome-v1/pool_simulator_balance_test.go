@@ -7,16 +7,15 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -84,15 +83,15 @@ func newBalanceTestSimulatorOn(t testing.TB, exchange string, tp balanceTestPool
 
 func tokenOf(i int) string { return []string{tokenA, tokenB}[i] }
 
-func quote(sim *PoolSimulator, in int, amountIn *big.Int) (*poolpkg.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+func quote(sim *PoolSimulator, in int, amountIn *big.Int) (*testutil.CalcAmountOutResult, error) {
+	return sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tokenOf(in), Amount: amountIn},
 		TokenOut:      tokenOf(1 - in),
 	})
 }
 
-func updateBalance(sim *PoolSimulator, in int, amountIn *big.Int, res *poolpkg.CalcAmountOutResult) {
-	sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+func updateBalance(sim *PoolSimulator, in int, amountIn *big.Int, res *testutil.CalcAmountOutResult) {
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: tokenOf(in), Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -201,9 +200,9 @@ func TestPoolSimulator_Balances_HealthyPoolIsQuotedAsBefore(t *testing.T) {
 
 				// and the exact-out side: the amount in it finds is accepted by the pair
 				amountOut := want.TokenAmountOut.Amount
-				if wantIn, err := legacy.CalcAmountIn(poolpkg.CalcAmountInParams{
+				if wantIn, err := legacy.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: poolpkg.TokenAmount{Token: tokenOf(1 - in), Amount: amountOut}, TokenIn: tokenOf(in)}); err == nil {
-					gotIn, gotErr := mirrored.CalcAmountIn(poolpkg.CalcAmountInParams{
+					gotIn, gotErr := mirrored.CalcAmountIn(testutil.CalcAmountInParams{
 						TokenAmountOut: poolpkg.TokenAmount{Token: tokenOf(1 - in), Amount: amountOut}, TokenIn: tokenOf(in)})
 					if gotErr == nil {
 						assert.Equal(t, wantIn.TokenAmountIn.Amount, gotIn.TokenAmountIn.Amount)
@@ -334,7 +333,7 @@ func TestPoolSimulator_Balances(t *testing.T) {
 		res18 := []*big.Int{bi(tp.reserves[0]), bi(tp.reserves[1])}
 		in18 := bi("1000000000000000000000") // 1000 token0
 		legacy := newBalanceTestSimulator(t, tp, res18, nil)
-		quoteWithDeficit := func(d *big.Int) (*poolpkg.CalcAmountOutResult, error) {
+		quoteWithDeficit := func(d *big.Int) (*testutil.CalcAmountOutResult, error) {
 			bal := []*big.Int{new(big.Int).Sub(res18[0], d), res18[1]}
 			return quote(newBalanceTestSimulator(t, tp, res18, bal), 0, in18)
 		}
@@ -443,7 +442,7 @@ func TestPoolSimulator_Balances_UpdateBalanceChain(t *testing.T) {
 		tp := balanceTestPools[0]
 		reserves := []*big.Int{bi(tp.reserves[0]), bi(tp.reserves[1])}
 		sim := newBalanceTestSimulator(t, tp, reserves, reserves)
-		sim.UpdateBalance(poolpkg.UpdateBalanceParams{
+		sim.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  poolpkg.TokenAmount{Token: tokenA, Amount: big.NewInt(1_000_000)},
 			TokenAmountOut: poolpkg.TokenAmount{Token: tokenB, Amount: reserves[1]}, // all of the reserve
 			Fee:            poolpkg.TokenAmount{Token: tokenA, Amount: big.NewInt(500)},
@@ -513,7 +512,7 @@ func TestPoolSimulator_Balances_CalcAmountIn(t *testing.T) {
 			for in := range 2 {
 				out := 1 - in
 				amountOut := new(big.Int).Div(reserves[out], big.NewInt(50))
-				params := poolpkg.CalcAmountInParams{
+				params := testutil.CalcAmountInParams{
 					TokenAmountOut: poolpkg.TokenAmount{Token: tokenOf(out), Amount: amountOut}, TokenIn: tokenOf(in)}
 				needed, err := legacy.CalcAmountIn(params) // what the pair has to credit
 				require.NoError(t, err)
@@ -563,7 +562,7 @@ func TestPoolSimulator_Balances_ViaRouter(t *testing.T) {
 	legacy := newBalanceTestSimulator(t, tp, reserves, nil)
 	want, err := quote(legacy, 0, sent)
 	require.NoError(t, err)
-	wantIn, err := legacy.CalcAmountIn(poolpkg.CalcAmountInParams{
+	wantIn, err := legacy.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{Token: tokenB, Amount: want.TokenAmountOut.Amount}, TokenIn: tokenA})
 	require.NoError(t, err)
 
@@ -575,7 +574,7 @@ func TestPoolSimulator_Balances_ViaRouter(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, want.TokenAmountOut.Amount, res.TokenAmountOut.Amount)
 			assert.Equal(t, want.Fee.Amount, res.Fee.Amount)
-			resIn, err := sim.CalcAmountIn(poolpkg.CalcAmountInParams{
+			resIn, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: tokenB, Amount: want.TokenAmountOut.Amount}, TokenIn: tokenA})
 			require.NoError(t, err)
 			assert.Equal(t, wantIn.TokenAmountIn.Amount, resIn.TokenAmountIn.Amount)

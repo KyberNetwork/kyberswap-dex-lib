@@ -53,7 +53,7 @@ type PoolSimulator struct {
 	vault       [2]vaultAsset
 	vaultPaused bool
 
-	// routeTime is the block time of the swaps UpdateBalance applied: the next swaps of the route run in the
+	// routeTime is the block time of the swaps UpdateState applied: the next swaps of the route run in the
 	// same block. 0 until a swap is applied.
 	routeTime uint64
 	// quoteAt is the snapshot time indexing quotes at (pool.QuoteTime); 0 for route finding, which quotes at the
@@ -235,7 +235,7 @@ func lendingFromExtra(l *Lending) ([2]lendingSide, [2]vaultAsset, error) {
 	return sides, vault, nil
 }
 
-// now is the block time of the swap: the time the route's swaps run at once UpdateBalance applied one, else the
+// now is the block time of the swap: the time the route's swaps run at once UpdateState applied one, else the
 // snapshot time when indexing or the wall clock when routing, never before the last update of the pair or of the
 // Aave reserves it reads.
 func (s *PoolSimulator) now() uint64 {
@@ -465,9 +465,9 @@ func poolFeeNetIn(z, amountIn, feePoolBps *uint256.Int) *uint256.Int {
 }
 
 // CalcAmtIn is the exact-out counterpart of CalcAmtOut: given a desired amountOut, it returns the
-// minimum amountIn whose CalcAmountOut covers it. amountIn is UniPoolPairSwap.getAmountIn on the effective
+// minimum amountIn whose CalcAmtOut covers it. amountIn is UniPoolPairSwap.getAmountIn on the effective
 // reserves the executor prices on, which rounds the division UP. The swap then executed is the exact-in swap
-// of that amountIn, so it must pass the same checks as CalcAmountOut, the spread and K checks included.
+// of that amountIn, so it must pass the same checks as CalcAmtOut, the spread and K checks included.
 func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
@@ -516,7 +516,7 @@ type calcAmtInBacking struct {
 // so stopping only ever reports an exact-out swap as impossible.
 const maxAmountInSearch = 64
 
-// executorAmountIn writes to amountIn the least input whose CalcAmountOut covers amountOut, and to executorOut
+// executorAmountIn writes to amountIn the least input whose CalcAmtOut covers amountOut, and to executorOut
 // that output: the executor pays executorOut = getAmountOut(amountIn) on the preview, and pair.swap accepts it.
 //
 // It starts at getAmountIn of amountOut on the preview (UniPoolPairSwap.getAmountIn, rounded up: the least
@@ -589,7 +589,7 @@ func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned.totalBorrowed0 = new(uint256.Int).Set(s.totalBorrowed0)
 	cloned.totalBorrowed1 = new(uint256.Int).Set(s.totalBorrowed1)
 	// side and vault hold values, copied with the struct. The tick lists are shared (copy-on-write): no tick is
-	// written in place, a liquidation re-slices the list and UpdateBalance assigns it whole.
+	// written in place, a liquidation re-slices the list and UpdateState assigns it whole.
 
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned

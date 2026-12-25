@@ -30,7 +30,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testcases := []struct {
 		name    string
 		args    args
-		want    *pool.CalcAmountOutResult
+		want    *testutil.CalcAmountOutResult
 		wantErr error
 	}{
 		{
@@ -39,7 +39,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				tokenAmountIn: pool.TokenAmount{Token: "a", Amount: big.NewInt(20)},
 				tokenOut:      "b",
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{Token: "b", Amount: big.NewInt(9)},
 				Gas:            113276,
 			},
@@ -60,7 +60,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				tokenAmountIn: pool.TokenAmount{Token: "a", Amount: big.NewInt(9999999999)},
 				tokenOut:      "b",
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{Token: "b", Amount: big.NewInt(19)},
 				Gas:            113276,
 			},
@@ -78,9 +78,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			})
 			require.Nil(t, err)
 
-			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(
-					pool.CalcAmountOutParams{
+					testutil.CalcAmountOutParams{
 						TokenAmountIn: tt.args.tokenAmountIn,
 						TokenOut:      tt.args.tokenOut,
 						Limit:         nil,

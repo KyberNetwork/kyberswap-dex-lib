@@ -7,8 +7,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	commonabi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -139,7 +138,7 @@ func TestQuoteDifferential_ExactIn(t *testing.T) {
 
 			onChainOut := callQuoteExactInput(t, rpcClient, portalAddress, quoteToken, baseToken, amountIn, blockNumber)
 
-			simResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			simResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: quoteToken, Amount: amountIn},
 				TokenOut:      baseToken,
 			})
@@ -165,7 +164,7 @@ func TestQuoteDifferential_ExactIn(t *testing.T) {
 
 			onChainOut := callQuoteExactInput(t, rpcClient, portalAddress, baseToken, quoteToken, amountIn, blockNumber)
 
-			simResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			simResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: baseToken, Amount: amountIn},
 				TokenOut:      quoteToken,
 			})

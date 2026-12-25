@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // depositPool builds a 1:1 deposit-only vault; vault token is index 0, asset index 1.
@@ -36,8 +35,8 @@ func depositPool(t *testing.T, mod func(*Extra)) *PoolSimulator {
 	return sim
 }
 
-func deposit(sim *PoolSimulator, amt int64) (*pool.CalcAmountOutResult, error) {
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+func deposit(sim *PoolSimulator, amt int64) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xasset", Amount: big.NewInt(amt)},
 		TokenOut:      "0xvault",
 	})
@@ -48,7 +47,7 @@ func TestDepositsPaused(t *testing.T) {
 	sim := depositPool(t, func(e *Extra) { e.DepositsPaused = true })
 	_, err := deposit(sim, 1e9)
 	assert.ErrorIs(t, err, ErrERC4626DepositsPaused)
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xvault", Amount: big.NewInt(1e9)}, TokenIn: "0xasset",
 	})
 	assert.ErrorIs(t, err, ErrERC4626DepositsPaused)
@@ -66,7 +65,7 @@ func TestMintHeadroom(t *testing.T) {
 	})
 	_, err := deposit(sim, 1e9+1)
 	assert.ErrorIs(t, err, ErrERC4626MintMoreThanMax)
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xvault", Amount: big.NewInt(1e9 + 1)}, TokenIn: "0xasset",
 	})
 	assert.ErrorIs(t, err, ErrERC4626MintMoreThanMax)
@@ -96,7 +95,7 @@ func TestUpdateBalanceSplitRoute(t *testing.T) {
 	// 2 x 400 fits maxDeposit (1000) but the second exceeds the 600 mint headroom.
 	res, err := deposit(clone, 400)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xasset", Amount: big.NewInt(400)}, TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo: res.SwapInfo,
 	})
@@ -159,7 +158,7 @@ func TestMaxAgeStale(t *testing.T) {
 			sim.poolTimestamp = now - tc.age
 
 			_, err := deposit(sim, 1e9)
-			inParams := pool.CalcAmountInParams{
+			inParams := testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: "0xvault", Amount: big.NewInt(1e9)}, TokenIn: "0xasset",
 			}
 			_, errIn := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(inParams)
@@ -223,7 +222,7 @@ func TestZeroMaxDepositRejects(t *testing.T) {
 	sim := depositPool(t, func(e *Extra) { e.MaxDeposit = uint256.NewInt(0) })
 	_, err := deposit(sim, 1)
 	assert.ErrorIs(t, err, ErrERC4626DepositMoreThanMax)
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xvault", Amount: big.NewInt(1)}, TokenIn: "0xasset",
 	})
 	assert.ErrorIs(t, err, ErrERC4626DepositMoreThanMax)

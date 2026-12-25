@@ -19,6 +19,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -134,7 +135,7 @@ func TestEventCreatedPoolIsUsable(t *testing.T) {
 		counter, token = token, counter
 	}
 
-	res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: counter, Amount: big.NewInt(1e14)},
 		TokenOut:      token,
 	})

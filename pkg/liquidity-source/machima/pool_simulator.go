@@ -20,7 +20,7 @@ import (
 //
 // The embedded simulator is what makes the tick math available, but every method that the tax
 // layer changes the result of MUST be overridden here — a promoted method silently bypasses tax.
-// That currently means CalcAmtOut, CalcAmountIn, UpdateState, CloneState and GetMetaInfo.
+// That currently means CalcAmtOut, CalcAmtIn, UpdateState, CloneState and GetMetaInfo.
 type PoolSimulator struct {
 	*uniswapv3.PoolSimulator
 

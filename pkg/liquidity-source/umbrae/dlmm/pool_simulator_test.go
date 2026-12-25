@@ -57,7 +57,7 @@ func TestCalcAmountOut_SingleBin(t *testing.T) {
 	}
 	sim := newSim(t, static, extra)
 
-	res, err := newFeeSim(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(1_000_000_000_000_000_000)}, // 1 X
 		TokenOut:      tokenY,
 	})
@@ -79,13 +79,13 @@ func TestCalcAmountOut_UpdateBalanceAndClone(t *testing.T) {
 	sim := newSim(t, static, extra)
 	in := big.NewInt(1_000_000_000_000_000_000)
 
-	res, err := newFeeSim(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: in}, TokenOut: tokenY,
 	})
 	require.NoError(t, err)
 
 	clone := sim.CloneState()
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenX, Amount: in},
 		TokenAmountOut: pool.TokenAmount{Token: tokenY, Amount: res.TokenAmountOut.Amount},
 		Fee:            *res.Fee,
@@ -119,7 +119,7 @@ func TestCalcAmountOut_DecimalScaling(t *testing.T) {
 
 	// X->Y: 1 whole X = 1e18 native in. Fee (native X) = ceil(1e18*30/10030) = 2991026919242274.
 	// net = 997008973080757726; out native Y = floor(net * 1e18 / 1e30) = 997008 (6-dec).
-	resXY, err := newFeeSim(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	resXY, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(1_000_000_000_000_000_000)}, TokenOut: tokenY,
 	})
 	require.NoError(t, err)
@@ -128,7 +128,7 @@ func TestCalcAmountOut_DecimalScaling(t *testing.T) {
 
 	// Y->X: 1 whole Y = 1e6 native in. Fee (native Y) = ceil(1e6*30/10030) = 2992 (V1: 2991).
 	// net = 997008; out native X = floor(997008 * 1e30 / 1e18 / 1) = 997008e12.
-	resYX, err := newFeeSim(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	resYX, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenY, Amount: big.NewInt(1_000_000)}, TokenOut: tokenX,
 	})
 	require.NoError(t, err)
@@ -151,7 +151,7 @@ func TestCalcAmountOut_InsufficientLiquidity(t *testing.T) {
 	sim := newSim(t, static, extra)
 
 	in := new(big.Int).Exp(big.NewInt(10), big.NewInt(24), nil) // 1e24 X, far more than the bin can absorb
-	_, err := newFeeSim(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: in}, TokenOut: tokenY,
 	})
 	require.ErrorIs(t, err, ErrInsufficientLiquidity)
@@ -175,14 +175,14 @@ func TestCalcAmountOut_MovementBound(t *testing.T) {
 	in := big.NewInt(2_000_000_000_000_000_000) // 2 X — drains the active bin, needs the far bin
 
 	// Far bin at distance 400 (400*25 = 10000 bps): allowed.
-	res, err := newFeeSim(mk(400)).CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := newFeeSim(mk(400)).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: in}, TokenOut: tokenY,
 	})
 	require.NoError(t, err)
 	require.Positive(t, res.TokenAmountOut.Amount.Sign())
 
 	// Far bin at distance 401 (401*25 > 10000 bps): the walk must refuse, as execution reverts.
-	_, err = newFeeSim(mk(401)).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = newFeeSim(mk(401)).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: in}, TokenOut: tokenY,
 	})
 	require.ErrorIs(t, err, ErrSwapMovementExceeded)
@@ -198,7 +198,7 @@ func TestCalcAmountOut_FullyConsumable(t *testing.T) {
 	}
 	sim := newSim(t, static, extra)
 
-	res, err := newFeeSim(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(1_000_000_000_000_000_000)}, TokenOut: tokenY,
 	})
 	require.NoError(t, err)
@@ -211,7 +211,7 @@ func TestCalcAmountOut_InvalidToken(t *testing.T) {
 		Bins:          []Bin{{ID: activeBinID, ReserveX: u("0"), ReserveY: u("1000000000000000000000")}},
 		FeeParameters: baseFeeParams(),
 	})
-	_, err := newFeeSim(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xdead", Amount: big.NewInt(1)}, TokenOut: tokenY,
 	})
 	require.ErrorIs(t, err, ErrInvalidToken)
@@ -242,7 +242,7 @@ type feeSim struct {
 
 func newFeeSim(sim *PoolSimulator) feeSim { return feeSim{testutil.LegacySim{IPoolSim: sim}, sim} }
 
-func (s feeSim) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s feeSim) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	res, err := s.LegacySim.CalcAmountOut(params)
 	if err != nil {
 		return nil, err

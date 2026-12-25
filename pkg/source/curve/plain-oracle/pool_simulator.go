@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/KyberNetwork/blockchain-toolkit/i256"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
@@ -177,7 +176,7 @@ func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	}, nil
 }
 
-// UpdateState mirrors the legacy UpdateBalance: the output also loses its admin share of the swap fee.
+// UpdateState moves the reserves; the output also loses its admin share of the swap fee.
 func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	var outputAmount, adminShare uint256.Int
 	outputAmount.Set(&params.TokenAmountOut.Amount)

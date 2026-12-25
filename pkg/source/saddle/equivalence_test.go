@@ -1,7 +1,6 @@
 package saddle
 
 import (
-	"context"
 	"fmt"
 	"math/big"
 	"math/rand"
@@ -65,13 +64,13 @@ type quote struct {
 	err            string // "panic: ..." when the legacy implementation panicked
 }
 
-func quoteOf(sim pool.IPoolSimulator, in pool.CalcAmountOutParams) (q quote) {
+func quoteOf(sim testutil.LegacyPoolSim, in testutil.CalcAmountOutParams) (q quote) {
 	defer func() {
 		if r := recover(); r != nil {
 			q = quote{err: fmt.Sprint("panic: ", r)}
 		}
 	}()
-	res, err := pool.DefaultCalcAmtOut(context.Background(), sim, in.TokenAmountIn, in.TokenOut, nil)
+	res, err := testutil.CalcAmountOutNative(sim, in.TokenAmountIn, in.TokenOut, nil)
 	if err != nil {
 		return quote{err: err.Error()}
 	}
@@ -84,7 +83,7 @@ func quoteOf(sim pool.IPoolSimulator, in pool.CalcAmountOutParams) (q quote) {
 
 // requireSameQuote: the port quotes exactly what the big.Int implementation quoted, fails where it
 // failed with the same error, and fails (instead of panicking) where it panicked.
-func requireSameQuote(t *testing.T, legacy *legacyPoolSimulator, port *PoolSimulator, in pool.CalcAmountOutParams) quote {
+func requireSameQuote(t *testing.T, legacy *legacyPoolSimulator, port *PoolSimulator, in testutil.CalcAmountOutParams) quote {
 	t.Helper()
 	want, got := quoteOf(legacy, in), quoteOf(testutil.LegacySim{IPoolSim: port}, in)
 	if strings.HasPrefix(want.err, "panic:") {
@@ -135,7 +134,7 @@ func TestEquivalence_CalcAmountOut(t *testing.T) {
 		rng := rand.New(rand.NewSource(1))
 		for _, op := range operations(port) {
 			for _, amount := range amounts(rng, op[2].(*big.Int)) {
-				q := requireSameQuote(t, legacy, port, pool.CalcAmountOutParams{
+				q := requireSameQuote(t, legacy, port, testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: op[0].(string), Amount: amount}, TokenOut: op[1].(string)})
 				if q.err != "" {
 					failed++
@@ -171,15 +170,15 @@ func TestEquivalence_Sequences(t *testing.T) {
 				// up to a twentieth of what the input side holds
 				max := new(big.Int).Div(op[2].(*big.Int), big.NewInt(20))
 				amount := new(big.Int).Add(new(big.Int).Rand(rng, new(big.Int).Add(max, big.NewInt(1))), big.NewInt(1))
-				in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: op[0].(string), Amount: amount},
+				in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: op[0].(string), Amount: amount},
 					TokenOut: op[1].(string)}
 				if q := requireSameQuote(t, legacy, port, in); q.err != "" {
 					continue
 				}
 				res, err := legacy.CalcAmountOut(in)
 				require.NoError(t, err)
-				update := pool.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
-					Fee: *res.Fee, SwapInfo: pool.FeeSwapInfo{Fee: res.Fee}}
+				update := testutil.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
+					Fee: *res.Fee}
 				legacy = legacy.CloneState().(*legacyPoolSimulator)
 				legacy.UpdateBalance(update)
 				portRes, err := testutil.LegacySim{IPoolSim: port}.CalcAmountOut(in)
@@ -271,7 +270,7 @@ func TestRampNotStartedFails(t *testing.T) {
 	t.Parallel()
 	port, err := NewPoolSimulator(withRamp(t, testPoolABC, "48000", "92000", 3600, 7200))
 	require.NoError(t, err)
-	_, err = testutil.LegacySim{IPoolSim: port}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: port}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1e18)}, TokenOut: "B"})
 	require.ErrorIs(t, err, errRampNotStarted)
 }
@@ -287,17 +286,17 @@ func BenchmarkSaddle(b *testing.B) {
 	dai, usdc, lp := port.Info.Tokens[0], port.Info.Tokens[1], port.LpToken
 	for _, c := range []struct {
 		name string
-		in   pool.CalcAmountOutParams
+		in   testutil.CalcAmountOutParams
 	}{
-		{"swap 1k DAI→USDC", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dai, Amount: new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1000))}, TokenOut: usdc}},
-		{"add 1k USDC", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}, TokenOut: lp}},
-		{"remove 1k LP→USDC", pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: lp, Amount: new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1000))}, TokenOut: usdc}},
+		{"swap 1k DAI→USDC", testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dai, Amount: new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1000))}, TokenOut: usdc}},
+		{"add 1k USDC", testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1e9)}, TokenOut: lp}},
+		{"remove 1k LP→USDC", testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: lp, Amount: new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1000))}, TokenOut: usdc}},
 	} {
-		for name, sim := range map[string]pool.IPoolSimulator{"legacy": legacy, "uint256": testutil.LegacySim{IPoolSim: port}} {
+		for name, sim := range map[string]testutil.LegacyPoolSim{"legacy": legacy, "uint256": testutil.LegacySim{IPoolSim: port}} {
 			b.Run(c.name+"/"+name, func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					if _, err := pool.DefaultCalcAmtOut(context.Background(), sim, c.in.TokenAmountIn, c.in.TokenOut, nil); err != nil {
+					if _, err := testutil.CalcAmountOutNative(sim, c.in.TokenAmountIn, c.in.TokenOut, nil); err != nil {
 						b.Fatal(err)
 					}
 				}

@@ -48,8 +48,8 @@ func TestPoolSimulator_CalcAmountOut_Base(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -88,8 +88,8 @@ func TestPoolSimulator_CalcAmountOut_SAvax(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -113,8 +113,8 @@ func TestPoolSimulator_DiffAggAccount(t *testing.T) {
 	}, valueobject.ChainIDAvalancheCChain)
 	require.Nil(t, err)
 
-	_, err = testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-		return p.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return p.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1)},
 			TokenOut:      "B",
 			Limit:         nil,

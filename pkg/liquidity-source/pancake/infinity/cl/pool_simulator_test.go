@@ -126,11 +126,11 @@ func TestPancakeInfinityCL(t *testing.T) {
 
 	numPoolsToTest := min(len(pools), 100)
 
-	var params pool.CalcAmountOutParams
+	var params testutil.CalcAmountOutParams
 	var poolMeta PoolMetaInfo
 	var quoteParams shared.QuoteExactSingleParams
 	var simulator *PoolSimulator
-	var simulateRes *pool.CalcAmountOutResult
+	var simulateRes *testutil.CalcAmountOutResult
 	var onchainRes shared.QuoteResult
 	var simulateErr, onchainErr error
 	var amountIn, tmp big.Int
@@ -177,7 +177,7 @@ func TestPancakeInfinityCL(t *testing.T) {
 				continue
 			}
 
-			params = pool.CalcAmountOutParams{
+			params = testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tokenIn,
 					Amount: &amountIn,
@@ -279,14 +279,14 @@ func TestAmountExceedsInt128(t *testing.T) {
 	pSim, err := NewPoolSimulator(poolEnt, valueobject.ChainID(chainID))
 	require.NoError(t, err)
 
-	got, err := nativeOut(pSim, pool.CalcAmountOutParams{
+	got, err := nativeOut(pSim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x55d398326f99059ff775485246999027b3197955", Amount: bignumber.TenPowInt(25)},
 		TokenOut:      "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
 	})
 	assert.ErrorIs(t, err, ErrAmountExceedsInt128)
 	assert.Nil(t, got)
 
-	got, err = nativeOut(pSim, pool.CalcAmountOutParams{
+	got, err = nativeOut(pSim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x55d398326f99059ff775485246999027b3197955", Amount: bignumber.TenPowInt(20)},
 		TokenOut:      "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
 	})
@@ -294,7 +294,7 @@ func TestAmountExceedsInt128(t *testing.T) {
 	assert.Positive(t, got.TokenAmountOut.Amount.Sign())
 	assert.LessOrEqual(t, got.TokenAmountOut.Amount.CmpAbs(bignumber.MaxInt128), 0)
 
-	gotIn, err := testutil.CalcAmountInNative(pSim, pool.CalcAmountInParams{
+	gotIn, err := testutil.CalcAmountInNative(pSim, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", Amount: bignumber.TenPowInt(39)},
 		TokenIn:        "0x55d398326f99059ff775485246999027b3197955",
 	})
@@ -302,6 +302,6 @@ func TestAmountExceedsInt128(t *testing.T) {
 	assert.Nil(t, gotIn)
 }
 
-func nativeOut(sim *PoolSimulator, params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func nativeOut(sim *PoolSimulator, params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	return testutil.CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, nil)
 }

@@ -35,8 +35,8 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	amt := func(n int64) *big.Int { return new(big.Int).Mul(big.NewInt(n), big.NewInt(1e18)) }
-	params := func(n int64) pool.CalcAmountOutParams {
-		return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: amt(n)}, TokenOut: wbnb}
+	params := func(n int64) testutil.CalcAmountOutParams {
+		return testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: amt(n)}, TokenOut: wbnb}
 	}
 	res, err := testutil.QuoteOut(sim, params(1800))
 	require.NoError(t, err)

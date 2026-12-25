@@ -136,8 +136,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx+1), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			amountOut, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			amountOut, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  tc.tokenIn,
 						Amount: tc.amountIn,
@@ -198,7 +198,7 @@ func TestPoolSimulator_CloneState_Fixture(t *testing.T) {
 	p := newDvmFixtureSimulator(t)
 	tokens := p.GetTokens()
 
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokens[1], Amount: bignumber.NewBig10("10000000000000000")},
 		TokenOut:      tokens[0],
 	}, nil)
@@ -222,8 +222,8 @@ func TestPoolSimulator_UnsyncedBalance(t *testing.T) {
 		require.NoError(t, err)
 		return sim
 	}
-	sell := func(sim *PoolSimulator, amountIn int64) (*pool.CalcAmountOutResult, error) {
-		return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	sell := func(sim *PoolSimulator, amountIn int64) (*testutil.CalcAmountOutResult, error) {
+		return sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(amountIn)},
 			TokenOut:      tokens[1],
 		})

@@ -31,7 +31,7 @@ func TestFactoryAndSerialization(t *testing.T) {
 	}
 	sim, err := factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	q := pool.CalcAmountOutParams{
+	q := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(150)},
 		TokenOut:      p.Tokens[1].Address,
 	}

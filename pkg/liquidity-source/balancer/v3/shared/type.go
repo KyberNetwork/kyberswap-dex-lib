@@ -81,8 +81,8 @@ type HooksConfigRPC struct {
 type SwapInfo struct {
 	Buffers                []*ExtraBuffer
 	AggregateFee           *uint256.Int
-	AmountInBeforeConvert  *uint256.Int // vault amount in (pool-token units), set by CalcAmountIn
-	AmountOutBeforeConvert *uint256.Int // vault amount out (pool-token units), set by CalcAmountOut
+	AmountInBeforeConvert  *uint256.Int // vault amount in (pool-token units), set by CalcAmtIn
+	AmountOutBeforeConvert *uint256.Int // vault amount out (pool-token units), set by CalcAmtOut
 }
 
 type PoolMetaInfo struct {

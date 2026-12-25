@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func buildPool(t *testing.T, decimalsX, decimalsY uint8, multYBase, reserveX, reserveY, currentXK, preK string,
@@ -121,7 +122,7 @@ func TestCalcAmountOut_XtoY(t *testing.T) {
 
 	inputAmount := new(big.Int).Mul(big.NewInt(1), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)) // 1e18
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtokenX",
 			Amount: inputAmount,
@@ -159,7 +160,7 @@ func TestCalcAmountOut_YtoX(t *testing.T) {
 
 	inputAmount := big.NewInt(1000000) // 1 USDC (6 decimals)
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtokenY",
 			Amount: inputAmount,
@@ -197,7 +198,7 @@ func TestCalcAmountOut_SameDecimals(t *testing.T) {
 
 	inputAmount := new(big.Int).Mul(big.NewInt(10), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)) // 10e18
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xtokenX",
 			Amount: inputAmount,
@@ -220,7 +221,7 @@ func TestCalcAmountOut_PoolLocked(t *testing.T) {
 		true,
 	)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtokenY",
 	})
@@ -239,7 +240,7 @@ func TestCalcAmountOut_PoolDisabled(t *testing.T) {
 		false, // disabled
 	)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtokenY",
 	})
@@ -258,7 +259,7 @@ func TestCalcAmountOut_PriceStale(t *testing.T) {
 		false, true,
 	)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtokenY",
 	})
@@ -277,7 +278,7 @@ func TestCalcAmountOut_ZeroCurrentXK(t *testing.T) {
 		false, true,
 	)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtokenY",
 	})
@@ -295,7 +296,7 @@ func TestCalcAmountOut_InvalidToken(t *testing.T) {
 		false, true,
 	)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xinvalid", Amount: big.NewInt(1000000)},
 		TokenOut:      "0xtokenY",
 	})
@@ -324,13 +325,13 @@ func TestCalcAmountOut_FeeDeducted(t *testing.T) {
 
 	inputAmount := new(big.Int).Mul(big.NewInt(10), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil))
 
-	resultNoFee, err := simNoFee.CalcAmountOut(pool.CalcAmountOutParams{
+	resultNoFee, err := simNoFee.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: inputAmount},
 		TokenOut:      "0xtokenY",
 	})
 	require.NoError(t, err)
 
-	resultWithFee, err := simWithFee.CalcAmountOut(pool.CalcAmountOutParams{
+	resultWithFee, err := simWithFee.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: inputAmount},
 		TokenOut:      "0xtokenY",
 	})
@@ -352,7 +353,7 @@ func TestUpdateBalance(t *testing.T) {
 
 	inputAmount := new(big.Int).Mul(big.NewInt(1), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil))
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: inputAmount},
 		TokenOut:      "0xtokenY",
 	})
@@ -361,7 +362,7 @@ func TestUpdateBalance(t *testing.T) {
 	oldReserveX := sim.Info.Reserves[0].ToBig()
 	oldReserveY := sim.Info.Reserves[1].ToBig()
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xtokenX", Amount: inputAmount},
 		TokenAmountOut: *result.TokenAmountOut,
 	})
@@ -440,14 +441,14 @@ func TestCalcAmountIn_XtoY(t *testing.T) {
 
 	inputAmount := new(big.Int).Mul(big.NewInt(1), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)) // 1e18
 
-	resultOut, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	resultOut, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: inputAmount},
 		TokenOut:      "0xtokenY",
 	})
 	require.NoError(t, err)
 
 	// Round-trip: CalcAmountIn with amountOut should return amountIn close to original
-	resultIn, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	resultIn, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xtokenY", Amount: resultOut.TokenAmountOut.Amount},
 		TokenIn:        "0xtokenX",
 	})
@@ -474,13 +475,13 @@ func TestCalcAmountIn_YtoX(t *testing.T) {
 
 	inputAmount := new(big.Int).Mul(big.NewInt(1), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)) // 1e18
 
-	resultOut, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	resultOut, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenY", Amount: inputAmount},
 		TokenOut:      "0xtokenX",
 	})
 	require.NoError(t, err)
 
-	resultIn, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	resultIn, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xtokenX", Amount: resultOut.TokenAmountOut.Amount},
 		TokenIn:        "0xtokenY",
 	})
@@ -506,14 +507,14 @@ func TestCalcAmountIn_Consistency(t *testing.T) {
 	// CalcAmountIn then verify with CalcAmountOut
 	desiredOut := new(big.Int).Mul(big.NewInt(5), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)) // 5e18
 
-	resultIn, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	resultIn, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xtokenY", Amount: desiredOut},
 		TokenIn:        "0xtokenX",
 	})
 	require.NoError(t, err)
 
 	// Use the computed amountIn in CalcAmountOut - output should be close to desired
-	resultOut, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	resultOut, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xtokenX", Amount: resultIn.TokenAmountIn.Amount},
 		TokenOut:      "0xtokenY",
 	})
@@ -536,7 +537,7 @@ func TestCalcAmountIn_ErrorCases(t *testing.T) {
 			"50000000000000000000", "200000000000000000000000000000000",
 			3000, 600, now, false, true)
 
-		_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: "0xinvalid", Amount: big.NewInt(1000)},
 			TokenIn:        "0xtokenX",
 		})
@@ -549,7 +550,7 @@ func TestCalcAmountIn_ErrorCases(t *testing.T) {
 			"50000000000000000000", "200000000000000000000000000000000",
 			3000, 600, now, true, true)
 
-		_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: "0xtokenY", Amount: big.NewInt(1000)},
 			TokenIn:        "0xtokenX",
 		})
@@ -563,7 +564,7 @@ func TestCalcAmountIn_ErrorCases(t *testing.T) {
 			3000, 600, now, false, true)
 
 		// Request more than reserve
-		_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: "0xtokenY", Amount: big.NewInt(999999999999)},
 			TokenIn:        "0xtokenX",
 		})

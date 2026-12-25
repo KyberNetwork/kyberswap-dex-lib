@@ -781,7 +781,7 @@ func (s *PoolSimulator) CanSwapTo(address string) []string {
 		}
 	}
 
-	// Drop main pool <-> base pool pairs that CalcAmountOut rejects because the only base pool
+	// Drop main pool <-> base pool pairs that CalcAmtOut rejects because the only base pool
 	// route goes through the BPT on the other side of the swap.
 	for token := range result {
 		if (tokenIndex < 0) == (s.GetTokenIndex(token) < 0) {

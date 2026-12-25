@@ -141,7 +141,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInUSDC := mustParseBig("1000000")              // 1 USDC
 		amountOutIUSD := mustParseBig("1000000000000000000") // 1 iUSD
 
-		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: usdcAddr, Amount: amountInUSDC},
 			TokenAmountOut: pool.TokenAmount{Token: iusdAddr, Amount: amountOutIUSD},
 			Fee:            pool.TokenAmount{Token: usdcAddr, Amount: big.NewInt(0)},
@@ -159,7 +159,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInIUSD := mustParseBig("1000000000000000000") // 1 iUSD
 		amountOutUSDC := mustParseBig("1000000")            // 1 USDC
 
-		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: iusdAddr, Amount: amountInIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: usdcAddr, Amount: amountOutUSDC},
 			Fee:            pool.TokenAmount{Token: iusdAddr, Amount: big.NewInt(0)},
@@ -177,7 +177,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInIUSD := mustParseBig("1000000000000000000")  // 1 iUSD
 		amountOutSIUSD := mustParseBig("500000000000000000") // 0.5 siUSD
 
-		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: iusdAddr, Amount: amountInIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: siusdAddr, Amount: amountOutSIUSD},
 			Fee:            pool.TokenAmount{Token: iusdAddr, Amount: big.NewInt(0)},
@@ -198,7 +198,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInSIUSD := mustParseBig("1000000000000000000") // 1 siUSD
 		amountOutIUSD := mustParseBig("2000000000000000000") // 2 iUSD
 
-		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: siusdAddr, Amount: amountInSIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: iusdAddr, Amount: amountOutIUSD},
 			Fee:            pool.TokenAmount{Token: siusdAddr, Amount: big.NewInt(0)},
@@ -219,7 +219,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInIUSD := mustParseBig("2000000000000000000")   // 2 iUSD
 		amountOutLIUSD := mustParseBig("2000000000000000000") // 2 liUSD
 
-		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: iusdAddr, Amount: amountInIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: liusd1moAddr, Amount: amountOutLIUSD},
 			Fee:            pool.TokenAmount{Token: iusdAddr, Amount: big.NewInt(0)},
@@ -240,7 +240,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInUSDC := mustParseBig("1000000")              // 1 USDC
 		amountOutSIUSD := mustParseBig("500000000000000000") // 0.5 siUSD (based on 2:1 rate)
 
-		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: usdcAddr, Amount: amountInUSDC},
 			TokenAmountOut: pool.TokenAmount{Token: siusdAddr, Amount: amountOutSIUSD},
 			Fee:            pool.TokenAmount{Token: usdcAddr, Amount: big.NewInt(0)},
@@ -266,7 +266,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInSIUSD := mustParseBig("1000000000000000000") // 1 siUSD
 		amountOutUSDC := mustParseBig("2000000")             // 2 USDC (2:1 rate via 2 iUSD)
 
-		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: siusdAddr, Amount: amountInSIUSD},
 			TokenAmountOut: pool.TokenAmount{Token: usdcAddr, Amount: amountOutUSDC},
 			Fee:            pool.TokenAmount{Token: siusdAddr, Amount: big.NewInt(0)},
@@ -294,7 +294,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		amountInUSDC := mustParseBig("1000000")               // 1 USDC
 		amountOutLIUSD := mustParseBig("1000000000000000000") // 1 liUSD (based on 1:1 rate)
 
-		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: simulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: usdcAddr, Amount: amountInUSDC},
 			TokenAmountOut: pool.TokenAmount{Token: liusd1moAddr, Amount: amountOutLIUSD},
 			Fee:            pool.TokenAmount{Token: usdcAddr, Amount: big.NewInt(0)},

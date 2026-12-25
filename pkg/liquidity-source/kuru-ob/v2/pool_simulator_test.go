@@ -88,7 +88,7 @@ func newTestSim(t *testing.T, m testMarket) *PoolSimulator {
 	return sim
 }
 
-func calc(sim *PoolSimulator, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
+func calc(sim *PoolSimulator, tokenIn, tokenOut string, amountIn int64) (*testutil.CalcAmountOutResult, error) {
 	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut,
 		nil)
 }
@@ -132,7 +132,7 @@ func TestUpdateBalance(t *testing.T) {
 	clone := sim.CloneState().(*PoolSimulator)
 	res, err := calc(sim, "base", "quote", 10e6) // fills level 0 (8225374) and part of level 1
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "base", Amount: big.NewInt(10e6)},
 		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 
@@ -151,7 +151,7 @@ func TestUpdateBalance_BuySideSequential(t *testing.T) {
 	clone := sim.CloneState().(*PoolSimulator)
 	first, err := calc(sim, "quote", "base", 10e6) // fills ask 0 (7986357) and part of ask 1
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "quote", Amount: big.NewInt(10e6)},
 		TokenAmountOut: *first.TokenAmountOut, SwapInfo: first.SwapInfo})
 

@@ -36,7 +36,7 @@ type Extra struct {
 	BlockNotional *uint256.Int `json:"blockNotional"`
 }
 
-// SwapInfo is the per-swap result UpdateBalance consumes.
+// SwapInfo is the per-swap result UpdateState consumes.
 type SwapInfo struct {
 	Notional      *uint256.Int `json:"notional"`
 	SwapBlock     uint64       `json:"swapBlock"`

@@ -42,8 +42,8 @@ func TestMsgpackRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 
 			// a first chunk liquidates, then the decoded simulator must see what it left
-			params := func(tokenIn, tokenOut string, amount int64) pool.CalcAmountOutParams {
-				return pool.CalcAmountOutParams{
+			params := func(tokenIn, tokenOut string, amount int64) testutil.CalcAmountOutParams {
+				return testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amount)}, TokenOut: tokenOut}
 			}
 			roundTrip := func(sim any) testutil.LegacySim {
@@ -62,11 +62,11 @@ func TestMsgpackRoundTrip(t *testing.T) {
 			assert.Equal(t, res.Gas, fresh.Gas)
 			assert.Greater(t, res.Gas, int64(217659))
 
-			sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params(tc.tokenIn, tc.tokenOut, tc.chunk).TokenAmountIn,
+			sim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params(tc.tokenIn, tc.tokenOut, tc.chunk).TokenAmountIn,
 				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 			decoded := roundTrip(sim)
 			assert.Equal(t, testutil.LegacySim{IPoolSim: sim}.GetReserves(), decoded.GetReserves())
-			for _, q := range []pool.CalcAmountOutParams{
+			for _, q := range []testutil.CalcAmountOutParams{
 				params(tc.tokenIn, tc.tokenOut, tc.chunk), params(tc.tokenIn, tc.tokenOut, 10*tc.chunk),
 				params(tc.tokenOut, tc.tokenIn, 1_000_000_000_000),
 			} {

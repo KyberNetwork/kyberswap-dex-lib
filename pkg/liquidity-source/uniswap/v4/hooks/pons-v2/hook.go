@@ -87,14 +87,14 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 }
 
 // CanBeforeSwap is true although the on-chain hook has no beforeSwap: only the simulator
-// calls it, to gross the output up in CalcAmountIn (see Extra.BeforeSwap).
+// calls it, to gross the output up in CalcAmtIn (see Extra.BeforeSwap).
 func (h *Hook) CanBeforeSwap(common.Address) bool { return true }
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	return h.Extra.BeforeSwap(params)
 }
 
-// BeforeSwap serves CalcAmountIn only, which reverses an exact-in swap. The fee comes out of
+// BeforeSwap serves CalcAmtIn only, which reverses an exact-in swap. The fee comes out of
 // the realized output, so the pool must output the requested amount grossed up by the fee.
 func (e *Extra) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	delta := new(uint256.Int)
@@ -110,7 +110,7 @@ func (e *Extra) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Befor
 }
 
 // AfterSwap mirrors PonsV2MemeHook._afterSwap for exact-in: the fee is a flat feeBps of the
-// realized output, taken directly from the pool manager. CalcAmountIn reverses an exact-in
+// realized output, taken directly from the pool manager. CalcAmtIn reverses an exact-in
 // swap (never the contract's exact-out branch, which charges the input), and BeforeSwap
 // already priced the output fee, so it charges nothing there.
 func (e *Extra) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {

@@ -378,8 +378,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	tests := []struct {
 		name    string
 		fields  fields
-		params  poolpkg.CalcAmountInParams
-		want    *poolpkg.CalcAmountInResult
+		params  testutil.CalcAmountInParams
+		want    *testutil.CalcAmountInResult
 		wantErr error
 	}{
 		{
@@ -418,14 +418,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x5c6ee304399dbdb9c8ef030ab642b10820db8f56000200000000000000000014\",\"poolType\":\"Weighted\",\"poolTypeVer\":1,\"scalingFactors\":[\"0x1\",\"0x1\"],\"normalizedWeights\":[\"0xb1a2bc2ec500000\",\"0x2c68af0bb140000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 				}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0xba100000625a3754423978a60c9317c58a424e3d",
 					Amount: amountOutTest1,
 				},
 				TokenIn: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			},
-			want: &poolpkg.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &poolpkg.TokenAmount{
 					Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 					Amount: expectedAmountInTest1,
@@ -523,14 +523,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x32fc95287b14eaef3afa92cccc48c285ee3a280a000100000000000000000005\",\"poolType\":\"Weighted\",\"poolTypeVer\":1,\"scalingFactors\":[\"0x1\",\"0x1\",\"0xe8d4a51000\",\"0x1\",\"0x1\",\"0x1\",\"0x1\",\"0x1\"],\"normalizedWeights\":[\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 				}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0x580a84c73811e1839f75d86d75d88cca0c241ff4",
 					Amount: amountOutTest2,
 				},
 				TokenIn: "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
 			},
-			want: &poolpkg.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &poolpkg.TokenAmount{
 					Token:  "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
 					Amount: expectedAmountInTest2,
@@ -628,7 +628,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x32fc95287b14eaef3afa92cccc48c285ee3a280a000100000000000000000005\",\"poolType\":\"Weighted\",\"poolTypeVer\":1,\"scalingFactors\":[\"0x1\",\"0x1\",\"0xe8d4a51000\",\"0x1\",\"0x1\",\"0x1\",\"0x1\",\"0x1\"],\"normalizedWeights\":[\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 				}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0x580a84c73811e1839f75d86d75d88cca0c241ff5", // not registered token, last character should be 4
 					Amount: amountOutTest2,
@@ -728,7 +728,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x32fc95287b14eaef3afa92cccc48c285ee3a280a000100000000000000000005\",\"poolType\":\"Weighted\",\"poolTypeVer\":1,\"scalingFactors\":[\"0x1\",\"0x1\",\"0xe8d4a51000\",\"0x1\",\"0x1\",\"0x1\",\"0x1\",\"0x1\"],\"normalizedWeights\":[\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 				}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0x580a84c73811e1839f75d86d75d88cca0c241ff5", // not registered token, last character should be 4
 					Amount: amountOutTest2,
@@ -749,7 +749,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			simulator, err := NewPoolSimulator(pool, nil)
 			assert.Nil(t, err)
 
-			got, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountInResult, error) {
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
 				return testutil.LegacySim{IPoolSim: simulator}.CalcAmountIn(tt.params)
 			})
 			if err != nil {

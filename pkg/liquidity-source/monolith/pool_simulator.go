@@ -167,7 +167,7 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}, nil
 }
 
-// CalcAmountIn binary searches CalcAmountOut, which is non-decreasing in amountIn until a liquidity
+// CalcAmtIn binary searches CalcAmtOut, which is non-decreasing in amountIn until a liquidity
 // limit rejects it. Above the limit, the largest accepted input is returned as a partial fill.
 func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	want := &params.TokenAmountOut.Amount
@@ -359,7 +359,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	}
 }
 
-// CloneState is shallow: UpdateBalance replaces the uint256 pointers instead of mutating them.
+// CloneState is shallow: UpdateState replaces the uint256 pointers instead of mutating them.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned

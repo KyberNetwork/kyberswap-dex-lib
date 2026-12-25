@@ -22,11 +22,11 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	sim, err := stable.NewPoolSimulator(p)
 	require.NoError(t, err)
 	usdc, usdt := sim.Info.Tokens[0], sim.Info.Tokens[1]
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(5_000e6)}, TokenOut: usdt}
+	in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(5_000e6)}, TokenOut: usdt}
 	legacy := testutil.LegacySim{IPoolSim: sim}
 	res, err := legacy.CalcAmountOut(in)
 	require.NoError(t, err)
-	legacy.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut})
+	legacy.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut})
 
 	sims := map[string]pool.IPoolSim{p.Address: sim}
 	for range 2 {
@@ -35,7 +35,7 @@ func TestMsgpackRoundTrip(t *testing.T) {
 		sims, err = msgpack.DecodePoolSimsMap(encoded)
 		require.NoError(t, err)
 	}
-	for _, q := range []pool.CalcAmountOutParams{
+	for _, q := range []testutil.CalcAmountOutParams{
 		{TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(100e6)}, TokenOut: usdt},
 		{TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: big.NewInt(100e6)}, TokenOut: usdc},
 	} {

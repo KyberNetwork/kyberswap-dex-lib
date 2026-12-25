@@ -847,7 +847,7 @@ func (s *PoolSimulator) CanSwapTo(address string) []string {
 		}
 	}
 
-	// Drop main pool <-> base pool pairs that CalcAmountOut rejects because the only base pool
+	// Drop main pool <-> base pool pairs that CalcAmtOut rejects because the only base pool
 	// route goes through the BPT on the other side of the swap.
 	for token := range result {
 		if (tokenIndex < 0) == (s.GetTokenIndex(token) < 0) {
@@ -880,8 +880,8 @@ func (s *PoolSimulator) GetBasePools() []pool.IPoolSim {
 	return result
 }
 
-// CloneState copies the slices UpdateBalance writes by index, and clones each base pool, since
-// UpdateBalance also updates them. Returns nil if a base pool cannot clone, so the caller falls back.
+// CloneState copies the slices UpdateState writes by index, and clones each base pool, since
+// UpdateState also updates them. Returns nil if a base pool cannot clone, so the caller falls back.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)

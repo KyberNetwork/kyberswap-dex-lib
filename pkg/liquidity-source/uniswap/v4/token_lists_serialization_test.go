@@ -23,7 +23,7 @@ import (
 )
 
 // roundTripSims encodes and decodes the native uint256 simulators with the same msgpack options as
-// pkg/msgpack. EncodePoolSimulatorsMap takes the legacy pool.IPoolSimulator, which a native
+// pkg/msgpack. EncodePoolSimulatorsMap takes the legacy testutil.LegacyPoolSim, which a native
 // simulator no longer satisfies, so the test calls the msgpack library directly.
 func roundTripSims(t *testing.T, sims map[string]pool.IPoolSim) map[string]pool.IPoolSim {
 	t.Helper()

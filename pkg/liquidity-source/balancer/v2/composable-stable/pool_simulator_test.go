@@ -922,8 +922,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	tests := []struct {
 		name    string
 		fields  fields
-		params  poolpkg.CalcAmountInParams
-		want    *poolpkg.CalcAmountInResult
+		params  testutil.CalcAmountInParams
+		want    *testutil.CalcAmountInResult
 		wantErr error
 	}{
 		{
@@ -969,7 +969,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x851523a36690bf267bbfec389c823072d82921a90002000000000000000001ed\",\"poolType\":\"Stable\",\"poolTypeVersion\":1,\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 					}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount: big.NewInt(999999100000),
@@ -984,14 +984,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			fields: fields{
 				poolStr: `{"address":"0x79c58f70905f734641735bc61e45c19dd9ad60bc","reserveUsd":1143324.9804121545,"amplifiedTvl":1143324.9804121545,"exchange":"balancer-v2-composable-stable","type":"balancer-v2-composable-stable","timestamp":1712718393,"reserves":["279496786025154287762267","2596148429569910245264763596342291","253647851077","610180343310"],"tokens":[{"address":"0x6b175474e89094c44da98b954eedeac495271d0f","swappable":true},{"address":"0x79c58f70905f734641735bc61e45c19dd9ad60bc","swappable":true},{"address":"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48","swappable":true},{"address":"0xdac17f958d2ee523a2206206994597c13d831ec7","swappable":true}],"extra":"{\"canNotUpdateTokenRates\":false,\"scalingFactors\":[\"1000000000000000000\",\"1000000000000000000\",\"1000000000000000000000000000000\",\"1000000000000000000000000000000\"],\"bptTotalSupply\":\"2596148430699200833573624981511145\",\"amp\":\"5000000\",\"lastJoinExit\":{\"lastJoinExitAmplification\":\"5000000\",\"lastPostJoinExitInvariant\":\"1143300320131453789392387\"},\"rateProviders\":[\"0x0000000000000000000000000000000000000000\",\"0x0000000000000000000000000000000000000000\",\"0x0000000000000000000000000000000000000000\",\"0x0000000000000000000000000000000000000000\"],\"tokenRateCaches\":[{\"rate\":null,\"oldRate\":null,\"duration\":null,\"expires\":null},{\"rate\":null,\"oldRate\":null,\"duration\":null,\"expires\":null},{\"rate\":null,\"oldRate\":null,\"duration\":null,\"expires\":null},{\"rate\":null,\"oldRate\":null,\"duration\":null,\"expires\":null}],\"swapFeePercentage\":\"100000000000000\",\"protocolFeePercentageCache\":{\"0\":\"0\",\"2\":\"0\"},\"isTokenExemptFromYieldProtocolFee\":[false,false,false,false],\"isExemptFromYieldProtocolFee\":false,\"inRecoveryMode\":false,\"paused\":false}","staticExtra":"{\"poolId\":\"0x79c58f70905f734641735bc61e45c19dd9ad60bc0000000000000000000004e7\",\"poolType\":\"ComposableStable\",\"poolTypeVer\":3,\"bptIndex\":1,\"scalingFactors\":[\"1000000000000000000\",\"1000000000000000000\",\"1000000000000000000000000000000\",\"1000000000000000000000000000000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}","blockNumber":19622438}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount: amountOutTest2,
 				},
 				TokenIn: "0x6b175474e89094c44da98b954eedeac495271d0f",
 			},
-			want: &poolpkg.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &poolpkg.TokenAmount{
 					Token:  "0x6b175474e89094c44da98b954eedeac495271d0f",
 					Amount: expectedAmountInTest2,
@@ -1004,14 +1004,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			fields: fields{
 				poolStr: `{"address":"0x79c58f70905f734641735bc61e45c19dd9ad60bc","reserveUsd":1143324.9804121545,"amplifiedTvl":1143324.9804121545,"exchange":"balancer-v2-composable-stable","type":"balancer-v2-composable-stable","timestamp":1712718393,"reserves":["279496786025154287762267","2596148429569910245264763596342291","253647851077","610180343310"],"tokens":[{"address":"0x6b175474e89094c44da98b954eedeac495271d0f","swappable":true},{"address":"0x79c58f70905f734641735bc61e45c19dd9ad60bc","swappable":true},{"address":"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48","swappable":true},{"address":"0xdac17f958d2ee523a2206206994597c13d831ec7","swappable":true}],"extra":"{\"canNotUpdateTokenRates\":false,\"scalingFactors\":[\"1000000000000000000\",\"1000000000000000000\",\"1000000000000000000000000000000\",\"1000000000000000000000000000000\"],\"bptTotalSupply\":\"2596148430699200833573624981511145\",\"amp\":\"5000000\",\"lastJoinExit\":{\"lastJoinExitAmplification\":\"5000000\",\"lastPostJoinExitInvariant\":\"1143300320131453789392387\"},\"rateProviders\":[\"0x0000000000000000000000000000000000000000\",\"0x0000000000000000000000000000000000000000\",\"0x0000000000000000000000000000000000000000\",\"0x0000000000000000000000000000000000000000\"],\"tokenRateCaches\":[{\"rate\":null,\"oldRate\":null,\"duration\":null,\"expires\":null},{\"rate\":null,\"oldRate\":null,\"duration\":null,\"expires\":null},{\"rate\":null,\"oldRate\":null,\"duration\":null,\"expires\":null},{\"rate\":null,\"oldRate\":null,\"duration\":null,\"expires\":null}],\"swapFeePercentage\":\"100000000000000\",\"protocolFeePercentageCache\":{\"0\":\"0\",\"2\":\"0\"},\"isTokenExemptFromYieldProtocolFee\":[false,false,false,false],\"isExemptFromYieldProtocolFee\":false,\"inRecoveryMode\":false,\"paused\":false}","staticExtra":"{\"poolId\":\"0x79c58f70905f734641735bc61e45c19dd9ad60bc0000000000000000000004e7\",\"poolType\":\"ComposableStable\",\"poolTypeVer\":3,\"bptIndex\":1,\"scalingFactors\":[\"1000000000000000000\",\"1000000000000000000\",\"1000000000000000000000000000000\",\"1000000000000000000000000000000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}","blockNumber":19622438}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0x6b175474e89094c44da98b954eedeac495271d0f",
 					Amount: amountOutTest3,
 				},
 				TokenIn: "0xdac17f958d2ee523a2206206994597c13d831ec7",
 			},
-			want: &poolpkg.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &poolpkg.TokenAmount{
 					Token:  "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount: expectedAmountInTest3,
@@ -1030,7 +1030,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			simulator, err := NewPoolSimulator(pool)
 			assert.Nil(t, err)
 
-			got, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountInResult, error) {
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
 				return testutil.LegacySim{IPoolSim: simulator}.CalcAmountIn(tt.params)
 			})
 			if err != nil {

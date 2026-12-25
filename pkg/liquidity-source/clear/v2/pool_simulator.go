@@ -171,7 +171,7 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	}, nil
 }
 
-// CalcAmountIn finds the smallest amountIn paying the wanted amountOut by bisecting the monotone
+// CalcAmtIn finds the smallest amountIn paying the wanted amountOut by bisecting the monotone
 // exact-in path. Above maxRebalanceAmountIn it fills up to the cap and reports the rest.
 func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	in, out := p.GetTokenIndex(param.TokenIn), p.GetTokenIndex(param.TokenAmountOut.Token)

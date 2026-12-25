@@ -35,7 +35,7 @@ type Extra struct {
 }
 
 // SwapInfo identifies settlement and stores the exact post-swap state. The input
-// offered to CalcAmountOut can exceed the amount actually accepted by the curve.
+// offered to CalcAmtOut can exceed the amount actually accepted by the curve.
 type SwapInfo struct {
 	IsBuy         bool   `json:"iB"`
 	CurveAddress  string `json:"cA"`

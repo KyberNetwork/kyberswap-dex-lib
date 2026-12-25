@@ -33,7 +33,7 @@ func TestCloneState(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, poolpkg.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "0x55d398326f99059ff775485246999027b3197955",
 			Amount: new(big.Int).Mul(big.NewInt(1000), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)),

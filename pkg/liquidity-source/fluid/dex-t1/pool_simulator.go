@@ -35,7 +35,7 @@ type PoolSimulator struct {
 	SyncTimestamp            int64
 	IsSwapAndArbitragePaused bool
 
-	// deriveErr fails the simulator closed once UpdateBalance cannot derive reserves from the evolved
+	// deriveErr fails the simulator closed once UpdateState cannot derive reserves from the evolved
 	// ChainState (e.g. a swap paid back all debt of an enabled-debt token, so the resolver view divides
 	// by zero). Every later quote errors instead of mixing post-swap balances with pre-swap reserves.
 	deriveErr error
@@ -272,7 +272,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			// Erring on the cautious side with too tight limits to avoid potential reverts.
 			// See Comment Ref #4327563287
 			s.DexLimits = swapInfo.NewDexLimits
-			// An exact-out (CalcAmountIn) quote evolves reserves/limits but carries no NewChainState; drop
+			// An exact-out (CalcAmtIn) quote evolves reserves/limits but carries no NewChainState; drop
 			// the stale ChainState so the rest of the route uses the legacy path on the updated reserves
 			// instead of re-evolving from the pre-swap raw balances.
 			s.ChainState = nil
@@ -282,7 +282,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 }
 
 // deriveReservesSafe converts an arithmetic panic in the reserve/limit derivation into an error so
-// UpdateBalance can fail the simulator closed (deriveErr) instead of crashing the router or mixing
+// UpdateState can fail the simulator closed (deriveErr) instead of crashing the router or mixing
 // post-swap balances with pre-swap reserves.
 func deriveReservesSafe(cs *ChainState, dec0, dec1 int64) (col CollateralReserves, debt DebtReserves, limits DexLimits, err error) {
 	defer func() {

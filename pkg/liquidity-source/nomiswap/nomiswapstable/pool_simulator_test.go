@@ -94,8 +94,8 @@ func TestGetAmountOut(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
-			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
+			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -123,7 +123,7 @@ func TestCloneState(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x55d398326f99059ff775485246999027b3197955",
 			Amount: big.NewInt(1e18),

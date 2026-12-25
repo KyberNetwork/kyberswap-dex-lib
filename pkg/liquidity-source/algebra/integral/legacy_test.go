@@ -7,11 +7,12 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Legacy big.Int CalcAmountOut, CalcAmountIn and UpdateBalance, for the tests that pin their values.
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmountOut(param testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	tokenAmtIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	tokenIn := tokenAmtIn.Token
 	var amtRequired uint256.Int
@@ -31,7 +32,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	b.remaining = pool.TokenAmount{Token: tokenIn,
 		Amount: big256.ToBigBacked(&b.remainingBI, &b.remainingWords, &b.o.remaining)}
 	b.fee = pool.TokenAmount{Token: tokenIn, Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, &b.o.fee)}
-	b.res = pool.CalcAmountOutResult{
+	b.res = testutil.CalcAmountOutResult{
 		TokenAmountOut:         &b.out,
 		RemainingTokenAmountIn: &b.remaining,
 		Fee:                    &b.fee,
@@ -41,7 +42,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	return &b.res, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmountIn(param testutil.CalcAmountInParams) (*testutil.CalcAmountInResult, error) {
 	tokenIn, tokenAmtOut := param.TokenIn, param.TokenAmountOut
 	tokenOut := tokenAmtOut.Token
 	var amtRequired uint256.Int
@@ -61,7 +62,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	b.remaining = pool.TokenAmount{Token: tokenOut,
 		Amount: big256.ToBigBacked(&b.remainingBI, &b.remainingWords, &b.o.remaining)}
 	b.fee = pool.TokenAmount{Token: tokenIn, Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, &b.o.fee)}
-	b.res = pool.CalcAmountInResult{
+	b.res = testutil.CalcAmountInResult{
 		TokenAmountIn:           &b.in,
 		RemainingTokenAmountOut: &b.remaining,
 		Fee:                     &b.fee,
@@ -74,7 +75,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 // calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one
 // allocation for it plus the SwapInfo interface box.
 type calcAmountOutBacking struct {
-	res                                pool.CalcAmountOutResult
+	res                                testutil.CalcAmountOutResult
 	out, remaining, fee                pool.TokenAmount
 	o                                  swapOutcome
 	outBI, remainingBI, feeBI          big.Int
@@ -83,13 +84,13 @@ type calcAmountOutBacking struct {
 
 // calcAmountInBacking is calcAmountOutBacking for CalcAmountIn.
 type calcAmountInBacking struct {
-	res                               pool.CalcAmountInResult
+	res                               testutil.CalcAmountInResult
 	in, remaining, fee                pool.TokenAmount
 	o                                 swapOutcome
 	inBI, remainingBI, feeBI          big.Int
 	inWords, remainingWords, feeWords [4]big.Word
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateBalance(params testutil.UpdateBalanceParams) {
 	p.UpdateState(pool.UpdateStateParams{SwapInfo: params.SwapInfo})
 }

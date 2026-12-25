@@ -261,7 +261,7 @@ func (t *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInRe
 	}, nil
 }
 
-// UpdateState mirrors the legacy UpdateBalance: the output also loses its admin share of the swap fee.
+// UpdateState moves the reserves; the output also loses its admin share of the swap fee.
 func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	var outputAmount, adminShare uint256.Int
 	outputAmount.Set(&params.TokenAmountOut.Amount)

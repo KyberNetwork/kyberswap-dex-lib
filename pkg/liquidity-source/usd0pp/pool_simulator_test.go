@@ -5,14 +5,12 @@ import (
 	"testing"
 
 	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
@@ -20,7 +18,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testCases := []struct {
 		name              string
 		poolSimulator     *PoolSimulator
-		param             poolpkg.CalcAmountOutParams
+		param             testutil.CalcAmountOutParams
 		expectedAmountOut *big.Int
 		expectedError     error
 	}{
@@ -38,7 +36,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				startTime: 1718105400,
 				endTime:   1844335800,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("106100000431432000000000"),
 					Token:  USD0,
@@ -61,7 +59,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				startTime: 17018105400,
 				endTime:   17108105410,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("10610010000000000"),
 					Token:  USD0,
@@ -84,7 +82,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				startTime: 1718105400,
 				endTime:   1718105410,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("10610010000000000"),
 					Token:  USD0,
@@ -107,7 +105,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				startTime: 1718105400,
 				endTime:   1844335800,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("10610010000000000"),
 					Token:  USD0PP,
@@ -130,7 +128,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				startTime: 1718105400,
 				endTime:   1844335800,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("10610010000000000"),
 					Token:  USD0PP,

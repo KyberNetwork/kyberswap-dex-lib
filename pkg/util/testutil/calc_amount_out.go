@@ -1,7 +1,6 @@
 package testutil
 
 import (
-	"context"
 	"fmt"
 	"math/big"
 	"testing"
@@ -13,15 +12,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
-var (
-	ctx = context.Background()
-)
-
 // TestCalcAmountOut tests CalcAmountOut with given input and output amounts. Empty output means error expected
 func TestCalcAmountOut[TB interface {
 	testing.TB
 	Run(string, func(TB)) bool
-}](tb TB, poolSim pool.IPoolSimulator, expected map[int]map[int]map[string]string) {
+}](tb TB, poolSim LegacyPoolSim, expected map[int]map[int]map[string]string) {
 	tb.Helper()
 	tokens := poolSim.GetTokens()
 	for idxIn, expected := range expected {
@@ -36,7 +31,7 @@ func TestCalcAmountOut[TB interface {
 func TestCalcAmountOutWithUpdateBalance[TB interface {
 	testing.TB
 	Run(string, func(TB)) bool
-}](tb TB, poolSim pool.IPoolSimulator, expected map[int]map[int][][][2]string) {
+}](tb TB, poolSim LegacyPoolSim, expected map[int]map[int][][][2]string) {
 	tb.Helper()
 	tokens := poolSim.GetTokens()
 	for idxIn, expected := range expected {
@@ -54,19 +49,18 @@ func TestCalcAmountOutWithUpdateBalance[TB interface {
 func Test[TB interface {
 	testing.TB
 	Run(string, func(TB)) bool
-}](tb TB, poolSim pool.IPoolSimulator, amtIn string, expected string, idxIn, idxOut int, tokens []string, updateBalance bool) {
+}](tb TB, poolSim LegacyPoolSim, amtIn string, expected string, idxIn, idxOut int, tokens []string, updateBalance bool) {
 	tb.Helper()
 	tb.Run(fmt.Sprintf("%s token%d -> ? token%d", amtIn, idxIn, idxOut), func(tb TB) {
 		tb.Helper()
-		amtOut, err := pool.CalcAmountOut(
-			ctx,
+		amtOut, err := CalcAmountOutNative(
 			poolSim,
 			pool.TokenAmount{Token: tokens[idxIn], Amount: bignumber.NewBig10(amtIn)},
 			tokens[idxOut],
 			nil,
 		)
 		if updateBalance && err == nil {
-			poolSim.UpdateBalance(pool.UpdateBalanceParams{
+			poolSim.UpdateBalance(UpdateBalanceParams{
 				TokenAmountIn:  pool.TokenAmount{Token: tokens[idxIn], Amount: bignumber.NewBig10(amtIn)},
 				TokenAmountOut: *amtOut.TokenAmountOut,
 				Fee:            *amtOut.Fee,

@@ -8,17 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Mainnet deployment (chain 1).
@@ -224,7 +222,7 @@ func TestIntegration_Simulator_ExactIn_WeiExact(t *testing.T) {
 
 				rpcOut, rpcFee, revert := rpcSwapAmounts(t, client, block, i, j, amountIn)
 
-				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[i], Amount: amountIn},
 					TokenOut:      sim.Info.Tokens[j],
 				})
@@ -286,7 +284,7 @@ func TestIntegration_Simulator_ExactOut_WeiExact(t *testing.T) {
 
 				rpcIn, rpcFee, revert := rpcSwapAmountsForExactOutput(t, client, block, i, j, amountOut)
 
-				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: sim.Info.Tokens[j], Amount: amountOut},
 					TokenIn:        sim.Info.Tokens[i],
 				})

@@ -146,8 +146,8 @@ func TestLivePoolTracker_Redeem(t *testing.T) {
 
 	sim, err := NewPoolSimulator(got)
 	require.NoError(t, err)
-	quote := func(amount *big.Int) (*pool.CalcAmountOutResult, error) {
-		return pool.CalcAmountOut(t.Context(), testutil.LegacySim{IPoolSim: sim},
+	quote := func(amount *big.Int) (*testutil.CalcAmountOutResult, error) {
+		return testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim},
 			pool.TokenAmount{Token: strings.ToLower(cfg.IUSD), Amount: amount}, strings.ToLower(cfg.USDC), nil)
 	}
 	// owed is what a redeem of amount is worth, paid in full or not
@@ -249,7 +249,7 @@ func TestPoolTracker_UnreadableRedeemStateKeepsOtherPaths(t *testing.T) {
 		siusdIdx: {usdcIdx: {oneThousand: ""}},           // unstake then redeem: not quoted
 		usdcIdx:  {iusdIdx: {oneThousand0: oneThousand}}, // mint 1:1
 	})
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: got.Tokens[iusdIdx].Address, Amount: bignumber.NewBig(oneThousand)},
 		TokenOut:      got.Tokens[usdcIdx].Address,
 	})

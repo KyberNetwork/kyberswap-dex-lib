@@ -15,6 +15,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // onchainFixture is one pool at one block: its state read from the chain, the chain's QuoterV2
@@ -93,10 +94,10 @@ func bigInt(t *testing.T, s string) *big.Int {
 // quoteByOutput runs CalcAmountIn for the quote's output. ok is false for an output the ticks do
 // not pay when the walk runs past the pool's outermost tick before the price limit, as on a pool
 // whose outermost ticks are not at MinTick and MaxTick: the simulator refuses that quote.
-func quoteByOutput(t *testing.T, sim *PoolSimulator, q onchainQuote) (res *pool.CalcAmountInResult, ok bool) {
+func quoteByOutput(t *testing.T, sim *PoolSimulator, q onchainQuote) (res *testutil.CalcAmountInResult, ok bool) {
 	t.Helper()
 	in, out := q.tokens(sim)
-	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: out, Amount: bigInt(t, q.AmountOut)}, TokenIn: in})
 	if err != nil && q.ExactOut == nil && (errors.Is(err, ErrBelowSmallest) || errors.Is(err, ErrAtOrAboveLargest)) {
 		return nil, false

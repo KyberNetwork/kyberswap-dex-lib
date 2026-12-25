@@ -133,11 +133,11 @@ func TestTrackerLoadsTheWholeBook(t *testing.T) {
 	s, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 	// Sells X through all 201 near bins and on into the isolated one.
-	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokX, Amount: big.NewInt(3e17)}, TokenOut: tokY})
 	require.NoError(t, err)
 	// Buys X across ~190 upper bins.
-	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokY, Amount: big.NewInt(500_000_000)}, TokenOut: tokX})
 	require.NoError(t, err)
 }

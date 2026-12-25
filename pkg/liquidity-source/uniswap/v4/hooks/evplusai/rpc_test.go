@@ -8,14 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/holiman/uint256"
-	"github.com/samber/lo"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -75,7 +74,7 @@ func compareQuote(t *testing.T, f fixture, q quoteCase) {
 			require.NoError(t, err)
 			require.Equal(t, q.Expected, result.TokenAmountOut.Amount.String(), q.Name)
 		} else {
-			result, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: output, Amount: amount}, TokenIn: input})
+			result, err := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: output, Amount: amount}, TokenIn: input})
 			require.NoError(t, err)
 			require.Equal(t, q.Expected, result.TokenAmountIn.Amount.String(), q.Name)
 		}

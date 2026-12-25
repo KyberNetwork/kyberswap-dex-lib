@@ -6,15 +6,13 @@ import (
 	"os"
 	"testing"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestSimulation(t *testing.T) {
@@ -124,7 +122,7 @@ func TestSimulation(t *testing.T) {
 				totalAmountOut1 := new(big.Int)
 				var lastErr1 error
 				for range 20 {
-					res, err := sim1.CalcAmountOut(pool.CalcAmountOutParams{
+					res, err := sim1.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: dir.tokenIn, Amount: N},
 						TokenOut:      dir.tokenOut,
 					})
@@ -133,14 +131,14 @@ func TestSimulation(t *testing.T) {
 						break
 					}
 					totalAmountOut1.Add(totalAmountOut1, res.TokenAmountOut.Amount)
-					sim1.UpdateBalance(pool.UpdateBalanceParams{
+					sim1.UpdateBalance(testutil.UpdateBalanceParams{
 						TokenAmountIn:  pool.TokenAmount{Token: dir.tokenIn, Amount: N},
 						TokenAmountOut: *res.TokenAmountOut,
 						SwapInfo:       res.SwapInfo,
 					})
 				}
 
-				res2, err2 := sim2.CalcAmountOut(pool.CalcAmountOutParams{
+				res2, err2 := sim2.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: dir.tokenIn, Amount: totalAmountIn.ToBig()},
 					TokenOut:      dir.tokenOut,
 				})

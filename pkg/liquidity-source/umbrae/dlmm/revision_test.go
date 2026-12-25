@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // SwapRevisionV2Oct2026 (Robinhood Chain): the three changes over the Base V2 build, each against a
@@ -68,7 +69,7 @@ func TestCalcAmountOut_DustFillsInsteadOfReverting(t *testing.T) {
 		},
 		FeeParameters: FeeParameters{MaxVolatilityAccumulator: 35000},
 	}
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(101)}, TokenOut: tokenY}
+	in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(101)}, TokenOut: tokenY}
 
 	rh := newSim(t, StaticExtra{BinStep: 25, DecimalsX: 18, DecimalsY: 18, SwapRevision: SwapRevisionV2Oct2026}, extra)
 	res, err := newFeeSim(rh).CalcAmountOut(in)
@@ -102,8 +103,8 @@ func TestCalcAmountOut_TraversalLimit(t *testing.T) {
 		}
 		return total.ToBig()
 	}
-	swap := func(static StaticExtra, amount *big.Int) (*pool.CalcAmountOutResult, error) {
-		return newFeeSim(newSim(t, static, extra)).CalcAmountOut(pool.CalcAmountOutParams{
+	swap := func(static StaticExtra, amount *big.Int) (*testutil.CalcAmountOutResult, error) {
+		return newFeeSim(newSim(t, static, extra)).CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: amount}, TokenOut: tokenY,
 		})
 	}
@@ -136,7 +137,7 @@ func TestCalcAmountOut_CarriedVolatilityFee(t *testing.T) {
 		LastVolatilityUpdate:  1000,
 		Timestamp:             1060,
 	}
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(1e18)}, TokenOut: tokenY}
+	in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(1e18)}, TokenOut: tokenY}
 	feeOf := func(rev uint8) string {
 		res, err := newFeeSim(newSim(t, StaticExtra{BinStep: 25, DecimalsX: 18, DecimalsY: 18, SwapRevision: rev}, extra)).CalcAmountOut(in)
 		require.NoError(t, err)

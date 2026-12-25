@@ -253,7 +253,7 @@ func TestPoolSimulator_CloneState(t *testing.T) {
 		false,
 	)
 	tokens := ps.GetTokens()
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: ps}, poolpkg.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: ps}, testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  tokens[0],
 			Amount: bignumber.NewBig10("1000000000000000000"),
@@ -276,7 +276,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	tokens := ps.GetTokens()
 
 	// First swap: 1 token0 → should yield 1994017946 token1
-	params1 := poolpkg.CalcAmountOutParams{
+	params1 := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  tokens[0],
 			Amount: bignumber.NewBig10("1000000000000000000"),
@@ -287,7 +287,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "1994017946", result1.TokenAmountOut.Amount.String())
 
-	testutil.LegacySim{IPoolSim: ps}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: ps}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  params1.TokenAmountIn,
 		TokenAmountOut: *result1.TokenAmountOut,
 		Fee:            *result1.Fee,
@@ -299,7 +299,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	// Requesting a huge swap that clearly exceeds remaining reserve1.
 	hugeIn, ok := new(big.Int).SetString("100000000000000000000000", 10) // 100k token0
 	require.True(t, ok)
-	params2 := poolpkg.CalcAmountOutParams{
+	params2 := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tokens[0], Amount: hugeIn},
 		TokenOut:      tokens[1],
 	}
@@ -318,13 +318,13 @@ func TestPoolSimulator_UpdateBalance_LensSemantics(t *testing.T) {
 	swap := func(ps *PoolSimulator, in, out int, amt string) {
 		t.Helper()
 		tokens := ps.GetTokens()
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: tokens[in], Amount: bignumber.NewBig10(amt)},
 			TokenOut:      tokens[out],
 		}
 		res, err := testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(params)
 		require.NoError(t, err)
-		testutil.LegacySim{IPoolSim: ps}.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: ps}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  params.TokenAmountIn,
 			TokenAmountOut: *res.TokenAmountOut,
 			Fee:            *res.Fee,
@@ -370,7 +370,7 @@ func TestPoolSimulator_ConcurrentSafe(t *testing.T) {
 		false,
 	)
 	tokens := ps.GetTokens()
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  tokens[0],
 			Amount: bignumber.NewBig10("1000000000000000000"),
@@ -378,7 +378,7 @@ func TestPoolSimulator_ConcurrentSafe(t *testing.T) {
 		TokenOut: tokens[1],
 	}
 
-	result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
+	result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 		return testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(params)
 	})
 	require.NoError(t, err)
@@ -479,7 +479,7 @@ func TestSimulation_OnChain(t *testing.T) {
 			}
 
 			// Get simulator quote (direction 0→1).
-			simResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			simResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: tokens[0], Amount: amountIn},
 				TokenOut:      tokens[1],
 			})
@@ -659,8 +659,8 @@ func TestPoolSimulator_CalcAmountOut_ExecutorCaptures(t *testing.T) {
 	for _, c := range caps {
 		ps := c.simulator(t)
 		tokenIn, tokenOut := ps.GetTokens()[c.Dir], ps.GetTokens()[1-c.Dir]
-		quote := func(amt string) (*poolpkg.CalcAmountOutResult, error) {
-			return testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		quote := func(amt string) (*testutil.CalcAmountOutResult, error) {
+			return testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amt)},
 				TokenOut:      tokenOut,
 			})
@@ -697,15 +697,15 @@ func TestPoolSimulator_SameDirectionReuse(t *testing.T) {
 	ps := c.simulator(t)
 	tokens := ps.GetTokens()
 
-	swap := func(in, out int, amt string) *poolpkg.CalcAmountOutResult {
+	swap := func(in, out int, amt string) *testutil.CalcAmountOutResult {
 		t.Helper()
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: tokens[in], Amount: bignumber.NewBig10(amt)},
 			TokenOut:      tokens[out],
 		}
 		res, err := testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(params)
 		require.NoError(t, err)
-		testutil.LegacySim{IPoolSim: ps}.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: ps}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  params.TokenAmountIn,
 			TokenAmountOut: *res.TokenAmountOut,
 			Fee:            *res.Fee,
@@ -755,7 +755,7 @@ func TestPoolSimulator_UpdateBalance_ConsumedAndCloneIsolation(t *testing.T) {
 	)
 	tokens := ps.GetTokens()
 	update := func(ps *PoolSimulator, amt int64) {
-		testutil.LegacySim{IPoolSim: ps}.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: ps}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  poolpkg.TokenAmount{Token: tokens[0], Amount: big.NewInt(amt)},
 			TokenAmountOut: poolpkg.TokenAmount{Token: tokens[1], Amount: big.NewInt(1)},
 		})

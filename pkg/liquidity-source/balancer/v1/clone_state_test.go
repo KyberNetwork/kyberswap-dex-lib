@@ -58,7 +58,7 @@ func TestCloneStateIsolatesSwaps(t *testing.T) {
 		in := rng.Intn(2)
 		balance := clone.records[tokens[in]].Balance.ToBig()
 		amount := new(big.Int).Div(new(big.Int).Mul(balance, big.NewInt(1+rng.Int63n(100))), big.NewInt(1000))
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: amount},
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: amount},
 			TokenOut: tokens[1-in]}
 		want, wantErr := testutil.LegacySim{IPoolSim: twin}.CalcAmountOut(params)
 		got, gotErr := testutil.LegacySim{IPoolSim: clone}.CalcAmountOut(params)
@@ -69,7 +69,7 @@ func TestCloneStateIsolatesSwaps(t *testing.T) {
 		require.Zero(t, want.TokenAmountOut.Amount.Cmp(got.TokenAmountOut.Amount), "swap %d", swap)
 
 		for _, s := range []*PoolSimulator{twin, clone} {
-			testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+			testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 				TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee, SwapInfo: got.SwapInfo})
 		}
 		require.Equal(t, twin, clone, "swap %d", swap)

@@ -124,8 +124,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -244,7 +244,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(pool.CalcAmountInParams{
+			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: tc.tokenAmountOut,
 				TokenIn:        tc.tokenIn,
 				Limit:          nil,
@@ -258,7 +258,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 
 				// Round-trip: feeding the grossed-up amountIn back through CalcAmountOut must
 				// deliver at least the originally requested net amountOut.
-				outResult, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{
+				outResult, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: result.TokenAmountIn.Amount},
 					TokenOut:      tc.tokenAmountOut.Token,
 				})
@@ -297,7 +297,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	testCases := []struct {
 		name             string
 		poolSimulator    PoolSimulator
-		params           pool.UpdateBalanceParams
+		params           testutil.UpdateBalanceParams
 		expectedReserves []*uint256.Int
 	}{
 		{
@@ -314,7 +314,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
-			params: pool.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountIn: pool.TokenAmount{Token: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 					Amount: bignumber.NewBig("125224746")},
 				TokenAmountOut: pool.TokenAmount{Token: "0xdac17f958d2ee523a2206206994597c13d831ec7",
@@ -339,7 +339,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				fee:          number.NewUint256("3"),
 				feePrecision: number.NewUint256("1000"),
 			},
-			params: pool.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountIn: pool.TokenAmount{Token: "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount: bignumber.NewBig("124570062")},
 				TokenAmountOut: pool.TokenAmount{Token: "0x32a7c02e79c4ea1008dd6564b35f131428673c41",
@@ -398,7 +398,7 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 		reserveVirtual0 := new(uint256.Int).Set(&s.reserves[0])
 
 		amountIn := bignumber.NewBig("1000000000000000000") // 1e18 agent
-		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: agent, Amount: amountIn},
 			TokenOut:      virtual,
 		})
@@ -408,7 +408,7 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 		// sell tax 100bp: effective = 1e18 - floor(1e18*100/10000) = 0.99e18
 		assert.Equal(t, uint256.NewInt(990000000000000000), swapInfo.EffectiveAmountIn)
 
-		testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: agent, Amount: amountIn},
 			TokenAmountOut: pool.TokenAmount{Token: virtual, Amount: res.TokenAmountOut.Amount},
 			SwapInfo:       swapInfo,
@@ -428,7 +428,7 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 		reserveVirtual0 := new(uint256.Int).Set(&s.reserves[0])
 
 		amountIn := bignumber.NewBig("1000000000000000000") // 1e18 virtual
-		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: virtual, Amount: amountIn},
 			TokenOut:      agent,
 		})
@@ -440,7 +440,7 @@ func TestPoolSimulator_UpdateBalance_Tax(t *testing.T) {
 		// buy tax 100bp makes user net < pair gross
 		assert.True(t, swapInfo.GrossAmountOut.ToBig().Cmp(res.TokenAmountOut.Amount) > 0)
 
-		testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: virtual, Amount: amountIn},
 			TokenAmountOut: pool.TokenAmount{Token: agent, Amount: res.TokenAmountOut.Amount},
 			SwapInfo:       swapInfo,
@@ -562,8 +562,8 @@ func TestPoolSimulator_CalcAmountOut_Uint112Overflow(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -618,7 +618,7 @@ func TestPoolSimulator_CalcAmountIn_Uint112Overflow(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(pool.CalcAmountInParams{
+			result, err := testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: tc.tokenAmountOut,
 				TokenIn:        tc.tokenIn,
 				Limit:          nil,
@@ -762,7 +762,7 @@ func BenchmarkPoolSimulatorCalcAmountOut(b *testing.B) {
 	for _, tc := range testCases {
 		b.Run(tc.name, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				_, _ = testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{
+				_, _ = testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -830,7 +830,7 @@ func BenchmarkPoolSimulatorCalcAmountIn(b *testing.B) {
 	for _, tc := range testCases {
 		b.Run(tc.name, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				_, _ = testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(pool.CalcAmountInParams{
+				_, _ = testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
 					TokenIn:        tc.tokenIn,
 					Limit:          nil,
@@ -857,14 +857,14 @@ func TestPoolSimulator_WholeAmountTaxed(t *testing.T) {
 	untaxed := *sim
 	untaxed.taxHandler = tokentax.Handler{}
 	for _, dir := range [][2]string{{tokenB, tokenA}, {tokenA, tokenB}} {
-		in := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
+		in := testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: big.NewInt(1e15)}, TokenIn: dir[0]}
 		got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(in)
 		require.NoError(t, err)
 		want, err := testutil.LegacySim{IPoolSim: &untaxed}.CalcAmountIn(in)
 		require.NoError(t, err)
 		assert.Equal(t, want, got, "exact-out, %s in", dir[0])
 
-		out := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
+		out := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e15)}, TokenOut: dir[1]}
 		gotOut, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(out)
 		require.NoError(t, err)
 		wantOut, err := testutil.LegacySim{IPoolSim: &untaxed}.CalcAmountOut(out)

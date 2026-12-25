@@ -39,7 +39,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmountOut calculates the expected output amount for a given input
+// CalcAmtOut calculates the expected output amount for a given input
 // Uses cached reserve and curve parameter state from pool tracker
 //
 // implements the Stabull curve swap calculation logic

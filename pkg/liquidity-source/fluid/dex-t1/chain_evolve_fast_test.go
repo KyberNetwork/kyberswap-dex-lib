@@ -4,16 +4,14 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // wbits extracts n bits of w starting at shift.
@@ -78,7 +76,7 @@ func TestEvolve_BscOldModule_QuoteSucceeds(t *testing.T) {
 		ep := bscSetPauseMode(t, bscPool(t, fx), 0)
 		sim, err := NewPoolSimulator(ep)
 		require.NoError(t, err)
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[0].Address, Amount: big.NewInt(1e15)},
 			TokenOut:      ep.Tokens[1].Address,
 		})
@@ -98,7 +96,7 @@ func TestEvolve_UserPaused(t *testing.T) {
 			sim, err := NewPoolSimulator(ep)
 			require.NoError(t, err)
 			for _, dir := range []int{0, 1} {
-				_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+				_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[dir].Address, Amount: big.NewInt(1e15)},
 					TokenOut:      ep.Tokens[1-dir].Address,
 				})
@@ -288,7 +286,7 @@ func TestUtilizationVerify_StoredAboveLimit(t *testing.T) {
 	storedUtil := wbits(cs.ConfigWord1, 30, 14)
 	cs.MaxUtilDex1 = big256.FromBig(new(big.Int).Sub(storedUtil, big.NewInt(1)))
 	sim.ChainState = cs
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: bignumber.NewBig("1000000000000000")},
 		TokenOut:      sim.Info.Tokens[1]})
 	require.ErrorIs(t, err, ErrUtilizationCapReached)
@@ -304,7 +302,7 @@ func TestUtilizationVerify_PushedOverLimit(t *testing.T) {
 	// limit equal to the current stored utilization: at rest it passes, a borrow that raises util rejects.
 	cs.MaxUtilDex1 = big256.FromBig(storedUtil)
 	sim.ChainState = cs
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: bignumber.NewBig("10000000000000000000")},
 		TokenOut:      sim.Info.Tokens[1]})
 	require.ErrorIs(t, err, ErrUtilizationCapReached)
@@ -319,7 +317,7 @@ func TestMinOperateAmount_DecimalsOutOfRange(t *testing.T) {
 	// token0 decimals bits 44-48 = 10 (invalid)
 	cs.ConfigWord0 = testSetBits(cs.ConfigWord0, new(big.Int).Not(new(big.Int).Lsh(big.NewInt(31), 44)), big.NewInt(10), 44)
 	sim.ChainState = cs
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      sim.Info.Tokens[0]})
 	require.ErrorIs(t, err, ErrTokenDecimalsOutOfRange)

@@ -148,7 +148,7 @@ func (ts *PoolTrackerTestSuite) TestGetNewPoolStateAndSimulate() {
 
 		amountIn := new(big.Int).Exp(big.NewInt(10), big.NewInt(15), nil) // 1e15
 
-		result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  tokenIn,
 				Amount: amountIn,

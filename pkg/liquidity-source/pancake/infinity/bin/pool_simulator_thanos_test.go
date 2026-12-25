@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -83,13 +84,13 @@ func TestThanosHookSwapFee(t *testing.T) {
 		amt, _ := new(big.Int).SetString(f[3], 10)
 		var got *big.Int
 		if f[2] == "in" {
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 			if err == nil {
 				got = res.TokenAmountOut.Amount
 			}
 		} else {
-			res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: amt}, TokenIn: in})
 			if err == nil {
 				got = res.TokenAmountIn.Amount
@@ -117,7 +118,7 @@ func TestThanosHookSwapFeeFull(t *testing.T) {
 	ent.Extra = string(eb)
 	sim, err := NewPoolSimulator(ent, valueobject.ChainIDBSC)
 	require.NoError(t, err)
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: ent.Tokens[0].Address, Amount: big.NewInt(1e18)},
 		TokenOut:      ent.Tokens[1].Address})
 	require.ErrorIs(t, err, ErrInsufficientAmountUnSpecified)

@@ -1,7 +1,6 @@
 package weighted
 
 import (
-	"context"
 	"math/big"
 	"strings"
 	"testing"
@@ -64,7 +63,7 @@ func TestCentralFactoryRegistration(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sim)
 
-	// EXACT_OUT support is registered too (base.PoolSimulator implements IPoolExactOutSimulator).
+	// EXACT_OUT support is registered too (base.PoolSimulator implements ICalcAmtIn).
 	_, canCalcAmountIn := pool.CanCalcAmountIn[DexType]
 	assert.True(t, canCalcAmountIn, "range-v3-weighted must advertise exact-out support")
 }
@@ -86,7 +85,7 @@ func TestCalcAmountOut(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			sim := newROMEUSDTSim(t)
-			res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			res, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tc.tokenIn, Amount: big.NewInt(tc.amountIn)}, tc.tokenOut, nil)
 			})
 			require.NoError(t, err)
@@ -112,8 +111,8 @@ func TestCalcAmountIn(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			sim := newROMEUSDTSim(t)
-			res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
+			res, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: tc.tokenOut, Amount: big.NewInt(tc.amountOut)},
 					TokenIn:        tc.tokenIn,
 				})
@@ -139,7 +138,7 @@ func TestUpdateBalance(t *testing.T) {
 	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: romeToken, Amount: amountIn}, usdtToken, nil)
 	require.NoError(t, err)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: romeToken, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -168,10 +167,10 @@ func TestCloneState(t *testing.T) {
 	origBefore := orig.GetReserves()
 
 	amountIn := big.NewInt(100_000_000)
-	res, err := pool.DefaultCalcAmtOut(context.Background(), clone, pool.TokenAmount{Token: romeToken, Amount: amountIn}, usdtToken, nil)
+	res, err := testutil.CalcAmountOutNative(clone, pool.TokenAmount{Token: romeToken, Amount: amountIn}, usdtToken, nil)
 	require.NoError(t, err)
 
-	clone.UpdateBalance(pool.UpdateBalanceParams{
+	clone.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: romeToken, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -221,7 +220,7 @@ func TestZeroAmountRejected(t *testing.T) {
 	_, errOut := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: romeToken, Amount: big.NewInt(0)}, usdtToken, nil)
 	assert.Error(t, errOut, "EXACT_IN with zero input must error")
 
-	_, errIn := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
+	_, errIn := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: usdtToken, Amount: big.NewInt(0)},
 		TokenIn:        romeToken,
 	})

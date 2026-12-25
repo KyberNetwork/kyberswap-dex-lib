@@ -45,9 +45,9 @@ func less(amount *big.Int, bps int64) *big.Int { // amount - floor(amount*bps/10
 	return new(big.Int).Sub(amount, tax)
 }
 
-func aeroQuote(t *testing.T, sim *PoolSimulator, tokenIn string, amountIn *big.Int, tokenOut string) *pool.CalcAmountOutResult {
+func aeroQuote(t *testing.T, sim *PoolSimulator, tokenIn string, amountIn *big.Int, tokenOut string) *testutil.CalcAmountOutResult {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut})
 	require.NoError(t, err)
 	return res
@@ -95,10 +95,10 @@ func TestTaxedAeroPool_UpdateBalance(t *testing.T) {
 	} {
 		taxed, untaxed := taxedAeroPool(t, degenTaxed), taxedAeroPool(t, "")
 		got := aeroQuote(t, taxed, tc.tokenIn, tc.amountIn, tc.tokenOut)
-		taxed.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.amountIn},
+		taxed.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.amountIn},
 			TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee, SwapInfo: got.SwapInfo})
 		want := aeroQuote(t, untaxed, tc.tokenIn, tc.credited, tc.tokenOut)
-		untaxed.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.credited},
+		untaxed.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.credited},
 			TokenAmountOut: *want.TokenAmountOut, Fee: *want.Fee, SwapInfo: want.SwapInfo})
 		assert.Equal(t, untaxed.Info.Reserves, taxed.Info.Reserves, tc.tokenIn)
 	}
@@ -159,9 +159,9 @@ func TestUpdateBalanceEmptySwapInfo(t *testing.T) {
 	sim := taxedAeroPool(t, "")
 	res := aeroQuote(t, sim, aeroWETH, big.NewInt(1e16), aeroDEGEN)
 	want := sim.CloneState().(*PoolSimulator)
-	want.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: aeroWETH, Amount: big.NewInt(1e16)},
+	want.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: aeroWETH, Amount: big.NewInt(1e16)},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee})
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: aeroWETH, Amount: big.NewInt(1e16)},
+	sim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: aeroWETH, Amount: big.NewInt(1e16)},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: SwapInfo{}})
 	assert.Equal(t, want.Info.Reserves, sim.Info.Reserves)
 }

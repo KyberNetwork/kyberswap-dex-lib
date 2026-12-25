@@ -20,7 +20,7 @@ const (
 )
 
 // newPool is a beets-ss pool, whose GetReserves follows UpdateBalance (uniswap-v2's keeps its own state).
-func newPool(t *testing.T) pool.IPoolSimulator {
+func newPool(t *testing.T) testutil.LegacyPoolSim {
 	t.Helper()
 	extra, err := json.Marshal(beetsss.Extra{TotalSupply: big256.New("1000000000000000000000"),
 		TotalAssets: big256.New("1050000000000000000000")})
@@ -34,8 +34,8 @@ func newPool(t *testing.T) pool.IPoolSimulator {
 	return testutil.LegacySim{IPoolSim: p}
 }
 
-func swapAB() pool.CalcAmountOutParams {
-	return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: bignumber.TenPowInt(18)},
+func swapAB() testutil.CalcAmountOutParams {
+	return testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: bignumber.TenPowInt(18)},
 		TokenOut: tokenB}
 }
 

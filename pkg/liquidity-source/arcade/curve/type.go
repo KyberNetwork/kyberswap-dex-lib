@@ -30,7 +30,7 @@ type Extra struct {
 	SnipeLaunchedAt   uint64 `json:"sl,omitempty"`
 }
 
-// SwapInfo carries what the executor needs and what UpdateBalance applies.
+// SwapInfo carries what the executor needs and what UpdateState applies.
 type SwapInfo struct {
 	IsBuy bool   `json:"isBuy"`
 	Hook  string `json:"hook"`

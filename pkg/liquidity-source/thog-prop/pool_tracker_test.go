@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type rpcRequest struct {
@@ -70,6 +71,6 @@ func TestTrackerSchedulesUpdatesWithoutMakerEvents(t *testing.T) {
 	// contract cutoff; it does not silently clamp the age or use old quotes.
 	sim, err := NewPoolSimulator(entityFrom(t, s))
 	require.NoError(t, err)
-	_, err = sim.quoteAtCapture(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1000000)}, TokenOut: s.Tokens[1].Address})
+	_, err = sim.quoteAtCapture(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1000000)}, TokenOut: s.Tokens[1].Address})
 	require.ErrorIs(t, err, ErrStaleSnapshot)
 }

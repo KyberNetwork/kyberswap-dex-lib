@@ -186,8 +186,8 @@ func TestCalcAmountOut(t *testing.T) {
 			sim, err := NewPoolSimulator(makePool(tc.maxFee, tc.halfAmount, tc.reserve, tc.scaleNum, tc.scaleDen))
 			require.NoError(t, err)
 
-			result, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: poolPkg.TokenAmount{Token: tokenIn, Amount: tc.amountIn},
 					TokenOut:      tokenOut,
 				})
@@ -228,13 +228,13 @@ func TestCalcAmountOut_AsymmetricDirections(t *testing.T) {
 	sim, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 
-	zeroToOne, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	zeroToOne, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)},
 		TokenOut:      token1,
 	})
 	require.NoError(t, err)
 
-	oneToZero, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	oneToZero, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: token1, Amount: big.NewInt(1_000_000)},
 		TokenOut:      token0,
 	})
@@ -298,13 +298,13 @@ func TestUpdateBalance(t *testing.T) {
 	require.NoError(t, err)
 
 	legacy := testutil.LegacySim{IPoolSim: sim}
-	result, err := legacy.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	result, err := legacy.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)},
 		TokenOut:      token1,
 	})
 	require.NoError(t, err)
 
-	legacy.UpdateBalance(poolPkg.UpdateBalanceParams{
+	legacy.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: *result.TokenAmountOut,
 	})

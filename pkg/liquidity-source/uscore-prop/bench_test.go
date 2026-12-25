@@ -32,8 +32,8 @@ func realSim(tb testing.TB) *PoolSimulator {
 }
 
 // 50 USDC in, a mid-curve amount between two samples.
-func realQuote(sim *PoolSimulator) pool.CalcAmountOutParams {
-	return pool.CalcAmountOutParams{
+func realQuote(sim *PoolSimulator) testutil.CalcAmountOutParams {
+	return testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: big.NewInt(50_123_456)},
 		TokenOut:      sim.Info.Tokens[1],
 	}
@@ -59,7 +59,7 @@ func BenchmarkCloneUpdateBalance(b *testing.B) {
 	q := realQuote(sim)
 	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(q)
 	require.NoError(b, err)
-	params := pool.UpdateBalanceParams{TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee}
+	params := testutil.UpdateBalanceParams{TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee}
 	for b.Loop() {
 		testutil.LegacySim{IPoolSim: sim}.CloneState().UpdateBalance(params)
 	}

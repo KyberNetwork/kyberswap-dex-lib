@@ -17,7 +17,7 @@ type Extra struct {
 	// Unquoteable is set when the on-chain swap path is not executable:
 	// oracleRegistry.paused, getPrice reverted, push-age within safety
 	// buffer of the StalePrice gate, or both quoteExactIn directions
-	// reverted. CalcAmountOut returns ErrPoolUnavailable.
+	// reverted. CalcAmtOut returns ErrPoolUnavailable.
 	Unquoteable bool `json:"unquoteable,omitempty"`
 
 	// PublishTime / MaxPushPriceAge are persisted for quote-time staleness

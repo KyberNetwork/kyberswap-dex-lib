@@ -6,9 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/holiman/uint256"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -159,7 +158,7 @@ func TestCalcAmountOutMatchesVaultTokenBalances(t *testing.T) {
 
 			poolSim := newVaultPoolSimulator(t)
 
-			result, err := legacyQuote(poolSim, pool.CalcAmountOutParams{
+			result, err := legacyQuote(poolSim, testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: bignumber.NewBig10(tc.amountIn)},
 				TokenOut:      dai,
 			})
@@ -225,7 +224,7 @@ func TestCalcAmountOutWithoutBalanceData(t *testing.T) {
 	for _, keep := range [][]string{nil, {"tokenBalances"}, {"balances"}} {
 		for _, tc := range testcases {
 			poolSim := newVaultPoolSimulatorWithoutBalances(t, keep...)
-			result, err := legacyQuote(poolSim, pool.CalcAmountOutParams{
+			result, err := legacyQuote(poolSim, testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: bignumber.NewBig10(tc.amountIn)},
 				TokenOut:      dai,
 			})
@@ -240,10 +239,10 @@ func TestUpdateBalanceWithoutBalanceData(t *testing.T) {
 
 	poolSim := newVaultPoolSimulatorWithoutBalances(t)
 	amountIn := bignumber.NewBig10("29366765164639539")
-	result, err := legacyQuote(poolSim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
+	result, err := legacyQuote(poolSim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
 	require.NoError(t, err)
 
-	testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: cbETH, Amount: amountIn},
 		TokenAmountOut: *result.TokenAmountOut,
 		SwapInfo:       result.SwapInfo,
@@ -262,7 +261,7 @@ func TestCalcAmountOutWhenPoolAmountExceedsTokenBalance(t *testing.T) {
 	poolSim.vault.PoolAmounts[cbETH] = uint256.MustFromBig(new(big.Int).Add(poolSim.vault.TokenBalances[cbETH].ToBig(), big.NewInt(1)))
 
 	// on chain the same swap passes when poolAmounts[cbETH] == tokenBalances[cbETH] and reverts with "Vault: invalid increase" one above
-	_, err := legacyQuote(poolSim, pool.CalcAmountOutParams{
+	_, err := legacyQuote(poolSim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: bignumber.NewBig10("29366592978679957")},
 		TokenOut:      dai,
 	})
@@ -279,13 +278,13 @@ func TestCalcAmountOutAtMaxUsdfAmount(t *testing.T) {
 	poolSim := newVaultPoolSimulator(t)
 	poolSim.vault.MaxUSDFAmounts[cbETH] = uint256.MustFromBig(new(big.Int).Add(poolSim.vault.USDFAmounts[cbETH].ToBig(), big.NewInt(usdfAmount)))
 
-	result, err := legacyQuote(poolSim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
+	result, err := legacyQuote(poolSim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
 	require.NoError(t, err)
 	require.Equal(t, "113830186359026279", result.TokenAmountOut.Amount.String())
 
 	poolSim.vault.MaxUSDFAmounts[cbETH] = uint256.MustFromBig(new(big.Int).Sub(poolSim.vault.MaxUSDFAmounts[cbETH].ToBig(), big.NewInt(1)))
 
-	_, err = legacyQuote(poolSim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
+	_, err = legacyQuote(poolSim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
 	require.ErrorIs(t, err, ErrVaultMaxUsdfExceeded)
 }
 
@@ -294,11 +293,11 @@ func TestUpdateBalanceTracksTokenBalances(t *testing.T) {
 
 	amountIn := bignumber.NewBig10("29366765164639539")
 	vault := newVaultPoolSimulator(t)
-	result, err := legacyQuote(vault, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
+	result, err := legacyQuote(vault, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
 	require.NoError(t, err)
 
 	poolSim := vault.CloneState()
-	testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: cbETH, Amount: amountIn},
 		TokenAmountOut: *result.TokenAmountOut,
 		SwapInfo:       result.SwapInfo,
@@ -332,21 +331,21 @@ func TestUpdateBalanceTracksTokenBalances(t *testing.T) {
 	// the cbETH gap is closed, so the credited amount now needs no gap on top; the DAI balance is halved by each swap:
 	// one more swap of that size passes, the next pays out more than is left
 	amountIn = amountInCredited
-	result, err = legacyQuote(poolSim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
+	result, err = legacyQuote(poolSim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
 	require.NoError(t, err)
 	require.Equal(t, "114086083964856773", result.TokenAmountOut.Amount.String())
 
-	testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: cbETH, Amount: amountIn},
 		TokenAmountOut: *result.TokenAmountOut,
 		SwapInfo:       result.SwapInfo,
 	})
-	_, err = legacyQuote(poolSim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
+	_, err = legacyQuote(poolSim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbETH, Amount: amountIn}, TokenOut: dai})
 	require.ErrorIs(t, err, ErrVaultInsufficientTokenBalance)
 }
 
 // legacyQuote quotes through the big.Int shape; a native result has no Fee, so it comes from SwapInfo.
-func legacyQuote(sim pool.IPoolSim, params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func legacyQuote(sim pool.IPoolSim, params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(params)
 	if err == nil {
 		info := res.SwapInfo.(SwapInfo)

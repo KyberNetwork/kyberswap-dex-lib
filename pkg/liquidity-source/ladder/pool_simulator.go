@@ -1,4 +1,4 @@
-// Package ladder provides a reusable IPoolSimulator base for pool types that
+// Package ladder provides a reusable IPoolSim base for pool types that
 // price swaps against a small set of on-chain-probed (amountIn, amountOut)
 // points rather than a closed-form formula (e.g. RFQ-style prop AMMs
 // wrapping a private/opaque pricing engine). Embed *ladder.PoolSimulator and

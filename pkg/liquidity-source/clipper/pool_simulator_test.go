@@ -24,7 +24,7 @@ func TestPoolSimulator(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Swap 1 ETH to USDC
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			Amount: big.NewInt(1e18),

@@ -5,9 +5,6 @@ import (
 	"math/big"
 	"testing"
 
-	velodromev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v2"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -15,7 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	velodromev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v2"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -177,8 +176,8 @@ func TestPoolSimulator_getAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return tc.poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return tc.poolSimulator.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
 			})
 
 			if tc.expectedAmountOut != nil {
@@ -296,8 +295,8 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountInResult, error) {
-				return tc.poolSimulator.CalcAmountIn(poolpkg.CalcAmountInParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return tc.poolSimulator.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
 					TokenIn:        tc.tokenIn,
 				})
@@ -317,7 +316,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	testCases := []struct {
 		name             string
 		poolSimulator    PoolSimulator
-		params           poolpkg.UpdateBalanceParams
+		params           testutil.UpdateBalanceParams
 		expectedReserves []uint256.Int
 	}{
 		{
@@ -338,7 +337,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				fee:          uint256.NewInt(100),
 				feePrecision: uint256.NewInt(10000),
 			},
-			params: poolpkg.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("243341685")},
 				TokenAmountIn:  poolpkg.TokenAmount{Token: "0x9560e827af36c94d2ac33a39bce1fe78631088db", Amount: bignumber.NewBig10("4843761042147587964077")},
 				Fee:            poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("337620")},
@@ -365,7 +364,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				fee:          uint256.NewInt(100),
 				feePrecision: uint256.NewInt(10000),
 			},
-			params: poolpkg.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x9560e827af36c94d2ac33a39bce1fe78631088db", Amount: bignumber.NewBig10("658590483453928603087")},
 				TokenAmountIn:  poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("33762029")},
 				Fee:            poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("337620")},
@@ -392,7 +391,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				fee:          uint256.NewInt(5),
 				feePrecision: uint256.NewInt(10000),
 			},
-			params: poolpkg.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x3e29d3a9316dab217754d13b28646b76607c5f04", Amount: bignumber.NewBig10("8040168956751976")},
 				TokenAmountIn:  poolpkg.TokenAmount{Token: "0x6806411765af15bddd26f8f544a34cc40cb9838b", Amount: bignumber.NewBig10("7070085324939016")},
 				Fee:            poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("3535042662469")},
@@ -419,7 +418,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				fee:          uint256.NewInt(5),
 				feePrecision: uint256.NewInt(10000),
 			},
-			params: poolpkg.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x6806411765af15bddd26f8f544a34cc40cb9838b", Amount: bignumber.NewBig10("6210478971090850")},
 				TokenAmountIn:  poolpkg.TokenAmount{Token: "0x3e29d3a9316dab217754d13b28646b76607c5f04", Amount: bignumber.NewBig10("7070085324939016")},
 				Fee:            poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("3535042662469")},

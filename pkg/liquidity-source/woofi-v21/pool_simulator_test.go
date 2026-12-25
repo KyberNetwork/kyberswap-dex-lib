@@ -67,7 +67,7 @@ func TestPoolSimulator_NewPool(t *testing.T) {
 		BlockNumber: 0,
 	}
 
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 			Amount: bignumber.NewBig10("100000000000000000000"),
@@ -86,7 +86,7 @@ func TestPoolSimulator_NewPool(t *testing.T) {
 		pool.tokenInfos[token] = tokenInfo
 	}
 
-	result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
+	result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 		return pool.CalcAmountOut(params)
 	})
 
@@ -145,7 +145,7 @@ func TestPoolSimulator_CalcAmountOut_Nil_Oracle(t *testing.T) {
 		BlockNumber: 0,
 	}
 
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
 			Amount: bignumber.NewBig10("100000000000000000000"),
@@ -162,7 +162,7 @@ func TestPoolSimulator_CalcAmountOut_Nil_Oracle(t *testing.T) {
 		pool.tokenInfos[token] = tokenInfo
 	}
 
-	result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
+	result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 		return pool.CalcAmountOut(params)
 	})
 
@@ -178,9 +178,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		tokenInfos     map[string]TokenInfo
 		decimals       map[string]uint8
 		wooracle       Wooracle
-		params         poolpkg.CalcAmountOutParams
+		params         testutil.CalcAmountOutParams
 		expectedErr    error
-		expectedResult *poolpkg.CalcAmountOutResult
+		expectedResult *testutil.CalcAmountOutResult
 	}{
 		{
 			name:       "test _sellBase",
@@ -228,7 +228,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				StaleDuration: 300,
 				Bound:         10000000000000000,
 			},
-			params: poolpkg.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
 					Amount: bignumber.NewBig("304999404452284472"),
@@ -236,7 +236,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				TokenOut: "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
 			},
 			expectedErr: nil,
-			expectedResult: &poolpkg.CalcAmountOutResult{
+			expectedResult: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &poolpkg.TokenAmount{
 					Token:  "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
 					Amount: bignumber.NewBig10("48685801162"),
@@ -296,7 +296,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				StaleDuration: 300,
 				Bound:         10000000000000000,
 			},
-			params: poolpkg.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
 					Amount: bignumber.NewBig("3739458226"),
@@ -304,7 +304,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				TokenOut: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
 			},
 			expectedErr: nil,
-			expectedResult: &poolpkg.CalcAmountOutResult{
+			expectedResult: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &poolpkg.TokenAmount{
 					Token:  "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
 					Amount: bignumber.NewBig10("2340162457578084112"),
@@ -379,7 +379,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				StaleDuration: 300,
 				Bound:         10000000000000000,
 			},
-			params: poolpkg.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
 					Amount: bignumber.NewBig("195921323"),
@@ -387,7 +387,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				TokenOut: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
 			},
 			expectedErr: nil,
-			expectedResult: &poolpkg.CalcAmountOutResult{
+			expectedResult: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &poolpkg.TokenAmount{
 					Token:  "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
 					Amount: bignumber.NewBig10("32603174295822426732"),
@@ -467,7 +467,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				StaleDuration: 300,
 				Bound:         10000000000000000,
 			},
-			params: poolpkg.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
 					Amount: bignumber.NewBig("195921323"),
@@ -495,7 +495,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				gas:        DefaultGas,
 			}
 
-			result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return pool.CalcAmountOut(tc.params)
 			})
 
@@ -513,7 +513,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		tokenInfos       map[string]TokenInfo
 		decimals         map[string]uint8
 		wooracle         Wooracle
-		params           poolpkg.CalcAmountOutParams
+		params           testutil.CalcAmountOutParams
 		expectedErr      error
 		expectedReserves map[string]*uint256.Int
 	}{
@@ -563,7 +563,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				StaleDuration: 300,
 				Bound:         10000000000000000,
 			},
-			params: poolpkg.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
 					Amount: bignumber.NewBig("304999404452284472"),
@@ -622,7 +622,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				StaleDuration: 300,
 				Bound:         10000000000000000,
 			},
-			params: poolpkg.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
 					Amount: bignumber.NewBig("3739458226"),
@@ -696,7 +696,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				StaleDuration: 300,
 				Bound:         10000000000000000,
 			},
-			params: poolpkg.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
 					Amount: bignumber.NewBig("195921323"),
@@ -729,12 +729,12 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				gas:        DefaultGas,
 			}
 
-			result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return pool.CalcAmountOut(tc.params)
 			})
 			assert.Equal(t, tc.expectedErr, err)
 
-			updateBalanceParams := poolpkg.UpdateBalanceParams{
+			updateBalanceParams := testutil.UpdateBalanceParams{
 				TokenAmountIn:  tc.params.TokenAmountIn,
 				TokenAmountOut: *result.TokenAmountOut,
 				SwapInfo:       result.SwapInfo,
@@ -766,7 +766,7 @@ func Test_MergeSwaps(t *testing.T) {
 		poolSim.tokenInfos[token] = tokenInfo
 	}
 
-	_, err = poolSim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	_, err = poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "0x09bc4e0d864854c6afb6eb9a9cdf58ac190d0df9",
 			Amount: bignumber.NewBig10("400000000000"),
@@ -779,17 +779,17 @@ func Test_MergeSwaps(t *testing.T) {
 		Token:  "0x09bc4e0d864854c6afb6eb9a9cdf58ac190d0df9",
 		Amount: bignumber.NewBig10("200000000000"),
 	}
-	res, err := poolSim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: tokenAmtIn250k,
 		TokenOut:      "0xdeaddeaddeaddeaddeaddeaddeaddeaddead1111",
 	})
 	assert.NoError(t, err)
-	poolSim.UpdateBalance(poolpkg.UpdateBalanceParams{
+	poolSim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmtIn250k,
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
 	})
-	_, err = poolSim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	_, err = poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: tokenAmtIn250k,
 		TokenOut:      "0xdeaddeaddeaddeaddeaddeaddeaddeaddead1111",
 	})

@@ -20,7 +20,7 @@ type StaticExtra struct {
 	CreationBlock uint64 `json:"creationBlock"`
 }
 
-// SwapInfo is what CalcAmountOut hands to UpdateBalance and to the encoder.
+// SwapInfo is what CalcAmtOut hands to UpdateState and to the encoder.
 type SwapInfo struct {
 	// KStar is the hint to pass to swapWithHint(params, kStar). It moves where the swap's search starts and so its gas,
 	// never its output.

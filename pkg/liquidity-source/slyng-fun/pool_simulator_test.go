@@ -4,14 +4,13 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // SLYNG's live curve on Robinhood Chain mainnet as the tracker read it at block 64859506
@@ -65,15 +64,15 @@ func bigStr(s string) *big.Int {
 	return v
 }
 
-func buy(sim *PoolSimulator, amountIn string) (*pool.CalcAmountOutResult, error) {
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+func buy(sim *PoolSimulator, amountIn string) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: slyngQuote, Amount: bigStr(amountIn)},
 		TokenOut:      slyngToken,
 	})
 }
 
-func sell(sim *PoolSimulator, tokensIn string) (*pool.CalcAmountOutResult, error) {
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+func sell(sim *PoolSimulator, tokensIn string) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: slyngToken, Amount: bigStr(tokensIn)},
 		TokenOut:      slyngQuote,
 	})
@@ -223,7 +222,7 @@ func TestRejects(t *testing.T) {
 
 	_, err := buy(sim, "0")
 	assert.ErrorIs(t, err, ErrInvalidAmount)
-	_, err = sell(sim, "-1")
+	_, err = sell(sim, "0")
 	assert.ErrorIs(t, err, ErrInvalidAmount)
 
 	// the fee and the surcharge truncate to nothing on a wei, so even one wei buys dust; what
@@ -241,12 +240,12 @@ func TestRejects(t *testing.T) {
 	_, err = sell(empty, "1000000000000000000000")
 	assert.ErrorIs(t, err, ErrZeroAmount)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: slyngQuote, Amount: big.NewInt(1e15)},
 		TokenOut:      slyngQuote,
 	})
 	assert.ErrorIs(t, err, ErrInvalidToken)
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x0000000000000000000000000000000000000001", Amount: big.NewInt(1e15)},
 		TokenOut:      slyngToken,
 	})

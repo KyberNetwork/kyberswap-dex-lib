@@ -5,8 +5,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestLiveMarketRefresh reads a real Base market end to end: multicall decode of
@@ -65,7 +64,7 @@ func TestLiveMarketRefresh(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: refreshed})
 	require.NoError(t, err)
 
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: ep.Tokens[0].Address, Amount: bi("1000000000000")},
 		TokenOut:      ep.Tokens[1].Address,
 	})

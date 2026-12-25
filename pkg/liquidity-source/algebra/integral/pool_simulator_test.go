@@ -135,8 +135,8 @@ func TestCalcAmountOut(t *testing.T) {
 	tests := []struct {
 		name           string
 		simulator      *PoolSimulator
-		input          pool.CalcAmountOutParams
-		expectedResult *pool.CalcAmountOutResult
+		input          testutil.CalcAmountOutParams
+		expectedResult *testutil.CalcAmountOutResult
 		expectedErr    error
 	}{
 		{
@@ -187,14 +187,14 @@ func TestCalcAmountOut(t *testing.T) {
 				},
 				useBasePluginV2: false,
 			},
-			input: pool.CalcAmountOutParams{
+			input: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4", // USDC
 					Amount: big.NewInt(1000000),
 				},
 				TokenOut: "0xf55bec9cafdbe8730f096aa55dad6d22d44099df", // USDT
 			},
-			expectedResult: &pool.CalcAmountOutResult{
+			expectedResult: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:  "0xf55bec9cafdbe8730f096aa55dad6d22d44099df",
 					Amount: big.NewInt(999561),
@@ -260,14 +260,14 @@ func TestCalcAmountOut(t *testing.T) {
 				},
 				useBasePluginV2: false,
 			},
-			input: pool.CalcAmountOutParams{
+			input: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0xf55bec9cafdbe8730f096aa55dad6d22d44099df", // USDT
 					Amount: big.NewInt(1000000),
 				},
 				TokenOut: "0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4", // USDC
 			},
-			expectedResult: &pool.CalcAmountOutResult{
+			expectedResult: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:  "0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4",
 					Amount: big.NewInt(1000218),
@@ -333,14 +333,14 @@ func TestCalcAmountOut(t *testing.T) {
 				},
 				useBasePluginV2: false,
 			},
-			input: pool.CalcAmountOutParams{
+			input: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4", // USDC
 					Amount: big.NewInt(1425700551000000000),
 				},
 				TokenOut: "0xf55bec9cafdbe8730f096aa55dad6d22d44099df", // USDT
 			},
-			expectedResult: &pool.CalcAmountOutResult{
+			expectedResult: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:  "0xf55bec9cafdbe8730f096aa55dad6d22d44099df",
 					Amount: big.NewInt(1425476892),
@@ -406,14 +406,14 @@ func TestCalcAmountOut(t *testing.T) {
 				},
 				useBasePluginV2: false,
 			},
-			input: pool.CalcAmountOutParams{
+			input: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "0xf55bec9cafdbe8730f096aa55dad6d22d44099df", // USDT
 					Amount: big.NewInt(817408052),
 				},
 				TokenOut: "0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4", // USDC
 			},
-			expectedResult: &pool.CalcAmountOutResult{
+			expectedResult: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:  "0x06efdbff2a14a7c8e15944d1f4a48f9f95f663a4",
 					Amount: big.NewInt(778224361),
@@ -436,7 +436,7 @@ func TestCalcAmountOut(t *testing.T) {
 	for _, tt := range tests {
 		tt.simulator.pending = newPendingWrite(tt.simulator, blockTimestamp()) // as NewPoolSimulator does
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return tt.simulator.CalcAmountOut(tt.input)
 			})
 			if tt.expectedErr != nil {
@@ -475,7 +475,7 @@ var (
 
 func TestCalcAmountOut_FromPool(t *testing.T) {
 	t.Parallel()
-	res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+	res, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 		return testutil.CalcAmountOutNative(ps, pool.TokenAmount{
 			Token:  "0x21be370d5312f44cb42ce377bc9b8a0cef1a4c83",
 			Amount: big.NewInt(100000000000000),
@@ -498,7 +498,7 @@ var (
 
 func TestCalcAmountOut_Ver_1_2(t *testing.T) {
 	t.Parallel()
-	res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+	res, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 		return testutil.CalcAmountOutNative(thenaPS, pool.TokenAmount{
 			Token:  "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
 			Amount: big.NewInt(1e16),
@@ -526,7 +526,7 @@ func cloneTestPool(t *testing.T, now uint32) entity.Pool {
 
 func setClock(ts uint32) { blockTimestamp = func() uint32 { return ts } }
 
-func quoteOn(t *testing.T, sim pool.IPoolSim, ep entity.Pool, zeroForOne bool, amount *big.Int) *pool.CalcAmountOutResult {
+func quoteOn(t *testing.T, sim pool.IPoolSim, ep entity.Pool, zeroForOne bool, amount *big.Int) *testutil.CalcAmountOutResult {
 	in, out := ep.Tokens[0].Address, ep.Tokens[1].Address
 	if !zeroForOne {
 		in, out = out, in
@@ -654,14 +654,14 @@ func TestSwapsInARowWhileTheClockTicks(t *testing.T) {
 							require.NoError(t, err, "block %d swap %d of %+v", blk.Block, i, swaps)
 							gotIn, gotOut, info = amount, res.TokenAmountOut.Amount, res.SwapInfo
 						} else {
-							res, err := s.CalcAmountIn(pool.CalcAmountInParams{
+							res, err := s.CalcAmountIn(testutil.CalcAmountInParams{
 								TokenAmountOut: pool.TokenAmount{Token: out, Amount: amount}, TokenIn: in})
 							require.NoError(t, err, "block %d swap %d of %+v", blk.Block, i, swaps)
 							gotIn, gotOut, info = res.TokenAmountIn.Amount, amount, res.SwapInfo
 						}
 						require.Equal(t, sw.In, gotIn.String(), "block %d swap %d of %+v: in", blk.Block, i, swaps)
 						require.Equal(t, sw.Out, gotOut.String(), "block %d swap %d of %+v: out", blk.Block, i, swaps)
-						s.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: info})
+						s.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: info})
 						setBlockTimestamp(t, blk.BlockTimestamp+uint32(i)+1)
 					}
 				}
@@ -686,7 +686,7 @@ func TestQuoteLeavesTheReceiverUnchanged(t *testing.T) {
 			for _, dir := range [][2]string{{t0, t1}, {t1, t0}} {
 				for _, amount := range []*big.Int{big.NewInt(1e6), big.NewInt(1e12), big.NewInt(1e15)} {
 					_, _ = testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: dir[0], Amount: amount}, dir[1], nil)
-					_, _ = sim.CalcAmountIn(pool.CalcAmountInParams{
+					_, _ = sim.CalcAmountIn(testutil.CalcAmountInParams{
 						TokenAmountOut: pool.TokenAmount{Token: dir[1], Amount: amount}, TokenIn: dir[0]})
 				}
 			}
@@ -709,7 +709,7 @@ func TestNamiQuoteTimepointPurity(t *testing.T) {
 	sim.dynamicFee = &DynamicFeeConfig{BaseFee: 300}
 	sim.namiFee = &nami.Config{Floor: 100, Cap: 1000, Premium0For1: 100, Premium1For0: 200}
 	tokens := sim.GetTokens()
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, TokenOut: tokens[1]}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, TokenOut: tokens[1]}
 	first, err := sim.CalcAmountOut(params)
 	require.NoError(t, err)
 	second, err := sim.CalcAmountOut(params)
@@ -717,7 +717,7 @@ func TestNamiQuoteTimepointPurity(t *testing.T) {
 	require.Equal(t, first.TokenAmountOut.Amount, second.TokenAmountOut.Amount)
 	require.Equal(t, uint16(0), sim.volatilityOracle.TimepointIndex)
 	require.False(t, sim.timepoints.Get(1).Initialized)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: first.SwapInfo})
+	sim.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: first.SwapInfo})
 	require.Equal(t, uint16(1), sim.volatilityOracle.TimepointIndex)
 	require.True(t, sim.timepoints.Get(1).Initialized)
 	third, err := sim.CalcAmountOut(params)
@@ -777,10 +777,10 @@ func TestNamiStateMsgpackRoundTrip(t *testing.T) {
 	sim.dynamicFee = &DynamicFeeConfig{BaseFee: 300}
 	sim.namiFee = &nami.Config{Floor: 100, Cap: 1000, Premium0For1: 100, Premium1For0: 200}
 	tokens := sim.GetTokens()
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, TokenOut: tokens[1]}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, TokenOut: tokens[1]}
 	first, err := sim.CalcAmountOut(params)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: first.SwapInfo})
+	sim.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: first.SwapInfo})
 	var buf bytes.Buffer
 	enc := msgpack.NewEncoder(&buf)
 	enc.IncludeUnexported(true)
@@ -820,7 +820,7 @@ func TestNamiSwapInfoDoesNotAliasUpdatedState(t *testing.T) {
 	result, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(100000000000000)}, tokens[1], nil)
 	require.NoError(t, err)
 	update := result.SwapInfo.(StateUpdate)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: update})
+	sim.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: update})
 	price, liquidity, volatility := sim.globalState.Price.Clone(), sim.liquidity.Clone(), sim.timepoints.Get(update.NamiTimepoint.Index).VolatilityCumulative.Clone()
 	update.Price.Clear()
 	update.Liquidity.Clear()
@@ -845,7 +845,7 @@ func TestNamiSwapSkipsThePendingWrite(t *testing.T) {
 	si := res.SwapInfo.(StateUpdate)
 	require.Nil(t, si.write)
 	require.NotNil(t, si.NamiTimepoint)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: si})
+	sim.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: si})
 	require.Equal(t, si.NamiTimepoint.Index, sim.volatilityOracle.TimepointIndex)
 	require.NotNil(t, sim.pending, "the pending write is left unused, not stored")
 }

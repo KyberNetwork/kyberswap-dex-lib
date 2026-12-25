@@ -7,14 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/KyberNetwork/msgpack/v5"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -501,7 +500,7 @@ func invFromBig(limits map[string]*big.Int) pool.SwapLimit {
 func sharedLimit(sims ...*PoolSimulator) pool.SwapLimit {
 	limits := map[string]*uint256.Int{}
 	for _, sim := range sims {
-		pool.MergeSwapLimits(limits, pool.AsIPoolSim(sim))
+		pool.MergeSwapLimits(limits, sim)
 	}
 	return swaplimit.NewInventory(DexType, limits)
 }

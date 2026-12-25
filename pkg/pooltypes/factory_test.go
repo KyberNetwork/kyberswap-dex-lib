@@ -37,7 +37,7 @@ func TestPoolFactory(t *testing.T) {
 
 	for key, poolType := range poolTypes {
 		t.Run(poolType, func(t *testing.T) {
-			got := pool.Factory(poolType)
+			got := pool.FactoryPoolSim(poolType)
 			assert.NotNil(t, got, key)
 		})
 	}

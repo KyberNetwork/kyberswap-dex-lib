@@ -262,7 +262,7 @@ func (s *PoolSimulator) workingBin(updates map[int]binUpdate, idx int) Bin {
 }
 
 // recordBinUpdate applies a bin's post-swap reserves (output reduced, input increased by the net
-// consumed) so UpdateBalance can replay them without recomputing. Fees never enter bin reserves in
+// consumed) so UpdateState can replay them without recomputing. Fees never enter bin reserves in
 // V2 — only the post-fee consumed input does.
 func (s *PoolSimulator) recordBinUpdate(updates map[int]binUpdate, idx int, outDelta, inDeltaNorm *uint256.Int, swapForY bool) {
 	cur := s.workingBin(updates, idx)

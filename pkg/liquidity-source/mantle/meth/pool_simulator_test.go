@@ -4,15 +4,14 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
@@ -20,7 +19,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testCases := []struct {
 		name              string
 		poolSimulator     *PoolSimulator
-		param             poolpkg.CalcAmountOutParams
+		param             testutil.CalcAmountOutParams
 		expectedAmountOut *big.Int
 		expectedError     error
 	}{
@@ -41,7 +40,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				exchangeAdjustmentRate: 4,
 				mETHTotalSupply:        uint256.MustFromDecimal("469448183427363384875942"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("20000000000000000"),
 					Token:  WETH,
@@ -67,7 +66,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				exchangeAdjustmentRate: 4,
 				mETHTotalSupply:        uint256.MustFromDecimal("469448183427363384875942"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("3000000000000000000000000"),
 					Token:  WETH,
@@ -93,7 +92,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				exchangeAdjustmentRate: 4,
 				mETHTotalSupply:        uint256.MustFromDecimal("0"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("47852783468734432213"),
 					Token:  WETH,
@@ -114,7 +113,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				}},
 				isStakingPaused: false,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("20000000000000000"),
 					Token:  METH,
@@ -140,7 +139,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				exchangeAdjustmentRate: 4,
 				mETHTotalSupply:        uint256.MustFromDecimal("469448183427363384875942"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("19999999999999999"),
 					Token:  WETH,
@@ -179,8 +178,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			mETHTotalSupply:        uint256.MustFromDecimal("469448183427363384875942"),
 		}
 	}
-	stakeParam := func(amount string) poolpkg.CalcAmountOutParams {
-		return poolpkg.CalcAmountOutParams{
+	stakeParam := func(amount string) testutil.CalcAmountOutParams {
+		return testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: WETH, Amount: bignumber.NewBig(amount)},
 			TokenOut:      METH,
 		}
@@ -193,7 +192,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		first, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(stake)
 		require.NoError(t, err)
 
-		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  stake.TokenAmountIn,
 			TokenAmountOut: poolpkg.TokenAmount{Token: METH, Amount: first.TokenAmountOut.Amount},
 			SwapInfo:       first.SwapInfo,
@@ -219,7 +218,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		require.NoError(t, err)
 
 		cloned := sim.CloneState().(*PoolSimulator)
-		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  stake.TokenAmountIn,
 			TokenAmountOut: poolpkg.TokenAmount{Token: METH, Amount: result.TokenAmountOut.Amount},
 			SwapInfo:       result.SwapInfo,

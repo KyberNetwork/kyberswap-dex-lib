@@ -17,6 +17,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // signedOrdersSigServer answers /orders/operator-signature with a signature for every
@@ -299,7 +300,7 @@ func TestRFQ_RefillMatchesSimulatorWithoutDroppedOrder(t *testing.T) {
 		newOrder(104, "0xb04", "700", "1000", 0, false),
 		newOrder(105, "0xb05", "400", "800", 0, false),
 	}
-	quote := func(t *testing.T, skip int64, amountIn string) (*pool.CalcAmountOutResult, error) {
+	quote := func(t *testing.T, skip int64, amountIn string) (*testutil.CalcAmountOutResult, error) {
 		kept := slices.DeleteFunc(slices.Clone(orders), func(o *order) bool { return o.ID == skip })
 		extra, err := json.Marshal(Extra{BuyOrders: kept})
 		require.NoError(t, err)

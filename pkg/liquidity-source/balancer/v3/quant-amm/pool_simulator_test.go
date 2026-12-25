@@ -96,7 +96,7 @@ func TestCalcAmountOut(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(poolSim, pool.TokenAmount{
 					Token:  tokens[tc.tokenInIdx].Address,
 					Amount: tc.amountIn,

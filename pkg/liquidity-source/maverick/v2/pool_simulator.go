@@ -146,7 +146,7 @@ func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInRe
 func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves) // UpdateState writes into it
-	// UpdateBalance replaces the state's maps and deep-copies them before it moves bins, so the clone only needs a
+	// UpdateState replaces the state's maps and deep-copies them before it moves bins, so the clone only needs a
 	// state struct of its own.
 	state := *p.state
 	cloned.state = &state
@@ -449,7 +449,7 @@ func (state *MaverickPoolState) Clone(shallow bool) *MaverickPoolState {
 	if shallow { // shallow clone for CalcAmount:
 		cloned.Ticks = maps.Clone(state.Ticks)
 		return &cloned
-	} // deeper clone for UpdateBalance:
+	} // deeper clone for UpdateState:
 	cloned.Bins = lo.MapValues(state.Bins, func(bin Bin, _ uint32) Bin {
 		bin.TotalSupply = safeCloneUint256(bin.TotalSupply)
 		bin.TickBalance = safeCloneUint256(bin.TickBalance)

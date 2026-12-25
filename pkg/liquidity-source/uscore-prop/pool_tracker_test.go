@@ -88,7 +88,7 @@ func TestTrackerOneCallLadder(t *testing.T) {
 		for _, pt := range points {
 			want, status := m.quote(dir, &pt[0])
 			require.Equal(t, statusOK, int(status))
-			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tokens[dir], Amount: pt[0].ToBig()}, TokenOut: tokens[1-dir]})
 			require.NoError(t, err)
 			require.Equal(t, want.ToBig(), got.TokenAmountOut.Amount)
@@ -118,7 +118,7 @@ func TestTrackerUnquotableDirections(t *testing.T) {
 			require.Equal(t, name == "paused", len(l[0]) == 0)
 			sim, err := NewPoolSimulatorWith(p, math.MaxInt64)
 			require.NoError(t, err)
-			_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: testBase, Amount: big.NewInt(1e18)}, TokenOut: testQuote})
 			require.ErrorIs(t, err, ladder.ErrNoQuote)
 		})

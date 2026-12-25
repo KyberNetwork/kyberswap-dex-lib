@@ -21,6 +21,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // ---- from constant.go ----
@@ -43,7 +44,7 @@ var (
 
 // ---- from pool_simulator.go ----
 type legacyPoolSimulator struct {
-	pool.Pool
+	testutil.LegacyPool
 	Precisions        []*big.Int
 	A                 *big.Int
 	Gamma             *big.Int
@@ -102,8 +103,8 @@ func newLegacyPoolSimulator(entityPool entity.Pool) (*legacyPoolSimulator, error
 	priceOraclePacked := bignumber.NewBig10(extraStr.PriceOracle)
 
 	return &legacyPoolSimulator{
-		Pool: pool.Pool{
-			Info: pool.PoolInfo{
+		LegacyPool: testutil.LegacyPool{
+			Info: testutil.LegacyPoolInfo{
 				Address:     strings.ToLower(entityPool.Address),
 				SwapFee:     bignumber.ZeroBI,
 				Exchange:    entityPool.Exchange,
@@ -143,13 +144,13 @@ func newLegacyPoolSimulator(entityPool entity.Pool) (*legacyPoolSimulator, error
 	}, nil
 }
 
-func (t *legacyPoolSimulator) CloneState() pool.IPoolSimulator {
+func (t *legacyPoolSimulator) CloneState() testutil.LegacyPoolSim {
 	cloned := *t
 	cloned.Info.Reserves = slices.Clone(t.Info.Reserves)
 	return &cloned
 }
 
-func (t *legacyPoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *legacyPoolSimulator) CalcAmountOut(param testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	// swap from token to token
@@ -165,7 +166,7 @@ func (t *legacyPoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*po
 			return nil, err
 		}
 		if amountOut.Cmp(bignumber.ZeroBI) > 0 {
-			return &pool.CalcAmountOutResult{
+			return &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:  tokenOut,
 					Amount: amountOut,
@@ -179,12 +180,12 @@ func (t *legacyPoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*po
 
 		}
 	}
-	return &pool.CalcAmountOutResult{}, fmt.Errorf(
+	return &testutil.CalcAmountOutResult{}, fmt.Errorf(
 		"tokenIndexFrom %v or tokenIndexTo %v is not correct", tokenIndexFrom, tokenIndexTo,
 	)
 }
 
-func (t *legacyPoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *legacyPoolSimulator) UpdateBalance(params testutil.UpdateBalanceParams) {
 	input, output := params.TokenAmountIn, params.TokenAmountOut
 	_, _, _, _ = t.Swap(input, output.Token)
 }

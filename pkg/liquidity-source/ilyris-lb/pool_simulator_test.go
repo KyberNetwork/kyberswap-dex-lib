@@ -44,19 +44,19 @@ func newTestSim(t *testing.T) *PoolSimulator {
 	return s
 }
 
-func quote(s *PoolSimulator, in string, amount *big.Int) (*pool.CalcAmountOutResult, error) {
+func quote(s *PoolSimulator, in string, amount *big.Int) (*testutil.CalcAmountOutResult, error) {
 	out := tokX
 	if in == tokX {
 		out = tokY
 	}
-	return newFeeSim(s).CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
+	return newFeeSim(s).CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
 }
 
-func swap(t *testing.T, s *PoolSimulator, in string, amount *big.Int) *pool.CalcAmountOutResult {
+func swap(t *testing.T, s *PoolSimulator, in string, amount *big.Int) *testutil.CalcAmountOutResult {
 	t.Helper()
 	res, err := quote(s, in, amount)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
 		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 	return res
 }
@@ -274,7 +274,7 @@ type feeSim struct{ testutil.LegacySim }
 
 func newFeeSim(sim *PoolSimulator) feeSim { return feeSim{testutil.LegacySim{IPoolSim: sim}} }
 
-func (s feeSim) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s feeSim) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	res, err := s.LegacySim.CalcAmountOut(params)
 	if err != nil {
 		return nil, err

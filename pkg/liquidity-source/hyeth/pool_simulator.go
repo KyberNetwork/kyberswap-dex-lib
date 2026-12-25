@@ -174,7 +174,7 @@ func (s *PoolSimulator) GetApprovalAddress(tokenIn, _ string) string {
 	return s.GetAddress()
 }
 
-// CloneState copies the simulator. UpdateBalance replaces the state's values instead of writing into them, so the
+// CloneState copies the simulator. UpdateState replaces the state's values instead of writing into them, so the
 // copy shares them with the original.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s

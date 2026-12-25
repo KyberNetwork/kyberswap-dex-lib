@@ -121,7 +121,7 @@ func (h *Hook) isSale(zeroForOne bool) bool {
 	return zeroForOne == h.TokenIsCurrency0
 }
 
-// BeforeSwap inverts the hook fee for CalcAmountIn: the swap is executed exact-in, where the fee is
+// BeforeSwap inverts the hook fee for CalcAmtIn: the swap is executed exact-in, where the fee is
 // taken from the output, so the pool must produce the smallest gross output that still leaves the
 // requested amount after the fee.
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {

@@ -358,7 +358,7 @@ func newFilledOrderInfo(
 		MakerTraits:          order.MakerTraits,
 		IsMakerContract:      order.IsMakerContract,
 
-		// REMEMBER: these 2 values are the amounts of maker/taker asset that has been filled, but this is just the amount that has been filled after ONE CalcAmountOut call, not the total amount that has been filled in this order
+		// REMEMBER: these 2 values are the amounts of maker/taker asset that has been filled, but this is just the amount that has been filled after ONE CalcAmtOut call, not the total amount that has been filled in this order
 		// (check their definition in the struct)
 		FilledMakingAmount: orderFilledMakingAmount,
 		FilledTakingAmount: orderFilledTakingAmount,

@@ -16,6 +16,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -114,7 +115,7 @@ func newSim(t testing.TB, o poolOpts) *PoolSimulator {
 	return s
 }
 
-func quoteOut(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimit) (*pool.CalcAmountOutResult, error) {
+func quoteOut(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimit) (*testutil.CalcAmountOutResult, error) {
 	return s.CalcAmountOut(amountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[in], Amount: amount.ToBig()},
 		TokenOut:      s.Info.Tokens[1-in],
@@ -122,7 +123,7 @@ func quoteOut(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimi
 	})
 }
 
-func swapOnce(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimit) (*pool.CalcAmountOutResult, error) {
+func swapOnce(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimit) (*testutil.CalcAmountOutResult, error) {
 	res, err := quoteOut(s, in, amount, limit)
 	if err != nil {
 		return nil, err
@@ -132,7 +133,7 @@ func swapOnce(s *PoolSimulator, in int, amount *uint256.Int, limit pool.SwapLimi
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
 		SwapInfo:       res.SwapInfo,
-		SwapLimitBig:   limit,
+		SwapLimit:      limit,
 	})
 	return res, nil
 }
@@ -613,7 +614,7 @@ func TestFeeDebitClamp(t *testing.T) {
 			TokenAmountIn:  pool.TokenAmount{Token: s3.Info.Tokens[0], Amount: e18(100).ToBig()},
 			TokenAmountOut: pool.TokenAmount{Token: s3.Info.Tokens[1], Amount: big.NewInt(1)},
 			SwapInfo:       &SwapInfo{AmountIn: *e18(100), AmountOut: *uint256.NewInt(1), FeeIn: *fee},
-			SwapLimitBig:   limit,
+			SwapLimit:      limit,
 		})
 	}
 	inv3 := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{s3.limitKeys[1]: e18(900).ToBig()}))
@@ -672,7 +673,7 @@ func TestUpdateBalanceLimitWithoutKey(t *testing.T) {
 		TokenAmountIn:  pool.TokenAmount{Token: s.Info.Tokens[0], Amount: big.NewInt(100)},
 		TokenAmountOut: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: big.NewInt(1)},
 		SwapInfo:       &SwapInfo{AmountIn: *uint256.NewInt(100), AmountOut: *uint256.NewInt(1), FeeIn: *uint256.NewInt(1)},
-		SwapLimitBig:   limit,
+		SwapLimit:      limit,
 	})
 	require.Equal(t, 1, limit.updates, "no debit when the limit holds no key for tokenIn")
 }

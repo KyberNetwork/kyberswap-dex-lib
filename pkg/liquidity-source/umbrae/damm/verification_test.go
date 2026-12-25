@@ -82,7 +82,7 @@ func TestVerifyAgainstChain(t *testing.T) {
 			chainOut := chainOuts[idx]
 			idx++
 			simOut := big.NewInt(0)
-			res, serr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			res, serr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amt}, TokenOut: tokenOut,
 			})
 			if serr == nil {

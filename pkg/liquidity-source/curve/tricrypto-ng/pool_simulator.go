@@ -80,7 +80,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	return sim, nil
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. It runs the same GetDy and tweak_price steps.
+// CalcAmtOut is CalcAmtOut with uint256 amounts. It runs the same GetDy and tweak_price steps.
 func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIndexFrom := t.GetTokenIndex(param.TokenAmountIn.Token)
 	tokenIndexTo := t.GetTokenIndex(param.TokenOut)

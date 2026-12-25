@@ -68,7 +68,7 @@ func TestCalcAmountOut_MatchesChain(t *testing.T) {
 			in, out = tokX, tokY
 		}
 		amt, _ := new(big.Int).SetString(c.in, 10)
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 		name := fmt.Sprintf("%s/%v", c.in, c.xToY)
 		if c.wantO == "" {
@@ -83,11 +83,11 @@ func TestCalcAmountOut_MatchesChain(t *testing.T) {
 func TestUpdateBalance_SecondSwapMovesPrice(t *testing.T) {
 	sim := fixturePool(t, 0, 0)
 	amt := big.NewInt(1_000_000)
-	p := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokY, Amount: amt}, TokenOut: tokX}
+	p := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokY, Amount: amt}, TokenOut: tokX}
 	r1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(p)
 	require.NoError(t, err)
 	clone := sim.CloneState().(*PoolSimulator)
-	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn, TokenAmountOut: *r1.TokenAmountOut, SwapInfo: r1.SwapInfo})
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn, TokenAmountOut: *r1.TokenAmountOut, SwapInfo: r1.SwapInfo})
 	r2, err := testutil.LegacySim{IPoolSim: clone}.CalcAmountOut(p)
 	require.NoError(t, err)
 	require.True(t, r2.TokenAmountOut.Amount.Cmp(r1.TokenAmountOut.Amount) < 0)
@@ -104,7 +104,7 @@ func TestCalcAmountIn(t *testing.T) {
 func TestFeesPaused(t *testing.T) {
 	sim := fixturePool(t, 30, 5)
 	sim.paused = true
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokY, Amount: big.NewInt(1_000_000)}, TokenOut: tokX})
 	require.ErrorIs(t, err, ErrPoolPaused)
 }
@@ -153,7 +153,7 @@ func TestCalcAmountOut_WithFeeMatchesChain(t *testing.T) {
 			in, out = weth, usdt
 		}
 		amt, _ := new(big.Int).SetString(c.in, 10)
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 		if c.want == "" {
 			require.Error(t, err, c.in)

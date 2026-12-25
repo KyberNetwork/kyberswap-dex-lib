@@ -69,7 +69,7 @@ func TestUpdateBalanceKeepsActiveBin(t *testing.T) {
 		var out *pool.TokenAmount
 		var info any
 		if rng.IntN(3) == 0 {
-			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: otherToken[in], Amount: amt}, TokenIn: in})
 			if err != nil {
 				stats["calcIn error"]++
@@ -79,7 +79,7 @@ func TestUpdateBalanceKeepsActiveBin(t *testing.T) {
 			amt = res.TokenAmountIn.Amount
 			stats["calcIn"]++
 		} else {
-			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: otherToken[in]})
 			if err != nil {
 				stats["calcOut error"]++
@@ -88,7 +88,7 @@ func TestUpdateBalanceKeepsActiveBin(t *testing.T) {
 			out, info = res.TokenAmountOut, res.SwapInfo
 			stats["calcOut"]++
 		}
-		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
 			TokenAmountOut: *out, SwapInfo: info})
 
 		_, err := sim.findBinArrIndex(sim.activeBinID)
@@ -110,16 +110,16 @@ func TestUpdateBalanceZeroAmount(t *testing.T) {
 	bins := []Bin{{ID: active - 1, ReserveX: new(uint256.Int), ReserveY: e18},
 		{ID: active + 1, ReserveX: e18, ReserveY: new(uint256.Int)}}
 	sim := newTestSim(t, withActiveBin(bins, active), active)
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xa", Amount: new(big.Int)}, TokenOut: "0xb"})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: "0xa", Amount: new(big.Int)},
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: "0xa", Amount: new(big.Int)},
 		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 
 	_, err = sim.findBinArrIndex(active)
 	require.NoError(t, err)
 	for _, in := range []string{"0xa", "0xb"} {
-		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(1000)}, TokenOut: otherToken[in]})
 		require.NoError(t, err, "%s in", in)
 	}

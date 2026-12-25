@@ -6,6 +6,7 @@ import (
 	"github.com/KyberNetwork/blockchain-toolkit/integer"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Test-only adapter: it keeps the big.Int call shapes of the tests and their expected values over the native
@@ -20,7 +21,7 @@ type amountOutParams struct {
 type updateParams struct {
 	TokenAmountIn, TokenAmountOut, Fee pool.TokenAmount
 	SwapInfo                           any
-	SwapLimitBig                       pool.SwapLimit
+	SwapLimit                          pool.SwapLimit
 }
 
 func toAmt(t pool.TokenAmount) (amt pool.TokenAmt) {
@@ -31,13 +32,13 @@ func toAmt(t pool.TokenAmount) (amt pool.TokenAmt) {
 	return amt
 }
 
-func (p *PoolSimulator) CalcAmountOut(params amountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmountOut(params amountOutParams) (*testutil.CalcAmountOutResult, error) {
 	res, err := p.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: toAmt(params.TokenAmountIn),
 		TokenOut: params.TokenOut, Limit: params.Limit})
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
+	return &testutil.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: res.TokenAmountOut.Token, Amount: res.TokenAmountOut.Amount.ToBig()},
 		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: integer.Zero()},
 		Gas:            res.Gas,
@@ -47,7 +48,7 @@ func (p *PoolSimulator) CalcAmountOut(params amountOutParams) (*pool.CalcAmountO
 
 func (p *PoolSimulator) UpdateBalance(params updateParams) {
 	p.UpdateState(pool.UpdateStateParams{TokenAmountIn: toAmt(params.TokenAmountIn),
-		TokenAmountOut: toAmt(params.TokenAmountOut), SwapInfo: params.SwapInfo, SwapLimit: params.SwapLimitBig})
+		TokenAmountOut: toAmt(params.TokenAmountOut), SwapInfo: params.SwapInfo, SwapLimit: params.SwapLimit})
 }
 
 func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {

@@ -4,6 +4,7 @@ import (
 	"math/big"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Test-only adapter: it keeps the big.Int call shapes of the tests and their expected values over the native
@@ -24,7 +25,7 @@ type amountInParams struct {
 type updateParams struct {
 	TokenAmountIn, TokenAmountOut, Fee pool.TokenAmount
 	SwapInfo                           any
-	SwapLimitBig                       pool.SwapLimit
+	SwapLimit                          pool.SwapLimit
 }
 
 func toAmt(t pool.TokenAmount) (amt pool.TokenAmt) {
@@ -39,7 +40,7 @@ func (s *PoolSimulator) fee(token string, info any) *pool.TokenAmount {
 	return &pool.TokenAmount{Token: token, Amount: info.(*SwapInfo).FeeCollected.ToBig()}
 }
 
-func (s *PoolSimulator) CalcAmountOut(params amountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmountOut(params amountOutParams) (*testutil.CalcAmountOutResult, error) {
 	if a := params.TokenAmountIn.Amount; a == nil || a.Sign() <= 0 || a.BitLen() > 256 {
 		if in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut); in >= 0 && out >= 0 && in != out {
 			return nil, ErrInvalidAmountIn
@@ -50,7 +51,7 @@ func (s *PoolSimulator) CalcAmountOut(params amountOutParams) (*pool.CalcAmountO
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
+	return &testutil.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: res.TokenAmountOut.Token, Amount: res.TokenAmountOut.Amount.ToBig()},
 		Fee:            s.fee(params.TokenAmountIn.Token, res.SwapInfo),
 		Gas:            res.Gas,
@@ -58,7 +59,7 @@ func (s *PoolSimulator) CalcAmountOut(params amountOutParams) (*pool.CalcAmountO
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(params amountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmountIn(params amountInParams) (*testutil.CalcAmountInResult, error) {
 	if a := params.TokenAmountOut.Amount; a == nil || a.Sign() <= 0 || a.BitLen() > 256 {
 		if in, out := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token); in >= 0 && out >= 0 && in != out {
 			return nil, ErrInvalidAmountOut
@@ -69,7 +70,7 @@ func (s *PoolSimulator) CalcAmountIn(params amountInParams) (*pool.CalcAmountInR
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountInResult{
+	return &testutil.CalcAmountInResult{
 		TokenAmountIn:           &pool.TokenAmount{Token: res.TokenAmountIn.Token, Amount: res.TokenAmountIn.Amount.ToBig()},
 		RemainingTokenAmountOut: &pool.TokenAmount{Token: res.RemainingTokenAmountOut.Token, Amount: res.RemainingTokenAmountOut.Amount.ToBig()},
 		Fee:                     s.fee(params.TokenIn, res.SwapInfo),
@@ -80,7 +81,7 @@ func (s *PoolSimulator) CalcAmountIn(params amountInParams) (*pool.CalcAmountInR
 
 func (s *PoolSimulator) UpdateBalance(params updateParams) {
 	s.UpdateState(pool.UpdateStateParams{TokenAmountIn: toAmt(params.TokenAmountIn),
-		TokenAmountOut: toAmt(params.TokenAmountOut), SwapInfo: params.SwapInfo, SwapLimit: params.SwapLimitBig})
+		TokenAmountOut: toAmt(params.TokenAmountOut), SwapInfo: params.SwapInfo, SwapLimit: params.SwapLimit})
 }
 
 func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {

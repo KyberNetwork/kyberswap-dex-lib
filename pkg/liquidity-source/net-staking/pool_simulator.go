@@ -11,7 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-// PoolSimulator implements pool.IPoolSimulator for staking/wrapping protocols shaped like
+// PoolSimulator implements pool.IPoolSim for staking/wrapping protocols shaped like
 // NET/sNET/wsNET. It has two modes, selected by whether the pool config has a wrap
 // contract:
 //
@@ -28,7 +28,7 @@ import (
 //   - wsNET -> sNET: wsToSNet(amount, index) = amount * index / 1e18
 //   - NET -> wsNET: composite, same math as chaining the two legs above
 //
-// Binding constraints (enforced per CalcAmountOut):
+// Binding constraints (enforced per CalcAmtOut):
 //   - NET->sNET:   amountIn <= SNETStakingReserve (staking must hold enough sNET to pay out)
 //   - sNET->NET:   amountIn <= NETReserve (staking must hold enough NET to pay out)
 //   - sNET->wsNET: no cap (wrap has no on-chain supply ceiling)
@@ -54,7 +54,7 @@ type PoolSimulator struct {
 
 	// netReserve is NET.balanceOf(staking); sNetStakingReserve is sNET.balanceOf(staking);
 	// sNetWrapReserve is sNET.balanceOf(wrap). All are fetched by the tracker each refresh
-	// cycle and used to enforce binding liquidity caps in CalcAmountOut.
+	// cycle and used to enforce binding liquidity caps in CalcAmtOut.
 	netReserve         *uint256.Int
 	sNetStakingReserve *uint256.Int
 	sNetWrapReserve    *uint256.Int

@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Native CalcAmtOut must match legacy CalcAmountOut on amount out, fee, gas and error, for the same limit.
@@ -20,8 +21,8 @@ func TestCalcAmtOutMatchesLegacy(t *testing.T) {
 	for dir := range 2 {
 		for _, a := range []int64{10_000, 123_456, 100_000_000} {
 			tokenIn, tokenOut := p.Tokens[dir].Address, p.Tokens[1-dir].Address
-			legacy, lerr := sim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(a)}, TokenOut: tokenOut, Limit: pool.AsSwapLimitBig(limit)})
+			legacy, lerr := sim.CalcAmountOut(testutil.CalcAmountOutParams{
+				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(a)}, TokenOut: tokenOut, Limit: limit})
 			var amt uint256.Int
 			amt.SetUint64(uint64(a))
 			native, nerr := sim.CalcAmtOut(pool.CalcAmtOutParams{
@@ -47,8 +48,8 @@ func TestCalcAmtOutLimitBindsLikeLegacy(t *testing.T) {
 	var amt uint256.Int
 	amt.SetUint64(100_000_000)
 	tokenIn, tokenOut := p.Tokens[0].Address, p.Tokens[1].Address
-	_, lerr := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(100_000_000)}, TokenOut: tokenOut, Limit: pool.AsSwapLimitBig(limit)})
+	_, lerr := sim.CalcAmountOut(testutil.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(100_000_000)}, TokenOut: tokenOut, Limit: limit})
 	_, nerr := sim.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: amt}, TokenOut: tokenOut, Limit: limit})
 	require.Error(t, lerr)
@@ -76,7 +77,7 @@ func TestCalcAmtOutSequentialParity(t *testing.T) {
 		for i, s := range steps {
 			tokenIn, tokenOut := p.Tokens[s.dir].Address, p.Tokens[1-s.dir].Address
 			lIn := pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(s.amount)}
-			lRes, lErr := lSim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: lIn, TokenOut: tokenOut, Limit: pool.AsSwapLimitBig(lLimit)})
+			lRes, lErr := lSim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: lIn, TokenOut: tokenOut, Limit: lLimit})
 			nIn := pool.TokenAmt{Token: tokenIn, Amount: *uint256.NewInt(uint64(s.amount))}
 			nRes, nErr := nSim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: nIn, TokenOut: tokenOut, Limit: nLimit})
 			msg := fmt.Sprintf("%s step %d", name, i)
@@ -89,7 +90,7 @@ func TestCalcAmtOutSequentialParity(t *testing.T) {
 			require.Equal(t, lRes.TokenAmountOut.Token, nRes.TokenAmountOut.Token, msg+" out token")
 			require.Equal(t, lRes.RemainingTokenAmountIn == nil, nRes.RemainingTokenAmountIn == nil, msg+" remaining nil")
 			require.Equal(t, lRes.Gas, nRes.Gas, msg+" gas")
-			lSim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: lIn, TokenAmountOut: *lRes.TokenAmountOut, SwapInfo: lRes.SwapInfo, SwapLimitBig: pool.AsSwapLimitBig(lLimit)})
+			lSim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: lIn, TokenAmountOut: *lRes.TokenAmountOut, SwapInfo: lRes.SwapInfo, SwapLimit: lLimit})
 			nSim.UpdateState(pool.UpdateStateParams{TokenAmountIn: nIn, TokenAmountOut: *nRes.TokenAmountOut, SwapInfo: nRes.SwapInfo, SwapLimit: nLimit})
 			require.Equal(t, lSim.tokenReserves, nSim.tokenReserves, msg+" reserves")
 			require.Equal(t, dumpLimits(lSim), dumpLimits(nSim), msg+" limits")

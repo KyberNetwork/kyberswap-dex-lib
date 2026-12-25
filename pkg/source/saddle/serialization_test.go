@@ -1,7 +1,6 @@
 package saddle_test
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -29,10 +28,10 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	port, err := saddle.NewPoolSimulator(p)
 	require.NoError(t, err)
 	sim := testutil.LegacySim{IPoolSim: port}
-	in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1e18)}, TokenOut: "B"}
+	in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1e18)}, TokenOut: "B"}
 	res, err := sim.CalcAmountOut(in)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+	sim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 
 	sims := map[string]pool.IPoolSim{p.Address: port}
 	for range 2 {
@@ -42,10 +41,10 @@ func TestMsgpackRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 	}
 	for _, q := range [][2]string{{"A", "B"}, {"C", "LP"}, {"LP", "B"}} {
-		in := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: q[0], Amount: big.NewInt(1e17)}, TokenOut: q[1]}
+		in := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: q[0], Amount: big.NewInt(1e17)}, TokenOut: q[1]}
 		want, err := sim.CalcAmountOut(in)
 		require.NoError(t, err)
-		got, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: sims[p.Address]}, in.TokenAmountIn, in.TokenOut, nil)
+		got, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sims[p.Address]}, in.TokenAmountIn, in.TokenOut, nil)
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	}

@@ -31,7 +31,7 @@ func TestUpdateBalance(t *testing.T) {
 	times := 20
 	oneChunk := new(big.Int).Div(amountIn, big.NewInt(int64(times)))
 
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  tokenIn,
 			Amount: amountIn,
@@ -43,7 +43,7 @@ func TestUpdateBalance(t *testing.T) {
 
 	smallChunkAmountOut := new(big.Int)
 	for range times {
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  tokenIn,
 				Amount: oneChunk,
@@ -54,7 +54,7 @@ func TestUpdateBalance(t *testing.T) {
 
 		smallChunkAmountOut.Add(smallChunkAmountOut, res.TokenAmountOut.Amount)
 
-		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  tokenIn,
 				Amount: oneChunk,

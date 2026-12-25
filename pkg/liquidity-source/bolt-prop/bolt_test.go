@@ -58,8 +58,8 @@ func newSim(t *testing.T, ep entity.Pool, staleCheck bool) *PoolSimulator {
 	return sim
 }
 
-func calc(sim pool.IPoolSim, in, out string, amt *big.Int) (*pool.CalcAmountOutResult, error) {
-	return testutil.QuoteOut(sim, pool.CalcAmountOutParams{
+func calc(sim pool.IPoolSim, in, out string, amt *big.Int) (*testutil.CalcAmountOutResult, error) {
+	return testutil.QuoteOut(sim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 }
 
@@ -205,7 +205,7 @@ func TestUpdateBalanceAndClone(t *testing.T) {
 	in := big.NewInt(123991408363515550)
 	res, err := calc(sim, testWETH, testBUSD, in)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: in},
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: in},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 
 	assert.Equal(t, "24749999972", sim.GetReserves()[1].String())

@@ -76,8 +76,8 @@ func withNow(t *testing.T, now uint64) {
 	t.Cleanup(func() { nowFunc = prev })
 }
 
-func calc(sim *PoolSimulator, tokenIn string, amountIn string, tokenOut string) (*pool.CalcAmountOutResult, error) {
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+func calc(sim *PoolSimulator, tokenIn string, amountIn string, tokenOut string) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amountIn)},
 		TokenOut:      tokenOut,
 	})
@@ -329,7 +329,7 @@ func TestUpdateBalance(t *testing.T) {
 
 	res, err := calc(sim, usdc, "1000000", usdm)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -351,7 +351,7 @@ func TestUpdateBalance(t *testing.T) {
 func TestCloneState(t *testing.T) {
 	withNow(t, snapshotTimestamp)
 	sim := newSnapshotSim(t)
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: sim}, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: sim}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)},
 		TokenOut:      usdm,
 	}, nil)
@@ -359,7 +359,7 @@ func TestCloneState(t *testing.T) {
 	clone := sim.CloneState().(*PoolSimulator)
 	res, err := calc(clone, usdc, "1000000", usdm)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -432,7 +432,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	b.Cleanup(func() { nowFunc = prev })
 	sim, err := NewPoolSimulator(snapshotPool(b))
 	require.NoError(b, err)
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000_000)},
 		TokenOut:      usdm,
 	}
@@ -451,9 +451,9 @@ func BenchmarkUpdateBalance(b *testing.B) {
 	sim, err := NewPoolSimulator(snapshotPool(b))
 	require.NoError(b, err)
 	tokenIn := pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)}
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tokenIn, TokenOut: usdm})
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: tokenIn, TokenOut: usdm})
 	require.NoError(b, err)
-	params := pool.UpdateBalanceParams{TokenAmountIn: tokenIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo}
+	params := testutil.UpdateBalanceParams{TokenAmountIn: tokenIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo}
 	b.ReportAllocs()
 	for b.Loop() {
 		testutil.LegacySim{IPoolSim: sim.CloneState()}.UpdateBalance(params)

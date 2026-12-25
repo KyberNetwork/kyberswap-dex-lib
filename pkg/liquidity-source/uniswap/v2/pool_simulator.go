@@ -64,7 +64,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmtOut prices a swap with the tokens' transfer tax (tokentax.CalcAmountOut): the pair is
+// CalcAmtOut prices a swap with the tokens' transfer tax (tokentax.CalcAmtOut): the pair is
 // paid the input less its sell tax, and pays out the output the swapper gets before its buy tax.
 // The reserves move by those pair-side amounts, carried in SwapInfo.
 func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {

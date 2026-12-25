@@ -32,13 +32,13 @@ func TestFactoryAndSerialization(t *testing.T) {
 	}
 	sim, err := factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	q := pool.CalcAmountOutParams{
+	q := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(25)},
 		TokenOut:      p.Tokens[1].Address,
 	}
 	first, err := testutil.QuoteOut(sim, q)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: q.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee,
 	})
 	expected, err := testutil.QuoteOut(sim, q)

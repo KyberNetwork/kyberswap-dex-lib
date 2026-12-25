@@ -160,8 +160,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx+1), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			amountOut, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			amountOut, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  tc.tokenIn,
 						Amount: tc.amountIn,
@@ -201,8 +201,8 @@ func TestPoolSimulator_UnsyncedBalance(t *testing.T) {
 		require.NoError(t, err)
 		return sim
 	}
-	sell := func(sim *PoolSimulator, amountIn int64) (*pool.CalcAmountOutResult, error) {
-		return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	sell := func(sim *PoolSimulator, amountIn int64) (*testutil.CalcAmountOutResult, error) {
+		return sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(amountIn)},
 			TokenOut:      tokens[0],
 		})
@@ -252,7 +252,7 @@ func TestPoolSimulator_IncidentArbitrumGSPMislabelledDSP(t *testing.T) {
 	const buggyExtra = `{"i":"1000000000000000000","K":"80000000000000","B":"113265323","Q":"25106607",` +
 		`"B0":"69192665","Q0":"69173077","R":"2","mtFeeRate":"10000000000000","lpFeeRate":"0",` +
 		`"bB":"1140087013","qB":"1059817243"}`
-	buggyOut, err := newSim(buggyExtra).CalcAmountOut(pool.CalcAmountOutParams{
+	buggyOut, err := newSim(buggyExtra).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1455)},
 		TokenOut:      usdt,
 	})
@@ -263,7 +263,7 @@ func TestPoolSimulator_IncidentArbitrumGSPMislabelledDSP(t *testing.T) {
 	const fixedExtra = `{"i":"1000000000000000000","K":"80000000000000","B":"113265323","Q":"25106607",` +
 		`"B0":"69192665","Q0":"69173077","R":"2","mtFeeRate":"10000000000000","lpFeeRate":"0",` +
 		`"bB":"1140087013","qB":"1059817243","mfB":"1026821690","mfQ":"1034710636"}`
-	fixedOut, err := newSim(fixedExtra).CalcAmountOut(pool.CalcAmountOutParams{
+	fixedOut, err := newSim(fixedExtra).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1455)},
 		TokenOut:      usdt,
 	})

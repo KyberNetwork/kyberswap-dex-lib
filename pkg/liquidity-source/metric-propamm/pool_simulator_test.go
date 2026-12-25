@@ -1,7 +1,6 @@
 package metricpropamm
 
 import (
-	"context"
 	"math/big"
 	"os"
 	"sync"
@@ -48,12 +47,12 @@ func TestPoolSimulator(t *testing.T) {
 	}
 
 	testCases := []struct {
-		params            pool.CalcAmountOutParams
+		params            testutil.CalcAmountOutParams
 		expectedAmountOut string
 		expectedErr       error
 	}{
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  WETH,
 					Amount: bignumber.NewBig("10000000000000000"), // 0.01 WETH
@@ -64,7 +63,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  WETH,
 					Amount: bignumber.NewBig("100000000000000000"), // 0.1 WETH
@@ -75,7 +74,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  WETH,
 					Amount: bignumber.NewBig("1000000000000000000"), // 1 WETH
@@ -86,7 +85,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  WETH,
 					Amount: bignumber.NewBig("5000000000000000000"), // 5 WETH
@@ -97,7 +96,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  WETH,
 					Amount: bignumber.NewBig("10000000000000000000"), // 10 WETH
@@ -108,7 +107,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  USDC,
 					Amount: bignumber.NewBig("100000000"), // 100 USDC
@@ -119,7 +118,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  USDC,
 					Amount: bignumber.NewBig("500000000"), // 500 USDC
@@ -130,7 +129,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  USDC,
 					Amount: bignumber.NewBig("1000000000"), // 1000 USDC
@@ -141,7 +140,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  USDC,
 					Amount: bignumber.NewBig("5000000000"), // 5000 USDC
@@ -152,7 +151,7 @@ func TestPoolSimulator(t *testing.T) {
 			expectedErr:       nil,
 		},
 		{
-			params: pool.CalcAmountOutParams{
+			params: testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  WETH,
 					Amount: bignumber.NewBig("30000000000000000000"), // 30 WETH
@@ -200,7 +199,7 @@ func TestCloneState(t *testing.T) {
 		decimalsDiff:  12,
 	}
 
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  WETH,
 			Amount: bignumber.NewBig("1000000000000000000"), // 1 WETH
@@ -231,7 +230,7 @@ func TestGasPerExtension(t *testing.T) {
 			extra:         extra,
 			decimalsDiff:  12,
 		}
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("10000000000000000")},
 			TokenOut:      usdc,
 		})
@@ -265,7 +264,7 @@ func TestFactoryStaleCheck(t *testing.T) {
 	for _, staleCheck := range []bool{false, true} {
 		sim, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: ep, Opts: pool.FactoryOpts{StaleCheck: staleCheck}})
 		require.NoError(t, err)
-		_, err = pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("10000000000000000")}, usdc, nil)
+		_, err = testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("10000000000000000")}, usdc, nil)
 		if staleCheck {
 			assert.ErrorIs(t, err, ErrStalePoolData)
 		} else {
@@ -333,9 +332,9 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 			bidIn := pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("200000000000000000")}
 			askIn := pool.TokenAmount{Token: usdc, Amount: bignumber.NewBig("400000000")}
 
-			wantBid, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+			wantBid, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
 			require.NoError(t, err)
-			wantAsk, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
+			wantAsk, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
 			require.NoError(t, err)
 			origRes0, origRes1 := orig.Info.Reserves[0].ToBig(), orig.Info.Reserves[1].ToBig()
 
@@ -348,11 +347,11 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 						if step%2 == 1 {
 							in, outTok = askIn, weth
 						}
-						res, err := testutil.LegacySim{IPoolSim: c}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: outTok})
+						res, err := testutil.LegacySim{IPoolSim: c}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: outTok})
 						if !assert.NoError(t, err) {
 							return
 						}
-						testutil.LegacySim{IPoolSim: c}.UpdateBalance(pool.UpdateBalanceParams{
+						testutil.LegacySim{IPoolSim: c}.UpdateBalance(testutil.UpdateBalanceParams{
 							TokenAmountIn:  in,
 							TokenAmountOut: *res.TokenAmountOut,
 							Fee:            *res.Fee,
@@ -361,15 +360,15 @@ func TestCloneStateConcurrentIsolation(t *testing.T) {
 					}
 					// Sibling clone after updates must still quote cleanly.
 					sibling := c.CloneState()
-					_, err := testutil.QuoteOut(testutil.LegacySim{IPoolSim: sibling}, pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+					_, err := testutil.QuoteOut(testutil.LegacySim{IPoolSim: sibling}, testutil.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
 					assert.NoError(t, err)
 				})
 			}
 			wg.Wait()
 
-			gotBid, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
+			gotBid, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: bidIn, TokenOut: usdc})
 			require.NoError(t, err)
-			gotAsk, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
+			gotAsk, err := testutil.LegacySim{IPoolSim: orig}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: askIn, TokenOut: weth})
 			require.NoError(t, err)
 			require.Equal(t, wantBid.TokenAmountOut.Amount.String(), gotBid.TokenAmountOut.Amount.String())
 			require.Equal(t, wantAsk.TokenAmountOut.Amount.String(), gotAsk.TokenAmountOut.Amount.String())

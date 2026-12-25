@@ -84,7 +84,7 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	}, nil
 }
 
-// UpdateBalance applies the roll and the mint, as deposit() does on-chain.
+// UpdateState applies the roll and the mint, as deposit() does on-chain.
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok || info.NewPrice == nil || info.Shares == nil {
@@ -97,7 +97,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	s.Info.Reserves = Reserves(&s.Extra)
 }
 
-// CloneState is shallow: UpdateBalance replaces fields wholesale and never writes through pointers.
+// CloneState is shallow: UpdateState replaces fields wholesale and never writes through pointers.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned

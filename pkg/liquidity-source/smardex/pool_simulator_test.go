@@ -82,9 +82,9 @@ func TestCalcAmountOut(t *testing.T) {
 		Extra:    string(extraJson),
 	}
 	poolSimulator, _ := NewPoolSimulator(pool)
-	result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
+	result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 		return testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(
-			poolpkg.CalcAmountOutParams{
+			testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "token0",
 					Amount: amountInT0.ToBig(),
@@ -333,15 +333,15 @@ func TestUpdateBalance(t *testing.T) {
 		Token:  "token0",
 		Amount: amountInT0.ToBig(),
 	}
-	result, _ := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-		return testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	result, _ := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      "token1",
 			Limit:         nil,
 		})
 	})
 
-	testutil.LegacySim{IPoolSim: poolSimulator}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: poolSimulator}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *result.TokenAmountOut,
 		SwapInfo:       result.SwapInfo,
@@ -543,9 +543,9 @@ func newLiveSimulator(t *testing.T) *PoolSimulator {
 func liveSwap(t *testing.T, s *PoolSimulator, in, out, amount string) string {
 	t.Helper()
 	a, _ := new(big.Int).SetString(amount, 10)
-	r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: a}, TokenOut: out})
+	r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: a}, TokenOut: out})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: a},
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: a},
 		TokenAmountOut: *r.TokenAmountOut, SwapInfo: r.SwapInfo})
 	return r.TokenAmountOut.Amount.String()
 }

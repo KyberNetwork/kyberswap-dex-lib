@@ -21,7 +21,7 @@ func TestThogPropPoolSimulatorsMapRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	tokens := simFresh.GetTokens()
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: new(big.Int).Mul(big.NewInt(1_000), big.NewInt(1e6))},
 		TokenOut:      tokens[3],
 	}

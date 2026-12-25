@@ -443,10 +443,10 @@ func newPool(t *testing.T, raw string, edit func(*twocryptong.Extra)) *twocrypto
 	return sim
 }
 
-func quote(sim *twocryptong.PoolSimulator, in, out int, amount string) (*pool.CalcAmountOutResult, error) {
+func quote(sim *twocryptong.PoolSimulator, in, out int, amount string) (*testutil.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
 	tokens := sim.GetTokens()
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: a},
 		TokenOut:      tokens[out],
 	})
@@ -541,7 +541,7 @@ func TestPoolV3_RefusedWhereTheQuoteIsNotKnown(t *testing.T) {
 	t.Run("exact out", func(t *testing.T) {
 		sim := newPool(t, poolV3tBTCFresh, nil)
 		tokens := sim.GetTokens()
-		_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(2696287756601877)},
 			TokenIn:        tokens[0],
 		})
@@ -576,7 +576,7 @@ func TestPoolV3_StateAfterTradeIsRefused(t *testing.T) {
 	traded := sim.CloneState().(*twocryptong.PoolSimulator)
 	tokens := sim.GetTokens()
 	in, _ := new(big.Int).SetString("212030264242577757258", 10)
-	traded.UpdateBalance(pool.UpdateBalanceParams{
+	traded.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokens[0], Amount: in},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -679,11 +679,11 @@ func TestPoolV3_OldStateQuotesDoNotPanic(t *testing.T) {
 				amount := func(i int) *big.Int { return new(big.Int).Div(reserves[i].ToBig(), big.NewInt(tc.divisor)) }
 
 				require.NotPanics(t, func() {
-					_, _ = sim.CalcAmountOut(pool.CalcAmountOutParams{
+					_, _ = sim.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: tokens[d[0]], Amount: amount(d[0])},
 						TokenOut:      tokens[d[1]],
 					})
-					_, _ = sim.CalcAmountIn(pool.CalcAmountInParams{
+					_, _ = sim.CalcAmountIn(testutil.CalcAmountInParams{
 						TokenAmountOut: pool.TokenAmount{Token: tokens[d[1]], Amount: amount(d[1])},
 						TokenIn:        tokens[d[0]],
 					})

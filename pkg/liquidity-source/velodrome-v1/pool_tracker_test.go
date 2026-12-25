@@ -112,7 +112,7 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 		if tokenIn == 0 {
 			amount = big.NewInt(1_000_000_000) // 1000 USD+: the curve is so skewed that less gives a zero amount out
 		}
-		_, err = sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		_, err = sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: p.Tokens[tokenIn].Address, Amount: amount},
 			TokenOut:      p.Tokens[1-tokenIn].Address,
 		})

@@ -9,17 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -254,7 +252,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testCases := []struct {
 		name              string
 		poolSimulator     *PoolSimulator
-		param             poolpkg.CalcAmountOutParams
+		param             testutil.CalcAmountOutParams
 		expectedAmountOut *big.Int
 		expectedError     error
 	}{
@@ -290,7 +288,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				Token0Decimals: 18,
 				Token1Decimals: 18,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("1000000000000000000"), // 1 wstETH
 					Token:  "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
@@ -335,7 +333,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				Token0Decimals: 18,
 				Token1Decimals: 18,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("500000000000000000"), // 0.5 wstETH
 					Token:  "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
@@ -379,7 +377,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				Token0Decimals: 18,
 				Token1Decimals: 18,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("800000000000000000"), // 0.8 ETH
 					Token:  "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
@@ -424,7 +422,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				Token0Decimals: 18,
 				Token1Decimals: 18,
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("30000000000000000000"), // Exceeds reserve
 					Token:  "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
@@ -465,7 +463,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	testCases := []struct {
 		name             string
 		poolSimulator    *PoolSimulator
-		param            poolpkg.CalcAmountInParams
+		param            testutil.CalcAmountInParams
 		expectedAmountIn *big.Int
 		expectedError    error
 	}{
@@ -501,7 +499,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				Token0Decimals: 18,
 				Token1Decimals: 18,
 			},
-			param: poolpkg.CalcAmountInParams{
+			param: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("1179917402128000000"),
 					Token:  "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
@@ -543,7 +541,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				Token0Decimals: 18,
 				Token1Decimals: 18,
 			},
-			param: poolpkg.CalcAmountInParams{
+			param: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("589961060629000000"),
 					Token:  "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
@@ -585,7 +583,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				Token0Decimals: 18,
 				Token1Decimals: 18,
 			},
-			param: poolpkg.CalcAmountInParams{
+			param: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("677868867152000000"),
 					Token:  "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
@@ -627,7 +625,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 				Token0Decimals: 18,
 				Token1Decimals: 18,
 			},
-			param: poolpkg.CalcAmountInParams{
+			param: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("8792764353113223"), // exceeds reserve0 (= reserve0 + 1)
 					Token:  "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
@@ -1112,7 +1110,7 @@ func TestCloneState(t *testing.T) {
 	p, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, poolpkg.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "0x4c9edd5852cd905f086c759e8383e09bff1e68b3",
 			Amount: new(big.Int).Mul(big.NewInt(1000), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)),
@@ -1157,9 +1155,9 @@ func newSplitRoutingPool() *PoolSimulator {
 func swapAndUpdate(t *testing.T, p *PoolSimulator, tokenIn, tokenOut, amount string) *big.Int {
 	t.Helper()
 	in := poolpkg.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(amount)}
-	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokenOut})
+	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokenOut})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: p}.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+	testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 	return res.TokenAmountOut.Amount
 }
 
@@ -1318,7 +1316,7 @@ func TestChainState_WeiExactVsChain(t *testing.T) {
 				}
 				amt, ok := new(big.Int).SetString(st.inWei, 10)
 				require.True(t, ok)
-				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: poolpkg.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut})
 				if st.chainRevert {
 					require.Error(t, err, "step %d must revert like the chain", i+1)
@@ -1326,7 +1324,7 @@ func TestChainState_WeiExactVsChain(t *testing.T) {
 				}
 				require.NoError(t, err, "step %d", i+1)
 				require.Equal(t, st.chainOut, res.TokenAmountOut.Amount.String(), "step %d wei-exact", i+1)
-				testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  poolpkg.TokenAmount{Token: tIn, Amount: amt},
 					TokenAmountOut: *res.TokenAmountOut,
 					SwapInfo:       res.SwapInfo,
@@ -1338,7 +1336,7 @@ func TestChainState_WeiExactVsChain(t *testing.T) {
 					tIn, tOut = sim.Info.Tokens[0], sim.Info.Tokens[1]
 				}
 				amt, _ := new(big.Int).SetString(sc.maxOkWei, 10)
-				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: poolpkg.TokenAmount{Token: tIn, Amount: amt}, TokenOut: tOut})
 				require.NoError(t, err, "boundary maxOk")
 				require.Equal(t, sc.maxOkOut, res.TokenAmountOut.Amount.String(), "boundary maxOk wei-exact")
@@ -1377,7 +1375,7 @@ func TestNewModuleUnrewrittenDecimals_Reverts11026(t *testing.T) {
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 	require.False(t, sim.ChainState.OldModule, "simulator must trust the persisted probe flag")
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: sim.Info.Tokens[1], Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      sim.Info.Tokens[0]})
 	require.ErrorIs(t, err, ErrTokenDecimalsOutOfRange)
@@ -1431,14 +1429,14 @@ func newArbWstEthWethSim(t *testing.T) *PoolSimulator {
 
 // quoteAndApply runs CalcAmountOut then UpdateBalance, mirroring one use of the pool in a route.
 func quoteAndApply(s *PoolSimulator, tokenIn string, amountIn *big.Int) (*big.Int, error) {
-	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      lo.Ternary(tokenIn == s.Info.Tokens[0], s.Info.Tokens[1], s.Info.Tokens[0]),
 	})
 	if err != nil {
 		return nil, err
 	}
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -1548,13 +1546,13 @@ func TestDebtOffReuse_NoPanicPinnedOutputs(t *testing.T) {
 			if !dir {
 				in, out = out, in
 			}
-			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: amts[i]},
 				TokenOut:      out,
 			})
 			require.NoError(t, err, "step %d", i)
 			require.Equal(t, tc.want[i], res.TokenAmountOut.Amount.String(), "step %d", i)
-			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  poolpkg.TokenAmount{Token: in, Amount: amts[i]},
 				TokenAmountOut: poolpkg.TokenAmount{Token: out, Amount: res.TokenAmountOut.Amount},
 				SwapInfo:       res.SwapInfo,
@@ -1562,7 +1560,7 @@ func TestDebtOffReuse_NoPanicPinnedOutputs(t *testing.T) {
 		}
 		// a further quote on the evolved state must return a result or an error, never panic
 		require.NotPanics(t, func() {
-			_, _ = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			_, _ = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: ep.Tokens[0].Address, Amount: big.NewInt(1e15)},
 				TokenOut:      ep.Tokens[1].Address,
 			})
@@ -1598,9 +1596,9 @@ func applyReuseSeq(t *testing.T, s *PoolSimulator, swaps []reuseSwap) {
 			out = s.Info.Tokens[0]
 		}
 		in := poolpkg.TokenAmount{Token: sw.tok, Amount: sw.amt}
-		r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out})
+		r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: out})
 		require.NoError(t, err)
-		testutil.LegacySim{IPoolSim: s}.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *r.TokenAmountOut, SwapInfo: r.SwapInfo})
+		testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *r.TokenAmountOut, SwapInfo: r.SwapInfo})
 	}
 }
 
@@ -1648,33 +1646,33 @@ func TestCalcAmountIn_UpdateBalance_LegacyContinuation(t *testing.T) {
 	outAmt := bignumber.NewBig("1000000000000000000")
 
 	withCS := fixtureSim(t)
-	resIn, err := testutil.LegacySim{IPoolSim: withCS}.CalcAmountIn(poolpkg.CalcAmountInParams{
+	resIn, err := testutil.LegacySim{IPoolSim: withCS}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{Token: withCS.Info.Tokens[1], Amount: outAmt},
 		TokenIn:        withCS.Info.Tokens[0]})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: withCS}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: withCS}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  *resIn.TokenAmountIn,
 		TokenAmountOut: poolpkg.TokenAmount{Token: withCS.Info.Tokens[1], Amount: outAmt},
 		SwapInfo:       resIn.SwapInfo,
 	})
 	require.Nil(t, withCS.ChainState, "stale ChainState must be cleared after a legacy (exact-out) update")
-	gotNew, err := testutil.LegacySim{IPoolSim: withCS}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	gotNew, err := testutil.LegacySim{IPoolSim: withCS}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: withCS.Info.Tokens[0], Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      withCS.Info.Tokens[1]})
 	require.NoError(t, err)
 
 	legacy := fixtureSim(t)
 	legacy.ChainState = nil
-	resInL, err := testutil.LegacySim{IPoolSim: legacy}.CalcAmountIn(poolpkg.CalcAmountInParams{
+	resInL, err := testutil.LegacySim{IPoolSim: legacy}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{Token: legacy.Info.Tokens[1], Amount: outAmt},
 		TokenIn:        legacy.Info.Tokens[0]})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: legacy}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: legacy}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  *resInL.TokenAmountIn,
 		TokenAmountOut: poolpkg.TokenAmount{Token: legacy.Info.Tokens[1], Amount: outAmt},
 		SwapInfo:       resInL.SwapInfo,
 	})
-	gotLegacy, err := testutil.LegacySim{IPoolSim: legacy}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	gotLegacy, err := testutil.LegacySim{IPoolSim: legacy}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: legacy.Info.Tokens[0], Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      legacy.Info.Tokens[1]})
 	require.NoError(t, err)
@@ -1689,7 +1687,7 @@ func TestDeriveReserves_FailClosed(t *testing.T) {
 	tIn, tOut := sim.Info.Tokens[1], sim.Info.Tokens[0]
 	one := big.NewInt(1e18)
 
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tIn, Amount: one}, TokenOut: tOut})
 	require.NoError(t, err)
 
@@ -1701,17 +1699,17 @@ func TestDeriveReserves_FailClosed(t *testing.T) {
 	bad.NewChainState.RawBorrow0 = new(uint256.Int)
 	bad.NewChainState.RawBorrow1 = new(uint256.Int)
 	res.SwapInfo = bad
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolpkg.TokenAmount{Token: tIn, Amount: one},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
 	})
 	require.Error(t, sim.deriveErr)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: tIn, Amount: one}, TokenOut: tOut})
 	require.ErrorIs(t, err, sim.deriveErr, "later exact-in quotes must fail closed")
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(poolpkg.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{Token: tOut, Amount: one}, TokenIn: tIn})
 	require.ErrorIs(t, err, sim.deriveErr, "later exact-out quotes must fail closed")
 }
@@ -1747,7 +1745,7 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 			in, out := p.Info.Tokens[i%2], p.Info.Tokens[1-i%2]
 			amt := new(big.Int).Rand(rng, new(big.Int).Lsh(big.NewInt(1), uint(40+rng.Intn(18))))
 			tin := poolpkg.TokenAmount{Token: in, Amount: amt}
-			res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
+			res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 			if err != nil {
 				_, _ = fmt.Fprintln(h, "err", err)
 				continue
@@ -1756,12 +1754,12 @@ func TestCalcAmountOutEquivalence(t *testing.T) {
 			fee := new(big.Int).Div(new(big.Int).Mul(amt, p.SwapFee.ToBig()), big.NewInt(1e6))
 			_, _ = fmt.Fprintln(h, res.TokenAmountOut.Amount, fee, res.Gas, res.SwapInfo)
 			if i%3 == 0 {
-				testutil.LegacySim{IPoolSim: p}.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: tin, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+				testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: tin, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 			}
 			// a quote must not touch the state: a clone taken now must still match after a later quote
 			c := p.CloneState().(*PoolSimulator)
 			snap := fmt.Sprint(c.CollateralReserves, c.DebtReserves, c.DexLimits)
-			_, _ = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
+			_, _ = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: tin, TokenOut: out})
 			require.Equal(t, snap, fmt.Sprint(p.CollateralReserves, p.DebtReserves, p.DexLimits))
 		}
 		_, _ = fmt.Fprintln(h, before, p.CollateralReserves, p.DebtReserves, p.DexLimits, testutil.LegacySim{IPoolSim: p}.GetReserves())
@@ -1779,7 +1777,7 @@ func TestCalcAmountOutResultOneBackingAllocation(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(chainFixturePool), &ep))
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
-	param := poolpkg.CalcAmountOutParams{
+	param := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: sim.Info.Tokens[1], Amount: big.NewInt(1_000_000_000_000_000_000)},
 		TokenOut:      sim.Info.Tokens[0],
 	}

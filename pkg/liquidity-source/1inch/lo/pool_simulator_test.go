@@ -17,6 +17,7 @@ import (
 	helper1inch "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/1inch/lo/helper"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
@@ -50,7 +51,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 		name    string
 		fields  fields
 		args    args
-		want    *pool.CalcAmountOutResult
+		want    *testutil.CalcAmountOutResult
 		wantErr error
 	}{
 		{
@@ -103,7 +104,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 					Limit:    nil,
 				},
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:     "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount:    uint256.NewInt(10000).ToBig(),
@@ -174,7 +175,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 					Limit:    nil,
 				},
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:     "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount:    amountOut.ToBig(),
@@ -560,7 +561,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					TokenAmountOut: *res.TokenAmountOut,
 					Fee:            *res.Fee,
 					SwapInfo:       res.SwapInfo,
-					SwapLimitBig:   limit,
+					SwapLimit:      limit,
 				})
 			})
 		}
@@ -707,7 +708,7 @@ func TestPoolSimulator_Inventory(t *testing.T) {
 					TokenAmountOut: *res.TokenAmountOut,
 					Fee:            *res.Fee,
 					SwapInfo:       res.SwapInfo,
-					SwapLimitBig:   limit,
+					SwapLimit:      limit,
 				})
 			})
 		}

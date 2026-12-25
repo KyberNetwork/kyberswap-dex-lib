@@ -247,7 +247,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 
 // consumeLiquidityRemaining mirrors the on-chain decrement (remaining -= amountOut) copy-on-write:
 // it returns the new counter value without mutating the input. The saturating guard only protects
-// against uint256 wrap when UpdateBalance is fed amounts that were never quoted (a CalcAmountOut-
+// against uint256 wrap when UpdateState is fed amounts that were never quoted (a CalcAmtOut-
 // derived output always passed the Gt check against this same counter).
 func consumeLiquidityRemaining(remaining, output *uint256.Int) *uint256.Int {
 	if remaining == nil {

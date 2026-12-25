@@ -103,7 +103,7 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}, nil
 }
 
-// CalcAmountIn quotes the minimum input for a requested output. The on-chain
+// CalcAmtIn quotes the minimum input for a requested output. The on-chain
 // pair.swap call still executes as exact-input with that input sent to the pair.
 func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	i, j, err := s.tokenIndices(params.TokenIn, params.TokenAmountOut.Token)

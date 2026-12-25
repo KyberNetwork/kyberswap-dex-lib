@@ -5,16 +5,14 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func bp(s string) *big.Int {
@@ -110,11 +108,11 @@ func TestOracle_SameBlockSnapshotFirstSwapIntegration(t *testing.T) {
 	cs.OracleLastPrice = sim.CenterPrice.Clone()
 	cs.OracleCenterPrice = sim.CenterPrice.Clone()
 	one := big.NewInt(1e18)
-	param := pool.CalcAmountOutParams{
+	param := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: one}, TokenOut: sim.Info.Tokens[0]}
 	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(param)
 	require.NoError(t, err, "first swap runs in a later block: gated against lastPrice ~ center")
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: param.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 
 	sim.ChainState.OracleOlderPrice = up("1000000000000000000000000000000")
@@ -155,7 +153,7 @@ func TestOracle_Integration_StoredPriceGate(t *testing.T) {
 		s.ChainState.OracleLastSwapTime = s.ChainState.Timestamp - 100 // new block -> lastPrice gate
 	}
 	quote := func(s *PoolSimulator) error {
-		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: s.Info.Tokens[1], Amount: one}, TokenOut: s.Info.Tokens[0]})
 		return err
 	}

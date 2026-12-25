@@ -11,7 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-// PoolSimulator implements pool.IPoolSimulator for the gOHM (OlympusDAO staking) protocol.
+// PoolSimulator implements pool.IPoolSim for the gOHM (OlympusDAO staking) protocol.
 // It supports six swap directions between OHM, sOHM, and gOHM using index-based pricing.
 //
 // Pricing:
@@ -19,7 +19,7 @@ import (
 //   - OHM/sOHM -> gOHM: balanceTo(amount, index) = amount * 1e18 / index
 //   - gOHM -> OHM/sOHM: balanceFrom(amount, index) = amount * index / 1e18
 //
-// Binding constraints (enforced per CalcAmountOut):
+// Binding constraints (enforced per CalcAmtOut):
 //   - OHM->sOHM:  amountIn  <= SOHMReserve (staking must hold enough sOHM to transfer out 1:1)
 //   - sOHM->OHM:  amountIn  <= OHMReserve  (on-chain require(amount_ <= OHM.balanceOf(this)))
 //   - gOHM->OHM:  balanceFrom(amountIn) <= OHMReserve
@@ -42,7 +42,7 @@ type PoolSimulator struct {
 
 	// ohmReserve is OHM.balanceOf(staking); sohmReserve is sOHM.balanceOf(staking).
 	// Both are fetched by the tracker each refresh cycle and used to enforce
-	// binding liquidity caps in CalcAmountOut.
+	// binding liquidity caps in CalcAmtOut.
 	ohmReserve  *uint256.Int
 	sohmReserve *uint256.Int
 }

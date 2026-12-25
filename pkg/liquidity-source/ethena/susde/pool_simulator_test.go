@@ -4,14 +4,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
@@ -22,7 +21,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		totalSupply *uint256.Int
 	}
 	type expected struct {
-		calcAmountOutResult pool.CalcAmountOutResult
+		calcAmountOutResult testutil.CalcAmountOutResult
 		totalAssets         *uint256.Int
 		totalSupply         *uint256.Int
 		error               error
@@ -30,7 +29,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	tests := []struct {
 		name     string
 		fields   fields
-		params   []pool.CalcAmountOutParams
+		params   []testutil.CalcAmountOutParams
 		expected []expected
 	}{
 		{
@@ -45,7 +44,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalAssets: uint256.MustFromDecimal("2006133174155182059108575912"),
 				totalSupply: uint256.MustFromDecimal("1796588169625826666184796333"),
 			},
-			params: []pool.CalcAmountOutParams{
+			params: []testutil.CalcAmountOutParams{
 				{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0x4c9edd5852cd905f086c759e8383e09bff1e68b3",
@@ -70,7 +69,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			},
 			expected: []expected{
 				{
-					calcAmountOutResult: pool.CalcAmountOutResult{
+					calcAmountOutResult: testutil.CalcAmountOutResult{
 						TokenAmountOut: &pool.TokenAmount{
 							Token:  "0x9d39a5de30e57443bff2a8307a4256c8797a3497",
 							Amount: bignumber.NewBig10("89554780947301842139"),
@@ -81,7 +80,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 					error:       nil,
 				},
 				{
-					calcAmountOutResult: pool.CalcAmountOutResult{
+					calcAmountOutResult: testutil.CalcAmountOutResult{
 						TokenAmountOut: &pool.TokenAmount{
 							Token:  "0x9d39a5de30e57443bff2a8307a4256c8797a3497",
 							Amount: bignumber.NewBig10("89554780947301842139"),
@@ -92,7 +91,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 					error:       nil,
 				},
 				{
-					calcAmountOutResult: pool.CalcAmountOutResult{
+					calcAmountOutResult: testutil.CalcAmountOutResult{
 						TokenAmountOut: &pool.TokenAmount{
 							Token:  "0x9d39a5de30e57443bff2a8307a4256c8797a3497",
 							Amount: bignumber.NewBig10("89554780947301842139"),
@@ -124,7 +123,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				require.Equal(t, tt.expected[i].totalAssets, s.totalAssets)
 				require.Equal(t, tt.expected[i].totalSupply, s.totalSupply)
 
-				testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  param.TokenAmountIn,
 					TokenAmountOut: *got.TokenAmountOut,
 				})

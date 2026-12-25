@@ -67,7 +67,7 @@ func TestLiveBase(t *testing.T) {
 				Params: []any{common.HexToAddress(baseConfig.Vault), amountIn}}, []any{&lensOut}).Call()
 		require.NoError(t, err)
 
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: amountIn},
 			TokenOut:      p.Tokens[1].Address,
 		})

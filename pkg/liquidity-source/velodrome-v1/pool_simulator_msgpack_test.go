@@ -1,12 +1,8 @@
 package velodromev1_test
 
 import (
-	"context"
 	"math/big"
 	"testing"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
@@ -15,13 +11,15 @@ import (
 	velodromev1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v1"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The router receives simulators through pkg/msgpack (unexported fields), so the pair balances must survive the trip:
 // a decoded simulator has to quote, reject and update like the original, with and without balances.
 func TestMsgpackRoundTrip(t *testing.T) {
 	const a, b = "0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000b2"
-	newSim := func(t *testing.T, balance0, balance1 *big.Int) pool.IPoolSimulator {
+	newSim := func(t *testing.T, balance0, balance1 *big.Int) testutil.LegacyPoolSim {
 		poolExtra := velodromev1.PoolExtra{Fee: 5}
 		if balance0 != nil {
 			poolExtra.Balance0, poolExtra.Balance1 = big256.FromBig(balance0), big256.FromBig(balance1)
@@ -40,10 +38,10 @@ func TestMsgpackRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		return testutil.LegacySim{IPoolSim: sim}
 	}
-	quote := func(sim pool.IPoolSimulator, in, out string, amount int64) (*pool.CalcAmountOutResult, error) {
-		return pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, out, nil)
+	quote := func(sim testutil.LegacyPoolSim, in, out string, amount int64) (*testutil.CalcAmountOutResult, error) {
+		return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, out, nil)
 	}
-	roundTrip := func(t *testing.T, sim pool.IPoolSimulator) pool.IPoolSimulator {
+	roundTrip := func(t *testing.T, sim testutil.LegacyPoolSim) testutil.LegacyPoolSim {
 		enc, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"p": sim.(testutil.LegacySim).IPoolSim})
 		require.NoError(t, err)
 		dec, err := msgpack.DecodePoolSimsMap(enc)
@@ -56,7 +54,7 @@ func TestMsgpackRoundTrip(t *testing.T) {
 		sim := newSim(t, big.NewInt(1_000_000_500_000), big.NewInt(3_000_000_000_000))
 		res, err := quote(sim, a, b, 1_000_000_000)
 		require.NoError(t, err)
-		sim.UpdateBalance(pool.UpdateBalanceParams{
+		sim.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: a, Amount: big.NewInt(1_000_000_000)},
 			TokenAmountOut: *res.TokenAmountOut,
 			Fee:            *res.Fee,

@@ -137,7 +137,7 @@ func TestSimulatorAddsRecallGas(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	gas := func(in int64) int64 {
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(in)}, TokenOut: wmon,
 		})
 		require.NoError(t, err)

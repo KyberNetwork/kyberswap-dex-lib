@@ -9,8 +9,6 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -22,6 +20,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // testdata/base-fork-lever.json.gz is the calm fixture's two pools after three sales, so that the leverage route wins
@@ -316,7 +315,7 @@ func checkSweeps(t *testing.T, fx *forkFixture, sims []map[string]*PoolSimulator
 			c, err := newCurve(quotingLadder(ladders[r]))
 			require.NoError(t, err)
 			for i, a := range sizes {
-				res, err := testutil.LegacySim{IPoolSim: sims[r][sw.Pool]}.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := testutil.LegacySim{IPoolSim: sims[r][sw.Pool]}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: sw.TokenIn, Amount: a}, TokenOut: sw.TokenOut})
 				switch {
 				case paid[i] == 0:

@@ -6,7 +6,7 @@ import (
 
 	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestUnsupportedFeesAndControllers(t *testing.T) {
@@ -21,7 +21,7 @@ func TestUnsupportedFeesAndControllers(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := tc.simulator.CalcAmountOut(pool.CalcAmountOutParams{})
+			_, err := tc.simulator.CalcAmountOut(testutil.CalcAmountOutParams{})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}

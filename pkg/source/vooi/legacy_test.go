@@ -1,16 +1,15 @@
 package vooi
 
 import (
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // big.Int forms of the native methods, so the tests keep their expected values.
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateBalance(params testutil.UpdateBalanceParams) {
 	testutil.LegacySim{IPoolSim: s}.UpdateBalance(params)
 }

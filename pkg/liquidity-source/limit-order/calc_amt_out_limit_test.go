@@ -13,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // A maker's balance in the limit caps what that maker fills. Native CalcAmtOut must match the legacy
@@ -46,7 +47,7 @@ func TestPool_CalcAmtOut_BindingMakerBalance(t *testing.T) {
 	require.NoError(t, err)
 
 	amountIn := uint256.NewInt(3_000_000_000)
-	quote := func(makerBalance *big.Int) (*pool.CalcAmtOutResult, *pool.CalcAmountOutResult) {
+	quote := func(makerBalance *big.Int) (*pool.CalcAmtOutResult, *testutil.CalcAmountOutResult) {
 		t.Helper()
 		limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(map[string]*big.Int{
 			NewMakerAndAsset(maker, "B"): makerBalance,

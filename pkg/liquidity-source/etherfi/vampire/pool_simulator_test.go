@@ -4,16 +4,14 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/common"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator(t *testing.T) {
@@ -27,8 +25,8 @@ func TestPoolSimulator(t *testing.T) {
 	simulator, err := NewPoolSimulator(entity)
 	assert.NoError(t, err)
 
-	calc := func(out string) (*pool.CalcAmountOutResult, error) {
-		return testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(pool.CalcAmountOutParams{
+	calc := func(out string) (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: common.STETH, Amount: big.NewInt(1000000000000000000)},
 			TokenOut:      out,
 		})
@@ -49,7 +47,7 @@ func TestPoolSimulator(t *testing.T) {
 	// The guard must still let wstETH in: 1 wstETH unwraps to more than 1 stETH, so it yields more.
 	for out, stETHOut := range map[string]*big.Int{common.EETH: eeth.TokenAmountOut.Amount,
 		common.WEETH: weeth.TokenAmountOut.Amount} {
-		res, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: common.WSTETH, Amount: big.NewInt(1e18)}, TokenOut: out})
 		assert.NoError(t, err)
 		assert.Equal(t, out, res.TokenAmountOut.Token)
@@ -61,7 +59,7 @@ func TestPoolSimulator(t *testing.T) {
 		_, err = calc(out)
 		assert.ErrorIs(t, err, ErrInvalidTokenPair)
 	}
-	_, err = testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: common.EETH, Amount: big.NewInt(1e18)}, TokenOut: common.WEETH})
 	assert.ErrorIs(t, err, ErrInvalidTokenPair)
 

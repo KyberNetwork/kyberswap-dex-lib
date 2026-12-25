@@ -371,8 +371,8 @@ func TestPool_CalcAmountOut(t *testing.T) {
 			poolSim, _ := NewPoolSimulator(tc.entityPool)
 			cloned := poolSim.CloneState()
 
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 				})
@@ -387,7 +387,7 @@ func TestPool_CalcAmountOut(t *testing.T) {
 				assert.Equal(t, tc.expectedFee.Amount.String(), fee.Dec())
 				assert.Equal(t, tc.expectedGas, result.Gas)
 				go cloned.CloneState() // data race check
-				testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: poolSim}.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  tc.tokenAmountIn,
 					TokenAmountOut: *result.TokenAmountOut,
 					SwapInfo:       result.SwapInfo,
@@ -395,7 +395,7 @@ func TestPool_CalcAmountOut(t *testing.T) {
 			}
 
 			clonedResult, err := testutil.LegacySim{IPoolSim: cloned}.CalcAmountOut(
-				pool.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
+				testutil.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
 			assert.Equal(t, tc.expectedErr, err)
 
 			if err == nil {
@@ -504,7 +504,7 @@ func TestPool_UpdateBalance(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			poolSim, _ := NewPoolSimulator(tc.entityPool)
-			params := pool.UpdateBalanceParams{
+			params := testutil.UpdateBalanceParams{
 				TokenAmountIn:  tc.tokenAmountIn,
 				TokenAmountOut: tc.tokenAmountOut,
 				Fee: pool.TokenAmount{

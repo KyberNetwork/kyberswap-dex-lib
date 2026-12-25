@@ -334,7 +334,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			// If token in is underlying we must use the converted shares amount for the balance update
 			convertedAmount, err := p.buffers[indexIn].ConvertToShares(amountIn, false)
 			if err != nil {
-				logger.Warnf("[%s] failed to UpdateBalance for pool %s", p.GetExchange(), p.Info.Address)
+				logger.Warnf("[%s] failed to UpdateState for pool %s", p.GetExchange(), p.Info.Address)
 				return
 			}
 			amountIn = convertedAmount
@@ -349,7 +349,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			// If token out is underlying we must use the shares redeemed for it for the balance update
 			convertedAmount, err := p.buffers[indexOut].ConvertToAssets(amountOut, true)
 			if err != nil {
-				logger.Warnf("[%s] failed to UpdateBalance for pool %s", p.GetExchange(), p.Info.Address)
+				logger.Warnf("[%s] failed to UpdateState for pool %s", p.GetExchange(), p.Info.Address)
 				return
 			}
 			amountOut = convertedAmount
@@ -363,7 +363,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	amountGivenRaw := *reserveIn
 	_, err := p.vault.UpdateLiveBalance(indexIn, &amountGivenRaw, shared.RoundDown)
 	if err != nil {
-		logger.Warnf("[%s] failed to UpdateBalance for pool %s", p.GetExchange(), p.Info.Address)
+		logger.Warnf("[%s] failed to UpdateState for pool %s", p.GetExchange(), p.Info.Address)
 		return
 	}
 
@@ -374,7 +374,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	amountGivenRaw = *reserveOut
 	_, err = p.vault.UpdateLiveBalance(indexOut, &amountGivenRaw, shared.RoundDown)
 	if err != nil {
-		logger.Warnf("[%s] failed to UpdateBalance for pool %s", p.GetExchange(), p.Info.Address)
+		logger.Warnf("[%s] failed to UpdateState for pool %s", p.GetExchange(), p.Info.Address)
 		return
 	}
 }

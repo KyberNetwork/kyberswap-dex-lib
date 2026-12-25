@@ -78,7 +78,7 @@ func TestCalcAmountOut(t *testing.T) {
 
 	t.Run("1. should return OK for token0 to token1 swap", func(t *testing.T) {
 		cloned := sim.CloneState()
-		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 			return testutil.CalcAmountOutNative(cloned, poolpkg.TokenAmount{
 				Token:  _token0,
 				Amount: _amount0In,
@@ -198,7 +198,7 @@ func TestUpdateBalance(t *testing.T) {
 		Amount: _amount0In,
 	}
 
-	result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
+	result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 		return testutil.CalcAmountOutNative(poolSimulator, tokenAmountIn, _token1, limit)
 	})
 

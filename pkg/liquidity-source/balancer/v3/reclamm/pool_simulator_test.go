@@ -58,7 +58,7 @@ func TestCalcAmountOutInRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(poolSimInRange, pool.TokenAmount{
 					Token:  strings.ToLower(entityPoolInRange.Tokens[tc.tokenInIdx].Address),
 					Amount: tc.amountIn,
@@ -101,7 +101,7 @@ func TestCalcAmountOutOutOfRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(poolSimOutOfRange, pool.TokenAmount{
 					Token:  strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address),
 					Amount: tc.amountIn,
@@ -144,8 +144,8 @@ func TestCalcAmountInInRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return testutil.CalcAmountInNative(poolSimInRange, pool.CalcAmountInParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return testutil.CalcAmountInNative(poolSimInRange, testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
 						Token:  strings.ToLower(entityPoolInRange.Tokens[tc.tokenOutIdx].Address),
 						Amount: tc.amountOut,
@@ -190,8 +190,8 @@ func TestCalcAmountInOutOfRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return testutil.CalcAmountInNative(poolSimOutOfRange, pool.CalcAmountInParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return testutil.CalcAmountInNative(poolSimOutOfRange, testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
 						Token:  strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address),
 						Amount: tc.amountOut,

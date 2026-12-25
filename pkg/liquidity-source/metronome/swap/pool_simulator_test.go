@@ -4,8 +4,6 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -81,7 +80,7 @@ func newTestPoolSimulator(t *testing.T) *PoolSimulator {
 func TestCalcAmountOut_MatchesRealSwap(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: msETH, Amount: fixtureAmountIn.ToBig()},
 		TokenOut:      msUSD,
 	})
@@ -94,7 +93,7 @@ func TestCalcAmountOut_MatchesRealSwap(t *testing.T) {
 
 func TestCalcAmountOut_SameToken(t *testing.T) {
 	sim := newTestPoolSimulator(t)
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: msETH, Amount: big.NewInt(1)},
 		TokenOut:      msETH,
 	})
@@ -103,7 +102,7 @@ func TestCalcAmountOut_SameToken(t *testing.T) {
 
 func TestCalcAmountOut_UnknownToken(t *testing.T) {
 	sim := newTestPoolSimulator(t)
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x000000000000000000000000000000deadbeef", Amount: big.NewInt(1)},
 		TokenOut:      msUSD,
 	})
@@ -113,7 +112,7 @@ func TestCalcAmountOut_UnknownToken(t *testing.T) {
 func TestCalcAmountOut_SwapInactive(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 	sim.Extra.SwapActive = false
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: msETH, Amount: fixtureAmountIn.ToBig()},
 		TokenOut:      msUSD,
 	})
@@ -122,7 +121,7 @@ func TestCalcAmountOut_SwapInactive(t *testing.T) {
 
 func TestCalcAmountOut_TokenInactive(t *testing.T) {
 	sim := newTestPoolSimulator(t)
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: msETH, Amount: big.NewInt(1e6)},
 		TokenOut:      msBTC, // inactive in the fixture
 	})
@@ -131,7 +130,7 @@ func TestCalcAmountOut_TokenInactive(t *testing.T) {
 
 func TestCalcAmountOut_ZeroAmountIn(t *testing.T) {
 	sim := newTestPoolSimulator(t)
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: msETH, Amount: big.NewInt(0)},
 		TokenOut:      msUSD,
 	})
@@ -146,7 +145,7 @@ func TestCalcAmountOut_ExceedsMaxTotalSupply(t *testing.T) {
 	state.MaxTotalSupply = new(uint256.Int).Set(state.TotalSupply) // zero headroom
 	sim.Extra.Tokens[msUSD] = state
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: msETH, Amount: fixtureAmountIn.ToBig()},
 		TokenOut:      msUSD,
 	})
@@ -166,7 +165,7 @@ func TestCalcAmountOut_CapCheckedAgainstGross_NotNet(t *testing.T) {
 	state.MaxTotalSupply = new(uint256.Int).Add(state.TotalSupply, headroom)
 	sim.Extra.Tokens[msUSD] = state
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: msETH, Amount: fixtureAmountIn.ToBig()},
 		TokenOut:      msUSD,
 	})
@@ -176,7 +175,7 @@ func TestCalcAmountOut_CapCheckedAgainstGross_NotNet(t *testing.T) {
 func TestCalcAmountOut_MissingFeeDefaultsToZero(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 	// no msUSD->msETH entry in SwapFeesBps fixture — must not panic, fee should be zero.
-	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: msUSD, Amount: big.NewInt(1_000000000000000000)},
 		TokenOut:      msETH,
 	})
@@ -197,7 +196,7 @@ func TestUpdateBalance(t *testing.T) {
 	// against totalSupply/maxTotalSupply). See pool_simulator.go's UpdateBalance doc comment.
 	grossAmountOut := new(uint256.Int).Add(fixtureNetOut, fixtureFee)
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: msETH, Amount: fixtureAmountIn.ToBig()},
 		TokenAmountOut: pool.TokenAmount{Token: msUSD, Amount: fixtureNetOut.ToBig()},
 		Fee:            pool.TokenAmount{Token: msUSD, Amount: fixtureFee.ToBig()},

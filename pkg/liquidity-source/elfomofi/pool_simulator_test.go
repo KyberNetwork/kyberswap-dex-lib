@@ -52,7 +52,7 @@ func TestPoolSimulator_GreedyMatchesBatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		testutil.LegacySim{IPoolSim: greedy}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: greedy}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: weth, Amount: chunk},
 			TokenAmountOut: *res.TokenAmountOut,
 		})

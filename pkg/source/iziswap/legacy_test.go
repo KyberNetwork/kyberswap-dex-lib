@@ -11,7 +11,7 @@ import (
 
 // The big.Int forms of the quotes, kept for the tests: exact-out keeps the signed remainder.
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	res, err := testutil.CalcAmountOutNative(p, params.TokenAmountIn, params.TokenOut, nil)
 	if err == nil {
 		res.Fee = &pool.TokenAmount{Token: params.TokenAmountIn.Token}
@@ -19,7 +19,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	return res, err
 }
 
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmountIn(params testutil.CalcAmountInParams) (*testutil.CalcAmountInResult, error) {
 	tokenOut := params.TokenAmountOut.Token
 	desired, overflow := uint256.FromBig(params.TokenAmountOut.Amount)
 	if overflow {
@@ -29,7 +29,7 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountInResult{
+	return &testutil.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: params.TokenIn, Amount: amountIn.ToBig()},
 		RemainingTokenAmountOut: &pool.TokenAmount{Token: tokenOut,
 			Amount: new(big.Int).Sub(params.TokenAmountOut.Amount, filled.ToBig())},

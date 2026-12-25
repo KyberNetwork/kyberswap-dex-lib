@@ -9,17 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/KyberNetwork/msgpack/v5"
-
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -73,8 +73,8 @@ func mustSim(t *testing.T, ladders [2][]Point) *PoolSimulator {
 }
 
 func calc(sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int, limit pool.SwapLimit) (
-	*pool.CalcAmountOutResult, error) {
-	return quoteBig(sim, pool.CalcAmountOutParams{
+	*testutil.CalcAmountOutResult, error) {
+	return quoteBig(sim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	}, limit)

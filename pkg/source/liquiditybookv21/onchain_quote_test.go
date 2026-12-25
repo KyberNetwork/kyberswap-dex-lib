@@ -67,14 +67,14 @@ func assertQuotes(t *testing.T, sim *PoolSimulator, quotes []onchainQuote) {
 		var err error
 		switch q.Kind {
 		case "out":
-			var res *pool.CalcAmountOutResult
-			if res, err = (testutil.LegacySim{IPoolSim: sim}).CalcAmountOut(pool.CalcAmountOutParams{
+			var res *testutil.CalcAmountOutResult
+			if res, err = (testutil.LegacySim{IPoolSim: sim}).CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out}); err == nil {
 				got = res.TokenAmountOut.Amount
 			}
 		case "in":
-			var res *pool.CalcAmountInResult
-			if res, err = (testutil.LegacySim{IPoolSim: sim}).CalcAmountIn(pool.CalcAmountInParams{
+			var res *testutil.CalcAmountInResult
+			if res, err = (testutil.LegacySim{IPoolSim: sim}).CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: amount}, TokenIn: in}); err == nil {
 				got = res.TokenAmountIn.Amount
 			}
@@ -126,10 +126,10 @@ func BenchmarkCalcAmountOnchain(b *testing.B) {
 		}
 	}
 	require.NotNil(b, deepest)
-	out, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	out, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: deepest}, TokenOut: tokenY})
 	if err != nil {
-		out, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		out, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenY, Amount: deepest}, TokenOut: tokenX})
 		tokenX, tokenY = tokenY, tokenX
 	}
@@ -137,7 +137,7 @@ func BenchmarkCalcAmountOnchain(b *testing.B) {
 
 	b.Run("CalcAmountOut", func(b *testing.B) {
 		b.ReportAllocs()
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: deepest},
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: deepest},
 			TokenOut: tokenY}
 		for b.Loop() {
 			if _, err := (testutil.LegacySim{IPoolSim: sim}).CalcAmountOut(params); err != nil {
@@ -147,7 +147,7 @@ func BenchmarkCalcAmountOnchain(b *testing.B) {
 	})
 	b.Run("CalcAmountIn", func(b *testing.B) {
 		b.ReportAllocs()
-		params := pool.CalcAmountInParams{TokenAmountOut: *out.TokenAmountOut, TokenIn: tokenX}
+		params := testutil.CalcAmountInParams{TokenAmountOut: *out.TokenAmountOut, TokenIn: tokenX}
 		for b.Loop() {
 			if _, err := (testutil.LegacySim{IPoolSim: sim}).CalcAmountIn(params); err != nil {
 				b.Fatal(err)
@@ -156,7 +156,7 @@ func BenchmarkCalcAmountOnchain(b *testing.B) {
 	})
 	b.Run("CalcAmountOutOneBin", func(b *testing.B) {
 		b.ReportAllocs()
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: small},
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: small},
 			TokenOut: tokenY}
 		for b.Loop() {
 			_, _ = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(params)

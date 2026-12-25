@@ -38,16 +38,16 @@ type PoolSimulator struct {
 	// pending is the timepoint, oracle and last fee the plugin writes at the simulator's first swap,
 	// computed when the pool is built, at that time, and shared by its clones. A quote prices with it and
 	// never writes: a host quotes its shared base simulator and clones it for other requests, so a quote
-	// that wrote would change theirs. The first UpdateBalance stores it and sets pending to nil. It is
+	// that wrote would change theirs. The first UpdateState stores it and sets pending to nil. It is
 	// nil from the start when the swap's plugin path writes no timepoint.
 	pending *pendingWrite
 	// The timepoints are never written once a simulator holds them: every write goes into a new
 	// copy-on-write overlay (TimepointStorage.clone), so clones share them. A host clones a simulator
-	// before it calls UpdateBalance, so nothing quotes or clones a simulator while it is updated.
+	// before it calls UpdateState, so nothing quotes or clones a simulator while it is updated.
 
 	// swapFeeFactors are the fee factors the next swap takes on a pool priced by its fee factors: the
 	// plugin's stored factors, moved by the price change since its last timepoint, whose tick and time
-	// are lastTick and lastTimepointTs. Quotes only read them, and UpdateBalance replaces them, so a
+	// are lastTick and lastTimepointTs. Quotes only read them, and UpdateState replaces them, so a
 	// quote never changes another quote, a clone's or a concurrent one.
 	swapFeeFactors  *SlidingFeeConfig
 	lastTick        int32
@@ -212,7 +212,7 @@ type swapOutcome struct {
 	tick          int32
 	gas           int64
 	namiTimepoint *NamiTimepointUpdate
-	write         *pendingWrite // the pending write the quote priced with, for UpdateBalance to store
+	write         *pendingWrite // the pending write the quote priced with, for UpdateState to store
 	writeFee      uint16
 }
 

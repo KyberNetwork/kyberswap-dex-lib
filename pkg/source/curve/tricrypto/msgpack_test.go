@@ -4,13 +4,13 @@ import (
 	"math/big"
 	"testing"
 
-
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve/tricrypto"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Pool simulators are registered for msgpack (de)serialization; a decoded simulator must quote and update exactly
@@ -42,7 +42,7 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	require.IsType(t, &tricrypto.PoolSimulator{}, q)
 	require.Equal(t, p, q.(*tricrypto.PoolSimulator))
 
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "weth", Amount: big.NewInt(4e18)}, TokenOut: "usdt"}
 	want, err := p.CalcAmountOut(params)
 	require.NoError(t, err)

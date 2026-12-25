@@ -2,14 +2,12 @@ package ambient
 
 import (
 	"sync"
-
 	"testing"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -170,7 +168,7 @@ func TestSharedLevelsMatchRebuild_WETH_PEPE(t *testing.T) {
 	res, err := cloned.CalcAmountOut(p)
 	require.NoError(t, err)
 	require.Greater(t, res.Gas, sim.gas.BaseGas+sim.gas.CrossInitTickGas)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
+	cloned.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 	check(cloned)
 }
@@ -195,7 +193,7 @@ func TestSharedLevelsNoRace_WETH_PEPE(t *testing.T) {
 				if err != nil {
 					continue
 				}
-				c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
+				c.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
 					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 				_, _ = sim.CalcAmountOut(p)
 			}

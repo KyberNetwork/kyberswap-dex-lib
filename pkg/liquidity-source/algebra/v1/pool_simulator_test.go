@@ -1,7 +1,6 @@
 package algebrav1
 
 import (
-	"context"
 	"fmt"
 	"math/big"
 	"math/rand"
@@ -47,9 +46,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				in := pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)}
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: in,
 					TokenOut:      tc.out,
 				})
@@ -94,8 +93,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			in := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: in,
 					TokenOut:      tc.out,
 				})
@@ -104,7 +103,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			assert.Equal(t, bignumber.NewBig10(tc.expectedOutAmount), out.TokenAmountOut.Amount)
 			assert.Equal(t, tc.out, out.TokenAmountOut.Token)
 
-			p.UpdateBalance(pool.UpdateBalanceParams{
+			p.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  in,
 				TokenAmountOut: *out.TokenAmountOut,
 				Fee:            *out.Fee,
@@ -140,9 +139,9 @@ func TestPoolSimulator_CalcAmountOut_SPL(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			_, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				in := pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)}
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: in,
 					TokenOut:      tc.out,
 				})
@@ -180,9 +179,9 @@ func TestPoolSimulator_CalcAmountOut_CommFee(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				in := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: in,
 					TokenOut:      tc.out,
 				})
@@ -220,9 +219,9 @@ func TestPoolSimulator_CalcAmountOut_v1_9(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				in := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: in,
 					TokenOut:      tc.out,
 				})
@@ -262,9 +261,9 @@ func TestPoolSimulator_CalcAmountOut_DirFee(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				in := pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)}
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: in,
 					TokenOut:      tc.out,
 				})
@@ -310,7 +309,7 @@ func TestPoolSimulator_UpdateBalance_DirFee(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			in := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
-			out, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := p.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: in,
 				TokenOut:      tc.out,
 			})
@@ -318,7 +317,7 @@ func TestPoolSimulator_UpdateBalance_DirFee(t *testing.T) {
 			assert.Equal(t, bignumber.NewBig10(tc.expectedOutAmount), out.TokenAmountOut.Amount)
 			assert.Equal(t, tc.out, out.TokenAmountOut.Token)
 
-			p.UpdateBalance(pool.UpdateBalanceParams{
+			p.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  in,
 				TokenAmountOut: *out.TokenAmountOut,
 				Fee:            *out.Fee,
@@ -352,7 +351,7 @@ func TestMultiUse(t *testing.T) {
 	err := json.Unmarshal([]byte(poolEncoded), poolEntity)
 	require.NoError(t, err)
 
-	var poolSim pool.IPoolSimulator
+	var poolSim testutil.LegacyPoolSim
 	native, err := NewPoolSimulator(*poolEntity)
 	require.NoError(t, err)
 	poolSim = testutil.LegacySim{IPoolSim: native}
@@ -365,30 +364,30 @@ func TestMultiUse(t *testing.T) {
 	}
 	tokenOut := "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
 
-	result, err := pool.DefaultCalcAmtOut(context.Background(), poolSim, tokenAmountIn, tokenOut, nil)
+	result, err := testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 	require.NoError(t, err)
 	expectedAmountOut := result.TokenAmountOut.Amount.String()
 
 	t.Run("same outputs for same inputs", func(t *testing.T) {
-		result, err := pool.DefaultCalcAmtOut(context.Background(), poolSim, tokenAmountIn, tokenOut, nil)
+		result, err := testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 		require.NoError(t, err)
 		require.Equal(t, expectedAmountOut, result.TokenAmountOut.Amount.String())
 	})
 
-	poolSim.UpdateBalance(pool.UpdateBalanceParams{
+	poolSim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *result.TokenAmountOut,
 		SwapInfo:       result.SwapInfo,
 	})
 
 	t.Run("different output after update", func(t *testing.T) {
-		result, err = pool.DefaultCalcAmtOut(context.Background(), poolSim, tokenAmountIn, tokenOut, nil)
+		result, err = testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 		require.NoError(t, err)
 		require.NotEqual(t, expectedAmountOut, result.TokenAmountOut.Amount.String())
 	})
 
 	t.Run("same output of cloned", func(t *testing.T) {
-		result, err = pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, tokenOut, nil)
+		result, err = testutil.CalcAmountOutNative(cloned, tokenAmountIn, tokenOut, nil)
 		require.NoError(t, err)
 		require.Equal(t, expectedAmountOut, result.TokenAmountOut.Amount.String())
 	})

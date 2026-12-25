@@ -6,19 +6,19 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/KyberNetwork/int256"
-
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -90,7 +90,7 @@ func newProtocolFeeTestPool(t *testing.T, slot0 Slot0Data, staticFee uint32, hoo
 
 func quoteExactIn(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string) string {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.TenPowInt(18)},
 		TokenOut:      tokenOut,
 	})
@@ -123,7 +123,7 @@ func TestPoolSimulator_ProtocolFeePerDirection(t *testing.T) {
 	t.Run("exact out uses the swap's direction", func(t *testing.T) {
 		sim := newProtocolFeeTestPool(t, Slot0Data{ProtocolFee: packProtocolFee(0, 1000), LpFee: 3000},
 			3000, common.Address{}, nil)
-		res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: pfToken0, Amount: bignumber.NewBig10(outFee3997)},
 			TokenIn:        pfToken1,
 		})

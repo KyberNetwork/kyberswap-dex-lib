@@ -17,7 +17,7 @@ type PoolSimulator struct {
 	binStepBps     uint32
 	decimalFactor  uint256.Int
 	activeID       int32
-	bins           []Bin // ascending by ID; replaced wholesale by UpdateBalance (copy-on-write)
+	bins           []Bin // ascending by ID; replaced wholesale by UpdateState (copy-on-write)
 	fee            FeeParams
 	feeRate        uint64 // getTotalFeeRate() derived from fee at blockTimestamp, 1e9 precision
 	blockTimestamp uint64

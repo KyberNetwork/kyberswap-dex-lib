@@ -1,12 +1,9 @@
 package prmfun
 
 import (
-	"context"
 	"math/big"
 	"strings"
 	"testing"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -14,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -48,7 +46,7 @@ func TestPoolSimulator_CalcAmountOut_Buy_MatchesLiveVector(t *testing.T) {
 	t.Parallel()
 	s := newTestSimulator(t)
 
-	result, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(1_000_000_000_000_000)},
 		TokenOut:      memeToken,
 	})
@@ -65,7 +63,7 @@ func TestPoolSimulator_CalcAmountOut_Sell_MatchesLiveVector(t *testing.T) {
 	s := newTestSimulator(t)
 
 	memeIn, _ := new(big.Int).SetString("1000000000000000000000", 10) // 1000 MEME
-	result, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: memeToken, Amount: memeIn},
 		TokenOut:      testDeskToken,
 	})
@@ -79,7 +77,7 @@ func TestPoolSimulator_CalcAmountOut_InvalidToken(t *testing.T) {
 	t.Parallel()
 	s := newTestSimulator(t)
 
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xnotapooltoken", Amount: big.NewInt(1)},
 		TokenOut:      memeToken,
 	})
@@ -90,7 +88,7 @@ func TestPoolSimulator_CalcAmountOut_ZeroAmount(t *testing.T) {
 	t.Parallel()
 	s := newTestSimulator(t)
 
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(0)},
 		TokenOut:      memeToken,
 	})
@@ -102,7 +100,7 @@ func TestPoolSimulator_CalcAmountOut_NotTrading(t *testing.T) {
 	s := newTestSimulator(t)
 	s.phase = PhaseGraduated
 
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(1_000_000_000_000_000)},
 		TokenOut:      memeToken,
 	})
@@ -113,13 +111,13 @@ func TestPoolSimulator_UpdateBalance_BuyThenSell_RoundTripsReserves(t *testing.T
 	t.Parallel()
 	s := newTestSimulator(t)
 
-	buyResult, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	buyResult, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(1_000_000_000_000_000)},
 		TokenOut:      memeToken,
 	})
 	require.NoError(t, err)
 
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(1_000_000_000_000_000)},
 		TokenAmountOut: *buyResult.TokenAmountOut,
 		SwapInfo:       buyResult.SwapInfo,
@@ -172,7 +170,7 @@ func TestAllPairsFinalBuyUsesAcceptedInput(t *testing.T) {
 			s.isNativeQuote = pair == testDeskToken
 			offered := new(big.Int).Mul(s.graduationDesk.ToBig(), big.NewInt(2))
 			before := s.stateCopy()
-			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: pair, Amount: offered}, TokenOut: memeToken}
+			params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: pair, Amount: offered}, TokenOut: memeToken}
 			first, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 			require.NoError(t, err)
 			second, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
@@ -185,7 +183,7 @@ func TestAllPairsFinalBuyUsesAcceptedInput(t *testing.T) {
 			require.Greater(t, first.Gas, int64(buyGas))
 			snapshot := first.SwapInfo.(*SwapInfo).NewState.DeskRaised.Dec()
 			clone := s.CloneState().(*PoolSimulator)
-			testutil.LegacySim{IPoolSim: clone}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee, SwapInfo: first.SwapInfo})
+			testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee, SwapInfo: first.SwapInfo})
 			require.Equal(t, s.graduationDesk.Dec(), clone.deskRaised.Dec())
 			require.Equal(t, uSaleSupply.Dec(), clone.memeSold.Dec())
 			require.Equal(t, PhaseGraduated, clone.phase)
@@ -207,10 +205,10 @@ func TestAllPairsBuySellAndNativeCurrency(t *testing.T) {
 			s.Info.Tokens[0] = pair
 			s.isNativeQuote = pair == testDeskToken
 			start := s.deskRaised.Clone()
-			buy, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: pair, Amount: big.NewInt(1000000000000000)}, TokenOut: memeToken})
+			buy, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: pair, Amount: big.NewInt(1000000000000000)}, TokenOut: memeToken})
 			require.NoError(t, err)
 			s.UpdateState(pool.UpdateStateParams{SwapInfo: buy.SwapInfo})
-			sell, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *buy.TokenAmountOut, TokenOut: pair})
+			sell, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: *buy.TokenAmountOut, TokenOut: pair})
 			require.NoError(t, err)
 			s.UpdateState(pool.UpdateStateParams{SwapInfo: sell.SwapInfo})
 			// Conservative rounding leaves at most one unit more tracked principal.
@@ -227,16 +225,16 @@ func TestInvalidAmountsAndOverflowDoNotMutate(t *testing.T) {
 	for _, amount := range []*big.Int{nil, big.NewInt(-1), big.NewInt(0), new(big.Int).Lsh(big.NewInt(1), 256)} {
 		s := newTestSimulator(t)
 		before := s.stateCopy()
-		_, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: s},
+		_, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: s},
 			pool.TokenAmount{Token: testDeskToken, Amount: amount}, memeToken, nil)
 		require.Error(t, err)
 		require.Equal(t, before, s.stateCopy())
 	}
 	s := newTestSimulator(t)
-	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(100)}, TokenOut: testDeskToken})
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(100)}, TokenOut: testDeskToken})
 	require.ErrorIs(t, err, ErrInvalidToken)
 	s.virtualDesk.SetAllOne()
-	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(100)}, TokenOut: memeToken})
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: testDeskToken, Amount: big.NewInt(100)}, TokenOut: memeToken})
 	require.ErrorIs(t, err, ErrOverflow)
 }
 

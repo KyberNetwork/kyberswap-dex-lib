@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/int256"
-	"github.com/samber/lo"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -306,7 +305,7 @@ func TestPoolSimulator_UsesThePlugin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "991370", res.TokenAmountOut.Amount.String())
 
-	inRes, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
+	inRes, err := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: lot, Amount: big.NewInt(1e18)}, TokenIn: usdg})
 	require.NoError(t, err)
 	// raw = ceil(1e18 * 1e6 / 999850) = 1000150022503375507; in = ceil(raw * 1e6 / 991667573448564743)

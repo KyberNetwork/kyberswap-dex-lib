@@ -41,7 +41,7 @@ type Extra struct {
 	Timestamp   uint64 `json:"timestamp"`
 }
 
-// SwapInfo carries what a mint adds to the vault's supply, so UpdateBalance does not recompute it.
+// SwapInfo carries what a mint adds to the vault's supply, so UpdateState does not recompute it.
 type SwapInfo struct {
 	AccruedShares *uint256.Int `json:"-"`
 	SharesOut     *uint256.Int `json:"-"`

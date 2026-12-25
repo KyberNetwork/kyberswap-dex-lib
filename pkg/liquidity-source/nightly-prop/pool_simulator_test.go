@@ -86,8 +86,8 @@ func newSim(tb testing.TB, extra Extra, staleCheck bool) *PoolSimulator {
 	return sim
 }
 
-func quote(sim *PoolSimulator, tokenIn string, amountIn *uint256.Int, tokenOut string) (*pool.CalcAmountOutResult, error) {
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+func quote(sim *PoolSimulator, tokenIn string, amountIn *uint256.Int, tokenOut string) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig()},
 		TokenOut:      tokenOut,
 	})
@@ -166,7 +166,7 @@ func TestCalcAmountOut_Error(t *testing.T) {
 			if c.change != nil {
 				c.change(&extra)
 			}
-			_, err := testutil.LegacySim{IPoolSim: newSim(t, extra, true)}.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.LegacySim{IPoolSim: newSim(t, extra, true)}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: c.tokenIn, Amount: c.amountIn},
 				TokenOut:      c.tokenOut,
 			})

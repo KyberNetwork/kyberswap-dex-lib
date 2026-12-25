@@ -218,8 +218,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	tests := []struct {
 		name    string
 		fields  fields
-		params  pool.CalcAmountInParams
-		want    *pool.CalcAmountInResult
+		params  testutil.CalcAmountInParams
+		want    *testutil.CalcAmountInResult
 		wantErr error
 	}{
 		{
@@ -265,7 +265,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x851523a36690bf267bbfec389c823072d82921a90002000000000000000001ed\",\"poolType\":\"Stable\",\"poolTypeVersion\":1,\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 					}`,
 			},
-			params: pool.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{
 					Token:  "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount: big.NewInt(999999100000),
@@ -309,14 +309,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x851523a36690bf267bbfec389c823072d82921a90002000000000000000001ed\",\"poolType\":\"MetaStable\",\"poolTypeVersion\":1,\"poolSpecialization\":2,\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 					}`,
 			},
-			params: pool.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{
 					Token:  "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
 					Amount: big.NewInt(63551050657042642),
 				},
 				TokenIn: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			},
-			want: &pool.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &pool.TokenAmount{
 					Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 					Amount: big.NewInt(73183418984294466),
@@ -335,7 +335,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			simulator, err := NewPoolSimulator(entityPool, nil)
 			assert.Nil(t, err)
 
-			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
 				return testutil.LegacySim{IPoolSim: simulator}.CalcAmountIn(tt.params)
 			})
 			if err != nil {

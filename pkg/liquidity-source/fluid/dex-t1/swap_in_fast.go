@@ -8,7 +8,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-// poolT1 coreModule/main.sol _swapIn pricing (the CalcAmountOut hot path).
+// poolT1 coreModule/main.sol _swapIn pricing (the CalcAmtOut hot path).
 
 var (
 	fu1e6     = *SixDecimals
@@ -475,7 +475,7 @@ func swapInChain(swap0To1 bool, amountIn *uint256.Int, colRes *CollateralReserve
 			evolveOracleU(next, &newPrice, &centerU)
 		}
 		// Only the evolved ChainState is carried; the sqrt-heavy reserve derivation and limit
-		// expansion are deferred to UpdateBalance (quotes vastly outnumber state updates).
+		// expansion are deferred to UpdateState (quotes vastly outnumber state updates).
 		*cs = next
 	} else {
 		*colRes = colRes.Clone()

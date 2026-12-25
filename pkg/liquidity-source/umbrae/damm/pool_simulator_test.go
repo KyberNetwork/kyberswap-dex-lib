@@ -50,7 +50,7 @@ func TestCalcAmountOut_FeeTokenModel(t *testing.T) {
 	amountIn, _ := new(big.Int).SetString("10000000000000000000", 10) // 10
 
 	// Y->X: feeToken (WETH) is the input -> fee on input.
-	resYX, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	resYX, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenY, Amount: amountIn}, TokenOut: tokenX,
 	})
 	require.NoError(t, err)
@@ -62,7 +62,7 @@ func TestCalcAmountOut_FeeTokenModel(t *testing.T) {
 	require.Equal(t, strings.ToLower(tokenY), sim.feeToken) // fee always in feeToken
 
 	// X->Y: feeToken (WETH) is the output -> fee on output.
-	resXY, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	resXY, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: amountIn}, TokenOut: tokenY,
 	})
 	require.NoError(t, err)
@@ -82,13 +82,13 @@ func TestUpdateBalance_KConstant(t *testing.T) {
 	amountIn, _ := new(big.Int).SetString("10000000000000000000", 10)
 
 	// X->Y (fee on output): reserveX += amountIn; reserveY -= outFull.
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: amountIn}, TokenOut: tokenY,
 	})
 	require.NoError(t, err)
 
 	clone := sim.CloneState()
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenX, Amount: amountIn},
 		TokenAmountOut: pool.TokenAmount{Token: tokenY, Amount: res.TokenAmountOut.Amount},
 		SwapInfo:       res.SwapInfo,
@@ -102,11 +102,11 @@ func TestUpdateBalance_KConstant(t *testing.T) {
 
 func TestCalcAmountOut_Errors(t *testing.T) {
 	sim := newSim(t, "1000000000000000000000", "500000000000000000000", 30)
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xdead", Amount: big.NewInt(1)}, TokenOut: tokenY,
 	})
 	require.ErrorIs(t, err, ErrInvalidToken)
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: big.NewInt(0)}, TokenOut: tokenY,
 	})
 	require.ErrorIs(t, err, ErrInvalidAmountIn)

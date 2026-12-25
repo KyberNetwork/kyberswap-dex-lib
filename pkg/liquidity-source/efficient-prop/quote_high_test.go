@@ -6,7 +6,6 @@ import (
 	"time"
 
 	ethabi "github.com/KyberNetwork/ethrpc/abi"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
@@ -15,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The front's vectors. Each test names its source: a test of the front's own rule
@@ -569,7 +569,7 @@ func TestWindowReadsNoAge(t *testing.T) {
 }
 
 // applied is the simulator after the fill of amountIn it quoted res for.
-func applied(sim *PoolSimulator, in string, amountIn *big.Int, res *pool.CalcAmountOutResult) {
+func applied(sim *PoolSimulator, in string, amountIn *big.Int, res *testutil.CalcAmountOutResult) {
 	updateBig(sim, pool.TokenAmount{Token: in, Amount: amountIn}, *res.TokenAmountOut, res.SwapInfo, nil)
 }
 

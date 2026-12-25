@@ -94,8 +94,8 @@ func TestGetAmountOut(t *testing.T) {
 			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
 			pool := testutil.LegacySim{IPoolSim: poolSim}
-			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-				return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return pool.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -191,8 +191,8 @@ func TestGetAmountIn(t *testing.T) {
 			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
 			pool := testutil.LegacySim{IPoolSim: poolSim}
-			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountInResult, error) {
-				return pool.CalcAmountIn(poolPkg.CalcAmountInParams{
+			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return pool.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
 					TokenIn:        tc.tokenIn,
 					Limit:          nil,

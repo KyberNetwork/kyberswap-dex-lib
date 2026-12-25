@@ -57,7 +57,7 @@ func assertQuotesBothWays(t *testing.T, p entity.Pool, label string) {
 	sim, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 	for _, in := range []string{"0xa", "0xb"} {
-		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(1000)},
 			TokenOut:      otherToken[in],
 		})

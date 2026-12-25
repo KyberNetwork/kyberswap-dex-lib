@@ -100,7 +100,7 @@ func TestPoolSimulatorEdgeCases(t *testing.T) {
 		require.NoError(t, err)
 
 		// Should fail with zero amount
-		_, err = testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0xA0b86a33E6441c0c37Fc0C16b6C7Da2A0edD0bB336F8eb2f",
 				Amount: big.NewInt(0),

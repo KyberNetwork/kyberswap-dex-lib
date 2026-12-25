@@ -4,13 +4,13 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/holiman/uint256"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Ethereum mainnet CrocSwapDex slots at block 26633718: proxyPaths_[1] (slot 2) and the
@@ -41,7 +41,7 @@ func TestCalcAmountOut_ZeroReservesRejects(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, dir := range [][2]string{{ep.Tokens[0].Address, ep.Tokens[1].Address}, {ep.Tokens[1].Address, ep.Tokens[0].Address}} {
-		_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: dir[0], Amount: big.NewInt(1e12)},
 			TokenOut:      dir[1],
 		})

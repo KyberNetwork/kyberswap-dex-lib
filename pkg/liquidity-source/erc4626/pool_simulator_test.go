@@ -1,7 +1,6 @@
 package erc4626
 
 import (
-	"context"
 	"encoding/hex"
 	"math/big"
 	"testing"
@@ -65,13 +64,13 @@ func TestCalcAmountOut(t *testing.T) {
 				Token:  tokens[tc.tokenInIdx].Address,
 				Amount: tc.amountIn,
 			}
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return pool.DefaultCalcAmtOut(context.Background(), poolSim, tokenAmountIn, tokens[tc.tokenOutIdx].Address, nil)
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokens[tc.tokenOutIdx].Address, nil)
 			})
 			tc.expectedError(t, err)
 			if err == nil {
 				assert.Equal(t, tc.expectedAmountOut, result.TokenAmountOut.Amount)
-				poolSim.UpdateBalance(pool.UpdateBalanceParams{
+				poolSim.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  tokenAmountIn,
 					TokenAmountOut: *result.TokenAmountOut,
 					SwapInfo:       result.SwapInfo,
@@ -94,16 +93,16 @@ func TestMinDeposit(t *testing.T) {
 	sim := lo.Must(NewPoolSimulator(p))
 	share, usdt := p.Tokens[0].Address, p.Tokens[1].Address
 
-	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: big.NewInt(1999999999)}, TokenOut: share})
 	assert.ErrorIs(t, err, ErrERC4626DepositLessThanMin)
 
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdt, Amount: big.NewInt(2000000000)}, TokenOut: share})
 	assert.NoError(t, err)
 	assert.Equal(t, big.NewInt(2000000000), res.TokenAmountOut.Amount)
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: share, Amount: big.NewInt(1000000000)}, TokenIn: usdt})
 	assert.ErrorIs(t, err, ErrERC4626DepositLessThanMin)
 }

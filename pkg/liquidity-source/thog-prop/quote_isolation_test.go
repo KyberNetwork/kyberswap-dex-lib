@@ -1,7 +1,6 @@
 package thogprop
 
 import (
-	"context"
 	"encoding/json"
 	"math/big"
 	"sync"
@@ -26,8 +25,8 @@ func isolationSimulator(t *testing.T) *PoolSimulator {
 }
 
 // quote goes through the wrapper that rejects amounts a uint256 cannot hold.
-func quote(sim *PoolSimulator, p pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	return pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: sim}, p.TokenAmountIn, p.TokenOut, nil)
+func quote(sim *PoolSimulator, p testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
+	return testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, p.TokenAmountIn, p.TokenOut, nil)
 }
 
 func simulatorImage(t *testing.T, sim *PoolSimulator) []byte {
@@ -45,8 +44,8 @@ func TestPairQuoteErrorsLeaveEveryOtherPairUnchanged(t *testing.T) {
 		sim := isolationSimulator(t)
 		before := simulatorImage(t, sim)
 		type observation struct {
-			params pool.CalcAmountOutParams
-			result *pool.CalcAmountOutResult
+			params testutil.CalcAmountOutParams
+			result *testutil.CalcAmountOutResult
 			err    error
 		}
 		var baseline []observation
@@ -56,7 +55,7 @@ func TestPairQuoteErrorsLeaveEveryOtherPairUnchanged(t *testing.T) {
 				if i == o {
 					continue
 				}
-				params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input.Address, Amount: powers[input.Decimals].ToBig()}, TokenOut: output.Address}
+				params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input.Address, Amount: powers[input.Decimals].ToBig()}, TokenOut: output.Address}
 				result, err := quote(sim, params)
 				baseline = append(baseline, observation{params, result, err})
 				if err == nil {
@@ -66,7 +65,7 @@ func TestPairQuoteErrorsLeaveEveryOtherPairUnchanged(t *testing.T) {
 		}
 		require.Greater(t, successes, 2)
 		input, output := sim.state.Tokens[0].Address, sim.state.Tokens[3].Address
-		for _, params := range []pool.CalcAmountOutParams{
+		for _, params := range []testutil.CalcAmountOutParams{
 			{TokenAmountIn: pool.TokenAmount{Token: input}, TokenOut: output},
 			{TokenAmountIn: pool.TokenAmount{Token: input, Amount: big.NewInt(-1)}, TokenOut: output},
 			{TokenAmountIn: pool.TokenAmount{Token: input, Amount: new(big.Int).Lsh(big.NewInt(1), 256)}, TokenOut: output},
@@ -93,10 +92,10 @@ func TestConcurrentPairFailuresDoNotAffectSuccessfulQuotes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := isolationSimulator(t)
 		before := simulatorImage(t, sim)
-		good := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.state.Tokens[0].Address, Amount: big.NewInt(1_000_000)}, TokenOut: sim.state.Tokens[3].Address}
+		good := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.state.Tokens[0].Address, Amount: big.NewInt(1_000_000)}, TokenOut: sim.state.Tokens[3].Address}
 		want, err := quote(sim, good)
 		require.NoError(t, err)
-		bad := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.state.Tokens[0].Address, Amount: maxUint.ToBig()}, TokenOut: sim.state.Tokens[2].Address}
+		bad := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.state.Tokens[0].Address, Amount: maxUint.ToBig()}, TokenOut: sim.state.Tokens[2].Address}
 		var workers sync.WaitGroup
 		for worker := 0; worker < 8; worker++ {
 			workers.Go(func() {
@@ -115,39 +114,6 @@ func TestConcurrentPairFailuresDoNotAffectSuccessfulQuotes(t *testing.T) {
 			})
 		}
 		workers.Wait()
-		require.Equal(t, before, simulatorImage(t, sim))
-	})
-}
-
-// Inject a pair-local bug at the public interface to exercise Kyber's existing
-// per-call panic boundary, without adding another guard to the adapter hot path.
-type pairPanicSimulator struct {
-	testutil.LegacySim
-	input, output string
-}
-
-func (s *pairPanicSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
-	if params.TokenAmountIn.Token == s.input && params.TokenOut == s.output {
-		panic("injected pair quote bug")
-	}
-	return s.LegacySim.CalcAmtOut(params)
-}
-
-func TestKyberQuoteWrapperRecoversOnePairAndContinuesOthers(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		sim := isolationSimulator(t)
-		before := simulatorImage(t, sim)
-		wrapped := &pairPanicSimulator{LegacySim: testutil.LegacySim{IPoolSim: sim}, input: sim.state.Tokens[0].Address, output: sim.state.Tokens[2].Address}
-		amount := pool.TokenAmount{Token: wrapped.input, Amount: big.NewInt(1_000_000)}
-		goodOutput := sim.state.Tokens[3].Address
-		want, err := pool.CalcAmountOut(context.Background(), wrapped, amount, goodOutput, nil)
-		require.NoError(t, err)
-		failed, err := pool.CalcAmountOut(context.Background(), wrapped, amount, wrapped.output, nil)
-		require.ErrorContains(t, err, "injected pair quote bug")
-		require.Nil(t, failed)
-		got, err := pool.CalcAmountOut(context.Background(), wrapped, amount, goodOutput, nil)
-		require.NoError(t, err)
-		require.Equal(t, want, got)
 		require.Equal(t, before, simulatorImage(t, sim))
 	})
 }

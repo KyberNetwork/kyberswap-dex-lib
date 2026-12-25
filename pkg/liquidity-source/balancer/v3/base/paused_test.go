@@ -17,7 +17,7 @@ import (
 
 // newWeightedPool is a 50/50 weighted pool of two 18-decimal tokens with the given reserve of each; reserves of 0
 // mark it paused.
-func newWeightedPool(t *testing.T, reserve string) pool.IPoolSimulator {
+func newWeightedPool(t *testing.T, reserve string) testutil.LegacyPoolSim {
 	t.Helper()
 	balance := uint256.MustFromDecimal(reserve)
 	e18, half := uint256.NewInt(1e18), uint256.NewInt(5e17)
@@ -54,9 +54,9 @@ func TestCanSwapToIsEmptyWhilePaused(t *testing.T) {
 	}{{"0", true}, {"1000000000000000000000", false}} {
 		sim := newWeightedPool(t, tc.reserve)
 		for _, pair := range [][2]string{{"0xa", "0xb"}, {"0xb", "0xa"}} {
-			_, outErr := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
+			_, outErr := testutil.QuoteOut(sim, testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: pair[0], Amount: big.NewInt(1e15)}, TokenOut: pair[1]})
-			_, inErr := sim.(pool.IPoolExactOutSimulator).CalcAmountIn(pool.CalcAmountInParams{
+			_, inErr := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: pair[1], Amount: big.NewInt(1e15)}, TokenIn: pair[0]})
 			if !tc.paused {
 				require.NoError(t, outErr)

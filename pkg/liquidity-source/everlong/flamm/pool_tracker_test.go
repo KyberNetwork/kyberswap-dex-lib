@@ -10,14 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
@@ -25,6 +22,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -353,7 +351,7 @@ func TestSimulatorOfTheTrackedPoolNeverQuotesMoreThanThePool(t *testing.T) {
 					if a.Cmp(first) < 0 {
 						continue
 					}
-					res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+					res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: p.Tokens[l.In].Address, Amount: a},
 						TokenOut:      p.Tokens[l.Out].Address})
 					if a.Cmp(top) > 0 && !l.Capped {
@@ -387,7 +385,7 @@ func TestSimulatorOfTheTrackedPoolNeverQuotesMoreThanThePool(t *testing.T) {
 					require.Less(t, worst, 3.0, "direction %d -> %d: at most 3 bp under the pool", l.In, l.Out)
 				}
 				for _, dust := range []*big.Int{big.NewInt(1), new(big.Int).Rsh(first, 1), new(big.Int).Sub(first, big.NewInt(1))} {
-					_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+					_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: p.Tokens[l.In].Address, Amount: dust},
 						TokenOut:      p.Tokens[l.Out].Address})
 					require.ErrorIs(t, err, ladder.ErrNoQuote, "direction %d -> %d at %s", l.In, l.Out, dust)
@@ -899,15 +897,15 @@ func settlesALeverageRouteUnderItsCurve(t *testing.T, disable bool) {
 	}
 	s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
-	sale := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbBTC, Amount: big.NewInt(1_000_000)},
+	sale := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: cbBTC, Amount: big.NewInt(1_000_000)},
 		TokenOut: usdc}
 	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(sale)
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: s}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: sale.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: sale.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo: res.SwapInfo})
 	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(sale)
 	require.ErrorIs(t, err, ladder.ErrNoQuote, "a direction with a flat span takes one fill")
-	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000_000)}, TokenOut: cbBTC})
 	require.NoError(t, err, "the other direction's first fill")
 }

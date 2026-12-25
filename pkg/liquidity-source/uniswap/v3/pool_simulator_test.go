@@ -15,6 +15,7 @@ import (
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -104,7 +105,7 @@ func TestCalcAmountIn(t *testing.T) {
 		tokenOut := tokens[1-idxIn]
 		for range 32 {
 			amountOut := big.NewInt(int64(1e12 * (1 + rng.Float64()*1e3)))
-			res, err := poolSim.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := poolSim.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut},
 				TokenIn:        tokenIn,
 			})
@@ -147,7 +148,7 @@ func TestCalcAmountInSolidlyV3(t *testing.T) {
 	poolSim, err := NewPoolSimulator(*poolEntity, valueobject.ChainIDEthereum)
 	require.NoError(t, err)
 
-	res, err := poolSim.CalcAmountIn(pool.CalcAmountInParams{
+	res, err := poolSim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{
 			Token:  "0x2598c30330d5771ae9f983979209486ae26de875",
 			Amount: bignumber.NewBig10("10000000000000000000000"), // 10000 AI
@@ -188,7 +189,7 @@ func TestTickRoundingToZero(t *testing.T) {
 	require.NoError(t, err)
 
 	// weETH (token1) -> WBTC (token0): on-chain amountOut = 0
-	_, err = poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x35751007a407ca6feffe80b3cb397736d2cf4dbe",
 			Amount: bignumber.NewBig10("1636887572270"),
@@ -269,7 +270,7 @@ func TestMaxTxGuard(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("sell above cap (CalcAmountOut) rejected", func(t *testing.T) {
-		_, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: launchedToken, Amount: bignumber.NewBig10("100000000000000000000")}, // 100 > 50
 			TokenOut:      pairedToken,
 		})
@@ -277,7 +278,7 @@ func TestMaxTxGuard(t *testing.T) {
 	})
 
 	t.Run("sell at or below cap (CalcAmountOut) allowed", func(t *testing.T) {
-		res, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: launchedToken, Amount: bignumber.NewBig10("10000000000000000000")}, // 10 < 50
 			TokenOut:      pairedToken,
 		})
@@ -286,7 +287,7 @@ func TestMaxTxGuard(t *testing.T) {
 	})
 
 	t.Run("buy above cap (CalcAmountOut) rejected once output exceeds maxTx", func(t *testing.T) {
-		_, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: pairedToken, Amount: big.NewInt(1_000000000000000000)}, // 1 WETH -> way more than 50 UNI
 			TokenOut:      launchedToken,
 		})
@@ -294,7 +295,7 @@ func TestMaxTxGuard(t *testing.T) {
 	})
 
 	t.Run("buy below cap (CalcAmountOut) allowed", func(t *testing.T) {
-		res, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: pairedToken, Amount: big.NewInt(1_00000000000000)}, // tiny WETH in -> small UNI out
 			TokenOut:      launchedToken,
 		})
@@ -303,7 +304,7 @@ func TestMaxTxGuard(t *testing.T) {
 	})
 
 	t.Run("sell above cap (CalcAmountIn) rejected", func(t *testing.T) {
-		_, err := poolSim.CalcAmountIn(pool.CalcAmountInParams{
+		_, err := poolSim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenIn:        launchedToken,
 			TokenAmountOut: pool.TokenAmount{Token: pairedToken, Amount: big.NewInt(1_000000000000000000)}, // wants 1 WETH out -> needs way more than 50 UNI in
 		})
@@ -311,7 +312,7 @@ func TestMaxTxGuard(t *testing.T) {
 	})
 
 	t.Run("buy above cap (CalcAmountIn) rejected on the specified output", func(t *testing.T) {
-		_, err := poolSim.CalcAmountIn(pool.CalcAmountInParams{
+		_, err := poolSim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenIn:        pairedToken,
 			TokenAmountOut: pool.TokenAmount{Token: launchedToken, Amount: bignumber.NewBig10("100000000000000000000")}, // 100 > 50
 		})
@@ -377,7 +378,7 @@ func TestGasByExchange(t *testing.T) {
 			var crossed []int64
 			for _, s := range swaps {
 				amountIn := bignumber.NewBig10(s.amountIn)
-				res, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: s.tokenIn, Amount: amountIn},
 					TokenOut:      s.tokenOut,
 				})

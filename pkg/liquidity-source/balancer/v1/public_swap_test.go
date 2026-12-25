@@ -35,7 +35,7 @@ func TestCanSwapToIsEmptyWhilePublicSwapIsOff(t *testing.T) {
 			in, out string
 			amount  int64
 		}{{weth, wbtc, 81275824825923290}, {wbtc, weth, 437981}} {
-			_, err := testutil.LegacySim{IPoolSim: &sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.LegacySim{IPoolSim: &sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: pair.in, Amount: big.NewInt(pair.amount)}, TokenOut: pair.out})
 			if public {
 				require.NoError(t, err)

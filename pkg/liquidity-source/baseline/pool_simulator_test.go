@@ -13,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -150,7 +151,7 @@ func TestCalcAmountOut_BuyPopulatesAmountOut(t *testing.T) {
 	}
 
 	// Buy: 0.01 WETH -> $B
-	result, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  mainnetWETH,
 			Amount: big.NewInt(1e16),
@@ -214,7 +215,7 @@ func TestCalcAmountOut_SellOmitsAmountOut(t *testing.T) {
 	}
 
 	// Sell: 1000 $B -> WETH
-	result, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  mainnetB,
 			Amount: new(big.Int).Mul(big.NewInt(1000), big.NewInt(1e18)),

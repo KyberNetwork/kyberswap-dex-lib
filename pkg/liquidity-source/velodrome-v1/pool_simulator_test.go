@@ -4,14 +4,13 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -174,8 +173,8 @@ func TestPoolSimulator_getAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return tc.poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return tc.poolSimulator.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 				})
@@ -311,8 +310,8 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountInResult, error) {
-				return tc.poolSimulator.CalcAmountIn(poolpkg.CalcAmountInParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return tc.poolSimulator.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
 					TokenIn:        tc.tokenIn,
 				})
@@ -334,7 +333,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	testCases := []struct {
 		name             string
 		poolSimulator    PoolSimulator
-		params           poolpkg.UpdateBalanceParams
+		params           testutil.UpdateBalanceParams
 		expectedReserves []*uint256.Int
 	}{
 		{
@@ -358,7 +357,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				decimals: []*uint256.Int{uint256.MustFromDecimal("1000000000000000000"),
 					uint256.MustFromDecimal("1000000")},
 			},
-			params: poolpkg.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x4200000000000000000000000000000000000006",
 					Amount: bignumber.NewBig10("16585646993362100")},
 				TokenAmountIn: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
@@ -391,7 +390,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				decimals: []*uint256.Int{uint256.MustFromDecimal("1000000000000000000"),
 					uint256.MustFromDecimal("1000000")},
 			},
-			params: poolpkg.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 					Amount: bignumber.NewBig10("7432846")},
 				TokenAmountIn: poolpkg.TokenAmount{Token: "0x4200000000000000000000000000000000000006",
@@ -423,7 +422,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					uint256.MustFromDecimal("1705017421")},
 				decimals: []*uint256.Int{uint256.MustFromDecimal("1000000"), uint256.MustFromDecimal("1000000")},
 			},
-			params: poolpkg.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 					Amount: bignumber.NewBig10("36307464")},
 				TokenAmountIn: poolpkg.TokenAmount{Token: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58",
@@ -455,7 +454,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					uint256.MustFromDecimal("6651345170")},
 				decimals: []*uint256.Int{uint256.MustFromDecimal("1000000"), uint256.MustFromDecimal("1000000")},
 			},
-			params: poolpkg.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58",
 					Amount: bignumber.NewBig10("302127234")},
 				TokenAmountIn: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
@@ -583,7 +582,7 @@ func TestPoolSimulator_AeroV2OnChain(t *testing.T) {
 		for _, p := range []entity.Pool{tc.pool, withBalances} {
 			sim, err := NewPoolSimulator(p)
 			assert.NoError(t, err)
-			res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.amountIn)}, TokenOut: tc.out})
 			if assert.NoError(t, err, tc.pool.Exchange+" "+tc.amountIn) {
 				assert.Equal(t, tc.expectOut, res.TokenAmountOut.Amount.String(), tc.pool.Exchange+" "+tc.amountIn)

@@ -100,7 +100,7 @@ func (p *PoolSimulator) calcMinAmountIn(swapSide SwapSide, amountOut *uint256.In
 		big256.MulDivUp(&f.minAmountIn, &f.minAmountIn, &takerFeeNum, big256.UBasisPoint)
 		fullFills = append(fullFills, f)
 
-		// as CalcAmountOut does: the order's whole capped making, not just its fill
+		// as CalcAmtOut does: the order's whole capped making, not just its fill
 		addUsedMaking(usedByMaker, order.Maker, &remainingMaking)
 		filledMaking.Sub(&filledMaking, terms.makerFee(&makerFee, &filledMaking))
 		if need.Gt(&filledMaking) {

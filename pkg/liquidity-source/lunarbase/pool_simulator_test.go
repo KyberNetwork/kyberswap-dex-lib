@@ -1,7 +1,6 @@
 package lunarbase
 
 import (
-	"context"
 	"math/big"
 	"strings"
 	"testing"
@@ -59,11 +58,11 @@ func TestCloneStateUpdateBalance(t *testing.T) {
 	}
 
 	cloned := sim.CloneState()
-	quote, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: cloned}, pool.TokenAmount{Token: sim.GetTokens()[0], Amount: big.NewInt(10)}, sim.GetTokens()[1], nil)
+	quote, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: cloned}, pool.TokenAmount{Token: sim.GetTokens()[0], Amount: big.NewInt(10)}, sim.GetTokens()[1], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	UpdateBal(cloned, pool.UpdateBalanceParams{
+	UpdateBal(cloned, testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: sim.GetTokens()[0], Amount: big.NewInt(10)},
 		TokenAmountOut: *quote.TokenAmountOut,
 		Fee:            *quote.Fee,
@@ -183,7 +182,7 @@ func TestPunishmentModelPersistsFeeThroughUpdateBalance(t *testing.T) {
 	cloned := sim.CloneState().(*PoolSimulator)
 
 	dx := big.NewInt(0).SetInt64(1_000_000_000_000_000_000) // 1e18, matches TestPunishmentQuoteMatchesOnChain
-	result, err := CalcOut(sim, pool.CalcAmountOutParams{
+	result, err := CalcOut(sim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.GetTokens()[0], Amount: dx},
 		TokenOut:      sim.GetTokens()[1],
 	})
@@ -194,7 +193,7 @@ func TestPunishmentModelPersistsFeeThroughUpdateBalance(t *testing.T) {
 		t.Fatalf("first hop amountOut = %s, want %s", got, want)
 	}
 
-	UpdateBal(sim, pool.UpdateBalanceParams{
+	UpdateBal(sim, testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: sim.GetTokens()[0], Amount: dx},
 		TokenAmountOut: pool.TokenAmount{Token: sim.GetTokens()[1], Amount: result.TokenAmountOut.Amount},
 		Fee:            *result.Fee,
@@ -214,7 +213,7 @@ func TestPunishmentModelPersistsFeeThroughUpdateBalance(t *testing.T) {
 
 	// A second hop through the same (now-mutated) pool must price against the
 	// ratcheted fee, not the original — this is what a router split relies on.
-	secondHop, err := CalcOut(sim, pool.CalcAmountOutParams{
+	secondHop, err := CalcOut(sim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.GetTokens()[0], Amount: dx},
 		TokenOut:      sim.GetTokens()[1],
 	})

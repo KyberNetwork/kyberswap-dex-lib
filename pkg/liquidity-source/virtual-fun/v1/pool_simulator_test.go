@@ -4,8 +4,6 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -70,7 +69,7 @@ func TestCalcAmountOut_SellToken(t *testing.T) {
 	poolSimulator := createTestPoolSimulator()
 
 	amountIn, _ := uint256.FromBig(big.NewInt(187))
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "tokena",
 			Amount: amountIn.ToBig(),
@@ -90,7 +89,7 @@ func TestCalcAmountOut_BuyToken(t *testing.T) {
 	poolSimulator := createTestPoolSimulator()
 
 	amountIn, _ := uint256.FromBig(big.NewInt(100))
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "tokenb",
 			Amount: amountIn.ToBig(),
@@ -110,7 +109,7 @@ func TestCalcAmountIn_SellExactOut(t *testing.T) {
 	poolSimulator := createTestPoolSimulator()
 
 	amountOut, _ := uint256.FromBig(big.NewInt(100))
-	params := poolpkg.CalcAmountInParams{
+	params := testutil.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{
 			Token:  "tokenb",
 			Amount: amountOut.ToBig(),
@@ -125,7 +124,7 @@ func TestCalcAmountIn_SellExactOut(t *testing.T) {
 	assert.Equal(t, big.NewInt(187), result.TokenAmountIn.Amount)
 
 	// Swap back the calculated input amount and verify the output
-	_params := poolpkg.CalcAmountOutParams{
+	_params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "tokena",
 			Amount: result.TokenAmountIn.Amount,
@@ -145,7 +144,7 @@ func TestCalcAmountIn_BuyExactOut(t *testing.T) {
 	poolSimulator := createTestPoolSimulator()
 
 	amountOut, _ := uint256.FromBig(big.NewInt(100))
-	params := poolpkg.CalcAmountInParams{
+	params := testutil.CalcAmountInParams{
 		TokenAmountOut: poolpkg.TokenAmount{
 			Token:  "tokena",
 			Amount: amountOut.ToBig(),
@@ -160,7 +159,7 @@ func TestCalcAmountIn_BuyExactOut(t *testing.T) {
 	assert.Equal(t, big.NewInt(74), result.TokenAmountIn.Amount)
 
 	// Swap back the calculated input amount and verify the output
-	_params := poolpkg.CalcAmountOutParams{
+	_params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{
 			Token:  "tokenb",
 			Amount: result.TokenAmountIn.Amount,
@@ -206,7 +205,7 @@ func TestErrorCases(t *testing.T) {
 	poolSimulator := createTestPoolSimulator()
 
 	t.Run("Insufficient Input Amount", func(t *testing.T) {
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "tokena",
 				Amount: big.NewInt(0),
@@ -220,7 +219,7 @@ func TestErrorCases(t *testing.T) {
 	})
 
 	t.Run("Insufficient Output Amount", func(t *testing.T) {
-		params := poolpkg.CalcAmountInParams{
+		params := testutil.CalcAmountInParams{
 			TokenAmountOut: poolpkg.TokenAmount{
 				Token:  "tokena",
 				Amount: big.NewInt(10000), // exceeds reserveOut

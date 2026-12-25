@@ -3,8 +3,6 @@ package stake
 import (
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -13,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolPkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -69,7 +68,7 @@ func TestCalcAmountOut_Deposit(t *testing.T) {
 	assert.Equal(t, []string{slisBnbAddr}, sim.CanSwapFrom(wbnbAddr))
 	assert.Empty(t, sim.CanSwapFrom(slisBnbAddr))
 
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: wbnbAddr, Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      slisBnbAddr,
 	})
@@ -92,7 +91,7 @@ func TestCalcAmountOut_InstantWithdraw_NotEligible(t *testing.T) {
 
 	assert.Empty(t, sim.CanSwapFrom(slisBnbAddr))
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: slisBnbAddr, Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      wbnbAddr,
 	})
@@ -116,7 +115,7 @@ func TestCalcAmountOut_InstantWithdraw_Eligible(t *testing.T) {
 	assert.Equal(t, []string{wbnbAddr}, sim.CanSwapFrom(slisBnbAddr))
 
 	// 1 slisBNB in: fee = 0.01e18, burn = 0.99e18, out = 0.99e18 * 1.02e18 / 1e18 = 1009800000000000000
-	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: slisBnbAddr, Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      wbnbAddr,
 	})
@@ -124,14 +123,14 @@ func TestCalcAmountOut_InstantWithdraw_Eligible(t *testing.T) {
 	assert.Equal(t, "1009800000000000000", res.TokenAmountOut.Amount.String())
 
 	// Exceeds the 2 BNB buffer -> insufficient liquidity.
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: slisBnbAddr, Amount: bignumber.NewBig("5000000000000000000")},
 		TokenOut:      wbnbAddr,
 	})
 	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
 
 	// Below minBnb -> amount too small.
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: slisBnbAddr, Amount: bignumber.NewBig("1000000000000")},
 		TokenOut:      wbnbAddr,
 	})
@@ -219,7 +218,7 @@ func TestCalcAmountOut_Paused(t *testing.T) {
 	assert.Empty(t, sim.CanSwapFrom(wbnbAddr))
 	assert.Empty(t, sim.CanSwapFrom(slisBnbAddr))
 
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: wbnbAddr, Amount: bignumber.NewBig("1000000000000000000")},
 		TokenOut:      slisBnbAddr,
 	})

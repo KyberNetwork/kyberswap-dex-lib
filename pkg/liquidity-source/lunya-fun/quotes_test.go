@@ -1,7 +1,6 @@
 package lunyafun
 
 import (
-	"context"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -115,7 +114,7 @@ func TestPoolTracker_ArcTestnet(t *testing.T) {
 
 		sim, err := NewPoolSimulator(p)
 		require.NoError(t, err)
-		_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000)},
 			TokenOut:      p.Tokens[1].Address,
 		})
@@ -227,7 +226,7 @@ func assertFixture(t *testing.T, f quoteFixture) {
 	quote, base := f.Pool.Tokens[0].Address, f.Pool.Tokens[1].Address
 
 	for _, c := range f.Buys {
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: quote, Amount: bignumber.NewBig10(c.AmountIn)},
 			TokenOut:      base,
 		})
@@ -242,7 +241,7 @@ func assertFixture(t *testing.T, f quoteFixture) {
 	}
 
 	for _, c := range f.Sells {
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: base, Amount: bignumber.NewBig10(c.AmountIn)},
 			TokenOut:      quote,
 		})
@@ -294,7 +293,7 @@ func TestUpdateBalance(t *testing.T) {
 			quote, base := f.Pool.Tokens[0].Address, f.Pool.Tokens[1].Address
 
 			amountIn := new(big.Int).Div(sim.GetReserves()[0].ToBig(), big.NewInt(10))
-			params := pool.CalcAmountOutParams{
+			params := testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amountIn},
 				TokenOut:      base,
 			}
@@ -303,11 +302,11 @@ func TestUpdateBalance(t *testing.T) {
 			require.NoError(t, err)
 
 			clone := testutil.LegacySim{IPoolSim: sim}.CloneState()
-			bought, err := pool.DefaultCalcAmtOut(context.Background(), clone, params.TokenAmountIn, params.TokenOut, nil)
+			bought, err := testutil.CalcAmountOutNative(clone, params.TokenAmountIn, params.TokenOut, nil)
 			require.NoError(t, err)
 			assert.Equal(t, before.TokenAmountOut.Amount, bought.TokenAmountOut.Amount, "quoting is pure")
 
-			clone.UpdateBalance(pool.UpdateBalanceParams{
+			clone.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  params.TokenAmountIn,
 				TokenAmountOut: *bought.TokenAmountOut,
 				SwapInfo:       bought.SwapInfo,
@@ -317,7 +316,7 @@ func TestUpdateBalance(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, before.TokenAmountOut.Amount, again.TokenAmountOut.Amount, "the original is untouched")
 
-			after, err := pool.DefaultCalcAmtOut(context.Background(), clone, params.TokenAmountIn, params.TokenOut, nil)
+			after, err := testutil.CalcAmountOutNative(clone, params.TokenAmountIn, params.TokenOut, nil)
 			require.NoError(t, err)
 			assert.Negative(t, after.TokenAmountOut.Amount.Cmp(before.TokenAmountOut.Amount),
 				"the clone prices after its own buy, further along the curve")

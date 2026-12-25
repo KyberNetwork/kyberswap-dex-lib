@@ -11,12 +11,12 @@ import (
 
 // The helpers below drive the native methods with the big.Int shapes the tests state their values in.
 
-func quoteBig(s *PoolSimulator, p pool.CalcAmountOutParams, limit pool.SwapLimit) (*pool.CalcAmountOutResult, error) {
+func quoteBig(s *PoolSimulator, p testutil.CalcAmountOutParams, limit pool.SwapLimit) (*testutil.CalcAmountOutResult, error) {
 	return testutil.CalcAmountOutNative(s, p.TokenAmountIn, p.TokenOut, limit)
 }
 
 func quoteInBig(s *PoolSimulator, tokenIn string, out pool.TokenAmount, limit pool.SwapLimit) (
-	*pool.CalcAmountInResult, error) {
+	*testutil.CalcAmountInResult, error) {
 	res, err := s.CalcAmtIn(pool.CalcAmtInParams{TokenIn: tokenIn, Limit: limit,
 		TokenAmountOut: pool.TokenAmt{Token: out.Token, Amount: *uint256.MustFromBig(out.Amount)}})
 	if err != nil {
@@ -28,7 +28,7 @@ func quoteInBig(s *PoolSimulator, tokenIn string, out pool.TokenAmount, limit po
 		}
 		return &pool.TokenAmount{Token: t.Token, Amount: t.Amount.ToBig()}
 	}
-	return &pool.CalcAmountInResult{TokenAmountIn: amount(res.TokenAmountIn),
+	return &testutil.CalcAmountInResult{TokenAmountIn: amount(res.TokenAmountIn),
 		RemainingTokenAmountOut: amount(res.RemainingTokenAmountOut), Gas: res.Gas, SwapInfo: res.SwapInfo}, nil
 }
 

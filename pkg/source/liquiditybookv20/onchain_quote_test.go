@@ -48,7 +48,7 @@ func assertQuotes(t *testing.T, sim *PoolSimulator, quotes []onchainQuote) {
 			in, out = tokenY, tokenX
 		}
 		amountIn, _ := new(big.Int).SetString(q.AmountIn, 10)
-		got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		got, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: amountIn},
 			TokenOut:      out,
 		})

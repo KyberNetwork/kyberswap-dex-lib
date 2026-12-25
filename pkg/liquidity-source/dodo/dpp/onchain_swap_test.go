@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // onchainState is a pool's getPMMStateForCall: B0 and Q0 are the adjusted targets, as the tracker stores them.
@@ -90,10 +91,10 @@ func replayOnchainSwap(t *testing.T, sim *PoolSimulator, tc onchainSwap) {
 		in = 1
 	}
 	tokenAmountIn := pool.TokenAmount{Token: onchainTokens[in], Amount: bignumber.NewBig10(tc.amountIn)}
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tokenAmountIn, TokenOut: onchainTokens[1-in]})
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: tokenAmountIn, TokenOut: onchainTokens[1-in]})
 	require.NoError(t, err)
 	require.Equal(t, tc.amountOut, res.TokenAmountOut.Amount.String())
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -113,7 +114,7 @@ func TestPoolSimulator_OnchainSwaps(t *testing.T) {
 
 			fresh := newOnchainSim(t, tc.pool, tc.post, tc.lpFeeRate, tc.mtFeeRate)
 			for in := range 2 {
-				params := pool.CalcAmountOutParams{
+				params := testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  onchainTokens[in],
 						Amount: new(big.Int).Div(fresh.Info.Reserves[in].ToBig(), big.NewInt(100)),
@@ -151,17 +152,17 @@ func TestPoolSimulator_UnsyncedSurplus(t *testing.T) {
 
 			amount := new(big.Int).Div(reserves[in], big.NewInt(1000))
 			tokenAmountIn := pool.TokenAmount{Token: onchainTokens[in], Amount: amount}
-			got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tokenAmountIn, TokenOut: onchainTokens[1-in]})
+			got, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: tokenAmountIn, TokenOut: onchainTokens[1-in]})
 			require.NoError(t, err)
 			syncedAmountIn := pool.TokenAmount{Token: onchainTokens[in], Amount: new(big.Int).Add(amount, surplus[in])}
-			want, err := synced.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: syncedAmountIn, TokenOut: onchainTokens[1-in]})
+			want, err := synced.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: syncedAmountIn, TokenOut: onchainTokens[1-in]})
 			require.NoError(t, err)
 			require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 
-			sim.UpdateBalance(pool.UpdateBalanceParams{
+			sim.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn: tokenAmountIn, TokenAmountOut: *got.TokenAmountOut, SwapInfo: got.SwapInfo,
 			})
-			synced.UpdateBalance(pool.UpdateBalanceParams{
+			synced.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn: syncedAmountIn, TokenAmountOut: *want.TokenAmountOut, SwapInfo: want.SwapInfo,
 			})
 			wantReserves := bigReserves(synced)
@@ -191,8 +192,8 @@ func TestPoolSimulator_UnsyncedDeficit(t *testing.T) {
 		t.Run(fmt.Sprintf("sell token %d", in), func(t *testing.T) {
 			sim := newOnchainSim(t, tc.pool, tc.pre, tc.lpFeeRate, tc.mtFeeRate, balances...)
 			synced := newOnchainSim(t, tc.pool, tc.pre, tc.lpFeeRate, tc.mtFeeRate)
-			quote := func(amount *big.Int) (*pool.CalcAmountOutResult, error) {
-				return sim.CalcAmountOut(pool.CalcAmountOutParams{
+			quote := func(amount *big.Int) (*testutil.CalcAmountOutResult, error) {
+				return sim.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: onchainTokens[in], Amount: amount},
 					TokenOut:      onchainTokens[1-in],
 				})
@@ -206,14 +207,14 @@ func TestPoolSimulator_UnsyncedDeficit(t *testing.T) {
 			got, err := quote(amount)
 			require.NoError(t, err)
 			syncedAmountIn := pool.TokenAmount{Token: onchainTokens[in], Amount: new(big.Int).Sub(amount, deficit[in])}
-			want, err := synced.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: syncedAmountIn, TokenOut: onchainTokens[1-in]})
+			want, err := synced.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: syncedAmountIn, TokenOut: onchainTokens[1-in]})
 			require.NoError(t, err)
 			require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 
-			sim.UpdateBalance(pool.UpdateBalanceParams{
+			sim.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn: tokenAmountIn, TokenAmountOut: *got.TokenAmountOut, SwapInfo: got.SwapInfo,
 			})
-			synced.UpdateBalance(pool.UpdateBalanceParams{
+			synced.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn: syncedAmountIn, TokenAmountOut: *want.TokenAmountOut, SwapInfo: want.SwapInfo,
 			})
 			wantReserves := bigReserves(synced)
@@ -228,7 +229,7 @@ func TestPoolSimulator_UnsyncedDeficit(t *testing.T) {
 			empty := []string{tc.pre.B, tc.pre.Q}
 			empty[1-in] = "0"
 			sim := newOnchainSim(t, tc.pool, tc.pre, tc.lpFeeRate, tc.mtFeeRate, empty...)
-			_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: onchainTokens[in], Amount: new(big.Int).Div(reserves[in], big.NewInt(100))},
 				TokenOut:      onchainTokens[1-in],
 			})
@@ -250,7 +251,7 @@ func TestPoolSimulator_MinSwapAmountWithSurplus(t *testing.T) {
 		sim.MinBaseSwapAmount, sim.MinQuoteSwapAmount = uint256.NewInt(minAmount), uint256.NewInt(minAmount)
 
 		quote := func(amount int64) error {
-			_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: onchainTokens[in], Amount: big.NewInt(amount)},
 				TokenOut:      onchainTokens[1-in],
 			})
@@ -272,7 +273,7 @@ func TestPoolSimulator_OutputAboveReserve(t *testing.T) {
 	s.R, s.B0, s.Q0 = 0, s.B, new(big.Int).Mul(bignumber.NewBig10(s.Q), big.NewInt(2)).String()
 	sim := newOnchainSim(t, tc.pool, s, tc.lpFeeRate, tc.mtFeeRate)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: onchainTokens[0], Amount: new(big.Int).Mul(bignumber.NewBig10(s.B), big.NewInt(10))},
 		TokenOut:      onchainTokens[1],
 	})

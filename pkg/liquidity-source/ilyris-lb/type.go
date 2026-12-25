@@ -49,7 +49,7 @@ type Metadata struct {
 	Offset int `json:"offset"`
 }
 
-// SwapInfo hands the per-bin fills from CalcAmountOut to UpdateBalance.
+// SwapInfo hands the per-bin fills from CalcAmtOut to UpdateState.
 type SwapInfo struct {
 	xForY       bool
 	newActiveID int32

@@ -269,7 +269,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	// Info.Reserves is display/heuristic-only for this protocol (mint/redeem/wrap/
 	// unwrap are bounded by the extra.* capacity fields below, not by Reserves), but
 	// kept live so it doesn't go stale between tracker refreshes -- same convention
-	// as other integrations' UpdateBalance (increase the input side, decrease the
+	// as other integrations' UpdateState (increase the input side, decrease the
 	// output side), clamped at zero.
 	in, out := &p.Info.Reserves[indexIn], &p.Info.Reserves[indexOut]
 	in.Add(in, amountIn)
@@ -315,7 +315,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 
 func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
-	// Info.Reserves is written by index in UpdateBalance (unlike extra.*, which is
+	// Info.Reserves is written by index in UpdateState (unlike extra.*, which is
 	// always reassigned wholesale), so the shallow copy above is not enough on its
 	// own -- it would leave the clone sharing the original's backing array.
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)

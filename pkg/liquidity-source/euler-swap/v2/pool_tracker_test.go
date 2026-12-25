@@ -6,11 +6,10 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/holiman/uint256"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -73,7 +72,7 @@ func TestTrackVaultWithoutOracle(t *testing.T) {
 		{token, weth, "1000000000000000", "1053813200227429"},
 	} {
 		amount, _ := new(big.Int).SetString(tc.amount, 10)
-		res, err := testutil.QuoteOut(testutil.LegacySim{IPoolSim: sim.CloneState()}, pool.CalcAmountOutParams{
+		res, err := testutil.QuoteOut(testutil.LegacySim{IPoolSim: sim.CloneState()}, testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: amount}, TokenOut: tc.out})
 		if err != nil {
 			t.Errorf("%s -> %s %s: %v", tc.in, tc.out, tc.amount, err)

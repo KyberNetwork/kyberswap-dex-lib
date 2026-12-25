@@ -1,7 +1,6 @@
 package mento
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 func TestIndexingQuotesAgedState(t *testing.T) {
 	p := snapshotPool(t)
 	quote := func(sim pool.IPoolSim) error {
-		_, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)}, usdm, nil)
+		_, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)}, usdm, nil)
 		return err
 	}
 

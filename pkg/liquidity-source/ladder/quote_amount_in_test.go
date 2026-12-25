@@ -32,7 +32,7 @@ const plateauLadder = `"{\"l\":[[[1000000000000,1000000],[2000000000000,1900000]
 
 func quoteIn(t *testing.T, sim *PoolSimulator, amountOut string) (*big.Int, error) {
 	t.Helper()
-	res, err := testutil.CalcAmountInNative(exactOutSim{sim}, pool.CalcAmountInParams{
+	res, err := testutil.CalcAmountInNative(exactOutSim{sim}, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testToken1, Amount: bignumber.NewBig10(amountOut)},
 		TokenIn:        testToken0,
 	})
@@ -59,14 +59,14 @@ func TestPoolSimulator_QuoteAmountIn(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
 
 	// An empty ladder is no quote, not a liquidity failure, as in CalcAmountOut.
-	_, err = testutil.LegacySim{IPoolSim: exactOutSim{newTestPool(t, `"{}"`)}}.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: exactOutSim{newTestPool(t, `"{}"`)}}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testToken1, Amount: bignumber.NewBig10("1")},
 		TokenIn:        testToken0,
 	})
 	assert.ErrorIs(t, err, ErrNoQuote)
 
 	// Reserve and inventory caps reject before the spline.
-	_, err = testutil.LegacySim{IPoolSim: exactOutSim{sim}}.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: exactOutSim{sim}}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1" + "0000000000000000000000")},
 		TokenIn:        testToken1,
 	})
@@ -79,7 +79,7 @@ func TestPoolSimulator_QuoteAmountIn(t *testing.T) {
 func TestPoolSimulator_QuoteAmountInAfterUpdateBalance(t *testing.T) {
 	t.Parallel()
 	sim := newTestPool(t, plateauLadder)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testToken0, Amount: bignumber.NewBig10("1000000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: testToken1, Amount: bignumber.NewBig10("1000000")},
 	})
@@ -103,11 +103,11 @@ func TestPoolSimulator_QuoteAmountInNeverShort(t *testing.T) {
 		tokenIn, tokenOut := tokens[d], tokens[1-d]
 		for range 5000 {
 			amountOut, _ := big.NewFloat(1 + maxOut*rand.Float64()).Int(nil)
-			res, err := testutil.LegacySim{IPoolSim: exactOutSim{sim}}.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := testutil.LegacySim{IPoolSim: exactOutSim{sim}}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut}, TokenIn: tokenIn,
 			})
 			require.NoError(t, err)
-			out, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
+			out, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
 			require.NoError(t, err)
 			require.GreaterOrEqual(t, out.TokenAmountOut.Amount.Cmp(amountOut), 0, "short for %s", amountOut)
 		}

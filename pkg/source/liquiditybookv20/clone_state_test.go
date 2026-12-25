@@ -55,10 +55,10 @@ func TestCloneStateIsTypedAndIsolated(t *testing.T) {
 	amt := new(big.Int).Mul(big.NewInt(3), e18.ToBig())
 	for _, sim := range []*PoolSimulator{c, twin} {
 		for _, in := range []string{"0xa", "0xb", "0xa"} {
-			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: otherToken[in]})
 			require.NoError(t, err)
-			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
+			testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
 				TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 		}
 	}
@@ -88,8 +88,8 @@ func TestCloneStateIsolatesSwaps(t *testing.T) {
 	}
 	slices.SortFunc(bins, func(a, b Bin) int { return cmp.Compare(a.ID, b.ID) })
 	amt := new(big.Int).Mul(big.NewInt(2), e18.ToBig())
-	swap := func(in string) pool.CalcAmountOutParams {
-		return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: otherToken[in]}
+	swap := func(in string) testutil.CalcAmountOutParams {
+		return testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: otherToken[in]}
 	}
 	testutil.TestCloneIsolation(t, testutil.LegacySim{IPoolSim: newTestSim(t, withActiveBin(bins, active), active)}, map[string]testutil.CloneOp{
 		"x then y": testutil.SwapOp(swap("0xa"), swap("0xb")),

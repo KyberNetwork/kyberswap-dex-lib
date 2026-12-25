@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/holiman/uint256"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/titan"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -327,7 +327,7 @@ func TestBuilderSamplesTheDoorUnderTheTargetBlocksState(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
 	pt := e.Ladders[0][len(e.Ladders[0])/2]
-	res, err := quoteBig(sim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{
+	res, err := quoteBig(sim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{
 		Token: hexutil.Encode(testWETH[:]), Amount: pt[0].ToBig()}, TokenOut: hexutil.Encode(testUSDC[:])}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, pt[1].ToBig(), res.TokenAmountOut.Amount)

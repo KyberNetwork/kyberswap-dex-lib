@@ -10,7 +10,7 @@ import (
 // GetClosestRate converts amount using rates sampled at PrefetchAmounts (rates[i] = preview(PrefetchAmounts[i])).
 // It interpolates linearly between samples, through (0, 0) below the first one and at the last sample's rate
 // beyond the last one. isExactOut: amount is an amountOut, and it returns the min amountIn converting to at least
-// amount; CalcAmountIn reverses exact-in, so both directions must share this one curve.
+// amount; CalcAmtIn reverses exact-in, so both directions must share this one curve.
 func GetClosestRate(rates []*uint256.Int, amount *uint256.Int, isExactOut bool) (*uint256.Int, error) {
 	xLo, yLo := u256.U0, u256.U0
 	var sampled bool

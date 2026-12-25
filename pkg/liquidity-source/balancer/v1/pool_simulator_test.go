@@ -57,8 +57,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: &tc.poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
 			})
 
 			assert.ErrorIs(t, err, tc.expectedError)
@@ -74,7 +74,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	testCases := []struct {
 		name               string
 		poolSimulator      PoolSimulator
-		params             pool.UpdateBalanceParams
+		params             testutil.UpdateBalanceParams
 		expectedBalanceIn  *uint256.Int
 		expectedBalanceOut *uint256.Int
 	}{
@@ -104,7 +104,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					"0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": uint256.MustFromDecimal("115792089237316195423570985008687907853269984665640564039457584007913129639935"),
 				},
 			},
-			params: pool.UpdateBalanceParams{
+			params: testutil.UpdateBalanceParams{
 				TokenAmountIn:  pool.TokenAmount{Token: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", Amount: bignumber.NewBig("81275824825923290")},
 				TokenAmountOut: pool.TokenAmount{Token: "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599", Amount: bignumber.NewBig("437981")},
 			},

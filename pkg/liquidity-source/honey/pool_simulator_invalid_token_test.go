@@ -4,13 +4,12 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -68,10 +67,10 @@ func TestPoolSimulator_CalcAmountOut_InvalidTokensRejected(t *testing.T) {
 				tc.mutate(sim)
 			}
 
-			var res *pool.CalcAmountOutResult
+			var res *testutil.CalcAmountOutResult
 			var quoteErr error
 			require.NotPanics(t, func() {
-				res, quoteErr = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+				res, quoteErr = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: big.NewInt(1000000000000000000)},
 					TokenOut:      tc.tokenOut,
 				})

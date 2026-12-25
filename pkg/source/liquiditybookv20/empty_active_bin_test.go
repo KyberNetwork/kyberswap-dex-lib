@@ -36,8 +36,8 @@ func TestEmptyActiveBinQuotes(t *testing.T) {
 		{ID: active - 1, ReserveX: new(uint256.Int), ReserveY: big256.TenPow(18)},
 		{ID: active + 1, ReserveX: big256.TenPow(18), ReserveY: new(uint256.Int)},
 	}
-	swap := func(sim *PoolSimulator, in string) (*pool.CalcAmountOutResult, error) {
-		return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	swap := func(sim *PoolSimulator, in string) (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(1000)},
 			TokenOut:      otherToken[in],
 		})
@@ -55,7 +55,7 @@ func TestEmptyActiveBinQuotes(t *testing.T) {
 	// when it drops the bins the swap left empty: the pair quotes again both ways.
 	res, err := swap(kept, "0xa")
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: kept}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: kept}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xa", Amount: big.NewInt(1000)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,

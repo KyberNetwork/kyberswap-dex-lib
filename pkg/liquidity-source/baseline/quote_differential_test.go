@@ -17,6 +17,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type baselineDifferentialEnv struct {
@@ -117,7 +118,7 @@ func TestBaselineQuoteDifferential_ExactIn(t *testing.T) {
 	t.Run("quoteBuyExactIn", func(t *testing.T) {
 		for _, amountIn := range reserveExactInAmounts(state) {
 			t.Run(amountIn.String(), func(t *testing.T) {
-				goQuote, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+				goQuote, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: env.reserve, Amount: amountIn},
 					TokenOut:      env.bToken,
 				})
@@ -144,7 +145,7 @@ func TestBaselineQuoteDifferential_ExactIn(t *testing.T) {
 	t.Run("quoteSellExactIn", func(t *testing.T) {
 		for _, amountIn := range sellExactInAmounts(state) {
 			t.Run(amountIn.String(), func(t *testing.T) {
-				goQuote, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+				goQuote, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: env.bToken, Amount: amountIn},
 					TokenOut:      env.reserve,
 				})
@@ -174,7 +175,7 @@ func TestBaselineQuoteDifferential_ExactOut(t *testing.T) {
 	t.Run("quoteBuyExactOut", func(t *testing.T) {
 		for _, amountOut := range buyExactOutAmounts(state) {
 			t.Run(amountOut.String(), func(t *testing.T) {
-				goQuote, err := legacy(sim).CalcAmountIn(pool.CalcAmountInParams{
+				goQuote, err := legacy(sim).CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: env.bToken, Amount: amountOut},
 					TokenIn:        env.reserve,
 				})
@@ -195,7 +196,7 @@ func TestBaselineQuoteDifferential_ExactOut(t *testing.T) {
 	t.Run("quoteSellExactOut", func(t *testing.T) {
 		for _, reservesOut := range sellExactOutAmounts(state) {
 			t.Run(reservesOut.String(), func(t *testing.T) {
-				goQuote, err := legacy(sim).CalcAmountIn(pool.CalcAmountInParams{
+				goQuote, err := legacy(sim).CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: env.reserve, Amount: reservesOut},
 					TokenIn:        env.bToken,
 				})
@@ -227,14 +228,14 @@ func TestBaselineQuoteDifferential_SequentialBuyState(t *testing.T) {
 	state := fetchDifferentialQuoteState(t, ctx, ethrpcClient, env)
 	sim := newDifferentialSimulator(t, env, state)
 
-	goQuote, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	goQuote, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: env.reserve, Amount: amountIn},
 		TokenOut:      env.bToken,
 	})
 	if err != nil {
 		t.Fatalf("Go quoteBuyExactIn failed: %v", err)
 	}
-	legacy(sim).UpdateBalance(pool.UpdateBalanceParams{
+	legacy(sim).UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: env.reserve, Amount: amountIn},
 		TokenAmountOut: *goQuote.TokenAmountOut,
 		SwapInfo:       goQuote.SwapInfo,
@@ -244,7 +245,7 @@ func TestBaselineQuoteDifferential_SequentialBuyState(t *testing.T) {
 
 	nextBuyAmountIn := decimalUnit(18)
 	nextSolidityBuy, solidityErr := callQuoteBuyExactIn(t, ctx, ethrpcClient, env, nextBuyAmountIn)
-	nextGoBuy, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	nextGoBuy, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: env.reserve, Amount: nextBuyAmountIn},
 		TokenOut:      env.bToken,
 	})
@@ -259,7 +260,7 @@ func TestBaselineQuoteDifferential_SequentialBuyState(t *testing.T) {
 
 	nextSellAmountIn := decimalUnit(18)
 	nextSoliditySell, solidityErr := callQuoteSellExactIn(t, ctx, ethrpcClient, env, nextSellAmountIn)
-	nextGoSell, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	nextGoSell, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: env.bToken, Amount: nextSellAmountIn},
 		TokenOut:      env.reserve,
 	})
@@ -284,7 +285,7 @@ func TestBaselineQuoteDifferential_SellUsesQuoteEffectiveReserveLimit(t *testing
 
 	amountIn := decimalUnit(18)
 	solidity, solidityErr := callQuoteSellExactIn(t, ctx, ethrpcClient, env, amountIn)
-	goQuote, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	goQuote, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: env.bToken, Amount: amountIn},
 		TokenOut:      env.reserve,
 	})
@@ -747,14 +748,14 @@ func quoteAndApplySequentialSwap(t *testing.T, sim *PoolSimulator, swap sequenti
 	t.Helper()
 
 	if swap.kind == sequentialSwapBuyExactOut {
-		quote, err := legacy(sim).CalcAmountIn(pool.CalcAmountInParams{
+		quote, err := legacy(sim).CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: swap.amount},
 			TokenIn:        sim.Info.Tokens[0],
 		})
 		if err != nil {
 			t.Fatalf("local sequential buy exact-out amount %s failed: %v", swap.amount, err)
 		}
-		legacy(sim).UpdateBalance(pool.UpdateBalanceParams{
+		legacy(sim).UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  *quote.TokenAmountIn,
 			TokenAmountOut: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: swap.amount},
 			SwapInfo:       quote.SwapInfo,
@@ -763,14 +764,14 @@ func quoteAndApplySequentialSwap(t *testing.T, sim *PoolSimulator, swap sequenti
 	}
 
 	if swap.kind == sequentialSwapSellExactOut {
-		quote, err := legacy(sim).CalcAmountIn(pool.CalcAmountInParams{
+		quote, err := legacy(sim).CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: swap.amount},
 			TokenIn:        sim.Info.Tokens[1],
 		})
 		if err != nil {
 			t.Fatalf("local sequential sell exact-out amount %s failed: %v", swap.amount, err)
 		}
-		legacy(sim).UpdateBalance(pool.UpdateBalanceParams{
+		legacy(sim).UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  *quote.TokenAmountIn,
 			TokenAmountOut: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: swap.amount},
 			SwapInfo:       quote.SwapInfo,
@@ -784,14 +785,14 @@ func quoteAndApplySequentialSwap(t *testing.T, sim *PoolSimulator, swap sequenti
 		tokenIn = sim.Info.Tokens[1]
 		tokenOut = sim.Info.Tokens[0]
 	}
-	quote, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	quote, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: swap.amount},
 		TokenOut:      tokenOut,
 	})
 	if err != nil {
 		t.Fatalf("local sequential %s amount %s failed: %v", swap.kind, swap.amount, err)
 	}
-	legacy(sim).UpdateBalance(pool.UpdateBalanceParams{
+	legacy(sim).UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: swap.amount},
 		TokenAmountOut: *quote.TokenAmountOut,
 		SwapInfo:       quote.SwapInfo,
@@ -932,7 +933,7 @@ func assertPostSequenceQuotes(
 
 	buyAmountIn := divBI(decimalUnit(18), big.NewInt(7))
 	solidityBuy, solidityErr := callQuoteBuyExactIn(t, ctx, ethrpcClient, env, buyAmountIn)
-	goBuy, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	goBuy, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: env.reserve, Amount: buyAmountIn},
 		TokenOut:      env.bToken,
 	})
@@ -947,7 +948,7 @@ func assertPostSequenceQuotes(
 
 	sellAmountIn := divBI(decimalUnit(18), big.NewInt(9))
 	soliditySell, solidityErr := callQuoteSellExactIn(t, ctx, ethrpcClient, env, sellAmountIn)
-	goSell, err := legacy(sim).CalcAmountOut(pool.CalcAmountOutParams{
+	goSell, err := legacy(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: env.bToken, Amount: sellAmountIn},
 		TokenOut:      env.reserve,
 	})

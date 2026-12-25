@@ -55,7 +55,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmountOut supports exactly one direction: token1 (quote) -> token0
+// CalcAmtOut supports exactly one direction: token1 (quote) -> token0
 // (project token). Every gate StonkSafeLaunchpadV2.buy()/_buy() would revert
 // on is checked here first, per AGENTS.md ("track every flag/check on the
 // swap path so the simulator can reject swaps that would revert on-chain").
@@ -159,7 +159,7 @@ func (s *PoolSimulator) currentQuoteUsd8(now uint64) (uint64, error) {
 	return 0, ErrBadOracleAnswer
 }
 
-// UpdateBalance consumes the SwapInfo CalcAmountOut already computed --
+// UpdateState consumes the SwapInfo CalcAmtOut already computed --
 // never recomputes the swap (AGENTS.md).
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
@@ -173,11 +173,11 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	}
 }
 
-// CloneState deep-copies every slice/pointer UpdateBalance writes in place
-// (AGENTS.md). VQuote/VToken are replaced wholesale by UpdateBalance
+// CloneState deep-copies every slice/pointer UpdateState writes in place
+// (AGENTS.md). VQuote/VToken are replaced wholesale by UpdateState
 // (pointer reassignment, not in-place mutation), but clone them anyway so a
 // clone and its source never alias the same *uint256.Int across a
-// subsequent UpdateBalance on either one.
+// subsequent UpdateState on either one.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	if s.extra.VQuote != nil {

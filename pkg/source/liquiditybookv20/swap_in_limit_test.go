@@ -24,8 +24,8 @@ func uncached(s *PoolSimulator) *PoolSimulator {
 	return &c
 }
 
-func quoteLB(s *PoolSimulator, tokenIn, tokenOut string, amount *big.Int) (*pool.CalcAmountOutResult, error) {
-	return newFeeSim(s).CalcAmountOut(pool.CalcAmountOutParams{
+func quoteLB(s *PoolSimulator, tokenIn, tokenOut string, amount *big.Int) (*testutil.CalcAmountOutResult, error) {
+	return newFeeSim(s).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: new(big.Int).Set(amount)},
 		TokenOut:      tokenOut,
 	})
@@ -54,7 +54,7 @@ func fullSwapIn(t *testing.T, s *PoolSimulator, swapForY bool) *big.Int {
 	}
 }
 
-func requireSameQuote(t *testing.T, want, got *pool.CalcAmountOutResult, wantErr, gotErr error, msg string) {
+func requireSameQuote(t *testing.T, want, got *testutil.CalcAmountOutResult, wantErr, gotErr error, msg string) {
 	t.Helper()
 	require.Equal(t, wantErr, gotErr, msg)
 	if wantErr != nil {
@@ -111,7 +111,7 @@ func TestSwapInLimitQuotesMatchTheWalk(t *testing.T) {
 		for _, s := range []*PoolSimulator{sim, ref} {
 			res, err := quoteLB(s, tokens[in], tokens[1-in], amount)
 			require.NoError(t, err)
-			newFeeSim(s).UpdateBalance(pool.UpdateBalanceParams{
+			newFeeSim(s).UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  pool.TokenAmount{Token: tokens[in], Amount: amount},
 				TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo,
 			})
@@ -153,7 +153,7 @@ func TestSwapInLimitClearedByUpdateBalance(t *testing.T) {
 	amount := new(big.Int).Div(fullSwapIn(t, sim, true), big.NewInt(2))
 	res, err := quoteLB(sim, x, y, amount)
 	require.NoError(t, err)
-	newFeeSim(sim).UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
+	newFeeSim(sim).UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 
 	newLimit := fullSwapIn(t, sim, false)
@@ -173,7 +173,7 @@ func TestQuotesDoNotWriteToTheSimulator(t *testing.T) {
 	x, y := sim.Info.Tokens[0], sim.Info.Tokens[1]
 	huge := new(big.Int).Lsh(big.NewInt(1), 200)
 	quoteAll := func() {
-		_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+		_, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 			for _, s := range []*PoolSimulator{sim, sim.CloneState().(*PoolSimulator)} {
 				for _, pair := range [][2]string{{x, y}, {y, x}} {
 					if _, err := quoteLB(s, pair[0], pair[1], huge); !errors.Is(err, ErrNotFoundBinID) {
@@ -193,7 +193,7 @@ func TestQuotesDoNotWriteToTheSimulator(t *testing.T) {
 	for _, s := range []*PoolSimulator{sim, fresh} {
 		res, err := quoteLB(s, x, y, amount)
 		require.NoError(t, err)
-		newFeeSim(s).UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
+		newFeeSim(s).UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: x, Amount: amount},
 			TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 	}
 	quoteAll()
@@ -245,7 +245,7 @@ type feeSim struct {
 
 func newFeeSim(sim *PoolSimulator) feeSim { return feeSim{testutil.LegacySim{IPoolSim: sim}, sim} }
 
-func (s feeSim) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s feeSim) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	res, err := s.LegacySim.CalcAmountOut(params)
 	if err != nil {
 		return nil, err

@@ -64,7 +64,7 @@ func TestVerifyAgainstChain(t *testing.T) {
 		}
 		for _, amt := range verifyAmounts(swapForY) {
 			chainOut, consumed, binsTrav, _ := viewerQuoteSwap(t, ctx, client, pinBlock, swapForY, amt)
-			res, cerr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+			res, cerr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amt}, TokenOut: tokenOut,
 			})
 
@@ -164,7 +164,7 @@ func TestVerifyUpdateBalance(t *testing.T) {
 		_, consumed, _, chainFinalBin := viewerQuoteSwap(t, ctx, client, pinBlock, false, amt)
 
 		hop := sim.CloneState() // never mutate the shared base
-		res, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: hop}, pool.TokenAmount{Token: tokenY, Amount: amt}, tokenX, nil)
+		res, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: hop}, pool.TokenAmount{Token: tokenY, Amount: amt}, tokenX, nil)
 		if consumed.Cmp(amt) < 0 {
 			require.Error(t, err, "viewer partial-filled, sim must reject (amt=%s)", amt)
 			continue
@@ -176,7 +176,7 @@ func TestVerifyUpdateBalance(t *testing.T) {
 
 		// Apply the trade, then assert UpdateBalance wrote back CalcAmountOut's own per-bin deltas
 		// verbatim (consumes SwapInfo, never recomputes) and advanced the active bin.
-		testutil.LegacySim{IPoolSim: hop}.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: si})
+		testutil.LegacySim{IPoolSim: hop}.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: si})
 		mutated := hop.(*PoolSimulator)
 		require.Equal(t, si.newActiveID, mutated.activeID, "UpdateBalance must advance activeID")
 		for _, u := range si.binUpdates {
@@ -186,7 +186,7 @@ func TestVerifyUpdateBalance(t *testing.T) {
 
 		// A second swap must start from the advanced book: the same input now yields no more than the
 		// first hop did (consumed liquidity is gone) and still lands at-or-beyond the new active bin.
-		res2, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: hop}, pool.TokenAmount{Token: tokenY, Amount: amt}, tokenX, nil)
+		res2, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: hop}, pool.TokenAmount{Token: tokenY, Amount: amt}, tokenX, nil)
 		if err == nil {
 			require.LessOrEqual(t, res2.TokenAmountOut.Amount.Cmp(res.TokenAmountOut.Amount), 0,
 				"second hop must not out-quote the first on a depleted book (amt=%s)", amt)

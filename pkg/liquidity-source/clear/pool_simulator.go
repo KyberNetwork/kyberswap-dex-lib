@@ -78,7 +78,7 @@ func (p *PoolSimulator) estimateAmountOut(tokenInIndex, tokenOutIndex int, amoun
 		return nil
 	}
 	rate := p.extra.Rates[tokenInIndex][tokenOutIndex]
-	if rate[1] == nil || rate[1].IsZero() {
+	if rate[0] == nil || rate[0].IsZero() || rate[1] == nil || rate[1].IsZero() {
 		return nil
 	}
 

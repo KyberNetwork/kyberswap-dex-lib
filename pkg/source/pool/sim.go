@@ -11,7 +11,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
 
-// SimInfo is PoolInfo with uint256 reserves.
 type SimInfo struct {
 	Address     string
 	Exchange    string
@@ -21,7 +20,7 @@ type SimInfo struct {
 	BlockNumber uint64
 }
 
-// Sim is the uint256 counterpart of Pool: a simulator embeds it and adds CalcAmtOut, UpdateState, CloneState and
+// Sim is the base of a simulator, which embeds it and adds CalcAmtOut, UpdateState, CloneState and
 // GetMetaInfo to implement IPoolSim. It leaves out CloneState on purpose, so that forgetting it does not go unnoticed.
 type Sim struct {
 	Info SimInfo

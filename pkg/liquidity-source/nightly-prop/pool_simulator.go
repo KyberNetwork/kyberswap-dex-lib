@@ -50,7 +50,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	return s, nil
 }
 
-// CalcAmountOut runs the pool's exact-in walk on the record's state, as swapExactIn does. Its
+// CalcAmtOut runs the pool's exact-in walk on the record's state, as swapExactIn does. Its
 // SwapInfo is the walk's *math.Swap, which UpdateState applies.
 func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)

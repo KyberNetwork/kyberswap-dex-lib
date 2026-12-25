@@ -22,7 +22,7 @@ type PoolSimulator struct {
 
 	kappa           *int256.Int   // κ, Q64.64 (immutable within a block)
 	effectiveSigmaQ *int256.Int   // effectiveSigmaQ, Q64.64 (block-frozen)
-	qInternal       []*int256.Int // per-token internal balances, Q64.64 (mutated by UpdateBalance)
+	qInternal       []*int256.Int // per-token internal balances, Q64.64 (mutated by UpdateState)
 	bases           []*uint256.Int
 	feesPpm         []uint64
 	killed          bool
@@ -107,9 +107,9 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	}, nil
 }
 
-// CalcAmountIn reproduces PartyInfo.swapAmountsForExactOutput to the wei. The SwapInfo it emits
+// CalcAmtIn reproduces PartyInfo.swapAmountsForExactOutput to the wei. The SwapInfo it emits
 // mirrors the actual exact-in swap of the resolved amountIn (the path the adapter executes), so
-// UpdateBalance evolves state identically to an on-chain swap().
+// UpdateState evolves state identically to an on-chain swap().
 func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if p.killed {
 		return nil, ErrPoolKilled
@@ -193,7 +193,7 @@ func (p *PoolSimulator) quoteExactIn(i, j int, amountIn *uint256.Int) (amountOut
 }
 
 // quoteExactOut implements PartyInfo.swapAmountsForExactOutput, then rebuilds the SwapInfo from the
-// forward exact-in swap of the resolved amountIn so UpdateBalance matches the executed swap().
+// forward exact-in swap of the resolved amountIn so UpdateState matches the executed swap().
 func (p *PoolSimulator) quoteExactOut(i, j int, amountOut *uint256.Int) (amountIn, outFee uint256.Int, swapInfo SwapInfo, err error) {
 	feePpm := p.feesPpm[i] + p.feesPpm[j]
 
@@ -246,7 +246,7 @@ func (p *PoolSimulator) quoteExactOut(i, j int, amountOut *uint256.Int) (amountI
 	}
 
 	// The adapter executes an exact-in swap of `amountIn` wei, so derive the state deltas from that
-	// forward quote (not the exact-out internals) to keep UpdateBalance wei-consistent with swap().
+	// forward quote (not the exact-out internals) to keep UpdateState wei-consistent with swap().
 	deltaInternalI, err := abdk.DivU(&amountIn, p.bases[i])
 	if err != nil {
 		return
@@ -283,7 +283,7 @@ func (p *PoolSimulator) checkDrained(j int, amountOutInternal *int256.Int) error
 	return nil
 }
 
-// UpdateBalance mirrors LMSRKernel.applySwap: qInternal[i] += deltaInternalI (input); qInternal[j]
+// UpdateState mirrors LMSRKernel.applySwap: qInternal[i] += deltaInternalI (input); qInternal[j]
 // -= amountOutInternal (GROSS kernel output — the withheld fee stays in the pool). Reserves track
 // the net user-facing token flow (+amountIn, −amountOut); pricing depends only on qInternal, so the
 // protocol-fee sliver excluded from reserves does not affect quotes.

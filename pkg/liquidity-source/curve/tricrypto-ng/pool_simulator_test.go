@@ -66,8 +66,8 @@ func TestCalcAmountOut(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -158,8 +158,8 @@ func TestCalcAmountIn(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			amountIn, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return p.CalcAmountIn(pool.CalcAmountInParams{
+			amountIn, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return p.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
 						Token:  tc.tokenOut,
 						Amount: tc.amountOut,
@@ -233,8 +233,8 @@ func TestUpdateBalance(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -250,12 +250,12 @@ func TestUpdateBalance(t *testing.T) {
 			assert.Equal(t, tc.out, out.TokenAmountOut.Token)
 
 			assert.NotPanics(t, func() {
-				p.UpdateBalance(pool.UpdateBalanceParams{
+				p.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)},
 					TokenAmountOut: *out.TokenAmountOut,
 					Fee:            *out.Fee,
 					SwapInfo:       out.SwapInfo,
-					SwapLimitBig:   nil,
+					SwapLimit:      nil,
 				})
 			})
 			fmt.Println("balances", p.Info.Reserves[0].Dec(), p.Info.Reserves[1].Dec(), p.Info.Reserves[2].Dec())
@@ -282,12 +282,12 @@ func TestUpdateBalanceUpdatesStateOnEverySwap(t *testing.T) {
 	crvUsd := "0xf939e0a03fb07f59a73314e73794be0e57ac1b4e"
 
 	swap := func(amountIn string) {
-		out, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+		out, err := p.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: weth, Amount: bignumber.NewBig10(amountIn)},
 			TokenOut:      crvUsd,
 		})
 		require.NoError(t, err)
-		p.UpdateBalance(pool.UpdateBalanceParams{
+		p.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: weth, Amount: bignumber.NewBig10(amountIn)},
 			TokenAmountOut: *out.TokenAmountOut,
 			Fee:            *out.Fee,
@@ -319,7 +319,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	ain := bignumber.NewBig10("50000000000000000123")
 
 	for i := 0; i < b.N; i++ {
-		_, _ = p.CalcAmountOut(pool.CalcAmountOutParams{
+		_, _ = p.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0", Amount: ain},
 			TokenOut:      "0x18084fba666a33d37592fa2633fd49a74dd93a88",
 			Limit:         nil,
@@ -344,8 +344,8 @@ func quoteAfterTrade(t *testing.T, p entity.Pool, in, out int, probe, tiny strin
 	sim, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 	tokenIn, tokenOut := sim.Info.Tokens[in], sim.Info.Tokens[out]
-	quote := func(s *PoolSimulator, amount *big.Int) *pool.CalcAmountOutResult {
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	quote := func(s *PoolSimulator, amount *big.Int) *testutil.CalcAmountOutResult {
+		res, err := s.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amount},
 			TokenOut:      tokenOut,
 		})
@@ -358,7 +358,7 @@ func quoteAfterTrade(t *testing.T, p entity.Pool, in, out int, probe, tiny strin
 	pre = quote(sim, probeAmount).TokenAmountOut.Amount
 	clone := sim.CloneState().(*PoolSimulator)
 	trade := quote(clone, tinyAmount)
-	clone.UpdateBalance(pool.UpdateBalanceParams{
+	clone.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: tinyAmount},
 		TokenAmountOut: *trade.TokenAmountOut,
 		SwapInfo:       trade.SwapInfo,

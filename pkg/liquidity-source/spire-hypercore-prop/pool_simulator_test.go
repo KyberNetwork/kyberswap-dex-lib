@@ -60,7 +60,7 @@ func TestCalcAmountOut_BothDirectionsAndUpdateBalance(t *testing.T) {
 
 	// 1 WHYPE -> USDC: skew ~ 0, gross = 58_000_000, impact = 100 * 58e6 / 5800e6 = 1, h = 81
 	// out = 1e18 * 58e6 * (1e6 - 81) / (1e18 * 1e6) = 57_995_302
-	res0, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res0, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWHYPE, Amount: big.NewInt(1e18)},
 		TokenOut:      testUSDC,
 	})
@@ -68,7 +68,7 @@ func TestCalcAmountOut_BothDirectionsAndUpdateBalance(t *testing.T) {
 	require.Equal(t, "57995302", res0.TokenAmountOut.Amount.String())
 
 	// 100 USDC -> WHYPE: gross = 100e6 * 1e18 / 58_010_000 = 1723840717117738320, impact = 1, h = 81
-	res1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	res1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testUSDC, Amount: big.NewInt(100_000_000)},
 		TokenOut:      testWHYPE,
 	})
@@ -77,13 +77,13 @@ func TestCalcAmountOut_BothDirectionsAndUpdateBalance(t *testing.T) {
 
 	// CloneState + UpdateBalance updates reserves without mutating original
 	cloned := sim.CloneState()
-	testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWHYPE, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *res0.TokenAmountOut,
 	})
 	require.Equal(t, "101000000000000000000", cloned.GetReserves()[0].String())
 	require.Equal(t, "100000000000000000000", sim.GetReserves()[0].String())
-	resAfter, err := testutil.QuoteOut(cloned, pool.CalcAmountOutParams{
+	resAfter, err := testutil.QuoteOut(cloned, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWHYPE, Amount: big.NewInt(1e18)},
 		TokenOut:      testUSDC,
 	})
@@ -96,7 +96,7 @@ func TestCalcAmountOut_PausedAndErrors(t *testing.T) {
 	ep := makeTestPool(t, Extra{Bid: 58_000_000, Ask: 58_010_000, BaseHalfSpread: 80, Paused: true}, "1000000000000000000", "58000000")
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: ep})
 	require.NoError(t, err)
-	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testUSDC, Amount: big.NewInt(1_000_000)},
 		TokenOut:      testWHYPE,
 	})
@@ -121,7 +121,7 @@ func TestCalcAmountOut_SpotDeviation(t *testing.T) {
 		p.Extra = string(raw)
 		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 		require.NoError(t, err)
-		_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testWHYPE, Amount: big.NewInt(1e18)},
 			TokenOut:      testUSDC,
 		})
@@ -186,7 +186,7 @@ func TestLiveHyperEVMParity(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: tracked})
 	require.NoError(t, err)
 	for i, amount := range amounts {
-		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amount},
 			TokenOut:      tokens[1-i],
 		})

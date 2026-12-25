@@ -4,12 +4,11 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 var entityPoolData = entity.Pool{
@@ -32,7 +31,7 @@ func TestPoolSimulator_CalcAmountOut_mETH_to_cmETH(t *testing.T) {
 	assert.NoError(t, err)
 
 	amountIn := big.NewInt(1_000000000000000000)
-	result, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xd5f7838f5c461feff7fe49ea5ebaf7728bb0adfa", Amount: amountIn},
 		TokenOut:      "0xe6829d9a7ee3040e1276fa75293bde931859e8fa",
 	})
@@ -46,7 +45,7 @@ func TestPoolSimulator_CalcAmountOut_cmETH_not_supported(t *testing.T) {
 	p, err := NewPoolSimulator(entityPoolData)
 	assert.NoError(t, err)
 
-	_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xe6829d9a7ee3040e1276fa75293bde931859e8fa", Amount: big.NewInt(1)},
 		TokenOut:      "0xd5f7838f5c461feff7fe49ea5ebaf7728bb0adfa",
 	})

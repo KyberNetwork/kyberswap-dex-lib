@@ -18,7 +18,7 @@ var (
 )
 
 // getDy is curve/base's GetDy: the output of dx of coin i in coin j, and the fee, both in coin j.
-// dy is 0 when the swap gives nothing (curve/base's CalcAmountOut rejects that).
+// dy is 0 when the swap gives nothing (curve/base's CalcAmtOut rejects that).
 func (t *PoolSimulator) getDy(i, j int, dx, dy, fee *uint256.Int) error {
 	if len(t.Info.Reserves) > maxCoins {
 		return ErrInvalidValue

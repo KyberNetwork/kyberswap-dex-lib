@@ -4,14 +4,13 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/metavault"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The router receives simulators through pkg/msgpack, so the vault accounting and the real balances have to survive
@@ -52,8 +51,8 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	// the vault holds none of A2 while its accounting still shows funds
 	realDrained := `"realBalances":{"A0":` + poolA0 + `,"A2":0},`
 
-	quote := func(sim pool.IPoolSim, in, out string, amount int64) (*pool.CalcAmountOutResult, error) {
-		return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	quote := func(sim pool.IPoolSim, in, out string, amount int64) (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, TokenOut: out})
 	}
 	roundTrip := func(t *testing.T, sim pool.IPoolSim) pool.IPoolSim {
@@ -68,7 +67,7 @@ func TestMsgpackRoundTrip(t *testing.T) {
 		sim := newSim(t, healthy, realHealthy)
 		res, err := quote(sim, a0, a2, 1e15)
 		require.NoError(t, err)
-		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: a0, Amount: big.NewInt(1e15)},
 			TokenAmountOut: *res.TokenAmountOut,
 		})

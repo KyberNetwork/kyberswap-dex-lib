@@ -38,7 +38,7 @@ func cloneTestTokens() []*entity.PoolToken {
 // A swap on a clone changes only the clone, also while clones swap on several goroutines and the original is read.
 func TestCloneStateIsolatesSwaps(t *testing.T) {
 	testutil.TestCloneIsolation(t, newClonePool(t), map[string]testutil.CloneOp{
-		"swap": testutil.SwapOp(pool.CalcAmountOutParams{
+		"swap": testutil.SwapOp(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: cloneTokenA, Amount: bignumber.TenPowInt(18)}, TokenOut: cloneTokenB}),
 	})
 }

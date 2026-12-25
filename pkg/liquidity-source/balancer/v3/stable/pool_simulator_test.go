@@ -1,7 +1,6 @@
 package stable
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -262,7 +261,7 @@ func TestUpdateBalance(t *testing.T) {
 			}
 
 			// Create update balance params
-			params := pool.UpdateBalanceParams{
+			params := testutil.UpdateBalanceParams{
 				TokenAmountIn:  tokenAmountIn,
 				TokenAmountOut: tokenAmountOut,
 				Fee:            emptyFee,
@@ -296,8 +295,8 @@ func TestUpdateBalanceSwapToUnderlyingConsumesWrappedReserve(t *testing.T) {
 		wstETH          = "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0"
 		waEthLidowstETH = "0x775f661b0bd1739349b9a2a3ef60be277c5d2d29"
 	)
-	quote := func(sim pool.IPoolSimulator, amountIn *big.Int, tokenOut string) (*pool.CalcAmountOutResult, error) {
-		return pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{Token: weth, Amount: amountIn}, tokenOut, nil)
+	quote := func(sim testutil.LegacyPoolSim, amountIn *big.Int, tokenOut string) (*testutil.CalcAmountOutResult, error) {
+		return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: weth, Amount: amountIn}, tokenOut, nil)
 	}
 
 	sim := testutil.LegacySim{IPoolSim: poolSim.CloneState()}
@@ -307,7 +306,7 @@ func TestUpdateBalanceSwapToUnderlyingConsumesWrappedReserve(t *testing.T) {
 	drainIn, _ := new(big.Int).SetString("3000000000000000000000", 10)
 	drain, err := quote(sim, drainIn, wstETH)
 	assert.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: weth, Amount: drainIn},
 		TokenAmountOut: *drain.TokenAmountOut,
 		Fee:            *drain.Fee,
@@ -340,9 +339,9 @@ func TestUpdateBalanceExactOutFromUnderlying(t *testing.T) {
 	reserveBefore := new(big.Int).Set(testutil.LegacySim{IPoolSim: sim}.GetReserves()[0])
 
 	amountOut := pool.TokenAmount{Token: wstETH, Amount: big.NewInt(1e18)}
-	res, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{TokenAmountOut: amountOut, TokenIn: weth})
+	res, err := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{TokenAmountOut: amountOut, TokenIn: weth})
 	assert.NoError(t, err)
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  *res.TokenAmountIn,
 		TokenAmountOut: amountOut,
 		Fee:            *res.Fee,
@@ -378,7 +377,7 @@ func TestCalcAmountOutPanic(t *testing.T) {
 		assert.Nil(t, r, "The code did panic")
 	}()
 
-	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 			Amount: big.NewInt(10_000_000),

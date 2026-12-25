@@ -32,7 +32,7 @@ func initPoolSimulator() *PoolSimulator {
 func BenchmarkOptimizePoolSimulator(b *testing.B) {
 	simulator := initPoolSimulator()
 	amountIn, _ := new(big.Int).SetString("80000000000000000000", 10)
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x912ce59144191c1204e64559fe8253a0e49e6548", // ARB
 			Amount: amountIn,
@@ -50,7 +50,7 @@ func BenchmarkOptimizePoolSimulator(b *testing.B) {
 func BenchmarkCalcAmountOutOverLiquidity(b *testing.B) {
 	simulator := initPoolSimulator()
 	amountIn, _ := new(big.Int).SetString("100000000000000000000000000", 10)
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x912ce59144191c1204e64559fe8253a0e49e6548", // ARB
 			Amount: amountIn,

@@ -3,9 +3,10 @@ package tricrypto
 import (
 	"math/big"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // big.Int views of the simulator, for tests that hold big.Int values.
@@ -48,7 +49,7 @@ func (t *PoolSimulator) Exchange(i int, j int, dx *big.Int) (*big.Int, error) {
 }
 
 // CalcAmountOut runs CalcAmtOut and returns the big.Int result shape, with the fee from getDy.
-func (t *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	in := params.TokenAmountIn
 	amt, err := toU256(in.Amount)
 	if err != nil {
@@ -63,14 +64,14 @@ func (t *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
+	return &testutil.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: res.TokenAmountOut.Amount.ToBig()},
 		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: fee.ToBig()},
 		Gas:            res.Gas,
 	}, nil
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *PoolSimulator) UpdateBalance(params testutil.UpdateBalanceParams) {
 	amt := func(a pool.TokenAmount) pool.TokenAmt {
 		return pool.TokenAmt{Token: a.Token, Amount: *uint256.MustFromBig(a.Amount)}
 	}

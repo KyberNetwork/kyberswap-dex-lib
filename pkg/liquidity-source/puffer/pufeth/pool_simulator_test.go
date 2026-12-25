@@ -4,13 +4,12 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/stretchr/testify/assert"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
@@ -18,7 +17,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testCases := []struct {
 		name              string
 		poolSimulator     *PoolSimulator
-		param             poolpkg.CalcAmountOutParams
+		param             testutil.CalcAmountOutParams
 		expectedAmountOut *big.Int
 		expectedError     error
 	}{
@@ -32,7 +31,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalSupply: number.NewUint256("379989503452489947895013"),
 				totalAssets: number.NewUint256("382649667359278267721330"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("1300000000000000000"),
 					Token:  STETH,
@@ -53,7 +52,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalPooledEther: number.NewUint256("9408886941382666867434878"),
 				totalShares:      number.NewUint256("8085737150987915500442326"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("87589218056035970428"),
 					Token:  WSTETH,

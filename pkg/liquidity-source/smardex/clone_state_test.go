@@ -41,7 +41,7 @@ func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: "token0", Amount: amountInT0.ToBig()},
 		TokenOut:      "token1",
 	}
@@ -55,7 +55,7 @@ func TestCloneStateIsolatesUpdateBalance(t *testing.T) {
 	origFee0 := sim.FeeToAmount.Fees0.String()
 
 	clone := sim.CloneState().(*PoolSimulator)
-	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: clone}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  params.TokenAmountIn,
 		TokenAmountOut: *result.TokenAmountOut,
 		SwapInfo:       result.SwapInfo,

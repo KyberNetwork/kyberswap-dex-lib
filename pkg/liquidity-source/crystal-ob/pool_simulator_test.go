@@ -44,7 +44,7 @@ func newTestSim(t testing.TB, raw string) *PoolSimulator {
 }
 
 // quote returns (amountOut, amountIn actually consumed).
-func quote(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut, amountIn string) (*pool.CalcAmountOutResult, string,
+func quote(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut, amountIn string) (*testutil.CalcAmountOutResult, string,
 	string) {
 	amt := bignumber.NewBig(amountIn)
 	res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: amt}, tokenOut, nil)

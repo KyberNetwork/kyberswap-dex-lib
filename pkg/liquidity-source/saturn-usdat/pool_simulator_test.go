@@ -4,8 +4,6 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func newTestPool(t *testing.T, mutate func(*Extra)) *PoolSimulator {
@@ -51,9 +50,9 @@ func mustPool(t *testing.T, extra Extra) *PoolSimulator {
 	return sim
 }
 
-func quote(sim *PoolSimulator, tokenIn, tokenOut, amount string) (*pool.CalcAmountOutResult, error) {
+func quote(sim *PoolSimulator, tokenIn, tokenOut, amount string) (*testutil.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: a},
 		TokenOut:      tokenOut,
 	})
@@ -148,7 +147,7 @@ func TestUpdateBalanceConsumesCapacity(t *testing.T) {
 	for range 3 {
 		res, err := quote(sim, USDC, USDat, "1000000")
 		require.NoError(t, err)
-		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: USDC, Amount: big.NewInt(1000000)},
 			TokenAmountOut: *res.TokenAmountOut,
 			SwapInfo:       res.SwapInfo,

@@ -76,13 +76,13 @@ func casesIn(t testing.TB, file string) (cases []*chainCase) {
 	}
 }
 
-func amountOutParams(sim *PoolSimulator, token0Out bool, amountIn string) pool.CalcAmountOutParams {
+func amountOutParams(sim *PoolSimulator, token0Out bool, amountIn string) testutil.CalcAmountOutParams {
 	in, out := sim.Info.Tokens[0], sim.Info.Tokens[1]
 	if token0Out {
 		in, out = out, in
 	}
 	amount, _ := new(big.Int).SetString(amountIn, 10)
-	return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out}
+	return testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out}
 }
 
 // Each swap returns the deployed pair's output, or its revert, and UpdateBalance leaves the state the pair left: the
@@ -109,7 +109,7 @@ func TestPoolSimulator_MatchesTheDeployedPair(t *testing.T) {
 					}
 					require.NoError(t, err, at)
 					require.Equal(t, swap.AmountOut, res.TokenAmountOut.Amount.String(), at)
-					sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+					sim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 						TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 					for path, value := range swap.State {
 						want[path] = value
@@ -170,7 +170,7 @@ func TestPoolSimulator_Gas(t *testing.T) {
 				} else {
 					later = append(later, e)
 				}
-				sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+				sim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 			}
 		}
@@ -275,12 +275,12 @@ func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 				}
 				for _, want := range asks {
 					at := fmt.Sprintf("want %s", want)
-					res, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokenOut,
+					res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokenOut,
 						Amount: want}, TokenIn: tokenIn})
 					require.NoError(t, err, at)
 					require.NotNil(t, res.RemainingTokenAmountOut, at)
 					filled, in := new(big.Int).Sub(want, res.RemainingTokenAmountOut.Amount), res.TokenAmountIn.Amount
-					swapped, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
+					swapped, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: tokenOut})
 					require.NoError(t, err, at)
 					require.Equal(t, filled, swapped.TokenAmountOut.Amount, at)
 
@@ -296,7 +296,7 @@ func TestPoolSimulator_CalcAmountInCapped(t *testing.T) {
 					require.LessOrEqual(t, swaps, maxSwaps, at)
 					atMost := new(big.Int).Add(filled, new(big.Int).Div(filled, big.NewInt(100_000)))
 					for d := int64(-64); d <= 64; d++ {
-						near, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenOut, TokenAmountIn: pool.TokenAmount{
+						near, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenOut: tokenOut, TokenAmountIn: pool.TokenAmount{
 							Token: tokenIn, Amount: new(big.Int).Add(in, big.NewInt(d))}})
 						if err == nil {
 							assert.LessOrEqual(t, near.TokenAmountOut.Amount.Cmp(atMost), 0, "%s: %+d delivers %s, %s filled", at, d,
@@ -340,7 +340,7 @@ func TestPoolSimulator_SwapInfoDirection(t *testing.T) {
 		params := amountOutParams(sim, token0Out, "1000000")
 		out, err := sim.CalcAmountOut(params)
 		require.NoError(t, err)
-		in, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: *out.TokenAmountOut,
+		in, err := sim.CalcAmountIn(testutil.CalcAmountInParams{TokenAmountOut: *out.TokenAmountOut,
 			TokenIn: params.TokenAmountIn.Token})
 		require.NoError(t, err)
 		for _, info := range []any{out.SwapInfo, in.SwapInfo} {
@@ -367,11 +367,11 @@ func TestPoolSimulator_Refusals(t *testing.T) {
 	sim := c.simulator(t)
 	other := amountOutParams(sim, true, "1")
 	other.TokenOut = "0x0000000000000000000000000000000000000001"
-	for _, params := range []pool.CalcAmountOutParams{other, amountOutParams(sim, true, "0"), amountOutParams(sim, true, "-1"),
+	for _, params := range []testutil.CalcAmountOutParams{other, amountOutParams(sim, true, "0"), amountOutParams(sim, true, "-1"),
 		amountOutParams(sim, true, "340282366920938463463374607431768211456")} { // 2^128
 		_, err := sim.CalcAmountOut(params)
 		assert.Error(t, err)
-		_, err = sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: params.TokenAmountIn, TokenIn: params.TokenOut})
+		_, err = sim.CalcAmountIn(testutil.CalcAmountInParams{TokenAmountOut: params.TokenAmountIn, TokenIn: params.TokenOut})
 		assert.Error(t, err)
 	}
 

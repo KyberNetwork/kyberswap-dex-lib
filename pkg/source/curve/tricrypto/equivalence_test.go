@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Curve tricrypto2 (USDT/WBTC/WETH, 0xD51a44d3FaE010294C616388b506AcdA1bfAAE46) storage read on-chain at two
@@ -132,7 +133,7 @@ func requireSameState(t *testing.T, msg string, old *legacyPoolSimulator, nw *Po
 // requireSameQuote checks that both implementations agree on a quote: same amount, fee and gas, or both fail.
 // It returns whether the quote succeeded.
 func requireSameQuote(t *testing.T, msg string, old *legacyPoolSimulator, nw *PoolSimulator,
-	params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, bool) {
+	params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, bool) {
 	t.Helper()
 	oldRes, oldErr := old.CalcAmountOut(params)
 	newRes, newErr := nw.CalcAmountOut(params)
@@ -182,7 +183,7 @@ func TestMatchesOnchainGetDy(t *testing.T) {
 		p, err := NewPoolSimulator(tc.state.entityPool())
 		require.NoError(t, err)
 		dx, _ := new(big.Int).SetString(tc.dx, 10)
-		res, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := p.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokens[tc.i], Amount: dx},
 			TokenOut:      tokens[tc.j],
 		})
@@ -252,7 +253,7 @@ func TestEquivalence_CalcAmountOut(t *testing.T) {
 				}
 				for _, amt := range amounts {
 					msg := fmt.Sprintf("%s %d->%d dx=%s", name, i, j, amt)
-					_, success := requireSameQuote(t, msg, old, nw, pool.CalcAmountOutParams{
+					_, success := requireSameQuote(t, msg, old, nw, testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amt},
 						TokenOut:      tokens[j],
 					})
@@ -292,14 +293,14 @@ func TestEquivalence_SwapSequences(t *testing.T) {
 			j := (i + 1 + rng.IntN(nCoins-1)) % nCoins
 			amt := randomAmount(rng, nw.Info.Reserves[i].ToBig(), 0.3)
 			msg := fmt.Sprintf("seed %d step %d %d->%d dx=%s", seed, step, i, j, amt)
-			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amt},
+			params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amt},
 				TokenOut: tokens[j]}
 			res, success := requireSameQuote(t, msg, old, nw, params)
 			if !success {
 				continue
 			}
 			before := nw.PriceScale
-			update := pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
+			update := testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
 				Fee: *res.Fee}
 			old.UpdateBalance(update)
 			nw.UpdateBalance(update)
@@ -351,13 +352,13 @@ func TestEquivalence_AGammaRamp(t *testing.T) {
 			j := (i + 1 + rng.IntN(nCoins-1)) % nCoins
 			amt := randomAmount(rng, nw.Info.Reserves[i].ToBig(), 0.1)
 			msg := fmt.Sprintf("ramp seed %d step %d %d->%d dx=%s", seed, step, i, j, amt)
-			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amt},
+			params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[i], Amount: amt},
 				TokenOut: tokens[j]}
 			res, success := requireSameQuote(t, msg, old, nw, params)
 			if !success {
 				continue
 			}
-			update := pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
+			update := testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
 				Fee: *res.Fee}
 			old.UpdateBalance(update)
 			nw.UpdateBalance(update)
@@ -410,10 +411,10 @@ func TestRejectsInvalidInput(t *testing.T) {
 
 	p, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
-	_, err = p.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = p.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tri2WETH, Amount: big.NewInt(-1)}, TokenOut: tri2USDT})
 	require.ErrorIs(t, err, errNegativeAmount)
-	_, err = p.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = p.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tri2WETH, Amount: new(big.Int).Lsh(big.NewInt(1), 256)}, TokenOut: tri2USDT})
 	require.ErrorIs(t, err, ErrOverflow)
 }
@@ -475,7 +476,7 @@ func TestFailedExchangeLeavesPoolUnchanged(t *testing.T) {
 	require.ErrorIs(t, err, errLoss)
 	require.Equal(t, before, p)
 
-	p.UpdateBalance(pool.UpdateBalanceParams{
+	p.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tri2USDT, Amount: big.NewInt(2134233857)},
 		TokenAmountOut: pool.TokenAmount{Token: tri2WETH, Amount: big.NewInt(1)},
 	})

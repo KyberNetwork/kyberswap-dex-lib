@@ -95,7 +95,7 @@ type ChainState struct {
 	oracleEvolved bool
 }
 
-// CollateralReserves, DebtReserves and TokenLimit are unsigned as tracked. After UpdateBalance, limits
+// CollateralReserves, DebtReserves and TokenLimit are unsigned as tracked. After UpdateState, limits
 // (and reserves derived from a degenerate price) can go below zero: they then read as two's complement.
 type CollateralReserves struct {
 	Token0RealReserves      *uint256.Int `json:"token0RealReserves"`

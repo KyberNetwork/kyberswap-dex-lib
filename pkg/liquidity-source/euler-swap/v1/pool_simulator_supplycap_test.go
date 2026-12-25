@@ -5,14 +5,13 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/internal/rpcreplay"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/shared"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestDepositStaysUnderTheSupplyCap tracks the Unichain WBTC/WETH pool 0x880c2a0b at block 63466002 from a fixture
@@ -35,8 +34,8 @@ func TestDepositStaysUnderTheSupplyCap(t *testing.T) {
 	sim, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
 
-	quote := func(amountIn int64) (*poolpkg.CalcAmountOutResult, error) {
-		return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	quote := func(amountIn int64) (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: tracked.Tokens[0].Address, Amount: big.NewInt(amountIn)},
 			TokenOut:      tracked.Tokens[1].Address})
 	}

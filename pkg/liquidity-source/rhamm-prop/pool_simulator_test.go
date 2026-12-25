@@ -73,7 +73,7 @@ func newSim(t *testing.T, ladders [2][]ladder.Point, ts int64) *PoolSimulator {
 	return sim
 }
 
-func quoteLive(t *testing.T, sim pool.IPoolSim, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
+func quoteLive(t *testing.T, sim pool.IPoolSim, tokenIn, tokenOut string, amountIn int64) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
 	return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)}, tokenOut, swaplimit.NewInventory(DexType, sim.CalcLimit()))
 }

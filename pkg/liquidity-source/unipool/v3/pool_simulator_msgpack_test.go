@@ -34,9 +34,9 @@ func TestPoolSimulator_Msgpack(t *testing.T) {
 
 	swapped := sim.CloneState()
 	in := pool.TokenAmount{Token: c.Pool.Tokens[0].Address, Amount: new(big.Int).Rsh(sim.GetReserves()[0].ToBig(), 12)}
-	res, err := testutil.QuoteOut(testutil.LegacySim{IPoolSim: swapped}, pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: c.Pool.Tokens[1].Address})
+	res, err := testutil.QuoteOut(testutil.LegacySim{IPoolSim: swapped}, testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: c.Pool.Tokens[1].Address})
 	require.NoError(t, err)
-	testutil.LegacySim{IPoolSim: swapped}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+	testutil.LegacySim{IPoolSim: swapped}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 
 	want := map[string]pool.IPoolSim{"read": sim, "swapped": swapped}
 	encoded, err := msgpack.EncodePoolSimsMap(want)

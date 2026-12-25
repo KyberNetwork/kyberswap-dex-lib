@@ -15,7 +15,7 @@ type Extra struct {
 	FeeToken string `json:"feeToken"`
 }
 
-// SwapInfo carries the pair-side reserve deltas from CalcAmountOut to UpdateBalance so the latter
+// SwapInfo carries the pair-side reserve deltas from CalcAmtOut to UpdateState so the latter
 // never recomputes swap math. Fees exit reserves into accumulators (K stays constant), so the
 // reserve deltas differ from the user-facing in/out amounts.
 type SwapInfo struct {

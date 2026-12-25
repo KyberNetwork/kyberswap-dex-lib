@@ -16,11 +16,12 @@ import (
 	lb "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/lunarbase"
 	wire "github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-func wireQuoteParams() pool.CalcAmountOutParams {
-	return pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "x", Amount: big.NewInt(1000000000000000000)}, TokenOut: "y"}
+func wireQuoteParams() testutil.CalcAmountOutParams {
+	return testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "x", Amount: big.NewInt(1000000000000000000)}, TokenOut: "y"}
 }
 func wireSimulator(t *testing.T, extra lb.Extra) *lb.PoolSimulator {
 	t.Helper()
@@ -134,7 +135,7 @@ func TestLunarbaseWireTypedSwapInfoPreservesPostReserves(t *testing.T) {
 	require.NoError(t, wireReadRaw(wireRaw(t, q.SwapInfo.(lb.SwapInfo)), &decodedInfo))
 	first := original.CloneState()
 	second := original.CloneState()
-	update := pool.UpdateBalanceParams{TokenAmountIn: wireQuoteParams().TokenAmountIn, TokenAmountOut: *q.TokenAmountOut, Fee: *q.Fee, SwapInfo: q.SwapInfo}
+	update := testutil.UpdateBalanceParams{TokenAmountIn: wireQuoteParams().TokenAmountIn, TokenAmountOut: *q.TokenAmountOut, Fee: *q.Fee, SwapInfo: q.SwapInfo}
 	lb.UpdateBal(first, update)
 	update.SwapInfo = decodedInfo
 	lb.UpdateBal(second, update)
@@ -149,7 +150,7 @@ func TestLunarbaseWireTypedSwapInfoPreservesPostReserves(t *testing.T) {
 	require.Equal(t, a.Fee, b.Fee)
 	// SwapInfo inside a generic result was not a registered polymorphic wire
 	// type in upstream either. A typed roundtrip is the supported test here.
-	var generic pool.CalcAmountOutResult
+	var generic testutil.CalcAmountOutResult
 	require.NoError(t, wireReadRaw(wireRaw(t, q), &generic))
 	require.IsType(t, []any{}, generic.SwapInfo)
 }

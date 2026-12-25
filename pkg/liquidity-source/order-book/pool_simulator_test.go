@@ -157,7 +157,7 @@ func TestPoolSimulator_GetAmountOut(t *testing.T) {
 				limit = swaplimit.NewInventory("pmm-1", poolSimulator.CalcLimit())
 			}
 
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(poolSimulator,
 					pool.TokenAmount{Token: tt.tokenIn, Amount: tt.amountIn}, tt.tokenOut, limit)
 			})
@@ -259,7 +259,7 @@ func TestPoolSimulator_MultiSwap(t *testing.T) {
 			var errSequential error
 			for range tt.numberOfSwaps {
 				in := pool.TokenAmount{Token: tt.tokenIn, Amount: tt.amountPerSwap}
-				_, errSequential = testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+				_, errSequential = testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 					return testutil.CalcAmountOutNative(sim, in, tt.tokenOut, limit)
 				})
 				if errSequential != nil {
@@ -283,7 +283,7 @@ func TestPoolSimulator_MultiSwap(t *testing.T) {
 			totalAmount := new(big.Int).Mul(tt.amountPerSwap, big.NewInt(int64(tt.numberOfSwaps)))
 
 			in := pool.TokenAmount{Token: tt.tokenIn, Amount: totalAmount}
-			_, errBatch := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			_, errBatch := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(sim2, in, tt.tokenOut, limit2)
 			})
 

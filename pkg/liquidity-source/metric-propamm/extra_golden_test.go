@@ -1,7 +1,6 @@
 package metricpropamm
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -42,7 +41,7 @@ func TestStoredJSONRoundTrip(t *testing.T) {
 		Tokens: []*entity.PoolToken{{Address: weth, Decimals: 6, Swappable: true}, {Address: usdc, Decimals: 6, Swappable: true}},
 	}})
 	require.NoError(t, err)
-	res, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("1000")}, usdc, nil)
+	res, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("1000")}, usdc, nil)
 	require.NoError(t, err)
 	require.True(t, res.TokenAmountOut.Amount.Sign() > 0)
 }

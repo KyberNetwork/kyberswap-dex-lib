@@ -91,7 +91,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 
 func TestPoolSimulator_CloneState(t *testing.T) {
 	t.Parallel()
-	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: poolSimWETHUSDC}, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: poolSimWETHUSDC}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
 			Amount: bignumber.NewBig10("100"),

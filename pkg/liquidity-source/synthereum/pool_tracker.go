@@ -331,7 +331,7 @@ func (t *PoolTracker) getWrapperPoolState(
 	}
 
 	// reserves: [collateral payable via unwrap, synthetic mintable via wrap].
-	// Reserves[0] mirrors the effective unwrap cap CalcAmountOut enforces (min of
+	// Reserves[0] mirrors the effective unwrap cap CalcAmtOut enforces (min of
 	// WrapperSynthCap and the vault-derived reserve), not just the raw vault figure.
 	// Reserves[1] uses the vault's real maxDeposit headroom (converted to synthetic
 	// units) when available, falling back to a large placeholder otherwise -- wrap

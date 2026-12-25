@@ -371,7 +371,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 func (p *PoolSimulator) update(swapInfo any, tokenIn, tokenOut string, limit limitUpdater) {
 	si, ok := swapInfo.(SwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for FluidDexV2 pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for FluidDexV2 pool, wrong swapInfo type")
 		return
 	}
 	p.V3Pool.SqrtRatioX96 = new(uint256.Int)

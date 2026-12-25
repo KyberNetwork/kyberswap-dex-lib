@@ -9,11 +9,11 @@ import (
 
 // big.Int views of the simulator, for tests that hold big.Int values.
 
-func (t *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	return testutil.CalcAmountOutNative(t, params.TokenAmountIn, params.TokenOut, nil)
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *PoolSimulator) UpdateBalance(params testutil.UpdateBalanceParams) {
 	amt := func(a pool.TokenAmount) pool.TokenAmt {
 		return pool.TokenAmt{Token: a.Token, Amount: *uint256.MustFromBig(a.Amount)}
 	}

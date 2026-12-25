@@ -2,13 +2,10 @@ package prmfun_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"math/big"
 	"os"
 	"testing"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 
 	"github.com/stretchr/testify/require"
 
@@ -16,6 +13,7 @@ import (
 	prmfun "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/prm-fun"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Downstream quote services persist simulators, including the native/ERC-20 flag.
@@ -51,10 +49,10 @@ func TestAllPairsMsgpackRoundTrip(t *testing.T) {
 				}
 				amount, ok := new(big.Int).SetString(q.Input, 10)
 				require.True(t, ok)
-				params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input, Amount: amount}, TokenOut: output}
-				before, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: original}, params.TokenAmountIn, params.TokenOut, nil)
+				params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input, Amount: amount}, TokenOut: output}
+				before, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: original}, params.TokenAmountIn, params.TokenOut, nil)
 				require.NoError(t, err)
-				after, err := pool.DefaultCalcAmtOut(context.Background(), testutil.LegacySim{IPoolSim: restored}, params.TokenAmountIn, params.TokenOut, nil)
+				after, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: restored}, params.TokenAmountIn, params.TokenOut, nil)
 				require.NoError(t, err)
 				require.Equal(t, before, after)
 				require.Equal(t, original.GetMetaInfo(input, output), restored.GetMetaInfo(input, output))

@@ -67,9 +67,9 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	sim := newSim(t, livePrice)
 	original := sim.CloneState().(*PoolSimulator)
-	quote := func(s pool.IPoolSimulator, token, amount string) (*pool.CalcAmountOutResult, pool.TokenAmount) {
+	quote := func(s testutil.LegacyPoolSim, token, amount string) (*testutil.CalcAmountOutResult, pool.TokenAmount) {
 		in := pool.TokenAmount{Token: token, Amount: bignumber.NewBig(amount)}
-		res, err := testutil.QuoteOut(s, pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: fxSave})
+		res, err := testutil.QuoteOut(s, testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: fxSave})
 		require.NoError(t, err)
 		return res, in
 	}
@@ -91,7 +91,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		want4[2].Add(want4[2], shares)
 		want4[3].Add(want4[3], res.TokenAmountOut.Amount)
 		want4[4].Add(want4[4], shares)
-		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
 			SwapInfo: res.SwapInfo})
 		assert.Equal(t, want4, fields(sim))
 	}
@@ -109,7 +109,7 @@ func TestPoolSimulator_DepositClosed(t *testing.T) {
 	t.Parallel()
 	sim := newSim(t, "0")
 	for _, token := range []string{fxUSD, usdc} {
-		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: token, Amount: big.NewInt(1e18)}, TokenOut: fxSave})
 		assert.ErrorIs(t, err, ErrDepositClosed)
 	}

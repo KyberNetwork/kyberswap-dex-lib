@@ -6,9 +6,8 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/holiman/uint256"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -45,9 +44,9 @@ func simOf(t testing.TB, p entity.Pool, mutate func(*Extra)) *PoolSimulator {
 	return sim
 }
 
-func quoteIn(sim *PoolSimulator, idxIn int, amount string) (*pool.CalcAmountOutResult, error) {
+func quoteIn(sim *PoolSimulator, idxIn int, amount string) (*testutil.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[idxIn], Amount: a}, TokenOut: sim.Info.Tokens[1-idxIn]})
 }
 
@@ -191,10 +190,10 @@ func TestSharedQuoteLimit(t *testing.T) {
 
 	limits := map[string]*uint256.Int{}
 	for _, s := range []*PoolSimulator{a, b} {
-		pool.MergeSwapLimits(limits, pool.AsIPoolSim(s))
+		pool.MergeSwapLimits(limits, s)
 	}
 	b.Extra.FreeQuoteBalance.SetUint64(1) // a staler, smaller snapshot wins the merge
-	pool.MergeSwapLimits(limits, pool.AsIPoolSim(b))
+	pool.MergeSwapLimits(limits, b)
 	require.Equal(t, uint256.NewInt(1), limits[a.quoteLimitKey()])
 
 	limit := swaplimit.NewInventory(valueobject.ExchangeSpireProp, a.CalcLimit())

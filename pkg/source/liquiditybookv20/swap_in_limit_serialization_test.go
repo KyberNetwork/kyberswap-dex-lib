@@ -43,8 +43,8 @@ func TestSwapInLimitAfterMsgpackRoundTrip(t *testing.T) {
 	sim, err := liquiditybookv20.NewPoolSimulator(p)
 	require.NoError(t, err)
 
-	quote := func(s pool.IPoolSim, in, out string, amount int64) (*pool.CalcAmountOutResult, error) {
-		return testutil.QuoteOut(testutil.LegacySim{IPoolSim: s}, pool.CalcAmountOutParams{
+	quote := func(s pool.IPoolSim, in, out string, amount int64) (*testutil.CalcAmountOutResult, error) {
+		return testutil.QuoteOut(testutil.LegacySim{IPoolSim: s}, testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, TokenOut: out})
 	}
 	for _, pair := range [][2]string{{"0xa", "0xb"}, {"0xb", "0xa"}} {

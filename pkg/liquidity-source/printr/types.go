@@ -37,11 +37,11 @@ type Extra struct {
 	Graduated           bool         `json:"g"`
 }
 
-// SwapInfo is attached to CalcAmountOutResult for the executor and UpdateBalance.
+// SwapInfo is attached to CalcAmtOutResult for the executor and UpdateState.
 type SwapInfo struct {
 	IsSell        bool   `json:"iS"`
 	PrintrAddress string `json:"pA"`
-	// Pre-computed state for UpdateBalance (not serialized to executor)
+	// Pre-computed state for UpdateState (not serialized to executor)
 	reserveDelta *uint256.Int // exact amount to add/subtract from reserve
 }
 

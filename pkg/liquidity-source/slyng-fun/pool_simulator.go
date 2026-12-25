@@ -166,7 +166,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSim {
 func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(*SwapInfo)
 	if !ok || si == nil || si.NewQuoteReserve == nil || si.NewTokenReserve == nil {
-		logger.Warn("failed to UpdateBalance for slyng-fun pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for slyng-fun pool, wrong swapInfo type")
 		return
 	}
 

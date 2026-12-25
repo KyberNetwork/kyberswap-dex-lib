@@ -128,7 +128,7 @@ func (s *PoolSimulator) now() uint64 {
 	return nowFunc()
 }
 
-// CalcAmountOut ports FPMM.getAmountOut plus every guard FPMM.swap applies
+// CalcAmtOut ports FPMM.getAmountOut plus every guard FPMM.swap applies
 // afterwards, in on-chain order: oracle validity (OracleAdapter.
 // getFXRateIfValid), the conversion, amountOut < reserveOut, and the
 // TradingLimitsV2 update for both tokens.
@@ -197,10 +197,10 @@ func (s *PoolSimulator) validate(now uint64) error {
 	return nil
 }
 
-// UpdateBalance mirrors FPMM.swap's state transition: the input reserve grows
+// UpdateState mirrors FPMM.swap's state transition: the input reserve grows
 // by amountIn minus the protocol fee that leaves the pool, the output reserve
 // shrinks by amountOut, and both tokens' trading-limit states are replaced
-// with the ones CalcAmountOut already computed.
+// with the ones CalcAmtOut already computed.
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
@@ -225,7 +225,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	}
 }
 
-// CloneState is a struct copy: reserves and limits are value arrays, and UpdateBalance
+// CloneState is a struct copy: reserves and limits are value arrays, and UpdateState
 // replaces limit pointers instead of writing through them.
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s

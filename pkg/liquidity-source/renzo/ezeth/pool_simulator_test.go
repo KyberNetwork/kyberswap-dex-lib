@@ -3,18 +3,16 @@ package ezeth
 import (
 	"testing"
 
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func initPoolSim() *PoolSimulator {
@@ -39,7 +37,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Run("[DepositETH] it should return correct amountOut", func(t *testing.T) {
 		poolSimulator := initPoolSim()
 
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 				Amount: bignumber.NewBig("1000000000000000000"),
@@ -56,7 +54,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Run("[Deposit] it should return correct amountOut", func(t *testing.T) {
 		poolSimulator := initPoolSim()
 
-		params := poolpkg.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
 				Amount: bignumber.NewBig("1000000000000000000"),
@@ -79,7 +77,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		tvlBefore := poolSimulator.totalTVL.Clone()
 		supplyBefore := poolSimulator.totalSupply.Clone()
 
-		result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{
 				Token:  "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
 				Amount: bignumber.NewBig("1000000000000000000"),
@@ -88,7 +86,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		testutil.LegacySim{IPoolSim: poolSimulator}.UpdateBalance(poolpkg.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: poolSimulator}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  poolpkg.TokenAmount{Token: "0xae7ab96520de3a18e5e111b5eaab095312d7fe84", Amount: bignumber.NewBig("1000000000000000000")},
 			TokenAmountOut: *result.TokenAmountOut,
 			SwapInfo:       result.SwapInfo,

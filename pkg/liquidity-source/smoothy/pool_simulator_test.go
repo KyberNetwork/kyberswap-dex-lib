@@ -1,10 +1,7 @@
 package smoothy
 
 import (
-	"context"
 	"testing"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
@@ -13,6 +10,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type PoolSimulatorTestSuite struct {
@@ -135,7 +133,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 		ts.T().Run(tc.pool, func(t *testing.T) {
 			sim := testutil.LegacySim{IPoolSim: ts.sims[tc.pool]}.CloneState()
 
-			res, err := pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{
+			res, err := testutil.CalcAmountOutNative(sim, pool.TokenAmount{
 				Token:  tc.tokenIn,
 				Amount: bignum.NewBig(tc.amountIn),
 			}, tc.tokenOut, nil)
@@ -148,7 +146,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 			require.NotNil(t, res)
 			require.Equal(t, tc.expectedAmountOut, res.TokenAmountOut.Amount.String())
 
-			sim.UpdateBalance(pool.UpdateBalanceParams{
+			sim.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tc.tokenIn,
 					Amount: bignum.NewBig(tc.amountIn),

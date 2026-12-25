@@ -177,7 +177,7 @@ func BuildPoolState(
 	}
 
 	// Liveness gate: an unsafe pool is disabled by zeroing its reserves, which makes
-	// base.PoolSimulator mark it paused (CalcAmountOut returns ErrPoolIsPaused).
+	// base.PoolSimulator mark it paused (CalcAmtOut returns ErrPoolIsPaused).
 	if extra.isLive() {
 		p.Reserves = lo.Map(dyn.BalancesRaw, func(v *uint256.Int, _ int) string { return v.Dec() })
 	} else {

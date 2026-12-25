@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum"
 	gethabi "github.com/ethereum/go-ethereum/accounts/abi"
@@ -24,6 +22,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	sourcePool "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const usddPsmSwapsABI = `[
@@ -130,13 +129,13 @@ func TestPoolTracker_UsddPsmLive(t *testing.T) {
 	// quotes against the psm's swaps at the same block
 	p, err := NewPoolSimulator(got)
 	require.NoError(t, err)
-	quote := func(tokenIn string, amount *big.Int) *sourcePool.CalcAmountOutResult {
+	quote := func(tokenIn string, amount *big.Int) *testutil.CalcAmountOutResult {
 		t.Helper()
 		tokenOut := usdt
 		if tokenIn == usdt {
 			tokenOut = usdd
 		}
-		res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(sourcePool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: sourcePool.TokenAmount{Token: tokenIn, Amount: amount},
 			TokenOut:      tokenOut,
 		})
@@ -210,7 +209,7 @@ func TestPoolTracker_UsddPsmLive(t *testing.T) {
 		modified.Extra = string(b)
 		p2, err := NewPoolSimulator(modified)
 		require.NoError(t, err)
-		_, err = testutil.LegacySim{IPoolSim: p2}.CalcAmountOut(sourcePool.CalcAmountOutParams{
+		_, err = testutil.LegacySim{IPoolSim: p2}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: sourcePool.TokenAmount{Token: usdt, Amount: oneGem}, TokenOut: usdd,
 		})
 		return err
@@ -221,7 +220,7 @@ func TestPoolTracker_UsddPsmLive(t *testing.T) {
 
 	// (b) a buy above vat.usdd(usddJoin) / RAY fails on both sides, one less passes
 	aboveCap := new(big.Int).Add(new(big.Int).Div(vatState.JoinBal.ToBig(), big256.TenPow(27).ToBig()), one)
-	_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(sourcePool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: sourcePool.TokenAmount{Token: usdd, Amount: aboveCap},
 		TokenOut:      usdt,
 	})

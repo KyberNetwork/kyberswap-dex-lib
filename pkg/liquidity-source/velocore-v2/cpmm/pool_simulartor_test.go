@@ -39,8 +39,8 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 		simulator := testutil.LegacySim{IPoolSim: s}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return simulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -76,8 +76,8 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 		simulator := testutil.LegacySim{IPoolSim: s}
 
-		_, err = testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return simulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -110,8 +110,8 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 		simulator := testutil.LegacySim{IPoolSim: s}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return simulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})
@@ -142,8 +142,8 @@ func TestCalcAmountOut(t *testing.T) {
 		assert.Nil(t, err)
 		simulator := testutil.LegacySim{IPoolSim: s}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return simulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: tokenAmountIn,
 				TokenOut:      tokenOut,
 			})

@@ -181,7 +181,7 @@ func (h *Hook) BeforeSwap(p *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 		}
 		isInput := (side == 0) == p.ZeroForOne
 		// Exact-input hook fees are taken as tokens before the router settles.
-		// CalcAmountIn also executes exact-input; only its search is reversed.
+		// CalcAmtIn also executes exact-input; only its search is reversed.
 		if !isInput {
 			fees, err := addChecked(q.HookFee, q.CreatorTax)
 			if err != nil {
@@ -210,7 +210,7 @@ func (h *Hook) BeforeSwap(p *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 		result.DeltaSpecified = new(uint256.Int).Set(q.Swap.AmountIn)
 		result.DeltaUnspecified = new(uint256.Int).Neg(q.NetOutput)
 	} else {
-		// CalcAmountIn reverses exact-in: add the output needed before fees.
+		// CalcAmtIn reverses exact-in: add the output needed before fees.
 		// DualPool still supplies the input price for its temporary liquidity.
 		result.DeltaSpecified = new(uint256.Int).Sub(q.Swap.AmountOut, p.AmountSpecified)
 		result.DeltaUnspecified = new(uint256.Int).Set(q.Swap.AmountIn)

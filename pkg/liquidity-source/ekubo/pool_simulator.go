@@ -64,7 +64,7 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 
 	remaining := &pool.TokenAmt{Token: tokenIn}
 	if _, underflow := remaining.Amount.SubOverflow(&params.TokenAmountIn.Amount, quote.ConsumedAmount); underflow {
-		return nil, pool.ErrInvalidLegacyAmount
+		return nil, ErrOverConsumed
 	}
 	return &pool.CalcAmtOutResult{
 		TokenAmountOut:         &pool.TokenAmt{Token: params.TokenOut, Amount: *quote.CalculatedAmount},
@@ -87,7 +87,7 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	remaining := &pool.TokenAmt{Token: tokenOut}
 	remaining.Amount.Add(&params.TokenAmountOut.Amount, quote.ConsumedAmount)
 	if remaining.Amount.Sign() < 0 {
-		return nil, pool.ErrInvalidLegacyAmount
+		return nil, ErrOverConsumed
 	}
 	return &pool.CalcAmtInResult{
 		TokenAmountIn:           &pool.TokenAmt{Token: params.TokenIn, Amount: *quote.CalculatedAmount},

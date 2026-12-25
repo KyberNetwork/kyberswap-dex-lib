@@ -8,7 +8,7 @@ import (
 )
 
 // CalcOut quotes natively and rebuilds the fee, which native results drop, from the post-swap reserves.
-func CalcOut(sim pool.IPoolSim, p pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func CalcOut(sim pool.IPoolSim, p testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	res, err := testutil.CalcAmountOutNative(sim, p.TokenAmountIn, p.TokenOut, nil)
 	if err != nil {
 		return nil, err
@@ -20,7 +20,7 @@ func CalcOut(sim pool.IPoolSim, p pool.CalcAmountOutParams) (*pool.CalcAmountOut
 	return res, nil
 }
 
-func UpdateBal(sim pool.IPoolSim, p pool.UpdateBalanceParams) {
+func UpdateBal(sim pool.IPoolSim, p testutil.UpdateBalanceParams) {
 	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(p)
 }
 

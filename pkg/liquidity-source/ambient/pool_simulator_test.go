@@ -13,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -30,14 +31,14 @@ func TestPoolSimulatorCalcAmountOutAndUpdateBalance(t *testing.T) {
 	cloned := sim.CloneState().(*PoolSimulator)
 
 	inventory := swaplimit.NewInventory(DexType, sim.CalcLimit())
-	limit := pool.AsSwapLimitBig(inventory)
+	limit := inventory
 
-	require.NotNil(t, limit.GetLimit(testNative))
-	require.NotNil(t, limit.GetLimit(testUSDC))
-	require.Nil(t, limit.GetLimit(testWETH))
+	require.NotNil(t, limit.GetLimit(testNative).ToBig())
+	require.NotNil(t, limit.GetLimit(testUSDC).ToBig())
+	require.Nil(t, limit.GetLimit(testWETH).ToBig())
 
 	amountIn := big.NewInt(1_000_000)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: amountIn},
 		TokenOut:      testUSDC,
 		Limit:         limit,
@@ -48,8 +49,8 @@ func TestPoolSimulatorCalcAmountOutAndUpdateBalance(t *testing.T) {
 
 	beforeIn := sim.Info.Reserves[0].ToBig()
 	beforeOut := sim.Info.Reserves[1].ToBig()
-	quoteBudgetBefore := new(big.Int).Set(limit.GetLimit(testUSDC))
-	nativeBudgetBefore := new(big.Int).Set(limit.GetLimit(testNative))
+	quoteBudgetBefore := limit.GetLimit(testUSDC).ToBig()
+	nativeBudgetBefore := limit.GetLimit(testNative).ToBig()
 
 	sim.UpdateState(pool.UpdateStateParams{
 		TokenAmountIn:  pool.TokenAmt{Token: testWETH, Amount: *uint256.MustFromBig(amountIn)},
@@ -60,13 +61,13 @@ func TestPoolSimulatorCalcAmountOutAndUpdateBalance(t *testing.T) {
 
 	require.Equal(t, new(big.Int).Add(beforeIn, amountIn), sim.Info.Reserves[0].ToBig())
 	require.Equal(t, new(big.Int).Sub(beforeOut, res.TokenAmountOut.Amount), sim.Info.Reserves[1].ToBig())
-	require.Equal(t, new(big.Int).Sub(quoteBudgetBefore, res.TokenAmountOut.Amount), limit.GetLimit(testUSDC))
-	require.Equal(t, new(big.Int).Add(nativeBudgetBefore, amountIn), limit.GetLimit(testNative))
+	require.Equal(t, new(big.Int).Sub(quoteBudgetBefore, res.TokenAmountOut.Amount), limit.GetLimit(testUSDC).ToBig())
+	require.Equal(t, new(big.Int).Add(nativeBudgetBefore, amountIn), limit.GetLimit(testNative).ToBig())
 
-	_, _, err = limit.UpdateLimit(testUSDC, testNative, limit.GetLimit(testUSDC), big.NewInt(0))
+	_, _, err = limit.UpdateLimit(testUSDC, testNative, limit.GetLimit(testUSDC), new(uint256.Int))
 	require.NoError(t, err)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: amountIn},
 		TokenOut:      testUSDC,
 		Limit:         limit,
@@ -158,7 +159,7 @@ func TestPoolSimulatorSharedLevelsMatchRebuild(t *testing.T) {
 	require.NotNil(t, sim.levels)
 
 	quote := func(s *PoolSimulator, in, out string, amt int64) (string, int64, error) {
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := s.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(amt)}, TokenOut: out,
 		})
 		if err != nil {
@@ -182,11 +183,11 @@ func TestPoolSimulatorSharedLevelsMatchRebuild(t *testing.T) {
 	check(sim, rebuild(sim))
 
 	cloned := sim.CloneState().(*PoolSimulator)
-	res, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := cloned.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1_000_000)}, TokenOut: testUSDC,
 	})
 	require.NoError(t, err)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	cloned.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1_000_000)}, TokenAmountOut: *res.TokenAmountOut,
 		Fee: *res.Fee, SwapInfo: res.SwapInfo,
 	})

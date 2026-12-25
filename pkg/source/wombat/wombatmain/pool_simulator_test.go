@@ -45,7 +45,7 @@ func TestPoolSimulatorDeepUpdateBalance(t *testing.T) {
 		},
 	}
 
-	params := pool.UpdateBalanceParams{
+	params := testutil.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xA35b1B31Ce002FBF2058D22F30f95D405200A15b",
 			Amount: bignumber.NewBig10("1000000000"),
@@ -67,7 +67,7 @@ func TestPoolSimulatorDeepUpdateBalance(t *testing.T) {
 	p.UpdateBalance(params)
 	fromAsset1 := p.assets[params.TokenAmountIn.Token]
 
-	params2 := pool.UpdateBalanceParams{
+	params2 := testutil.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xA35b1B31Ce002FBF2058D22F30f95D405200A15b",
 			Amount: bignumber.NewBig10("1000000000"),
@@ -142,8 +142,8 @@ func TestCalcAmountOutConcurrentSafe(t *testing.T) {
 			poolSim, err := NewPoolSimulator(*poolEntity)
 			require.NoError(t, err)
 
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  tc.tokenIn,
 						Amount: bignumber.NewBig10(tc.amountIn),

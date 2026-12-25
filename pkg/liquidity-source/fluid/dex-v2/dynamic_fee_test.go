@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -49,7 +50,7 @@ func dynamicSnapshot(t *testing.T, factor uint64) (*PoolSimulator, entity.Pool) 
 func TestDynamicConstantFeeMatchesStaticAndPreservesClone(t *testing.T) {
 	static, p := snapshotSimulator(t)
 	dynamic, _ := dynamicSnapshot(t, 0)
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
 	original, err := static.CalcAmountOut(params)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +71,7 @@ func TestDynamicConstantFeeMatchesStaticAndPreservesClone(t *testing.T) {
 		t.Fatal("quote mutated dynamic state")
 	}
 	clone := dynamic.CloneState().(*PoolSimulator)
-	dynamic.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *quote.TokenAmountOut, SwapInfo: quote.SwapInfo})
+	dynamic.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *quote.TokenAmountOut, SwapInfo: quote.SwapInfo})
 	if before.Eq(&dynamic.V3Pool.dynamicPacked) {
 		t.Fatal("dynamic state not updated")
 	}
@@ -118,9 +119,9 @@ func TestDynamicOracleFixture(t *testing.T) {
 	sim, p := dynamicSnapshot(t, 20)
 	putPackedBits(&sim.V3Pool.dynamicPacked, 176, 16, 10)
 	putPackedBits(&sim.V3Pool.dynamicPacked, 192, 16, 200)
-	forward := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
-	reverse := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: big.NewInt(10_000_000)}, TokenOut: p.Tokens[0].Address}
-	check := func(params pool.CalcAmountOutParams, wantOut int64, wantState string) {
+	forward := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
+	reverse := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: big.NewInt(10_000_000)}, TokenOut: p.Tokens[0].Address}
+	check := func(params testutil.CalcAmountOutParams, wantOut int64, wantState string) {
 		t.Helper()
 		q, err := sim.CalcAmountOut(params)
 		if err != nil {
@@ -275,7 +276,7 @@ func TestDynamicD4OracleFixture(t *testing.T) {
 		in           int
 		amount, want int64
 	}{{0, 100_000_000, 99_971_351}, {1, 10_000_000, 10_001_696}} {
-		q, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[tc.in].Address, Amount: big.NewInt(tc.amount)}, TokenOut: p.Tokens[1-tc.in].Address})
+		q, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[tc.in].Address, Amount: big.NewInt(tc.amount)}, TokenOut: p.Tokens[1-tc.in].Address})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +351,7 @@ func TestD4ProtocolCutOracle(t *testing.T) {
 			t.Fatalf("fee %s want %d", got, leg.want)
 		}
 	}
-	q, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(100_000_000)}, TokenOut: p.Tokens[1].Address})
+	q, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(100_000_000)}, TokenOut: p.Tokens[1].Address})
 	if err != nil {
 		t.Fatal(err)
 	}

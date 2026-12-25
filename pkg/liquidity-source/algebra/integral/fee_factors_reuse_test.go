@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The tests below quote the fixtures of TestCalcAmountMatchesChain on one simulator many times, as a
@@ -85,10 +86,10 @@ func TestCloneLeavesTheOriginal(t *testing.T) {
 					}
 				}
 				require.NotNil(t, largest)
-				res, err := clone.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := clone.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: in, Amount: largest}, TokenOut: out})
 				require.NoError(t, err)
-				clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+				clone.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: res.SwapInfo})
 				for _, q := range fixture.Quotes {
 					_, _ = fixture.quote(clone, q)
 				}
@@ -182,12 +183,12 @@ func TestSwapsInARowMatchChain(t *testing.T) {
 							var gotIn, gotOut *big.Int
 							var info any
 							if sw.ExactIn {
-								res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+								res, err := s.CalcAmountOut(testutil.CalcAmountOutParams{
 									TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
 								require.NoError(t, err, "block %d swap %d of %+v", blk.Block, i, swaps)
 								gotIn, gotOut, info = amount, res.TokenAmountOut.Amount, res.SwapInfo
 							} else {
-								res, err := s.CalcAmountIn(pool.CalcAmountInParams{
+								res, err := s.CalcAmountIn(testutil.CalcAmountInParams{
 									TokenAmountOut: pool.TokenAmount{Token: out, Amount: amount}, TokenIn: in})
 								require.NoError(t, err, "block %d swap %d of %+v", blk.Block, i, swaps)
 								gotIn, gotOut, info = res.TokenAmountIn.Amount, amount, res.SwapInfo
@@ -195,7 +196,7 @@ func TestSwapsInARowMatchChain(t *testing.T) {
 							require.Equal(t, sw.In, gotIn.String(), "block %d swap %d of %+v: in", blk.Block, i, swaps)
 							require.Equal(t, sw.Out, gotOut.String(), "block %d swap %d of %+v: out", blk.Block, i, swaps)
 							if len(swaps) > 1 {
-								s.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: info})
+								s.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: info})
 							}
 						}
 					}

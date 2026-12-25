@@ -25,7 +25,7 @@ type Extra struct {
 	Buckets      []Bucket     `json:"bk"`
 }
 
-// SwapInfo carries the post-swap state from CalcAmountOut to UpdateBalance.
+// SwapInfo carries the post-swap state from CalcAmtOut to UpdateBalance.
 type SwapInfo struct {
 	ZeroForOne   bool
 	AmountIn     *uint256.Int

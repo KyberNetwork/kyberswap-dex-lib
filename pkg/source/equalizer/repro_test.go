@@ -3,15 +3,13 @@ package equalizer
 import (
 	"testing"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
-
 	"github.com/goccy/go-json"
-
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestReproReportedSlippage(t *testing.T) {
@@ -44,7 +42,7 @@ func TestReproReportedSlippage(t *testing.T) {
 	tokenOut := "0x4200000000000000000000000000000000000006"
 	amountIn := "5179807500000000000000"
 
-	result, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amountIn)},
 		TokenOut:      tokenOut,
 	})

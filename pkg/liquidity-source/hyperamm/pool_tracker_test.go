@@ -321,7 +321,7 @@ func simFromTracked(t *testing.T, p entity.Pool) *PoolSimulator {
 
 func quoteErr(t *testing.T, ps *PoolSimulator, dir int, amt *uint256.Int) error {
 	t.Helper()
-	_, err := testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: ps.GetTokens()[dir], Amount: amt.ToBig()},
 		TokenOut:      ps.GetTokens()[1-dir],
 	})
@@ -607,7 +607,7 @@ func TestPoolTracker_ZeroFeeSample(t *testing.T) {
 
 	ps := simFromTracked(t, got)
 	amt := grid[1][10]
-	res, err := testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: ps.GetTokens()[1], Amount: amt.ToBig()},
 		TokenOut:      ps.GetTokens()[0],
 	})
