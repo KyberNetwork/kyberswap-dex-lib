@@ -119,7 +119,7 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return MetaInfo{
 		Market:          s.Market,
 		ApprovalAddress: s.Market,
-		Pool:            s.StaticExtra.Pool,
+		Pool:            s.Pool,
 		QuoteAsset:      s.QuoteAsset,
 		BlockNumber:     s.Info.BlockNumber,
 	}
