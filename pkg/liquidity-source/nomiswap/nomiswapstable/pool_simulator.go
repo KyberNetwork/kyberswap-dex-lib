@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nomiswap"
+	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -52,6 +53,11 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	tokenOut := param.TokenOut
 	var tokenInIndex = p.GetTokenIndex(tokenAmountIn.Token)
 	var tokenOutIndex = p.GetTokenIndex(tokenOut)
+	// the pair's _update reverts above uint112, and the math below would wrap for a huge input
+	if uniswapv2.CheckUint112Overflow(&p.Info.Reserves[tokenInIndex], &tokenAmountIn.Amount) {
+		return nil, uniswapv2.ErrUint112Overflow
+	}
+
 	amountOut := getAmountOut(
 		&tokenAmountIn.Amount,
 		&p.Info.Reserves[tokenInIndex],
