@@ -1,6 +1,7 @@
 package velodromev1
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/goccy/go-json"
@@ -134,6 +135,9 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	}
 
 	amountOut := &tokenAmountOut.Amount
+	if amountOut.IsZero() {
+		return nil, ErrInsufficientOutputAmount
+	}
 	if !amountOut.Lt(p.reserves[indexOut]) {
 		return nil, ErrInsufficientLiquidity
 	}
@@ -152,8 +156,10 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 		}
 	}
 
-	// UpdateState needs no fee for an exact-out swap, so it is zero
-	swapInfo, err := p.checkSwap(indexIn, indexOut, amountIn, amountOut, new(uint256.Int))
+	// the pair moves the fee of the amount it credits out; without the balances that is amountIn
+	var fee uint256.Int
+	fee.MulDivOverflow(amountIn, p.fee, p.feePrecision)
+	swapInfo, err := p.checkSwap(indexIn, indexOut, amountIn, amountOut, &fee)
 	if err != nil {
 		return nil, err
 	}
@@ -382,23 +388,35 @@ func (p *PoolSimulator) getAmountIn(amountOut *uint256.Int, indexIn, indexOut in
 		result := x.Div(x.Mul(x, decimalsA), big256.BONE)
 
 		amountIn := big256.MulDivUp(result, result, p.feePrecision, tmp.Sub(p.feePrecision, p.fee))
-		// the inverse works on scaled amounts and rounds down when it scales back to the decimals of the tokens, so the
-		// amount can be short of the amount out by a unit of the token with fewer decimals: add units until it covers
-		for range maxAmountInRoundingUnits {
-			var amountInAfterFee, fee uint256.Int
-			fee.MulDivOverflow(amountIn, p.fee, p.feePrecision)
-			amountInAfterFee.Sub(amountIn, &fee)
-			if out, err := p.getAmountOut(&amountInAfterFee, indexIn, indexOut); err != nil || !out.Lt(amountOut) {
-				break
-			}
-			amountIn.AddUint64(amountIn, 1)
-		}
-		return amountIn, nil
+		return amountIn, p.cover(amountIn, amountOut, indexIn, indexOut)
 	}
 
 	var tmp1, tmp2 uint256.Int
 	tmp2.Mul(tmp1.Sub(p.reserves[indexOut], amountOut), tmp2.Sub(p.feePrecision, p.fee))
-	return big256.MulDivUp(&tmp1, tmp1.Mul(p.reserves[indexIn], amountOut), p.feePrecision, &tmp2), nil
+	amountIn := big256.MulDivUp(new(uint256.Int), tmp1.Mul(p.reserves[indexIn], amountOut), p.feePrecision, &tmp2)
+	return amountIn, p.cover(amountIn, amountOut, indexIn, indexOut)
+}
+
+// cover raises amountIn until the pair's curve does not decrease once the fee of the input has left the pair, and the
+// forward quote, where it can price amountIn, gives amountOut.
+func (p *PoolSimulator) cover(amountIn, amountOut *uint256.Int, indexIn, indexOut int) error {
+	return velodromev2.CoverAmountIn(amountIn, func(amountIn *uint256.Int) bool {
+		var fee, net uint256.Int
+		fee.MulDivOverflow(amountIn, p.fee, p.feePrecision)
+		net.Sub(amountIn, &fee)
+		out, err := p.getAmountOut(&net, indexIn, indexOut)
+		if err == nil && out.Lt(amountOut) {
+			return false
+		}
+		var balances [2]uint256.Int
+		if errors.Is(err, ErrInvalidAmountIn) {
+			return false
+		} else if _, overflow := balances[indexIn].AddOverflow(p.reserves[indexIn], &net); overflow {
+			return false
+		}
+		balances[indexOut].Sub(p.reserves[indexOut], amountOut)
+		return !p._k(&balances[0], &balances[1]).Lt(p._k(p.reserves[0], p.reserves[1]))
+	})
 }
 
 func (p *PoolSimulator) _k(x *uint256.Int, y *uint256.Int) *uint256.Int {

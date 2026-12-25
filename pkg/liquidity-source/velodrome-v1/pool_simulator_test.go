@@ -225,7 +225,7 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 				Amount: bignumber.NewBig10("33762029")},
 			tokenIn:          "0x4200000000000000000000000000000000000006",
 			expectedAmountIn: bignumber.NewBig10("16619902530526859"),
-			expectedFee:      bignumber.NewBig10("0"),
+			expectedFee:      bignumber.NewBig10("8309951265263"),
 		},
 		{
 			name: "[volatile][1to0] it should return correct amount",
@@ -252,7 +252,7 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 				Amount: bignumber.NewBig10("3655170221820867")},
 			tokenIn:          "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 			expectedAmountIn: bignumber.NewBig10("7442028"),
-			expectedFee:      bignumber.NewBig10("0"),
+			expectedFee:      bignumber.NewBig10("3721"),
 		},
 		{
 			name: "[stable][1to0] it should return correct amount",
@@ -278,7 +278,7 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 				Amount: bignumber.NewBig10("36307464")},
 			tokenIn:          "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58",
 			expectedAmountIn: bignumber.NewBig10("36283954"),
-			expectedFee:      bignumber.NewBig10("0"),
+			expectedFee:      bignumber.NewBig10("18141"),
 		},
 		{
 			name: "[stable][0to1] it should return correct amount",
@@ -304,7 +304,7 @@ func TestPoolSimulator_getAmountIn(t *testing.T) {
 				Amount: bignumber.NewBig10("302127234")},
 			tokenIn:          "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 			expectedAmountIn: bignumber.NewBig10("302268108"),
-			expectedFee:      bignumber.NewBig10("0"),
+			expectedFee:      bignumber.NewBig10("151134"),
 		},
 	}
 

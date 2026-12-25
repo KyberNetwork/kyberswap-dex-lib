@@ -37,3 +37,22 @@ func TestCalcAmtOut_HugeInputErrors(t *testing.T) {
 		assert.Error(t, err, "%s %s 2^%d", c.static, c.tokenIn, c.bits)
 	}
 }
+
+// The inverse works on scaled amounts and can fall short by many units of an 18-decimal token. The result must still
+// buy amountOut in the forward quote.
+func TestCalcAmtIn_CoversAmountOut(t *testing.T) {
+	t.Parallel()
+	sim, err := NewPoolSimulator(entity.Pool{
+		Reserves:    []string{"7485989", "6923792052052232488"},
+		Tokens:      []*entity.PoolToken{{Address: "a", Decimals: 6}, {Address: "b", Decimals: 18}},
+		Extra:       `{"fee":1}`,
+		StaticExtra: `{"stable":true,"feePrecision":10000}`,
+	})
+	require.NoError(t, err)
+	amountOut := uint256.NewInt(7485845)
+	res, err := sim.CalcAmtIn(pool.CalcAmtInParams{TokenIn: "b", TokenAmountOut: pool.TokenAmt{Token: "a", Amount: *amountOut}})
+	require.NoError(t, err)
+	out, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: "a"})
+	require.NoError(t, err)
+	assert.False(t, out.TokenAmountOut.Amount.Lt(amountOut), out.TokenAmountOut.Amount.Dec())
+}
