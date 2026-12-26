@@ -37,4 +37,8 @@ const (
 
 	// Ve33
 	ExtraBaseGasCostOfOneVe33Swap = 30_000
+
+	// ZeroSeedLaunch: forwarded hop versus the same swap on a plain fee-free concentrated pool, cold accounts, with
+	// the creator fee ledger already non-zero (pinned Ethereum mainnet fork of the deployed contracts).
+	ExtraBaseGasCostOfOneZeroSeedLaunchSwap = 16_311
 )
