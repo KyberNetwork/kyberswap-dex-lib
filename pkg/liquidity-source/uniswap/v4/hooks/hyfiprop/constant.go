@@ -15,14 +15,15 @@ const gasDirect int64 = (5*60568 + 5*79325) / 10
 
 const (
 	numTicks  = 68 // ticks per book side
-	headTicks = 4  // ticks stored in slot0
-	wordTicks = 32 // ticks per full word
+	headTicks = 4  // ticks stored in the tip word
+	wordTicks = 32 // ticks per tail word
 	pips      = 1_000_000
 )
 
 var (
 	ErrInvalidAmount         = errors.New("hyfi: invalid swap amount")
 	ErrPairNotConfigured     = errors.New("hyfi: pair not configured")
+	ErrBookExpired           = errors.New("hyfi: book expired")
 	ErrInsufficientLiquidity = errors.New("hyfi: book exhausted")
 	ErrInsufficientInv       = errors.New("hyfi: contract balance insufficient")
 	ErrOverflow              = errors.New("hyfi: arithmetic overflow")
@@ -30,19 +31,17 @@ var (
 	ErrUnexpectedResponse    = errors.New("hyfi: unexpected RPC response")
 )
 
-// HookAddresses are the HyFi contracts: Base, Robinhood (4663) and Arbitrum.
+// HookAddresses are the HyFi contracts, one per chain.
 var HookAddresses = []common.Address{
-	common.HexToAddress("0xB23F731949145E158E656e1Abe128c5e617A6888"), // base
-	common.HexToAddress("0x2AC29f18B22a12917D4653406B0D2Fe7B592A888"), // robinhood
-	common.HexToAddress("0xc4f2bE5a31697DCBc7c7FAA0d6BDFaf2b57D2888"), // arbitrum
+	common.HexToAddress("0x66111aAE1d1f96fbD3442Fe93E27bd10f9876888"), // ethereum
+	common.HexToAddress("0x3faBB080A180B89Acbf09834c3D688731efE2888"), // base
+	common.HexToAddress("0x21c6Fa93bBc4B5FBE84551986180307e9C166888"), // robinhood
+	common.HexToAddress("0x43AE4CbC1421Ed3FB7411ed6a16ba2D31Bf3A888"), // monad
+	common.HexToAddress("0x10CCE60F770818F01CC0A01D510E51B2738DE888"), // arbitrum
+	common.HexToAddress("0x4aEf20A13650e29dbABd071a95203c12Ad832888"), // unichain
+	common.HexToAddress("0x2e699EeE4f2cc309Fb6F35ee34b2ef054757E888"), // bsc
+	common.HexToAddress("0xdE8d3D6BfB878fF36CA8d4aC2c7aD1C198772888"), // polygon
 }
 
-var (
-	uScale = uint256.MustFromDecimal("1000000000000000000000000") // HyFi.SCALE = 1e24
-	uPips  = uint256.NewInt(pips)
-
-	// slot0 layout: tip 0-39 | ts 40-71 | bookId 72-111 | cur 112-119 | end 120-127 | left 128-223 | ticks 0-3 224-255
-	uMask96     = new(uint256.Int).Rsh(new(uint256.Int).SetAllOne(), 160)
-	maskCurLeft = new(uint256.Int).Or(new(uint256.Int).Lsh(uint256.NewInt(0xFF), 112),
-		new(uint256.Int).Lsh(uMask96, 128))
-)
+// uScale is HyFi.SCALE = 1e24.
+var uScale = uint256.MustFromDecimal("1000000000000000000000000")
