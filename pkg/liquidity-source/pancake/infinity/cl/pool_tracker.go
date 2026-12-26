@@ -58,6 +58,24 @@ func NewPoolTracker(
 	}
 }
 
+var _ poolpkg.IPoolTrackerWithSchedule = (*PoolTracker)(nil)
+
+// NextUpdateAt returns the unix time the hook wants the pool updated again, or 0. No RPC.
+func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
+	var staticExtra StaticExtra
+	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
+		return 0
+	}
+	cfg := *t.config
+	cfg.StableHookFactories = nil // keep GetHook from classifying stable hooks on-chain
+	hookParam := &HookParam{Cfg: &cfg, RpcClient: t.ethrpcClient, Pool: &p}
+	hook, _ := GetHook(staticExtra.HooksAddress, hookParam)
+	if h, ok := hook.(HookWithSchedule); ok {
+		return h.NextTrackAt(hookParam)
+	}
+	return 0
+}
+
 // fetchOnchainState fetches liquidity/slot0 via RPC and constructs the hook.
 // It deliberately stops short of hook.GetReserves/Track/GetExchange — see
 // resolveHookState's doc comment for why those must run only once ticks are
@@ -130,6 +148,20 @@ func (t *PoolTracker) resolveHookState(
 ) error {
 	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
 	hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
+
+	// Track reads this update's state (auto-calibration quotes it against the no-fee simulator),
+	// with the hook state of the last update.
+	hookParam.Pool.SwapFee = float64(result.SwapFee)
+	var prior Extra
+	if hookParam.Pool.Extra != "" {
+		_ = json.Unmarshal([]byte(hookParam.Pool.Extra), &prior)
+	}
+	if extraBytes, err := json.Marshal(Extra{Extra: &uniswapv3.Extra{
+		Liquidity: result.Liquidity, TickSpacing: result.TickSpacing, SqrtPriceX96: result.Slot0.SqrtPriceX96,
+		Tick: result.Slot0.Tick, Ticks: ticks,
+	}, HookExtra: prior.HookExtra}); err == nil {
+		hookParam.Pool.Extra = string(extraBytes)
+	}
 
 	var err error
 	if result.HookExtra, err = hook.Track(ctx, hookParam); err != nil {
