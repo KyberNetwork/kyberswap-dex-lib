@@ -140,3 +140,23 @@ func TestHook_Ticks(t *testing.T) {
 	}
 	assert.Equal(t, [][3]int64{{-10, 5, 5}, {0, 7, 7}, {10, 10, 0}, {20, 7, -7}, {30, 5, -5}}, got)
 }
+
+// Expected values are three swaps in a row in one BSC fork block.
+func TestHook_SequentialSwaps(t *testing.T) {
+	t.Parallel()
+	sim := newSim(t, liveExtra, "79198174615918817771193362909")
+	for _, c := range []struct{ in, out, amount, want string }{
+		{usdt, usdc, "30000000000000000000000", "29973064054361220499477"},
+		{usdt, usdc, "30000000000000000000000", "29964665934452701350246"},
+		{usdc, usdt, "50000000000000000000000", "50054170789955970524460"},
+	} {
+		res, err := quote(sim, c.in, c.out, c.amount)
+		require.NoError(t, err)
+		assert.Equal(t, c.want, res.TokenAmountOut.Amount.Dec())
+		sim.UpdateState(pool.UpdateStateParams{
+			TokenAmountIn:  pool.TokenAmt{Token: c.in, Amount: *uint256.MustFromDecimal(c.amount)},
+			TokenAmountOut: *res.TokenAmountOut,
+			SwapInfo:       res.SwapInfo,
+		})
+	}
+}

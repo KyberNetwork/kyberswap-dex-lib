@@ -1,9 +1,9 @@
 package dualyield
 
-// Measured on a BSC fork around 1000 USDT/USDC-sized swaps with 1, 2 and 6 buckets, both directions. Almost all of it
-// is the vault moving the two currencies out of and into its yield vaults after the swap; the swap size barely
-// changes it. A transaction also needs about vault.yieldMoveGas() (3.5M) unused gas left at each move.
+// Pool-hop gas: baseGas from a Tenderly swap each way with 1 bucket, bucketGas per extra bucket from a BSC fork.
+// Almost all of it is the vault moving both currencies out of and into its yield vaults, whatever the swap size.
+// A transaction also needs vault.yieldMoveGas() (3.5M) unused gas left at each of those moves.
 const (
-	baseGas   = 4_127_196
+	baseGas   = 4_059_550
 	bucketGas = 92_503
 )
