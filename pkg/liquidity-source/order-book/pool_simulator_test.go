@@ -18,6 +18,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -42,6 +43,22 @@ func TestPoolSimulator_ClearRFQGas(t *testing.T) {
 	poolSimulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: clearPool})
 	require.NoError(t, err)
 	assert.Equal(t, Gas{Base: 589176}, poolSimulator.Gas)
+}
+
+// Rave fills cost about half as much off ethereum, so its gas depends on the chain.
+func TestPoolSimulator_RaveGasByChain(t *testing.T) {
+	rave := entityPool
+	rave.Exchange = "pmm-20"
+	for chainID, gas := range map[valueobject.ChainID]int64{
+		valueobject.ChainIDEthereum:  700000,
+		valueobject.ChainIDBase:      367778,
+		valueobject.ChainIDBSC:       505886,
+		valueobject.ChainIDRobinhood: 435000,
+	} {
+		poolSimulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: rave, ChainID: chainID})
+		require.NoError(t, err)
+		assert.Equal(t, Gas{Base: gas}, poolSimulator.Gas, chainID)
+	}
 }
 
 func TestPoolSimulator_NewPool(t *testing.T) {
