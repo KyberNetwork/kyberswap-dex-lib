@@ -63,7 +63,6 @@ at the snapshot block still prevents quoting.
   oracle spread and LP rebate limits. It excludes priority fees, MEV tax and
   account-specific adjustments. Execution may charge more or revert.
   Transaction construction belongs to the router.
-- The routing estimate of 210,000 gas rounds up an isolated Foundry trace
-  of `SwapsTest.testPrepaidInputNeedsNoPoolAllowance` at `ae26ed4` (147,314
-  gas for the pool call plus 34,304 for the separate input transfer).
+- The routing estimate of 112,031 gas averages the input transfer plus
+  `swapExactIn`, traced in both directions on the WETH-USDC pair.
   Real token and routing costs vary.

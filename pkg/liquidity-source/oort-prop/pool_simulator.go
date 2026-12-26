@@ -13,10 +13,9 @@ import (
 
 var _ = pool.RegisterFactory(DexType, NewPoolSimulator)
 
-// Prepaid swap estimate. The isolated Foundry trace at ae26ed4 measured
-// 147,314 gas at PairPool plus 34,304 for the separate input transfer.
-// Round up to leave headroom for token and routing overhead.
-const swapGas = 210_000
+// Average of the executor's helper call (input transfer plus swapExactIn) traced
+// on Base: 112,642 WETH to USDC and 111,420 USDC to WETH.
+const swapGas = 112_031
 
 type PoolSimulator struct {
 	pool.Pool
