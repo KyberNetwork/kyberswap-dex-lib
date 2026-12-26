@@ -30,6 +30,12 @@ func swap(
 		ExactOutput:        exactOutput,
 	}
 
+	return swapFrom(state, delta, 0, isForPricing)
+}
+
+// swapFrom is swap's loop from state and delta, with ticksSwapped ticks swapped so far.
+func swapFrom(state *MaverickPoolState, delta *Delta, ticksSwapped int, isForPricing bool) (amtIn, amtOut *uint256.Int,
+	_ int, err error) {
 	for delta.Excess.Sign() > 0 {
 		newDelta, err := swapTick(delta, state)
 		if err != nil {
@@ -266,6 +272,7 @@ func computeSwapExactIn(
 	if err != nil {
 		return nil, err
 	}
+	delta.binIn = binAmountIn
 	if tmp.Cmp(binAmountIn) >= 0 {
 		feeBasis, err = mulDiv(binAmountIn, state.Fee, new(uint256.Int).Sub(big256.BONE, state.Fee), true)
 		if err != nil {
@@ -328,8 +335,8 @@ func computeSwapExactIn(
 // https://github.com/paraswap/paraswap-dex-lib/blob/34f92e9e34080ee1389be9ea0f6e82740e748a64/src/dex/maverick-v1/maverick-math/maverick-pool-math.ts#L252
 func amountToBin(deltaInErc, feeBases *uint256.Int, state *MaverickPoolState) (*uint256.Int, error) {
 	if !state.ProtocolFeeRatio.IsZero() {
-		tmp := big256.TenPow(15)
-		tmpMul, err := mul(feeBases, tmp.Mul(state.ProtocolFeeRatio, tmp))
+		var ratio uint256.Int // big256.TenPow is shared: never write to it
+		tmpMul, err := mul(feeBases, ratio.Mul(state.ProtocolFeeRatio, big256.TenPow(15)))
 		if err != nil {
 			return nil, err
 		}

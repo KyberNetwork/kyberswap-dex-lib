@@ -15,9 +15,8 @@ func init() {
 
 // https://github.com/balancer/balancer-v2-monorepo/blob/c7d4abbea39834e7778f9ff7999aaceb4e8aa048/pkg/solidity-utils/contracts/math/Math.sol#L83
 func (m *math) Mul(a *uint256.Int, b *uint256.Int) (*uint256.Int, error) {
-	c := new(uint256.Int).Mul(a, b)
-
-	if !a.IsZero() && !new(uint256.Int).Div(c, a).Eq(b) {
+	c, overflow := new(uint256.Int).MulOverflow(a, b)
+	if overflow { // the contract's check: c / a != b
 		return nil, ErrMulOverflow
 	}
 

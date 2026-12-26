@@ -192,8 +192,16 @@ func (p *PoolSimulator) hookSwaps() bool {
 		p.hook.CanAfterSwap(p.staticExtra.HooksAddress))
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts, including the BeforeSwap and AfterSwap hook terms.
+// calcAmtOut is CalcAmtOut before token taxes, including the BeforeSwap and AfterSwap hook terms.
 func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	return p.calcAmtOutWith(params, (*uniswapv3.PoolSimulator).CalcAmtOut)
+}
+
+// calcAmtOutWith is calcAmtOut with the v3 quote of the pool's state, or of a copy of it with the
+// fee a hook or the protocol fee set, made by inner.
+func (p *PoolSimulator) calcAmtOutWith(params pool.CalcAmtOutParams,
+	inner func(*uniswapv3.PoolSimulator, pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error),
+) (*pool.CalcAmtOutResult, error) {
 	originalTokenIn, originalTokenOut := params.TokenAmountIn.Token, params.TokenOut
 	amountIn := params.TokenAmountIn.Amount
 	var wrapAdditionalGas int64
@@ -264,7 +272,7 @@ func (p *PoolSimulator) calcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 		return nil, uniswapv3.ErrOverflow
 	}
 
-	swapResult, err := p.withSwapFee(swapFee).CalcAmtOut(pool.CalcAmtOutParams{
+	swapResult, err := inner(p.withSwapFee(swapFee), pool.CalcAmtOutParams{
 		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	})

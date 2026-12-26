@@ -14,8 +14,9 @@ func getAmountOut(
 	tokenInPrecisionMultiplier *uint256.Int,
 	tokenOutPrecisionMultiplier *uint256.Int,
 	A *uint256.Int,
+	dc *dCache,
 ) *uint256.Int {
-	amountOut, _ := getExactQuote(swapFee, amountIn, reserveIn, reserveOut, tokenInPrecisionMultiplier, tokenOutPrecisionMultiplier, A)
+	amountOut, _ := getExactQuote(swapFee, amountIn, reserveIn, reserveOut, tokenInPrecisionMultiplier, tokenOutPrecisionMultiplier, A, dc)
 	return amountOut
 }
 
@@ -27,6 +28,7 @@ func getExactQuote(
 	tokenInPrecisionMultiplier *uint256.Int,
 	tokenOutPrecisionMultiplier *uint256.Int,
 	A *uint256.Int,
+	dc *dCache,
 ) (*uint256.Int, *uint256.Int) {
 	var amountOut *uint256.Int
 	amountOut = uint256.NewInt(0)
@@ -39,7 +41,10 @@ func getExactQuote(
 	var adjustedReserveIn = new(uint256.Int).Mul(reserveIn, tokenInPrecisionMultiplier)
 	var adjustedReserveOut = new(uint256.Int).Mul(reserveOut, tokenOutPrecisionMultiplier)
 	var feeDeductedAmountIn, feeIn = calAmountAfterFee(amountIn, swapFee)
-	var d = computeDFromAdjustedBalances(adjustedReserveIn, adjustedReserveOut, A)
+	var d = dc.get(adjustedReserveIn, adjustedReserveOut, A)
+	if d == nil {
+		d = computeDFromAdjustedBalances(adjustedReserveIn, adjustedReserveOut, A)
+	}
 	var x = new(uint256.Int).Add(adjustedReserveIn, new(uint256.Int).Mul(feeDeductedAmountIn, tokenInPrecisionMultiplier))
 	var y = getY(x, d, A)
 	// (adjustedReserveOut - y) / tokenOutPrecisionMultiplier

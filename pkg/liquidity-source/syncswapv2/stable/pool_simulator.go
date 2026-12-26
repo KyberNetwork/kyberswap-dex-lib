@@ -3,6 +3,7 @@ package syncswapv2stable
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/KyberNetwork/blockchain-toolkit/integer"
@@ -24,6 +25,8 @@ type PoolSimulator struct {
 	tokenPrecisionMultipliers []*uint256.Int
 	A                         *uint256.Int
 	gas                       syncswap.Gas
+
+	dCache *dCache `msgpack:"-"` // D of the state the pool was made with (d_cache.go); a decoded simulator solves D per quote
 }
 
 var _ = pool.RegisterFactory0(PoolTypeSyncSwapV2Stable, NewPoolSimulator)
@@ -61,14 +64,16 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		BlockNumber: entityPool.BlockNumber,
 	}
 
-	return &PoolSimulator{
+	sim := &PoolSimulator{
 		Info:                      info,
 		vaultAddress:              vaultAddress,
 		swapFees:                  swapFees,
 		tokenPrecisionMultipliers: tokenPrecisionMultipliers,
 		A:                         extra.A,
 		gas:                       syncswapstable.DefaultGas,
-	}, nil
+	}
+	sim.dCache = newDCache(sim.Info.Reserves, sim.tokenPrecisionMultipliers, sim.A)
+	return sim, nil
 }
 
 func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
@@ -89,6 +94,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		p.tokenPrecisionMultipliers[tokenInIndex],
 		p.tokenPrecisionMultipliers[tokenOutIndex],
 		p.A,
+		p.dCache,
 	)
 
 	if amountOut.Cmp(bignumber.ZeroBI) <= 0 {
@@ -158,6 +164,14 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
+// CloneState is a copy of p that UpdateBalance can change without changing p: UpdateBalance only puts new
+// reserves into Info.Reserves, so the copy gets a slice of its own, and the rest is never changed after it is made.
+func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *p
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
+	return &cloned
+}
+
 func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	var input, output = params.TokenAmountIn, params.TokenAmountOut
 	var tokenInIndex = p.GetTokenIndex(input.Token)
@@ -172,6 +186,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	p.Info.Reserves[tokenInIndex] = new(big.Int).Add(p.Info.Reserves[tokenInIndex], inputAmount.ToBig())
 	p.Info.Reserves[tokenOutIndex] = new(big.Int).Sub(p.Info.Reserves[tokenOutIndex], outputAmount)
+	p.dCache = nil // a changed state is solved per quote, as before
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

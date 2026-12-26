@@ -122,7 +122,7 @@ func TestWalkWordsFloatOvershootStepsBack(t *testing.T) {
 	l, price, rem := p.Liquidity, start, remaining
 	var calculated uint256.Int
 	_, words, err := p.walkWordsFloat(true, true, tick, -887272, &l, MinSqrtRatioU256P1, &price, &rem,
-		&calculated)
+		&calculated, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1410, words)
 	require.False(t, rem.Gt(&remaining), "the walk spends no more than is left")

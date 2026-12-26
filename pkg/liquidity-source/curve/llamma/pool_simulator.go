@@ -126,12 +126,21 @@ func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
 }
 
 func (t *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	return t.calcAmountOut(params, t.calcSwapOut)
+}
+
+// swapOutFunc is calcSwapOut's signature.
+type swapOutFunc func(inIdx int, inAmount, po, inPrecision, outPrecision *uint256.Int) (*DetailedTrade, error)
+
+// calcAmountOut is CalcAmountOut with swapOut in place of calcSwapOut.
+func (t *PoolSimulator) calcAmountOut(params pool.CalcAmountOutParams,
+	swapOut swapOutFunc) (*pool.CalcAmountOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 
 	tokenInIdx, tokenToIdx := t.GetTokenIndex(tokenIn), t.GetTokenIndex(tokenOut)
 	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
 
-	out, err := t.exchange(tokenInIdx, tokenToIdx, amountIn, true)
+	out, err := t.exchangeWith(tokenInIdx, tokenToIdx, amountIn, true, swapOut)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +176,12 @@ func (t *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 }
 
 func (t *PoolSimulator) exchange(i, j int, amount *uint256.Int, calcAmountOut bool) (*DetailedTrade, error) {
+	return t.exchangeWith(i, j, amount, calcAmountOut, t.calcSwapOut)
+}
+
+// exchangeWith is exchange with swapOut in place of calcSwapOut.
+func (t *PoolSimulator) exchangeWith(i, j int, amount *uint256.Int, calcAmountOut bool,
+	swapOut swapOutFunc) (*DetailedTrade, error) {
 	if i^j != 1 {
 		return nil, ErrWrongIndex
 	}
@@ -183,7 +198,7 @@ func (t *PoolSimulator) exchange(i, j int, amount *uint256.Int, calcAmountOut bo
 	out := &DetailedTrade{}
 	var err error
 	if calcAmountOut {
-		out, err = t.calcSwapOut(i, new(uint256.Int).Mul(amount, inPrecision), t.Po, inPrecision, outPrecision)
+		out, err = swapOut(i, new(uint256.Int).Mul(amount, inPrecision), t.Po, inPrecision, outPrecision)
 	} else {
 		out, err = t.calcSwapIn(i, new(uint256.Int).Mul(amount, outPrecision), t.Po, inPrecision, outPrecision)
 	}
@@ -204,42 +219,67 @@ func (t *PoolSimulator) exchange(i, j int, amount *uint256.Int, calcAmountOut bo
 func (t *PoolSimulator) calcSwapOut(
 	inIdx int, inAmount, po, inPrecision, outPrecision *uint256.Int,
 ) (*DetailedTrade, error) {
-	pump := inIdx == t.getBorrowedIndex()
-	minBand := t.MinBand
-	maxBand := t.MaxBand
-
-	out := &DetailedTrade{N2: t.ActiveBand}
-	poUp, err := t.pOracleUp(out.N2)
+	st, err := t.swapOutStart()
 	if err != nil {
 		return nil, err
 	}
+	return t.swapOutFrom(&st, inIdx, inAmount, new(uint256.Int).Set(inAmount), po, inPrecision, outPrecision, nil), nil
+}
 
-	var x, y, inAmountLeft, antifee, temp uint256.Int
-	x.Set(t.getBandX(out.N2))
-	y.Set(t.getBandY(out.N2))
-	inAmountLeft.Set(inAmount)
+// swapOutState is where calcSwapOut stands at the top of its loop: its i-th turn, at band out.N2.
+type swapOutState struct {
+	i, j       int64
+	out        DetailedTrade
+	poUp, x, y uint256.Int
+	antifee    uint256.Int
+}
 
+// swapOutStart is calcSwapOut's state at the top of its loop's first turn.
+func (t *PoolSimulator) swapOutStart() (swapOutState, error) {
+	st := swapOutState{j: maxTicksUnit, out: DetailedTrade{N2: t.ActiveBand}}
+	poUp, err := t.pOracleUp(st.out.N2)
+	if err != nil {
+		return st, err
+	}
+	st.poUp.Set(poUp)
+	st.x.Set(t.getBandX(st.out.N2))
+	st.y.Set(t.getBandY(st.out.N2))
 	if !t.UseDynamicFee {
-		antifee.Div(
+		var temp uint256.Int
+		st.antifee.Div(
 			Number_1e36,
 			temp.Sub(number.Number_1e18, minUint256(t.Fee, tenPow18Minus1)),
 		)
 	}
+	return st, nil
+}
 
-	j := maxTicksUnit
-	for i := range maxTicks + maxSkipTicks {
+// swapOutFrom goes on with calcSwapOut from st, with inAmountLeft of inAmount left. After each band it
+// leaves whole, onWhole (if any) gets the state at the top of the next turn, the amount left, and the least
+// amount left that takes that band whole (nil for a band that took none).
+func (t *PoolSimulator) swapOutFrom(st *swapOutState, inIdx int, inAmount, inAmountLeft, po, inPrecision,
+	outPrecision *uint256.Int, onWhole func(st *swapOutState, inAmountLeft, need *uint256.Int)) *DetailedTrade {
+	pump := inIdx == t.getBorrowedIndex()
+	minBand := t.MinBand
+	maxBand := t.MaxBand
+	out := &st.out
+	poUp, x, y, antifee := &st.poUp, &st.x, &st.y, &st.antifee
+	var temp uint256.Int
+
+	for st.i < maxTicks+maxSkipTicks {
 		var y0, f, g, inv, dynamicFee uint256.Int
+		var need *uint256.Int // the least amount left that takes this band whole, if any
 		dynamicFee.Set(t.Fee)
 
 		if x.Sign() > 0 || y.Sign() > 0 {
-			if j == maxTicksUnit {
+			if st.j == maxTicksUnit {
 				out.N1 = out.N2
-				j = 0
+				st.j = 0
 			}
-			y0.Set(t.getY0(&x, &y, po, poUp))
+			y0.Set(t.getY0(x, y, po, poUp))
 			f.Mul(t.A, &y0).Mul(&f, po).Div(&f, poUp).Mul(&f, po).Div(&f, number.Number_1e18)
 			g.Mul(t.Aminus1, &y0).Mul(&g, poUp).Div(&g, po)
-			inv.Add(&f, &x).Mul(&inv, temp.Add(&g, &y))
+			inv.Add(&f, x).Mul(&inv, temp.Add(&g, y))
 			if t.UseDynamicFee {
 				dynamicFee.Set(maxUint256(t.getDynamicFee(po, poUp), t.Fee))
 			}
@@ -252,11 +292,11 @@ func (t *PoolSimulator) calcSwapOut(
 			)
 		}
 
-		if j != maxTicksUnit {
+		if st.j != maxTicksUnit {
 			var tick uint256.Int
-			tick.Set(&y)
+			tick.Set(y)
 			if pump {
-				tick.Set(&x)
+				tick.Set(x)
 			}
 			out.TicksIn = append(out.TicksIn, tick)
 		}
@@ -269,48 +309,49 @@ func (t *PoolSimulator) calcSwapOut(
 			if y.Sign() != 0 {
 				if g.Sign() != 0 {
 					var xDest, dx uint256.Int
-					xDest.Div(&inv, &g).Sub(&xDest, &f).Sub(&xDest, &x)
-					dx.Mul(&xDest, &antifee).Div(&dx, number.Number_1e18)
+					xDest.Div(&inv, &g).Sub(&xDest, &f).Sub(&xDest, x)
+					dx.Mul(&xDest, antifee).Div(&dx, number.Number_1e18)
 
-					if dx.Cmp(&inAmountLeft) >= 0 {
+					if dx.Cmp(inAmountLeft) >= 0 {
 						// This is the last band
-						xDest.Mul(&inAmountLeft, number.Number_1e18).Div(&xDest, &antifee)
+						xDest.Mul(inAmountLeft, number.Number_1e18).Div(&xDest, antifee)
 
-						out.LastTickJ.Div(&inv, temp.Add(&x, &xDest).Add(&temp, &f)).
+						out.LastTickJ.Div(&inv, temp.Add(x, &xDest).Add(&temp, &f)).
 							Sub(&out.LastTickJ, &g).Add(&out.LastTickJ, number.Number_1)
-						if out.LastTickJ.Cmp(&y) > 0 {
-							out.LastTickJ.Set(&y)
+						if out.LastTickJ.Cmp(y) > 0 {
+							out.LastTickJ.Set(y)
 						}
 
-						xDest.Sub(&inAmountLeft, &xDest).Mul(&xDest, t.AdminFee).Div(&xDest, number.Number_1e18)
-						x.Add(&x, &inAmountLeft)
+						xDest.Sub(inAmountLeft, &xDest).Mul(&xDest, t.AdminFee).Div(&xDest, number.Number_1e18)
+						x.Add(x, inAmountLeft)
 
 						// Round down the output
-						out.OutAmount.Add(&out.OutAmount, &y).Sub(&out.OutAmount, &out.LastTickJ)
-						out.TicksIn[j].Sub(&x, &xDest)
+						out.OutAmount.Add(&out.OutAmount, y).Sub(&out.OutAmount, &out.LastTickJ)
+						out.TicksIn[st.j].Sub(x, &xDest)
 						out.InAmount.Set(inAmount)
 						out.AdminFee.Add(&out.AdminFee, &xDest)
 						break
 					} else { // We go into the next band
+						need = new(uint256.Int).AddUint64(&dx, 1)
 						// Prevents from leaving dust in the band
 						dx.Set(maxUint256(&dx, number.Number_1))
 
 						xDest.Sub(&dx, &xDest).Mul(&xDest, t.AdminFee).Div(&xDest, number.Number_1e18)
-						inAmountLeft.Sub(&inAmountLeft, &dx)
+						inAmountLeft.Sub(inAmountLeft, &dx)
 
-						out.TicksIn[j].Add(&x, &dx).Sub(&out.TicksIn[j], &xDest)
+						out.TicksIn[st.j].Add(x, &dx).Sub(&out.TicksIn[st.j], &xDest)
 						out.InAmount.Add(&out.InAmount, &dx)
-						out.OutAmount.Add(&out.OutAmount, &y)
+						out.OutAmount.Add(&out.OutAmount, y)
 						out.AdminFee.Add(&out.AdminFee, &xDest)
 					}
 				}
 			}
 
-			if i != maxTicks+maxSkipTicks-1 {
+			if st.i != maxTicks+maxSkipTicks-1 {
 				if out.N2 == maxBand {
 					break
 				}
-				if j == maxTicksUnit-1 {
+				if st.j == maxTicksUnit-1 {
 					break
 				}
 				if pRatio.Lt(temp.Div(Number_1e36, t.MaxOracleDnPow)) {
@@ -325,46 +366,47 @@ func (t *PoolSimulator) calcSwapOut(
 			if x.Sign() != 0 {
 				if f.Sign() != 0 {
 					var yDest, dy uint256.Int
-					yDest.Div(&inv, &f).Sub(&yDest, &g).Sub(&yDest, &y)
-					dy.Mul(&yDest, &antifee).Div(&dy, number.Number_1e18)
+					yDest.Div(&inv, &f).Sub(&yDest, &g).Sub(&yDest, y)
+					dy.Mul(&yDest, antifee).Div(&dy, number.Number_1e18)
 
-					if dy.Cmp(&inAmountLeft) >= 0 {
+					if dy.Cmp(inAmountLeft) >= 0 {
 						// This is the last band
-						yDest.Mul(&inAmountLeft, number.Number_1e18).Div(&yDest, &antifee)
+						yDest.Mul(inAmountLeft, number.Number_1e18).Div(&yDest, antifee)
 
-						out.LastTickJ.Div(&inv, temp.Add(&y, &yDest).Add(&temp, &g)).
+						out.LastTickJ.Div(&inv, temp.Add(y, &yDest).Add(&temp, &g)).
 							Sub(&out.LastTickJ, &f).Add(&out.LastTickJ, number.Number_1)
-						if out.LastTickJ.Cmp(&x) > 0 {
-							out.LastTickJ.Set(&x)
+						if out.LastTickJ.Cmp(x) > 0 {
+							out.LastTickJ.Set(x)
 						}
 
-						yDest.Sub(&inAmountLeft, &yDest).Mul(&yDest, t.AdminFee).Div(&yDest, number.Number_1e18)
-						y.Add(&y, &inAmountLeft)
+						yDest.Sub(inAmountLeft, &yDest).Mul(&yDest, t.AdminFee).Div(&yDest, number.Number_1e18)
+						y.Add(y, inAmountLeft)
 
-						out.OutAmount.Add(&out.OutAmount, &x).Sub(&out.OutAmount, &out.LastTickJ)
-						out.TicksIn[j].Sub(&y, &yDest)
+						out.OutAmount.Add(&out.OutAmount, x).Sub(&out.OutAmount, &out.LastTickJ)
+						out.TicksIn[st.j].Sub(y, &yDest)
 						out.InAmount.Set(inAmount)
 						out.AdminFee.Add(&out.AdminFee, &yDest)
 						break
 					} else { // We go into the next band
+						need = new(uint256.Int).AddUint64(&dy, 1)
 						// Prevents from leaving dust in the band
 						dy.Set(maxUint256(&dy, number.Number_1))
 
 						yDest.Sub(&dy, &yDest).Mul(&yDest, t.AdminFee).Div(&yDest, number.Number_1e18)
-						inAmountLeft.Sub(&inAmountLeft, &dy)
+						inAmountLeft.Sub(inAmountLeft, &dy)
 
-						out.TicksIn[j].Add(&y, &dy).Sub(&out.TicksIn[j], &yDest)
+						out.TicksIn[st.j].Add(y, &dy).Sub(&out.TicksIn[st.j], &yDest)
 						out.InAmount.Add(&out.InAmount, &dy)
-						out.OutAmount.Add(&out.OutAmount, &x)
+						out.OutAmount.Add(&out.OutAmount, x)
 						out.AdminFee.Add(&out.AdminFee, &yDest)
 					}
 				}
 			}
-			if i != maxTicks+maxSkipTicks-1 {
+			if st.i != maxTicks+maxSkipTicks-1 {
 				if out.N2 == minBand {
 					break
 				}
-				if j == maxTicksUnit-1 {
+				if st.j == maxTicksUnit-1 {
 					break
 				}
 				if pRatio.Gt(t.MaxOracleDnPow) {
@@ -378,8 +420,12 @@ func (t *PoolSimulator) calcSwapOut(
 			}
 		}
 
-		if j != maxTicksUnit {
-			j += 1
+		if st.j != maxTicksUnit {
+			st.j += 1
+		}
+		st.i++
+		if onWhole != nil {
+			onWhole(st, inAmountLeft, need)
 		}
 	}
 
@@ -387,7 +433,7 @@ func (t *PoolSimulator) calcSwapOut(
 	out.InAmount.Add(&out.InAmount, inPrecisionMinus1).Div(&out.InAmount, inPrecision).Mul(&out.InAmount, inPrecision)
 	out.OutAmount.Div(&out.OutAmount, outPrecision).Mul(&out.OutAmount, outPrecision)
 
-	return out, nil
+	return out
 }
 
 func (t *PoolSimulator) calcSwapIn(

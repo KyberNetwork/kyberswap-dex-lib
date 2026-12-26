@@ -37,6 +37,11 @@ func (p *MevCapturePool) Quote(amount *uint256.Int, isToken1 bool) (*quoting.Quo
 	if err != nil {
 		return nil, err
 	}
+	return p.mevCaptureQuote(amount, quote)
+}
+
+// mevCaptureQuote is the pool's quote of amount from quote, the concentrated pool's quote of it.
+func (p *MevCapturePool) mevCaptureQuote(amount *uint256.Int, quote *quoting.Quote) (*quoting.Quote, error) {
 	quote.SwapInfo.Forward = &p.key.Config.Extension
 
 	tickAfterSwap := ekubomath.ApproximateSqrtRatioToTick(quote.SwapInfo.SwapStateAfter.(*ConcentratedPoolSwapState).SqrtRatio)

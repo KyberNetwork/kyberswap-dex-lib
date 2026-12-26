@@ -2,6 +2,7 @@ package gyroeclp
 
 import (
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/int256"
@@ -47,6 +48,8 @@ type PoolSimulator struct {
 
 	vault  string
 	poolID string
+
+	invariant invariantCache `msgpack:"-"` // invariant of the state the pool was made with (invariant_cache.go); a decoded simulator solves it per quote
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -84,7 +87,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		BlockNumber: entityPool.BlockNumber,
 	}
 
-	return &PoolSimulator{
+	sim := &PoolSimulator{
 		Info:              poolInfo,
 		paused:            extra.Paused,
 		_paramsAlpha:      extra.ParamsAlpha,
@@ -105,7 +108,9 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		scalingFactors:    scalingFactors,
 		vault:             staticExtra.Vault,
 		poolID:            staticExtra.PoolID,
-	}, nil
+	}
+	sim.cacheInvariant()
+	return sim, nil
 }
 
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
@@ -148,8 +153,11 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	eclpParams, derivedECLPParams := s.reconstructECLPParams()
 
-	invariant := &vector2{}
-	{
+	invariant, err := s.cachedInvariant(balances)
+	if err != nil {
+		return nil, err
+	}
+	if invariant == nil {
 		currentInvariant, invErr, err := GyroECLPMath.calculateInvariantWithError(
 			balances, eclpParams, derivedECLPParams,
 		)
@@ -157,6 +165,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			return nil, err
 		}
 
+		invariant = &vector2{}
 		invariant.X = new(int256.Int).Add(
 			currentInvariant,
 			new(int256.Int).Mul(GyroECLPMath._number_2, invErr),
@@ -254,6 +263,14 @@ func (s *PoolSimulator) _scalingFactor(token0 bool) *uint256.Int {
 	return s.scalingFactors[1]
 }
 
+// CloneState is a copy of s that UpdateBalance can change without changing s: UpdateBalance only puts new
+// reserves into Info.Reserves, so the copy gets a slice of its own, and the rest is never changed after it is made.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	return &cloned
+}
+
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	for idx, token := range s.Info.Tokens {
 		if token == params.TokenAmountIn.Token {
@@ -270,6 +287,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			)
 		}
 	}
+	s.invariant.ok = false // a changed state is solved per quote, as before
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {

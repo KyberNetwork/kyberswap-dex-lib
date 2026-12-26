@@ -51,6 +51,8 @@ type PoolSimulator struct {
 	isNativeCoins      []bool
 	oraclePrices       [2]*uint256.Int
 	priceDiffThreshold [2]*uint256.Int
+
+	dCache dCache `msgpack:"-"` // D of the state the pool was made with (d_cache.go); a decoded simulator solves D per quote
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -123,6 +125,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 			return nil, err
 		}
 	}
+	s.cacheD()
 	return s, nil
 }
 
@@ -189,6 +192,7 @@ func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			t.Info.Reserves[i] = t.reserves[i].ToBig()
 		}
 	}
+	t.dCache.ok = false // a changed state is solved per quote, as before
 }
 
 func (t *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

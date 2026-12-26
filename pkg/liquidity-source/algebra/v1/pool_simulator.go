@@ -9,6 +9,7 @@ import (
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 
@@ -168,6 +169,74 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		Gas:                    BaseGas + swapResult.crossInitTickLoops*CrossInitTickGas,
 		SwapInfo:               swapResult.StateUpdate,
 	}, nil
+}
+
+// calcAmtOut quotes as CalcAmountOut does, through its IPoolSim adapter, with uint256 amounts and the
+// swap made by q, called directly rather than through a func value so that the amount and price limit stay on
+// the stack.
+func (p *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, q *SwapCheckpoints) (*pool.CalcAmtOutResult,
+	error) {
+	amountOut, swapResult, err := p.swapOut(param, q)
+	if err != nil {
+		return nil, err
+	}
+	res := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: amountOut},
+		Gas:            BaseGas + swapResult.crossInitTickLoops*CrossInitTickGas,
+		SwapInfo:       swapResult.StateUpdate,
+	}
+	if left := swapResult.remainingAmountRequired; left != nil {
+		res.RemainingTokenAmountIn = &pool.TokenAmt{Token: param.TokenAmountIn.Token, Amount: uint256.Int(*left)}
+	}
+	return res, nil
+}
+
+// calcAmtOutValue is calcAmtOut's value (pool.AmtOutValueOf of its result), with no result built.
+func (p *PoolSimulator) calcAmtOutValue(param pool.CalcAmtOutParams, q *SwapCheckpoints) (pool.AmtOutValue, error) {
+	amountOut, swapResult, err := p.swapOut(param, q)
+	if err != nil {
+		return pool.AmtOutValue{}, err
+	}
+	v := pool.AmtOutValue{AmountOut: amountOut, HasOut: true,
+		Gas: BaseGas + swapResult.crossInitTickLoops*CrossInitTickGas}
+	if left := swapResult.remainingAmountRequired; left != nil {
+		v.RemainingIn, v.HasRemaining = uint256.Int(*left), true
+	}
+	return v, nil
+}
+
+// swapOut is calcAmtOut's checks and swap: the output, and the swap's result, or calcAmtOut's error.
+func (p *PoolSimulator) swapOut(param pool.CalcAmtOutParams, q *SwapCheckpoints) (uint256.Int, *SwapResult, error) {
+	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
+	if p.GetTokenIndex(tokenIn) < 0 || p.GetTokenIndex(tokenOut) < 0 {
+		return uint256.Int{}, nil, ErrInvalidToken
+	}
+
+	zeroForOne := strings.EqualFold(tokenOut, p.Info.Tokens[1])
+	amountIn := v3Utils.Int256(param.TokenAmountIn.Amount)
+	if amountIn.IsNegative() { // at or above 2^255, as SetFromBig reports
+		return uint256.Int{}, nil, ErrOverflow
+	}
+	priceLimit, err := q.priceLimit(zeroForOne)
+	if err != nil {
+		return uint256.Int{}, nil, errors.WithMessage(err, "CalcAmountOut")
+	}
+
+	swapResult, err := q.swap(zeroForOne, &amountIn, &priceLimit)
+	if err != nil {
+		return uint256.Int{}, nil, fmt.Errorf("_calculateSwapAndLock failed: %v", err)
+	} else if swapResult.amountCalculated.Sign() >= 0 {
+		return uint256.Int{}, nil, ErrZeroAmountOut
+	}
+
+	amountOut := swapResult.amountCalculated.Neg(swapResult.amountCalculated)
+	if amountOut.IsNegative() {
+		return uint256.Int{}, nil, errors.Wrap(pool.ErrInvalidLegacyAmount, "token amount out")
+	}
+	if left := swapResult.remainingAmountRequired; left != nil && left.IsNegative() {
+		return uint256.Int{}, nil, errors.Wrap(pool.ErrInvalidLegacyAmount, "remaining token amount in")
+	}
+	return uint256.Int(*amountOut), swapResult, nil
 }
 
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {

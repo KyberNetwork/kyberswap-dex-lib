@@ -31,6 +31,8 @@ type PoolSimulator struct {
 	LpSupply           uint256.Int
 	Paused             bool
 	gas                Gas
+
+	dCache dCache `msgpack:"-"` // D of the state the pool was made with (d_cache.go); a decoded simulator solves D per quote
 }
 
 var _ = pool.RegisterFactory0(DexTypeSaddle, NewPoolSimulator)
@@ -98,6 +100,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 			BlockNumber: entityPool.BlockNumber,
 		},
 	}
+	s.cacheD()
 	return s, nil
 }
 
@@ -154,7 +157,7 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			return nil, errNoOutput
 		}
 		if err := calculateSwap(t.reserves, t.Multipliers, &a, &t.swapFee, tokenIndexFrom, tokenIndexTo, &amountIn,
-			&amountOut, &fee); err != nil {
+			&amountOut, &fee, &t.dCache); err != nil {
 			return nil, err
 		}
 		gas = t.gas.Swap
@@ -208,6 +211,7 @@ func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			t.Info.Reserves[i] = t.reserves[i].ToBig()
 		}
 	}
+	t.dCache.ok = false // a changed state is solved per quote, as before
 }
 
 func (t *PoolSimulator) CanSwapFrom(address string) []string { return t.CanSwapTo(address) }

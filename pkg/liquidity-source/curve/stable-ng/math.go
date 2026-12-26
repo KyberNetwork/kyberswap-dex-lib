@@ -218,6 +218,19 @@ func (t *PoolSimulator) GetY(
 	dCached *uint256.Int,
 	y *uint256.Int,
 ) error {
+	return t.getY(t._A(), tokenIndexFrom, tokenIndexTo, x, xp, dCached, y)
+}
+
+// getY is GetY at A a (t._A()).
+func (t *PoolSimulator) getY(
+	a *uint256.Int,
+	tokenIndexFrom int,
+	tokenIndexTo int,
+	x *uint256.Int,
+	xp []uint256.Int,
+	dCached *uint256.Int,
+	y *uint256.Int,
+) error {
 	if tokenIndexFrom == tokenIndexTo {
 		return ErrTokenFromEqualsTokenTo
 	}
@@ -225,7 +238,6 @@ func (t *PoolSimulator) GetY(
 		return ErrTokenIndexesOutOfRange
 	}
 
-	var a = t._A()
 	if a == nil {
 		return ErrInvalidAValue
 	}
@@ -328,9 +340,23 @@ func (t *PoolSimulator) GetDyByX(
 	dy *uint256.Int,
 	adminFee *uint256.Int,
 ) error {
+	return t.getDyByX(t._A(), i, j, x, xp, dCached, dy, adminFee)
+}
+
+// getDyByX is GetDyByX at A a (t._A()).
+func (t *PoolSimulator) getDyByX(
+	a *uint256.Int,
+	i int,
+	j int,
+	x *uint256.Int,
+	xp []uint256.Int,
+	dCached *uint256.Int,
+	dy *uint256.Int,
+	adminFee *uint256.Int,
+) error {
 	// y: uint256 = self.get_y(i, j, x, xp)
 	var y uint256.Int
-	var err = t.GetY(i, j, x, xp, dCached, &y)
+	var err = t.getY(a, i, j, x, xp, dCached, &y)
 	if err != nil {
 		return err
 	}

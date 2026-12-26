@@ -65,9 +65,8 @@ func (l *fixedPoint) DivUp(a *uint256.Int, b *uint256.Int) (*uint256.Int, error)
 		return nil, ErrZeroDivision
 	}
 
-	aInflated := new(uint256.Int).Mul(a, l.ONE)
-
-	if !a.IsZero() && !new(uint256.Int).Div(aInflated, a).Eq(l.ONE) {
+	aInflated, overflow := new(uint256.Int).MulOverflow(a, l.ONE)
+	if overflow { // the contract's check: aInflated / a != ONE
 		return nil, ErrDivInternal
 	}
 
@@ -84,9 +83,8 @@ func (l *fixedPoint) DivDown(a *uint256.Int, b *uint256.Int) (*uint256.Int, erro
 		return nil, ErrZeroDivision
 	}
 
-	aInflated := new(uint256.Int).Mul(a, l.ONE)
-
-	if !a.IsZero() && !new(uint256.Int).Div(aInflated, a).Eq(l.ONE) {
+	aInflated, overflow := new(uint256.Int).MulOverflow(a, l.ONE)
+	if overflow { // the contract's check: aInflated / a != ONE
 		return nil, ErrDivInternal
 	}
 
@@ -210,9 +208,8 @@ func (l *fixedPoint) PowUpV1(x *uint256.Int, y *uint256.Int) (*uint256.Int, erro
 
 // https://github.com/balancer/balancer-v2-monorepo/blob/c7d4abbea39834e7778f9ff7999aaceb4e8aa048/pkg/solidity-utils/contracts/math/FixedPoint.sol#L50
 func (l *fixedPoint) MulDown(a *uint256.Int, b *uint256.Int) (*uint256.Int, error) {
-	product := new(uint256.Int).Mul(a, b)
-
-	if !a.IsZero() && !new(uint256.Int).Div(product, a).Eq(b) {
+	product, overflow := new(uint256.Int).MulOverflow(a, b)
+	if overflow { // the contract's check: product / a != b
 		return nil, ErrMulOverflow
 	}
 
@@ -221,9 +218,8 @@ func (l *fixedPoint) MulDown(a *uint256.Int, b *uint256.Int) (*uint256.Int, erro
 
 // https://github.com/balancer/balancer-v2-monorepo/blob/c7d4abbea39834e7778f9ff7999aaceb4e8aa048/pkg/solidity-utils/contracts/math/FixedPoint.sol#L57
 func (l *fixedPoint) MulUp(a *uint256.Int, b *uint256.Int) (*uint256.Int, error) {
-	product := new(uint256.Int).Mul(a, b)
-
-	if !a.IsZero() && !new(uint256.Int).Div(product, a).Eq(b) {
+	product, overflow := new(uint256.Int).MulOverflow(a, b)
+	if overflow { // the contract's check: product / a != b
 		return nil, ErrMulOverflow
 	}
 

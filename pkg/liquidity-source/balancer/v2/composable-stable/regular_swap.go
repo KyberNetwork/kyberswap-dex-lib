@@ -16,6 +16,8 @@ type regularSimulator struct {
 	scalingFactors    []*uint256.Int
 	amp               *uint256.Int
 	swapFeePercentage *uint256.Int
+
+	memo *invariantMemo // nil but in an amount-out quoter's copy
 }
 
 // https://etherscan.io/address/0x2ba7aa2213fa2c909cd9e46fed5a0059542b36b0#code#F1#L184
@@ -155,7 +157,7 @@ func (s *regularSimulator) _onRegularSwap(
 	balances := _dropBptItem(registeredBalances, s.bptIndex)
 	indexIn, indexOut := _skipBptIndex(registeredIndexIn, s.bptIndex), _skipBptIndex(registeredIndexOut, s.bptIndex)
 
-	invariant, err := math.StableMath.CalculateInvariantV2(s.amp, balances)
+	invariant, err := s.memo.calculateInvariant(s.amp, balances)
 	if err != nil {
 		return nil, err
 	}

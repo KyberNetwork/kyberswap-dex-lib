@@ -28,6 +28,8 @@ type bptSimulator struct {
 	inRecoveryMode                  bool
 
 	poolTypeVer int
+
+	memo *invariantMemo // nil but in an amount-out quoter's copy
 }
 
 // https://etherscan.io/address/0x2ba7aa2213fa2c909cd9e46fed5a0059542b36b0#code#F1#L301
@@ -380,7 +382,7 @@ func (s *bptSimulator) _beforeJoinExit(
 	if s.amp.Eq(s.lastJoinExit.LastJoinExitAmplification) {
 		preJoinExitInvariant = oldAmpPreJoinExitInvariant
 	} else {
-		preJoinExitInvariant, err = math.StableMath.CalculateInvariantV2(
+		preJoinExitInvariant, err = s.memo.calculateInvariant(
 			s.amp,
 			balances,
 		)
@@ -560,7 +562,7 @@ func (s *bptSimulator) _getGrowthInvariantsV1(
 		return nil, nil, nil, err
 	}
 
-	swapFeeGrowthInvariant, err = math.StableMath.CalculateInvariantV2(
+	swapFeeGrowthInvariant, err = s.memo.calculateInvariant(
 		s.lastJoinExit.LastJoinExitAmplification,
 		adjustedBalances,
 	)
@@ -569,7 +571,7 @@ func (s *bptSimulator) _getGrowthInvariantsV1(
 	}
 
 	if s._areNoTokensExempt() {
-		totalNonExemptGrowthInvariant, err = math.StableMath.CalculateInvariantV2(
+		totalNonExemptGrowthInvariant, err = s.memo.calculateInvariant(
 			s.lastJoinExit.LastJoinExitAmplification,
 			balances,
 		)
@@ -580,7 +582,7 @@ func (s *bptSimulator) _getGrowthInvariantsV1(
 		totalGrowthInvariant = totalNonExemptGrowthInvariant
 	} else if s._areAllTokensExempt() {
 		totalNonExemptGrowthInvariant = swapFeeGrowthInvariant
-		totalGrowthInvariant, err = math.StableMath.CalculateInvariantV2(
+		totalGrowthInvariant, err = s.memo.calculateInvariant(
 			s.lastJoinExit.LastJoinExitAmplification, balances,
 		)
 		if err != nil {
@@ -592,7 +594,7 @@ func (s *bptSimulator) _getGrowthInvariantsV1(
 			return nil, nil, nil, err
 		}
 
-		totalNonExemptGrowthInvariant, err = math.StableMath.CalculateInvariantV2(
+		totalNonExemptGrowthInvariant, err = s.memo.calculateInvariant(
 			s.lastJoinExit.LastJoinExitAmplification,
 			adjustedBalances,
 		)
@@ -600,7 +602,7 @@ func (s *bptSimulator) _getGrowthInvariantsV1(
 			return nil, nil, nil, err
 		}
 
-		totalGrowthInvariant, err = math.StableMath.CalculateInvariantV2(
+		totalGrowthInvariant, err = s.memo.calculateInvariant(
 			s.lastJoinExit.LastJoinExitAmplification,
 			balances,
 		)
@@ -652,7 +654,7 @@ func (s *bptSimulator) _getGrowthInvariantsV2(
 		err                           error
 	)
 
-	totalGrowthInvariant, err = math.StableMath.CalculateInvariantV2(
+	totalGrowthInvariant, err = s.memo.calculateInvariant(
 		s.lastJoinExit.LastJoinExitAmplification,
 		balances,
 	)
@@ -668,7 +670,7 @@ func (s *bptSimulator) _getGrowthInvariantsV2(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	swapFeeGrowthInvariant, err = math.StableMath.CalculateInvariantV2(
+	swapFeeGrowthInvariant, err = s.memo.calculateInvariant(
 		s.lastJoinExit.LastJoinExitAmplification,
 		adjustedBalances,
 	)
@@ -806,7 +808,7 @@ func (s *bptSimulator) initSwapInfo(
 	preJoinExitSupply *uint256.Int,
 	postJoinExitSupply *uint256.Int,
 ) (*SwapInfo, error) {
-	postJoinExitInvariant, err := math.StableMath.CalculateInvariantV2(currentAmp, balances)
+	postJoinExitInvariant, err := s.memo.calculateInvariant(currentAmp, balances)
 	if err != nil {
 		return nil, err
 	}

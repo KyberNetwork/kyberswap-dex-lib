@@ -81,15 +81,7 @@ func (a legacyAdapter) CalcAmtOut(params CalcAmtOutParams) (*CalcAmtOutResult, e
 	if !ok {
 		return nil, errors.Errorf("pool %s has no legacy CalcAmountOut", a.GetAddress())
 	}
-	res, err := legacy.CalcAmountOut(CalcAmountOutParams{
-		TokenAmountIn: tokenAmountFromAmt(&params.TokenAmountIn),
-		TokenOut:      params.TokenOut,
-		Limit:         AsSwapLimitBig(params.Limit),
-	})
-	if err != nil || res == nil {
-		return nil, err
-	}
-	return calcAmtOutResultFromBig(res)
+	return CalcAmtOutWithLegacy(params, legacy.CalcAmountOut)
 }
 
 func (a legacyAdapter) CloneState() IPoolSim {

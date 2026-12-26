@@ -52,7 +52,7 @@ var _ = RegisterHooksFactory(func(param *HookParam) Hook {
 func packProtocolFee(zeroForOne, oneForZero uint32) uint32 { return oneForZero<<12 | zeroForOne }
 
 // newProtocolFeeTestPool builds the pool the way the tracker stores it for the given slot0.
-func newProtocolFeeTestPool(t *testing.T, slot0 Slot0Data, staticFee uint32, hook common.Address,
+func newProtocolFeeTestPool(t testing.TB, slot0 Slot0Data, staticFee uint32, hook common.Address,
 	hookExtra json.RawMessage) *PoolSimulator {
 	t.Helper()
 	L := bignumber.NewBig10("1000000000000000000000000")

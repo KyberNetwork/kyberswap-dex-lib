@@ -37,10 +37,31 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 	amountRequired *v3Utils.Int256,
 	limitSqrtPrice *v3Utils.Uint160,
 ) (*SwapResult, error) {
-	var cache SwapCalculationCache
-	var err error
+	st, err := p.swapStart(zeroToOne, amountRequired, limitSqrtPrice)
+	if err != nil {
+		return nil, err
+	}
+	return p.swapFrom(&st, zeroToOne, limitSqrtPrice, nil)
+}
 
-	nextState := &StateUpdate{}
+// swapState is where a swap stands at the top of its loop: its cache, price, tick and liquidity,
+// the initialized ticks it crossed and the loops it made.
+type swapState struct {
+	cache              SwapCalculationCache
+	currentPrice       v3Utils.Uint160
+	currentTick        int
+	currentLiquidity   *v3Utils.Uint128
+	crossInitTickLoops int64
+	loops              int
+}
+
+// swapStart is the state a swap of amountRequired starts at, or why it cannot start.
+func (p *PoolSimulator) swapStart(
+	zeroToOne bool,
+	amountRequired *v3Utils.Int256,
+	limitSqrtPrice *v3Utils.Uint160,
+) (swapState, error) {
+	var cache SwapCalculationCache
 
 	var currentPrice v3Utils.Uint160
 	currentPrice.Set(p.globalState.Price)
@@ -50,7 +71,7 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 
 	cmp := amountRequired.Sign()
 	if cmp == 0 {
-		return nil, ErrZeroAmountIn
+		return swapState{}, ErrZeroAmountIn
 	}
 
 	cache.amountRequired, cache.exactInput = *amountRequired, cmp > 0
@@ -59,12 +80,12 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 
 	if zeroToOne {
 		if limitSqrtPrice.Cmp(&currentPrice) >= 0 || limitSqrtPrice.Cmp(v3Utils.MinSqrtRatioU256) <= 0 {
-			return nil, ErrSPL
+			return swapState{}, ErrSPL
 		}
 		cache.communityFee.SetUint64(uint64(_communityFeeToken0))
 	} else {
 		if limitSqrtPrice.Cmp(&currentPrice) <= 0 || limitSqrtPrice.Cmp(v3Utils.MaxSqrtRatioU256) >= 0 {
-			return nil, ErrSPL
+			return swapState{}, ErrSPL
 		}
 		cache.communityFee.SetUint64(uint64(_communityFeeToken1))
 	}
@@ -79,14 +100,41 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 		cache.fee = p.globalState.FeeOtz
 	}
 
-	var crossInitTickLoops int64
+	return swapState{cache: cache, currentPrice: currentPrice, currentTick: currentTick,
+		currentLiquidity: currentLiquidity}, nil
+}
+
+// swapResultBacking holds a swap's result with its state update, price and amounts: one allocation, and a result
+// that does not point into the swap's state, so that escape analysis keeps that state on the caller's stack.
+type swapResultBacking struct {
+	res        SwapResult
+	update     StateUpdate
+	price      v3Utils.Uint160
+	calculated v3Utils.Int256
+	remaining  v3Utils.Int256
+}
+
+// swapFrom goes on with the swap at st. When rec is set, its atTop is called at the top of each loop
+// after the first with the state, and stops the swap, with no result, when it answers false. rec is a
+// concrete type, not a func value, so that escape analysis keeps the plain path's st on the caller's stack.
+func (p *PoolSimulator) swapFrom(st *swapState, zeroToOne bool, limitSqrtPrice *v3Utils.Uint160,
+	rec *walkRecorder) (*SwapResult, error) {
+	var err error
+	cache := &st.cache
+	currentPrice := &st.currentPrice
+	currentLiquidity := st.currentLiquidity
+
 	var step PriceMovementCache
 	// swap until there is remaining input or output tokens, or we reach the price limit.
 	// limit by maxSwapLoop to make sure we won't loop infinitely because of a bug somewhere
-	for range maxSwapLoop {
-		step.stepSqrtPrice = currentPrice
+	for st.loops < maxSwapLoop {
+		if st.loops > 0 && rec != nil && !rec.atTop(st) {
+			return nil, nil
+		}
+		st.loops++
+		step.stepSqrtPrice = *currentPrice
 
-		if step.nextTick, step.initialized, err = p.ticks.NextInitializedTickWithinOneWord(currentTick, zeroToOne,
+		if step.nextTick, step.initialized, err = p.ticks.NextInitializedTickWithinOneWord(st.currentTick, zeroToOne,
 			p.tickSpacing); err != nil {
 			return nil, err
 		}
@@ -103,7 +151,7 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 
 		var nxtSqrtPriceX96 v3Utils.Uint160
 		if err = v3Utils.ComputeSwapStep(
-			&currentPrice, targetPrice, currentLiquidity, &cache.amountRequired, constants.FeeAmount(cache.fee),
+			currentPrice, targetPrice, currentLiquidity, &cache.amountRequired, constants.FeeAmount(cache.fee),
 			&nxtSqrtPriceX96, &step.input, &step.output, &step.feeAmount,
 		); err != nil {
 			return nil, err
@@ -144,7 +192,7 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 			step.feeAmount.Sub(&step.feeAmount, delta)
 		}
 
-		if currentPrice == step.nextTickPrice {
+		if *currentPrice == step.nextTickPrice {
 			// if the reached tick is initialized then we need to cross it
 			if step.initialized {
 				// once at a swap we have to get the last timepoint of the observation
@@ -163,16 +211,16 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 				}
 
 				_ = v3Utils.AddDeltaInPlace(currentLiquidity, liquidityDelta)
-				crossInitTickLoops++
+				st.crossInitTickLoops++
 			}
 			if zeroToOne {
-				currentTick = step.nextTick - 1
+				st.currentTick = step.nextTick - 1
 			} else {
-				currentTick = step.nextTick
+				st.currentTick = step.nextTick
 			}
-		} else if currentPrice != step.stepSqrtPrice {
+		} else if *currentPrice != step.stepSqrtPrice {
 			// if the price has changed but hasn't reached the target
-			if currentTick, err = v3Utils.GetTickAtSqrtRatioV2(&currentPrice); err != nil {
+			if st.currentTick, err = v3Utils.GetTickAtSqrtRatioV2(currentPrice); err != nil {
 				return nil, err
 			}
 			break // since the price hasn't reached the target, amountRequired should be 0
@@ -184,22 +232,24 @@ func (p *PoolSimulator) _calculateSwapAndLock(
 		}
 	}
 
-	nextState.GlobalState = GlobalStateUint256{
-		Price:              &currentPrice,
-		Tick:               currentTick,
-		FeeZto:             p.globalState.FeeZto,
-		FeeOtz:             p.globalState.FeeOtz,
-		TimepointIndex:     p.globalState.TimepointIndex,
-		CommunityFeeToken0: p.globalState.CommunityFeeToken0,
-		CommunityFeeToken1: p.globalState.CommunityFeeToken0,
+	b := &swapResultBacking{price: *currentPrice, calculated: cache.amountCalculated, remaining: cache.amountRequired}
+	b.update = StateUpdate{
+		Liquidity: currentLiquidity,
+		GlobalState: GlobalStateUint256{
+			Price:              &b.price,
+			Tick:               st.currentTick,
+			FeeZto:             p.globalState.FeeZto,
+			FeeOtz:             p.globalState.FeeOtz,
+			TimepointIndex:     p.globalState.TimepointIndex,
+			CommunityFeeToken0: p.globalState.CommunityFeeToken0,
+			CommunityFeeToken1: p.globalState.CommunityFeeToken0,
+		},
 	}
-
-	nextState.Liquidity = currentLiquidity
-
-	return &SwapResult{
-		StateUpdate:             nextState,
-		amountCalculated:        &cache.amountCalculated,
-		remainingAmountRequired: &cache.amountRequired,
-		crossInitTickLoops:      crossInitTickLoops,
-	}, nil
+	b.res = SwapResult{
+		StateUpdate:             &b.update,
+		amountCalculated:        &b.calculated,
+		remainingAmountRequired: &b.remaining,
+		crossInitTickLoops:      st.crossInitTickLoops,
+	}
+	return &b.res, nil
 }

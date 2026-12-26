@@ -256,100 +256,134 @@ func (p *PoolSimulator) calcAmountOutWithSwapInfo(swapSide SwapSide, amountIn ui
 		return uint256.Int{}, uint256.Int{}, SwapInfo{}, false, ErrCannotFulfillAmountIn
 	}
 
-	swapInfo := SwapInfo{
-		FilledOrders: []*FilledOrderInfo{},
-		SwapSide:     swapSide,
-		AmountIn:     amountIn.Dec(),
-	}
-	isFulfillAmountIn := false
-
 	// we need to update maker's remaining balance in 2 places:
 	// - in UpdateBalance: mainly to deal with case where maker has orders with same makerAsset but different takerAsset
 	// - when simulating filling each order here: we cannot do the same as in kyber-pmm (simulating first then check inventory limit at the end)
 	//				because in LO we have multiple makers, and also because we still need to allow orders that have part of the balance available
 	//		the problem is that in this func we cannot update the limit,
 	//		so we'll use this map to track how much of each maker's balance is used, then subtract from the original balance, to have the remaining balance available
-	usedByMaker := make(map[string]uint256.Int, len(p.allMakersBalanceAllowance))
-	balances := makerBalances{limit: limit}
+	st := fillState{
+		amountIn: amountIn,
+		swapInfo: SwapInfo{
+			FilledOrders: []*FilledOrderInfo{},
+			SwapSide:     swapSide,
+			AmountIn:     amountIn.Dec(),
+		},
+		balances: makerBalances{limit: limit},
+	}
+	return p.fillFrom(&st, make(map[string]uint256.Int, len(p.allMakersBalanceAllowance)), orderIDs, 0, limit)
+}
 
-	var (
-		totalAmountOut, totalFeeAmount, totalMakingAmount             uint256.Int
-		ownMaking, remainingMaking, remainingTaking, amountInAfterFee uint256.Int
-		terms                                                         orderTerms
-		fill                                                          orderFill
-	)
-	for i, orderID := range orderIDs {
-		order, ok := p.ordersMapping[orderID]
+// fillState is where a fill stands as it goes through the side's orders.
+type fillState struct {
+	amountIn uint256.Int // what is left to fill
+	swapInfo SwapInfo
+	balances makerBalances
+
+	totalAmountOut, totalFeeAmount, totalMakingAmount             uint256.Int
+	ownMaking, remainingMaking, remainingTaking, amountInAfterFee uint256.Int
+	terms                                                         orderTerms
+	fill                                                          orderFill
+}
+
+// fillStep is what fillOne did with an order.
+type fillStep int
+
+const (
+	stepNoRemaining fillStep = iota // the order has nothing left to fill: skipped
+	stepNoAmount                    // amountIn buys nothing of the order after its fee: skipped
+	stepTooSmall                    // the order's fill buys no maker wei: skipped
+	stepUsedUp                      // the fill used the order up and goes on
+	stepDone                        // the order took all of amountIn: the fill is done
+)
+
+// fillFrom fills orderIDs from index from on, as calcAmountOutWithSwapInfo does from st and usedByMaker, the
+// making set aside so far by maker. usedByMaker is kept out of st so that it can stay on the caller's stack.
+func (p *PoolSimulator) fillFrom(st *fillState, usedByMaker map[string]uint256.Int, orderIDs []int64, from int,
+	limit pool.SwapLimit) (uint256.Int, uint256.Int, SwapInfo, bool, error) {
+	for i := from; i < len(orderIDs); i++ {
+		step, err := p.fillOne(st, usedByMaker, orderIDs, i, limit)
+		if err != nil {
+			return uint256.Int{}, uint256.Int{}, st.swapInfo, false, err
+		}
+		if step == stepDone {
+			return st.totalAmountOut, st.totalFeeAmount, st.swapInfo, false, nil
+		}
+	}
+	return uint256.Int{}, uint256.Int{}, SwapInfo{}, false, ErrCannotFulfillAmountIn
+}
+
+// fillOne fills orderIDs[i] with what st has left of amountIn.
+func (p *PoolSimulator) fillOne(st *fillState, usedByMaker map[string]uint256.Int, orderIDs []int64, i int,
+	limit pool.SwapLimit) (fillStep, error) {
+	orderID := orderIDs[i]
+	order, ok := p.ordersMapping[orderID]
+	if !ok {
+		return 0, fmt.Errorf("order %d is not existed in pool", orderID)
+	}
+	terms, fill := &st.terms, &st.fill
+
+	// Get remaining making amount, taking amount
+	if !order.remainingAmount(terms, &st.ownMaking, &st.remainingMaking, &st.remainingTaking, limit, usedByMaker) {
+		return stepNoRemaining, nil
+	}
+
+	// ideally we should return totalFeeAmountWei in takerAsset here
+	// but for now it's not used, and we might get mixed up with makerAsset fee, so will ignore for now
+	if terms.amountAfterTakerFee(&st.amountInAfterFee, &st.amountIn).IsZero() {
+		return stepNoAmount, nil
+	}
+
+	st.totalMakingAmount.Add(&st.totalMakingAmount, &st.remainingMaking)
+
+	done := fillOrder(fill, terms, &st.remainingTaking, &st.amountInAfterFee)
+	if fill.making.IsZero() { // order too small
+		return stepTooSmall, nil
+	}
+	st.totalFeeAmount.Add(&st.totalFeeAmount, &fill.makerFee)
+	st.totalAmountOut.Add(&st.totalAmountOut, &fill.making)
+	st.totalAmountOut.Sub(&st.totalAmountOut, &fill.makerFee)
+
+	filledTakingStr, filledMakingStr := fill.taking.Dec(), fill.making.Dec()
+	// a used-up order not capped by its maker's balance has its own remaining making as fill
+	ownMakingStr := filledMakingStr
+	if !st.ownMaking.Eq(&fill.making) {
+		ownMakingStr = st.ownMaking.Dec()
+	}
+	info := newFilledOrderInfo(order, filledTakingStr, filledMakingStr, fill.makerFee.Dec(), ownMakingStr)
+	info.MakerBalance = st.balances.of(order)
+	st.swapInfo.FilledOrders = append(st.swapInfo.FilledOrders, info)
+	// like the executor, set the order's whole capped making aside, not just its fill
+	addUsedMaking(usedByMaker, order.Maker, &st.remainingMaking)
+	if !done {
+		st.amountIn.Sub(&st.amountIn, &fill.spent)
+		return stepUsedUp, nil
+	}
+
+	// Currently, when Aggregator finds route and returns some orders and sends them to the smart contract to execute.
+	// We will often meet edge cases that these orders can be fulfilled by a trading bot or taker on Aggregator.
+	// From that, the estimated amount out and filled orders are not correct. So we need to add more orders when sending to SC to the executor.
+	// In this case, we will some orders util total MakingAmount(remainMakingAmount)/estimated amountOut >= 1.3 (130%)
+	threshold := fallbackThreshold(&st.totalAmountOut)
+	for _, fallbackID := range orderIDs[i+1:] {
+		if !st.totalMakingAmount.Lt(&threshold) {
+			break
+		}
+		order, ok := p.ordersMapping[fallbackID]
 		if !ok {
-			return uint256.Int{}, uint256.Int{}, swapInfo, false, fmt.Errorf("order %d is not existed in pool", orderID)
+			continue
 		}
-
-		// Get remaining making amount, taking amount
-		if !order.remainingAmount(&terms, &ownMaking, &remainingMaking, &remainingTaking, limit, usedByMaker) {
+		if !order.remainingAmount(terms, &st.ownMaking, &st.remainingMaking, &st.remainingTaking, limit,
+			usedByMaker) {
 			continue
 		}
 
-		// ideally we should return totalFeeAmountWei in takerAsset here
-		// but for now it's not used, and we might get mixed up with makerAsset fee, so will ignore for now
-		if terms.amountAfterTakerFee(&amountInAfterFee, &amountIn).IsZero() {
-			continue
-		}
-
-		totalMakingAmount.Add(&totalMakingAmount, &remainingMaking)
-
-		done := fillOrder(&fill, &terms, &remainingTaking, &amountInAfterFee)
-		if fill.making.IsZero() { // order too small
-			continue
-		}
-		totalFeeAmount.Add(&totalFeeAmount, &fill.makerFee)
-		totalAmountOut.Add(&totalAmountOut, &fill.making)
-		totalAmountOut.Sub(&totalAmountOut, &fill.makerFee)
-
-		filledTakingStr, filledMakingStr := fill.taking.Dec(), fill.making.Dec()
-		// a used-up order not capped by its maker's balance has its own remaining making as fill
-		ownMakingStr := filledMakingStr
-		if !ownMaking.Eq(&fill.making) {
-			ownMakingStr = ownMaking.Dec()
-		}
-		info := newFilledOrderInfo(order, filledTakingStr, filledMakingStr, fill.makerFee.Dec(), ownMakingStr)
-		info.MakerBalance = balances.of(order)
-		swapInfo.FilledOrders = append(swapInfo.FilledOrders, info)
-		// like the executor, set the order's whole capped making aside, not just its fill
-		addUsedMaking(usedByMaker, order.Maker, &remainingMaking)
-		if !done {
-			amountIn.Sub(&amountIn, &fill.spent)
-			continue
-		}
-		isFulfillAmountIn = true
-
-		// Currently, when Aggregator finds route and returns some orders and sends them to the smart contract to execute.
-		// We will often meet edge cases that these orders can be fulfilled by a trading bot or taker on Aggregator.
-		// From that, the estimated amount out and filled orders are not correct. So we need to add more orders when sending to SC to the executor.
-		// In this case, we will some orders util total MakingAmount(remainMakingAmount)/estimated amountOut >= 1.3 (130%)
-		threshold := fallbackThreshold(&totalAmountOut)
-		for _, fallbackID := range orderIDs[i+1:] {
-			if !totalMakingAmount.Lt(&threshold) {
-				break
-			}
-			order, ok := p.ordersMapping[fallbackID]
-			if !ok {
-				continue
-			}
-			if !order.remainingAmount(&terms, &ownMaking, &remainingMaking, &remainingTaking, limit, usedByMaker) {
-				continue
-			}
-
-			totalMakingAmount.Add(&totalMakingAmount, &remainingMaking)
-			info := newFallbackOrderInfo(order, ownMaking.Dec())
-			info.MakerBalance = balances.of(order)
-			swapInfo.FilledOrders = append(swapInfo.FilledOrders, info)
-		}
-		break
+		st.totalMakingAmount.Add(&st.totalMakingAmount, &st.remainingMaking)
+		info := newFallbackOrderInfo(order, st.ownMaking.Dec())
+		info.MakerBalance = st.balances.of(order)
+		st.swapInfo.FilledOrders = append(st.swapInfo.FilledOrders, info)
 	}
-	if !isFulfillAmountIn {
-		return uint256.Int{}, uint256.Int{}, SwapInfo{}, false, ErrCannotFulfillAmountIn
-	}
-	return totalAmountOut, totalFeeAmount, swapInfo, false, nil
+	return stepDone, nil
 }
 
 // fallbackThreshold is ceil(amountOut * FallbackPercentageOfTotalMakingAmount): fallback orders

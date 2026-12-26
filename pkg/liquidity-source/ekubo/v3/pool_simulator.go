@@ -33,11 +33,21 @@ type (
 )
 
 func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	return p.calcAmountOut(params, p.Quote)
+}
+
+// quoteFunc is EkuboPool's Quote.
+type quoteFunc func(amount *uint256.Int, isToken1 bool) (*quoting.Quote, error)
+
+// calcAmountOut is CalcAmountOut with quoteFn in place of the pool's Quote.
+func (p *PoolSimulator) calcAmountOut(params pool.CalcAmountOutParams,
+	quoteFn quoteFunc) (*pool.CalcAmountOutResult, error) {
 	tokenIn := params.TokenAmountIn.Token
 
 	quote, err := p.quoteWithZeroChecksAndBaseGasCost(
 		params.TokenAmountIn.Amount,
 		strings.EqualFold(tokenIn, p.GetTokens()[1]),
+		quoteFn,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("ekubo quoting: %w", err)
@@ -69,6 +79,7 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	quote, err := p.quoteWithZeroChecksAndBaseGasCost(
 		input,
 		strings.EqualFold(tokenOut, p.GetTokens()[1]),
+		p.Quote,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("ekubo quoting: %w", err)
@@ -93,7 +104,8 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}, nil
 }
 
-func (p *PoolSimulator) quoteWithZeroChecksAndBaseGasCost(amountBig *big.Int, isToken1 bool) (*quoting.Quote, error) {
+func (p *PoolSimulator) quoteWithZeroChecksAndBaseGasCost(amountBig *big.Int, isToken1 bool,
+	quoteFn quoteFunc) (*quoting.Quote, error) {
 	amount, overflow := uint256.FromBig(amountBig)
 	if overflow {
 		return nil, math.ErrOverflow
@@ -101,7 +113,7 @@ func (p *PoolSimulator) quoteWithZeroChecksAndBaseGasCost(amountBig *big.Int, is
 		return nil, ErrZeroAmount
 	}
 
-	quote, err := p.Quote(amount, isToken1)
+	quote, err := quoteFn(amount, isToken1)
 	if err != nil {
 		return nil, err
 	} else if quote.CalculatedAmount.IsZero() {

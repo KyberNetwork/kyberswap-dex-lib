@@ -29,6 +29,27 @@ func SwapToLimit(curve *CurveState, accum *SwapAccum, swap *SwapDirective, pool 
 	accum.Accumulate(paidBase, paidQuote, uint256.Int{})
 }
 
+// swapToLimit is SwapToLimit; rec, when not nil, is told what the swap needs of swap.Qty to reach
+// limitPrice as it did. With rec nil it is SwapToLimit itself, so the plain swap keeps its code.
+func swapToLimit(curve *CurveState, accum *SwapAccum, swap *SwapDirective, pool *PoolParams, bumpTick int32,
+	rec *sweepRecorder) {
+	if rec == nil {
+		SwapToLimit(curve, accum, swap, pool, bumpTick)
+		return
+	}
+	limitPrice := determineLimit(bumpTick, swap.LimitPrice, swap.IsBuy)
+	rec.toLimit(curve, swap, limitPrice, false)
+
+	paidBase, paidQuote, paidProto := bookExchFees(curve, &swap.Qty, pool, swap.InBaseQty, limitPrice)
+	accum.Accumulate(paidBase, paidQuote, paidProto)
+
+	rec.toLimit(curve, swap, limitPrice, true)
+	qty := swap.Qty
+	paidBase, paidQuote, swap.Qty = swapOverCurve(curve, swap.InBaseQty, swap.IsBuy, swap.Qty, limitPrice)
+	accum.Accumulate(paidBase, paidQuote, uint256.Int{})
+	rec.spent(&qty, swap)
+}
+
 func CalcLimitFlows(curve *CurveState, swapQty *uint256.Int, inBaseQty bool, limitPrice uint256.Int) uint256.Int {
 	limitFlow := calcLimitFlowsUncapped(curve, inBaseQty, limitPrice)
 	if limitFlow.Gt(swapQty) {

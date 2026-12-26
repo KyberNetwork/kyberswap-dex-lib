@@ -179,11 +179,17 @@ func (t *PoolSimulator) CloneState() pool.IPoolSim {
 }
 
 func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	return t.calcAmtOut(param, nil)
+}
+
+// calcAmtOut is CalcAmtOut with dCached, when not nil, as D of the current reserves at the current A.
+func (t *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, dCached *uint256.Int) (*pool.CalcAmtOutResult,
+	error) {
 	indexIn, indexOut := t.GetTokenIndex(param.TokenAmountIn.Token), t.GetTokenIndex(param.TokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, errors.New("token index is not correct")
 	}
-	amountOut, _, err := t.GetDy(indexIn, indexOut, &param.TokenAmountIn.Amount, nil)
+	amountOut, _, err := t.GetDy(indexIn, indexOut, &param.TokenAmountIn.Amount, dCached)
 	if err != nil {
 		return nil, err
 	}

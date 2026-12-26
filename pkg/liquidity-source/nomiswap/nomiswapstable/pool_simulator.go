@@ -21,6 +21,8 @@ type PoolSimulator struct {
 	tokenPrecisionMultipliers []*uint256.Int
 	A                         *uint256.Int
 	gas                       nomiswap.Gas
+
+	dCache *dCache `msgpack:"-"` // D of the state the pool was made with (d_cache.go); a decoded simulator solves D per quote
 }
 
 var _ = pool.RegisterFactory0(nomiswap.DexType, NewPoolSimulator)
@@ -48,13 +50,15 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		BlockNumber: entityPool.BlockNumber,
 	}
 
-	return &PoolSimulator{
+	sim := &PoolSimulator{
 		Info:                      info,
 		swapFee:                   extra.SwapFee,
 		tokenPrecisionMultipliers: []*uint256.Int{extra.Token0PrecisionMultiplier, extra.Token1PrecisionMultiplier},
 		A:                         extra.A,
 		gas:                       defaultGas,
-	}, nil
+	}
+	sim.dCache = newDCache(sim.Info.Reserves, sim.tokenPrecisionMultipliers, sim.A)
+	return sim, nil
 }
 func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned := *p
@@ -75,6 +79,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		p.tokenPrecisionMultipliers[tokenInIndex],
 		p.tokenPrecisionMultipliers[tokenOutIndex],
 		p.A,
+		p.dCache,
 	)
 
 	if amountOut.Sign() <= 0 {
@@ -112,6 +117,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	var outputAmount = output.Amount
 	p.Info.Reserves[tokenInIndex] = new(big.Int).Add(p.Info.Reserves[tokenInIndex], inputAmount.ToBig())
 	p.Info.Reserves[tokenOutIndex] = new(big.Int).Sub(p.Info.Reserves[tokenOutIndex], outputAmount)
+	p.dCache = nil // a changed state is solved per quote, as before
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

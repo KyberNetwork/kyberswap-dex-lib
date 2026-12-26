@@ -180,9 +180,23 @@ func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 		return nil, fmt.Errorf("tokenIndexFrom %v or TokenOutIndex %v is not correct", tokenIndexFrom, tokenIndexTo)
 	}
 
+	return t.calcAmtOut(param, tokenIndexFrom, tokenIndexTo, nil)
+}
+
+// calcAmtOut is CalcAmtOut once the token indexes are valid, with q's getDy in place of GetDy(from, to, amount, nil,
+// ...) when q is set. Both are called directly, not through a func value, so that escape analysis keeps the plain
+// path's amounts on the stack.
+func (t *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams, tokenIndexFrom, tokenIndexTo int,
+	q *PreparedQuoter) (*pool.CalcAmtOutResult, error) {
 	var amountOut, adminFee uint256.Int
 	amount := param.TokenAmountIn.Amount
-	if err := t.GetDy(tokenIndexFrom, tokenIndexTo, &amount, nil, &amountOut, &adminFee); err != nil {
+	var err error
+	if q != nil {
+		err = q.getDy(&amount, &amountOut, &adminFee)
+	} else {
+		err = t.GetDy(tokenIndexFrom, tokenIndexTo, &amount, nil, &amountOut, &adminFee)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if amountOut.IsZero() {

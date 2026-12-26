@@ -3,6 +3,7 @@ package deltaswapv1
 import (
 	"fmt"
 	"math/big"
+	"slices"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -205,6 +206,15 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 			TradeLiquidity: &tradeLiquidity,
 		},
 	}, nil
+}
+
+// CloneState is a copy of s that UpdateBalance can change without changing s: UpdateBalance puts new reserves into
+// Info.Reserves and new EMA values into s's own fields, never changing a value in place, so the copy gets a reserves
+// slice of its own and shares the rest.
+func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+	cloned := *s
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
+	return &cloned
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {

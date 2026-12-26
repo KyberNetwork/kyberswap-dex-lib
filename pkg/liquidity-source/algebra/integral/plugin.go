@@ -498,6 +498,23 @@ func getOutputTokenDelta10(res, to, from, liquidity *uint256.Int) error {
 	return getToken0Delta(res, from, to, liquidity, false)
 }
 
+// inputTokenDelta is getInputTokenDelta01 or getInputTokenDelta10 by direction, called directly rather than
+// through a func value so that escape analysis keeps the swap loop's prices on the caller's stack.
+func inputTokenDelta(zeroToOne bool, res, to, from, liquidity *uint256.Int) error {
+	if zeroToOne {
+		return getInputTokenDelta01(res, to, from, liquidity)
+	}
+	return getInputTokenDelta10(res, to, from, liquidity)
+}
+
+// outputTokenDelta is getOutputTokenDelta01 or getOutputTokenDelta10 by direction (see inputTokenDelta).
+func outputTokenDelta(zeroToOne bool, res, to, from, liquidity *uint256.Int) error {
+	if zeroToOne {
+		return getOutputTokenDelta01(res, to, from, liquidity)
+	}
+	return getOutputTokenDelta10(res, to, from, liquidity)
+}
+
 // https://github.com/cryptoalgebra/Algebra/blob/357ae6b/src/core/contracts/libraries/TokenDeltaMath.sol#L20
 func getToken0Delta(res, priceLower, priceUpper, liquidity *uint256.Int, roundUp bool) error {
 	if priceLower.Sign() < 0 {

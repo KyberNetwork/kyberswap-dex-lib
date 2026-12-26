@@ -32,4 +32,5 @@ var (
 	ErrLogXTooLarge                       = errors.New("log(x): x is too large")
 	ErrLogApproxXMustGteOne               = errors.New("logApprox: x must >= 1")
 	ErrLg2XMustBePositive                 = errors.New("lg2: x must be positive")
+	ErrLg2XOutOfRange                     = errors.New("lg2: x must be in [2^64, 2^128)")
 )

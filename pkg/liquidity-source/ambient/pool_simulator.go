@@ -72,6 +72,11 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	if err != nil {
 		return nil, err
 	}
+	return p.amtOutResult(params, q)
+}
+
+// amtOutResult is CalcAmtOut's result for the quote q of params.
+func (p *PoolSimulator) amtOutResult(params pool.CalcAmtOutParams, q *quoteResult) (*pool.CalcAmtOutResult, error) {
 
 	if limit := params.Limit; limit != nil {
 		if inventoryLimit := limit.GetLimit(p.ambientToken(q.tokenOutIndex)); inventoryLimit != nil &&
@@ -127,7 +132,12 @@ func (p *PoolSimulator) quoteSwap(tokenIn, tokenOut string, amountIn *uint256.In
 	if err != nil {
 		return nil, err
 	}
+	return p.sweepResult(inBaseQty, &curve, &swap, accum, bmpView)
+}
 
+// sweepResult is quoteSwap's result for the sweep that left curve, swap, accum and bmpView.
+func (p *PoolSimulator) sweepResult(inBaseQty bool, curve *CurveState, swap *SwapDirective, accum *SwapAccum,
+	bmpView *SnapshotBitmapView) (*quoteResult, error) {
 	if bmpView.BoundaryExceeded() && !swap.Qty.IsZero() {
 		return nil, ErrTickRangeExceeded
 	}
@@ -152,7 +162,7 @@ func (p *PoolSimulator) quoteSwap(tokenIn, tokenOut string, amountIn *uint256.In
 
 	q.remainingIn = swap.Qty
 	q.gas = p.estimateGas(accum)
-	q.nextCurve = curve
+	q.nextCurve = *curve
 	return &q, nil
 }
 

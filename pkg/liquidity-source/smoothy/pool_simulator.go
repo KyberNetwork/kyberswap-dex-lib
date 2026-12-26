@@ -323,23 +323,16 @@ func (p *PoolSimulator) log(x *uint256.Int) (*uint256.Int, error) {
 		return p.logApprox(x)
 	}
 
-	xx := new(big.Int).Lsh(x.ToBig(), 64)
-	xx.Div(xx, u256.BONE.ToBig())
+	// x is in (1.1e18, 2^63 * 1e18), so xx is in [2^64, 2^127) and every step below fits in 256 bits.
+	var xx uint256.Int
+	xx.Lsh(x, 64).Div(&xx, u256.BONE)
 
-	yy, err := p.lg2(xx)
+	yy, err := p.lg2(&xx)
 	if err != nil {
 		return nil, err
 	}
 
-	result := new(big.Int).Mul(yy, ln2Multiplier.ToBig())
-	result.Rsh(result, 64)
-
-	y, overflow := uint256.FromBig(result)
-	if overflow {
-		return nil, number.ErrOverflow
-	}
-
-	return y, nil
+	return yy.Mul(yy, ln2Multiplier).Rsh(yy, 64), nil
 }
 
 func (p *PoolSimulator) logApprox(x *uint256.Int) (*uint256.Int, error) {
@@ -379,85 +372,34 @@ func (p *PoolSimulator) logApprox(x *uint256.Int) (*uint256.Int, error) {
 	return result, nil
 }
 
-func (p *PoolSimulator) lg2(x *big.Int) (*big.Int, error) {
+// lg2 is log2(x / 2^64) in 64.64 fixed point, for x of at least 2^64 (a non-negative result) and below 2^128.
+func (p *PoolSimulator) lg2(x *uint256.Int) (*uint256.Int, error) {
 	if x.Sign() <= 0 {
 		return nil, ErrLg2XMustBePositive
+	} else if x.BitLen() <= 64 || x.BitLen() > 128 {
+		return nil, ErrLg2XOutOfRange
 	}
 
-	msb := int64(0)
-	xc := new(big.Int).Set(x)
-	temp := new(big.Int)
-
-	temp.SetString("10000000000000000", 16)
-	if xc.Cmp(temp) >= 0 {
-		xc.Rsh(xc, 64)
-		msb += 64
-	}
-
-	temp.SetUint64(0x100000000)
-	if xc.Cmp(temp) >= 0 {
-		xc.Rsh(xc, 32)
-		msb += 32
-	}
-
-	temp.SetUint64(0x10000)
-	if xc.Cmp(temp) >= 0 {
-		xc.Rsh(xc, 16)
-		msb += 16
-	}
-
-	temp.SetUint64(0x100)
-	if xc.Cmp(temp) >= 0 {
-		xc.Rsh(xc, 8)
-		msb += 8
-	}
-
-	temp.SetUint64(0x10)
-	if xc.Cmp(temp) >= 0 {
-		xc.Rsh(xc, 4)
-		msb += 4
-	}
-
-	temp.SetUint64(0x4)
-	if xc.Cmp(temp) >= 0 {
-		xc.Rsh(xc, 2)
-		msb += 2
-	}
-
-	temp.SetUint64(0x2)
-	if xc.Cmp(temp) >= 0 {
-		msb += 1
-	}
-
-	res := big.NewInt(msb - 64)
+	msb := uint(x.BitLen() - 1)
+	res := new(uint256.Int).SetUint64(uint64(msb - 64))
 	res.Lsh(res, 64)
 
-	ux := new(big.Int).Set(x)
-	shiftAmount := 127 - msb
-	if shiftAmount > 0 {
-		ux.Lsh(ux, uint(shiftAmount))
-	} else if shiftAmount < 0 {
-		ux.Rsh(ux, uint(-shiftAmount))
+	// ux is x with its top bit at bit 127, so its square fits in 256 bits.
+	var ux uint256.Int
+	if msb < 127 {
+		ux.Lsh(x, 127-msb)
+	} else {
+		ux.Set(x)
 	}
 
-	bit := new(big.Int).SetUint64(0x8000000000000000)
-	stopBit := new(big.Int).SetUint64(0x80000000000)
-	val127 := big.NewInt(127)
-
-	for bit.Cmp(stopBit) > 0 {
-		ux.Mul(ux, ux)
-
-		b := new(big.Int).Rsh(ux, 255)
-
-		shift := new(big.Int).Add(val127, b)
-		ux.Rsh(ux, uint(shift.Uint64()))
-
-		if b.Sign() > 0 {
-			temp.Mul(bit, b)
-			res.Add(res, temp)
+	for bit := uint64(0x8000000000000000); bit > 0x80000000000; bit >>= 1 {
+		ux.Mul(&ux, &ux)
+		if ux[3]>>63 == 1 {
+			ux.Rsh(&ux, 128)
+			res[0] |= bit
+		} else {
+			ux.Rsh(&ux, 127)
 		}
-
-		bit.Rsh(bit, 1)
 	}
 
 	return res, nil

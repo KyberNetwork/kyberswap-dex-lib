@@ -90,44 +90,60 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if overflow {
 		return nil, ErrOverflow
 	}
-
-	scaledAmountIn, err := scaleFromAmount(amountIn, p.decimals[tokenInIndex])
+	amountOut, gas, swapInfo, err := p.calcAmountOut(amountIn, tokenInIndex, tokenOutIndex, swapOut)
 	if err != nil {
-		return nil, fmt.Errorf("can not scale amount maverick, err: %v", err)
-	}
-
-	newState := *p.state
-	newState.changedBins = nil
-	_, amountOut, binCrossed, err := swap(&newState, scaledAmountIn, tokenInIndex == 0, false, false)
-	if err != nil {
-		return nil, fmt.Errorf("can not get amount out, err: %v", err)
-	}
-
-	scaledAmountOut, err := ScaleToAmount(amountOut, p.decimals[tokenOutIndex])
-	if err != nil {
-		return nil, fmt.Errorf("can not scale amount maverick, err: %v", err)
-	}
-
-	if err = newState.transfer(tokenInIndex, amountIn, scaledAmountOut); err != nil {
 		return nil, err
 	}
-
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{
 			Token:  tokenOut,
-			Amount: scaledAmountOut.ToBig(),
+			Amount: amountOut.ToBig(),
 		},
 		Fee: &pool.TokenAmount{
 			Token: tokenAmountIn.Token,
 		},
-		// this is not really correct, because some ticks required `nextActive` while some doesn't
-		// but should be good enough for now
-		Gas: GasSwap + GasCrossBin*int64(binCrossed),
-		SwapInfo: maverickSwapInfo{
-			activeTick: newState.ActiveTick,
-			bins:       newState.changedBins,
-			balances:   newState.Balances,
-		},
+		Gas:      gas,
+		SwapInfo: swapInfo,
+	}, nil
+}
+
+// swapOut is swap of an exact input scaledIn on a copy of state, which it may change.
+func swapOut(state *MaverickPoolState, scaledIn *uint256.Int, tokenAIn bool) (*uint256.Int, int, error) {
+	_, amountOut, ticksSwapped, err := swap(state, scaledIn, tokenAIn, false, false)
+	return amountOut, ticksSwapped, err
+}
+
+// calcAmountOut is CalcAmountOut's amount out, gas and swap info for amountIn, with swapper as its swap.
+func (p *PoolSimulator) calcAmountOut(amountIn *uint256.Int, tokenInIndex, tokenOutIndex int,
+	swapper func(*MaverickPoolState, *uint256.Int, bool) (*uint256.Int, int, error),
+) (*uint256.Int, int64, maverickSwapInfo, error) {
+	scaledAmountIn, err := scaleFromAmount(amountIn, p.decimals[tokenInIndex])
+	if err != nil {
+		return nil, 0, maverickSwapInfo{}, fmt.Errorf("can not scale amount maverick, err: %v", err)
+	}
+
+	newState := *p.state
+	newState.changedBins = nil
+	amountOut, binCrossed, err := swapper(&newState, scaledAmountIn, tokenInIndex == 0)
+	if err != nil {
+		return nil, 0, maverickSwapInfo{}, fmt.Errorf("can not get amount out, err: %v", err)
+	}
+
+	scaledAmountOut, err := ScaleToAmount(amountOut, p.decimals[tokenOutIndex])
+	if err != nil {
+		return nil, 0, maverickSwapInfo{}, fmt.Errorf("can not scale amount maverick, err: %v", err)
+	}
+
+	if err = newState.transfer(tokenInIndex, amountIn, scaledAmountOut); err != nil {
+		return nil, 0, maverickSwapInfo{}, err
+	}
+
+	// this is not really correct, because some ticks required `nextActive` while some doesn't
+	// but should be good enough for now
+	return scaledAmountOut, GasSwap + GasCrossBin*int64(binCrossed), maverickSwapInfo{
+		activeTick: newState.ActiveTick,
+		bins:       newState.changedBins,
+		balances:   newState.Balances,
 	}, nil
 }
 

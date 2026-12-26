@@ -50,6 +50,22 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 }
 
 func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+	return p.calcAmountOut(param, nil)
+}
+
+// swapAmountIn swaps amount, which it takes and changes, from the pool's state down to lowPt (x2y) or up to
+// highPt.
+func (p *PoolSimulator) swapAmountIn(amount *uint256.Int, limitPt int, x2y bool) (swap.SwapResult, error) {
+	if x2y {
+		return swap.SwapX2Y(amount, limitPt, p.PoolInfo)
+	}
+	return swap.SwapY2X(amount, limitPt, p.PoolInfo)
+}
+
+// calcAmountOut is CalcAmountOut, with q's swapAmountIn in place of swapAmountIn when q is not nil. A plain
+// quote calls swapAmountIn directly, not through a func value, so that its amount can stay on the stack.
+func (p *PoolSimulator) calcAmountOut(param pool.CalcAmountOutParams, q *SwapCheckpoints) (*pool.CalcAmountOutResult,
+	error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenIn, tokenOut := tokenAmountIn.Token, param.TokenOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
@@ -64,15 +80,19 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	x2y := tokenIn < tokenOut
 	ptLimit := p.PoolInfo.CurrentPoint // TODO: not limit swap-range in the future or give a way to modify it
-	swapFn := swap.SwapX2Y
 	if x2y {
 		ptLimit -= SIMULATOR_PT_RANGE
 	} else {
 		ptLimit += SIMULATOR_PT_RANGE
-		swapFn = swap.SwapY2X
 	}
 
-	ret, err := swapFn(tokenAmountInAmount, ptLimit, p.PoolInfo)
+	var ret swap.SwapResult
+	var err error
+	if q != nil {
+		ret, err = q.swapAmountIn(tokenAmountInAmount, ptLimit, x2y)
+	} else {
+		ret, err = p.swapAmountIn(tokenAmountInAmount, ptLimit, x2y)
+	}
 	if err != nil {
 		return nil, err
 	}
