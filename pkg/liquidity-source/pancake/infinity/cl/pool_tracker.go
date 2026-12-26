@@ -127,26 +127,42 @@ func (t *PoolTracker) fetchOnchainState(
 // estimate when the hook has a more accurate source.
 func (t *PoolTracker) resolveHookState(
 	ctx context.Context, hook Hook, hookParam *HookParam, result *FetchRPCResult, ticks []Tick,
-) error {
+) ([]Tick, error) {
 	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
 	hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
 
 	var err error
 	if result.HookExtra, err = hook.Track(ctx, hookParam); err != nil {
-		return err
+		return nil, err
 	}
 	hookParam.Pool.Exchange = hook.GetExchange()
+	if h, ok := hook.(HookWithTicks); ok {
+		result.Liquidity, ticks = h.Ticks(int(result.Slot0.Tick.Int64()))
+		reserve0, reserve1 = uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
+		hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
+	}
 
 	hookParam.HookExtra = result.HookExtra
 	hookReserves, err := hook.GetReserves(ctx, hookParam)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if hookReserves != nil {
 		hookParam.Pool.Reserves = hookReserves
 	}
 	result.Reserves = rescaleNativeReserves(valueobject.ChainID(hookParam.Cfg.ChainID), hookParam.Pool)
-	return nil
+	return ticks, nil
+}
+
+// hookOwnsTicks reports whether the pool's hook is a HookWithTicks, so the PoolManager's ticks are never read.
+func (t *PoolTracker) hookOwnsTicks(p entity.Pool) bool {
+	var staticExtra StaticExtra
+	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
+		return false
+	}
+	hook, _ := GetHook(staticExtra.HooksAddress, &HookParam{Cfg: t.config, Pool: &p})
+	_, ok := hook.(HookWithTicks)
+	return ok
 }
 
 // rescaleNativeReserves converts a native-flagged reserve from its real on-chain decimals to
@@ -179,6 +195,10 @@ func (t *PoolTracker) BootstrapPoolState(
 	})
 
 	l.Info("Start getting new state of pancake-infinity-cl pool")
+
+	if t.hookOwnsTicks(p) {
+		return t.GetNewPoolState(ctx, p, param)
+	}
 
 	if t.config.UseLens {
 		lensPool, _, err := t.bootstrapFromLens(ctx, p, param, nil, l)
@@ -351,7 +371,8 @@ func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, para
 func (t *PoolTracker) withState(ctx context.Context, p entity.Pool, rpcData *FetchRPCResult, hook Hook,
 	hookParam *HookParam, ticks []Tick, param poolpkg.GetNewPoolStateParams, lensBlock uint64,
 	l logger.Logger) (entity.Pool, error) {
-	if err := t.resolveHookState(ctx, hook, hookParam, rpcData, ticks); err != nil {
+	ticks, err := t.resolveHookState(ctx, hook, hookParam, rpcData, ticks)
+	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,
 		}).Error("failed to resolve hook state")
@@ -562,6 +583,10 @@ func transformTickRespToTick(tickResp ticklens.TickResp) (Tick, error) {
 }
 
 func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, param poolpkg.GetNewPoolStateParams) (entity.Pool, error) {
+	if t.hookOwnsTicks(p) {
+		return t.updateState(ctx, p, tickspkg.TicksBasedPool{}, param.Logs, param.BlockHeaders)
+	}
+
 	if t.config.UseLens && !tickspkg.HasState(p) {
 		l := logger.WithFields(logger.Fields{"address": p.Address, "exchange": p.Exchange})
 		return tickspkg.StateFromLens(ctx, t.lensGuard, p, param,
@@ -915,7 +940,8 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 		return p, errors.New("sqrtPriceX96 is 0")
 	}
 
-	if err := t.resolveHookState(ctx, hook, hookParam, rpcState, entityPoolTicks); err != nil {
+	entityPoolTicks, err = t.resolveHookState(ctx, hook, hookParam, rpcState, entityPoolTicks)
+	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,
 		}).Error("failed to resolve hook state")
@@ -953,7 +979,7 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 func (t *PoolTracker) FetchPoolTicks(ctx context.Context, p entity.Pool) (entity.Pool, error) {
 	// The lens read the ticks at the block it read the state, which is what reading them again is
 	// for; a bootstrap that fell back from the lens read them again itself.
-	if t.config.UseLens {
+	if t.config.UseLens || t.hookOwnsTicks(p) {
 		return p, nil
 	}
 	return t.refetchTicks(ctx, p)

@@ -48,6 +48,12 @@ type Hook interface {
 	AllowEmptyTicks() bool
 }
 
+// HookWithTicks is an optional Hook method for a hook that adds the swap's liquidity itself: the active liquidity
+// at tick and the ticks it adds, which replace the PoolManager's. Valid after Track.
+type HookWithTicks interface {
+	Ticks(tick int) (*big.Int, []Tick)
+}
+
 type HookFactory func(param *HookParam) Hook
 
 var HookFactories = map[common.Address]HookFactory{}
