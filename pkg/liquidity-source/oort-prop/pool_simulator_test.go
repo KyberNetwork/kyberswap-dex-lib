@@ -23,7 +23,7 @@ func simulatorPool(t *testing.T, s Snapshot) entity.Pool {
 		Tokens:   []*entity.PoolToken{{Address: "a"}, {Address: "b"}},
 		Reserves: entity.PoolReserves{s.Reserve0.Dec(), s.Reserve1.Dec()},
 	}
-	e := Extra{Snapshot: s, ExpiresAtMs: time.Now().Add(time.Second).UnixMilli()}
+	e := Extra{Snapshot: s, ExpiresAtMs: time.Now().Add(time.Second).UnixMilli(), ExecutorExempt: true}
 	require.NoError(t, e.store(&p))
 	return p
 }
@@ -55,7 +55,8 @@ func TestNativeSimulator(t *testing.T) {
 	sim, err := factory(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
 	require.IsType(t, &PoolSimulator{}, sim)
-	require.Equal(t, pool.MetaInfo{BlockNumber: 102}, sim.GetMetaInfo("a", "b"))
+	require.Equal(t, PoolMeta{BlockNumber: 102, ZeroForOne: true}, sim.GetMetaInfo("a", "b"))
+	require.Equal(t, PoolMeta{BlockNumber: 102}, sim.GetMetaInfo("b", "a"))
 	testutil.TestCalcAmtOutIPoolSim(t, sim, map[int]map[int]map[string]string{
 		0: {1: {"100000000": "100825380", "0": ""}, 0: {"100000000": ""}},
 		1: {0: {"100000000": "98301574"}},

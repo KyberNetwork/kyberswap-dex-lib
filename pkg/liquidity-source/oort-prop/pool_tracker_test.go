@@ -28,6 +28,7 @@ import (
 const (
 	pairAddress   = "0x796f2974e3c1af763252512dd6d521e9e984726c"
 	oracleAddress = "0x756e0562323adcda4430d6cb456d9151f605290b"
+	testExecutor  = "0x8f10b468b06c6fd214b65f87778827f7d113f996"
 )
 
 type fixture struct {
@@ -37,7 +38,7 @@ type fixture struct {
 	logs           map[uint64][]types.Log
 	height         uint64
 	calls, headers int
-	ms             bool
+	ms, notExempt  bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -65,7 +66,8 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	t.Cleanup(c.Close)
 	f.client = ethrpc.NewWithClient(ethclient.NewClient(c))
-	f.tracker = NewPoolTracker(f.client)
+	f.tracker, err = NewPoolTracker(&Config{Executors: []string{testExecutor}}, f.client)
+	require.NoError(t, err)
 	return f
 }
 
@@ -125,6 +127,13 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 				return nil, fmt.Errorf("unexpected method %s", q.Method)
 			}
 			result = f.state[height][strings.ToLower(call.To)][call.Data]
+			if strings.HasPrefix(call.Data, "0x1d1d63d9") {
+				var flag common.Hash
+				if !f.notExempt {
+					flag[31] = 1
+				}
+				result = flag
+			}
 		}
 		replies = append(replies, map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result})
 	}
@@ -580,5 +589,25 @@ func TestMalformedSwapReconciles(t *testing.T) {
 				require.Equal(t, uint64(105), got.BlockNumber)
 			})
 		}
+	}
+}
+
+// A pair that has not exempted the executor reverts ordinary swaps, so it must not quote.
+func TestExecutorExemption(t *testing.T) {
+	for _, exempt := range []bool{true, false} {
+		f := newFixture(t)
+		f.notExempt = !exempt
+		p := f.bootstrap(t)
+		require.Equal(t, exempt, readExtra(t, p).ExecutorExempt)
+		p.Tokens = []*entity.PoolToken{{Address: "a"}, {Address: "b"}}
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		require.NoError(t, err)
+		_, err = sim.CalcAmtOut(spend(*uint256.NewInt(1e6)))
+		require.Equal(t, exempt, err == nil, "%v", err)
+		require.Equal(t, PoolMeta{BlockNumber: p.BlockNumber, ZeroForOne: true}, sim.GetMetaInfo("a", "b"))
+	}
+	for _, executors := range [][]string{nil, {"bad"}, {common.Address{}.Hex()}} {
+		_, err := NewPoolTracker(&Config{Executors: executors}, nil)
+		require.Error(t, err)
 	}
 }

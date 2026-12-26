@@ -7,7 +7,8 @@ listed in the Oort integrations guide.
 
 ```json
 {
-  "pools": ["0x707b3E81a70e4578e7908eA5d25EE40B5c0E8B6b"]
+  "pools": ["0x707b3E81a70e4578e7908eA5d25EE40B5c0E8B6b"],
+  "executors": ["<aggregator executor that calls the pair>"]
 }
 ```
 
@@ -15,6 +16,14 @@ Discovery reads the ordered ERC-20 pair (WETH first, USDC second). The
 tracker reads active reserves and registers the current PairOracle as a
 dependency. The RPC provider must support canonical block hash selectors
 for both `eth_call` and `eth_getStorageAt` (EIP-1898).
+
+## Priority fee cap
+
+`swapExactIn` reverts with `PriorityFeeTooHigh` when `tx.gasprice - basefee`
+exceeds the cap in the oracle's latest publication (1 wei in most of them),
+unless the pair exempts `msg.sender`. The tracker reads the exemption flag
+(selector `0x1d1d63d9`) for each of `executors`, and the simulator quotes only
+when all of them are exempt.
 
 ## Updates and recovery
 

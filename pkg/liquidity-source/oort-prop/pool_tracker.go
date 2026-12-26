@@ -18,18 +18,34 @@ import (
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 )
 
-var _ = pooltrack.RegisterFactoryE0(DexType, NewPoolTracker)
+var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
 var _ pool.IPoolTrackerWithDependencies = (*PoolTracker)(nil)
 
-type PoolTracker struct{ client *ethrpc.Client }
+type PoolTracker struct {
+	client    *ethrpc.Client
+	executors []common.Address
+}
 
-func NewPoolTracker(c *ethrpc.Client) *PoolTracker { return &PoolTracker{c} }
+func NewPoolTracker(cfg *Config, c *ethrpc.Client) (*PoolTracker, error) {
+	if cfg == nil || len(cfg.Executors) == 0 {
+		return nil, fmt.Errorf("oort: missing executors")
+	}
+	t := &PoolTracker{client: c}
+	for _, raw := range cfg.Executors {
+		if !common.IsHexAddress(raw) || common.HexToAddress(raw) == (common.Address{}) {
+			return nil, fmt.Errorf("oort: invalid executor %q", raw)
+		}
+		t.executors = append(t.executors, common.HexToAddress(raw))
+	}
+	return t, nil
+}
 
-// Only Snapshot and ExpiresAtMs are needed by the simulator. One-based
+// Only Snapshot, ExpiresAtMs and ExecutorExempt are needed by the simulator. One-based
 // config IDs index Rates at id-1. Positions contains live entries only.
 type Extra struct {
 	Snapshot           Snapshot             `json:"snapshot"`
 	ExpiresAtMs        int64                `json:"expiresAtMs"`
+	ExecutorExempt     bool                 `json:"executorExempt"`
 	Oracle             oracleState          `json:"oracle"`
 	AnchorBlock        uint64               `json:"anchorBlock"`
 	AnchorMs           int64                `json:"anchorMs"`
@@ -137,7 +153,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		if err != nil {
 			return p, err
 		}
-		fresh, err := r.load(ctx, pair)
+		fresh, err := r.load(ctx, pair, t.executors)
 		if err != nil {
 			return p, fmt.Errorf("oort: read %s at %d: %w", p.Address, r.Number, err)
 		}

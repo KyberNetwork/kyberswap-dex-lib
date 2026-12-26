@@ -114,7 +114,32 @@ func (r *pinnedReader) eachID(ctx context.Context, pair common.Address, method s
 	return nil
 }
 
-func (r *pinnedReader) load(ctx context.Context, pair common.Address) (Extra, error) {
+// The pair reverts PriorityFeeTooHigh when a swap tips above the oracle's cap
+// (usually 1 wei) unless this flag is set for msg.sender. The source is
+// unverified, so the view is known by selector only.
+var exemptSelector = [4]byte{0x1d, 0x1d, 0x63, 0xd9}
+
+func (r *pinnedReader) exempt(ctx context.Context, pair common.Address, executors []common.Address) (bool, error) {
+	for _, executor := range executors {
+		var data [36]byte
+		copy(data[:4], exemptSelector[:])
+		copy(data[16:], executor[:])
+		var raw hexutil.Bytes
+		msg := map[string]any{"to": pair, "data": hexutil.Bytes(data[:])}
+		if err := r.client.CallContext(ctx, &raw, "eth_call", msg, rpc.BlockNumberOrHashWithHash(r.Hash, true)); err != nil {
+			return false, fmt.Errorf("oort: priority fee exemption of %s: %w", executor, err)
+		}
+		if len(raw) != 32 {
+			return false, errInvalidSnapshot
+		}
+		if common.BytesToHash(raw) == (common.Hash{}) {
+			return false, nil
+		}
+	}
+	return len(executors) > 0, nil
+}
+
+func (r *pinnedReader) load(ctx context.Context, pair common.Address, executors []common.Address) (Extra, error) {
 	methods := []string{
 		"oracle", "decimals0", "decimals1", "reserves", "curve", "paused", "zeroForOnePaused", "oneForZeroPaused",
 		"totalShares", "totalUnits", "protocolUnits", "protocolWeight", "feeGrowth", "configCount", "positionCount",
@@ -142,8 +167,13 @@ func (r *pinnedReader) load(ctx context.Context, pair common.Address) (Extra, er
 	if err != nil {
 		return Extra{}, err
 	}
+	exempt, err := r.exempt(ctx, pair, executors)
+	if err != nil {
+		return Extra{}, err
+	}
 	e := Extra{
-		BlockHash: r.Hash, AnchorBlock: uint64(r.Number), AnchorMs: int64(r.TimestampMs),
+		ExecutorExempt: exempt,
+		BlockHash:      r.Hash, AnchorBlock: uint64(r.Number), AnchorMs: int64(r.TimestampMs),
 		Oracle: oracleState{
 			Address: address, Delay: feed[0][0].Uint64(), Margin: uint8(feed[1][0].Uint64()),
 			SpreadFactor: uint8(feed[2][0].Uint64()), Reader: feed[3][0].Uint64() == 1,

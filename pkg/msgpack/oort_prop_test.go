@@ -21,7 +21,8 @@ func TestOortPropRoundTrip(t *testing.T) {
 		// Funded LP fixture from oort-math tests/pool.rs. The first swap pays a rebate.
 		units := *uint256.MustFromDecimal("51922968585348276285304963292200960000000000000000")
 		raw, err := json.Marshal(oortprop.Extra{
-			ExpiresAtMs: time.Now().Add(time.Second).UnixMilli(),
+			ExpiresAtMs:    time.Now().Add(time.Second).UnixMilli(),
+			ExecutorExempt: true,
 			Snapshot: oortprop.Snapshot{
 				Reserve0: uint256.Int{20_000_000_000}, Reserve1: uint256.Int{2_000_000_000_000},
 				Decimals0: 8, Decimals1: 6, Oracle: oortprop.OracleQuote{PriceE6: 100_000_000},

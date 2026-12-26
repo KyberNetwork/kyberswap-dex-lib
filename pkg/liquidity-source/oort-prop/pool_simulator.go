@@ -20,17 +20,19 @@ const swapGas = 210_000
 
 type PoolSimulator struct {
 	pool.Pool
-	curve       curve
-	staleCheck  bool
-	expiresAtMs int64
+	curve          curve
+	staleCheck     bool
+	expiresAtMs    int64
+	executorExempt bool
 }
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	p := params.EntityPool
 	// Skip the tracker's position history and replay metadata.
 	var extra struct {
-		Snapshot    Snapshot `json:"snapshot"`
-		ExpiresAtMs int64    `json:"expiresAtMs"`
+		Snapshot       Snapshot `json:"snapshot"`
+		ExpiresAtMs    int64    `json:"expiresAtMs"`
+		ExecutorExempt bool     `json:"executorExempt"`
 	}
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return nil, err
@@ -46,6 +48,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 			Tokens: []string{p.Tokens[0].Address, p.Tokens[1].Address},
 		}},
 		staleCheck: params.Opts.StaleCheck, expiresAtMs: extra.ExpiresAtMs,
+		executorExempt: extra.ExecutorExempt,
 	}
 	if sim.expired() {
 		return nil, errQuoteUnavailable
@@ -62,8 +65,10 @@ func (s *PoolSimulator) expired() bool {
 	return s.staleCheck && time.Now().UnixMilli() >= s.expiresAtMs
 }
 
+// Without the exemption any swap tipping above the cap reverts on chain, and
+// the caller's tip is unknown here.
 func (s *PoolSimulator) direction(in, out string) (bool, error) {
-	if s.expired() {
+	if !s.executorExempt || s.expired() {
 		return false, errQuoteUnavailable
 	}
 	if in == out || s.GetTokenIndex(in) < 0 || s.GetTokenIndex(out) < 0 {
@@ -181,6 +186,12 @@ func (s *PoolSimulator) GetReserves() []uint256.Int {
 
 func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int { return nil }
 
-func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
-	return pool.MetaInfo{BlockNumber: s.Info.BlockNumber}
+// PoolMeta gives the encoder the swapExactIn direction.
+type PoolMeta struct {
+	BlockNumber uint64 `json:"blockNumber"`
+	ZeroForOne  bool   `json:"zeroForOne"`
+}
+
+func (s *PoolSimulator) GetMetaInfo(tokenIn, _ string) any {
+	return PoolMeta{BlockNumber: s.Info.BlockNumber, ZeroForOne: tokenIn == s.Info.Tokens[0]}
 }
