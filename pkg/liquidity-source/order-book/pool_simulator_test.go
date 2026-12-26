@@ -18,8 +18,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 var entityPool = entity.Pool{
@@ -50,10 +50,10 @@ func TestPoolSimulator_RaveGasByChain(t *testing.T) {
 	rave := entityPool
 	rave.Exchange = "pmm-20"
 	for chainID, gas := range map[valueobject.ChainID]int64{
-		valueobject.ChainIDEthereum:  700000,
+		valueobject.ChainIDEthereum:  674064,
 		valueobject.ChainIDBase:      367778,
 		valueobject.ChainIDBSC:       505886,
-		valueobject.ChainIDRobinhood: 435000,
+		valueobject.ChainIDRobinhood: 407472,
 	} {
 		poolSimulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: rave, ChainID: chainID})
 		require.NoError(t, err)
