@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	ErrInflowPaused     = errors.New("dualyield: swaps are paused, the pool is not seeded or its gas budget is too high")
+	ErrInflowPaused     = errors.New("dualyield: swaps are paused, the pool is not seeded or a swap would need more gas than GasLimit gives")
 	ErrPriceOutsideBand = errors.New("dualyield: swap ends outside the bucket range")
 )
 
@@ -86,6 +86,7 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 		totalShares *big.Int
 		paused      bool
 		moveGas     uint32
+		deferred    *big.Int
 		vaultHex    = hexutil.Encode(vault[:])
 	)
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).AddCall(&ethrpc.Call{
@@ -96,13 +97,17 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 		ABI: vaultABI, Target: vaultHex, Method: "inflowPaused",
 	}, []any{&paused}).AddCall(&ethrpc.Call{
 		ABI: vaultABI, Target: vaultHex, Method: "yieldMoveGas",
-	}, []any{&moveGas}).Aggregate(); err != nil {
+	}, []any{&moveGas}).AddCall(&ethrpc.Call{
+		ABI: vaultABI, Target: vaultHex, Method: "deferredMask",
+	}, []any{&deferred}).Aggregate(); err != nil {
 		return nil, err
 	}
 
+	// With positions deferred, the next swap first releases them and runs up to 4 more yield moves, which GasLimit
+	// does not cover.
 	h.Extra = Extra{
 		Paused: globalPaused || paused || totalShares.Sign() == 0 ||
-			cmp.Or(moveGas, defaultMoveGas) > maxYieldMoveGas,
+			cmp.Or(moveGas, defaultMoveGas) > maxYieldMoveGas || deferred.Sign() != 0,
 		ProtocolFee: slot0.ProtocolFee,
 		LpFee:       slot0.LpFee,
 	}

@@ -22,6 +22,7 @@ var (
     {"name":"tickLower","type":"int24"},{"name":"tickUpper","type":"int24"},{"name":"L","type":"uint128"}]}]},
   {"type":"function","name":"totalShares","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
   {"type":"function","name":"inflowPaused","stateMutability":"view","inputs":[],"outputs":[{"type":"bool"}]},
+  {"type":"function","name":"deferredMask","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
   {"type":"function","name":"yieldMoveGas","stateMutability":"view","inputs":[],"outputs":[{"type":"uint32"}]}
 ]`)))
 )

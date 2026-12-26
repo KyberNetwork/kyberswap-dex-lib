@@ -32,7 +32,8 @@ func TestTracker_TicksComeFromBuckets(t *testing.T) {
 		Set("buckets", []bucket{{big.NewInt(-16), big.NewInt(4), big.NewInt(1e18)}}).
 		Set("totalShares", big.NewInt(1)).
 		Set("inflowPaused", false).
-		Set("yieldMoveGas", uint32(maxYieldMoveGas))
+		Set("yieldMoveGas", uint32(maxYieldMoveGas)).
+		Set("deferredMask", new(big.Int))
 	tracker := cl.NewPoolTracker(&cl.Config{ChainID: 56, DexID: "pancake-infinity-cl",
 		CLPoolManagerAddress: "0xa0FfB9c1CE1Fe56963B0321B32E7A0302114058b"},
 		testutil.NewMulticallStub(t, rpc.Respond).At(100, 1).Client(), nil)
@@ -58,6 +59,12 @@ func TestTracker_TicksComeFromBuckets(t *testing.T) {
 
 	// A budget above what moveHeadroom covers would let the router return a gas limit that reverts.
 	rpc.Set("yieldMoveGas", uint32(maxYieldMoveGas+1))
+	p, err = tracker.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
+	assert.Contains(t, string(extra.HookExtra), `"p":true`)
+
+	rpc.Set("yieldMoveGas", uint32(maxYieldMoveGas)).Set("deferredMask", big.NewInt(1))
 	p, err = tracker.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
