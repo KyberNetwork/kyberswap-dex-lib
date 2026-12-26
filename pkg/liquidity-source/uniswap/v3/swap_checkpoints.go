@@ -80,8 +80,16 @@ func (p *Pool) NewSwapCheckpoints(zeroForOne bool, sqrtPriceLimitX96 uint256.Int
 	return l
 }
 
-// Swap is p.Swap(zeroForOne, amountIn, limit) for an exact input amountIn (not negative).
+// Swap is p.Swap(zeroForOne, amountIn, limit). The checkpoints are for exact inputs: a negative amountIn, 2^255 or
+// more, is an exact output to Pool.Swap, which runs it.
 func (l *SwapCheckpoints) Swap(amountIn uint256.Int) (SwapResult, error) {
+	if amountIn.Sign() < 0 {
+		var limit uint256.Int
+		if l.limitGiven {
+			limit = l.limit
+		}
+		return l.p.Swap(l.zeroForOne, amountIn, limit)
+	}
 	if !l.limitGiven {
 	} else if l.zeroForOne {
 		if l.limit.Lt(MinSqrtRatioU256) {

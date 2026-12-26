@@ -205,6 +205,38 @@ func TestSwapCheckpointsKeptWordsMatchSwap(t *testing.T) {
 	require.Positive(t, kept)
 }
 
+// An input of 2^255 or more is negative to Swap, which takes it for an exact output. The checkpoints give the same
+// result and do not walk for it: with input to spare past every mark, that walk takes minutes.
+func TestSwapCheckpointsMatchSwapOnNegativeInputs(t *testing.T) {
+	rng := rand.New(rand.NewSource(13))
+	var negative []uint256.Int
+	for _, a := range []*uint256.Int{
+		new(uint256.Int).Lsh(uint256.NewInt(1), 255),
+		new(uint256.Int).AddUint64(new(uint256.Int).Lsh(uint256.NewInt(1), 255), 1),
+		new(uint256.Int).Neg(uint256.NewInt(1e18)),
+		new(uint256.Int).Neg(uint256.NewInt(1)),
+	} {
+		negative = append(negative, *a)
+	}
+	for range testutil.Rounds(300) {
+		p := randomLadderPool(t, rng)
+		if p == nil {
+			continue
+		}
+		for _, zeroForOne := range []bool{true, false} {
+			for _, limit := range []uint256.Int{{}, p.SqrtRatioX96} { // the second is refused
+				l := p.NewSwapCheckpoints(zeroForOne, limit)
+				for _, a := range append(negative, *uint256.NewInt(1000)) { // the last: a quote after them is Swap's too
+					want, werr := p.Swap(zeroForOne, a, limit)
+					got, gerr := l.Swap(a)
+					require.Equal(t, werr, gerr, "amount %v", a.Hex())
+					require.Equal(t, want, got, "amount %v", a.Hex())
+				}
+			}
+		}
+	}
+}
+
 // The amount-out quoter is registered for the uniswap-v3 simulator itself, not for a type that embeds it.
 func TestOutQuoterIsRegisteredForTheV3SimulatorOnly(t *testing.T) {
 	type wrapped struct{ *PoolSimulator }
