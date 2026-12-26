@@ -21,7 +21,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
-	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -127,6 +126,7 @@ func (t *PoolTracker) fetchOnchainState(
 	protocolFee, lpFee := uint64(result.Slot0.ProtocolFee&_MASK12), uint64(result.Slot0.LpFee)
 	if shared.IsDynamicFee(staticExtra.Fee) {
 		lpFee = uint64(hook.GetDynamicFee(ctx, hookParam, uint32(lpFee)))
+		result.Slot0.LpFee = uint32(lpFee) // the LP fee Extra.pF combines the protocol fee with
 	}
 	// https://github.com/pancakeswap/infinity-core/blob/6d0b5ee/src/libraries/ProtocolFeeLibrary.sol#L52
 	result.SwapFee = uint32(protocolFee + lpFee - (protocolFee * lpFee / 1_000_000))
@@ -156,10 +156,9 @@ func (t *PoolTracker) resolveHookState(
 	if hookParam.Pool.Extra != "" {
 		_ = json.Unmarshal([]byte(hookParam.Pool.Extra), &prior)
 	}
-	if extraBytes, err := json.Marshal(Extra{Extra: &uniswapv3.Extra{
-		Liquidity: result.Liquidity, TickSpacing: result.TickSpacing, SqrtPriceX96: result.Slot0.SqrtPriceX96,
-		Tick: result.Slot0.Tick, Ticks: ticks,
-	}, HookExtra: prior.HookExtra}); err == nil {
+	extra := result.toExtra(ticks, 0)
+	extra.HookExtra = prior.HookExtra
+	if extraBytes, err := json.Marshal(extra); err == nil {
 		hookParam.Pool.Extra = string(extraBytes)
 	}
 
@@ -392,18 +391,7 @@ func (t *PoolTracker) withState(ctx context.Context, p entity.Pool, rpcData *Fet
 	// The hook names the pool's exchange on the pool hookParam points at, the caller's, not p.
 	p.Exchange = hookParam.Pool.Exchange
 
-	extraBytes, err := json.Marshal(Extra{
-		Extra: &uniswapv3.Extra{
-			Liquidity:            rpcData.Liquidity,
-			TickSpacing:          rpcData.TickSpacing,
-			SqrtPriceX96:         rpcData.Slot0.SqrtPriceX96,
-			Tick:                 rpcData.Slot0.Tick,
-			Ticks:                ticks,
-			LensBlock:            lensBlock,
-			TicksBasedStateBlock: rpcData.TicksBasedStateBlock,
-		},
-		HookExtra: rpcData.HookExtra,
-	})
+	extraBytes, err := json.Marshal(rpcData.toExtra(ticks, lensBlock))
 	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,
@@ -954,18 +942,7 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 		return p, err
 	}
 
-	extraBytes, err := json.Marshal(Extra{
-		Extra: &uniswapv3.Extra{
-			Liquidity:            rpcState.Liquidity,
-			SqrtPriceX96:         rpcState.Slot0.SqrtPriceX96,
-			TickSpacing:          rpcState.TickSpacing,
-			Tick:                 rpcState.Slot0.Tick,
-			Ticks:                entityPoolTicks,
-			LensBlock:            ticksBasedPool.LensBlock,
-			TicksBasedStateBlock: rpcState.TicksBasedStateBlock,
-		},
-		HookExtra: rpcState.HookExtra,
-	})
+	extraBytes, err := json.Marshal(rpcState.toExtra(entityPoolTicks, ticksBasedPool.LensBlock))
 	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,

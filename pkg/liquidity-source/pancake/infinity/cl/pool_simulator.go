@@ -27,6 +27,9 @@ type PoolSimulator struct {
 	staticExtra StaticExtra
 	hook        Hook
 	chainID     valueobject.ChainID
+	// lpFee and protocolFee (slot0's packed fees, both directions) make up each direction's swap fee.
+	lpFee       FeeAmount
+	protocolFee uint32
 }
 
 var _ = pool.RegisterFactory1(DexType, NewPoolSimulator)
@@ -76,7 +79,16 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 	}
 	v3PoolSimulator.Gas = defaultGas
 
+	// Without pF (protocol fee off, or an Extra written before pF existed) SwapFee is the fee for both
+	// directions.
+	lpFee, protocolFee := v3PoolSimulator.V3Pool.Fee, uint32(0)
+	if extra.Fees != 0 {
+		lpFee, protocolFee = FeeAmount(extra.Fees>>24), uint32(extra.Fees&0xffffff)
+	}
+
 	return &PoolSimulator{
+		lpFee:         lpFee,
+		protocolFee:   protocolFee,
 		PoolSimulator: v3PoolSimulator,
 		staticExtra:   staticExtra,
 		hook:          hook,
@@ -102,7 +114,11 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	var swapResult *pool.CalcAmtOutResult
 	var err error
 	if p.hook == nil {
-		if swapResult, err = p.PoolSimulator.CalcAmtOut(pool.CalcAmtOutParams{
+		var poolSim *uniswapv3.PoolSimulator
+		if poolSim, err = p.withSwapFee(p.GetTokenIndex(originalTokenIn) == 0, nil); err != nil {
+			return nil, err
+		}
+		if swapResult, err = poolSim.CalcAmtOut(pool.CalcAmtOutParams{
 			TokenAmountIn: pool.TokenAmt{Token: originalTokenIn, Amount: amountIn},
 			TokenOut:      originalTokenOut,
 		}); err != nil {
@@ -173,15 +189,9 @@ func (p *PoolSimulator) calcAmtOutHooked(tokenIn, tokenOut string, amountIn uint
 		return nil, nil, nil, ErrInvalidAmountIn
 	}
 
-	poolSim := p.PoolSimulator
-	if beforeSwapResult.SwapFee >= FeeMax {
-		return nil, nil, nil, ErrInvalidFee
-	} else if beforeSwapResult.SwapFee > 0 && beforeSwapResult.SwapFee != p.V3Pool.Fee {
-		cloned := *poolSim
-		clonedV3Pool := *poolSim.V3Pool
-		cloned.V3Pool = &clonedV3Pool
-		cloned.V3Pool.Fee = beforeSwapResult.SwapFee
-		poolSim = &cloned
+	poolSim, err := p.withSwapFee(zeroForOne, beforeSwapResult)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	if amountInOverflow {
@@ -240,7 +250,11 @@ func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 	var swapResult *pool.CalcAmtInResult
 	var err error
 	if p.hook == nil {
-		if swapResult, err = p.PoolSimulator.CalcAmtIn(pool.CalcAmtInParams{
+		var poolSim *uniswapv3.PoolSimulator
+		if poolSim, err = p.withSwapFee(p.GetTokenIndex(originalTokenOut) == 1, nil); err != nil {
+			return nil, err
+		}
+		if swapResult, err = poolSim.CalcAmtIn(pool.CalcAmtInParams{
 			TokenAmountOut: pool.TokenAmt{Token: originalTokenOut, Amount: amountOut},
 			TokenIn:        originalTokenIn,
 		}); err != nil {
@@ -310,15 +324,9 @@ func (p *PoolSimulator) calcAmtInHooked(tokenIn, tokenOut string, amountOut uint
 		return nil, nil, nil, ErrInvalidAmountOut
 	}
 
-	poolSim := p.PoolSimulator
-	if beforeSwapResult.SwapFee >= FeeMax {
-		return nil, nil, nil, ErrInvalidFee
-	} else if beforeSwapResult.SwapFee > 0 && beforeSwapResult.SwapFee != p.V3Pool.Fee {
-		cloned := *poolSim
-		clonedV3Pool := *poolSim.V3Pool
-		cloned.V3Pool = &clonedV3Pool
-		cloned.V3Pool.Fee = beforeSwapResult.SwapFee
-		poolSim = &cloned
+	poolSim, err := p.withSwapFee(zeroForOne, beforeSwapResult)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	if amountOutOverflow {
@@ -355,6 +363,27 @@ func (p *PoolSimulator) calcAmtInHooked(tokenIn, tokenOut string, amountOut uint
 		return nil, nil, nil, fmt.Errorf("[AfterSwap] validation failed: %w", err)
 	}
 	return swapResult, beforeSwapResult, afterSwapResult, nil
+}
+
+// withSwapFee returns the v3 simulator to quote the direction with, a shallow clone when its fee
+// differs from the pool's stored fee.
+func (p *PoolSimulator) withSwapFee(zeroForOne bool, beforeSwapResult *BeforeSwapResult) (*uniswapv3.PoolSimulator,
+	error) {
+	var override FeeAmount
+	if beforeSwapResult != nil {
+		override = beforeSwapResult.SwapFee
+	}
+	fee, err := uniswapv4.DirectionalFee(p.lpFee, p.protocolFee, override, zeroForOne)
+	if err != nil {
+		return nil, ErrInvalidFee
+	} else if fee == p.V3Pool.Fee {
+		return p.PoolSimulator, nil
+	}
+	cloned := *p.PoolSimulator
+	clonedV3Pool := *p.V3Pool
+	clonedV3Pool.Fee = fee
+	cloned.V3Pool = &clonedV3Pool
+	return &cloned, nil
 }
 
 func (p *PoolSimulator) GetExchange() string {

@@ -24,6 +24,7 @@ type (
 		BlockNumber *big.Int
 	}
 	BeforeSwapParams = uniswapv4.BeforeSwapParams
+	FeeAmount        = uniswapv4.FeeAmount
 	BeforeSwapResult = uniswapv4.BeforeSwapResult
 	AfterSwapParams  = uniswapv4.AfterSwapParams
 	AfterSwapResult  = uniswapv4.AfterSwapResult
