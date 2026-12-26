@@ -41,6 +41,29 @@ func TestInSwapGateABI(t *testing.T) {
 	require.Equal(t, true, out[0])
 }
 
+// TestV14GateABI pins the v14 reads the tracker adds: storageVersion (selector 0x403ebd03),
+// swapGated (0x1c65650f) and hotGate (0xd962cad8, four address slots).
+func TestV14GateABI(t *testing.T) {
+	for m, sel := range map[string][]byte{
+		"storageVersion": {0x40, 0x3e, 0xbd, 0x03}, "swapGated": {0x1c, 0x65, 0x65, 0x0f}, "hotGate": {0xd9, 0x62, 0xca, 0xd8},
+	} {
+		require.Equal(t, sel, poolABI.Methods[m].ID, m)
+	}
+	var version *big.Int
+	require.NoError(t, poolABI.UnpackIntoInterface(&version, "storageVersion", common.LeftPadBytes([]byte{14}, 32)))
+	require.Zero(t, version.Cmp(big.NewInt(14)))
+	var gated bool
+	require.NoError(t, poolABI.UnpackIntoInterface(&gated, "swapGated", common.LeftPadBytes([]byte{1}, 32)))
+	require.True(t, gated)
+	exec := common.HexToAddress(DefaultExecutor)
+	raw := make([]byte, 4*32)
+	copy(raw[2*32+12:], exec[:])
+	var hot [4]common.Address
+	require.NoError(t, poolABI.UnpackIntoInterface(&hot, "hotGate", raw))
+	require.Equal(t, exec, hot[2])
+	require.Equal(t, common.Address{}, hot[0])
+}
+
 // getAsset's tuple must decode into rpcAssetResult.Asset field for field (v2 layout: covBits,
 // kneeBits at the tail), or every refresh loses the cap clamp.
 func TestAssetUnpack(t *testing.T) {
