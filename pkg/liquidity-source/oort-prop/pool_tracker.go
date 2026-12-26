@@ -40,12 +40,13 @@ func NewPoolTracker(cfg *Config, c *ethrpc.Client) (*PoolTracker, error) {
 	return t, nil
 }
 
-// Only Snapshot, ExpiresAtMs and ExecutorExempt are needed by the simulator. One-based
+// The simulator needs only Snapshot, ExpiresAtMs, ExecutorExempt and MevTaxed. One-based
 // config IDs index Rates at id-1. Positions contains live entries only.
 type Extra struct {
 	Snapshot           Snapshot             `json:"snapshot"`
 	ExpiresAtMs        int64                `json:"expiresAtMs"`
 	ExecutorExempt     bool                 `json:"executorExempt"`
+	MevTaxed           bool                 `json:"mevTaxed"`
 	Oracle             oracleState          `json:"oracle"`
 	AnchorBlock        uint64               `json:"anchorBlock"`
 	AnchorMs           int64                `json:"anchorMs"`

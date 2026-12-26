@@ -25,6 +25,11 @@ unless the pair exempts `msg.sender`. The tracker reads the exemption flag
 (selector `0x1d1d63d9`) for each of `executors`, and the simulator quotes only
 when all of them are exempt.
 
+The owner can also enable a MEV tax (`setMevTax`) that shrinks the output of a
+tipped swap, exempt or not, while the quote views ignore it. It is off today. The
+tracker reads it (selector `0x49f202cb`) and the simulator stops quoting while
+its `maxBps` is above zero.
+
 ## Updates and recovery
 
 KyberSwap chooses how often to refresh the pool. The adapter has no timer.

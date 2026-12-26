@@ -39,6 +39,7 @@ type fixture struct {
 	height         uint64
 	calls, headers int
 	ms, notExempt  bool
+	mevTaxBps      byte
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -133,6 +134,11 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 					flag[31] = 1
 				}
 				result = flag
+			}
+			if call.Data == "0x49f202cb" {
+				var tax [96]byte
+				tax[95] = f.mevTaxBps
+				result = hexutil.Bytes(tax[:])
 			}
 		}
 		replies = append(replies, map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result})
@@ -592,22 +598,36 @@ func TestMalformedSwapReconciles(t *testing.T) {
 	}
 }
 
-// A pair that has not exempted the executor reverts ordinary swaps, so it must not quote.
-func TestExecutorExemption(t *testing.T) {
-	for _, exempt := range []bool{true, false} {
+// Both settings depend on the caller's tip, which the simulator cannot know: a
+// missing exemption reverts the swap and a MEV tax shrinks its output.
+func TestTipDependentSettings(t *testing.T) {
+	for _, tc := range []struct {
+		notExempt bool
+		mevTaxBps byte
+		quotes    bool
+	}{{false, 0, true}, {true, 0, false}, {false, 100, false}} {
 		f := newFixture(t)
-		f.notExempt = !exempt
+		f.notExempt, f.mevTaxBps = tc.notExempt, tc.mevTaxBps
 		p := f.bootstrap(t)
-		require.Equal(t, exempt, readExtra(t, p).ExecutorExempt)
 		p.Tokens = []*entity.PoolToken{{Address: "a"}, {Address: "b"}}
 		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 		require.NoError(t, err)
 		_, err = sim.CalcAmtOut(spend(*uint256.NewInt(1e6)))
-		require.Equal(t, exempt, err == nil, "%v", err)
+		require.Equal(t, tc.quotes, err == nil, "%+v %v", tc, err)
 		require.Equal(t, PoolMeta{BlockNumber: p.BlockNumber, ZeroForOne: true}, sim.GetMetaInfo("a", "b"))
 	}
 	for _, executors := range [][]string{nil, {"bad"}, {common.Address{}.Hex()}} {
 		_, err := NewPoolTracker(&Config{Executors: executors}, nil)
 		require.Error(t, err)
+	}
+}
+
+// Turning the tax on or off between refreshes must take effect from the log.
+func TestMevTaxEvent(t *testing.T) {
+	f := newFixture(t)
+	e := readExtra(t, f.bootstrap(t))
+	for _, maxBps := range []uint64{100, 0} {
+		require.NoError(t, e.transaction([]event{{name: "MevTaxConfigured", data: words{{1}, {1}, {maxBps}}}}))
+		require.Equal(t, maxBps != 0, e.MevTaxed)
 	}
 }

@@ -166,6 +166,8 @@ func (e *Extra) transaction(events []event) error {
 			} else {
 				s.Pauses.ZeroForOne = !ev.data[0].IsZero()
 			}
+		case "MevTaxConfigured":
+			e.MevTaxed = !ev.data[2].IsZero()
 		case "LpConfigCreated":
 			if !ev.indexed[0].Eq(uint256.NewInt(uint64(len(e.Rates))+1)) ||
 				ev.indexed[1].IsZero() || ev.data[0].Uint64() > 10000 {

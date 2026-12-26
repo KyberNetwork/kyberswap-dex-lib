@@ -114,26 +114,35 @@ func (r *pinnedReader) eachID(ctx context.Context, pair common.Address, method s
 	return nil
 }
 
-// The pair reverts PriorityFeeTooHigh when a swap tips above the oracle's cap
-// (usually 1 wei) unless this flag is set for msg.sender. The source is
-// unverified, so the view is known by selector only.
-var exemptSelector = [4]byte{0x1d, 0x1d, 0x63, 0xd9}
+// The source is unverified, so these two views are known by selector only.
+var (
+	// The pair reverts PriorityFeeTooHigh when a swap tips above the oracle's
+	// cap (usually 1 wei) unless this flag is set for msg.sender.
+	exemptSelector = [4]byte{0x1d, 0x1d, 0x63, 0xd9}
+	// (thresholdWei, weiPerBps, maxBps), written by setMevTax.
+	mevTaxSelector = [4]byte{0x49, 0xf2, 0x02, 0xcb}
+)
+
+func (r *pinnedReader) call(ctx context.Context, target common.Address, data []byte, words int) ([]byte, error) {
+	var raw hexutil.Bytes
+	msg := map[string]any{"to": target, "data": hexutil.Bytes(data)}
+	if err := r.client.CallContext(ctx, &raw, "eth_call", msg, rpc.BlockNumberOrHashWithHash(r.Hash, true)); err != nil {
+		return nil, fmt.Errorf("oort: call %x: %w", data[:4], err)
+	}
+	if len(raw) != 32*words {
+		return nil, errInvalidSnapshot
+	}
+	return raw, nil
+}
 
 func (r *pinnedReader) exempt(ctx context.Context, pair common.Address, executors []common.Address) (bool, error) {
 	for _, executor := range executors {
 		var data [36]byte
 		copy(data[:4], exemptSelector[:])
 		copy(data[16:], executor[:])
-		var raw hexutil.Bytes
-		msg := map[string]any{"to": pair, "data": hexutil.Bytes(data[:])}
-		if err := r.client.CallContext(ctx, &raw, "eth_call", msg, rpc.BlockNumberOrHashWithHash(r.Hash, true)); err != nil {
-			return false, fmt.Errorf("oort: priority fee exemption of %s: %w", executor, err)
-		}
-		if len(raw) != 32 {
-			return false, errInvalidSnapshot
-		}
-		if common.BytesToHash(raw) == (common.Hash{}) {
-			return false, nil
+		raw, err := r.call(ctx, pair, data[:], 1)
+		if err != nil || common.BytesToHash(raw) == (common.Hash{}) {
+			return false, err
 		}
 	}
 	return len(executors) > 0, nil
@@ -171,8 +180,13 @@ func (r *pinnedReader) load(ctx context.Context, pair common.Address, executors 
 	if err != nil {
 		return Extra{}, err
 	}
+	mevTax, err := r.call(ctx, pair, mevTaxSelector[:], 3)
+	if err != nil {
+		return Extra{}, err
+	}
 	e := Extra{
 		ExecutorExempt: exempt,
+		MevTaxed:       common.BytesToHash(mevTax[64:]) != (common.Hash{}),
 		BlockHash:      r.Hash, AnchorBlock: uint64(r.Number), AnchorMs: int64(r.TimestampMs),
 		Oracle: oracleState{
 			Address: address, Delay: feed[0][0].Uint64(), Margin: uint8(feed[1][0].Uint64()),

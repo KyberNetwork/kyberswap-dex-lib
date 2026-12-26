@@ -24,6 +24,7 @@ type PoolSimulator struct {
 	staleCheck     bool
 	expiresAtMs    int64
 	executorExempt bool
+	mevTaxed       bool
 }
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -33,6 +34,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		Snapshot       Snapshot `json:"snapshot"`
 		ExpiresAtMs    int64    `json:"expiresAtMs"`
 		ExecutorExempt bool     `json:"executorExempt"`
+		MevTaxed       bool     `json:"mevTaxed"`
 	}
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return nil, err
@@ -48,7 +50,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 			Tokens: []string{p.Tokens[0].Address, p.Tokens[1].Address},
 		}},
 		staleCheck: params.Opts.StaleCheck, expiresAtMs: extra.ExpiresAtMs,
-		executorExempt: extra.ExecutorExempt,
+		executorExempt: extra.ExecutorExempt, mevTaxed: extra.MevTaxed,
 	}
 	if sim.expired() {
 		return nil, errQuoteUnavailable
@@ -65,10 +67,10 @@ func (s *PoolSimulator) expired() bool {
 	return s.staleCheck && time.Now().UnixMilli() >= s.expiresAtMs
 }
 
-// Without the exemption any swap tipping above the cap reverts on chain, and
-// the caller's tip is unknown here.
+// The caller's tip is unknown here. Without the exemption a tip above the cap
+// reverts. With a MEV tax on, a tipped swap receives less than the quote.
 func (s *PoolSimulator) direction(in, out string) (bool, error) {
-	if !s.executorExempt || s.expired() {
+	if !s.executorExempt || s.mevTaxed || s.expired() {
 		return false, errQuoteUnavailable
 	}
 	if in == out || s.GetTokenIndex(in) < 0 || s.GetTokenIndex(out) < 0 {
