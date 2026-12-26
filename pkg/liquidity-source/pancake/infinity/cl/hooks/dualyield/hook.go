@@ -4,6 +4,7 @@
 package dualyield
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math/big"
@@ -22,7 +23,7 @@ import (
 )
 
 var (
-	ErrInflowPaused     = errors.New("dualyield: swaps are paused or the pool is not seeded")
+	ErrInflowPaused     = errors.New("dualyield: swaps are paused, the pool is not seeded or its gas budget is too high")
 	ErrPriceOutsideBand = errors.New("dualyield: swap ends outside the bucket range")
 )
 
@@ -84,6 +85,7 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 		buckets     []bucketRPC
 		totalShares *big.Int
 		paused      bool
+		moveGas     uint32
 		vaultHex    = hexutil.Encode(vault[:])
 	)
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).AddCall(&ethrpc.Call{
@@ -92,12 +94,15 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 		ABI: vaultABI, Target: vaultHex, Method: "totalShares",
 	}, []any{&totalShares}).AddCall(&ethrpc.Call{
 		ABI: vaultABI, Target: vaultHex, Method: "inflowPaused",
-	}, []any{&paused}).Aggregate(); err != nil {
+	}, []any{&paused}).AddCall(&ethrpc.Call{
+		ABI: vaultABI, Target: vaultHex, Method: "yieldMoveGas",
+	}, []any{&moveGas}).Aggregate(); err != nil {
 		return nil, err
 	}
 
 	h.Extra = Extra{
-		Paused:      globalPaused || paused || totalShares.Sign() == 0,
+		Paused: globalPaused || paused || totalShares.Sign() == 0 ||
+			cmp.Or(moveGas, defaultMoveGas) > maxYieldMoveGas,
 		ProtocolFee: slot0.ProtocolFee,
 		LpFee:       slot0.LpFee,
 	}
