@@ -8,10 +8,9 @@ import (
 )
 
 // gasDirect is the executor's executeGeneric frame (minus the approve) for HyFi.swapExactInDirect on
-// Base: the integer average of 10 Tenderly route simulations, 5 per direction (USDC in: 5x60568,
-// NVDAc in: 5x79325), via test-swap's poolGasUsed. The v4 simulator adds DefaultGas.BaseGas for the
-// PoolManager swap, which the direct path never runs.
-const gasDirect int64 = (5*60568 + 5*79325) / 10
+// Base: the integer average of 4 Tenderly route simulations (USDC in 2x65024, cbBTC in 2x61105). The
+// v4 simulator adds DefaultGas.BaseGas for the PoolManager swap, which the direct path never runs.
+const gasDirect int64 = (2*65024 + 2*61105) / 4
 
 const (
 	numTicks  = 68 // ticks per book side
