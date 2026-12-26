@@ -16,7 +16,7 @@ type Extra struct {
 }
 
 type StaticExtra struct {
-	// CreationBlock is the first block whose logs can name a tick of the pair.
+	// CreationBlock is the block the pair was created in.
 	CreationBlock uint64 `json:"creationBlock"`
 }
 

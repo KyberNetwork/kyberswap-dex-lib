@@ -23,8 +23,8 @@ type State struct {
 	Exec [2]ExecGrid
 	// Loans are the two loan grids: Loans[0] the token0-borrowed loans' ticks, Loans[1] token1's.
 	Loans [2]LoanGrid
-	// Cells are Storage.flipCell entries, ascending by tick: the cells holding idle tokens at the limit-order ticks
-	// the state holds.
+	// Cells are Storage.flipCell entries, ascending by tick: the cells holding idle tokens at the ticks set in either
+	// side's limit-order bitmap, the only ones a fill flips into.
 	Cells []CellAt
 	// ReadAt is the block the state was read at (or, after a simulated swap, the block that swap ran in).
 	ReadAt Block
@@ -132,8 +132,9 @@ type Token struct {
 
 // ExecGrid is one side's exec grid: TokenStorage.execTick, execTickDead, execVersions and execBitmap.
 type ExecGrid struct {
-	// Ticks are ascending by tick: every tick whose bitmap bit is set or whose tags or buckets are not zero (a fill can
-	// flip an order's proceeds onto a side where its tick's bit is clear).
+	// Ticks are ascending by tick: the ticks set in either side's bitmap and the ticks sharing their version words, each
+	// where its bitmap bit is set or its tags or buckets are not zero (a fill flips an order's proceeds onto the other
+	// side at the same tick, where its bit can be clear). No swap walks a tick whose bits are both clear.
 	Ticks []ExecTick
 
 	owned bool // Ticks are the running swap's own copy (edit)
