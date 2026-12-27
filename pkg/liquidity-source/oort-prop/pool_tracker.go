@@ -24,13 +24,14 @@ var _ pool.IPoolTrackerWithDependencies = (*PoolTracker)(nil)
 type PoolTracker struct {
 	client    *ethrpc.Client
 	executors []common.Address
+	minCapWei uint64
 }
 
 func NewPoolTracker(cfg *Config, c *ethrpc.Client) (*PoolTracker, error) {
 	if cfg == nil || len(cfg.Executors) == 0 {
 		return nil, fmt.Errorf("oort: missing executors")
 	}
-	t := &PoolTracker{client: c}
+	t := &PoolTracker{client: c, minCapWei: cmp.Or(cfg.MinPriorityFeeCapWei, defaultMinPriorityFeeCapWei)}
 	for _, raw := range cfg.Executors {
 		if !common.IsHexAddress(raw) || common.HexToAddress(raw) == (common.Address{}) {
 			return nil, fmt.Errorf("oort: invalid executor %q", raw)
@@ -40,12 +41,13 @@ func NewPoolTracker(cfg *Config, c *ethrpc.Client) (*PoolTracker, error) {
 	return t, nil
 }
 
-// The simulator needs only Snapshot, ExpiresAtMs, ExecutorExempt and MevTaxed. One-based
-// config IDs index Rates at id-1. Positions contains live entries only.
+// The simulator needs only Snapshot, ExpiresAtMs, MevTaxed and the two tip flags.
+// One-based config IDs index Rates at id-1. Positions contains live entries only.
 type Extra struct {
 	Snapshot           Snapshot             `json:"snapshot"`
 	ExpiresAtMs        int64                `json:"expiresAtMs"`
 	ExecutorExempt     bool                 `json:"executorExempt"`
+	PriorityFeeCapOK   bool                 `json:"priorityFeeCapOk"`
 	MevTaxed           bool                 `json:"mevTaxed"`
 	Oracle             oracleState          `json:"oracle"`
 	AnchorBlock        uint64               `json:"anchorBlock"`
@@ -170,6 +172,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		}
 		e, height = fresh, uint64(r.Number)
 	}
+	e.PriorityFeeCapOK = e.Oracle.PriorityFeeCapWei >= t.minCapWei
 	if err := e.store(&p); err != nil {
 		return p, err
 	}

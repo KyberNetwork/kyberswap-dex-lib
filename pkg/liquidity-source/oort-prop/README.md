@@ -8,7 +8,8 @@ listed in the Oort integrations guide.
 ```json
 {
   "pools": ["0x707b3E81a70e4578e7908eA5d25EE40B5c0E8B6b"],
-  "executors": ["<aggregator executor that calls the pair>"]
+  "executors": ["<aggregator executor that calls the pair>"],
+  "minPriorityFeeCapWei": 10000000
 }
 ```
 
@@ -20,10 +21,18 @@ for both `eth_call` and `eth_getStorageAt` (EIP-1898).
 ## Priority fee cap
 
 `swapExactIn` reverts with `PriorityFeeTooHigh` when `tx.gasprice - basefee`
-exceeds the cap in the oracle's latest publication (1 wei in most of them),
-unless the pair exempts `msg.sender`. The tracker reads the exemption flag
-(selector `0x1d1d63d9`) for each of `executors`, and the simulator quotes only
-when all of them are exempt.
+exceeds the cap, unless the pair exempts `msg.sender`. Each oracle publication
+carries its own cap (bits 88..135 of the slot; 1 wei in most of them). A cap of
+0 allows no tip, and no value turns the check off.
+
+The simulator quotes when either:
+
+- the pair exempts all of `executors` (selector `0x1d1d63d9`), or
+- the latest publication's cap is at least `minPriorityFeeCapWei`
+  (default 10000000, or 0.01 gwei).
+
+The tracker updates the cap from full reads and from `Update` logs. A swap that
+lands after a later publication is checked against that publication's cap.
 
 The owner can also enable a MEV tax (`setMevTax`) that shrinks the output of a
 tipped swap, exempt or not, while the quote views ignore it. It is off today. The

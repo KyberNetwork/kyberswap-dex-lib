@@ -19,21 +19,22 @@ const swapGas = 112_031
 
 type PoolSimulator struct {
 	pool.Pool
-	curve          curve
-	staleCheck     bool
-	expiresAtMs    int64
-	executorExempt bool
-	mevTaxed       bool
+	curve       curve
+	staleCheck  bool
+	expiresAtMs int64
+	tipAllowed  bool
+	mevTaxed    bool
 }
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	p := params.EntityPool
 	// Skip the tracker's position history and replay metadata.
 	var extra struct {
-		Snapshot       Snapshot `json:"snapshot"`
-		ExpiresAtMs    int64    `json:"expiresAtMs"`
-		ExecutorExempt bool     `json:"executorExempt"`
-		MevTaxed       bool     `json:"mevTaxed"`
+		Snapshot         Snapshot `json:"snapshot"`
+		ExpiresAtMs      int64    `json:"expiresAtMs"`
+		ExecutorExempt   bool     `json:"executorExempt"`
+		PriorityFeeCapOK bool     `json:"priorityFeeCapOk"`
+		MevTaxed         bool     `json:"mevTaxed"`
 	}
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return nil, err
@@ -49,7 +50,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 			Tokens: []string{p.Tokens[0].Address, p.Tokens[1].Address},
 		}},
 		staleCheck: params.Opts.StaleCheck, expiresAtMs: extra.ExpiresAtMs,
-		executorExempt: extra.ExecutorExempt, mevTaxed: extra.MevTaxed,
+		tipAllowed: extra.ExecutorExempt || extra.PriorityFeeCapOK, mevTaxed: extra.MevTaxed,
 	}
 	if sim.expired() {
 		return nil, errQuoteUnavailable
@@ -66,10 +67,10 @@ func (s *PoolSimulator) expired() bool {
 	return s.staleCheck && time.Now().UnixMilli() >= s.expiresAtMs
 }
 
-// The caller's tip is unknown here. Without the exemption a tip above the cap
-// reverts. With a MEV tax on, a tipped swap receives less than the quote.
+// The caller's tip is unknown here. Without the exemption or a high enough cap
+// a tipped swap reverts. With a MEV tax on, it receives less than the quote.
 func (s *PoolSimulator) direction(in, out string) (bool, error) {
-	if !s.executorExempt || s.mevTaxed || s.expired() {
+	if !s.tipAllowed || s.mevTaxed || s.expired() {
 		return false, errQuoteUnavailable
 	}
 	if in == out || s.GetTokenIndex(in) < 0 || s.GetTokenIndex(out) < 0 {

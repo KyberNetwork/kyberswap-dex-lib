@@ -598,28 +598,107 @@ func TestMalformedSwapReconciles(t *testing.T) {
 	}
 }
 
+// withCap rewrites the priority fee cap (bits 88..135) of an oracle slot.
+func withCap(slot uint256.Int, capWei uint64) uint256.Int {
+	var mask, shifted uint256.Int
+	mask.Lsh(shifted.SetUint64(1<<48-1), 88)
+	slot.And(&slot, mask.Not(&mask))
+	return *slot.Or(&slot, shifted.Lsh(shifted.SetUint64(capWei), 88))
+}
+
+func quotes(t *testing.T, p entity.Pool) bool {
+	t.Helper()
+	p.Tokens = []*entity.PoolToken{{Address: "a"}, {Address: "b"}}
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.NoError(t, err)
+	require.Equal(t, PoolMeta{BlockNumber: p.BlockNumber, ZeroForOne: true}, sim.GetMetaInfo("a", "b"))
+	_, err = sim.CalcAmtOut(spend(*uint256.NewInt(1e6)))
+	if err != nil {
+		require.ErrorIs(t, err, errQuoteUnavailable)
+	}
+	return err == nil
+}
+
 // Both settings depend on the caller's tip, which the simulator cannot know: a
-// missing exemption reverts the swap and a MEV tax shrinks its output.
+// tip above the cap reverts unless exempt, and a MEV tax shrinks the output.
 func TestTipDependentSettings(t *testing.T) {
 	for _, tc := range []struct {
-		notExempt bool
-		mevTaxBps byte
-		quotes    bool
-	}{{false, 0, true}, {true, 0, false}, {false, 100, false}} {
+		notExempt      bool
+		capWei, minWei uint64
+		mevTaxBps      byte
+		quotes         bool
+	}{
+		{capWei: 1, quotes: true},
+		{notExempt: true, capWei: 0},
+		{notExempt: true, capWei: defaultMinPriorityFeeCapWei - 1},
+		{notExempt: true, capWei: defaultMinPriorityFeeCapWei, quotes: true},
+		{notExempt: true, capWei: 1<<48 - 1, quotes: true},
+		{notExempt: true, capWei: 99, minWei: 100},
+		{notExempt: true, capWei: 100, minWei: 100, quotes: true},
+		{capWei: 1<<48 - 1, mevTaxBps: 100},
+	} {
 		f := newFixture(t)
 		f.notExempt, f.mevTaxBps = tc.notExempt, tc.mevTaxBps
-		p := f.bootstrap(t)
-		p.Tokens = []*entity.PoolToken{{Address: "a"}, {Address: "b"}}
-		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		var err error
+		f.tracker, err = NewPoolTracker(&Config{Executors: []string{testExecutor}, MinPriorityFeeCapWei: tc.minWei}, f.client)
 		require.NoError(t, err)
-		_, err = sim.CalcAmtOut(spend(*uint256.NewInt(1e6)))
-		require.Equal(t, tc.quotes, err == nil, "%+v %v", tc, err)
-		require.Equal(t, PoolMeta{BlockNumber: p.BlockNumber, ZeroForOne: true}, sim.GetMetaInfo("a", "b"))
+		slots := f.state["0x66"][oracleAddress]
+		slot := withCap(*new(uint256.Int).SetBytes32(common.FromHex(slots["0x3"])), tc.capWei)
+		slots["0x3"] = common.Hash(slot.Bytes32()).Hex()
+		require.Equal(t, tc.quotes, quotes(t, f.bootstrap(t)), "%+v", tc)
 	}
 	for _, executors := range [][]string{nil, {"bad"}, {common.Address{}.Hex()}} {
 		_, err := NewPoolTracker(&Config{Executors: executors}, nil)
 		require.Error(t, err)
 	}
+}
+
+// Each publication carries its own cap, so a log alone must open and close the route.
+func TestPriorityFeeCapByLog(t *testing.T) {
+	f := newFixture(t)
+	f.notExempt = true
+	p := f.bootstrap(t)
+	require.False(t, quotes(t, p))
+	calls := f.calls
+	update := f.logs[106][0]
+	var slot uint256.Int
+	slot.SetBytes32(update.Data)
+	for i, capWei := range []uint64{defaultMinPriorityFeeCapWei, 1} {
+		// A later publication needs a newer block and sequence (bits 40..87).
+		var step uint256.Int
+		next := withCap(slot, capWei)
+		next.Add(&next, step.Lsh(step.SetUint64(uint64(i)), 40))
+		next.Add(&next, step.Lsh(step.SetUint64(uint64(i)), 136))
+		log := update
+		log.BlockNumber += uint64(i)
+		log.BlockHash = common.Hash{byte(i + 1)}
+		log.Data = common.Hash(next.Bytes32()).Bytes()
+		var err error
+		p, err = f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{log}})
+		require.NoError(t, err)
+		require.Equal(t, capWei, readExtra(t, p).Oracle.PriorityFeeCapWei)
+		require.Equal(t, capWei >= defaultMinPriorityFeeCapWei, quotes(t, p))
+	}
+	require.Equal(t, calls, f.calls)
+}
+
+// The exemption setter's event is outside the ABI, so it must force a full read.
+func TestExemptionByLog(t *testing.T) {
+	f := newFixture(t)
+	f.notExempt = true
+	p := f.bootstrap(t)
+	require.False(t, readExtra(t, p).ExecutorExempt)
+	f.notExempt, f.height = false, 105
+	p, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{{
+		Address: common.HexToAddress(pairAddress), BlockNumber: f.height,
+		Topics: []common.Hash{
+			common.HexToHash("0x4ade850e28c6249f255f6bc1933d849b18340e3daad2eccbc604c40ad45bea78"),
+			common.HexToHash(testExecutor),
+		},
+		Data: common.BigToHash(big.NewInt(1)).Bytes(),
+	}}})
+	require.NoError(t, err)
+	require.True(t, readExtra(t, p).ExecutorExempt)
 }
 
 // Turning the tax on or off between refreshes must take effect from the log.

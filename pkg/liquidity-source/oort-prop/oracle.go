@@ -18,6 +18,8 @@ type oracleState struct {
 	Delay        uint64         `json:"blockDelay"`
 	Margin       uint8          `json:"targetBlockMargin"`
 	Reader       bool           `json:"reader"`
+	// The pair reverts a non-exempt swap whose priority fee exceeds this.
+	PriorityFeeCapWei uint64 `json:"priorityFeeCapWei"`
 }
 
 // A stale quote is zero regardless of spread or reader access. Require the
@@ -31,19 +33,21 @@ func (o *oracleState) UnmarshalJSON(data []byte) error {
 		BlockDelay                    *uint64
 		TargetBlockMargin             *uint8
 		Reader                        *bool
+		PriorityFeeCapWei             *uint64
 	}
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
 	if w.Address == nil || w.Price == nil || w.Sequence == nil || w.UpdatedBlock == nil ||
 		w.MovementX8 == nil || w.DecayFactor == nil || w.SpreadFactor == nil ||
-		w.BlockDelay == nil || w.TargetBlockMargin == nil || w.Reader == nil {
+		w.BlockDelay == nil || w.TargetBlockMargin == nil || w.Reader == nil || w.PriorityFeeCapWei == nil {
 		return errInvalidSnapshot
 	}
 	*o = oracleState{
 		Address: *w.Address, Price: *w.Price, Sequence: *w.Sequence, UpdatedBlock: *w.UpdatedBlock,
 		Movement: *w.MovementX8, DecayFactor: *w.DecayFactor, SpreadFactor: *w.SpreadFactor,
 		Delay: *w.BlockDelay, Margin: *w.TargetBlockMargin, Reader: *w.Reader,
+		PriorityFeeCapWei: *w.PriorityFeeCapWei,
 	}
 	return nil
 }
@@ -53,8 +57,8 @@ func (o *oracleState) valid(height uint64) bool {
 		(o.Sequence != 0 || o.UpdatedBlock == 0 && o.Price == 0) && (o.Price != 0 || o.Movement == 0)
 }
 
-// PairOracle._state and Update carry the same slot. Bits 88..135 hold
-// priorityFeeWei, which is deliberately excluded from the pricing model.
+// PairOracle._state and Update carry the same slot. Bits 88..135 hold the
+// priority fee cap in wei: 0 allows no tip, and no value disables the check.
 func (o *oracleState) restore(slot uint256.Int, height uint64, publication bool) error {
 	var shifted uint256.Int
 	const mask48 = 1<<48 - 1
@@ -66,6 +70,7 @@ func (o *oracleState) restore(slot uint256.Int, height uint64, publication bool)
 		return errInvalidSnapshot
 	}
 	o.Price, o.Sequence, o.UpdatedBlock = price, seq, block
+	o.PriorityFeeCapWei = shifted.Rsh(&slot, 88).Uint64() & mask48
 	o.Movement = uint32(shifted.Rsh(&slot, 184).Uint64() & (1<<24 - 1))
 	o.DecayFactor = uint8(shifted.Rsh(&slot, 208).Uint64())
 	if !o.valid(height) {
