@@ -369,7 +369,8 @@ func TestPoolResetForTheLensIsNotBuilt(t *testing.T) {
 func TestGasByExchange(t *testing.T) {
 	t.Parallel()
 
-	aeroCLGas := Gas{BaseGas: 310000, CrossInitTickGas: 75000, CrossEmptyWordGas: CrossEmptyWordGas}
+	// 310k spent plus 150k of headroom: the hook reverts unless over 250k gas is left when it is called.
+	aeroCLGas := Gas{BaseGas: 460000, CrossInitTickGas: 75000, CrossEmptyWordGas: CrossEmptyWordGas}
 	defGas := Gas{BaseGas: 109334, CrossInitTickGas: 21492, CrossEmptyWordGas: CrossEmptyWordGas}
 
 	tests := []struct {

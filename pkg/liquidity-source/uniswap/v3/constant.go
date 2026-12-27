@@ -59,8 +59,10 @@ var (
 	// gas) plus proxy and reward accounting, so one hop with no initialized tick crossed measured about
 	// 308k (base) and 311k (ethereum) including the executor's per-edge overhead. The 75k per crossed
 	// tick is the best single linear value for 1 to 21 crossings; CrossEmptyWordGas is unchanged.
+	// The hook also reverts with "IG" unless over 250k gas (recordCallGasLimit) is left when it is called.
+	// Gas limits come from this estimate, so BaseGas carries 150k of headroom on top of the 310k spent.
 	gasByExchange = map[string]Gas{
-		valueobject.ExchangeAeroCL: {BaseGas: 310000, CrossInitTickGas: 75000, CrossEmptyWordGas: CrossEmptyWordGas},
+		valueobject.ExchangeAeroCL: {BaseGas: 460000, CrossInitTickGas: 75000, CrossEmptyWordGas: CrossEmptyWordGas},
 	}
 
 	ErrOverflow            = errors.New("bigInt overflow int/uint256")
