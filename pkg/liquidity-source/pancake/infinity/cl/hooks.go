@@ -64,6 +64,12 @@ func RegisterHooksFactory(factory HookFactory, addresses ...common.Address) bool
 // with no event, or 0 for none.
 type HookWithSchedule interface{ NextTrackAt(*HookParam) int64 }
 
+// HookWithImpactFee is an optional Hook method, for a beforeSwap whose LP fee override depends on the
+// price the swap moves to at the pool's own LP fee. It returns 0 for no override.
+type HookWithImpactFee interface {
+	ImpactFee(zeroForOne bool, sqrtBefore, sqrtAfter *uint256.Int) (FeeAmount, error)
+}
+
 var fallbackHookFactory HookFactory
 
 // SetFallbackHookFactory sets the factory for hook addresses that no HookFactories entry nor the stable

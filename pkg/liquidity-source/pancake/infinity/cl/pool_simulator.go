@@ -188,6 +188,11 @@ func (p *PoolSimulator) calcAmtOutHooked(tokenIn, tokenOut string, amountIn uint
 	if neg {
 		return nil, nil, nil, ErrInvalidAmountIn
 	}
+	if h, ok := p.hook.(HookWithImpactFee); ok && !amountInOverflow && !amountIn.IsZero() {
+		if beforeSwapResult.SwapFee, err = p.impactFee(h, tokenIn, tokenOut, amountIn); err != nil {
+			return nil, nil, nil, fmt.Errorf("[BeforeSwap] %w", err)
+		}
+	}
 
 	poolSim, err := p.withSwapFee(zeroForOne, beforeSwapResult)
 	if err != nil {
@@ -323,6 +328,11 @@ func (p *PoolSimulator) calcAmtInHooked(tokenIn, tokenOut string, amountOut uint
 	if neg {
 		return nil, nil, nil, ErrInvalidAmountOut
 	}
+	if h, ok := p.hook.(HookWithImpactFee); ok && !amountOutOverflow && !amountOut.IsZero() {
+		if beforeSwapResult.SwapFee, err = p.impactFeeExactOut(h, tokenIn, tokenOut, amountOut); err != nil {
+			return nil, nil, nil, fmt.Errorf("[BeforeSwap] %w", err)
+		}
+	}
 
 	poolSim, err := p.withSwapFee(zeroForOne, beforeSwapResult)
 	if err != nil {
@@ -363,6 +373,53 @@ func (p *PoolSimulator) calcAmtInHooked(tokenIn, tokenOut string, amountOut uint
 		return nil, nil, nil, fmt.Errorf("[AfterSwap] validation failed: %w", err)
 	}
 	return swapResult, beforeSwapResult, afterSwapResult, nil
+}
+
+// impactFee is the hook's override for an exact-in swap: it simulates the swap at the pool's own LP fee.
+func (p *PoolSimulator) impactFee(h HookWithImpactFee, tokenIn, tokenOut string, amountIn uint256.Int) (FeeAmount,
+	error) {
+	zeroForOne := p.GetTokenIndex(tokenIn) == 0
+	poolSim, err := p.withSwapFee(zeroForOne, nil)
+	if err != nil {
+		return 0, err
+	}
+	result, err := poolSim.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: amountIn},
+		TokenOut:      tokenOut,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return h.ImpactFee(zeroForOne, &p.V3Pool.SqrtRatioX96, result.SwapInfo.(PoolSwapInfo).NextStateSqrtRatioX96)
+}
+
+// impactFeeExactOut finds the override whose own input draws it: the chain only swaps exact-in. The fee
+// and the input needed to cover amountOut only grow with each other, so this climbs to the fixed point.
+func (p *PoolSimulator) impactFeeExactOut(h HookWithImpactFee, tokenIn, tokenOut string, amountOut uint256.Int) (
+	FeeAmount, error) {
+	zeroForOne := p.GetTokenIndex(tokenIn) == 0
+	var fee FeeAmount
+	for range 16 {
+		poolSim, err := p.withSwapFee(zeroForOne, &BeforeSwapResult{SwapFee: fee})
+		if err != nil {
+			return 0, err
+		}
+		result, err := poolSim.CalcAmtIn(pool.CalcAmtInParams{
+			TokenAmountOut: pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+			TokenIn:        tokenIn,
+		})
+		if err != nil {
+			return 0, err
+		}
+		next, err := p.impactFee(h, tokenIn, tokenOut, result.TokenAmountIn.Amount)
+		if err != nil {
+			return 0, err
+		} else if next <= fee {
+			return fee, nil
+		}
+		fee = next
+	}
+	return 0, ErrInvalidFee
 }
 
 // withSwapFee returns the v3 simulator to quote the direction with, a shallow clone when its fee
