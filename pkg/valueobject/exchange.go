@@ -263,6 +263,7 @@ const (
 	ExchangePancakeInfinityCLAlpha      = "pancake-infinity-cl-alpha"
 	ExchangePancakeInfinityCLBrevis     = "pancake-infinity-cl-brevis"
 	ExchangePancakeInfinityCLDynamic    = "pancake-infinity-cl-dynamic"
+	ExchangePancakeInfinityCLDualYield  = "pancake-infinity-cl-dualyield"
 	ExchangePancakeInfinityCLFairflow   = "pancake-infinity-cl-fairflow"
 	ExchangePancakeInfinityCLFeeManager = "pancake-infinity-cl-feemanager"
 	ExchangePancakeInfinityCLGeniusMeme = "pancake-infinity-cl-geniusmeme"

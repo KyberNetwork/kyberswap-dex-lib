@@ -36,6 +36,11 @@ var _ = RegisterHooksFactory(func(p *HookParam) Hook { return overrideHook{NewBa
 
 func dynSwapFee(t *testing.T, key uint32, hook string, slot0LpFee uint32) uint32 {
 	t.Helper()
+	return dynFetch(t, key, hook, slot0LpFee).SwapFee
+}
+
+func dynFetch(t *testing.T, key uint32, hook string, slot0LpFee uint32) *FetchRPCResult {
+	t.Helper()
 	rpc := fakerpc.New(t)
 	slot0, err := shared.CLPoolManagerABI.Methods["getSlot0"].Outputs.Pack(
 		new(big.Int).Lsh(big.NewInt(1), 96), big.NewInt(0), uint32(1000), slot0LpFee)
@@ -50,7 +55,7 @@ func dynSwapFee(t *testing.T, key uint32, hook string, slot0LpFee uint32) uint32
 		`{"hsp":false,"0x0":[false,false],"fee":%d,"params":"0x0","tS":60,"pm":%q,"hooks":%q}`, key, dynMgr, hook)}
 	res, _, _, err := tr.fetchOnchainState(t.Context(), &p, 0)
 	require.NoError(t, err)
-	return res.SwapFee
+	return res
 }
 
 // swapFee = protocolFee(1000) + lpFee - protocolFee*lpFee/1e6.
@@ -72,4 +77,10 @@ func TestFetchOnchainStateDynamicFee(t *testing.T) {
 	t.Run("BaseHook-embedding hook falls back to slot0", func(t *testing.T) {
 		require.EqualValues(t, 3997, dynSwapFee(t, dyn, dynBaseHook, 3000))
 	})
+}
+
+// Extra.pF carries the LP fee the protocol fee combines with: the hook's for a dynamic-fee pool.
+func TestFetchOnchainStateProtocolFeeExtra(t *testing.T) {
+	require.EqualValues(t, 777<<24|1000, dynFetch(t, 0x800000, dynOverride, 3000).toExtra(nil, 0).Fees)
+	require.EqualValues(t, 3000<<24|1000, dynFetch(t, 3000, dynBaseHook, 3000).toExtra(nil, 0).Fees)
 }
