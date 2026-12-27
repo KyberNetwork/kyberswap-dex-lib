@@ -167,6 +167,7 @@ import (
 	pkg_liquiditysource_pancake_infinity_cl "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl"
 	pkg_liquiditysource_pancake_infinity_cl_hooks_alpha "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/hooks/alpha"
 	pkg_liquiditysource_pancake_infinity_cl_hooks_brevis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/hooks/brevis"
+	pkg_liquiditysource_pancake_infinity_cl_hooks_dualyield "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/hooks/dualyield"
 	pkg_liquiditysource_pancake_infinity_cl_hooks_dynamicfee "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/hooks/dynamicfee"
 	pkg_liquiditysource_pancake_infinity_cl_hooks_feemanager "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/hooks/feemanager"
 	pkg_liquiditysource_pancake_infinity_cl_hooks_geniusmeme "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/hooks/geniusmeme"
@@ -497,6 +498,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_pancake_infinity_cl.PoolSimulator{},
 	&pkg_liquiditysource_pancake_infinity_cl_hooks_alpha.Hook{},
 	&pkg_liquiditysource_pancake_infinity_cl_hooks_brevis.Hook{},
+	&pkg_liquiditysource_pancake_infinity_cl_hooks_dualyield.Hook{},
 	&pkg_liquiditysource_pancake_infinity_cl_hooks_dynamicfee.Hook{},
 	&pkg_liquiditysource_pancake_infinity_cl_hooks_feemanager.Hook{},
 	&pkg_liquiditysource_pancake_infinity_cl_hooks_geniusmeme.Hook{},
