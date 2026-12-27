@@ -20,7 +20,7 @@ import (
 )
 
 // The PoolManager holds no liquidity between swaps, so the tracker must take ticks from the vault's buckets on every
-// path, including the tick refetch pool-service runs after a bootstrap.
+// path, including the tick refetch a caller runs after a bootstrap.
 func TestTracker_TicksComeFromBuckets(t *testing.T) {
 	t.Parallel()
 	type bucket struct{ TickLower, TickUpper, L *big.Int }
