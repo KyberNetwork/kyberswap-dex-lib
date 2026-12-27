@@ -630,6 +630,7 @@ func TestTipDependentSettings(t *testing.T) {
 	}{
 		{capWei: 1, quotes: true},
 		{notExempt: true, capWei: 0},
+		{notExempt: true, capWei: 26_450_000}, // short-lived caps seen on chain stay closed
 		{notExempt: true, capWei: defaultMinPriorityFeeCapWei - 1},
 		{notExempt: true, capWei: defaultMinPriorityFeeCapWei, quotes: true},
 		{notExempt: true, capWei: 1<<48 - 1, quotes: true},

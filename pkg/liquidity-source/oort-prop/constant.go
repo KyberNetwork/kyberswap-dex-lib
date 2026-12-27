@@ -3,5 +3,5 @@ package oortprop
 const (
 	DexType = "oort-prop"
 
-	defaultMinPriorityFeeCapWei = 10_000_000 // 0.01 gwei
+	defaultMinPriorityFeeCapWei = 30_000_000 // 0.03 gwei
 )

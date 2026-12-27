@@ -9,7 +9,7 @@ listed in the Oort integrations guide.
 {
   "pools": ["0x707b3E81a70e4578e7908eA5d25EE40B5c0E8B6b"],
   "executors": ["<aggregator executor that calls the pair>"],
-  "minPriorityFeeCapWei": 10000000
+  "minPriorityFeeCapWei": 30000000
 }
 ```
 
@@ -29,7 +29,7 @@ The simulator quotes when either:
 
 - the pair exempts all of `executors` (selector `0x1d1d63d9`), or
 - the latest publication's cap is at least `minPriorityFeeCapWei`
-  (default 10000000, or 0.01 gwei).
+  (default 30000000, or 0.03 gwei).
 
 The tracker updates the cap from full reads and from `Update` logs. A swap that
 lands after a later publication is checked against that publication's cap.
