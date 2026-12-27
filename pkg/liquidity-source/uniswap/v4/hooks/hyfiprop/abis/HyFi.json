@@ -1,35 +1,124 @@
 [
   {
-    "inputs": [{ "internalType": "PoolId", "name": "", "type": "bytes32" }],
+    "type": "function",
     "name": "pairConfig",
-    "outputs": [
-      { "internalType": "uint128", "name": "tickWidth", "type": "uint128" },
-      { "internalType": "uint88", "name": "baseLiqUnit", "type": "uint88" },
-      { "internalType": "uint24", "name": "feePerSecond", "type": "uint24" },
-      { "internalType": "bool", "name": "baseIsCurrency0", "type": "bool" }
-    ],
     "stateMutability": "view",
-    "type": "function"
-  },
-  {
     "inputs": [
-      { "internalType": "PoolId", "name": "poolId", "type": "bytes32" },
-      { "internalType": "bool", "name": "isSellingBase", "type": "bool" }
+      {
+        "name": "poolId",
+        "type": "bytes32"
+      }
     ],
-    "name": "getBookSideRaw",
     "outputs": [
-      { "internalType": "uint256", "name": "slot0", "type": "uint256" },
-      { "internalType": "uint256", "name": "wordA", "type": "uint256" },
-      { "internalType": "uint256", "name": "wordB", "type": "uint256" }
-    ],
-    "stateMutability": "view",
-    "type": "function"
+      {
+        "name": "tickWidth",
+        "type": "uint128"
+      },
+      {
+        "name": "baseLiqUnit",
+        "type": "uint88"
+      },
+      {
+        "name": "feePerSecond",
+        "type": "uint24"
+      },
+      {
+        "name": "baseIsCurrency0",
+        "type": "bool"
+      },
+      {
+        "name": "expireAfterSecs",
+        "type": "uint8"
+      }
+    ]
   },
   {
-    "inputs": [{ "internalType": "address", "name": "account", "type": "address" }],
-    "name": "balanceOf",
-    "outputs": [{ "internalType": "uint256", "name": "", "type": "uint256" }],
+    "type": "function",
+    "name": "getBookRaw",
     "stateMutability": "view",
-    "type": "function"
+    "inputs": [
+      {
+        "name": "poolId",
+        "type": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "data",
+        "type": "tuple",
+        "components": [
+          {
+            "name": "tip",
+            "type": "uint256"
+          },
+          {
+            "name": "progress",
+            "type": "uint256"
+          },
+          {
+            "name": "bid",
+            "type": "tuple",
+            "components": [
+              {
+                "name": "wordA",
+                "type": "uint256"
+              },
+              {
+                "name": "wordB",
+                "type": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "ask",
+            "type": "tuple",
+            "components": [
+              {
+                "name": "wordA",
+                "type": "uint256"
+              },
+              {
+                "name": "wordB",
+                "type": "uint256"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "expectedProgress",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "poolId",
+        "type": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "balanceOf",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
   }
 ]
