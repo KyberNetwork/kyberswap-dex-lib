@@ -1,6 +1,7 @@
 package dualyield
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -21,7 +22,7 @@ const (
 )
 
 // The sample pool 0xaa9f.. as the tracker stored it at BSC block 141624494.
-func newSim(t *testing.T, hookExtra string, sqrtPriceX96 string) *cl.PoolSimulator {
+func newSim(t *testing.T, hookExtra, sqrtPriceX96 string, more ...string) *cl.PoolSimulator {
 	t.Helper()
 	sim, err := cl.NewPoolSimulator(entity.Pool{
 		Address:  "0xaa9f3a8807a34484c456ed157e5258ab6b9b4d371e77087172105a32e7f2bba8",
@@ -32,7 +33,7 @@ func newSim(t *testing.T, hookExtra string, sqrtPriceX96 string) *cl.PoolSimulat
 		Tokens:   []*entity.PoolToken{{Address: usdt, Swappable: true}, {Address: usdc, Swappable: true}},
 		Extra: `{"liquidity":214000000000000000000000000,"sqrtPriceX96":` + sqrtPriceX96 + `,"tickSpacing":1,` +
 			`"tick":-8,"ticks":[{"index":-16,"liquidityGross":214000000000000000000000000,"liquidityNet":214000000000000000000000000},` +
-			`{"index":4,"liquidityGross":214000000000000000000000000,"liquidityNet":-214000000000000000000000000}],"hX":` + hookExtra + `}`,
+			`{"index":4,"liquidityGross":214000000000000000000000000,"liquidityNet":-214000000000000000000000000}],"hX":` + hookExtra + strings.Join(more, "") + `}`,
 		StaticExtra: `{"hsp":true,"fee":1,"tS":1,"hooks":"0x8be8c1ee2a0a401e89d681c4db05da60e49f2bac",` +
 			`"params":"0x00000000000000000000000000000000000000000000000000000000000100d5"}`,
 	}, valueobject.ChainIDBSC)
@@ -41,7 +42,7 @@ func newSim(t *testing.T, hookExtra string, sqrtPriceX96 string) *cl.PoolSimulat
 }
 
 const (
-	liveExtra    = `{"b":[{"l":-16,"u":4,"L":214000000000000000000000000}],"lf":1}`
+	liveExtra    = `{"b":[{"l":-16,"u":4,"L":214000000000000000000000000}]}`
 	livePriceX96 = "79198089151347453841919259266"
 )
 
@@ -91,11 +92,13 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	}
 }
 
-// Expected values are a BSC fork swap after setProtocolFee(1000 | 2000<<12): each direction pays its own fee.
+// Expected values are a BSC fork swap after setProtocolFee(1000 | 2000<<12): each direction pays its own fee,
+// once. The tracker records it as pF = lpFee<<24 | protocolFee = 1<<24 | 8193000.
 func TestHook_DirectionalProtocolFee(t *testing.T) {
 	t.Parallel()
+	// hX carries no fee: the fee comes from pF alone
 	sim := newSim(t, `{"b":[{"l":-16,"u":4,"L":214000000000000000000000000}],"lf":1,"pf":8193000}`,
-		"79198092942436583508740457681")
+		"79198092942436583508740457681", `,"pF":24970216`)
 	for _, c := range []struct{ in, out, want string }{
 		{usdt, usdc, "19962953698592113800060"},
 		{usdc, usdt, "19973275872788735848278"},
@@ -108,7 +111,7 @@ func TestHook_DirectionalProtocolFee(t *testing.T) {
 
 func TestHook_RejectsPaused(t *testing.T) {
 	t.Parallel()
-	_, err := quote(newSim(t, `{"b":[{"l":-16,"u":4,"L":214000000000000000000000000}],"p":true,"lf":1}`, livePriceX96),
+	_, err := quote(newSim(t, `{"b":[{"l":-16,"u":4,"L":214000000000000000000000000}],"p":true}`, livePriceX96),
 		usdt, usdc, "1000000000000000000")
 	assert.ErrorIs(t, err, ErrInflowPaused)
 }

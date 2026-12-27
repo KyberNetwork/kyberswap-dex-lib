@@ -17,8 +17,6 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
-	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -47,10 +45,8 @@ type Bucket struct {
 }
 
 type Extra struct {
-	Buckets     []Bucket `json:"b,omitempty"` // only those with liquidity
-	Paused      bool     `json:"p,omitempty"`
-	ProtocolFee uint32   `json:"pf,omitempty"`
-	LpFee       uint32   `json:"lf,omitempty"`
+	Buckets []Bucket `json:"b,omitempty"` // only those with liquidity
+	Paused  bool     `json:"p,omitempty"`
 }
 
 type bucketRPC struct {
@@ -66,18 +62,12 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 	var (
 		vault        common.Address
 		globalPaused bool
-		slot0        cl.Slot0Data
 	)
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).AddCall(&ethrpc.Call{
 		ABI: hookABI, Target: hookAddress, Method: "poolVaultOf", Params: []any{poolID},
 	}, []any{&vault}).AddCall(&ethrpc.Call{
 		ABI: hookABI, Target: hookAddress, Method: "globalInflowPaused",
-	}, []any{&globalPaused}).AddCall(&ethrpc.Call{
-		ABI:    shared.CLPoolManagerABI,
-		Target: param.Cfg.CLPoolManagerAddress,
-		Method: shared.CLPoolManagerMethodGetSlot0,
-		Params: []any{poolID},
-	}, []any{&slot0}).Aggregate(); err != nil {
+	}, []any{&globalPaused}).Aggregate(); err != nil {
 		return nil, err
 	}
 
@@ -108,8 +98,6 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 	h.Extra = Extra{
 		Paused: globalPaused || paused || totalShares.Sign() == 0 ||
 			cmp.Or(moveGas, defaultMoveGas) > maxYieldMoveGas || deferred.Sign() != 0,
-		ProtocolFee: slot0.ProtocolFee,
-		LpFee:       slot0.LpFee,
 	}
 	for _, b := range buckets {
 		if b.L.Sign() > 0 {
@@ -156,11 +144,6 @@ func (h *Hook) BeforeSwap(params *cl.BeforeSwapParams) (*cl.BeforeSwapResult, er
 		return nil, ErrInflowPaused
 	}
 
-	protocolFee := h.ProtocolFee >> 12
-	if params.ZeroForOne {
-		protocolFee = h.ProtocolFee & 0xfff
-	}
-
 	// The router's price limit is the far edge of the range, so the hook adds every bucket not yet behind the price.
 	var reached int64
 	for _, b := range h.Buckets {
@@ -172,7 +155,6 @@ func (h *Hook) BeforeSwap(params *cl.BeforeSwapParams) (*cl.BeforeSwapResult, er
 	return &cl.BeforeSwapResult{
 		DeltaSpecified:   new(uint256.Int),
 		DeltaUnspecified: new(uint256.Int),
-		SwapFee:          uniswapv4.CalculateSwapFee(uniswapv4.FeeAmount(protocolFee), uniswapv4.FeeAmount(h.LpFee)),
 		Gas:              baseGas + reached*bucketGas,
 	}, nil
 }
