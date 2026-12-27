@@ -24,6 +24,7 @@ type (
 		BlockNumber *big.Int
 	}
 	BeforeSwapParams = uniswapv4.BeforeSwapParams
+	FeeAmount        = uniswapv4.FeeAmount
 	BeforeSwapResult = uniswapv4.BeforeSwapResult
 	AfterSwapParams  = uniswapv4.AfterSwapParams
 	AfterSwapResult  = uniswapv4.AfterSwapResult
@@ -65,6 +66,25 @@ func RegisterHooksFactory(factory HookFactory, addresses ...common.Address) bool
 	return true
 }
 
+// HookWithSchedule is an optional Hook method: the unix time the pool should be tracked again even
+// with no event, or 0 for none.
+type HookWithSchedule interface{ NextTrackAt(*HookParam) int64 }
+
+// HookWithImpactFee is an optional Hook method, for a beforeSwap whose LP fee override depends on the
+// price the swap moves to at the pool's own LP fee. It returns 0 for no override.
+type HookWithImpactFee interface {
+	ImpactFee(zeroForOne bool, sqrtBefore, sqrtAfter *uint256.Int) (FeeAmount, error)
+}
+
+var fallbackHookFactory HookFactory
+
+// SetFallbackHookFactory sets the factory for hook addresses that no HookFactories entry nor the stable
+// classification takes. It returns nil for a hook it cannot handle.
+func SetFallbackHookFactory(factory HookFactory) bool {
+	fallbackHookFactory = factory
+	return true
+}
+
 var stableHookFactory HookFactory
 
 func RegisterStableHookFactory(f HookFactory) bool {
@@ -76,7 +96,8 @@ func RegisterStableHookFactory(f HookFactory) bool {
 //  1. by hook contract address (HookFactories) — static init-time config
 //  2. stable-hook fast-path when entity.Pool.Exchange (or Cfg.DexID) is stable
 //  3. RPC classification — only when param.RpcClient is set (in tracker)
-//  4. fallback to BaseHook
+//  4. the fallback factory (auto-calibration)
+//  5. BaseHook
 func GetHook(hookAddress common.Address, param *HookParam) (Hook, bool) {
 	if param == nil {
 		param = &HookParam{}
@@ -97,6 +118,12 @@ func GetHook(hookAddress common.Address, param *HookParam) (Hook, bool) {
 	if stableHookFactory != nil &&
 		(exchange == valueobject.ExchangePancakeInfinityCLStable || isStableHook(param, hookAddress)) {
 		return stableHookFactory(param), true
+	}
+
+	if fallbackHookFactory != nil {
+		if hook := fallbackHookFactory(param); hook != nil {
+			return hook, true
+		}
 	}
 
 	return NewBaseHook(valueobject.ExchangePancakeInfinityCL, param), false
