@@ -7,6 +7,7 @@ import (
 
 	"github.com/KyberNetwork/int256"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/algebra/integral/nami"
@@ -247,4 +248,12 @@ type NamiTimepointUpdate struct {
 	Index     uint16
 	Timestamp uint32
 	Timepoint Timepoint
+}
+
+// mintBurnEvent is the pool's Mint or Burn: Sender is Mint's only, PluginFee the v1.2 Burn's.
+type mintBurnEvent struct {
+	Sender, Owner                     common.Address
+	BottomTick, TopTick               int32
+	LiquidityAmount, Amount0, Amount1 uint256.Int
+	PluginFee                         uint32
 }

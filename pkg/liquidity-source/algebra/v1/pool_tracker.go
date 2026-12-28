@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	"github.com/ethereum/go-ethereum/common"
@@ -930,8 +931,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 
 		switch event.Topics[0] {
 		case algebraV1PoolABI.Events["Mint"].ID:
-			mint, err := poolFilterer.ParseMint(event)
-			if err != nil {
+			var mint mintBurnEvent
+			if err := ethabi.UnpackLog(&algebraV1PoolABI, &mint, "Mint", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -944,12 +945,12 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   mint,
 			}).Debug("decode mint event")
 
-			tickSet[int(mint.BottomTick.Int64())] = struct{}{}
-			tickSet[int(mint.TopTick.Int64())] = struct{}{}
+			tickSet[int(mint.BottomTick)] = struct{}{}
+			tickSet[int(mint.TopTick)] = struct{}{}
 
 		case algebraV1PoolABI.Events["Burn"].ID:
-			burn, err := poolFilterer.ParseBurn(event)
-			if err != nil {
+			var burn mintBurnEvent
+			if err := ethabi.UnpackLog(&algebraV1PoolABI, &burn, "Burn", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -962,8 +963,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   burn,
 			}).Debug("decode burn event")
 
-			tickSet[int(burn.BottomTick.Int64())] = struct{}{}
-			tickSet[int(burn.TopTick.Int64())] = struct{}{}
+			tickSet[int(burn.BottomTick)] = struct{}{}
+			tickSet[int(burn.TopTick)] = struct{}{}
 
 		default:
 			metrics.IncrUnprocessedEventTopic(DexTypeAlgebraV1, event.Topics[0].Hex())

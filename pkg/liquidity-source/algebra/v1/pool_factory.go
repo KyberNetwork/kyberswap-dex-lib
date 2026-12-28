@@ -4,16 +4,20 @@ import (
 	"context"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/algebra/v1/abis"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 )
 
 var _ = poolfactory.RegisterFactoryC(DexTypeAlgebraV1, NewPoolFactory)
+
+type poolCreatedEvent struct {
+	Token0, Token1, Pool common.Address
+}
 
 type PoolFactory struct {
 	config              *Config
@@ -30,12 +34,12 @@ func NewPoolFactory(config *Config) *PoolFactory {
 }
 
 func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error) {
-	p, err := factoryFilterer.ParsePool(event)
-	if err != nil {
+	var p poolCreatedEvent
+	if err := ethabi.UnpackLog(&algebraV1FactoryABI, &p, "Pool", &event); err != nil {
 		return nil, err
 	}
 
-	return f.newPool(p, event.BlockNumber)
+	return f.newPool(&p, event.BlockNumber)
 }
 
 // DecodePoolAddressesFromFactoryLog files a factory log under the pool it creates, so the same
@@ -56,7 +60,7 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return ok
 }
 
-func (f *PoolFactory) newPool(p *abis.FactoryPool, blockNumber uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *poolCreatedEvent, blockNumber uint64) (*entity.Pool, error) {
 	poolAddress := hexutil.Encode(p.Pool[:])
 
 	token0 := entity.PoolToken{

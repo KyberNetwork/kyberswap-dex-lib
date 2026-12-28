@@ -7,6 +7,7 @@ import (
 	"github.com/KyberNetwork/int256"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
@@ -212,4 +213,11 @@ func transformTickRespToTick(tickResp TickResp) (v3Entities.Tick, error) {
 		LiquidityGross: liquidityGross,
 		LiquidityNet:   liquidityNet,
 	}, nil
+}
+
+// mintBurnEvent is the pool's Mint or Burn: Sender is Mint's only, PluginFee the v1.2 Burn's.
+type mintBurnEvent struct {
+	Sender, Owner                     common.Address
+	BottomTick, TopTick               int32
+	LiquidityAmount, Amount0, Amount1 uint256.Int
 }

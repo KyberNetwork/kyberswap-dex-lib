@@ -5,18 +5,23 @@ import (
 	"errors"
 	"time"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/algebra/integral/abis"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
 var _ = poolfactory.RegisterFactoryC(DexType, NewPoolFactory)
+
+// poolCreatedEvent is the factory's Pool or CustomPool; only the latter has a Deployer.
+type poolCreatedEvent struct {
+	Deployer, Token0, Token1, Pool common.Address
+}
 
 type PoolFactory struct {
 	config              *Config
@@ -40,17 +45,17 @@ func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error
 
 	switch event.Topics[0] {
 	case factoryABI.Events["Pool"].ID:
-		pool, err := factoryFilterer.ParsePool(event)
-		if err != nil {
+		var pool poolCreatedEvent
+		if err := ethrpcabi.UnpackLog(&factoryABI, &pool, "Pool", &event); err != nil {
 			return nil, err
 		}
-		return f.newPool(pool, event.BlockNumber)
+		return f.newPool(&pool, event.BlockNumber)
 	case factoryABI.Events["CustomPool"].ID:
-		customPool, err := factoryFilterer.ParseCustomPool(event)
-		if err != nil {
+		var customPool poolCreatedEvent
+		if err := ethrpcabi.UnpackLog(&factoryABI, &customPool, "CustomPool", &event); err != nil {
 			return nil, err
 		}
-		return f.newCustomPool(customPool, event.BlockNumber)
+		return f.newCustomPool(&customPool, event.BlockNumber)
 	default:
 		return nil, errors.New("event is not supported")
 	}
@@ -74,7 +79,7 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return ok
 }
 
-func (f *PoolFactory) newPool(p *abis.FactoryPool, blockNbr uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *poolCreatedEvent, blockNbr uint64) (*entity.Pool, error) {
 	poolAddress := hexutil.Encode(p.Pool[:])
 
 	token0 := entity.PoolToken{
@@ -108,7 +113,7 @@ func (f *PoolFactory) newPool(p *abis.FactoryPool, blockNbr uint64) (*entity.Poo
 	}, nil
 }
 
-func (f *PoolFactory) newCustomPool(p *abis.FactoryCustomPool, blockNbr uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newCustomPool(p *poolCreatedEvent, blockNbr uint64) (*entity.Pool, error) {
 	poolAddress := hexutil.Encode(p.Pool[:])
 
 	token0 := entity.PoolToken{
