@@ -1,6 +1,9 @@
 package liquiditybookv20
 
-import "github.com/holiman/uint256"
+import (
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
+)
 
 type Metadata struct {
 	Offset int `json:"offset"`
@@ -89,4 +92,33 @@ type binSubgraphResp struct {
 
 type tokenSubgraphResp struct {
 	Decimals string `json:"decimals"`
+}
+
+// events
+
+type lbPairCreated struct {
+	TokenX, TokenY common.Address
+	BinStep        uint256.Int
+	LBPair         common.Address
+	Pid            uint256.Int
+}
+
+type swapEvent struct {
+	Sender, Recipient           common.Address
+	Id                          uint256.Int
+	SwapForY                    bool
+	AmountIn, AmountOut         uint256.Int
+	VolatilityAccumulated, Fees uint256.Int
+}
+
+// binEvent is DepositedToBin or WithdrawnFromBin.
+type binEvent struct {
+	Sender, Recipient common.Address
+	Id                uint256.Int
+	AmountX, AmountY  uint256.Int
+}
+
+type transferBatchEvent struct {
+	Sender, From, To common.Address
+	Ids, Amounts     []uint256.Int
 }

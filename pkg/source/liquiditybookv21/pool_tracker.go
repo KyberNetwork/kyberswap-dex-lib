@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -738,23 +739,26 @@ func (t *PoolTracker) binIDsFromLogs(l zerolog.Logger, logs []ethtypes.Log) ([]u
 
 		switch event.Topics[0] {
 		case pairABI.Events["Swap"].ID:
-			swap, err := pairFilterer.ParseSwap(event)
+			var swap swapEvent
+			err := ethabi.UnpackLog(&pairABI, &swap, "Swap", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse Swap event")
 				return nil, err
 			}
-			binSet[swap.Id.Uint64()] = struct{}{}
+			binSet[uint64(*swap.Id)] = struct{}{}
 
 		case pairABI.Events["Swap0"].ID:
-			swap, err := pairFilterer.ParseSwap0(event)
+			var swap swapEvent
+			err := ethabi.UnpackLog(&pairABI, &swap, "Swap0", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse Swap event")
 				return nil, err
 			}
-			binSet[swap.Id.Uint64()] = struct{}{}
+			binSet[uint64(*swap.Id)] = struct{}{}
 
 		case pairABI.Events["DepositedToBins"].ID:
-			depositedToBins, err := pairFilterer.ParseDepositedToBins(event)
+			var depositedToBins binsEvent
+			err := ethabi.UnpackLog(&pairABI, &depositedToBins, "DepositedToBins", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse DepositedToBins event")
 				return nil, err
@@ -764,7 +768,8 @@ func (t *PoolTracker) binIDsFromLogs(l zerolog.Logger, logs []ethtypes.Log) ([]u
 			}
 
 		case pairABI.Events["DepositedToBins0"].ID:
-			depositedToBins, err := pairFilterer.ParseDepositedToBins0(event)
+			var depositedToBins binsEvent
+			err := ethabi.UnpackLog(&pairABI, &depositedToBins, "DepositedToBins0", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse DepositedToBins event")
 				return nil, err
@@ -774,7 +779,8 @@ func (t *PoolTracker) binIDsFromLogs(l zerolog.Logger, logs []ethtypes.Log) ([]u
 			}
 
 		case pairABI.Events["WithdrawnFromBins"].ID:
-			withdrawnFromBins, err := pairFilterer.ParseWithdrawnFromBins(event)
+			var withdrawnFromBins binsEvent
+			err := ethabi.UnpackLog(&pairABI, &withdrawnFromBins, "WithdrawnFromBins", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse WithdrawnFromBins event")
 				return nil, err
@@ -784,7 +790,8 @@ func (t *PoolTracker) binIDsFromLogs(l zerolog.Logger, logs []ethtypes.Log) ([]u
 			}
 
 		case pairABI.Events["WithdrawnFromBins0"].ID:
-			withdrawnFromBins, err := pairFilterer.ParseWithdrawnFromBins0(event)
+			var withdrawnFromBins binsEvent
+			err := ethabi.UnpackLog(&pairABI, &withdrawnFromBins, "WithdrawnFromBins0", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse WithdrawnFromBins event")
 				return nil, err
@@ -794,23 +801,26 @@ func (t *PoolTracker) binIDsFromLogs(l zerolog.Logger, logs []ethtypes.Log) ([]u
 			}
 
 		case pairABI.Events["FlashLoan"].ID:
-			flashLoan, err := pairFilterer.ParseFlashLoan(event)
+			var flashLoan flashLoanEvent
+			err := ethabi.UnpackLog(&pairABI, &flashLoan, "FlashLoan", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse FlashLoan event")
 				return nil, err
 			}
-			binSet[flashLoan.ActiveId.Uint64()] = struct{}{}
+			binSet[uint64(*flashLoan.ActiveId)] = struct{}{}
 
 		case pairABI.Events["FlashLoan0"].ID:
-			flashLoan, err := pairFilterer.ParseFlashLoan0(event)
+			var flashLoan flashLoanEvent
+			err := ethabi.UnpackLog(&pairABI, &flashLoan, "FlashLoan0", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse FlashLoan event")
 				return nil, err
 			}
-			binSet[flashLoan.ActiveId.Uint64()] = struct{}{}
+			binSet[uint64(*flashLoan.ActiveId)] = struct{}{}
 
 		case pairABI.Events["TransferBatch"].ID:
-			transferBatch, err := pairFilterer.ParseTransferBatch(event)
+			var transferBatch transferBatchEvent
+			err := ethabi.UnpackLog(&pairABI, &transferBatch, "TransferBatch", &event)
 			if err != nil {
 				l.Err(err).Msg("failed to parse TransferBatch event")
 				return nil, err

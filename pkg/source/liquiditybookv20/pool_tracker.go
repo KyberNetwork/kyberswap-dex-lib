@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -770,7 +771,8 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 
 		switch event.Topics[0] {
 		case pairABI.Events["Swap"].ID:
-			swap, err := pairFilterer.ParseSwap(event)
+			var swap swapEvent
+			err := ethabi.UnpackLog(&pairABI, &swap, "Swap", &event)
 			if err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
@@ -780,7 +782,8 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 			binSet[swap.Id.Uint64()] = struct{}{}
 
 		case pairABI.Events["DepositedToBin"].ID:
-			depositedToBin, err := pairFilterer.ParseDepositedToBin(event)
+			var depositedToBin binEvent
+			err := ethabi.UnpackLog(&pairABI, &depositedToBin, "DepositedToBin", &event)
 			if err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
@@ -790,7 +793,8 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 			binSet[depositedToBin.Id.Uint64()] = struct{}{}
 
 		case pairABI.Events["WithdrawnFromBin"].ID:
-			withdrawnFromBin, err := pairFilterer.ParseWithdrawnFromBin(event)
+			var withdrawnFromBin binEvent
+			err := ethabi.UnpackLog(&pairABI, &withdrawnFromBin, "WithdrawnFromBin", &event)
 			if err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
@@ -800,7 +804,8 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 			binSet[withdrawnFromBin.Id.Uint64()] = struct{}{}
 
 		case pairABI.Events["TransferBatch"].ID:
-			transferBatch, err := pairFilterer.ParseTransferBatch(event)
+			var transferBatch transferBatchEvent
+			err := ethabi.UnpackLog(&pairABI, &transferBatch, "TransferBatch", &event)
 			if err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
