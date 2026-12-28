@@ -45,7 +45,10 @@ var (
 		`{"name":"collIdx","type":"uint8"},{"name":"debtIdx","type":"uint8"},{"name":"kind","type":"uint8"},` +
 		`{"name":"flags","type":"uint8"},{"name":"capabilities","type":"uint32"},` +
 		`{"name":"badDebtMarker","type":"uint8"},{"name":"debtCap","type":"uint128"},` +
-		`{"name":"pinLtvWad","type":"uint64"}]}]`))
+		`{"name":"pinLtvWad","type":"uint64"}]},` +
+		`{"type":"function","name":"swapSteps","stateMutability":"view","inputs":[{"name":"tokenIn","type":"address"},` +
+		`{"name":"tokenOut","type":"address"},{"name":"amountIn","type":"uint256"}],` +
+		`"outputs":[{"name":"","type":"uint256"}]}]`))
 )
 
 func mustABI(j []byte) abi.ABI {

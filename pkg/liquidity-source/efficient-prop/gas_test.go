@@ -50,3 +50,101 @@ func TestTheChargesAndTheLimitHoldEveryFillMeasured(t *testing.T) {
 	assert.GreaterOrEqual(t, gasOwnRoute, least[gasOwnRoute]*98/100, "far under the least fill of them by the pool's swap")
 	assert.GreaterOrEqual(t, gasRoute, least[gasRoute]*98/100, "far under the least fill through any other lender")
 }
+
+const (
+	venusLoanAdjustment  int64 = 62_000
+	venusRepayAdjustment int64 = 65_105
+	venusCrossAdjustment int64 = 105_198
+	txIntrinsicEst       int64 = 23_500 // 21,000 base tx + ~2,500 calldata
+)
+
+// The charge uses the net leg cost. The limit covers the full call before refunds.
+var venusTwoStepMeasured = []struct {
+	name                   string
+	charge, least, dearest int64
+}{
+	{"BNB Chain, Venus two-step crossing, USDT loan to USDC borrow", gasVenus2Step, 2_655_913 - venusCrossAdjustment - txIntrinsicEst, 3_278_368},
+	{"BNB Chain, Venus two-step crossing, USDC loan to USDT borrow", gasVenus2Step, 2_582_312 - venusCrossAdjustment - txIntrinsicEst, 3_191_210},
+	{"BNB Chain, Venus two-step crossing, real state", gasVenus2Step, 2_564_168 - venusCrossAdjustment - txIntrinsicEst, 3_009_000},
+}
+
+func TestVenusTwoStepChargesAndLimitHoldMeasured(t *testing.T) {
+	var minLeast int64
+	for _, m := range venusTwoStepMeasured {
+		assert.LessOrEqual(t, m.charge, m.least, "%s: charge above measured receipt gas", m.name)
+		assert.GreaterOrEqual(t, gasLimitVenus2Step, m.dearest, "%s: limit under measured passing limit", m.name)
+		if minLeast == 0 || m.least < minLeast {
+			minLeast = m.least
+		}
+	}
+	assert.GreaterOrEqual(t, gasVenus2Step, minLeast*98/100, "far under the least measured two-step Venus crossing")
+	assert.GreaterOrEqual(t, gasLimitVenus2Step, int64(3_835_000), "covers stale Venus price source fallback limit")
+	assert.Equal(t, int64(4_000_000), gasLimitVenus2Step, "measured upper gas limit for two-step Venus execution")
+}
+
+// Net one-step costs and passing call limits. The Venus partial repayment
+// shares the collateral release bound.
+var oneStepMeasured = []struct {
+	name                   string
+	charge, least, dearest int64
+}{
+	{"Morpho Blue, op 1 partial repay", gasMorpho1StepRepayPartial, 518_596 - txIntrinsicEst, 593_895},
+	{"Morpho Blue, op 2 full repay and free", gasMorpho1StepRepayFull, 544_577 - txIntrinsicEst, 611_327},
+	{"Morpho Blue, op 3 free zero-debt pledge", gasMorpho1StepFreePledge, 443_192, 455_592},
+	{"Morpho Blue, op 4 first loan", gasMorpho1StepBorrowFirst, 587_193 - txIntrinsicEst, 657_812},
+	{"Morpho Blue, op 5 further loan", gasMorpho1StepBorrowOwing, 598_001 - txIntrinsicEst, 669_433},
+	{"Venus, op 1 partial repay (bounded under op 3)", gasVenus1StepRepayPartial, 1_355_579 - venusRepayAdjustment, 2_315_263},
+	{"Venus, op 2 full repay and free", gasVenus1StepRepayFull, 1_384_647 - venusRepayAdjustment, 2_315_263},
+	{"Venus, op 3 free zero-debt pledge", gasVenus1StepFreePledge, 1_355_579 - venusRepayAdjustment, 2_315_263},
+}
+
+func TestOneStepChargesAndLimitHoldMeasured(t *testing.T) {
+	for _, m := range oneStepMeasured {
+		assert.LessOrEqual(t, m.charge, m.least, "%s: charge above measured bound", m.name)
+		assert.GreaterOrEqual(t, m.charge, m.least*98/100, "%s: far under measured bound", m.name)
+		assert.GreaterOrEqual(t, gasLimitRoute, m.dearest, "%s: 1-step limit under dearest fill", m.name)
+	}
+}
+
+// Both Venus loans use the same BNB Chain receipt. The adjusted figures
+// are estimates, with a 5% tolerance on either side.
+func TestVenusLoanChargesAndLimit(t *testing.T) {
+	const furtherLoanAdjustment int64 = 225_706
+	for _, m := range []struct {
+		name                        string
+		charge, receipt, adjustment int64
+	}{
+		{"Venus, op 4 first loan", gasVenus1StepBorrowFirst, 1_765_284, venusLoanAdjustment},
+		{"Venus, op 5 further loan", gasVenus1StepBorrowOwing, 1_765_284, venusLoanAdjustment + furtherLoanAdjustment},
+	} {
+		estimate := m.receipt - m.adjustment
+		assert.LessOrEqual(t, m.charge, m.receipt, "%s", m.name)
+		assert.GreaterOrEqual(t, m.charge*100, estimate*95, "%s", m.name)
+		assert.LessOrEqual(t, m.charge*100, estimate*105, "%s", m.name)
+	}
+	assert.GreaterOrEqual(t, gasLimitRoute, int64(2_315_263))
+}
+
+// Charge against the least net fill for each ordered pair. The crossing includes
+// the price reads in each direction. Passing limits cover the whole transaction.
+func TestMorphoTwoStepChargesAndLimitHoldMeasured(t *testing.T) {
+	const morpho = lenderMorphoBlue
+	for _, m := range []struct {
+		first, second     uint8
+		leastNet, dearest int64
+	}{
+		{stepOpRepayFullAndFree, stepOpBorrowFirst,
+			min(788_128+28_000, 811_975+20_000) - txIntrinsicEst,
+			max(886_601+28_000, 911_296+20_000)},
+		{stepOpBorrowFirst, stepOpBorrowFirst, 946_667 - txIntrinsicEst, 1_061_644},
+		{stepOpBorrowOwing, stepOpBorrowOwing, 944_832 - txIntrinsicEst, 1_059_465},
+		{stepOpRepayFullAndFree, stepOpRepayFullAndFree, 704_592 - txIntrinsicEst, 797_265},
+	} {
+		key := step2Key{m.first, morpho, m.second, morpho}
+		charge := defaultStepGasTable.step2Gas[key]
+		assert.LessOrEqual(t, charge, m.leastNet, "%d then %d: charge above net gas", m.first, m.second)
+		assert.GreaterOrEqual(t, charge*100, m.leastNet*98, "%d then %d: far under net gas", m.first, m.second)
+		assert.GreaterOrEqual(t, gasLimitMorpho2Step, m.dearest, "%d then %d: limit under passing limit", m.first, m.second)
+	}
+	assert.Equal(t, gasLimitRoute, gasLimitMorpho2Step)
+}

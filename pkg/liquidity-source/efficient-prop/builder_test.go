@@ -38,7 +38,7 @@ type stateServer struct {
 
 func newStateServer(t *testing.T) *stateServer {
 	s := &stateServer{m: map[string]any{}}
-	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.Server = newTestRPCServer(t, "state", func(w http.ResponseWriter, r *http.Request) {
 		var msg struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -60,9 +60,26 @@ func newStateServer(t *testing.T) *stateServer {
 		reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": s.m}
 		_ = json.NewEncoder(w).Encode(reply)
 		s.mu.Unlock()
-	}))
-	t.Cleanup(s.Close)
+	})
 	return s
+}
+
+// Dispatch through the new server's mux as if the node's port had been reused.
+func TestStateServerIsolatesRPCRequests(t *testing.T) {
+	node := newTestRPCServer(t, "node", http.NotFound)
+	old, current := newStateServer(t), newStateServer(t)
+	post := func(url, body string) int {
+		req := httptest.NewRequest(http.MethodPost, url, bytes.NewBufferString(body))
+		rec := httptest.NewRecorder()
+		current.Config.Handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	const state = `{"jsonrpc":"2.0","id":1,"method":"titan_getPammStateOverrides"}`
+	assert.Equal(t, http.StatusNotFound, post(node.URL, `[{"jsonrpc":"2.0","id":2,"method":"eth_call"}]`))
+	assert.Equal(t, http.StatusNotFound, post(old.URL, state))
+	assert.Zero(t, current.hits.Load())
+	assert.Equal(t, http.StatusOK, post(current.URL, state))
+	assert.Equal(t, int64(1), current.hits.Load())
 }
 
 // set makes the map's target block number at slot's second, with an entry per desk contract holding pair slot 0's

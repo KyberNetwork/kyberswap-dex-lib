@@ -84,6 +84,13 @@ type Credit struct {
 	Gas [2][2]int64 `json:"gas"`
 	// Limit is, per direction, a gas limit a route fill fits, 0 or nil where none is stated.
 	Limit *[2]int64 `json:"limit,omitempty"`
+	// StepGas is, per direction, each ladder point's execution gas from the pool's step inspector (swapSteps).
+	// Nil on pools without swapSteps. These retain the two-class Gas layout.
+	StepGas *[2][]int64 `json:"stepGas,omitempty"`
+	// StepGaps, when set, lists interior ladder indices k (0 < k < len(Ladders[dir])) whose span (k-1, k)
+	// must not be interpolated even when StepGas[dir][k] == StepGas[dir][k-1] (e.g., across a tier
+	// transition sharing a gas figure or an unstable window boundary point skipped between them).
+	StepGaps *[2][]int `json:"stepGaps,omitempty"`
 }
 
 // validAt reports whether route finding quotes the state at unix millisecond now. On a front read through /state

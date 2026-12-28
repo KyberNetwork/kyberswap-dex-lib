@@ -137,6 +137,90 @@ func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Poin
 	return run, from
 }
 
+// collectStepRun is collectClassedRun extended with per-size execution tiers, gas classes, and
+// window step-flip markers from swapSteps.
+// Tiers must be non-decreasing (0: custody, 1: own-coins swap, 2: separately
+// priced own-coins swap after a lender read, 3: one step, 4: two steps).
+// A routed point whose step plan/count/gas shifted across the window (flipped[i] == true, while staying
+// validly fillable in every sampled block) is skipped without terminating the ladder, and marks a step gap
+// across it so valid rungs below and above both survive with no chord across the boundary.
+// Any genuine refusal, revert, unfillable, or invalid step (!pass && !flipped[i]) once routed ends the run.
+// At a tier, charge or window boundary, resume when the output catches up.
+// Keep the gap even if the next accepted size has the previous charge.
+func collectStepRun(sizes, outputs []*big.Int, ok, routed, flipped []bool, tiers []uint8, gas []int64) (
+	run []Point, from int, stepGas []int64, runTiers []uint8, stepGaps []int,
+) {
+	from = -1
+	ended := false // current tier ended (waiting for a higher tier)
+	gapPending := false
+	var curTier uint8
+	var lastGas int64
+	for i, size := range sizes {
+		pass := i < len(ok) && ok[i] && i < len(outputs) && outputs[i] != nil && outputs[i].Sign() > 0 &&
+			outputs[i].BitLen() <= maxPointBits && size.Sign() > 0 && size.BitLen() <= maxPointBits &&
+			i < len(gas) && gas[i] > 0
+		r := i < len(routed) && routed[i]
+		if !pass && r && i < len(flipped) && flipped[i] {
+			if len(run) > 0 {
+				gapPending = true
+			}
+			continue
+		}
+		var tier uint8
+		if i < len(tiers) {
+			tier = tiers[i]
+		}
+		if from >= 0 && (!pass || !r) {
+			break
+		}
+		if !pass {
+			ended = len(run) > 0
+			continue
+		}
+		if len(run) > 0 && tier < curTier {
+			break
+		}
+		if ended && tier <= curTier {
+			continue
+		}
+		x, y := uint256.MustFromBig(size), uint256.MustFromBig(outputs[i])
+		if len(run) > 0 {
+			last := run[len(run)-1]
+			if !x.Gt(last[0]) {
+				break
+			}
+			if y.Lt(last[1]) {
+				if tier == curTier && gas[i] == lastGas && !gapPending {
+					break
+				}
+				gapPending = true
+				ended = tier > curTier
+				continue
+			}
+		}
+		if r && from < 0 {
+			from = len(run)
+		}
+		if len(run) > 0 && len(run) != from && (gapPending || tier != curTier) && gas[i] == lastGas {
+			stepGaps = append(stepGaps, len(run))
+		}
+		ended = false
+		gapPending = false
+		curTier = tier
+		lastGas = gas[i]
+		run = append(run, Point{x, y})
+		stepGas = append(stepGas, gas[i])
+		runTiers = append(runTiers, tier)
+		if len(run) == maxLadderPoints {
+			break
+		}
+	}
+	if from < 0 {
+		from = len(run)
+	}
+	return run, from, stepGas, runTiers, stepGaps
+}
+
 // maxLenders is how many of its pool's lenders a head read asks: a pool of more is read as one whose lenders are not
 // known.
 const maxLenders = 8
@@ -145,9 +229,10 @@ const maxLenders = 8
 // 1), in bad debt (bit 6). It may where they are lenderOpen, live alone. lenderLends is set where it gives new loans
 // (bit 2); where it is not set a route may still repay it.
 const (
-	lenderShut  uint8 = 1<<0 | 1<<1 | 1<<6
-	lenderOpen  uint8 = 1 << 0
-	lenderLends uint8 = 1 << 2
+	lenderFenced uint8 = 1 << 1
+	lenderShut   uint8 = 1<<0 | lenderFenced | 1<<6
+	lenderOpen   uint8 = 1 << 0
+	lenderLends  uint8 = 1 << 2
 )
 
 // lenderVenus and lenderMoolah are the pool's numbers (venueInfo's kind) for a lender of a cToken market (Venus) and
@@ -168,37 +253,85 @@ const (
 // loan-to-value room, then refuses a stretch of sizes between two it fills; and where that is not known: an answer
 // missing or not its layout to the byte, or more lenders than maxLenders.
 func routable(views [][]byte, base, quote uint8) (gas int64) {
+	gas, _ = routableLenders(views, base, quote, nil, 0)
+	return gas
+}
+
+// Loans and repayments use live, unfenced lenders without bad debt.
+// A pair with two lenders offering new loans needs bit 254 in this direction.
+// Keep the original slot numbers. A step can use a known lender even when a
+// different slot is unreadable. Flat routes need the complete list.
+func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int) (gas int64, kinds []uint8) {
+	if steps != nil {
+		steps.venues[dir] = [maxLenders]stepVenue{}
+		steps.incomplete[dir] = true
+	}
 	if len(views) == 0 {
-		return 0
+		return 0, nil
 	}
 	count, ok := exactly(&poolABI, "venueCount", views[0])
-	if !ok || count[0].(*big.Int).Cmp(big.NewInt(int64(len(views)-1))) > 0 {
-		return 0
+	if !ok || count[0].(*big.Int).Cmp(big.NewInt(maxLenders)) > 0 {
+		return 0, nil
 	}
-	lends := map[uint8]bool{}
-	for _, view := range views[1 : 1+count[0].(*big.Int).Int64()] {
-		lender, ok := exactly(&poolABI, "venueInfo", view)
-		if !ok {
-			return 0
+	var venues [maxLenders]stepVenue
+	var pair [maxLenders]uint8
+	var lending [256]uint8
+	incomplete := false
+	for id := range int(count[0].(*big.Int).Int64()) {
+		if id+1 >= len(views) {
+			incomplete = true
+			break
 		}
-		coll, debt, kind, flags := lender[2].(uint8), lender[3].(uint8), lender[4].(uint8), lender[5].(uint8)
-		if (coll != base || debt != quote) && (coll != quote || debt != base) || flags&lenderShut != lenderOpen {
+		lender, ok := exactly(&poolABI, "venueInfo", views[id+1])
+		if !ok {
+			incomplete = true
 			continue
 		}
-		pairID, giving := lender[1].(uint8), flags&lenderLends != 0
-		if kind == lenderMoolah || giving && lends[pairID] {
-			return 0
+		coll, debt, kind, flags := lender[2].(uint8), lender[3].(uint8), lender[4].(uint8), lender[5].(uint8)
+		if flags&lenderShut != lenderOpen ||
+			((coll != base || debt != quote) && (coll != quote || debt != base)) {
+			continue
 		}
-		lends[pairID] = lends[pairID] || giving
+		if kind == lenderMoolah {
+			incomplete = true
+			continue
+		}
+		venues[id] = stepVenue{kind: kind, open: true}
+		pair[id] = lender[1].(uint8)
+		if flags&lenderLends != 0 {
+			lending[pair[id]]++
+		}
+	}
+	kinds = []uint8{}
+	for id, venue := range venues {
+		if !venue.open {
+			continue
+		}
+		if lending[pair[id]] > 1 && (steps == nil || !steps.caps.multiLenderPair[dir]) {
+			incomplete = true
+			continue
+		}
+		if steps != nil {
+			steps.venues[dir][id] = venue
+		}
+		if !slices.Contains(kinds, venue.kind) {
+			kinds = append(kinds, venue.kind)
+		}
 		charge := gasRoute
-		if kind == lenderVenus {
+		if venue.kind == lenderVenus {
 			charge = gasVenus
 		}
 		if gas == 0 || charge < gas {
 			gas = charge
 		}
 	}
-	return gas
+	if steps != nil {
+		steps.incomplete[dir] = incomplete
+	}
+	if incomplete && (steps == nil || gas == 0) {
+		return 0, nil
+	}
+	return gas, kinds
 }
 
 // endSizes are the sizes a credit listing's side is asked beside its grid, from its last ladder (run, split at from,
@@ -211,11 +344,15 @@ func routable(views [][]byte, base, quote uint8) (gas int64) {
 // And for a side that ends where its lender does, one is the ladder's top, which the grid does not ask where the pool
 // holds none of the token, one an eighth under it, for an end a fill has brought nearer, and two are short steps past
 // it.
-func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
+func endSizes(run []Point, from int, balance *big.Int, step1BoundIn *big.Int) []*big.Int {
+	var sizes []*big.Int
+	if edge := stepEdgeSizes(step1BoundIn); len(edge) > 0 {
+		sizes = append(sizes, edge...)
+	}
 	if len(run) == 0 || from < 0 || from > len(run) || slices.ContainsFunc(run, func(p Point) bool {
 		return p[0] == nil || p[1] == nil || p[0].IsZero() || p[1].IsZero()
 	}) {
-		return nil
+		return sizes
 	}
 	under := func(x *big.Int) *big.Int { return new(big.Int).Sub(x, new(big.Int).Rsh(x, 8)) }
 	over := func(x *big.Int) *big.Int { return new(big.Int).Add(x, new(big.Int).Rsh(x, 8)) }
@@ -224,8 +361,8 @@ func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
 		return x.Quo(x, p[1].ToBig())
 	}
 	top := run[len(run)-1][0].ToBig()
-	sizes := []*big.Int{new(big.Int).Sub(top, new(big.Int).Rsh(top, 3)), top,
-		new(big.Int).Add(top, new(big.Int).Rsh(top, 4)), new(big.Int).Add(top, new(big.Int).Rsh(top, 2))}
+	sizes = append(sizes, new(big.Int).Sub(top, new(big.Int).Rsh(top, 3)), top,
+		new(big.Int).Add(top, new(big.Int).Rsh(top, 4)), new(big.Int).Add(top, new(big.Int).Rsh(top, 2)))
 	if from == 0 {
 		return sizes
 	}

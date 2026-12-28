@@ -290,9 +290,49 @@ Two execution routes are supported, selected per listing at refresh time:
 
 Quotes come from the door's `quote`, which answers the gross output the front's fill pays.
 
-**Gas.** A quote carries one of four fixed figures, by what pays the fill. Each figure is set under the least first
-fill in a fresh block measured of its class, so a slightly cheaper build of the front or the pool needs no change here.
-A fill can cost more:
+**Gas by size.** On a credit listing the tracker calls `swapSteps(tokenIn, tokenOut, 0)` in both
+directions. Each reply with bit 255 set supplies its direction's step ceiling, crossing flag
+(bit 253) and multiple-lender flag (bit 254). A size must match its own direction's reply.
+A missing or invalid reply leaves direct custody available in that direction. The simulator uses the same charge for exact input and exact
+output at that size. It leaves a gap between samples with different charges.
+
+A direct fill from the pool costs 112,000 gas. A fill from its own tokens through its swap costs
+230,000. For a single lender step the charge depends on the operation.
+
+| Operation | Morpho Blue | Venus |
+|---|---:|---:|
+| Repay part of a loan | 490,000 | 1,265,000 |
+| Repay in full and release collateral | 515,000 | 1,300,000 |
+| Release collateral with no debt | 440,000 | 1,265,000 |
+| Take a first loan | 555,000 | 1,700,000 |
+| Add to a loan | 565,000 | 1,500,000 |
+
+Other eligible one-step lenders retain the flat charge. Two Morpho Blue steps are charged in execution order.
+
+| First step | Second step | Net gas |
+|---|---|---:|
+| Repay in full | Repay in part | 665,000 |
+| Repay in full | Repay in full | 670,000 |
+| Repay in full | Release collateral | 630,000 |
+| Release collateral | Release collateral | 605,000 |
+| First loan | First loan | 910,000 |
+| Add to a loan | Add to a loan | 910,000 |
+| First loan | Add to a loan | 935,000 |
+| Add to a loan | First loan | 890,000 |
+| Repay in full | First loan | 780,000 |
+| Release collateral | First loan | 795,000 |
+| Release collateral | Add to a loan | 805,000 |
+| Repay in full | Add to a loan | 735,000 |
+
+A full repayment followed by a first loan on Venus costs 2,430,000. Other eligible two-step
+combinations without a row use that same upper charge. For Morpho Blue these include a release
+followed by a repayment and a partial repayment followed by another step. The tracker sets `SwapInfo.GasLimit`
+separately for each direction, including sizes filled from the pool. It uses 3,500,000 for up
+to one step or two Morpho Blue steps and 4,000,000 where another two-step combination is reachable or two steps are possible and
+the lender list is unreadable. An unreadable header uses the two-step ceiling for the limit.
+
+**Flat gas.** If both zero-input calls revert, the tracker skips per-size step reads and retains
+the two-class ladder. The following figures apply to those pools.
 
 | What pays the fill | Charged | Least measured | Up to |
 |---|---|---|---|
@@ -342,7 +382,7 @@ the rest is tokens it does not spend, and it borrows.
 - **Gas limits.** Set no limit from these figures: each call forwards at most 63/64 of the gas left, and a refund comes
   after the fill. The dearest fills took, before refunds, 190,498 straight from a pool's own tokens (532,931 with three
   safety hooks), 380,041 from them by way of the pool's own swap (1,228,021 where it read Venus) and 2,315,263 through a
-  lender. Every size of a listing with a credit mode carries a limit, `SwapInfo.GasLimit`, of 3,500,000, that route and
+  lender. Every size of a flat-gas credit listing carries a limit, `SwapInfo.GasLimit`, of 3,500,000, that route and
   half of it: a size quoted inside the custody too, since the front classes a fill as it lands, and sends it through the
   route where another fill has taken the custody since. The limit was measured on Morpho Blue and Venus, on pools with
   one lender a direction.
@@ -408,15 +448,16 @@ A listing with a credit mode fills inside its pool's custody where that fills it
 pool's credit route, which may borrow the token it pays out. The door's `quote` answers what either fill pays and the
 adapter fills both; the gas differs several times over, so each size is charged by how it fills (Execution and gas).
 
-- **The lenders** are the pool's own answer in each refresh's head read: `venueCount()`, then `venueInfo` of up to 8. Those
-  whose collateral and debt are the pair's two tokens count, where they are live, not fenced and not in bad debt (bits 0,
-  1 and 6 of their flags), since a route draws on no other. A new pool, or a lender of any kind, needs no entry.
-- **Quoted inside the custody alone**, its routed sizes left out: a listing whose pool has no such lender, or one that
-  is Moolah's (kind 3, Lista), which gives no loan under a least size, so a route that borrows less reverts after a good
-  quote; one with two such lenders on one of the pool's pair ids that both give new loans (bit 2 of their flags), as the
-  front refuses a stretch of sizes where it changes from one to the other; and one whose lenders are not known, being
-  more than 8, or an answer not its layout to the byte. An operator who keeps the second lender's lend switch off until
-  it is needed keeps the credit route quoted.
+- The tracker reads `venueCount()` and up to eight `venueInfo` entries. It matches the pair in either
+  direction. Loans and repayments count only live, unfenced lenders without bad debt. Only their
+  kinds enter the gas limit.
+- A loan size needs a readable count of at most eight and an eligible lender at each original
+  venue ID named by the plan. An unreadable slot or a Moolah lender (kind 3) rules out sizes
+  that name it. Two lenders offering new loans on the same pair ID require bit 254 in the
+  direction using that pair. Flat routes need the complete list and no such duplicates.
+  Direct custody remains available.
+- When `swapSteps` reports a two-step boundary the tracker samples 1/256 below and above it.
+  It skips a size that changes class across the quote window and keeps the gap between classes.
 - **Credit mode 3** also routes what the custody holds, at a fraction of a route's gas, and is not quoted.
 
 How a size is classed and quoted:

@@ -56,15 +56,45 @@ type curve struct {
 	chord []bool
 	// from is the index of the first point charged as a route through a lender (Credit.From); m where none is
 	from int
+	// stepGas, when non-empty, is each point's execution gas from Credit.StepGas (len == m).
+	// A transition where stepGas[k] != stepGas[k-1] is a step boundary across which no chord is interpolated.
+	stepGas []int64
+	// stepGap, when non-empty, marks interior indices k (len == m) where span (k-1, k) is an unquoted step gap
+	// even when stepGas[k] == stepGas[k-1].
+	stepGap []bool
 }
 
 // newCurve is the curve of points, from as Credit.From has it (len(points) on a listing with no credit mode).
 func newCurve(points []Point, from int) (curve, error) {
+	return newStepCurve(points, from, nil, nil)
+}
+
+// newStepCurve is newCurve with optional per-point execution gas (Credit.StepGas) and explicit interior step gaps
+// (Credit.StepGaps).
+func newStepCurve(points []Point, from int, stepGas []int64, stepGaps []int) (curve, error) {
 	m := len(points)
-	if m > maxLadderPoints || from < 0 || from > m {
+	if m > maxLadderPoints || from < 0 || from > m || (len(stepGas) != 0 && len(stepGas) != m) {
 		return curve{}, ErrInvalidState
 	}
 	c := curve{x: make([]uint256.Int, m), y: make([]uint256.Int, m), chord: make([]bool, m), from: from}
+	if len(stepGas) > 0 {
+		c.stepGas = make([]int64, m)
+		for k, g := range stepGas {
+			if g <= 0 {
+				return curve{}, ErrInvalidState
+			}
+			c.stepGas[k] = g
+		}
+	}
+	if len(stepGaps) > 0 {
+		c.stepGap = make([]bool, m)
+		for _, k := range stepGaps {
+			if k <= 0 || k >= m {
+				return curve{}, ErrInvalidState
+			}
+			c.stepGap[k] = true
+		}
+	}
 	for k, p := range points {
 		if p[0] == nil || p[1] == nil || p[0].IsZero() || p[1].IsZero() ||
 			p[0].BitLen() > maxPointBits || p[1].BitLen() > maxPointBits {
@@ -130,7 +160,7 @@ func (c *curve) quote(amount, out *uint256.Int) error {
 	if k == 0 {
 		return ErrBelowFirstPoint
 	}
-	if k == c.from {
+	if c.isStepGap(k) {
 		return ErrCreditStep
 	}
 	x0, y0 := &c.x[k-1], &c.y[k-1]
@@ -156,4 +186,39 @@ func (c *curve) quote(amount, out *uint256.Int) error {
 // routes is whether a fill of amount, one quote answers, is a routed one: at or past the first routed point.
 func (c *curve) routes(amount *uint256.Int) bool {
 	return c.from < len(c.x) && !amount.Lt(&c.x[c.from])
+}
+
+// isStepGap reports whether span (x[k-1], x[k]) crosses a credit, step-gas, or explicit step boundary.
+func (c *curve) isStepGap(k int) bool {
+	return k == c.from ||
+		(len(c.stepGas) > 0 && k > 0 && k < len(c.stepGas) && c.stepGas[k] != c.stepGas[k-1]) ||
+		(len(c.stepGap) > 0 && k > 0 && k < len(c.stepGap) && c.stepGap[k])
+}
+
+// gasAt returns the per-point step gas for an amount accepted by quote, or (0, false) if StepGas is unset.
+func (c *curve) gasAt(amount *uint256.Int) (int64, bool) {
+	if len(c.stepGas) == 0 {
+		return 0, false
+	}
+	k := sort.Search(len(c.x), func(i int) bool { return !c.x[i].Lt(amount) })
+	if k >= len(c.stepGas) {
+		return 0, false
+	}
+	return c.stepGas[k], true
+}
+
+// regimes splits [start, end] (inclusive) into contiguous sub-ranges with no interior step gaps.
+func (c *curve) regimes(start, end int) [][2]int {
+	if start > end || start < 0 || end >= len(c.x) {
+		return nil
+	}
+	var out [][2]int
+	lo := start
+	for k := start + 1; k <= end; k++ {
+		if c.isStepGap(k) {
+			out = append(out, [2]int{lo, k - 1})
+			lo = k
+		}
+	}
+	return append(out, [2]int{lo, end})
 }

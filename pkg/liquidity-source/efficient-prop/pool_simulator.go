@@ -135,6 +135,8 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		s.gas = *g
 	}
 	var from [2]int
+	var stepGas [2][]int64
+	var stepGaps [2][]int
 	for i := range 2 {
 		from[i] = len(ladders[i])
 	}
@@ -152,6 +154,33 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		}
 		s.credit, from = true, c.From
 		s.gas, s.routeGas = [2]int64{c.Gas[0][0], c.Gas[1][0]}, [2]int64{c.Gas[0][1], c.Gas[1][1]}
+		if c.StepGas != nil {
+			for i := range 2 {
+				sg := c.StepGas[i]
+				if len(sg) != 0 && len(sg) != len(c.Ladders[i]) {
+					return nil, ErrInvalidState
+				}
+				for _, g := range sg {
+					if g <= 0 {
+						return nil, ErrInvalidState
+					}
+					if c.Limit != nil && c.Limit[i] != 0 && c.Limit[i] < g {
+						return nil, ErrInvalidState
+					}
+				}
+				stepGas[i] = sg
+			}
+		}
+		if c.StepGaps != nil {
+			for i := range 2 {
+				for _, k := range c.StepGaps[i] {
+					if k <= 0 || k >= len(c.Ladders[i]) {
+						return nil, ErrInvalidState
+					}
+				}
+				stepGaps[i] = c.StepGaps[i]
+			}
+		}
 		if c.Limit != nil {
 			// a limit covers the gas it is for
 			for i := range 2 {
@@ -165,7 +194,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, ErrInvalidState
 	}
 	for i := range 2 {
-		c, err := newCurve(ladders[i], from[i])
+		c, err := newStepCurve(ladders[i], from[i], stepGas[i], stepGaps[i])
 		if err != nil {
 			return nil, err
 		}
@@ -235,7 +264,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	// The front picks the custody or the route when the fill lands: where another fill took the custody first, a size
 	// quoted inside it is routed. So each size of the listing carries the route's limit, and its own gas.
 	gas, info := s.gas[in], SwapInfo{Routed: routed, GasLimit: s.routeLimit[in]}
-	if routed {
+	if g, ok := s.curves[in].gasAt(amountIn); ok {
+		gas = g
+	} else if routed {
 		gas = s.routeGas[in]
 	}
 	return &pool.CalcAmountOutResult{

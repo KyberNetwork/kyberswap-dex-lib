@@ -42,6 +42,7 @@ func TestABISelectors(t *testing.T) {
 		{poolABI, "complianceConfig", "complianceConfig()"},
 		{poolABI, "venueCount", "venueCount()"},
 		{poolABI, "venueInfo", "venueInfo(uint8)"},
+		{poolABI, "swapSteps", "swapSteps(address,address,uint256)"},
 	} {
 		m, ok := tc.abi.Methods[tc.method]
 		require.True(t, ok, tc.sig)
