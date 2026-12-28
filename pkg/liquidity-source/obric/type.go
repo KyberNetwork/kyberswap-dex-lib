@@ -44,3 +44,7 @@ type PoolMeta struct {
 	BlockNumber uint64 `json:"blockNumber"`
 	IsXtoY      bool   `json:"isXtoY,omitempty"`
 }
+
+type poolsPreKEvent struct {
+	PreKs []uint256.Int
+}
