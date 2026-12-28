@@ -17,8 +17,8 @@ type int24 = int32
 type int56 = int64
 
 type Metadata struct {
-	LastCreatedAtTimestamp *uint256.Int `json:"lastCreatedAtTimestamp"`
-	LastPoolIds            []string     `json:"lastPoolIds"` // pools that share lastCreatedAtTimestamp
+	LastCreatedAtTimestamp uint64   `json:"lastCreatedAtTimestamp"`
+	LastPoolIds            []string `json:"lastPoolIds"` // pools that share lastCreatedAtTimestamp
 }
 
 type Token struct {
