@@ -4,6 +4,8 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -54,14 +56,15 @@ func (d *PoolFactoryDecoder) DecodePoolCreated(event types.Log) (*entity.Pool, e
 		return nil, nil
 	}
 
-	values, err := poolCreatedEvent.Inputs.NonIndexed().Unpack(event.Data)
-	if err != nil {
+	var created struct {
+		TickSpacing int32  // int24
+		Fee         uint32 // uint24
+		Pool        common.Address
+	}
+	if err := ethabi.UnpackArgs(poolCreatedEvent.Inputs, &created, event.Data); err != nil {
 		return nil, err
 	}
-	poolAddress, ok := values[2].(common.Address)
-	if !ok {
-		return nil, ErrMalformedLog
-	}
+	poolAddress := created.Pool
 
 	staticExtraBytes, err := json.Marshal(StaticExtra{PoolType: uint8(poolType.Uint64())})
 	if err != nil {
