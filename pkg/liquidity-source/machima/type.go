@@ -106,7 +106,7 @@ type PoolMeta struct {
 // re-scans from zero and the failure-retry rewind (bootstrap rewinds to the earliest pool that
 // failed) is ignored.
 type Metadata struct {
-	LastCreatedAtTimestamp *uint256.Int `json:"lastCreatedAtTimestamp"`
+	LastCreatedAtTimestamp uint64 `json:"lastCreatedAtTimestamp"`
 }
 
 // SubgraphPool matches the Machima subgraph Pool entity. Token symbol and decimals are

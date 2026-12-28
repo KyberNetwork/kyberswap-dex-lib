@@ -6,18 +6,25 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/abis"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
 var _ = poolfactory.RegisterFactoryC(DexType, NewPoolFactory)
+
+// pairCreatedEvent is the factory's PairCreated; Arg3 is the unnamed pair count.
+type pairCreatedEvent struct {
+	Token0, Token1, Pair common.Address
+	Arg3                 uint256.Int
+}
 
 type PoolFactory struct {
 	config *Config
@@ -48,20 +55,24 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return event == uniswapV2FactoryABI.Events["PairCreated"].ID
 }
 
-func (f *PoolFactory) getPairCreated(event types.Log) (*uniswapv2.UniswapV2FactoryPairCreated, error) {
+func (f *PoolFactory) getPairCreated(event types.Log) (*pairCreatedEvent, error) {
 	if len(event.Topics) == 0 || eth.IsZeroAddress(event.Address) || !strings.EqualFold(hexutil.Encode(event.Address[:]), f.config.FactoryAddress) {
 		return nil, errors.New("event is not supported")
 	}
 
 	switch event.Topics[0] {
 	case uniswapV2FactoryABI.Events["PairCreated"].ID:
-		return uniswapV2FactoryFilterer.ParsePairCreated(event)
+		var pairCreated pairCreatedEvent
+		if err := ethabi.UnpackLog(&uniswapV2FactoryABI, &pairCreated, "PairCreated", &event); err != nil {
+			return nil, err
+		}
+		return &pairCreated, nil
 	default:
 		return nil, errors.New("event is not supported")
 	}
 }
 
-func (f *PoolFactory) newPool(p *uniswapv2.UniswapV2FactoryPairCreated, blockNbr uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *pairCreatedEvent, blockNbr uint64) (*entity.Pool, error) {
 	poolAddress := hexutil.Encode(p.Pair[:])
 
 	token0 := entity.PoolToken{

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/int256"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -766,7 +766,7 @@ func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, para
 		}).Error("failed to fetch data from RPC")
 		return entity.Pool{}, 0, err
 	}
-	if rpcData.Liquidity == nil || rpcData.Slot0.Tick == nil || rpcData.Liquidity.ToBig().Cmp(snap.liquidity) != 0 ||
+	if rpcData.Liquidity == nil || rpcData.Slot0.Tick == nil || !rpcData.Liquidity.Eq(snap.liquidity) ||
 		int(*rpcData.Slot0.Tick) != snap.tick {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on liquidity or tick",
 			p.Address, snap.block)
@@ -845,8 +845,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 
 		switch event.Topics[0] {
 		case poolABI.Events["Mint"].ID:
-			mint, err := poolFilterer.ParseMint(event)
-			if err != nil {
+			var mint mintBurnEvent
+			if err := ethabi.UnpackLog(&poolABI, &mint, "Mint", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -859,12 +859,12 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   mint,
 			}).Debug("decode mint event")
 
-			tickSet[int(mint.TickLower.Int64())] = struct{}{}
-			tickSet[int(mint.TickUpper.Int64())] = struct{}{}
+			tickSet[int(mint.TickLower)] = struct{}{}
+			tickSet[int(mint.TickUpper)] = struct{}{}
 
 		case poolABI.Events["Burn"].ID:
-			burn, err := poolFilterer.ParseBurn(event)
-			if err != nil {
+			var burn mintBurnEvent
+			if err := ethabi.UnpackLog(&poolABI, &burn, "Burn", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -877,8 +877,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   burn,
 			}).Debug("decode burn event")
 
-			tickSet[int(burn.TickLower.Int64())] = struct{}{}
-			tickSet[int(burn.TickUpper.Int64())] = struct{}{}
+			tickSet[int(burn.TickLower)] = struct{}{}
+			tickSet[int(burn.TickUpper)] = struct{}{}
 
 		default:
 			metrics.IncrUnprocessedEventTopic(DexType, event.Topics[0].Hex())
@@ -965,8 +965,8 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 	for id, tickResponse := range tickResponses {
 		result[id] = tickspkg.Tick{
 			TickIdx:        ticks[id],
-			LiquidityGross: uint256.MustFromBig(tickResponse.LiquidityGross),
-			LiquidityNet:   int256.MustFromBig(tickResponse.LiquidityNet),
+			LiquidityGross: tickResponse.LiquidityGross,
+			LiquidityNet:   tickResponse.LiquidityNet,
 		}
 	}
 

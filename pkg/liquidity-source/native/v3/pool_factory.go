@@ -4,17 +4,25 @@ import (
 	"context"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/native/v3/abis"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 )
 
 var _ = poolfactory.RegisterFactoryC(DexType, NewPoolFactory)
+
+type poolCreatedEvent struct {
+	Token0, Token1 common.Address
+	Fee            uint32
+	TickSpacing    int32
+	Pool           common.Address
+}
 
 type PoolFactory struct {
 	config              *Config
@@ -31,12 +39,15 @@ func NewPoolFactory(config *Config) *PoolFactory {
 }
 
 func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error) {
-	p, err := factoryFilterer.ParsePoolCreated(event)
-	if err != nil {
+	if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+		return nil, uniswapv3.ErrMalformedLog
+	}
+	var p poolCreatedEvent
+	if err := ethabi.UnpackLog(&factoryABI, &p, "PoolCreated", &event); err != nil {
 		return nil, err
 	}
 
-	return f.newPool(p, event.BlockNumber)
+	return f.newPool(&p, event.BlockNumber)
 }
 
 // DecodePoolAddressesFromFactoryLog files a factory log under the pool it creates, so the same
@@ -57,7 +68,7 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return ok
 }
 
-func (f *PoolFactory) newPool(p *abis.FactoryPoolCreated, blockNumber uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *poolCreatedEvent, blockNumber uint64) (*entity.Pool, error) {
 	poolAddress := hexutil.Encode(p.Pool[:])
 
 	token0 := entity.PoolToken{
@@ -72,10 +83,8 @@ func (f *PoolFactory) newPool(p *abis.FactoryPoolCreated, blockNumber uint64) (*
 		"0", "0",
 	}
 
-	swapFee, _ := p.Fee.Float64()
-
 	staticExtraBytes, err := json.Marshal(StaticExtra{
-		TickSpacing: p.TickSpacing.Uint64(),
+		TickSpacing: uint64(max(p.TickSpacing, -p.TickSpacing)),
 	})
 	if err != nil {
 		return nil, err
@@ -85,7 +94,7 @@ func (f *PoolFactory) newPool(p *abis.FactoryPoolCreated, blockNumber uint64) (*
 		Address:     poolAddress,
 		Exchange:    f.config.DexID,
 		Type:        DexType,
-		SwapFee:     swapFee,
+		SwapFee:     float64(p.Fee),
 		Timestamp:   time.Now().Unix(),
 		Reserves:    reserves,
 		Tokens:      []*entity.PoolToken{&token0, &token1},

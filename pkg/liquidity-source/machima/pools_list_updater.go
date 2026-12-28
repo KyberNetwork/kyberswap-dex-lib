@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/holiman/uint256"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
@@ -36,7 +34,7 @@ func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client,
 }
 
 func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
-	metadata := Metadata{LastCreatedAtTimestamp: new(uint256.Int)}
+	var metadata Metadata
 	if len(metadataBytes) != 0 {
 		if err := json.Unmarshal(metadataBytes, &metadata); err != nil {
 			return nil, metadataBytes, err
@@ -98,7 +96,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			return nil, metadataBytes, err
 		}
 
-		createdAt, err := uint256.FromDecimal(p.CreatedAt)
+		createdAt, err := strconv.ParseUint(p.CreatedAt, 10, 64)
 		if err != nil {
 			return nil, metadataBytes, errors.Errorf("invalid createdAt %q for pool %s", p.CreatedAt, address)
 		}
@@ -109,7 +107,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			SwapFee:     float64(fee),
 			Exchange:    d.config.DexID,
 			Type:        DexType,
-			Timestamp:   int64(createdAt.Uint64()),
+			Timestamp:   int64(createdAt),
 			Reserves:    entity.PoolReserves{"0", "0"},
 			Tokens:      []*entity.PoolToken{{Address: strings.ToLower(p.Token0.Address), Swappable: true}, {Address: strings.ToLower(p.Token1.Address), Swappable: true}},
 			Extra:       string(extra),
@@ -120,7 +118,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	lastCreatedAt := metadata.LastCreatedAtTimestamp
 	if len(subgraphPools) > 0 {
 		last := subgraphPools[len(subgraphPools)-1]
-		ts, err := uint256.FromDecimal(last.CreatedAt)
+		ts, err := strconv.ParseUint(last.CreatedAt, 10, 64)
 		if err != nil {
 			return nil, metadataBytes, errors.Errorf("invalid createdAt %q for pool %s", last.CreatedAt, last.ID)
 		}
@@ -175,13 +173,13 @@ func (d *PoolsListUpdater) fetchPoolParams(ctx context.Context,
 	return fees, tickSpacings
 }
 
-func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAt *uint256.Int) ([]SubgraphPool, error) {
+func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAt uint64) ([]SubgraphPool, error) {
 	req := graphqlpkg.NewRequest(`{
 		pools(
 			first: ` + strconv.Itoa(graphFirstLimit) + `,
 			orderBy: createdAt,
 			orderDirection: asc,
-			where: { createdAt_gte: ` + lastCreatedAt.Dec() + ` }
+			where: { createdAt_gte: ` + strconv.FormatUint(lastCreatedAt, 10) + ` }
 		) {
 			id
 			token0 { id }

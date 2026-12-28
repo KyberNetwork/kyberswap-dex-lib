@@ -4,8 +4,6 @@ import (
 	"bytes"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/samber/lo"
 )
 
 var (
@@ -23,8 +21,6 @@ var (
 
 	UniswapV3FactoryABI abi.ABI
 )
-
-var UniswapV3FactoryFilterer *FactoryFilterer
 
 func init() {
 	builder := []struct {
@@ -45,6 +41,4 @@ func init() {
 			panic(err)
 		}
 	}
-
-	UniswapV3FactoryFilterer = lo.Must(NewFactoryFilterer(common.Address{}, nil))
 }

@@ -2,7 +2,6 @@ package uniswapv4
 
 import (
 	"context"
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -12,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -25,9 +23,9 @@ func TestForkExchange_UnhookedPoolKeepsDexID(t *testing.T) {
 
 	// factory stamping
 	p := func() *entity.Pool {
-		p, err := NewPoolFactory(cfg).newPool(&abis.UniswapV4PoolManagerInitialize{
-			Id: [32]byte{1}, Fee: big.NewInt(3000), TickSpacing: big.NewInt(60),
-			SqrtPriceX96: big.NewInt(1 << 62), Tick: big.NewInt(0),
+		p, err := NewPoolFactory(cfg).newPool(&initializeEvent{
+			Id: [32]byte{1}, Fee: 3000, TickSpacing: 60,
+			SqrtPriceX96: uint256.NewInt(1 << 62),
 		}, 1)
 		require.NoError(t, err)
 		return p

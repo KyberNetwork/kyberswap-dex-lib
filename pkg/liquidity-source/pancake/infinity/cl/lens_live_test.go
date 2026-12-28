@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -210,15 +209,15 @@ func newLivePool(t *testing.T, client *ethrpc.Client, cfg *Config, id string, bl
 		Params: []any{common.HexToHash(id)},
 	}, []any{&slot0}).Aggregate()
 	require.NoError(t, err)
-	p, err := NewPoolFactory(cfg, client).newPool(&abi.PancakeInfinityPoolManagerInitialize{
+	p, err := NewPoolFactory(cfg, client).newPool(&initializeEvent{
 		Id:           common.HexToHash(id),
 		Currency0:    key.Currency0,
 		Currency1:    key.Currency1,
 		Hooks:        key.Hooks,
-		Fee:          big.NewInt(int64(key.Fee)),
+		Fee:          uint32(key.Fee),
 		Parameters:   key.Parameters,
-		SqrtPriceX96: slot0.SqrtPriceX96.ToBig(),
-		Tick:         big.NewInt(int64(slot0.Tick)),
+		SqrtPriceX96: slot0.SqrtPriceX96,
+		Tick:         int32(slot0.Tick),
 	}, block)
 	require.NoError(t, err)
 	return *p

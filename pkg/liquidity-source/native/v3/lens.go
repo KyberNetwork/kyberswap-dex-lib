@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/big"
 
+	"github.com/holiman/uint256"
+
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 )
 
@@ -11,7 +13,7 @@ import (
 type lensSnapshot struct {
 	block     uint64
 	tick      int
-	liquidity *big.Int
+	liquidity *uint256.Int
 	ticks     []Tick
 }
 
@@ -22,7 +24,7 @@ func (t *PoolTracker) snapshot(ctx context.Context, address string, block *big.I
 	if err != nil {
 		return nil, err
 	}
-	s := lensSnapshot{block: p.Block, tick: p.Tick, liquidity: p.Liquidity.ToBig(), ticks: make([]Tick, len(p.Ticks))}
+	s := lensSnapshot{block: p.Block, tick: p.Tick, liquidity: p.Liquidity, ticks: make([]Tick, len(p.Ticks))}
 	for i, tk := range p.Ticks {
 		s.ticks[i] = Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}
 	}

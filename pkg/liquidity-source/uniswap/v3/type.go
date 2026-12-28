@@ -30,7 +30,7 @@ type SwapInfo struct {
 }
 
 type Metadata struct {
-	LastCreatedAtTimestamp *uint256.Int `json:"lastCreatedAtTimestamp"`
+	LastCreatedAtTimestamp uint64 `json:"lastCreatedAtTimestamp"`
 }
 
 type Token struct {

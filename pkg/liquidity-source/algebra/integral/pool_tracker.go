@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	"github.com/ethereum/go-ethereum/common"
@@ -1038,8 +1039,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 
 		switch event.Topics[0] {
 		case poolV12ABI.Events["Mint"].ID: // note : There's no difference between v1.0 and v1.2
-			mint, err := poolV12Filterer.ParseMint(event)
-			if err != nil {
+			var mint mintBurnEvent
+			if err := ethrpcabi.UnpackLog(&poolV12ABI, &mint, "Mint", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -1052,12 +1053,12 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   mint,
 			}).Debug("decode mint event")
 
-			tickSet[int(mint.BottomTick.Int64())] = struct{}{}
-			tickSet[int(mint.TopTick.Int64())] = struct{}{}
+			tickSet[int(mint.BottomTick)] = struct{}{}
+			tickSet[int(mint.TopTick)] = struct{}{}
 
 		case poolV12ABI.Events["Burn"].ID:
-			burn, err := poolV12Filterer.ParseBurn(event)
-			if err != nil {
+			var burn mintBurnEvent
+			if err := ethrpcabi.UnpackLog(&poolV12ABI, &burn, "Burn", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -1070,12 +1071,12 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   burn,
 			}).Debug("decode burn event")
 
-			tickSet[int(burn.BottomTick.Int64())] = struct{}{}
-			tickSet[int(burn.TopTick.Int64())] = struct{}{}
+			tickSet[int(burn.BottomTick)] = struct{}{}
+			tickSet[int(burn.TopTick)] = struct{}{}
 
 		case poolV10ABI.Events["Burn"].ID:
-			burn, err := poolV10Filterer.ParseBurn(event)
-			if err != nil {
+			var burn mintBurnEvent
+			if err := ethrpcabi.UnpackLog(&poolV10ABI, &burn, "Burn", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -1088,8 +1089,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   burn,
 			}).Debug("decode burn event")
 
-			tickSet[int(burn.BottomTick.Int64())] = struct{}{}
-			tickSet[int(burn.TopTick.Int64())] = struct{}{}
+			tickSet[int(burn.BottomTick)] = struct{}{}
+			tickSet[int(burn.TopTick)] = struct{}{}
 
 		default:
 			metrics.IncrUnprocessedEventTopic(DexType, event.Topics[0].Hex())

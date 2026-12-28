@@ -1,6 +1,7 @@
 package cl
 
 import (
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -114,4 +115,20 @@ type PoolMetaInfo struct {
 	SwapFee     uint64         `json:"swapFee"`
 
 	tickspkg.TicksBasedStateBlock
+}
+
+type initializeEvent struct {
+	Id                          [32]byte
+	Currency0, Currency1, Hooks common.Address
+	Fee                         uint32
+	Parameters                  [32]byte
+	SqrtPriceX96                *uint256.Int
+	Tick                        int32
+}
+
+type modifyLiquidityEvent struct {
+	Id, Salt             [32]byte
+	Sender               common.Address
+	TickLower, TickUpper int32
+	LiquidityDelta       int256.Int
 }

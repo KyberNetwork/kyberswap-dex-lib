@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
@@ -16,6 +17,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ticklens"
 )
 
@@ -150,11 +152,14 @@ func changedTicksFromLogs(poolID common.Hash, logs []types.Log) ([]int64, error)
 		if len(log.Topics) < 2 || log.Topics[0] != modifyLiquidity || log.Topics[1] != poolID {
 			continue
 		}
-		ev, err := poolManagerFilterer.ParseModifyLiquidity(log)
-		if err != nil {
+		if len(log.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+			return nil, uniswapv3.ErrMalformedLog
+		}
+		var ev modifyLiquidityEvent
+		if err := ethrpcabi.UnpackLog(&poolManagerABI, &ev, "ModifyLiquidity", &log); err != nil {
 			return nil, fmt.Errorf("failed to parse ModifyLiquidity log: %w", err)
 		}
-		ticks = append(ticks, ev.TickLower.Int64(), ev.TickUpper.Int64())
+		ticks = append(ticks, int64(ev.TickLower), int64(ev.TickUpper))
 	}
 	return lo.Uniq(ticks), nil
 }

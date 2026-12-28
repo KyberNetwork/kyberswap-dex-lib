@@ -5,14 +5,15 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/bin/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -35,12 +36,15 @@ func NewPoolFactory(config *Config) *PoolFactory {
 }
 
 func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error) {
-	p, err := shared.BinPoolManagerFilterer.ParseInitialize(event)
-	if err != nil {
+	if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+		return nil, uniswapv3.ErrMalformedLog
+	}
+	var p initializeEvent
+	if err := ethabi.UnpackLog(&shared.BinPoolManagerABI, &p, "Initialize", &event); err != nil {
 		return nil, err
 	}
 
-	return f.newPool(p, event.BlockNumber)
+	return f.newPool(&p, event.BlockNumber)
 }
 
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
@@ -48,21 +52,21 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return ok
 }
 
-func (f *PoolFactory) newPool(p *abi.PancakeInfinityPoolManagerInitialize, blockNbr uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *initializeEvent, blockNbr uint64) (*entity.Pool, error) {
 	chainId := valueobject.ChainID(f.config.ChainID)
 
-	swapFee, _ := p.Fee.Float64()
+	swapFee := float64(p.Fee)
 
 	params := p.Parameters[:]
 	binStep := GetBinStep(params)
 	hasSwapPermissions := shared.HasSwapPermissions(params)
 
 	extraBytes, _ := json.Marshal(Extra{
-		ActiveBinID: uint32(p.ActiveId.Uint64()),
+		ActiveBinID: p.ActiveId,
 	})
 	staticExtra := StaticExtra{
 		HasSwapPermissions: hasSwapPermissions,
-		Fee:                uint32(p.Fee.Uint64()),
+		Fee:                p.Fee,
 		IsNative:           [2]bool{eth.IsZeroAddress(p.Currency0), eth.IsZeroAddress(p.Currency1)},
 		Parameters:         hexutil.Encode(params),
 		BinStep:            binStep,

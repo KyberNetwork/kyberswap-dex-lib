@@ -5,7 +5,6 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -42,7 +41,7 @@ func TestQueriesUniswapV3_GetPoolsListQuery(t *testing.T) {
 		}
 	}`, big.NewInt(0), 1000, 0)
 
-		actual := getPoolsListQuery("", true, true, uint256.NewInt(0), 1000, 0)
+		actual := getPoolsListQuery("", true, true, 0, 1000, 0)
 
 		assert.Equal(t, expect, actual)
 	})
@@ -77,7 +76,7 @@ func TestQueriesUniswapV3_GetPoolsListQuery(t *testing.T) {
 		}
 	}`, big.NewInt(0), 1000, 0)
 
-		actual := getPoolsListQuery("", false, false, uint256.NewInt(0), 1000, 0)
+		actual := getPoolsListQuery("", false, false, 0, 1000, 0)
 
 		assert.Equal(t, expect, actual)
 	})
@@ -112,7 +111,7 @@ func TestQueriesUniswapV3_GetPoolsListQuery(t *testing.T) {
 		}
 	}`, big.NewInt(0), 1000, 0)
 
-		actual := getPoolsListQuery("clPools", true, false, uint256.NewInt(0), 1000, 0)
+		actual := getPoolsListQuery("clPools", true, false, 0, 1000, 0)
 
 		assert.Equal(t, expect, actual)
 	})

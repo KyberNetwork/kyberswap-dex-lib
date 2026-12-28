@@ -13,15 +13,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KyberNetwork/int256"
-	"github.com/holiman/uint256"
-
 	"github.com/KyberNetwork/ethrpc"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
 
@@ -1012,8 +1012,11 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 
 		switch event.Topics[0] {
 		case poolManagerABI.Events["ModifyLiquidity"].ID:
-			mint, err := poolManagerFilterer.ParseModifyLiquidity(event)
-			if err != nil {
+			if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+				return nil, uniswapv3.ErrMalformedLog
+			}
+			var mint modifyLiquidityEvent
+			if err := ethrpcabi.UnpackLog(&poolManagerABI, &mint, "ModifyLiquidity", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -1021,8 +1024,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				return nil, err
 			}
 
-			tickSet[int(mint.TickLower.Int64())] = struct{}{}
-			tickSet[int(mint.TickUpper.Int64())] = struct{}{}
+			tickSet[int(mint.TickLower)] = struct{}{}
+			tickSet[int(mint.TickUpper)] = struct{}{}
 
 		default:
 			metrics.IncrUnprocessedEventTopic(DexType, event.Topics[0].Hex())

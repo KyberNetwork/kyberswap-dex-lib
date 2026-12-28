@@ -5,15 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
-
-	"github.com/holiman/uint256"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolsListQueryParams struct {
 	AllowSubgraphError     bool
-	LastCreatedAtTimestamp *uint256.Int
+	LastCreatedAtTimestamp uint64
 	First                  int
 	Skip                   int
 	LastPoolIdsQuery       string
@@ -25,13 +21,9 @@ type PoolTicksQueryParams struct {
 	Skip               int
 }
 
-func getPoolsListQuery(allowSubgraphError bool, lastCreatedAtTimestamp *uint256.Int, lastPoolIds []string, first, skip int) string {
+func getPoolsListQuery(allowSubgraphError bool, lastCreatedAtTimestamp uint64, lastPoolIds []string, first, skip int) string {
 	var tpl bytes.Buffer
 	var lastPoolIdsQ string
-
-	if lastCreatedAtTimestamp == nil {
-		lastCreatedAtTimestamp = big256.U0
-	}
 
 	if len(lastPoolIds) > 0 {
 		lastPoolIdsQ = fmt.Sprintf(", id_not_in: [\"%s\"]", strings.Join(lastPoolIds, "\",\""))
