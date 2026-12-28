@@ -79,7 +79,7 @@ The factory honours `FactoryParams.Opts.StaleCheck`:
 
 ## What a quote covers
 
-`CalcAmountOut` equals the contract's `makerQuoteExactInput` at the quote block,
+`CalcAmtOut` equals the contract's `makerQuoteExactInput` at the quote block,
 including share rounding and the caps a read-only quote applies (90% of each
 inventory cap), plus an output-balance safety headroom (`outputBalanceBufferBps`,
 default 200 bp / 2% of the snapshot output balance, evaluated at zero quote age).
@@ -88,13 +88,13 @@ reverts in `swapWithExtraFees` / `makerSwapExactInput` when a fresh price push
 removes age widening or the output token price ticks down between quote and
 settlement. `State.QuoteExactInput*`, `State.QuoteExecution`, and `State.Limits`
 retain exact contract parity without the routing headroom. `SwapInfo` carries
-the post-swap balances; `UpdateBalance` applies them without recomputing and
+the post-swap balances; `UpdateState` applies them without recomputing and
 `CloneState` copies all mutable state (preserving the snapshot output-balance
 floor and carried zero-age outflow across multi-leg routes), so a route can
 visit the pool more than once. A
 failed quote changes nothing and leaves the pool's other pairs quotable.
 
-Two settlement adjustments are outside `CalcAmountOut`:
+Two settlement adjustments are outside `CalcAmtOut`:
 
 - **Execution surcharge.** At settlement the pool reduces output when the
   transaction's effective gas price is high relative to the block base fee, or
@@ -121,7 +121,7 @@ Two settlement adjustments are outside `CalcAmountOut`:
   `extraFeePpm` is in parts per million (100 is 1 bp). The adapter quotes the
   output before this fee.
 
-`CalcAmountOut` reports 273,846 gas within one category and 564,978 across
+`CalcAmtOut` reports 273,846 gas within one category and 564,978 across
 categories: averages of the `swapWithExtraFees` frame in simulated router
 transactions on Monad (ranges 270,713–275,413 and 538,985–597,354).
 

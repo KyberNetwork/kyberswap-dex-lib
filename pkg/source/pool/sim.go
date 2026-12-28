@@ -49,7 +49,8 @@ func SimFromEntity(e entity.Pool) (Sim, error) {
 
 func (s *Sim) GetTokens() []string { return s.Info.Tokens }
 
-// GetReserves returns the simulator's own reserves: callers must not write to them.
+// GetReserves returns the simulator's own reserves: callers must not write to them, and UpdateState can
+// change the values in place, so copy them to keep them across a swap.
 func (s *Sim) GetReserves() []uint256.Int { return s.Info.Reserves }
 
 func (s *Sim) GetAddress() string { return s.Info.Address }

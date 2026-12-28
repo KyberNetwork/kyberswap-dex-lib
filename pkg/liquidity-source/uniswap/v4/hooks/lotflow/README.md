@@ -215,12 +215,12 @@ and the separate Lots contracts checkout (`KD_CONTRACTS`), which are not shipped
 
 ## Integration limits
 
-- **Exact-input only.** `CalcAmountIn` (the v4 simulator calls hooks with `CalcOut=false`) is
+- **Exact-input only.** `CalcAmtIn` (the v4 simulator calls hooks with `CalcOut=false`) is
   refused (`ErrExactOut`), so the router cannot use LOTFLOW for an exact-output leg. This is a
   capability #1740 had (it inverted its ladder). It costs no execution path that we have evidence
   for: Kyber's executor runs each v4 leg exact-input in its own unlock (measured on chain 4663,
   2026-10-07, K1 transactions from block 82,559,357), and the v4 simulator's own comment says the swap
-  is always executed exact-in (`pool_simulator.go`, `CalcAmountIn`). The hook itself accepts
+  is always executed exact-in (`pool_simulator.go`, `CalcAmtIn`). The hook itself accepts
   exact-output (`NavJitHookV17._quote`), so supporting it later means simulating that branch.
 - **USDG is currency0 on every venue these hooks can open; that is guaranteed by construction, not
   just observed.** `venueKey` sorts USDG below the LOT (`NavJitHookV17.sol` `venueKey`). `openVenue`

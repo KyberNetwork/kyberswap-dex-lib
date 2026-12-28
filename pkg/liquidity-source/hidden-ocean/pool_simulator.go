@@ -175,7 +175,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	// so the pool balance only increases by (amountIn - fee).
 	var amountInLessFee uint256.Int
 	amountInLessFee.Set(amountIn)
-	// The subtractions below wrap only for amounts CalcAmtOut did not quote (fee > amountIn, out > reserve).
+	// CalcAmtOut does not cap the output at the reserve, so the reserve subtraction below can wrap.
 	// recomputeRange then reads the same bits as the two's complement of the negative value.
 	if si, ok := params.SwapInfo.(SwapInfo); ok {
 		amountInLessFee.Sub(amountIn, &si.Fee)

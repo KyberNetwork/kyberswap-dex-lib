@@ -147,6 +147,7 @@ fills, and asserts the round trip. Pass a smaller run count only for a slow simu
 
 - Cover pricing, limits, and protocol constraints; port on-chain or documented math cases.
 - Pin exact-in values with `testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[idxIn]map[idxOut]map[amtIn]expectedOut)`; an empty expected value means the call must error.
+- The helpers above take the `testutil.LegacySim` wrapper. These take the simulator itself: `testutil.TestCalcAmtOutIPoolSim` and `testutil.TestCalcAmountInIPoolSim` pin values, `testutil.TestCloneStateIPoolSim` and `testutil.TestCloneIsolationU256` check `CloneState`. Prefer them in new tests.
 - Build test simulators from real `entity.Pool` fixtures. Keep fixtures small and current.
 
 #### Tombstone tests
