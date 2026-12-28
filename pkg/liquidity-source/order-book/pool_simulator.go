@@ -42,7 +42,14 @@ var _ = pool.RegisterUseSwapLimit(valueobject.ExchangePmm10)
 var _ = pool.RegisterUseSwapLimit(valueobject.ExchangePmm11)
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
-	return NewPoolSimulatorWith(params.EntityPool, lo.Ternary(params.Opts.StaleCheck, MaxAge, math.MaxInt64))
+	sim, err := NewPoolSimulatorWith(params.EntityPool, lo.Ternary(params.Opts.StaleCheck, MaxAge, math.MaxInt64))
+	if err != nil {
+		return nil, err
+	}
+	if gas, ok := gasByChainDex[params.ChainID][sim.GetExchange()]; ok {
+		sim.Gas = gas
+	}
+	return sim, nil
 }
 
 func NewPoolSimulatorWith(entityPool entity.Pool, maxAge time.Duration) (*PoolSimulator, error) {

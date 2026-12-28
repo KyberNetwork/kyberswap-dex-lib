@@ -11,6 +11,7 @@ type Config struct {
 	Multicall3Address      string `json:"multicall3Address"`
 	VaultAddress           string `json:"vaultAddress"`
 	CLPoolManagerAddress   string `json:"clPoolManagerAddress"`
+	QuoterAddress          string `json:"quoterAddress,omitempty"` // CLQuoter; auto-calibration needs it
 	NewPoolLimit           int    `json:"newPoolLimit"`
 	AllowSubgraphError     bool   `json:"allowSubgraphError"`
 

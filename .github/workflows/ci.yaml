@@ -17,11 +17,12 @@ on:
 
 jobs:
   ci:
-    uses: KyberNetwork/service-framework/.github/workflows/ci.yaml@main
+    uses: KyberNetwork/public-workflows/.github/workflows/ci.yaml@08eacd51b7793a91b8808f3ed1ece9780813ac21 # v1.0.0
+    permissions:
+      contents: read
+      pull-requests: write
     with:
       golangci-lint-version: v2.15.0
-      runs-on: ubuntu-latest
-    secrets: inherit
 
   generate-check:
     name: Check generated codes update-to-date
