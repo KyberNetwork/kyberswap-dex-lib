@@ -4,18 +4,10 @@ import (
 	"bytes"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/samber/lo"
-
-	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/dpp/abi"
 )
 
 var (
 	factoryABI abi.ABI
-)
-
-var (
-	factoryFilterer *abis.DPPFactoryFilterer
 )
 
 func init() {
@@ -33,6 +25,4 @@ func init() {
 			panic(err)
 		}
 	}
-
-	factoryFilterer = lo.Must(abis.NewDPPFactoryFilterer(common.Address{}, nil))
 }
