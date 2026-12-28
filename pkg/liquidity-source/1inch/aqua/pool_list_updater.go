@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum"
@@ -354,6 +356,19 @@ func isUnservableBlock(err error) bool {
 	return !isTransientError(err) && strings.Contains(strings.ToLower(err.Error()), "invalid block range")
 }
 
+// pushedData is Pushed's data.
+type pushedData struct {
+	Maker, App   common.Address
+	StrategyHash common.Hash
+	Token        common.Address
+	Amount       uint256.Int
+}
+
+func decodePushed(data []byte) (ev pushedData, err error) {
+	err = ethabi.UnpackArgs(pushedEvent.Inputs, &ev, data)
+	return ev, err
+}
+
 // collect decodes the logs of one window into the run's shipped strategies and docked set.
 func (u *PoolsListUpdater) collect(res *scanResult, logs []types.Log) {
 	ethutil.SortLogs(logs) // the join below relies on log order within a transaction
@@ -378,12 +393,11 @@ func (u *PoolsListUpdater) collect(res *scanResult, logs []types.Log) {
 				strategy: vals[3].([]byte),
 			})
 		case pushedEvent.ID:
-			vals, err := pushedEvent.Inputs.Unpack(lg.Data)
-			if err != nil || len(vals) != 5 {
+			ev, err := decodePushed(lg.Data)
+			if err != nil {
 				continue
 			}
-			k := pushKey{tx: lg.TxHash,
-				maker: vals[0].(common.Address), app: vals[1].(common.Address), hash: common.Hash(vals[2].([32]byte))}
+			k := pushKey{tx: lg.TxHash, maker: ev.Maker, app: ev.App, hash: ev.StrategyHash}
 			pushes[k] = append(pushes[k], lg)
 		case dockedEvent.ID:
 			vals, err := dockedEvent.Inputs.Unpack(lg.Data)
@@ -402,9 +416,9 @@ func (u *PoolsListUpdater) collect(res *scanResult, logs []types.Log) {
 			if p.Index <= s.log.Index {
 				continue
 			}
-			vals, _ := pushedEvent.Inputs.Unpack(p.Data)
-			if token := vals[3].(common.Address); !lo.Contains(s.tokens, token) {
-				s.tokens = append(s.tokens, token)
+			ev, _ := decodePushed(p.Data) // decoded above
+			if !lo.Contains(s.tokens, ev.Token) {
+				s.tokens = append(s.tokens, ev.Token)
 			}
 		}
 		res.shipped = append(res.shipped, s)
