@@ -83,3 +83,35 @@ type SubgraphLiquidity struct {
 	UnitAmount string `json:"unitAmount"`
 	Price      string `json:"price"`
 }
+
+// events. Read fields outside the topics are pointers: a log with no data leaves them nil, as abigen did.
+
+type openEvent struct {
+	Id                       uint256.Int
+	Base, Quote              common.Address
+	UnitSize                 uint64
+	MakerPolicy, TakerPolicy *uint32
+	Hooks                    common.Address
+}
+
+type makeEvent struct {
+	BookId     uint256.Int
+	User       common.Address
+	Tick       *int32
+	OrderIndex uint256.Int
+	Unit       uint64
+	Provider   common.Address
+}
+
+type takeEvent struct {
+	BookId uint256.Int
+	User   common.Address
+	Tick   *int32
+	Unit   uint64
+}
+
+// orderEvent is Claim or Cancel.
+type orderEvent struct {
+	OrderId uint256.Int
+	Unit    uint64
+}
