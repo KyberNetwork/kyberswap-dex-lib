@@ -215,7 +215,7 @@ func transformTickRespToTick(tickResp TickResp) (v3Entities.Tick, error) {
 	}, nil
 }
 
-// mintBurnEvent is the pool's Mint or Burn: Sender is Mint's only, PluginFee the v1.2 Burn's.
+// mintBurnEvent is the pool's Mint or Burn; only Mint has a Sender.
 type mintBurnEvent struct {
 	Sender, Owner                     common.Address
 	BottomTick, TopTick               int32
